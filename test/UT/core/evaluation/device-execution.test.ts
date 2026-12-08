@@ -31,7 +31,7 @@ const child = { ...root, spanId: childId, parentSpanId: rootId, name: 'invoke_ag
 const tool = { ...child, spanId: toolId, parentSpanId: childId, name: 'tool read' };
 const scope = (...spans: unknown[]) => ({ scopeSpans: [{ spans }] });
 
-function fixture(runtime?: NativeEvaluationAgent) {
+function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true) {
   const stored = new Map<string, Buffer>();
   const archived: unknown[] = [];
   let delivery: Delivery = { messageId, state: 'received' };
@@ -102,6 +102,11 @@ function fixture(runtime?: NativeEvaluationAgent) {
         return raw;
       },
     },
+    async validateTarget(_, runId, picked) {
+      assert.equal(runId, input.runId);
+      assert.deepEqual(picked, { ...selection, ...runtime });
+      return targetAvailable;
+    },
     traceOwner: async (_, runId) => {
       assert.equal(runId, input.runId);
       return 'experiment-owner';
@@ -148,7 +153,7 @@ test('keeps old single-span device results readable', async () => {
 });
 
 test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its own Trace resolves', async () => {
-  const subject = fixture({ platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise' });
+  const subject = fixture({ platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) });
   const nativeTrace = { sessionId: 'web_session', text: 'real agent answer' };
   await assert.rejects(subject.completeNative(nativeTrace), /设备提交的 Trace/);
   assert.equal((await subject.completeNative({ ...nativeTrace, requestId: 'request-identifier' })).state, 'processed');
@@ -156,6 +161,14 @@ test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its 
   assert.equal(executed.traceId, 'c'.repeat(32));
   assert.equal(executed.text, nativeTrace.text);
   assert.deepEqual(subject.archived, []);
+});
+
+test('dispatches the chosen OpenCode Agent and rejects replay when the pinned target is unavailable', async () => {
+  const selected = { platform: 'opencode' as const, agent: 'build' };
+  const ready = fixture(selected);
+  await ready.complete({ resourceSpans: [scope(root)] });
+  assert.equal((await ready.execute()).traceId, traceId);
+  await assert.rejects(fixture(selected, false).execute(), /所选设备或 Agent 当前不可用于实验执行/);
 });
 
 test('rejects unrelated, disconnected, or malformed spans before archiving any bytes', async () => {

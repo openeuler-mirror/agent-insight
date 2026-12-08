@@ -1,3 +1,4 @@
+import type { ExperimentTraceAgent } from './experiment-agent-choices';
 import type { ExperimentComparisonPair, ExperimentResult } from './api/evaluation';
 import { averageExperimentScore, effectiveExperimentScore } from './experiment-score';
 
@@ -8,16 +9,16 @@ export function formatExperimentTimestamp(now: Date): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
-export function automaticTraceSource(mode: AutomaticExperimentMode, agent: string, left = '', right = '') {
+export function automaticTraceSource(mode: AutomaticExperimentMode, agent: string, left = '', right = '', scope?: Omit<ExperimentTraceAgent, 'agentName'>) {
   const agentName = agent.trim();
   if (!agentName) return { error: 'selectAgent' } as const;
-  if (mode === 'watch') return { watch: { agentName } } as const;
+  if (mode === 'watch') return { watch: { agentName, ...scope } } as const;
 
   const modelA = left.trim();
   const modelB = right.trim();
   if (!modelA || !modelB) return { error: 'selectModels' } as const;
   if (modelA === modelB) return { error: 'distinctModels' } as const;
-  return { comparison: { agentName, modelA, modelB } } as const;
+  return { comparison: { agentName, ...scope, modelA, modelB } } as const;
 }
 
 export function comparisonScores(pairs: readonly ExperimentComparisonPair[], results: readonly ExperimentResult[]) {

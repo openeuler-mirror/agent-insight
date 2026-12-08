@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { deviceBenchmarkKind, type BenchmarkDeviceCommand, type HarborJobInput, type HarborJobProgress, type HarborJobResult } from '../../foundation/device-protocol/benchmark-execution';
 import type { DeviceSocketState } from '../../foundation/device-protocol/schemas/socket';
 import type { ArtifactStore } from '../../foundation/storage';
-import { harborTaskSnapshot, type HarborBenchmark } from '../interfaces/harbor-benchmark';
+import { harborAdapterAgent, harborTaskSnapshot, type HarborBenchmark } from '../interfaces/harbor-benchmark';
 import { benchmarkError } from '../validation/benchmark-input';
 import { settledBenchmarkCase } from './benchmark';
 import { staleBenchmarkAttempt } from './benchmark-native-callbacks';
@@ -35,7 +35,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     if (!harbor) throw benchmarkError('HARBOR_UNAVAILABLE', 'unavailable', 'Configure the Harbor Benchmark runtime.');
     const plan = record.experiment.plan;
     const sources = new Map(record.manifest.cases.map(item => [item.id, item.evaluationPayload]));
-    const agent = plan.agent === 'opencode' ? 'opencode-v2' : plan.agent;
+    const agent = harborAdapterAgent(plan.platform, plan.agent);
     const cases = rows.map(({ result }) => {
       const snapshot = harborTaskSnapshot(sources.get(result.caseId) ?? null);
       if (!snapshot) throw benchmarkError('HARBOR_SNAPSHOT_INVALID', 'invalid-content', 'The Harbor Task snapshot is invalid.');
@@ -48,7 +48,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     for (const row of rows) row.harborAnchorId = runIds[0];
     rows[0].harborJob = { id, bundle: artifact, runIds, timeoutSeconds,
       deferredTrace: true,
-      selection: { agent: plan.agent, model: plan.model },
+      selection: { agent: plan.agent, model: plan.model, platform: plan.platform },
       ...(extractionLimit !== undefined && { taskMaxExtractedBytes: extractionLimit }) };
     return rows;
   }

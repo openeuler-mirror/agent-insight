@@ -33,7 +33,7 @@ export interface HarborJobInput {
   timeoutSeconds: number;
   callbackToken: string;
   deferredTrace?: true;
-  selection?: { agent: string; model: string };
+  selection?: { agent: string; model: string; platform?: string };
 }
 
 export interface HarborJobResult {

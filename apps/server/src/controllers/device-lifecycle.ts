@@ -34,19 +34,22 @@ export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
     if (typeof id !== 'string') invalid();
     if (id !== 'opencode' && id !== 'openjiuwen' && id !== 'xiaoo') return [];
     if (models !== undefined && !Array.isArray(models)) invalid();
-    if (benchmarkAgents !== undefined && (id !== 'openjiuwen' || !Array.isArray(benchmarkAgents) || benchmarkAgents.length > 2)) invalid();
+    if (benchmarkAgents !== undefined && (!Array.isArray(benchmarkAgents) || benchmarkAgents.length > 64)) invalid();
+    const itemPlatform = id;
     const agents = benchmarkAgents?.map(item => {
       const { id, models } = object(item);
-      if ((id !== 'jiuwenswarm' && id !== 'jiuwenswarm-enterprise') || !Array.isArray(models)) invalid();
-      return { id, models: models.map(model => text(model)) };
+      const runtime = { platform: itemPlatform, agent: id };
+      if (!isNativeEvaluationAgent(runtime) || !Array.isArray(models) || models.length > 256) invalid();
+      return { id: runtime.agent, models: models.map(model => text(model)) };
     });
     if (agents && new Set(agents.map(agent => agent.id)).size !== agents.length) invalid();
-    if (evaluationAgents !== undefined && (!Array.isArray(evaluationAgents) || evaluationAgents.length > 2)) invalid();
+    if (evaluationAgents !== undefined && (!Array.isArray(evaluationAgents) || evaluationAgents.length > 64)) invalid();
     const traceAgents = evaluationAgents?.map(item => {
-      const { id: agent, label, models } = object(item);
+      const { id: agent, label, models, traceAgentName } = object(item);
       const runtime = { platform: id, agent };
       if (!isNativeEvaluationAgent(runtime) || !Array.isArray(models) || models.length > 256) invalid();
-      return { id: runtime.agent, label: text(label), models: models.map(model => text(model)) };
+      return { id: runtime.agent, label: text(label), models: models.map(model => text(model)),
+        ...(traceAgentName !== undefined && { traceAgentName: text(traceAgentName, 128) }) };
     });
     if (traceAgents && new Set(traceAgents.map(agent => agent.id)).size !== traceAgents.length) invalid();
     return [{ id, version: maybe(version), models: models?.map(model => text(model)), benchmarkAgents: agents, evaluationAgents: traceAgents }];

@@ -1,10 +1,11 @@
+import type { ExperimentDeviceSelection } from '../interfaces/experiment-service';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { DeviceCommandDeliveryService, DeviceCommandService } from '../../foundation/device-commands/device-command-service';
 import type { Ack } from '../../foundation/device-protocol';
-import { deviceEvaluationKind, isNativeEvaluationAgent, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion,
+import { deviceEvaluationKind, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace } from '../../foundation/device-protocol/evaluation-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
@@ -85,6 +86,7 @@ interface Options {
   artifacts: ArtifactStore;
   commands: DeviceCommandService & DeviceCommandDeliveryService;
   observation: Pick<ObservationService, 'acceptOtlp' | 'getReceipt' | 'getRaw'>;
+  validateTarget?: (context: WorkspaceContext, runId: string, selection: ExperimentDeviceSelection) => Promise<boolean>;
   traceOwner?: (context: WorkspaceContext, runId: string) => Promise<string | undefined>;
   resolveNativeTrace?: (context: WorkspaceContext, reference: NativeEvaluationTrace, enterprise: boolean) => Promise<{ traceId: string; text: string } | undefined>;
 }
@@ -95,7 +97,7 @@ interface ArchivedDeviceTrace {
   ownerPrincipalId?: string;
 }
 
-export function createDeviceEvaluation({ clientId, artifacts, commands, observation, traceOwner, resolveNativeTrace }: Options) {
+export function createDeviceEvaluation({ clientId, artifacts, commands, observation, traceOwner, resolveNativeTrace, validateTarget }: Options) {
   function put(context: WorkspaceContext, value: unknown) {
     async function* content() { yield Buffer.from(JSON.stringify(value)); }
     return artifacts.put(context, content());
@@ -129,7 +131,8 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
       const selectedAgent = deviceSelection && { platform: deviceSelection.platform, agent: deviceSelection.agent };
       const native = !clientId && isNativeEvaluationAgent(selectedAgent) ? selectedAgent : undefined;
       if (!target || deviceSelection && (deviceSelection.clientId !== target ||
-          (!native && !(deviceSelection.platform === 'opencode' && deviceSelection.agent === 'opencode')))) {
+          (!native && !(deviceSelection.platform === 'opencode' && deviceSelection.agent === 'opencode')) ||
+          validateTarget && !await validateTarget(context, runId, deviceSelection))) {
         throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备或 Agent 当前不可用于实验执行。');
       }
       const messageId = createHash('sha256').update(JSON.stringify([context.projectId, runId, caseId])).digest('hex');
@@ -156,7 +159,7 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
           if ('nativeTrace' in archived) {
             if (native?.platform !== 'openjiuwen' || !resolveNativeTrace) throw invalid();
             const scope = { ...context, principalId: archived.ownerPrincipalId ?? context.principalId };
-            const resolved = await resolveNativeTrace(scope, archived.nativeTrace, native.agent === 'jiuwenswarm-enterprise');
+            const resolved = await resolveNativeTrace(scope, archived.nativeTrace, isEnterpriseEvaluationAgent(native.agent));
             if (resolved) return { ...resolved, artifacts: [delivery.result] };
             await delay(1_000, undefined, { signal: context.signal });
             continue;
@@ -204,7 +207,7 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
         const input = await read<DeviceEvaluationInput>(context, command.payload);
         if ('nativeTrace' in result) {
           if (input.runtime?.platform !== 'openjiuwen' || command.version !== nativeDeviceEvaluationVersion ||
-              (input.runtime.agent === 'jiuwenswarm-enterprise' && !result.nativeTrace.requestId)) throw invalid();
+              (isEnterpriseEvaluationAgent(input.runtime.agent) && !result.nativeTrace.requestId)) throw invalid();
           const ownerPrincipalId = await traceOwner?.(context, input.runId);
           const archived = await put(context, { nativeTrace: result.nativeTrace, ...(ownerPrincipalId && { ownerPrincipalId }) });
           return commands.complete(context, device, messageId, { messageId, attempt, outcome: 'processed', result: archived });

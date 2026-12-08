@@ -1,7 +1,9 @@
+import { experimentAgentName } from '../../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
+import { experimentAgentKey, experimentCandidateHarness, experimentHarness } from '../experiment-agent-choices';
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
 import { traceFilterParams } from './trace-operations';
-import type { TraceFilters } from './trace-operations';
+import type { TraceExecutionFilters } from './trace-operations';
 import type { TraceSummary } from './observation';
 import type { ApiError } from '../errors/api-request';
 import type { AgentSummary } from './agent-overview';
@@ -25,6 +27,9 @@ export interface ExperimentAgentTarget extends DeviceSelection {
 
 export interface ExperimentAgent {
   name: string;
+  platform?: string;
+  traceAgentName?: string;
+  hasHistory?: boolean;
   label?: string;
   traces?: number;
   frameworks: string[];
@@ -91,7 +96,7 @@ export function createEvaluationRequests(transport: typeof fetch = fetch) {
   }
 
   async function observedAgents(projectId: string, signal?: AbortSignal) {
-    const observed = new Map<string, Set<string>>();
+    const observed = new Map<string, { name: string; platform: string }>();
     const cursors = new Set<string>();
     const query = new URLSearchParams({ agentType: 'main', sort: 'nameAsc' });
     let cursor: string | undefined;
@@ -100,10 +105,9 @@ export function createEvaluationRequests(transport: typeof fetch = fetch) {
       const result = page<Pick<AgentSummary, 'name' | 'platform'>>(await requestJson(transport,
         project(projectId) + '/observation/agents?' + query, signal));
       for (const { name, platform } of result.items) {
-        if (typeof name !== 'string' || !name.trim()) continue;
-        const frameworks = observed.get(name) ?? new Set<string>();
-        if (typeof platform === 'string' && platform.trim()) frameworks.add(platform);
-        observed.set(name, frameworks);
+        if (typeof name !== 'string' || !name.trim() || name.trim().toLowerCase() === 'unknown') continue;
+        const harness = experimentHarness(typeof platform === 'string' ? platform : undefined);
+        observed.set(experimentAgentKey(harness, name), { name: experimentAgentName(harness, name), platform: harness });
       }
       cursor = result.nextCursor;
       if (cursor) {
@@ -119,25 +123,42 @@ export function createEvaluationRequests(transport: typeof fetch = fetch) {
     async wizardAgents(projectId: string, signal?: AbortSignal) {
       const [devices, history] = await Promise.allSettled([agents(projectId, signal), observedAgents(projectId, signal)]);
       signal?.throwIfAborted();
-      const candidateByName = new Map((devices.status === 'fulfilled' ? devices.value.agents : []).map(agent => [agent.name, agent]));
-      if (history.status === 'fulfilled') for (const [name, platforms] of history.value) {
-        const candidate = candidateByName.get(name);
-        candidateByName.set(name, {
-          name, executable: false, targets: [], ...candidate,
-          frameworks: [...new Set([...(candidate?.frameworks ?? []), ...platforms])],
-        });
+      const candidates = new Map<string, ExperimentAgent>();
+      for (const device of devices.status === 'fulfilled' ? devices.value.agents : []) {
+        const platform = experimentCandidateHarness(device);
+        const name = experimentAgentName(platform, device.name);
+        const id = experimentAgentKey(platform, name);
+        candidates.set(id, { ...device, name, platform, frameworks: platform ? [platform] : [], hasHistory: false });
+      }
+      const aliases = new Map<string, string[]>();
+      for (const [id, candidate] of candidates) {
+        if (!candidate.traceAgentName) continue;
+        const alias = experimentAgentKey(candidate.platform, candidate.traceAgentName);
+        if (alias === id) continue;
+        const owners = aliases.get(alias) ?? [];
+        owners.push(id);
+        aliases.set(alias, owners);
+      }
+      for (const [alias, ids] of aliases) {
+        const personalJiuwen = alias === experimentAgentKey('openjiuwen', 'jiuwenswarm');
+        if (ids.length === 1 && !candidates.has(alias) && !personalJiuwen) continue;
+        aliases.delete(alias);
+        for (const id of ids) {
+          const candidate = candidates.get(id)!;
+          candidates.set(id, { ...candidate, traceAgentName: undefined });
+        }
+      }
+      if (history.status === 'fulfilled') for (const [identity, { name, platform }] of history.value) {
+        const id = aliases.get(identity)?.[0] ?? identity;
+        const candidate = candidates.get(id);
+        candidates.set(id, { name, platform, executable: false, targets: [], frameworks: platform ? [platform] : [],
+          ...candidate, hasHistory: true });
       }
       const errors = [devices, history].flatMap(source => source.status === 'rejected' ? [source.reason as unknown] : []);
-      const candidates = [...candidateByName.values()].map(agent => ({
-        ...agent,
-        frameworks: agent.frameworks.filter(framework => {
-          const name = framework.trim().toLowerCase();
-          return name !== '' && name !== 'unknown';
-        }),
-      }));
-      return { agents: candidates.sort((a, b) => a.name.localeCompare(b.name)), errors };
+      return { agents: [...candidates.values()].sort((a, b) => a.name.localeCompare(b.name) ||
+        (a.platform ?? '').localeCompare(b.platform ?? '')), errors };
     },
-    async traces(projectId: string, filters: TraceFilters & { model?: string; ok?: boolean }, cursor?: string, signal?: AbortSignal) {
+    async traces(projectId: string, filters: TraceExecutionFilters & { model?: string; ok?: boolean }, cursor?: string, signal?: AbortSignal) {
       const query = traceFilterParams(filters);
       query.set('view', 'experiment');
       query.set('scope', 'main');

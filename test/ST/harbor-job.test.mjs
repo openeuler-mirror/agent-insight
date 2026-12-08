@@ -114,6 +114,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   await writeFile(join(hubSource, 'dataset.toml'), manifest.join('\n'));
   const store = join(directory, 'store');
   const cli = join(directory, 'harbor-fixture');
+  const openCode = join(directory, 'opencode-fixture');
   const runs = join(directory, 'runs');
   const release = join(directory, 'release');
   const holdMultiCaseJob = join(directory, 'hold-multiple-trials');
@@ -126,6 +127,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
     { id: 'on-demand', source: 'tasks', autoImport: false },
   ]));
   await writeFile(cli, `#!/usr/bin/env python3
+import os
 import hashlib, json, shutil, sys, time, tomllib
 from pathlib import Path
 if sys.argv[1] == '--version':
@@ -139,6 +141,8 @@ if sys.argv[1] == 'datasets':
         log.write('fixture\\n')
     exit(0)
 assert sys.argv[1] == 'run'
+assert os.environ["DEVICE_HARBOR_OPENCODE_AGENT"] == "build"
+assert json.loads(os.environ["DEVICE_HARBOR_OPENCODE_AGENT_DEFINITION"])["system"] == "Build changes"
 config = json.loads(Path(sys.argv[sys.argv.index('-c') + 1]).read_text())
 with Path(${JSON.stringify(runs)}).open('a') as stream:
     stream.write(str(len(config['tasks'])) + '\\n')
@@ -233,7 +237,7 @@ for index, item in enumerate(config['tasks']):
   const artifacts = createFilesystemArtifactStore(join(directory, 'artifacts'));
   const cappedHarbor = createHarborBenchmark(store, artifacts, 'python3', 8 * 1024 ** 2);
   await assert.rejects(cappedHarbor.bundle(context, [{ ...hubDataset.cases[0].evaluationPayload,
-    runId: 'capped-task', agent: 'opencode-v2', model: 'fixture-model' }], { concurrency: 1, timeoutSeconds: 2 }),
+    runId: 'capped-task', agent: 'opencode-v2', model: 'fixture/model' }], { concurrency: 1, timeoutSeconds: 2 }),
   error => {
     assert.equal(error.definition.code, 'HARBOR_TASK_BUNDLE_TOO_LARGE');
     assert.equal(httpStatusForError(error.definition.category), 413);
@@ -272,7 +276,8 @@ for index, item in enumerate(config['tasks']):
   const benchmark = createNativeBenchmark({ records, artifacts, importedManifests: catalog.list,
     harborExecutionLeaseMs: 1_000,
     signingKey: 'harbor-test-only-signing-key-32-bytes', harbor: createHarborBenchmark(store, artifacts), devices: {
-      async listRegistered() { return [{ id: clientId, name: 'Harbor', hostname: null, status: 'online', platforms: [{ id: 'opencode', models: ['fixture-model'] }] }]; },
+      async listRegistered() { return [{ id: clientId, name: 'Harbor', hostname: null, status: 'online', platforms: [{ id: 'opencode', models: ['fixture/model'],
+        evaluationAgents: [{ id: 'build', label: 'build', models: [] }] }] }]; },
     }, additionalEvaluation: {
       evaluators: registry,
       custom: {
@@ -392,7 +397,15 @@ for index, item in enumerate(config['tasks']):
   const state = join(directory, 'client');
   const spool = await openBenchmarkSpool(state, benchmarkSpoolScope(config));
   const commandSpool = await openDeviceCommandSpool(state, 'commands');
-  const runnerConfig = { binary: cli, cache: join(directory, 'cache'), captureKey: 'fixture-project-capture-key' };
+  await writeFile(openCode, `#!${process.execPath}
+const command = process.argv[4];
+if (command === 'agent.list') console.log(JSON.stringify([{ id: 'build', mode: 'primary', system: 'Build changes' }]));
+else if (command === 'model.list') console.log(JSON.stringify([
+  { enabled: true, providerID: 'fixture', id: 'model', package: '@opencode/ai/providers/fixture', settings: { apiKey: 'fixture' } },
+]));
+else process.exitCode = 1;
+`, { mode: 0o700 });
+  const runnerConfig = { binary: cli, openCode, cache: join(directory, 'cache'), captureKey: 'fixture-project-capture-key' };
   const run = await createHarborJobRunner(runnerConfig, config);
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), token, config.projectId,
     [{ type: 'benchmark.execute', version: '1', inventory: { harborJob: true } }]);
@@ -438,7 +451,7 @@ for index, item in enumerate(config['tasks']):
   const oldTraceId = '1'.repeat(32);
   const historical = { id: historicalId, name: 'Historical Benchmark', state: 'done', runId: 'old-run',
     createdAt: '2026-01-01T00:00:00.000Z', datasetId: hubDataset.id, datasetName: hubDataset.name,
-    hub: 'example/fixture@v1', platform: 'opencode', agent: 'build', model: 'fixture-model', timeoutSeconds: 2, concurrency: 1, clientId,
+    hub: 'example/fixture@v1', platform: 'opencode', agent: 'build', model: 'fixture/model', timeoutSeconds: 2, concurrency: 1, clientId,
     cases: [{ id: 'legacy-case', input: 'fixture-b', taskId: hubDataset.cases[0].externalCaseId,
       datasetVersion: hubDataset.cases[0].evaluationPayload.datasetVersion, runId: 'old-trial', evaluationId: 'old-score',
       score: 100, verdict: 'pass', traceId: 'jiuwen-' + oldTraceId }] };
@@ -485,7 +498,7 @@ for index, item in enumerate(config['tasks']):
   let retriedCase;
   let sourceExperimentId;
   for (const count of [1, 2]) {
-    const selection = { clientId, platform: 'opencode', agent: 'opencode', model: 'fixture-model', timeoutSeconds: 2,
+    const selection = { clientId, platform: 'opencode', agent: 'build', model: 'fixture/model', timeoutSeconds: 2,
       concurrency: 2, caseIds: asset.cases.slice(0, count).map(row => row.id) };
     const prep = await benchmark.prepare(context, { ...selection, requestId: 'prep-' + count, datasetId: asset.id, mode: 'trigger' });
     assert.equal(prep.state, 'ready');
@@ -518,6 +531,7 @@ for index, item in enumerate(config['tasks']):
     assert.equal(command.version, '1');
     assert.equal(command.input.kind, 'harbor-job');
     assert.equal(command.input.jobId, job.id);
+    assert.deepEqual(command.input.selection, { platform: 'opencode', agent: 'build', model: 'fixture/model' });
     assert.equal(command.input.runIds.length, count);
     if (count === 2) {
       assert.equal(first.cases.find(row => row.outcome === 'pass').trialStarted, true);
@@ -683,7 +697,7 @@ for index, item in enumerate(config['tasks']):
   assert.equal((await benchmark.dataset(context)).cases.length, 2);
 
   await writeFile(holdMultiCaseJob, 'hold');
-  const selection = { clientId, platform: 'opencode', agent: 'opencode', model: 'fixture-model',
+  const selection = { clientId, platform: 'opencode', agent: 'build', model: 'fixture/model',
     timeoutSeconds: 12, concurrency: 2, caseIds: asset.cases.map(row => row.id) };
   const prep = await benchmark.prepare(context, { ...selection, requestId: 'prepare-removal', datasetId: asset.id, mode: 'trigger' });
   const active = await benchmark.create(context, { name: 'Stop and delete one Case', plan: {

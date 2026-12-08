@@ -476,8 +476,18 @@ async function resolveJiuwenTrace(context: WorkspaceContext, reference: { sessio
   }
   if (matches.size === 1) return [...matches][0];
 }
+const listExperimentTargets = createExperimentDeviceTargets(deviceLifecycle, fixedDeviceCredentials && {
+  clientId: fixedDeviceCredentials.clientId, canUse: context => projectAdmin(context.principalId),
+});
 const registeredDevice = createDeviceEvaluation({ artifacts, commands: registeredCommands, observation: service,
   traceOwner: deviceTraceOwner,
+  async validateTarget(context, runId, selection) {
+    const owner = await deviceTraceOwner(context, runId);
+    const { agents } = await listExperimentTargets({ ...context, principalId: owner ?? context.principalId });
+    return agents.some(entry => entry.targets.some(target => target.clientId === selection.clientId &&
+      target.platform === selection.platform && target.agent === selection.agent && target.supportsGenericTrace &&
+      (!selection.model || target.models.some(model => model.id === selection.model))));
+  },
   async resolveNativeTrace(context, reference, enterprise) {
     const traceId = await resolveJiuwenTrace(context, reference, enterprise);
     if (!traceId) return;
@@ -513,9 +523,7 @@ const experiments = createExperimentService({
   agentVersions: agentEvaluationVersions,
   scoreWatchCase: experimentWatch.scoreFrozenCase,
   comparisonTraces: (context, page) => service.listIndexedTraceDetails(context, page),
-  listDeviceExecutionTargets: createExperimentDeviceTargets(deviceLifecycle, fixedDeviceCredentials && {
-    clientId: fixedDeviceCredentials.clientId, canUse: context => projectAdmin(context.principalId),
-  }),
+  listDeviceExecutionTargets: listExperimentTargets,
 });
 const maxEvaluationBodyBytes = positiveInt('EVALUATION_MAX_BODY_BYTES', 4 * 1024 ** 2, 1024, 64 * 1024 ** 2);
 const datasetGenerationController = datasetGeneration

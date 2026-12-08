@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -82,7 +83,8 @@ def stage_trace(case, trial, directory):
                 trajectory = Path(staging) / "trajectory.json"
                 trajectory.write_text(json.dumps(read_trace(source), ensure_ascii=False), encoding="utf-8")
                 execution = json.loads((trial / "result.json").read_text(encoding="utf-8")).get("agent_execution")
-                convert(trajectory, target, "harbor:" + run_id, execution)
+                selected = os.environ.get("DEVICE_HARBOR_OPENCODE_AGENT") if agent == "opencode-v2" else None
+                convert(trajectory, target, "harbor:" + run_id, execution, opencode_agent=selected)
                 request = ExportTraceServiceRequest.FromString(target.read_bytes())
                 ids = {span.trace_id.hex() for resource in request.resource_spans for scope in resource.scope_spans for span in scope.spans}
                 if len(ids) != 1:

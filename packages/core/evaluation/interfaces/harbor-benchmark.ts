@@ -1,3 +1,4 @@
+import { isEnterpriseEvaluationAgent } from '../../foundation/device-protocol/evaluation-execution';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { BenchmarkManifest, BenchmarkSelection } from './benchmark-service';
@@ -26,6 +27,14 @@ export interface HarborBenchmark {
 }
 
 export const harborTrialArtifactName = 'harbor-trial.json';
+
+export function harborAdapterAgent(platform: string, agent: string) {
+  if (agent === 'opencode' || (platform === 'opencode' && !agent.startsWith('opencode-host.'))) return 'opencode-v2';
+  if ((platform === 'openjiuwen' || platform === 'jiuwenswarm' || platform === 'jiuwen') && isEnterpriseEvaluationAgent(agent)) {
+    return 'jiuwenswarm-enterprise';
+  }
+  return agent;
+}
 
 export function harborTaskSnapshot(value: BenchmarkManifest['cases'][number]['evaluationPayload']): HarborTaskSnapshot | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;

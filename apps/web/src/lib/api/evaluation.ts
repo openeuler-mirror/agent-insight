@@ -1,3 +1,4 @@
+import type { ExperimentTraceAgent } from '../experiment-agent-choices';
 import { createUiError } from '../../i18n/client-message';
 import { ApiRequestError } from '../errors/api-request';
 import type { ApiError } from '../errors/api-request';
@@ -96,8 +97,8 @@ type ExperimentExecutionPlan = { dataset: ExperimentDatasetRef; executionTarget:
 export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
   | ({ mode: 'score_only'; evidence: ExperimentEvidence[] } & (
       { dataset?: ExperimentDatasetRef; watch?: never; comparison?: never; comparisonPairs?: never }
-      | { dataset?: never; watch: { agentName: string }; comparison?: never; comparisonPairs?: never }
-      | { dataset?: ExperimentDatasetRef; watch?: never; comparison: { agentName: string; modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
+      | { dataset?: never; watch: ExperimentTraceAgent; comparison?: never; comparisonPairs?: never }
+      | { dataset?: ExperimentDatasetRef; watch?: never; comparison: ExperimentTraceAgent & { modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
     ))
   | (ExperimentExecutionPlan & { mode: 'execute_then_score' })
   | (ExperimentExecutionPlan & { mode: 'device_execute_then_score'; deviceSelection: DeviceSelection; agentVersion?: AgentEvaluationVersionRef })

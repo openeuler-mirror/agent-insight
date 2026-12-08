@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
-import { resolveHarborOpenCodeModel } from '../../../../apps/client/src/capabilities/execution/device-platforms';
+import { detectDevicePlatforms, resolveHarborOpenCodeModel, resolveOpenCodeAgent } from '../../../../apps/client/src/capabilities/execution/device-platforms';
 import { deviceInstallOrigin } from '../../../../apps/client/src/install/device-client-files';
 
 const build = resolve('deploy/collectors/build-device-client.mjs');
@@ -66,6 +66,13 @@ test('reads the active OpenCode provider key from both credential export formats
       console.log(JSON.stringify({ data: providers.map(providerID => ({
         enabled: true, providerID, id: 'test-model', package: '@opencode/ai/providers/test',
       })) }));
+    } else if (command === 'api' && action === 'agent.list') {
+      console.log(JSON.stringify({ data: [
+        { id: 'build', mode: 'primary', system: 'Build changes' },
+        { id: 'plan', mode: 'primary', system: 'Plan changes' },
+        { id: 'disabled', mode: 'primary', disabled: true }, { id: 'hidden', mode: 'primary', hidden: true },
+        { id: 'subagent', mode: 'subagent' },
+      ] }));
     } else if (command === 'api' && action === 'provider.list') {
       console.log(JSON.stringify({ data: providers.map(id => ({ id, integrationID: id })) }));
     } else if (command === 'auth' && action === 'export') {
@@ -82,6 +89,10 @@ test('reads the active OpenCode provider key from both credential export formats
     } else process.exitCode = 1;
   `, { mode: 0o700 });
   const signal = AbortSignal.timeout(10_000);
+  const platforms = await detectDevicePlatforms(binary, 'current/test-model');
+  assert.deepEqual(platforms.find(row => row.id === 'opencode')?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  await assert.rejects(resolveOpenCodeAgent(binary, 'hidden', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
   for (const provider of ['current', 'legacy']) {
     const model = provider + '/test-model';
     const settings = await resolveHarborOpenCodeModel(binary, model, signal);
@@ -300,7 +311,13 @@ test('the standalone worker outside the repository detects platforms and Harbor 
     writeFile(join(binaries, 'docker'), fixture("if (process.argv[2] === 'info') console.log('27.5.1');"), { mode: 0o700 }),
     writeFile(join(binaries, 'uv'), fixture("if (process.argv[2] === '--version') console.log('uv 0.9.0'); else process.exitCode = 1;"), { mode: 0o700 }),
     writeFile(join(binaries, 'opencode'), fixture(`
-      if (process.argv.slice(2).join(' ') !== '--standalone api model.list') process.exit(1);
+      const command = process.argv.slice(2).join(' ');
+      if (command === '--standalone api agent.list') {
+        console.log(JSON.stringify([{ id: 'build', mode: 'primary' }, { id: 'plan', mode: 'primary' },
+          { id: 'hidden', mode: 'primary', hidden: true }]));
+        process.exit(0);
+      }
+      if (command !== '--standalone api model.list') process.exit(1);
       const provider = '@opencode/ai/providers/local';
       console.log(JSON.stringify({ data: [
         { enabled: true, providerID: 'local', id: 'opencode', package: provider },
@@ -351,10 +368,11 @@ test('the standalone worker outside the repository detects platforms and Harbor 
     data: { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] } }));
   const inventory = await next();
   assert.equal(inventory.operation, 'device.capabilities');
-  assert.deepEqual(inventory.payload.platforms, [{ id: 'opencode', models: ['local/opencode'] },
+  assert.deepEqual(inventory.payload.platforms, [{ id: 'opencode', models: ['local/opencode'],
+    evaluationAgents: [{ id: 'build', label: 'build', models: [] }, { id: 'plan', label: 'plan', models: [] }] },
     { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'] },
     { id: 'openjiuwen', models: ['local-jiuwen'], benchmarkAgents: [{ id: 'jiuwenswarm', models: ['local-jiuwen'] }],
-      evaluationAgents: [{ id: 'jiuwenswarm', label: 'JiuwenSwarm', models: ['local-jiuwen'] }] }]);
+      evaluationAgents: [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: ['local-jiuwen'] }] }]);
   socket.send(JSON.stringify({ type: 'RECEIPT', requestId: inventory.requestId, data: { acceptedRevision: inventory.payload.revision } }));
   while (await stat(readyFile).then(() => false, () => true)) await delay(20, undefined, { signal });
   await frames.return?.();

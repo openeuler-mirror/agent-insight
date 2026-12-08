@@ -785,16 +785,30 @@
               "type": "string"
             }
           },
-          "evaluationAgents": {
-            "description": "客户端确认能执行普通 Trace 评测的 xiaoO 和 JiuwenSwarm Agent。",
+          "benchmarkAgents": {
+            "description": "已探测的 Benchmark Agent 与可用模型。设备的作答能力由 Benchmark Worker 另行确认。",
             "type": "array",
-            "maxItems": 2,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "required": ["id", "models"],
+              "properties": {
+                "id": { "type": "string", "maxLength": 128 },
+                "models": { "type": "array", "maxItems": 256, "items": { "type": "string" } }
+              }
+            }
+          },
+          "evaluationAgents": {
+            "description": "客户端探测后确认支持执行与 Trace 回传的 Agent。OpenCode 上报可见主 Agent，JiuwenSwarm 企业版上报实际 Agent ID。",
+            "type": "array",
+            "maxItems": 64,
             "items": {
               "type": "object",
               "required": ["id", "label", "models"],
               "properties": {
-                "id": { "type": "string", "enum": ["xiaoo", "jiuwenswarm", "jiuwenswarm-enterprise"] },
+                "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,113}$" },
                 "label": { "type": "string", "maxLength": 256 },
+                "traceAgentName": { "type": "string", "maxLength": 128 },
                 "models": { "type": "array", "maxItems": 256, "items": { "type": "string" } }
               }
             }

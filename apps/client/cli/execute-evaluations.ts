@@ -5,7 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/native-opencode-evaluation';
-import { nativeDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { isEnterpriseEvaluationAgent, nativeDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
@@ -14,7 +14,7 @@ import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkComma
 import { createHarborJobRunner } from '../src/capabilities/execution/harbor-job';
 import { harborJobScript } from '../src/capabilities/execution/harbor-assets';
 import { detectHarborRuntime } from '../src/capabilities/execution/harbor-runtime';
-import { detectDevicePlatforms, resolveHarborOpenCodeModel } from '../src/capabilities/execution/device-platforms';
+import { detectDevicePlatforms, resolveHarborOpenCodeModel, resolveOpenCodeAgent } from '../src/capabilities/execution/device-platforms';
 import { findExecutable, probeCommand } from '../src/capabilities/execution/environment-probe';
 import type { HarborPreparationInput, HarborPreparationResult } from '../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { startDeviceControl } from '../src/bootstrap/device-control';
@@ -84,26 +84,31 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   const legacyRuntime = resolve(process.env.AGENT_INSIGHT_HOME || resolve(homedir(), '.agent-insight'), 'client', 'benchmark-runtime');
   const script = process.env.DEVICE_HARBOR_JOB_SCRIPT ?? await harborJobScript(directory).catch(() => undefined);
   const inventory = process.env.DEVICE_CLIENT_PLATFORM_INVENTORY;
-  const [prepare, platforms, xiaoOBinary] = await Promise.all([
+  const [prepare, xiaoOBinary] = await Promise.all([
     script && detectHarborRuntime(resolve(directory, 'benchmark-runtime'), legacyRuntime, process.env.DEVICE_HARBOR_PYTHON),
-    inventory ? readPlatformInventory(inventory) : detectDevicePlatforms(binary, model, script),
     inventory ? undefined : xiaoOTraceExecutable(),
   ]);
   const xiaoO = xiaoOBinary ? createNativeXiaoOEvaluationRuntime(xiaoOBinary) : undefined;
   const jiuwen = createNativeJiuwenEvaluationRuntime(script);
-  for (const platform of platforms) {
-    if (platform.id === 'xiaoo' && xiaoO) {
-      platform.evaluationAgents = [{ id: 'xiaoo', label: 'xiaoO', models: (platform.models ?? []).slice(0, 256) }];
+  async function discoverPlatforms() {
+    if (inventory) return readPlatformInventory(inventory);
+    const discovered = await detectDevicePlatforms(binary, model, script);
+    for (const platform of discovered) {
+      if (platform.id === 'xiaoo' && xiaoO) {
+        platform.evaluationAgents = [{ id: 'xiaoo', label: 'defaultagent', models: (platform.models ?? []).slice(0, 256) }];
+      }
     }
-    if (platform.id === 'openjiuwen' && platform.benchmarkAgents?.length) {
-      platform.evaluationAgents = platform.benchmarkAgents.map(agent => ({ ...agent, models: agent.models.slice(0, 256),
-        label: agent.id === 'jiuwenswarm-enterprise' ? 'JiuwenSwarm Enterprise' : 'JiuwenSwarm' }));
-    }
+    return discovered;
   }
-  if (platforms.some(platform => platform.evaluationAgents?.length)) handlers.push(createEvaluationCommandHandler({
-    execute(input, signal) {
+  const platforms = await discoverPlatforms();
+  if (runtime || xiaoO || script) handlers.push(createEvaluationCommandHandler({
+    async execute(input, signal) {
       if (input.runtime?.platform === 'openjiuwen') return jiuwen.execute(input, signal);
       if (input.runtime?.platform === 'xiaoo' && xiaoO) return xiaoO.execute(input, signal);
+      if (input.runtime?.platform === 'opencode' && runtime) {
+        await resolveOpenCodeAgent(binary, input.runtime.agent, signal ?? new AbortController().signal);
+        return runtime.execute(input, signal);
+      }
       throw new Error('DEVICE_EVALUATION_RUNTIME_UNAVAILABLE');
     },
   }, config, nativeDeviceEvaluationVersion));
@@ -130,13 +135,22 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     try {
       const detected = await detectDevicePlatforms(binary, model, script);
       const platform = detected.find(item => item.id === input.platform);
-      const models = input.platform === 'openjiuwen' ? platform?.benchmarkAgents?.find(item => item.id === input.agent)?.models
-        : input.agent === input.platform ? platform?.models : undefined;
-      const adapter = adapters[input.agent];
+      const openCode = input.platform === 'opencode';
+      const enterprise = input.platform === 'openjiuwen' && isEnterpriseEvaluationAgent(input.agent);
+      const kind = openCode ? 'opencode' : enterprise ? 'jiuwenswarm-enterprise' : input.agent;
+      const models = input.platform === 'openjiuwen'
+        ? platform?.benchmarkAgents?.find(item => item.id === input.agent ||
+          input.agent === 'jiuwenswarm-enterprise' && item.id === process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT)?.models
+        : openCode || input.agent === input.platform ? platform?.models : undefined;
+      const adapter = adapters[kind];
       if (!adapter || !models?.includes(input.model)) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' };
-      if (input.agent === 'opencode') await resolveHarborOpenCodeModel(binary, input.model, signal);
+      if (openCode) {
+        if (input.agent !== 'opencode') await resolveOpenCodeAgent(binary, input.agent, signal);
+        await resolveHarborOpenCodeModel(binary, input.model, signal);
+      }
       const runtime = await prepare(signal);
-      const checked = await probeCommand(runtime.python, [script, 'check-agent', input.agent, '--', input.model], { signal, timeout: 20_000 });
+      const checked = await probeCommand(runtime.python, [script, 'check-agent', kind, '--', input.model], { signal, timeout: 20_000,
+        ...(enterprise && input.agent !== kind && { env: { ...process.env, INSIGHT_HARBOR_ENTERPRISE_AGENT: input.agent } }) });
       if (!checked) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE' };
       const schema = await probeCommand(runtime.binary, ['agent', 'schema', adapter, '--json'], {
         signal, timeout: 10_000, env: { ...process.env, PYTHONPATH: dirname(script), LITELLM_LOCAL_MODEL_COST_MAP: 'True' },
@@ -144,15 +158,16 @@ async function openWorker(config: { url: string; token: string; projectId: strin
       return { kind: 'harbor-prepare', ...(!schema && { issue: 'DEVICE_HARBOR_ADAPTER_UNAVAILABLE' }) };
     } catch (error) {
       signal.throwIfAborted();
-      return { kind: 'harbor-prepare', issue: error instanceof Error && /^DEVICE_HARBOR_[A-Z0-9_]+$/.test(error.message)
-        ? error.message : 'DEVICE_HARBOR_PREPARATION_FAILED' };
+      const code = error instanceof Error ? error.message : '';
+      return { kind: 'harbor-prepare', issue: code === 'DEVICE_OPENCODE_AGENT_UNAVAILABLE' ? 'DEVICE_HARBOR_OPENCODE_AGENT_UNAVAILABLE'
+        : /^DEVICE_HARBOR_[A-Z0-9_]+$/.test(code) ? code : 'DEVICE_HARBOR_PREPARATION_FAILED' };
     }
   } : undefined;
   if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor, checkHarbor || undefined));
   const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : { work: channel.waitForDisconnect };
   const startControl = async (signal: AbortSignal) => {
     control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,
-      configDirectory: process.env.DEVICE_RAS_CONFIG_DIRECTORY, platforms, signal,
+      configDirectory: process.env.DEVICE_RAS_CONFIG_DIRECTORY, platforms, discoverPlatforms, signal,
       agentVersion: process.env.DEVICE_CLIENT_AGENT_VERSION,
       readiness: readyPath && startId ? { path: readyPath, startId } : undefined,
       onError: error => process.stderr.write(errorCode(error) + '\n') });

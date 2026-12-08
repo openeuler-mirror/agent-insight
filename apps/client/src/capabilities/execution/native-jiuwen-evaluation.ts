@@ -1,3 +1,4 @@
+import { isEnterpriseEvaluationAgent } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -91,11 +92,12 @@ export function createNativeJiuwenEvaluationRuntime(harborScript?: string) {
     async execute(input: DeviceEvaluationInput, signal?: AbortSignal) {
       const deadline = AbortSignal.timeout(input.timeoutMs);
       const active = signal ? AbortSignal.any([deadline, signal]) : deadline;
-      const enterprise = input.runtime?.agent === 'jiuwenswarm-enterprise';
+      const agent = input.runtime?.agent ?? '';
+      const enterprise = isEnterpriseEvaluationAgent(agent);
       try {
         let destination: Destination;
         if (enterprise) {
-          const id = process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT;
+          const id = agent === 'jiuwenswarm-enterprise' ? process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT : agent;
           if (!id || !harborScript) throw failed();
           const { enterpriseWs } = createRequire(harborScript)(join(dirname(harborScript), 'enterprise-control.cjs')) as {
             enterpriseWs: { resolve(id: string): Promise<Destination> };

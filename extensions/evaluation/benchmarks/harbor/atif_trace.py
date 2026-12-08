@@ -68,7 +68,7 @@ def link_opencode_tools(trajectory, spans):
                 tool.parent_span_id = model_id
 
 
-def convert(source, destination, session_id, execution=None):
+def convert(source, destination, session_id, execution=None, *, opencode_agent=None):
     with source.open(encoding="utf-8") as stream:
         trajectory = json.load(stream)
     if not isinstance(trajectory, dict) or not trajectory.get("steps"):
@@ -89,6 +89,15 @@ def convert(source, destination, session_id, execution=None):
             if not span.parent_span_id:
                 span.start_time_unix_nano = unix_nanos(start)
                 span.end_time_unix_nano = unix_nanos(end)
+                if opencode_agent:
+                    # ATIF records the harness name from the adapter. Preserve the actual CLI Agent in the Trace index.
+                    labels = {"agent.name": opencode_agent, "framework": "opencode"}
+                    for key, value in labels.items():
+                        attribute = next((item for item in span.attributes if item.key == key), None)
+                        if attribute is None:
+                            attribute = span.attributes.add()
+                            attribute.key = key
+                        attribute.value.string_value = value
                 terminal = span.attributes.add()
                 terminal.key = "agent.insight.trace.completed"
                 terminal.value.bool_value = True

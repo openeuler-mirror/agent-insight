@@ -337,8 +337,10 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const missingCapabilities = device.status !== 'online' || !workers.has(device.id) ? [isHarbor ? 'harbor-job' : 'benchmark-worker'] : [];
       const unavailableReasons = availableEvaluator ? [] : ['BENCHMARK_EVALUATOR_UNAVAILABLE'];
       const ready = missingCapabilities.length === 0 && unavailableReasons.length === 0;
-      const agentModels = isHarbor && platform.benchmarkAgents
-        ? Object.fromEntries(platform.benchmarkAgents.map(agent => [agent.id, agent.models])) : undefined;
+      const reportedAgents = platform.id === 'opencode' && platform.evaluationAgents !== undefined
+        ? platform.evaluationAgents.map(agent => ({ id: agent.id, models: platform.models ?? [] })) : platform.benchmarkAgents;
+      const agentModels = isHarbor && reportedAgents
+        ? Object.fromEntries(reportedAgents.map(agent => [agent.id, agent.models])) : undefined;
       const agents = agentModels ? Object.keys(agentModels) : isHarbor && platform.id === 'openjiuwen' ? ['jiuwenswarm', 'jiuwenswarm-enterprise'] : [platform.id];
       return { clientId: device.id, name: device.name, hostname: device.hostname, platform: platform.id,
         agents, models: platform.models ?? [], ...(agentModels && { agentModels }), ready, canPrepare: ready,

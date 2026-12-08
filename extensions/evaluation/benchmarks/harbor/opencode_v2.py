@@ -75,7 +75,14 @@ class OpenCodeV2(OpenCode):
         skills = self._build_register_skills_command()
         if skills:
             await self.exec_as_agent(environment, command=skills, env=env)
-        await self._run_cli(environment, instruction, model, env)
+        agent = os.environ.get("DEVICE_HARBOR_OPENCODE_AGENT")
+        if agent:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,113}", agent):
+                raise ValueError("Invalid OpenCode Agent selector")
+            config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            config["agents"] = {agent: json.loads(os.environ["DEVICE_HARBOR_OPENCODE_AGENT_DEFINITION"])}
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+        await self._run_cli(environment, instruction, model, env, agent=agent)
 
     async def _run_cli(self, environment, instruction, model, env, agent=None, prefix=""):
         output = self.environment_logs_dir / self._OUTPUT_FILENAME

@@ -1202,7 +1202,7 @@
             "description": "省略时返回默认执行端。agents 返回调用者有权使用的设备、支持的 Agent 和设备上报的模型。历史 Trace 数量在可用时返回。"
           }
         ],
-        "x-native-scope": "普通 Trace 执行当前支持配置了客户端执行器的 OpenCode 设备。"
+        "x-native-scope": "普通 Trace 执行支持已上报可执行 Agent 的 OpenCode、xiaoO 和 JiuwenSwarm 客户端。"
       }
     }
   },
@@ -1650,7 +1650,9 @@
                 "description": "选择一个 Agent，可从零条 Trace 启动。仅监听当前调用者的新完成主 Trace。不能与评测集或模型对比一起使用。",
                 "required": ["agentName"],
                 "properties": {
-                  "agentName": { "type": "string", "minLength": 1, "maxLength": 128 }
+                  "agentName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "agentHarness": { "type": "string", "maxLength": 128 },
+                  "traceAgentName": { "type": "string", "maxLength": 128 }
                 }
               },
               "comparison": {
@@ -1659,6 +1661,8 @@
                 "required": ["agentName", "modelA", "modelB"],
                 "properties": {
                   "agentName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "agentHarness": { "type": "string", "maxLength": 128 },
+                  "traceAgentName": { "type": "string", "maxLength": 128 },
                   "modelA": { "type": "string", "minLength": 1, "maxLength": 256 },
                   "modelB": { "type": "string", "minLength": 1, "maxLength": 256 }
                 }
@@ -2234,6 +2238,8 @@
                   "minLength": 1,
                   "maxLength": 256
                 },
+                "platform": { "type": "string", "description": "与 name 共同标识评测 Agent。" },
+                "traceAgentName": { "type": "string", "description": "目录上报的历史 Trace 名称，适用于具有稳定 ID 的 Agent。" },
                 "label": {
                   "type": "string"
                 },

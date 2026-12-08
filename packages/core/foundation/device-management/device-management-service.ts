@@ -12,7 +12,7 @@ export interface PlatformClient {
   lastSeenAt: string;
   agentVersion?: string;
   platforms: { id: RasPlatform; version?: string; models?: string[]; benchmarkAgents?: { id: string; models: string[] }[];
-    evaluationAgents?: { id: string; label: string; models: string[] }[] }[];
+    evaluationAgents?: { id: string; label: string; models: string[]; traceAgentName?: string }[] }[];
 }
 
 export interface PlatformClientQuery {

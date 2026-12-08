@@ -4,7 +4,7 @@ import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client
 import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
 import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
 import { evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
-import { experimentAgentChoices } from '../../../../../apps/web/src/lib/experiment-agent-choices';
+import { experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
 import { harborCaseCanRerun, harborCaseScores, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
@@ -33,19 +33,36 @@ test('shares Agent labels while enforcing dataset compatibility and deduplicatin
     { name: 'other', frameworks: [], executable: true, targets: [{ ...device, agent: 'other' }] },
   ];
   const target: BenchmarkTarget = { clientId: 'host', name: 'host', hostname: null, platform: 'openjiuwen',
-    agents: ['jiuwenswarm', 'xiaoo'], models: [], ready: false, canPrepare: true, unavailableReasons: [],
+    agents: ['jiuwenswarm', 'other', 'build'], models: [], ready: false, canPrepare: true, unavailableReasons: [],
     missingCapabilities: [], parameterDefinitions: [] };
   const normal = experimentAgentChoices(agents, false);
   const loading = experimentAgentChoices(agents, true);
   const compatible = experimentAgentChoices(agents, true, [target, target]);
   assert.deepEqual(loading.map(item => [item.status, item.disabled]), Array.from({ length: 3 }, () => ['checking', true]));
-  assert.deepEqual(compatible.find(item => item.id === 'jiuwenswarm'), normal.find(item => item.id === 'jiuwenswarm'));
-  assert.deepEqual(compatible.map(item => [item.id, item.count, item.status, item.disabled]), [
-    ['history', 0, 'historyOnly', true], ['jiuwenswarm', 1, 'executable', false],
-    ['other', 0, 'unavailable', true], ['xiaoo', 1, 'executable', false],
+  assert.deepEqual(compatible.find(item => item.name === 'jiuwenswarm'), normal.find(item => item.name === 'jiuwenswarm'));
+  assert.deepEqual(compatible.map(item => [item.name, item.count, item.status, item.disabled]), [
+    ['build', 1, 'executable', false], ['history', 0, 'historyOnly', true], ['jiuwenswarm', 1, 'executable', false],
+    ['other', 1, 'executable', false],
   ]);
-  assert.equal(experimentAgentChoices(agents, false, [target]).find(item => item.id === 'history')?.disabled, false);
-  assert.equal(experimentAgentChoices(agents, true, [{ ...target, canPrepare: false }]).find(item => item.id === 'xiaoo')?.disabled, true);
+  assert.equal(experimentAgentChoices(agents, false, [target]).find(item => item.name === 'history')?.disabled, false);
+  assert.equal(experimentAgentChoices(agents, true, [{ ...target, canPrepare: false }]).find(item => item.name === 'build')?.disabled, true);
+});
+
+test('keeps the same Agent identity in either selection order and scopes namesakes by harness', () => {
+  const running = (platform: string) => ({ name: 'build', platform, frameworks: [platform], executable: true,
+    targets: [{ clientId: platform, platform, agent: 'build', targetKey: 'registered-device', models: [], supportsGenericTrace: true }] });
+  const agents = [running('opencode'), running('xiaoo')];
+  const target: BenchmarkTarget = { clientId: 'opencode', name: 'host', hostname: null, platform: 'opencode',
+    agents: ['build'], models: [], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] };
+  const identity = experimentAgentKey('opencode', 'build');
+  const firstAgent = matchExperimentAgent(experimentAgentChoices(agents, false), 'build', 'opencode');
+  const firstDataset = matchExperimentAgent(experimentAgentChoices(agents, true, [target]), 'build', 'opencode');
+  assert.equal(firstAgent?.id, identity);
+  assert.deepEqual(firstDataset, firstAgent);
+  assert.equal(matchExperimentAgent(experimentAgentChoices(agents, true, [target]), 'build', 'xiaoo')?.disabled, true);
+  assert.equal(matchExperimentAgent(experimentAgentChoices(agents, false), 'build'), undefined);
+  assert.deepEqual(experimentTraceFilters({ agentName: 'xiaoo', agentHarness: 'xiaoo' }),
+    { agentNames: ['xiaoo', 'defaultagent', 'xiaoO'], agentHarnesses: ['xiaoo'] });
 });
 
 test('keeps execution implementation terms out of evaluation metadata and error text', () => {

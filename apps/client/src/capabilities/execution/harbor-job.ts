@@ -1,3 +1,4 @@
+import { isEnterpriseEvaluationAgent } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
@@ -17,7 +18,7 @@ import { deviceSearchPath } from './environment-probe';
 import { harborJobScript } from './harbor-assets';
 import { openHarborTraceDelivery, uploadHarborTrace, type HarborTraceFile } from './harbor-trace-delivery';
 import { checkHarborVersion, type HarborRuntime } from './harbor-runtime';
-import { resolveHarborOpenCodeModel } from './device-platforms';
+import { resolveHarborOpenCodeModel, resolveOpenCodeAgent } from './device-platforms';
 
 const exists = (path: string) => access(path).then(() => true, (error: NodeJS.ErrnoException) => {
   if (error.code === 'ENOENT') return false;
@@ -77,7 +78,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
   }
 
   function start({ python, binary }: HarborRuntime, workspace: string, archive: string, signal: AbortSignal,
-    model?: Awaited<ReturnType<typeof resolveHarborOpenCodeModel>>) {
+    model: Awaited<ReturnType<typeof resolveHarborOpenCodeModel>>, selection: HarborJobInput['selection'], definition?: string) {
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       /^(?:HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XIAOO_CONFIG|JIUWENSWARM_DATA_DIR|EXTENSION_DIRS|TMPDIR|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|HARBOR_[A-Z0-9_]+|OPENAI_[A-Z0-9_]+|ANTHROPIC_[A-Z0-9_]+|DEVICE_HARBOR_(?:OPENCODE_CONFIG|XIAOO_CONFIG|MIRRORS)|INSIGHT_HARBOR_[A-Z0-9_]+|AGENT_INSIGHT_(?:HOME|HARBOR_ENTERPRISE_CONFIG|JIUWEN_[A-Z0-9_]+))$/.test(name)));
     env.PATH = deviceSearchPath();
@@ -86,6 +87,13 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       env.INSIGHT_HARBOR_MODEL_CONFIG = model.config;
       env.INSIGHT_HARBOR_MODEL_API_KEY = model.apiKey;
       env.INSIGHT_HARBOR_MODEL_BASE_URL = model.baseURL;
+    }
+    if (definition && selection) {
+      env.DEVICE_HARBOR_OPENCODE_AGENT = selection.agent;
+      env.DEVICE_HARBOR_OPENCODE_AGENT_DEFINITION = definition;
+    }
+    if (selection?.platform === 'openjiuwen' && selection.agent !== 'jiuwenswarm-enterprise' && isEnterpriseEvaluationAgent(selection.agent)) {
+      env.INSIGHT_HARBOR_ENTERPRISE_AGENT = selection.agent;
     }
     if (captureKey) env.DEVICE_HARBOR_TRACE = '1';
     const apiKeyName = env.HARBOR_MODEL_API_KEY_NAME;
@@ -183,7 +191,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       const error = typeof packet.error === 'string'
         ? { code: 'HARBOR_TRIAL_FAILED', message: 'The Harbor Trial did not produce a valid result. See the submitted Trial packet.' } : undefined;
       const reference = packet.enterpriseTrace;
-      const trace = reference ? undefined : job.selection?.agent === 'jiuwenswarm-enterprise'
+      const trace = reference ? undefined : (job.selection && job.selection.platform !== 'opencode' && isEnterpriseEvaluationAgent(job.selection.agent))
         ? 'missing_trace' : await traceReceipt(job, workspace, runId, signal);
       const runFacts: BenchmarkExecutionCompletion['runFacts'] = reference
         ? { jiuwenSessionId: reference.sessionId, jiuwenRequestId: reference.requestId }
@@ -231,14 +239,21 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       if (!await exists(started)) {
         let runtime: HarborRuntime;
         let model: Awaited<ReturnType<typeof resolveHarborOpenCodeModel>>;
+        let definition: string | undefined;
         try {
           runtime = await prepare(signal);
-          if (configuration.openCode && job.selection?.agent === 'opencode') {
-            model = await resolveHarborOpenCodeModel(configuration.openCode, job.selection.model, signal);
+          const selection = job.selection;
+          if (selection && (selection.platform === 'opencode' || selection.agent === 'opencode')) {
+            if (selection.agent !== 'opencode' && !selection.agent.startsWith('opencode-host.')) {
+              definition = await resolveOpenCodeAgent(configuration.openCode, selection.agent, signal);
+            }
+            if (configuration.openCode && !selection.agent.startsWith('opencode-host.')) {
+              model = await resolveHarborOpenCodeModel(configuration.openCode, selection.model, signal);
+            }
           }
         } catch (error) {
           signal.throwIfAborted();
-          const code = error instanceof Error && /^DEVICE_HARBOR_[A-Z0-9_]+$/.test(error.message)
+          const code = error instanceof Error && /^(?:DEVICE_HARBOR_[A-Z0-9_]+|DEVICE_OPENCODE_AGENT_UNAVAILABLE)$/.test(error.message)
             ? error.message : 'DEVICE_HARBOR_PREPARATION_FAILED';
           process.stderr.write(code + '\n');
           return { kind: 'harbor-job', status: 'failed', issue: code };
@@ -250,7 +265,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
         const directoryHandle = await open(workspace, 'r');
         try { await directoryHandle.sync(); } finally { await directoryHandle.close(); }
         enforceDeadline(Date.now() + job.timeoutSeconds * 1000);
-        running = start(runtime, workspace, archive, AbortSignal.any([signal, deadline.signal]), model);
+        running = start(runtime, workspace, archive, AbortSignal.any([signal, deadline.signal]), model, job.selection, definition);
       }
       await reportStarted(true);
       let outcome: 'failed' | 'succeeded' | undefined = await exists(finished)

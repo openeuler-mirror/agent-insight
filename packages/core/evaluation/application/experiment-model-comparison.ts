@@ -1,3 +1,4 @@
+import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
@@ -32,6 +33,8 @@ function candidate(trace: ObservationTraceDetail) {
   const models = new Set(trace.spans.map(model).filter(Boolean));
   return {
     traceId: trace.traceId, revision: trace.revision, startedAt: trace.startedAt, input, agent,
+    framework: text(attributes.framework, attributes['agent_insight.framework'], attributes['agent.framework']),
+    platform: text(attributes.platform),
     model: model(root) || (models.size === 1 ? models.values().next().value : undefined),
     skill: text(attributes.skill, attributes['skill.name']),
     version: skillVersion(attributes.skillVersion ?? attributes['skill.version']),
@@ -52,7 +55,7 @@ function pairModels(selection: ExperimentModelComparison, candidates: Candidate[
   const ordered = candidates.sort((left, right) => right.startedAt.localeCompare(left.startedAt) || right.traceId.localeCompare(left.traceId));
   const byInput = new Map<string, { a?: Candidate; b?: Candidate }>();
   for (const item of ordered) {
-    if (item.agent !== selection.agentName || !item.input) continue;
+    if (!matchesExperimentTraceAgent(selection, item.agent, item.framework, item.platform) || !item.input) continue;
     const side = item.model === selection.modelA ? 'a' : item.model === selection.modelB ? 'b' : undefined;
     if (!side) continue;
     const pair = byInput.get(item.input) ?? {};

@@ -102,9 +102,15 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
   if (plan.mode !== 'score_only' || plan.caseIds !== undefined || !Array.isArray(plan.evidence) || plan.evidence.length > maxExperimentCases) {
     throw invalidExperimentPlan();
   }
-  const watch = plan.watch === undefined ? undefined : { agentName: selector(object(plan.watch).agentName, 128) };
+  function traceAgent(raw: Record<string, unknown>) {
+    const agentHarness = raw.agentHarness === undefined ? undefined : raw.agentHarness === '' ? '' : selector(raw.agentHarness, 128);
+    const traceAgentName = raw.traceAgentName === undefined ? undefined : selector(raw.traceAgentName, 128);
+    return { agentName: selector(raw.agentName, 128), ...(agentHarness !== undefined && { agentHarness }),
+      ...(traceAgentName && { traceAgentName }) };
+  }
+  const watch = plan.watch === undefined ? undefined : traceAgent(object(plan.watch));
   const models = plan.comparison === undefined ? undefined : object(plan.comparison);
-  const comparison = models && { agentName: selector(models.agentName, 128), modelA: selector(models.modelA, 256), modelB: selector(models.modelB, 256) };
+  const comparison = models && { ...traceAgent(models), modelA: selector(models.modelA, 256), modelB: selector(models.modelB, 256) };
   if (comparison && (watch || plan.evidence.length || comparison.modelA === comparison.modelB) ||
       watch && plan.dataset !== undefined || !comparison && !watch && !plan.evidence.length) throw invalidExperimentPlan();
   const caseIds = new Set<string>();

@@ -1,13 +1,27 @@
 import type { BenchmarkTarget } from './api/benchmark';
 import type { ExperimentAgent } from './api/evaluation-requests';
+import { experimentAgentKey, experimentAgentName, experimentHarness,
+  experimentTraceScope, type ExperimentTraceAgent } from '../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
 
-const agentLabels: Readonly<Record<string, string>> = {
-  opencode: 'OpenCode', xiaoo: 'xiaoO', jiuwenswarm: 'JiuwenSwarm', 'jiuwenswarm-enterprise': 'JiuwenSwarm Enterprise',
-};
+export { experimentAgentKey, experimentHarness };
+export type { ExperimentTraceAgent };
+
+export function experimentTraceFilters(agent: ExperimentTraceAgent) {
+  if (!agent.agentName) return {};
+  const { names, harnesses } = experimentTraceScope(agent);
+  return harnesses ? { agentNames: names, agentHarnesses: harnesses } : { agentName: agent.agentName };
+}
+
+export function experimentCandidateHarness(agent: ExperimentAgent) {
+  return experimentHarness(agent.platform ?? agent.targets[0]?.platform ?? agent.frameworks[0]);
+}
 
 interface AgentChoice {
   id: string;
+  name: string;
+  harness: string;
   label: string;
+  traceAgentName?: string;
   count: number;
   status: 'executable' | 'historyOnly' | 'unavailable' | 'checking';
   disabled: boolean;
@@ -16,23 +30,36 @@ interface AgentChoice {
 export function experimentAgentChoices(
   agents: readonly ExperimentAgent[] | undefined, requiresDatasetExecution: boolean, targets?: readonly BenchmarkTarget[],
 ): AgentChoice[] {
-  const candidates = new Map((agents ?? []).map(agent => [agent.name, agent]));
-  const eligibleDevices = new Map<string, Set<string>>();
+  const candidates = new Map((agents ?? []).map(agent => [experimentAgentKey(experimentCandidateHarness(agent), agent.name), agent]));
+  const eligibleDevices = new Map<string, { name: string; harness: string; devices: Set<string> }>();
   for (const target of targets ?? []) {
-    for (const id of target.agents) {
-      const devices = eligibleDevices.get(id) ?? new Set<string>();
-      if (target.ready || target.canPrepare) devices.add(target.clientId);
-      eligibleDevices.set(id, devices);
+    const harness = experimentHarness(target.platform);
+    for (const agent of target.agents) {
+      const name = experimentAgentName(harness, agent);
+      const key = experimentAgentKey(harness, name);
+      const eligible = eligibleDevices.get(key) ?? { name, harness, devices: new Set<string>() };
+      if (target.ready || target.canPrepare) eligible.devices.add(target.clientId);
+      eligibleDevices.set(key, eligible);
     }
   }
   const ids = new Set(requiresDatasetExecution ? [...candidates.keys(), ...eligibleDevices.keys()] : candidates.keys());
-  return [...ids].sort((a, b) => a.localeCompare(b)).map(id => {
+  return [...ids].map(id => {
     const agent = candidates.get(id);
-    const ordinaryCount = new Set(agent?.targets.map(target => target.clientId)).size;
-    const count = requiresDatasetExecution ? eligibleDevices.get(id)?.size ?? 0 : ordinaryCount;
-    const disabled = requiresDatasetExecution && !count;
-    const status = count ? 'executable' : !requiresDatasetExecution ? 'historyOnly' : !targets ? 'checking'
-      : ordinaryCount || eligibleDevices.has(id) ? 'unavailable' : 'historyOnly';
-    return { id, label: agent?.label || agentLabels[id] || id, count, disabled, status };
-  });
+    const eligible = eligibleDevices.get(id);
+    const harness = agent ? experimentCandidateHarness(agent) : eligible!.harness;
+    const name = agent ? experimentAgentName(harness, agent.name) : eligible!.name;
+    const ordinaryCount = new Set(agent?.targets.filter(target => target.supportsGenericTrace).map(target => target.clientId)).size;
+    const count = requiresDatasetExecution ? eligible?.devices.size ?? 0 : ordinaryCount;
+    const hasHistory = agent?.hasHistory ?? (agent !== undefined && !agent.executable);
+    const status = count ? 'executable' : requiresDatasetExecution && !targets ? 'checking'
+      : hasHistory ? 'historyOnly' : 'unavailable';
+    return { id, name, harness, label: agent?.label || name, traceAgentName: agent?.traceAgentName, count, status,
+      disabled: requiresDatasetExecution ? !count : !count && !hasHistory } satisfies AgentChoice;
+  }).sort((a, b) => a.name.localeCompare(b.name) || a.harness.localeCompare(b.harness));
+}
+
+export function matchExperimentAgent(choices: readonly AgentChoice[], name: string, harness?: string) {
+  if (harness !== undefined) return choices.find(item => item.id === experimentAgentKey(harness, name));
+  const matching = choices.filter(item => item.name === name);
+  return matching.length === 1 ? matching[0] : undefined;
 }

@@ -1,3 +1,4 @@
+import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
@@ -112,7 +113,8 @@ export function createExperimentWatch({ records, observation, projection, readFr
     for (const trace of page.items) {
       context.signal?.throwIfAborted();
       if (seen.has(trace.traceId) || trace.startedAt <= claim.enabledAt || trace.status !== 'success' || trace.indexing) continue;
-      if (projection.summarize(trace).find(row => !row.isSubagent)?.agentName !== plan.watch.agentName) continue;
+      const root = projection.summarize(trace).find(row => !row.isSubagent);
+      if (!root || !matchesExperimentTraceAgent(plan.watch, root.agentName, root.framework, root.platform)) continue;
       if (!outputSpan(trace)) continue;
       const frozen = await observation.freeze(context, trace.traceId, { revision: trace.revision },
         'experiment-watch:' + claim.id + ':' + trace.revision).catch(error => {

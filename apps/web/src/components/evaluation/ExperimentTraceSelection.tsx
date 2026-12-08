@@ -10,6 +10,7 @@ import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-man
 import { errorMessage } from '@/lib/errors/api-request';
 import { experimentTraceCandidates, experimentTracePageNumbers, experimentTracePageSize, experimentTraceSelectionLimit, type ExperimentTraceFilters } from '@/lib/experiment-trace-source';
 import { formatDurationMs } from '@/lib/trace-duration';
+import { experimentTraceFilters } from '@/lib/experiment-agent-choices';
 import { ExperimentTraceFilter } from './ExperimentTraceFilter';
 
 const api = createTraceOperations();
@@ -27,10 +28,10 @@ function validRows(items: readonly TraceRun[]): Row[] {
 }
 
 export function ExperimentTraceSelection({
-  projectId, agentName, watch, filters, onFiltersChange, selectedInputs, selectedIds, pending,
+  projectId, agentName, agentHarness, traceAgentName, watch, filters, onFiltersChange, selectedInputs, selectedIds, pending,
   pendingCount, onToggle, onClear, renderBindings,
 }: {
-  projectId: string; agentName: string; watch: boolean; filters?: ExperimentTraceFilters;
+  projectId: string; agentName: string; agentHarness?: string; traceAgentName?: string; watch: boolean; filters?: ExperimentTraceFilters;
   onFiltersChange(value: ExperimentTraceFilters | undefined): void;
   selectedInputs: ReadonlyMap<string, string>; selectedIds: ReadonlySet<string>; pending: ReadonlyMap<string, AbortController>;
   pendingCount: number;
@@ -50,9 +51,9 @@ export function ExperimentTraceSelection({
   const pageToggle = useRef<HTMLInputElement>(null);
 
   const query = useMemo(() => ({
-    scope: 'main', agentName: agentName || undefined, query: filters?.query, timeFrom: filters?.timeFrom,
+    scope: 'main', ...experimentTraceFilters({ agentName, agentHarness, traceAgentName }), query: filters?.query, timeFrom: filters?.timeFrom,
     timeTo: filters?.timeTo, tagIds: filters?.tagIds,
-  }), [agentName, filters]);
+  }), [agentName, agentHarness, traceAgentName, filters]);
   const scope = JSON.stringify([projectId, query]);
   const total = count?.scope === scope ? count.total : undefined;
   const last = total === undefined ? undefined : Math.max(1, Math.ceil(total / experimentTracePageSize));

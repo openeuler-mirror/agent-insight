@@ -1,5 +1,6 @@
 'use client';
 
+import { experimentAgentKey, experimentHarness } from '@/lib/experiment-agent-choices';
 import { requestUuid } from '@/lib/client/request-uuid';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -43,12 +44,13 @@ function RuntimeParameter({ definition, value, onChange }: {
   </label>;
 }
 
-export function useBenchmarkExperiment({ projectId, dataset, evaluators, initialPlan, agent, caseIds, step, onReady }: {
+export function useBenchmarkExperiment({ projectId, dataset, evaluators, initialPlan, agent, agentHarness, caseIds, step, onReady }: {
   projectId: string;
   dataset?: DatasetVersion;
   evaluators: EvaluatorDescriptor[];
   initialPlan?: BenchmarkPlan;
   agent: string;
+  agentHarness?: string;
   caseIds: ReadonlySet<string>;
   step: number;
   onReady: () => void;
@@ -62,6 +64,9 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const targetError = currentResponse?.error;
   const [targetIndex, setTargetIndex] = useState(-1);
   const configuredAgent = useRef('');
+  const identity = experimentAgentKey(agentHarness, agent);
+  const supportsAgent = useCallback((item?: BenchmarkTarget) => !!item?.agents.includes(agent) &&
+    (agentHarness === undefined || experimentHarness(item.platform) === experimentHarness(agentHarness)), [agent, agentHarness]);
   const [model, setModel] = useState('');
   const [runtimeKey, setRuntimeKey] = useState('');
   const [values, setValues] = useState<BenchmarkAgentOptions['values']>({});
@@ -167,7 +172,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     !item.required.includes('reference'));
   const evaluatorOptions = [...builtinOptions, ...(customOptions ?? []).filter(item =>
     !builtinOptions.some(ref => ref.key === item.key && ref.version === item.version)).map(item => ({ ...item, required: [] }))];
-  const validExecution = Boolean(target && (target.ready || target.canPrepare) && target.agents.includes(agent) &&
+  const validExecution = Boolean(target && (target.ready || target.canPrepare) && supportsAgent(target) &&
     (!isHarbor || selectedModels.includes(model)) && caseIds.size > 0);
 
   const resetPreparation = useCallback(() => {
@@ -192,18 +197,18 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
 
   const selectTarget = useCallback((index: number) => {
     const next = targets?.[index];
-    configuredAgent.current = agent;
+    configuredAgent.current = identity;
     setTargetIndex(index);
     const models = next?.agentModels?.[agent] ?? next?.models ?? [];
     setModel(isHarbor && models.length === 1 ? models[0] : '');
     configure(next?.parameterDefinitions.find(item =>
       item.targets.some(value => value.platform === next.platform && value.agent === agent)));
-  }, [targets, agent, isHarbor, configure]);
+  }, [targets, agent, identity, isHarbor, configure]);
 
   useEffect(() => {
-    if (!dataset || !targets || (configuredAgent.current === agent && target?.agents.includes(agent))) return;
+    if (!dataset || !targets || (configuredAgent.current === identity && supportsAgent(target))) return;
     const originalIndex = initialPlan?.agent === agent && targetIndex === -1
-      ? targets.findIndex(item => item.clientId === initialPlan.clientId && item.platform === initialPlan.platform && item.agents.includes(agent)) : -1;
+      ? targets.findIndex(item => item.clientId === initialPlan.clientId && item.platform === initialPlan.platform && supportsAgent(item)) : -1;
     if (originalIndex >= 0 && initialPlan) {
       selectTarget(originalIndex);
       setModel(initialPlan.model);
@@ -215,9 +220,9 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
       }
       return;
     }
-    const index = targets.findIndex(item => item.agents.includes(agent) && (item.ready || item.canPrepare));
-    if (index !== targetIndex || configuredAgent.current !== agent) selectTarget(index);
-  }, [dataset, targets, target, targetIndex, agent, initialPlan, selectTarget]);
+    const index = targets.findIndex(item => supportsAgent(item) && (item.ready || item.canPrepare));
+    if (index !== targetIndex || configuredAgent.current !== identity) selectTarget(index);
+  }, [dataset, targets, target, targetIndex, agent, identity, initialPlan, selectTarget, supportsAgent]);
 
   function resetDataset() {
     preparationRequest.current = undefined;
@@ -233,7 +238,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   }
 
   function selection(): BenchmarkSelection {
-    if (!dataset || !target || !benchmark || !target.agents.includes(agent) || (!target.ready && !target.canPrepare)) {
+    if (!dataset || !target || !benchmark || !supportsAgent(target) || (!target.ready && !target.canPrepare)) {
       throw createUiError('evaluation.benchmarkExperimentForm.noExecutionTargetsAreAvailableFor', 'WEB_BENCHMARK_TARGET');
     }
     if (benchmark.adapterKey === 'harbor' && !selectedModels.includes(model)) {
@@ -324,7 +329,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const clientField = <ExperimentChoiceField label={t('evaluation.benchmarkExperimentForm.executionClient')}
     value={String(targetIndex)} onChange={value => selectTarget(Number(value))} required>
     <option value="-1" disabled>{t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
-    {targets?.map((item, index) => (item.agents.includes(agent) || index === targetIndex) &&
+    {targets?.map((item, index) => (supportsAgent(item) || index === targetIndex) &&
       <option key={item.clientId + ':' + item.platform} value={index} disabled={!item.ready && !item.canPrepare}>
         {evaluationPublicText(item.name)} · {evaluationPublicText(item.platform)}
         {item.hostname && item.hostname !== item.name ? ' · ' + evaluationPublicText(item.hostname) : ''} · {t(item.ready
@@ -354,7 +359,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     </div>
     {targetError && <p role="alert" className="text-sm text-error">{targetError}</p>}
     {!targets && !targetError && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingExecutionTargets')}</p>}
-    {targets?.filter(item => item.agents.includes(agent)).flatMap(item => item.unavailableReasons.map(reason =>
+    {targets?.filter(item => supportsAgent(item)).flatMap(item => item.unavailableReasons.map(reason =>
       <p key={item.clientId + ':' + item.platform + ':' + reason} className="text-sm text-foreground-muted">{evaluationPublicText(item.name)} · {evaluationPublicText(reason)}</p>))}
     {target && <>
       {target.executionProfile && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.runConfiguration', { key: evaluationPublicText(target.executionProfile.label ?? target.executionProfile.key) })}</p>}

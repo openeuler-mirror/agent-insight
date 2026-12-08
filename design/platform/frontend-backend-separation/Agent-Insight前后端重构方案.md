@@ -957,3 +957,10 @@ Claude Code、CodeAgent 和 DeepSeek Harness 在统一 Logs 入口归档事件�
 已安装的采集器若需要旧地址或旧认证头，可通过设备上的本机转发进程接入项目入口。转发进程从本机收到并校验旧采集器凭据，使用配置的项目 Bearer 凭据发送请求。平台的 REST 契约保持项目级路径。发布包生成、安装和框架运行验收跟随各采集器的交付进度。
 
 验收时用 JSON 和 Protobuf 上报 Trace、Log、Metric，从另一实例读取 Trace 并核对两库和共享归档。覆盖错误请求、无权项目和重发。
+
+
+### 实验 Agent 身份
+
+普通评测和 Benchmark 以 Harness 与实际 Agent ID 组成候选主键。设备仍按各自支持的执行模式上报模型和能力。设备实验计划持久化设备、Harness、Agent 和模型。普通设备命令在 v2 运行时选择中传递 Agent，Benchmark 作业通过已固定的设备选择传递相同身份。旧命令与既有 Case 仍可读取。
+
+已有 Trace 的筛选、自动追踪和模型对比支持 Agent 名与 Harness。xiaoO 默认 Agent 和 JiuwenSwarm 个人版沿用历史别名。企业 Agent 通过目录中明确且无冲突的 Trace 名称匹配历史。没有可确认 Harness 的历史记录单独保留。新查询参数和设备上报字段见 [评测 REST 契约](../../../apps/server/rest-interfaces/evaluation.openapi.json)、[观测执行索引契约](../../../apps/server/rest-interfaces/fault-history.openapi.json)及[设备生命周期契约](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json)。

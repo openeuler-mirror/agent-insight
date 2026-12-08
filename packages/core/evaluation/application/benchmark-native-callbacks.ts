@@ -16,7 +16,7 @@ import type { DatasetValue } from '../interfaces/dataset-service';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase } from './benchmark';
 import type { NativeBenchmarkConfig } from './benchmark-native';
-import { harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
+import { harborAdapterAgent, harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
 import { queueHarborAdditionalEvaluation, resumeHarborTraceEvaluation } from './harbor-additional-evaluation';
 import { harborExecutionExpires, type BenchmarkCaseLocator, type NativeBenchmarkCase, type SavedBenchmarkArtifact } from './benchmark-native-records';
 import { runWithHarborLease } from './harbor-work-lease';
@@ -465,7 +465,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
           if (row.dispatchTicket !== dispatchTicket || row.result.runStatus !== 'submitted') return;
           const snapshot = harborTaskSnapshot(next.payload);
           const artifact = row.executionArtifacts.find(file => file.descriptor.name === harborTrialArtifactName)?.ref;
-          const agent = plan.agent === 'opencode' ? 'opencode-v2' : plan.agent;
+          const agent = harborAdapterAgent(plan.platform, plan.agent);
           try {
             await runWithHarborLease(leaseMs, signal, () => records.changeCase(locator, (current, at) => {
               if (!ownsVerification(current, dispatchTicket, at)) return false;

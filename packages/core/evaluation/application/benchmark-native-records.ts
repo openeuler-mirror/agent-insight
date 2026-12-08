@@ -31,7 +31,7 @@ export interface HarborJob {
   runIds: string[];
   timeoutSeconds: number;
   deferredTrace?: true;
-  selection?: { agent: string; model: string };
+  selection?: { agent: string; model: string; platform?: string };
   taskMaxExtractedBytes?: number;
   progress?: { startedAt: number; completedTrials: number };
   recoveryCount?: number;
