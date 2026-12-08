@@ -205,7 +205,9 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 Claude Code 的结构化补充事件使用 `eventName: agent_insight.claude.context`、`service.name: claude-code` 及 `body.kvlistValue` 中的 `sessionId` 和 `items`。即使上下文与原生日志先后到达，平台也按同一上报者和会话关联。补充事件及协作事件成功持久化后，OTLP Logs 响应包含 `X-Agent-Insight-Observation-Events-Accepted: 1`。滚动升级期间，收到不含此头的 HTTP 200 时，采集器保留待发事件。Claude Code 每个会话最多保存 512 条不同的补充项，超过上限时返回 HTTP 413。
 
-「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。单独安装采集器时使用个人上报 Key。勾选「同时安装常驻客户端」时，脚本使用一次性令牌注册设备、安装所选采集器，并启动用户服务。客户端收到已认证 WebSocket 的真实心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
+「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。单独安装采集器时使用个人上报 Key。勾选「同时安装常驻客户端」后，页面自动生成带一次性令牌的命令。脚本通过平台的 HTTP 或 HTTPS 地址注册设备、安装所选采集器，并启动用户服务。客户端收到已认证 WebSocket 的心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
+
+普通 Agent 支持多选，LangChain / LangGraph、LlamaIndex 和 AutoGen 各自单独选择。选中 Python 方案后，页面只展示该框架的安装或 OTLP 接入步骤，再点一次可收起。
 
 OpenCode 由本地采集器记录事件，上传程序将事件转换为 OTLP Trace。每轮一个 Trace，同一会话的各轮共享会话 ID。开始后先发开始事件和已结束的子 Span，结束后补发最终根 Span。子 Agent 挂在发起它的 `task` 调用下。工具详情显示 OpenCode 上报的调用状态。断网时批次保留在本地，上线后用同一个幂等键重发。
 

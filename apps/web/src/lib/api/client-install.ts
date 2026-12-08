@@ -48,6 +48,9 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   frameworks?: InstallationAccess['frameworks'];
   enrollment?: EnrollmentToken | null;
 } = {}): { linux?: string; windows?: string; showWindows: boolean; linuxAvailable: boolean; macosAvailable: boolean; windowsAvailable: boolean; invalid?: 'dify' | 'mcts' } {
+  if (selected.includes('langchain') || selected.includes('autogen')) {
+    return { showWindows: false, linuxAvailable: false, macosAvailable: false, windowsAvailable: false };
+  }
   const dify = selected.includes('dify');
   const mcts = selected.includes('mcts-xgovernor');
   const showWindows = !dify && !mcts;
@@ -106,6 +109,20 @@ export const supportedFrameworks = {
   workbuddy: 'WorkBuddy', dify: 'Dify',
 };
 
+export const installationFrameworkLabels = {
+  ...supportedFrameworks, llamaindex: 'LlamaIndex Trace Collector', langchain: 'LangChain / LangGraph', autogen: 'AutoGen',
+};
+
+export function isPythonSetup(value: string) {
+  return value === 'langchain' || value === 'llamaindex' || value === 'autogen';
+}
+
+export function toggleInstallFramework(selected: readonly string[], value: string) {
+  if (selected.includes(value)) return selected.filter(framework => framework !== value);
+  if (isPythonSetup(value) || selected.some(isPythonSetup)) return [value];
+  return [...selected, value];
+}
+
 const collectorChannels = {
   traces: ['otlp/v1/traces', 'platform.clientInstall.collectorTraces'],
   logs: ['otlp/v1/logs', 'platform.clientInstall.collectorLogs'],
@@ -113,9 +130,9 @@ const collectorChannels = {
 } as const;
 type CollectorChannel = keyof typeof collectorChannels;
 
-const collectorFrameworks: Record<keyof typeof supportedFrameworks, readonly CollectorChannel[]> = {
+const collectorFrameworks: Record<keyof typeof installationFrameworkLabels, readonly CollectorChannel[]> = {
   opencode: ['traces'], openclaw: ['traces'], claude: ['logs'], codeagent: ['logs'],
-  hermes: ['traces'], xiaoo: ['traces'], jiuwen: ['traces'], llamaindex: ['traces'], qoder: ['traces'],
+  hermes: ['traces'], xiaoo: ['traces'], jiuwen: ['traces'], llamaindex: ['traces'], langchain: ['traces'], autogen: ['traces'], qoder: ['traces'],
   trae: ['traces'], actrail: ['traces'], 'pi-agent': ['traces'],
   qwencode: ['traces', 'logs'], codex: ['traces'], 'deepseek-harness': ['logs'], qwenpaw: ['traces'],
   'mcts-xgovernor': ['traces', 'logs'], workbuddy: ['traces'], dify: ['traces', 'metrics'],
@@ -273,7 +290,7 @@ export function enrollmentTokenExpired(expiresAt: string, now = Date.now()): boo
   return !Number.isFinite(deadline) || deadline <= now;
 }
 
-export function createClientInstallApi(transport: typeof fetch = fetch, protocol = globalThis.location?.protocol, hostname = globalThis.location?.hostname) {
+export function createClientInstallApi(transport: typeof fetch = fetch) {
   async function blob(path: string, accepted: Set<string>, signal?: AbortSignal, apiKey?: string): Promise<Blob> {
     const response = await requestResponse(transport, path, signal, apiKey ? { headers: { Authorization: 'Bearer ' + apiKey } } : undefined);
     const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -331,9 +348,6 @@ export function createClientInstallApi(transport: typeof fetch = fetch, protocol
       return blob(`/v1/platform/install-assets/${key}${parameters}`, assetMime, signal);
     },
     async enrollmentToken(platform: 'linux' | 'macos', signal?: AbortSignal): Promise<EnrollmentToken> {
-      if (protocol !== 'https:' && !(protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'))) {
-        throw createUiError("web.errors.clientInstall.httpsRequired", "WEB_HTTPS_REQUIRED");
-      }
       const response = await requestResponse(transport, '/v1/platform/reliability/install-tokens', signal, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platform, installCollectors: true }),
       });

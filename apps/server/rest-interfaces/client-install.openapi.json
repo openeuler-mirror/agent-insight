@@ -477,7 +477,7 @@
       "post": {
         "operationId": "createClientInstallToken",
         "summary": "为当前账号生成短时一次性安装令牌",
-        "description": "为同源账号生成与项目、账号和用途绑定的一次性令牌。HTTPS 及部署允许的本机 HTTP 可使用安装页生成命令。成功注册或重装后令牌立即失效。",
+        "description": "为当前账号生成与项目、账号和用途绑定的一次性令牌。安装页支持 HTTP 和 HTTPS。成功注册或重装后令牌立即失效。",
         "security": [
           {
             "ProjectSession": []

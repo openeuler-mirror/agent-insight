@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks } from '../../../../../apps/web/src/lib/api/client-install';
+import {
+  autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets,
+  integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks,
+  toggleInstallFramework,
+} from '../../../../../apps/web/src/lib/api/client-install';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
 import { openCodeExportSettings } from '../../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 
@@ -48,30 +52,26 @@ test('downloads dedicated installers and allowlisted assets without accepting a 
   ]);
 });
 
-test('creates a device enrollment token with an HTTPS session without putting it in a URL or selecting response commands', async () => {
+test('creates a device enrollment token with the browser session and keeps it out of URLs', async () => {
   const api = createClientInstallApi(async (input, init) => {
     assert.equal(input, '/v1/platform/reliability/install-tokens');
     assert.equal(init?.method, 'POST');
     assert.equal(init?.credentials, 'same-origin');
     assert.deepEqual(JSON.parse(String(init?.body)), { platform: 'macos', installCollectors: true });
     return Response.json({ installToken: 'sample-enrollment-only', expiresAt: '2026-11-28T10:25:00Z', commands: {} }, { status: 201 });
-  }, 'https:');
+  });
   assert.deepEqual(await api.enrollmentToken('macos'), { installToken: 'sample-enrollment-only', expiresAt: '2026-11-28T10:25:00Z' });
 });
 
-test('enrollment permits local HTTP and rejects other insecure origins before issuing a request', async () => {
-  let calls = 0;
-  const transport = async () => {
-    calls++;
+test('enrollment requests a token from the same-origin server IP over HTTP', async () => {
+  const origin = 'http://192.0.2.42:4311';
+  const api = createClientInstallApi(async (input, init) => {
+    assert.equal(new URL(String(input), origin).href, origin + '/v1/platform/reliability/install-tokens');
+    assert.equal(init?.credentials, 'same-origin');
+    assert.equal(init?.method, 'POST');
     return Response.json({ installToken: 'sample-enrollment-only', expiresAt: '2027-01-01T00:00:00Z' }, { status: 201 });
-  };
-  for (const hostname of ['localhost', '127.0.0.1', '[::1]']) {
-    assert.equal((await createClientInstallApi(transport, 'http:', hostname).enrollmentToken('linux')).installToken, 'sample-enrollment-only');
-  }
-  for (const hostname of ['localhost.platform.example', 'platform.example', '192.168.1.2', undefined]) {
-    await assert.rejects(createClientInstallApi(transport, 'http:', hostname).enrollmentToken('linux'), /WEB_HTTPS_REQUIRED/);
-  }
-  assert.equal(calls, 3);
+  });
+  assert.equal((await api.enrollmentToken('linux')).installToken, 'sample-enrollment-only');
 });
 
 test('copied OpenTelemetry and Dify settings use the same project scoped receiver', () => {
@@ -101,6 +101,12 @@ test('every installable framework has a project reporting target and channels ar
   assert.equal(Object.hasOwn(installerVariants, 'goal-plus'), false);
   assert.equal(Object.hasOwn(installAssets, 'goal-plus.assets'), false);
   assert.deepEqual(collectorReportingTargets(origin, project, ['goal-plus']), []);
+  for (const python of ['langchain', 'llamaindex', 'autogen']) {
+    assert.deepEqual(collectorReportingTargets(origin, project, [python]), [{
+      key: 'traces', label: 'platform.clientInstall.collectorTraces',
+      url: origin + '/v1/projects/example/observation/otlp/v1/traces', frameworks: [python],
+    }]);
+  }
   for (const name of available) {
     const routes = collectorReportingTargets(origin, project, [name]);
     assert.ok(routes.length, 'missing project reporting target for ' + name);
@@ -139,10 +145,33 @@ test('default OpenCode setup works without entering or exporting a project ID', 
 test('the default OpenCode command downloads the short launcher and supplies the credential to Bash', () => {
   assert.equal(integrationInstallCommands('https://platform.example', ['opencode'], 'sample-personal-key').linux,
     "(set -o pipefail; curl -fsS 'https://platform.example/install' | bash -s -- --key 'sample-personal-key')");
+  for (const sdk of ['langchain', 'autogen']) {
+    const codeOnly = integrationInstallCommands('https://platform.example', [sdk], 'sample-personal-key');
+    assert.equal(codeOnly.linux, undefined);
+    assert.equal(codeOnly.windows, undefined);
+    assert.equal(codeOnly.showWindows, false);
+  }
+});
+
+test('ordinary agents can be combined and Python setups replace or clear the current selection', () => {
+  assert.deepEqual(toggleInstallFramework(['opencode'], 'claude'), ['opencode', 'claude']);
+  assert.deepEqual(toggleInstallFramework(['opencode', 'claude'], 'claude'), ['opencode']);
+  const pythonSetups = ['langchain', 'llamaindex', 'autogen'];
+  for (const python of pythonSetups) {
+    assert.deepEqual(toggleInstallFramework(['opencode', 'claude'], python), [python]);
+    for (const other of pythonSetups.filter(value => value !== python)) {
+      assert.deepEqual(toggleInstallFramework([other], python), [python]);
+    }
+    assert.deepEqual(toggleInstallFramework([python], python), []);
+    assert.deepEqual(toggleInstallFramework([python], 'opencode'), ['opencode']);
+  }
+  const llamaIndex = integrationInstallCommands('https://platform.example', ['llamaindex'], 'sample-personal-key');
+  assert.match(llamaIndex.linux!, /--agents 'llamaindex'\)$/);
+  assert.match(llamaIndex.windows!, /frameworks=llamaindex/);
 });
 
 test('resident installation displays only a fresh enrollment command while keeping Windows on personal installation', () => {
-  const origin = 'http://127.0.0.1:4311';
+  const origin = 'http://192.0.2.42:4311';
   const selected = ['opencode', 'claude'];
   const sessionKey = 'sample-personal-key';
   const installToken = 'sample-install-token';
@@ -151,7 +180,7 @@ test('resident installation displays only a fresh enrollment command while keepi
   assert.equal(pending.linux, undefined);
   assert.equal(pending.showWindows, true);
   const active = integrationInstallCommands(origin, selected, sessionKey, { enrollment: { installToken, expiresAt } });
-  assert.equal(active.linux, "(set -o pipefail; curl -fsS 'http://127.0.0.1:4311/install' | bash -s -- --token 'sample-install-token' --agents 'opencode,claude')");
+  assert.equal(active.linux, "(set -o pipefail; curl -fsS 'http://192.0.2.42:4311/install' | bash -s -- --token 'sample-install-token' --agents 'opencode,claude')");
   assert.doesNotMatch(active.linux!, /sample-personal-key/);
   assert.match(active.windows!, /Authorization = 'Bearer sample-personal-key'/);
   assert.doesNotMatch(active.windows!, /sample-install-token/);

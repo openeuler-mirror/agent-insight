@@ -29,8 +29,7 @@ async function json(response: Response): Promise<unknown> {
 
 export function deviceBaseUrl(config: { url: string; projectId: string; token: string }) {
   const url = new URL(config.url);
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) ||
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') ||
       url.username || url.password || url.search || url.hash || !deviceIdPattern.test(config.projectId) || !/^[!-~]{24,512}$/.test(config.token)) {
     throw new Error('DEVICE_CLIENT_CONFIGURATION_INVALID');
   }

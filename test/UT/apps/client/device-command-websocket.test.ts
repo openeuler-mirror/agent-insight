@@ -11,9 +11,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
+import { deviceBaseUrl } from '../../../../apps/client/src/communication/device-request';
 import { createDeviceCommandWebSocket } from '../../../../apps/client/src/communication/evaluation-websocket';
 
 test('reattaches active work without READY, routes CANCEL independently, and retries RESULT after disconnect', async t => {
+  const config = { projectId: 'default', token: 'fixture-device-token-over-http' };
+  const origin = 'http://192.0.2.42:4311';
+  assert.equal(deviceBaseUrl({ ...config, url: origin }).origin, origin);
+  for (const url of ['ftp://device.example', 'http://user@device.example', origin + '?redirect=yes']) {
+    assert.throws(() => deviceBaseUrl({ ...config, url }), /DEVICE_CLIENT_CONFIGURATION_INVALID/);
+  }
   const server = createServer(() => assert.fail('unexpected HTTP poll or receipt'));
   const sockets = new WebSocketServer({ server });
   t.after(async () => {

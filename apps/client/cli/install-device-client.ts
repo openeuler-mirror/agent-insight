@@ -187,7 +187,7 @@ async function main() {
   const options = input(process.argv.slice(2));
   if (!options) { process.stdout.write(usage + '\n'); return; }
   const origin = deviceInstallOrigin(installOrigin);
-  if (!origin) throw new InstallError('Download the installer from the platform installation page and use its configured HTTPS or local HTTP origin.');
+  if (!origin) throw new InstallError('Download the installer from the platform installation page and use its configured HTTP or HTTPS origin.');
   const platform = process.platform === 'linux' ? 'linux' : process.platform === 'darwin' ? 'macos' : undefined;
   if (!platform) throw new InstallError('This installer supports Linux and macOS.');
   if (options.key) {
