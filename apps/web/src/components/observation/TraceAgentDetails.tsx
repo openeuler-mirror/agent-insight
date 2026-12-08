@@ -12,7 +12,8 @@ import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
 import { useTheme } from '@/lib/client/theme-context';
 import { traceAgentProfile, traceAgentTimelineTree, type ObservedSkill, type TraceAgentContext, type TraceAgentTimelineNode } from '@/lib/observation/trace-agent-detail';
-import { indexTraceSpans, spanNumber, spanText, traceDescendants, traceSpanFailed, traceSpanName, traceSpanPayload, traceUsage, type TraceKind } from '@/lib/observation/trace-detail';
+import { indexTraceSpans, spanNumber, spanText, traceDescendants, traceDurationMs as durationMs, traceSpanFailed, traceSpanName,
+  traceSpanPayload, traceTimelineRange, traceUsage, type TraceKind } from '@/lib/observation/trace-detail';
 import { traceEventDetail, traceSpawnedChild } from '@/lib/observation/trace-event-detail';
 import { traceModelEvent } from '@/lib/observation/trace-model-event';
 import { copyTraceText } from '@/lib/trace-copy';
@@ -34,10 +35,6 @@ type SpanIndex = ReturnType<typeof indexTraceSpans>;
 type SpanRow = SpanIndex['items'][number];
 type NodeMarkers = ReadonlyMap<string, readonly ReliabilityMarker[]>;
 export type TraceAgentTab = 'overview' | 'timeline' | 'skills' | 'prompt' | 'hooks' | 'evidence';
-
-function durationMs(row: SpanRow) {
-  return row.end === undefined ? undefined : Number(row.end - row.start) / 1000000;
-}
 
 function countKinds(rows: readonly SpanRow[]) {
   const counts = { agent: 0, task: 0, model: 0, tool: 0, skill: 0, message: 0, ras: 0, span: 0 };
@@ -73,7 +70,7 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
     ...(evidence ? [{ id: 'evidence' as const, label: t('traceDetail.evidence') }] : []),
   ];
   const tab = tabs.some(item => item.id === preferredTab) ? preferredTab : 'overview';
-  const duration = durationMs(row);
+  const duration = durationMs(traceTimelineRange(index, row));
   const share = index.duration > 0n && duration !== undefined ? Math.min(100, duration * 100000000 / Number(index.duration)) : undefined;
   const fields = row.span.attributes;
   const parallel = spanNumber(fields.parallelCallCount);
@@ -232,7 +229,7 @@ function AgentRelationCard({ row, index, href, label, durationBasisMs }: {
   row: SpanRow; index: SpanIndex; href: string; label: string; durationBasisMs?: number;
 }) {
   const { localeTag } = useI18n();
-  const duration = durationMs(row);
+  const duration = durationMs(traceTimelineRange(index, row));
   const tokens = traceUsage(traceDescendants(index, row.span.spanId).map(item => item.span), row.span).total;
   const slow = (duration ?? 0) > slowMs;
   const share = duration !== undefined && durationBasisMs && durationBasisMs > 0 ? Math.min(100, duration / durationBasisMs * 100) : undefined;

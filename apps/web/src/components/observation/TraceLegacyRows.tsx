@@ -145,7 +145,7 @@ export function StatChip({ label, value, isActive, accentClass, onClick, hint }:
 }
 
 export function GanttBar({ left, width, barClass, faint }: { left: number; width: number; barClass: string; faint?: boolean }) {
-    if (width <= 0) return <div className="flex-1 mx-2" />;
+    if (width <= 0) return <div className="mx-2 min-w-[60px] flex-1" />;
     return (
         <div className="flex-1 mx-2 relative h-1.5 bg-background-secondary rounded-sm min-w-[60px]">
             <div

@@ -1,5 +1,6 @@
 import type { ObservationSpan } from '../api/observation';
-import { indexTraceSpans, spanText, traceDescendants, traceSpanKind, traceSpanName, traceSpanPayload, traceUsage } from './trace-detail';
+import { indexTraceSpans, spanText, traceDescendants, traceDurationMs, traceSpanKind, traceSpanName, traceSpanPayload,
+  traceTimelineRange, traceUsage } from './trace-detail';
 
 function record(value: unknown): Readonly<Record<string, unknown>> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : {};
@@ -89,7 +90,7 @@ export function traceSpawnedChild(index: ReturnType<typeof indexTraceSpans>, tas
     if (item.kind === 'agent') nested.add(item.span.spanId);
     return true;
   });
-  const duration = child.end === undefined ? undefined : Number(child.end - child.start) / 1_000_000;
+  const duration = traceDurationMs(traceTimelineRange(index, child));
   return {
     span: child.span,
     duration,

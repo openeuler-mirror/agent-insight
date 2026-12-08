@@ -12,11 +12,19 @@ function span(spanId: string, parentSpanId: string | undefined, kind: string, in
 
 test('keeps Agent timeline events and nesting scoped to explicit span ownership', () => {
   const index = indexTraceSpans([
-    span('root', undefined, 'agent', 0), span('llm', 'root', 'llm', 1), span('read', 'llm', 'tool', 2),
+    { ...span('root', undefined, 'agent', 3), endTimeUnixNano: undefined },
+    span('llm', 'root', 'llm', 1), span('read', 'llm', 'tool', 2),
     span('independent', 'root', 'tool', 3), span('task', 'root', 'task', 4), span('child', 'task', 'agent', 5),
     span('child-llm', 'child', 'llm', 6), span('child-task', 'child', 'task', 7),
-    span('grandchild', 'child-task', 'agent', 8),
+    span('grandchild', 'child-task', 'agent', 8), span('unrelated', undefined, 'tool', 20),
   ]);
+  const rootTime = index.agentTimelineRanges.get('root')!;
+  assert.deepEqual([rootTime.start, rootTime.end], [1000000n, 9000000n]);
+  assert.deepEqual(index.agentTimelineRanges.get('child'), { start: 5000000n, end: 9000000n });
+  assert.equal(index.agentTimelineRanges.has('llm'), false);
+  assert.equal(index.byId.get('root')?.span.startTimeUnixNano, '3000000');
+  assert.equal(index.byId.get('root')?.span.endTimeUnixNano, undefined);
+  assert.equal(index.byId.get('llm')?.end, 2000000n);
   const root = traceAgentProfile(index, 'root');
   assert.deepEqual(root.events.map(row => row.span.spanId), ['llm', 'read', 'independent', 'task']);
   assert.deepEqual(root.children.map(row => row.span.spanId), ['child']);

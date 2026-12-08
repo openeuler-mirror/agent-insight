@@ -38,10 +38,11 @@ test('follows captured task-to-child Agent edges and rejects ambiguous session l
   const child = span('child', { kind: 'agent', subagentSessionId: 'same-session' }, task.spanId);
   const duplicate = span('duplicate', { kind: 'agent', subagentSessionId: 'same-session' });
   const model = span('model', { kind: 'model', 'gen_ai.usage.total_tokens': 23 }, child.spanId);
-  const failedTool = span('failed-tool', { kind: 'tool', 'tool.status': 'cancelled' }, child.spanId);
+  const failedTool = { ...span('failed-tool', { kind: 'tool', 'tool.status': 'cancelled' }, child.spanId), endTimeUnixNano: '30000000' };
   const index = indexTraceSpans([task, child, duplicate, failedTool, model]);
   const summary = traceSpawnedChild(index, task);
   assert.equal(summary?.span.spanId, 'child');
+  assert.equal(summary?.duration, 30);
   assert.equal(summary?.tokens, 23);
   assert.equal(summary?.models, 1);
   assert.equal(summary?.tools, 1);

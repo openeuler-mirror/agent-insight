@@ -133,6 +133,8 @@ When an Agent Insight collector sends OTLP with `agent.insight.framework`, obser
 
 JiuwenSwarm team Trace details group model and tool calls by execution subject. Experts that share a session ID remain in separate branches, and same-name child Agents appear under their own expert. A link to a call opens its branch in the Trace.
 
+In the Trace tree, an Agent's timeline bar runs from the earliest start to the latest end across that Agent and its loaded descendant spans. It updates as additional pages load.
+
 The install page lists the reporting URLs for the selected frameworks. Paths in this table use the prefix `/v1/projects/{projectId}/observation/`.
 
 | Frameworks | Trace source and path |

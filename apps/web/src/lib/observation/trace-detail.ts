@@ -155,7 +155,34 @@ export function indexTraceSpans(spans: readonly ObservationSpan[], rootSpanId?: 
   for (const id of children.get(undefined) ?? []) walk(id);
   for (const id of byId.keys()) if (!visited.has(id)) walk(id);
   const rowById = new Map(ordered.map(row => [row.id, row]));
-  return { items, byId, ordered, rowById, children, first, duration: last - first, rootId: primary ?? ordered[0]?.id };
+  const descendants = new Map<string, { start: bigint; end: bigint }>();
+  const agentTimelineRanges = new Map<string, { start: bigint; end: bigint }>();
+  for (let position = ordered.length - 1; position >= 0; position--) {
+    const { id, parentId } = ordered[position];
+    const item = byId.get(id)!;
+    const descendantsRange = descendants.get(id);
+    const ownEnd = item.end ?? item.start;
+    const start = descendantsRange && descendantsRange.start < item.start ? descendantsRange.start : item.start;
+    const end = descendantsRange && descendantsRange.end > ownEnd ? descendantsRange.end : ownEnd;
+    descendants.delete(id);
+    if (item.kind === 'agent' && (start !== item.start || end !== ownEnd)) agentTimelineRanges.set(id, { start, end });
+    if (parentId) {
+      const siblings = descendants.get(parentId);
+      descendants.set(parentId, {
+        start: siblings && siblings.start < start ? siblings.start : start,
+        end: siblings && siblings.end > end ? siblings.end : end,
+      });
+    }
+  }
+  return { items, byId, ordered, rowById, children, agentTimelineRanges, first, duration: last - first, rootId: primary ?? ordered[0]?.id };
+}
+
+export function traceTimelineRange(index: ReturnType<typeof indexTraceSpans>, row: ReturnType<typeof indexTraceSpans>['items'][number]) {
+  return index.agentTimelineRanges.get(row.span.spanId) ?? row;
+}
+
+export function traceDurationMs({ start, end }: { start: bigint; end?: bigint }) {
+  return end === undefined ? undefined : Number(end - start) / 1_000_000;
 }
 
 export function traceDescendants(data: ReturnType<typeof indexTraceSpans>, id: string) {
