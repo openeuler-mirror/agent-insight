@@ -924,6 +924,68 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(openClaw.tokens, 10);
   assert.equal(openClaw.llmCalls, 1);
 
+  const traceTask = 'Require a benchmark regression fixture\nInclude a "quoted" name.';
+  const jiuwenMessage = source => '你收到一条消息：\n' + JSON.stringify({ source, type: 'user input', content: traceTask });
+  const taskTraces = [
+    { service: 'harbor', spans: [span(rootSpanId, 'opencode', undefined, 20_000_000, [
+      attr('agent.name', 'opencode'), attr('atif.schema_version', 'ATIF-v1.7'), attr('input.value', traceTask),
+    ])] },
+    { service: 'xiaoo', spans: [
+      span(rootSpanId, 'agent xiaoo', undefined, 20_000_000, [attr('gen_ai.operation.name', 'invoke_agent')]),
+      {
+        ...span('11'.repeat(8), 'later chat', rootSpanId, 20_000_000, [
+          attr('gen_ai.operation.name', 'chat'), attr('gen_ai.prompt', 'A later message'),
+        ]),
+        startTimeUnixNano: String(startTime + 11_000_000n),
+      },
+      {
+        ...span(childSpanId, 'initial chat', rootSpanId, 10_000_000, [
+          attr('gen_ai.operation.name', 'chat'), attr('input.value', traceTask),
+        ]),
+        startTimeUnixNano: String(startTime + 1_000_000n),
+      },
+      span('12'.repeat(8), 'tool call', rootSpanId, 10_000_000, [
+        attr('gen_ai.operation.name', 'execute_tool'), attr('input.value', 'A tool argument'),
+      ]),
+    ] },
+    ...['process_cli', 'web'].map(source => ({ service: 'jiuwenswarm', spans: [
+      span(rootSpanId, 'agent ' + source, undefined, 20_000_000, [
+        attr('gen_ai.operation.name', 'invoke_agent'), attr('openjiuwen.span.input', jiuwenMessage(source)),
+      ]),
+    ], rawInput: jiuwenMessage(source) })),
+  ].map(item => ({ ...item, traceId: randomUUID().replaceAll('-', '') }));
+  await assertNativeJson(first, 'traces', JSON.stringify({ resourceSpans: taskTraces.map(item => ({
+    resource: { attributes: [attr('service.name', item.service)] },
+    scopeSpans: [{ spans: item.spans.map(span => ({ ...span, traceId: item.traceId })) }],
+  })) }), postOptions);
+  for (const item of taskTraces) {
+    const path = '/observation-data?' + new URLSearchParams({ traceId: item.traceId, scope: 'main', fields: 'light' });
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const { items: [execution] } = await read(second, path);
+      if (execution) {
+        assert.equal(execution.input, traceTask, item.service);
+        break;
+      }
+      if (attempt === 49) assert.fail('Missing task input for ' + item.service);
+      await delay(100);
+    }
+    if (item.rawInput) {
+      const detail = await read(second, '/traces/' + item.traceId);
+      assert.equal(detail.spans.find(span => span.spanId === rootSpanId).attributes['openjiuwen.span.input'], item.rawInput);
+    }
+  }
+  const taskSearch = '/observation-data?' + new URLSearchParams({ query: 'benchmark regression fixture', scope: 'main', fields: 'light' });
+  const expectedTaskTraces = taskTraces.map(item => item.traceId).sort();
+  assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
+
+  // Reproduce summaries written before task input extraction while retaining the original spans.
+  compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
+    SELECT * REPLACE(span_name AS input_text) FROM observation_trace_summaries FINAL
+    WHERE project_id='default' AND trace_key IN (${expectedTaskTraces.map(id => `'${id}'`).join(',')}) AND NOT is_subagent`);
+  assert.deepEqual((await read(second, taskSearch)).items, []);
+  execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
+  assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
+
   const session = 'session-events-collector';
   const logAt = (event, offset, fields, logBody) => ({
     timeUnixNano: String(startTime + BigInt(offset)), attributes: [

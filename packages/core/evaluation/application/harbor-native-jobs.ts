@@ -12,6 +12,16 @@ import { harborExecutionExpires,
 } from './benchmark-native-records';
 import { runWithHarborLease } from './harbor-work-lease';
 
+interface CaseReplacement {
+  anchorId: string;
+  runs: ReadonlySet<string>;
+  cases: NativeBenchmarkCase[];
+}
+
+type CaseRemoval =
+  | { deleted: true; experimentDeleted: boolean }
+  | { anchorId: string; cases: NativeBenchmarkCase[]; record: NativeBenchmarkExperiment; taskMaxExtractedBytes?: number };
+
 export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: ArtifactStore, harbor: HarborBenchmark | undefined,
   token: (projectId: string, runId: string) => string, now: () => number, deliveryLeaseMs: number, executionLeaseMs: number,
   runRows: (record: NativeBenchmarkExperiment) => NativeBenchmarkCase[]) {
@@ -37,6 +47,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     });
     for (const row of rows) row.harborAnchorId = runIds[0];
     rows[0].harborJob = { id, bundle: artifact, runIds, timeoutSeconds,
+      deferredTrace: true,
       selection: { agent: plan.agent, model: plan.model },
       ...(extractionLimit !== undefined && { taskMaxExtractedBytes: extractionLimit }) };
     return rows;
@@ -51,7 +62,8 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
         row.result.runStatus !== 'pending' && (row.result.runStatus !== 'dispatching' || row.availableAt > current)) return;
       const input: HarborJobInput = { kind: 'harbor-job', jobId: job.id, runIds: job.runIds,
         bundle: { digest: job.bundle.digest, sizeBytes: job.bundle.sizeBytes }, timeoutSeconds: job.timeoutSeconds,
-        callbackToken: token(context.projectId, locator.id), ...(job.selection && { selection: job.selection }) };
+        callbackToken: token(context.projectId, locator.id), ...(job.selection && { selection: job.selection }),
+        ...(job.deferredTrace && { deferredTrace: true }) };
       const bytes = Buffer.from(JSON.stringify(input));
       const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
       if (previous && previous.digest !== digest) throw staleBenchmarkAttempt();
@@ -82,13 +94,17 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       const job = anchor?.harborJob;
       const delivery = anchor?.deviceDelivery;
       if (!job || !delivery || delivery.attempt !== attempt || delivery.digest !== digest) throw staleBenchmarkAttempt();
+      if (job.finish === 'cancelled' && delivery.acknowledgedAt !== undefined && !job.stopConfirmed) {
+        // Reattach the command so the socket can send CANCEL before replying to the ACK.
+        return { value: 'received' as const };
+      }
       if (record.cancelled || job.finish) return { value: record.cancelled ? 'failed' as const : state(job) };
       if (delivery.acknowledgedAt === undefined) {
         if (anchor.availableAt <= current) throw staleBenchmarkAttempt();
         const deadline = Math.min(current + job.timeoutSeconds * 1000, job.recoveryDeadline ?? Infinity);
         if (deadline <= current) {
           job.finish = 'failed';
-          for (const row of unfinished(locator, rows)) failInterrupted(row);
+          for (const row of unfinished(locator, rows)) failInterrupted(row, current);
           return { value: 'failed' as const };
         }
         for (const row of rows) {
@@ -130,6 +146,19 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       }
       const progress = job.progress ??= { startedAt: current, completedTrials: 0 };
       progress.completedTrials = Math.max(progress.completedTrials, input.completedTrials);
+      if (input.startedRunIds) {
+        const expected = new Set(job.runIds);
+        const started = new Set(input.startedRunIds);
+        if (input.startedRunIds.length !== started.size || input.startedRunIds.some(id => !expected.has(id))) {
+          throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'The reported Trial does not belong to this Harbor Job.');
+        }
+        for (const row of rows) {
+          if (row.harborAnchorId === locator.id && !row.superseded && !row.executionReceipt) {
+            row.result.trialStarted ||= started.has(row.result.execution.runId);
+            if (row.result.trialStarted) row.result.timing ??= { startedAt: current, stageStartedAt: current };
+          }
+        }
+      }
       extend(rows, anchor, current, anchor.executionDeadline!);
       return { value: 'received' as const };
     });
@@ -140,7 +169,10 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       const anchor = rows.find(row => row.result.execution.runId === locator.id);
       const job = anchor?.harborJob;
       if (!job || anchor.deviceDelivery?.attempt !== attempt || anchor.deviceDelivery.acknowledgedAt === undefined) throw staleBenchmarkAttempt();
-      if (job.finish) return { value: state(job) };
+      if (job.finish) {
+        if (job.finish === 'cancelled' && result.status !== 'interrupted') job.stopConfirmed = true;
+        return { value: state(job) };
+      }
       if (result.status === 'interrupted' && !record.cancelled) {
         for (const row of rows) {
           if (row.harborAnchorId === locator.id && row.deviceDelivery && (!row.executionReceipt || row === anchor)) {
@@ -154,6 +186,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       for (const row of rows) {
         if (row.harborAnchorId !== locator.id || row.executionReceipt || settledBenchmarkCase(row.result)) continue;
         row.result.runStatus = job.finish === 'cancelled' ? 'cancelled' : 'execution_failed';
+        if (row.result.timing) row.result.timing.finishedAt = current;
         row.result.failure = result.issue ? { code: result.issue, message: 'The Harbor execution device could not start the Job.' }
           : { code: 'HARBOR_TRIAL_RESULT_MISSING', message: 'The Harbor Job ended without receiving the Trial result.' };
       }
@@ -174,6 +207,74 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     return rows.filter(row => row.harborAnchorId === locator.id && !row.executionReceipt && !settledBenchmarkCase(row.result));
   }
 
+  function retire(row: NativeBenchmarkCase, at: number) {
+    row.superseded = true;
+    if (!settledBenchmarkCase(row.result)) {
+      row.result.runStatus = 'cancelled';
+      if (row.result.timing) row.result.timing.finishedAt = at;
+      if (row.result.evaluation) row.result.evaluation.status = 'cancelled';
+    }
+    if (row.additionalEvaluation?.state === 'pending') {
+      row.additionalEvaluation.state = 'cancelled';
+      row.additionalEvaluation.ticket = undefined;
+    }
+  }
+
+  async function removeCase(context: WorkspaceContext, id: string, caseId: string) {
+    let replacement: CaseReplacement | undefined;
+    for (;;) {
+      context.signal?.throwIfAborted();
+      const result = await records.changeExperiment<CaseRemoval>(context, id, (record, rows, current) => {
+        const { plan } = record.experiment;
+        if (plan.adapterKey !== 'harbor' || !record.manifest.cases.some(item => item.id === caseId)) throw missing();
+        const result = { deleted: true as const, experimentDeleted: Boolean(record.deletedAt) };
+        if (!plan.caseIds.includes(caseId)) return { value: result };
+
+        const selected = rows.find(row => row.result.caseId === caseId && !row.superseded);
+        const anchor = selected?.harborAnchorId && rows.find(row => row.result.execution.runId === selected.harborAnchorId);
+        const job = anchor && anchor.harborJob;
+        const stopJob = job && !job.finish && selected && !selected.executionReceipt && !settledBenchmarkCase(selected.result);
+        let added: NativeBenchmarkCase[] | undefined;
+        if (stopJob && anchor && job) {
+          const anchorId = anchor.result.execution.runId;
+          const remaining = rows.filter(row => row.harborAnchorId === anchorId && row !== selected &&
+            !row.superseded && !row.executionReceipt && !settledBenchmarkCase(row.result));
+          if (remaining.length) {
+            // Build the replacement outside the transaction. A new receipt or another deletion changes the remaining runs.
+            const prepared = replacement;
+            if (prepared?.anchorId !== anchorId || prepared.runs.size !== remaining.length ||
+                remaining.some(row => !prepared.runs.has(row.result.execution.runId))) {
+              return { value: { anchorId, cases: remaining, record, taskMaxExtractedBytes: job.taskMaxExtractedBytes } };
+            }
+            added = prepared.cases;
+            const nextJob = added[0].harborJob!;
+            nextJob.recoveryCount = job.recoveryCount;
+            nextJob.recoveryDeadline = anchor.executionDeadline ?? job.recoveryDeadline;
+            for (const row of remaining) retire(row, current);
+          }
+          job.finish = 'cancelled';
+          job.recovery = undefined;
+        }
+        if (selected) retire(selected, current);
+        plan.caseIds = plan.caseIds.filter(value => value !== caseId);
+        if (!plan.caseIds.length) {
+          record.deletedAt = new Date(current).toISOString();
+          record.cancelled = true;
+          result.experimentDeleted = true;
+        }
+        return { value: result, added };
+      });
+      if ('deleted' in result) return result;
+      const remainingIds = new Set(result.cases.map(row => row.result.caseId));
+      const fresh = runRows(result.record).filter(row => remainingIds.has(row.result.caseId));
+      replacement = {
+        anchorId: result.anchorId,
+        runs: new Set(result.cases.map(row => row.result.execution.runId)),
+        cases: await prepare(context, result.record, fresh, 'benchmark-job-' + randomUUID(), result.taskMaxExtractedBytes),
+      };
+    }
+  }
+
   async function recover(context: WorkspaceContext) {
     if (!harbor) return false;
     const locator = await records.dueHarbor(context.projectId);
@@ -189,7 +290,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       if (!pending.length || record.cancelled || job.recoveryCount || (anchor.executionDeadline ?? 0) <= current) {
         job.finish = record.cancelled ? 'cancelled' : 'failed';
         job.recovery = undefined;
-        for (const row of pending) failInterrupted(row);
+        for (const row of pending) failInterrupted(row, current);
         return { value: undefined };
       }
       job.recovery = { ticket, expiresAt: current + executionLeaseMs };
@@ -217,7 +318,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
           job.finish = 'failed';
           job.recovery = undefined;
           for (const row of unfinished(locator, rows)) {
-            failInterrupted(row);
+            failInterrupted(row, current);
             if (claimed.deadline > current) row.superseded = true;
           }
           if (claimed.deadline <= current) return { value: undefined };
@@ -232,10 +333,11 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     return true;
   }
 
-  function failInterrupted(row: NativeBenchmarkCase) {
+  function failInterrupted(row: NativeBenchmarkCase, at: number) {
     row.result.runStatus = 'execution_failed';
+    if (row.result.timing) row.result.timing.finishedAt = at;
     row.result.failure = { code: 'BENCHMARK_DEVICE_TIMEOUT', message: 'The Harbor execution lease expired before the Trial result was received.' };
   }
 
-  return { prepare, claim, acknowledge, renew, progress, complete, bundle, recover };
+  return { prepare, claim, acknowledge, renew, progress, complete, bundle, recover, removeCase };
 }

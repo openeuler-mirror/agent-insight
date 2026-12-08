@@ -38,16 +38,31 @@ def read_trace(path):
     return redact(json.loads(path.read_text(encoding="utf-8")))
 
 
+def stage_trace_status(directory, run_id, status):
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+        (directory / f"{run_id}.status").write_text(status, encoding="utf-8")
+    except OSError:
+        pass
+
+
 def stage_trace(case, trial, directory):
     agent = case["agent"]
     run_id = case["runId"]
-    source = trial / "agent"
+    if agent == "jiuwenswarm-enterprise":
+        return
+    native = agent in {"xiaoo", "jiuwenswarm"}
+    filename = {"xiaoo": "xiaoo-trace.otlp.json", "jiuwenswarm": "jiuwen-trace.otlp.json"}.get(agent, "trajectory.json")
+    source = trial / "agent" / filename
     try:
+        if not source.exists():
+            stage_trace_status(directory, run_id, "missing_trace" if native else "missing_atif")
+            return
         directory.mkdir(mode=0o700, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=directory) as staging:
             target = Path(staging) / "trace"
-            if agent in {"xiaoo", "jiuwenswarm"}:
-                trace = read_trace(source / ("xiaoo-trace.otlp.json" if agent == "xiaoo" else "jiuwen-trace.otlp.json"))
+            if native:
+                trace = read_trace(source)
                 spans = [span for resource in trace["resourceSpans"] for scope in resource.get("scopeSpans", [])
                          for span in scope.get("spans", [])]
                 ids = {span.get("traceId") for span in spans}
@@ -62,12 +77,10 @@ def stage_trace(case, trial, directory):
                         span["traceId"] = trace_id
                 target.write_text(json.dumps(trace, ensure_ascii=False), encoding="utf-8")
                 suffix = "json"
-            elif agent == "jiuwenswarm-enterprise":
-                return
             else:
                 from atif_trace import convert, ExportTraceServiceRequest
                 trajectory = Path(staging) / "trajectory.json"
-                trajectory.write_text(json.dumps(read_trace(source / "trajectory.json"), ensure_ascii=False), encoding="utf-8")
+                trajectory.write_text(json.dumps(read_trace(source), ensure_ascii=False), encoding="utf-8")
                 execution = json.loads((trial / "result.json").read_text(encoding="utf-8")).get("agent_execution")
                 convert(trajectory, target, "harbor:" + run_id, execution)
                 request = ExportTraceServiceRequest.FromString(target.read_bytes())
@@ -84,4 +97,4 @@ def stage_trace(case, trial, directory):
             metadata.replace(directory / f"{run_id}.id")
     except (ImportError, OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         # Trace availability is independent of the official Trial score.
-        return
+        stage_trace_status(directory, run_id, "conversion_failed")

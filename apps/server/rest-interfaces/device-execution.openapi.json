@@ -25,18 +25,18 @@
             },
             "progress": {
               "type": "PROGRESS",
-              "progress": { "kind": "harbor-job", "completedTrials": 0 },
-              "description": "Harbor 启动和逐题回执后上报已确认的 Trial 数。"
+              "progress": { "kind": "harbor-job", "completedTrials": 0, "startedRunIds": [] },
+              "description": "Harbor 启动和逐题回执后上报已确认的 Trial 数。可选的 startedRunIds 表示当前 Job 已实际启动的 Case Run。"
             },
             "caseResult": {
               "type": "RESULT",
               "result": { "kind": "harbor-case", "runId": "<Case Run ID>", "completion": { "$ref": "./benchmark.openapi.json#/components/schemas/ExecutionCompletion" } },
-              "description": "completion 引用该 Case Run 通过 HTTP 上传的产物。平台持久保存后返回 state 为 received 的 RECEIPT，命令继续执行。相同结果可重放，现有 HTTP 完成回调共用同一回执。"
+              "description": "completion 引用该 Case Run 通过 HTTP 上传的产物。平台持久保存后返回 state 为 received 的 RECEIPT，命令继续执行。相同结果可重放，现有 HTTP 完成回调共用同一回执。Job 输入可携带 deferredTrace: true，表示 Trace 可独立排队，并通过现有 Case Run HTTP progress 回调关联。"
             },
             "jobResult": {
               "type": "RESULT",
               "result": { "kind": "harbor-job", "status": "succeeded" },
-              "description": "status 可为 succeeded、failed、cancelled 或 interrupted。前三种提交 Job 终态。客户端重启时使用 interrupted 交还未完成的 Trial，平台保留已确认结果并按恢复策略处理剩余题目。"
+              "description": "status 可为 succeeded、failed、cancelled 或 interrupted。前三种提交 Job 终态。客户端重启时使用 interrupted 交还未完成的 Trial，平台保留已确认结果并按恢复策略处理剩余题目。此前已 ACK 的 Job 如果仍待取消确认，重连 ACK 会收到 CANCEL，设备清理后回传 cancelled。"
             }
           }
         },

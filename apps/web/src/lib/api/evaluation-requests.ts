@@ -45,6 +45,7 @@ export interface ExperimentTrace extends TraceSummary {
 export interface PendingExperimentCancellation {
   id: string;
   experimentId: string;
+  experimentDeleted?: boolean;
   caseId?: string;
   state: 'pending' | 'retry_needed';
   error?: ApiError;

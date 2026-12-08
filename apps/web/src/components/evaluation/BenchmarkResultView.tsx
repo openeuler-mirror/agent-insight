@@ -13,8 +13,8 @@ import type { Translate } from '@/i18n/messages';
 
 const api = createBenchmarkClient();
 const pageSize = 20;
-const verdictNames = (t: Translate) => ({ pass: t('evaluation.benchmarkResultView.passed'), warn: t('evaluation.benchmarkResultView.warning'), fail: t('evaluation.benchmarkResultView.failed'), unknown: t('evaluation.benchmarkResultView.unknown') });
-const stateNames = (t: Translate): Record<BenchmarkCaseState, string> => ({
+export const verdictNames = (t: Translate) => ({ pass: t('evaluation.benchmarkResultView.passed'), warn: t('evaluation.benchmarkResultView.warning'), fail: t('evaluation.benchmarkResultView.failed'), unknown: t('evaluation.benchmarkResultView.unknown') });
+export const stateNames = (t: Translate): Record<BenchmarkCaseState, string> => ({
   pending: t('evaluation.benchmarkResultView.queuedForDispatch'), dispatching: t('evaluation.benchmarkResultView.dispatching'), dispatch_unknown: t('evaluation.benchmarkResultView.awaitingDispatchConfirmation'), running_agent: t('evaluation.benchmarkResultView.agentRunning'),
   collecting: t('evaluation.benchmarkResultView.collecting'), uploading: t('evaluation.benchmarkResultView.uploading'), cleaning: t('evaluation.benchmarkResultView.cleaningUp'), submitted: t('evaluation.benchmarkResultView.submitted'),
   evaluated: t('evaluation.benchmarkResultView.scored'), evaluation_failed: t('evaluation.benchmarkResultView.evaluationFailed'), submission_invalid: t('evaluation.benchmarkResultView.invalidSubmission'),
@@ -35,8 +35,12 @@ const pinned = {
 } as const;
 const select = 'block rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
 
-function Artifact({ projectId, artifact, evaluationId }: {
-  projectId: string; artifact: BenchmarkArtifact; evaluationId?: string;
+function artifactDigest(value: string) {
+  return value.startsWith('sha256:') ? value : `sha256:${value}`;
+}
+
+export function BenchmarkArtifactItem({ projectId, artifact, evaluationId, downloadOnly }: {
+  projectId: string; artifact: BenchmarkArtifact; evaluationId?: string; downloadOnly?: string;
 }) {
   const { t, localeTag } = useI18n();
   const [preview, setPreview] = useState<{ text: string } | ReturnType<typeof benchmarkHtmlPreview>>();
@@ -68,6 +72,13 @@ function Artifact({ projectId, artifact, evaluationId }: {
       if (!active.signal.aborted) setBusy(false);
     }
   }
+
+  if (downloadOnly) return <li>
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void open(false)}>
+      {busy ? t('evaluation.harborReport.downloadingEvidence') : downloadOnly}
+    </Button>
+    {error && <p role="alert" className="mt-2 break-words text-xs text-error">{error}</p>}
+  </li>;
 
   return <li className="space-y-2 py-2">
     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -175,8 +186,8 @@ export function BenchmarkResultView({ projectId, experimentId, revision }: {
                       <p className="truncate" title={item.submissions.map(artifact => artifact.name).join('\n')}>
                         {item.submissions.length} · {item.submissions.map(artifact => artifact.name).join(t('evaluation.shared.listSeparator'))}
                       </p>
-                      <p className="mt-1 truncate text-xs text-foreground-muted" title={item.submissions.map(artifact => `${artifact.name} sha256:${artifact.sha256}`).join('\n')}>
-                        {item.submissions.map(artifact => `sha256:${artifact.sha256}`).join(' · ')}
+                      <p className="mt-1 truncate text-xs text-foreground-muted" title={item.submissions.map(artifact => `${artifact.name} ${artifactDigest(artifact.sha256)}`).join('\n')}>
+                        {item.submissions.map(artifact => artifactDigest(artifact.sha256)).join(' · ')}
                       </p>
                     </> : '—'}
                   </td>
@@ -204,10 +215,10 @@ export function BenchmarkResultView({ projectId, experimentId, revision }: {
                 <pre className="max-h-52 overflow-auto whitespace-pre-wrap bg-background-secondary p-2 text-xs">{JSON.stringify(item.nativeMetrics, null, 2)}</pre>
               </details>}
               {item.submissions.length > 0 && <section><h3 className="font-medium">{t('evaluation.benchmarkResultView.runSubmissions')}</h3><ul className="divide-y divide-border">
-                {item.submissions.map(artifact => <Artifact key={artifact.artifactId} projectId={projectId} artifact={artifact} />)}
+                {item.submissions.map(artifact => <BenchmarkArtifactItem key={artifact.artifactId} projectId={projectId} artifact={artifact} />)}
               </ul></section>}
               {item.evaluation && item.evidenceArtifacts.length > 0 && <section><h3 className="font-medium">{t('evaluation.benchmarkResultView.evaluationEvidence')}</h3><ul className="divide-y divide-border">
-                {item.evidenceArtifacts.map(artifact => <Artifact key={artifact.artifactId} projectId={projectId} artifact={artifact}
+                {item.evidenceArtifacts.map(artifact => <BenchmarkArtifactItem key={artifact.artifactId} projectId={projectId} artifact={artifact}
                   evaluationId={item.evaluation?.evaluationId} />)}
               </ul></section>}
                   </div>

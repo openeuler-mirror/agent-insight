@@ -1,13 +1,13 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
-import { access, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import { maximumHarborTrialBytes, type HarborCaseResult, type HarborJobInput, type HarborJobProgress,
+import { harborTraceFailure, maximumHarborTrialBytes, type HarborCaseResult, type HarborJobInput, type HarborJobProgress, type HarborTraceFailure,
   type HarborJobResult } from '../../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import type { BenchmarkExecutionCompletion } from '../../../../../packages/core/evaluation/interfaces/benchmark-service';
 import { harborTrialArtifactName } from '../../../../../packages/core/evaluation/interfaces/harbor-benchmark';
@@ -15,6 +15,7 @@ import { createBenchmarkChannel } from '../../communication/benchmark-channel';
 import { DeviceRequestError, deviceBaseUrl } from '../../communication/device-request';
 import { deviceSearchPath } from './environment-probe';
 import { harborJobScript } from './harbor-assets';
+import { openHarborTraceDelivery, uploadHarborTrace, type HarborTraceFile } from './harbor-trace-delivery';
 import { checkHarborVersion, type HarborRuntime } from './harbor-runtime';
 import { resolveHarborOpenCodeModel } from './device-platforms';
 
@@ -46,6 +47,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
   const project = deviceBaseUrl(config).href.replace(/\/$/, '') + '/v1/projects/' + config.projectId;
   const base = project + '/evaluation/benchmark';
   const channel = createBenchmarkChannel(config);
+  const traces = captureKey ? await openHarborTraceDelivery(cache, config, project, captureKey) : undefined;
 
   async function download(job: HarborJobInput, path: string, signal: AbortSignal) {
     const response = await fetch(base + '/artifacts/' + job.runIds[0] + '/content?view=harbor-job-tasks', {
@@ -115,46 +117,46 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     }) };
   }
 
-  async function sendTrace(workspace: string, runId: string, signal: AbortSignal) {
-    if (!captureKey) return;
+  async function traceSource(workspace: string, runId: string): Promise<HarborTraceFile | HarborTraceFailure> {
     const directory = join(workspace, 'traces');
     const metadata = join(directory, runId + '.id');
-    if (!await exists(metadata)) return;
-    const match = /^([0-9a-f]{32})\.(json|pb)$/.exec(await readFile(metadata, 'utf8'));
-    if (!match) return;
-    const [, traceId, extension] = match;
-    const path = join(directory, runId + '.' + extension);
-    const info = await lstat(path);
-    if (!info.isFile() || info.size > maximumHarborTrialBytes || !info.size) return;
-    const response = await fetch(project + '/observation/otlp/v1/traces', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      headers: { Authorization: 'Bearer ' + captureKey, 'Content-Type': extension === 'pb' ? 'application/x-protobuf' : 'application/json',
-        'Idempotency-Key': 'harbor-trace-' + runId },
-      body: new Uint8Array(await readFile(path)),
-    });
-    await response.body?.cancel();
-    if (response.ok) return traceId;
-    if (response.status >= 500 || response.status === 408 || response.status === 429) {
-      throw new DeviceRequestError(response.status, 'DEVICE_HARBOR_TRACE_UPLOAD_FAILED');
+    if (!await exists(metadata)) {
+      const status = join(directory, runId + '.status');
+      if (await exists(status)) {
+        const reason = await readFile(status, 'utf8');
+        if (harborTraceFailure(reason)) return reason;
+      }
+      return 'missing_trace';
     }
+    const match = /^([0-9a-f]{32})\.(json|pb)$/.exec(await readFile(metadata, 'utf8'));
+    if (!match) return 'conversion_failed';
+    const [, traceId, extension] = match;
+    return { traceId, path: join(directory, runId + '.' + extension), extension: extension === 'pb' ? 'pb' : 'json' };
   }
 
-  async function traceReceipt(workspace: string, runId: string, signal: AbortSignal) {
-    if (!captureKey) return;
+  async function traceReceipt(job: HarborJobInput, workspace: string, runId: string, signal: AbortSignal) {
+    if (!captureKey) return 'missing_key';
     const receipt = join(workspace, runId + '.trace-receipt');
     if (await exists(receipt)) return (await readFile(receipt, 'utf8')).trim() || undefined;
-    let traceId: string | undefined;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        traceId = await sendTrace(workspace, runId, signal);
-        break;
-      } catch {
-        signal.throwIfAborted();
+    const source = await traceSource(workspace, runId).catch(() => 'conversion_failed' as const);
+    let trace: string;
+    if (typeof source === 'string') trace = source;
+    else if (job.deferredTrace && traces) {
+      trace = await traces.queue(runId, job.callbackToken, source).then(() => 'queued', () => 'upload_failed');
+    } else {
+      trace = 'upload_failed';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          if (await uploadHarborTrace(project, captureKey, runId, source, signal)) trace = source.traceId;
+          break;
+        } catch {
+          signal.throwIfAborted();
+        }
       }
     }
-    await writeFile(receipt + '.pending', traceId ?? '', { mode: 0o600 });
+    await writeFile(receipt + '.pending', trace, { mode: 0o600 });
     await rename(receipt + '.pending', receipt);
-    return traceId;
+    return trace;
   }
 
   function reportProgress(job: HarborJobInput, pending: ReadonlySet<string>, reporter: HarborJobReporter, signal: AbortSignal) {
@@ -180,10 +182,12 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       const receipt = await channel.upload(delivery, { name: harborTrialArtifactName, mediaType: 'application/json', sha256, bytes }, signal);
       const error = typeof packet.error === 'string'
         ? { code: 'HARBOR_TRIAL_FAILED', message: 'The Harbor Trial did not produce a valid result. See the submitted Trial packet.' } : undefined;
-      const traceId = await traceReceipt(workspace, runId, signal);
       const reference = packet.enterpriseTrace;
-      const runFacts: BenchmarkExecutionCompletion['runFacts'] = traceId ? { traceId }
-        : reference ? { jiuwenSessionId: reference.sessionId, jiuwenRequestId: reference.requestId } : {};
+      const trace = reference ? undefined : job.selection?.agent === 'jiuwenswarm-enterprise'
+        ? 'missing_trace' : await traceReceipt(job, workspace, runId, signal);
+      const runFacts: BenchmarkExecutionCompletion['runFacts'] = reference
+        ? { jiuwenSessionId: reference.sessionId, jiuwenRequestId: reference.requestId }
+        : harborTraceFailure(trace) || trace === 'queued' ? { harborTraceStatus: trace } : trace ? { traceId: trace } : {};
       const completion: BenchmarkExecutionCompletion = { kind: 'execution', status: error ? 'failed' : 'succeeded',
         artifacts: [receipt], runFacts, cleanup: {}, ...(error && { error }) };
       await reporter.complete({ kind: 'harbor-case', runId, completion }, signal);
@@ -193,7 +197,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     }
   }
 
-  return async (job: HarborJobInput, directory: string, reporter: HarborJobReporter, outer?: AbortSignal): Promise<HarborJobResult> => {
+  async function run(job: HarborJobInput, directory: string, reporter: HarborJobReporter, outer?: AbortSignal): Promise<HarborJobResult> {
     const workspace = resolve(directory);
     await mkdir(workspace, { recursive: true, mode: 0o700 });
     const info = await lstat(workspace);
@@ -201,6 +205,18 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     const pending = new Set(job.runIds);
     for (const id of pending) if (await exists(join(workspace, id + '.received'))) pending.delete(id);
     const signal = outer ?? new AbortController().signal;
+    const knownRuns = new Set(job.runIds);
+    let announced = new Set<string>();
+    async function reportStarted(force = false) {
+      const entries = await readdir(join(workspace, 'trial-started')).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      const next = new Set([...announced, ...entries.filter(id => knownRuns.has(id))]);
+      if (!force && next.size === announced.size) return;
+      await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size, startedRunIds: [...next] }, signal);
+      announced = next;
+    }
     const started = join(workspace, 'started');
     const finished = join(workspace, 'finished');
     let running: ReturnType<typeof start> | undefined;
@@ -236,7 +252,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
         enforceDeadline(Date.now() + job.timeoutSeconds * 1000);
         running = start(runtime, workspace, archive, AbortSignal.any([signal, deadline.signal]), model);
       }
-      await reportProgress(job, pending, reporter, signal);
+      await reportStarted(true);
       let outcome: 'failed' | 'succeeded' | undefined = await exists(finished)
         ? (await readFile(finished, 'utf8') === 'failed' ? 'failed' : 'succeeded') : undefined;
       if (running) {
@@ -250,6 +266,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
             break;
           }
           try {
+            await reportStarted();
             await deliver(job, workspace, pending, reporter, signal);
           } catch (error) {
             signal.throwIfAborted();
@@ -260,6 +277,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
           }
         }
       }
+      await reportStarted();
       await deliver(job, workspace, pending, reporter, signal);
       return { kind: 'harbor-job', status: !pending.size ? outcome ?? 'succeeded' : outcome === 'failed' ? 'failed' : 'interrupted' };
     } finally {
@@ -267,5 +285,6 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       running?.stop();
       await running?.finished;
     }
-  };
+  }
+  return Object.assign(run, { deliverTraces: traces?.work });
 }

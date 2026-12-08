@@ -44,6 +44,22 @@ type CaseDetail = Omit<ResolvedCase, 'results' | 'item'> & {
 
 type DiagnosisSelection = { ids: string[]; busy: boolean; update(id: string, checked: boolean): void };
 const maxDiagnosisResults = 30;
+export function useCaseDiagnosisSelection(results: readonly CaseScore[], busy: boolean) {
+  const [diagnosisIds, setDiagnosisIds] = useState<string[]>();
+  const scores = results.filter(isDiagnosableCaseScore);
+  const selectedIds = diagnosisIds ?? scores.filter(result => (effectiveExperimentScore(result) ?? Infinity) < 80)
+    .slice(0, maxDiagnosisResults).map(result => result.id);
+  const selectedScores = scores.filter(result => selectedIds.includes(result.id));
+  const selection: DiagnosisSelection = {
+    ids: selectedScores.map(result => result.id),
+    busy,
+    update(resultId, checked) {
+      if (busy || checked && selectedScores.length >= maxDiagnosisResults) return;
+      setDiagnosisIds(checked ? [...selection.ids, resultId] : selection.ids.filter(id => id !== resultId));
+    },
+  };
+  return { scores, selectedScores, selection, full: selectedScores.length >= maxDiagnosisResults };
+}
 const api = createEvaluationClient();
 const management = createExperimentManagementApi();
 const card = { background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10 } as const;
@@ -52,11 +68,15 @@ const action = {
   padding: '4px 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--background-secondary)',
 } as const;
 
-function ExecutionFailureNotice({ failure, jobFailure }: { failure?: ExperimentCaseFailure; jobFailure: boolean }) {
+export { action as experimentCaseAction, card as experimentCaseCard };
+
+export function ExecutionFailureNotice({ failure, jobFailure, label }: {
+  failure?: ExperimentCaseFailure; jobFailure?: boolean; label?: string;
+}) {
   const { t } = useI18n();
   const copy = 'evaluation.experimentCaseDetail.';
   return <div role="alert" className="mb-3.5 flex flex-wrap items-start gap-x-2.5 gap-y-1 rounded-[9px] border border-error-border bg-error-subtle px-3 py-2.5 text-xs">
-    <span className="font-bold text-error">{t(copy + (jobFailure ? 'experimentExecutionFailed' : 'executionFailed'))}</span>
+    <span className="font-bold text-error">{label ?? t(copy + (jobFailure ? 'experimentExecutionFailed' : 'executionFailed'))}</span>
     <span className="min-w-0 break-words leading-[1.5] text-foreground-secondary [overflow-wrap:anywhere]">
       {failure?.message || t(copy + 'failureReasonUnavailable')}
       {failure?.errorId && <> · {t(copy + 'failureErrorId', { errorId: failure.errorId })}</>}
@@ -65,21 +85,26 @@ function ExecutionFailureNotice({ failure, jobFailure }: { failure?: ExperimentC
   </div>;
 }
 
-function CaseEvidence({ input, expected, output }: { input: string; expected?: string; output?: string }) {
+export function CaseEvidence({ input, expected, output, referenceContract }: {
+  input: string; expected?: string; output?: string; referenceContract?: { title: string; value?: string };
+}) {
   const { t } = useI18n();
-  return <div className="mb-4 grid min-w-0 items-stretch gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,0.8fr)_minmax(0,1.4fr)]">
-    {([
-      { label: t('evaluation.versionAnalysis.taskInput'), value: input },
+  const panels = [{ label: t('evaluation.versionAnalysis.taskInput'), value: input }];
+  const evidence = referenceContract ? [...panels, { label: referenceContract.title, value: referenceContract.value,
+    missing: t('evaluation.harborReport.referenceUnavailable') }] : [...panels,
       { label: t('evaluation.experimentWizard.expectedOutput'), value: expected, missing: t('evaluation.experimentParity.referenceMissing') },
       { label: t('evaluation.experimentManagement.actualOutput'), value: output },
-    ]).map(box => (
+  ];
+  return <div className={`mb-4 grid min-w-0 items-stretch gap-3 ${referenceContract
+    ? 'lg:grid-cols-2' : 'lg:grid-cols-[minmax(0,0.8fr)_minmax(0,0.8fr)_minmax(0,1.4fr)]'}`}>
+    {evidence.map(box => (
       <div key={box.label} className="flex min-w-0 flex-col">
         <h2 style={{ fontSize: 11, fontWeight: 600, color: 'var(--foreground-muted)', marginBottom: 5 }}>{box.label}</h2>
         <div style={{
           ...card, flex: 1, padding: '9px 11px', fontSize: 12, lineHeight: 1.6, minHeight: 58,
           maxHeight: 180, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
           color: box.value ? 'var(--foreground)' : 'var(--foreground-muted)',
-        }}>{box.value || box.missing || '—'}</div>
+        }}>{box.value || ('missing' in box && box.missing) || '—'}</div>
       </div>
     ))}
   </div>;
@@ -113,16 +138,17 @@ function ExperimentReferenceOverride({ dataset, original, catalogSource }: {
   </section>;
 }
 
-function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, traceId, onChanged, diagnosis }: {
+export function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, traceId, onChanged, diagnosis, allowRetry }: {
   projectId: string;
   id: string;
   title: string;
   rows: CaseScore[];
-  descriptors: EvaluatorDescriptor[];
+  descriptors: readonly EvaluatorDescriptor[];
   trajectory: boolean;
   traceId?: string;
   onChanged: () => void;
   diagnosis?: DiagnosisSelection;
+  allowRetry?: boolean;
 }) {
   const { t, localeTag } = useI18n();
   const scored = experimentScoreValues(rows);
@@ -150,7 +176,7 @@ function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, trace
         return <ExperimentCaseScoreCard key={result.id ?? JSON.stringify([result.evaluator.key, result.evaluator.version])}
           projectId={projectId} id={id} result={result} trajectory={trajectory} traceId={traceId}
           descriptor={descriptors.find(item => item.key === result.evaluator.key && item.version === result.evaluator.version)}
-          onChanged={onChanged} diagnosis={selection} />;
+          onChanged={onChanged} diagnosis={selection} allowRetry={allowRetry} />;
       })}
     </ul>
   </section>;
@@ -163,7 +189,6 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
   const { t } = useI18n();
   const router = useRouter();
   const operation = useEvaluationMutation();
-  const [diagnosisIds, setDiagnosisIds] = useState<string[]>();
   const [diagnosisBusy, setDiagnosisBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [detail, setDetail] = useState<CaseDetail>();
@@ -244,20 +269,7 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
     (jobFailure && detail?.job?.errorCode ? { code: detail.job.errorCode, errorId: detail.job.errorId } : undefined);
   const isTrajectory = (result: CaseScore) => detail?.descriptors.find(item =>
     item.key === result.evaluator.key && item.version === result.evaluator.version)?.required.includes('trajectory') ?? false;
-  const diagnosisScores = detail?.results.filter(isDiagnosableCaseScore) ?? [];
-  const selectedIds = diagnosisIds ?? diagnosisScores.filter(result => (effectiveExperimentScore(result) ?? Infinity) < 80)
-    .slice(0, maxDiagnosisResults).map(result => result.id);
-  const selectedScores = diagnosisScores.filter(result => selectedIds.includes(result.id));
-  const diagnosis: DiagnosisSelection = {
-    ids: selectedScores.map(result => result.id),
-    busy: diagnosisBusy,
-    update(resultId, checked) {
-      if (diagnosisBusy) return;
-      if (checked && selectedScores.length >= maxDiagnosisResults) return;
-      const ids = selectedScores.map(result => result.id);
-      setDiagnosisIds(checked ? [...ids, resultId] : ids.filter(id => id !== resultId));
-    },
-  };
+  const { scores: diagnosisScores, selectedScores, selection: diagnosis } = useCaseDiagnosisSelection(detail?.results ?? [], diagnosisBusy);
 
   return (
     <>

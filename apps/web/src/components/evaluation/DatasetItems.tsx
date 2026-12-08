@@ -134,6 +134,41 @@ function datasetFormError(t: Translate, error: unknown) {
   return errorMessage(error);
 }
 
+function HarborTaskTable({ cases, caseId }: { cases: DatasetCase[]; caseId?: string }) {
+  const { t } = useI18n();
+  const [expandedId, setExpandedId] = useState<string>();
+
+  return <div className={styles.tableScroll}>
+    <table className={`${styles.dataTable} ${styles.harborTable}`}>
+      <thead><tr>
+        <th scope="col">{t('evaluation.datasetParity.harborTaskIdentifier')}</th>
+        <th scope="col">{t('evaluation.datasetParity.harborTaskInstruction')}</th>
+      </tr></thead>
+      <tbody>
+        {cases.length === 0 && <tr><td colSpan={2}>{t('evaluation.datasetParity.harborNoTasks')}</td></tr>}
+        {cases.map(item => {
+          const expanded = expandedId === item.id;
+          const task = item.externalCaseId || benchmarkColumnText(item, 'values.externalCaseId') || item.id;
+          const instructionId = 'instruction-' + item.id;
+          const text = item.input.trim();
+          const preview = text.length > 160 ? text.slice(0, 160) + '…' : text || '—';
+          return <tr key={item.id} id={'case-' + item.id} data-case-row={item.id}
+            className={caseId === item.id ? styles.caseHighlight : undefined}
+            onClick={() => setExpandedId(expanded ? undefined : item.id)}>
+            <td><button type="button" className={styles.taskToggle} aria-expanded={expanded} aria-controls={instructionId}
+              aria-label={t(expanded ? 'evaluation.datasetParity.harborCollapseInstruction' : 'evaluation.datasetParity.harborExpandInstruction', { task })}>
+              {task}
+            </button></td>
+            <td><div id={instructionId} className={expanded ? styles.fullInstruction : styles.cellText}>
+              {expanded ? item.input : preview}
+            </div></td>
+          </tr>;
+        })}
+      </tbody>
+    </table>
+  </div>;
+}
+
 function BenchmarkCases({ dataset }: { dataset: DatasetVersion }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
@@ -372,6 +407,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
   </>;
 
   const benchmark = dataset.datasetKind === 'benchmark';
+  const harbor = benchmark && dataset.benchmark?.adapterKey === 'harbor';
   const readOnly = !viewLatest || dataset.readOnly || benchmark;
   const content: Content = !readOnly && showDraft && draft ? draft.content : dataset;
   const staleDraft = Boolean(draft && draft.baseRevision !== dataset.revision);
@@ -412,12 +448,12 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
             ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning'}`}>
             {t(dataset.caseCount ? 'evaluation.datasetParity.published' : 'evaluation.datasetParity.iterating')}
           </span>
-          <span className="ai-badge ai-badge-gr">{kindLabel(t, dataset.datasetKind)}</span>
+          <span className="ai-badge ai-badge-gr">{harbor ? t('evaluation.datasetParity.benchmarkDataset') : kindLabel(t, dataset.datasetKind)}</span>
           {readOnly && <span className={styles.readOnlyBadge}>{t('evaluation.datasetParity.readOnly')}</span>}
           {dataset.generationSource === 'trace' && <Link className="ai-btn-s" href={'/dataset/generate?' + new URLSearchParams({ datasetId: id })}>
             {t('evaluation.datasetWorkspace.generationHistory')}
           </Link>}
-          {benchmark && <Link className="ai-btn-p" href={'/experiments/new?' + new URLSearchParams({ datasetId: id, revision: dataset.revision })}>
+          {benchmark && !harbor && <Link className="ai-btn-p" href={'/experiments/new?' + new URLSearchParams({ datasetId: id, revision: dataset.revision })}>
             {t('evaluation.datasetWorkspace.createBenchmarkExperiment')}
           </Link>}
           {viewLatest && canEditMetadata(dataset) && <button className="ai-btn-s" type="button"
@@ -487,6 +523,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
           </div>
 
           {tab === 'fault-modes' ? <FaultModeGuide modes={faultCatalog ?? []} cases={content.cases} error={faultError} loading={!faultCatalog} /> :
+            harbor ? <HarborTaskTable cases={dataset.cases} caseId={caseId} /> :
             benchmark ? <div className="p-4"><BenchmarkCases dataset={dataset} /></div> : <>
               {showDraft && draft && !readOnly && dataset.cases.filter(item => !draft.content.cases.some(candidate => candidate.id === item.id)).map(item =>
                 <span key={item.id} className="m-2 inline-flex gap-2 rounded border border-border px-2 py-1 text-xs">

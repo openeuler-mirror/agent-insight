@@ -1067,7 +1067,7 @@ class HarborDatasetRuntime:
 
         async def mark_trial_started(event):
             try:
-                started = work / "started"
+                started = work / "trial-started"
                 started.mkdir(mode=0o700, exist_ok=True)
                 (started / identifier(by_trial[event.trial_name]["runId"])).touch(mode=0o600, exist_ok=False)
             except FileExistsError:

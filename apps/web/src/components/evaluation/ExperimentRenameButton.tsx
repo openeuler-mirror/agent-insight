@@ -21,10 +21,10 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { createExperimentManagementApi } from '@/lib/api/experiment-management';
+import { isNativeBenchmarkExperiment } from '@/lib/harbor-report';
 import { useEvaluationMutation } from './useEvaluationMutation';
 
 const api = createExperimentManagementApi();
-const maxNameLength = 100;
 
 export function ExperimentRenameButton({ experimentId, projectId, name, onRenamed, showLabel = false, disabled = false }: {
   experimentId: string;
@@ -35,6 +35,7 @@ export function ExperimentRenameButton({ experimentId, projectId, name, onRename
   disabled?: boolean;
 }) {
   const { t } = useI18n();
+  const maxNameLength = isNativeBenchmarkExperiment(experimentId) ? 120 : 100;
   const inputId = useId();
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);

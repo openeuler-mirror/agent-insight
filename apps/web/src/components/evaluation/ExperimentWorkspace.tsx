@@ -4,6 +4,7 @@ import { ExperimentReportAnalytics } from './ExperimentReportAnalytics';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { ExperimentList } from './ExperimentList';
 import { BenchmarkResultView } from './BenchmarkResultView';
+import { HarborExperimentReport } from './HarborExperimentReport';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { ExperimentRenameButton } from './ExperimentRenameButton';
@@ -17,7 +18,7 @@ import { createEvaluationClient } from '@/lib/api/evaluation';
 import type { Experiment, ExperimentJob, ExperimentReport, ExperimentResult } from '@/lib/api/evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { ExperimentForm } from './ExperimentForm';
-import { ExperimentManagement } from './ExperimentManagement';
+import { ExperimentComments, ExperimentManagement } from './ExperimentManagement';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import type { ExperimentCasePage } from '@/lib/experiment-case-page';
@@ -147,8 +148,9 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
         if (request.signal.aborted) return;
         setReadError('');
         setReport(data);
-        polling = !!data.job && active(data.job.state);
-        if (polling) timer = setTimeout(() => void load(), 1000);
+        const running = Boolean(data.cancellationPending || data.job && active(data.job.state));
+        polling = running || Boolean(data.traceLinksPending);
+        if (polling) timer = setTimeout(() => void load(), running ? 1000 : 5000);
       } catch (failure) {
         if (request.signal.aborted) return;
         setReadError(errorMessage(failure));
@@ -229,30 +231,38 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const plan = experiment.plan;
   const state = job?.state ?? experiment.state;
   const device = plan.mode === 'device_execute_then_score' ? plan.deviceSelection : undefined;
+  const harbor = plan.mode === 'benchmark' && plan.adapterKey === 'harbor' ? plan : undefined;
+  const executionTarget = harbor ?? device;
   const agentVersion = plan.mode === 'device_execute_then_score' ? plan.agentVersion : undefined;
   const labels = evaluatorLabels(t);
   const agent = plan.mode === 'benchmark' ? plan.agent : plan.mode === 'device_execute_then_score'
     ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : plan.watch?.agentName ?? plan.comparison?.agentName;
   const count = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
-  const configuration = <>
+  const configuration = (datasetName?: string) => <>
     {plan.dataset && <p className="text-foreground-muted">{t('evaluation.experimentWorkspace.datasets')} <Link className="text-primary hover:underline"
       href={`/dataset/${encodeURIComponent(plan.dataset.id)}?revision=${encodeURIComponent(plan.dataset.revision)}`}>
-      v{plan.dataset.revision}</Link></p>}
+      {datasetName && datasetName + ' '}v{plan.dataset.revision}</Link></p>}
     {(experiment.plan.mode === 'execute_then_score' || experiment.plan.mode === 'device_execute_then_score') &&
       <p className="text-foreground-muted">{t('evaluation.experimentWorkspace.executionTarget', { executionTarget: experiment.plan.executionTarget })}</p>}
     {job && <p className="break-words text-foreground-muted">{t('evaluation.experimentWorkspace.runId')} <span className="font-mono text-xs">{job.id}</span></p>}
   </>;
-  const summary = <div className="space-y-2 rounded-[10px] border border-border bg-card p-4 text-xs">
+  const summary = (datasetName?: string) => <div className="space-y-2 rounded-[10px] border border-border bg-card p-4 text-xs">
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-      <span role="status" className={'ai-badge !px-2 !text-[11px] ' + stateBadge[state]}>{stateLabel(t)[state]}</span>
-      <span>{plan.mode === 'score_only' && plan.watch ? t('evaluation.experimentAutomatic.watch')
-        : plan.mode === 'score_only' && plan.comparison ? t('evaluation.experimentAutomatic.comparison') : modeLabel(t)[plan.mode]}</span>
+      <span role="status" className={'ai-badge !px-2 !text-[11px] ' + stateBadge[state]}>
+        {report.cancellationPending ? t('evaluation.harborReport.stopping') : stateLabel(t)[state]}
+      </span>
+      {!harbor && <span>{plan.mode === 'score_only' && plan.watch ? t('evaluation.experimentAutomatic.watch')
+        : plan.mode === 'score_only' && plan.comparison ? t('evaluation.experimentAutomatic.comparison') : modeLabel(t)[plan.mode]}</span>}
       {agent && <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportAgent')} </span>{agent}</span>}
-      {device && <>
+      {executionTarget && <>
         <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportModel')} </span>
-          {device.model || t('evaluation.experimentWorkspace.deviceDefaultModel')}</span>
+          {executionTarget.model || t('evaluation.experimentWorkspace.deviceDefaultModel')}</span>
         <span className="wrap-anywhere"><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportPlatform')} </span>
-          {device.platform} · {device.clientId}</span>
+          {executionTarget.platform} · {executionTarget.clientId}</span>
+      </>}
+      {harbor && <>
+        <span><span className="text-foreground-muted">{t('evaluation.harborReport.concurrency')} </span>{harbor.concurrency}</span>
+        <span><span className="text-foreground-muted">{t('evaluation.harborReport.runLimit', { seconds: harbor.timeoutSeconds })}</span></span>
       </>}
       <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.evaluators')} </span>{count}</span>
       <span className="text-foreground-muted">{t('evaluation.experimentList.created')} · {new Date(experiment.createdAt).toLocaleString(localeTag, { hour12: false })}</span>
@@ -276,7 +286,7 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
           {labels[evaluator.key]?.name ?? evaluator.key} · v{evaluator.version} ↗
         </Link>)}
       </div>}
-    {!embedded && (plan.mode === 'benchmark' ? configuration : job &&
+    {!embedded && (plan.mode === 'benchmark' ? configuration(datasetName) : job &&
       <p className="break-words text-foreground-muted">{t('evaluation.experimentWorkspace.runId')} <span className="font-mono text-xs">{job.id}</span></p>)}
     {job?.errorId && <p role="alert" className="break-words text-error">{t('evaluation.experimentWorkspace.experimentFailedErrorId', { value1: job.errorCode ?? 'EXPERIMENT_FAILED', errorId: job.errorId })}</p>}
   </div>;
@@ -284,13 +294,17 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
       {!embedded && <PendingExperimentCancellations projectId={projectId} revision={refresh} />}
       {readError && <p role="alert" className="mb-3 break-words text-sm text-error">{readError}</p>}
       {actionError && <p role="alert" className="mb-3 break-words text-sm text-error">{actionError}</p>}
-      {embedded && plan.mode !== 'benchmark' && <div className="mb-3.5">{summary}</div>}
+      {embedded && plan.mode !== 'benchmark' && <div className="mb-3.5">{summary()}</div>}
       {experiment.plan.mode === 'benchmark'
         ? <>
-          <div className="mb-3.5">{summary}</div>
-          <h2 className="mb-2 text-base font-semibold">{t('evaluation.experimentWorkspace.scores')}</h2>
-          <BenchmarkResultView key={experiment.id} projectId={projectId} experimentId={experiment.id} revision={refresh} />
-          {experiment.plan.additionalEvaluators?.length && results.length > 0 ? <div className="my-3 space-y-2">
+          {experiment.plan.adapterKey === 'harbor' ? <HarborExperimentReport key={experiment.id} projectId={projectId}
+            id={experiment.id} revision={refresh} results={results} evaluatorKey={experiment.plan.evaluatorKey}
+            initialCasePage={initialCasePage} summary={summary} onChanged={refreshReport} /> : <>
+            <div className="mb-3.5">{summary()}</div>
+            <h2 className="mb-2 text-base font-semibold">{t('evaluation.experimentWorkspace.scores')}</h2>
+            <BenchmarkResultView key={experiment.id} projectId={projectId} experimentId={experiment.id} revision={refresh} />
+          </>}
+          {experiment.plan.adapterKey !== 'harbor' && experiment.plan.additionalEvaluators?.length && results.length > 0 ? <div className="my-3 space-y-2">
             <h3 className="text-sm font-medium">{t('evaluation.experimentWorkspace.additionalEvaluatorResults')}</h3>
             <ExperimentResults experimentId={experiment.id} items={results.filter(item =>
               experiment.plan.mode === 'benchmark' && experiment.plan.additionalEvaluators?.some(reference =>
@@ -298,12 +312,15 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
           </div> : undefined}
         </>
         : <ExperimentReportAnalytics projectId={projectId} report={report} revision={refresh} initialCasePage={initialCasePage}
-          onChanged={refreshReport} onOpenCase={embedded ? openCase : undefined} summary={embedded ? undefined : summary}
+          onChanged={refreshReport} onOpenCase={embedded ? openCase : undefined} summary={embedded ? undefined : summary()}
           workbench={embedded && {
-            preset: embedded.preset, traceSource: embedded.traceSource, configuration, skillComparison: embedded.skillComparison,
+            preset: embedded.preset, traceSource: embedded.traceSource, configuration: configuration(), skillComparison: embedded.skillComparison,
           }} />}
       {embedded?.executionDetails}
-      {!embedded && <ExperimentManagement projectId={projectId} id={id} experiment={experiment} tableIncludesCases={plan.mode !== 'benchmark'}
+      {!embedded && harbor && <div className="mt-3.5 rounded-[10px] border border-border bg-card px-4 py-3.5">
+        <ExperimentComments projectId={projectId} id={id} scope={{}} inline title={t('evaluation.harborReport.experimentComments')} />
+      </div>}
+      {!embedded && !harbor && <ExperimentManagement projectId={projectId} id={id} experiment={experiment} tableIncludesCases={plan.mode !== 'benchmark'}
         onChanged={refreshReport} />}
   </>);
 }

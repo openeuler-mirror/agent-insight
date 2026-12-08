@@ -23,6 +23,20 @@ const sumKnown = (collection: string, selector: string) => `arrayReduce('sumOrNu
 const value = (key: string) => numeric(key, 's.6');
 const selectString = (...keys: string[]) => `coalesce(${keys.map(key => attributePresent(key, 's.6')).join(',')})`;
 
+const firstXiaooPrompt = `nullIf(arrayFirst(prompt -> NOT empty(prompt),
+  arrayMap(s -> ifNull(${selectString('gen_ai.prompt','input.value')}, ''), arraySort(s -> (s.3,s.1), ${modelSpans}))), '')`;
+const jiuwenMessage = `trimBoth(${attribute('openjiuwen.span.input')})`;
+const jiuwenEnvelopePrefix = "'你收到一条消息：'";
+const jiuwenEnvelope = `if(startsWith(${jiuwenMessage}, ${jiuwenEnvelopePrefix}),
+  substring(${jiuwenMessage}, length(${jiuwenEnvelopePrefix}) + 1), ${jiuwenMessage})`;
+const nativeTaskInput = `multiIf(
+  ${attribute('service.name')} = 'harbor' AND ${text('gen_ai.agent.name','agent.name','witty.agent.name')} = 'opencode'
+    AND ${attributePresent('atif.schema_version')} IS NOT NULL, ${attributePresent('input.value')},
+  framework = 'xiaoo', ${firstXiaooPrompt},
+  framework = 'jiuwen', coalesce(if(${attribute('type', jiuwenEnvelope)} = 'user input',
+    ${attributePresent('content', jiuwenEnvelope)}, NULL), ${attributePresent('openjiuwen.span.input')}),
+  NULL)`;
+
 export function executionFactsSql(includeSubagents: boolean) {
   return `WITH
     committed AS (
@@ -98,7 +112,7 @@ export function executionFactsSql(includeSubagents: boolean) {
         current_span.5 AS span_name, is_subagent, length(measured_spans) AS span_count,
         framework, coalesce(${attributePresent('platform')},framework) AS platform,
         ${text(...names)} AS agent_name, ${text('subagentName')} AS subagent_name, ${text('subagentType')} AS subagent_type,
-        coalesce(overlay.query_text,${text('query','input')},current_span.5) AS input_text,
+        coalesce(overlay.query_text,${text('query','input')},if(NOT is_subagent,${nativeTaskInput},NULL),current_span.5) AS input_text,
         coalesce(overlay.final_result,${text('finalResult','output')},
           if(NOT is_subagent AND NOT empty(reported_outputs),
             ${attributePresent('agent_insight.framework.output','(arrayFirst(s -> s.3 = arrayMax(x -> x.3, reported_outputs), reported_outputs)).6')},NULL)) AS output_text,

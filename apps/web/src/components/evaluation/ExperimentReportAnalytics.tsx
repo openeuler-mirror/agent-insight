@@ -18,7 +18,7 @@
 
 import Link from 'next/link';
 import { X } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { WorkbenchExperimentProgress } from '@/components/skill-workbench/WorkbenchExperimentProgress';
@@ -27,75 +27,17 @@ import { createEvaluationClient, type EvaluatorDescriptor, type ExperimentCompar
 import { createExperimentManagementApi, type ExperimentCaseRow, type ExperimentManagement } from '@/lib/api/experiment-management';
 import { isNativeWorkbenchExperiment, type WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { errorMessage } from '@/lib/errors/api-request';
-import { casePageParams, experimentCasePageSizes, type ExperimentCasePage } from '@/lib/experiment-case-page';
+import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
 import { comparisonScores } from '@/lib/experiment-automatic';
-import { effectiveExperimentScore, experimentScoreValues } from '@/lib/experiment-score';
+import { averageExperimentScore as average, effectiveExperimentScore } from '@/lib/experiment-score';
 import { canAppendExperimentCases } from '@/lib/experiment-append-cases';
 import { AddExperimentCasesDialog } from './AddExperimentCasesDialog';
 import { InsightReadState, useInsightRead } from './InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
-
-function replaceCasePageUrl(page: ExperimentCasePage) {
-  const url = new URL(window.location.href);
-  for (const key of ['casePage', 'casePageSize', 'caseLimit', 'caseCursor', 'focusCaseId']) url.searchParams.delete(key);
-  casePageParams(page).forEach((value, key) => url.searchParams.append(key, value));
-  if (url.href !== window.location.href) window.history.replaceState(null, '', url);
-}
+import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText, truncate } from './ExperimentReportPresentation';
 
 const api = createEvaluationClient();
 const management = createExperimentManagementApi();
-const box = 'rounded-[10px] border border-border bg-card';
-const head: CSSProperties = {
-  textAlign: 'left', padding: '8px 12px', fontSize: 11, fontWeight: 600,
-  color: 'var(--foreground-muted)', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap',
-  position: 'sticky', top: 0, zIndex: 1, background: 'var(--card-bg)',
-};
-const cell: CSSProperties = {
-  padding: '9px 12px', fontSize: 12, color: 'var(--foreground)',
-  borderBottom: '1px solid var(--border)', verticalAlign: 'top',
-};
-const action: CSSProperties = {
-  fontSize: 11.5, padding: '3px 10px', borderRadius: 6, lineHeight: 1.5,
-  border: '1px solid var(--border)', background: 'var(--card-bg)',
-  cursor: 'pointer', textDecoration: 'none', whiteSpace: 'nowrap',
-  display: 'inline-flex', alignItems: 'center',
-};
-const pinned = {
-  width: 128, whiteSpace: 'nowrap', position: 'sticky', right: 0,
-  background: 'var(--card-bg)', boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)',
-} as const;
-
-function truncate(text: string, max: number) {
-  const value = text.replace(/\s+/g, ' ').trim();
-  return value.length > max ? value.slice(0, max) + '…' : value;
-}
-
-function average(rows: readonly ExperimentResult[]) {
-  const scores = experimentScoreValues(rows);
-  return scores.length ? scores.reduce((total, score) => total + score, 0) / scores.length : undefined;
-}
-
-function scoreText(value: number | undefined, locale: string) {
-  return value?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? '—';
-}
-
-function experimentCaseHref(id: string, caseId: string, casePage: string) {
-  return `/experiments/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}` + (casePage ? `?${casePage}` : '');
-}
-
-function CaseDetailsLink({ id, caseId, casePage, onOpenCase, className, style }: {
-  id: string; caseId: string; casePage: string; onOpenCase?: (caseId: string) => void; className?: string; style?: CSSProperties;
-}) {
-  const { t } = useI18n();
-  const label = t('evaluation.experimentAnalytics.details');
-  return onOpenCase
-    ? <button type="button" onClick={event => {
-      event.currentTarget.focus({ preventScroll: true });
-      onOpenCase(caseId);
-    }} className={className} style={style}>{label}</button>
-    : <Link href={experimentCaseHref(id, caseId, casePage)} className={className} style={style}>{label}</Link>;
-}
-
 type ComparisonContext = {
   projectId: string;
   id: string;
@@ -479,13 +421,7 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
     {comparison && <ComparisonReport projectId={projectId} id={experiment.id} modelA={comparison.modelA} modelB={comparison.modelB}
       casePage={casePage.toString()} descriptors={descriptors} published={published} pairs={pairs} results={published ? results : []} onOpenCase={onOpenCase} />}
     {skillComparison && data && <SkillComparisonCases cases={cases} results={data.results} />}
-    {!workbenchTrigger && <section className={`${box} px-5 py-[18px]`}>
-      <h2 className="mb-2 text-xs font-semibold text-foreground-secondary">{t('evaluation.experimentAnalytics.overall', { total: total ?? '—' })}</h2>
-      <p className="flex flex-wrap items-baseline gap-2.5"><strong className="text-[34px] leading-none text-primary">
-        {scoreText(published ? average(results) : undefined, localeTag)}</strong>
-        <span className="text-[11px] text-foreground-muted">{t('evaluation.experimentAnalytics.averageNote')}</span>
-      </p>
-    </section>}
+    {!workbenchTrigger && <ExperimentOverallScore total={total} score={published ? average(results) : undefined} />}
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
@@ -550,21 +486,13 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
           })}</tbody>
         </table>
       </div>}
-      {data && (!embedded || currentPage > 1 || hasNextPage) && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 text-xs text-foreground-muted">
-        <label className="inline-flex items-center gap-1.5">{t('evaluation.experimentList.pageSize')}
-          <select className="rounded border border-border bg-card px-2 py-1" value={limit} onChange={event => show(1, Number(event.target.value))}>
-            {experimentCasePageSizes.map(size => <option key={size} value={size}>{size}</option>)}
-            {!experimentCasePageSizes.includes(limit) && <option value={limit}>{limit}</option>}
-          </select>
-        </label>
-        <Button size="sm" variant="outline" type="button" disabled={currentPage <= 1}
-          onClick={() => show(currentPage - 1, limit, cursors.slice(0, -1))}>{t('evaluation.benchmarkResultView.previousPage')}</Button>
-        <span>{currentPage}{lastPage !== undefined ? ' / ' + lastPage : ''}</span>
-        <Button size="sm" variant="outline" type="button" disabled={!hasNextPage} onClick={() => {
-          if (!cursor) show(currentPage + 1);
-          else if (data.nextCursor) show(currentPage + 1, limit, [...cursors, data.nextCursor]);
-        }}>{t('evaluation.benchmarkResultView.nextPage')}</Button>
-      </div>}
+      {data && (!embedded || currentPage > 1 || hasNextPage) && <ExperimentReportPagination
+        page={currentPage} limit={limit} lastPage={lastPage} hasNextPage={hasNextPage}
+        onLimit={size => show(1, size)} onPage={page => {
+          if (page < currentPage) show(page, limit, cursors.slice(0, -1));
+          else if (!cursor) show(page);
+          else if (data.nextCursor) show(page, limit, [...cursors, data.nextCursor]);
+        }} />}
     </section>
   </div>;
 }

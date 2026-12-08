@@ -31,6 +31,8 @@ python3 extensions/evaluation/benchmarks/harbor/job.py manifest /path/tasks /pat
 
 平台启动后在后台导入。实例共用导入租约、下次重试时间和发布清单。下载并校验成功后，题集出现在现有评测集列表。相同来源和 ID 在重启后复用已冻结的版本，旧版共享目录中已有的清单校验后也会登记入库。变更来源时配置新 ID。手工清单可以和自动导入条目同时使用，ID 需要独立。
 
+导入中的状态在实验向导的题集选择器查看。发布后可在「评测数据集」按 Benchmark 筛选。官方评估器按题集命名，出现在「评估器」的「预置评估器」中，并在实验向导选择该题集时自动绑定。
+
 通过 `source` 导入本地 SWE-bench Verified 时，设置 `benchmarkKey: "swe-bench/swe-bench-verified"`，平台校验题号后会保留镜像匹配和评分依赖超时识别。已登记的本地题集需要为带来源标记的版本配置一个新的 ID。
 
 Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[tasks]]` 的顺序建立 Case。每项用 `组织/题名` 和 `sha256` 摘要固定题包，导出的题包须位于根部以题名命名的直属目录下。缺题、题名冲突或摘要不符时，导入失败。没有 `dataset.toml` 的目录按现有 Task 布局导入。
@@ -47,6 +49,8 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 常驻客户端使用登记时取得的采集 Key。直接运行客户端程序时，可通过 `DEVICE_HARBOR_CAPTURE_KEY` 提供同项目的采集 Key。设备通过现有 OTLP Trace 入口上报，并把 Trace ID 关联到对应的 Case Run。自动创建的 Harbor 环境包含 OpenCode 的 ATIF 转换依赖 `harbor-atif2otel==0.1.1`。复用已有环境时，可以为该环境安装该包。JiuwenSwarm 企业版沿用 Worker 的遥测配置，平台按会话和请求编号关联已有 Trace。
 
+平台和客户端更新后，新 Job 的 Trace 可在客户端后台补传。临时上传失败时，队列在设备本地保留，客户端重启后继续，最长重试七天。官方评测先完成，链路补回后自动重试因缺少链路证据而未计分的追加评估项。部署时先更新平台，再更新常驻客户端。
+
 私有镜像通过设备上的 `DEVICE_HARBOR_MIRRORS` JSON 文件配置。在 `datasets` 中按 Hub 名称设置 `dockerImageRepositories` 或 `githubRawTemplate`。JiuwenSwarm 企业版另需预先配置企业账号与工具中继，使用 `INSIGHT_HARBOR_ENTERPRISE_AGENT` 指定执行端 Agent。
 
 在实验向导中选择一题或多题后启动。执行设备领取一个 Job，通过 WebSocket 回报进度。每道题完成后，设备通过 HTTP 上传 Trial 产物，再通过 WebSocket 提交产物引用。平台可立即核验该题，报告逐题显示评分和产物。从 HTTP 结果回调迁移到 WebSocket 回报时，先更新平台实例，再启用设备的 WebSocket 逐题回报。平台继续接收现有 HTTP 结果回调。
@@ -62,7 +66,7 @@ node --import tsx apps/server/src/bootstrap/migrate-harbor-history.ts /path/owne
 node --import tsx apps/server/src/bootstrap/migrate-harbor-history.ts /path/owner-map.json --apply
 ```
 
-先用第一条命令核对实验、Case 数和缺少快照的题数。第二条命令使用新版数据库和制品配置写入，并保留原 `bexp_` 链接和当前 Case 的成绩与制品。只有快照校验通过的实验可以同配置重跑。对同一份备份可安全重试导入。
+先用第一条命令核对实验、Case 数和缺少快照的题数。第二条命令使用新版数据库和制品配置写入，保留原 `bexp_` 链接、当前 Case 的官方和追加评分、原始指标、人工修正、评论与制品。只有快照校验通过的实验可以同配置重跑。已使用旧版命令导入的实验，可用同一份备份重新执行一次 `--apply` 补齐历史字段。重复运行会保留新版已写入的反馈。未映射的历史评论作者以旧账号标识显示。
 
 在向导最后一步可选择无需参考答案的内置评估器或已发布的自定义 LLM 评估器。创建实验时冻结自定义配置、版本和关联的 Skill 内容。设备需要配置 Trace 上报。平台等待对应 Case Run 的 Trace 索引完成，最多等待两分钟，然后为所选版本读取同一个冻结快照。报告中官方分数一栏和追加评估器结果各自更新。
 

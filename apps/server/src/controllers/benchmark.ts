@@ -248,6 +248,28 @@ export function createBenchmarkController(
       return true;
     }
 
+    const managed = /^experiments\/([^/]+)$/.exec(path);
+    if (managed && (req.method === 'PATCH' && benchmark.rename || req.method === 'DELETE' && benchmark.remove)) {
+      const id = identifier(managed[1], 'experimentId');
+      if (benchmark.recognizesExperiment(id)) {
+        const context = await authorize(req, projectId, requestId);
+        if (req.method === 'PATCH' && benchmark.rename) {
+          const body = benchmarkObject(await readBody(req, maxBodyBytes), 'experiment name');
+          if (Object.keys(body).length !== 1) throw benchmarkError('BENCHMARK_INVALID_INPUT', 'invalid-input', 'Provide only the experiment name.');
+          json(res, 200, await benchmark.rename(context, id, benchmarkString(body.name, 'name', 120)));
+        } else if (benchmark.remove) json(res, 200, await benchmark.remove(context, id));
+        return true;
+      }
+    }
+
+    const removeCase = /^experiments\/([^/]+)\/cases\/([^/]+)$/.exec(path);
+    if (req.method === 'DELETE' && removeCase && benchmark.removeCase &&
+        benchmark.recognizesExperiment(identifier(removeCase[1], 'experimentId'))) {
+      const context = await authorize(req, projectId, requestId);
+      json(res, 200, await benchmark.removeCase(context, identifier(removeCase[1], 'experimentId'), identifier(removeCase[2], 'caseId')));
+      return true;
+    }
+
     const retry = /^experiments\/([^/]+)\/(cases|results)\/([^/]+)\/retry$/.exec(path);
     if (harbor && retry && req.method === 'POST' && benchmark.recognizesExperiment(identifier(retry[1], 'experimentId'))) {
       const context = await authorize(req, projectId, requestId);

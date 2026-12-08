@@ -57,10 +57,23 @@ const saveCancellation = statement<'write', Scoped & { cancellationId: string; e
   'evaluation.management-save-cancellation',
   `INSERT INTO evaluation_experiment_cancellations(project_id,workspace_id,owner_id,experiment_id,cancellation_id,expires_at)
     VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, q => [...idArgs(q), q.cancellationId, q.expiresAt]);
-const pending = statement<'read', Owner & { cursor?: string; limit: number }, { cancellation_id: string; experiment_id: string; created_at: Date }>(
-  'read', 'evaluation.management-list-pending-cancellations', `SELECT cancellation_id,experiment_id,created_at
-    FROM evaluation_experiment_cancellations WHERE ${owned} AND expires_at>clock_timestamp() AND ($4::text IS NULL OR cancellation_id>$4)
-    ORDER BY cancellation_id LIMIT $5`, q => [...args(q), q.cursor ?? null, q.limit + 1]);
+const pending = statement<'read', Owner & { cursor?: string; limit: number }, {
+  cancellation_id: string; experiment_id: string; requested_at: string; experiment_deleted: boolean;
+}>(
+  'read', 'evaluation.management-list-pending-cancellations', `WITH requests AS (
+    SELECT cancellation_id,experiment_id,CAST(created_at AS text) AS requested_at,false AS experiment_deleted
+      FROM evaluation_experiment_cancellations WHERE ${owned} AND expires_at>clock_timestamp()
+    UNION ALL
+    SELECT 'harbor-stop-' || e.experiment_id,e.experiment_id,e.record_json::jsonb->>'deletedAt',true
+      FROM benchmark_native_experiments e
+      WHERE e.project_id=$1 AND e.workspace_id=$2 AND e.owner_id=$3 AND e.record_json::jsonb->>'deletedAt' IS NOT NULL
+      AND EXISTS (SELECT 1 FROM benchmark_native_cases c
+        WHERE c.project_id=e.project_id AND c.workspace_id=e.workspace_id AND c.owner_id=e.owner_id AND c.experiment_id=e.experiment_id
+        AND c.record_json::jsonb->'deviceDelivery'->>'acknowledgedAt' IS NOT NULL
+        AND c.record_json::jsonb->'harborJob'->>'finish'='cancelled'
+        AND COALESCE(c.record_json::jsonb->'harborJob'->>'stopConfirmed','false') IN ('false','0'))
+    ) SELECT cancellation_id,experiment_id,requested_at,experiment_deleted FROM requests
+    WHERE $4::text IS NULL OR cancellation_id>$4 ORDER BY cancellation_id LIMIT $5`, q => [...args(q), q.cursor ?? null, q.limit + 1]);
 const pendingFor = statement<'read', Scoped, { pending: boolean }>('read','evaluation.management-pending-cancellation',
   'SELECT expires_at>clock_timestamp() AS pending FROM evaluation_experiment_cancellations WHERE ' + keyed, idArgs);
 const deletedFor = statement<'read', Scoped, { experiment_id: string }>('read', 'evaluation.management-deleted',
@@ -195,7 +208,8 @@ export function createManagedExperimentRecords(runner: TransactionRunner<Workspa
     async listPending(context, page) {
       const rows = await listPendingOperation(context, page);
       const items = rows.slice(0, page.limit).map(row => ({
-        id: row.cancellation_id, experimentId: row.experiment_id, state: 'pending' as const, updatedAt: new Date(row.created_at).toISOString(),
+        id: row.cancellation_id, experimentId: row.experiment_id, state: 'pending' as const, updatedAt: new Date(row.requested_at).toISOString(),
+        ...(row.experiment_deleted && { experimentDeleted: true }),
       }));
       return { items, ...(rows.length > page.limit && { nextCursor: items.at(-1)?.id }) };
     },

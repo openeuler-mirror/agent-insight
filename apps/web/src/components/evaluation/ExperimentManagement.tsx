@@ -118,7 +118,8 @@ export function ExperimentComments({ projectId, id, scope, title, inline = false
         });
       }}>
         <textarea aria-label={title} style={commentBox} value={body} onChange={event => setBody(event.target.value)}
-          placeholder={inline ? t(resultId ? 'evaluation.caseStyle.resultCommentPlaceholder' : 'evaluation.caseStyle.caseCommentPlaceholder') : undefined}
+          placeholder={inline ? t(resultId ? 'evaluation.caseStyle.resultCommentPlaceholder' :
+            caseId ? 'evaluation.caseStyle.caseCommentPlaceholder' : 'evaluation.harborReport.experimentCommentPlaceholder') : undefined}
           maxLength={2000} disabled={operation.busy} required />
         <div className="mt-1.5 flex flex-wrap items-center gap-[9px]">
           <Button size="sm" className="h-auto rounded-md px-3 py-1 text-[11.5px] font-semibold" type="submit"

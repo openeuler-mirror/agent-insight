@@ -36,11 +36,13 @@ const statusLabels = { draft: 'draft', queued: 'queued', running: 'running', com
 function StatusChip({ experiment }: { experiment: Experiment }) {
   const { t } = useI18n();
   const { state, listSummary } = experiment;
-  const tone = state === 'failed' ? 'red' : state === 'completed' && !listSummary?.partial ? 'green' : state === 'running' || listSummary?.partial ? 'amber' : undefined;
+  const tone = state === 'failed' ? 'red' : state === 'completed' && !listSummary?.partial ? 'green' :
+    state === 'running' || listSummary?.partial || listSummary?.cancellationPending ? 'amber' : undefined;
   return <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, fontWeight: 500, whiteSpace: 'nowrap',
     background: tone ? `var(--tag-${tone}-bg)` : 'var(--background-secondary)',
     color: tone ? `var(--tag-${tone}-fg)` : 'var(--foreground-secondary)' }}>
-    {t(listSummary?.partial ? 'evaluation.experimentList.partial' : 'evaluation.experimentWorkspace.' + statusLabels[state])}
+    {t(listSummary?.cancellationPending ? 'evaluation.harborReport.stopping' :
+      listSummary?.partial ? 'evaluation.experimentList.partial' : 'evaluation.experimentWorkspace.' + statusLabels[state])}
   </span>;
 }
 
@@ -172,7 +174,8 @@ export function ExperimentList({ projectId }: { projectId: string }) {
         }
         setItems(next);
         setError('');
-        polling = next.some(item => item.listSummary?.watchMode === true || ['draft', 'running', 'queued'].includes(item.state));
+        polling = next.some(item => item.listSummary?.watchMode === true || item.listSummary?.cancellationPending ||
+          ['draft', 'running', 'queued'].includes(item.state));
         if (polling) timer = setTimeout(() => void load(), 5000);
       } catch (failure) {
         if (request.signal.aborted) return;

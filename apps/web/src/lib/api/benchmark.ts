@@ -143,6 +143,14 @@ export type BenchmarkVerdict = 'pass' | 'warn' | 'fail' | 'unknown';
 export interface BenchmarkCaseResult {
   caseId: string;
   externalCaseId: string | null;
+  instruction?: string;
+  canRerun?: boolean;
+  canRetryEvaluation?: boolean;
+  trialStarted?: boolean;
+  timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
+  traceStatus?: 'missing_key' | 'missing_atif' | 'missing_trace' | 'conversion_failed' | 'upload_failed' | 'awaiting_jiuwen' | 'queued';
+  metricDefinitions?: Record<string, { label?: string; format?: string; scale?: number; precision?: number; unit?: string;
+    trueValue?: unknown; falseValue?: unknown; trueLabel?: string; falseLabel?: string }>;
   runStatus: BenchmarkCaseState;
   outcome: BenchmarkVerdict | null;
   score: number | null;

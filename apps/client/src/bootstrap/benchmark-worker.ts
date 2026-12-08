@@ -159,7 +159,10 @@ export function createBenchmarkCommandHandler(
     execute,
     resume: execute,
     async cancelled(command) {
-      if (parseHarborJob(command.input, command.messageId)) return { kind: 'harbor-job', status: 'cancelled' };
+      if (parseHarborJob(command.input, command.messageId)) {
+        await rm(spool.workspace(command.messageId), { recursive: true, force: true });
+        return { kind: 'harbor-job', status: 'cancelled' };
+      }
       const record = await spool.read(command.messageId);
       const workspaceRemoved = await rm(spool.workspace(command.messageId), { recursive: true, force: true }).then(() => true, () => false);
       return failureCompletion('DEVICE_BENCHMARK_RUN_INTERRUPTED', workspaceRemoved, record?.receipts, record?.local?.facts.elapsedSeconds);

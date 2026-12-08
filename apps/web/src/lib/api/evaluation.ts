@@ -114,7 +114,7 @@ export interface Experiment extends ExperimentDraft {
   id: string;
   createdAt: string;
   state: 'draft' | JobState;
-  listSummary?: { caseCount: number; overallScore: number | null; partial: boolean; agentName?: string; watchMode?: boolean };
+  listSummary?: { caseCount: number; overallScore: number | null; partial: boolean; agentName?: string; watchMode?: boolean; cancellationPending?: boolean };
 }
 
 export interface ExperimentJob {
@@ -153,6 +153,8 @@ export interface ExperimentBaselinePoint {
 }
 
 export interface ExperimentReport {
+  cancellationPending?: boolean;
+  traceLinksPending?: boolean;
   experiment: Experiment;
   job?: ExperimentJob;
   results: ExperimentResult[];

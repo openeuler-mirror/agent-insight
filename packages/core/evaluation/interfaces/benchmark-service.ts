@@ -5,6 +5,7 @@ import type { ArtifactUploadMetadata, ArtifactUploadReceipt, ArtifactUploadTarge
 import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
 import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
 import type { CaseResult, ExperimentBaselinePoint, ExperimentListSummary, ExperimentState } from './experiment-service';
+import type { ExperimentManagedResult } from './experiment-feedback-service';
 
 export interface BenchmarkDefinition {
   adapterKey: string;
@@ -157,6 +158,13 @@ export interface BenchmarkArtifactContent {
 export interface BenchmarkCaseResult {
   caseId: string;
   externalCaseId: string | null;
+  instruction?: string;
+  canRerun?: boolean;
+  canRetryEvaluation?: boolean;
+  trialStarted?: boolean;
+  timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
+  traceStatus?: import('../../foundation/device-protocol/benchmark-execution').HarborTraceFailure | 'awaiting_jiuwen' | 'queued';
+  metricDefinitions?: DatasetValue;
   runStatus: BenchmarkCaseState;
   outcome: BenchmarkVerdict | null;
   score: number | null;
@@ -196,9 +204,14 @@ export interface BenchmarkReport {
 export interface BenchmarkExperimentOverview {
   experiment: BenchmarkExperiment;
   job?: { id: string; state: Exclude<ExperimentState, 'draft'>; completedCases: number; totalCases: number };
-  results: CaseResult[];
+  results: BenchmarkExperimentResult[];
+  cancellationPending?: boolean;
+  traceLinksPending?: boolean;
   baselineTrend?: readonly ExperimentBaselinePoint[];
 }
+
+export type BenchmarkExperimentResult = CaseResult &
+  Partial<Pick<ExperimentManagedResult, 'id' | 'humanScore' | 'humanReason' | 'humanBy' | 'humanAt'>>;
 
 export interface BenchmarkService {
   readonly callbacks?: BenchmarkCallbackService;
@@ -215,6 +228,9 @@ export interface BenchmarkService {
   start(context: WorkspaceContext, id: string, key: string): Promise<{ id: string }>;
   overview(context: WorkspaceContext, id: string, options?: { readonly includeBaseline?: boolean }): Promise<BenchmarkExperimentOverview>;
   cancel(context: WorkspaceContext, id: string): Promise<BenchmarkExperimentOverview>;
+  rename?(context: WorkspaceContext, id: string, name: string): Promise<{ name: string }>;
+  remove?(context: WorkspaceContext, id: string): Promise<{ deleted: true; cancellationPending: boolean }>;
+  removeCase?(context: WorkspaceContext, id: string, caseId: string): Promise<{ deleted: true; experimentDeleted: boolean }>;
   copy(context: WorkspaceContext, id: string, environment: PreparationReference | undefined, key: string): Promise<{ id: string; runId: string }>;
   report(context: WorkspaceContext, id: string, filter: BenchmarkReportFilter): Promise<BenchmarkReport>;
   artifact(context: WorkspaceContext, id: string, evaluationId?: string): Promise<BenchmarkArtifactContent>;
@@ -248,6 +264,7 @@ interface BenchmarkProgressFields {
 
 interface BenchmarkExecutionProgressFields extends BenchmarkProgressFields {
   traceId?: string;
+  harborTraceStatus?: 'accepted' | 'upload_failed';
   stageStartedAt?: string;
   stageDeadlineAt?: string;
 }
@@ -304,7 +321,7 @@ export interface BenchmarkCallbackContext {
 
 export interface BenchmarkNormalizedResult {
   status: 'done' | 'failed';
-  verdict: Exclude<BenchmarkVerdict, 'unknown'>;
+  verdict: BenchmarkVerdict;
   summary: string;
   score: number | null;
   primaryMetric: { key: string; value: number | boolean | null; aggregation: 'boolean-rate' | 'mean' };

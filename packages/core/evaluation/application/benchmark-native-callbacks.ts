@@ -11,11 +11,13 @@ import {
   type BenchmarkExecutionCompletion, type BenchmarkNormalizedResult,
 } from '../interfaces/benchmark-service';
 import type { DeviceSocketState } from '../../foundation/device-protocol/schemas/socket';
+import { harborTraceFailure } from '../../foundation/device-protocol/benchmark-execution';
+import type { DatasetValue } from '../interfaces/dataset-service';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase } from './benchmark';
 import type { NativeBenchmarkConfig } from './benchmark-native';
 import { harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
-import { queueHarborAdditionalEvaluation } from './harbor-additional-evaluation';
+import { queueHarborAdditionalEvaluation, resumeHarborTraceEvaluation } from './harbor-additional-evaluation';
 import { harborExecutionExpires, type BenchmarkCaseLocator, type NativeBenchmarkCase, type SavedBenchmarkArtifact } from './benchmark-native-records';
 import { runWithHarborLease } from './harbor-work-lease';
 
@@ -75,10 +77,10 @@ function executionFence(row: NativeBenchmarkCase, attempt?: number) {
   }
 }
 
-function callbackAttempt(row: NativeBenchmarkCase, attempt?: number, harborAnchorId?: string) {
+function callbackAttempt(row: NativeBenchmarkCase, attempt?: number, harborAnchorId?: string, replay = false) {
   if (row.harborAnchorId !== harborAnchorId) throw staleBenchmarkAttempt();
   if (row.harborAnchorId) {
-    if (row.superseded || row.deviceDelivery?.acknowledgedAt === undefined) {
+    if (row.superseded && !replay || row.deviceDelivery?.acknowledgedAt === undefined) {
       throw staleBenchmarkAttempt();
     }
     return attempt ?? row.deviceDelivery.attempt;
@@ -156,11 +158,31 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
     });
   }
 
+  async function recordHarborTrace(locator: BenchmarkCaseLocator,
+    progress: NonNullable<Extract<BenchmarkCallbackProgress, { kind: 'execution' }>['progress']>, anchorId: string) {
+    const record = await records.getExperiment(locator.context, locator.experimentId);
+    if (record.deletedAt) throw notFound();
+    return records.changeCase(locator, (row, at) => {
+      executionFence(row, callbackAttempt(row, undefined, anchorId));
+      if (row.result.runStatus === 'cancelled' || !row.executionReceipt && settledBenchmarkCase(row.result)) throw staleBenchmarkAttempt();
+      if (progress.harborTraceStatus === 'upload_failed') {
+        if (!row.result.execution.traceId) row.result.traceStatus = 'upload_failed';
+        return;
+      }
+      if (!progress.traceId) throw conflict();
+      const linked = Boolean(row.result.execution.traceId);
+      trace(row, progress.traceId);
+      row.result.traceStatus = undefined;
+      if (!linked && !record.cancelled && settledBenchmarkCase(row.result)) resumeHarborTraceEvaluation(row, at);
+    });
+  }
+
   async function recordExecution(locator: BenchmarkCaseLocator, input: BenchmarkExecutionCompletion, attempt?: number, harborAnchorId?: string) {
     const record = await records.getExperiment(locator.context, locator.experimentId);
-    const hash = benchmarkFingerprint(input);
+    const { harborTraceStatus, ...runFacts } = input.runFacts;
+    const hash = benchmarkFingerprint(harborAnchorId ? { ...input, runFacts } : input);
     return records.changeCase(locator, (row, at) => {
-      executionFence(row, callbackAttempt(row, attempt, harborAnchorId));
+      executionFence(row, callbackAttempt(row, attempt, harborAnchorId, Boolean(row.executionReceipt)));
       if (row.executionReceipt) {
         if (row.executionReceipt.hash !== hash) throw conflict();
         const evaluationRunId = row.executionReceipt.evaluationRunId ?? row.result.evaluation?.evaluationId;
@@ -173,6 +195,10 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         throw invalidArtifact();
       }
       trace(row, typeof input.runFacts.traceId === 'string' ? input.runFacts.traceId : undefined);
+      if (harborAnchorId && !row.result.execution.traceId && !row.result.traceStatus &&
+          (harborTraceFailure(harborTraceStatus) || harborTraceStatus === 'queued')) {
+        row.result.traceStatus = harborTraceStatus;
+      }
       const { jiuwenSessionId, jiuwenRequestId } = input.runFacts;
       if (harborAnchorId && record.experiment.plan.agent === 'jiuwenswarm-enterprise' &&
         typeof jiuwenSessionId === 'string' && /^web_[A-Za-z0-9_-]{1,124}$/.test(jiuwenSessionId) &&
@@ -184,6 +210,11 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
       const receipt = { accepted: true as const, status };
       row.executionReceipt = { hash, status };
       row.result.runStatus = status;
+      if (harborAnchorId) {
+        const timing = row.result.timing ??= { startedAt: row.deviceDelivery?.acknowledgedAt ?? at, stageStartedAt: at };
+        timing.stageStartedAt = at;
+        if (status !== 'submitted') timing.finishedAt = at;
+      }
       row.result.submissions = uploads;
       if (status !== 'submitted') {
         row.result.failure = absent ? { code: 'BENCHMARK_REQUIRED_ARTIFACT_MISSING', message: 'The submission lacks a required Benchmark artifact.' } :
@@ -272,7 +303,11 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
     },
     async progress(context, progress) {
       if (context.kind !== progress.kind) throw forbidden();
-      await recordProgress(await find(context), progress, undefined, context.harborAnchorId);
+      const locator = await find(context);
+      if (progress.kind === 'execution' && progress.progress?.harborTraceStatus) {
+        if (!context.harborAnchorId) throw forbidden();
+        await recordHarborTrace(locator, progress.progress, context.harborAnchorId);
+      } else await recordProgress(locator, progress, undefined, context.harborAnchorId);
       return accepted;
     },
     async completeExecution(context, input) {
@@ -280,7 +315,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
       return recordExecution(await find(context), input, undefined, context.harborAnchorId);
     },
     progressDevice(locator, attempt, progress) {
-      if (progress.kind !== 'execution') throw forbidden();
+      if (progress.kind !== 'execution' || progress.progress?.harborTraceStatus) throw forbidden();
       return recordProgress(locator, progress, attempt);
     },
     async completeDevice(locator, attempt, input) {
@@ -316,32 +351,37 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
           evidenceArtifacts.push(descriptor);
         }
         const raw = input.rawResult && typeof input.rawResult === 'object' && !Array.isArray(input.rawResult) ? input.rawResult : {};
-        const scored = input.status === 'completed';
-        const score = scored && typeof raw.score === 'number' && Number.isFinite(raw.score) && raw.score >= 0 && raw.score <= 100 ? raw.score : null;
+        const completed = input.status === 'completed';
+        const score = completed && typeof raw.score === 'number' && Number.isFinite(raw.score) && raw.score >= 0 && raw.score <= 100 ? raw.score : null;
         const verdict = raw.verdict;
-        if (scored && (score === null || (verdict !== 'pass' && verdict !== 'warn' && verdict !== 'fail'))) throw invalidScore();
-        const outcome = verdict === 'pass' || verdict === 'warn' || verdict === 'fail' ? verdict : 'fail';
-        const summary = input.error?.message ?? (typeof raw.summary === 'string' ? raw.summary.slice(0, 4096) :
-          scored ? 'Evaluator score recorded.' : 'Evaluator did not produce a score.');
         const harborMetrics = row.harborAnchorId && raw.rewards && typeof raw.rewards === 'object' && !Array.isArray(raw.rewards)
           ? raw.rewards : undefined;
+        const validVerdict = verdict === 'pass' || verdict === 'warn' || verdict === 'fail';
+        const metricsOnly = score === null && harborMetrics && Object.keys(harborMetrics).length > 0 &&
+          Object.values(harborMetrics).every(value => typeof value === 'number' && Number.isFinite(value));
+        if (completed && (!validVerdict || score === null) && !metricsOnly) throw invalidScore();
+        const outcome = validVerdict ? verdict : 'unknown';
+        const summary = input.error?.message ?? (typeof raw.summary === 'string' ? raw.summary.slice(0, 4096) :
+          completed ? 'Evaluator score recorded.' : 'Evaluator did not produce a score.');
         const reward = harborMetrics && typeof harborMetrics.reward === 'number' ? harborMetrics.reward : null;
         const primary = { key: row.harborAnchorId ? 'reward' : 'benchmark.score', value: row.harborAnchorId ? reward : score };
-        const result: BenchmarkNormalizedResult = { status: scored ? 'done' : 'failed', score, verdict: scored ? outcome : 'fail',
+        const result: BenchmarkNormalizedResult = { status: completed ? 'done' : 'failed', score, verdict: completed ? outcome : 'fail',
           summary, primaryMetric: { ...primary, aggregation: 'mean' }, points: [],
           evidence: { artifactIds: evidenceArtifacts.map(item => item.artifactId), cleanup: input.cleanup }, nativeMetrics: harborMetrics ?? input.rawResult,
           ...(input.error && { errorMessage: input.error.message }) };
         row.evaluationReceipt = { hash, result };
         row.result.evaluation!.status = input.status;
-        row.result.runStatus = scored ? 'evaluated' : input.status === 'submission_invalid' ? 'submission_invalid' : 'evaluation_failed';
-        row.result.outcome = scored ? outcome : null;
+        row.result.runStatus = completed ? 'evaluated' : input.status === 'submission_invalid' ? 'submission_invalid' : 'evaluation_failed';
+        if (row.result.timing) row.result.timing.finishedAt = at;
+        row.result.outcome = completed ? outcome : null;
         row.result.score = score;
         row.result.summary = summary;
-        row.result.primaryMetric = scored ? primary : null;
+        row.result.primaryMetric = completed && primary.value !== null ? primary : null;
         row.result.nativeMetrics = harborMetrics ?? input.rawResult;
         row.result.failure = input.error ? { code: input.error.code, message: input.error.message } :
-          scored ? null : { code: input.status === 'submission_invalid' ? 'BENCHMARK_SUBMISSION_INVALID' : 'BENCHMARK_EVALUATION_FAILED', message: summary };
+          completed ? null : { code: input.status === 'submission_invalid' ? 'BENCHMARK_SUBMISSION_INVALID' : 'BENCHMARK_EVALUATION_FAILED', message: summary };
         row.result.evidenceArtifacts = evidenceArtifacts;
+        if (row.result.execution.traceId) resumeHarborTraceEvaluation(row, at);
         queueHarborAdditionalEvaluation(row, plan, Date.now());
         return response(result);
       });
@@ -397,6 +437,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         const evaluatorAvailable = row.harborAnchorId ? config.harbor : config.dispatchEvaluation;
         if ((row.evaluationDeadline && row.evaluationDeadline <= now) || !evaluatorAvailable) {
           row.result.runStatus = 'evaluation_failed';
+          if (row.result.timing) row.result.timing.finishedAt = now;
           evaluation.status = 'failed';
           row.result.failure = { code: evaluatorAvailable ? 'BENCHMARK_EVALUATOR_TIMEOUT' : 'BENCHMARK_EVALUATOR_UNAVAILABLE',
             message: evaluatorAvailable ? 'The evaluator completion deadline expired.' : 'No Benchmark evaluator is configured.' };
@@ -436,13 +477,19 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
                 : { failure: { code: 'HARBOR_RESULT_INVALID', message: 'The Harbor Trial or frozen Task is missing.' } };
               if (ownershipSignal.aborted) return;
               const reward = 'rewards' in result ? result.rewards.reward : undefined;
-              const error = 'failure' in result ? result.failure : typeof reward !== 'number' || !Number.isFinite(reward) || reward < 0 || reward > 1
-                ? { code: 'HARBOR_REWARD_INVALID', message: 'The Harbor Trial did not return a valid reward.' } : undefined;
+              const error = 'failure' in result ? result.failure : undefined;
+              const normalized: Record<string, DatasetValue> = {};
+              if ('rewards' in result) {
+                normalized.rewards = result.rewards;
+                if (typeof reward === 'number' && Number.isFinite(reward) && reward >= 0 && reward <= 1) {
+                  normalized.score = reward * 100;
+                  normalized.verdict = reward === 1 ? 'pass' : reward === 0 ? 'fail' : 'warn';
+                }
+              }
               await this.completeEvaluation({ projectId: locator.context.projectId, kind: 'evaluation', resourceId: next.evaluationId, dispatchTicket,
                 verifiedEvidence: 'evidence' in result ? result.evidence : undefined },
-                { status: error ? 'failed' : 'completed', rawResult: !error && 'rewards' in result
-                  ? { score: reward! * 100, verdict: reward === 1 ? 'pass' : reward === 0 ? 'fail' : 'warn', rewards: result.rewards }
-                  : null, evidenceArtifactIds: [], runtimeFacts: {}, cleanup: {}, ...(error && { error: { ...error, retryable: false } }) });
+                { status: error ? 'failed' : 'completed', rawResult: error ? null : normalized,
+                  evidenceArtifactIds: [], runtimeFacts: {}, cleanup: {}, ...(error && { error: { ...error, retryable: false } }) });
             });
           } catch (error) { if (!signal?.aborted) config.reporter?.(error); }
           return;

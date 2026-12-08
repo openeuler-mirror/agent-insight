@@ -136,7 +136,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
       onError: error => process.stderr.write(errorCode(error) + '\n') });
     return control;
   };
-  return { spool, channel, worker, benchmarkSpool, startControl };
+  return { spool, channel, worker, benchmarkSpool, startControl, deliverHarborTraces: harbor?.deliverTraces };
 }
 
 async function main() {
@@ -145,10 +145,11 @@ async function main() {
   const token = required('DEVICE_CLIENT_TOKEN');
   const identity = { projectId: deploymentProjectId(process.env.DEVICE_CLIENT_PROJECT_ID), clientId: required('DEVICE_CLIENT_ID') };
   const scope = createHash('sha256').update(JSON.stringify([new URL(url).href.replace(/\/$/, ''), identity])).digest('hex');
-  const { spool, channel, worker, benchmarkSpool, startControl } = await openWorker({ url, token, ...identity }, scope);
+  const { spool, channel, worker, benchmarkSpool, startControl, deliverHarborTraces } = await openWorker({ url, token, ...identity }, scope);
   const lock = await spool.lock();
   let benchmarkLock: Awaited<ReturnType<typeof spool.lock>> | undefined;
   let control: Awaited<ReturnType<typeof startDeviceControl>> | undefined;
+  let traceDelivery: Promise<void> | undefined;
   const stop = new AbortController();
   const interrupt = () => stop.abort();
   process.once('SIGINT', interrupt);
@@ -159,6 +160,7 @@ async function main() {
     benchmarkLock = await benchmarkSpool?.lock();
     const signal = AbortSignal.any([stop.signal, lock.signal, ...(benchmarkLock ? [benchmarkLock.signal] : [])]);
     control = await startControl(signal);
+    traceDelivery = deliverHarborTraces?.(signal, error => process.stderr.write(errorCode(error) + '\n'));
     while (!signal.aborted) {
       try {
         const worked = await worker.work(signal);
@@ -174,6 +176,8 @@ async function main() {
     }
     if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
   } finally {
+    stop.abort();
+    await traceDelivery;
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
     control?.close();

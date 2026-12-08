@@ -33,6 +33,19 @@ export function queueHarborAdditionalEvaluation(row: NativeBenchmarkCase, plan: 
   }
 }
 
+export function resumeHarborTraceEvaluation(row: NativeBenchmarkCase, now: number) {
+  const work = row.additionalEvaluation;
+  if (!work || work.state === 'cancelled' || work.traceOnly) return;
+  const results = work.results.filter(result => result.status !== 'unscored' ||
+    !['BENCHMARK_ADDITIONAL_TRACE_MISSING', 'BENCHMARK_ADDITIONAL_TRACE_NOT_READY'].includes(result.reason));
+  if (work.state !== 'pending' && work.results.length === results.length) return;
+  work.results = results;
+  work.state = 'pending';
+  work.ticket = undefined;
+  work.traceDeadline = now + traceWaitMs;
+  row.availableAt = now;
+}
+
 export function unsupportedHarborEvaluator(evaluators: EvaluatorRegistry, ref: EvaluatorRef, officialKey: string) {
   const evaluator = evaluators.get(ref);
   return ref.key === officialKey || ref.key.startsWith('benchmark:') || !evaluator || evaluator.required.includes('reference');
@@ -90,7 +103,8 @@ export function createHarborAdditionalWorker(records: NativeBenchmarkRecords, op
       work.ticket = ticket;
       row.availableAt = at + leaseMs;
       return { remaining, caseId: row.result.caseId, traceId: row.result.execution.traceId ?? undefined,
-        enterpriseTrace: row.enterpriseTrace, evidence: work.evidence, traceWaitMs: work.traceDeadline - at };
+        enterpriseTrace: row.enterpriseTrace, traceQueued: row.result.traceStatus === 'queued',
+        evidence: work.evidence, traceWaitMs: work.traceDeadline - at };
     });
     if (!claim) return true;
     const { caseId, remaining, enterpriseTrace } = claim;
@@ -116,6 +130,10 @@ export function createHarborAdditionalWorker(records: NativeBenchmarkRecords, op
     }
     function unscored(refs: readonly EvaluatorRef[], reason: string) {
       return refs.map(ref => unavailableHarborResult(caseId, ref, reason, traceId));
+    }
+    if (options && !traceId && claim.traceQueued && claim.traceWaitMs > 0) {
+      await save([], undefined, false);
+      return true;
     }
     if (!options || !traceId && !(enterpriseTrace && options.resolveEnterpriseTrace)) {
       await save(unscored(remaining, options ? 'BENCHMARK_ADDITIONAL_TRACE_MISSING' : 'BENCHMARK_ADDITIONAL_EVALUATOR_UNAVAILABLE'));

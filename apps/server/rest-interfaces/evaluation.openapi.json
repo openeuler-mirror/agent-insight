@@ -1987,6 +1987,7 @@
               "caseCount": { "type": "integer", "minimum": 0 },
               "overallScore": { "type": "number", "nullable": true },
               "partial": { "type": "boolean" },
+              "cancellationPending": { "type": "boolean" },
               "watchMode": { "type": "boolean", "description": "Whether the ordinary experiment is currently watching for new Traces." },
               "agentName": { "type": "string" }
             }
@@ -2124,6 +2125,14 @@
           "results"
         ],
         "properties": {
+          "cancellationPending": {
+            "type": "boolean",
+            "description": "The platform is waiting for the Harbor device to confirm job termination."
+          },
+          "traceLinksPending": {
+            "type": "boolean",
+            "description": "One or more Harbor Case execution Traces are still being uploaded or linked."
+          },
           "experiment": {
             "$ref": "#/components/schemas/Experiment"
           },

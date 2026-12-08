@@ -3,6 +3,7 @@ import type { ArtifactRef } from '../../foundation/common/shared-interfaces/arti
 import type { CaseResult, ExperimentBaselinePoint } from '../interfaces/experiment-service';
 import type { EvaluationValue } from '../interfaces/evaluation-service';
 import type { PinnedTrajectoryEvaluator } from './trajectory-custom-evaluators';
+import type { SavedScore, StoredComment } from './experiment-feedback';
 import type {
   BenchmarkArtifact, BenchmarkCaseResult, BenchmarkEnvironment, BenchmarkExperiment, BenchmarkManifest, BenchmarkNormalizedResult,
 } from '../interfaces/benchmark-service';
@@ -13,6 +14,9 @@ export interface NativeBenchmarkExperiment {
   runId?: string;
   startKey?: string;
   cancelled?: boolean;
+  deletedAt?: string;
+  legacyHistoryVersion?: number;
+  feedback?: { comments: StoredComment[]; scores: Record<string, SavedScore> };
   pinnedAdditionalEvaluators?: readonly PinnedTrajectoryEvaluator[];
 }
 
@@ -26,6 +30,7 @@ export interface HarborJob {
   bundle: ArtifactRef;
   runIds: string[];
   timeoutSeconds: number;
+  deferredTrace?: true;
   selection?: { agent: string; model: string };
   taskMaxExtractedBytes?: number;
   progress?: { startedAt: number; completedTrials: number };
@@ -33,6 +38,7 @@ export interface HarborJob {
   recoveryDeadline?: number;
   recovery?: { ticket: string; expiresAt: number };
   finish?: 'succeeded' | 'failed' | 'cancelled';
+  stopConfirmed?: boolean;
 }
 
 export interface NativeBenchmarkCase {

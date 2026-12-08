@@ -87,6 +87,8 @@ def create_manifest(args):
     }
     for i, case in enumerate(cases, 1):
         snapshot = {key: case[key] for key in ("taskId", "datasetVersion", "publicHash")}
+        if isinstance(case.get("metricDefinitions"), dict):
+            snapshot["metricDefinitions"] = case["metricDefinitions"]
         if args.hub:
             snapshot["hub"] = args.hub
         elif case.get("benchmarkKey") or benchmark_key:

@@ -13,7 +13,12 @@ function parseHarborProgress(input: unknown): HarborJobProgress | undefined {
   if (typeof completedTrials !== 'number' || !Number.isSafeInteger(completedTrials) || completedTrials < 0 || completedTrials > 2000) {
     throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial progress.');
   }
-  return { kind: 'harbor-job', completedTrials };
+  const started = 'startedRunIds' in input ? input.startedRunIds : undefined;
+  if (started !== undefined && (!Array.isArray(started) || started.length > 2000)) {
+    throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial progress.');
+  }
+  const startedRunIds = started?.map(value => benchmarkString(value, 'runId'));
+  return { kind: 'harbor-job', completedTrials, ...(startedRunIds && { startedRunIds }) };
 }
 
 function parseHarborCaseResult(input: unknown): HarborCaseResult<BenchmarkExecutionCompletion> | undefined {

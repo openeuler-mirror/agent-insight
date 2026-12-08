@@ -1,10 +1,17 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { BenchmarkManifest } from '../interfaces/benchmark-service';
+import { ApplicationError } from '../../foundation/common/errors/runtime';
+import type { BenchmarkCaseResult, BenchmarkManifest } from '../interfaces/benchmark-service';
 import type { DatasetValue } from '../interfaces/dataset-service';
+import type { CaseResult } from '../interfaces/experiment-service';
+import type { EvaluatorRef } from '../interfaces/evaluation-service';
 import { harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
 import { benchmarkFingerprint } from './benchmark';
 import type { NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords, SavedBenchmarkArtifact } from './benchmark-native-records';
+import type { SavedScore, StoredComment } from './experiment-feedback';
+import { harborAdditionalResultId } from './harbor-feedback';
+
+type LegacyComment = Omit<StoredComment, 'scope'> & { caseId?: string; resultId?: string };
 
 export interface LegacyHarborCase {
   id: string;
@@ -16,6 +23,13 @@ export interface LegacyHarborCase {
   score?: number;
   summary?: string;
   verdict?: string;
+  nativeMetrics?: DatasetValue;
+  primaryMetric?: BenchmarkCaseResult['primaryMetric'];
+  metricDefinitions?: DatasetValue;
+  officialResultId?: string;
+  officialCompleted?: boolean;
+  officialReview?: SavedScore;
+  additional?: { slotId: string; result: CaseResult; review?: SavedScore }[];
   runState?: string;
   evaluationId?: string;
   failure?: { code: string; message: string | null };
@@ -39,6 +53,8 @@ export interface LegacyHarborExperiment {
   model: string;
   timeoutSeconds: number;
   concurrency: number;
+  evaluators?: readonly EvaluatorRef[];
+  comments?: readonly LegacyComment[];
   cases: LegacyHarborCase[];
 }
 
@@ -50,7 +66,8 @@ export function legacyId(prefix: string, ...parts: string[]) {
 }
 
 export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
-  records: Pick<NativeBenchmarkRecords, 'create'> | undefined, source: LegacyHarborExperiment, snapshots: unknown[]) {
+  records: Pick<NativeBenchmarkRecords, 'create' | 'getExperiment' | 'changeExperiment'> | undefined,
+  source: LegacyHarborExperiment, snapshots: unknown[]) {
   if (!/^bexp_[a-f0-9]{32}$/.test(source.id) || !isId(source.datasetId) || !source.cases.length ||
     source.cases.length !== snapshots.length || source.cases.length !== new Set(source.cases.map(item => item.id)).size ||
     !source.cases.every(item => isId(item.id)) || !Number.isFinite(Date.parse(source.createdAt))) {
@@ -61,37 +78,103 @@ export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
     adapterKey: 'harbor', evaluatorKey: 'harbor', requiredArtifacts: [harborTrialArtifactName],
     cases: source.cases.map((item, index) => {
       const snapshot = harborTaskSnapshot(snapshots[index] as DatasetValue);
-      return { id: item.id, input: item.input, externalCaseId: item.taskId, executionPayload: null, evaluationPayload:
-        snapshot ? { ...snapshot, ...(source.hub && { hub: source.hub }), ...(source.benchmarkKey && { benchmarkKey: source.benchmarkKey }) } : null };
+      return { id: item.id, input: item.input, externalCaseId: item.taskId, executionPayload: null,
+        evaluationPayload: snapshot || item.metricDefinitions ? { ...snapshot, ...(source.hub && { hub: source.hub }),
+          ...(source.benchmarkKey && { benchmarkKey: source.benchmarkKey }), ...(item.metricDefinitions && { metricDefinitions: item.metricDefinitions }) } : null };
     }),
   };
   const platform = source.platform === 'jiuwenswarm' ? 'openjiuwen' : source.platform;
   const agent = platform === 'openjiuwen' ? (/^jiuwen-ee-|enterprise/.test(source.agent) ? 'jiuwenswarm-enterprise' : 'jiuwenswarm')
     : platform === 'opencode' || platform === 'xiaoo' ? platform : source.agent;
   const row: NativeBenchmarkExperiment = {
-    manifest, runId: source.runId, cancelled: source.state === 'cancelled',
+    manifest, runId: source.runId, cancelled: source.state === 'cancelled', legacyHistoryVersion: 2,
     experiment: { id: source.id, name: source.name, createdAt: source.createdAt, state: 'draft', plan: {
       mode: 'benchmark', dataset: { id: manifest.id, revision: manifest.revision, digest: benchmarkFingerprint(manifest) },
       adapterKey: 'harbor', evaluatorKey: 'harbor', caseIds: manifest.cases.map(item => item.id),
       clientId: source.clientId, platform, agent, model: source.model, timeoutSeconds: source.timeoutSeconds, concurrency: source.concurrency,
+      ...(source.evaluators?.length && { additionalEvaluators: [...source.evaluators] }),
     } },
   };
+  const resultIds = new Map<string, string>();
+  const scores: Record<string, SavedScore> = {};
   const cases: NativeBenchmarkCase[] = source.runId ? source.cases.map(item => {
     const score = typeof item.score === 'number' && Number.isFinite(item.score) && item.score >= 0 && item.score <= 100 ? item.score : null;
-    const outcome = item.verdict === 'pass' || item.verdict === 'warn' || item.verdict === 'fail' ? item.verdict : null;
+    const outcome = item.verdict === 'pass' || item.verdict === 'warn' || item.verdict === 'fail' || item.verdict === 'unknown' ? item.verdict : null;
     const cancelled = row.cancelled || item.runState === 'cancelled';
+    const completed = score !== null || item.officialCompleted;
+    const runId = legacyId('br-', source.id, item.id, item.runId ?? '');
+    const evaluation = item.evaluationId ?? (item.officialCompleted ? item.officialResultId : undefined);
+    const evaluationId = evaluation ? legacyId('be-', source.id, item.id, evaluation) : undefined;
+    if (evaluationId && item.officialResultId) resultIds.set(item.officialResultId, evaluationId);
+    if (evaluationId && item.officialReview) scores[evaluationId] = item.officialReview;
+    const additional = (item.additional ?? []).map(({ slotId, result, review }) => {
+      const resultId = harborAdditionalResultId(runId, result.evaluator);
+      resultIds.set(slotId, resultId);
+      if (review) scores[resultId] = review;
+      return result;
+    });
     return { result: {
       caseId: item.id, externalCaseId: item.taskId, score, outcome, summary: item.summary ?? null,
-      runStatus: score !== null ? 'evaluated' : cancelled ? 'cancelled' : item.evaluationId ? 'evaluation_failed' : 'execution_failed',
-      primaryMetric: null, nativeMetrics: null, execution: {
-        runId: legacyId('br-', source.id, item.id, item.runId ?? ''),
+      ...(item.metricDefinitions && { metricDefinitions: item.metricDefinitions }),
+      runStatus: completed ? 'evaluated' : cancelled ? 'cancelled' : evaluation ? 'evaluation_failed' : 'execution_failed',
+      primaryMetric: item.primaryMetric ?? null, nativeMetrics: item.nativeMetrics ?? null, execution: {
+        runId,
         submissionSource: 'legacy', traceId: frozenTraceId(item.traceId),
       }, submissions: item.submissions?.map(item => item.descriptor) ?? [],
-      evaluation: item.evaluationId ? { evaluationId: legacyId('be-', source.id, item.id, item.evaluationId), status: score !== null ? 'completed' : 'failed' } : null,
-      evidenceArtifacts: item.evidence?.map(item => item.descriptor) ?? [], failure: item.failure ?? (score !== null || cancelled ? null :
+      evaluation: evaluationId ? { evaluationId, status: completed ? 'completed' : 'failed' } : null,
+      evidenceArtifacts: item.evidence?.map(item => item.descriptor) ?? [], failure: item.failure ?? (completed || cancelled ? null :
         { code: 'HARBOR_LEGACY_RUN_INCOMPLETE', message: 'No completed score was retained for the legacy Case.' }),
-    }, executionArtifacts: item.submissions ?? [], evaluationArtifacts: item.evidence ?? [], availableAt: Date.parse(source.createdAt) };
+    }, executionArtifacts: item.submissions ?? [], evaluationArtifacts: item.evidence ?? [], availableAt: Date.parse(source.createdAt),
+      ...(additional.length && { additionalEvaluation: { state: 'completed', traceDeadline: 0, results: additional } }) };
   }) : [];
-  if (records) await records.create(context, row, 'legacy-harbor:' + source.id, benchmarkFingerprint([row, cases]), cases);
-  return { experimentId: source.id, cases: manifest.cases.length, missingSnapshots: manifest.cases.filter(item => !item.evaluationPayload).length };
+  const caseIds = new Set(row.experiment.plan.caseIds);
+  const comments: StoredComment[] = (source.comments ?? []).flatMap(({ caseId, resultId, ...comment }) => {
+    if (caseId && !caseIds.has(caseId)) return [];
+    const id = resultId ? resultIds.get(resultId) : undefined;
+    if (resultId && !id) return [];
+    return [{ ...comment, scope: id ? { kind: 'result', id } : caseId ? { kind: 'case', id: caseId } : { kind: 'experiment' } }];
+  });
+  if (comments.length || Object.keys(scores).length) row.feedback = { comments, scores };
+  if (records) {
+    const prior = await records.getExperiment(context, source.id).catch(error => {
+      if (!(error instanceof ApplicationError) || error.definition.code !== 'BENCHMARK_NOT_FOUND') throw error;
+    });
+    if (!prior) await records.create(context, row, 'legacy-harbor:' + source.id, benchmarkFingerprint([row, cases]), cases);
+    else if (!prior.legacyHistoryVersion) await records.changeExperiment(context, source.id, (current, currentCases) => {
+      if (current.legacyHistoryVersion || current.deletedAt || current.runId !== row.runId) return { value: undefined };
+      const imported = new Map(cases.map(item => [item.result.execution.runId, item]));
+      const activeIds = new Set(current.experiment.plan.caseIds);
+      const retainedResults = new Set<string>();
+      for (const item of currentCases) {
+        const historical = imported.get(item.result.execution.runId);
+        if (!historical || item.superseded || item.result.execution.submissionSource !== 'legacy') continue;
+        const { primaryMetric, nativeMetrics, evaluation, runStatus, failure } = historical.result;
+        item.result.primaryMetric ??= primaryMetric;
+        item.result.nativeMetrics ??= nativeMetrics;
+        item.result.metricDefinitions ??= historical.result.metricDefinitions;
+        item.result.evaluation ??= evaluation;
+        if (item.result.runStatus !== 'evaluated' && runStatus === 'evaluated') {
+          item.result.runStatus = runStatus;
+          item.result.failure = failure;
+        }
+        item.additionalEvaluation ??= historical.additionalEvaluation;
+        if (item.result.evaluation) retainedResults.add(item.result.evaluation.evaluationId);
+        for (const result of item.additionalEvaluation?.results ?? []) {
+          retainedResults.add(harborAdditionalResultId(item.result.execution.runId, result.evaluator));
+        }
+      }
+      current.experiment.plan.additionalEvaluators ??= row.experiment.plan.additionalEvaluators;
+      if (row.feedback) {
+        const feedback = current.feedback ??= { comments: [], scores: {} };
+        const known = new Set(feedback.comments.map(comment => comment.id));
+        feedback.comments.push(...comments.filter(comment => !known.has(comment.id) && (comment.scope.kind === 'experiment' ||
+          (comment.scope.kind === 'case' ? activeIds : retainedResults).has(comment.scope.id))));
+        for (const [id, score] of Object.entries(scores)) if (retainedResults.has(id)) feedback.scores[id] ??= score;
+      }
+      current.legacyHistoryVersion = 2;
+      return { value: undefined };
+    });
+  }
+  return { experimentId: source.id, cases: manifest.cases.length,
+    missingSnapshots: manifest.cases.filter(item => !harborTaskSnapshot(item.evaluationPayload)).length };
 }

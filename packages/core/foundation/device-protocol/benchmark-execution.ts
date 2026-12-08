@@ -32,6 +32,7 @@ export interface HarborJobInput {
   bundle: { digest: string; sizeBytes: number };
   timeoutSeconds: number;
   callbackToken: string;
+  deferredTrace?: true;
   selection?: { agent: string; model: string };
 }
 
@@ -44,6 +45,14 @@ export interface HarborJobResult {
 export interface HarborJobProgress {
   kind: 'harbor-job';
   completedTrials: number;
+  startedRunIds?: string[];
+}
+
+export const harborTraceFailures = ['missing_key', 'missing_atif', 'missing_trace', 'conversion_failed', 'upload_failed'] as const;
+export type HarborTraceFailure = typeof harborTraceFailures[number];
+
+export function harborTraceFailure(value: unknown): value is HarborTraceFailure {
+  return harborTraceFailures.some(status => status === value);
 }
 
 export interface HarborPreparationInput {

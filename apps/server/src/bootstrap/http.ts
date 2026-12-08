@@ -1023,6 +1023,8 @@ const fixtureFeedback = process.env.EVALUATION_EXPERIMENT_FEEDBACK_MOCK === '1'
       throw new Error('Invalid experiment feedback service composition');
     }) : undefined;
 const experimentFeedbackController = createExperimentFeedbackController(experimentFeedback, authorize, maxEvaluationBodyBytes, isOrdinaryExperimentId);
+const harborFeedbackController = nativeBenchmark && createExperimentFeedbackController(nativeBenchmark.feedback, authorize,
+  maxEvaluationBodyBytes, id => nativeBenchmark.recognizesExperiment(id));
 const fixtureFeedbackController = fixtureFeedback
   ? createExperimentFeedbackController(fixtureFeedback, authorize, maxEvaluationBodyBytes,
       id => (workbench !== undefined && isWorkbenchExperiment(id)) ||
@@ -1240,6 +1242,7 @@ const server = createServer((req, res) => {
     if (benchmarkController && await benchmarkController(req, res, url, requestId)) return;
     if (await faultModeController(req, res, url, requestId)) return;
     if (await experimentFeedbackController(req, res, url, requestId)) return;
+    if (harborFeedbackController && await harborFeedbackController(req, res, url, requestId)) return;
     if (fixtureFeedbackController && await fixtureFeedbackController(req, res, url, requestId)) return;
     if (await managedExperimentMutationController(req, res, url, requestId)) return;
     if (workbenchController && await workbenchController(req, res, url, requestId)) return;

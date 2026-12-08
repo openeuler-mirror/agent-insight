@@ -31,6 +31,7 @@ const readExperiment = statement<'read', Select, TextRow>('read', 'benchmark.exp
 const lockExperiment = statement<'lock', Select, TextRow>('lock', 'benchmark.experiment-lock', experimentRead, selected);
 const listExperiments = statement<'read', Owned & { ids?: readonly string[] }, TextRow>('read', 'benchmark.experiment-list',
   `SELECT record_json FROM ${experimentTable} WHERE ${owner}
+    AND (record_json::jsonb->>'deletedAt') IS NULL
     AND ($4::varchar[] IS NULL OR experiment_id=ANY($4::varchar[])) ORDER BY created_at DESC,experiment_id LIMIT 200`,
   c => [...values(c), c.ids ?? null]);
 type BaselineRow = {
@@ -50,6 +51,7 @@ const baseline = statement<'read', Owned & { experiment: BenchmarkExperiment }, 
       WHERE ${owner} AND (created_at<cutoff OR (created_at=cutoff AND experiment_id<=$4))
         AND (record_json::jsonb->>'runId') IS NOT NULL
         AND COALESCE(record_json::jsonb->>'cancelled', 'false')<>'true'
+        AND (record_json::jsonb->>'deletedAt') IS NULL
         AND record_json::jsonb->'experiment'->'plan'->'dataset'=$5::jsonb
         AND record_json::jsonb->'experiment'->'plan'->>'adapterKey'=$6
         AND record_json::jsonb->'experiment'->'plan'->>'evaluatorKey'=$7
@@ -369,12 +371,15 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     const old = await session.lockRows(lockCases, key, 'exclusive');
     const cases = old.map(row => data<NativeBenchmarkCase>(row));
     const priorWork = cases.map(queuedScore);
+    const activeJobs = cases.filter(row => row.harborJob && !row.harborJob.finish);
     const { value, added } = change(exp, cases, await storageTime(session));
     if (JSON.stringify(exp) !== before.record_json) await session.execute(saveExperiment, { ...key, row: exp });
     if (added?.length) await addCases(session, context, exp, added);
-    if (added?.length || exp.cancelled && !wasCancelled) await notifyWork(session, 'device-execution');
     const changed = cases.filter((row, index) => JSON.stringify(row) !== old[index].record_json);
     if (changed.length) await session.executeMany(saveCase, changed.map(row => ({ ...context, id: row.result.execution.runId, row })));
+    if (added?.length || exp.cancelled && !wasCancelled || activeJobs.some(row => row.harborJob?.finish === 'cancelled')) {
+      await notifyWork(session, 'device-execution');
+    }
     if (cases.some((row, index) => queuedScore(row) && queuedScore(row) !== priorWork[index])) await notifyWork(session, 'benchmark');
     return value;
   });

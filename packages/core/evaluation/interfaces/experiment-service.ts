@@ -124,6 +124,7 @@ export interface ExperimentListSummary {
   readonly partial: boolean;
   readonly agentName?: string;
   readonly watchMode?: boolean;
+  readonly cancellationPending?: boolean;
 }
 
 export interface Experiment extends ExperimentDraft {

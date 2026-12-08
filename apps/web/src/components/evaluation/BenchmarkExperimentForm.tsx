@@ -11,7 +11,7 @@ import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, 
 import { createEvaluationClient } from '@/lib/api/evaluation';
 import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
 import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
-import { errorMessage } from '@/lib/errors/api-request';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
 
@@ -61,12 +61,13 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
   const advanceOnReady = useRef(false);
   const [targets, setTargets] = useState<BenchmarkTarget[]>();
   const [targetIndex, setTargetIndex] = useState(-1);
+  const refreshSelection = useRef<BenchmarkTarget>(undefined);
   const [agent, setAgent] = useState('');
   const [model, setModel] = useState('');
   const [runtimeKey, setRuntimeKey] = useState('');
   const [values, setValues] = useState<BenchmarkAgentOptions['values']>({});
   const [runtimeJson, setRuntimeJson] = useState('{}');
-  const [timeoutSeconds, setTimeoutSeconds] = useState(initialPlan?.timeoutSeconds ?? 900);
+  const [timeoutSeconds, setTimeoutSeconds] = useState(initialPlan?.timeoutSeconds ?? (dataset.benchmark?.adapterKey === 'harbor' ? 600 : 900));
   const [concurrency, setConcurrency] = useState(initialPlan?.concurrency ?? 1);
   const [additionalEvaluators, setAdditionalEvaluators] = useState<EvaluatorRef[]>(initialPlan?.additionalEvaluators ?? []);
   const [customOptions, setCustomOptions] = useState<(EvaluatorRef & { name: string })[]>();
@@ -92,6 +93,14 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     const { id, revision, digest } = dataset;
     benchmarkApi.targets(projectId, { id, revision, digest }, active.signal).then(value => {
       if (active.signal.aborted) return;
+      const preserved = refreshSelection.current;
+      if (preserved) {
+        refreshSelection.current = undefined;
+        const index = value.items.findIndex(item => item.clientId === preserved.clientId && item.platform === preserved.platform);
+        setTargets(index < 0 ? [...value.items, { ...preserved, ready: false, canPrepare: false }] : value.items);
+        setTargetIndex(index < 0 ? value.items.length : index);
+        return;
+      }
       setTargets(value.items);
       if (initialPlan && !restoredTarget.current) {
         restoredTarget.current = true;
@@ -118,10 +127,12 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     if (!taskId || !checking) return;
     const active = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let retries = 0;
     async function check(id: string) {
       try {
         const task = await benchmarkApi.preparation(projectId, id, active.signal);
         if (active.signal.aborted) return;
+        retries = 0;
         setError('');
         setPreparation(previous => previous?.task.taskId === id ? { ...previous, task } : previous);
         if (task.state === 'checking' || task.state === 'preparing') {
@@ -131,7 +142,10 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
           if (task.state === 'ready') setStep(current => current === 2 ? 3 : current);
         }
       } catch (failure) {
-        if (!active.signal.aborted) setError(errorMessage(failure));
+        if (active.signal.aborted) return;
+        if (retries++ < 2 && (!(failure instanceof ApiRequestError) || failure.details.retryable)) {
+          timer = setTimeout(() => void check(id), 1500);
+        } else setError(errorMessage(failure));
       }
     }
     timer = setTimeout(() => void check(taskId), 1500);
@@ -378,7 +392,8 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
         {targets?.flatMap(item => item.unavailableReasons.map(reason =>
           <p key={item.clientId + ':' + item.platform + ':' + reason} className="text-sm text-foreground-muted">{item.name} · {reason}</p>))}
         <Button type="button" size="sm" variant="outline" onClick={() => {
-          selectTarget(-1); setTargets(undefined); setTargetError(''); refreshTargets(value => value + 1);
+          if (target) refreshSelection.current = target;
+          setTargets(undefined); setTargetError(''); refreshTargets(value => value + 1);
         }}>{t('evaluation.benchmarkExperimentForm.refreshExecutionTargets')}</Button>
         {target && <>
           <div className="grid gap-3 sm:grid-cols-2">

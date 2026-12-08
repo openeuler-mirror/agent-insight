@@ -3394,6 +3394,39 @@
             "type": "string",
             "nullable": true
           },
+          "instruction": {
+            "type": "string",
+            "description": "Task instruction from the frozen experiment manifest for a Harbor Case."
+          },
+          "trialStarted": {
+            "type": "boolean",
+            "description": "Whether the device has reported the start of this Harbor Trial. Absent for older clients."
+          },
+          "timing": {
+            "type": "object",
+            "description": "Harbor Case phase timestamps in Unix milliseconds, recorded by the server.",
+            "properties": {
+              "startedAt": { "type": "integer" },
+              "stageStartedAt": { "type": "integer" },
+              "finishedAt": { "type": "integer" }
+            },
+            "required": ["startedAt", "stageStartedAt"],
+            "additionalProperties": false
+          },
+          "traceStatus": {
+            "type": "string",
+            "enum": ["awaiting_jiuwen", "queued", "missing_key", "missing_atif", "missing_trace", "conversion_failed", "upload_failed"]
+          },
+          "canRerun": {
+            "type": "boolean"
+          },
+          "canRetryEvaluation": {
+            "type": "boolean"
+          },
+          "metricDefinitions": {
+            "type": "object",
+            "additionalProperties": true
+          },
           "runStatus": {
             "type": "string",
             "enum": [
@@ -3785,6 +3818,11 @@
                 "minLength": 1,
                 "maxLength": 256
               },
+              "harborTraceStatus": {
+                "type": "string",
+                "enum": ["accepted", "upload_failed"],
+                "description": "Harbor Job token only. Reports a deferred Trace after OTLP upload. The accepted status requires its traceId."
+              },
               "message": {
                 "type": "string"
               },
@@ -3859,6 +3897,13 @@
           },
           "runFacts": {
             "type": "object",
+            "properties": {
+              "harborTraceStatus": {
+                "type": "string",
+                "description": "Optional Trace delivery status, independent from the official Trial result.",
+                "enum": ["queued", "missing_key", "missing_atif", "missing_trace", "conversion_failed", "upload_failed"]
+              }
+            },
             "additionalProperties": true
           },
           "cleanup": {
@@ -4015,7 +4060,8 @@
             "enum": [
               "pass",
               "warn",
-              "fail"
+              "fail",
+              "unknown"
             ]
           },
           "summary": {

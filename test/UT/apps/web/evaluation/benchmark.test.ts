@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client/benchmark-artifact-preview';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation } from '../../../../../apps/web/src/lib/api/benchmark';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation, type BenchmarkCaseResult } from '../../../../../apps/web/src/lib/api/benchmark';
+import { harborCaseCanRerun, harborCaseScores, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
 const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: 'platform', agent: 'agent',
@@ -28,7 +29,7 @@ test('advances with preparation proof only for the exact ready Benchmark configu
   assert.equal(benchmarkPreparationReference(preparation, { ...selection, model: 'different-model' }), undefined);
 });
 
-test('uses the project, dataset revision, status filter and scoped artifact references', async () => {
+test('uses scoped report, Case and artifact requests and presents official and supplementary scores', async () => {
   const calls: Array<{ url: string; method?: string; body?: BodyInit | null }> = [];
   const client = createBenchmarkClient(async (url, init) => {
     calls.push({ url: String(url), method: init?.method, body: init?.body });
@@ -40,6 +41,7 @@ test('uses the project, dataset revision, status filter and scoped artifact refe
   await client.prepare('team one', dataset, selection, 'request-key');
   await client.report('team one', 'experiment#1', { page: 2, pageSize: 20, verdict: 'pass' });
   assert.equal(await (await client.artifact('team one', 'artifact/1', 'eval/1')).text(), 'result');
+  await client.report('team one', 'experiment#1', { page: 1, pageSize: 1, caseId: 'case/2' });
   assert.equal(calls[0].url, '/v1/platform/execution-targets?projectId=team+one&datasetId=set&revision=3');
   assert.equal(calls[1].url, '/v1/projects/team%20one/evaluation/experiments/environment-preparations');
   assert.deepEqual(JSON.parse(String(calls[1].body)), {
@@ -49,6 +51,41 @@ test('uses the project, dataset revision, status filter and scoped artifact refe
   });
   assert.equal(calls[2].url, '/v1/projects/team%20one/evaluation/benchmark/experiments/experiment%231?page=2&pageSize=20&verdict=pass');
   assert.equal(calls[3].url, '/v1/projects/team%20one/evaluation/benchmark/evaluations/eval%2F1/artifacts/artifact%2F1/content');
+  assert.equal(calls[4].url, '/v1/projects/team%20one/evaluation/benchmark/experiments/experiment%231?page=1&pageSize=1&caseId=case%2F2');
+
+  const item: BenchmarkCaseResult = {
+    caseId: 'case-2', externalCaseId: 'example/task', instruction: 'Frozen task prompt', runStatus: 'evaluated',
+    score: 0, outcome: 'fail', summary: null, primaryMetric: { key: 'reward', value: 0 }, nativeMetrics: { reward: 0, accuracy: .5 },
+    execution: { runId: 'br-test', submissionSource: 'device', traceId: null }, submissions: [], evaluation: null,
+    evidenceArtifacts: [], failure: null,
+  };
+  const trajectory = { key: 'trajectory', version: '1', required: ['trajectory'] };
+  const additional = { caseId: 'case-2', evaluator: trajectory, status: 'scored' as const, score: 4, minimum: 0, maximum: 5 };
+  assert.deepEqual(harborCaseScores(item, [additional], 'harbor', [trajectory]), { overall: 40, result: 0, trajectory: 80 });
+  assert.deepEqual(harborCaseScores(item, [], 'harbor', []), { overall: 0, result: 0, trajectory: undefined });
+  const booleanLabels = { pass: 'Pass', fail: 'Fail' };
+  const metrics = (value: typeof item) => harborMetrics(value, 'en-US', booleanLabels).map(({ key, text }) => [key, text]);
+  assert.deepEqual(metrics(item), [['accuracy', '0.5']], 'zero is a valid official score and hides raw reward');
+  assert.deepEqual(metrics({ ...item, score: 100, nativeMetrics: { reward: 1 } }), []);
+  assert.deepEqual(metrics({ ...item, score: null }), [['reward', '0'], ['accuracy', '0.5']]);
+  assert.deepEqual(metrics({ ...item, score: null, nativeMetrics: {} }), [['reward', '0']]);
+  assert.deepEqual(metrics({ ...item, score: null, nativeMetrics: { accuracy: .5, valid: true, report: 'Legacy check' } }),
+    [['accuracy', '0.5'], ['valid', 'Pass'], ['report', 'Legacy check']]);
+  const archive = { artifactId: 'verifier', name: 'verifier.zip', kind: 'verifier', mediaType: 'application/zip', sha256: 'digest', sizeBytes: 3 };
+  const stdout = { ...archive, artifactId: 'stdout', name: 'test-stdout.txt', mediaType: 'text/plain' };
+  const trial = { ...archive, artifactId: 'trial', name: 'harbor-trial.json', kind: 'submission', mediaType: 'application/json' };
+  const evaluated = { ...item, evaluation: { evaluationId: 'eval-1', status: 'completed' }, submissions: [trial] };
+  assert.equal(harborVerifierArchive({ ...evaluated, evidenceArtifacts: [stdout, archive] }), archive);
+  assert.equal(harborVerifierArchive({ ...evaluated, evidenceArtifacts: [stdout] }), undefined);
+  assert.equal(harborCaseCanRerun(item, 'completed'), true);
+  assert.equal(harborCaseCanRerun(item, 'running'), false);
+  assert.equal(harborCaseCanRerun({ ...item, execution: { ...item.execution, submissionSource: 'imported' } }, 'completed'), false);
+  assert.deepEqual(harborProgressSteps('evaluation_failed', false),
+    ['completed', 'completed', 'completed', 'completed', 'completed', 'failed', 'pending']);
+  assert.deepEqual(harborProgressSteps('evaluated', true), ['skipped', 'skipped', 'skipped', 'skipped', 'completed', 'completed', 'completed']);
+  assert.equal(isNativeBenchmarkExperiment('benchmark-native-test'), true);
+  assert.equal(isNativeBenchmarkExperiment('bexp_' + 'a'.repeat(32)), true);
+  assert.equal(isNativeBenchmarkExperiment('af282644-ffff-4fd6-90c5-844fe1c949e0'), false);
 });
 
 test('offers HTML inline previews only within the existing artifact size limit', () => {

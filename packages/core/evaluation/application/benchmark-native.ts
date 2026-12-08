@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
 import type { EvaluationAsset } from '../interfaces/evaluation-service';
+import type { ExperimentFeedbackService } from '../interfaces/experiment-feedback-service';
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName, type HarborCaseResult, type HarborJobProgress,
   type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
 import type { ArtifactStore } from '../../foundation/storage';
@@ -17,6 +18,7 @@ import { summarizeExperimentList } from './experiment-list';
 import { benchmarkDeviceState, createNativeBenchmarkCallbacks, failBenchmarkExecutionTimeout, staleBenchmarkAttempt } from './benchmark-native-callbacks';
 import type { BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords } from './benchmark-native-records';
 import { createHarborJobs } from './harbor-native-jobs';
+import { createHarborFeedback, harborAdditionalResultId } from './harbor-feedback';
 import { harborTaskSnapshot, harborTrialArtifactName, type HarborBenchmark } from '../interfaces/harbor-benchmark';
 import { createHarborAdditionalWorker, unavailableHarborResult, unsupportedHarborEvaluator,
   type HarborAdditionalEvaluation } from './harbor-additional-evaluation';
@@ -75,12 +77,50 @@ function publicDataset(manifest: BenchmarkManifest): BenchmarkDataset {
 function status(record: NativeBenchmarkExperiment, rows: readonly NativeBenchmarkCase[]) {
   if (record.cancelled) return 'cancelled' as const;
   if (!record.runId) return 'draft' as const;
-  if (rows.every(fullySettled)) return 'completed' as const;
+  if (rows.every(fullySettled)) {
+    const allFailed = record.experiment.plan.adapterKey === 'harbor' && rows.length > 0 && rows.every(row =>
+      row.result.runStatus !== 'evaluated' && !row.additionalEvaluation?.results.some(result => result.status === 'scored'));
+    return allFailed ? 'failed' as const : 'completed' as const;
+  }
   return rows.some(row => row.result.runStatus !== 'pending') ? 'running' as const : 'queued' as const;
 }
 
 function fullySettled(row: NativeBenchmarkCase) {
   return settledBenchmarkCase(row.result) && (row.additionalEvaluation?.traceOnly || row.additionalEvaluation?.state !== 'pending');
+}
+
+function retryReady(row: NativeBenchmarkCase, rows: readonly NativeBenchmarkCase[]) {
+  const job = rows.find(candidate => candidate.result.execution.runId === row.harborAnchorId)?.harborJob;
+  return !row.superseded && fullySettled(row) && (!job || Boolean(job.finish && (job.finish !== 'cancelled' || job.stopConfirmed)));
+}
+
+function pendingHarborStop(rows: readonly NativeBenchmarkCase[]) {
+  return rows.some(row => row.harborJob && row.deviceDelivery?.acknowledgedAt !== undefined &&
+    (!row.harborJob.finish || row.harborJob.finish === 'cancelled') && !row.harborJob.stopConfirmed);
+}
+
+function awaitingHarborTrace(row: NativeBenchmarkCase) {
+  return !row.result.execution.traceId && (row.result.traceStatus === 'queued' ||
+    Boolean(row.enterpriseTrace && row.additionalEvaluation?.state === 'pending'));
+}
+
+function cancelExperiment(record: NativeBenchmarkExperiment, rows: readonly NativeBenchmarkCase[], at: number) {
+  record.cancelled = true;
+  for (const row of rows) {
+    if (row.harborJob && !row.harborJob.finish) {
+      row.harborJob.finish = 'cancelled';
+      row.harborJob.recovery = undefined;
+    }
+    if (row.additionalEvaluation?.state === 'pending') {
+      row.additionalEvaluation.state = 'cancelled';
+      row.additionalEvaluation.ticket = undefined;
+    }
+    if (!settledBenchmarkCase(row.result)) {
+      row.result.runStatus = 'cancelled';
+      if (row.result.timing) row.result.timing.finishedAt = at;
+      if (row.result.evaluation) row.result.evaluation.status = 'cancelled';
+    }
+  }
 }
 
 function runRows(record: NativeBenchmarkExperiment): NativeBenchmarkCase[] {
@@ -115,6 +155,7 @@ export interface NativeBenchmarkConfig {
 }
 
 export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkService & {
+  readonly feedback: ExperimentFeedbackService;
   readonly deviceSocket: BenchmarkDeviceSocket;
   readonly artifactUpload: BenchmarkArtifactAdmission;
   downloadHarborJob(projectId: string, id: string, credential?: string): Promise<{ sizeBytes: number; content: AsyncIterable<Uint8Array> }>;
@@ -328,25 +369,42 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     if (!await selectionReady(context, selection, adapterKey)) throw unavailable();
   }
 
-  async function recordView(context: WorkspaceContext, id: string): Promise<{ record: NativeBenchmarkExperiment; rows: NativeBenchmarkCase[] }> {
+  async function readExperiment(context: WorkspaceContext, id: string) {
     const record = await records.getExperiment(context, id);
-    const rows = record.runId ? (await records.listCases(context, id)).filter(row => !row.superseded) : [];
-    return { record, rows };
+    if (record.deletedAt) throw missing();
+    return record;
   }
 
-  function overview(record: NativeBenchmarkExperiment, rows: NativeBenchmarkCase[]): BenchmarkExperimentOverview {
+  async function recordView(context: WorkspaceContext, id: string) {
+    const record = await readExperiment(context, id);
+    const allRows = record.runId ? await records.listCases(context, id) : [];
+    return { record, allRows, rows: allRows.filter(row => !row.superseded) };
+  }
+
+  function overview(record: NativeBenchmarkExperiment, rows: NativeBenchmarkCase[], allRows = rows): BenchmarkExperimentOverview {
     const state = status(record, rows);
     const results: BenchmarkExperimentOverview['results'] = rows.flatMap(row => {
       const { result, additionalEvaluation } = row;
+      const officialId = result.execution.submissionSource === 'legacy' ? result.evaluation?.evaluationId : undefined;
+      const historical = officialId ? { id: officialId, ...record.feedback?.scores[officialId] } : {};
       const official: BenchmarkExperimentOverview['results'] = result.runStatus === 'evaluated' && result.score !== null
         ? [{ caseId: result.caseId, status: 'scored', score: result.score, minimum: 0, maximum: 100,
-          evaluator: { key: record.manifest.evaluatorKey, version: '1' } }] : [];
-      const supplemental = (!additionalEvaluation?.traceOnly ? additionalEvaluation?.results : undefined) ?? (row.harborAnchorId && settledBenchmarkCase(result) &&
+          evaluator: { key: record.manifest.evaluatorKey, version: '1' }, ...historical }]
+        : (officialId || record.experiment.plan.adapterKey === 'harbor' && settledBenchmarkCase(result) &&
+          result.runStatus !== 'evaluated' && result.runStatus !== 'cancelled')
+          ? [{ caseId: result.caseId, status: 'unscored', reason: result.failure?.code ?? (result.runStatus === 'evaluated' ? 'HARBOR_NO_PERCENTAGE_SCORE' : 'HARBOR_CASE_FAILED'),
+            evaluator: { key: record.manifest.evaluatorKey, version: '1' }, ...historical }] : [];
+      const supplemental = (!additionalEvaluation?.traceOnly ? additionalEvaluation?.results.map(value => {
+        const id = harborAdditionalResultId(result.execution.runId, value.evaluator);
+        return { ...value, id, ...record.feedback?.scores[id] };
+      }) : undefined) ?? (row.harborAnchorId && settledBenchmarkCase(result) &&
         result.runStatus !== 'cancelled' ? (record.experiment.plan.additionalEvaluators ?? []).map(ref =>
           unavailableHarborResult(result.caseId, ref, 'BENCHMARK_ADDITIONAL_CASE_FAILED', result.execution.traceId ?? undefined)) : []);
       return [...official, ...supplemental];
     });
     return { experiment: { ...record.experiment, state }, results,
+      ...(record.cancelled && pendingHarborStop(allRows) && { cancellationPending: true }),
+      ...(rows.some(awaitingHarborTrace) && { traceLinksPending: true }),
       ...(record.runId && state !== 'draft' && { job: { id: record.runId, state,
         completedCases: rows.filter(fullySettled).length, totalCases: rows.length } }) };
   }
@@ -382,7 +440,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     async prepare(context, input) {
       const source = 'sourceExperimentId' in input;
       if (source && !service.recognizesExperiment(input.sourceExperimentId)) return { state: 'skipped' };
-      const prior = source ? await records.getExperiment(context, input.sourceExperimentId) : undefined;
+      const prior = source ? await readExperiment(context, input.sourceExperimentId) : undefined;
       const manifest = source ? prior?.manifest : await resolveManifest(context, input.datasetId);
       if (!manifest) return { state: 'skipped' };
       const selection = prior?.experiment.plan ?? input as BenchmarkSelection;
@@ -453,67 +511,79 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
     async listExperiments(context, ids) {
       return Promise.all((await records.list(context, ids)).map(async record => {
-        const rows = record.runId ? (await records.listCases(context, record.experiment.id)).filter(row => !row.superseded) : [];
+        const allRows = record.runId ? await records.listCases(context, record.experiment.id) : [];
+        const rows = allRows.filter(row => !row.superseded);
         const state = status(record, rows);
         const { plan } = record.experiment;
-        const listSummary = summarizeExperimentList(state, plan.caseIds.length, rows.map(({ result }) =>
-          result.runStatus === 'evaluated' && result.score !== null
-            ? { status: 'scored', score: result.score } : { status: 'unscored' }));
-        return { ...record.experiment, state, listSummary: { ...listSummary, agentName: plan.agent } };
+        const report = overview(record, rows, allRows);
+        const results = report.results;
+        const scores = results.map(result => result.status === 'scored' && result.maximum > result.minimum
+          ? { status: 'scored' as const, score: result.humanScore ?? (result.score - result.minimum) * 100 / (result.maximum - result.minimum) }
+          : { status: 'unscored' as const });
+        const listSummary = summarizeExperimentList(state, plan.caseIds.length, scores);
+        return { ...record.experiment, state, listSummary: { ...listSummary, agentName: plan.agent, cancellationPending: report.cancellationPending } };
       }));
     },
     async start(context, id, key) {
       const operation = keyValue(key);
-      const row = await records.getExperiment(context, id);
+      const row = await readExperiment(context, id);
       if (row.cancelled) throw changed();
       if (!row.runId) await readySelection(context, row.experiment.plan, row.manifest.adapterKey);
       const jobId = 'benchmark-job-' + randomUUID();
       const cases = row.runId ? [] : await harborJobs.prepare(context, row, runRows(row), jobId);
       return records.changeExperiment(context, id, (record) => {
+        if (record.deletedAt) throw missing();
         if (record.runId) {
           if (record.startKey !== operation) throw benchmarkError('BENCHMARK_ALREADY_STARTED', 'conflict', 'This Benchmark has already started.');
           return { value: { id: record.runId } };
         }
+        if (record.experiment.plan.caseIds.length !== row.experiment.plan.caseIds.length) throw changed();
         record.startKey = operation;
         record.runId = jobId;
         return { value: { id: record.runId }, added: cases };
       });
     },
     async overview(context, id, options) {
-      const { record, rows } = await recordView(context, id);
-      const report = overview(record, rows);
+      const { record, rows, allRows } = await recordView(context, id);
+      const report = overview(record, rows, allRows);
       if (!options?.includeBaseline || report.job?.state !== 'completed' || !report.results.length) return report;
       const baselineTrend = await records.baseline(context, record.experiment);
       return { ...report, ...(baselineTrend.length > 0 && { baselineTrend }) };
     },
     async cancel(context, id) {
-      return records.changeExperiment(context, id, (record, rows) => {
+      return records.changeExperiment(context, id, (record, rows, at) => {
+        if (record.deletedAt) throw missing();
         if (!record.runId) throw benchmarkError('BENCHMARK_NOT_STARTED', 'conflict', 'Start the Benchmark before cancelling it.');
-        if (rows.some(row => !fullySettled(row))) {
-          record.cancelled = true;
-          for (const row of rows) {
-            if (row.harborJob && !row.harborJob.finish) {
-              row.harborJob.finish = 'cancelled';
-              row.harborJob.recovery = undefined;
-            }
-            if (row.additionalEvaluation?.state === 'pending') {
-              row.additionalEvaluation.state = 'cancelled';
-              row.additionalEvaluation.ticket = undefined;
-            }
-            if (settledBenchmarkCase(row.result)) continue;
-            row.result.runStatus = 'cancelled';
-            if (row.result.evaluation) row.result.evaluation.status = 'cancelled';
-          }
-        }
-        return { value: overview(record, rows.filter(row => !row.superseded)) };
+        if (rows.some(row => !fullySettled(row))) cancelExperiment(record, rows, at);
+        return { value: overview(record, rows.filter(row => !row.superseded), rows) };
       });
     },
+    async rename(context, id, name) {
+      name = name.trim();
+      if (!name || name.length > 120) throw benchmarkError('BENCHMARK_INVALID_INPUT', 'invalid-input', 'Enter an experiment name of up to 120 characters.');
+      return records.changeExperiment(context, id, record => {
+        if (record.deletedAt || record.experiment.plan.adapterKey !== 'harbor') throw missing();
+        record.experiment.name = name;
+        return { value: { name } };
+      });
+    },
+    async remove(context, id) {
+      return records.changeExperiment(context, id, (record, rows, at) => {
+        if (record.experiment.plan.adapterKey !== 'harbor') throw missing();
+        if (!record.deletedAt) {
+          record.deletedAt = new Date(at).toISOString();
+          cancelExperiment(record, rows, at);
+        }
+        return { value: { deleted: true as const, cancellationPending: pendingHarborStop(rows) } };
+      });
+    },
+    removeCase: harborJobs.removeCase,
     async copy(context, id, environment, key) {
       const operation = 'copy:' + benchmarkFingerprint(keyValue(key));
       const digest = benchmarkFingerprint([id, environment]);
       const prior = await records.created?.(context, operation, digest);
       if (prior) return { id: prior.experiment.id, runId: prior.runId! };
-      const source = await records.getExperiment(context, id);
+      const source = await readExperiment(context, id);
       if (!environment) throw unavailable();
       const preparation = await records.getPreparation(context, environment.taskId);
       const plan = { ...source.experiment.plan, environment };
@@ -529,8 +599,8 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       return { id: saved.experiment.id, runId: saved.runId! };
     },
     async report(context, id, filter) {
-      const { record, rows } = await recordView(context, id);
-      const items = rows.map(row => row.result);
+      const { record, rows, allRows } = await recordView(context, id);
+      const items = rows.map(row => ({ ...row.result, row }));
       const complete = items.filter(settledBenchmarkCase).length;
       const outcomes: Record<BenchmarkVerdict, number> = { pass: 0, warn: 0, fail: 0, unknown: 0 };
       const scored = items.flatMap(item => item.score === null ? [] : [item.score]);
@@ -544,16 +614,33 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const matches = items.filter(item => (!filter.status || filter.status === item.runStatus) &&
         (!filter.verdict || filter.verdict === (item.outcome ?? 'unknown')) && (!filter.caseId || filter.caseId === item.caseId));
       const page = filter.page ?? 1, pageSize = filter.pageSize ?? 50;
+      const harborCases = record.manifest.adapterKey === 'harbor'
+        ? new Map(record.manifest.cases.map(item => [item.id, item])) : undefined;
+      const cases = matches.slice((page - 1) * pageSize, page * pageSize).map(({ row, ...item }) => {
+        if (!harborCases) return item;
+        const source = harborCases.get(item.caseId);
+        const payload = source?.evaluationPayload;
+        const metricDefinitions = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.metricDefinitions : undefined;
+        const ready = !record.cancelled && retryReady(row, allRows);
+        const traceStatus = item.execution.traceId ? undefined : row.enterpriseTrace
+          ? row.additionalEvaluation?.state === 'pending' ? 'awaiting_jiuwen' as const : 'missing_trace' as const
+          : item.traceStatus;
+        return { ...item, instruction: source?.input, ...(metricDefinitions && { metricDefinitions }),
+          traceStatus,
+          canRerun: ready && item.execution.submissionSource !== 'imported',
+          canRetryEvaluation: ready && Boolean(row.harborAnchorId && item.evaluation) &&
+            ['evaluated', 'evaluation_failed'].includes(item.runStatus) &&
+            row.executionArtifacts.some(file => file.ref && file.descriptor.name === harborTrialArtifactName) };
+      });
       const result: BenchmarkReport = { experimentId: id, status: status(record, rows), outcomes,
         benchmark: { key: record.manifest.adapterKey, displayName: record.manifest.name, evaluatorKey: record.manifest.evaluatorKey },
         progress: { total, completed: complete, pending: total - complete, coverageRate },
-        ...(rows.some(row => row.enterpriseTrace && !row.result.execution.traceId && row.additionalEvaluation?.state === 'pending') &&
-          { traceLinksPending: true }),
+        ...(rows.some(awaitingHarborTrace) && { traceLinksPending: true }),
         metrics: { primary: rewards.length ? { key: 'reward', value: rewardSum / rewards.length, numerator: rewardSum, denominator: rewards.length } :
           scored.length ? { key: 'benchmark.score', value: sum / scored.length,
           numerator: sum, denominator: scored.length } : null,
         averageScore: { value: scored.length ? sum / scored.length : null, count: scored.length } },
-        cases: matches.slice((page - 1) * pageSize, page * pageSize), pagination: { page, pageSize, total: matches.length } };
+        cases, pagination: { page, pageSize, total: matches.length } };
       return result;
     },
     artifact: (context, artifactId, evaluationId) => callbacks.userArtifact(context, artifactId, evaluationId),
@@ -566,6 +653,12 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   };
 
   return Object.assign(service, {
+    feedback: createHarborFeedback(records, async (context, id) => {
+      const { record, rows } = await recordView(context, id);
+      if (record.experiment.plan.adapterKey !== 'harbor') throw missing();
+      return { cases: record.experiment.plan.caseIds.map(id => ({ id })),
+        results: overview(record, rows).results.flatMap(result => result.id ? [{ ...result, id: result.id }] : []) };
+    }),
     deviceSocket,
     artifactUpload: { authenticate: callbacks.authenticate, prepareUpload: callbacks.prepareUpload },
     async downloadHarborJob(projectId: string, id: string, credential?: string) {
@@ -627,14 +720,15 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
     async retryHarborCase(context: WorkspaceContext, id: string, caseId: string, key: string) {
       const operation = benchmarkFingerprint([caseId, keyValue(key)]);
-      const record = await records.getExperiment(context, id);
+      const record = await readExperiment(context, id);
+      const invalid = () => benchmarkError('HARBOR_CASE_RETRY_INVALID', 'conflict', 'The Harbor Case cannot be run again in its current state.');
+      if (!record.experiment.plan.caseIds.includes(caseId)) throw invalid();
       const rows = await records.listCases(context, id);
       const prior = rows.find(row => row.retryKey === operation);
       if (prior?.harborJob) return { id: prior.harborJob.id, state: 'queued' as const };
       const selected = rows.find(row => row.result.caseId === caseId && !row.superseded);
-      const invalid = () => benchmarkError('HARBOR_CASE_RETRY_INVALID', 'conflict', 'The Harbor Case cannot be run again in its current state.');
-      if (record.experiment.plan.adapterKey !== 'harbor' || record.cancelled ||
-          !selected || rows.some(row => !row.superseded && !fullySettled(row))) throw invalid();
+      if (record.experiment.plan.adapterKey !== 'harbor' || record.cancelled || !selected ||
+          selected.result.execution.submissionSource === 'imported' || !retryReady(selected, rows)) throw invalid();
       await readySelection(context, record.experiment.plan, record.manifest.adapterKey);
       const jobId = 'benchmark-job-' + randomUUID();
       const next = await harborJobs.prepare(context, record, runRows(record).filter(row => row.result.caseId === caseId), jobId);
@@ -643,7 +737,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         const existing = saved.find(row => row.retryKey === operation);
         if (existing?.harborJob) return { value: { id: existing.harborJob.id, state: 'queued' as const } };
         const source = saved.find(row => row.result.execution.runId === selected.result.execution.runId);
-        if (!source || source.superseded || current.cancelled || saved.some(row => !row.superseded && !fullySettled(row))) throw invalid();
+        if (!source || current.cancelled || !retryReady(source, saved)) throw invalid();
         source.superseded = true;
         return { value: { id: jobId, state: 'queued' as const }, added: next };
       });
@@ -652,18 +746,43 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const operation = benchmarkFingerprint([resultId, keyValue(key)]);
       const invalid = () => benchmarkError('HARBOR_EVALUATION_RETRY_INVALID', 'conflict', 'The Harbor evaluation cannot be retried in its current state.');
       return records.changeExperiment(context, id, (record, rows) => {
+        if (record.deletedAt) throw missing();
+        if (!config.harbor || record.cancelled || record.experiment.plan.adapterKey !== 'harbor') throw invalid();
         const previous = rows.map(row => row.harborEvaluationRetries?.[operation]).find(Boolean);
         if (previous) return { value: { id: previous, state: 'queued' as const } };
+        const supplemental = rows.find(row => !row.superseded && row.additionalEvaluation?.results.some(result =>
+          harborAdditionalResultId(row.result.execution.runId, result.evaluator) === resultId));
+        if (supplemental) {
+          const work = supplemental.additionalEvaluation;
+          if (!config.additionalEvaluation || !work || work.state !== 'completed' || !retryReady(supplemental, rows)) throw invalid();
+          const retryId = 'be-' + randomUUID();
+          (supplemental.harborEvaluationRetries ??= {})[operation] = retryId;
+          work.results = work.results.filter(result => harborAdditionalResultId(supplemental.result.execution.runId, result.evaluator) !== resultId);
+          work.state = 'pending';
+          work.traceDeadline = now() + 120_000;
+          work.ticket = undefined;
+          supplemental.availableAt = now();
+          if (record.feedback) delete record.feedback.scores[resultId];
+          return { value: { id: retryId, state: 'queued' as const } };
+        }
         const row = rows.find(row => !row.superseded && row.result.evaluation?.evaluationId === resultId);
-        if (!config.harbor || record.cancelled || !row?.harborAnchorId || row.result.runStatus !== 'evaluation_failed' || !fullySettled(row) ||
+        if (!row?.harborAnchorId || !['evaluated', 'evaluation_failed'].includes(row.result.runStatus) || !retryReady(row, rows) ||
             !row.executionArtifacts.some(file => file.ref && file.descriptor.name === harborTrialArtifactName)) throw invalid();
         const evaluationId = 'be-' + randomUUID();
         (row.harborEvaluationRetries ??= {})[operation] = evaluationId;
         if (row.executionReceipt) row.executionReceipt.evaluationRunId ??= row.result.evaluation!.evaluationId;
         row.result.evaluation = { evaluationId, status: 'queued' };
         row.result.runStatus = 'submitted';
+        if (row.result.timing) {
+          row.result.timing.stageStartedAt = now();
+          row.result.timing.finishedAt = undefined;
+        }
         row.result.failure = null;
         row.result.summary = null;
+        row.result.outcome = null;
+        row.result.score = null;
+        row.result.primaryMetric = null;
+        row.result.nativeMetrics = null;
         row.result.evidenceArtifacts = [];
         row.evaluationReceipt = undefined;
         row.evaluationDeadline = undefined;

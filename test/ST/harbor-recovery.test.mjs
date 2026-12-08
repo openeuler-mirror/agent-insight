@@ -9,6 +9,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createBenchmarkRecords } from '../../packages/core/evaluation/adapters/benchmark-native-postgresql.ts';
+import { createManagedExperimentRecords } from '../../packages/core/evaluation/adapters/managed-experiment-postgresql.ts';
 import { createHarborImportRecords } from '../../packages/core/evaluation/adapters/harbor-import-postgresql.ts';
 import { createNativeBenchmark } from '../../packages/core/evaluation/application/benchmark-native.ts';
 import { createFilesystemArtifactStore } from '../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
@@ -48,6 +49,7 @@ function database(options) {
 async function runReplica(options) {
   const connection = database(options);
   const records = createBenchmarkRecords(connection);
+  const managed = createManagedExperimentRecords(connection);
   const imports = createHarborImportRecords(connection);
   const artifacts = createFilesystemArtifactStore(join(options.directory, 'shared-artifacts'));
   const blocked = new Set();
@@ -144,6 +146,8 @@ async function runReplica(options) {
     },
     start: id => service.start(context, id, 'start'),
     cancel: id => service.cancel(context, id),
+    remove: id => service.remove(context, id),
+    pendingStops: (cursor, principalId = context.principalId) => managed.listPending({ ...context, principalId }, { limit: 1, cursor }),
     claim: () => service.deviceSocket.claim(context, clientId, true),
     ack: command => service.deviceSocket.acknowledge(context, clientId, command.messageId,
       { attempt: command.attempt, receivedDigest: command.payload.digest }),
@@ -363,18 +367,30 @@ if (process.argv[2] === 'replica') {
     assert.equal(waitingForTrace.status, 'completed');
     assert.equal(waitingForTrace.traceLinksPending, true);
     assert.equal(waitingForTrace.cases[0].execution.traceId, null);
+    assert.equal(waitingForTrace.cases[0].traceStatus, 'awaiting_jiuwen');
     assert.equal(await d.call('supplement'), true);
     const linked = await c.call('report', enterprise.id);
     assert.equal(linked.traceLinksPending, undefined);
     assert.equal(linked.cases[0].execution.traceId, enterpriseTraceId);
+    assert.equal(linked.cases[0].traceStatus, undefined);
 
     const cancelled = await c.call('create', 'cancelled-experiment');
     await c.call('start', cancelled.id);
     const running = await c.call('claim');
     await c.call('ack', running);
-    await d.call('cancel', cancelled.id);
+    assert.equal((await d.call('cancel', cancelled.id)).cancellationPending, true);
+    assert.deepEqual(await d.call('remove', cancelled.id), { deleted: true, cancellationPending: true });
+    const [stop] = (await c.call('pendingStops')).items;
+    assert.equal(stop.experimentId, cancelled.id);
+    assert.equal(stop.experimentDeleted, true);
+    assert.deepEqual((await c.call('pendingStops', stop.id)).items, []);
+    assert.deepEqual((await c.call('pendingStops', null, 'other-owner')).items, []);
+    await assert.rejects(c.call('overview', cancelled.id), { code: 'BENCHMARK_NOT_FOUND' });
+    assert.equal((await c.call('ack', running)).state, 'received', 'reconnect reattaches an acknowledged job pending cancellation');
     await assert.rejects(c.call('submit', running, running.input.runIds[0]), { code: 'BENCHMARK_CALLBACK_CONFLICT' });
     assert.equal(await c.call('finish', running), 'failed');
+    assert.deepEqual((await d.call('pendingStops')).items, []);
+    assert.equal((await c.call('ack', running)).state, 'failed', 'confirmed cancellation stays terminal');
     assert.equal(await c.call('recover'), false);
     assert.equal(await c.call('claim'), null);
 
