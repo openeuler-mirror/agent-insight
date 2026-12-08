@@ -26,7 +26,6 @@ import { RuntimeOptionsFields } from '../src/components/eval/RuntimeOptionsField
 import { normalizeAgentOptions, optionsToInputs, parseOptionInputs, resolveAgentOptions, validateDefinition } from '../packages/agent-runtime/index.cjs'
 import { loadRuntimeDefinitions, runtimeInvocationOptions } from '../packages/agent-runtime/loader.cjs'
 import { readSavedOptions, runtimeOptionsState } from '../src/lib/engine/experiment/runtime-options'
-import { assertBenchmarkExecutionTarget } from '../src/lib/benchmark/execution-targets'
 
 const definition = loadRuntimeDefinitions().find(item => item.descriptor.runtimeKey === 'mcts')!.descriptor
 const runtimeRequire = createRequire(import.meta.url)

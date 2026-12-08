@@ -16,7 +16,7 @@
  */
 
 
-const { spawn, spawnSync, execSync } = require('child_process')
+const { spawn, spawnSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 
@@ -25,13 +25,11 @@ const {
   getPort,
   ensureEnvFile,
   ensureDataDirectory,
-  runCommand,
   sleep,
   getDataRoot
 } = require('./utils.js')
 const { syncAdminApiKey } = require('./sync_admin_api_key.js')
 const { resolveStartupDatabaseUrl } = require('./agent-insight-home.cjs')
-const { syncGeneratedPrismaClient } = require('./sync-prisma-client.js')
 const {
   readCurrentRuntime,
   resolveBootstrapPython,
@@ -39,10 +37,6 @@ const {
 } = require('./lib/fi-python-runtime.cjs')
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..')
-
-const isWindows = process.platform === 'win32'
-const pythonCmd = isWindows ? 'python' : 'python3'
-const pipCmd = isWindows ? 'pip' : 'pip3'
 
 function loadEnvFile(envPath) {
   if (!fs.existsSync(envPath)) return {}
@@ -148,7 +142,6 @@ async function run(options) {
   }
 
   const standaloneServer = path.join(PACKAGE_ROOT, '.next', 'standalone', 'server.js')
-  const standaloneDir = path.dirname(standaloneServer)
 
   const { preflight } = require('./storage-core-preflight.cjs')
   await preflight({ ...fileEnv, ...process.env })

@@ -20,9 +20,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
-import { createRequire } from 'node:module'
 import { loadProjectConfig } from '../packages/project-config/index.cjs'
-const require = createRequire(import.meta.url)
 
 function fixture(t: any) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'project-config-'))

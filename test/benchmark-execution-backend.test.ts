@@ -20,17 +20,13 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
-import { inspectBenchmarkExecutionTargets } from '../src/lib/benchmark/execution-targets'
-import { parseCapabilities } from '../src/lib/reliability/client-registry'
-import { listTraceGenerationPlatforms } from '../src/lib/engine/experiment/execution-targets'
 import { normalizeOtlpTraces } from '../src/lib/ingest/otel/normalize'
 import { aggregateOtelTraceEvents } from '../src/lib/ingest/otel/aggregate'
-import { EventEmitter } from 'node:events'
 import { spawnSync } from 'node:child_process'
 
 const require = createRequire(import.meta.url)
 const { normalizeExecutionConfig, describeProfile, validateProfile, validateExecution, digest } = require('../packages/benchmark-protocol/execution.cjs')
-const { BenchmarkExecutionRunner, FileRunStore, ExecutionBackendRegistry, GitPatchCollector, atomicWriteJson } = require('../services/executor/src/index.cjs')
+const { BenchmarkExecutionRunner, FileRunStore } = require('../services/executor/src/index.cjs')
 const { XGovernorClient } = require('../services/executor/src/xgovernor/client.cjs')
 const { piEvents, xiaooEvents } = require('../services/executor/src/xgovernor/trace.cjs')
 const { executionCapabilities } = require('../services/executor/src/execution-config.cjs')

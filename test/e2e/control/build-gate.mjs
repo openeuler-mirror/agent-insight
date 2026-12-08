@@ -11,5 +11,5 @@ export async function gateProductionBuild(options,{build,run}) {
   return report;
  }
  let report;try{report=await run({...options,productionBuild});}catch{report=blockedReport(options.job,'执行结果汇总失败，查看分组报告与受限日志',options.testedSha);report.npmTest={status:'BLOCKED',fullSuiteComplete:false,reason:'无法确认UT执行结果，查看分组报告'};}
- const {artifactDirectory,...publicBuild}=productionBuild;report.productionBuild=publicBuild;report.startedAt=productionBuild.startedAt||report.startedAt;return report;
+ const {artifactDirectory:_artifactDirectory,...publicBuild}=productionBuild;report.productionBuild=publicBuild;report.startedAt=productionBuild.startedAt||report.startedAt;return report;
 }

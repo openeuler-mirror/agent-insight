@@ -331,7 +331,7 @@ async function run(options = {}) {
   if (errors.length > 0) {
     console.log('\n')
     console.log('⚠️  以下步骤执行失败:')
-    errors.forEach((err, idx) => {
+    errors.forEach((err) => {
       console.log(`   [步骤 ${err.step}] ${err.message}`)
     })
     console.log('\n请检查上述错误并手动处理。')

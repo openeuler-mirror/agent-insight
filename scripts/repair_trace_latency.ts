@@ -40,7 +40,7 @@ async function main() {
         const mode = values.apply ? 'apply' : 'dry-run';
         journal({ type: 'start', mode, framework });
         const result = await repairTraceLatency(client, { apply: values.apply, framework, taskIds: positionals, audit: journal });
-        const { changes: _, ...counts } = result;
+        const { changes: _changes, ...counts } = result;
         journal({ type: 'summary', mode, framework, ...counts });
         console.log(JSON.stringify({ mode, framework, ...counts, report: values.report }));
     } finally {

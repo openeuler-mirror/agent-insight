@@ -750,7 +750,7 @@ test("raw replay processes only complete JSONL lines and leaves a torn tail", as
   assert.ok(checkpoint.files["2026-07-27/raw-otel.jsonl"].bytes < (await fsp.stat(filePath)).size)
 })
 
-test("Codex LLM spans get non-zero durations from adjacent sse_event timestamps", async (t) => {
+test("Codex LLM spans get non-zero durations from adjacent sse_event timestamps", async () => {
   const writer = new MemoryWriter()
   const core = new CodexTraceCore({ writer, now: () => 1_700_000_000_000 })
   const otlpAt = (timeNano: string, eventName: string, attrs: Record<string, unknown>) => ({

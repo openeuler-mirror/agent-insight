@@ -11,7 +11,6 @@ import { traceBaselineFiles } from './trace-only-contract.mjs';
 import { verifyOptimizationReopen, reopenTraceExperiment } from './trace-only-reopen.mjs';
 import { businessTraceAudit, assertFactComparison, assertNativeSkillBinding, assertTraceOnlyRequest, assertTraceOnlyResult, assertFourFieldSummary, assertLoadedSkill, decodeTraceInput, assertDatasetFreeVerification, interactionProof } from './trace-only-evidence.mjs';
 import { readCoreTraceSummaries } from '../../shared/storage-evidence.mjs';
-import { waitForDiagnosis } from '../../shared/diagnosis-ui.mjs';
 import {verifyTraceDiagnosisPlan, verifyDiagnosisStop} from '../../shared/diagnosis-contract.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -67,10 +66,6 @@ export async function scenario004(ctx) {
     catch (error) { if (error.status !== 409) throw error; }
   }, Boolean, 30000, 500);
   const businessIds = async () => (await traceAudit()).businessTraceIds;
-  const installFiles = snapshot => {
-    for (const [file, content] of Object.entries(snapshot)) { assert.ok(!file.startsWith('/') && !file.split('/').includes('..'));const dest = path.join(skillDir, file);fs.mkdirSync(path.dirname(dest), { recursive: true });fs.writeFileSync(dest, content); }
-    const actual = Object.fromEntries(Object.keys(snapshot).map(file => [file, fs.readFileSync(path.join(skillDir, file), 'utf8')]));return assertSnapshot(snapshot, actual);
-  };
   try {
     await loginAndModel(ctx, page);ctx.clientKinds = ['ordinary'];await ctx.prepareClients(ctx);
     const { api } = ctx;const username = ctx.account.username;

@@ -21,8 +21,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync, readdirSync, statSync, unlinkSync, readFileSync, openSync, closeSync, ftruncateSync, fstatSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
 
 export const name = 'agent-insight-deepseek-harness-observability';
 
@@ -202,7 +200,7 @@ export function registerLiveExporter(ctx, config) {
           try { payload = JSON.parse(readFileSync(target, 'utf8')); }
           catch (error) { if (error.code === 'ENOENT') continue; if (!quarantineTelemetry(directory, file, 'invalid-json', config)) { ctx.logger.warn('Agent Insight dead-letter full or busy; invalid event retained'); break; } ctx.logger.warn('Agent Insight invalid queue event quarantined'); continue; }
           if (payload.agentInsightDelivery?.nextAttemptAt > Date.now()) continue;
-          const { agentInsightDelivery, ...wire } = payload;
+          const { agentInsightDelivery: _agentInsightDelivery, ...wire } = payload;
           const response = await fetch(baseUrl + '/api/ingest/otel/v1/logs', {
             method: 'POST', headers: { 'content-type': 'application/json', 'x-witty-api-key': apiKey },
             body: JSON.stringify(wire),
@@ -218,7 +216,7 @@ export function registerLiveExporter(ctx, config) {
             break;
           }
           try { unlinkSync(target); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-        } catch (error) {
+        } catch {
           try { const payload = JSON.parse(readFileSync(target, 'utf8')); replaceQueueFile(target, JSON.stringify(retryTelemetry(payload, 'network'))); } catch {}
           break;
         }
@@ -517,7 +515,7 @@ export function registerRequestMembers(ctx, config) {
       if (fd !== undefined) closeSync(fd);
       const { items, ...metadata } = manifest;
       bound.set(JSON.stringify([session.id, event.seq]), { ...metadata,
-        items: config.uploadBodies ? items : items.map(({ text, ...item }) => ({ ...item, bodyStatus: 'not-uploaded', storedBytes: 0 })) });
+        items: config.uploadBodies ? items : items.map(({ text: _text, ...item }) => ({ ...item, bodyStatus: 'not-uploaded', storedBytes: 0 })) });
     }
   });
   ctx.on('llm/stream', (options, next) => {
@@ -532,7 +530,7 @@ export function registerRequestMembers(ctx, config) {
       manifest.bindingReserve = ' '.repeat(512);
       let status = persistRequestMember(directory, manifest);
       if (status === 'quota' && manifest.items.some(item => typeof item.text === 'string')) {
-        manifest.items = manifest.items.map(({ text, ...item }) => ({ ...item, bodyStatus: 'quota-omitted', storedBytes: 0 }));
+        manifest.items = manifest.items.map(({ text: _text, ...item }) => ({ ...item, bodyStatus: 'quota-omitted', storedBytes: 0 }));
         manifest.bodyCaptureStatus = 'quota-omitted';
         status = persistRequestMember(directory, manifest);
       }

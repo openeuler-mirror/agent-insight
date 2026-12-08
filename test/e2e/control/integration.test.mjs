@@ -24,7 +24,7 @@ test('local pipeline: signed HTTP -> queue -> real child UT/suite -> honest BLOC
  fs.writeFileSync(path.join(project,'.gitignore'),'exclude/\n');
  const env={PATH:process.env.PATH,HOME:dir,GIT_CONFIG_NOSYSTEM:'1',E2E_ISOLATED_CONTAINER:'0',npm_config_cache:'/tmp/e2e-fixture-cache',AGENT_INSIGHT_RAS_PYTHON:'/opt/e2e-python/bin/python3'};
  const git=args=>{const r=spawnSync('git',args,{cwd:project,env,encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
- git(['init','-q']);git(['add','.']);git(['-c','user.name=Pipeline Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-qm','test fixture']);const sha=git(['rev-parse','HEAD']);
+ git(['init','-q']);git(['add','.']);git(['-c','user.name=Pipeline Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-qm','test fixture']);git(['rev-parse','HEAD']);
  const configFile=path.join(project,'test/e2e/config.json'),raw=JSON.parse(fs.readFileSync(configFile));raw.defaults.caseModes={};raw.profiles.pr.mode='mock';raw.profiles.pr.model={baseUrl:'https://gateway.example/v1',modelName:'fixture-model',options:{}};fs.writeFileSync(configFile,JSON.stringify(raw));git(['add','.']);git(['-c','user.name=Pipeline Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-qm','configure fixture']);const configuredSha=git(['rev-parse','HEAD']);const executionConfig=loadExecutionConfig({file:configFile});
  const pr={number:1,state:'open',head:{sha:configuredSha,repo:{full_name:'gyctl/agent-insight'}},base:{sha:configuredSha,repo:{full_name:'gyctl/agent-insight'}}};
  const comments=[];const apiServer=http.createServer(async(req,res)=>{

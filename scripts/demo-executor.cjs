@@ -19,7 +19,6 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
@@ -409,7 +408,6 @@ async function runDemoStep(options) {
       timings.agentMs = Date.now() - agentStartedAt;
     }
 
-    const acceptanceStartedAt = Date.now();
     const { acceptance, durationMs } = runAcceptance(workspace, deps.spawnAcceptance);
     acceptance.regressions = computeRegressions(acceptance, state.baseline);
     timings.acceptanceMs = durationMs;

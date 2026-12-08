@@ -9,7 +9,7 @@ const config = { capturedAt:new Date(start).toISOString(), expiresAt:new Date(st
 const good = { filePresent:true, fileSha256:'original', apiStatus:200, sentinelPresent:true, expiresAtMatches:true, noStore:true };
 
 test('Real-clock retention assessor requires readable original content before expiry',async()=>{
- const {assessRetentionSample:assess,summarizeRetentionRun:summarize}=await modulePromise;
+ const {assessRetentionSample:assess}=await modulePromise;
  assert.equal(assess(config,good,start),'retained-readable');
  assert.equal(assess(config,good,start+604800000-1),'retained-readable');
  assert.equal(assess(config,{...good,filePresent:false},start),'failed-early-deletion');
@@ -19,7 +19,7 @@ test('Real-clock retention assessor requires readable original content before ex
 });
 
 test('Expiry requires HTTP410/no-store and eventual physical removal',async()=>{
- const {assessRetentionSample:assess,summarizeRetentionRun:summarize}=await modulePromise;
+ const {assessRetentionSample:assess}=await modulePromise;
  const now=start+604800000;
  assert.equal(assess(config,good,now),'failed-readable-after-expiry');
  assert.equal(assess(config,{...good,apiStatus:410},now),'expired-cleanup-pending');
@@ -29,7 +29,7 @@ test('Expiry requires HTTP410/no-store and eventual physical removal',async()=>{
 });
 
 test('Unavailable service, identity and wrong clock cannot prove retention',async()=>{
- const {assessRetentionSample:assess,summarizeRetentionRun:summarize}=await modulePromise;
+ const {assessRetentionSample:assess}=await modulePromise;
  for(const status of [0,500,503])assert.equal(assess(config,{...good,apiStatus:status},start),'inconclusive-service');
  for(const status of [401,403])assert.equal(assess(config,{...good,apiStatus:status},start),'inconclusive-identity');
  assert.equal(assess(config,good,start-1),'inconclusive-clock-or-contract');
@@ -37,7 +37,7 @@ test('Unavailable service, identity and wrong clock cannot prove retention',asyn
 });
 
 test('Seven-day result stays pending until expiry and never hides missing hourly samples',async()=>{
- const {assessRetentionSample:assess,summarizeRetentionRun:summarize}=await modulePromise;
+ const {summarizeRetentionRun:summarize}=await modulePromise;
  const row=(hours:number,verdict='retained-readable',gapMs=3600000)=>({at:new Date(start+hours*3600000).toISOString(),gapMs,verdict});
  assert.equal(summarize(config,[row(0)]).status,'running');
  const complete=Array.from({length:169},(_,i)=>row(i,i===168?'expired-and-cleaned':'retained-readable'));

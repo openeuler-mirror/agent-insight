@@ -23,7 +23,6 @@ const require = createRequire(import.meta.url);
 const user = 'trigger-save-target-test';
 let core: Awaited<ReturnType<typeof startIsolatedControlCore>>;
 test.before(async () => { core = await startIsolatedControlCore([user, 'trigger-save-empty-skill-user']); });
-const { prismaRaw: store } = require('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma');
 const unscopedStorage = require('../src/server/skill_trigger_eval_storage') as typeof import('@/server/skill_trigger_eval_storage');
 const { POST } = require('../src/app/api/skill-eval/trigger/[skillName]/route') as typeof import('@/app/api/skill-eval/trigger/[skillName]/route');
 
