@@ -160,10 +160,13 @@ test('uses scoped report, Case and artifact requests and presents official and s
   assert.equal(harborCaseWaitingForStart('evaluated'), false);
   const running = { ...item, runStatus: 'running_agent' as const, trialStarted: true };
   const legacy = harborCaseProgress(running);
+  assert.equal(legacy.label, 'evaluation.harborReport.trialRunning');
+  assert.equal(harborCaseProgress({ ...running, trialStarted: false }).label, 'evaluation.harborReport.trialWaiting');
   assert.equal(legacy.scoring, false);
   assert.equal(legacy.steps.find(step => step.stage === 'trial')?.state, 'running');
   assert.equal(legacy.steps.some(step => step.stage === 'score'), false);
   const activeScoring = { ...running, scoringStartedAt: 1200 };
+  assert.equal(harborCaseProgress(activeScoring).label, 'evaluation.harborReport.scoring');
   assert.deepEqual(harborCaseProgress(activeScoring).steps.slice(2, 5), [
     { stage: 'trial', state: 'completed' }, { stage: 'score', state: 'running' }, { stage: 'upload', state: 'pending' },
   ]);

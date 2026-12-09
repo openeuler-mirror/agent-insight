@@ -3921,6 +3921,11 @@
                 "type": "string",
                 "description": "Optional Trace delivery status, independent from the official Trial result.",
                 "enum": ["queued", "missing_key", "missing_atif", "missing_trace", "conversion_failed", "upload_failed"]
+              },
+              "harborScoringStartedAt": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional verifier start in Unix milliseconds. The Harbor Case result carries this timestamp even if device progress has not arrived."
               }
             },
             "additionalProperties": true

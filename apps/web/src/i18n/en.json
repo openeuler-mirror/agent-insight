@@ -4290,6 +4290,7 @@
   "evaluation.sameConfigExperiment.preparationInProgress": "The device is preparing the environment. The experiment will start automatically when setup finishes.",
   "evaluation.sameConfigExperiment.preparationFailed": "Environment setup failed. Check the execution device and try again.",
   "evaluation.sameConfigExperiment.startFailed": "The experiment could not start with the same configuration. Try again.",
+  "evaluation.sameConfigExperiment.selectionChanged": "The source experiment’s cases changed. Retry to prepare the current selection.",
   "evaluation.experimentList.reuseConfiguration": "Reuse evaluation configuration",
   "evaluation.experimentList.confirmDelete": "Delete this experiment?",
   "evaluation.experimentList.stopAndDelete": "Stop and delete",

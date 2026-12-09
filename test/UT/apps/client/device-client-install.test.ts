@@ -409,8 +409,10 @@ test('the standalone worker outside the repository detects platforms and Harbor 
       assert.deepEqual(JSON.parse(raw.toString()), { type: 'req', id: 'catalog', method: 'models.list', params: {} });
       const agent = url.searchParams.get('bot_id') ?? 'personal';
       modelRequests.push(agent);
-      socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models: [{ model_name: agent === 'personal' ? 'local-jiuwen' : 'enterprise-model',
-        model_provider: 'OpenAI', api_base: 'https://models.example/v1', api_key: 'fixture-model-key' }] } }));
+      const names = agent === 'personal' ? [' local-jiuwen ', 'ambiguous', ' ambiguous '] : ['enterprise-model'];
+      const models = names.map(model_name => ({ model_name, model_provider: 'OpenAI',
+        api_base: 'https://models.example/v1', api_key: 'fixture-model-key' }));
+      socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models } }));
     });
   });
   const worker = spawn(process.execPath, [join(directory, 'device-client.cjs'), settings], {
@@ -539,6 +541,10 @@ with TemporaryDirectory() as work:
     agent: 'jiuwenswarm', model: 'local-jiuwen', apiFormat: 'openai_chat_completions',
   });
   await assert.rejects(resolveHarborJiuwenModel('missing', signal), /DEVICE_HARBOR_JIUWEN_MODEL_UNAVAILABLE/);
+  process.env.HARBOR_MODEL_API_KEY_NAME = 'FIXTURE_MODEL_KEY';
+  assert.equal(await resolveHarborJiuwenModel('local-jiuwen', signal, { verifyCatalog: true }), undefined);
+  await assert.rejects(resolveHarborJiuwenModel('ambiguous', signal, { verifyCatalog: true }), /DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE/);
+  delete process.env.HARBOR_MODEL_API_KEY_NAME;
 
   const enterprise = { user_id: 'user', jiuwenclaw_id: 'worker', group_id: 'group', bot_id: 'selected-bot' };
   const enterpriseAgent = 'jiuwen-ee-' + createHash('sha256').update(JSON.stringify([origin, enterprise.user_id,

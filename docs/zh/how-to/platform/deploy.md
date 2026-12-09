@@ -19,7 +19,7 @@ SQLite 默认用于单机部署。新库文件和旧 `master` 的 `witty_insight
 
 SQLite 的迁移记录在 API 打开数据库时校验一次。升级、恢复备份或切换 `SQLITE_PATH` 前，先停止所有访问该 SQLite 文件的 API 实例和其他进程，确认旧连接已关闭。然后执行迁移或切换到目标库，重新启动 API。每个实例打开数据库后重新校验，校验失败会阻止启动。
 
-升级可见摘要或恢复备份时，先停用访问两库的旧版 API。恢复时使用同一时间点的事务库和 ClickHouse 备份，再执行 `npm run observation:migrate`。同步版本缺失或不一致时，查询会沿用回执校验路径，迁移命令会重建可见摘要索引。
+升级可见摘要或恢复备份时，先停用访问两库的旧版 API。恢复时使用同一时间点的事务库和 ClickHouse 备份，再执行 `npm run observation:migrate`。同步版本缺失或不一致时，查询会沿用回执校验路径。迁移命令会重建可见摘要索引，并根据原始 Span 修复已索引 Jiuwen Trace 的子 Agent 分类。
 
 ## 源码安装
 

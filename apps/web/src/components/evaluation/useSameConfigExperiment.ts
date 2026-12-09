@@ -91,6 +91,10 @@ export function useSameConfigExperiment(projectId: string, id: string, run: Retu
           if (!signal.aborted) router.push('/experiments/' + encodeURIComponent(created.id));
         } catch (failure) {
           signal.throwIfAborted();
+          if (failure instanceof ApiRequestError && failure.details.code === 'BENCHMARK_SELECTION_CHANGED') {
+            preparationKey.current = undefined;
+            throw requestFailure(failure, statusPrefix + 'selectionChanged');
+          }
           throw requestFailure(failure, statusPrefix + 'startFailed');
         }
       } catch (failure) {

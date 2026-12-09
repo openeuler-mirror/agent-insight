@@ -13,6 +13,12 @@ export function harborCaseWaitingForStart(status: BenchmarkCaseState, trialStart
   return status === 'running_agent' && trialStarted !== true;
 }
 
+export function harborCaseProgressLabel(item: Pick<BenchmarkCaseResult, 'runStatus' | 'trialStarted' | 'scoringStartedAt' | 'execution'>) {
+  if (item.runStatus !== 'running_agent') return;
+  if (item.execution.submissionSource !== 'imported' && item.scoringStartedAt !== undefined) return 'evaluation.harborReport.scoring';
+  return item.trialStarted === true ? 'evaluation.harborReport.trialRunning' : 'evaluation.harborReport.trialWaiting';
+}
+
 export function harborProgressSteps(status: BenchmarkCaseState, imported: boolean, cancelledFrom?: BenchmarkCaseState) {
   const current = progressStage[status === 'cancelled' ? cancelledFrom ?? 'pending' : status] ?? 0;
   return Array.from({ length: 7 }, (_, index) => {
@@ -34,8 +40,9 @@ type CaseProgressStep = {
 export function harborCaseProgress(item: Pick<BenchmarkCaseResult, 'runStatus' | 'trialStarted' | 'scoringStartedAt' | 'cancelledFrom' | 'execution' | 'evaluation'>) {
   const imported = item.execution.submissionSource === 'imported';
   const trackedScoring = !imported && item.scoringStartedAt !== undefined;
-  const scoring = trackedScoring && item.runStatus === 'running_agent';
-  const waiting = !scoring && harborCaseWaitingForStart(item.runStatus, item.trialStarted);
+  const label = harborCaseProgressLabel(item);
+  const scoring = label === 'evaluation.harborReport.scoring';
+  const waiting = label === 'evaluation.harborReport.trialWaiting';
   const cancelledFrom = !trackedScoring && item.cancelledFrom && harborCaseWaitingForStart(item.cancelledFrom, item.trialStarted) ? 'pending' :
     item.cancelledFrom ?? (item.evaluation ? 'submitted' : item.trialStarted || trackedScoring ? 'running_agent' : 'pending');
   const steps = harborProgressSteps(waiting ? 'pending' : item.runStatus, imported, cancelledFrom).flatMap<CaseProgressStep>((state, index) => {
@@ -44,7 +51,7 @@ export function harborCaseProgress(item: Pick<BenchmarkCaseResult, 'runStatus' |
       ? [{ stage, state: 'completed' }, { stage: 'score', state }]
       : [{ stage, state }];
   });
-  return { waiting, scoring, trackedScoring, steps };
+  return { label, waiting, scoring, trackedScoring, steps };
 }
 
 export function isNativeBenchmarkExperiment(id: string) {

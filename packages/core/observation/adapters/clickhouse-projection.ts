@@ -8,7 +8,7 @@ import { isJiuwenSpan, jiuwenDelegatedTools, jiuwenDispatchTargetPaths, jiuwenSt
 import { logTimingPolicy } from '../application/log-trace-timing';
 import { deepSeekStructureAttributes, deepSeekStructureEvents, isDeepSeekLog } from '../application/deepseek-log-trace';
 import { conversationStructureAttributes, conversationStructureEvents, isConversationLog } from '../application/conversation-log-trace';
-import { benchmarkConversationFramework, needsBenchmarkTraceCompatibility } from './harbor-benchmark-otlp';
+import { benchmarkConversationFramework, benchmarkModelSpanSql, needsBenchmarkTraceCompatibility } from './harbor-benchmark-otlp';
 import { harborModelPromptSql } from './clickhouse-browser-facts';
 
 const traceId = /^[0-9a-f]{32}$/;
@@ -196,9 +196,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
                        JSONExtractString(fields,'trace_kind')='user') AS reported,
                 argMinIf(prompt, tuple(start_ns, span_id), notEmpty(JSONExtractString(span,'parentSpanId'))
                   AND JSONExtractString(fields,'service.name')='harbor' AND JSONExtractString(fields,'agent_insight.source')='otlp'
-                  AND (JSONExtractString(fields,'gen_ai.operation.name')='chat'
-                    OR JSONExtractString(fields,'openinference.span.kind')='LLM'
-                    OR JSONExtractString(fields,'gen_ai.span.kind')='llm')) AS earliest
+                  AND ${benchmarkModelSpanSql('fields')}) AS earliest
               FROM (SELECT span_id, argMax(span_json,sequence_id) AS span, JSONExtractRaw(span,'attributes') AS fields
                 ${visible} GROUP BY span_id)
               FORMAT JSONEachRow`, scope);

@@ -3,6 +3,13 @@ import type { ObservationSpan } from '../interfaces/trace-service';
 import { declaredOtlpFramework, normalizeCollectorSpanFields } from './collector-otlp-attributes';
 
 type BenchmarkFramework = 'opencode' | 'xiaoo';
+const benchmarkModelKinds = [
+  ['gen_ai.operation.name', 'chat'], ['openinference.span.kind', 'llm'], ['gen_ai.span.kind', 'llm'],
+] as const;
+
+export function benchmarkModelSpanSql(fields: string) {
+  return '(' + benchmarkModelKinds.map(([key, kind]) => `lowerUTF8(JSONExtractString(${fields},'${key}'))='${kind}'`).join(' OR ') + ')';
+}
 
 function isBenchmarkOtlp(span: ObservationSpan) {
   return span.attributes['agent_insight.source'] === 'otlp' && span.attributes['service.name'] === 'harbor';
@@ -53,8 +60,7 @@ function benchmarkPromptFromSpans(root: ObservationSpan, spans: readonly Observa
     if (original) return original;
   }
   const calls = spans.filter(span => span.parentSpanId && isBenchmarkOtlp(span) &&
-    (span.attributes['gen_ai.operation.name'] === 'chat' || span.attributes['openinference.span.kind'] === 'LLM' ||
-      span.attributes['gen_ai.span.kind'] === 'llm'));
+    benchmarkModelKinds.some(([key, kind]) => text(span.attributes[key])?.toLowerCase() === kind));
   calls.sort((a, b) => Number(BigInt(a.startTimeUnixNano) - BigInt(b.startTimeUnixNano)) || a.spanId.localeCompare(b.spanId));
   for (const call of calls) {
     const prompt = benchmarkModelPrompt(call.attributes, framework);

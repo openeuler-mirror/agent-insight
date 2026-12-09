@@ -56,7 +56,7 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 
 设备可在 Job 进度消息的 `startedRunIds` 同批附上 `startedAtByRunId`，记录每个 Trial 启动标记的 Unix 毫秒时间。服务端按 Run ID 合并重复上报，旧客户端仍按消息接收时间计时。
 
-设备在 Harbor 触发 Verifier 启动事件时记录 Case Run 的评分开始时间，并通过同一 `PROGRESS` 消息的可选 `scoringStartedAtByRunId` 上报。平台只更新当前 Job 下仍处于执行状态的 Case Run，保留第一次确认的时间并在报告返回 `scoringStartedAt`。前端据此区分客户端作答与评分。兼容旧客户端的报告仍显示合并步骤。评分结果和 Trace 继续独立回传。
+设备在 Harbor 触发 Verifier 启动事件时记录 Case Run 的评分开始时间，通过 `PROGRESS` 的可选字段 `scoringStartedAtByRunId` 和 Case `RESULT` 的 `runFacts.harborScoringStartedAt` 上报。评分进度上报失败时，启动和完成进度可以继续发送，Case 结果仍携带评分时间。平台只更新当前执行尝试下的 Case Run，保留第一次确认的时间并在报告返回 `scoringStartedAt`。报告和单题详情据此区分客户端作答与评分。旧客户端未上报评分时间时仍显示合并步骤。评分结果和 Trace 继续独立回传。
 
 带 `dataset.toml` 的导出按清单顺序和 `组织/题名` 生成 Case。Harbor 摘要用于核对导出的 Task 文件，平台快照摘要覆盖已选题、原始 `dataset.toml` 和 `[[files]]` 声明的题集级文件。题集级文件保存在快照的 `.harbor` 目录。设备仍按所选 Case 接收各自的 Task 目录，使用逐题 Verifier 和现有平台汇总规则。
 

@@ -73,7 +73,8 @@ export function traceSpanName(span: ObservationSpan) {
 
 export function traceSpanFailed(span: ObservationSpan) {
   const fields = span.attributes;
-  return [fields['otel.status_code'], fields.status, fields.traceStatus, fields.toolStatus].some(value =>
+  return [fields['otel.status_code'], fields.status, fields.traceStatus, fields.trace_status,
+    fields.executionStatus, fields.execution_status, fields.toolStatus].some(value =>
     typeof value === 'string' && ['error', 'failed', 'interrupted', 'timed_out', 'status_code_error'].includes(value.toLowerCase()));
 }
 

@@ -207,8 +207,11 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       const runFacts: BenchmarkExecutionCompletion['runFacts'] = reference
         ? { jiuwenSessionId: reference.sessionId, jiuwenRequestId: reference.requestId }
         : harborTraceFailure(trace) || trace === 'queued' ? { harborTraceStatus: trace } : trace ? { traceId: trace } : {};
-    const startedAt = await markerTime(workspace, 'trial-started', runId);
-    if (startedAt && startedAt > 0) runFacts.harborTrialStartedAt = startedAt;
+      const [startedAt, scoringStartedAt] = await Promise.all([
+        markerTime(workspace, 'trial-started', runId), markerTime(workspace, 'scoring-started', runId),
+      ]);
+      if (startedAt && startedAt > 0) runFacts.harborTrialStartedAt = startedAt;
+      if (scoringStartedAt && scoringStartedAt > 0) runFacts.harborScoringStartedAt = scoringStartedAt;
       const completion: BenchmarkExecutionCompletion = { kind: 'execution', status: error ? 'failed' : 'succeeded',
         artifacts: [receipt], runFacts, cleanup: {}, ...(error && { error }) };
       await reporter.complete({ kind: 'harbor-case', runId, completion }, signal);
@@ -235,7 +238,9 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     const progressStop = new AbortController();
     const progressSignal = AbortSignal.any([signal, progressStop.signal]);
     let progressTask: Promise<void> | undefined;
+    let scoringProgressTask: Promise<void> | undefined;
     let progressUnavailable = false;
+    let scoringProgressUnavailable = false;
     let sendInitialProgress = true;
     let reportedRemaining = pending.size;
     function retryable(error: unknown) {
@@ -323,14 +328,20 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       if (progressTask || progressUnavailable || progressSignal.aborted) return;
       progressTask = reportStarted(sendInitialProgress).then(async () => {
         sendInitialProgress = false;
-        await reportScoringStarted();
         const remaining = pending.size;
-        if (remaining === reportedRemaining) return;
-        await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - remaining }, progressSignal);
-        reportedRemaining = remaining;
+        if (remaining !== reportedRemaining) {
+          await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - remaining }, progressSignal);
+          reportedRemaining = remaining;
+        }
       }).catch(error => {
         if (!retryable(error)) progressUnavailable = true;
       }).finally(() => { progressTask = undefined; });
+    }
+    function startScoringProgress() {
+      if (sendInitialProgress || scoringProgressTask || scoringProgressUnavailable || progressSignal.aborted) return;
+      scoringProgressTask = reportScoringStarted().catch(error => {
+        if (!retryable(error)) scoringProgressUnavailable = true;
+      }).finally(() => { scoringProgressTask = undefined; });
     }
     const started = join(workspace, 'started');
     const finished = join(workspace, 'finished');
@@ -396,6 +407,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
           }
           await startReady();
           startProgress();
+          startScoringProgress();
         }
       }
       // Finished Trials stay in the spool until their receipts are acknowledged.
@@ -403,6 +415,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       for (;;) {
         signal.throwIfAborted();
         startProgress();
+        startScoringProgress();
         const waiting = await startReady();
         if (waiting) await delay(250, undefined, { signal });
         else if (sending.size) await Promise.race(sending.values());
@@ -417,7 +430,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       running?.stop();
       await running?.finished;
       await Promise.all(sending.values());
-      await progressTask;
+      await Promise.all([progressTask, scoringProgressTask]);
     }
   }
   return Object.assign(run, { deliverTraces: traces?.work });

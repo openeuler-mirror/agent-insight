@@ -4,7 +4,6 @@ import { registerAnalyticalOperations, registerTransactions } from '../../founda
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { executionFactsSql } from './clickhouse-browser-facts';
-import { storedJiuwenProcessStepSql } from './jiuwen-otlp';
 import type { SummaryBasis, TraceSummaryMask, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
 import { groupedSummaryViews, readSummaryInputs, summaryVersions } from './trace-summary-versions';
 
@@ -29,20 +28,38 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
   const page = records.snapshot('backfill-page', (session, context, after: string) =>
     session.query(traceIdsPage, { projectId: context.projectId, after }));
   const append = analytics.append('publish', async (context, input: Awaited<ReturnType<typeof read>>,
-    masks: typeof input.masks) => {
+    masks: typeof input.masks, rebuild = false) => {
     for (const view of groupedSummaryViews(input.receipts)) {
       if (!view.length) continue;
       const versions = summaryVersions(view, masks);
+      const scope = { project: context.projectId };
+      const tables = {
+        ...baseTables,
+        published: table('trace_id String, receipt_id String', view.map(({ trace_id, receipt_id }) => ({ trace_id, receipt_id }))),
+        deletions: table('trace_id String, span_id String', masks),
+        summary_versions: table('trace_id String, summary_revision String', versions),
+      };
+      const projection = executionFactsSql(true);
       await client.execute(`INSERT INTO observation_trace_summaries
-        ${executionFactsSql(true)}
+        ${projection}
         SELECT {project:String},v.summary_revision,f.root_span_id,f.* EXCEPT(root_span_id)
-        FROM facts f ALL INNER JOIN summary_versions v ON v.trace_id=f.trace_key`, { project: context.projectId },
-        undefined, {
-          ...baseTables,
-          published: table('trace_id String, receipt_id String', view.map(({ trace_id, receipt_id }) => ({ trace_id, receipt_id }))),
-          deletions: table('trace_id String, span_id String', masks),
-          summary_versions: table('trace_id String, summary_revision String', versions),
-        });
+        FROM facts f ALL INNER JOIN summary_versions v ON v.trace_id=f.trace_key`, scope, undefined, tables);
+      if (rebuild) {
+        // ReplacingMergeTree replaces existing keys but retains executions removed by a new projection.
+        const obsolete = await client.execute(`${projection}
+          SELECT concat(trace_key,'/',toString(summary_revision),'/',execution_key) AS summary_key
+          FROM observation_trace_summaries FINAL WHERE project_id={project:String} AND is_subagent
+            AND framework='jiuwen' AND source_kind='otlp'
+            AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)
+            AND (trace_key,execution_key) NOT IN (SELECT trace_key,execution_key FROM facts)
+          FORMAT JSONEachRow`, scope, undefined, tables);
+        const keys = obsolete.trim().split('\n').filter(Boolean).map(line => (JSON.parse(line) as { summary_key: string }).summary_key);
+        for (let offset = 0; offset < keys.length; offset += 100) {
+          await client.execute(`DELETE FROM observation_trace_summaries WHERE project_id={project:String}
+            AND has({keys:Array(String)},concat(trace_key,'/',toString(summary_revision),'/',execution_key))
+            SETTINGS lightweight_deletes_sync=1`, { ...scope, keys: clickhouseArray(keys.slice(offset, offset + 100)) });
+        }
+      }
     }
   });
 
@@ -65,7 +82,8 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
         const rows = await page(context, after);
         if (!rows.length) return;
         const ids = rows.map(row => row.trace_id);
-        await prepare(context, ids);
+        const inputs = await read(context, ids);
+        await append(context, inputs, inputs.masks, true);
         after = ids[ids.length - 1];
       }
     },
@@ -93,7 +111,6 @@ export function storedExecutionFacts(visibleRevisions?: string) {
   )${visibleRevisions ? ', visibility.observed_ip AS visibility_observed_ip' : ''}
   FROM (
     SELECT * FROM observation_trace_summaries FINAL WHERE project_id={project:String}
-      AND NOT ${storedJiuwenProcessStepSql}
       ${visibleRevisions ? '' : 'AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)'}
   ) AS s
   ${visibleRevisions ? `ALL INNER JOIN (${visibleRevisions}) AS visibility

@@ -13,6 +13,8 @@ const operation = 'gen_ai.operation.name';
 const toolName = 'gen_ai.tool.name';
 export const jiuwenToolResult = 'gen_ai.tool.call.result';
 const framework = 'agent_insight.framework';
+const jiuwenFrameworkKeys = [framework, 'agent.framework', 'agent.insight.framework', 'service.name'];
+const jiuwenFrameworks = ['jiuwen', 'jiuwenswarm', 'openjiuwen'];
 const roles = new Set(['team_leader', 'team_member', 'subagent']);
 const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
 const trajectoryOperations: Readonly<Record<string, string>> = {
@@ -40,10 +42,7 @@ function text(fields: SpanFields, key: string) {
 }
 
 export function isJiuwenSpan(span: ObservationSpan) {
-  return [framework, 'agent.framework', 'agent.insight.framework', 'service.name'].some(key => {
-    const name = text(span.attributes, key)?.toLowerCase();
-    return name === 'jiuwen' || name === 'jiuwenswarm' || name === 'openjiuwen';
-  });
+  return jiuwenFrameworkKeys.some(key => jiuwenFrameworks.includes(text(span.attributes, key)?.toLowerCase() ?? ''));
 }
 
 function isJiuwenProcessMain(fields: SpanFields) {
@@ -51,14 +50,12 @@ function isJiuwenProcessMain(fields: SpanFields) {
 }
 
 export function jiuwenProcessAgentStepSql(fields: string, name: string, parent: string) {
+  const frameworks = jiuwenFrameworkKeys.map(key => `lowerUTF8(JSONExtractString(${fields}, '${key}'))`).join(',');
   return `(notEmpty(${parent}) AND JSONExtractString(${fields}, '${subjectKind}')='main_agent'
     AND startsWith(JSONExtractString(${fields}, '${subjectSession}'), '${processSessionPrefix}')
-    AND JSONExtractString(${fields}, '${recordKind}')='agent' AND match(${name}, '${processAgentStep}'))`;
+    AND JSONExtractString(${fields}, '${recordKind}')='agent' AND match(${name}, '${processAgentStep}')
+    AND hasAny([${frameworks}], [${jiuwenFrameworks.map(value => `'${value}'`).join(',')}]))`;
 }
-
-export const storedJiuwenProcessStepSql = `coalesce(is_subagent AND framework='jiuwen' AND source_kind='otlp'
-  AND startsWith(task_key, '${processSessionPrefix}') AND agent_name='main_agent'
-  AND match(span_name, '^agent[.]main_agent([.]invoke|[.]task_iteration[.][0-9]+)$'), false)`;
 
 export function presentJiuwenProcessRoot(span: ObservationSpan): ObservationSpan {
   const fields = span.attributes;

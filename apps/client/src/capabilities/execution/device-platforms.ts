@@ -13,9 +13,12 @@ function maskedOpenCodeConfiguration(value: unknown, key = '', headers = false):
     maskedOpenCodeConfiguration(item, name, headers || name.toLowerCase() === 'headers'));
 }
 
+function modelName(value: unknown) {
+  if (typeof value === 'string' && value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value)) return value.trim() || undefined;
+}
+
 function modelNames(names: unknown[]) {
-  return [...new Set(names.flatMap(name => typeof name === 'string' && name.trim() && name.length <= 256 &&
-    !/[\x00-\x1f\x7f]/.test(name) ? [name.trim()] : []))].sort();
+  return [...new Set(names.flatMap(value => modelName(value) ?? []))].sort();
 }
 
 const selectionUnavailable = 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE';
@@ -249,19 +252,27 @@ function personalJiuwenCatalog(signal?: AbortSignal) {
   });
 }
 
+async function personalJiuwenModelChoices(signal?: AbortSignal) {
+  const choices = new Map<string, JiuwenModel | null>();
+  for (const row of await personalJiuwenCatalog(signal)) {
+    const name = modelName(row?.model_name);
+    if (name) choices.set(name, choices.has(name) ? null : row);
+  }
+  return choices;
+}
+
 async function personalJiuwenModels() {
-  const names = (await personalJiuwenCatalog()).map(row => row?.model_name);
-  return modelNames(names.filter((name, index) => names.indexOf(name) === index && names.lastIndexOf(name) === index));
+  return [...await personalJiuwenModelChoices()].flatMap(([name, choice]) => choice ? [name] : []).sort();
 }
 
 export async function resolveHarborJiuwenModel(model: string, signal: AbortSignal, { verifyCatalog = false } = {}) {
   const overridden = harborModelOverridden();
   if (overridden && !verifyCatalog) return;
-  const choices = (await personalJiuwenCatalog(signal)).filter(row => row?.model_name === model);
+  const choice = (await personalJiuwenModelChoices(signal)).get(model);
   const missing = () => new Error('DEVICE_HARBOR_JIUWEN_MODEL_UNAVAILABLE');
-  if (choices.length !== 1) throw verifyCatalog ? new Error(selectionUnavailable) : missing();
+  if (!choice) throw verifyCatalog ? new Error(selectionUnavailable) : missing();
   if (overridden) return;
-  const { api_base: baseURL, api_key: apiKey, model_provider: provider, read_only: readOnly } = choices[0];
+  const { api_base: baseURL, api_key: apiKey, model_provider: provider, read_only: readOnly } = choice;
   if (readOnly || typeof apiKey !== 'string' || !apiKey.trim() || /^(?:\*+|exec:|\$\{)/.test(apiKey)) throw missing();
   const apiFormat = typeof provider === 'string' ? jiuwenApiFormats.get(provider.toLowerCase()) : undefined;
   const url = typeof baseURL === 'string' && URL.canParse(baseURL) ? new URL(baseURL) : undefined;

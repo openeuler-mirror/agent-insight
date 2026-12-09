@@ -389,11 +389,11 @@ for index, item in enumerate(config['tasks']):
     started = Path('trial-started')
     started.mkdir(exist_ok=True)
     (started / request['runId']).touch()
-    if len(config['tasks']) == 2 and index == 0 and Path(${JSON.stringify(holdScoring)}).exists():
+    if len(config['tasks']) == 2:
         scoring = Path('scoring-started')
         scoring.mkdir(exist_ok=True)
         (scoring / request['runId']).touch()
-        while Path(${JSON.stringify(holdScoring)}).exists():
+        while index == 0 and Path(${JSON.stringify(holdScoring)}).exists():
             time.sleep(.02)
     with Path(${JSON.stringify(executed)}).open('a') as stream:
         print(request['runId'], file=stream)
@@ -859,6 +859,12 @@ else process.exitCode = 1;
       const locator = await records.lookup(context.projectId, 'execution', command.messageId);
       await waitFor(async () => (await records.getCase(locator)).harborJob.progress?.completedTrials === 1,
         'the platform did not record the first Trial progress');
+      const firstCase = first.cases.find(row => row.outcome === 'pass');
+      // Recreate a receipt stored by an older client before its scoring frame arrived.
+      await records.changeCase(locator, row => { delete row.result.scoringStartedAt; });
+      await benchmark.progressHarborJob(context, clientId, command.messageId, command.attempt,
+        { kind: 'harbor-job', completedTrials: 1, scoringStartedAtByRunId: { [firstCase.execution.runId]: firstCase.scoringStartedAt } });
+      assert.equal((await readReport()).cases.find(row => row.caseId === firstCase.caseId).scoringStartedAt, firstCase.scoringStartedAt);
       assert(trialStarts.has(first.cases.find(row => row.outcome === 'pass').execution.runId));
       const replays = caseFrames.filter(frame => frame.messageId === command.messageId);
       assert.equal(replays.length, 2, 'a lost WebSocket receipt replays the Case result');
@@ -921,6 +927,9 @@ else process.exitCode = 1;
     assert.equal(evidence.headers.get('content-type'), 'application/zip');
     if (count === 2) {
       assert(stalledProgress.arrived, 'the report completed with a progress receipt still blocked');
+      const second = report.cases.find(row => row.execution.runId === command.input.runIds[1]);
+      assert.equal(typeof second.scoringStartedAt, 'number', 'the result preserves the verifier start while progress is blocked');
+      assert(second.scoringStartedAt >= second.timing.startedAt);
       const records = createBenchmarkRecords(replica);
       const locator = await records.lookup(context.projectId, 'execution', command.messageId);
       await waitFor(async () => (await records.getCase(locator)).harborJob.finish === 'succeeded',

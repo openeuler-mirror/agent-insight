@@ -59,12 +59,11 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
   const title = useId();
   const failed = harborCaseFailed(item.runStatus);
   const complete = item.runStatus === 'evaluated';
-  const { waiting, scoring, trackedScoring, steps } = harborCaseProgress(item);
+  const { label, waiting, trackedScoring, steps } = harborCaseProgress(item);
   const active = !failed && !complete && !waiting && item.runStatus !== 'pending' && item.runStatus !== 'cancelled';
   const Icon = failed ? CircleAlert : complete ? Check : active ? LoaderCircle : item.runStatus === 'cancelled' ? Minus : Circle;
   const status = complete ? t('evaluation.experimentWorkspace.completed') :
-    waiting ? t('evaluation.harborReport.trialWaiting') : scoring ? t('evaluation.harborReport.scoring') :
-      item.runStatus === 'running_agent' ? t('evaluation.harborReport.trialRunning') : stateNames(t)[item.runStatus];
+    label ? t(label) : stateNames(t)[item.runStatus];
   const task = item.externalCaseId ?? item.caseId;
   const timing = item.timing;
   const now = timing?.finishedAt ?? Date.now();
