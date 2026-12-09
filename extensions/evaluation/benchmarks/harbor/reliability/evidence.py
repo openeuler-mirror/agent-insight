@@ -36,12 +36,14 @@ def read_lines(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.is_file() else []
 
 
-def check_trial(agent_dir, rules):
+def check_trial(agent_dir, rules, *, trial_name=None, events=None):
     """Return ``[(check, ok, detail)]`` for one trial's agent directory.
 
     Args:
         agent_dir: The trial's ``agent`` directory.
         rules: agent-hook/v1 rules of the trial's condition (empty for ``normal``).
+        trial_name: Original Harbor directory name when verifying uploaded files.
+        events: Already parsed hook events when available.
     """
     agent_dir = Path(agent_dir)
     results = []
@@ -52,7 +54,7 @@ def check_trial(agent_dir, rules):
     failures = read_lines(agent_dir / "reliability-bridge-errors.jsonl")
     check("bridge never lost the hook service", not failures,
           "; ".join(f"{f.get('hook')}: {f.get('reason')}" for f in failures[:3]))
-    events = read_lines(agent_dir / "hooks.jsonl")
+    events = read_lines(agent_dir / "hooks.jsonl") if events is None else events
     check("hooks.jsonl recorded", events, "no events")
     if not events:
         return results
@@ -61,7 +63,7 @@ def check_trial(agent_dir, rules):
     check("first event is bridge.ready with the agent PID",
           first.get("hook") == "bridge.ready" and type(pid) is int and pid > 1, f"first={first.get('hook')} pid={pid}")
     check("events carry the contract and this trial's run_id",
-          all(e.get("contract") == CONTRACT and e.get("run_id") == agent_dir.parent.name for e in events))
+          all(e.get("contract") == CONTRACT and e.get("run_id") == (trial_name or agent_dir.parent.name) for e in events))
     check("sequence numbers are 1..n without gaps", [e.get("sequence") for e in events] == list(range(1, len(events) + 1)))
     unknown = sorted({str(e.get("hook")) for e in events} - EVENTS)
     check("only agent-hook/v1 events", not unknown, ", ".join(unknown))
@@ -171,6 +173,20 @@ def xiaoo_has_final_response(agent_dir):
     return isinstance(reply, str) and bool(reply.strip())
 
 
+def hook_summary(agent_dir, rules, events, trial_name):
+    """Derive strictness and intervention counts from the recorded events of one Trial."""
+    count = lambda hook: sum(e.get("hook") == hook for e in events)
+    failed = [{"check": name, "detail": detail} for name, ok, detail in check_trial(agent_dir, rules, trial_name=trial_name, events=events) if not ok]
+    applied = {(e.get("payload") or {}).get("intervention_id"): (e.get("tool"), e.get("call_id"),
+               (e.get("payload") or {}).get("feedback_sha256")) for e in events if e.get("hook") == "host.applied"}
+    seen = {(e.get("tool"), e.get("call_id"), (e.get("payload") or {}).get("feedback_sha256"))
+            for e in events if e.get("hook") == "model.feedback"}
+    return {"strict": not failed,
+            "decided": count("intervention.decided"), "applied": len(applied),
+            "modelFeedbackConfirmed": sum(identity in seen for identity in applied.values()),
+            "providerErrors": count("provider.error"), "failedChecks": failed}
+
+
 def summarize(agent_dir, condition, rules):
     """Summarize one trial's evidence for the platform.
 
@@ -202,17 +218,9 @@ def summarize(agent_dir, condition, rules):
     elif host == "jiuwenswarm-enterprise":
         receipt = read_json(agent_dir / "enterprise-session.json") or {}
         has_reply = bool(receipt.get("sessionId")) and (agent_dir / "enterprise-final.txt").is_file()
-    count = lambda hook: sum(e.get("hook") == hook for e in events)
-    failed = [{"check": name, "detail": detail} for name, ok, detail in check_trial(agent_dir, rules) if not ok]
-    applied = {(e.get("payload") or {}).get("intervention_id"): (e.get("tool"), e.get("call_id"),
-               (e.get("payload") or {}).get("feedback_sha256")) for e in events if e.get("hook") == "host.applied"}
-    seen = {(e.get("tool"), e.get("call_id"), (e.get("payload") or {}).get("feedback_sha256"))
-            for e in events if e.get("hook") == "model.feedback"}
-    return {"contract": CONTRACT, "condition": condition, "rules": rules, "strict": not failed,
-            "decided": count("intervention.decided"), "applied": len(applied),
-            "modelFeedbackConfirmed": sum(identity in seen for identity in applied.values()),
-            "providerErrors": count("provider.error"), "failedChecks": failed,
+    return {"contract": CONTRACT, "condition": condition, "rules": rules,
+            **hook_summary(agent_dir, rules, events, agent_dir.parent.name),
             "tools": tools,
-            "complete": has_reply and not count("watchdog.stopped") and (
+            "complete": has_reply and not any(e.get("hook") == "watchdog.stopped" for e in events) and (
                 not result.get("exception_info") or completed_despite_exit(agent_dir, trajectory, result)),
             "agentSeconds": seconds(result.get("agent_execution"))}

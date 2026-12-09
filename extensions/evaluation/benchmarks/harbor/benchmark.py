@@ -28,7 +28,7 @@ if __package__:
     )
     from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
     from .reliability import catalog as reliability_catalog, requested_rules
-    from .reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
+    from .reliability.evidence import CONTRACT, EVIDENCE_FILES, hook_summary, read_lines, summarize
 else:
     from harness_cache import (
         CUSTOM_AGENTS, HARNESSES, JIUWEN_AGENT, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT,
@@ -37,7 +37,7 @@ else:
     )
     from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
     from reliability import catalog as reliability_catalog, requested_rules
-    from reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
+    from reliability.evidence import CONTRACT, EVIDENCE_FILES, hook_summary, read_lines, summarize
 
 RELIABLE_OPENCODE_MOUNTED_IMPORT = "reliability.agents:ReliableOpenCodeMounted"
 RELIABLE_XIAOO_MOUNTED_IMPORT = "reliability.agents:ReliableXiaoOMounted"
@@ -1785,9 +1785,16 @@ def validate_dataset_trial(file, request, evidence_dir, *, store=None):
             (rel_dir / name).write_bytes(raw)
         rel_evidence = {key: value for key, value in raw_evidence.items() if key not in {"rules", "confidence"}}
         summary_data = read_json(rel_dir / "summary.json")
-        if (rel_evidence.get("condition") != reliability["condition"]
-                or ("condition" in summary_data and summary_data["condition"] != reliability["condition"])):
+        condition, rules = requested_rules(reliability)
+        if (not isinstance(summary_data, dict) or summary_data.get("contract") != CONTRACT
+                or summary_data.get("condition") != condition or summary_data.get("rules") != rules):
             raise ValueError("Reliability evidence differs from the dispatched condition")
+        events = read_lines(rel_dir / "hooks.jsonl")
+        verified = hook_summary(rel_dir, rules, events, result.get("trial_name") or trial_id)
+        summary_fields = {key: val for key, val in summary_data.items() if key not in {"rules", "confidence"}}
+        packet_fields = {key: val for key, val in rel_evidence.items() if key != "answerTimedOut"}
+        if packet_fields != summary_fields or any(summary_data.get(key) != val for key, val in verified.items()):
+            raise ValueError("Reliability summary differs from the recorded hook events")
     rewards = (result.get("verifier_result") or {}).get("rewards")
     failure = verified_scoring_failure(request, evidence_dir, rewards if isinstance(rewards, dict) else {}, store=store)
     return {

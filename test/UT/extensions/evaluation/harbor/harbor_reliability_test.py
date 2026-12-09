@@ -683,6 +683,15 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         self.assertTrue((evidence_dir / "reliability" / "summary.json").is_file())
         self.assertNotIn("secret-token-123456", (evidence_dir / "agent" / "opencode-server.log").read_text())
 
+        # A matching pair of summaries must still agree with the archived hook stream.
+        inconsistent = {**packet, "reliabilityFiles": {**packet["reliabilityFiles"], "hooks.jsonl": ""}}
+        invalid_file = self.root / "inconsistent.json"
+        benchmark.write_json(invalid_file, inconsistent)
+        invalid_dir = self.root / "inconsistent"
+        invalid_dir.mkdir()
+        with self.assertRaisesRegex(ValueError, "recorded hook events"):
+            benchmark.validate_dataset_trial(invalid_file, normal_case, invalid_dir, store=self.store)
+
         # Missing reliability evidence returns HARBOR_RELIABILITY_EVIDENCE_MISSING
         broken = self.root / "broken.json"
         del packet["reliabilityFiles"]["hooks.jsonl"]

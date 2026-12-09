@@ -1408,8 +1408,23 @@ print(json.dumps({'bundleLayout': plan.get('bundleLayout'), 'cases': plan['cases
       complete: true,
       agentSeconds: 15,
     };
-    const summaryJson = { ...evidence, rules: [] };
-    const hooksLine = JSON.stringify({ contract: 'agent-hook/v1', run_id: 'trial-' + trialReq.runId, sequence: 1, hook: 'bridge.ready', payload: { pid: 100 } }) + '\n';
+    const message = 'Tool timed out';
+    const feedback = sha256(message);
+    const identity = { tool: 'shell', call_id: 'call-1' };
+    const applied = { intervention_id: 'decision-1', feedback_sha256: feedback };
+    const rules = cond === 'normal' ? [] : [{ method: cond, targets: [], probability: 1, max_injections: 1, seed: 0 }];
+    const summaryJson = { ...evidence, rules };
+    const events = [
+      { hook: 'bridge.ready', payload: { pid: 100 } },
+      { hook: 'tool.before', ...identity },
+      ...(cond === 'normal' ? [] : [
+        { hook: 'intervention.decided', ...identity, decision: { method: cond, action: 'error', message, intervention_id: 'decision-1' } },
+        { hook: 'host.applied', ...identity, payload: applied },
+        { hook: 'model.feedback', ...identity, payload: { feedback_sha256: feedback } },
+      ]),
+    ];
+    const hooksLine = events.map((event, index) => JSON.stringify({ ...event, contract: 'agent-hook/v1',
+      run_id: 'trial-' + trialReq.runId, sequence: index + 1 })).join('\n') + '\n';
     const packet = {
       runId: trialReq.runId,
       result: {
