@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -47,22 +48,54 @@ else if (args === 'plugins info diagnostics-otel --json' || args === 'plugins in
 } else process.exitCode = 2;
 `, { mode: 0o700 });
   const profile = join(scratch, 'openclaw.json');
+  const insight = join(scratch, '.agent-insight');
+  mkdirSync(insight);
   writeFileSync(profile, JSON.stringify(config));
   const env = { PATH: dirname(cli) + ':' + process.env.PATH, OPENCLAW_CONFIG_PATH: profile,
-    AGENT_INSIGHT_OTLP_TRACES_URL: endpoint, AGENT_INSIGHT_CAPTURE_TOKEN: key, ...cliOptions };
-  return { profile, run: () => spawnSync('bash', [join(distribution, filename)], { env, encoding: 'utf8' }) };
+    AGENT_INSIGHT_HOME: insight, AGENT_INSIGHT_OTLP_TRACES_URL: endpoint, AGENT_INSIGHT_CAPTURE_TOKEN: key, ...cliOptions };
+  return { profile, insight, run: () => spawnSync('bash', [join(distribution, filename)], { env, encoding: 'utf8' }) };
 }
 
-test('published OpenClaw installer enables native diagnostics without replacing other settings', async t => {
-  const { profile, run } = await setup(t, {
+test('published OpenClaw installer upgrades owned legacy telemetry and preserves other settings', async t => {
+  const { profile, insight, run } = await setup(t, {
     gateway: { mode: 'local' },
     diagnostics: { flags: ['model.*'], otel: { sampleRate: 0.25 } },
     plugins: { allow: ['calendar'], entries: { calendar: { enabled: true } } },
   });
+  const wrapper = join(insight, 'openclaw_otel_env.sh');
+  const watcher = join(insight, 'openclaw_watcher_client.ts');
+  const start = join(insight, 'start_openclaw_watcher.sh');
+  const stop = join(insight, 'stop_openclaw_watcher.sh');
+  const queue = join(insight, 'openclaw-queue.json');
+  const legacyWrapper = '_skill_insight_openclaw_load_env() { :; }\nopenclaw() { OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://old.example/api/ingest/otel/v1/logs command openclaw "$@"; }\n';
+  const legacyWatcher = 'class OpenClawLogWatcher {}\n// /api/ingest/upload\nconsole.log("ready"); setInterval(() => {}, 1000);\n';
+  writeFileSync(wrapper, legacyWrapper);
+  writeFileSync(watcher, legacyWatcher);
+  writeFileSync(start, '#!/bin/bash\nnohup npx -y tsx "$AGENT_INSIGHT_HOME/openclaw_watcher_client.ts" &\n');
+  writeFileSync(stop, '#!/bin/bash\npkill -f "openclaw_watcher_client.ts"\n');
+  writeFileSync(queue, 'pending');
+  const child = spawn(process.execPath, [watcher], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { child.kill(); });
+  await once(child.stdout, 'data');
+  const exit = once(child, 'exit', { signal: AbortSignal.timeout(5000) });
+  void exit.catch(() => {});
   for (let i = 0; i < 2; i++) {
     const result = run();
     assert.equal(result.status, 0, result.stderr);
     assert.ok(!(result.stdout + result.stderr).includes(key));
+  }
+  assert.notEqual(readFileSync(wrapper, 'utf8'), legacyWrapper);
+  assert.notEqual(readFileSync(watcher, 'utf8'), legacyWatcher);
+  assert.doesNotMatch(readFileSync(start, 'utf8'), /openclaw_watcher_client\.ts/);
+  assert.doesNotMatch(readFileSync(stop, 'utf8'), /pkill/);
+  assert.equal(readFileSync(queue, 'utf8'), 'pending');
+  assert.deepEqual(await exit, [null, 'SIGTERM']);
+  const backups = readdirSync(insight).filter(name => name.includes('.legacy-'));
+  assert.equal(backups.length, 4);
+  for (const [name, content] of [['openclaw_otel_env.sh', legacyWrapper], ['openclaw_watcher_client.ts', legacyWatcher]]) {
+    const saved = backups.find(backup => backup.startsWith(name + '.legacy-'));
+    assert.ok(saved);
+    assert.equal(readFileSync(join(insight, saved), 'utf8'), content);
   }
   const config = JSON.parse(readFileSync(profile, 'utf8'));
   assert.deepEqual(config.gateway, { mode: 'local' });

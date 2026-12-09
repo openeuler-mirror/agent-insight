@@ -55,7 +55,7 @@ function taskXml(sid, executable, launcherPath) {
     <StartWhenAvailable>true</StartWhenAvailable>
     <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
     <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
+    <Enabled>false</Enabled>
     <Hidden>true</Hidden>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
@@ -70,6 +70,35 @@ async function privateDirectory(directory, sid, run) {
   if (!(await lstat(directory)).isDirectory()) throw new Error('WorkBuddy installation requires a private directory.');
   requireSuccess(run('icacls.exe', [directory, '/grant:r', `*${sid}:(OI)(CI)F`, '/inheritance:r']),
     'Could not set private access for WorkBuddy collector files.');
+}
+
+function retireLegacyCollector(home, sid, executable, run) {
+  const legacy = path.join(home, '.agent-insight', 'packages', 'workbuddy');
+  const literal = value => "'" + value.replaceAll("'", "''") + "'";
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `$sid = ${literal(sid)}`,
+    "$task = Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\\' -and $_.TaskName -eq 'AgentInsight-WorkBuddyCollector' }",
+    `$launcher = ${literal(path.join(legacy, 'collector-launcher.vbs'))}`,
+    `if ($task -and @($task.Actions).Count -eq 1 -and $task.Actions[0].Execute -eq ${literal(executable)} -and $task.Actions[0].Arguments -eq ('"' + $launcher + '"')) {`,
+    '  $owner = $task.Principal.UserId',
+    "  if ($owner -and $owner -notlike 'S-1-*') {",
+    '    $owner = [System.Security.Principal.NTAccount]::new($owner).Translate([System.Security.Principal.SecurityIdentifier]).Value',
+    '  }',
+    '  if ($owner -eq $sid) {',
+    "    $running = $task.State -eq 'Running'",
+    '    Disable-ScheduledTask -InputObject $task | Out-Null',
+    '    if ($running) { Stop-ScheduledTask -InputObject $task }',
+    '  }',
+    '}',
+    `$collector = [regex]::Escape(${literal(path.join(legacy, 'collector.mjs'))})`,
+    `Get-CimInstance Win32_Process -Filter "Name = 'WorkBuddy.exe' OR Name = 'node.exe'" | Where-Object { $_.CommandLine -match ('[ "]' + $collector + '"?$') } | ForEach-Object {`,
+    '  $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid',
+    '  if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $sid) { Stop-Process -Id $_.ProcessId }',
+    '}',
+  ].join('\n');
+  requireSuccess(run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]),
+    'Could not retire the legacy WorkBuddy collector.');
 }
 
 export async function installWorkBuddy({ home = homedir(), platform = process.platform, env = process.env,
@@ -106,6 +135,9 @@ export async function installWorkBuddy({ home = homedir(), platform = process.pl
     await writeFile(launcherPath, launcher(runtime, collectorPath, configPath), 'utf16le');
     requireSuccess(run('schtasks.exe', ['/create', '/tn', taskName, '/xml', taskFile, '/f']),
       'Could not register the Windows WorkBuddy scheduled task.');
+    retireLegacyCollector(home, sid, executable, run);
+    requireSuccess(run('schtasks.exe', ['/change', '/tn', taskName, '/enable']),
+      'Could not enable the Windows WorkBuddy scheduled task.');
     if (start) requireSuccess(run('schtasks.exe', ['/run', '/tn', taskName]), 'The WorkBuddy collector task was registered, but could not be started.');
   } finally {
     await rm(staged, { recursive: true, force: true });

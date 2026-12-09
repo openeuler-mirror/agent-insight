@@ -155,6 +155,17 @@ function configureClaude() {
     OTEL_EXPORTER_OTLP_LOGS_HEADERS: bearer,
   });
   save(config, JSON.stringify(settings, null, 2) + '\n');
+  const wrapper = path.join(insight, windows ? 'claude_otel_env.ps1' : 'claude_otel_env.sh');
+  let previousWrapper;
+  try { previousWrapper = fs.readFileSync(wrapper, 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const legacyMarker = windows ? 'Invoke-SkillInsightClaude' : '_skill_insight_claude_load_env';
+  if (previousWrapper?.includes(legacyMarker) && previousWrapper.includes('/api/ingest/otel/v1/logs')) {
+    const backup = wrapper + '.legacy-' + require('node:crypto').randomUUID();
+    save(backup, previousWrapper);
+    save(wrapper, '# Agent Insight Claude Code telemetry is configured in settings.json.\n');
+    process.stdout.write('Archived the legacy Claude Code telemetry wrapper. Open a new terminal to use the updated settings.\n');
+  }
   process.stdout.write('Claude Code OTLP configured. Restart Claude Code to start reporting.\n');
 }
 

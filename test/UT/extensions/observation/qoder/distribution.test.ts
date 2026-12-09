@@ -20,6 +20,20 @@ function runHook(command: string, args: object, env: NodeJS.ProcessEnv) {
   });
 }
 
+async function waitForWatcher(spool: string, previous?: number) {
+  const lock = join(spool, 'uploader.lock');
+  for (let attempt = 0; attempt < 100; ++attempt) {
+    try {
+      const { pid } = JSON.parse(readFileSync(lock, 'utf8'));
+      if (Number.isInteger(pid) && pid > 1 && pid !== previous) return pid;
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    await delay(50);
+  }
+  assert.fail('The Qoder CLI upload watcher did not publish its PID.');
+}
+
 test('Qoder CN CLI distribution installs isolated hooks and reports to the scoped endpoint', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'qoder-install-test-'));
   const home = join(folder, 'home');
@@ -28,13 +42,34 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   const manifestFile = join(distribution, 'manifest.json');
   const legacyConfig = join(insight, 'config');
   const legacy = 'AGENT_INSIGHT_HOST=https://legacy.example\nAGENT_INSIGHT_API_KEY=legacy-fixture\n';
+  const legacySpool = join(insight, 'otel_data', 'qoder', 'cli', 'old-scope');
+  const reusedPidSpool = join(insight, 'otel_data', 'qoder-cli', 'stale-scope');
   mkdirSync(home);
   mkdirSync(insight);
   mkdirSync(distribution);
+  mkdirSync(join(legacySpool, 'pending'), { recursive: true });
+  mkdirSync(reusedPidSpool, { recursive: true });
   writeFileSync(legacyConfig, legacy);
+  const pending = join(legacySpool, 'pending', 'old-account.json');
+  writeFileSync(pending, '{"keep":"old account"}');
+  const oldUploader = join(insight, 'qoder_uploader_client.mjs');
+  writeFileSync(oldUploader, 'setInterval(() => {}, 60_000);');
+  const legacyWatch = spawn(process.execPath, [oldUploader, '--watch'], { stdio: 'ignore' });
+  const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000);'], { stdio: 'ignore' });
+  t.after(() => {
+    legacyWatch.kill('SIGKILL');
+    unrelated.kill('SIGKILL');
+  });
+  await Promise.all([once(legacyWatch, 'spawn'), once(unrelated, 'spawn')]);
+  writeFileSync(join(legacySpool, 'uploader.lock'), JSON.stringify({ pid: legacyWatch.pid }));
+  writeFileSync(join(reusedPidSpool, 'uploader.lock'), JSON.stringify({ pid: unrelated.pid }));
   mkdirSync(join(home, '.qoder-cn'));
   const settingsFile = join(home, '.qoder-cn', 'settings.json');
-  writeFileSync(settingsFile, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ name: 'user-hook' }] }] } }));
+  const oldHook = { name: 'agent-insight-qoder', type: 'command', command: 'node /old/qoder_trace_collector.mjs' };
+  writeFileSync(settingsFile, JSON.stringify({ hooks: {
+    SessionStart: [{ hooks: [{ name: 'user-hook' }, oldHook] }],
+    StopFailure: [{ hooks: [oldHook] }],
+  } }));
   writeFileSync(manifestFile, JSON.stringify({ version: 1, installers: [], assets: [{ key: 'example', path: 'readme.txt' }] }));
   const received: { body: unknown; path?: string; auth?: string; legacy?: string | string[] }[] = [];
   const receiver = createServer((req, res) => {
@@ -98,8 +133,19 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   assert(config.includes('AGENT_INSIGHT_HOST=' + origin + projectPath));
   spool = /^AGENT_INSIGHT_QODER_SPOOL_DIR=(.+)$/m.exec(config)?.[1];
   assert(spool);
+  for (let attempt = 0; !legacyWatch.signalCode && legacyWatch.exitCode === null && attempt < 10; ++attempt) await delay(50);
+  assert(legacyWatch.signalCode || legacyWatch.exitCode !== null, 'The verified legacy Qoder CLI watcher should have stopped.');
+  assert.equal(unrelated.exitCode, null);
+  assert.equal(unrelated.signalCode, null);
+  assert.equal(readFileSync(pending, 'utf8'), '{"keep":"old account"}');
+  const firstWatch = await waitForWatcher(spool);
+  execFileSync('bash', [installer], { env });
+  await waitForWatcher(spool, firstWatch);
   const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+  assert.equal(settings.hooks.SessionStart.length, 2);
   assert.equal(settings.hooks.SessionStart[0].hooks[0].name, 'user-hook');
+  assert.equal(settings.hooks.StopFailure, undefined);
+  assert.doesNotMatch(JSON.stringify(settings), /\/old\/qoder_trace_collector\.mjs/);
   const invoke = (name: string, extra = {}) => runHook(settings.hooks[name].at(-1).hooks[0].command,
     { hook_event_name: name, session_id: 'qoder-native-fixture', qoder_product: 'cli', cwd: folder, ...extra },
     { HOME: home, PATH: process.env.PATH });
