@@ -48,7 +48,7 @@ function oracle(cases) {
   metrics.functionCases += cases.length;
   const r = spawnSync(
     python,
-    [path.join(root, 'test/fixtures/diagnosis/python-oracle.py')],
+    [path.join(root, 'test/support/diagnosis/python-oracle.py')],
     {
       input: JSON.stringify(cases),
       encoding: 'utf8',
@@ -106,7 +106,7 @@ function command(lang, script, args, cwd = scratch) {
 }
 const bundle = JSON.parse(
   fs.readFileSync(
-    path.join(root, 'test/fixtures/diagnosis/bench-rebuilt.trace-bundle.json'),
+    path.join(root, 'test/support/diagnosis/bench-rebuilt.trace-bundle.json'),
     'utf8'
   )
 );
@@ -232,7 +232,7 @@ const traces = bundles.map((b) => convert(b));
 test('all 27 original Python sources retain their pre-migration SHA256', () => {
   const baseline = JSON.parse(
     fs.readFileSync(
-      path.join(root, 'test/fixtures/diagnosis/python-baseline.json')
+      path.join(root, 'test/support/diagnosis/python-baseline.json')
     )
   );
   const entries = Array.isArray(baseline) ? baseline : Object.entries(baseline);

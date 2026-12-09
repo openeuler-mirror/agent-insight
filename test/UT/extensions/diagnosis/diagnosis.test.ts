@@ -5,7 +5,7 @@ import { spanBundle } from '../../../../extensions/diagnosis/analyzers/diagnosis
 import { createToolAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/tool-agent';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { createLogRedactor } from '../../../../packages/core/foundation/common/logging/safe-log-details';
-import { context, traceId, spans, protocolModel } from '../../../fixtures/diagnosis/pr711-model';
+import { context, traceId, spans, protocolModel } from '../../../support/diagnosis/pr711-model';
 
 const logger={log() {}};
 const analyzer=(mode:'empty'|'finding'|'invalid-quote')=>{

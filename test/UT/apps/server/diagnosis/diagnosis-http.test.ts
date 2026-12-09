@@ -156,3 +156,78 @@ test('diagnosis execution REST returns one filtered page and total with authoriz
   }
   await service.list(owner, { limit: 10, diagnosis: 'all' }); assert.equal(reads, 1, 'The ordinary list must not read diagnosis state');
 });
+
+
+test('unreviewed REST cursors retain their first-page membership version across changes and service instances', async t => {
+  const { createDiagnosisExecutionController } = await import('../../../../../apps/server/src/controllers/diagnosis-executions');
+  const { createDiagnosisExecutionQueries } = await import('../../../../../packages/core/diagnosis/application/diagnosis-execution-queries');
+  const { createClickHouseTraceBrowserIndex } = await import('../../../../../packages/core/observation/adapters/clickhouse-browser-index');
+  const owner = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'r' };
+  let revision = '0', reads = 0;
+  const analyticalReads: { revision: string; aggregate: boolean }[] = [];
+  const facts = ['01', '02'].map((id, index) => ({
+    trace_key: id.repeat(16), execution_key: id.repeat(16), timestamp_ms: 200 - index * 100,
+    page_value: 200 - index * 100, summary_revision: 'trace-revision', span_count:1,
+    ownership: 'user', is_subagent: false, trace_status: 'success', score_status: 'success', anomaly: 'normal',
+  }));
+  const index = createClickHouseTraceBrowserIndex({
+    async read(_context, work) { return work({ async query() { return []; } }); },
+    async transaction() { throw new Error('Unexpected transaction'); },
+  }, { async execute(sql, params = {}) {
+    const aggregate = sql.includes('count() AS total');
+    analyticalReads.push({ revision: params.set_revision, aggregate });
+    const visible = params.set_revision === '0' ? facts : facts.slice(0, 1);
+    if (aggregate) return JSON.stringify({ total: visible.length, failed: 0, avg_ms: 0, tools: 0, tool_errors: 0 });
+    const anchor = /timestamp_ms < \{(p\d+):Float64\}/.exec(sql);
+    return visible.filter(row => !anchor || row.timestamp_ms < Number(params[anchor[1]])).map(row => JSON.stringify(row)).join('\n');
+  } }, context => context.principalId, {
+    async current() { return { epoch: '1', generation: 'fixture' }; }, async isCurrent() { return true; },
+  });
+  const options = { records: {
+    async executionIndexBatch() { reads++; return { from: revision, to: revision, revision, entries: [] }; },
+    async acknowledgeExecutionIndex() { throw new Error('Unexpected acknowledgement'); },
+  }, async analyzerKeys() { return ['fixture']; }, browser: {
+    executionSets: index.executionSets, listExecutions: index.page, getTraceListStatistics: index.statistics,
+  } };
+  const service = createDiagnosisExecutionQueries(options);
+  const controller = createDiagnosisExecutionController(service, createProjectAccess(createBootstrapAccess({
+    projectId: 'p', token: 'diagnosis-cursor-token', principalId: 'owner',
+  })));
+  const reporter = createErrorReporter({ log() {} });
+  const server = createServer((req, res) => void controller(req, res, new URL(req.url!, 'http://test'), 'r')
+    .then(handled => { if (!handled) json(res, 404, {}); }).catch(error => {
+      const captured = reporter.capture(error, { requestId: 'r', module: 'diagnosis' });
+      json(res, httpStatusForError(captured.category), captured.response);
+    }));
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  async function request(cursor?: string, extra: Record<string, string> = {}, status = 200) {
+    const query = new URLSearchParams({ diagnosis: 'unreviewed', limit: '1', ...(cursor && {cursor}), ...extra });
+    const response = await fetch('http://127.0.0.1:' + address.port + '/v1/projects/p/diagnosis/executions?' + query, {
+      headers: { Authorization: 'Bearer diagnosis-cursor-token' },
+    });
+    const body = await response.json(); assert.equal(response.status, status, JSON.stringify(body)); return body;
+  }
+  const first = await request(); assert.equal(first.total, 2); assert.ok(first.nextCursor);
+  const before = await request(first.nextCursor); assert.equal(before.total, 2);
+  assert.equal(before.items[0].executionId, facts[1].execution_key);
+  revision = '1'; // A new diagnosis excludes the second execution from the latest set.
+  const after = await request(first.nextCursor); assert.deepEqual(after, before);
+  assert.equal(reads, 1, 'Cursor continuation must not fetch the latest membership version');
+  const latest = await request(); assert.equal(latest.total, 1); assert.equal(reads, 2);
+  assert.deepEqual(await request(first.nextCursor), before, 'An old cursor survives publication of newer membership');
+  assert.deepEqual(JSON.parse(JSON.stringify(await createDiagnosisExecutionQueries(options).list(owner, {
+    diagnosis: 'unreviewed', limit: 1, cursor: first.nextCursor,
+  }))), before, 'The snapshot can be resumed by an independent service instance');
+  assert.ok(analyticalReads.some(query => query.revision === '1'));
+  assert.ok(analyticalReads.filter(query => query.revision === '0').some(query => query.aggregate));
+  for (const extra of [{limit: '2'}, {agentName: 'changed'}, {diagnosis: 'all'}]) await request(first.nextCursor, extra, 400);
+  const forged = JSON.parse(Buffer.from(first.nextCursor, 'base64url').toString('utf8')); forged.revision = '1';
+  await request(Buffer.from(JSON.stringify(forged)).toString('base64url'), {}, 400);
+  for (const cursor of ['bad', Buffer.from(JSON.stringify({...forged, revision: '-1'})).toString('base64url')])
+    await request(cursor, {}, 400);
+  await assert.rejects(createDiagnosisExecutionQueries(options).list({...owner,principalId:'other'}, {
+    diagnosis:'unreviewed',limit:1,cursor:first.nextCursor,
+  }), error => (error as {definition?:{code:string}}).definition?.code === 'OBSERVATION_CURSOR_INVALID');
+});

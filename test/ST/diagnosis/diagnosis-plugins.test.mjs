@@ -19,7 +19,7 @@ import { json } from '../../../apps/server/src/http/project-request.ts';
 import { createToolAgentRuntime } from '../../../packages/core/foundation/agent-runtime/adapters/tool-agent.ts';
 import { createDiagnosisPlugin as createPR711 } from '../../../extensions/diagnosis/analyzers/diagnosis/index.ts';
 import { executionProjection } from '../../../packages/core/observation/application/indexed-observation.ts';
-import { protocolModel,context,traceId,spans } from '../../fixtures/diagnosis/pr711-model.ts';
+import { protocolModel,context,traceId,spans } from '../../support/diagnosis/pr711-model.ts';
 const logger={log(){}};const reporter=createErrorReporter(logger);
 const desc=(key,version='1')=>({protocolVersion:1,ref:{key,version},digest:(version==='1'?'a':'b').repeat(64),title:{zh:key,en:key},requiredEvidence:['trace'],optionsSchema:{type:'object',properties:{},additionalProperties:false},requiresModel:false,report:{type:key+'-report',version:'1',renderer:'generic'}});
 async function setup(t,plugins,defaultAnalyzer=plugins[0].descriptor.ref){

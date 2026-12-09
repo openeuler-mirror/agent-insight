@@ -26,7 +26,7 @@ import { createDiagnosisRunController } from '../../../apps/server/src/controlle
 import { createDiagnosisController } from '../../../apps/server/src/controllers/diagnosis.ts';
 import { createProjectAccess, json } from '../../../apps/server/src/http/project-request.ts';
 import { createBootstrapAccess } from '../../../packages/core/project-auth/adapters/credentials/bootstrap-token.ts';
-import { protocolModel, context, traceId, spans } from '../../fixtures/diagnosis/pr711-model.ts';
+import { protocolModel, context, traceId, spans } from '../../support/diagnosis/pr711-model.ts';
 
 async function* content(value) { yield Buffer.from(JSON.stringify(value)); }
 test('PR711 diagnosis persists across REST replicas, fences leases, cancels workers and correlates one safe error with its log', {timeout:45_000}, async t=>{

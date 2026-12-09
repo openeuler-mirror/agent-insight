@@ -81,7 +81,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "description": "Opaque nextCursor from the preceding response. For diagnosis=unreviewed it pins the first page’s diagnosis membership version, so diagnosis state changes do not invalidate subsequent pages. Keep other filters and limit unchanged; omit cursor to start a fresh snapshot."
           },
           {
             "name": "traceId",
