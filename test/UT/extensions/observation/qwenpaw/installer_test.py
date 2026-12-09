@@ -209,7 +209,7 @@ class InstallerTest(unittest.TestCase):
             config.write_bytes(old)
             env = {"PATH": os.environ["PATH"], "AGENT_INSIGHT_QWENPAW_PYTHON": sys.executable,
                    "QWENPAW_WORKING_DIR": str(working), "AGENT_INSIGHT_HOME": str(root / "insight"),
-                   "AGENT_INSIGHT_OTLP_TRACES_URL": "http://remote.example/v1/traces", "AGENT_INSIGHT_CAPTURE_TOKEN": TOKEN}
+                   "AGENT_INSIGHT_OTLP_TRACES_URL": "http://remote.example/v1/logs", "AGENT_INSIGHT_CAPTURE_TOKEN": TOKEN}
             failed = subprocess.run(["bash", str(release / manifest["installers"][0]["path"])], env=env, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn(b"project OTLP Trace endpoint", failed.stderr)
@@ -224,9 +224,9 @@ class InstallerTest(unittest.TestCase):
             working = root / "work"
             env = {"PATH": os.environ["PATH"], "AGENT_INSIGHT_QWENPAW_PYTHON": sys.executable,
                    "QWENPAW_WORKING_DIR": str(working), "AGENT_INSIGHT_HOME": str(root / "insight"),
-                   "AGENT_INSIGHT_PLATFORM_URL": "https://fixture.example/", "AGENT_INSIGHT_CAPTURE_TOKEN": TOKEN}
+                   "AGENT_INSIGHT_PLATFORM_URL": "http://192.0.2.40:3000/", "AGENT_INSIGHT_CAPTURE_TOKEN": TOKEN}
             complete = subprocess.run(["bash", str(release / manifest["installers"][0]["path"])], env=env, capture_output=True)
             self.assertEqual(complete.returncode, 0, complete.stderr)
             config = json.loads((working / "plugins" / "agent-insight-qwenpaw" / "config.json").read_text())
-            self.assertEqual(config["endpoint"], "https://fixture.example" + ROUTE)
+            self.assertEqual(config["endpoint"], "http://192.0.2.40:3000" + ROUTE)
             self.assertTrue(Path(config["spool_dir"]).is_relative_to(root))

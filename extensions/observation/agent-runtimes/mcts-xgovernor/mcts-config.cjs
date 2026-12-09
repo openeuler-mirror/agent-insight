@@ -24,9 +24,8 @@ const { spawnSync } = require('node:child_process')
 function captureConfiguration(traceUrl, apiKey, origin) {
   const endpoint = traceUrl && URL.canParse(traceUrl) ? new URL(traceUrl) : undefined
   const project = endpoint && /^(\/v1\/projects\/[A-Za-z0-9_-]+\/observation)\/otlp\/v1\/traces$/.exec(endpoint.pathname)
-  const local = endpoint && ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
   if (!project || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
-      (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && local)) ||
+      !['http:', 'https:'].includes(endpoint.protocol) ||
       (origin && (!URL.canParse(origin) || endpoint.origin !== new URL(origin).origin))) {
     throw new Error('Provide the full project OTLP Trace endpoint supplied by the Agent Insight installer.')
   }

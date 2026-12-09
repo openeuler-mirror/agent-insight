@@ -121,15 +121,14 @@ test('OpenClaw installer preserves a legacy exporter at another origin or an unr
   }
 });
 
-test('OpenClaw installer refuses non-loopback HTTP for personal capture', async t => {
-  const { profile, run } = await setup(t, { gateway: { mode: 'local' } }, {
-    AGENT_INSIGHT_OTLP_TRACES_URL: endpoint.replace('https:', 'http:'),
-  });
-  const original = readFileSync(profile, 'utf8');
+test('OpenClaw installer configures a remote HTTP destination for personal capture', async t => {
+  const remote = endpoint.replace('https://preview.example', 'http://192.0.2.40:3000');
+  const { profile, run } = await setup(t, { gateway: { mode: 'local' } }, { AGENT_INSIGHT_OTLP_TRACES_URL: remote });
   const result = run();
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /valid personal OTLP installer/);
-  assert.equal(readFileSync(profile, 'utf8'), original);
+  assert.equal(result.status, 0, result.stderr);
+  const { otel } = JSON.parse(readFileSync(profile, 'utf8')).diagnostics;
+  assert.equal(otel.tracesEndpoint, remote);
+  assert.equal(otel.headers.Authorization, 'Bearer ' + key);
 });
 
 test('OpenClaw installer validates the legacy schema and refuses a broken diagnostics plugin', async t => {

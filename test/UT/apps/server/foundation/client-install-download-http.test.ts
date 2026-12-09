@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -115,11 +115,19 @@ test('one Bash command installs OpenCode and configures Claude with the same Key
   assert.equal(installer.status, 200);
   const folder = mkdtempSync(join(tmpdir(), 'insight-combined-install-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const insight = join(folder, 'insight');
+  mkdirSync(insight);
+  writeFileSync(join(insight, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(insight, '.env'), 'export AGENT_INSIGHT_OPENCODE_UPLOADER=/old/uploader.js\nUNRELATED_SETTING=preserved\n');
   execFileSync('bash', [], { input: await installer.text(), env: {
-    ...process.env, AGENT_INSIGHT_HOME: join(folder, 'insight'),
+    ...process.env, AGENT_INSIGHT_HOME: insight,
     OPENCODE_CONFIG_DIR: join(folder, 'opencode'), CLAUDE_CONFIG_DIR: join(folder, 'claude'),
   }, stdio: ['pipe', 'pipe', 'pipe'] });
   assert.ok(readFileSync(join(folder, 'opencode', 'plugins', 'opencode-collector.js'), 'utf8').includes('Agent Insight Mock'));
+  const installedEnv = readFileSync(join(insight, '.env'), 'utf8');
+  assert.match(installedEnv, /^UNRELATED_SETTING=preserved$/m);
+  assert.doesNotMatch(installedEnv, /AGENT_INSIGHT_OPENCODE_UPLOADER/);
+  assert.ok(readFileSync(join(insight, 'opencode-uploader.cjs'), 'utf8').includes('Agent Insight Mock'));
   const claude = JSON.parse(readFileSync(join(folder, 'claude', 'settings.json'), 'utf8'));
   assert.ok(claude.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT.endsWith('/v1/projects/mock-project/observation/otlp/v1/logs'));
   assert.equal(claude.env.OTEL_EXPORTER_OTLP_LOGS_HEADERS, 'Authorization=Bearer%20' + apiKey);

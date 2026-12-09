@@ -97,8 +97,7 @@ function captureConfig(cli, environment) {
   const endpoint = URL.canParse(process.env.AGENT_INSIGHT_OTLP_TRACES_URL)
     ? new URL(process.env.AGENT_INSIGHT_OTLP_TRACES_URL) : undefined;
   const token = process.env.AGENT_INSIGHT_CAPTURE_TOKEN ?? process.env.AGENT_INSIGHT_API_KEY ?? '';
-  const loopback = endpoint && ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname);
-  if (!endpoint || (endpoint.protocol !== 'https:' && !(loopback && endpoint.protocol === 'http:')) ||
+  if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) ||
       endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
       endpoint.pathname !== '/v1/projects/default/observation/otlp/v1/traces' || !/^[A-Za-z0-9._-]{24,512}$/.test(token)) {
     throw new SetupError('Open the Agent Insight installation page to obtain a valid personal OTLP installer.');

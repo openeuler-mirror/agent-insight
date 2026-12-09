@@ -78,7 +78,8 @@ test('installed MCTS xGovernor wrapper captures OTLP trace and collaboration ove
     await Promise.all([receiver, upstream].map(server => new Promise<void>(done => server.close(() => done()))));
     rmSync(home, { recursive: true, force: true });
   });
-  const [origin, upstreamOrigin] = await Promise.all([listen(receiver), listen(upstream)]);
+  const [receiverOrigin, upstreamOrigin] = await Promise.all([listen(receiver), listen(upstream)]);
+  const origin = receiverOrigin.replace('127.0.0.1', '[::ffff:7f00:1]');
   const mcts = mctsRepository(home, upstreamOrigin);
   const env = { ...process.env, HOME: home, AGENT_INSIGHT_HOME: insight, AGENT_INSIGHT_MCTS_REPO_DIR: mcts,
     AGENT_INSIGHT_PLATFORM_URL: origin,
