@@ -2,14 +2,13 @@ import { notifyWork } from '../../foundation/storage/runtime/work-notifications'
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
-import type { SummaryBasis } from '../application/trace-revision';
-import type { createTraceSummaryProjection } from './clickhouse-trace-summaries';
+import type { SummaryBasis, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
 import { readSummaryInputs } from './trace-summary-versions';
 import { markTraceVisibilityDirty } from './trace-visibility-projection';
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
-import type { TraceDeletion } from '../application/deletion';
+import type { TraceDeletion, TraceDeletionRecords } from '../interfaces/internal/trace-deletion';
 import { observationError } from '../validation/observation-errors';
 
 type TraceIds = { projectId: string; traceIds: readonly string[] };
@@ -56,7 +55,7 @@ export async function lockTraceMutations(session: WriteSession, input: TraceIds)
 }
 
 export function createObservationDeletionRecords(runner: TransactionRunner<WorkspaceContext>, analytical: ClickHouseHttp,
-  summaries?: ReturnType<typeof createTraceSummaryProjection>) {
+  summaries?: Pick<TraceSummaryProjection, 'prepare' | 'purgeSuperseded'>): TraceDeletionRecords {
   const operations = registerTransactions(runner, 'workspace', 'observation.deletion');
   const analytics = registerAnalyticalOperations('workspace', 'observation.deletion');
   const markDeleted = operations.transaction('record-deletions', async (session, context, entries: readonly TraceDeletion[], basis?: SummaryBasis) => {

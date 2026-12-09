@@ -1,13 +1,8 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { SkillVersionSummary } from '../interfaces/skill-optimization-service';
+import type { IndexedTraces, RecordedSkillRun, SkillUsageReader } from '../interfaces/internal/skill-usage-reader';
 import { invalid, skillWorkspaceError } from '../validation/skill-workspace-input';
-
-interface IndexedTraces {
-  listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: true }): Promise<{
-    items: readonly ObservationTraceDetail[]; nextCursor?: string;
-  }>;
-}
 
 const dayMs = 86_400_000;
 const traceLimit = 2_000;
@@ -21,7 +16,7 @@ function numericVersion(value: unknown) {
   return typeof parsed === 'number' && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-function runsForTrace(trace: ObservationTraceDetail, skill: string) {
+function runsForTrace(trace: ObservationTraceDetail, skill: string): RecordedSkillRun[] {
   const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
   const samples = new Map<number | undefined, ObservationSpan>();
   for (const span of trace.spans) {
@@ -50,13 +45,11 @@ function runsForTrace(trace: ObservationTraceDetail, skill: string) {
   });
 }
 
-type RecordedRun = ReturnType<typeof runsForTrace>[number];
+function position(run: RecordedSkillRun) { return run.createdAt + '|' + run.id; }
 
-function position(run: RecordedRun) { return run.createdAt + '|' + run.id; }
-
-export function createSkillUsage(observation: IndexedTraces) {
+export function createSkillUsage(observation: IndexedTraces): SkillUsageReader {
   async function scan(context: WorkspaceContext, name: string) {
-    const runs: RecordedRun[] = [];
+    const runs: RecordedSkillRun[] = [];
     let cursor = '';
     for (let count = 0; count < traceLimit; count += 50) {
       const page = await observation.listIndexedTraceDetails(context, { cursor, limit: 50, ownReceiptsOnly: true });
@@ -113,5 +106,3 @@ export function createSkillUsage(observation: IndexedTraces) {
     },
   };
 }
-
-export type SkillUsageReader = ReturnType<typeof createSkillUsage>;

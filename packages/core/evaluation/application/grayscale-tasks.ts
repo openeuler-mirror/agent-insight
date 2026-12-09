@@ -1,57 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
-import type { ObservationService } from '../../observation/interfaces/trace-service';
-import type { DatasetService } from '../interfaces/dataset-service';
-import type { EvaluationConfigurationService } from '../interfaces/evaluation-configuration-service';
-import type { ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords } from './evaluation-task-records';
-import type { EvaluatorRegistry } from '../interfaces/evaluation-service';
-import type { ExperimentExecutor } from '../interfaces/experiment-service';
+import type { ClaimedEvaluationTask, EvaluationTaskRecord } from '../interfaces/internal/evaluation-task-records';
 import type { GrayscaleTaskDraft, GrayscaleTaskService, WorkbenchExecutionDetails } from '../interfaces/grayscale-task-service';
 import type { WorkbenchService, WorkbenchExecutionCommand } from '../interfaces/workbench-evaluation-service';
 import { evaluationOperationKey, requestError } from '../validation/evaluation-request-input';
 import { traceJobOutput } from './evaluation-jobs';
 import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 import { workbenchNativeIds } from './workbench-native';
-
-type Side = 'a' | 'b';
+import type { Side, GrayscaleTaskDefinition, GrayscaleTaskDependencies, SkillFiles, GrayscaleCase } from '../interfaces/internal/grayscale-tasks';
 type States = WorkbenchExecutionDetails['caseStatesJson'];
 type State = NonNullable<States[string][Side]>;
-type GrayscaleCase = { id: string; input: string; expected: string; trace?: { id: string; side: Side; output: string } };
-type SkillFiles = Readonly<Record<string, string>>;
 type Action = { caseId: string; side: Side; reexecute: boolean; score: boolean };
 type TaskView = { states: States; actions: readonly Action[]; evaluating: boolean };
-export interface GrayscaleTaskDefinition {
-  id: string;
-  createdAt: string;
-  taskName: string;
-  taskDescription?: string;
-  draft: GrayscaleTaskDraft;
-  files: Partial<Record<Side, SkillFiles>>;
-  cases: readonly GrayscaleCase[];
-  runtimeKey?: string;
-}
-
-export interface GrayscaleTaskRepository {
-  previous(context: WorkspaceContext, key: string, digest: string): Promise<GrayscaleTaskDefinition | undefined>;
-  get(context: WorkspaceContext, id: string): Promise<GrayscaleTaskDefinition | undefined>;
-  list(context: WorkspaceContext): Promise<GrayscaleTaskDefinition[]>;
-  create(context: WorkspaceContext, task: GrayscaleTaskDefinition, key: string, digest: string): Promise<GrayscaleTaskDefinition>;
-  rename(context: WorkspaceContext, id: string, name: string, description?: string): Promise<GrayscaleTaskDefinition | undefined>;
-}
-
-interface Dependencies {
-  records: GrayscaleTaskRepository;
-  tasks: EvaluationTaskRecords;
-  datasets: Pick<DatasetService, 'get'>;
-  configs: Pick<EvaluationConfigurationService, 'list'>;
-  readTrace: ObservationService['getTraceDetail'];
-  readSkillFiles(context: WorkspaceContext, name: string, version: number): Promise<SkillFiles>;
-  evaluators: EvaluatorRegistry;
-  runtimes: readonly ExperimentExecutor[];
-  reporter: ErrorReporter;
-}
 
 const kind = 'grayscale-evaluation';
 const fingerprint = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -103,7 +64,7 @@ function present(task: GrayscaleTaskDefinition, row?: EvaluationTaskRecord): Wor
   };
 }
 
-export function createGrayscaleTasks({ records, tasks, datasets, configs, readTrace, readSkillFiles, evaluators, runtimes, reporter }: Dependencies) {
+export function createGrayscaleTasks({ records, tasks, datasets, configs, readTrace, readSkillFiles, evaluators, runtimes, reporter }: GrayscaleTaskDependencies) {
   const runtimesByKey = new Map(runtimes.map(runtime => [runtime.key + '@' + runtime.version, runtime]));
   const recent = async (context: WorkspaceContext, id: string) => (await tasks.list(context, kind, id, 1))[0];
   async function get(context: WorkspaceContext, id: string) {

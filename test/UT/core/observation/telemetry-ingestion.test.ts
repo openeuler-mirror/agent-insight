@@ -4,7 +4,10 @@ import { gzipSync } from 'node:zlib';
 import { createTelemetryIngestion } from '../../../../packages/core/observation/application/telemetry-ingestion';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { createObservationTelemetryMock } from '../../../../packages/core/observation/adapters/observation-telemetry-mock';
-import { createStoredObservationFramework, frameworkDigest, type FrameworkSessionState } from '../../../../packages/core/observation/application/stored-framework-intake';
+import {
+  createStoredObservationFramework, frameworkDigest,
+} from '../../../../packages/core/observation/application/stored-framework-intake';
+import type { FrameworkSessionState } from '../../../../packages/core/observation/interfaces/internal/framework-intake';
 import type { FrameworkContextItem } from '../../../../packages/core/observation/interfaces/observation-framework-service';
 import type { NormalizedTraceIntake, ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createCollectorReplay } from '../../../support/observation-collector';

@@ -1,18 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName } from '../../foundation/device-protocol/benchmark-execution';
-import type { ArtifactStore } from '../../foundation/storage';
 import type {
   BenchmarkArtifactAdmission, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
-  BenchmarkDraft, BenchmarkEnvironment, BenchmarkEvaluationDispatch,
-  BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
+  BenchmarkDraft, BenchmarkEnvironment, BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkReport,
+  BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
 } from '../interfaces/benchmark-service';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase, stableBenchmarkJson } from './benchmark';
 import { summarizeExperimentList } from './experiment-list';
 import { benchmarkDeviceState, createNativeBenchmarkCallbacks, failBenchmarkExecutionTimeout, staleBenchmarkAttempt } from './benchmark-native-callbacks';
-import type { BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords } from './benchmark-native-records';
+import type {
+  BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment,
+} from '../interfaces/internal/benchmark-native-records';
+import type { NativeBenchmarkConfig } from '../interfaces/internal/benchmark-native';
 
 const experimentPrefix = 'benchmark-native-';
 const unavailable = () => benchmarkError('BENCHMARK_ENVIRONMENT_NOT_READY', 'conflict', 'A registered Benchmark worker and evaluator are required.', true);
@@ -82,19 +83,6 @@ function runRows(record: NativeBenchmarkExperiment): NativeBenchmarkCase[] {
     },
     executionArtifacts: [], evaluationArtifacts: [], availableAt: Date.now(),
   }));
-}
-
-export interface NativeBenchmarkConfig {
-  records: NativeBenchmarkRecords;
-  artifacts: ArtifactStore;
-  manifest: BenchmarkManifest;
-  signingKey: string;
-  devices: Pick<DeviceLifecycleService, 'listRegistered'>;
-  dispatchEvaluation?: (task: BenchmarkEvaluationDispatch, signal?: AbortSignal) => Promise<void>;
-  reporter?: (error: unknown) => void;
-  faultModes?: BenchmarkService['faultModes'];
-  deviceLeaseMs?: number;
-  now?: () => number;
 }
 
 export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkService & {

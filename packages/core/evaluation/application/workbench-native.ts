@@ -4,7 +4,7 @@ import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ObservationService, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
 import type { DatasetService } from '../interfaces/dataset-service';
 import type { EvaluationAsset, EvaluatorRef, EvaluatorRegistry, EvaluatorResult } from '../interfaces/evaluation-service';
@@ -12,10 +12,13 @@ import type { AppendExperimentCase } from '../interfaces/experiment-management-s
 import type { ExperimentReport, ExperimentState } from '../interfaces/experiment-service';
 import type { WorkbenchAsset, WorkbenchComparisonService, WorkbenchCreatedExperiment, WorkbenchExperiment, WorkbenchExperimentDraft, WorkbenchService,
   WorkbenchSession, WorkbenchTask } from '../interfaces/workbench-evaluation-service';
-import type { ExperimentEvidence } from './experiments';
+import type { ExperimentEvidence } from '../interfaces/internal/experiments';
 import { traceJobOutput } from './evaluation-jobs';
 import { workbenchCaseFieldLimit as fieldLimit, workbenchError } from '../validation/workbench-evaluation-input';
-import type { NativeWorkbenchCase, NativeWorkbenchExperiment, WorkbenchCaseTemplate, WorkbenchRecords } from './workbench-native-records';
+import type {
+  NativeWorkbenchCase, NativeWorkbenchExperiment, WorkbenchCaseTemplate, WorkbenchRecords,
+} from '../interfaces/internal/workbench-native-records';
+import type { ObservationReader } from '../interfaces/internal/workbench-native';
 
 export const workbenchNativeIds = {
   session: 'wb-native-session-', experiment: 'wb-native-exp-', repair: 'wb-native-repair-',
@@ -63,11 +66,6 @@ type BaseMethods = 'listSessions' | 'createSession' | 'getSession' | 'bindSessio
   'registerWorkspaceTask' | 'changeSessionView' | 'getDataset' | 'getSkillVersion' | 'reportExperiment' | 'experimentCases' |
   'startExperiment' | 'cancelExperiment' | 'copyExperiment' | 'listExperiments' | 'createExperiment' | 'stopWatch' |
   'renameExperiment' | 'appendCases' | 'rescan' | 'retryResult' | 'deleteExperiment' | 'listPendingCancellations';
-
-interface ObservationReader extends Pick<ObservationService, 'getTraceDetail'> {
-  listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: true }):
-    Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
-}
 
 function status(record: NativeWorkbenchExperiment): ExperimentState {
   if (record.cancelled) return 'cancelled';

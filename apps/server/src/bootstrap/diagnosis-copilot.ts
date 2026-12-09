@@ -1,19 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
-import type { createWorkbenchRecords } from '../../../../packages/core/evaluation/adapters/workbench-native-postgresql';
+import type { WorkbenchTransactionalRecords } from '../../../../packages/core/evaluation/interfaces/internal/workbench-native-records';
 import { workbenchNativeIds } from '../../../../packages/core/evaluation/application/workbench-native';
-import type { createEvaluationTaskRecords } from '../../../../packages/core/evaluation/adapters/evaluation-task-postgresql';
-import type { ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords } from '../../../../packages/core/evaluation/application/evaluation-task-records';
-import type { createCandidateRecords } from '../../../../packages/core/optimization/adapters/candidate-records';
-import type { createSkillOptimizationSessionRecords } from '../../../../packages/core/optimization/adapters/skill-optimization-session-records';
+import type {
+  ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords, EvaluationTaskTransactionalRecords,
+} from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
+import type {
+  OptimizationSessionTransactionalRecords, StoredOptimizationSession,
+} from '../../../../packages/core/optimization/interfaces/internal/skill-optimization-sessions';
 import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
-import { confirmedDiagnosisPlan, createDiagnosisCopilot, diagnosisOptimizationKind as kind, diagnosisRunActive, runDiagnosisPlan,
-  type DiagnosisRunDraft, type DiagnosisRunEvent, type DiagnosisRunInput } from '../../../../packages/core/optimization/application/diagnosis-copilot';
+import {
+  confirmedDiagnosisPlan, createDiagnosisCopilot, diagnosisOptimizationKind as kind, diagnosisRunActive, runDiagnosisPlan,
+} from '../../../../packages/core/optimization/application/diagnosis-copilot';
+import type {
+  DiagnosisPlanExecution, DiagnosisRunDraft, DiagnosisRunEvent, DiagnosisRunInput,
+} from '../../../../packages/core/optimization/interfaces/internal/diagnosis-copilot';
 import type { ApiError } from '../../../../packages/core/foundation/common/errors/safe-error';
-import { diagnosisCandidate, type StoredCandidate, type OptimizationDiagnosis } from '../../../../packages/core/optimization/application/skill-candidates';
+import { diagnosisCandidate } from '../../../../packages/core/optimization/application/skill-candidates';
+import type {
+  CandidateTransactionalRecords, OptimizationDiagnosis, StoredCandidate,
+} from '../../../../packages/core/optimization/interfaces/internal/skill-candidates';
 import type { CandidateRetest, DiagnosisOptimizationRun, SkillFiles, SkillReference } from '../../../../packages/core/optimization/interfaces/skill-optimization-service';
-import type { createOpenCodeRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
 import { missing, skillWorkspaceError } from '../../../../packages/core/optimization/validation/skill-workspace-input';
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
 
@@ -32,20 +40,20 @@ function runView(task: EvaluationTaskRecord): DiagnosisOptimizationRun {
 export function composeDiagnosisCopilot(options: {
   projectId: string;
   runner: TransactionRunner<WorkspaceContext>;
-  workbench: ReturnType<typeof createWorkbenchRecords>;
-  sessions: ReturnType<typeof createSkillOptimizationSessionRecords>;
-  tasks: ReturnType<typeof createEvaluationTaskRecords>;
-  candidates: ReturnType<typeof createCandidateRecords>;
+  workbench: WorkbenchTransactionalRecords;
+  sessions: OptimizationSessionTransactionalRecords;
+  tasks: EvaluationTaskTransactionalRecords;
+  candidates: CandidateTransactionalRecords;
   retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
   reportRetestError(error: unknown, context: WorkspaceContext, runId: string): ApiError;
-  runtime?: ReturnType<typeof createOpenCodeRuntime>;
+  runtime?: { runWorkspace: DiagnosisPlanExecution['run'] };
   instructions: string;
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
   resolveVersion(context: CallContext, asset: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
 }) {
   const { workbench, sessions, tasks } = options;
   const storage = registerTransactions(options.runner, 'workspace', 'optimization.diagnosis-copilot');
-  const insert = storage.transaction('import-plan', async (db, context, row: Parameters<typeof sessions.insertIn>[2], files: SkillFiles) => {
+  const insert = storage.transaction('import-plan', async (db, context, row: StoredOptimizationSession, files: SkillFiles) => {
     const id = row.diagnosisSource!.workbenchId;
     if (!await sessions.insertIn(db, context, row)) return workbench.getSessionIn(db, context, id);
     return workbench.createSessionIn(db, context, {

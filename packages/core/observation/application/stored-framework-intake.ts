@@ -5,32 +5,7 @@ import type { NormalizedTraceIntake, ObservationSpan, ObservationValue } from '.
 import { observationError } from '../validation/observation-errors';
 import { projectOpenCodeSnapshot } from '../adapters/opencode-snapshot-spans';
 import { canonicalObservationJson } from './trace-input';
-
-export interface FrameworkSessionState {
-  readonly traceId: string;
-  readonly framework: string;
-  readonly taskId: string;
-  readonly startedAt: number;
-  readonly completedAt?: string;
-  readonly query?: string;
-  readonly agentName?: string;
-  readonly skill?: string;
-  readonly skillVersion?: string;
-  readonly logAnchor?: {
-    readonly spanId: string;
-    readonly timeUnixNano: string;
-    readonly initialReplayComplete?: true;
-  };
-}
-
-export interface FrameworkIntakeLedger {
-  register(context: WorkspaceContext, id: string, transition: (previous?: FrameworkSessionState) => FrameworkSessionState): Promise<FrameworkSessionState>;
-  read(context: WorkspaceContext, id: string): Promise<FrameworkSessionState | undefined>;
-  recordSupplements(context: WorkspaceContext, id: string, items: readonly FrameworkContextItem[]): Promise<{
-    state?: FrameworkSessionState; stored: number; truncated: number;
-  }>;
-  supplements(context: WorkspaceContext, id: string): Promise<readonly FrameworkContextItem[]>;
-}
+import type { FrameworkIntakeLedger, FrameworkSessionState } from '../interfaces/internal/framework-intake';
 
 export const frameworkDigest = (data: unknown) => createHash('sha256').update(canonicalObservationJson(data)).digest('hex');
 const nanos = (time: number) => String(BigInt(time) * 1_000_000n);

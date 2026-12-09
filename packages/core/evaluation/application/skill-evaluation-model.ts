@@ -12,8 +12,6 @@ export function modelResultJson(raw: string) {
 export const invalid = () => requestError('SKILL_EVALUATION_MODEL_OUTPUT_INVALID', 'upstream-failure', '模型没有返回格式正确的评测数据。');
 const unavailable = () => requestError('SKILL_EVALUATION_MODEL_REQUIRED', 'unavailable', '请为此评测配置可用的模型。');
 
-export type EvaluationTextModel = (context: WorkspaceContext, prompt: string, configId?: string) => Promise<{ text: string } | undefined>;
-
 export function createSkillTriggerModel(models?: Pick<ModelConfigurationService, 'readSettings'> & ModelRequestForwarder) {
   async function selection(context: WorkspaceContext, requested?: string) {
     if (!models) throw unavailable();

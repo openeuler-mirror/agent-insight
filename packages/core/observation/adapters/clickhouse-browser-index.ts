@@ -7,11 +7,13 @@ import type { ReadSession, TransactionRunner } from '../../foundation/storage/in
 import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause } from '../interfaces/observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
 import { traceFacetLimit } from '../application/observation-browser-query';
-import type { TraceVisibilityReader } from '../application/trace-visibility';
-import type { TraceBrowserIndex } from '../application/trace-browser-index';
+import type { TraceVisibilityReader } from '../interfaces/internal/trace-visibility';
+import type { TraceBrowserIndex } from '../interfaces/internal/trace-browser-index';
+import type { ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
 import { observationError, observationQueryInvalid } from '../validation/observation-errors';
 import { splitIndexedExecution } from '../application/indexed-observation';
-import { summarizeRasEvents, type RasEventWithPayload } from '../application/ras-events';
+import { summarizeRasEvents } from '../application/ras-events';
+import type { RasEventWithPayload } from '../interfaces/internal/ras-events';
 import type { RasEvent } from '../interfaces/observation-ras-service';
 import { storedExecutionFacts, storedExecutionFactsSql } from './clickhouse-trace-summaries';
 import { summaryVersions } from './trace-summary-versions';
@@ -266,7 +268,7 @@ function readOverlays(db: ReadSession, context: WorkspaceContext, owner: string 
 }
 
 export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp,
-  readPrincipal: (context: WorkspaceContext) => string | undefined, visibility?: TraceVisibilityReader): TraceBrowserIndex {
+  readPrincipal: ResolveTraceReadPrincipal, visibility?: TraceVisibilityReader): TraceBrowserIndex {
   const operations = registerTransactions(runner, 'workspace', 'observation.browser');
   const analytics = registerAnalyticalOperations('workspace', 'observation.browser');
   const runRequestScope = operations.snapshot('request-scope',

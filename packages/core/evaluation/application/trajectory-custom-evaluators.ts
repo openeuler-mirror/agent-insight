@@ -3,20 +3,8 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { CustomEvaluatorService, EvaluationSkillReference } from '../interfaces/custom-evaluator-service';
 import type { TrajectoryCustomEvaluation } from '../interfaces/trajectory-evaluation-service';
 import { trajectoryError } from '../validation/trajectory-evaluation-input';
-import type { TrajectoryJudge, TrajectoryJudgementInput } from './trajectory-judge';
-
-export interface PinnedTrajectoryEvaluator {
-  id: string;
-  name: string;
-  version: string;
-  systemPrompt: string;
-  userPrompt?: string;
-  model?: string;
-  criteria?: readonly { readonly label: string; readonly note?: string }[];
-  skills?: readonly { readonly name: string; readonly rubric: string }[];
-}
-
-export type ResolveTrajectoryEvaluator = (context: WorkspaceContext, id: string) => Promise<PinnedTrajectoryEvaluator>;
+import type { TrajectoryJudge, TrajectoryJudgementInput } from '../interfaces/internal/trajectory-judge';
+import type { ResolveTrajectoryEvaluator, PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
 
 export function unavailableTrajectoryEvaluator() {
   return trajectoryError('TRAJECTORY_EVALUATOR_UNAVAILABLE', 'unsupported-operation', '请选择已发布且有权访问的模型评估器。');

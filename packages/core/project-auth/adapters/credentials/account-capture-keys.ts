@@ -1,10 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { AccountCaptureKeys } from '../../interfaces/account-session-service';
-
-type CaptureAccount = { username: string; revision: number };
+import type { CaptureAccountLookup } from '../../interfaces/internal/account-credentials';
 
 export function createAccountCaptureKeys(
-  secret: string, projectId: string, lookup: (principalId: string) => Promise<CaptureAccount | undefined>,
+  secret: string, projectId: string, lookup: CaptureAccountLookup,
 ): AccountCaptureKeys {
   const sign = (body: string) => createHmac('sha256', secret).update(JSON.stringify(['account-capture-v1', projectId, body])).digest();
   return {

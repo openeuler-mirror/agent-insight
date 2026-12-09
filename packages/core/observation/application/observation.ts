@@ -7,17 +7,19 @@ import type { Logger } from '../../foundation/common/logging/logger';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../foundation/storage';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { NormalizedTraceIntake, ObservationService, ObservationSpan, ObservationTraceDetail, OtlpIntakeMetadata, OtlpTraceIntake, OtlpWireFormat, TraceEvidence, TraceSpanPageQuery, TraceStatus } from '../interfaces/trace-service';
-import { buildNativeCollaboration, type RelatedLogTrace } from './native-collaboration';
+import { buildNativeCollaboration } from './native-collaboration';
+import type { RelatedLogTrace } from '../interfaces/internal/native-collaboration';
 import { deepSeekHarnessSession, frameworkLogTraceId, structureClaudeSubagents } from '../adapters/framework-otlp-logs';
 import { frameworkCompletion } from './stored-framework-intake';
-import type { BatchRow, JiuwenStructure, ObservationOperations } from './storage-operations';
+import type { BatchRow, JiuwenStructure, ObservationOperations } from '../interfaces/internal/storage-operations';
 import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
 import { projectJiuwenTeam } from '../adapters/jiuwen-otlp';
 import { observationError } from '../validation/observation-errors';
-import { traceRevision, type SummaryBasis } from './trace-revision';
+import { traceRevision } from './trace-revision';
+import type { PrepareIndexedSummary, SummaryBasis } from '../interfaces/internal/trace-summary-projection';
 import { logTimingPolicy, logTraceLatencyMs } from './log-trace-timing';
 import { presentDeepSeekLogTrace } from './deepseek-log-trace';
 import { presentConversationLogTrace } from './conversation-log-trace';
@@ -117,7 +119,7 @@ function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: strin
 export function createObservation(
   transactional: TransactionalStore<ObservationOperations>, analytical: Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>,
   artifacts: ArtifactStore, errors: ErrorReporter, logger: Logger, instanceId: string, leaseMs: number,
-  prepareSummary?: (context: WorkspaceContext, traceIds: readonly string[], receiptId: string) => Promise<SummaryBasis | undefined>,
+  prepareSummary?: PrepareIndexedSummary,
 ): ObservationService & NormalizedTraceIntake & OtlpTraceIntake & {
   workOnce(context: WorkspaceContext): Promise<boolean>;
   listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly?: boolean }): Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;

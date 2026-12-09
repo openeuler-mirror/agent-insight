@@ -5,7 +5,7 @@ import type { ArtifactStore } from '../../foundation/storage';
 import type { TraceEvidenceService, ObservationService, ObservationSpan } from '../../observation/interfaces/trace-service';
 import type { EvaluationValue } from '../interfaces/evaluation-service';
 import { experimentError } from '../validation/experiment-input';
-import { type ExperimentEvidence } from '../application/experiments';
+import type { ExperimentEvidence } from '../interfaces/internal/experiments';
 
 export async function readTraceSnapshotSpans(context: WorkspaceContext, artifacts: Pick<ArtifactStore, 'read'>,
   artifact: ArtifactRef, traceId: string): Promise<readonly ObservationSpan[]> {

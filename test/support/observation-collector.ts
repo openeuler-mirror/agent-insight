@@ -5,7 +5,9 @@ import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../p
 import { createObservationTelemetryMock } from '../../packages/core/observation/adapters/observation-telemetry-mock';
 import { indexedExecutions } from '../../packages/core/observation/application/indexed-observation';
 import { createObservation } from '../../packages/core/observation/application/observation';
-import type { AcceptedBatch, BatchRow, ObservationOperations } from '../../packages/core/observation/application/storage-operations';
+import type {
+  AcceptedBatch, BatchRow, ObservationOperations,
+} from '../../packages/core/observation/interfaces/internal/storage-operations';
 import { createTelemetryIngestion } from '../../packages/core/observation/application/telemetry-ingestion';
 import type { ObservationSpan, OtlpWireFormat } from '../../packages/core/observation/interfaces/trace-service';
 

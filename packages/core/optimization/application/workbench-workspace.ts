@@ -1,13 +1,10 @@
-import type { WorkbenchService, WorkbenchSession } from '../../evaluation/interfaces/workbench-evaluation-service';
+import type { WorkbenchSession } from '../../evaluation/interfaces/workbench-evaluation-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import type { SkillGeneratorService } from '../interfaces/skill-generator-service';
-import type { SkillCatalogService, SkillOptimizationService } from '../interfaces/skill-optimization-service';
+import type { WorkspaceStore, WorkspaceCatalog } from '../interfaces/internal/workbench-workspace';
 import type { WorkbenchWorkspaceService } from '../interfaces/workbench-workspace-service';
 import { filesDigest, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 
-type WorkspaceStore = Pick<WorkbenchService, 'getSession' | 'attachWorkspaceSkill' |
-  'linkWorkspaceSession' | 'getStaticEvaluation' | 'getSessionRepair'>;
-type WorkspaceCatalog = SkillCatalogService & Partial<Pick<SkillOptimizationService, 'openSession' | 'getSession' | 'createCandidate'>>;
 const conflict = (message: string) => skillWorkspaceError('STATE_CONFLICT', 'conflict', message);
 const unavailable = () => skillWorkspaceError('WORKBENCH_STANDALONE_OPTIMIZATION_UNAVAILABLE', 'unsupported-operation',
   'Standalone optimization is not available for this workbench.');

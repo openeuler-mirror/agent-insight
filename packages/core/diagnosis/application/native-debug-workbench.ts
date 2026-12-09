@@ -1,19 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { AgentDebugRecords } from '../adapters/agent-debug-records';
 import type { DebugDraft, DebugHistoryEntry, DebugJob, DebugOutput, DebugWorkbenchService } from '../interfaces/debug-workbench-service';
+import type { NativeDebugWorkbenchOptions } from '../interfaces/internal/native-debug';
 import { debugDigest } from './agent-debug-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { createNativeDebugWorker, type NativeDebugModel, type NativeDebugReporter, type ReadDebugSkill } from './native-debug-worker';
+import { createNativeDebugWorker } from './native-debug-worker';
 
-interface RuntimeResult { text: string; traceId?: string; sessionId?: string; tokenUsage?: number }
-interface Options {
-  records: AgentDebugRecords;
-  readSkill: ReadDebugSkill;
-  run?: (context: WorkspaceContext, prompt: string) => Promise<RuntimeResult>;
-  complete?: NativeDebugModel;
-  reportError: NativeDebugReporter;
-}
 type StoredInput = { draft: DebugDraft; prompt: string };
 
 function workspace(context: CallContext): WorkspaceContext {
@@ -35,7 +27,7 @@ function validateReview(text: string): { problem: string; suggestion: string } {
   return { problem, suggestion };
 }
 
-export function createNativeDebugWorkbench(options: Options): DebugWorkbenchService & {
+export function createNativeDebugWorkbench(options: NativeDebugWorkbenchOptions): DebugWorkbenchService & {
   workOnce(context: WorkspaceContext): Promise<boolean>;
 } {
   const { records, run, complete, readSkill, reportError } = options;

@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt as derive, scryptSync, timingSafeEqual 
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import type { ErrorCategory } from '../../../foundation/common/errors/error-code';
 import type { AccountLogin, AccountSessionService, AccountSummary } from '../../interfaces/account-session-service';
+import type { LocalAccountSettings } from '../../interfaces/internal/account-credentials';
 
 interface Password {
   salt: Buffer;
@@ -55,9 +56,7 @@ function fingerprint(session: string) {
 
 export const accountMockSessionPrefix = 'account-mock.';
 
-export function createAccountSessionMock(config: {
-  projectId: string; administrator: string; password: string;
-}) {
+export function createAccountSessionMock(config: LocalAccountSettings) {
   const admin = usernameOf(config.administrator);
   if (!admin) throw new Error('Invalid Mock administrator username');
   checkPassword(admin, config.password);

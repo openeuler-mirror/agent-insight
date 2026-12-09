@@ -6,7 +6,7 @@ import type { TransactionRunner, WriteSession } from '../../foundation/storage/i
 import { benchmarkError } from '../validation/benchmark-input';
 import type {
   BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords,
-} from '../application/benchmark-native-records';
+} from '../interfaces/internal/benchmark-native-records';
 import type { BenchmarkEnvironment, BenchmarkExperiment } from '../interfaces/benchmark-service';
 import { settledBenchmarkStates } from '../application/benchmark';
 

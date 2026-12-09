@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { requestError } from '../validation/evaluation-request-input';
-import type { GrayscaleTaskDefinition, GrayscaleTaskRepository } from '../application/grayscale-tasks';
+import type { GrayscaleTaskDefinition, GrayscaleTaskRepository } from '../interfaces/internal/grayscale-tasks';
 
 type Owner = { projectId: string; workspaceId: string; ownerId: string };
 type Lookup = Owner & { id: string };

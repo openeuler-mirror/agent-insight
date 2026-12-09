@@ -7,9 +7,8 @@ import type { TransactionRunner, WriteSession } from '../../../foundation/storag
 import { safeLoginReturnPath } from '../../validation/login-return';
 import type { NativeExternalIdentityService } from '../../interfaces/external-login-service';
 import type { AccountLogin } from '../../interfaces/account-session-service';
-import {
-  externalStateInvalid, externalUnauthorized, identityHash, secureEndpoint, type ExternalIdentityProvider,
-} from './external-identity-providers';
+import type { ExternalIdentitySettings } from '../../interfaces/internal/external-identity-provider';
+import { externalStateInvalid, externalUnauthorized, identityHash, secureEndpoint } from './external-identity-providers';
 
 type TokenKind = 'state' | 'completion' | 'session';
 type Scope = { projectId: string; provider: string };
@@ -39,9 +38,7 @@ const idaasCallbackPath = '/v1/auth/idaas-oauth/callback';
 type State = { returnTo: string; verifier: string; nonce: string };
 type Identity = { principalId: string };
 
-export function createPostgresExternalIdentity(runner: TransactionRunner<WorkspaceContext>, input: {
-  projectId: string; origin: string; provider: ExternalIdentityProvider;
-}): NativeExternalIdentityService {
+export function createPostgresExternalIdentity(runner: TransactionRunner<WorkspaceContext>, input: ExternalIdentitySettings): NativeExternalIdentityService {
   const operations = registerTransactions(runner, 'workspace', 'project-auth.external-identity');
   const runAuthenticate = operations.snapshot('authenticate', (db, _context, session: string) => db.query(readToken, key(session, 'session')));
   const runIdentifyOrganization = operations.transaction('identify-organization', async (db, _context, member: Identity) => {

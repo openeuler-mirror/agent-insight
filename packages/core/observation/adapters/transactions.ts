@@ -8,7 +8,7 @@ import { defineStatement as statement } from '../../foundation/storage/runtime/s
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import type { OperationArgs, OperationResult, StorageOperation } from '../../foundation/storage/interfaces/operations';
 import type { ReadSession, TransactionHandlers, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { AcceptedBatch, BatchRow, ObservationOperations as Catalog } from '../application/storage-operations';
+import type { AcceptedBatch, BatchRow, ObservationOperations as Catalog, ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
 import type { TraceEvidence } from '../interfaces/trace-service';
 import { lockTraceMutations, readTraceDeletions, receiptContainsDeleted } from './trace-deletion-records';
 import { readSummaryInputs } from './trace-summary-versions';
@@ -16,7 +16,6 @@ import { markTraceVisibilityDirty } from './trace-visibility-projection';
 
 type QueryInput<K extends keyof Catalog> = Catalog[K]['input'] & { projectId: string };
 type TraceReadScope = { readonly principalId?: string };
-type ResolveTraceReadPrincipal = (context: WorkspaceContext) => string | undefined;
 type PersistenceOperations = Catalog & {
   'observation.find-duplicate-batch': StorageOperation<'snapshot', 'workspace', AcceptedBatch, BatchRow | undefined>;
 };

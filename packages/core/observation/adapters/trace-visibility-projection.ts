@@ -6,7 +6,7 @@ import { registerAnalyticalOperations, registerTransactions } from '../../founda
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { traceRevision } from '../application/trace-revision';
-import type { TraceVisibilityCheckpoint, TraceVisibilityReader } from '../application/trace-visibility';
+import type { TraceVisibilityCheckpoint, TraceVisibilityProjection } from '../interfaces/internal/trace-visibility';
 
 const batchSize = 64;
 type Project = { projectId: string };
@@ -122,11 +122,7 @@ async function snapshotVisibility(session: ReadSession, context: WorkspaceContex
   });
 }
 
-export function createTraceVisibilityProjection(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp):
-  TraceVisibilityReader & {
-    workOnce(context: WorkspaceContext): Promise<boolean>;
-    backfill(context: WorkspaceContext): Promise<void>;
-  } {
+export function createTraceVisibilityProjection(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp): TraceVisibilityProjection {
   const tx = registerTransactions(runner, 'workspace', 'observation.visibility');
   const analytics = registerAnalyticalOperations('workspace', 'observation.visibility');
 

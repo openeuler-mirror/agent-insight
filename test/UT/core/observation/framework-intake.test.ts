@@ -8,9 +8,12 @@ import { createErrorReporter } from '../../../../packages/core/foundation/common
 import { createFilesystemArtifactStore } from '../../../../packages/core/foundation/storage/adapters/artifacts/filesystem';
 import type { AnalyticalStore, TransactionalStore } from '../../../../packages/core/foundation/storage';
 import { createObservation } from '../../../../packages/core/observation/application/observation';
-import type { BatchRow, ObservationOperations } from '../../../../packages/core/observation/application/storage-operations';
+import type { BatchRow, ObservationOperations } from '../../../../packages/core/observation/interfaces/internal/storage-operations';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
-import { createStoredObservationFramework, type FrameworkIntakeLedger, type FrameworkSessionState } from '../../../../packages/core/observation/application/stored-framework-intake';
+import { createStoredObservationFramework } from '../../../../packages/core/observation/application/stored-framework-intake';
+import type {
+  FrameworkIntakeLedger, FrameworkSessionState,
+} from '../../../../packages/core/observation/interfaces/internal/framework-intake';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 
 test('reuses a stored session and emits a completion when a snapshot finishes', async () => {

@@ -2,24 +2,10 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { TrajectoryResult } from '../interfaces/trajectory-evaluation-service';
 import { trajectoryError } from '../validation/trajectory-evaluation-input';
+import type { JudgeScores, TrajectoryJudgementInput, TrajectoryJudge } from '../interfaces/internal/trajectory-judge';
 
 export const trajectoryQuality = 'preset-agent-trace-quality';
 export const taskCompletion = 'preset-agent-task-completion';
-
-export interface TrajectoryJudgementInput {
-  caseInput: string;
-  datasetInput?: string;
-  output: string;
-  expectedOutput?: string;
-  referenceTrajectory?: string;
-  evaluationFocus?: string;
-  steps: readonly { index: number; kind: string; name: string; input?: string; output?: string; parent?: string; status?: string }[];
-  omittedSteps: number;
-}
-
-export type TrajectoryJudge = (context: WorkspaceContext, prompt: string, model?: string) => Promise<string>;
-export type JudgeScores = Pick<TrajectoryResult, 'trajectoryScore' | 'resultEvaluationScore' | 'dimensionScores' |
-  'reasonText' | 'deviationSteps' | 'rootCauseStep' | 'rawAnalysis'>;
 
 type JudgeOutcome = JudgeScores & {
   invalidPart?: { dimension: 'result' | 'trajectory'; error: ApplicationError };

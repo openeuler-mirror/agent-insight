@@ -2,18 +2,10 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { SkillBenchmarkGeneration, SkillBenchmarkSamples } from '../interfaces/benchmark-service';
 import type { EvaluationConfiguration, WeightedEvaluationPoint } from '../interfaces/evaluation-configuration-service';
 import { requestError } from '../validation/evaluation-request-input';
-import { invalid, modelResultJson, type EvaluationTextModel } from './skill-evaluation-model';
-import type { EvaluationSkillReader } from './specialized-evaluation';
-
-export interface BenchmarkConfigurationDraft {
-  readonly routing: readonly { query: string; routingIntent: string; routingAnchors: readonly string[] }[];
-  readonly outcome?: { query: string; standardAnswer: string; keyActions: readonly WeightedEvaluationPoint[]; rootCauses: readonly WeightedEvaluationPoint[] };
-}
-
-export interface BenchmarkConfigurationWriter {
-  appendGeneratedBenchmark(context: WorkspaceContext, skill: SkillBenchmarkSamples['skill'], input: BenchmarkConfigurationDraft):
-    Promise<Pick<SkillBenchmarkSamples, 'created' | 'skipped' | 'inventory'>>;
-}
+import { invalid, modelResultJson } from './skill-evaluation-model';
+import type { EvaluationTextModel } from '../interfaces/internal/skill-evaluation-model';
+import type { EvaluationSkillReader } from '../interfaces/internal/specialized-evaluation';
+import type { BenchmarkConfigurationWriter, BenchmarkConfigurationDraft } from '../interfaces/internal/skill-benchmark-generation';
 
 export const benchmarkQueryKey = (query: string) => query.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
 

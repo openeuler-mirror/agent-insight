@@ -12,8 +12,10 @@ import {
 import type { DeviceSocketState } from '../../foundation/device-protocol/schemas/socket';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase } from './benchmark';
-import type { NativeBenchmarkConfig } from './benchmark-native';
-import type { BenchmarkCaseLocator, NativeBenchmarkCase, SavedBenchmarkArtifact } from './benchmark-native-records';
+import type { NativeBenchmarkConfig } from '../interfaces/internal/benchmark-native';
+import type {
+  BenchmarkCaseLocator, NativeBenchmarkCase, SavedBenchmarkArtifact,
+} from '../interfaces/internal/benchmark-native-records';
 
 const digest = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const notFound = () => benchmarkError('BENCHMARK_NOT_FOUND', 'not-found', 'Benchmark resource not found.');

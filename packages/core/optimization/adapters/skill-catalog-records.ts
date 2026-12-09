@@ -6,7 +6,8 @@ import { registerTransactions } from '../../foundation/storage/runtime/operation
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { readMarkdownSkillFlow } from '../application/skill-markdown-flow';
-import type { SkillUsageReader } from '../application/skill-usage';
+import type { SkillCatalogRecords } from '../interfaces/internal/skill-catalog-records';
+import type { SkillUsageReader } from '../interfaces/internal/skill-usage-reader';
 import { filePath, filesDigest, invalid, missing, skillFiles, skillName, skillWorkspaceError } from '../validation/skill-workspace-input';
 import type {
   ExternalVerificationResult, SkillCatalogQuery, SkillCatalogService, SkillFiles, SkillFlow, SkillFlowAnalyzer, SkillSummary,
@@ -195,14 +196,7 @@ async function versionById(session: ReadSession, id: string, version: number) {
 }
 
 export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceContext>, projectId: string, usage?: SkillUsageReader,
-  analyzeFlow?: SkillFlowAnalyzer): SkillCatalogService & {
-  storeEnterpriseSkill(context: CallContext, name: string, files: SkillFiles, operationKey: string,
-    guard: (db: WriteSession) => Promise<void>): Promise<SkillVersionReceipt>;
-  publishFilesForExternalVerification(context: CallContext, name: string, files: SkillFiles, operationKey?: string): Promise<SkillVersionSummary>;
-  resolveVersion(context: CallContext, reference: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
-  publishOptimizationDraft(db: WriteSession, context: CallContext, name: string, base: SkillReference,
-    files: SkillFiles, changeLog: string, requireExternalVerification?: boolean): Promise<SkillPublication>;
-} {
+  analyzeFlow?: SkillFlowAnalyzer): SkillCatalogRecords {
   const operations = registerTransactions(runner, 'workspace', 'optimization.skill-catalog');
   const runSaveAsset = operations.transaction('save-asset', async (
     db, _context, key: (Scope & { key: string }) | undefined, args: AssetWrite, fingerprint: string,

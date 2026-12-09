@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { ClickHouseHttp } from '../../../../packages/core/foundation/storage/adapters/analytical/clickhouse/http';
 import type { Statement, TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
-import type { TraceVisibilityReader } from '../../../../packages/core/observation/application/trace-visibility';
+import type { TraceVisibilityReader } from '../../../../packages/core/observation/interfaces/internal/trace-visibility';
 import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
 
 const context: WorkspaceContext = { projectId: 'project', workspaceId: 'workspace', principalId: 'member', requestId: 'request' };
