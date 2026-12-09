@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { on, once } from 'node:events';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -11,6 +11,7 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
 import { detectDevicePlatforms, resolveHarborJiuwenModel, resolveHarborOpenCodeModel, resolveMountedHarborOpenCode, resolveOpenCodeAgent } from '../../../../apps/client/src/capabilities/execution/device-platforms';
+import { createHarborPreparation } from '../../../../apps/client/src/capabilities/execution/harbor-preparation';
 import { detectHarborRuntime } from '../../../../apps/client/src/capabilities/execution/harbor-runtime';
 import { deviceInstallOrigin } from '../../../../apps/client/src/install/device-client-files';
 
@@ -357,13 +358,19 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   const startId = randomUUID();
   const readyFile = join(root, 'ready-' + startId + '.json');
   const binaries = join(root, 'bin');
+  const probeLog = join(root, 'preflight-probes.log');
   await mkdir(binaries);
   const fixture = (code: string) => `#!${process.execPath}\n${code}\n`;
   await Promise.all([
     writeFile(join(binaries, 'docker'), fixture("if (process.argv[2] === 'info') console.log('27.5.1');"), { mode: 0o700 }),
     writeFile(join(binaries, 'uv'), fixture("if (process.argv[2] === '--version') console.log('uv 0.9.0'); else process.exitCode = 1;"), { mode: 0o700 }),
-    writeFile(join(binaries, 'opencode'), fixture(`
+    writeFile(join(binaries, 'opencode'), fixture(String.raw`
       const command = process.argv.slice(2).join(' ');
+      require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, 'opencode ' + command + '\n');
+      if (command === '--version') { console.log('2.2.0'); process.exit(0); }
+      if (command === '--standalone api config.get') {
+        console.log(JSON.stringify([{ type: 'document', info: {} }])); process.exit(0);
+      }
       if (command === '--standalone api agent.list') {
         console.log(JSON.stringify([{ id: 'build', mode: 'primary' }, { id: 'plan', mode: 'primary' },
           { id: 'hidden', mode: 'primary', hidden: true }]));
@@ -372,14 +379,20 @@ test('the standalone worker outside the repository detects platforms and Harbor 
       if (command !== '--standalone api model.list') process.exit(1);
       const provider = '@opencode/ai/providers/local';
       console.log(JSON.stringify({ data: [
-        { enabled: true, providerID: 'local', id: 'opencode', package: provider },
+        { enabled: true, providerID: 'local', id: 'opencode', package: provider, settings: { apiKey: 'fixture-key' } },
         { enabled: false, providerID: 'local', id: 'disabled', package: provider },
       ] }));
     `), { mode: 0o700 }),
-    writeFile(join(binaries, 'xiaoo'), fixture("if (process.argv[2] === '--cli') console.log('0.1.0');"), { mode: 0o700 }),
-    writeFile(join(binaries, 'python3.11'), fixture(`
+    writeFile(join(binaries, 'xiaoo'), fixture(String.raw`
+      require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, 'xiaoo --version\n');
+      if (process.argv[2] === '--cli') console.log('0.1.0');
+    `), { mode: 0o700 }),
+    writeFile(join(binaries, 'python3.11'), fixture(String.raw`
       if (process.argv[2] === '-I') console.log('1');
-      else if (process.argv[3] === 'xiaoo-model' && require('node:fs').statSync(process.argv[2]).isFile()) console.log('{"model":"local/xiaoo"}');
+      else if (process.argv[3] === 'xiaoo-model' && require('node:fs').statSync(process.argv[2]).isFile()) {
+        require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, 'xiaoo-model\n');
+        console.log('{"model":"local/xiaoo"}');
+      }
       else process.exitCode = 1;
     `), { mode: 0o700 }),
   ]);
@@ -388,11 +401,15 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   await writeFile(join(root, 'identity.json'), JSON.stringify({ version: 1, origin, clientId: 'device-bundle',
     deviceCredential, captureKey, enrollmentFingerprint: 'a'.repeat(64) }), { mode: 0o600 });
 
+  const modelRequests: string[] = [];
   sockets.on('connection', (socket, request) => {
-    if (request.url !== '/ws') return;
+    const url = new URL(request.url!, origin);
+    if (url.pathname !== '/ws') return;
     socket.once('message', raw => {
       assert.deepEqual(JSON.parse(raw.toString()), { type: 'req', id: 'catalog', method: 'models.list', params: {} });
-      socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models: [{ model_name: 'local-jiuwen',
+      const agent = url.searchParams.get('bot_id') ?? 'personal';
+      modelRequests.push(agent);
+      socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models: [{ model_name: agent === 'personal' ? 'local-jiuwen' : 'enterprise-model',
         model_provider: 'OpenAI', api_base: 'https://models.example/v1', api_key: 'fixture-model-key' }] } }));
     });
   });
@@ -503,7 +520,10 @@ with TemporaryDirectory() as work:
   await assert.rejects(stat(join(root, 'benchmark-runtime')), { code: 'ENOENT' });
   assert.deepEqual(JSON.parse(await readFile(readyFile, 'utf8')), { clientId: 'device-bundle', startId });
   assert.equal((await stat(readyFile)).mode & 0o777, 0o600);
-  for (const name of ['AGENT_INSIGHT_JIUWEN_WS_URL', 'HARBOR_MODEL_API_KEY_NAME', 'INSIGHT_HARBOR_MODEL_CONFIG']) {
+  worker.kill('SIGTERM');
+  await finished;
+  for (const name of ['PATH', 'AGENT_INSIGHT_JIUWEN_WS_URL', 'AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG',
+    'HARBOR_MODEL_API_KEY_NAME', 'INSIGHT_HARBOR_MODEL_CONFIG', 'INSIGHT_HARBOR_ENTERPRISE_AGENT']) {
     const previous = process.env[name];
     delete process.env[name];
     t.after(() => {
@@ -519,4 +539,59 @@ with TemporaryDirectory() as work:
     agent: 'jiuwenswarm', model: 'local-jiuwen', apiFormat: 'openai_chat_completions',
   });
   await assert.rejects(resolveHarborJiuwenModel('missing', signal), /DEVICE_HARBOR_JIUWEN_MODEL_UNAVAILABLE/);
+
+  const enterprise = { user_id: 'user', jiuwenclaw_id: 'worker', group_id: 'group', bot_id: 'selected-bot' };
+  const enterpriseAgent = 'jiuwen-ee-' + createHash('sha256').update(JSON.stringify([origin, enterprise.user_id,
+    enterprise.jiuwenclaw_id, enterprise.group_id, enterprise.bot_id])).digest('hex').slice(0, 32);
+  platform.on('request', (request, response) => {
+    response.setHeader('content-type', 'application/json');
+    if (request.url === '/idp/v1/auth/token') response.end(JSON.stringify({ access_token: 'fixture-access', refresh_token: 'fixture-refresh' }));
+    else if (request.url === '/api/v1/user-console/agent-contexts') {
+      response.end(JSON.stringify({ data: { contexts: [{ ...enterprise, bot_id: 'unselected-bot' }, enterprise] } }));
+    } else response.writeHead(404).end();
+  });
+  const enterpriseConfig = join(root, 'enterprise.json');
+  await writeFile(enterpriseConfig, JSON.stringify({ baseUrl: origin, username: 'fixture', password: 'fixture' }), { mode: 0o600 });
+  process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG = enterpriseConfig;
+  process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT = enterpriseAgent;
+  process.env.PATH = binaries;
+  const runtimeProbe = join(binaries, 'preflight-runtime');
+  await writeFile(runtimeProbe, fixture(String.raw`
+    const args = process.argv.slice(2);
+    const name = args[0].endsWith('install-jiuwen-enterprise.py') ? 'prepare-enterprise ' + args.at(-1)
+      : args[0] === 'agent' ? 'schema ' + args[2] : 'check ' + args[2];
+    require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, name + '\n');
+    console.log('{}');
+  `), { mode: 0o700 });
+  let runtimePreparations = 0;
+  const check = createHarborPreparation({ script: join(harbor, 'job.py'), openCode: join(binaries, 'opencode'),
+    prepare: async (_signal, validate) => {
+      await validate?.();
+      runtimePreparations++;
+      return { python: runtimeProbe, binary: runtimeProbe };
+    } });
+  const checks = [
+    { platform: 'opencode', agent: 'build', model: 'local/opencode', catalog: [], probes: [
+      'opencode --version', 'opencode --standalone api config.get', 'opencode --standalone api agent.list',
+      'opencode --standalone api model.list', 'check opencode', 'schema opencode_v2:OpenCodeMounted'] },
+    { platform: 'opencode', agent: 'opencode', model: 'local/opencode', catalog: [], probes: [
+      'opencode --standalone api model.list', 'check opencode', 'schema opencode_v2:OpenCodeV2'] },
+    { platform: 'xiaoo', agent: 'xiaoo', model: 'local/xiaoo', catalog: [], probes: [
+      'xiaoo --version', 'xiaoo-model', 'check xiaoo', 'schema xiaoo_agent:XiaoO'] },
+    { platform: 'openjiuwen', agent: 'jiuwenswarm', model: 'local-jiuwen', catalog: ['personal'], probes: [
+      'check jiuwenswarm', 'schema jiuwen_agent:JiuwenSwarm'] },
+    { platform: 'openjiuwen', agent: enterpriseAgent, model: 'enterprise-model', catalog: ['selected-bot'], probes: [
+      'prepare-enterprise ' + enterpriseAgent, 'check jiuwenswarm-enterprise', 'schema jiuwen_enterprise_agent:JiuwenEnterprise'] },
+  ];
+  for (const { platform, agent, model, catalog, probes } of checks) {
+    modelRequests.length = 0;
+    await writeFile(probeLog, '');
+    assert.deepEqual(await check({ kind: 'harbor-prepare', platform, agent, model }, AbortSignal.timeout(5000)), { kind: 'harbor-prepare' });
+    assert.deepEqual(modelRequests, catalog, agent);
+    assert.deepEqual((await readFile(probeLog, 'utf8')).trim().split('\n').sort(), probes.sort(), agent);
+  }
+  assert.equal(runtimePreparations, checks.length);
+  assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise', model: 'missing' },
+    AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' });
+  assert.equal(runtimePreparations, checks.length);
 });

@@ -176,7 +176,8 @@ function createEnterpriseWs(options = {}) {
       return target(c, snapshot)
     } catch (e) { if (snapshot) assertCurrent(snapshot); clear(e); throw e }
   }
-  return { configured, refresh, probe, resolve }
+  const modelsFor = async id => (await catalog(await resolve(id))).models
+  return { configured, refresh, probe, resolve, modelsFor }
 }
 
 function authorizedSocket(destination) {
