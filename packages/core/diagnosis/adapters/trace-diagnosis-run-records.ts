@@ -58,12 +58,52 @@ const diagnosisPage = statement<'read', { projectId: string; workspaceId: string
   ' AND ($4::text IS NULL OR ' + executionOf + '=$4) AND ($5::timestamptz IS NULL OR (created_at,job_id)<($5,$6))' +
   ' ORDER BY created_at DESC,job_id DESC LIMIT $7',
   q => [q.projectId,q.workspaceId,q.ownerId,q.executionId??null,q.before?.at??null,q.before?.id??null,q.limit+1,q.analyzerKeys]);
-const reviewedExecutions = statement<'read', { projectId: string; workspaceId: string; ownerId: string; analyzerKeys: readonly string[] }, { execution_id: string }>(
-  'read', 'native-debug.reviewed-executions',
-  "SELECT DISTINCT " + executionOf + " AS execution_id FROM diagnosis_native_jobs WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind='diagnosis'" +
-  " AND status IN ('pending','running','done') AND input_json::json->'binding'->'descriptor'->'ref'->>'key'=ANY($4::text[])" +
-  ' AND ' + executionOf + ' IS NOT NULL ORDER BY execution_id',
-  q => [q.projectId, q.workspaceId, q.ownerId, q.analyzerKeys]);
+// The transactional index is a durable, coalescing outbox. A task mutation and its membership commit together.
+type IndexScope = Pick<Scope, 'projectId' | 'workspaceId' | 'ownerId'>;
+type Member = IndexScope & { key: string; id: string };
+const indexScope = (q: IndexScope) => [q.projectId,q.workspaceId,q.ownerId];
+const indexOwned = 'project_id=$1 AND workspace_id=$2 AND owner_id=$3';
+const memberValues = (q: Member) => [...indexScope(q),q.key,q.id];
+const reserveIndexHead = statement<'write',IndexScope,never>('write','diagnosis.execution-index-reserve',
+  'INSERT INTO diagnosis_execution_index_heads(project_id,workspace_id,owner_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',indexScope);
+const lockIndexHead = statement<'lock',IndexScope,never>('lock','diagnosis.execution-index-lock',
+  'SELECT revision FROM diagnosis_execution_index_heads WHERE '+indexOwned,indexScope);
+const indexHead = statement<'read',IndexScope,{revision:string;published:string}>('read','diagnosis.execution-index-head',
+  'SELECT revision::text AS revision,published_revision::text AS published FROM diagnosis_execution_index_heads WHERE '+indexOwned,indexScope);
+const currentMember = statement<'read',Member,{present:number}>('read','diagnosis.execution-index-member',
+  'SELECT present FROM diagnosis_execution_index WHERE '+indexOwned+' AND method_key=$4 AND execution_id=$5',memberValues);
+const activeMember = statement<'read',Member,{job_id:string}>('read','diagnosis.execution-index-active',
+  "SELECT job_id FROM diagnosis_native_jobs WHERE "+indexOwned+" AND kind='diagnosis' AND status IN ('pending','running','done')"+
+  " AND input_json::json->'binding'->'descriptor'->'ref'->>'key'=$4 AND "+executionOf+'=$5 LIMIT 1',memberValues);
+const advanceIndex = statement<'write',IndexScope,{revision:string}>('write','diagnosis.execution-index-advance',
+  'UPDATE diagnosis_execution_index_heads SET revision=revision+1 WHERE '+indexOwned+' RETURNING revision::text AS revision',indexScope);
+const setMember = statement<'write',Member & {revision:string;present:number},never>('write','diagnosis.execution-index-set',
+  'INSERT INTO diagnosis_execution_index(project_id,workspace_id,owner_id,method_key,execution_id,revision,present) VALUES ($1,$2,$3,$4,$5,$6,$7)'+
+  ' ON CONFLICT(project_id,workspace_id,owner_id,method_key,execution_id) DO UPDATE SET revision=EXCLUDED.revision,present=EXCLUDED.present',
+  q=>[...memberValues(q),q.revision,q.present]);
+const indexChanges = statement<'read',IndexScope & {after:string;limit:number},{method_key:string;execution_id:string;revision:string;present:number}>('read','diagnosis.execution-index-changes',
+  'SELECT method_key,execution_id,revision::text AS revision,present FROM diagnosis_execution_index WHERE '+indexOwned+' AND revision>$4::bigint ORDER BY diagnosis_execution_index.revision LIMIT $5',
+  q=>[...indexScope(q),q.after,q.limit]);
+const acknowledgeIndex = statement<'write',IndexScope & {from:string;to:string},never>('write','diagnosis.execution-index-acknowledge',
+  'UPDATE diagnosis_execution_index_heads SET published_revision=$5::bigint WHERE '+indexOwned+' AND published_revision=$4::bigint AND revision>=$5::bigint',
+  q=>[...indexScope(q),q.from,q.to]);
+
+async function updateExecutionIndex(db: WriteSession, ownedKey: IndexScope, row: Pick<JobRow,'kind'|'input_json'>) {
+  if (row.kind !== 'diagnosis') return;
+  const input = JSON.parse(row.input_json);
+  const submission = input.submission ?? input.diagnosis;
+  const key = input.binding?.descriptor?.ref?.key;
+  const id = submission?.executionId ?? submission?.evidence?.[0]?.traceId;
+  if (typeof key !== 'string' || typeof id !== 'string') return;
+  const member = {...ownedKey,key,id};
+  await db.execute(reserveIndexHead,ownedKey);
+  await db.lockRows(lockIndexHead,ownedKey,'exclusive');
+  const present = (await db.query(activeMember,member)).length ? 1 : 0;
+  const [previous] = await db.query(currentMember,member);
+  if ((previous?.present ?? 0) === present) return;
+  const {rows:[head]} = await db.execute(advanceIndex,ownedKey);
+  await db.execute(setMember,{...member,revision:head.revision,present});
+}
 const lockRun = statement<'lock', Key, JobRow>('lock', 'native-debug.lock-diagnosis-run', selectJob, keyed);
 const deleteRun = statement<'write', Key, never>('write', 'native-debug.delete-run',
   'DELETE FROM diagnosis_native_jobs WHERE ' + owned + " AND job_id=$5 AND status IN ('done','failed','skipped')", keyed);
@@ -174,14 +214,25 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     }
     for (const id of ids) {
       await db.execute(deleteRunOperations, { ...ownedKey, id });
+      const [row]=await db.query(getJob,{...ownedKey,id});
       await db.execute(deleteRun, { ...ownedKey, id });
+      if(row) await updateExecutionIndex(db,ownedKey,row);
     }
     return { deletedIds: ids };
   });
   const runDiagnosisPage = operations.snapshot('diagnosis-page', async (db, context, query: DiagnosisPageQuery) =>
     (await db.query(diagnosisPage, { projectId:context.projectId,workspaceId:context.workspaceId,ownerId:context.principalId,...query })).map(decode));
-  const runReviewedExecutions = operations.snapshot('reviewed-executions', async (db, context, analyzerKeys: readonly string[]) =>
-    (await db.query(reviewedExecutions, { projectId: context.projectId, workspaceId: context.workspaceId, ownerId: context.principalId, analyzerKeys })).map(row => row.execution_id));
+  const runExecutionIndexBatch = operations.snapshot('execution-index-batch',async(db,context,limit:number)=>{
+    const ownedKey=scope(context,'diagnosis');
+    const [head]=await db.query(indexHead,ownedKey);
+    if(!head) return {from:'0',to:'0',revision:'0',entries:[]};
+    const rows=head.published===head.revision ? [] : await db.query(indexChanges,{...ownedKey,after:head.published,limit:Math.max(1,Math.min(256,limit))});
+    return {from:head.published,to:rows.at(-1)?.revision??head.published,revision:head.revision,
+      entries:rows.map(row=>({key:row.method_key,id:row.execution_id,revision:row.revision,present:row.present===1}))};
+  });
+  const runAcknowledgeIndex = operations.transaction('acknowledge-execution-index',async(db,context,from:string,to:string)=>{
+    await db.execute(acknowledgeIndex,{...scope(context,'diagnosis'),from,to});
+  });
   const runDeleteDiagnosis = operations.transaction('delete-diagnosis-history', async (db, context, entries: readonly {id:string;kind:NativeDebugKind}[]) => {
     // All rows are locked in one stable order and all validation precedes mutation.
     for (const entry of [...entries].sort((a,b)=>a.id.localeCompare(b.id))) {
@@ -190,14 +241,24 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
       if ((JSON.parse(row.input_json) as { origin?: { source?: { type?: string } } }).origin?.source?.type === 'experiment.case') throw diagnosisError('DIAGNOSIS_SOURCE_RECORD_RETAINED','conflict','Experiment diagnosis records are retained with their source.');
       if (row.status==='pending'||row.status==='running') throw diagnosisError('DIAGNOSIS_RUN_ACTIVE','conflict','Stop the selected diagnosis before deleting its history.');
     }
-    for (const entry of entries) await db.execute(deleteRun,{...scope(context,entry.kind),id:entry.id});
+    for (const entry of entries) {
+      const ownedKey={...scope(context,entry.kind),id:entry.id};
+      const [row]=await db.query(getJob,ownedKey);
+      await db.execute(deleteRun,ownedKey);
+      if(row) await updateExecutionIndex(db,ownedKey,row);
+    }
     // Keep creation receipts. Replaying a deleted task must not resurrect it.
     return {deletedIds:entries.map(entry=>entry.id)};
   });
   const runListAll = operations.snapshot('list-jobs', async (db, context, kind: NativeDebugKind, subjectId?: string) =>
     (await db.query(listAllJobs, { ...scope(context, kind), subjectId })).map(decode));
-  const runCancel = operations.transaction('cancel-job', async (db, context, kind: NativeDebugKind, id: string) =>
-    (await db.execute(cancelJob, { ...scope(context, kind), id })).affectedRows > 0);
+  const runCancel = operations.transaction('cancel-job', async (db, context, kind: NativeDebugKind, id: string) => {
+    const ownedKey={...scope(context,kind),id};
+    const [row]=await db.query(getJob,ownedKey);
+    const changed=(await db.execute(cancelJob,ownedKey)).affectedRows>0;
+    if(changed&&row) await updateExecutionIndex(db,ownedKey,row);
+    return changed;
+  });
   const runJob = operations.snapshot('job', (db, context, kind: NativeDebugKind, id: string) => readOne(db, { ...scope(context, kind), id }));
   const runList = operations.snapshot('list-subject-jobs', async (db, context, kind: NativeDebugKind, id: string) =>
     (await db.query(listJobs, { ...scope(context, kind), id })).map(row =>
@@ -230,6 +291,7 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     }
     const { rows: [row] } = await db.execute(newJob, { ...ownedKey, id, subjectId,
       fingerprint: data.fingerprint, input: data.input, requestId: context.requestId });
+    await updateExecutionIndex(db,ownedKey,row);
     await notifyWork(db, kind === 'diagnosis' || kind === 'trace-diagnosis' ? 'diagnosis' : kind === 'case-diagnosis' ? kind : kind === 'workbench' ? 'debug-workbench' : 'trace-diagnosis');
     return decode(row);
   });
@@ -251,9 +313,14 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     (await db.execute(updateJobProgress, { ...scope(context, job.kind), id: job.id, token: job.leaseToken!, progress })).affectedRows > 0);
   const runSettle = operations.transaction('settle', async (
     db, context, job: StoredNativeDebugJob, error: ApiError | undefined, result: unknown,
-  ) => (await db.execute(settleJob, {
-    ...scope(context, job.kind), id: job.id, token: job.leaseToken!, status: error ? 'failed' : 'done', result, error,
-  })).affectedRows > 0);
+  ) => {
+    const ownedKey=scope(context,job.kind);
+    const changed=(await db.execute(settleJob, {
+      ...ownedKey, id: job.id, token: job.leaseToken!, status: error ? 'failed' : 'done', result, error,
+    })).affectedRows>0;
+    if(changed) await updateExecutionIndex(db,ownedKey,{kind:job.kind,input_json:JSON.stringify(job.input)});
+    return changed;
+  });
   const runGet = operations.snapshot('get', async (db, context, kind: NativeDebugDocumentKind, id: string) => {
     const [row] = await db.query(getDocument, { ...scope(context, kind), id });
     return row && JSON.parse(row.payload_json) as unknown;
@@ -291,7 +358,8 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     async latest(context: WorkspaceContext, kind: NativeDebugKind, subjectId: string) {
       return runLatest(context, kind, subjectId);
     },
-    reviewedExecutions(context: WorkspaceContext, analyzerKeys: readonly string[]) { return analyzerKeys.length ? runReviewedExecutions(context, analyzerKeys) : Promise.resolve([]); },
+    executionIndexBatch:runExecutionIndexBatch,
+    acknowledgeExecutionIndex:runAcknowledgeIndex,
     listDiagnosisRuns(context: WorkspaceContext, query: DiagnosisPageQuery) { return runDiagnosisPage(context,query); },
     deleteDiagnosisRuns(context: WorkspaceContext, entries: readonly {id:string;kind:NativeDebugKind}[]) { return runDeleteDiagnosis(context,entries); },
     deleteRuns(context: WorkspaceContext, ids: readonly string[], kind: NativeDebugKind = 'trace-diagnosis') { return runDelete(context, ids, kind); },

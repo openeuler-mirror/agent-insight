@@ -50,8 +50,16 @@ export interface DiagnosisPageQuery {
   before?: { at: string; id: string };
 }
 
+export interface DiagnosisExecutionIndexBatch {
+  from: string;
+  to: string;
+  revision: string;
+  entries: readonly { key: string; id: string; revision: string; present: boolean }[];
+}
+
 export interface TraceDiagnosisRecords {
-  reviewedExecutions(context: WorkspaceContext, analyzerKeys: readonly string[]): Promise<string[]>;
+  executionIndexBatch(context: WorkspaceContext, limit: number): Promise<DiagnosisExecutionIndexBatch>;
+  acknowledgeExecutionIndex(context: WorkspaceContext, from: string, to: string): Promise<void>;
   listDiagnosisRuns(context: WorkspaceContext, query: DiagnosisPageQuery): Promise<StoredNativeDebugJob[]>;
   deleteDiagnosisRuns(context: WorkspaceContext, entries: readonly { id: string; kind: NativeDebugKind }[]): Promise<{ deletedIds: readonly string[] }>;
   deleteRuns(context: WorkspaceContext, ids: readonly string[], kind?: NativeDebugKind): Promise<{ deletedIds: readonly string[] }>;

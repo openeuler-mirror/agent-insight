@@ -4,7 +4,7 @@ import { clickhouseArray, type ClickHouseExternalTable, type ClickHouseHttp } fr
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause } from '../interfaces/observation-browser-service';
+import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause, ObservationExecutionSetIndex } from '../interfaces/observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
 import { traceFacetLimit } from '../application/observation-browser-query';
 import type { TraceVisibilityReader } from '../interfaces/internal/trace-visibility';
@@ -134,6 +134,15 @@ function queryParameters(context: WorkspaceContext, request: Omit<ObservedExecut
     ['execution_key', q.executionId], ['trace_key', q.traceId], ['task_key', q.taskId], ['agent_name', q.agentName],
     ['source_kind', q.sourceKind], ['trace_user', q.traceUser], ['ownership', q.ownership], ['anomaly', q.anomaly], ['model_name', q.model],
   ] as const) if (value !== undefined) terms.push(`${field} = ${param(value)}`);
+  if(q.excludeExecutionSets?.keys.length) {
+    const selection=q.excludeExecutionSets;
+    if(!/^\d+$/.test(selection.revision)) throw observationQueryInvalid();
+    parameters.set_revision=selection.revision;
+    terms.push(`execution_key NOT IN (SELECT member_id FROM observation_execution_filter_sets
+      WHERE project_id=${param(context.projectId)} AND workspace_id=${param(context.workspaceId)} AND owner_id=${param(context.principalId)}
+        AND set_key IN ${param(selection.keys)} AND revision<={set_revision:UInt64}
+      GROUP BY set_key,member_id HAVING argMax(present,revision)=1)`);
+  }
   if (q.excludeExecutionIds?.length) terms.push('execution_key NOT IN (SELECT execution_id FROM excluded_executions)');
   if (q.taskIds) terms.push(`has(${param(q.taskIds)},task_key)`);
   if (q.timeFrom !== undefined) terms.push(`timestamp_ms >= ${param(q.timeFrom)}`);
@@ -507,7 +516,18 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
     };
   });
 
+  const appendSets=analytics.append('execution-filter-sets',async(context,entries:Parameters<ObservationExecutionSetIndex['append']>[1])=>{
+    if(!entries.length) return;
+    if(entries.length>256 || entries.some(entry=>!/^\d+$/.test(entry.revision))) throw observationQueryInvalid();
+    try {
+      await client.execute('INSERT INTO observation_execution_filter_sets FORMAT JSONEachRow',{},entries.map(entry=>({
+        project_id:context.projectId,workspace_id:context.workspaceId,owner_id:context.principalId,
+        set_key:entry.key,member_id:entry.id,revision:entry.revision,present:Number(entry.present),
+      })));
+    } catch(cause) { throw observationError('TRACE_ANALYTICAL_UNAVAILABLE','unavailable','Trace analytical storage is temporarily unavailable.',true,cause); }
+  });
   return {
+    executionSets:{append:appendSets},
     async page(context, query) {
       const signature = pageKey(context,query);
       let cursorValue: string | number | undefined;

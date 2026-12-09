@@ -46,9 +46,8 @@ export function createDiagnosisServices(options: {
   return {
     runs, caseRecords,
     executionQueries(browser: Parameters<typeof createDiagnosisExecutionQueries>[0]['browser']) {
-      return createDiagnosisExecutionQueries({ browser, async reviewedExecutions(context) {
-        const keys = (await current.listAnalyzers(context)).analyzers.map(item => item.ref.key);
-        return records.reviewedExecutions(context, keys);
+      return createDiagnosisExecutionQueries({ browser, records, async analyzerKeys(context) {
+        return (await current.listAnalyzers(context)).analyzers.map(item => item.ref.key);
       } });
     },
     workers: [{ name: 'diagnosis-worker', run: current.workOnce }],

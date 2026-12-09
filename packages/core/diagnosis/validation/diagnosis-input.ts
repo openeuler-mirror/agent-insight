@@ -3,8 +3,8 @@ import type { CaseDiagnosisStartInput } from '../interfaces/case-diagnosis-servi
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 
-export function diagnosisError(code: string, category: ErrorCategory, safeMessage: string) {
-  return new ApplicationError({ code, category, safeMessage, retryable: false });
+export function diagnosisError(code: string, category: ErrorCategory, safeMessage: string, retryable = false) {
+  return new ApplicationError({ code, category, safeMessage, retryable });
 }
 
 function invalid(message: string) {

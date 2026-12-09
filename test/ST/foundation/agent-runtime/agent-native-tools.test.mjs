@@ -18,6 +18,7 @@ async function fixture(t,responses,protocol='openai-compatible'){
   const response=typeof responses==='function'?responses(input.payload,calls):responses[calls-1];
   const fn=input.payload.tools?.map(t=>(t.function?.name??t.name)).find(name=>name===response?.tool||name==='platform_'+response?.tool);
   const tool=response?.tool;
+  if(tool)assert.ok(fn,'Required tool '+tool+' was not advertised; available: '+JSON.stringify(input.payload.tools?.map(entry=>entry.function?.name??entry.name)));
   const delta=tool?{role:'assistant',tool_calls:[{index:0,id:'call_'+calls,type:'function',function:{name:fn,arguments:JSON.stringify(response.args??{})}}]}:{role:'assistant',content:'Completed.'};
   if(protocol==='anthropic'){
    assert.equal(_path,'v1/messages');

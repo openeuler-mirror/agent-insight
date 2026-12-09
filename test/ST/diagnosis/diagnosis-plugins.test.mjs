@@ -508,7 +508,7 @@ test('artifact-only Benchmark diagnosis binds authorized content across replicas
  await assert.rejects(ambiguous.checkCapability(context,{evidence:queued.evidence,options:{}}),error=>error.definition?.code==='DIAGNOSIS_ANALYZER_AMBIGUOUS');
 });
 
-test('unreviewed pagination reads only scoped distinct diagnosis keys with 301 jobs and 1001 traces', {timeout:30000}, async t=>{
+test('unreviewed pagination incrementally publishes scoped membership once for 301 jobs and 1001 traces', {timeout:30000}, async t=>{
  const {createDiagnosisServices}=await import('../../../packages/core/diagnosis/application/diagnosis-services.ts');
  const {defineStatement}=await import('../../../packages/core/foundation/storage/runtime/statements.ts');
  const {createDiagnosisExecutionController}=await import('../../../apps/server/src/controllers/diagnosis-executions.ts');
@@ -525,14 +525,21 @@ test('unreviewed pagination reads only scoped distinct diagnosis keys with 301 j
  await env.options.records.submit(context,'diagnosis',{key:'retired',digest:'retired',fingerprint:'retired',input:input(305,'unregistered-method')});
  await env.options.records.submit(context,'trace-diagnosis',{key:'retired-kind',digest:'retired-kind',fingerprint:'retired-kind',input:input(306)});
  await env.options.records.submit(context,'diagnosis',{key:'artifact-only',digest:'artifact-only',fingerprint:'artifact-only',input:{binding:input(0).binding,submission:{evidence:[{kind:'artifacts',artifact:{id:'snapshot'}}]}}});
+ await env.options.records.cancel(context,'diagnosis',failed.id);await env.options.records.cancel(context,'diagnosis',cancelled.id);
  const setStatus=defineStatement('write','test.candidate-status',"UPDATE diagnosis_native_jobs SET status=$2,result_json=$3 WHERE job_id=$1",q=>[q.id,q.status,'Not a report to decode during candidate listing']);
  await env.runner.transaction(context,async db=>{for(const [job,status] of [[duplicate,'done'],[failed,'failed'],[cancelled,'skipped']])await db.execute(setStatus,{id:job.id,status});});
- const metadataCalls=[]; const records={...env.options.records,async reviewedExecutions(c,keys){const rows=await env.options.records.reviewedExecutions(c,keys);metadataCalls.push(rows);return rows;}};
+ const metadataCalls=[]; const records={...env.options.records,async executionIndexBatch(c,limit){const batch=await env.options.records.executionIndexBatch(c,limit);metadataCalls.push(batch);return batch;}};
+ const published=[];
+ const executionSets={async append(c,entries){assert.equal(c.principalId,context.principalId);published.push(...entries);}};
  const rows=Array.from({length:1001},(_,index)=>({executionId:id(index),id:id(index),traceId:id(index),taskId:'task-'+index,input:'task '+index,
   output:'answer',timestamp:new Date(1700000000000+index).toISOString(),platform:'fixture',agentName:'fixture',ownership:'user',isSubagent:false,status:'success',traceStatus:'success',anomaly:'normal'}));
  const pageReads=[];
- const matching=(c,q)=>{assert.equal(c.principalId,context.principalId);return rows.filter(row=>!q.excludeExecutionIds?.includes(row.executionId));};
- const browser={async listExecutions(c,q){const matchingRows=matching(c,q),offset=(q.page-1)*q.limit;const items=matchingRows.slice(offset,offset+q.limit);pageReads.push(items.length);return {items};},
+ const matching=(c,q)=>{assert.equal(c.principalId,context.principalId);assert.equal(q.excludeExecutionIds,undefined);const latest=new Map();
+  for(const entry of published)if(q.excludeExecutionSets.keys.includes(entry.key)&&BigInt(entry.revision)<=BigInt(q.excludeExecutionSets.revision)) {
+    if(!latest.has(entry.id)||BigInt(latest.get(entry.id).revision)<BigInt(entry.revision))latest.set(entry.id,entry);
+  }
+  return rows.filter(row=>!latest.get(row.executionId)?.present);};
+ const browser={executionSets,async listExecutions(c,q){const matchingRows=matching(c,q),offset=(q.page-1)*q.limit;const items=matchingRows.slice(offset,offset+q.limit);pageReads.push(items.length);return {items};},
   async getTraceListStatistics(c,q){return {total:matching(c,q).length,failedCount:0,avgLatencyMs:0,toolErrorRate:0};}};
  const host=createDiagnosisServices({runner:env.runner,records,projectId:context.projectId,observation:{},projection:executionProjection,artifacts:env.options.artifacts,
   plugins:env.options.registry,defaultAnalyzer:plugin.descriptor.ref,model:{select:async()=> 'fixture'},readSkillDigest:async()=>undefined,logger,instanceId:'candidates',reportError:env.options.reportError});
@@ -544,6 +551,57 @@ test('unreviewed pagination reads only scoped distinct diagnosis keys with 301 j
  assert.deepEqual(first.items.map(row=>row.executionId),rows.slice(301,311).map(row=>row.executionId));
  assert.deepEqual(second.items.map(row=>row.executionId),rows.slice(311,321).map(row=>row.executionId));
  assert.equal(first.total,700);assert.equal(second.total,700);
- assert.deepEqual(pageReads,[10,10]);assert.equal(metadataCalls.length,2);assert.ok(metadataCalls.every(keys=>keys.length===301));
- assert.deepEqual(new Set(metadataCalls[0]),new Set(rows.slice(0,301).map(row=>row.executionId)));
+ assert.deepEqual(pageReads,[10,10]);assert.equal(metadataCalls.length,3);assert.ok(metadataCalls.every(batch=>batch.entries.length<=256));
+ assert.equal(metadataCalls.at(-1).entries.length,0,'Second page reads only the persisted checkpoint');
+ const count=published.length;await request(1);assert.equal(published.length,count,'Unchanged history is never re-published');
+ // The checkpoint survives creating another adapter, as in a different server process.
+ const otherRecords=createTraceDiagnosisRecords(env.runner);
+ assert.equal((await otherRecords.executionIndexBatch(context,256)).entries.length,0);
+ const fresh=await records.submit(context,'diagnosis',{key:'new',digest:'new',fingerprint:'new',input:input(301)});
+ assert.equal((await request(1)).total,699);assert.equal(published.length,count+1);
+ await records.cancel(context,'diagnosis',fresh.id);assert.equal((await request(1)).total,700);assert.equal(published.length,count+2);
+});
+
+
+test('execution membership follows terminal state, duplicate runs and deletion without decoding report bodies',async t=>{
+ const env=await setup(t,[{descriptor:desc('indexed'),async analyze(){throw new Error('unused');}}]);
+ const records=env.options.records;
+ const input={binding:{descriptor:{ref:{key:'indexed',version:'1'}}},submission:{executionId:traceId}};
+ const submit=key=>records.submit(context,'diagnosis',{key,digest:key,fingerprint:key,input});
+ const one=await submit('one'),two=await submit('two');
+ assert.equal((await records.executionIndexBatch(context,256)).entries.length,1);
+ await records.cancel(context,'diagnosis',one.id);
+ assert.equal((await records.executionIndexBatch(context,256)).entries[0].present,true,'Another active run retains membership');
+ const claimed=await records.claim(context,['diagnosis'],30000);assert.equal(claimed.id,two.id);
+ await records.progress(context,claimed,{stage:'working'});
+ assert.equal((await records.executionIndexBatch(context,256)).revision,'1','Progress does not invalidate the index');
+ await records.settle(context,claimed,{}, {code:'TEST',category:'internal',safe_message:'test',retryable:false,error_id:'test',request_id:'test'});
+ let batch=await records.executionIndexBatch(context,256);assert.equal(batch.entries[0].present,false);
+ await records.acknowledgeExecutionIndex(context,batch.from,batch.to);
+ const three=await submit('three');const working=await records.claim(context,['diagnosis'],30000);assert.equal(working.id,three.id);
+ await records.settle(context,working,{valid:'report'});
+ assert.equal((await records.executionIndexBatch(context,256)).entries[0].present,true,'Completed runs retain membership');
+ await records.deleteDiagnosisRuns(context,[{id:three.id,kind:'diagnosis'}]);
+ batch=await records.executionIndexBatch(context,256);assert.equal(batch.entries[0].present,false);
+ assert.equal((await records.executionIndexBatch({...context,principalId:'other'},256)).revision,'0');
+});
+
+
+test('execution membership migration backfills supported jobs once without reading old reports',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const dir=await mkdtemp(join(tmpdir(),'diagnosis-index-upgrade-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const filename=join(dir,'database.sqlite3');
+ const plan=readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
+ await migrateSqlite(filename,plan.slice(0,-1));
+ const db=new DatabaseSync(filename);
+ const insert=db.prepare("INSERT INTO diagnosis_native_jobs(project_id,workspace_id,owner_id,kind,job_id,subject_id,fingerprint,status,input_json,request_id,result_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+ const input=JSON.stringify({binding:{descriptor:{ref:{key:'indexed',version:'1'}}},submission:{executionId:traceId}});
+ for(const [id,kind,status,owner] of [['one','diagnosis','done',context.principalId],['two','diagnosis','pending',context.principalId],['failed','diagnosis','failed',context.principalId],['retired','trace-diagnosis','done',context.principalId],['foreign','diagnosis','done','foreign']])
+  insert.run(context.projectId,context.workspaceId,owner,kind,id,id,id,status,input,context.requestId,'This report is intentionally unreadable');
+ db.close();await migrateSqlite(filename,plan);
+ const runner=createSqliteRunner(filename,plan);t.after(()=>runner.close());
+ const records=createTraceDiagnosisRecords(runner);const batch=await records.executionIndexBatch(context,256);
+ assert.deepEqual(batch,{from:'0',to:'1',revision:'1',entries:[{key:'indexed',id:traceId,revision:'1',present:true}]});
+ await records.acknowledgeExecutionIndex(context,batch.from,batch.to);
+ await migrateSqlite(filename,plan);assert.equal((await records.executionIndexBatch(context,256)).entries.length,0);
 });

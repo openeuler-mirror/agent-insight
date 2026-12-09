@@ -121,3 +121,22 @@ test('execution exclusion is applied before page limits and totals in projected 
     }
   }
 });
+
+
+test('persisted execution sets filter before pagination and count with an account-scoped revision',async()=>{
+  for(const projection of ['rows','unavailable'] as const) {
+    const data=fixture(stable,'bound-account',projection);
+    const query={limit:10,page:2,excludeExecutionSets:{keys:['fixture-set'],revision:'42'}};
+    await data.index.page(context,query);await data.index.statistics(context,query,false);
+    const selections=data.queries.filter(call=>call.sql.includes("FROM facts"));
+    assert.ok(selections.length>=2);
+    for(const call of selections) {
+      assert.match(call.sql,/FROM observation_execution_filter_sets/);
+      assert.match(call.sql,/GROUP BY set_key,member_id HAVING argMax\(present,revision\)=1/);
+      assert.equal(call.params.set_revision,'42');
+      assert.ok(Object.values(call.params).includes(context.workspaceId));
+      assert.ok(Object.values(call.params).includes(context.principalId));
+      assert.equal(call.excluded,undefined);
+    }
+  }
+});

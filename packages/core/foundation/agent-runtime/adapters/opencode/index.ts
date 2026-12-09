@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer as createSocket } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runNativeToolSession, type NativeToolBridge } from './native-tools';
 import type { Logger } from '../../../common/logging/logger';
 import { spawn } from 'node:child_process';
@@ -175,13 +177,61 @@ function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?
       }
       clearTimeout(timer);
       environment.signal?.removeEventListener('abort', abort);
-      if (failure || code !== 0) reject(failure ?? processFailure());
+      if (failure || code !== 0) reject(failure ?? new ApplicationError(processFailure().definition, {
+        cause: new Error('OpenCode ' + (args[0] === 'api' ? args.find(value => /^[a-z]+(?:\.[a-zA-Z]+)+$/.test(value)) ?? 'api' : args[0]) + ' exited with code ' + code),
+      }));
       else resolve(Buffer.concat(chunks));
     });
     environment.signal?.addEventListener('abort', abort, { once: true });
     if (environment.signal?.aborted) abort();
     else child.stdin.end(stdin);
   });
+}
+
+/** Keep discovery and execution in the same private Location. Starting a new
+ * standalone process for each command discards the discovered MCP catalog. */
+async function withNativeServer<T>(environment: ExecutionEnvironment, work: (server: string) => Promise<T>): Promise<T> {
+  const socket = createSocket();
+  await new Promise<void>((resolve, reject) => { socket.once('error', reject); socket.listen(0, '127.0.0.1', resolve); });
+  const port = (socket.address() as { port: number }).port;
+  await new Promise<void>(resolve => socket.close(() => resolve()));
+  const server = 'http://127.0.0.1:' + port;
+  const password = randomBytes(32).toString('hex');
+  environment.env.OPENCODE_PASSWORD = password;
+  environment.env.OPENCODE_USERNAME = 'opencode';
+  const authorization = 'Basic ' + Buffer.from('opencode:' + password).toString('base64');
+  const child = spawn(environment.binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], {
+    cwd: environment.cwd, env: environment.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let failed = false;
+  let bytes = 0;
+  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  const terminate = () => { if (child.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch {} } };
+  const consume = (data: Buffer) => { bytes += data.length; if (bytes > maximumProcessBytes) { failed = true; terminate(); } };
+  child.stdout.on('data', consume); child.stderr.on('data', consume);
+  child.once('error', () => { failed = true; });
+  const remaining = environment.deadline - Date.now();
+  const timeout = setTimeout(terminate, Math.max(1, remaining));
+  environment.signal?.addEventListener('abort', terminate, { once: true });
+  try {
+    while (true) {
+      if (environment.signal?.aborted) throw cancelled();
+      if (Date.now() >= environment.deadline) throw timedOut();
+      if (failed || child.exitCode !== null || child.signalCode !== null) throw processFailure();
+      const response = await fetch(server + '/openapi.json', { headers: { Authorization: authorization }, signal: AbortSignal.timeout(Math.min(500, environment.deadline - Date.now())) }).catch(() => undefined);
+      if (response?.ok) { await response.body?.cancel(); break; }
+      await response?.body?.cancel();
+      await delay(20, undefined, { signal: environment.signal });
+    }
+    return await work(server);
+  } catch (error) {
+    if (environment.signal?.aborted) throw cancelled();
+    if (Date.now() >= environment.deadline) throw timedOut();
+    throw error;
+  } finally {
+    clearTimeout(timeout); environment.signal?.removeEventListener('abort', terminate);
+    terminate(); await closed;
+  }
 }
 
 function verifyConfig(output: Buffer, configPath: string, configDirectory: string) {
@@ -321,7 +371,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
           OPENCODE_DISABLE_AUTOUPDATE: 'true',
         },
       };
-      verifyConfig(await runStandalone(['api', '--standalone', 'config.get'], environment), configPath, configDirectory);
+      if (!bridge) verifyConfig(await runStandalone(['api', '--standalone', 'config.get'], environment), configPath, configDirectory);
       let receiptCount = 0;
       const onTool = (workspace || bridge) && (async (line: string) => {
         if (!line.trim() || receiptCount >= 80) return;
@@ -349,10 +399,30 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
         receiptCount++;
         await workspace.onTool({ kind: 'tool', tool: part.tool, path: path && paths.includes(path) ? path : undefined, status: state.status });
       });
-      const output = await runStandalone([
-        'run', '--standalone', '--format', 'json', '--model', model, '--agent', 'build',
+      const run = (connection: string[]) => runStandalone([
+        'run', ...connection, '--format', 'json', '--model', model, '--agent', 'build',
         '--title', workspace ? 'Skill optimization' : bridge ? 'Platform agent task' : 'Evaluation case',
       ], environment, input.prompt, onTool);
+      const output = bridge ? await withNativeServer(environment, async server => {
+        const connection = ['--server', server];
+        verifyConfig(await runStandalone(['api', ...connection, 'config.get'], environment), configPath, configDirectory);
+        while (true) {
+          const catalog = JSON.parse((await runStandalone(['api', ...connection, 'mcp.list'], environment)).toString('utf8'));
+          const entry = catalog.data?.find((item: { name: string }) => item.name === 'platform');
+          if (entry?.status?.status === 'connected') break;
+          if (entry?.status?.status === 'failed' || entry?.status?.status === 'disabled' || entry?.status?.status === 'needs_auth')
+            throw runtimeError('AGENT_RUNTIME_TOOLS_UNAVAILABLE', 'unavailable', '平台工具尚未就绪。', true);
+          await delay(20, undefined, { signal: environment.signal });
+        }
+        await runStandalone(['api', ...connection, 'experimental.mcp.connect', '--param', 'server=platform'], environment);
+        // The native registry coalesces MCP discovery notifications for 100 ms.
+        // A connection acknowledgement alone does not mean its tools were materialized.
+        await delay(Math.min(150, Math.max(0, environment.deadline - Date.now())), undefined, { signal: environment.signal });
+        await runStandalone(['api', ...connection, 'agent.get', '--param', 'agentID=build'], environment);
+        options.logger?.log('info', 'Agent tools initialized', { requestId: context.requestId, module: 'agent-runtime', instanceId: options.instanceId ?? 'opencode' },
+          { operation: 'agent.tools.ready', toolCount: bridge.tools.length });
+        return run(connection);
+      }) : await run(['--standalone']);
       const result = assistantResult(output, !!workspace || !!bridge);
       const files: Record<string, string> = Object.create(null);
       if (workspace) {

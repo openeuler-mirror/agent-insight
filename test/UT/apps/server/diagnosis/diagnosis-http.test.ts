@@ -131,9 +131,10 @@ test('diagnosis execution REST returns one filtered page and total with authoriz
   const { createDiagnosisExecutionQueries } = await import('../../../../../packages/core/diagnosis/application/diagnosis-execution-queries');
   const owner = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'r' };
   let reads = 0; const queries: unknown[] = [];
-  const service = createDiagnosisExecutionQueries({ async reviewedExecutions(context) {
-    assert.equal(context.principalId, 'owner'); reads++; return ['reviewed'];
-  }, browser: { async listExecutions(context, query) { assert.equal(context.principalId, 'owner'); queries.push(query); return { items: [] }; },
+  const service = createDiagnosisExecutionQueries({ records: {
+    async executionIndexBatch(context) { assert.equal(context.principalId,'owner'); reads++; return {from:'1',to:'1',revision:'1',entries:[]}; },
+    async acknowledgeExecutionIndex() { throw new Error('Unexpected index write'); },
+  }, async analyzerKeys() { return ['fixture']; }, browser: { executionSets:{async append(){throw new Error('Unexpected append');}}, async listExecutions(context, query) { assert.equal(context.principalId, 'owner'); queries.push(query); return { items: [] }; },
     async getTraceListStatistics(_context, query) { queries.push(query); return { total: 700, failedCount: 0, avgLatencyMs: 0, toolErrorRate: 0 }; } } });
   const authorize = createProjectAccess(createBootstrapAccess({ projectId: 'p', token: 'diagnosis-pagination-token', principalId: 'owner' }));
   const controller = createDiagnosisExecutionController(service, authorize);
@@ -147,8 +148,8 @@ test('diagnosis execution REST returns one filtered page and total with authoriz
   const response = await fetch(path + '?diagnosis=unreviewed&page=2&limit=10&agentName=agent&scope=subagent', { headers: { Authorization: 'Bearer diagnosis-pagination-token' } });
   assert.equal(response.status, 200); assert.deepEqual(await response.json(), { items: [], total: 700 }); assert.equal(reads, 1);
   assert.equal(queries.length, 2); assert.deepEqual(queries[0], queries[1]);
-  const query = queries[0] as { page: number; limit: number; excludeExecutionIds: string[]; scope: string };
-  assert.equal(query.page, 2); assert.equal(query.limit, 10); assert.equal(query.scope, 'subagent'); assert.deepEqual(query.excludeExecutionIds, ['reviewed']);
+  const query = queries[0] as { page: number; limit: number; excludeExecutionIds?: string[]; excludeExecutionSets: {keys:string[];revision:string}; scope: string };
+  assert.equal(query.page, 2); assert.equal(query.limit, 10); assert.equal(query.scope, 'subagent'); assert.equal(query.excludeExecutionIds,undefined); assert.equal(query.excludeExecutionSets.revision,'1'); assert.equal(query.excludeExecutionSets.keys.length,1);
   assert.equal((await fetch(path)).status, 401); assert.equal(reads, 1);
   for (const query of ['diagnosis=invalid', 'limit=0', 'page=0', 'page=2&cursor=bad']) {
     assert.equal((await fetch(path + '?' + query, { headers: { Authorization: 'Bearer diagnosis-pagination-token' } })).status, 400);
