@@ -654,7 +654,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
                 <div style={{ padding: '12px 16px', flex: 1, fontSize: 12.5, color: 'var(--foreground-secondary)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
                     <span style={{ color: 'var(--foreground-muted)' }}>
-                      {t('evaluation.datasetWorkspace.caseList')}: <strong style={{ color: 'var(--foreground)' }}>{item.caseCount}</strong>
+                      {t(item.datasetKind === 'benchmark' ? 'evaluation.datasetParity.benchmarkCase' : 'evaluation.datasetWorkspace.caseList')}: <strong style={{ color: 'var(--foreground)' }}>{item.caseCount}</strong>
                     </span>
                     <span style={{ color: 'var(--foreground-muted)', whiteSpace: 'nowrap' }}>{evalHint}</span>
                   </div>

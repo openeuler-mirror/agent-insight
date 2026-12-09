@@ -1,38 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { SkillReference } from '../../optimization/interfaces/skill-optimization-service';
-import type { DatasetService } from '../interfaces/dataset-service';
-import type { ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords } from './evaluation-task-records';
+import type { ClaimedEvaluationTask, EvaluationTaskRecord } from '../interfaces/internal/evaluation-task-records';
 import type { SpecializedEvaluationService, StaticEvaluationRecord, TriggerCaseDraft, TriggerEvaluationRun, TriggerRunCommand, TriggerSet } from '../interfaces/specialized-evaluation-service';
-import type { WorkbenchEvaluationService } from '../interfaces/workbench-evaluation-service';
-import type { StaticRecord, WorkbenchQualityRecords } from './workbench-quality-records';
+import type { StaticRecord } from '../interfaces/internal/workbench-quality-records';
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
-import { invalid, modelResultJson, type EvaluationTextModel } from './skill-evaluation-model';
-
-export type EvaluationSkillReader = (context: CallContext, name: string, version?: number) =>
-  Promise<{ content: string; skill: SkillReference }>;
-export interface TriggerSetRepository {
-  previous(context: WorkspaceContext, skillId: string, key: string, fingerprint: string): Promise<TriggerSet | undefined>;
-  list(context: WorkspaceContext, skillId: string): Promise<TriggerSet[]>;
-  get(context: WorkspaceContext, skillId: string, id: string): Promise<TriggerSet | undefined>;
-  save(context: WorkspaceContext, skillId: string, key: string, fingerprint: string, make: (version: number, latest?: TriggerSet) => TriggerSet,
-    replaceId?: string): Promise<TriggerSet>;
-  remove(context: WorkspaceContext, skillId: string): Promise<void>;
-}
-interface TriggerActivity {
-  selectConfiguration(context: WorkspaceContext, requested?: string): Promise<string>;
-  detect(context: WorkspaceContext, input: { configId: string; name: string; description: string; query: string; timeoutMs: number }): Promise<boolean>;
-}
-interface Dependencies {
-  readSkill: EvaluationSkillReader;
-  qualityRecords: Pick<WorkbenchQualityRecords, 'list'>;
-  runStatic: WorkbenchEvaluationService['runStaticEvaluation'];
-  triggerSets: TriggerSetRepository;
-  taskRecords: EvaluationTaskRecords;
-  model: EvaluationTextModel;
-  triggerActivity: TriggerActivity;
-  datasets: Pick<DatasetService, 'create'>;
-}
+import { invalid, modelResultJson } from './skill-evaluation-model';
+import type { EvaluationTextModel } from '../interfaces/internal/skill-evaluation-model';
+import type { SpecializedEvaluationDependencies } from '../interfaces/internal/specialized-evaluation';
 interface FrozenTriggerRun {
   command: TriggerRunCommand;
   skillName: string;
@@ -109,7 +84,7 @@ function runView(task: EvaluationTaskRecord): TriggerEvaluationRun {
   };
 }
 
-export function createSpecializedEvaluation({ readSkill, qualityRecords, runStatic, triggerSets, taskRecords, model, triggerActivity, datasets }: Dependencies) {
+export function createSpecializedEvaluation({ readSkill, qualityRecords, runStatic, triggerSets, taskRecords, model, triggerActivity, datasets }: SpecializedEvaluationDependencies) {
   function store(context: WorkspaceContext, skillId: string, input: {
     source: TriggerSet['versionSource']; key: string; fingerprint: string; items: TriggerSet['items']; replaceId?: string;
     description?: string; note?: string;

@@ -3,20 +3,8 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { CustomEvaluatorService, EvaluationSkillReference } from '../interfaces/custom-evaluator-service';
 import type { TrajectoryCustomEvaluation } from '../interfaces/trajectory-evaluation-service';
 import { trajectoryError } from '../validation/trajectory-evaluation-input';
-import type { TrajectoryJudge, TrajectoryJudgementInput } from './trajectory-judge';
-
-export interface PinnedTrajectoryEvaluator {
-  id: string;
-  name: string;
-  version: string;
-  systemPrompt: string;
-  userPrompt?: string;
-  model?: string;
-  criteria?: readonly { readonly label: string; readonly note?: string }[];
-  skills?: readonly { readonly name: string; readonly rubric: string }[];
-}
-
-export type ResolveTrajectoryEvaluator = (context: WorkspaceContext, id: string) => Promise<PinnedTrajectoryEvaluator>;
+import type { TrajectoryJudge, TrajectoryJudgementInput } from '../interfaces/internal/trajectory-judge';
+import type { ResolveTrajectoryEvaluator, PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
 
 export function unavailableTrajectoryEvaluator() {
   return trajectoryError('TRAJECTORY_EVALUATOR_UNAVAILABLE', 'unsupported-operation', '请选择已发布且有权访问的模型评估器。');
@@ -26,11 +14,12 @@ export function createTrajectoryCustomEvaluatorResolver(
   catalogue: Pick<CustomEvaluatorService, 'versions' | 'readSavedSkill'>,
   readLibrarySkill: (context: WorkspaceContext, reference: Extract<EvaluationSkillReference, { kind: 'library' }>) => Promise<string>,
 ): ResolveTrajectoryEvaluator {
-  return async (context, id) => {
+  return async (context, id, version) => {
     try {
-      const { selected, publishedVersion } = await catalogue.versions(context, id);
+      const { selected, publishedVersion } = await catalogue.versions(context, id, version);
       const evaluator = selected.evaluator;
-      if (publishedVersion !== selected.version || evaluator.status !== 'ready' || evaluator.evaluatorType !== 'LLM') {
+      if ((version === undefined ? publishedVersion !== selected.version : !publishedVersion || selected.version > publishedVersion) ||
+          evaluator.status !== 'ready' || evaluator.evaluatorType !== 'LLM') {
         throw unavailableTrajectoryEvaluator();
       }
       const { systemPrompt, userPrompt, model, skills } = evaluator.llmConfig;

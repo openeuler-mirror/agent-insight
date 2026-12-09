@@ -83,13 +83,14 @@ function matchesSearch(row: SpanRow, term: string) {
     payload.calls, payload.reasoning, payload.prompt].some(item => spanPayloadText(item).toLowerCase().includes(term));
 }
 
-export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, projectId, initialSpanId, spanHref, evidence, traceLatencyMs,
+export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, projectId, initialSpanId, spanHref, evidence, traceLatencyMs, summaryTokens,
   revision, loadSpanPage, spanPageLoading, spanPageError, recoveryScopes = noRecoveryScopes, recoveryArchiveComplete = false, onAgentFocus }: {
   index: SpanIndex;
   fullIndex: SpanIndex;
   projectId: string;
   initialSpanId?: string;
   traceLatencyMs?: number | null;
+  summaryTokens?: number;
   spanHref(id: string): string;
   evidence?: ReactNode;
   revision?: string;
@@ -173,6 +174,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
     return summary ? [[row.span.spanId, summary] as const] : [];
   })), [index, t, localeTag]);
   const totals = useMemo(() => traceUsage(index.items.map(row => row.span), index.byId.get(index.rootId ?? '')?.span), [index]);
+  const totalTokens = summaryTokens ?? totals.total;
   const activeTerm = query.trim().toLowerCase();
   const criteria = Boolean(kinds.length || minDuration || minTokens || slowOnly || errorsOnly);
   const filtered = useMemo(() => {
@@ -317,7 +319,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
         hint={t('traceTree.filterType') + ' ' + typeOptions[value].label}
         onClick={() => toggleKind(value)} />)}
       <Sep />
-      <StatChip label="TOKENS" value={compactTokens(totals.total) || '—'} hint={totals.total?.toLocaleString(localeTag)} />
+      <StatChip label="TOKENS" value={compactTokens(totalTokens) || '—'} hint={totalTokens?.toLocaleString(localeTag)} />
       {criteria && <Button variant="ghost" size="sm" className="ml-auto h-6 text-xs" onClick={resetFilters}>
         <X className="size-3" aria-hidden />{t('traceTree.resetFilter')}
       </Button>}
@@ -416,7 +418,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
             const highlight = activeTerm && matched.has(row.id);
             const activeMatch = row.id === activeMatchId;
             const visual = SPAN_KIND_CLASSES[traceSpanVisualKind(item.span)];
-            const tokens = agent && row.id === index.rootId ? totals.total : item.tokens;
+            const tokens = agent && row.id === index.rootId ? totalTokens : item.tokens;
             return <li key={row.id} role="treeitem" data-span-key={row.id} id={'trace-span-' + row.id} tabIndex={0} title={name}
               aria-selected={isSelected} aria-level={row.depth + 1} aria-expanded={nested ? !!filtered || expanded(row.id) : undefined}
               onClick={() => select(row.id)} onKeyDown={event => {

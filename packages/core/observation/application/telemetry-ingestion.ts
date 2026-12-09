@@ -1,6 +1,6 @@
 import { projectFrameworkLogSpans } from '../adapters/framework-otlp-logs';
-import { claudeContextOtlpEvent, type ClaudeLogTrace, type ObservationFrameworkService } from '../interfaces/observation-framework-service';
-import type { ReportedCollaborationsService } from '../interfaces/observation-relationships-service';
+import { claudeContextOtlpEvent, type ClaudeLogTrace } from '../interfaces/observation-framework-service';
+import type { TelemetryIngestionOptions } from '../interfaces/internal/telemetry-ingestion';
 import { observationError } from '../validation/observation-errors';
 import { parseFrameworkSupplement } from '../validation/observation-framework-input';
 import { parseObservedLogs, parseObservedMetrics, parseOtlpTelemetryEnvelope } from '../validation/observation-telemetry-input';
@@ -47,10 +47,7 @@ function decodeTelemetry(input: OtlpIngestionRequest) {
 }
 
 export function createTelemetryIngestion(traces: OtlpTraceIntake, archive: ObservationTelemetryService,
-  frameworkTraces?: NormalizedTraceIntake, options: {
-    framework?: Pick<ObservationFrameworkService, 'supplementClaudeContext' | 'bindClaudeLogTrace'>;
-    collaborations?: Pick<ReportedCollaborationsService, 'recordCollaboration' | 'bindCollaboration'>;
-  } = {}): TelemetryIngestionService {
+  frameworkTraces?: NormalizedTraceIntake, options: TelemetryIngestionOptions = {}): TelemetryIngestionService {
   const { framework, collaborations } = options;
   return {
     async ingestOtlp(context, input) {

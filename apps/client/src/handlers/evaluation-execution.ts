@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
-  deviceEvaluationKind, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
-  type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult,
+  deviceEvaluationKind, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion,
+  type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import type { DeviceCommandHandler } from '../bootstrap/device-command-worker';
@@ -13,13 +13,14 @@ const maximumJsonOutputBytes = 512 * 1024;
 
 type EvaluationTrace = ReturnType<typeof encodeOpenCodeRun>;
 interface EvaluationRuntime {
-  execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<{ text: string; trace: EvaluationTrace }>;
+  execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<{ text: string; trace: EvaluationTrace } | { nativeTrace: NativeEvaluationTrace }>;
 }
 
-function validateEvaluationCommand(value: DeviceSocketCommand): DeviceEvaluationCommand {
+function validateEvaluationCommand(value: DeviceSocketCommand, version: string): DeviceEvaluationCommand {
   const command = value as DeviceEvaluationCommand;
   const input = command?.input;
-  if (!input || command.type !== deviceEvaluationKind || command.version !== '1' ||
+  if (!input || command.type !== deviceEvaluationKind || command.version !== version ||
+      (version === nativeDeviceEvaluationVersion ? !isNativeEvaluationAgent(input.runtime) : input.runtime !== undefined) ||
       typeof input.runId !== 'string' || !idPattern.test(input.runId) || command.correlationId !== input.runId ||
       typeof input.caseId !== 'string' || !input.caseId || input.caseId.length > 128 ||
       typeof input.traceId !== 'string' || !/^[a-f0-9]{32}$/.test(input.traceId) || /^0+$/.test(input.traceId) ||
@@ -28,7 +29,7 @@ function validateEvaluationCommand(value: DeviceSocketCommand): DeviceEvaluation
       Buffer.byteLength(input.prompt) > 24 * 1024 || !Number.isSafeInteger(input.timeoutMs) ||
       input.timeoutMs < 1 || input.timeoutMs > 300_000 ||
       (input.model !== undefined && (typeof input.model !== 'string' || input.model.length > 256 ||
-        !/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/.test(input.model)))) {
+        !(input.runtime?.platform === 'openjiuwen' ? /^[^\x00-\x1f\x7f]+$/ : /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/).test(input.model)))) {
     throw new Error('DEVICE_COMMAND_INVALID');
   }
   return command;
@@ -66,7 +67,9 @@ export function createEvaluationHandler(runtime: EvaluationRuntime, identity: { 
     const { input, messageId, attempt } = command;
     const requestId = randomUUID();
     try {
-      const { text, trace } = await runtime.execute(input, signal);
+      const execution = await runtime.execute(input, signal);
+      if ('nativeTrace' in execution) return { messageId, attempt, outcome: 'processed', nativeTrace: execution.nativeTrace };
+      const { text, trace } = execution;
       if (!text.trim() || Buffer.byteLength(JSON.stringify(text)) > maximumJsonOutputBytes) {
         throw new ApplicationError({ code: 'DEVICE_EVALUATION_OUTPUT_INVALID', category: 'invalid-content',
           safeMessage: '设备执行结果为空或超出大小限制。', retryable: false });
@@ -92,13 +95,13 @@ export function failedEvaluationCommand(command: Pick<DeviceEvaluationCommand, '
   } };
 }
 
-export function createEvaluationCommandHandler(runtime: EvaluationRuntime, identity: { clientId: string }): DeviceCommandHandler {
+export function createEvaluationCommandHandler(runtime: EvaluationRuntime, identity: { clientId: string }, version = '1'): DeviceCommandHandler {
   const execute = createEvaluationHandler(runtime, identity);
   return {
-    capability: { type: deviceEvaluationKind, version: '1' },
+    capability: { type: deviceEvaluationKind, version },
     async execute(command, signal) {
       let validated: DeviceEvaluationCommand;
-      try { validated = validateEvaluationCommand(command); } catch {
+      try { validated = validateEvaluationCommand(command, version); } catch {
         return failedEvaluationCommand(command, 'DEVICE_COMMAND_INVALID', '设备收到无效的评测任务。');
       }
       return execute(validated, signal);

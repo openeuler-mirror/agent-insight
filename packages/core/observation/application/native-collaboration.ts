@@ -1,5 +1,6 @@
 import type { CollaborationEvent, CollaborationNode, CollaborationPage } from '../interfaces/observation-relationships-service';
 import type { ObservationSpan, ObservationTraceDetail } from '../interfaces/trace-service';
+import type { RelatedLogTrace } from '../interfaces/internal/native-collaboration';
 
 type Data = Record<string, unknown>;
 type NativeCall = { name: string; targets: Set<string>; failed: boolean; span: ObservationSpan; index: number };
@@ -78,11 +79,6 @@ function readCalls(span: ObservationSpan, openCode: boolean): NativeCall[] {
     calls.set(key, call);
   }
   return [...calls.values()];
-}
-
-export interface RelatedLogTrace {
-  readonly direction: 'parent' | 'child';
-  readonly trace: Pick<ObservationTraceDetail, 'traceId' | 'rootSpanId' | 'name' | 'spans'>;
 }
 
 export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: number, limit: number,

@@ -1,37 +1,14 @@
+import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
-import type { ObservationService, ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { EvaluatorRef } from '../interfaces/evaluation-service';
 import { experimentError } from '../validation/experiment-input';
-import type { CaseResult, ExperimentCase, FrozenExperimentPlan, ScoreExperimentCase } from '../interfaces/experiment-service';
-import type { ExperimentWatchService } from '../interfaces/experiment-watch-service';
-import { evaluateNativeTrajectory, taskCompletion, trajectoryQuality, type TrajectoryJudge, type TrajectoryJudgementInput } from './trajectory-judge';
+import type { CaseResult, ExperimentCase } from '../interfaces/experiment-service';
+import { evaluateNativeTrajectory, taskCompletion, trajectoryQuality } from './trajectory-judge';
+import type { TrajectoryJudgementInput } from '../interfaces/internal/trajectory-judge';
 import { summarizeTrajectoryEvidence } from './trajectory-native';
-
-export interface ExperimentWatchClaim {
-  readonly id: string;
-  readonly ownerId: string;
-  readonly token: string;
-  readonly enabledAt: string;
-  readonly cursor: string;
-  readonly plan: FrozenExperimentPlan;
-}
-
-interface WatchAddition {
-  readonly selection: ScoreExperimentCase;
-  readonly item: ExperimentCase;
-  readonly results: readonly CaseResult[];
-}
-
-export interface ExperimentWatchRecords extends ExperimentWatchService {
-  claim(context: WorkspaceContext, leaseMs: number): Promise<ExperimentWatchClaim | undefined>;
-  renew(context: WorkspaceContext, watch: ExperimentWatchClaim, leaseMs: number): Promise<boolean>;
-  add(context: WorkspaceContext, watch: ExperimentWatchClaim, addition: WatchAddition): Promise<boolean>;
-  advance(context: WorkspaceContext, watch: ExperimentWatchClaim, cursor: string): Promise<void>;
-}
+import type { ExperimentWatchDependencies, ScoreExperimentWatchCase, ExperimentWatchClaim } from '../interfaces/internal/experiment-watch';
 
 export function validateExperimentWatchEvaluators(evaluators: readonly EvaluatorRef[]) {
   if (!evaluators.length || evaluators.some(ref => ref.version !== '1.0.0' ||
@@ -40,28 +17,11 @@ export function validateExperimentWatchEvaluators(evaluators: readonly Evaluator
   }
 }
 
-interface Dependencies {
-  readonly records: ExperimentWatchRecords;
-  readonly observation: Pick<ObservationService, 'freeze'> & {
-    listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: boolean }):
-      Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
-  };
-  readonly projection: ObservationExecutionProjection;
-  readonly readFrozenSpans: (context: WorkspaceContext, artifact: ArtifactRef, traceId: string) => Promise<readonly ObservationSpan[]>;
-  readonly judge: TrajectoryJudge;
-  readonly reporter: ErrorReporter;
-  readonly leaseMs: number;
-}
-
-export type ScoreExperimentWatchCase = (
-  context: WorkspaceContext, evaluators: readonly EvaluatorRef[], item: ExperimentCase,
-) => Promise<CaseResult[]>;
-
 function hasOutput(value: ObservationSpan['attributes'][string] | undefined): value is NonNullable<ObservationSpan['attributes'][string]> {
   return value != null && (typeof value !== 'string' || !!value.trim());
 }
 
-function outputSpan(trace: Pick<ObservationTraceDetail, 'spans' | 'rootSpanId'>) {
+export function outputSpan(trace: Pick<ObservationTraceDetail, 'spans' | 'rootSpanId'>) {
   const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
   if (!root || root.parentSpanId) return;
   const rootOutput = [root.attributes.finalResult, root.attributes.output, root.attributes['output.value']].find(hasOutput);
@@ -76,7 +36,7 @@ function outputSpan(trace: Pick<ObservationTraceDetail, 'spans' | 'rootSpanId'>)
   }
 }
 
-export function createExperimentWatch({ records, observation, projection, readFrozenSpans, judge, reporter, leaseMs }: Dependencies) {
+export function createExperimentWatch({ records, observation, projection, readFrozenSpans, judge, reporter, leaseMs }: ExperimentWatchDependencies) {
   async function score(context: WorkspaceContext, refs: readonly EvaluatorRef[], item: ExperimentCase,
     source: TrajectoryJudgementInput): Promise<CaseResult[]> {
     validateExperimentWatchEvaluators(refs);
@@ -112,7 +72,8 @@ export function createExperimentWatch({ records, observation, projection, readFr
     for (const trace of page.items) {
       context.signal?.throwIfAborted();
       if (seen.has(trace.traceId) || trace.startedAt <= claim.enabledAt || trace.status !== 'success' || trace.indexing) continue;
-      if (projection.summarize(trace).find(row => !row.isSubagent)?.agentName !== plan.watch.agentName) continue;
+      const root = projection.summarize(trace).find(row => !row.isSubagent);
+      if (!root || !matchesExperimentTraceAgent(plan.watch, root.agentName, root.framework, root.platform)) continue;
       if (!outputSpan(trace)) continue;
       const frozen = await observation.freeze(context, trace.traceId, { revision: trace.revision },
         'experiment-watch:' + claim.id + ':' + trace.revision).catch(error => {

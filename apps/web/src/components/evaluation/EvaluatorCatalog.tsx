@@ -41,7 +41,7 @@ function evaluatorFilters(item: EvaluatorDescriptor): Filters {
   const target = metadata?.target ?? (item.required.includes('trajectory') ? 'trajectory' : 'result');
   const referenceRequired = item.required.includes('reference');
   return {
-    type: metadata ? [metadata.type] : [],
+    type: item.benchmarkDataset ? ['code'] : metadata ? [metadata.type] : [],
     target: [target],
     objective: metadata ? [...metadata.objectives] : [],
     tags: [
@@ -151,7 +151,7 @@ export function EvaluatorCatalog({ projectId, refreshVersion = 0 }: { projectId:
     const request = new AbortController();
     setPage(1);
     if (list.current) list.current.scrollTop = 0;
-    api.listEvaluators(projectId, request.signal).then(
+    api.listEvaluators(projectId, request.signal, true).then(
       response => { if (!request.signal.aborted) setResult({ projectId, items: response.items }); },
       error => { if (!request.signal.aborted) setResult({ projectId, error }); },
     );
@@ -175,12 +175,16 @@ export function EvaluatorCatalog({ projectId, refreshVersion = 0 }: { projectId:
     </div>
   );
   const localized = evaluatorLabels(t);
+  const evaluatorName = (item: EvaluatorDescriptor) => item.benchmarkDataset
+    ? t('evaluation.experimentDataset.evaluatorName', { name: item.benchmarkDataset.name }) : localized[item.key]?.name ?? item.key;
+  const evaluatorDescription = (item: EvaluatorDescriptor) => item.benchmarkDataset
+    ? t('evaluation.experimentDataset.evaluatorDescription') : localized[item.key]?.description;
   const search = query.trim().toLocaleLowerCase();
   const facets = result.items.map(item => ({ item, filters: evaluatorFilters(item) }));
   const visible = facets.filter(({ item, filters }) => {
     const metadata = metadataFor(item);
-    const description = localized[item.key]?.description;
-    const words = [item.key, localized[item.key]?.name, description, ...(metadata?.metrics ?? []),
+    const description = evaluatorDescription(item);
+    const words = [item.key, evaluatorName(item), description, ...(metadata?.metrics ?? []),
       ...filters.objective.map(objective => filterLabel(t, 'objective', objective))];
     return groups.every(group => selected[group].length === 0 || (group === 'tags'
       ? selected[group].every(value => filters[group].includes(value))
@@ -217,16 +221,16 @@ export function EvaluatorCatalog({ projectId, refreshVersion = 0 }: { projectId:
           onChange={event => { setQuery(event.target.value); goToPage(1); }} />
         {visible.length ? <ul className={styles.cards}>
           {visible.slice((current - 1) * EVALUATORS_PER_PAGE, current * EVALUATORS_PER_PAGE).map(({ item }) => <PresetCard
-            key={item.key + '@' + item.version} entry={item} name={localized[item.key]?.name ?? item.key}
-            description={localized[item.key]?.description} model={activeModel} open={() => setInspected(item)} t={t} />)}
+            key={item.key + '@' + item.version} entry={item} name={evaluatorName(item)}
+            description={evaluatorDescription(item)} model={activeModel} open={() => setInspected(item)} t={t} />)}
         </ul> : <EmptyState title={t(result.items.length ? 'evaluation.evaluatorLibrary.noMatches' : 'evaluation.evaluatorCatalog.noEvaluatorsAreRegistered')} />}
       </div>
       <EvaluatorPagination total={visible.length} page={current} setPage={goToPage} className={styles.pagination} />
     </section>
-    {inspected && <PresetEvaluatorModal item={inspected} name={localized[inspected.key]?.name ?? inspected.key}
+    {inspected && <PresetEvaluatorModal item={inspected} name={evaluatorName(inspected)}
       versions={result.items.filter(item => item.key === inspected.key)}
       tags={evaluatorFilters(inspected).tags.filter(tag => inspectedMetadata || tag === 'benchmark' || tag === 'reference')
         .map(tag => filterLabel(t, 'tags', tag))}
-      description={localized[inspected.key]?.description} onVersionChange={setInspected} onClose={() => setInspected(undefined)} />}
+      description={evaluatorDescription(inspected)} onVersionChange={setInspected} onClose={() => setInspected(undefined)} />}
   </div>;
 }

@@ -11,8 +11,8 @@ interface MenuChoice {
 
 const optionSelector = 'button[role="menuitemradio"]';
 
-export function MenuSelect({ title, value, choices, change, active = false }: {
-  title: string; value: string; choices: readonly MenuChoice[]; change(value: string): void; active?: boolean;
+export function MenuSelect({ title, value, choices, change, active = false, disabled = false }: {
+  title: string; value: string; choices: readonly MenuChoice[]; change(value: string): void; active?: boolean; disabled?: boolean;
 }) {
   const menuId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -101,7 +101,7 @@ export function MenuSelect({ title, value, choices, change, active = false }: {
   }
 
   return <>
-    <button ref={trigger} type="button" aria-label={title} aria-haspopup="menu" aria-expanded={open}
+    <button ref={trigger} type="button" disabled={disabled} aria-label={title} aria-haspopup="menu" aria-expanded={open}
       aria-controls={menuId} popoverTarget={menuId} onClick={event => { focusOnOpen.current = event.detail === 0 ? 'first' : 'menu'; }}
       onKeyDown={event => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -110,7 +110,7 @@ export function MenuSelect({ title, value, choices, change, active = false }: {
         menu.current?.showPopover();
       }}
       className={cn('inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
         active ? 'border-primary-border bg-primary-subtle text-primary' : 'border-border bg-card text-foreground hover:bg-background-secondary')}>
       <span className={cn('font-medium', !active && 'text-foreground-muted')}>{title}</span>
       <span className="max-w-56 truncate">{choices.find(choice => choice.value === value)?.label ?? value}</span>

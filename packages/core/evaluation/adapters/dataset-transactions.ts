@@ -9,7 +9,7 @@ import type {
   ReadSession, TransactionRunner, WriteSession,
 } from '../../foundation/storage/interfaces/transactional/session';
 import { datasetError } from '../validation/dataset-input';
-import type { DatasetPersistence, DatasetWrite } from '../application/datasets';
+import type { DatasetPersistence, DatasetWrite } from '../interfaces/internal/dataset-persistence';
 import type { DatasetCase, DatasetDraftSnapshot, DatasetField, DatasetSummary, DatasetVersion, ManualDatasetKind } from '../interfaces/dataset-service';
 
 interface Scope {

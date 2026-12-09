@@ -1,0 +1,85 @@
+import type { BenchmarkTarget } from './api/benchmark';
+import type { DeviceSelection, ExperimentAgent } from './api/evaluation-requests';
+import { experimentAgentKey, experimentAgentName, experimentHarness,
+  experimentTraceScope, type ExperimentTraceAgent } from '../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
+import { isEnterpriseEvaluationAgent } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+
+export { experimentAgentKey, experimentHarness };
+export type { ExperimentTraceAgent };
+
+export function experimentTraceFilters(agent: ExperimentTraceAgent) {
+  if (!agent.agentName) return {};
+  const { names, harnesses } = experimentTraceScope(agent);
+  return harnesses ? { agentNames: names, agentHarnesses: harnesses } : { agentName: agent.agentName };
+}
+
+export function experimentCandidateHarness(agent: ExperimentAgent) {
+  return experimentHarness(agent.platform ?? agent.targets[0]?.platform ?? agent.frameworks[0]);
+}
+
+export function isEnterpriseExperimentTarget(target: DeviceSelection) {
+  return experimentHarness(target.platform) === 'openjiuwen' && isEnterpriseEvaluationAgent(target.agent);
+}
+
+export function benchmarkAgentDisplayName(target: DeviceSelection & { agentLabel?: string }, agents: readonly ExperimentAgent[], enterpriseFallback: string) {
+  if (target.agentLabel) return target.agentLabel;
+  if (!isEnterpriseExperimentTarget(target)) return target.agent;
+  const label = agents.find(candidate => candidate.name === target.agent &&
+    candidate.targets.some(device => device.clientId === target.clientId && device.platform === target.platform &&
+      device.agent === target.agent))?.label?.trim();
+  return label && !isEnterpriseEvaluationAgent(label) ? label : enterpriseFallback;
+}
+
+interface AgentChoice {
+  id: string;
+  name: string;
+  harness: string;
+  label: string;
+  traceAgentName?: string;
+  count: number;
+  status: 'executable' | 'server' | 'historyOnly' | 'unavailable' | 'checking';
+  disabled: boolean;
+}
+
+export function experimentAgentChoices(
+  agents: readonly ExperimentAgent[] | undefined, requiresDatasetExecution: boolean, targets?: readonly BenchmarkTarget[],
+  serverOpenCode = false,
+): AgentChoice[] {
+  const candidates = new Map((agents ?? []).map(agent => [experimentAgentKey(experimentCandidateHarness(agent), agent.name), agent]));
+  const serverAgent = !requiresDatasetExecution && serverOpenCode ? experimentAgentKey('opencode', 'opencode') : undefined;
+  if (serverAgent && !candidates.has(serverAgent)) {
+    candidates.set(serverAgent, { name: 'opencode', label: 'OpenCode', platform: 'opencode', frameworks: ['opencode'],
+      executable: true, targets: [] });
+  }
+  const eligibleDevices = new Map<string, { name: string; harness: string; devices: Set<string> }>();
+  for (const target of targets ?? []) {
+    const harness = experimentHarness(target.platform);
+    for (const agent of target.agents) {
+      const name = experimentAgentName(harness, agent);
+      const key = experimentAgentKey(harness, name);
+      const eligible = eligibleDevices.get(key) ?? { name, harness, devices: new Set<string>() };
+      if (target.ready || target.canPrepare) eligible.devices.add(target.clientId);
+      eligibleDevices.set(key, eligible);
+    }
+  }
+  const ids = new Set(requiresDatasetExecution ? [...candidates.keys(), ...eligibleDevices.keys()] : candidates.keys());
+  return [...ids].map(id => {
+    const agent = candidates.get(id);
+    const eligible = eligibleDevices.get(id);
+    const harness = agent ? experimentCandidateHarness(agent) : eligible!.harness;
+    const name = agent ? experimentAgentName(harness, agent.name) : eligible!.name;
+    const ordinaryCount = new Set(agent?.targets.filter(target => target.supportsGenericTrace).map(target => target.clientId)).size;
+    const count = requiresDatasetExecution ? eligible?.devices.size ?? 0 : ordinaryCount;
+    const hasHistory = agent?.hasHistory ?? (agent !== undefined && !agent.executable);
+    const status = count ? 'executable' : id === serverAgent ? 'server' : requiresDatasetExecution && !targets ? 'checking'
+      : hasHistory ? 'historyOnly' : 'unavailable';
+    return { id, name, harness, label: agent?.label || name, traceAgentName: agent?.traceAgentName, count, status,
+      disabled: requiresDatasetExecution ? !count : !count && !hasHistory && id !== serverAgent } satisfies AgentChoice;
+  }).sort((a, b) => a.name.localeCompare(b.name) || a.harness.localeCompare(b.harness));
+}
+
+export function matchExperimentAgent(choices: readonly AgentChoice[], name: string, harness?: string) {
+  if (harness !== undefined) return choices.find(item => item.id === experimentAgentKey(harness, name));
+  const matching = choices.filter(item => item.name === name);
+  return matching.length === 1 ? matching[0] : undefined;
+}

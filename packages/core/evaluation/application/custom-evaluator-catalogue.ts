@@ -1,30 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../foundation/storage/interfaces/artifacts/store';
 import type {
-  CustomEvaluator, CustomEvaluatorService, CustomEvaluatorVersion, EvaluatorSkillFile, EvaluatorSkillUpload,
+  CustomEvaluator, CustomEvaluatorService, EvaluatorSkillFile, EvaluatorSkillUpload,
 } from '../interfaces/custom-evaluator-service';
 import { customEvaluatorError, parseCustomEvaluatorCollection, parseCustomEvaluatorPublication } from '../validation/custom-evaluator-input';
-
-export interface EvaluatorVersions {
-  versions: CustomEvaluatorVersion[];
-  publishedVersion?: number;
-}
-
-export interface AssetRecord {
-  readonly digest: string;
-  readonly importToken: string;
-  readonly name: string;
-  readonly artifact: ArtifactRef;
-}
-
-export interface EvaluatorCatalogueRecords {
-  read(context: WorkspaceContext): Promise<{ revision: string; entries: [string, EvaluatorVersions][] }>;
-  compareAndSet(context: WorkspaceContext, revision: string, entries: readonly [string, EvaluatorVersions][]): Promise<string | undefined>;
-  asset(context: WorkspaceContext, kind: 'token' | 'digest', selector: string): Promise<AssetRecord | undefined>;
-  saveAsset(context: WorkspaceContext, record: AssetRecord): Promise<AssetRecord>;
-}
+import type { EvaluatorVersions, EvaluatorCatalogueRecords, AssetRecord } from '../interfaces/internal/custom-evaluator-catalogue';
 
 function scope(context: CallContext): WorkspaceContext {
   if (!('workspaceId' in context) || typeof context.workspaceId !== 'string') {

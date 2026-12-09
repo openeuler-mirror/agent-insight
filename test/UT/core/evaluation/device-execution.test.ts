@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createDeviceEvaluation } from '../../../../packages/core/evaluation/adapters/device-execution';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
-import { deviceEvaluationKind } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'request' };
 const deviceId = 'device-1';
@@ -31,7 +31,7 @@ const child = { ...root, spanId: childId, parentSpanId: rootId, name: 'invoke_ag
 const tool = { ...child, spanId: toolId, parentSpanId: childId, name: 'tool read' };
 const scope = (...spans: unknown[]) => ({ scopeSpans: [{ spans }] });
 
-function fixture() {
+function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true) {
   const stored = new Map<string, Buffer>();
   const archived: unknown[] = [];
   let delivery: Delivery = { messageId, state: 'received' };
@@ -45,7 +45,7 @@ function fixture() {
     return { id, projectId: context.projectId, revision: '1', digest: 'sha256:' + id, sizeBytes: bytes.length };
   };
   const commandInput = { runId: input.runId, caseId: input.caseId, prompt: input.prompt, timeoutMs: input.timeoutMs,
-    traceId, spanId: rootId, model: selection.model };
+    traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }) };
   const subject = createDeviceEvaluation({
     artifacts: {
       put: (_, body) => create(body),
@@ -60,6 +60,8 @@ function fixture() {
       async enqueue(_, target, command) {
         assert.equal(target, deviceId);
         assert.equal(command.messageId, messageId);
+        assert.equal(command.version, runtime ? '2' : '1');
+        assert.deepEqual(JSON.parse(stored.get(command.payload.id)!.toString()), commandInput);
         return { id: messageId };
       },
       async getReceipt() { return delivery; },
@@ -68,7 +70,7 @@ function fixture() {
         assert.equal(target, deviceId);
         assert.equal(commandId, messageId);
         const payload = await create((async function* () { yield Buffer.from(JSON.stringify(commandInput)); })());
-        return { messageId, attempt, correlationId: input.runId, type: deviceEvaluationKind, version: '1', payload };
+        return { messageId, attempt, correlationId: input.runId, type: deviceEvaluationKind, version: runtime ? '2' : '1', payload };
       },
       async acknowledge() { return { messageId, state: 'received' }; },
       async complete(_, target, commandId, result) {
@@ -100,9 +102,21 @@ function fixture() {
         return raw;
       },
     },
+    async validateTarget(_, runId, picked) {
+      assert.equal(runId, input.runId);
+      assert.deepEqual(picked, { ...selection, ...runtime });
+      return targetAvailable;
+    },
     traceOwner: async (_, runId) => {
       assert.equal(runId, input.runId);
       return 'experiment-owner';
+    },
+    async resolveNativeTrace(owner, reference, enterprise) {
+      assert.equal(owner.principalId, 'experiment-owner');
+      assert.equal(enterprise, true);
+      assert.equal(reference.sessionId, 'web_session');
+      assert.equal(reference.requestId, 'request-identifier');
+      return { traceId: 'c'.repeat(32), text: reference.text };
     },
   });
 
@@ -110,7 +124,12 @@ function fixture() {
     complete: (trace: unknown, deliveryAttempt = attempt) => subject.gateway.complete(device, deviceId, {
       messageId, attempt: deliveryAttempt, outcome: 'processed', trace,
     }),
-    execute: () => subject.executor.executeCase(context, input),
+    completeNative: (nativeTrace: NativeEvaluationTrace) => subject.gateway.complete(device, deviceId, {
+      messageId, attempt, outcome: 'processed', nativeTrace,
+    }),
+    execute: () => subject.executor.executeCase(context, {
+      ...input, deviceSelection: { ...selection, ...runtime },
+    }),
     archived,
   };
 }
@@ -131,6 +150,25 @@ test('keeps old single-span device results readable', async () => {
   const subject = fixture();
   await subject.complete({ resourceSpans: [scope(root)] });
   assert.equal((await subject.execute()).text, 'agent final answer');
+});
+
+test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its own Trace resolves', async () => {
+  const subject = fixture({ platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) });
+  const nativeTrace = { sessionId: 'web_session', text: 'real agent answer' };
+  await assert.rejects(subject.completeNative(nativeTrace), /设备提交的 Trace/);
+  assert.equal((await subject.completeNative({ ...nativeTrace, requestId: 'request-identifier' })).state, 'processed');
+  const executed = await subject.execute();
+  assert.equal(executed.traceId, 'c'.repeat(32));
+  assert.equal(executed.text, nativeTrace.text);
+  assert.deepEqual(subject.archived, []);
+});
+
+test('dispatches the chosen OpenCode Agent and rejects replay when the pinned target is unavailable', async () => {
+  const selected = { platform: 'opencode' as const, agent: 'build' };
+  const ready = fixture(selected);
+  await ready.complete({ resourceSpans: [scope(root)] });
+  assert.equal((await ready.execute()).traceId, traceId);
+  await assert.rejects(fixture(selected, false).execute(), /所选设备或 Agent 当前不可用于实验执行/);
 });
 
 test('rejects unrelated, disconnected, or malformed spans before archiving any bytes', async () => {

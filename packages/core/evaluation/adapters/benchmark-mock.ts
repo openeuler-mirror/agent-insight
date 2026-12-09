@@ -11,8 +11,9 @@ import type { EvaluationAsset } from '../interfaces/evaluation-service';
 
 import {
   benchmarkCaseSettled, benchmarkSha256 as sha256, canonicalBenchmarkJson as canonical,
-  createBenchmarkCallbackMock, type BenchmarkCallbackMockConfig,
+  createBenchmarkCallbackMock,
 } from './benchmark-callback-mock';
+import type { BenchmarkCallbackMockConfig } from '../interfaces/internal/benchmark-callback-mock';
 
 const idPrefix = 'benchmark-mock-';
 const datasetId = idPrefix + 'dataset';

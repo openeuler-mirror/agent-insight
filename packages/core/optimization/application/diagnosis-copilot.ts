@@ -1,30 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { SkillDraft, SkillFiles, SkillReference, DiagnosisPlanRequest, DiagnosisOptimizationRun,
-  DiagnosisOptimizationEvent, PlanItem } from '../interfaces/skill-optimization-service';
+import type { DiagnosisPlanRequest, DiagnosisOptimizationRun, PlanItem } from '../interfaces/skill-optimization-service';
 import { filesDigest, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
-import { recordedDiagnosisFindings, type OptimizationDiagnosis } from './skill-candidates';
-import { nativeOptimizationItemPrefix, nativeOptimizationSessionPrefix, type StoredOptimizationSession } from './skill-optimization-sessions';
+import type { DiagnosisCopilotOptions, DiagnosisPlanExecution, DiagnosisRunDraft, DiagnosisRunInput } from '../interfaces/internal/diagnosis-copilot';
+import type { StoredOptimizationSession } from '../interfaces/internal/skill-optimization-sessions';
+import { recordedDiagnosisFindings } from './skill-candidates';
+import { nativeOptimizationItemPrefix, nativeOptimizationSessionPrefix } from './skill-optimization-sessions';
 import { verifyDraftFiles } from './skill-draft-verification';
 
 export const diagnosisOptimizationKind = 'diagnosis-skill-optimization';
 export const pendingDiagnosisItems = (items: readonly PlanItem[]) => items.filter(item => item.status === 'pending' && item.route !== 'backlog');
-type WithoutSequence<T> = T extends { sequence: number } ? Omit<T, 'sequence'> : never;
-export type DiagnosisRunEvent = WithoutSequence<DiagnosisOptimizationEvent>;
-export type DiagnosisToolEvent = Extract<DiagnosisRunEvent, { kind: 'tool' }>;
-export type DiagnosisRunInput = { sessionId: string; planId: string; items: PlanItem[]; constraints?: string };
-export type DiagnosisRunDraft = SkillDraft & { verification: ReturnType<typeof verifyDraftFiles> };
 export const diagnosisRunActive = (state?: DiagnosisOptimizationRun['state']) => state === 'queued' || state === 'running';
 
 const conflict = (message: string) => skillWorkspaceError('DIAGNOSIS_OPTIMIZATION_CONFLICT', 'conflict', message);
 
-export function createDiagnosisCopilot<Workbench>(options: {
-  projectId: string;
-  workbenchIdPrefix: string;
-  diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
-  resolveVersion(context: CallContext, asset: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
-  insert(context: WorkspaceContext, session: StoredOptimizationSession, files: SkillFiles): Promise<Workbench>;
-}) {
+export function createDiagnosisCopilot<Workbench>(options: DiagnosisCopilotOptions<Workbench>) {
   return async (input: CallContext, request: DiagnosisPlanRequest) => {
     if (input.projectId !== options.projectId || !input.principalId ||
       ('workspaceId' in input && input.workspaceId !== options.projectId)) throw missing();
@@ -59,17 +49,7 @@ export function confirmedDiagnosisPlan(row: StoredOptimizationSession, expectedI
   return { sessionId: row.id, planId: row.plan.id, items, constraints: row.diagnosisSource.constraints };
 }
 
-export async function runDiagnosisPlan(options: {
-  context: WorkspaceContext;
-  row: StoredOptimizationSession;
-  input: DiagnosisRunInput;
-  original: SkillFiles;
-  instructions: string;
-  inspect(files: SkillFiles): { highIssueCount: number; redacted: ReadonlyMap<string, string> };
-  run(context: CallContext, input: { files: SkillFiles; prompt: string; writable: readonly string[];
-    onTool: (event: DiagnosisToolEvent) => Promise<void> }): Promise<{ files: SkillFiles; text: string }>;
-  append(event: DiagnosisRunEvent): Promise<void>;
-}): Promise<DiagnosisRunDraft> {
+export async function runDiagnosisPlan(options: DiagnosisPlanExecution): Promise<DiagnosisRunDraft> {
   const { context, row, input, original, inspect, append } = options;
   if (row.plan?.id !== input.planId || !row.diagnosisSource) throw missing();
   if (inspect(original).redacted.size) throw conflict('Remove embedded credentials from the Skill files before requesting AI optimization.');

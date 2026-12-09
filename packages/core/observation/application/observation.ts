@@ -7,17 +7,20 @@ import type { Logger } from '../../foundation/common/logging/logger';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../foundation/storage';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { NormalizedTraceIntake, ObservationService, ObservationSpan, ObservationTraceDetail, OtlpIntakeMetadata, OtlpTraceIntake, OtlpWireFormat, TraceEvidence, TraceSpanPageQuery, TraceStatus } from '../interfaces/trace-service';
-import { buildNativeCollaboration, type RelatedLogTrace } from './native-collaboration';
+import { buildNativeCollaboration } from './native-collaboration';
+import type { RelatedLogTrace } from '../interfaces/internal/native-collaboration';
 import { deepSeekHarnessSession, frameworkLogTraceId, structureClaudeSubagents } from '../adapters/framework-otlp-logs';
 import { frameworkCompletion } from './stored-framework-intake';
-import type { BatchRow, JiuwenStructure, ObservationOperations } from './storage-operations';
+import type { BatchRow, JiuwenStructure, ObservationOperations } from '../interfaces/internal/storage-operations';
 import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { projectJiuwenTeam } from '../adapters/jiuwen-otlp';
+import { normalizeJiuwenTrajectorySpan, projectJiuwenTeam } from '../adapters/jiuwen-otlp';
+import { normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
-import { traceRevision, type SummaryBasis } from './trace-revision';
+import { traceRevision } from './trace-revision';
+import type { PrepareIndexedSummary, SummaryBasis } from '../interfaces/internal/trace-summary-projection';
 import { logTimingPolicy, logTraceLatencyMs } from './log-trace-timing';
 import { presentDeepSeekLogTrace } from './deepseek-log-trace';
 import { presentConversationLogTrace } from './conversation-log-trace';
@@ -90,10 +93,11 @@ function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string 
   logStructure?: readonly ObservationSpan[], focus?: string) {
   const logged = presentDeepSeekLogTrace(rows, logStructure) ?? presentConversationLogTrace(rows, logStructure, focus);
   if (logged) return logged;
-  const team = projectJiuwenTeam(jiuwenStructure?.spans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
+  const teamSpans = jiuwenStructure?.spans.map(normalizeJiuwenTrajectorySpan);
+  const team = projectJiuwenTeam(teamSpans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
   if (!team) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId), added: 0 };
   const visible = new Map(rows.map(span => [span.spanId, team.apply(span)]));
-  const context = new Map([...team.synthetic, ...(jiuwenStructure?.spans ?? []).map(span => team.apply(span))].map(span => [span.spanId, span]));
+  const context = new Map([...team.synthetic, ...(teamSpans ?? []).map(span => team.apply(span))].map(span => [span.spanId, span]));
   const include = (id: string | undefined) => {
     while (id && !visible.has(id)) {
       const span = context.get(id);
@@ -117,10 +121,12 @@ function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: strin
 export function createObservation(
   transactional: TransactionalStore<ObservationOperations>, analytical: Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>,
   artifacts: ArtifactStore, errors: ErrorReporter, logger: Logger, instanceId: string, leaseMs: number,
-  prepareSummary?: (context: WorkspaceContext, traceIds: readonly string[], receiptId: string) => Promise<SummaryBasis | undefined>,
+  prepareSummary?: PrepareIndexedSummary,
 ): ObservationService & NormalizedTraceIntake & OtlpTraceIntake & {
   workOnce(context: WorkspaceContext): Promise<boolean>;
-  listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly?: boolean }): Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
+  listIndexedTraceDetails(context: WorkspaceContext, page: {
+    cursor: string; limit: number; ownReceiptsOnly?: boolean; fullyIndexedOnly?: boolean;
+  }): Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
 } {
   async function deletedFor(context: WorkspaceContext, traceIds: readonly string[]) {
     if (!traceIds.length) return new Map<string, Set<string>>();
@@ -191,7 +197,7 @@ export function createObservation(
     ]);
     const mask = deleted.get(traceId) ?? new Set<string>();
     if (mask.has('')) throw observationError('TRACE_NOT_FOUND', 'not-found', '未找到该 Trace。');
-    const available = withoutDeletedSpans(indexed, mask);
+    const available = normalizeLegacyBenchmarkSpans(withoutDeletedSpans(indexed, mask)).map(normalizeJiuwenTrajectorySpan);
     const rawSummary = summarize(traceId, available, traceRevision(receiptIds, [...mask]));
     const { spans, rootSpanId, added } = presentTraceSpans(available, rawSummary.rootSpanId);
     const summary = { ...rawSummary, rootSpanId, spanCount: rawSummary.spanCount + added };
@@ -230,7 +236,9 @@ export function createObservation(
       { traceId, receiptIds, masked: [...mask], revision, limit: page.limit, after, focus: page.focus }),
     'TRACE_ANALYTICAL_UNAVAILABLE');
     const window = result.spans.slice(0, page.limit);
-    const rows = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
+    const stored = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
+    const benchmarkRows = normalizeLegacyBenchmarkSpans(stored);
+    const rows = benchmarkRows.map(normalizeJiuwenTrajectorySpan);
     const rawSummary = { ...summarize(traceId, rows, revision, !page.cursor && result.count <= window.length),
       ...(result.latencyMs !== undefined && { latencyMs: result.latencyMs }),
       ...(result.status && { status: result.status }), ...(result.root && { rootSpanId: result.root }),
@@ -286,9 +294,10 @@ export function createObservation(
     });
   }
 
-  async function indexedPage(context: WorkspaceContext, after: string, limit: number, ownReceiptsOnly = false) {
+  async function indexedPage(context: WorkspaceContext, after: string, limit: number,
+    ownReceiptsOnly = false, fullyIndexedOnly = false) {
     const batches = await untilStored(() => transactional.read('observation.list', context, { after, limit: limit + 1,
-      principalId: ownReceiptsOnly ? context.principalId : undefined }));
+      principalId: ownReceiptsOnly ? context.principalId : undefined, fullyIndexedOnly }));
     const groups = new Map<string, string[]>();
     for (const row of batches) {
       const ids = groups.get(row.trace_id) ?? [];
@@ -310,7 +319,7 @@ export function createObservation(
     return { items: traceIds.flatMap(id => {
       const mask = deleted.get(id) ?? new Set<string>();
       if (mask.has('')) return [];
-      const spans = withoutDeletedSpans(byTrace.get(id) ?? [], mask);
+      const spans = normalizeLegacyBenchmarkSpans(withoutDeletedSpans(byTrace.get(id) ?? [], mask)).map(normalizeJiuwenTrajectorySpan);
       const trace = summarize(id, spans, traceRevision(groups.get(id)!, [...mask]));
       return [{ trace, spans }];
     }),
@@ -443,8 +452,8 @@ export function createObservation(
       const page = await indexedPage(context, cursor, limit);
       return { items: page.items.map(item => item.trace), nextCursor: page.nextCursor };
     },
-    async listIndexedTraceDetails(context, { cursor, limit, ownReceiptsOnly }) {
-      const page = await indexedPage(context, cursor, limit, ownReceiptsOnly);
+    async listIndexedTraceDetails(context, { cursor, limit, ownReceiptsOnly, fullyIndexedOnly }) {
+      const page = await indexedPage(context, cursor, limit, ownReceiptsOnly, fullyIndexedOnly);
       return { items: page.items.map(({ trace, spans }) => ({ ...trace, spans, trace, interactions: { items: [] } })),
         nextCursor: page.nextCursor };
     },

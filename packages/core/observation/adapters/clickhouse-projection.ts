@@ -3,11 +3,12 @@ import type { ObservationSpan, TraceStatus } from '../interfaces/trace-service';
 import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
 import type { StorageOperationRegistry } from '../../foundation/storage';
 import { createAnalyticalStore } from '../../foundation/storage/runtime/operation-host';
-import type { JiuwenStructure, ObservationOperations as Catalog } from '../application/storage-operations';
+import type { JiuwenStructure, ObservationOperations as Catalog } from '../interfaces/internal/storage-operations';
 import { isJiuwenSpan, jiuwenDelegatedTools, jiuwenDispatchTargetPaths, jiuwenStructureAttributes, jiuwenToolResult } from './jiuwen-otlp';
 import { logTimingPolicy } from '../application/log-trace-timing';
 import { deepSeekStructureAttributes, deepSeekStructureEvents, isDeepSeekLog } from '../application/deepseek-log-trace';
 import { conversationStructureAttributes, conversationStructureEvents, isConversationLog } from '../application/conversation-log-trace';
+import { needsBenchmarkTraceCompatibility } from './harbor-benchmark-otlp';
 
 const traceId = /^[0-9a-f]{32}$/;
 const receiptId = /^[0-9a-f-]{36}$/;
@@ -168,6 +169,15 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
               linked.add(span.spanId);
               await load([span.parentSpanId]);
               span = seen.get(span.parentSpanId);
+            }
+          }
+          if ((input.after || !summary?.root) && spans.some(needsBenchmarkTraceCompatibility)) {
+            if (summary?.root) await load([summary.root]);
+            else {
+              const [root] = parseSpans(await client.execute(`SELECT argMax(span_json,sequence_id) AS span ${visible}
+                GROUP BY span_id HAVING empty(JSONExtractString(span,'parentSpanId'))
+                ORDER BY toUInt64OrZero(JSONExtractString(span,'startTimeUnixNano')),span_id LIMIT 1 FORMAT JSONEachRow`, scope));
+              if (root && !seen.has(root.spanId)) anchors.push(root);
             }
           }
           let jiuwenStructure: JiuwenStructure | undefined;

@@ -7,11 +7,13 @@ import type { ReadSession, TransactionRunner } from '../../foundation/storage/in
 import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause } from '../interfaces/observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
 import { traceFacetLimit } from '../application/observation-browser-query';
-import type { TraceVisibilityReader } from '../application/trace-visibility';
-import type { TraceBrowserIndex } from '../application/trace-browser-index';
+import type { TraceVisibilityReader } from '../interfaces/internal/trace-visibility';
+import type { TraceBrowserIndex } from '../interfaces/internal/trace-browser-index';
+import type { ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
 import { observationError, observationQueryInvalid } from '../validation/observation-errors';
 import { splitIndexedExecution } from '../application/indexed-observation';
-import { summarizeRasEvents, type RasEventWithPayload } from '../application/ras-events';
+import { summarizeRasEvents } from '../application/ras-events';
+import type { RasEventWithPayload } from '../interfaces/internal/ras-events';
 import type { RasEvent } from '../interfaces/observation-ras-service';
 import { storedExecutionFacts, storedExecutionFactsSql } from './clickhouse-trace-summaries';
 import { summaryVersions } from './trace-summary-versions';
@@ -136,6 +138,11 @@ function queryParameters(context: WorkspaceContext, request: Omit<ObservedExecut
   if (q.timeFrom !== undefined) terms.push(`timestamp_ms >= ${param(q.timeFrom)}`);
   if (q.timeTo !== undefined) terms.push(`timestamp_ms < ${param(q.timeTo)}`);
   if (q.framework) { const framework = param(q.framework); terms.push(`(framework=${framework} OR platform=${framework})`); }
+  if (q.agentNames) terms.push(`has(${param(q.agentNames)},ifNull(agent_name,''))`);
+  if (q.agentHarnesses) {
+    const harness = "coalesce(nullIf(nullIf(lowerUTF8(trimBoth(framework)),''),'unknown'),nullIf(lowerUTF8(trimBoth(platform)),'unknown'),'')";
+    terms.push(`has(${param(q.agentHarnesses)},${harness})`);
+  }
   if (q.status) { const status = param(q.status); terms.push(`(trace_status=${status} OR score_status=${status})`); }
   if (q.scope && q.scope !== 'all') terms.push(q.scope === 'main' ? 'NOT is_subagent' : 'is_subagent');
   if (q.view === 'experiment') terms.push('NOT is_subagent');
@@ -266,7 +273,7 @@ function readOverlays(db: ReadSession, context: WorkspaceContext, owner: string 
 }
 
 export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp,
-  readPrincipal: (context: WorkspaceContext) => string | undefined, visibility?: TraceVisibilityReader): TraceBrowserIndex {
+  readPrincipal: ResolveTraceReadPrincipal, visibility?: TraceVisibilityReader): TraceBrowserIndex {
   const operations = registerTransactions(runner, 'workspace', 'observation.browser');
   const analytics = registerAnalyticalOperations('workspace', 'observation.browser');
   const runRequestScope = operations.snapshot('request-scope',

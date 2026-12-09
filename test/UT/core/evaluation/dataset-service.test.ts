@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
 import type { DatasetDraft } from '../../../../packages/core/evaluation/interfaces/dataset-service';
-import type { DatasetPersistence } from '../../../../packages/core/evaluation/application/datasets';
+import type { DatasetPersistence } from '../../../../packages/core/evaluation/interfaces/internal/dataset-persistence';
 
 function errorCode(code: string) {
   return (error: unknown) => {

@@ -5,8 +5,11 @@ import { test } from 'node:test';
 import { findDebugEvidence, makeAgentDebugReport, parseModelFindings, parseSkillReview } from '../../../../packages/core/diagnosis/application/agent-debug-evidence';
 import { createNativeAgentDebug } from '../../../../packages/core/diagnosis/application/native-agent-debug';
 import { createCaseDiagnosisJobs } from '../../../../packages/core/diagnosis/application/case-diagnosis-jobs';
-import type { AgentDebugRecords, StoredNativeDebugJob } from '../../../../packages/core/diagnosis/adapters/agent-debug-records';
-import type { CaseDiagnosisRecords, CaseDiagnosisSnapshot } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
+import type {
+  AgentDebugRecords, StoredNativeDebugJob,
+} from '../../../../packages/core/diagnosis/interfaces/internal/agent-debug-records';
+import type { CaseDiagnosisSnapshot } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
+import type { CaseDiagnosisRecords } from '../../../../packages/core/diagnosis/interfaces/internal/case-diagnosis-records';
 import type { ObservationSpan, ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 const traceId = 'a9'.repeat(16);

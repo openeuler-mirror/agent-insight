@@ -14,3 +14,8 @@ export function effectiveExperimentScore(result: ExperimentResult): number | und
 export function experimentScoreValues(results: readonly ExperimentResult[]): number[] {
   return results.map(effectiveExperimentScore).filter((score): score is number => score !== undefined);
 }
+
+export function averageExperimentScore(results: readonly ExperimentResult[]): number | undefined {
+  const scores = experimentScoreValues(results);
+  return scores.length ? scores.reduce((total, score) => total + score, 0) / scores.length : undefined;
+}

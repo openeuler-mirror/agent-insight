@@ -1,4 +1,5 @@
 import { clientMessage, createUiError, getUiErrorMessage } from '../../i18n/client-message';
+import { evaluationPublicText } from '../evaluation-public-text';
 export interface ApiError {
   code: string;
   error_id: string;
@@ -36,6 +37,8 @@ const serviceErrorLabels: Record<string, string> = {
   EXPERIMENT_DEVICE_TARGET_UNAVAILABLE: 'web.errors.experimentManagement.deviceUnavailable',
   EXPERIMENT_TARGET_VIEW_INVALID: 'web.errors.experimentManagement.targetViewInvalid',
   EXPERIMENT_RUNTIME_UNAVAILABLE: 'web.errors.experimentManagement.runtimeUnavailable',
+  BENCHMARK_ADDITIONAL_EVALUATOR_INVALID: 'evaluation.benchmarkExperimentForm.additionalEvaluatorInvalid',
+  HARBOR_LEGACY_EVALUATOR_SNAPSHOT_MISSING: 'evaluation.harborReport.legacyEvaluatorSnapshotMissing',
   RUNTIME_INTERACTION_UNAVAILABLE: 'web.errors.agent-runtime.interactionUnavailable',
   RUNTIME_INTERACTION_NOT_FOUND: 'web.errors.agent-runtime.interactionNotFound',
   RUNTIME_INTERACTION_REPLY_CONFLICT: 'web.errors.agent-runtime.replyConflict',
@@ -139,7 +142,17 @@ const serviceErrorLabels: Record<string, string> = {
   EXPERIMENT_AGENT_VERSION_UNAVAILABLE: 'evaluation.agentVersions.unavailable',
 };
 
+const harborBundleLimitLabels: Record<string, string> = {
+  HARBOR_TASK_BUNDLE_TOO_LARGE: 'web.errors.harbor.taskTooLarge',
+  HARBOR_TASK_BUNDLE_TOO_MANY_ENTRIES: 'web.errors.harbor.tooManyTaskEntries',
+  HARBOR_JOB_EXTRACTED_TOO_LARGE: 'web.errors.harbor.jobExtractedTooLarge',
+  HARBOR_JOB_BUNDLE_TOO_LARGE: 'web.errors.harbor.jobBundleTooLarge',
+};
+
 export function localizedServiceError(code: string, fallback: string): string {
+  if (Object.hasOwn(harborBundleLimitLabels, code)) {
+    return clientMessage(harborBundleLimitLabels[code], { detail: fallback });
+  }
   return Object.hasOwn(serviceErrorLabels, code) ? clientMessage(serviceErrorLabels[code]) : fallback;
 }
 
@@ -147,7 +160,7 @@ export function errorMessage(error: unknown): string {
   if (error instanceof ApiRequestError) {
     const { code, error_id, request_id } = error.details;
     return clientMessage('web.errors.request.details', {
-      message: localizedServiceError(code, error.message), code, errorId: error_id, requestId: request_id,
+      message: evaluationPublicText(localizedServiceError(code, error.message)), code: evaluationPublicText(code), errorId: error_id, requestId: request_id,
     });
   }
   return getUiErrorMessage(error) ?? createUiError('web.errors.request.failed', 'WEB_REQUEST_FAILED').message;

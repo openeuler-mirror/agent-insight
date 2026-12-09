@@ -3215,6 +3215,13 @@
       "OtlpExportAccepted": {
         "description": "已受理全部数据，按请求编码返回空的 OTLP ExportServiceResponse。Trace 异步索引。",
         "headers": {
+          "X-Agent-Insight-Trace-Id": {
+            "description": "仅在 Traces 请求持久接收了单个 Trace 且回执未失败时返回该 Trace ID。空批次或包含多个 Trace 的批次省略此头。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
           "X-Agent-Insight-Observation-Events-Accepted": {
             "description": "仅在 Logs 请求中的结构化 Claude 上下文或协作事件已持久化后返回。未返回时此响应只确认普通 OTLP 受理。",
             "schema": {

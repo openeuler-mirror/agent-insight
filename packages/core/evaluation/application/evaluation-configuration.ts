@@ -1,23 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { EvaluationConfiguration, EvaluationConfigurationDraft, EvaluationConfigurationService } from '../interfaces/evaluation-configuration-service';
+import type { EvaluationConfigurationDraft, EvaluationConfigurationService } from '../interfaces/evaluation-configuration-service';
 import { evaluationOperationKey, requestError } from '../validation/evaluation-request-input';
-import { createRoutingBackfill, modelRequired, type RoutingBackfillRepository } from './evaluation-routing-backfill';
-import { createConfigurationReparse, type ConfigurationParseOptions, type ConfigurationReparseRepository } from './evaluation-configuration-reparse';
-
-export interface SavedConfiguration {
-  readonly configuration: EvaluationConfiguration;
-  readonly document?: string;
-}
-export interface EvaluationConfigurationRepository {
-  list(context: WorkspaceContext): Promise<readonly EvaluationConfiguration[]>;
-  read(context: WorkspaceContext, id: string): Promise<EvaluationConfiguration | undefined>;
-  create(context: WorkspaceContext, key: string, fingerprint: string, make: () => SavedConfiguration): Promise<EvaluationConfiguration>;
-  replace(context: WorkspaceContext, key: string, fingerprint: string, make: () => readonly SavedConfiguration[]): Promise<void>;
-  readonly routingBackfill: RoutingBackfillRepository;
-  readonly reparse: ConfigurationReparseRepository;
-}
+import { createRoutingBackfill, modelRequired } from './evaluation-routing-backfill';
+import { createConfigurationReparse } from './evaluation-configuration-reparse';
+import type { ConfigurationParseOptions } from '../interfaces/internal/evaluation-configuration-reparse';
+import type { EvaluationConfigurationRepository, SavedConfiguration } from '../interfaces/internal/evaluation-configuration';
 
 const notFound = () => requestError('EVALUATION_CONFIG_NOT_FOUND', 'not-found', 'Evaluation configuration not found.');
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');

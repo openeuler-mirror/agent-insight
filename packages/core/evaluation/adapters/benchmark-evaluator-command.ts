@@ -12,18 +12,12 @@ import type { BenchmarkEvaluationCompletion, BenchmarkEvaluationDispatch, Benchm
 import {
   benchmarkCallbackUrl, benchmarkEndpoint, benchmarkResourceId, benchmarkServiceToken, benchmarkSha256, boundedBenchmarkBytes,
 } from './benchmark-evaluator-http';
+import type { BenchmarkEvaluatorCommandConfig } from '../interfaces/internal/benchmark-evaluator-command';
 
 const execute = promisify(execFile);
 const maxArtifactBytes = 16 * 1024 ** 2;
 const maxSubmissionBytes = 128 * 1024 ** 2;
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
-
-export interface BenchmarkEvaluatorCommandConfig {
-  binary: string;
-  evaluatorKey: string;
-  platformUrl: string;
-  stateDirectory: string;
-}
 
 type Journal = { digest: string; request?: BenchmarkScoringEnvelope; completion?: BenchmarkEvaluationCompletion };
 

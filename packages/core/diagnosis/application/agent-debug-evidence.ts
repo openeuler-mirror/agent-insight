@@ -1,34 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { AgentDebugReport, DebugFinding, DebugSeverity, SkillsReview } from '../interfaces/agent-debug-service';
-import type { ExecutionArchiveReliability } from '../../observation/interfaces/execution-archive-service';
 import type { ObservationSpan, ObservationTraceDetail, ObservationValue } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
+import type { ArchivedDebugEvidence, EvidenceStep } from '../interfaces/internal/debug-evidence';
+import type { RecordedDiagnosisSkill } from '../interfaces/internal/trace-diagnostics';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { collectDiagnosisSkills, type RecordedDiagnosisSkill } from './analyze-trace';
-import { recordedWorkflowDelegations, skillFromParentDelegation, type WorkflowDelegation } from './workflow-delegation';
-
-type Faults = ExecutionArchiveReliability['faults'];
-interface EvidenceStep {
-  step: number;
-  spanId: string;
-  title: string;
-  module: string;
-  inputContext: string;
-  agentOutput: string;
-  environmentResponse: string;
-  errorType?: string;
-  errorEvidence?: string;
-}
-export interface ArchivedDebugEvidence {
-  executionId: string;
-  traceId: string;
-  revision: string;
-  totalSteps: number;
-  steps: EvidenceStep[];
-  faults: Faults;
-  skill?: RecordedDiagnosisSkill;
-  delegations?: WorkflowDelegation[];
-}
+import { collectDiagnosisSkills } from './analyze-trace';
+import { recordedWorkflowDelegations, skillFromParentDelegation } from './workflow-delegation';
 
 const maxSteps = 200;
 function brief(value: ObservationValue | undefined, max = 1600): string {
@@ -75,7 +53,7 @@ function identifySkill(spans: readonly ObservationSpan[]) {
     ...(contentHashes.length === 1 && { contentSha256: contentHashes[0] }) };
 }
 
-export function findDebugEvidence(trace: ObservationTraceDetail, executionId: string, faults: Faults, projection: ObservationExecutionProjection,
+export function findDebugEvidence(trace: ObservationTraceDetail, executionId: string, faults: ArchivedDebugEvidence['faults'], projection: ObservationExecutionProjection,
   includeWorkflow = false): ArchivedDebugEvidence {
   const selector = projection.identify(executionId);
   const executions = projection.summarize(trace);

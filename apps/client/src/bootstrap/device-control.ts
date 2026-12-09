@@ -27,6 +27,7 @@ export async function startDeviceControl(options: {
   configDirectory?: string;
   agentVersion?: string;
   platforms?: DevicePlatformReport;
+  discoverPlatforms?: () => Promise<DevicePlatformReport>;
   readiness?: { path: string; startId: string };
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
@@ -42,7 +43,8 @@ export async function startDeviceControl(options: {
   const directory = resolve(options.configDirectory ?? join(stateDirectory, 'ras-config'));
   const scope = 'ras-outbox-' + createHash('sha256').update(clientId).digest('hex').slice(0, 32);
   const spool = await openDeviceSpool<Envelope>(stateDirectory, scope, maxBytes + 1024);
-  const revision = createHash('sha256').update(JSON.stringify(platforms)).digest('hex');
+  let reportedPlatforms = platforms;
+  let lastDiscovery = Date.now();
   const controller = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const pending = new Map<string, Reference>();
@@ -114,8 +116,14 @@ export async function startDeviceControl(options: {
         pending.clear();
         for (const ref of list) pending.set(ref.platform, ref);
       }
-      if (platforms.length && (initial || receipt.refreshCapabilities)) {
-        const accepted = await channel.request('device.capabilities', { revision, platforms }, active) as { acceptedRevision?: string };
+      const refresh = !!options.discoverPlatforms && (receipt.refreshCapabilities || Date.now() - lastDiscovery >= 60_000);
+      if (refresh && options.discoverPlatforms) {
+        reportedPlatforms = await options.discoverPlatforms();
+        lastDiscovery = Date.now();
+      }
+      if ((reportedPlatforms.length || options.discoverPlatforms) && (initial || receipt.refreshCapabilities || refresh)) {
+        const revision = createHash('sha256').update(JSON.stringify(reportedPlatforms)).digest('hex');
+        const accepted = await channel.request('device.capabilities', { revision, platforms: reportedPlatforms }, active) as { acceptedRevision?: string };
         if (readiness && accepted?.acceptedRevision !== revision) throw new Error('DEVICE_CONTROL_CAPABILITIES_UNCONFIRMED');
       }
       if (generation !== current || active.aborted) return;

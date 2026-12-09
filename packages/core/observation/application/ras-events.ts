@@ -1,9 +1,6 @@
-import type { RasEvent, RasEventInput, RasTaskSummary } from '../interfaces/observation-ras-service';
+import type { RasEventInput, RasTaskSummary } from '../interfaces/observation-ras-service';
+import type { RasEventWithPayload } from '../interfaces/internal/ras-events';
 
-export interface RasEventWithPayload {
-  readonly row: RasEvent;
-  readonly payload: RasEventInput['payload'];
-}
 const rank = new Map([['low', 1], ['medium', 2], ['high', 3], ['critical', 4]]);
 
 export function serializeRasEvent(input: RasEventInput) {

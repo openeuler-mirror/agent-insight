@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, rm } from 'node:fs/promises';
 import type { BenchmarkCallbackProgress, BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
-import type { BenchmarkDeviceDelivery } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import type { DeviceSocketCommand } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
-import { createBenchmarkChannel, parseBenchmarkDelivery, type BenchmarkChannel } from '../communication/benchmark-channel';
+import type { BenchmarkDeviceDelivery, HarborPreparationInput, HarborPreparationResult } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import type { DeviceSocketCommand, DeviceSocketState } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
+import { createBenchmarkChannel, parseBenchmarkDelivery, parseHarborJob, type BenchmarkChannel } from '../communication/benchmark-channel';
 import { openDeviceSpool } from '../communication/device-spool';
 import { DeviceRequestError } from '../communication/device-request';
-import type { DeviceCommandSocket } from '../communication/evaluation-websocket';
+import { retryDeviceSocketReceipt, type DeviceCommandSocket } from '../communication/evaluation-websocket';
 import { benchmarkLocalFailure, readBenchmarkArtifact, type BenchmarkLocalResult, type createBenchmarkRunner } from '../handlers/benchmark-execution';
 import type { DeviceCommandHandler } from './device-command-worker';
+import type { createHarborJobRunner } from '../capabilities/execution/harbor-job';
 
 type ArtifactReceipt = BenchmarkExecutionCompletion['artifacts'][number];
 
@@ -107,12 +108,29 @@ function persistedBenchmarkExecution(spool: BenchmarkSpool, run: Run) {
   };
 }
 
+async function reportHarborFrame(send: () => Promise<DeviceSocketState>, signal: AbortSignal) {
+  if (await retryDeviceSocketReceipt(send, signal) !== 'received') throw new DeviceRequestError(409, 'BENCHMARK_DEVICE_ATTEMPT_STALE');
+}
+
 export function createBenchmarkCommandHandler(
-  spool: BenchmarkSpool, socket: Pick<DeviceCommandSocket, 'progress'>, config: Parameters<typeof createBenchmarkChannel>[0], run: Run,
+  spool: BenchmarkSpool, socket: Pick<DeviceCommandSocket, 'progress' | 'upload'>, config: Parameters<typeof createBenchmarkChannel>[0], run?: Run,
+  harbor?: Awaited<ReturnType<typeof createHarborJobRunner>>,
+  checkHarbor?: (input: HarborPreparationInput, signal: AbortSignal) => Promise<HarborPreparationResult>,
 ): DeviceCommandHandler {
-  const prepare = persistedBenchmarkExecution(spool, run);
+  const prepare = run && persistedBenchmarkExecution(spool, run);
   const { upload } = createBenchmarkChannel(config);
   async function execute(command: DeviceSocketCommand, signal?: AbortSignal) {
+    const input = command.input as Partial<HarborPreparationInput> | null;
+    if (input?.kind === 'harbor-prepare' && typeof input.agent === 'string' && typeof input.model === 'string' && typeof input.platform === 'string') {
+      return checkHarbor ? checkHarbor(input as HarborPreparationInput, signal ?? new AbortController().signal)
+        : { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_PREPARATION_UNAVAILABLE' };
+    }
+    const job = parseHarborJob(command.input, command.messageId);
+    if (job) return harbor ? harbor(job, spool.workspace(command.messageId), {
+      progress: (progress, requestSignal) => reportHarborFrame(() => socket.progress(command, progress, requestSignal), requestSignal),
+      complete: (result, requestSignal) => reportHarborFrame(() => socket.upload(command, result, requestSignal), requestSignal),
+    }, signal) : { kind: 'harbor-job', status: 'failed' };
+    if (!prepare) return failureCompletion('DEVICE_BENCHMARK_COMMAND_INVALID');
     let delivery: BenchmarkDeviceDelivery;
     try {
       delivery = parseBenchmarkDelivery(command.input);
@@ -137,15 +155,23 @@ export function createBenchmarkCommandHandler(
     }, signal);
   }
   return {
-    capability: benchmarkExecutionCapability,
+    capability: { ...benchmarkExecutionCapability, ...(harbor && { inventory: { harborJob: true } }) },
     execute,
     resume: execute,
     async cancelled(command) {
+      if (parseHarborJob(command.input, command.messageId)) {
+        await rm(spool.workspace(command.messageId), { recursive: true, force: true });
+        return { kind: 'harbor-job', status: 'cancelled' };
+      }
       const record = await spool.read(command.messageId);
       const workspaceRemoved = await rm(spool.workspace(command.messageId), { recursive: true, force: true }).then(() => true, () => false);
       return failureCompletion('DEVICE_BENCHMARK_RUN_INTERRUPTED', workspaceRemoved, record?.receipts, record?.local?.facts.elapsedSeconds);
     },
     async settled(command) {
+      if (parseHarborJob(command.input, command.messageId)) {
+        await rm(spool.workspace(command.messageId), { recursive: true, force: true });
+        return;
+      }
       const record = await spool.read(command.messageId);
       if (!record) return;
       await rm(spool.workspace(command.messageId), { recursive: true, force: true });

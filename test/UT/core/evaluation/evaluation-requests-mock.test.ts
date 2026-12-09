@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { createDatasetService, type DatasetPersistence } from '../../../../packages/core/evaluation/application/datasets';
+import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
+import type { DatasetPersistence } from '../../../../packages/core/evaluation/interfaces/internal/dataset-persistence';
 import { createEvaluationRequestMock } from '../../../../packages/core/evaluation/adapters/evaluation-requests-mock';
 import type { DatasetVersion } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 import { parseBackflow, parseEvaluationJob, parseTraceBackflowSource } from '../../../../packages/core/evaluation/validation/evaluation-request-input';

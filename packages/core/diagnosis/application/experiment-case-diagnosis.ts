@@ -4,7 +4,8 @@ import type { ExperimentManagementReader } from '../../evaluation/interfaces/exp
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
-import type { CaseDiagnosisReader, CaseDiagnosisRecords, CaseDiagnosisService, CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
+import type { CaseDiagnosisService, CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
+import type { CaseDiagnosisReader, CaseDiagnosisRecords } from '../interfaces/internal/case-diagnosis-records';
 import { caseDiagnosisResultIds, caseDiagnosisStartInput, diagnosisError } from '../validation/diagnosis-input';
 
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');

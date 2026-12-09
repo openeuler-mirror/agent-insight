@@ -5,8 +5,8 @@ import { registerTransactions } from '../../foundation/storage/runtime/operation
 import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { observationError } from '../validation/observation-errors';
-import type { TraceTagExecutionLookup } from '../application/trace-tags';
-import type { ExecutionAnnotationStore } from '../application/execution-annotations';
+import type { TraceTagExecutionLookup } from '../interfaces/internal/trace-tags';
+import type { ExecutionAnnotationStore } from '../interfaces/internal/execution-annotations';
 import type { ExecutionTag, TraceTag, TraceTagDraft, TraceTagService } from '../interfaces/trace-service';
 
 type TagScope = Pick<WorkspaceContext, 'projectId' | 'workspaceId' | 'principalId'>;

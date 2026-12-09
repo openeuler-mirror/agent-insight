@@ -12,6 +12,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN python3 -m venv /opt/collector-build
 ENV PATH=/opt/collector-build/bin:$PATH
 
+FROM ghcr.io/astral-sh/uv:0.9.26 AS harbor-uv
+
+FROM ${NODE_IMAGE} AS harbor-platform
+COPY --from=harbor-uv /uv /usr/local/bin/uv
+ENV UV_PYTHON_INSTALL_DIR=/opt/harbor-python
+RUN uv venv --python 3.12 /opt/harbor \
+    && uv pip install --python /opt/harbor/bin/python --no-cache 'harbor==0.27.0'
+
 FROM collector-tools AS release
 WORKDIR /app
 COPY --from=api-deps /app/node_modules ./node_modules
@@ -33,6 +41,12 @@ COPY packages ./packages
 COPY extensions ./extensions
 COPY example/coding-demo ./example/coding-demo
 COPY --from=release /client-installers /app/client-installers
+COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
+COPY --from=harbor-platform /opt/harbor /opt/harbor
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && /opt/harbor/bin/python -c 'import tomllib' && LITELLM_LOCAL_MODEL_COST_MAP=True /opt/harbor/bin/harbor --version
+ENV EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
+ENV EVALUATION_HARBOR_CLI=/opt/harbor/bin/harbor
 ENV PLATFORM_INSTALL_ARTIFACT_DIRECTORY=/app/client-installers
 ENV OBS_ARTIFACT_DIRECTORY=/data/artifacts
 ENV SQLITE_PATH=/data/platform.sqlite3

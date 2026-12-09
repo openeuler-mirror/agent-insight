@@ -5,7 +5,9 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { workbenchError } from '../validation/workbench-evaluation-input';
-import type { RepairRecord, WorkbenchQualityEntry as Entry, WorkbenchQualityQuery, WorkbenchQualityRecords } from '../application/workbench-quality-records';
+import type {
+  RepairRecord, WorkbenchQualityEntry as Entry, WorkbenchQualityQuery, WorkbenchQualityRecords,
+} from '../interfaces/internal/workbench-quality-records';
 
 type Scope = { projectId: string; workspaceId: string; ownerId: string };
 type Selector = Scope & { id: string };

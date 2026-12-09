@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAgentEvaluationVersions } from '../../../../packages/core/evaluation/application/agent-evaluation-versions';
-import type { AgentEvaluationVersionState } from '../../../../packages/core/evaluation/application/agent-evaluation-versions';
+import type { AgentEvaluationVersionState } from '../../../../packages/core/evaluation/interfaces/internal/agent-evaluation-versions';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 
 const context = { projectId: 'demo', workspaceId: 'demo', principalId: 'owner', requestId: 'request' };

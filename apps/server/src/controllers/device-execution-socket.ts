@@ -4,8 +4,9 @@ import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { ApplicationError, httpStatusForError } from '../../../../packages/core/foundation/common/errors/runtime';
+import { deviceCommandReadyOperation } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 import type {
-  DeviceSocketCancel, DeviceSocketCapability, DeviceSocketCommand, DeviceSocketEvent, DeviceSocketReceipt, DeviceSocketRequest,
+  DeviceCommandLane, DeviceSocketCancel, DeviceSocketCapability, DeviceSocketCommand, DeviceSocketEvent, DeviceSocketReceipt, DeviceSocketRequest,
   DeviceSocketState,
 } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 import type { createDeviceExecutionAuthorizer } from './device-execution';
@@ -15,23 +16,27 @@ const commandPath = /^\/v1\/projects\/([A-Za-z0-9_-]{1,128})\/clients\/([A-Za-z0
 const identifier = /^[A-Za-z0-9_.-]{1,128}$/;
 const maxPayload = 2 * 1024 * 1024 + 4096;
 const publisherRetryMs = 30_000;
+const staleCommandCodes = new Set(['DEVICE_COMMAND_ATTEMPT_STALE', 'FAULT_LEASE_INVALID', 'BENCHMARK_DEVICE_ATTEMPT_STALE']);
 type SocketContext = WorkspaceContext & { readonly ownerId?: string };
 type AckFrame = Extract<DeviceSocketRequest, { type: 'ACK' }>;
 type ProgressFrame = Extract<DeviceSocketRequest, { type: 'PROGRESS' }>;
 type ResultFrame = Extract<DeviceSocketRequest, { type: 'RESULT' }>;
-type Candidate = { readonly clientId: string; readonly context: SocketContext };
+type Candidate = { readonly clientId: string; readonly context: SocketContext; readonly inventory?: unknown };
 
 export interface DeviceSocketHandler {
   readonly type: string;
   readonly version: string;
+  readonly harborLane?: boolean;
   register?(context: SocketContext, clientId: string, inventory?: unknown): Promise<void>;
   refresh?(context: WorkspaceContext, candidates: readonly Candidate[]): Promise<void>;
-  readyClients?(context: WorkspaceContext, candidates: readonly Candidate[]): Promise<readonly string[]>;
-  claim(context: SocketContext, clientId: string): Promise<DeviceSocketCommand | null>;
+  readyClients?(context: WorkspaceContext, candidates: readonly Candidate[], lane?: DeviceCommandLane): Promise<readonly string[]>;
+  claim(context: SocketContext, clientId: string, inventory?: unknown, lane?: DeviceCommandLane): Promise<DeviceSocketCommand | null>;
   acknowledge(context: SocketContext, clientId: string, frame: AckFrame): Promise<DeviceSocketState>;
+  renew?(context: SocketContext, clientId: string, active: Omit<DeviceSocketCancel, 'type'>): Promise<void>;
+  independentProgress?(progress: unknown): boolean;
   progress?(context: SocketContext, clientId: string, frame: ProgressFrame): Promise<{ state: DeviceSocketState; data?: unknown }>;
-  complete(context: SocketContext, clientId: string, frame: ResultFrame): Promise<DeviceSocketState>;
-  stops?(context: SocketContext, clientId: string): Promise<readonly Omit<DeviceSocketCancel, 'type'>[]>;
+  complete(context: SocketContext, clientId: string, frame: ResultFrame): Promise<DeviceSocketState | { state: 'received' }>;
+  stops?(context: SocketContext, clientId: string, active: Omit<DeviceSocketCancel, 'type'>): Promise<readonly Omit<DeviceSocketCancel, 'type'>[]>;
 }
 
 export interface DeviceSocketOperation {
@@ -57,6 +62,7 @@ interface DeviceExecutionSocketOptions {
   readonly publishers?: readonly DeviceSocketPublisher[];
   readonly onError?: (failure: unknown, requestId: string) => void;
   readonly scanIntervalMs?: number;
+  readonly heartbeatIntervalMs?: number;
 }
 
 interface ConnectedDevice {
@@ -66,9 +72,9 @@ interface ConnectedDevice {
   readonly subscriptions: Map<string, Map<string, number>>;
   context: SocketContext;
   capabilities: ReadonlyMap<DeviceSocketHandler, unknown>;
-  active?: { handler: DeviceSocketHandler; messageId: string; attempt: number };
+  readonly active: Map<string, { handler: DeviceSocketHandler; messageId: string; attempt: number }>;
   last?: DeviceSocketHandler;
-  ready: boolean;
+  readonly ready: Set<DeviceCommandLane | undefined>;
   awaitingPong: boolean;
 }
 
@@ -170,6 +176,15 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     if (!validId(operation) || !validId(version) || !Object.hasOwn(frame, 'payload')) {
       throw wireError('INVALID_DEVICE_MESSAGE', 'invalid-input');
     }
+    if (operation === deviceCommandReadyOperation && version === '1') {
+      if (!record(payload)) throw wireError('INVALID_DEVICE_MESSAGE', 'invalid-input');
+      if (payload.lane === undefined) return true;
+      if (payload.lane !== 'standard' && payload.lane !== 'harbor') throw wireError('INVALID_DEVICE_MESSAGE', 'invalid-input');
+      await register(device, capabilityMap(payload.capabilities));
+      device.ready.add(payload.lane);
+      forwarding.wake();
+      return true;
+    }
     const handler = operations.get(key(operation, version));
     if (!handler) throw wireError('DEVICE_OPERATION_UNSUPPORTED', 'invalid-input');
     const data = await handler.handle(context, device.clientId, payload, device.authorization);
@@ -189,19 +204,25 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     }
     const state = request.type === 'ACK' ? await handler.acknowledge(context, device.clientId, request) :
       await handler.complete(context, device.clientId, request);
-    if (state === 'received') device.active = { handler, messageId: request.messageId, attempt: request.attempt };
-    else if (device.active?.messageId === request.messageId && device.active.handler === handler) device.active = undefined;
+    // A partial result is acknowledged without changing the active command.
+    if (typeof state !== 'string') return state;
+    const { messageId, attempt } = request;
+    const active = device.active.get(messageId);
+    if (state === 'received') {
+      if ((handler.renew || handler.stops) && (!active || active.attempt <= attempt)) {
+        device.active.set(messageId, { handler, messageId, attempt });
+      }
+    } else if (active?.attempt === attempt && active.handler === handler) {
+      device.active.delete(messageId);
+    }
     return { state };
   }
 
-  async function receive(device: ConnectedDevice, raw: WebSocket.RawData) {
-    let frame: Record<string, unknown>;
-    try { frame = readFrame(raw); }
-    catch { device.socket.close(1008, 'Invalid device frame'); return; }
+  async function receive(device: ConnectedDevice, frame: Record<string, unknown>) {
     if (frame.type === 'READY') {
       try {
         await register(device, capabilityMap(frame.capabilities));
-        device.ready = true;
+        device.ready.add(undefined);
         forwarding.wake();
       } catch (error) {
         if (error instanceof ApplicationError && error.definition.category === 'invalid-input') {
@@ -216,26 +237,37 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     }
     const requestId = randomUUID();
     let receipt: DeviceSocketReceipt;
+    let commandRequest: DeviceSocketRequest | undefined;
     try {
       const context = await authenticated(device, requestId);
       if (!connected(device)) return;
-      const response = frame.type === 'REQUEST' ? { data: await runOperation(device, context, frame) } :
-        await runCommandRequest(device, context, readRequest(frame));
+      if (frame.type !== 'REQUEST') commandRequest = readRequest(frame);
+      const response = commandRequest ? await runCommandRequest(device, context, commandRequest) :
+        { data: await runOperation(device, context, frame) };
       receipt = { type: 'RECEIPT', requestId: frame.requestId, ...response };
     } catch (error) {
       const status = error instanceof ApplicationError ? httpStatusForError(error.definition.category) : 500;
+      const code = error instanceof ApplicationError ? error.definition.code : 'DEVICE_COMMAND_FAILED';
+      if (commandRequest && staleCommandCodes.has(code)) {
+        const active = device.active.get(commandRequest.messageId);
+        if (active?.attempt === commandRequest.attempt &&
+            active.handler === handlers.get(key(commandRequest.commandType, commandRequest.version))) {
+          device.active.delete(commandRequest.messageId);
+        }
+      }
       if (status >= 500) onError?.(error, requestId);
-      receipt = { type: 'RECEIPT', requestId: frame.requestId,
-        error: { status, code: error instanceof ApplicationError ? error.definition.code : 'DEVICE_COMMAND_FAILED' } };
+      receipt = { type: 'RECEIPT', requestId: frame.requestId, error: { status, code } };
     }
-    if (receipt.state === 'received' && frame.type === 'ACK') await sendStops(device, requestId);
+    if (receipt.state === 'received' && frame.type === 'ACK' && typeof frame.messageId === 'string') {
+      await sendStops(device, requestId, frame.messageId);
+    }
     send(device, receipt);
   }
 
   function track(socket: WebSocket, clientId: string, authorization: string | undefined, context: SocketContext) {
     devices.get(clientId)?.socket.terminate();
     const device: ConnectedDevice = { clientId, authorization, socket, context, capabilities: new Map(),
-      subscriptions: new Map(), ready: false, awaitingPong: false };
+      subscriptions: new Map(), active: new Map(), ready: new Set(), awaitingPong: false };
     let requests = Promise.resolve();
     let pending = 0;
     let pendingBytes = 0;
@@ -244,7 +276,21 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     socket.on('close', () => {
       if (devices.get(clientId) === device) devices.delete(clientId);
     });
-    socket.on('pong', () => { device.awaitingPong = false; });
+    socket.on('pong', () => {
+      if (!device.awaitingPong) return;
+      device.awaitingPong = false;
+      if (!device.active.size) return;
+      const requestId = randomUUID();
+      requests = requests.then(async () => {
+        if (!connected(device)) return;
+        const context = await authenticated(device, requestId);
+        if (!connected(device)) return;
+        for (const active of device.active.values()) {
+          try { await active.handler.renew?.(context, clientId, active); }
+          catch (error) { handleFailure(device, error, requestId); }
+        }
+      }).catch(error => handleFailure(device, error, requestId));
+    });
     socket.on('message', (frame, binary) => {
       if (!connected(device)) return;
       const bytes = Array.isArray(frame) ? frame.reduce((total, part) => total + part.byteLength, 0) : frame.byteLength;
@@ -252,14 +298,21 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
         socket.close(1008, 'Unexpected device frame');
         return;
       }
+      let message: Record<string, unknown>;
+      try { message = readFrame(frame); }
+      catch { socket.close(1008, 'Invalid device frame'); return; }
+      const independent = message.type === 'PROGRESS' && validId(message.commandType) && validId(message.version) &&
+        handlers.get(key(message.commandType, message.version))?.independentProgress?.(message.progress);
       pending++;
       pendingBytes += bytes;
-      requests = requests.then(async () => {
-        if (connected(device)) await receive(device, frame);
+      const response = requests.then(async () => {
+        if (connected(device)) await receive(device, message);
       }).catch(error => handleFailure(device, error, randomUUID())).finally(() => {
         pending--;
         pendingBytes -= bytes;
       });
+      // Progress starts after preceding ordered frames such as ACK. Its receipt must not gate a later RESULT.
+      if (!independent) requests = response;
     });
   }
 
@@ -286,48 +339,57 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     });
   }
 
-  async function sendReady(devicesReady: ReadonlyMap<string, ConnectedDevice>, requestId: string) {
+  async function sendReady(devicesReady: readonly ConnectedDevice[], requestId: string, lane?: DeviceCommandLane) {
     const context = { projectId, workspaceId: projectId, principalId: 'device-delivery', requestId, signal: shutdown.signal };
     const readyByHandler = new Map<DeviceSocketHandler, ReadonlySet<string>>();
     for (const handler of handlers.values()) {
-      const candidates = [...devicesReady.values()].filter(device => device.capabilities.has(handler));
+      if (lane === 'harbor' && !handler.harborLane) continue;
+      const candidates = devicesReady.filter(device => device.capabilities.has(handler));
       if (!candidates.length) continue;
       try {
-        const ids = handler.readyClients ? await handler.readyClients(context, candidates) : candidates.map(device => device.clientId);
+        const ids = handler.readyClients ? await handler.readyClients(context,
+          candidates.map(device => ({ clientId: device.clientId, context: device.context, inventory: device.capabilities.get(handler) })), lane)
+          : candidates.map(device => device.clientId);
         readyByHandler.set(handler, new Set(ids));
       } catch (error) { onError?.(error, requestId); }
     }
-    for (const device of devicesReady.values()) {
+    for (const device of devicesReady) {
       const { clientId } = device;
       const candidates = [...device.capabilities.keys()].filter(handler => readyByHandler.get(handler)?.has(clientId));
       if (candidates.length > 1 && candidates[0] === device.last) candidates.push(candidates.shift()!);
-      if (!candidates.length || !device.ready || !connected(device)) continue;
+      if (!candidates.length || !device.ready.has(lane) || !connected(device)) continue;
       const deliveryId = randomUUID();
       try {
         const target = await authenticated(device, deliveryId);
-        if (!device.ready || !connected(device)) continue;
+        if (!device.ready.has(lane) || !connected(device)) continue;
         for (const handler of candidates) {
-          const command = await handler.claim(target, clientId);
+          const command = await handler.claim(target, clientId, device.capabilities.get(handler), lane);
           if (!connected(device)) break;
           if (!command) continue;
-          device.ready = false;
+          device.ready.delete(lane);
           device.last = handler;
-          if (handler.stops) device.active = { handler, messageId: command.messageId, attempt: command.attempt };
-          send(device, { type: 'COMMAND', command });
+          if (handler.stops) device.active.set(command.messageId, { handler, messageId: command.messageId, attempt: command.attempt });
+          send(device, { type: 'COMMAND', command, ...(lane && { lane }) });
           break;
         }
       } catch (error) { handleFailure(device, error, deliveryId); }
     }
   }
 
-  async function sendStops(device: ConnectedDevice, requestId: string) {
-    const active = device.active;
-    if (!active?.handler.stops || !connected(device)) return;
+  async function sendStops(device: ConnectedDevice, requestId: string, messageId?: string) {
+    const activeCommands = messageId ? [device.active.get(messageId)] : [...device.active.values()];
+    if (!activeCommands.some(active => active?.handler.stops) || !connected(device)) return;
     try {
       const context = await authenticated(device, requestId);
-      const requests = await active.handler.stops(context, device.clientId);
-      for (const stop of requests) {
-        if (stop.messageId === active.messageId && stop.attempt === active.attempt) send(device, { type: 'CANCEL', ...stop });
+      for (const active of activeCommands) {
+        if (!active?.handler.stops || !connected(device)) continue;
+        try {
+          const stops = await active.handler.stops(context, device.clientId, { messageId: active.messageId, attempt: active.attempt });
+          if (device.active.get(active.messageId) !== active) continue;
+          for (const stop of stops) {
+            if (stop.messageId === active.messageId && stop.attempt === active.attempt) send(device, { type: 'CANCEL', ...stop });
+          }
+        } catch (error) { handleFailure(device, error, requestId); }
       }
     } catch (error) { handleFailure(device, error, requestId); }
   }
@@ -360,9 +422,12 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
   }
 
   const forwarding = createWorkTrigger(async () => {
-    const ready = new Map([...devices].filter(([, device]) => device.ready && connected(device)));
-    if (ready.size > 0) await sendReady(ready, randomUUID());
-    for (const device of devices.values()) if (device.active?.handler.stops) await sendStops(device, randomUUID());
+    const lanes = [undefined, 'standard', 'harbor'] as const;
+    for (const lane of lanes) {
+      const ready = [...devices.values()].filter(device => device.ready.has(lane) && connected(device));
+      if (ready.length) await sendReady(ready, randomUUID(), lane);
+    }
+    for (const device of devices.values()) if (device.active.size) await sendStops(device, randomUUID());
     for (const publisher of options.publishers ?? []) {
       try { await sendEvents(publisher); }
       catch (error) { onError?.(error, randomUUID()); }
@@ -389,7 +454,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
         device.socket.ping();
       }
     }
-  }, 30_000).unref();
+  }, options.heartbeatIntervalMs ?? 30_000).unref();
 
   server.on('upgrade', upgrade);
   return {

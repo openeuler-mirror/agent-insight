@@ -222,6 +222,31 @@
   width: 100px;
 }
 
+.harborTable {
+  min-width: 0;
+}
+
+.harborTable th:first-child {
+  width: 32%;
+}
+
+.harborTable tr[data-case-row],
+.taskToggle {
+  cursor: pointer;
+}
+
+.taskToggle {
+  color: var(--primary);
+  font-family: var(--font-mono, monospace);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.fullInstruction {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .itemsTableDraft th:last-child {
   width: 200px;
 }

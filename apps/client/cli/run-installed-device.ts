@@ -12,6 +12,7 @@ async function run() {
     DEVICE_OPENCODE_BINARY: settings.opencodeBinary,
     DEVICE_OPENCODE_CONFIG: settings.opencodeConfig,
     DEVICE_OPENCODE_MODEL: settings.opencodeModel,
+    DEVICE_HARBOR_CAPTURE_KEY: process.env.DEVICE_HARBOR_CAPTURE_KEY || identity.captureKey,
   };
   for (const [key, value] of Object.entries(optional)) {
     if (value) process.env[key] = value;

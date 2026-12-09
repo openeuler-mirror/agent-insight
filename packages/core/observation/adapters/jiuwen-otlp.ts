@@ -14,6 +14,9 @@ export const jiuwenToolResult = 'gen_ai.tool.call.result';
 const framework = 'agent_insight.framework';
 const roles = new Set(['team_leader', 'team_member', 'subagent']);
 const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
+const trajectoryOperations: Readonly<Record<string, string>> = {
+  agent: 'invoke_agent', inference: 'chat', tool: 'execute_tool',
+};
 export const jiuwenDelegatedTools = ['task', 'task_tool', 'spawn_teammate', 'spawn_agent', 'subagent_spawn', 'delegate_task'];
 export const jiuwenDispatchTargetPaths = [[], ['data'], ['result'], ['output']].flatMap(prefix =>
   ['subagent_id', 'subagentId', 'agent_id', 'agentId', 'session_id', 'sessionId', 'subagent_session_id', 'subagentSessionId']
@@ -39,9 +42,26 @@ export function isJiuwenSpan(span: ObservationSpan) {
   });
 }
 
+export function normalizeJiuwenTrajectorySpan(span: ObservationSpan): ObservationSpan {
+  const fields = span.attributes;
+  const kind = text(fields, recordKind);
+  if (!kind || !isJiuwenSpan(span)) return span;
+  if (kind === 'step' || kind === 'reasoning' || kind === 'event' || (kind === 'turn' && span.parentSpanId)) {
+    if (fields.kind === 'chain' && fields[operation] == null) return span;
+    const attributes: Record<string, ObservationValue> = { ...fields, kind: 'chain' };
+    delete attributes[operation];
+    return { ...span, attributes };
+  }
+  const canonical = Object.hasOwn(trajectoryOperations, kind) ? trajectoryOperations[kind] : undefined;
+  return canonical && fields[operation] == null
+    ? { ...span, attributes: { ...fields, [operation]: canonical } }
+    : span;
+}
+
 function isAgent(span: ObservationSpan) {
   const fields = span.attributes;
-  return fields[recordKind] === 'agent' || fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');
+  const kind = text(fields, recordKind);
+  return kind ? kind === 'agent' : fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');
 }
 
 function compareSpans(left: ObservationSpan, right: ObservationSpan) {

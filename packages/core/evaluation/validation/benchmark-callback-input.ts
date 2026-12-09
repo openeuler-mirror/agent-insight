@@ -66,7 +66,7 @@ export function parseBenchmarkCallbackProgress(raw: unknown, kind: BenchmarkCall
   if (value.kind !== kind) throw invalid('kind');
   const occurredAt = date(value.occurredAt, 'occurredAt');
   const progress = value.progress === undefined ? undefined : fields(value.progress, 'progress', kind === 'execution'
-    ? ['message', 'elapsedSeconds', 'traceId', 'stageStartedAt', 'stageDeadlineAt'] : ['message', 'elapsedSeconds']);
+    ? ['message', 'elapsedSeconds', 'traceId', 'harborTraceStatus', 'stageStartedAt', 'stageDeadlineAt'] : ['message', 'elapsedSeconds']);
   const elapsed = progress?.elapsedSeconds;
   if (elapsed !== undefined && (typeof elapsed !== 'number' || !Number.isFinite(elapsed) || elapsed < 0)) {
     throw invalid('progress.elapsedSeconds');
@@ -75,8 +75,13 @@ export function parseBenchmarkCallbackProgress(raw: unknown, kind: BenchmarkCall
   if (kind === 'evaluation') {
     return { kind, stage: enumValue(value.stage, 'stage', benchmarkEvaluationStages), occurredAt, progress: metadata };
   }
+  const harborTraceStatus = progress?.harborTraceStatus === undefined ? undefined :
+    enumValue(progress.harborTraceStatus, 'progress.harborTraceStatus', ['accepted', 'upload_failed']);
+  if (harborTraceStatus === 'accepted' && (typeof progress?.traceId !== 'string' || !/^[a-f0-9]{32}$/.test(progress.traceId)) ||
+      harborTraceStatus === 'upload_failed' && progress?.traceId !== undefined) throw invalid('progress.traceId');
   return { kind, stage: enumValue(value.stage, 'stage', benchmarkExecutionStages), occurredAt, progress: metadata && {
     ...metadata, traceId: progress?.traceId === undefined ? undefined : benchmarkString(progress.traceId, 'progress.traceId'),
+    ...(harborTraceStatus && { harborTraceStatus }),
     stageStartedAt: progress?.stageStartedAt === undefined ? undefined : date(progress.stageStartedAt, 'progress.stageStartedAt'),
     stageDeadlineAt: progress?.stageDeadlineAt === undefined ? undefined : date(progress.stageDeadlineAt, 'progress.stageDeadlineAt'),
   } };

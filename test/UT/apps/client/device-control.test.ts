@@ -19,12 +19,15 @@ test('publishes readiness only after the live connection confirms the requested 
   const errors: unknown[] = [];
   const inventory: { revision: string; accept(value: unknown): void }[] = [];
   let online: ((signal?: AbortSignal) => void) | undefined;
+  let refresh = false;
   const control = await startDeviceControl({ stateDirectory, clientId, readiness: { path, startId },
-    platforms: [{ id: 'xiaoo' }], onError: error => errors.push(error), channel: {
+    platforms: [{ id: 'xiaoo' }], async discoverPlatforms() {
+      return [{ id: 'opencode', evaluationAgents: [{ id: 'plan', label: 'plan', models: [] }] }];
+    }, onError: error => errors.push(error), channel: {
       onConnected(listener) { online = listener; return () => { online = undefined; }; },
       subscribe() { return () => {}; },
       async request(operation, payload) {
-        if (operation === 'device.heartbeat') return { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] };
+        if (operation === 'device.heartbeat') return { nextHeartbeatSeconds: 30, refreshCapabilities: refresh, pendingConfigs: [] };
         assert.equal(operation, 'device.capabilities');
         return new Promise(accept => inventory.push({ revision: (payload as { revision: string }).revision, accept }));
       },
@@ -56,8 +59,10 @@ test('publishes readiness only after the live connection confirms the requested 
   live.abort();
 
   const reconnected = new AbortController();
+  refresh = true;
   online?.(reconnected.signal);
   await wait(() => inventory.length === 3, 'reconnected capability request');
+  assert.notEqual(inventory[2].revision, inventory[1].revision);
   inventory[2].accept({ acceptedRevision: inventory[2].revision });
   await wait(() => existsSync(path), 'current generation marker');
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { clientId, startId });

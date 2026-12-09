@@ -4,7 +4,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { AssetRecord, EvaluatorCatalogueRecords, EvaluatorVersions } from '../application/custom-evaluator-catalogue';
+import type { AssetRecord, EvaluatorCatalogueRecords, EvaluatorVersions } from '../interfaces/internal/custom-evaluator-catalogue';
 
 type Scope = { projectId: string; workspaceId: string; ownerId: string };
 type CatalogueRow = { revision: string; catalog_json: string };

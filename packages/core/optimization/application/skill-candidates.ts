@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ApiError } from '../../foundation/common/errors/safe-error';
+import type { OptimizationDiagnosis, SkillCandidateOptions, SkillCandidateService, StoredCandidate } from '../interfaces/internal/skill-candidates';
 import type {
-  CandidateInput, CandidateRetest, DiagnosisFindingSelection, DiagnosisOptimizationFinding, SkillCandidate, SkillCatalogService, SkillFiles, SkillOptimizationService, SkillPublication,
-  SkillReference, SkillRetestPlan, SkillDraftVerification, SkillDraft, DiagnosisOptimizationSource,
+  CandidateInput, CandidateRetest, DiagnosisFindingSelection, SkillCandidate, SkillFiles,
+  SkillReference, SkillDraftVerification, SkillDraft, DiagnosisOptimizationSource,
 } from '../interfaces/skill-optimization-service';
 import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 import { restoreDraftFiles, verifyDraftFiles } from './skill-draft-verification';
@@ -13,45 +13,6 @@ const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringi
 const conflict = (message: string) => skillWorkspaceError('CANDIDATE_STATE_CONFLICT', 'conflict', message);
 const closed = (entry: StoredCandidate) => entry.status === 'abandoned' || entry.status === 'published';
 
-export type StoredCandidate = Omit<SkillCandidate, 'diff' | 'status'> & {
-  status: Exclude<SkillCandidate['status'], 'retesting'>;
-  fingerprint: string;
-  name: string;
-  base: SkillReference;
-  original: SkillFiles;
-  files: SkillFiles;
-  sessionId?: string;
-  staticEvaluationId?: string;
-  diagnosisId?: string;
-  retestProofId?: string;
-  retestError?: ApiError;
-  lease?: { token: string; expiresAt: number };
-  publication?: SkillPublication;
-};
-type PublishCandidate = () => Promise<SkillPublication>;
-export interface CandidateStore {
-  get(context: WorkspaceContext, id: string): Promise<StoredCandidate | undefined>;
-  list(context: WorkspaceContext, skillId: string, version: number, sessionId?: string, diagnosisId?: string): Promise<StoredCandidate[]>;
-  put(context: WorkspaceContext, entry: StoredCandidate): Promise<StoredCandidate>;
-  update<Result>(context: WorkspaceContext, id: string, transform: (entry: StoredCandidate, publish: PublishCandidate) => Result | Promise<Result>): Promise<Result>;
-}
-export type CandidateProof = { id: string; state: string; result?: CandidateRetest; error?: ApiError };
-export interface CandidateProofQueue {
-  submit(context: WorkspaceContext, candidate: StoredCandidate, plan: SkillRetestPlan, key: string): Promise<{ id: string; active: boolean }>;
-  read(context: WorkspaceContext, candidateId: string, proofId: string): Promise<CandidateProof | undefined>;
-  latest(context: WorkspaceContext, candidateId: string): Promise<CandidateProof | undefined>;
-}
-export type SkillCandidateService = Pick<SkillOptimizationService,
-  'proposeFromDiagnosis' | 'retestWithPlan' | 'listCandidates' | 'createCandidate' | 'retestCandidate' | 'publishCandidate' | 'abandonCandidate'>;
-
-export interface OptimizationDiagnosis {
-  readonly findings: readonly string[];
-  readonly recordedFindings?: readonly (DiagnosisOptimizationFinding & {
-    readonly explanation: string;
-    readonly skill: { readonly name: string; readonly version: number; readonly digest?: string };
-  })[];
-  readonly sourceExperimentId?: string;
-}
 
 export function selectedDiagnosisFindings(diagnosis: OptimizationDiagnosis, baseline: { name: string; version: number; digest: string },
   selection?: DiagnosisFindingSelection): readonly string[] {
@@ -104,19 +65,7 @@ export function diagnosisCandidate(input: {
   return candidate;
 }
 
-export function createSkillCandidates(options: {
-  records: CandidateStore;
-  queue: CandidateProofQueue;
-  catalog: Pick<SkillCatalogService, 'getVersion'> & {
-    resolveVersion(context: CallContext, asset: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
-  };
-  getSession: SkillOptimizationService['getSession'];
-  diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
-  generate(context: WorkspaceContext, input: { original: SkillFiles; findings: readonly string[]; constraints?: string }): Promise<{ files: SkillFiles; summary: string; restoredPaths: string[] }>;
-  inspect(files: SkillFiles): { highIssueCount: number };
-  inspectSource(context: WorkspaceContext, name: string, input: CandidateInput): Promise<boolean>;
-  retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
-}): SkillCandidateService {
+export function createSkillCandidates(options: SkillCandidateOptions): SkillCandidateService {
   const { records, queue, catalog } = options;
   const scope = (input: CallContext): WorkspaceContext => ({ ...input,
     workspaceId: 'workspaceId' in input && typeof input.workspaceId === 'string' ? input.workspaceId : input.projectId });
