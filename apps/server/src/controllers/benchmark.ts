@@ -83,11 +83,15 @@ function reportFilter(query: URLSearchParams): BenchmarkReportFilter {
   const verdictText = query.get('verdict');
   const verdict = verdictText === null ? undefined : (['pass', 'warn', 'fail', 'unknown'] as const).find(item => item === verdictText);
   const caseId = query.get('caseId');
+  const condition = query.get('condition');
+  const reliabilityClass = query.get('class');
   if ((statusText !== null && !status) || (verdictText !== null && !verdict)) {
     throw benchmarkError('BENCHMARK_INVALID_FILTER', 'invalid-input', 'Invalid Benchmark report status or verdict.');
   }
   return { status, verdict, page: page(query, 'page', 1_000_000), pageSize: page(query, 'pageSize', 100),
-    caseId: caseId === null ? undefined : benchmarkString(caseId, 'caseId') };
+    caseId: caseId === null ? undefined : benchmarkString(caseId, 'caseId'),
+    condition: condition === null ? undefined : benchmarkString(condition, 'condition'),
+    class: reliabilityClass === null ? undefined : benchmarkString(reliabilityClass, 'class') };
 }
 
 function sendArtifact(res: ServerResponse, { artifact, bytes }: BenchmarkArtifactContent) {
@@ -223,6 +227,15 @@ export function createBenchmarkController(
     if (preparation && req.method === 'GET') {
       const context = await authorize(req, projectId, requestId);
       json(res, 200, await benchmark.preparation(context, identifier(preparation[1], 'taskId')));
+      return true;
+    }
+
+    if (req.method === 'GET' && path === 'benchmark/reliability/catalog') {
+      const context = await authorize(req, projectId, requestId);
+      if (!benchmark.reliabilityCatalog) {
+        throw benchmarkError('RELIABILITY_CATALOG_UNAVAILABLE', 'unavailable', 'Harbor reliability catalog is unavailable.', true);
+      }
+      json(res, 200, await benchmark.reliabilityCatalog(context));
       return true;
     }
 

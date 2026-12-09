@@ -1,24 +1,23 @@
 import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 import { createHash } from 'node:crypto';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/execution/native-opencode-evaluation';
-import { isEnterpriseEvaluationAgent, nativeDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { nativeDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
 import type { DevicePlatformReport } from '../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
 import { createHarborJobRunner } from '../src/capabilities/execution/harbor-job';
-import { harborJobScript, verifyHarborAgentAssets } from '../src/capabilities/execution/harbor-assets';
+import { createHarborPreparationCheck } from '../src/capabilities/execution/harbor-preparation';
+import { harborJobScript } from '../src/capabilities/execution/harbor-assets';
 import { detectHarborRuntime } from '../src/capabilities/execution/harbor-runtime';
 import { prepareHarborEnterprise } from '../src/capabilities/execution/harbor-enterprise';
-import { detectDevicePlatforms, resolveHarborJiuwenModel, resolveHarborOpenCodeModel, resolveMountedHarborOpenCode,
-  resolveOpenCodeAgent } from '../src/capabilities/execution/device-platforms';
-import { findExecutable, probeCommand } from '../src/capabilities/execution/environment-probe';
-import type { HarborPreparationInput, HarborPreparationResult } from '../../../packages/core/foundation/device-protocol/benchmark-execution';
+import { detectDevicePlatforms, resolveOpenCodeAgent } from '../src/capabilities/execution/device-platforms';
+import { findExecutable } from '../src/capabilities/execution/environment-probe';
 import { startDeviceControl } from '../src/bootstrap/device-control';
 import { createDeviceCommandWorker, openDeviceCommandSpool, pollDeviceCommands } from '../src/bootstrap/device-command-worker';
 import { DeviceRequestError } from '../src/communication/device-request';
@@ -129,48 +128,9 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   if (!capabilities.length && !process.env.DEVICE_RAS_CONFIG_DIRECTORY && !platforms.length) throw new Error('DEVICE_CLIENT_CAPABILITY_REQUIRED');
   const spool = await openDeviceCommandSpool(directory, scope);
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), config.token, config.projectId, capabilities);
-  const adapters: Readonly<Record<string, string>> = {
-    opencode: 'opencode_v2:OpenCodeV2', xiaoo: 'xiaoo_agent:XiaoO',
-    jiuwenswarm: 'jiuwen_agent:JiuwenSwarm', 'jiuwenswarm-enterprise': 'jiuwen_enterprise_agent:JiuwenEnterprise',
-  };
-  const checkHarbor = script && prepare && harbor ? async (input: HarborPreparationInput, signal: AbortSignal): Promise<HarborPreparationResult> => {
-    try {
-      const detected = await detectDevicePlatforms(binary, model, script);
-      const platform = detected.find(item => item.id === input.platform);
-      const openCode = input.platform === 'opencode';
-      const enterprise = input.platform === 'openjiuwen' && isEnterpriseEvaluationAgent(input.agent);
-      const kind = openCode ? 'opencode' : enterprise ? 'jiuwenswarm-enterprise' : input.agent;
-      const models = input.platform === 'openjiuwen'
-        ? platform?.benchmarkAgents?.find(item => item.id === input.agent ||
-          input.agent === 'jiuwenswarm-enterprise' && item.id === process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT)?.models
-        : openCode || input.agent === input.platform ? platform?.models : undefined;
-      const mountedOpenCode = openCode && input.agent !== 'opencode';
-      const adapter = mountedOpenCode ? 'opencode_v2:OpenCodeMounted' : adapters[kind];
-      if (!adapter || !models?.includes(input.model)) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' };
-      await verifyHarborAgentAssets(script, kind);
-      if (mountedOpenCode) {
-        await resolveMountedHarborOpenCode(binary, input.agent.replace(/^opencode-host\./, ''), input.model, signal);
-      } else if (openCode) {
-        await resolveHarborOpenCodeModel(binary, input.model, signal);
-      } else if (kind === 'jiuwenswarm') {
-        await resolveHarborJiuwenModel(input.model, signal);
-      }
-      const runtime = await prepare(signal);
-      if (enterprise) await prepareHarborEnterprise(runtime.python, script, input.agent, signal);
-      const checked = await probeCommand(runtime.python, [script, 'check-agent', kind, '--', input.model], { signal, timeout: 20_000,
-        ...(enterprise && input.agent !== kind && { env: { ...process.env, INSIGHT_HARBOR_ENTERPRISE_AGENT: input.agent } }) });
-      if (!checked) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE' };
-      const schema = await probeCommand(runtime.binary, ['agent', 'schema', adapter, '--json'], {
-        signal, timeout: 10_000, env: { ...process.env, PYTHONPATH: dirname(script), LITELLM_LOCAL_MODEL_COST_MAP: 'True' },
-      });
-      return { kind: 'harbor-prepare', ...(!schema && { issue: 'DEVICE_HARBOR_ADAPTER_UNAVAILABLE' }) };
-    } catch (error) {
-      signal.throwIfAborted();
-      const code = error instanceof Error ? error.message : '';
-      return { kind: 'harbor-prepare', issue: code === 'DEVICE_OPENCODE_AGENT_UNAVAILABLE' ? 'DEVICE_HARBOR_OPENCODE_AGENT_UNAVAILABLE'
-        : /^DEVICE_HARBOR_[A-Z0-9_]+$/.test(code) ? code : 'DEVICE_HARBOR_PREPARATION_FAILED' };
-    }
-  } : undefined;
+  const checkHarbor = script && prepare && harbor ? createHarborPreparationCheck({
+    script, openCode: binary, model, prepare, prepareEnterprise: prepareHarborEnterprise,
+  }) : undefined;
   if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor, checkHarbor || undefined));
   const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : undefined;
   const startControl = async (signal: AbortSignal) => {

@@ -25,6 +25,7 @@ export interface NativeBenchmarkConfig {
   harborWorkerLeaseMs?: number;
   harbor?: HarborBenchmark;
   harborPreflight?: boolean;
+  reliabilityMaxSlots?: number;
   additionalEvaluation?: HarborAdditionalEvaluation;
   now?: () => number;
 }

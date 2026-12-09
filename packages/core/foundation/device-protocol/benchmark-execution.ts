@@ -33,6 +33,7 @@ export interface HarborJobInput {
   timeoutSeconds: number;
   callbackToken: string;
   deferredTrace?: true;
+  reliability?: true;
   selection?: { agent: string; model: string; platform?: string };
 }
 
@@ -61,6 +62,7 @@ export interface HarborPreparationInput {
   platform: string;
   agent: string;
   model: string;
+  reliability?: { catalogVersion: string };
 }
 
 export interface HarborPreparationResult {

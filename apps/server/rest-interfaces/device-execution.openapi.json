@@ -20,8 +20,8 @@
           "harborBenchmark": {
             "description": "benchmark.execute 继续使用 version '1'。PROGRESS 和 RESULT 沿用 requestId、commandType、version、messageId 和 attempt，messageId 对应 Harbor Job 命令。",
             "preparation": {
-              "description": "支持环境预检的设备在 READY.inventory 声明 harborPreparation: true。使用同一命令类型接收预检，检查并准备所选 Agent、模型和 Harbor 环境。",
-              "input": { "kind": "harbor-prepare", "platform": "opencode", "agent": "opencode", "model": "provider/model" },
+              "description": "支持环境预检的设备在 READY.inventory 声明 harborPreparation: true。使用同一命令类型接收预检，检查并准备所选 Agent、模型和 Harbor 环境；可靠性评测实验另带 reliability.catalogVersion 核对扰动目录版本与 Reliable* 适配器。",
+              "input": { "kind": "harbor-prepare", "platform": "opencode", "agent": "opencode-host.build", "model": "provider/model", "reliability": { "catalogVersion": "sha256:..." } },
               "result": { "kind": "harbor-prepare", "issue": "<可选的 DEVICE_HARBOR_ 错误码>" }
             },
             "progress": {
