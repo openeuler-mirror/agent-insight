@@ -275,8 +275,8 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
           pending = accept(apiB.base, 'pause-write-during-migration', bytes).finally(() => { finished = true; });
           pending.catch(() => undefined);
           await eventually('business transaction waits for the migration lock', async () =>
-            (await db.query(`SELECT 1 FROM pg_stat_activity
-               WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT pg_advisory_xact_lock_shared%'`)).rowCount > 0, 4_000);
+            (await db.query(`SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+               AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`)).rowCount > 0, 4_000);
           await delay(200);
           assert.equal(finished, false);
           assert.equal((await db.query('SELECT 1 FROM observation_batches WHERE receipt_key=$1',

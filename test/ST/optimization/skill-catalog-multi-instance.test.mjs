@@ -152,8 +152,11 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
       }
       const generated = optimizing ? 'Validated the order reference before returning its status.' : comparing
         ? (fixturePrompt.includes('Candidate sends shipped results') ? 'Shipped' : 'Delayed')
-        : fixturePrompt.includes('Return only the complete SKILL.md')
-        ? '---\nname: provider-workspace\ndescription: Provider-generated fixture\n---\n\n# Provider result\n\n1. Read the reference.\n'
+        : fixturePrompt.includes('Return only JSON in the form')
+        ? JSON.stringify({ files: {
+          'SKILL.md': '---\nname: provider-workspace\ndescription: Provider-generated fixture\n---\n\n# Provider result\n\n1. Read the reference.\n',
+          'references/operator-guide.txt': { attachment: 'reference.txt' },
+        } })
         : 'Local provider result';
       for (const [delta, finish_reason] of [[{ role: 'assistant', content: generated }, null], [{}, 'stop']]) {
         response.write('data: ' + JSON.stringify({
@@ -358,7 +361,9 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     assert.match(JSON.stringify(providerRequests.at(-1).body.messages), /Operator guide fixture/);
     const sessionRead = await generatorRequest(restarted.origin, generation + '/sessions/' + session.id);
     assert.equal(sessionRead.session.settings.scenario, 'ops');
-    assert.match(sessionRead.session.files[0].content, /Provider-generated fixture/);
+    const generatedFiles = new Map(sessionRead.session.files.map(file => [file.path, file.content]));
+    assert.match(generatedFiles.get('/workspace/SKILL.md'), /Provider-generated fixture/);
+    assert.match(generatedFiles.get('/workspace/references/operator-guide.txt'), /Operator guide fixture/);
     const fileQuery = '?threadId=' + session.id + '&path=%2Fworkspace%2FSKILL.md';
     const file = await generatorRequest(a, generation + '/files/content' + fileQuery);
     const edit = { threadId: session.id, path: '/workspace/SKILL.md', content: file.content + '\nBrowser edits stay durable.\n',

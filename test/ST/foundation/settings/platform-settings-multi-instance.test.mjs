@@ -74,6 +74,7 @@ test('native platform settings and fault catalog are available without Mock', { 
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, OBS_TOKEN: token, OBS_HOST: '127.0.0.1',
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-platform-st-')),
+    AGENT_INSIGHT_USAGE_ENABLED: '1',
   });
   const modelRequests = [];
   const modelProvider = createHttpServer(async (req,res) => {

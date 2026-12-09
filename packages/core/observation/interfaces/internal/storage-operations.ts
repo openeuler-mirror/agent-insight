@@ -56,7 +56,8 @@ export interface ObservationOperations {
   'observation.trace-batches': Read<{ traceId: string }, readonly { receipt_id: string; principal_id: string; state: BatchRow['state'] }[]>;
   'observation.related-log-trace-batches': Read<{ traceIds: readonly string[]; expectedOwner: string },
     readonly { trace_id: string; receipt_id: string }[]>;
-  'observation.list': Read<{ after: string; limit: number; principalId?: string }, readonly { trace_id: string; receipt_id: string }[]>;
+  'observation.list': Read<{ after: string; limit: number; principalId?: string; fullyIndexedOnly?: boolean },
+    readonly { trace_id: string; receipt_id: string }[]>;
   'observation.deletion-masks': Read<{ traceIds: readonly string[] }, readonly { trace_id: string; span_id: string }[]>;
   'observation.deleted-receipt': Read<{ receiptId: string }, boolean>;
   'observation.snapshot-get': Read<{ key: string }, TraceEvidence | undefined>;

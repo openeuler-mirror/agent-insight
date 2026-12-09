@@ -114,6 +114,10 @@ test('local accounts and evaluation configuration persist across platform instan
     }
     res.setHeader('Content-Type', 'application/json');
     let content = JSON.stringify({ intent: 'Find a delivery', anchors: ['order lookup', 'Order lookup', 'status'] });
+    if (prompt.includes('Extract the expected Skill workflow')) content = JSON.stringify({ steps: [
+      { id: 'check', name: 'Check Retry Queue.', type: 'action' },
+      { id: 'replay', name: 'Replay Delivery.', type: 'action' },
+    ] });
     if (prompt.includes('broken-query')) content = 'invalid provider output';
     if (prompt.includes('rootCauses')) content = JSON.stringify({
       standardAnswer: 'Check the queue and retry the delivery.',

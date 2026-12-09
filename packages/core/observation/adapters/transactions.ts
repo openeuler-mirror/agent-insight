@@ -59,12 +59,19 @@ const listTraces = statement<'read', QueryInput<'observation.list'>, { trace_id:
   'read', 'observation.list', `WITH indexed_traces AS (
     SELECT DISTINCT t.trace_id FROM observation_trace_batches t JOIN observation_batches b ON (b.project_id,b.receipt_id)=(t.project_id,t.receipt_id)
     WHERE t.project_id=$1 AND t.trace_id>$2 AND b.state='indexed' AND ($4::varchar IS NULL OR b.principal_id=$4)
+      AND ($5::integer=0 OR NOT EXISTS (
+        SELECT 1 FROM observation_trace_batches pending
+        JOIN observation_batches batch ON (batch.project_id,batch.receipt_id)=(pending.project_id,pending.receipt_id)
+        WHERE pending.project_id=t.project_id AND pending.trace_id=t.trace_id AND batch.state<>'indexed'
+          AND ($4::varchar IS NULL OR batch.principal_id=$4)
+      ))
       AND NOT EXISTS (SELECT 1 FROM observation_trace_deletions d WHERE d.project_id=t.project_id AND d.trace_id=t.trace_id AND d.span_id='')
     ORDER BY t.trace_id LIMIT $3)
     SELECT t.trace_id,t.receipt_id FROM indexed_traces i JOIN observation_trace_batches t ON t.project_id=$1 AND t.trace_id=i.trace_id
     JOIN observation_batches b ON (b.project_id,b.receipt_id)=(t.project_id,t.receipt_id) WHERE t.project_id=$1 AND b.state='indexed'
     AND ($4::varchar IS NULL OR b.principal_id=$4)
-    ORDER BY t.trace_id,b.sequence_id`, input => [input.projectId,input.after,input.limit,input.principalId ?? null],
+    ORDER BY t.trace_id,b.sequence_id`,
+    input => [input.projectId, input.after, input.limit, input.principalId ?? null, Number(input.fullyIndexedOnly === true)],
 );
 const eligible = "project_id=$1 AND state='accepted' AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<=clock_timestamp())";
 const claim = statement<'write', QueryInput<'observation.claim'>, BatchRow>(

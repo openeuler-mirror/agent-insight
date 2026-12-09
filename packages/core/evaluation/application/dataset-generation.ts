@@ -72,7 +72,7 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
     const to = window.to ?? new Date(now()).toISOString();
     while (true) {
       await renew?.();
-      const page = await listTraceDetails(context, { cursor, limit: 25, ownReceiptsOnly: true });
+      const page = await listTraceDetails(context, { cursor, limit: 25, ownReceiptsOnly: true, fullyIndexedOnly: true });
       count += page.items.length;
       if (count > maxScanned) {
         throw requestError('DATASET_GENERATION_TRACE_LIMIT', 'invalid-content', '项目归档 Trace 超出当前生成扫描上限。');
@@ -177,8 +177,8 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
     async options(context, window, filter) {
       const platforms = new Set<string>();
       const agents = new Map<string, { agentKey: string; name: string; traceCount: number }>();
-      for await (const identity of available(context, window)) {
-        const { platform, agentKey, name } = identity;
+      for await (const { trace, platform, agentKey, name } of available(context, window)) {
+        if (trace.status !== 'success') continue;
         platforms.add(platform);
         if (filter !== undefined && filter !== platform) continue;
         const current = agents.get(agentKey) ?? { agentKey, name, traceCount: 0 };

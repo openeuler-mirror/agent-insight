@@ -63,10 +63,13 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     const project = 'default';
     const token = randomUUID() + randomUUID();
     const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
-    const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
+    const stack = 'eval-dataset-st-' + randomUUID().slice(0, 12);
+    const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
       '--profile', 'postgresql', ...args], { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
     const dir = await mkdtemp(join(tmpdir(), 'agent-insight-trace-dataset-st-'));
+    let database;
     t.after(async () => {
+      await database?.end();
       compose('down', '-v', '--timeout', '3');
       await rm(dir, { force: true, recursive: true });
     });
@@ -80,6 +83,22 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
       OBS_ARTIFACT_DIRECTORY: dir,
     };
     execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
+    database = new Client({ connectionString: env.OBS_DATABASE_URL });
+    await database.connect();
+    await database.query(`
+      CREATE FUNCTION hold_framework_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.receipt_key LIKE 'framework:%' AND EXISTS (
+          SELECT 1 FROM observation_batches WHERE receipt_key LIKE 'framework:%'
+        ) THEN
+          NEW.retry_after := 'infinity';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      CREATE TRIGGER hold_framework_completion BEFORE INSERT ON observation_batches
+        FOR EACH ROW EXECUTE FUNCTION hold_framework_completion();
+    `);
     const [first, second] = await Promise.all([start(t, env), start(t, env)]);
     const paths = '/v1/projects/' + project;
     const datasets = '/evaluation/datasets';
@@ -126,7 +145,22 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     } });
     const query = new URLSearchParams({ from: new Date(Date.now() - 86_400_000).toISOString(), to: new Date().toISOString() });
     const optionsPath = datasets + '/generation-options?' + query;
-    const options = await waitFor(() => response(first, optionsPath, 200), result => result.agents.some(agent => agent.traceCount === 1));
+    const tracePath = '/observation/traces/' + trace.upload_id;
+    await waitFor(() => response(first, '/observation/traces', 200),
+      page => page.items.some(item => item.traceId === trace.upload_id && item.status === 'running'));
+    const pendingTrace = await response(first, tracePath, 200);
+    assert.equal(pendingTrace.indexing, true);
+    assert.ok(pendingTrace.spans.some(span => span.name === 'session.output'));
+    for (const instance of [first, second]) {
+      assert.deepEqual(await response(instance, optionsPath, 200), { platforms: [], agents: [] });
+    }
+    const released = await database.query(`UPDATE observation_batches SET retry_after=clock_timestamp()
+      WHERE receipt_key LIKE 'framework:%' AND retry_after='infinity'`);
+    assert.equal(released.rowCount, 1, 'only the completion receipt was held');
+    await database.query("SELECT pg_notify('agent_insight_work', 'trace-index')");
+    await waitFor(() => response(second, tracePath, 200), value => value.status === 'success' && !value.indexing);
+    const options = await response(first, optionsPath, 200);
+    assert.equal(options.agents[0].traceCount, 1);
     assert.deepEqual(options.platforms.map(platform => platform.id), ['trae']);
     assert.equal(options.agents[0].name, 'release-observer');
     const executions = await response(first, '/observation/observation-data?query=What%20version%20is%20ready', 200);

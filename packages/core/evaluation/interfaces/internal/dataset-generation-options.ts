@@ -5,7 +5,7 @@ import type { DatasetGenerationRecords } from './dataset-generation-records';
 import type { DatasetService } from '../dataset-service';
 
 export type ReadTraceDetails = (context: WorkspaceContext, query: {
-  cursor: string; limit: number; ownReceiptsOnly: boolean;
+  cursor: string; limit: number; ownReceiptsOnly: true; fullyIndexedOnly: true;
 }) => Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
 
 export interface DatasetGenerationOptions {

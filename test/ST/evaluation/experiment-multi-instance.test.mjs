@@ -1445,10 +1445,7 @@ test('experiment execution and scores are reproducible across two platform insta
   await t.test('dispatches to a separate device, archives its Trace and scores the indexed output', { skip: !runtime }, async t => {
     const devicePath = base + '/clients/' + deviceId + '/commands';
     assert.equal((await request(a, devicePath))[0], 404, 'the task path requires a WebSocket upgrade');
-    const wrongScope = await fetch(b + devicePath.replace(deviceId, 'other-device'), {
-      headers: { authorization: 'Bearer ' + deviceToken },
-    });
-    assert.equal(wrongScope.status, 403);
+    assert.equal(await openDeviceSocket(t, b, devicePath.replace(deviceId, 'other-device'), deviceToken).status, 403);
     const denied = await fetch(a + datasetPath, { headers: { authorization: 'Bearer ' + deviceToken } });
     assert.equal(denied.status, 401, 'device token cannot read project datasets');
 
@@ -1522,10 +1519,8 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.deepEqual(chosen.models, [{ id: 'fixture/selected', label: 'fixture/selected' }]);
     assert.equal(chosen.supportsGenericTrace, true);
     const devicePath = base + '/clients/' + clientId + '/commands';
-    assert.equal((await request(b, devicePath))[0], 401);
-    assert.equal((await fetch(b + devicePath.replace(clientId, 'another-device'), {
-      headers: { authorization: 'Bearer ' + deviceCredential },
-    })).status, 403);
+    assert.equal(await openDeviceSocket(t, b, devicePath, token).status, 401);
+    assert.equal(await openDeviceSocket(t, b, devicePath.replace(clientId, 'another-device'), deviceCredential).status, 403);
 
     const deviceSelection = { clientId, platform: chosen.platform, agent: chosen.agent, model: 'fixture/selected' };
     const agentVersions = base + '/evaluation/agent-versions';
