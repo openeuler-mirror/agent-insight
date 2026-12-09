@@ -4,7 +4,7 @@ import type { EvaluatorRef } from '../interfaces/evaluation-service';
 import type { ExperimentFeedbackTarget } from '../interfaces/experiment-feedback-service';
 import { feedbackError } from '../validation/experiment-feedback-input';
 import { createExperimentFeedback } from './experiment-feedback';
-import type { NativeBenchmarkExperiment, NativeBenchmarkRecords } from './benchmark-native-records';
+import type { NativeBenchmarkExperiment, NativeBenchmarkRecords } from '../interfaces/internal/benchmark-native-records';
 
 export function harborAdditionalResultId(runId: string, ref: EvaluatorRef) {
   const hash = createHash('sha256').update(JSON.stringify([runId, ref.key, ref.version])).digest('hex');

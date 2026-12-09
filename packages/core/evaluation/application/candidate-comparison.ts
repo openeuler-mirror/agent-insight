@@ -3,18 +3,10 @@ import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
 import type { ObservationSpan } from '../../observation/interfaces/trace-service';
 import type { CandidateRetest, SkillFiles, SkillReference, SkillRetestPlan } from '../../optimization/interfaces/skill-optimization-service';
 import type { DatasetService } from '../interfaces/dataset-service';
-import type { EvaluationValue, EvaluatorRef, EvaluatorRegistry } from '../interfaces/evaluation-service';
+import type { EvaluationValue, EvaluatorRegistry } from '../interfaces/evaluation-service';
 import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 import { experimentError } from '../validation/experiment-input';
-
-export interface CandidateSnapshots {
-  original: SkillFiles;
-  files: SkillFiles;
-  originalDigest: string;
-  candidateDigest: string;
-}
-type Pair = { input: string; reference: string; id: string; baseOutput?: EvaluationValue; candidateOutput?: EvaluationValue };
-export interface BehaviorComparison { cases: readonly Pair[]; evaluators: readonly EvaluatorRef[]; runtimeVersion?: string; sourceId?: string }
+import type { CandidateComparisonCase, CandidateSnapshots, BehaviorComparison } from '../interfaces/internal/candidate-comparison';
 const missingEvidence = (message: string) => experimentError('OPTIMIZATION_CANDIDATE_EVIDENCE_REQUIRED', 'conflict', message);
 
 export function createCandidateComparison(options: {
@@ -24,12 +16,12 @@ export function createCandidateComparison(options: {
   readEvidence(context: WorkspaceContext, traceId: string | undefined, artifact: SkillReference): Promise<readonly ObservationSpan[]>;
 }) {
   const { datasets, evaluators, runtime } = options;
-  function checkCases(cases: readonly Pair[]) {
+  function checkCases(cases: readonly CandidateComparisonCase[]) {
     if (!cases.length || cases.length > 32 || cases.some(item => !item.input.trim() || !item.reference.trim())) {
       throw missingEvidence('Select between 1 and 32 cases with input and reference answers.');
     }
   }
-  function outputFor(spans: readonly ObservationSpan[], digest: string, target: Pair) {
+  function outputFor(spans: readonly ObservationSpan[], digest: string, target: CandidateComparisonCase) {
     const find = spans.filter(span => (span.attributes['skill.digest'] ?? span.attributes['agent_insight.skill.digest']) === digest &&
       span.attributes['evaluation.case.id'] === target.id && span.attributes.input === target.input &&
       (span.attributes.output !== undefined || span.attributes.finalResult !== undefined));
@@ -80,7 +72,7 @@ export function createCandidateComparison(options: {
       'The original comparison runtime version is unavailable.');
     let base = 0;
     let changed = 0;
-    async function evaluate(item: Pair, files: SkillFiles, sample?: EvaluationValue) {
+    async function evaluate(item: CandidateComparisonCase, files: SkillFiles, sample?: EvaluationValue) {
       let output = sample;
       if (executor) {
         const envelope = JSON.stringify({ files, input: item.input });

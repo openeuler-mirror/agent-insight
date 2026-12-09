@@ -1,10 +1,6 @@
 import type { SkillFiles } from '../../optimization/interfaces/skill-optimization-service';
 import type { WorkbenchStaticIssue } from '../interfaces/workbench-evaluation-service';
-
-export interface NativeStaticIssue extends WorkbenchStaticIssue {
-  readonly path: string;
-  readonly suggestedFix: string;
-}
+import type { NativeStaticIssue } from '../interfaces/internal/workbench-static-check';
 type Severity = WorkbenchStaticIssue['severity'];
 type Dimension = 'structure' | 'security';
 

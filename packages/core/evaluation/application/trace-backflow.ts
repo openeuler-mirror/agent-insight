@@ -1,30 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
-import type { DatasetCase, DatasetDraft, DatasetField, DatasetService, DatasetValue } from '../interfaces/dataset-service';
+import type { DatasetCase, DatasetField, DatasetService, DatasetValue } from '../interfaces/dataset-service';
 import type { DatasetBackflowReceipt, DatasetBackflowRequest, EvaluationRequestService, TraceBackflowSource, TraceCaseDraft } from '../interfaces/evaluation-requests-service';
 import { maxDatasetBytes } from '../validation/dataset-input';
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { traceValues } from './evaluation-requests';
-
-type Changes = Omit<DatasetBackflowReceipt, 'datasetId' | 'revision'>;
-export type DatasetBackflowPlan = Changes & (
-  { kind: 'create'; document: DatasetDraft } |
-  { kind: 'replace'; datasetId: string; revision: string; document: DatasetDraft } |
-  { kind: 'none'; datasetId: string; revision: string }
-);
-
-export interface DatasetBackflowOperation {
-  readonly digest: string;
-  readonly plan: DatasetBackflowPlan;
-}
-
-export interface DatasetBackflowJournal {
-  read(context: WorkspaceContext, key: string): Promise<DatasetBackflowOperation | undefined>;
-  reserve(context: WorkspaceContext, key: string, operation: DatasetBackflowOperation): Promise<DatasetBackflowOperation>;
-}
-
-export type SelectBackflowExecutionTrace = (trace: ObservationTraceDetail, spanId: string) => ObservationTraceDetail | undefined;
+import type {
+  DatasetBackflowJournal, SelectBackflowExecutionTrace, DatasetBackflowPlan, Changes,
+} from '../interfaces/internal/trace-backflow';
 
 const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 

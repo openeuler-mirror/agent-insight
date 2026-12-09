@@ -3,9 +3,9 @@ import { registerTransactions } from '../../foundation/storage/runtime/operation
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import type { SkillPublication } from '../interfaces/skill-optimization-service';
-import type { CandidateStore, StoredCandidate } from '../application/skill-candidates';
+import type { CandidateTransactionalRecords, StoredCandidate } from '../interfaces/internal/skill-candidates';
 import { missing } from '../validation/skill-workspace-input';
-import type { createSkillCatalogRecords } from './skill-catalog-records';
+import type { PublishOptimizationDraft } from '../interfaces/internal/skill-catalog-records';
 
 type Scope = Pick<WorkspaceContext, 'projectId' | 'workspaceId' | 'principalId'>;
 type ById = Scope & { id: string };
@@ -34,9 +34,7 @@ const save = sql<'write', Scope & { entry: StoredCandidate }, never>('write', 'o
 const parse = (row: Row): StoredCandidate => ({ ...JSON.parse(row.payload_json), createdAt: new Date(row.created_at).toISOString() });
 
 export function createCandidateRecords(runner: TransactionRunner<WorkspaceContext>,
-  publishVersion: ReturnType<typeof createSkillCatalogRecords>['publishOptimizationDraft']): CandidateStore & {
-  putIn(db: WriteSession, context: WorkspaceContext, entry: StoredCandidate): Promise<StoredCandidate>;
-} {
+  publishVersion: PublishOptimizationDraft): CandidateTransactionalRecords {
   const operations = registerTransactions(runner, 'workspace', 'optimization.candidates');
   const runGet = operations.snapshot('get', async (db, context, id: string) => {
     const [row] = await db.query(get, { ...context, id });

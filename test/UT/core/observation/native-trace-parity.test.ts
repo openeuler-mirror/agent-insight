@@ -5,7 +5,7 @@ import { buildNativeCollaboration } from '../../../../packages/core/observation/
 import { createHash } from 'node:crypto';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../../../packages/core/foundation/storage';
 import { createErrorReporter } from '../../../../packages/core/foundation/common/errors/runtime';
-import type { ObservationOperations } from '../../../../packages/core/observation/application/storage-operations';
+import type { ObservationOperations } from '../../../../packages/core/observation/interfaces/internal/storage-operations';
 import { structureClaudeSubagents } from '../../../../packages/core/observation/adapters/framework-otlp-logs';
 import { conversationStructureAttributes, isConversationLog, presentConversationLogTrace } from '../../../../packages/core/observation/application/conversation-log-trace';
 import { createObservation, traceRunStatus } from '../../../../packages/core/observation/application/observation';

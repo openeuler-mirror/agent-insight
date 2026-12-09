@@ -8,25 +8,10 @@ import type {
   TrajectoryDiagnostic, TrajectoryEvaluationService, TrajectoryInput, TrajectoryResult,
   TrajectoryResultQuery, TrajectoryRun, TrajectoryRunDeletion,
 } from '../interfaces/trajectory-evaluation-service';
-
-type Target = { readonly taskId: string; readonly executionId?: never } | { readonly executionId: string; readonly taskId?: never };
-type ScoringTarget = Target & { readonly caseId?: string };
-
-interface MockEvidence {
-  readonly traceId?: string;
-  readonly traceInput?: string;
-  readonly traceOutput?: string;
-  readonly agent?: string;
-  readonly failure?: TrajectoryDiagnostic;
-}
-
-export interface TrajectoryEvaluationMockOptions {
-  readonly now?: () => number;
-  readonly runIdPrefix?: string;
-  readonly pendingMs?: number;
-  readonly runningMs?: number;
-  readonly evidence?: (context: CallContext, target: Target) => MockEvidence | undefined;
-}
+import type {
+  TrajectoryMockEvidenceTarget, TrajectoryEvaluationMockOptions, TrajectoryEvaluationSimulator,
+} from '../interfaces/internal/trajectory-evaluation-mock';
+type ScoringTarget = TrajectoryMockEvidenceTarget & { readonly caseId?: string };
 
 type RunMetadata = Pick<TrajectoryRun,
   'runId' | 'taskTitle' | 'taskDescription' | 'taskScope' | 'skillName' | 'skillVersion' | 'evaluatorIds' | 'source' | 'createdAt'>;
@@ -124,12 +109,6 @@ function summarizeRun(run: MockRun, results: readonly TrajectoryResult[]): Traje
 
 export function createTrajectoryEvaluationMock(options: TrajectoryEvaluationMockOptions = {}): TrajectoryEvaluationService {
   return createTrajectoryEvaluationSimulator(options);
-}
-
-export interface TrajectoryEvaluationSimulator extends TrajectoryEvaluationService {
-  readRun(context: CallContext, runId: string): Promise<{ run: TrajectoryRun; results: readonly TrajectoryResult[] }>;
-  cancelRun(context: CallContext, runId: string): Promise<void>;
-  retryCase(context: CallContext, runId: string, caseId: string, key: string): Promise<{ id: string; state: 'queued' }>;
 }
 
 export function createTrajectoryEvaluationSimulator(options: TrajectoryEvaluationMockOptions = {}): TrajectoryEvaluationSimulator {

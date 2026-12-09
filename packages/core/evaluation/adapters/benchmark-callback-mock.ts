@@ -6,12 +6,7 @@ import {
   type BenchmarkCallbackKind, type BenchmarkCallbackProgress, type BenchmarkCallbackService, type BenchmarkCaseResult,
   type BenchmarkNormalizedResult,
 } from '../interfaces/benchmark-service';
-
-export interface BenchmarkCallbackMockConfig {
-  projectId: string;
-  deviceSecret: string;
-  evaluationSecret: string;
-}
+import type { BenchmarkCallbackMockConfig } from '../interfaces/internal/benchmark-callback-mock';
 
 interface CallbackScope {
   owner: string;

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { ReadSession } from '../../foundation/storage/interfaces/transactional/session';
 import { traceRevision } from '../application/trace-revision';
+import type { TraceSummaryMask } from '../interfaces/internal/trace-summary-projection';
 
 type Scope = { projectId: string; traceIds: readonly string[]; pendingReceipt?: string };
 type Receipt = { trace_id: string; receipt_id: string; principal_id: string };
-type Mask = { trace_id: string; span_id: string };
 
 const published = sql<'read', Scope, Receipt>('read', 'observation.summary-input-receipts', `
   SELECT t.trace_id,t.receipt_id,b.principal_id FROM observation_trace_batches t
@@ -13,7 +13,7 @@ const published = sql<'read', Scope, Receipt>('read', 'observation.summary-input
   WHERE t.project_id=$1 AND t.trace_id=ANY($2::varchar[])
     AND (b.state='indexed' OR b.receipt_id=$3)
   ORDER BY t.trace_id,b.sequence_id`, input => [input.projectId, input.traceIds, input.pendingReceipt ?? null]);
-const deleted = sql<'read', Scope, Mask>('read', 'observation.summary-input-deletions', `
+const deleted = sql<'read', Scope, TraceSummaryMask>('read', 'observation.summary-input-deletions', `
   SELECT trace_id,span_id FROM observation_trace_deletions
   WHERE project_id=$1 AND trace_id=ANY($2::varchar[]) ORDER BY trace_id,span_id`,
   input => [input.projectId, input.traceIds]);
@@ -25,7 +25,7 @@ export async function readSummaryInputs(session: ReadSession, scope: Scope) {
   return { receipts, masks, signature };
 }
 
-export function summaryVersions(receipts: readonly { trace_id: string; receipt_id: string }[], masks: readonly Mask[]) {
+export function summaryVersions(receipts: readonly { trace_id: string; receipt_id: string }[], masks: readonly TraceSummaryMask[]) {
   const byTrace = new Map<string, string[]>();
   for (const { trace_id, receipt_id } of receipts) {
     const ids = byTrace.get(trace_id);

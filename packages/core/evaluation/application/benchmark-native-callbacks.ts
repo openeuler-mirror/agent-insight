@@ -15,10 +15,10 @@ import { harborTraceFailure } from '../../foundation/device-protocol/benchmark-e
 import type { DatasetValue } from '../interfaces/dataset-service';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase } from './benchmark';
-import type { NativeBenchmarkConfig } from './benchmark-native';
+import type { NativeBenchmarkConfig } from '../interfaces/internal/benchmark-native';
 import { harborAdapterAgent, harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
 import { queueHarborAdditionalEvaluation, resumeHarborTraceEvaluation } from './harbor-additional-evaluation';
-import { harborExecutionExpires, type BenchmarkCaseLocator, type NativeBenchmarkCase, type SavedBenchmarkArtifact } from './benchmark-native-records';
+import { harborExecutionExpires, type BenchmarkCaseLocator, type NativeBenchmarkCase, type SavedBenchmarkArtifact } from '../interfaces/internal/benchmark-native-records';
 import { runWithHarborLease } from './harbor-work-lease';
 
 const digest = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');

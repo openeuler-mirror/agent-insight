@@ -1,55 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { interactionChannel } from '../../foundation/agent-runtime/application/interaction-channel';
-import type { InteractiveAgentService, RuntimeDialogEvent } from '../../foundation/agent-runtime/interactive-service';
+import type { RuntimeDialogEvent } from '../../foundation/agent-runtime/interactive-service';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ErrorDefinition } from '../../foundation/common/errors/error-code';
 import type { ArtifactStore } from '../../foundation/storage';
 import { archiveZip as archiveSkill } from '../../foundation/common/archives/zip';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { GeneratorAttachment, GeneratorChat, GeneratorCompletion, GeneratorSession, GeneratorSettings, GeneratorSummary, SkillGeneratorService } from '../interfaces/skill-generator-service';
+import type { GeneratorChat, GeneratorCompletion, GeneratorSession, GeneratorSettings, SkillGeneratorService } from '../interfaces/skill-generator-service';
+import type { GeneratorRecord, GeneratorRecords, GeneratorRun, SkillGeneratorProviders } from '../interfaces/internal/skill-generator-records';
 import type { SkillCatalogService, SkillFiles } from '../interfaces/skill-optimization-service';
 import { filePath, filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 
 export const initialGeneratorSettings = (): GeneratorSettings => ({ modelConfigId: null, scenario: 'general', webSearchEnabled: false });
-
-export interface GeneratorFile {
-  content: string;
-  createdAt: string;
-  modifiedAt: string;
-}
-
-export interface SavedGeneratorAttachment {
-  meta: GeneratorAttachment;
-  ref: ArtifactRef;
-}
-
-export interface GeneratorRun {
-  id: string;
-  key?: string;
-  fingerprint: string;
-  status: 'running' | 'done' | 'cancelled' | 'failed';
-  expiresAt: number;
-  text?: string;
-  failure?: ErrorDefinition;
-}
-
-export interface GeneratorRecord extends GeneratorSummary {
-  files: Record<string, GeneratorFile>;
-  settings: GeneratorSettings;
-  messages: GeneratorSession['messages'];
-  attachments: SavedGeneratorAttachment[];
-  runs: GeneratorRun[];
-}
-
-export interface GeneratorRecords {
-  scope(context: CallContext): WorkspaceContext;
-  list(context: CallContext): Promise<GeneratorSummary[]>;
-  open(context: CallContext, title: string, key: string | undefined, timestamp: string): Promise<GeneratorRecord>;
-  read(context: CallContext, id: string): Promise<GeneratorRecord>;
-  update(context: CallContext, id: string, change: (record: GeneratorRecord) => void): Promise<GeneratorRecord>;
-  remove(context: CallContext, id: string): Promise<void>;
-}
 
 const requestLimitMs = 150_000;
 const promptLimit = 24 * 1024;
@@ -59,13 +22,6 @@ const replyLimit = 2 * draftLimit;
 const attachmentContextLimit = 6_000;
 const storedTurns = 128;
 const messageHistoryLimit = 512 * 1024;
-
-type Providers = {
-  instructions?: string;
-  generate(context: CallContext, input: { settings: GeneratorSettings; prompt: string }): Promise<string>;
-  interactive?: InteractiveAgentService;
-  search?(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
-};
 
 function fault(code: string, category: ErrorDefinition['category'], message: string) {
   return new ApplicationError({ code: 'OPTIMIZATION_' + code, category, safeMessage: message, retryable: false });
@@ -215,7 +171,7 @@ function expireRuns(record: GeneratorRecord, now: number) {
 }
 
 async function buildPrompt(context: WorkspaceContext, record: GeneratorRecord, message: string, settings: GeneratorSettings,
-  providers: Providers, artifacts: ArtifactStore) {
+  providers: SkillGeneratorProviders, artifacts: ArtifactStore) {
   const sources = [];
   if (settings.webSearchEnabled) {
     if (!providers.search) throw fault('WEB_SEARCH_NOT_CONFIGURED', 'unavailable', 'Web search is not configured for this account.');
@@ -255,7 +211,7 @@ const runHash = (message: string, settings: GeneratorSettings) => createHash('sh
 ).digest('hex');
 
 export function createSkillGenerator(records: GeneratorRecords, catalog: SkillCatalogService, artifacts: ArtifactStore,
-  providers: Providers, now = Date.now): SkillGeneratorService {
+  providers: SkillGeneratorProviders, now = Date.now): SkillGeneratorService {
   const active = new Map<string, AbortController>();
   const iso = () => new Date(now()).toISOString();
 

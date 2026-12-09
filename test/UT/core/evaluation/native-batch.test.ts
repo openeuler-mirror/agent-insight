@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
-import { createRecordedBatch, type BatchWork, type RecordedBatchRepository, type RecordedBatchSnapshot, type RunReceipt } from '../../../../packages/core/evaluation/application/recorded-batch';
+import { createRecordedBatch } from '../../../../packages/core/evaluation/application/recorded-batch';
+import type {
+  BatchWork, RecordedBatchRepository, RecordedBatchSnapshot, RunReceipt,
+} from '../../../../packages/core/evaluation/interfaces/internal/recorded-batch';
 import { createErrorReporter } from '../../../../packages/core/foundation/common/errors/runtime';
 import { createFilesystemArtifactStore } from '../../../../packages/core/foundation/storage/adapters/artifacts/filesystem';
 

@@ -7,8 +7,8 @@ import type { CaseResult } from '../interfaces/experiment-service';
 import type { EvaluatorRef } from '../interfaces/evaluation-service';
 import { harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
 import { benchmarkFingerprint } from './benchmark';
-import type { NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords, SavedBenchmarkArtifact } from './benchmark-native-records';
-import type { SavedScore, StoredComment } from './experiment-feedback';
+import type { NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords, SavedBenchmarkArtifact } from '../interfaces/internal/benchmark-native-records';
+import type { SavedScore, StoredComment } from '../interfaces/internal/experiment-feedback';
 import { harborAdditionalResultId } from './harbor-feedback';
 
 type LegacyComment = Omit<StoredComment, 'scope'> & { caseId?: string; resultId?: string };

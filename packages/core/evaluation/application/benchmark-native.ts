@@ -1,27 +1,25 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
 import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import type { ExperimentFeedbackService } from '../interfaces/experiment-feedback-service';
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName, type HarborCaseResult, type HarborJobProgress,
   type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
-import type { ArtifactStore } from '../../foundation/storage';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type {
   BenchmarkArtifactAdmission, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
-  BenchmarkDraft, BenchmarkEnvironment, BenchmarkEvaluationDispatch, BenchmarkExecutionCompletion,
+  BenchmarkDraft, BenchmarkEnvironment, BenchmarkExecutionCompletion,
   BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
 } from '../interfaces/benchmark-service';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase, stableBenchmarkJson } from './benchmark';
 import { summarizeExperimentList } from './experiment-list';
 import { benchmarkDeviceState, createNativeBenchmarkCallbacks, failBenchmarkExecutionTimeout, staleBenchmarkAttempt } from './benchmark-native-callbacks';
-import type { BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords } from './benchmark-native-records';
+import type { BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment } from '../interfaces/internal/benchmark-native-records';
+import type { NativeBenchmarkConfig } from '../interfaces/internal/benchmark-native';
 import { createHarborJobs } from './harbor-native-jobs';
 import { createHarborFeedback, harborAdditionalResultId } from './harbor-feedback';
-import { harborTaskSnapshot, harborTrialArtifactName, type HarborBenchmark } from '../interfaces/harbor-benchmark';
-import { createHarborAdditionalWorker, unavailableHarborResult, unsupportedHarborEvaluator,
-  type HarborAdditionalEvaluation } from './harbor-additional-evaluation';
+import { harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
+import { createHarborAdditionalWorker, unavailableHarborResult, unsupportedHarborEvaluator } from './harbor-additional-evaluation';
 
 const experimentPrefix = 'benchmark-native-';
 const unavailable = () => benchmarkError('BENCHMARK_ENVIRONMENT_NOT_READY', 'conflict', 'A registered Benchmark worker and evaluator are required.', true);
@@ -139,24 +137,6 @@ function runRows(record: NativeBenchmarkExperiment): NativeBenchmarkCase[] {
   }));
 }
 
-export interface NativeBenchmarkConfig {
-  records: NativeBenchmarkRecords;
-  artifacts: ArtifactStore;
-  manifest?: BenchmarkManifest;
-  importedManifests?: (context: WorkspaceContext, datasetId?: string) => Promise<readonly BenchmarkManifest[]>;
-  signingKey: string;
-  devices: Pick<DeviceLifecycleService, 'listRegistered'>;
-  dispatchEvaluation?: (task: BenchmarkEvaluationDispatch, signal?: AbortSignal) => Promise<void>;
-  reporter?: (error: unknown) => void;
-  faultModes?: BenchmarkService['faultModes'];
-  deviceLeaseMs?: number;
-  harborExecutionLeaseMs?: number;
-  harborWorkerLeaseMs?: number;
-  harbor?: HarborBenchmark;
-  harborPreflight?: boolean;
-  additionalEvaluation?: HarborAdditionalEvaluation;
-  now?: () => number;
-}
 
 export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkService & {
   readonly feedback: ExperimentFeedbackService;

@@ -1,12 +1,8 @@
-import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+
 import type { BenchmarkService } from '../interfaces/benchmark-service';
 import { experimentError } from '../validation/experiment-input';
-import type { ExperimentCatalogService, ExperimentListQuery, ExperimentService } from '../interfaces/experiment-service';
-
-export type ExperimentListIndex = (context: WorkspaceContext, query: ExperimentListQuery) => Promise<{
-  readonly entries: readonly { id: string; benchmark: boolean }[];
-  readonly total: number;
-}>;
+import type { ExperimentCatalogService, ExperimentService } from '../interfaces/experiment-service';
+import type { ExperimentListIndex } from '../interfaces/internal/experiment-catalog';
 
 export function createExperimentCatalog(
   experiments: Pick<ExperimentService, 'list'>,

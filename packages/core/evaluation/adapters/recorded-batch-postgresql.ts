@@ -5,8 +5,9 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import type {
-  BatchCommand, BatchWork, ClaimedRecordedBatch, RecordedBatchRepository, RecordedBatchSnapshot, RunReceipt, SavedBatchRow,
-} from '../application/recorded-batch';
+  BatchCommand, BatchWork, ClaimedRecordedBatch, RecordedBatchRepository, RecordedBatchSnapshot, RunReceipt,
+  SavedBatchRow,
+} from '../interfaces/internal/recorded-batch';
 import { batchOutputRequired, recordedBatchConflict, recordedBatchNotFound } from '../application/recorded-batch';
 import { invalidEvaluationRequest } from '../validation/evaluation-request-input';
 import type { EvaluationBatchConfig, EvaluationBatchTask, RecordedTraceSelection } from '../interfaces/evaluation-batch-service';

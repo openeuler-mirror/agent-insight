@@ -6,7 +6,9 @@ import { defineStatement as statement } from '../../foundation/storage/runtime/s
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { requestError } from '../validation/evaluation-request-input';
 import { managedExperimentResultId } from '../application/experiment-management';
-import type { ManagedExperimentMutationsRepository, ManagedExperimentSnapshot } from '../application/managed-experiment-mutations';
+import type {
+  ManagedExperimentMutationsRepository, ManagedExperimentSnapshot,
+} from '../interfaces/internal/managed-experiment-mutations';
 import type { CaseResult, ExperimentState, FrozenExperimentPlan } from '../interfaces/experiment-service';
 
 type Owner = { projectId: string; workspaceId: string; ownerId: string };

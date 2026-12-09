@@ -1,13 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import { createAccessService } from '../../application/project-access';
-
-export interface BootstrapCredentials {
-  readonly projectId: string;
-  readonly token: string;
-  readonly principalId: string;
-}
-
+import type { BootstrapCredentials } from '../../interfaces/internal/account-credentials';
 const digest = (credential: string) => createHash('sha256').update(credential).digest();
 
 export function createBootstrapAccess(config: BootstrapCredentials) {

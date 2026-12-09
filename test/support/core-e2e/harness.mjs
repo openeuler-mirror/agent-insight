@@ -199,10 +199,13 @@ function nativeConfig(modelOrigin) {
 }
 
 async function prepareWeb(workspace, apiUrl, log) {
-  const paths = execFileSync('git', ['ls-files', '-z', '--', 'apps/web', 'packages', 'package.json', 'package-lock.json'],
+  const trackedPaths = (...flags) => execFileSync('git',
+    ['ls-files', '-z', ...flags, '--', 'apps/web', 'packages', 'package.json', 'package-lock.json'],
     { cwd: projectRoot, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const deletedPaths = new Set(trackedPaths('--deleted'));
   const source = join(workspace, 'web-source');
-  for (const path of paths) {
+  for (const path of trackedPaths()) {
+    if (deletedPaths.has(path)) continue;
     const target = join(source, path);
     await mkdir(dirname(target), { recursive: true });
     await copyFile(join(projectRoot, path), target);

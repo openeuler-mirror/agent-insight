@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/native-opencode-evaluation';
+import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/execution/native-opencode-evaluation';
 import { isEnterpriseEvaluationAgent, nativeDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';

@@ -5,13 +5,12 @@ import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import { registerTransactions } from '../../../foundation/storage/runtime/operation-host';
 import { defineStatement as stmt } from '../../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
-import type { AccountLogin, AccountProvision, AccountSessionService, AccountSummary } from '../../interfaces/account-session-service';
-import type { ProjectMembershipService } from '../../interfaces/project-membership-service';
+import type { AccountLogin, AccountProvision, AccountSummary } from '../../interfaces/account-session-service';
+import type { LocalAccountSessions, LocalAccountSettings } from '../../interfaces/internal/account-credentials';
 import { createPostgresProjectMembership } from './postgres-project-membership';
 
-type Settings = { projectId: string; administrator: string; password: string };
-type AccountKey = Pick<Settings, 'projectId'> & { username: string };
-type SessionKey = Pick<Settings, 'projectId'> & { digest: string };
+type AccountKey = Pick<LocalAccountSettings, 'projectId'> & { username: string };
+type SessionKey = Pick<LocalAccountSettings, 'projectId'> & { digest: string };
 type PasswordVerifier = { password_salt: Buffer; password_hash: Buffer };
 type AccountRow = PasswordVerifier & {
   username: string; principal_id: string; is_admin: boolean; needs_password_setup: boolean; disabled: boolean;
@@ -128,8 +127,7 @@ function accountSummary(row: Omit<AccountRow, keyof PasswordVerifier>): AccountS
     createdAt: row.created_at.toISOString(), passwordUpdatedAt: row.password_updated_at?.toISOString() ?? null };
 }
 
-export function createPostgresAccountSessions(runner: TransactionRunner<WorkspaceContext>, settings: Settings):
-  AccountSessionService & { membership: ProjectMembershipService; captureAccount(principalId: string): Promise<Pick<AccountRow, 'username' | 'revision'> | undefined> } {
+export function createPostgresAccountSessions(runner: TransactionRunner<WorkspaceContext>, settings: LocalAccountSettings): LocalAccountSessions {
   const operations = registerTransactions(runner, 'workspace', 'project-auth.local-accounts');
   const runLookupAdministrator = operations.snapshot('lookup-administrator', db => db.query(lookup, adminKey));
   const runProvisionAdministrator = operations.transaction('provision-administrator', async (db, _context, password: PasswordVerifier) => {

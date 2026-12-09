@@ -9,7 +9,7 @@ import { settledBenchmarkCase } from './benchmark';
 import { staleBenchmarkAttempt } from './benchmark-native-callbacks';
 import { harborExecutionExpires,
   type BenchmarkCaseLocator, type HarborJob, type NativeBenchmarkCase, type NativeBenchmarkExperiment, type NativeBenchmarkRecords,
-} from './benchmark-native-records';
+} from '../interfaces/internal/benchmark-native-records';
 import { runWithHarborLease } from './harbor-work-lease';
 
 interface CaseReplacement {

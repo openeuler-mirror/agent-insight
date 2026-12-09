@@ -1,30 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { EvaluationValue, Evaluator, EvaluatorRef, EvaluatorRegistry } from '../interfaces/evaluation-service';
+import type { Evaluator, EvaluatorRef, EvaluatorRegistry } from '../interfaces/evaluation-service';
 import type { ObservationSpan } from '../../observation/interfaces/trace-service';
 import type { CaseResult } from '../interfaces/experiment-service';
 import type { BenchmarkPlan } from '../interfaces/benchmark-service';
-import { evaluateExperimentCase, type ExperimentTrajectoryReader } from './experiments';
-import type { NativeBenchmarkCase, NativeBenchmarkRecords } from './benchmark-native-records';
-import { judgeCustomTrajectory, type PinnedTrajectoryEvaluator, type ResolveTrajectoryEvaluator } from './trajectory-custom-evaluators';
+import { evaluateExperimentCase } from './experiments';
+import type { NativeBenchmarkCase, NativeBenchmarkRecords } from '../interfaces/internal/benchmark-native-records';
+import { judgeCustomTrajectory } from './trajectory-custom-evaluators';
+import type { PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
+import type { HarborAdditionalEvaluation } from '../interfaces/internal/benchmark-native';
 import { summarizeTrajectoryEvidence } from './trajectory-native';
-import type { TrajectoryJudge } from './trajectory-judge';
+import type { TrajectoryJudge } from '../interfaces/internal/trajectory-judge';
 import { runWithHarborLease } from './harbor-work-lease';
 
 const traceWaitMs = 120_000;
 const tracePollMs = 2_000;
 const traceReadTimeoutMs = 10_000;
 const evaluationTimeoutMs = 90_000;
-
-export interface HarborAdditionalEvaluation {
-  evaluators: EvaluatorRegistry;
-  resolveEnterpriseTrace?(context: WorkspaceContext, reference: NonNullable<NativeBenchmarkCase['enterpriseTrace']>): Promise<string | undefined>;
-  freezeTrace(context: WorkspaceContext, traceId: string, key: string):
-    Promise<{ artifact: ArtifactRef; output?: EvaluationValue } | undefined>;
-  readTrajectory?: ExperimentTrajectoryReader;
-  custom?: { resolve: ResolveTrajectoryEvaluator; judge: TrajectoryJudge };
-}
 
 export function queueHarborAdditionalEvaluation(row: NativeBenchmarkCase, plan: BenchmarkPlan, now: number) {
   if (row.harborAnchorId && (plan.additionalEvaluators?.length || row.enterpriseTrace) && !row.additionalEvaluation) {

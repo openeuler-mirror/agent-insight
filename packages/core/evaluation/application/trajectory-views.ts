@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { DatasetVersion } from '../interfaces/dataset-service';
-import type { StoredTrajectoryRun, TrajectoryEntry } from './trajectory-records';
+import type { StoredTrajectoryRun, TrajectoryEntry } from '../interfaces/internal/trajectory-records';
 
 export function trajectoryDatasetVersion(run: StoredTrajectoryRun, entries: readonly TrajectoryEntry[]): DatasetVersion {
   const cases = entries.map(({ row, evidence }) => ({

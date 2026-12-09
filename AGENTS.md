@@ -5,11 +5,16 @@
 ## 目录与迁移
 
 - 新页面、REST 入口、设备客户端分别归入 `apps/web/`、`apps/server/` 和 `apps/client/`。业务接口和实现归入 `packages/core/`，可替换实现按类型登记在 `extensions/`。
+- Core 业务模块的公开服务和扩展契约放在 `interfaces/` 根层，内部存储和协作契约放在 `interfaces/internal/`，显式声明操作、输入和结果。`application/` 实现业务流程，`adapters/` 实现存储和外部接入。业务流程使用对应契约，适配器工厂的返回类型仅供实现内部推导。
+- 新增文件前核对所属模块、职责和现有目录，优先放入已定义的目录。代码评审核对每个新增文件的归属。
+- 需要在仓库结构中新增目录时（含子目录），在创建前说明拟用路径、职责以及现有目录为何不适用，经人工评审通过后再创建。目录方案可随需求设计一起评审。
+- Agent 框架专用的采集与格式转换归 `extensions/observation/agent-runtimes/<框架>/`，本机导出命令归 `apps/client/cli/`。设备任务的执行编排归 `apps/client/src/capabilities/execution/`。
 - 历史实现通过 Git 历史查阅。功能的调用、实现和测试归入当前模块。运行与构建只使用当前目录结构。
 - 新 API 和数据模型的设计登记在 [design/](design/README.md)。开发或部署方式发生变化时同步更新 [docs/](docs/README.md)。有多种合理的跨模块方案时，先对齐职责边界。
 - 新增或调整页面、交互和用户可见文案时，同一改动必须同步更新 [中文词典](apps/web/src/i18n/zh.json) 与 [英文词典](apps/web/src/i18n/en.json)。界面通过文案键读取，保持两份词典的键和插值参数一致。代码评审核对中英文展示及布局。
-- 类型契约用 TypeScript 5.9.3 执行 `tsc -p tsconfig.contracts.json`。单元测试放 `test/UT/` 并按 Core、Server、Web 或设备的业务模块组织，使用 `npm test` 递归执行。系统测试直接放 `test/ST/`。功能迁入时增加对应验证，注明实际覆盖范围。
+- 类型契约用 TypeScript 5.9.3 执行 `tsc -p tsconfig.contracts.json`。单元测试放 `test/UT/` 并按 Core、Server、Web 或设备的业务模块组织，使用 `npm test` 递归执行。系统测试按被测模块归入 `test/ST/<模块>/`，foundation 的系统测试归入 `test/ST/foundation/<子模块>/`。跨模块的核心 E2E 统一放 `test/ST/e2e/`。测试夹具、测试运行辅助代码及配套资源放 `test/support/`。功能迁入时增加对应验证，注明实际覆盖范围。
 - 已有功能变更直接扩展对应的现有 UT，优先更新已有用例的输入和断言。全新功能才按所属模块新增独立 UT。
+- 项目按需运行的开发、维护工具放 `tools/`，包括独立的数据库迁移、回填和校验工具。数据库版本迁移 SQL、维护接口及部署启动入口仍由对应的存储和部署模块负责。
 
 ## 1. 分支与 PR 流程
 

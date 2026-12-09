@@ -1,9 +1,6 @@
 import type { ObservationSpan } from '../../observation/interfaces/trace-service';
 import type { DiagnosisSkillBaseline } from '../interfaces/diagnosis-service';
-
-type SkillRef = { name: string; version?: number };
-type DelegatedAgent = { spanId: string; agentName?: string; spanIds: string[]; skills: SkillRef[] };
-export type WorkflowDelegation = { anchorSpanId: string; spanIds: string[]; agents: DelegatedAgent[] };
+import type { WorkflowDelegatedAgent, WorkflowDelegation, WorkflowSkillRef } from '../interfaces/internal/debug-evidence';
 
 function text(...values: unknown[]) {
   for (const value of values) {
@@ -16,7 +13,7 @@ function object(value: unknown): Record<string, unknown> {
   return {};
 }
 
-function skillRef(name: string | undefined, version: unknown): SkillRef[] {
+function skillRef(name: string | undefined, version: unknown): WorkflowSkillRef[] {
   if (!name) return [];
   const number = typeof version === 'string' && /^v?\d+$/.test(version) ? Number(version.replace(/^v/, '')) : version;
   return [{ name, ...(typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? { version: number } : {}) }];
@@ -51,7 +48,7 @@ function requestedChildSkills(span?: ObservationSpan) {
   return Array.isArray(values) ? values.slice(0, 20).flatMap(skillFromArgument) : [];
 }
 
-function distinctSkills(refs: SkillRef[]) {
+function distinctSkills(refs: WorkflowSkillRef[]) {
   const unique = new Map(refs.map(ref => [JSON.stringify([ref.name, ref.version]), ref]));
   const pinnedNames = new Set(refs.filter(ref => ref.version !== undefined).map(ref => ref.name));
   return [...unique.values()].filter(ref => ref.version !== undefined || !pinnedNames.has(ref.name));
@@ -63,7 +60,7 @@ export function skillFromParentDelegation(parent?: ObservationSpan): DiagnosisSk
   if (refs.length === 1 && ref.version !== undefined) return { name: ref.name, version: ref.version };
 }
 
-export function recordedWorkflowDelegations(spans: readonly ObservationSpan[], agentSpanIds: ReadonlySet<string>, rootSpanId: string) {
+export function recordedWorkflowDelegations(spans: readonly ObservationSpan[], agentSpanIds: ReadonlySet<string>, rootSpanId: string): WorkflowDelegation[] {
   const byId = new Map(spans.map(span => [span.spanId, span]));
   const scopes = new Map<string, string[]>();
   for (const span of spans) {
@@ -75,7 +72,7 @@ export function recordedWorkflowDelegations(spans: readonly ObservationSpan[], a
     }
     if (id === rootSpanId) scopes.set(span.spanId, [...path]);
   }
-  const agents = new Map<string, { anchorSpanId: string; agent: DelegatedAgent }>();
+  const agents = new Map<string, { anchorSpanId: string; agent: WorkflowDelegatedAgent }>();
   for (const span of spans) {
     if (!agentSpanIds.has(span.spanId) || span.spanId === rootSpanId || !scopes.has(span.spanId)) continue;
     const parent = byId.get(span.parentSpanId ?? '');

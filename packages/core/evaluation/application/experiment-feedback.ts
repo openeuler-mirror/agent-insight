@@ -1,23 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import type {
-  ExperimentComment, ExperimentCommentScope, ExperimentFeedbackService, ExperimentFeedbackTarget, ExperimentScoreAdjustment,
+  ExperimentComment, ExperimentCommentScope, ExperimentFeedbackService, ExperimentFeedbackTarget,
 } from '../interfaces/experiment-feedback-service';
 import { experimentCommentBody, feedbackError, parseHumanScoreChange } from '../validation/experiment-feedback-input';
-
-export interface StoredComment extends Omit<ExperimentComment, 'canDelete'> {
-  readonly scope: ExperimentCommentScope;
-}
-
-export type SavedScore = Extract<ExperimentScoreAdjustment, { humanScore: number }>;
-
-export interface ExperimentFeedbackRepository {
-  listComments(context: CallContext, experimentId: string, scope: ExperimentCommentScope): Promise<readonly StoredComment[]>;
-  addComment(context: CallContext, experimentId: string, comment: StoredComment): Promise<void>;
-  deleteComment(context: CallContext, experimentId: string, commentId: string): Promise<boolean>;
-  setScore(context: CallContext, experimentId: string, resultId: string, score: SavedScore | null): Promise<void>;
-  scores(context: CallContext, experimentId: string, resultIds: readonly string[]): Promise<ReadonlyMap<string, SavedScore>>;
-}
+import type { StoredComment, ExperimentFeedbackRepository } from '../interfaces/internal/experiment-feedback';
 
 const cleared = { humanScore: null, humanReason: null, humanBy: null, humanAt: null } as const;
 const notFound = () => feedbackError('EXPERIMENT_FEEDBACK_TARGET_NOT_FOUND', 'not-found', '未找到该实验的反馈目标。');

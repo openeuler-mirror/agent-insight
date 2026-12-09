@@ -1,5 +1,8 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
+import type {
+  OidcIdentity, OidcIdentitySettings, OrganizationIdentity, OrganizationIdentitySettings,
+} from '../../interfaces/internal/external-identity-provider';
 
 type Data = Record<string, unknown>;
 const object = (value: unknown): Data | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Data : undefined;
@@ -14,18 +17,6 @@ const unavailable = () => new ApplicationError({ code: 'EXTERNAL_IDENTITY_UNAVAI
   safeMessage: 'The external identity provider is unavailable.', retryable: true });
 const forbidden = () => new ApplicationError({ code: 'AUTHORIZATION_DENIED', category: 'forbidden',
   safeMessage: 'This account does not meet the configured sign-in policy.', retryable: false });
-
-export type OrganizationIdentity = {
-  mode: 'organization'; namespace: string; cookieName: string;
-  loginUrl(redirectUri: string): string;
-  identify(cookie: string): Promise<string>;
-};
-export type OidcIdentity = {
-  mode: 'idaas_oauth'; namespace: string;
-  authorize(input: { state: string; verifier: string; nonce: string; redirectUri: string }): string;
-  exchange(input: { code: string; verifier: string; nonce: string; redirectUri: string }): Promise<string>;
-};
-export type ExternalIdentityProvider = OrganizationIdentity | OidcIdentity;
 
 export function secureEndpoint(value: string): URL {
   const url = new URL(value);
@@ -66,9 +57,7 @@ function subject(value: unknown) {
   return id;
 }
 
-export function createOrganizationIdentity(input: {
-  loginUrl: string; userInfoUrl: string; cookieName: string; returnParameter?: string;
-}, transport = fetch): OrganizationIdentity {
+export function createOrganizationIdentity(input: OrganizationIdentitySettings, transport = fetch): OrganizationIdentity {
   const login = secureEndpoint(input.loginUrl);
   const info = secureEndpoint(input.userInfoUrl);
   const returnParameter = input.returnParameter ?? 'returnTo';
@@ -102,10 +91,7 @@ function jwtPart(value: string): Data {
   throw invalidResponse();
 }
 
-export function createOidcIdentity(input: {
-  issuer: string; authorizeUrl: string; tokenUrl: string; jwksUrl: string; clientId: string; clientSecret: string;
-  scope?: string; allowedGroups?: readonly string[];
-}, transport = fetch, now = Date.now): OidcIdentity {
+export function createOidcIdentity(input: OidcIdentitySettings, transport = fetch, now = Date.now): OidcIdentity {
   const issuer = secureEndpoint(input.issuer);
   if (issuer.search || !input.clientId || !input.clientSecret) throw new Error('Invalid OpenID Connect configuration.');
   const authorize = secureEndpoint(input.authorizeUrl);

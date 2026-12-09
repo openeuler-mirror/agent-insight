@@ -6,8 +6,8 @@ import { Pool } from 'pg';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactStore } from '../../foundation/storage/interfaces/artifacts/store';
 import { legacyId, type LegacyHarborCase, type LegacyHarborExperiment } from '../application/legacy-harbor-history';
-import type { SavedBenchmarkArtifact } from '../application/benchmark-native-records';
-import type { SavedScore } from '../application/experiment-feedback';
+import type { SavedBenchmarkArtifact } from '../interfaces/internal/benchmark-native-records';
+import type { SavedScore } from '../interfaces/internal/experiment-feedback';
 import type { DatasetValue } from '../interfaces/dataset-service';
 
 type Ref = { digest: string; path: string };
