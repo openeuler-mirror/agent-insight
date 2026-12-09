@@ -10,7 +10,7 @@ import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
 import { averageExperimentScore } from '@/lib/experiment-score';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
-import { harborCaseCanRerun, harborCaseFailed, harborCaseScores, harborProgressSteps, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/harbor-report';
+import { harborCaseCanRerun, harborCaseFailed, harborCaseScores, harborCaseWaitingForStart, harborProgressSteps, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/harbor-report';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import { stateNames } from './BenchmarkResultView';
@@ -60,14 +60,14 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
   const title = useId();
   const failed = harborCaseFailed(item.runStatus);
   const complete = item.runStatus === 'evaluated';
-  const trialWaiting = item.runStatus === 'running_agent' && item.trialStarted === false;
-  const cancelledFrom = item.cancelledFrom === 'running_agent' && item.trialStarted === false ? 'pending' :
+  const trialWaiting = harborCaseWaitingForStart(item.runStatus, item.trialStarted);
+  const cancelledFrom = item.cancelledFrom && harborCaseWaitingForStart(item.cancelledFrom, item.trialStarted) ? 'pending' :
     item.cancelledFrom ?? (item.evaluation ? 'submitted' : item.trialStarted ? 'running_agent' : 'pending');
   const active = !failed && !complete && !trialWaiting && item.runStatus !== 'pending' && item.runStatus !== 'cancelled';
   const Icon = failed ? CircleAlert : complete ? Check : active ? LoaderCircle : item.runStatus === 'cancelled' ? Minus : Circle;
   const status = complete ? t('evaluation.experimentWorkspace.completed') :
     trialWaiting ? t('evaluation.harborReport.trialWaiting') :
-      item.runStatus === 'running_agent' && item.trialStarted ? t('evaluation.harborReport.trialRunning') : stateNames(t)[item.runStatus];
+      item.runStatus === 'running_agent' ? t('evaluation.harborReport.trialRunning') : stateNames(t)[item.runStatus];
   const task = item.externalCaseId ?? item.caseId;
   const timing = item.timing;
   const now = timing?.finishedAt ?? Date.now();

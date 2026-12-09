@@ -3733,7 +3733,7 @@
   "evaluation.harborReport.taskInstruction": "任务指令",
   "evaluation.harborReport.openProgress": "查看执行进度：{{task}}",
   "evaluation.harborReport.trialWaiting": "等待执行",
-  "evaluation.harborReport.trialRunning": "Trial 执行中",
+  "evaluation.harborReport.trialRunning": "Agent 执行中",
   "evaluation.harborReport.stopping": "停止中…",
   "evaluation.harborReport.viewExecutionTrace": "查看执行链路",
   "evaluation.harborReport.referenceContract": "参考契约",

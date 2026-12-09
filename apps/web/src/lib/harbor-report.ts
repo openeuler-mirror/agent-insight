@@ -8,6 +8,10 @@ const progressStage: Record<BenchmarkCaseState, number | null> = {
   submitted: 5, submission_invalid: 5, evaluation_failed: 5, evaluated: 6, cancelled: null,
 };
 
+export function harborCaseWaitingForStart(status: BenchmarkCaseState, trialStarted?: boolean) {
+  return status === 'running_agent' && trialStarted !== true;
+}
+
 export function harborProgressSteps(status: BenchmarkCaseState, imported: boolean, cancelledFrom?: BenchmarkCaseState) {
   const current = progressStage[status === 'cancelled' ? cancelledFrom ?? 'pending' : status] ?? 0;
   return Array.from({ length: 7 }, (_, index) => {

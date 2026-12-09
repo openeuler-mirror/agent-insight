@@ -3733,7 +3733,7 @@
   "evaluation.harborReport.taskInstruction": "Task instruction",
   "evaluation.harborReport.openProgress": "View execution progress for {{task}}",
   "evaluation.harborReport.trialWaiting": "Waiting to run",
-  "evaluation.harborReport.trialRunning": "Trial running",
+  "evaluation.harborReport.trialRunning": "Agent running",
   "evaluation.harborReport.stopping": "Stopping…",
   "evaluation.harborReport.viewExecutionTrace": "View execution trace",
   "evaluation.harborReport.referenceContract": "Reference contract",
