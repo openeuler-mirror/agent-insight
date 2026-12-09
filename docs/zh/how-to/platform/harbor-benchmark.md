@@ -57,11 +57,11 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 OpenCode 的 Harbor Trace 在「任务内容」优先显示根 Span 中的题目指令，缺少时读取最早的模型用户输入。两处都缺少输入时显示 `OTel Session`。「Agent」显示实际使用的 Agent，例如 `build` 或 `plan`。若已有 Trace 的任务内容显示为 `opencode`，可在更新服务端后运行部署流程中的观测迁移，使用已上报的 Span 重建摘要。
 
-升级后的执行客户端在 OpenCode 和 xiaoO 的上报中声明实际框架。平台能从旧报文保留的类型字段恢复节点类型、工具详情和 Token，已有 Case 链接可以继续打开对应 Trace。部署后可运行 `npm run observation:migrate`，为已索引的 Harbor Trace 重建 Token 摘要。JiuwenSwarm 个人版和企业版沿用各自的原生上报，步骤和推理过程保留在时间线中，模型调用统计只计实际推理请求。
+升级后的执行客户端在 OpenCode 和 xiaoO 的上报中声明实际框架。链路树从已采集的任务指令或模型输入显示一条 USER 节点。平台能从旧报文保留的字段恢复节点类型、工具详情和 Token，已有 Case 链接可以继续打开对应 Trace。部署后可运行 `npm run observation:migrate`，为已索引的 Harbor Trace 重建 Token 摘要。JiuwenSwarm 个人版在主 Agent 下显示同一执行主体的调用和迭代，步骤和推理过程保留在时间线中。
 
 常驻客户端自带 SWE-bench Verified 的 SWR 基础镜像仓、GitCode Raw 规则和公共 PyPI 下载源。评分器优先从 GitCode 读取依赖文件，失败时限时回源。可通过 `DEVICE_HARBOR_MIRRORS` JSON 文件覆盖规则，在 `common` 中设置 `pypiIndexUrl`、`uvReleaseBaseUrl` 和 `pythonInstallMirror`，在 `datasets` 中按 Hub 名称设置 `dockerImageRepositories` 或 `githubRawTemplate`。`null` 关闭指定公共默认值，空数组关闭题集基础镜像仓，空字符串关闭题集 Raw 镜像。已有 `harbor-verifier.json` 的 Python 包源继续优先用于评分。
 
-选中具体 OpenCode v2 Agent 时，客户端从 OpenCode 读取模型、命令、Skills、插件、MCP 和权限，在题目沙箱挂载该 Agent 的配置和匹配版本的运行时。已登记的通用 `opencode` 入口仍可使用。xiaoO 使用本机密钥文件或当前选中配置引用的密钥变量，准备检查和实际运行读取相同来源。
+选中具体 OpenCode v2 Agent 时，客户端从 OpenCode 读取模型、命令、Skills、插件、MCP 和权限，在题目沙箱挂载该 Agent 的配置和匹配版本的运行时。已登记的通用 `opencode` 入口仍可使用。xiaoO 使用本机密钥文件或当前选中配置引用的密钥变量，准备检查和实际运行读取相同来源。Harbor 在沙箱中用逐题采集 Hook 替换本机的 Insight 上报 Hook，Trace 由常驻客户端统一回传并关联 Case。
 
 JiuwenSwarm 企业版使用所选 Agent 的已登记企业账号检查和准备工具中继。只有兼容的中继已就绪，客户端才通过准备检查。如果需要企业宿主机管理员操作，通过现有认证下载入口 `/v1/platform/install-assets/jiuwen-enterprise-admin` 获取管理包。在企业部署机解压后，以有管理权限的账号执行 `python3 install-jiuwen-enterprise.py <企业部署目录> --agent-id <所选 Agent ID>`。
 

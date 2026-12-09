@@ -6,6 +6,7 @@ const subjectKind = 'openjiuwen.execution.subject.kind';
 const subjectParent = 'openjiuwen.execution.subject.parent_id';
 const subjectSession = 'openjiuwen.execution.subject.session_id';
 const recordKind = 'openjiuwen.trajectory.record.kind';
+const subjectDisplayName = 'openjiuwen.execution.subject.display_name';
 const runtimeAgent = 'gen_ai.agent.id';
 const agentName = 'gen_ai.agent.name';
 const operation = 'gen_ai.operation.name';
@@ -17,6 +18,9 @@ const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent'
 const trajectoryOperations: Readonly<Record<string, string>> = {
   agent: 'invoke_agent', inference: 'chat', tool: 'execute_tool',
 };
+const processSessionPrefix = 'process_cli_';
+const processAgentStep = '^agent[.].+([.]invoke|[.]task_iteration[.][0-9]+)$';
+const processAgentStepName = new RegExp(processAgentStep);
 export const jiuwenDelegatedTools = ['task', 'task_tool', 'spawn_teammate', 'spawn_agent', 'subagent_spawn', 'delegate_task'];
 export const jiuwenDispatchTargetPaths = [[], ['data'], ['result'], ['output']].flatMap(prefix =>
   ['subagent_id', 'subagentId', 'agent_id', 'agentId', 'session_id', 'sessionId', 'subagent_session_id', 'subagentSessionId']
@@ -42,11 +46,33 @@ export function isJiuwenSpan(span: ObservationSpan) {
   });
 }
 
+function isJiuwenProcessMain(fields: SpanFields) {
+  return fields[subjectKind] === 'main_agent' && text(fields, subjectSession)?.startsWith(processSessionPrefix);
+}
+
+export function jiuwenProcessAgentStepSql(fields: string, name: string, parent: string) {
+  return `(notEmpty(${parent}) AND JSONExtractString(${fields}, '${subjectKind}')='main_agent'
+    AND startsWith(JSONExtractString(${fields}, '${subjectSession}'), '${processSessionPrefix}')
+    AND JSONExtractString(${fields}, '${recordKind}')='agent' AND match(${name}, '${processAgentStep}'))`;
+}
+
+export const storedJiuwenProcessStepSql = `coalesce(is_subagent AND framework='jiuwen' AND source_kind='otlp'
+  AND startsWith(task_key, '${processSessionPrefix}') AND agent_name='main_agent'
+  AND match(span_name, '^agent[.]main_agent([.]invoke|[.]task_iteration[.][0-9]+)$'), false)`;
+
+export function presentJiuwenProcessRoot(span: ObservationSpan): ObservationSpan {
+  const fields = span.attributes;
+  if (span.parentSpanId || fields[recordKind] !== 'turn' || !isJiuwenSpan(span) || !isJiuwenProcessMain(fields)) return span;
+  const label = text(fields, agentName) ?? text(fields, subjectDisplayName) ?? 'main_agent';
+  return { ...span, attributes: { ...fields, 'agent.name': label } };
+}
+
 export function normalizeJiuwenTrajectorySpan(span: ObservationSpan): ObservationSpan {
   const fields = span.attributes;
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;
-  if (kind === 'step' || kind === 'reasoning' || kind === 'event' || (kind === 'turn' && span.parentSpanId)) {
+  const processStep = kind === 'agent' && span.parentSpanId && isJiuwenProcessMain(fields) && processAgentStepName.test(span.name);
+  if (kind === 'step' || kind === 'reasoning' || kind === 'event' || (kind === 'turn' && span.parentSpanId) || processStep) {
     if (fields.kind === 'chain' && fields[operation] == null) return span;
     const attributes: Record<string, ObservationValue> = { ...fields, kind: 'chain' };
     delete attributes[operation];

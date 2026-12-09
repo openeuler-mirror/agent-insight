@@ -16,8 +16,8 @@ import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { normalizeJiuwenTrajectorySpan, projectJiuwenTeam } from '../adapters/jiuwen-otlp';
-import { normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
+import { normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenTeam } from '../adapters/jiuwen-otlp';
+import { benchmarkUserSpan, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
 import type { PrepareIndexedSummary, SummaryBasis } from '../interfaces/internal/trace-summary-projection';
@@ -95,7 +95,7 @@ function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string 
   if (logged) return logged;
   const teamSpans = jiuwenStructure?.spans.map(normalizeJiuwenTrajectorySpan);
   const team = projectJiuwenTeam(teamSpans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
-  if (!team) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId), added: 0 };
+  if (!team) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId).map(presentJiuwenProcessRoot), added: 0 };
   const visible = new Map(rows.map(span => [span.spanId, team.apply(span)]));
   const context = new Map([...team.synthetic, ...(teamSpans ?? []).map(span => team.apply(span))].map(span => [span.spanId, span]));
   const include = (id: string | undefined) => {
@@ -247,7 +247,10 @@ export function createObservation(
     const nextSpanCursor = result.spans.length > page.limit && last
       ? Buffer.from(JSON.stringify([traceId, revision, last.startTimeUnixNano, last.spanId])).toString('base64url')
       : undefined;
-    const { spans, rootSpanId, added } = presentTraceSpans(rows, rawSummary.rootSpanId, result.jiuwenStructure, result.logStructure, page.focus);
+    const presented = presentTraceSpans(rows, rawSummary.rootSpanId, result.jiuwenStructure, result.logStructure, page.focus);
+    const { rootSpanId, added } = presented;
+    const user = after ? undefined : benchmarkUserSpan(presented.spans, rootSpanId, result.benchmarkUserPrompt);
+    const spans = user && !mask.has(user.spanId) ? [...presented.spans, user] : presented.spans;
     const summary = { ...rawSummary, rootSpanId, spanCount: result.count + added };
     return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens: result.tokens,
       indexing: batches.some(batch => batch.state === 'accepted'),
@@ -458,7 +461,12 @@ export function createObservation(
         nextCursor: page.nextCursor };
     },
     freeze,
-    getTraceDetail: getDetail,
+    async getTraceDetail(context, traceId) {
+      const detail = await getDetail(context, traceId);
+      const user = benchmarkUserSpan(detail.spans, detail.rootSpanId);
+      return user ? { ...detail, spans: [...detail.spans, user],
+        interactions: { items: [...detail.interactions.items, { id: user.spanId, name: user.name }] } } : detail;
+    },
     getTraceSpanPage,
     async getNativeCollaboration(context, traceId, page) {
       const { owner, detail } = await loadDetail(context, traceId);

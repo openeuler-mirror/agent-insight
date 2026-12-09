@@ -107,6 +107,7 @@ test('reads legacy Benchmark pages and indexed Token counts without loading all 
     const rootId = '1'.repeat(16);
     const modelId = '2'.repeat(16);
     const toolId = '3'.repeat(16);
+    const prompt = 'Inspect the first user request';
     const makeSpan = (spanId: string, name: string, parentSpanId: string | undefined, startTimeUnixNano: string, kind: string,
       fields: ObservationSpan['attributes']): ObservationSpan => ({
       traceId, spanId, name, parentSpanId, startTimeUnixNano, endTimeUnixNano: '20000000',
@@ -116,10 +117,10 @@ test('reads legacy Benchmark pages and indexed Token counts without loading all 
     });
     const saved = [
       makeSpan(rootId, framework, undefined, '0', 'agent', framework === 'opencode'
-        ? { 'atif.schema_version': 'ATIF-v1.7', 'agent.name': 'build', 'llm.token_count.total': '17' } : {}),
+        ? { 'atif.schema_version': 'ATIF-v1.7', 'agent.name': 'build', 'llm.token_count.total': '17', 'input.value': prompt } : {}),
       makeSpan(modelId, 'fixture/model', rootId, '12000000', 'llm', framework === 'opencode'
-        ? { 'llm.token_count.prompt': '12', 'llm.token_count.completion': '5' }
-        : { 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }),
+        ? { 'llm.token_count.prompt': '12', 'llm.token_count.completion': '5', 'gen_ai.prompt': 'A different model input' }
+        : { 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5', 'gen_ai.prompt': prompt }),
       makeSpan(toolId, 'read', modelId, '17000000', 'tool', { 'tool.name': 'read' }),
     ];
     const all = [...saved, ...Array.from({ length: 4997 }, (_, index) =>
@@ -136,7 +137,7 @@ test('reads legacy Benchmark pages and indexed Token counts without loading all 
         assert.equal(operation, 'observation.span-page');
         assert.equal(input.traceId, traceId);
         const start = input.after ? all.findIndex(span => span.spanId === input.after.id) + 1 : 0;
-        return { spans: all.slice(start, start + input.limit + 1),
+        return { spans: all.slice(start, start + input.limit + 1), benchmarkUserPrompt: prompt,
           anchors: start > 0 ? [saved[0]] : [], count: all.length, root: rootId, tokens: 5014 };
       },
     } as Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>;
@@ -149,11 +150,18 @@ test('reads legacy Benchmark pages and indexed Token counts without loading all 
     assert.equal(detail.rootSpanId, rootId);
     assert.equal(first.summaryTokens, 5014);
     const page30 = await service.getTraceSpanPage(context, traceId, { limit: 30 });
-    assert.equal(page30.spans.length, 30);
+    assert.equal(page30.spans.filter(span => span.attributes.role !== 'user').length, 30);
     assert.equal(page30.summaryTokens, 5014);
     assert.equal(fullReads, 1, 'only the explicit full-detail request reads all spans');
-    assert.deepEqual(detail.spans.map(span => [span.spanId, span.parentSpanId]), saved.map(span => [span.spanId, span.parentSpanId]));
-    assert.deepEqual(detail.spans.map(span => span.attributes['gen_ai.operation.name']), ['invoke_agent', 'chat', 'execute_tool']);
+    const original = detail.spans.filter(span => span.attributes.role !== 'user');
+    assert.deepEqual(original.map(span => [span.spanId, span.parentSpanId]), saved.map(span => [span.spanId, span.parentSpanId]));
+    assert.deepEqual(original.map(span => span.attributes['gen_ai.operation.name']), ['invoke_agent', 'chat', 'execute_tool']);
+    const [user] = detail.spans.filter(span => span.attributes.role === 'user');
+    assert.equal(user.attributes.content, prompt);
+    assert.equal(user.parentSpanId, rootId);
+    assert.deepEqual(first.spans.filter(span => span.attributes.role === 'user'), [user]);
+    assert.deepEqual(page30.spans.filter(span => span.attributes.role === 'user'), [user]);
+    assert.equal(second.spans.some(span => span.attributes.role === 'user'), false);
     assert.equal(second.spans.find(span => span.spanId === modelId)?.attributes['gen_ai.usage.input_tokens'], '12');
     assert.equal(last.spans.find(span => span.spanId === toolId)?.attributes['gen_ai.tool.name'], 'read');
     assert.ok(saved.every(span => span.attributes['gen_ai.operation.name'] === undefined), 'historical rows remain unchanged');

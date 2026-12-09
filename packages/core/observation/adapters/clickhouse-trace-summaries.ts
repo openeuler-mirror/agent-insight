@@ -4,6 +4,7 @@ import { registerAnalyticalOperations, registerTransactions } from '../../founda
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { executionFactsSql } from './clickhouse-browser-facts';
+import { storedJiuwenProcessStepSql } from './jiuwen-otlp';
 import type { SummaryBasis, TraceSummaryMask, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
 import { groupedSummaryViews, readSummaryInputs, summaryVersions } from './trace-summary-versions';
 
@@ -92,6 +93,7 @@ export function storedExecutionFacts(visibleRevisions?: string) {
   )${visibleRevisions ? ', visibility.observed_ip AS visibility_observed_ip' : ''}
   FROM (
     SELECT * FROM observation_trace_summaries FINAL WHERE project_id={project:String}
+      AND NOT ${storedJiuwenProcessStepSql}
       ${visibleRevisions ? '' : 'AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)'}
   ) AS s
   ${visibleRevisions ? `ALL INNER JOIN (${visibleRevisions}) AS visibility
