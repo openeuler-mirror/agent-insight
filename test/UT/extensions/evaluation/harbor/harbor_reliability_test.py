@@ -716,7 +716,7 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             input=json.dumps([{"datasetVersion": self.version, "taskId": "task-a"}]),
             text=True, capture_output=True, check=True,
         )
-        self.assertEqual(json.loads(budgets.stdout), {"requiredTimeoutSeconds": 420 + 300 + 120})
+        self.assertEqual(json.loads(budgets.stdout), {"requiredTimeoutSeconds": 420})
 
         mismatch = subprocess.run(
             [sys.executable, str(HARBOR_DIR / "job.py"), "check-agent", "opencode", "--reliability",

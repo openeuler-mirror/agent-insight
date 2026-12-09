@@ -1253,7 +1253,7 @@ test('Harbor reliability experiments expand slots, bundle deduplicated tasks, ve
   for (const id of ['task-a', 'task-b']) {
     const task = join(source, id);
     await mkdir(task, { recursive: true });
-    await writeFile(join(task, 'task.toml'), 'version = "1.0"\n[agent]\ntimeout_sec = 120\n[verifier]\ntimeout_sec = 180\n');
+    await writeFile(join(task, 'task.toml'), 'version = "1.0"\n[agent]\ntimeout_sec = 3000\n[verifier]\ntimeout_sec = 3000\n');
     await writeFile(join(task, 'instruction.md'), 'Solve ' + id);
   }
   const store = join(directory, 'store');
@@ -1324,7 +1324,7 @@ test('Harbor reliability experiments expand slots, bundle deduplicated tasks, ve
   const dataset = await benchmark.dataset(context);
   const selection = {
     clientId, platform: 'opencode', agent: 'opencode-host.build', model: 'fixture/model',
-    timeoutSeconds: 600, concurrency: 2, caseIds: dataset.cases.map(c => c.id),
+    timeoutSeconds: 3000, concurrency: 2, caseIds: dataset.cases.map(c => c.id),
     reliability: { classes: ['FAULT'], conditions: ['tool-timeout'] },
   };
 
@@ -1339,15 +1339,15 @@ test('Harbor reliability experiments expand slots, bundle deduplicated tasks, ve
     return { taskId: prep.taskId, contextDigest: prep.contextDigest };
   }
 
-  // Timeout shorter than task budget (120 + 180 + 120 = 420s) is rejected
+  // An answer budget below the SWE task declaration is rejected; verification is budgeted separately.
   const shortEnv = await completePrep({
-    ...selection, timeoutSeconds: 300, requestId: 'rel-prep-short',
+    ...selection, timeoutSeconds: 2999, requestId: 'rel-prep-short',
     datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest, mode: 'trigger',
   });
   await assert.rejects(() => benchmark.create(context, {
     name: 'Short timeout rel',
     plan: {
-      ...selection, timeoutSeconds: 300, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      ...selection, timeoutSeconds: 2999, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
       dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
       environment: shortEnv,
     },

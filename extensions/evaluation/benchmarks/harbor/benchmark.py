@@ -364,12 +364,14 @@ def dataset_execution_budget(store, plan):
     return {"timeoutSeconds": math.ceil(longest_trial)}
 
 
-AGENT_DEFAULT_TIMEOUT_SEC = 600.0
-VERIFIER_DEFAULT_TIMEOUT_SEC = 600.0
+MAX_ANSWER_TIMEOUT_SECONDS = 3600
 
 
 def task_budgets(store, cases):
-    """Return the required answer+verifier timeout budget across the selected tasks."""
+    """Return the longest declared answer timeout, bounded by the device input contract.
+
+    The Job deadline independently budgets environment setup, verification and cleanup.
+    """
     if not isinstance(cases, list) or not cases:
         raise ValueError("At least one Harbor task is required")
     seen = set()
@@ -383,15 +385,10 @@ def task_budgets(store, cases):
             continue
         seen.add((version, name))
         config = tomllib.loads((task_path(store, version, name) / "task.toml").read_text(encoding="utf-8"))
-        agent_raw = config.get("agent", {}).get("timeout_sec")
-        verifier_raw = config.get("verifier", {}).get("timeout_sec")
-        agent_sec = AGENT_DEFAULT_TIMEOUT_SEC if agent_raw is None else agent_raw
-        verifier_sec = VERIFIER_DEFAULT_TIMEOUT_SEC if verifier_raw is None else verifier_raw
-        for val in (agent_sec, verifier_sec):
-            if type(val) not in (int, float) or not math.isfinite(val) or val <= 0:
-                raise ValueError("Invalid Harbor phase timeout")
-        required = max(required, float(agent_sec) + float(verifier_sec))
-    return {"requiredTimeoutSeconds": math.ceil(required) + 120}
+        for entry in declared_agent_timeouts(config):
+            if entry["seconds"] is not None:
+                required = max(required, entry["seconds"])
+    return {"requiredTimeoutSeconds": min(MAX_ANSWER_TIMEOUT_SECONDS, math.ceil(required))}
 
 
 def graded_failure(result):
