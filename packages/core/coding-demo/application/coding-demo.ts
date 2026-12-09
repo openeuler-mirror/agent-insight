@@ -1,0 +1,310 @@
+import { randomBytes } from 'node:crypto';
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import { ApplicationError } from '../../foundation/common/errors/runtime';
+import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
+import type { AgentDebugService } from '../../diagnosis/interfaces/agent-debug-service';
+import type { ObservationBrowserService } from '../../observation/interfaces/observation-browser-service';
+import type { TraceTagService } from '../../observation/interfaces/trace-service';
+import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
+import type { CodingDemoService, DemoAction, DemoView } from '../interfaces/coding-demo-service';
+import { DEMO_RUN_STEPS, DEMO_SCENARIO, DEMO_SKILL_NAME,
+  type DemoReadiness, type DemoRunStep, type DemoRunView, type DemoSessionView, type DemoStep } from '../interfaces/types';
+import { buildComparison } from './comparison';
+import type { CodingDemoDeviceRuns } from './device-runs';
+import { createInitialState, DemoStateError, stepStatus, transition, type DemoEvent } from './state-machine';
+
+export interface CodingDemoRecords {
+  current(context: WorkspaceContext): Promise<DemoSessionView | undefined>;
+  get(context: WorkspaceContext, id: string): Promise<DemoSessionView | undefined>;
+  create(context: WorkspaceContext, session: DemoSessionView): Promise<DemoSessionView>;
+  change(context: WorkspaceContext, id: string, change: (current: DemoSessionView) => DemoSessionView): Promise<DemoSessionView | undefined>;
+}
+
+type Dependencies = {
+  records: CodingDemoRecords;
+  devices: Pick<DeviceLifecycleService, 'listRegistered'>;
+  runs: CodingDemoDeviceRuns;
+  browser: Pick<ObservationBrowserService, 'listExecutions' | 'getTraceListStatistics' | 'deleteExecutions'>;
+  tags: Pick<TraceTagService, 'listTags' | 'createTag' | 'addExecutionTags'>;
+  diagnosis: AgentDebugService;
+  skills: Pick<SkillCatalogService, 'getSkill' | 'getVersion' | 'getFile' | 'storeSkill' | 'createVersion' | 'activateVersion'>;
+  modelReady(context: WorkspaceContext): Promise<boolean>;
+  files: Readonly<Record<string, string>>;
+  baselineSkill: string;
+  optimizedSkill: string;
+};
+const clock = () => new Date().toISOString();
+const freshId = (kind: 'demo' | 'run') => kind + '_' + randomBytes(12).toString('hex');
+const latest = (session: DemoSessionView, step: DemoRunStep) => [...session.runs].reverse().find(run => run.step === step);
+const missing = (error: unknown) => error instanceof ApplicationError && error.definition.category === 'not-found';
+const conflict = (error: unknown) => error instanceof ApplicationError && error.definition.category === 'conflict';
+const running = (run: DemoRunView) => run.status === 'pending' || run.status === 'running';
+const tagName = '示例数据';
+
+function failure(code: string, message: string, category: 'not-found' | 'conflict' | 'invalid-input' = 'conflict') {
+  return new ApplicationError({ code, category, safeMessage: message, retryable: category === 'conflict' });
+}
+
+function applyEvent(session: DemoSessionView, step: DemoStep, event: DemoEvent): DemoSessionView {
+  try {
+    const { state, sessionCompleted } = transition(session.state, step, event);
+    return { ...session, state, currentStep: state.currentStep, updatedAt: clock(),
+      status: sessionCompleted ? 'completed' : session.status };
+  } catch (error) {
+    if (error instanceof DemoStateError) throw failure(error.code, error.message);
+    throw error;
+  }
+}
+
+export function createCodingDemoService(d: Dependencies): CodingDemoService {
+  function requireSession(session?: DemoSessionView) {
+    if (!session) throw failure('DEMO_SESSION_NOT_FOUND', 'Coding Demo session not found.', 'not-found');
+    return session;
+  }
+
+  async function readiness(context: WorkspaceContext, selected?: string | null): Promise<DemoReadiness> {
+    const [statistics, modelReady, devices] = await Promise.all([
+      d.browser.getTraceListStatistics(context, { scope: 'main', limit: 1 }),
+      d.modelReady(context), d.devices.listRegistered(context),
+    ]);
+    const clients = devices.filter(device => device.status !== 'unbound').map(device => {
+      const hasOpenCode = device.platforms.some(platform => platform.id === 'opencode');
+      return { clientId: device.id, hostname: device.hostname || device.name, status: device.status, lastSeenAt: device.lastSeenAt,
+        agentVersion: device.agentVersion ?? null, hasOpenCode, supportsDemo: hasOpenCode };
+    });
+    const online = clients.filter(client => client.hasOpenCode && client.status === 'online');
+    return { access: { ready: statistics.total > 0, traceCount: statistics.total }, model: { ready: modelReady },
+      clients, selectedClientId: selected || (online.length === 1 ? online[0].clientId : null) };
+  }
+
+  async function attachTag(context: WorkspaceContext, executionId: string) {
+    const find = async () => (await d.tags.listTags(context)).find(tag => tag.kind === 'business' && tag.name === tagName);
+    let tag = await find();
+    if (!tag) {
+      try { tag = await d.tags.createTag(context, { name: tagName, kind: 'business', description: null, color: '#7c3aed' }); }
+      catch (error) { if (!conflict(error)) throw error; tag = await find(); }
+    }
+    if (tag) await d.tags.addExecutionTags(context, executionId, [tag.id]);
+  }
+
+  async function selectExecution(context: WorkspaceContext, run: DemoRunView) {
+    if (!run.traceId) return undefined;
+    return (await d.browser.listExecutions(context, { traceId: run.traceId, scope: 'main', limit: 1 })).items[0];
+  }
+
+  async function reconcile(context: WorkspaceContext, session: DemoSessionView) {
+    if (session.status !== 'active' && session.status !== 'completed') return session;
+    for (const run of session.runs) {
+      if (!session.clientId || !run.commandId || (!running(run) && (run.executionId || !run.traceId))) continue;
+      const receipt = running(run) ? await d.runs.result(context, session.clientId, run.commandId) : undefined;
+      if (receipt?.state === 'queued' || receipt?.state === 'received') continue;
+      const result = receipt?.state === 'processed'
+        ? { ...run, status: 'succeeded', acceptance: receipt.acceptance, traceId: receipt.traceId, completedAt: clock() }
+        : receipt?.state === 'failed' ? { ...run, status: 'failed', errorCode: receipt.errorCode || 'DEMO_STEP_FAILED', completedAt: clock() } : run;
+      const execution = await selectExecution(context, result);
+      if (execution) {
+        result.executionId = execution.executionId;
+        result.taskId = execution.taskId || null;
+      }
+      if (result === run && !execution) continue;
+      session = requireSession(await d.records.change(context, session.id, current => {
+        if (current.status === 'reset' || current.status === 'resetting') return current;
+        const saved = current.runs.find(item => item.id === run.id);
+        if (!saved || (receipt && !running(saved))) return current;
+        const runs = current.runs.map(item => item.id === run.id ? result : item);
+        let next = { ...current, runs, updatedAt: clock(), ...(run.step === 'baseline' && result.acceptance ? { baseline: result.acceptance } : {}) };
+        const step = run.step as DemoStep;
+        if (run.step !== 'verify' && receipt && stepStatus(current.state, step).runId === run.id
+          && stepStatus(current.state, step).status === 'running') {
+          next = applyEvent(next, step, receipt.state === 'failed'
+            ? { type: 'fail', errorCode: result.errorCode ?? undefined }
+            : { type: 'complete', runId: run.id, commandId: run.commandId ?? undefined });
+        }
+        return next;
+      }));
+      if (execution && session.status === 'active') await attachTag(context, execution.executionId);
+    }
+    return session;
+  }
+
+  async function refreshDiagnosis(context: WorkspaceContext, session: DemoSessionView) {
+    if (stepStatus(session.state, 'diagnose').status !== 'running') return session;
+    const execution = latest(session, 'round1')?.executionId;
+    if (!execution) return session;
+    const result = await d.diagnosis.getDebug(context, execution);
+    if (!result.report && result.row?.status !== 'failed' && result.row?.status !== 'skipped') return session;
+    const imported = result.report?.findings.length ? await d.diagnosis.importReport(context, execution, result.report.generatedAt) : undefined;
+    return requireSession(await d.records.change(context, session.id, current => {
+      if (stepStatus(current.state, 'diagnose').status !== 'running') return current;
+      const next = applyEvent(current, 'diagnose', result.row?.status === 'failed'
+        ? { type: 'fail', errorCode: result.row.error?.code } : { type: 'complete' });
+      return imported ? { ...next, state: { ...next.state, diagnosisRunId: imported.runId } } : next;
+    }));
+  }
+
+  async function ensureSkill(context: WorkspaceContext) {
+    let current;
+    try { current = await d.skills.getSkill(context, DEMO_SKILL_NAME); }
+    catch (error) {
+      if (!missing(error)) throw error;
+      return (await d.skills.storeSkill(context, DEMO_SKILL_NAME, { 'SKILL.md': d.baselineSkill }, true, 'uploaded',
+        'coding-demo-seed')).version;
+    }
+    const initial = current.versions.find(version => version.version === 1);
+    if (initial) {
+      const source = await d.skills.getVersion(context, DEMO_SKILL_NAME, initial.version, false);
+      if (source.content === d.baselineSkill) return source.version;
+    }
+    return (await d.skills.createVersion(context, DEMO_SKILL_NAME, d.baselineSkill, 'Coding Agent Demo baseline',
+      'coding-demo-baseline')).version;
+  }
+
+  async function view(context: WorkspaceContext, original?: DemoSessionView): Promise<DemoView> {
+    const session = original?.status === 'reset' ? null : original || null;
+    const environment = await readiness(context, session?.clientId);
+    if (!session || session.status === 'resetting' || session.currentStep !== 'compare') return { session, readiness: environment };
+    const metrics = async (step: DemoRunStep) => {
+      const run = latest(session, step);
+      if (!run) return null;
+      const row = await selectExecution(context, run);
+      const children = run.traceId
+        ? await d.browser.getTraceListStatistics(context, { traceId: run.traceId, scope: 'subagent', limit: 1 }) : null;
+      return { ...run, execution: row ? { tokens: row.tokens ?? null, cost: row.cost ?? null, latency: row.latencyMs ?? null,
+        toolCallErrors: row.toolCallErrorCount ?? null, subagentCount: children?.total ?? 0 } : null };
+    };
+    const [baseline, v1, v2] = await Promise.all([metrics('baseline'), metrics('round1'), metrics('round2')]);
+    const initial = session.state.initialSkillVersion ?? null;
+    const optimized = session.state.optimizedSkillVersion ?? null;
+    const versions = await Promise.all([...new Set([initial, optimized])].flatMap(version => version === null ? [] : [
+      d.skills.getVersion(context, DEMO_SKILL_NAME, version, true).then(value => ({
+        version, label: DEMO_SKILL_NAME, content: value.content, changeLog: null, createdAt: null,
+        files: Object.entries(value.fileContents ?? {}).map(([path, content]) => ({ path, content })),
+      })),
+    ]));
+    return { session, readiness: environment, comparison: buildComparison({ baseline, v1, v2 }),
+      skills: { skillName: DEMO_SKILL_NAME, initialVersion: initial, currentVersion: optimized ?? initial,
+        publishedVersion: optimized, optimized: optimized !== null && initial !== optimized, versions } };
+  }
+
+  async function reset(context: WorkspaceContext, session: DemoSessionView, action: Extract<DemoAction, { type: 'reset' }>) {
+    if (action.deleteTraces && !action.confirm) throw failure('DEMO_DELETE_CONFIRM_REQUIRED', 'Confirm deletion of Demo Traces.', 'invalid-input');
+    if (session.status === 'reset') return view(context);
+    if (action.deleteTraces) {
+      session = await reconcile(context, session);
+      if (stepStatus(session.state, 'diagnose').status === 'running') {
+        session = await refreshDiagnosis(context, session);
+        if (stepStatus(session.state, 'diagnose').status === 'running') {
+          throw failure('DEMO_DIAGNOSIS_ACTIVE', 'Wait for diagnosis to finish before deleting Demo Traces.');
+        }
+      }
+      const id = session.id;
+      session = requireSession(await d.records.change(context, id, current => {
+        if (current.status === 'reset') return current;
+        if (current.runs.some(running)) throw failure('DEMO_RUN_IN_PROGRESS', 'Wait for device results before deleting Demo Traces.');
+        if (stepStatus(current.state, 'diagnose').status === 'running') {
+          throw failure('DEMO_DIAGNOSIS_ACTIVE', 'Wait for diagnosis to finish before deleting Demo Traces.');
+        }
+        return { ...current, status: 'resetting' };
+      }));
+      if (session.status === 'reset') return view(context);
+      for (const run of session.runs) {
+        if (!run.traceId) continue;
+        const executionId = run.executionId || (await selectExecution(context, run))?.executionId;
+        if (!executionId) throw failure('DEMO_TRACE_PENDING', 'Wait for the Demo Trace to finish indexing.');
+        try { await d.browser.deleteExecutions(context, { executionId }); } catch (error) { if (!missing(error)) throw error; }
+      }
+    } else if (session.status === 'resetting') {
+      throw failure('DEMO_RESET_IN_PROGRESS', 'Retry the pending Demo Trace deletion.');
+    }
+    await d.records.change(context, session.id, current => ({ ...current, status: 'reset', state: createInitialState(), currentStep: 'access', updatedAt: clock() }));
+    return view(context);
+  }
+
+  return {
+    async current(context) {
+      const session = await d.records.current(context);
+      return view(context, session && await refreshDiagnosis(context, await reconcile(context, session)));
+    },
+    async refresh(context, id) {
+      const session = requireSession(await d.records.get(context, id));
+      return view(context, await refreshDiagnosis(context, await reconcile(context, session)));
+    },
+    async createSession(context, clientId) {
+      const environment = await readiness(context);
+      if (clientId && !environment.clients.some(client => client.clientId === clientId && client.hasOpenCode)) {
+        throw failure('DEMO_CLIENT_NOT_FOUND', 'The selected OpenCode device is unavailable.', 'not-found');
+      }
+      const version = await ensureSkill(context);
+      const now = clock();
+      const session = await d.records.create(context, {
+        id: freshId('demo'), scenario: DEMO_SCENARIO, status: 'active', clientId: clientId || environment.selectedClientId,
+        currentStep: 'access', state: { ...createInitialState(), initialSkillVersion: version }, baseline: null,
+        skillName: DEMO_SKILL_NAME, createdAt: now, updatedAt: now, runs: [],
+      });
+      return view(context, session);
+    },
+    async apply(context, id, action) {
+      let session = requireSession(await d.records.get(context, id));
+      if (action.type === 'reset') return reset(context, session, action);
+      session = await refreshDiagnosis(context, await reconcile(context, session));
+      const update = async (change: (current: DemoSessionView) => DemoSessionView) =>
+        requireSession(await d.records.change(context, id, current => {
+          if (current.status !== 'active') throw failure('DEMO_SESSION_INACTIVE', 'The Coding Demo session is closed.');
+          return change(current);
+        }));
+      const { step } = action;
+      if (action.type === 'skip') return view(context, await update(current => applyEvent(current, step, { type: 'skip' })));
+      if (action.type === 'confirm') {
+        let version: number | undefined;
+        if (step === 'optimize' && session.currentStep === step && stepStatus(session.state, step).status === 'awaiting_confirmation') {
+          version = (await d.skills.createVersion(context, DEMO_SKILL_NAME, d.optimizedSkill, 'Coding Agent Demo',
+            'coding-demo-optimize-' + id)).version;
+          await d.skills.activateVersion(context, DEMO_SKILL_NAME, version);
+        }
+        return view(context, await update(current => applyEvent(current, step, { type: 'confirm', skillVersion: version })));
+      }
+      if (step === 'access' || step === 'model') {
+        const environment = await readiness(context, session.clientId);
+        return view(context, await update(current => applyEvent(applyEvent(current, step, { type: 'run' }), step,
+          environment[step].ready ? { type: 'complete' } : { type: 'fail', errorCode: 'DEMO_READINESS_FAILED' })));
+      }
+      if (step === 'diagnose') {
+        const execution = latest(session, 'round1')?.executionId;
+        if (!execution) throw failure('DEMO_TRACE_PENDING', 'Wait for the first round Trace to finish indexing.');
+        const force = stepStatus(session.state, step).status === 'failed';
+        session = await update(current => applyEvent(current, step, { type: 'run' }));
+        const attemptKey = 'coding-demo-' + id + '-' + freshId('run');
+        try { await d.diagnosis.submitDebug(context, execution, { force, key: attemptKey }); }
+        catch (error) {
+          await update(current => applyEvent(current, step, { type: 'fail' }));
+          throw error;
+        }
+        return view(context, await refreshDiagnosis(context, session));
+      }
+      if (!DEMO_RUN_STEPS.some(value => value === step)) throw failure('DEMO_STEP_INVALID', 'This Demo step is confirmed in the wizard.', 'invalid-input');
+      const clientId = (await readiness(context, session.clientId)).selectedClientId;
+      if (!clientId) throw failure('DEMO_CLIENT_REQUIRED', 'Select a connected OpenCode device.');
+      const version = step === 'round1' ? session.state.initialSkillVersion : step === 'round2'
+        ? session.state.optimizedSkillVersion ?? session.state.initialSkillVersion : undefined;
+      const skill = version === undefined ? undefined : (await d.skills.getFile(context, DEMO_SKILL_NAME, version, 'SKILL.md')).content;
+      const runId = freshId('run');
+      const run: DemoRunView = { id: runId, step: step as DemoRunStep, version: step === 'round1' ? 'v1' : step === 'round2' ? 'v2' : 'none',
+        skillName: version ? DEMO_SKILL_NAME : null, skillVersion: version ?? null, taskId: null, executionId: null,
+        commandId: runId, status: 'pending', acceptance: null, errorCode: null, errorMessage: null, startedAt: clock(), completedAt: null };
+      session = await update(current => {
+        const next = applyEvent(current, step, { type: 'run' });
+        next.state.steps[step] = { ...stepStatus(next.state, step), runId };
+        return { ...next, clientId, runs: [...current.runs, run] };
+      });
+      try { await d.runs.enqueue(context, id, clientId, run, d.files, skill); }
+      catch (error) {
+        await update(current => {
+          const runs = current.runs.map(item => item.id === run.id ? { ...item, status: 'failed', completedAt: clock() } : item);
+          return { ...applyEvent(current, step, { type: 'fail' }), runs };
+        });
+        throw error;
+      }
+      return view(context, session);
+    },
+  };
+}

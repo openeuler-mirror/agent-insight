@@ -31,6 +31,7 @@ COPY apps/server ./apps/server
 COPY apps/client ./apps/client
 COPY packages ./packages
 COPY extensions ./extensions
+COPY example/coding-demo ./example/coding-demo
 COPY --from=release /client-installers /app/client-installers
 ENV PLATFORM_INSTALL_ARTIFACT_DIRECTORY=/app/client-installers
 ENV OBS_ARTIFACT_DIRECTORY=/data/artifacts

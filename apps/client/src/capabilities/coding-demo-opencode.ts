@@ -1,0 +1,59 @@
+import { execFile } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { encodeOpenCodeRun, type OpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
+
+const run = promisify(execFile);
+type Message = OpenCodeRun['interactions'][number];
+type Part = NonNullable<Message['parts']>[number];
+type Event = { type: string; sessionID?: string; timestamp?: number; part?: Part & { messageID?: string; tokens?: Message['usage'] } };
+
+export async function runCodingDemoOpenCode(input: {
+  binary: string; cwd: string; configPath?: string; model?: string; prompt: string; traceId: string; signal?: AbortSignal;
+}) {
+  const startedAt = Date.now();
+  const cwd = await realpath(input.cwd);
+  const env: NodeJS.ProcessEnv = { ...process.env, PWD: cwd, ...(input.configPath && { OPENCODE_CONFIG: input.configPath, OPENCODE_DISABLE_MODELS_FETCH: '1' }) };
+  delete env.DEVICE_CLIENT_TOKEN;
+  env.OPENCODE_PERMISSION = JSON.stringify({
+    external_directory: 'deny', webfetch: 'deny', websearch: 'deny', task: 'deny',
+    bash: { '*': 'deny', 'node --test test/acceptance.test.js': 'allow' },
+  });
+  const args = ['run', '--pure', '--format', 'json', '--agent', 'build', '--dir', cwd, '--title', 'Coding Agent demo',
+    ...(input.model ? ['--model', input.model] : []), input.prompt];
+  const child = run(input.binary, args, {
+    cwd, env, timeout: 300_000, maxBuffer: 8 * 1024 * 1024, signal: input.signal,
+  });
+  child.child.stdin?.end();
+  const { stdout } = await child;
+  let sessionId: string | undefined;
+  const messages = new Map<string, Message>();
+  const [providerID, ...model] = input.model?.split('/') ?? [];
+  for (const line of stdout.split('\n')) {
+    if (!line.startsWith('{')) continue;
+    const event = JSON.parse(line) as Event;
+    if (event.type === 'error') throw new Error('DEVICE_DEMO_OPENCODE_FAILED');
+    if (!event.sessionID || !event.part?.messageID) continue;
+    sessionId ??= event.sessionID;
+    if (event.sessionID !== sessionId) continue;
+    const { part } = event;
+    const { messageID } = part;
+    if (!messageID) continue;
+    const time = event.timestamp ?? Date.now();
+    const message = messages.get(messageID) ?? { role: 'assistant', messageID, agent: 'build',
+      providerID, modelID: model.join('/') || undefined, timeInfo: { created: time }, parts: [] };
+    if (event.type === 'tool_use' || event.type === 'text') message.parts?.push(part);
+    if (event.type === 'text' && part.text) message.content = (message.content || '') + part.text;
+    if (event.type === 'step_finish' && part.tokens) message.usage = part.tokens;
+    message.timeInfo = { created: message.timeInfo?.created, completed: time };
+    messages.set(messageID, message);
+  }
+  if (!sessionId || ![...messages.values()].some(message => message.content)) throw new Error('DEVICE_DEMO_OPENCODE_TRACE_MISSING');
+  const trace = encodeOpenCodeRun({ sessionId, turnId: input.traceId, startedAt, endedAt: Date.now(), status: 'success',
+    interactions: [{ role: 'user', content: input.prompt, timeInfo: { created: startedAt } }, ...messages.values()] });
+  return { resourceSpans: trace.resourceSpans.map(resource => ({ ...resource,
+    scopeSpans: resource.scopeSpans.map(scope => ({ ...scope,
+      spans: scope.spans.map(span => ({ ...span, traceId: input.traceId })),
+    })),
+  })) };
+}

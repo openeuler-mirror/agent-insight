@@ -1,3 +1,9 @@
+import { createCodingDemoService } from '../../../../packages/core/coding-demo/application/coding-demo';
+import { createCodingDemoDeviceRuns } from '../../../../packages/core/coding-demo/application/device-runs';
+import { createCodingDemoRecords } from '../../../../packages/core/coding-demo/adapters/session-records';
+import { codingDemoCapability } from '../../../../packages/core/foundation/device-protocol/coding-demo';
+import { createCodingDemoController } from '../controllers/coding-demo';
+import { readCodingDemoAssets } from './coding-demo';
 import { createExternalLoginFixture } from '../../../../packages/core/project-auth/adapters/credentials/external-login-mock';
 import { createTaskModelController } from '../controllers/task-model';
 import { createNativeTaskModelProxy } from '../../../../packages/core/foundation/task-model/application/native-task-model';
@@ -1085,6 +1091,21 @@ const nativeAgentDebug = process.env.DIAGNOSIS_AGENT_DEBUG_MOCK === '1' ? undefi
   instructions: builtinSkills.diagnosis['agent-debug-diagnosis'].instructions,
   alignmentModel: resolveWorkspaceCompletion, extractWorkflow: analyzeModelSkillFlow, reportError: debugReportError,
 });
+const demoCommands = createDeviceCommands(registeredCommandRecords, async (context, target, operation) => {
+  const worker = context.principalId === 'coding-demo-worker';
+  const device = context.principalId === 'device:' + target;
+  if (context.projectId !== projectId || (operation === 'deliver' ? !device : operation === 'enqueue' ? !worker : !worker && !device)) {
+    throw commandError('DEVICE_COMMAND_FORBIDDEN', 'forbidden', 'Coding Demo command access denied.');
+  }
+}, 30_000);
+const codingDemoDevice = createCodingDemoDeviceRuns(demoCommands, artifacts, service);
+const codingDemoAssets = readCodingDemoAssets('example/coding-demo');
+const codingDemo = createCodingDemoController(createCodingDemoService({
+  ...codingDemoAssets,
+  records: createCodingDemoRecords(runner), devices: deviceLifecycle, runs: codingDemoDevice,
+  browser: indexedBrowser, tags: traceTags, diagnosis: nativeAgentDebug ?? createAgentDebugMock(),
+  skills: skillCatalog, modelReady: async context => Boolean((await modelConfiguration.readSettings(context)).activeConfigId),
+}), authorize, projectId, codingDemoAssets.downloads);
 const agentDebugController = nativeAgentDebug
   ? createAgentDebugController(nativeAgentDebug, authorize, maxEvaluationBodyBytes, { acceptsDiagnosisId: nativeAgentDebug.acceptsDiagnosisId })
   : createAgentDebugController(createAgentDebugMock(), authorize, maxEvaluationBodyBytes, mockAgentDebugRoutes);
@@ -1181,6 +1202,7 @@ const server = createServer((req, res) => {
     if (faultInjectionController && await faultInjectionController(req, res, url, requestId)) return;
     if (deviceManagementController && await deviceManagementController(req, res, url, requestId)) return;
     if (modelConfigurationController && await modelConfigurationController(req, res, url, requestId)) return;
+    if (await codingDemo(req, res, url, requestId)) return;
     if (quickstartGuideController && await quickstartGuideController(req, res, url, requestId)) return;
     if (modelBenchmarkGenerationController && await modelBenchmarkGenerationController(req, res, url, requestId)) return;
     if (benchmarkController && await benchmarkController(req, res, url, requestId)) return;
@@ -1261,6 +1283,19 @@ function registeredDeviceOwner(context: WorkspaceContext & { ownerId?: string })
   if (!context.ownerId) throw commandError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '此命令需要已注册设备。');
   return { ...context, principalId: context.ownerId };
 }
+
+deviceHandlers.push({
+  ...codingDemoCapability,
+  claim: (context, clientId) => {
+    registeredDeviceOwner(context);
+    return codingDemoDevice.claim(context, clientId);
+  },
+  acknowledge: (context, clientId, frame) => {
+    registeredDeviceOwner(context);
+    return codingDemoDevice.acknowledge(context, clientId, frame);
+  },
+  complete: (context, clientId, frame) => codingDemoDevice.complete(context, registeredDeviceOwner(context), clientId, frame),
+});
 
 const faultDevice = faultLifecycle.device;
 if (faultDevice) {

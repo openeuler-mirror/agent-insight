@@ -1,0 +1,246 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Coding Agent Demo",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/platform/coding-demo": {
+      "get": {
+        "operationId": "readCodingDemo",
+        "responses": {
+          "200": {
+            "description": "The account-scoped Coding Demo state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authentication, validation, state conflict or dependency error."
+          }
+        }
+      }
+    },
+    "/v1/platform/coding-demo/sessions": {
+      "post": {
+        "operationId": "createCodingDemoSession",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "clientId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The account-scoped Coding Demo state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authentication, validation, state conflict or dependency error."
+          }
+        }
+      }
+    },
+    "/v1/platform/coding-demo/sessions/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^demo_[a-f0-9]{24}$"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "refreshCodingDemoSession",
+        "responses": {
+          "200": {
+            "description": "The account-scoped Coding Demo state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authentication, validation, state conflict or dependency error."
+          }
+        }
+      }
+    },
+    "/v1/platform/coding-demo/sessions/{id}/actions": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^demo_[a-f0-9]{24}$"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "updateCodingDemoSession",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "step"
+                    ],
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "run",
+                          "confirm",
+                          "skip"
+                        ]
+                      },
+                      "step": {
+                        "enum": [
+                          "access",
+                          "model",
+                          "baseline",
+                          "round1",
+                          "diagnose",
+                          "optimize",
+                          "round2",
+                          "compare"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "deleteTraces",
+                      "confirm"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "reset"
+                      },
+                      "deleteTraces": {
+                        "type": "boolean"
+                      },
+                      "confirm": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The account-scoped Coding Demo state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authentication, validation, state conflict or dependency error."
+          }
+        }
+      }
+    },
+    "/v1/platform/coding-demo/downloads/{file}": {
+      "parameters": [
+        {
+          "name": "file",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "example",
+              "fixed-example",
+              "skill",
+              "optimized-skill"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "downloadCodingDemoAsset",
+        "responses": {
+          "200": {
+            "description": "ZIP archive",
+            "content": {
+              "application/zip": {}
+            }
+          },
+          "default": {
+            "description": "Authentication or missing asset error."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "DemoView": {
+        "type": "object",
+        "required": [
+          "session",
+          "readiness"
+        ],
+        "properties": {
+          "session": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "readiness": {
+            "type": "object"
+          },
+          "comparison": {
+            "type": "object"
+          },
+          "skills": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}
