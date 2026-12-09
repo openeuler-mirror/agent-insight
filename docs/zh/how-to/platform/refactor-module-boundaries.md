@@ -270,7 +270,7 @@ Claude Code 默认隐藏对话正文。需要在 Trace 中查看正文时，可�
 
 迁移验收期间，旧框架快照仍可经 `/v1/projects/{projectId}/observation/ingest/upload` 提交，并用返回的 `upload_id` 查询。Claude 的旧 Hook 可以把本机转发器设为上报地址。转发器会封装上下文为 OTLP Logs，平台将它关联到同一上报者的原生 Trace 或已有会话快照。
 
-Codex 旧采集器在同一批次上报同一执行的多个状态时，平台按已确认的执行 ID 保留完成快照并还原工具和子 Agent 的父节点。
+Codex 采集器在发送 OTLP 前按 Trace ID 和 Span ID 合并同一批次内重复记录。生命周期事件优先保留完成状态，普通节点保留最后一次更新。平台对第三方在同一批中发送的冲突 Span 仍执行原有校验。
 
 Claude Code 按原生日志记录还原模型、工具和子 Agent 耗时，依据提示、委派标识与 Agent 来源关联子 Agent。缺少明确归属的事件留在主 Agent 下。CodeAgent 在同一运行内配对模型及工具的请求和结果，按已上报的父运行或委派标识恢复子 Agent。DeepSeek Harness 用原生父会话 ID 连接同一项目、同一上报者的父子 Trace。
 

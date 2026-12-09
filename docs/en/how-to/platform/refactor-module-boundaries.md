@@ -204,7 +204,7 @@ If an installed collector requires the previous address or the `x-witty-api-key`
 
 Framework clients submit interactions to `/v1/projects/{projectId}/observation/ingest/upload` using project capture credentials. Use the returned `upload_id` to open the Trace. Claude supplements can enrich JSON session snapshots submitted by the same reporting identity. The framework handler emits standard spans and uses the same Trace batch intake and indexing as native OTLP.
 
-When an older Codex collector sends multiple states for the same execution in one batch, the platform keeps the completed snapshot and restores tool and child-agent parent links using the execution ID.
+Before sending OTLP, the Codex collector consolidates spans with the same Trace ID and Span ID. It keeps the completed snapshot for lifecycle events and the latest update for other spans. The platform still rejects conflicting copies sent by third-party producers.
 
 Claude Code links child work using native prompt, delegation, and agent-source attributes. Events with insufficient correlation remain under the main Agent. DeepSeek Harness links parent and child Traces by the native parent-session ID within the same project and reporting identity.
 
