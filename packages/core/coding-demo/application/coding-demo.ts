@@ -23,6 +23,7 @@ export interface CodingDemoRecords {
 type Dependencies = {
   records: CodingDemoRecords;
   devices: Pick<DeviceLifecycleService, 'listRegistered'>;
+  supportsDemo(clientId: string): boolean;
   runs: CodingDemoDeviceRuns;
   browser: Pick<ObservationBrowserService, 'listExecutions' | 'getTraceListStatistics' | 'deleteExecutions'>;
   tags: Pick<TraceTagService, 'listTags' | 'createTag' | 'addExecutionTags'>;
@@ -70,9 +71,9 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     const clients = devices.filter(device => device.status !== 'unbound').map(device => {
       const hasOpenCode = device.platforms.some(platform => platform.id === 'opencode');
       return { clientId: device.id, hostname: device.hostname || device.name, status: device.status, lastSeenAt: device.lastSeenAt,
-        agentVersion: device.agentVersion ?? null, hasOpenCode, supportsDemo: hasOpenCode };
+        agentVersion: device.agentVersion ?? null, hasOpenCode, supportsDemo: hasOpenCode && d.supportsDemo(device.id) };
     });
-    const online = clients.filter(client => client.hasOpenCode && client.status === 'online');
+    const online = clients.filter(client => client.supportsDemo && client.status === 'online');
     return { access: { ready: statistics.total > 0, traceCount: statistics.total }, model: { ready: modelReady },
       clients, selectedClientId: selected || (online.length === 1 ? online[0].clientId : null) };
   }
@@ -92,11 +93,27 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     return (await d.browser.listExecutions(context, { traceId: run.traceId, scope: 'main', limit: 1 })).items[0];
   }
 
+  async function skillFor(context: WorkspaceContext, run: DemoRunView) {
+    if (run.skillVersion === null) return undefined;
+    return (await d.skills.getFile(context, DEMO_SKILL_NAME, run.skillVersion, 'SKILL.md')).content;
+  }
+
   async function reconcile(context: WorkspaceContext, session: DemoSessionView) {
     if (session.status !== 'active' && session.status !== 'completed') return session;
     for (const run of session.runs) {
       if (!session.clientId || !run.commandId || (!running(run) && (run.executionId || !run.traceId))) continue;
-      const receipt = running(run) ? await d.runs.result(context, session.clientId, run.commandId) : undefined;
+      const receipt = running(run) ? await d.runs.result(context, session.clientId, run.commandId).catch((error: unknown) => {
+        // The device was unbound or reassigned: the owner can no longer read its receipts.
+        if (error instanceof ApplicationError && error.definition.category === 'forbidden') {
+          return { state: 'failed' as const, errorCode: 'DEMO_CLIENT_UNAVAILABLE' };
+        }
+        throw error;
+      }) : undefined;
+      if (receipt?.state === 'missing') {
+        // The run was persisted but the command was never enqueued (process interrupted in between).
+        await d.runs.ensure(context, session.id, session.clientId, run, d.files, await skillFor(context, run));
+        continue;
+      }
       if (receipt?.state === 'queued' || receipt?.state === 'received') continue;
       const result = receipt?.state === 'processed'
         ? { ...run, status: 'succeeded', acceptance: receipt.acceptance, traceId: receipt.traceId, completedAt: clock() }
@@ -157,6 +174,26 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     }
     return (await d.skills.createVersion(context, DEMO_SKILL_NAME, d.baselineSkill, 'Coding Agent Demo baseline',
       'coding-demo-baseline')).version;
+  }
+
+  // The confirm transition is the mutual exclusion point: whichever of confirm/skip wins the
+  // session row lock advances the state. Publishing happens afterwards and is idempotent, so a
+  // crash in between is retried on the next read instead of activating a Skill for a skipped step.
+  async function publishOptimizedSkill(context: WorkspaceContext, session: DemoSessionView) {
+    if (stepStatus(session.state, 'optimize').status !== 'done' || session.state.optimizedSkillVersion !== undefined) return session;
+    const version = (await d.skills.createVersion(context, DEMO_SKILL_NAME, d.optimizedSkill, 'Coding Agent Demo',
+      'coding-demo-optimize-' + session.id)).version;
+    await d.skills.activateVersion(context, DEMO_SKILL_NAME, version);
+    return requireSession(await d.records.change(context, session.id, current => {
+      if (current.status !== 'active' || stepStatus(current.state, 'optimize').status !== 'done'
+        || current.state.optimizedSkillVersion !== undefined) return current;
+      return { ...current, updatedAt: clock(), state: { ...current.state,
+        optimizedSkillVersion: version, optimizePublishedVersion: version } };
+    }));
+  }
+
+  async function settle(context: WorkspaceContext, session: DemoSessionView) {
+    return publishOptimizedSkill(context, await refreshDiagnosis(context, await reconcile(context, session)));
   }
 
   async function view(context: WorkspaceContext, original?: DemoSessionView): Promise<DemoView> {
@@ -223,21 +260,24 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
   return {
     async current(context) {
       const session = await d.records.current(context);
-      return view(context, session && await refreshDiagnosis(context, await reconcile(context, session)));
+      return view(context, session && await settle(context, session));
     },
     async refresh(context, id) {
       const session = requireSession(await d.records.get(context, id));
-      return view(context, await refreshDiagnosis(context, await reconcile(context, session)));
+      return view(context, await settle(context, session));
     },
     async createSession(context, clientId) {
-      const environment = await readiness(context);
-      if (clientId && !environment.clients.some(client => client.clientId === clientId && client.hasOpenCode)) {
+      const environment = await readiness(context, clientId);
+      const selected = clientId || environment.selectedClientId;
+      if (!selected) throw failure('DEMO_CLIENT_REQUIRED', 'Select a connected OpenCode device.');
+      const client = environment.clients.find(item => item.clientId === selected);
+      if (!client || !client.supportsDemo || client.status !== 'online') {
         throw failure('DEMO_CLIENT_NOT_FOUND', 'The selected OpenCode device is unavailable.', 'not-found');
       }
       const version = await ensureSkill(context);
       const now = clock();
       const session = await d.records.create(context, {
-        id: freshId('demo'), scenario: DEMO_SCENARIO, status: 'active', clientId: clientId || environment.selectedClientId,
+        id: freshId('demo'), scenario: DEMO_SCENARIO, status: 'active', clientId: selected,
         currentStep: 'access', state: { ...createInitialState(), initialSkillVersion: version }, baseline: null,
         skillName: DEMO_SKILL_NAME, createdAt: now, updatedAt: now, runs: [],
       });
@@ -246,7 +286,7 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     async apply(context, id, action) {
       let session = requireSession(await d.records.get(context, id));
       if (action.type === 'reset') return reset(context, session, action);
-      session = await refreshDiagnosis(context, await reconcile(context, session));
+      session = await settle(context, session);
       const update = async (change: (current: DemoSessionView) => DemoSessionView) =>
         requireSession(await d.records.change(context, id, current => {
           if (current.status !== 'active') throw failure('DEMO_SESSION_INACTIVE', 'The Coding Demo session is closed.');
@@ -255,13 +295,8 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
       const { step } = action;
       if (action.type === 'skip') return view(context, await update(current => applyEvent(current, step, { type: 'skip' })));
       if (action.type === 'confirm') {
-        let version: number | undefined;
-        if (step === 'optimize' && session.currentStep === step && stepStatus(session.state, step).status === 'awaiting_confirmation') {
-          version = (await d.skills.createVersion(context, DEMO_SKILL_NAME, d.optimizedSkill, 'Coding Agent Demo',
-            'coding-demo-optimize-' + id)).version;
-          await d.skills.activateVersion(context, DEMO_SKILL_NAME, version);
-        }
-        return view(context, await update(current => applyEvent(current, step, { type: 'confirm', skillVersion: version })));
+        const next = await update(current => applyEvent(current, step, { type: 'confirm' }));
+        return view(context, step === 'optimize' ? await publishOptimizedSkill(context, next) : next);
       }
       if (step === 'access' || step === 'model') {
         const environment = await readiness(context, session.clientId);
@@ -282,8 +317,11 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
         return view(context, await refreshDiagnosis(context, session));
       }
       if (!DEMO_RUN_STEPS.some(value => value === step)) throw failure('DEMO_STEP_INVALID', 'This Demo step is confirmed in the wizard.', 'invalid-input');
-      const clientId = (await readiness(context, session.clientId)).selectedClientId;
-      if (!clientId) throw failure('DEMO_CLIENT_REQUIRED', 'Select a connected OpenCode device.');
+      const clientId = session.clientId;
+      const client = clientId ? (await readiness(context, clientId)).clients.find(item => item.clientId === clientId) : undefined;
+      if (!clientId || !client || !client.supportsDemo || client.status !== 'online') {
+        throw failure('DEMO_CLIENT_REQUIRED', 'Select a connected OpenCode device.');
+      }
       const version = step === 'round1' ? session.state.initialSkillVersion : step === 'round2'
         ? session.state.optimizedSkillVersion ?? session.state.initialSkillVersion : undefined;
       const skill = version === undefined ? undefined : (await d.skills.getFile(context, DEMO_SKILL_NAME, version, 'SKILL.md')).content;

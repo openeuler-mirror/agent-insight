@@ -40,15 +40,29 @@ async function sourceSnapshot(workspace: string, input: CodingDemoInput) {
 }
 
 async function acceptance(root: string, files: CodingDemoInput['files'], source: Record<string, string>, signal?: AbortSignal) {
-  const verification = await mkdtemp(join(root, 'verify-'));
+  // Resolve the real path so the Node permission allow-list matches the directory Node sees on macOS.
+  const verification = await realpath(await mkdtemp(join(root, 'verify-')));
   await writeFiles(verification, { ...source, 'package.json': files['package.json'],
     ...Object.fromEntries(fixedTests.map(path => [path, files[path]])) });
   try {
-    const env: NodeJS.ProcessEnv = { ...process.env, NODE_OPTIONS: '' };
-    delete env.NODE_TEST_CONTEXT;
-    delete env.NODE_V8_COVERAGE;
-    delete env.DEVICE_CLIENT_TOKEN;
-    await runNode(process.execPath, ['--test', 'test/acceptance.test.js'], {
+    const flags = process.allowedNodeEnvironmentFlags;
+    // In-process test isolation keeps the permission model effective; otherwise Node spawns a
+    // child for every test file and would require --allow-child-process.
+    const sandbox = flags.has('--permission') && flags.has('--allow-fs-read')
+      && flags.has('--allow-fs-write') && flags.has('--test-isolation');
+    const env: NodeJS.ProcessEnv = { NODE_OPTIONS: '' };
+    for (const name of ['PATH', 'LANG', 'LC_ALL', 'TZ', 'SystemRoot', 'WINDIR']) {
+      if (process.env[name]) env[name] = process.env[name];
+    }
+    env.HOME = verification;
+    env.TMPDIR = verification;
+    env.TEMP = verification;
+    env.TMP = verification;
+    const args = [
+      ...(sandbox ? ['--permission', '--allow-fs-read=' + verification, '--allow-fs-write=' + verification] : []),
+      '--test', ...(sandbox ? ['--test-isolation=none'] : []), 'test/acceptance.test.js',
+    ];
+    await runNode(process.execPath, args, {
       cwd: verification, timeout: 120_000, signal, env,
     });
   } catch (error) {

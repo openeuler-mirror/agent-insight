@@ -45,7 +45,6 @@ export function createCodingDemoDeviceRuns(
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   }
 
-  const worker = (context: WorkspaceContext) => ({ ...context, principalId: 'coding-demo-worker' });
   const parseInput = (data: unknown) => {
     const input = codingDemoInput.safeParse(data);
     if (!input.success) throw invalid();
@@ -53,17 +52,32 @@ export function createCodingDemoDeviceRuns(
   };
 
   async function status(context: WorkspaceContext, device: string, messageId: string) {
-    return commands.getReceipt(worker(context), device, messageId);
+    return commands.getReceipt(context, device, messageId);
+  }
+
+  async function enqueue(context: WorkspaceContext, sessionId: string, clientId: string, run: DemoRunView,
+    files: CodingDemoInput['files'], skill?: string) {
+    const traceId = createHash('sha256').update(JSON.stringify([context.projectId, context.workspaceId, run.id])).digest('hex').slice(0, 32);
+    const input = parseInput({ sessionId, runId: run.id, step: run.step, traceId, files, ...(skill && { skill }) });
+    const payload = await put(context, input);
+    await commands.enqueue(context, clientId, {
+      ...codingDemoCapability, messageId: run.id, correlationId: sessionId, payload,
+    }, run.id);
   }
 
   return {
-    async enqueue(context: WorkspaceContext, sessionId: string, clientId: string, run: DemoRunView, files: CodingDemoInput['files'], skill?: string) {
-      const traceId = createHash('sha256').update(JSON.stringify([context.projectId, context.workspaceId, run.id])).digest('hex').slice(0, 32);
-      const input = parseInput({ sessionId, runId: run.id, step: run.step, traceId, files, ...(skill && { skill }) });
-      const payload = await put(context, input);
-      await commands.enqueue(worker(context), clientId, {
-        ...codingDemoCapability, messageId: run.id, correlationId: sessionId, payload,
-      }, run.id);
+    enqueue,
+    async ensure(context: WorkspaceContext, sessionId: string, clientId: string, run: DemoRunView,
+      files: CodingDemoInput['files'], skill?: string) {
+      try {
+        await status(context, clientId, run.commandId ?? run.id);
+        return;
+      } catch (error) {
+        // A crash between persisting the run and enqueuing the command leaves no receipt.
+        // Re-enqueue with the same messageId/key so the device can still pick it up.
+        if (!(error instanceof ApplicationError && error.definition.code === 'DEVICE_COMMAND_NOT_FOUND')) throw error;
+      }
+      await enqueue(context, sessionId, clientId, run, files, skill);
     },
     async result(context: WorkspaceContext, device: string, id: string) {
       try {
@@ -77,14 +91,14 @@ export function createCodingDemoDeviceRuns(
         }
         return { state: receipt.state, ...(receipt.state === 'failed' && { errorCode: receipt.error.code }) };
       } catch (error) {
-        if (error instanceof ApplicationError && error.definition.code === 'DEVICE_COMMAND_NOT_FOUND') return { state: 'queued' as const };
+        if (error instanceof ApplicationError && error.definition.code === 'DEVICE_COMMAND_NOT_FOUND') return { state: 'missing' as const };
         throw error;
       }
     },
-    async claim(context: WorkspaceContext, clientId: string) {
+    async claim(context: WorkspaceContext, owner: WorkspaceContext, clientId: string) {
       const command = await commands.claimNext(context, clientId, codingDemoCapability);
       if (!command) return null;
-      return { ...command, input: parseInput(await read(context, command.payload)) };
+      return { ...command, input: parseInput(await read(owner, command.payload)) };
     },
     async acknowledge(context: WorkspaceContext, clientId: string, frame: Extract<Frame, { type: 'ACK' }>): Promise<DeviceSocketState> {
       const command = await commands.getCommand(context, clientId, frame.messageId);

@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
 import { deviceBaseUrl } from '../../../../apps/client/src/communication/device-request';
 import { createDeviceCommandWebSocket } from '../../../../apps/client/src/communication/evaluation-websocket';
+import { codingDemoCapability } from '../../../../packages/core/foundation/device-protocol/coding-demo';
 
 test('reattaches active work without READY, routes CANCEL independently, and retries RESULT after disconnect', async t => {
   const config = { projectId: 'default', token: 'fixture-device-token-over-http' };
@@ -214,7 +215,7 @@ for (const [name, explicitInventory, runsEvaluations] of [
         assert.equal(existsSync(readyPath), false);
         if (frame.type === 'READY') {
           assert.equal(runsEvaluations, true);
-          assert.deepEqual(frame.capabilities, [{ type: 'evaluation.execute', version: '1' }]);
+          assert.deepEqual(frame.capabilities, [{ type: 'evaluation.execute', version: '1' }, codingDemoCapability]);
           return;
         }
         assert.equal(frame.type, 'REQUEST');

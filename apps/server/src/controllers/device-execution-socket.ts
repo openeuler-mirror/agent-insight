@@ -394,6 +394,12 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
   server.on('upgrade', upgrade);
   return {
     wake: forwarding.wake,
+    supports(clientId: string, capability: { readonly type: string; readonly version: string }): boolean {
+      const device = devices.get(clientId);
+      if (!device || !connected(device)) return false;
+      return [...device.capabilities.keys()].some(handler =>
+        handler.type === capability.type && handler.version === capability.version);
+    },
     async close() {
       shutdown.abort();
       server.off('upgrade', upgrade);

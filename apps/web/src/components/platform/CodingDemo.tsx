@@ -84,6 +84,8 @@ export function CodingDemo() {
   const viewedStatus = session?.state.steps[step]?.status ?? 'idle';
   const runs = session?.runs.filter(run => run.step === step) ?? [];
   const run = runs[runs.length - 1];
+  const demoClients = view?.readiness.clients.filter(client => client.supportsDemo && client.status === 'online') ?? [];
+  const selectedDevice = device || view?.readiness.selectedClientId || '';
   const canRun = step !== 'optimize' && step !== 'compare' && status !== 'running' &&
     steps.indexOf(step) <= steps.indexOf(current ?? 'access') && (step === current || viewedStatus !== 'idle');
 
@@ -109,14 +111,15 @@ export function CodingDemo() {
         {!session && <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1">
             {text('device')}
-            <select className="rounded-md border border-border bg-background p-2" value={device || view.readiness.selectedClientId || ''}
+            <select className="rounded-md border border-border bg-background p-2" value={selectedDevice}
               onChange={event => setDevice(event.target.value)}>
               <option value="">{text('chooseDevice')}</option>
-              {view.readiness.clients.filter(client => client.hasOpenCode).map(client =>
+              {demoClients.map(client =>
                 <option key={client.clientId} value={client.clientId}>{client.hostname || client.clientId}</option>)}
             </select>
           </label>
-          <Button disabled={busy} onClick={() => void submit()}>{text('create')}</Button>
+          <Button disabled={busy || !selectedDevice} onClick={() => void submit()}>{text('create')}</Button>
+          {demoClients.length === 0 && <p role="status">{text('noDevice')}</p>}
         </div>}
       </section>}
       <section className={panel}>

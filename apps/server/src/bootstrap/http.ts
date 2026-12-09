@@ -1092,17 +1092,26 @@ const nativeAgentDebug = process.env.DIAGNOSIS_AGENT_DEBUG_MOCK === '1' ? undefi
   alignmentModel: resolveWorkspaceCompletion, extractWorkflow: analyzeModelSkillFlow, reportError: debugReportError,
 });
 const demoCommands = createDeviceCommands(registeredCommandRecords, async (context, target, operation) => {
-  const worker = context.principalId === 'coding-demo-worker';
-  const device = context.principalId === 'device:' + target;
-  if (context.projectId !== projectId || (operation === 'deliver' ? !device : operation === 'enqueue' ? !worker : !worker && !device)) {
+  const forbidden = (): never => {
     throw commandError('DEVICE_COMMAND_FORBIDDEN', 'forbidden', 'Coding Demo command access denied.');
+  };
+  if (context.projectId !== projectId) forbidden();
+  const device = context.principalId === 'device:' + target;
+  if (operation === 'deliver') {
+    if (!device) forbidden();
+    return;
   }
+  if (device) return;
+  // Workspace callers may enqueue/read only for devices registered to their own owner.
+  if (!(await deviceLifecycle.listRegistered(context)).some(client => client.id === target)) forbidden();
 }, 30_000);
 const codingDemoDevice = createCodingDemoDeviceRuns(demoCommands, artifacts, service);
 const codingDemoAssets = readCodingDemoAssets('example/coding-demo');
+let supportsCodingDemo = (_clientId: string) => false;
 const codingDemo = createCodingDemoController(createCodingDemoService({
   ...codingDemoAssets,
-  records: createCodingDemoRecords(runner), devices: deviceLifecycle, runs: codingDemoDevice,
+  records: createCodingDemoRecords(runner), devices: deviceLifecycle, supportsDemo: clientId => supportsCodingDemo(clientId),
+  runs: codingDemoDevice,
   browser: indexedBrowser, tags: traceTags, diagnosis: nativeAgentDebug ?? createAgentDebugMock(),
   skills: skillCatalog, modelReady: async context => Boolean((await modelConfiguration.readSettings(context)).activeConfigId),
 }), authorize, projectId, codingDemoAssets.downloads);
@@ -1279,19 +1288,20 @@ const deviceHandlers: DeviceSocketHandler[] = [{
     return receipt.state === 'failed' ? 'failed' : 'processed';
   },
 }];
-function registeredDeviceOwner(context: WorkspaceContext & { ownerId?: string }): WorkspaceContext {
+function requireRegisteredDevice(context: WorkspaceContext & { ownerId?: string }): void {
   if (!context.ownerId) throw commandError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '此命令需要已注册设备。');
-  return { ...context, principalId: context.ownerId };
+}
+function registeredDeviceOwner(context: WorkspaceContext & { ownerId?: string }): WorkspaceContext {
+  requireRegisteredDevice(context);
+  return { ...context, principalId: context.ownerId! };
 }
 
 deviceHandlers.push({
   ...codingDemoCapability,
-  claim: (context, clientId) => {
-    registeredDeviceOwner(context);
-    return codingDemoDevice.claim(context, clientId);
-  },
+  claim: (context, clientId) => codingDemoDevice.claim(context, registeredDeviceOwner(context), clientId),
   acknowledge: (context, clientId, frame) => {
-    registeredDeviceOwner(context);
+    // Delivery authorization still uses the device principal, but reject unregistered devices first.
+    requireRegisteredDevice(context);
     return codingDemoDevice.acknowledge(context, clientId, frame);
   },
   complete: (context, clientId, frame) => codingDemoDevice.complete(context, registeredDeviceOwner(context), clientId, frame),
@@ -1347,6 +1357,7 @@ const deviceSocket = createDeviceExecutionSocket(server, {
   ...deviceControl,
   onError: (error, requestId) => { reporter.capture(error, { requestId, module: 'device-commands', instanceId }); },
 });
+supportsCodingDemo = clientId => deviceSocket.supports(clientId, codingDemoCapability);
 const port = positiveInt('OBS_PORT', 4310, 1, 65535);
 server.listen(port, listenHost);
 

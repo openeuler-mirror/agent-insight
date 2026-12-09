@@ -26,12 +26,13 @@ function setup(receiptAvailable = true) {
       },
     },
     devices: { listRegistered: async () => [] },
+    supportsDemo: () => false,
     runs: { result: async () => {
       receiptReads++;
       return receiptAvailable ? { state: 'processed', traceId: 'demo-trace', acceptance: {
         schemaVersion: 1, passed: false, assertions: [], passedCount: 0, failedCount: 1, symptomIds: [], regressions: [],
       } } : { state: 'received' };
-    } },
+    }, ensure: async () => {} },
     browser: {
       getTraceListStatistics: async () => ({ total: 1 }),
       listExecutions: async (_actor, query) => ({ items: query.traceId === 'demo-trace'
