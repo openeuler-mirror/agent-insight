@@ -958,7 +958,10 @@ def dispatch_job_bundle(store, cases, output, task_limit):
             if tree_digest(task) != case["publicHash"]:
                 raise ValueError("Task contents differ from frozen snapshot")
             with archive.open(f"{run_id}.zip", "w") as member:
-                with zipfile.ZipFile(member, "w", compression=zipfile.ZIP_DEFLATED) as packed:
+                # Hub exports can carry Unix epoch timestamps, which ZIP cannot represent.
+                with zipfile.ZipFile(
+                    member, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False,
+                ) as packed:
                     packed.writestr("request.json", request)
                     packed.write(task, directory)
                     for path in sorted(paths):

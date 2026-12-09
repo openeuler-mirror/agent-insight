@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -311,6 +311,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   const hubSource = join(directory, 'hub-export');
   await cp(source, hubSource, { recursive: true });
   await cp(join(source, 'fixture-a'), join(hubSource, 'unlisted'), { recursive: true });
+  await utimes(join(hubSource, 'fixture-b', 'asset.bin'), 0, 0);
   const metric = 'raise RuntimeError("A dataset metric must not run for these per-Case scores")\n';
   await writeFile(join(hubSource, 'metric.py'), metric);
   const manifest = ['[dataset]\nname = "example/fixture"\nversion = "1.0"\n'];
