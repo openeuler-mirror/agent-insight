@@ -65,6 +65,19 @@ const userMessage = (messages: string) => `arrayFirst(message -> lowerUTF8(trimB
     JSONExtractArrayRaw(${messages})))`;
 const harborModelSpans = `arrayFilter(s -> s.1 != root_key AND NOT s.7 AND
   (${isModel('s.6')} OR upperUTF8(${attribute('openinference.span.kind','s.6')}) = 'LLM'), ${children})`;
+const harborOtlp = (span: string) => `${attribute('service.name', span)}='harbor' AND ${attribute('agent_insight.source', span)}='otlp'`;
+const harborInputTokens = (span: string) => `coalesce(${numeric('gen_ai.usage.input_tokens', span)}, ${numeric('llm.token_count.prompt', span)})`;
+const harborOutputTokens = (span: string) => `coalesce(${numeric('gen_ai.usage.output_tokens', span)}, ${numeric('llm.token_count.completion', span)})`;
+const harborTokenUsage = (span: string) => {
+  const input = harborInputTokens(span), output = harborOutputTokens(span);
+  return `coalesce(${numeric('gen_ai.usage.total_tokens', span)}, ${numeric('llm.token_count.total', span)},
+    if(${input} IS NULL AND ${output} IS NULL, NULL, coalesce(${input},0)+coalesce(${output},0)))`;
+};
+const legacyHarborModels = `arrayFilter(s -> (${harborOtlp('s.6')}) AND
+  (${attribute('gen_ai.operation.name','s.6')}='chat' OR
+    (empty(${attribute('gen_ai.operation.name','s.6')}) AND
+      (if(legacy_harbor_opencode, upperUTF8(${attribute('openinference.span.kind','s.6')})='LLM',
+        ${attribute('witty.agent.name','s.6')}='xiaoo' AND lowerUTF8(${attribute('gen_ai.span.kind','s.6')})='llm')))), ${children})`;
 const firstHarborPrompt = firstPrompt(harborModelSpans, `coalesce(${attributePresent('content', userMessage(rawMessages('input.value')))},
   ${attributePresent('content', userMessage(rawMessages('gen_ai.input.messages')))},
   ${attributePresent('gen_ai.prompt','s.6')})`);
@@ -146,6 +159,12 @@ export function executionFactsSql(includeSubagents: boolean) {
           AND notEmpty(${runId}),trace_spans)),[]) AS ignored_log_runs,
         is_log_timing AND arrayExists(s -> ${foreground} AND ${logPrompt},trace_spans) AS has_log_prompt,
         if(is_log_timing,${logDuration},${emptyTiming}) AS log_timing,
+        NOT is_subagent AND (${harborOtlp('attributes')}) AND notEmpty(${attribute('atif.schema_version')})
+          AND (${text('agent_insight.framework','agent.insight.framework','agent.framework','framework','gen_ai.agent.name')}='opencode'
+            OR ${attribute('agent.name')}='opencode' OR current_span.5='opencode') AS legacy_harbor_opencode,
+        NOT is_subagent AND (${harborOtlp('attributes')}) AND ${attribute('witty.agent.name')}='xiaoo' AS legacy_harbor_xiaoo,
+        if(legacy_harbor_opencode OR legacy_harbor_xiaoo,
+          coalesce(${sumKnown(legacyHarborModels, harborTokenUsage('s.6'))}, ${harborTokenUsage('attributes')}), NULL) AS harbor_tokens,
         coalesce(${number('inputTokens','gen_ai.usage.input_tokens')}, ${sumKnown(modelSpans,value('gen_ai.usage.input_tokens'))}) AS input_tokens,
         coalesce(${number('outputTokens','gen_ai.usage.output_tokens')}, ${sumKnown(modelSpans,value('gen_ai.usage.output_tokens'))}) AS output_tokens,
         coalesce(${number('cost','gen_ai.usage.cost')}, ${sumKnown(modelSpans,`coalesce(${value('cost')},${value('gen_ai.usage.cost')})`)}) AS total_cost,
@@ -187,7 +206,7 @@ export function executionFactsSql(includeSubagents: boolean) {
         coalesce(overlay.label,${attributePresent('label')}) AS label,
         coalesce(${text(...model)}, if(length(derived_models)=1, derived_models[1],NULL)) AS model_name,
         latency_ms, ${sumKnown(modelSpans,spanDuration('s'))} AS model_ms, ${sumKnown(toolSpans,spanDuration('s'))} AS tool_ms,
-        input_tokens, output_tokens, coalesce(${number('tokens','gen_ai.usage.total_tokens')},
+        input_tokens, output_tokens, coalesce(harbor_tokens, ${number('tokens','gen_ai.usage.total_tokens')},
           if(input_tokens IS NULL AND output_tokens IS NULL,NULL,coalesce(input_tokens,0)+coalesce(output_tokens,0))) AS tokens,
         total_cost, coalesce(${numeric('toolCallCount')}, length(${toolSpans})) AS tool_count,
         coalesce(${numeric('toolCallErrorCount')},arrayCount(s -> ${attribute('otel.status_code','s.6')}='ERROR'

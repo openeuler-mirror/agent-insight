@@ -173,3 +173,9 @@ test('offers HTML inline previews only within the existing artifact size limit',
   assert.equal(benchmarkArtifactPreview('text/html-unknown', 10), undefined);
   assert.equal(benchmarkArtifactPreview('application/pdf', 10), undefined);
 });
+test('ordinary experiments can select server OpenCode without enrolled devices', () => {
+  const choices = experimentAgentChoices([], false, undefined, true);
+  assert.deepEqual(choices.map(({ name, status, disabled }) => ({ name, status, disabled })),
+    [{ name: 'opencode', status: 'server', disabled: false }]);
+  assert.deepEqual(experimentAgentChoices([], true, undefined, true), []);
+});

@@ -9,7 +9,7 @@ import { ExperimentAdvancedTarget } from './ExperimentAdvancedTarget';
 import { experimentTracePeriod, type ExperimentTraceFilters } from '@/lib/experiment-trace-source';
 import { ExperimentTraceSelection, type ExperimentTraceChoice } from './ExperimentTraceSelection';
 import { ExperimentExecutionCases } from './ExperimentExecutionCases';
-import { createEvaluationRequests, type DeviceSelection, type ExperimentAgent } from '@/lib/api/evaluation-requests';
+import { createEvaluationRequests, mergeExperimentAgents, type DeviceSelection, type ExperimentAgent } from '@/lib/api/evaluation-requests';
 import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
 import { ExperimentEvaluatorPicker } from './ExperimentEvaluatorPicker';
 import { useBenchmarkExperiment } from './BenchmarkExperimentForm';
@@ -171,8 +171,13 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const initialDevice = plan?.mode === 'device_execute_then_score'
     ? { targetKey: plan.executionTarget, selection: plan.deviceSelection } : undefined;
   const initialCaseIds = plan?.mode === 'execute_then_score' || plan?.mode === 'device_execute_then_score' || plan?.mode === 'benchmark' ? plan.caseIds : undefined;
-  const [agents, setAgents] = useState<ExperimentAgent[]>();
-  const [agentErrors, setAgentErrors] = useState<string[]>([]);
+  const [deviceAgents, setDeviceAgents] = useState<ExperimentAgent[]>();
+  const [observedAgents, setObservedAgents] = useState<Awaited<ReturnType<typeof requests.observedAgents>>>();
+  const [deviceAgentError, setDeviceAgentError] = useState('');
+  const [observedAgentError, setObservedAgentError] = useState('');
+  const agentErrors = [deviceAgentError, observedAgentError].filter(Boolean);
+  const agents = useMemo(() => deviceAgents || observedAgents
+    ? mergeExperimentAgents(deviceAgents ?? [], observedAgents) : undefined, [deviceAgents, observedAgents]);
   const initialAgent = initialWatch?.agentName ?? initialComparison?.agentName ?? initialDevice?.selection.agent ??
     (plan?.mode === 'benchmark' ? plan.agent : source?.listSummary?.agentName) ?? '';
   const [agentName, setAgentName] = useState(initialAgent);
@@ -262,7 +267,9 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     evaluators: assets?.evaluators ?? [], step, agent: agentName, agentHarness, caseIds: selectedExecutionCaseIds,
     initialPlan: plan?.mode === 'benchmark' && datasetId === plan.dataset.id ? plan : undefined, onReady: onBenchmarkReady,
   });
-  const agentChoices = experimentAgentChoices(agents, isBenchmark, benchmarkExperiment.targets);
+  const serverTargets = dataset?.datasetKind === 'reliability' ? [] : (assets?.targets ?? []).filter(item => item.key !== 'device');
+  const agentChoices = experimentAgentChoices(agents, isBenchmark, benchmarkExperiment.targets,
+    mode === 'execute_then_score' && serverTargets.some(item => item.key === 'opencode'));
   const activeAgent = matchExperimentAgent(agentChoices, agentName, agentHarness);
   const selectedHarness = activeAgent?.harness ?? agentHarness;
   const traceAgentName = activeAgent ? activeAgent.traceAgentName : initialWatch?.traceAgentName ?? initialComparison?.traceAgentName;
@@ -325,30 +332,42 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     };
   }, [projectId]);
 
+  useEffect(() => {
+    const active = new AbortController();
+    setObservedAgents(undefined);
+    setObservedAgentError('');
+    void requests.observedAgents(projectId, active.signal).then(value => {
+      if (!active.signal.aborted) setObservedAgents(value);
+    }).catch(failure => { if (!active.signal.aborted) setObservedAgentError(errorMessage(failure)); });
+    return () => active.abort();
+  }, [projectId]);
+
+  useEffect(() => {
+    setDeviceAgents(undefined);
+    setDeviceAgentError('');
+  }, [projectId]);
+
   const pollAgents = step <= 2 && !benchmarkExperiment.checking;
   useEffect(() => {
-    if (benchmarkExperiment.checking) return;
+    if (!pollAgents) return;
     const active = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const value = await requests.wizardAgents(projectId, active.signal);
+        const { agents: available } = await requests.agents(projectId, active.signal);
         if (!active.signal.aborted) {
-          setAgents(value.agents);
-          setAgentErrors(value.errors.map(errorMessage));
+          setDeviceAgents(available);
+          setDeviceAgentError('');
         }
       } catch (failure) {
-        if (!active.signal.aborted) {
-          setAgents([]);
-          setAgentErrors([errorMessage(failure)]);
-        }
+        if (!active.signal.aborted) setDeviceAgentError(errorMessage(failure));
       } finally {
-        if (pollAgents && !active.signal.aborted) timer = setTimeout(refresh, 10_000);
+        if (!active.signal.aborted) timer = setTimeout(refresh, 10_000);
       }
     }
     void refresh();
     return () => { active.abort(); clearTimeout(timer); };
-  }, [projectId, pollAgents, benchmarkExperiment.checking]);
+  }, [projectId, pollAgents]);
 
   useEffect(() => {
     if (!versionPlatform || !versionAgent) return;
@@ -508,12 +527,14 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     }
   }
 
-  const needsDevice = !isBenchmark && mode === 'execute_then_score' && (agentHarness !== undefined || !!activeAgent);
+  const serverTargetSelected = serverTargets.some(item => item.key === target);
+  const deviceTargetSelected = Boolean(advancedTarget && (!deviceAgents || (dataset?.datasetKind === 'reliability'
+    ? selectedDevice?.supportsFaultInjection : selectedDevice?.supportsGenericTrace)));
   const designIssue = !experimentNameText.trim() ? 'evaluation.experimentForm.enterAnExperimentName'
     : !agentName.trim() || (!activeAgent && agents && agentHarness === undefined) ? 'evaluation.experimentAutomatic.selectAgent'
       : datasetId && dataset?.id !== datasetId ? 'evaluation.experimentForm.selectADataset'
         : isBenchmark && dataset?.benchmark?.status !== 'ready' ? 'evaluation.benchmarkExperimentForm.theDatasetIsNotReady'
-          : (isBenchmark && (activeAgent?.disabled || !activeAgent) || needsDevice && activeAgent?.count === 0) ? 'evaluation.experimentForm.agentUnavailableForDataset' : undefined;
+          : (isBenchmark && (activeAgent?.disabled || !activeAgent)) ? 'evaluation.experimentForm.agentUnavailableForDataset' : undefined;
 
   function nextStep() {
     if (pendingImport) return;
@@ -529,7 +550,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       setError(t('evaluation.experimentForm.selectTraceOutputsForToCases'));
       return;
     }
-    if (step === 2 && needsDevice && !advancedTarget) {
+    if (step === 2 && mode === 'execute_then_score' && !isBenchmark && advancedTarget && !deviceTargetSelected) {
       setError(t('evaluation.experimentForm.selectAnExecutionTargetAndA'));
       return;
     }
@@ -538,7 +559,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       onBenchmarkReady();
       return;
     }
-    if (step === 2 && mode === 'execute_then_score' && (!dataset || !target && !advancedTarget)) {
+    if (step === 2 && mode === 'execute_then_score' && (!dataset || !serverTargetSelected && !deviceTargetSelected)) {
       setError(t(dataset ? 'evaluation.experimentForm.selectAnExecutionTarget' : 'evaluation.experimentForm.selectADataset'));
       return;
     }
@@ -593,7 +614,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       setError(t('evaluation.experimentForm.selectTraceOutputsForToCases'));
       return;
     }
-    if (mode === 'execute_then_score' && (!dataset || (!advancedTarget && (needsDevice || !target)))) {
+    if (mode === 'execute_then_score' && (!dataset || (!deviceTargetSelected && !serverTargetSelected))) {
       setError(t('evaluation.experimentForm.selectAnExecutionTargetAndA'));
       return;
     }
@@ -807,7 +828,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
                     : t('evaluation.experimentParity.agentHelp')}
             </p>
             {!agents && <p role="status" className="text-xs text-foreground-muted">{t('evaluation.experimentParity.loadingAgents')}</p>}
-            {agents?.length === 0 && !agentErrors.length &&
+            {agents && agentChoices.length === 0 && !agentErrors.length &&
               <p className="text-xs text-foreground-muted">{t('evaluation.experimentParity.noAgentCandidates')}</p>}
             {agentErrors.map((message, index) => <p key={index} role="alert" className="break-words text-xs text-error">{message}</p>)}
           </div>
@@ -875,18 +896,18 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
             </span>
           </label>}
         </>}
-        {mode === 'execute_then_score' && !isBenchmark && !assets.targets.length && <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.noExecutionTargetsAreConfiguredFor')}</p>}
+        {mode === 'execute_then_score' && !isBenchmark && !serverTargets.length && activeAgent?.count === 0 && <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.noExecutionTargetsAreConfiguredFor')}</p>}
         {mode === 'execute_then_score' && (isBenchmark ? benchmarkExperiment.executionFields : <>
-          {!needsDevice && <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.executionTarget')}
-            <select className={selectStyle} value={target} onChange={event => setTarget(event.target.value)} required={!advancedTarget}>
+          {serverTargets.length > 0 && <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.executionTarget')}
+            <select className={selectStyle} value={target} onChange={event => { setTarget(event.target.value); if (event.target.value) setAdvancedTarget(undefined); }} required={!advancedTarget}>
               <option value="">{t('evaluation.experimentForm.selectAnExecutionTarget')}</option>
-              {assets.targets.map(item => <option key={item.key} value={item.key}>
-                {item.key === 'device' ? t('evaluation.experimentForm.deviceOpencode') : item.key} · {item.version}
+              {serverTargets.map(item => <option key={item.key} value={item.key}>
+                {item.key} · {item.version}
               </option>)}
             </select>
           </label>}
-          <ExperimentAdvancedTarget key={JSON.stringify([dataset?.datasetKind, agentName, selectedHarness])} projectId={projectId} scopedAgent={agentName} scopedHarness={selectedHarness}
-            reliability={dataset?.datasetKind === 'reliability'} required={needsDevice} initialTarget={advancedTarget} onChange={value => {
+          <ExperimentAdvancedTarget key={JSON.stringify([dataset?.datasetKind, agentName, selectedHarness, target])} projectId={projectId} scopedAgent={agentName} scopedHarness={selectedHarness}
+            reliability={dataset?.datasetKind === 'reliability'} required={!serverTargets.length} initialTarget={advancedTarget} onChange={value => {
               setAdvancedTarget(value);
               if (value) setTarget('');
             }} />

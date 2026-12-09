@@ -8,34 +8,34 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { createHarborBenchmark, readLegacyHarborSnapshots } from '../../extensions/evaluation/benchmarks/harbor/index.ts';
-import { createHarborImports } from '../../extensions/evaluation/benchmarks/harbor/import-catalog.ts';
-import { createBenchmarkRecords } from '../../packages/core/evaluation/adapters/benchmark-native-postgresql.ts';
-import { createManagedExperimentRecords } from '../../packages/core/evaluation/adapters/managed-experiment-postgresql.ts';
-import { createExperimentListIndex } from '../../packages/core/evaluation/adapters/experiment-list-postgresql.ts';
-import { createExperimentCatalog } from '../../packages/core/evaluation/application/experiment-catalog.ts';
-import { createHarborImportRecords } from '../../packages/core/evaluation/adapters/harbor-import-postgresql.ts';
-import { createHarborImportCatalog } from '../../packages/core/evaluation/application/harbor-import-catalog.ts';
-import { createNativeBenchmark, parseBenchmarkManifest } from '../../packages/core/evaluation/application/benchmark-native.ts';
-import { migrateLegacyHarborExperiment } from '../../packages/core/evaluation/application/legacy-harbor-history.ts';
-import { createBenchmarkCaseDiagnosisReader } from '../../packages/core/diagnosis/adapters/benchmark-case-diagnosis.ts';
-import { createFilesystemArtifactStore } from '../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
-import { migrateSqlite } from '../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance.ts';
-import { createSqliteRunner } from '../../packages/core/foundation/storage/adapters/transactional/sqlite/session.ts';
-import { readSchemaPlan } from '../../packages/core/foundation/storage/schema/schema-plan.ts';
-import { httpStatusForError } from '../../packages/core/foundation/common/errors/runtime.ts';
-import { createArtifactUploadController } from '../../apps/server/src/controllers/artifact-upload.ts';
-import { createEvaluationController } from '../../apps/server/src/controllers/evaluation.ts';
-import { createExperimentController } from '../../apps/server/src/controllers/experiments.ts';
-import { createExperimentFeedbackController } from '../../apps/server/src/controllers/experiment-feedback.ts';
-import { benchmarkArtifactAdmissions, createBenchmarkController } from '../../apps/server/src/controllers/benchmark.ts';
-import { createBenchmarkDeviceHandler } from '../../apps/server/src/controllers/benchmark-device.ts';
-import { createDeviceExecutionSocket } from '../../apps/server/src/controllers/device-execution-socket.ts';
-import { createDeviceExecutionAuthorizer } from '../../apps/server/src/controllers/device-execution.ts';
-import { createHarborJobRunner } from '../../apps/client/src/capabilities/execution/harbor-job.ts';
-import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../../apps/client/src/communication/evaluation-websocket.ts';
-import { benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../../apps/client/src/bootstrap/benchmark-worker.ts';
-import { createDeviceCommandWorker, openDeviceCommandSpool } from '../../apps/client/src/bootstrap/device-command-worker.ts';
+import { createHarborBenchmark, readLegacyHarborSnapshots } from '../../../extensions/evaluation/benchmarks/harbor/index.ts';
+import { createHarborImports } from '../../../extensions/evaluation/benchmarks/harbor/import-catalog.ts';
+import { createBenchmarkRecords } from '../../../packages/core/evaluation/adapters/benchmark-native-postgresql.ts';
+import { createManagedExperimentRecords } from '../../../packages/core/evaluation/adapters/managed-experiment-postgresql.ts';
+import { createExperimentListIndex } from '../../../packages/core/evaluation/adapters/experiment-list-postgresql.ts';
+import { createExperimentCatalog } from '../../../packages/core/evaluation/application/experiment-catalog.ts';
+import { createHarborImportRecords } from '../../../packages/core/evaluation/adapters/harbor-import-postgresql.ts';
+import { createHarborImportCatalog } from '../../../packages/core/evaluation/application/harbor-import-catalog.ts';
+import { createNativeBenchmark, parseBenchmarkManifest } from '../../../packages/core/evaluation/application/benchmark-native.ts';
+import { migrateLegacyHarborExperiment } from '../../../packages/core/evaluation/application/legacy-harbor-history.ts';
+import { createBenchmarkCaseDiagnosisReader } from '../../../packages/core/diagnosis/adapters/benchmark-case-diagnosis.ts';
+import { createFilesystemArtifactStore } from '../../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
+import { migrateSqlite } from '../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance.ts';
+import { createSqliteRunner } from '../../../packages/core/foundation/storage/adapters/transactional/sqlite/session.ts';
+import { readSchemaPlan } from '../../../packages/core/foundation/storage/schema/schema-plan.ts';
+import { httpStatusForError } from '../../../packages/core/foundation/common/errors/runtime.ts';
+import { createArtifactUploadController } from '../../../apps/server/src/controllers/artifact-upload.ts';
+import { createEvaluationController } from '../../../apps/server/src/controllers/evaluation.ts';
+import { createExperimentController } from '../../../apps/server/src/controllers/experiments.ts';
+import { createExperimentFeedbackController } from '../../../apps/server/src/controllers/experiment-feedback.ts';
+import { benchmarkArtifactAdmissions, createBenchmarkController } from '../../../apps/server/src/controllers/benchmark.ts';
+import { createBenchmarkDeviceHandler } from '../../../apps/server/src/controllers/benchmark-device.ts';
+import { createDeviceExecutionSocket } from '../../../apps/server/src/controllers/device-execution-socket.ts';
+import { createDeviceExecutionAuthorizer } from '../../../apps/server/src/controllers/device-execution.ts';
+import { createHarborJobRunner } from '../../../apps/client/src/capabilities/execution/harbor-job.ts';
+import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../../../apps/client/src/communication/evaluation-websocket.ts';
+import { benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../../../apps/client/src/bootstrap/benchmark-worker.ts';
+import { createDeviceCommandWorker, openDeviceCommandSpool } from '../../../apps/client/src/bootstrap/device-command-worker.ts';
 
 async function waitFor(action, description) {
   for (let i = 0; i < 160; i++) {
@@ -406,7 +406,7 @@ for index, item in enumerate(config['tasks']):
 `, { mode: 0o700 });
   const context = { workspaceId: 'default', projectId: 'default', principalId: 'owner', requestId: 'harbor-system-test' };
   const sqlite = join(directory, 'sqlite.db');
-  const migrations = readSchemaPlan(decodeURIComponent(new URL('../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/', import.meta.url).pathname));
+  const migrations = readSchemaPlan(decodeURIComponent(new URL('../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/', import.meta.url).pathname));
   await migrateSqlite(sqlite, migrations);
   const database = createSqliteRunner(sqlite, migrations);
   const replica = createSqliteRunner(sqlite, migrations);
@@ -610,6 +610,7 @@ for index, item in enumerate(config['tasks']):
   const realHandler = createBenchmarkDeviceHandler(withPreparation, request => ({ ...request, principalId: request.ownerId }));
   const commands = [];
   const acknowledgements = new Map();
+  const caseProgressAtAcknowledgement = new Map();
   let reconnectGate;
   const socket = createDeviceExecutionSocket(server, { projectId: 'default', scanIntervalMs: 60, heartbeatIntervalMs: 120,
     authorize: createDeviceExecutionAuthorizer({ projectId: 'default', resolve: async (_project, credential) => credential === token
@@ -627,7 +628,16 @@ for index, item in enumerate(config['tasks']):
       async acknowledge(actor, deviceId, frame) {
         if (reconnectGate?.messageId === frame.messageId) await reconnectGate.promise;
         const state = await realHandler.acknowledge(actor, deviceId, frame);
-        if (state === 'received') acknowledgements.set(frame.messageId, (acknowledgements.get(frame.messageId) ?? 0) + 1);
+        if (state === 'received') {
+          acknowledgements.set(frame.messageId, (acknowledgements.get(frame.messageId) ?? 0) + 1);
+          if (!caseProgressAtAcknowledgement.has(frame.messageId)) {
+            const command = commands.find(item => item.messageId === frame.messageId && item.input.kind === 'harbor-job');
+            if (command) {
+              const report = await benchmark.report(context, command.correlationId, {});
+              caseProgressAtAcknowledgement.set(frame.messageId, report.cases.map(row => [row.runStatus, row.trialStarted]));
+            }
+          }
+        }
         return state;
       },
       async claim(...args) {
@@ -731,13 +741,22 @@ else process.exitCode = 1;
   const review = { humanScore: 82, humanReason: 'Historical review', humanBy: 'old-owner', humanAt: historical.createdAt };
   Object.assign(legacyCase, { officialResultId: 'old-official-slot', officialReview: { ...review, humanScore: 95 },
     nativeMetrics: { reward: 1, quality: 0.8 }, primaryMetric: { key: 'reward', value: 1 },
-    additional: [{ slotId: 'old-extra-slot', result: { caseId: legacyCase.id, evaluator: firstRef,
+    additional: [{ slotId: 'old-extra-slot', result: { caseId: legacyCase.id, evaluator: customRef,
       status: 'scored', score: 71, minimum: 0, maximum: 100, evidence: { summary: 'Historical extra score' } }, review }] });
-  historical.evaluators = [firstRef];
+  historical.evaluators = [customRef];
   historical.comments = [{ id: 'old-comment', body: 'Historical comment', author: context.principalId, createdAt: historical.createdAt,
     caseId: legacyCase.id, resultId: 'old-extra-slot' }];
+  assert.deepEqual(await migrateLegacyHarborExperiment(context, records, historical, snapshots), { ...migrated, missingEvaluators: [customRef] });
+  assert.deepEqual(await migrateLegacyHarborExperiment(context, undefined, historical, snapshots), { ...migrated, missingEvaluators: [customRef] });
+  await assert.rejects(benchmark.prepare(context, { sourceExperimentId: historicalId, requestId: 'missing-custom' }),
+    error => error.definition?.code === 'HARBOR_LEGACY_EVALUATOR_SNAPSHOT_MISSING');
+  historical.customEvaluatorSnapshots = { schemaVersion: 1, cards: { [customRef.key]: {
+    id: customRef.key, name: 'Historical judge', evaluatorType: 'LLM', llmConfig: {
+      systemPrompt: 'Frozen rubric for {{ dataset_input }}', skills: [{ name: 'fixture', rubric: 'Frozen Skill rubric' }],
+    },
+  } } };
   assert.deepEqual(await migrateLegacyHarborExperiment(context, records, historical, snapshots), migrated);
-  assert.deepEqual(await migrateLegacyHarborExperiment(context, records, historical, snapshots), migrated);
+  assert.deepEqual((await records.getExperiment(context, historicalId)).pinnedAdditionalEvaluators.map(({ id, version }) => ({ key: id, version })), [customRef]);
   const historicalReportUrl = config.url + '/v1/projects/default/evaluation/benchmark/experiments/' + historicalId;
   const historicalReport = await (await fetch(historicalReportUrl)).json();
   assert.equal(historicalReport.metrics.averageScore.value, 100);
@@ -745,7 +764,7 @@ else process.exitCode = 1;
   assert.equal(historicalReport.cases[0].caseId, historical.cases[0].id);
   assert.deepEqual(historicalReport.cases[0].nativeMetrics, legacyCase.nativeMetrics);
   const historicalOverview = await benchmark.overview(context, historicalId);
-  const legacyExtra = historicalOverview.results.find(result => result.evaluator.key === firstRef.key);
+  const legacyExtra = historicalOverview.results.find(result => result.evaluator.key === customRef.key);
   assert.equal(legacyExtra.score, 71);
   assert.equal(legacyExtra.humanScore, 82);
   assert.equal(historicalOverview.results.find(result => result.evaluator.key === 'harbor').humanScore, 95);
@@ -797,6 +816,8 @@ else process.exitCode = 1;
     assert.equal(command.input.jobId, job.id);
     assert.deepEqual(command.input.selection, { platform: 'opencode', agent: 'build', model: 'fixture/model' });
     assert.equal(command.input.runIds.length, count);
+    assert.deepEqual(caseProgressAtAcknowledgement.get(command.messageId),
+      Array.from({ length: count }, () => ['running_agent', false]), 'every Case waits for its own start confirmation after the Job is acknowledged');
     if (count === 2) {
       assert.equal(first.cases.find(row => row.outcome === 'pass').trialStarted, true);
       assert.equal(first.cases.find(row => row.outcome !== 'pass').trialStarted, false);
@@ -1118,6 +1139,12 @@ else process.exitCode = 1;
   }, 'the reconnected device discarded the job without confirming cancellation');
   assert.equal((await createManagedExperimentRecords(database).listPending(context, { limit: 50 })).items
     .some(item => item.experimentId === cancelExperiment.id), false);
+  traces.set('legacy-history-fixture', oldTraceId);
+  await benchmark.retryHarborResult(context, historicalId, legacyExtra.id, 'retry-frozen-historical-evaluator');
+  assert.equal(await benchmark.workAdditional(context), true);
+  const replayedHistory = await benchmark.overview(context, historicalId);
+  assert.equal(replayedHistory.results.find(result => result.evaluator.key === customRef.key).score, 61,
+    'historical re-scoring uses the migrated definition');
   stop.abort();
   await Promise.all([workerDone, traceDone]);
 

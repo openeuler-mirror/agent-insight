@@ -188,7 +188,9 @@ async function storageTime(session: ReadSession) {
   return new Date(row.now_at).getTime();
 }
 const forAdditionalEvaluation = statement<'read', string, LocatedRow>('read', 'benchmark.due-additional-evaluation',
-  locate + ` AND available_at<=clock_timestamp() AND state IN ('evaluated','evaluation_failed','submission_invalid')
+  locate + ` AND available_at<=clock_timestamp() AND (state IN ('evaluated','evaluation_failed','submission_invalid') OR
+    (state='execution_failed' AND CAST(record_json::jsonb->'additionalEvaluation'->'traceOnly' AS TEXT)='true'
+      AND (record_json::jsonb->'enterpriseTrace') IS NOT NULL))
     AND (record_json::jsonb->'additionalEvaluation'->>'state')='pending'
     AND (record_json::jsonb->>'superseded') IS NULL ORDER BY available_at,created_at,run_id LIMIT 1`,
   c => [c]);

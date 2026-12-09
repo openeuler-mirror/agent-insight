@@ -25,6 +25,7 @@ const exists = (path: string) => access(path).then(() => true, (error: NodeJS.Er
   if (error.code === 'ENOENT') return false;
   throw error;
 });
+const maxConcurrentTrialDeliveries = 4;
 
 interface HarborJobReporter {
   progress(input: HarborJobProgress, signal: AbortSignal): Promise<void>;
@@ -50,6 +51,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
   const base = project + '/evaluation/benchmark';
   const channel = createBenchmarkChannel(config);
   const traces = captureKey ? await openHarborTraceDelivery(cache, config, project, captureKey) : undefined;
+  let trialDeliveries = 0;
 
   async function download(job: HarborJobInput, path: string, signal: AbortSignal) {
     const response = await fetch(base + '/artifacts/' + job.runIds[0] + '/content?view=harbor-job-tasks', {
@@ -226,6 +228,9 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     const sending = new Map<string, Promise<void>>();
     const retryAfter = new Map<string, number>();
     const rejected = new Map<string, unknown>();
+    const fenced = new Set<string>();
+    const rejectedDirectory = workspace + '.rejected-trials';
+    for (const id of pending) if (await exists(join(rejectedDirectory, id + '.json'))) fenced.add(id);
     const progressStop = new AbortController();
     const progressSignal = AbortSignal.any([signal, progressStop.signal]);
     let progressTask: Promise<void> | undefined;
@@ -236,26 +241,47 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       return error instanceof TypeError || error instanceof DOMException && error.name === 'TimeoutError' ||
         error instanceof DeviceRequestError && (error.status >= 500 || error.status === 408 || error.status === 429);
     }
-    async function startReady(runIds: Iterable<string> = pending) {
-      for (const runId of runIds) {
-        if (sending.has(runId) || rejected.has(runId) || (retryAfter.get(runId) ?? 0) > Date.now()) continue;
+    async function startReady() {
+      let waiting = false;
+      for (const runId of pending) {
+        if (sending.has(runId) || rejected.has(runId) || fenced.has(runId)) continue;
         if (!await exists(join(workspace, 'ready', runId + '.json'))) {
           retryAfter.delete(runId);
           continue;
         }
+        if (trialDeliveries >= maxConcurrentTrialDeliveries) return true;
+        if ((retryAfter.get(runId) ?? 0) > Date.now()) {
+          waiting = true;
+          continue;
+        }
+        trialDeliveries++;
         const attempt = deliver(job, workspace, runId, reporter, signal).then(() => {
           pending.delete(runId);
           retryAfter.delete(runId);
-        }, error => {
+        }, async error => {
           if (retryable(error)) {
             retryAfter.set(runId, Date.now() + 1000);
           } else {
             retryAfter.delete(runId);
-            rejected.set(runId, error);
+            if (error instanceof DeviceRequestError &&
+                ['BENCHMARK_CALLBACK_FORBIDDEN', 'BENCHMARK_CALLBACK_UNAUTHENTICATED', 'HARBOR_CASE_STALE',
+                  'BENCHMARK_DEVICE_ATTEMPT_STALE'].includes(error.code)) {
+              await mkdir(rejectedDirectory, { recursive: true, mode: 0o700 });
+              const directory = await lstat(rejectedDirectory);
+              if (!directory.isDirectory() || (directory.mode & 0o077)) throw error;
+              await rename(join(workspace, 'ready', runId + '.json'), join(rejectedDirectory, runId + '.json'));
+              fenced.add(runId);
+            } else {
+              rejected.set(runId, error);
+            }
           }
-        }).finally(() => { sending.delete(runId); });
+        }).catch(error => { rejected.set(runId, error); }).finally(() => {
+          trialDeliveries--;
+          sending.delete(runId);
+        });
         sending.set(runId, attempt);
       }
+      return waiting;
     }
     async function reportStarted(force = false) {
       const entries = await readdir(join(workspace, 'trial-started')).catch((error: NodeJS.ErrnoException) => {
@@ -354,21 +380,19 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
           startProgress();
         }
       }
-      await Promise.all(sending.values());
-      await startReady();
-      await Promise.all(sending.values());
       // Finished Trials stay in the spool until their receipts are acknowledged.
       // Only a missing result can require the platform to recover an interrupted Case.
-      while (retryAfter.size) {
+      for (;;) {
         signal.throwIfAborted();
         startProgress();
-        await delay(Math.max(0, Math.min(...retryAfter.values()) - Date.now()), undefined, { signal });
-        await startReady([...retryAfter.keys()]);
-        await Promise.all(sending.values());
+        const waiting = await startReady();
+        if (waiting) await delay(250, undefined, { signal });
+        else if (sending.size) await Promise.race(sending.values());
+        else break;
       }
       signal.throwIfAborted();
       if (rejected.size) throw rejected.values().next().value;
-      return { kind: 'harbor-job', status: !pending.size ? outcome ?? 'succeeded' : outcome === 'failed' ? 'failed' : 'interrupted' };
+      return { kind: 'harbor-job', status: pending.size === fenced.size ? outcome ?? 'succeeded' : outcome === 'failed' ? 'failed' : 'interrupted' };
     } finally {
       progressStop.abort();
       if (timeout) clearTimeout(timeout);

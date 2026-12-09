@@ -37,14 +37,20 @@ interface AgentChoice {
   label: string;
   traceAgentName?: string;
   count: number;
-  status: 'executable' | 'historyOnly' | 'unavailable' | 'checking';
+  status: 'executable' | 'server' | 'historyOnly' | 'unavailable' | 'checking';
   disabled: boolean;
 }
 
 export function experimentAgentChoices(
   agents: readonly ExperimentAgent[] | undefined, requiresDatasetExecution: boolean, targets?: readonly BenchmarkTarget[],
+  serverOpenCode = false,
 ): AgentChoice[] {
   const candidates = new Map((agents ?? []).map(agent => [experimentAgentKey(experimentCandidateHarness(agent), agent.name), agent]));
+  const serverAgent = !requiresDatasetExecution && serverOpenCode ? experimentAgentKey('opencode', 'opencode') : undefined;
+  if (serverAgent && !candidates.has(serverAgent)) {
+    candidates.set(serverAgent, { name: 'opencode', label: 'OpenCode', platform: 'opencode', frameworks: ['opencode'],
+      executable: true, targets: [] });
+  }
   const eligibleDevices = new Map<string, { name: string; harness: string; devices: Set<string> }>();
   for (const target of targets ?? []) {
     const harness = experimentHarness(target.platform);
@@ -65,10 +71,10 @@ export function experimentAgentChoices(
     const ordinaryCount = new Set(agent?.targets.filter(target => target.supportsGenericTrace).map(target => target.clientId)).size;
     const count = requiresDatasetExecution ? eligible?.devices.size ?? 0 : ordinaryCount;
     const hasHistory = agent?.hasHistory ?? (agent !== undefined && !agent.executable);
-    const status = count ? 'executable' : requiresDatasetExecution && !targets ? 'checking'
+    const status = count ? 'executable' : id === serverAgent ? 'server' : requiresDatasetExecution && !targets ? 'checking'
       : hasHistory ? 'historyOnly' : 'unavailable';
     return { id, name, harness, label: agent?.label || name, traceAgentName: agent?.traceAgentName, count, status,
-      disabled: requiresDatasetExecution ? !count : !count && !hasHistory } satisfies AgentChoice;
+      disabled: requiresDatasetExecution ? !count : !count && !hasHistory && id !== serverAgent } satisfies AgentChoice;
   }).sort((a, b) => a.name.localeCompare(b.name) || a.harness.localeCompare(b.harness));
 }
 

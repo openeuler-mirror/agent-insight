@@ -37,23 +37,3 @@ export function normalizeLegacyBenchmarkSpans(spans: readonly ObservationSpan[])
     return attributes['gen_ai.operation.name'] === undefined ? span : { ...span, attributes };
   });
 }
-
-export function benchmarkTraceTokens(spans: readonly ObservationSpan[], rootSpanId: string | undefined) {
-  function count(value: unknown) {
-    const n = typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)) ? Number(value) : NaN;
-    return Number.isFinite(n) && n >= 0 ? n : undefined;
-  }
-  function usage(span: ObservationSpan) {
-    const fields = span.attributes;
-    const input = count(fields['gen_ai.usage.input_tokens']);
-    const output = count(fields['gen_ai.usage.output_tokens']);
-    return count(fields['gen_ai.usage.total_tokens']) ??
-      (input === undefined && output === undefined ? undefined : (input ?? 0) + (output ?? 0));
-  }
-  const modelTotals = spans.flatMap(span => {
-    const tokens = span.attributes['gen_ai.operation.name'] === 'chat' ? usage(span) : undefined;
-    return tokens === undefined ? [] : [tokens];
-  });
-  const root = spans.find(span => span.spanId === rootSpanId);
-  return modelTotals.length ? modelTotals.reduce((sum, tokens) => sum + tokens, 0) : root && usage(root);
-}

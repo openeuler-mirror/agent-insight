@@ -92,7 +92,7 @@ test('uses the same Harbor OpenCode task source when projecting raw Trace spans'
   assert.equal(indexedExecutions(testTrace([root]))[0].input, 'OTel Session');
 });
 
-test('reads existing Benchmark Trace IDs and recomputes historical Token counts across pages', async () => {
+test('reads legacy Benchmark pages and indexed Token counts without loading all 5000 spans', async () => {
   const context = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'benchmark-trace-read' };
   const logger = { log() {} };
   const store = {
@@ -122,17 +122,22 @@ test('reads existing Benchmark Trace IDs and recomputes historical Token counts 
         : { 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }),
       makeSpan(toolId, 'read', modelId, '17000000', 'tool', { 'tool.name': 'read' }),
     ];
+    const all = [...saved, ...Array.from({ length: 4997 }, (_, index) =>
+      makeSpan((index + 4).toString(16).padStart(16, '0'), 'later model call', rootId, '19000000', 'llm',
+        framework === 'opencode' ? { 'llm.token_count.total': 1 } : { 'gen_ai.usage.total_tokens': 1 }))];
+    let fullReads = 0;
     const analytical = {
       async query(operation, _context, input) {
         if (operation === 'observation.read-spans') {
           assert.deepEqual(input.traceIds, [traceId]);
+          fullReads++;
           return saved;
         }
         assert.equal(operation, 'observation.span-page');
         assert.equal(input.traceId, traceId);
-        const start = input.after ? saved.findIndex(span => span.spanId === input.after.id) + 1 : 0;
-        return { spans: saved.slice(start, start + input.limit + 1),
-          anchors: start > 0 ? [saved[0]] : [], count: saved.length, root: rootId, tokens: 0 };
+        const start = input.after ? all.findIndex(span => span.spanId === input.after.id) + 1 : 0;
+        return { spans: all.slice(start, start + input.limit + 1),
+          anchors: start > 0 ? [saved[0]] : [], count: all.length, root: rootId, tokens: 5014 };
       },
     } as Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>;
     const service = createObservation(store, analytical, {} as ArtifactStore, createErrorReporter(logger), logger, 'read', 500);
@@ -142,7 +147,11 @@ test('reads existing Benchmark Trace IDs and recomputes historical Token counts 
     const last = await service.getTraceSpanPage(context, traceId, { limit: 1, cursor: second.nextSpanCursor });
     assert.equal(detail.traceId, traceId, 'existing Case links still address the same Trace');
     assert.equal(detail.rootSpanId, rootId);
-    assert.equal(first.summaryTokens, 17);
+    assert.equal(first.summaryTokens, 5014);
+    const page30 = await service.getTraceSpanPage(context, traceId, { limit: 30 });
+    assert.equal(page30.spans.length, 30);
+    assert.equal(page30.summaryTokens, 5014);
+    assert.equal(fullReads, 1, 'only the explicit full-detail request reads all spans');
     assert.deepEqual(detail.spans.map(span => [span.spanId, span.parentSpanId]), saved.map(span => [span.spanId, span.parentSpanId]));
     assert.deepEqual(detail.spans.map(span => span.attributes['gen_ai.operation.name']), ['invoke_agent', 'chat', 'execute_tool']);
     assert.equal(second.spans.find(span => span.spanId === modelId)?.attributes['gen_ai.usage.input_tokens'], '12');

@@ -9,6 +9,7 @@ import { harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbo
 import { benchmarkFingerprint } from './benchmark';
 import type { NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords, SavedBenchmarkArtifact } from '../interfaces/internal/benchmark-native-records';
 import type { SavedScore, StoredComment } from '../interfaces/internal/experiment-feedback';
+import type { PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
 import { harborAdditionalResultId } from './harbor-feedback';
 
 type LegacyComment = Omit<StoredComment, 'scope'> & { caseId?: string; resultId?: string };
@@ -55,12 +56,50 @@ export interface LegacyHarborExperiment {
   timeoutSeconds: number;
   concurrency: number;
   evaluators?: readonly EvaluatorRef[];
+  customEvaluatorSnapshots?: unknown;
   comments?: readonly LegacyComment[];
   cases: LegacyHarborCase[];
 }
 
 const isId = (value: string) => /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const frozenTraceId = (value?: string) => /^(?:jiuwen-)?([a-f0-9]{32})$/.exec(value ?? '')?.[1] ?? null;
+const asRecord = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+  ? value as Record<string, unknown> : undefined;
+
+function pinLegacyEvaluator(ref: EvaluatorRef, snapshot: unknown): PinnedTrajectoryEvaluator | undefined {
+  const value = asRecord(snapshot);
+  const cards = value?.schemaVersion === 1 ? asRecord(value.cards) : undefined;
+  const card = cards && Object.hasOwn(cards, ref.key) ? asRecord(cards[ref.key]) : undefined;
+  const config = asRecord(card?.llmConfig);
+  if (!card || card.id !== ref.key || card.evaluatorType !== 'LLM' || typeof card.name !== 'string' || !card.name.trim() ||
+      !config || typeof config.systemPrompt !== 'string' || !config.systemPrompt.trim() ||
+      (config.userPrompt !== undefined && typeof config.userPrompt !== 'string') ||
+      (config.model !== undefined && typeof config.model !== 'string') ||
+      /\{\{\s*reference_output\s*\}\}/u.test(config.systemPrompt + '\n' + (config.userPrompt ?? ''))) return;
+  // A legacy Skill binding normally has only a hash. Require rubric content before claiming replay parity.
+  const skills: NonNullable<PinnedTrajectoryEvaluator['skills']>[number][] = [];
+  if (config.skills !== undefined) {
+    if (!Array.isArray(config.skills)) return;
+    for (const item of config.skills) {
+      const skill = asRecord(item);
+      if (typeof skill?.name !== 'string' || typeof skill.rubric !== 'string' || !skill.rubric.trim()) return;
+      skills.push({ name: skill.name, rubric: skill.rubric });
+    }
+  }
+  const criteria: NonNullable<PinnedTrajectoryEvaluator['criteria']>[number][] = [];
+  if (card.pointsDef !== undefined) {
+    if (!Array.isArray(card.pointsDef)) return;
+    for (const item of card.pointsDef) {
+      const point = asRecord(item);
+      if (typeof point?.label !== 'string' || !point.label.trim() ||
+          (point.note !== undefined && typeof point.note !== 'string')) return;
+      criteria.push({ label: point.label.trim(), ...(point.note && { note: point.note }) });
+    }
+  }
+  return { id: ref.key, version: ref.version, name: card.name, systemPrompt: config.systemPrompt,
+    userPrompt: config.userPrompt, model: config.model?.trim() || undefined, criteria, skills };
+}
+
 export function legacyId(prefix: string, ...parts: string[]) {
   const hash = createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
   return prefix + hash.replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
@@ -87,8 +126,19 @@ export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
   const platform = source.platform === 'jiuwenswarm' ? 'openjiuwen' : source.platform;
   const agent = platform === 'openjiuwen' ? (/^jiuwen-ee-|enterprise/.test(source.agent) ? 'jiuwenswarm-enterprise' : 'jiuwenswarm')
     : platform === 'opencode' || platform === 'xiaoo' ? platform : source.agent;
+  const missingEvaluators: EvaluatorRef[] = [];
+  const pinned: PinnedTrajectoryEvaluator[] = [];
+  let pinnedBytes = 2;
+  for (const ref of source.evaluators ?? []) {
+    if (!ref.key.startsWith('custom-')) continue;
+    const definition = pinLegacyEvaluator(ref, source.customEvaluatorSnapshots);
+    const bytes = definition ? Buffer.byteLength(JSON.stringify(definition)) + 1 : 0;
+    if (!definition || pinnedBytes + bytes > 1024 * 1024) missingEvaluators.push(ref);
+    else { pinned.push(definition); pinnedBytes += bytes; }
+  }
   const row: NativeBenchmarkExperiment = {
     manifest, runId: source.runId, cancelled: source.state === 'cancelled', legacyHistoryVersion: 2,
+    ...(pinned.length && { pinnedAdditionalEvaluators: pinned }),
     experiment: { id: source.id, name: source.name, createdAt: source.createdAt, state: 'draft', plan: {
       mode: 'benchmark', dataset: { id: manifest.id, revision: manifest.revision, digest: benchmarkFingerprint(manifest) },
       adapterKey: 'harbor', evaluatorKey: 'harbor', caseIds: manifest.cases.map(item => item.id),
@@ -137,14 +187,28 @@ export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
     return [{ ...comment, scope: id ? { kind: 'result', id } : caseId ? { kind: 'case', id: caseId } : { kind: 'experiment' } }];
   });
   if (comments.length || Object.keys(scores).length) row.feedback = { comments, scores };
+  function backfillEvaluators(current: NativeBenchmarkExperiment) {
+    const refs = current.experiment.plan.additionalEvaluators ?? [];
+    const saved = [...current.pinnedAdditionalEvaluators ?? []];
+    for (const definition of pinned) {
+      if (refs.some(ref => ref.key === definition.id && ref.version === definition.version) &&
+          !saved.some(other => other.id === definition.id && other.version === definition.version) &&
+          Buffer.byteLength(JSON.stringify([...saved, definition])) <= 1024 * 1024) saved.push(definition);
+    }
+    if (saved.length) current.pinnedAdditionalEvaluators = saved;
+  }
   if (records) {
     const prior = await records.getExperiment(context, source.id).catch(error => {
       if (!(error instanceof ApplicationError) || error.definition.code !== 'BENCHMARK_NOT_FOUND') throw error;
     });
     if (!prior) await records.create(context, row, 'legacy-harbor:' + source.id, benchmarkFingerprint([row, cases]), cases);
-    else if (prior.legacyHistoryVersion && !prior.deletedAt && !prior.experiment.plan.agentLabel && source.agentLabel) {
+    else if (prior.legacyHistoryVersion && !prior.deletedAt &&
+        (pinned.length || !prior.experiment.plan.agentLabel && source.agentLabel)) {
       await records.changeExperiment(context, source.id, current => {
-        if (!current.deletedAt) current.experiment.plan.agentLabel ??= source.agentLabel;
+        if (!current.deletedAt) {
+          current.experiment.plan.agentLabel ??= source.agentLabel;
+          backfillEvaluators(current);
+        }
         return { value: undefined };
       });
     } else if (!prior.legacyHistoryVersion) await records.changeExperiment(context, source.id, (current, currentCases) => {
@@ -172,6 +236,7 @@ export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
       }
       if (source.agentLabel) current.experiment.plan.agentLabel ??= source.agentLabel;
       current.experiment.plan.additionalEvaluators ??= row.experiment.plan.additionalEvaluators;
+      backfillEvaluators(current);
       if (row.feedback) {
         const feedback = current.feedback ??= { comments: [], scores: {} };
         const known = new Set(feedback.comments.map(comment => comment.id));
@@ -184,5 +249,6 @@ export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
     });
   }
   return { experimentId: source.id, cases: manifest.cases.length,
-    missingSnapshots: manifest.cases.filter(item => !harborTaskSnapshot(item.evaluationPayload)).length };
+    missingSnapshots: manifest.cases.filter(item => !harborTaskSnapshot(item.evaluationPayload)).length,
+    missingEvaluators };
 }

@@ -38,6 +38,7 @@ const serviceErrorLabels: Record<string, string> = {
   EXPERIMENT_TARGET_VIEW_INVALID: 'web.errors.experimentManagement.targetViewInvalid',
   EXPERIMENT_RUNTIME_UNAVAILABLE: 'web.errors.experimentManagement.runtimeUnavailable',
   BENCHMARK_ADDITIONAL_EVALUATOR_INVALID: 'evaluation.benchmarkExperimentForm.additionalEvaluatorInvalid',
+  HARBOR_LEGACY_EVALUATOR_SNAPSHOT_MISSING: 'evaluation.harborReport.legacyEvaluatorSnapshotMissing',
   RUNTIME_INTERACTION_UNAVAILABLE: 'web.errors.agent-runtime.interactionUnavailable',
   RUNTIME_INTERACTION_NOT_FOUND: 'web.errors.agent-runtime.interactionNotFound',
   RUNTIME_INTERACTION_REPLY_CONFLICT: 'web.errors.agent-runtime.replyConflict',

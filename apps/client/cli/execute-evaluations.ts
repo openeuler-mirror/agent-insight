@@ -20,7 +20,7 @@ import { detectDevicePlatforms, resolveHarborJiuwenModel, resolveHarborOpenCodeM
 import { findExecutable, probeCommand } from '../src/capabilities/execution/environment-probe';
 import type { HarborPreparationInput, HarborPreparationResult } from '../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { startDeviceControl } from '../src/bootstrap/device-control';
-import { createDeviceCommandWorker, openDeviceCommandSpool } from '../src/bootstrap/device-command-worker';
+import { createDeviceCommandWorker, openDeviceCommandSpool, pollDeviceCommands } from '../src/bootstrap/device-command-worker';
 import { DeviceRequestError } from '../src/communication/device-request';
 import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../src/communication/evaluation-websocket';
 import { createBenchmarkRunner } from '../src/handlers/benchmark-execution';
@@ -205,7 +205,8 @@ async function main() {
     const signal = AbortSignal.any([stop.signal, lock.signal, ...(benchmarkLock ? [benchmarkLock.signal] : [])]);
     control = await startControl(signal);
     traceDelivery = deliverHarborTraces?.(signal, error => process.stderr.write(errorCode(error) + '\n'));
-    const unauthorized = (error: unknown) => error instanceof DeviceRequestError && (error.status === 401 || error.status === 403);
+    const unauthorized = (error: unknown) => error instanceof DeviceRequestError &&
+      ['DEVICE_AUTH_REQUIRED', 'DEVICE_SCOPE_FORBIDDEN', 'AUTH_REQUIRED', 'PROJECT_FORBIDDEN'].includes(error.code);
     let fatal: unknown;
     const report = (error: unknown) => {
       if (unauthorized(error)) {
@@ -216,12 +217,11 @@ async function main() {
       process.stderr.write(errorCode(error) + '\n');
       return true;
     };
-    async function poll(work: () => Promise<boolean>, untilSuccess = false) {
+    async function poll(work: () => Promise<boolean>) {
       let retryDelay = 1000;
       while (!signal.aborted) {
         try {
           if (await work()) {
-            if (untilSuccess) return;
             retryDelay = 1000;
           }
         } catch (error) {
@@ -231,19 +231,8 @@ async function main() {
         }
       }
     }
-    let lanes = false;
-    if (worker && supportsHarbor) await poll(async () => {
-      lanes = await channel.supportsCommandLanes(signal);
-      return true;
-    }, true);
-    if (worker && lanes) {
-      await Promise.all([
-        poll(() => worker.work(signal, 'standard')),
-        poll(() => worker.workHarbor(signal, report)),
-      ]);
-    } else {
-      await poll(() => worker?.work(signal) ?? channel.waitForDisconnect(signal));
-    }
+    if (worker && supportsHarbor) await pollDeviceCommands(channel, worker, signal, report);
+    else await poll(() => worker?.work(signal) ?? channel.waitForDisconnect(signal));
     if (fatal) throw fatal;
     if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
   } finally {

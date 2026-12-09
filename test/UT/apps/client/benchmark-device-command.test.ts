@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
 import { createHarborJobRunner } from '../../../../apps/client/src/capabilities/execution/harbor-job';
 import { uploadHarborTrace } from '../../../../apps/client/src/capabilities/execution/harbor-trace-delivery';
@@ -198,6 +199,67 @@ test('a restarted Harbor client retries a spooled Trial and preserves its diagno
   assert.equal(receipts, 1);
   assert.deepEqual(uploads, [packet, packet]);
   assert.equal(await readFile(join(workspace, runId + '.received'), 'utf8'), '');
+});
+
+test('a late Case 403 is isolated and two Harbor Jobs share the Trial upload limit', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'harbor-spooled-trials-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const capacity = Promise.withResolvers<void>();
+  let inflight = 0, peak = 0;
+  const attempts = new Map<string, number>();
+  const accepted = new Set<string>();
+  const server = createServer(async (req, res) => {
+    const id = String(req.headers['x-artifact-resource']);
+    attempts.set(id, (attempts.get(id) ?? 0) + 1);
+    peak = Math.max(peak, ++inflight);
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    await capacity.promise;
+    await delay(10);
+    inflight--;
+    if (id === 'case-0-0') res.writeHead(403).end(JSON.stringify({ code: 'BENCHMARK_CALLBACK_FORBIDDEN' }));
+    else res.end(JSON.stringify({ artifactId: 'saved-' + id, size: Buffer.concat(chunks).length, sha256: req.headers['x-artifact-sha256'] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const script = join(root, 'fixture-script');
+  await writeFile(script, '');
+  const token = 'fixture-callback-token-32-bytes-long';
+  const run = await createHarborJobRunner({ cache: root, script,
+    prepare: async () => assert.fail('completed trials must not execute again') }, {
+    url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, projectId: 'default', clientId: 'device', token });
+  const signal = AbortSignal.timeout(7_000);
+  const workspaces = await Promise.all([0, 1].map(async index => {
+    const workspace = join(root, 'job-' + index);
+    await mkdir(workspace, { mode: 0o700 });
+    await mkdir(join(workspace, 'ready'));
+    await writeFile(join(workspace, 'started'), '');
+    await writeFile(join(workspace, 'finished'), 'succeeded');
+    const runIds = Array.from({ length: 20 }, (_, indexOfCase) => `case-${index}-${indexOfCase}`);
+    await Promise.all(runIds.map(runId => writeFile(join(workspace, 'ready', runId + '.json'), JSON.stringify({ runId }), { mode: 0o600 })));
+    return { workspace, runIds, jobId: 'job-' + index };
+  }));
+  const work = workspaces.map(({ workspace, runIds, jobId }) => run({ kind: 'harbor-job', jobId, runIds,
+    bundle: { digest: 'unused', sizeBytes: 1 }, callbackToken: token, timeoutSeconds: 30 }, workspace, {
+    async progress() {},
+    async complete({ runId }) { accepted.add(runId); },
+  }, signal));
+  try {
+    while (peak < 4) await delay(10, undefined, { signal });
+    await delay(100);
+    assert.equal(attempts.size, 4);
+  } finally {
+    capacity.resolve();
+    const outcomes = await Promise.all(work);
+    assert(outcomes.every(outcome => outcome.status === 'succeeded'));
+  }
+  assert.equal(peak, 4);
+  assert.equal(attempts.size, 40);
+  assert([...attempts.values()].every(count => count === 1));
+  assert.equal(accepted.size, 39);
+  assert(!accepted.has('case-0-0'));
+  assert.equal(await readFile(workspaces[0].workspace + '.rejected-trials/case-0-0.json', 'utf8'), '{"runId":"case-0-0"}');
 });
 
 test('Harbor accepts a Trace upload only when the OTLP receipt confirms its Trace ID', async t => {

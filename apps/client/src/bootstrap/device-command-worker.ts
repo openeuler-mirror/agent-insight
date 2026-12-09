@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { maximumDeviceEvaluationResultBytes } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
@@ -170,8 +171,11 @@ export function createDeviceCommandWorker(
   }
 
   return {
-    async work(signal?: AbortSignal, lane?: DeviceCommandLane) {
+    async work(signal?: AbortSignal, lane?: DeviceCommandLane, receiving = signal) {
+      receiving?.throwIfAborted();
       for (const record of await spool.pending()) {
+        receiving?.throwIfAborted();
+        if (running.has(record.command.messageId)) continue;
         if (lane && commandLane(record.command) !== lane) continue;
         const handler = registered.get(key(record.command));
         if (handler) {
@@ -180,25 +184,67 @@ export function createDeviceCommandWorker(
           } finally { channel.release?.(record.command); }
         }
       }
-      const command = await receive(signal, lane);
+      const command = await receive(receiving, lane);
+      await running.get(command.messageId);
       const handler = handlerFor(command);
       try {
         const record = await store(command, handler);
         return record ? await process(record, handler, signal) : false;
       } finally { channel.release?.(command); }
     },
-    async workHarbor(signal: AbortSignal, onError: (error: unknown) => boolean) {
+    async workHarbor(signal: AbortSignal, onError: (error: unknown) => boolean, receiving = signal) {
+      receiving.throwIfAborted();
       if (!harborRecovered) {
         for (const { command } of await spool.pending()) {
           if (commandLane(command) === 'harbor' && registered.has(key(command))) startHarbor(command, false, signal, onError);
         }
         harborRecovered = true;
       }
-      startHarbor(await receive(signal, 'harbor'), true, signal, onError);
+      startHarbor(await receive(receiving, 'harbor'), true, signal, onError);
       return true;
     },
     async waitForIdle() {
       await Promise.all(running.values());
     },
   };
+}
+
+export async function pollDeviceCommands(
+  channel: Pick<import('../communication/evaluation-websocket').DeviceCommandSocket, 'commandConnection' | 'supportsCommandLanes'>,
+  worker: ReturnType<typeof createDeviceCommandWorker>, signal: AbortSignal, report: (error: unknown) => boolean,
+) {
+  let serial = Promise.resolve();
+  let reconnectDelay = 500;
+  async function poll(work: () => Promise<boolean>, receiving: AbortSignal) {
+    let backoff = 1_000;
+    while (!receiving.aborted) {
+      try {
+        await work();
+        backoff = 1_000;
+      } catch (error) {
+        if (receiving.aborted || !report(error)) return;
+        await delay(backoff, undefined, { signal: receiving }).catch(() => undefined);
+        backoff = Math.min(backoff * 2, 30_000);
+      }
+    }
+  }
+  while (!signal.aborted) {
+    try {
+      const lifetime = await channel.commandConnection(signal);
+      const receiving = AbortSignal.any([signal, lifetime]);
+      const lanes = await channel.supportsCommandLanes(receiving);
+      receiving.throwIfAborted();
+      reconnectDelay = 500;
+      // A previous serial loop may still be executing an acknowledged command.
+      serial = serial.then(() => poll(() => worker.work(signal, lanes ? 'standard' : undefined, receiving), receiving));
+      const harbor = lanes ? poll(() => worker.workHarbor(signal, report, receiving), receiving) : undefined;
+      if (!receiving.aborted) await once(receiving, 'abort');
+      await harbor;
+    } catch (error) {
+      if (signal.aborted || !report(error)) break;
+      await delay(reconnectDelay, undefined, { signal }).catch(() => undefined);
+      reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+    }
+  }
+  await serial;
 }

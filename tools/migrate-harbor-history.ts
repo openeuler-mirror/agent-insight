@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createBenchmarkRecords } from '../../../../packages/core/evaluation/adapters/benchmark-native-postgresql';
-import { openLegacyHarborHistory } from '../../../../packages/core/evaluation/adapters/legacy-harbor-postgresql';
-import { migrateLegacyHarborExperiment } from '../../../../packages/core/evaluation/application/legacy-harbor-history';
-import { createPlatformStorage } from '../../../../packages/core/foundation/storage/runtime/platform-runtime';
-import { readLegacyHarborSnapshots } from '../../../../extensions/evaluation/benchmarks/harbor';
-import { databaseConfig, required, storageAdapters } from './config';
+import { createBenchmarkRecords } from '../packages/core/evaluation/adapters/benchmark-native-postgresql';
+import { openLegacyHarborHistory } from '../packages/core/evaluation/adapters/legacy-harbor-postgresql';
+import { migrateLegacyHarborExperiment } from '../packages/core/evaluation/application/legacy-harbor-history';
+import { createPlatformStorage } from '../packages/core/foundation/storage/runtime/platform-runtime';
+import { readLegacyHarborSnapshots } from '../extensions/evaluation/benchmarks/harbor';
+import { databaseConfig, required, storageAdapters } from '../apps/server/src/bootstrap/config';
 
 type Mapping = { legacyWorkspace: string; legacyOwner: string; projectId: string; workspaceId: string; principalId: string;
   clients?: Record<string, string> };

@@ -57,7 +57,7 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 OpenCode 的 Harbor Trace 在「任务内容」优先显示根 Span 中的题目指令，缺少时读取最早的模型用户输入。两处都缺少输入时显示 `OTel Session`。「Agent」显示实际使用的 Agent，例如 `build` 或 `plan`。若已有 Trace 的任务内容显示为 `opencode`，可在更新服务端后运行部署流程中的观测迁移，使用已上报的 Span 重建摘要。
 
-升级后的执行客户端在 OpenCode 和 xiaoO 的上报中声明实际框架。平台能从旧报文保留的类型字段恢复节点类型、工具详情和 Token，已有 Case 链接可以继续打开对应 Trace。JiuwenSwarm 个人版和企业版沿用各自的原生上报，步骤和推理过程保留在时间线中，模型调用统计只计实际推理请求。
+升级后的执行客户端在 OpenCode 和 xiaoO 的上报中声明实际框架。平台能从旧报文保留的类型字段恢复节点类型、工具详情和 Token，已有 Case 链接可以继续打开对应 Trace。部署后可运行 `npm run observation:migrate`，为已索引的 Harbor Trace 重建 Token 摘要。JiuwenSwarm 个人版和企业版沿用各自的原生上报，步骤和推理过程保留在时间线中，模型调用统计只计实际推理请求。
 
 常驻客户端自带 SWE-bench Verified 的 SWR 基础镜像仓、GitCode Raw 规则和公共 PyPI 下载源。评分器优先从 GitCode 读取依赖文件，失败时限时回源。可通过 `DEVICE_HARBOR_MIRRORS` JSON 文件覆盖规则，在 `common` 中设置 `pypiIndexUrl`、`uvReleaseBaseUrl` 和 `pythonInstallMirror`，在 `datasets` 中按 Hub 名称设置 `dockerImageRepositories` 或 `githubRawTemplate`。`null` 关闭指定公共默认值，空数组关闭题集基础镜像仓，空字符串关闭题集 Raw 镜像。已有 `harbor-verifier.json` 的 Python 包源继续优先用于评分。
 
@@ -65,7 +65,7 @@ OpenCode 的 Harbor Trace 在「任务内容」优先显示根 Span 中的题目
 
 JiuwenSwarm 企业版使用所选 Agent 的已登记企业账号检查和准备工具中继。只有兼容的中继已就绪，客户端才通过准备检查。如果需要企业宿主机管理员操作，通过现有认证下载入口 `/v1/platform/install-assets/jiuwen-enterprise-admin` 获取管理包。在企业部署机解压后，以有管理权限的账号执行 `python3 install-jiuwen-enterprise.py <企业部署目录> --agent-id <所选 Agent ID>`。
 
-在实验向导中选择一题或多题后启动。执行设备领取一个 Job，通过 WebSocket 回报进度。每道题完成后，设备独立通过 HTTP 上传 Trial 产物，再通过 WebSocket 提交产物引用。某题临时上传失败时单独重试，其他已完成题继续回传和评分。从 HTTP 结果回调迁移到 WebSocket 回报时，先更新平台实例，再启用设备的 WebSocket 逐题回报。平台继续接收现有 HTTP 结果回调。
+在实验向导中选择一题或多题后启动。执行设备领取一个 Job，通过 WebSocket 回报进度。每道题完成后，设备独立通过 HTTP 上传 Trial 产物，再通过 WebSocket 提交产物引用。同一常驻客户端在所有 Job 间共享 4 个 Trial 回传名额。某题临时上传失败时单独重试，其他已完成题继续回传和评分。旧 Case 被拒绝的结果保存在设备工作目录旁、以 `.rejected-trials` 结尾的私有目录中，可按运维保留策略清理。从 HTTP 回调迁移到 WebSocket 回报时，先更新平台实例。客户端每次连接时协商派单能力，连接旧平台时回退到串行领取。平台继续接收现有 HTTP 结果回调。
 
 平台连接切换时，同一设备可在租约内继续原 Job。如果执行租约提前到期，平台保留已收到的 Trial 结果，并将未完成的题在原设备上排队恢复一次。恢复仍使用原实验和 Job ID，每道补跑题使用新的 Case Run。超时、取消和恢复后再次中断的题可从现有报告查看。
 
@@ -74,12 +74,12 @@ JiuwenSwarm 企业版使用所选 Agent 的已登记企业账号检查和准备�
 先准备旧 PostgreSQL 或兼容的 openGauss 一致性备份、旧制品目录和冻结题集目录。将冻结题集放在新版 `EVALUATION_HARBOR_STORE/datasets`，保留目录名和文件内容。使用 `LEGACY_HARBOR_DATABASE_URL` 和 `LEGACY_HARBOR_ARTIFACT_DIRECTORY` 指向旧库和制品备份。账号映射 JSON 为数组，每项包含 `legacyWorkspace`、`legacyOwner`、`projectId`、`workspaceId` 和 `principalId`。如果设备身份发生变化，可附加 `clients` 对象，键值分别为旧、新客户端 ID。
 
 ```sh
-node --import tsx apps/server/src/bootstrap/migrate-harbor-history.ts /path/owner-map.json
-node --import tsx apps/server/src/bootstrap/migrate-harbor-history.ts /path/owner-map.json --apply
+node --import tsx tools/migrate-harbor-history.ts /path/owner-map.json
+node --import tsx tools/migrate-harbor-history.ts /path/owner-map.json --apply
 ```
 
-先用第一条命令核对实验、Case 数和缺少快照的题数。第二条命令使用新版数据库和制品配置写入，保留原 `bexp_` 链接、当前 Case 的官方和追加评分、原始指标、人工修正、评论与制品。只有快照校验通过的实验可以同配置重跑。已使用旧版命令导入的实验，可用同一份备份重新执行一次 `--apply` 补齐历史字段。重复运行会保留新版已写入的反馈。未映射的历史评论作者以旧账号标识显示。
+先用第一条命令核对实验、Case 数、缺少快照的题数和 `missingEvaluators`。第二条命令使用新版数据库和制品配置写入，保留原 `bexp_` 链接、当前 Case 的官方和追加评分、原始指标、人工修正、评论与制品。仅当题目快照通过校验且自定义评估器定义齐全时，才能按同一配置重跑。旧备份若只保存了 Skill 哈希，预览会报告缺少对应评估器定义。已导入的实验可以用同一份备份再次执行 `--apply`，补齐可用定义并保留新版已写入的反馈。未映射的历史评论作者以旧账号标识显示。
 
 在向导最后一步可选择无需参考答案的内置评估器或已发布的自定义 LLM 评估器。创建实验时冻结自定义配置、版本和关联的 Skill 内容。设备需要配置 Trace 上报。平台等待对应 Case Run 的 Trace 索引完成，最多等待两分钟，然后为所选版本读取同一个冻结快照。报告中官方分数一栏和追加评估器结果各自更新。
 
-运行 `node --import tsx --test test/ST/harbor-job.test.mjs test/ST/harbor-recovery.test.mjs` 验证逐题回执、WebSocket 心跳续租和跨进程接管。接管测试默认使用临时 SQLite。也可通过 `HARBOR_TEST_POSTGRESQL_URL` 或 `HARBOR_TEST_OPENGAUSS_URL` 指定对应引擎的专用空库，该测试会执行事务库迁移。
+运行 `node --import tsx --test test/ST/evaluation/harbor-job.test.mjs test/ST/evaluation/harbor-recovery.test.mjs` 验证逐题回执、WebSocket 心跳续租和跨进程接管。接管测试默认使用临时 SQLite。也可通过 `HARBOR_TEST_POSTGRESQL_URL` 或 `HARBOR_TEST_OPENGAUSS_URL` 指定对应引擎的专用空库，该测试会执行事务库迁移。

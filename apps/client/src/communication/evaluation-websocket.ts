@@ -235,6 +235,18 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
     await exchange({ type: 'ACK', ...receiptFields(command), receivedDigest: command.payload.digest }, signal) as DeviceSocketState;
   return {
     cancelSignal,
+    async commandConnection(signal: AbortSignal) {
+      signal.throwIfAborted();
+      if (closed) throw new Error('DEVICE_WEBSOCKET_CLOSED');
+      const socket = connection ?? open();
+      const lifetime = connectionLifetime!.signal;
+      if (socket.readyState !== WebSocket.OPEN) {
+        try { await once(socket, 'open', { signal: AbortSignal.any([signal, lifetime]) }); }
+        catch (error) { throw connectionFailures.get(socket) ?? error; }
+      }
+      lifetime.throwIfAborted();
+      return lifetime;
+    },
     async waitForDisconnect(signal?: AbortSignal) {
       signal?.throwIfAborted();
       if (closed) throw new Error('DEVICE_WEBSOCKET_CLOSED');

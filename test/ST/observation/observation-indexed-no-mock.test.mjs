@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { mkdtemp, readFile } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import protobuf from 'protobufjs';
 import { require as loadTs } from 'tsx/cjs/api';
@@ -932,7 +933,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
     ...(task ? [attr('input.value', task)] : []),
   ]);
   const harborChat = (id, at, key, messages) => ({
-    ...span(id, 'model', rootSpanId, 10_000_000, [attr('openinference.span.kind', 'LLM'), attr(key, JSON.stringify(messages))]),
+    ...span(id, 'model', rootSpanId, 10_000_000, [attr('openinference.span.kind', 'LLM'), attr(key, JSON.stringify(messages)),
+      attr('llm.token_count.prompt', 12), attr('llm.token_count.completion', 5)]),
     startTimeUnixNano: String(startTime + BigInt(at)),
   });
   const taskTraces = [
@@ -1003,11 +1005,16 @@ test('real observation search, shared tags and measured fleet data work on Postg
 
   // Reproduce summaries written before task input extraction while retaining the original spans.
   compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
-    SELECT * REPLACE(span_name AS input_text) FROM observation_trace_summaries FINAL
+    SELECT * REPLACE(span_name AS input_text, toNullable(toFloat64(0)) AS tokens) FROM observation_trace_summaries FINAL
     WHERE project_id='default' AND trace_key IN (${expectedTaskTraces.map(id => `'${id}'`).join(',')}) AND NOT is_subagent`);
   assert.deepEqual((await read(second, taskSearch)).items, []);
-  execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
+  await promisify(execFile)('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
+  for (const { traceId, spans } of taskTraces.filter(item => item.service === 'harbor')) {
+    const page = await read(second, '/traces/' + traceId + '?spanLimit=1');
+    assert.equal(page.summaryTokens, (spans.length - 1) * 17);
+    assert(page.nextSpanCursor, 'page size stays small after the summary rebuild');
+  }
 
   const session = 'session-events-collector';
   const logAt = (event, offset, fields, logBody) => ({

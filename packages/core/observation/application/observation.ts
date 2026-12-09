@@ -17,7 +17,7 @@ import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
 import { normalizeJiuwenTrajectorySpan, projectJiuwenTeam } from '../adapters/jiuwen-otlp';
-import { benchmarkTraceTokens, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
+import { normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
 import type { PrepareIndexedSummary, SummaryBasis } from '../interfaces/internal/trace-summary-projection';
@@ -249,15 +249,7 @@ export function createObservation(
       : undefined;
     const { spans, rootSpanId, added } = presentTraceSpans(rows, rawSummary.rootSpanId, result.jiuwenStructure, result.logStructure, page.focus);
     const summary = { ...rawSummary, rootSpanId, spanCount: result.count + added };
-    let summaryTokens = result.tokens;
-    if (!page.cursor && benchmarkRows.some((span, i) => span !== stored[i])) {
-      const complete = nextSpanCursor
-        ? normalizeLegacyBenchmarkSpans(withoutDeletedSpans(await untilStored(() => analytical.query('observation.read-spans',
-          context, { traceIds: [traceId], receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE'), mask))
-        : rows;
-      summaryTokens = benchmarkTraceTokens(complete, rootSpanId);
-    }
-    return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens,
+    return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens: result.tokens,
       indexing: batches.some(batch => batch.state === 'accepted'),
       interactions: { items: spans.map(span => ({ id: span.spanId, name: span.name })) } };
   }

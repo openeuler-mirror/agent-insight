@@ -8,18 +8,18 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { createBenchmarkRecords } from '../../packages/core/evaluation/adapters/benchmark-native-postgresql.ts';
-import { createManagedExperimentRecords } from '../../packages/core/evaluation/adapters/managed-experiment-postgresql.ts';
-import { createHarborImportRecords } from '../../packages/core/evaluation/adapters/harbor-import-postgresql.ts';
-import { createNativeBenchmark } from '../../packages/core/evaluation/application/benchmark-native.ts';
-import { createFilesystemArtifactStore } from '../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
-import { openGaussMigrationSql } from '../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql.ts';
-import { openGaussStatement } from '../../packages/core/foundation/storage/adapters/transactional/opengauss/statements.ts';
-import { migratePostgres } from '../../packages/core/foundation/storage/adapters/transactional/postgresql/maintenance.ts';
-import { createPostgresWireRunner } from '../../packages/core/foundation/storage/adapters/transactional/postgresql/session.ts';
-import { migrateSqlite } from '../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance.ts';
-import { createSqliteRunner } from '../../packages/core/foundation/storage/adapters/transactional/sqlite/session.ts';
-import { readSchemaPlan } from '../../packages/core/foundation/storage/schema/schema-plan.ts';
+import { createBenchmarkRecords } from '../../../packages/core/evaluation/adapters/benchmark-native-postgresql.ts';
+import { createManagedExperimentRecords } from '../../../packages/core/evaluation/adapters/managed-experiment-postgresql.ts';
+import { createHarborImportRecords } from '../../../packages/core/evaluation/adapters/harbor-import-postgresql.ts';
+import { createNativeBenchmark } from '../../../packages/core/evaluation/application/benchmark-native.ts';
+import { createFilesystemArtifactStore } from '../../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
+import { openGaussMigrationSql } from '../../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql.ts';
+import { openGaussStatement } from '../../../packages/core/foundation/storage/adapters/transactional/opengauss/statements.ts';
+import { migratePostgres } from '../../../packages/core/foundation/storage/adapters/transactional/postgresql/maintenance.ts';
+import { createPostgresWireRunner } from '../../../packages/core/foundation/storage/adapters/transactional/postgresql/session.ts';
+import { migrateSqlite } from '../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance.ts';
+import { createSqliteRunner } from '../../../packages/core/foundation/storage/adapters/transactional/sqlite/session.ts';
+import { readSchemaPlan } from '../../../packages/core/foundation/storage/schema/schema-plan.ts';
 
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'harbor-owner', requestId: 'harbor-recovery' };
 const clientId = 'harbor-device';
@@ -39,7 +39,7 @@ const manifest = {
 
 function schema(postgres) {
   const provider = postgres ? 'opengauss' : 'sqlite';
-  return readSchemaPlan(fileURLToPath(new URL('../../packages/core/foundation/storage/schema/transactional/' + provider + '/upgrades/', import.meta.url)));
+  return readSchemaPlan(fileURLToPath(new URL('../../../packages/core/foundation/storage/schema/transactional/' + provider + '/upgrades/', import.meta.url)));
 }
 
 function database(options) {
@@ -169,6 +169,10 @@ async function runReplica(options) {
     completeCase: (command, result) => service.completeHarborCase(context, clientId, command.messageId, command.attempt, result),
     progress: (command, completedTrials) => service.progressHarborJob(context, clientId, command.messageId, command.attempt,
       { kind: 'harbor-job', completedTrials }),
+    async expireAdditionalTrace(runId) {
+      const location = await records.lookup(context.projectId, 'execution', runId);
+      await records.changeCase(location, (row, now) => { row.additionalEvaluation.traceDeadline = now - 1; });
+    },
     report: id => service.report(context, id, {}),
     overview: id => service.overview(context, id),
     recover: () => service.workHarbor(context),
@@ -326,8 +330,8 @@ if (process.argv[2] === 'replica') {
     await assert.rejects(b.call('progress', command, 1), { code: 'BENCHMARK_DEVICE_ATTEMPT_STALE' });
     await assert.rejects(b.call('submit', command, unfinished), { code: 'BENCHMARK_DEVICE_ATTEMPT_STALE' });
     await eventually(() => b.call('recover'), 'expired execution recovery');
-    await assert.rejects(b.call('completeCase', command, pendingCase), { code: 'BENCHMARK_DEVICE_ATTEMPT_STALE' });
-    await assert.rejects(b.call('submit', command, unfinished), { code: 'BENCHMARK_CALLBACK_FORBIDDEN' });
+    await assert.rejects(b.call('completeCase', command, pendingCase), { code: 'HARBOR_CASE_STALE' });
+    await assert.rejects(b.call('submit', command, unfinished), { code: 'HARBOR_CASE_STALE' });
     const retry = await b.call('claim');
     assert.equal(retry.version, '1');
     assert.equal(retry.input.jobId, firstJob.id);
@@ -395,6 +399,37 @@ if (process.argv[2] === 'replica') {
     assert.equal(linked.cases[0].execution.traceId, enterpriseTraceId);
     assert.equal(linked.cases[0].traceStatus, undefined);
 
+    const failedEnterprise = await c.call('create', 'enterprise-failed-trace', 1, true);
+    await c.call('start', failedEnterprise.id);
+    const failedRun = await c.call('claim');
+    await c.call('ack', failedRun);
+    const failedCase = await c.call('prepareCase', failedRun, failedRun.input.runIds[0], true);
+    failedCase.completion.status = 'failed';
+    failedCase.completion.error = { code: 'FIXTURE_AGENT_FAILED', message: 'Fixture execution failed.' };
+    await d.call('completeCase', failedRun, failedCase);
+    await d.call('finish', failedRun, 'failed');
+    assert.equal((await c.call('report', failedEnterprise.id)).cases[0].traceStatus, 'awaiting_jiuwen');
+    assert.equal(await d.call('supplement'), true);
+    const linkedFailure = await c.call('report', failedEnterprise.id);
+    assert.equal(linkedFailure.cases[0].execution.traceId, enterpriseTraceId);
+    assert.equal(linkedFailure.cases[0].runStatus, 'execution_failed');
+    assert.equal(linkedFailure.cases[0].score, null);
+    assert.equal(linkedFailure.traceLinksPending, undefined);
+
+    const expiredEnterprise = await c.call('create', 'enterprise-expired-trace', 1, true);
+    await c.call('start', expiredEnterprise.id);
+    const expiredRun = await c.call('claim');
+    await c.call('ack', expiredRun);
+    const expiredCase = await c.call('prepareCase', expiredRun, expiredRun.input.runIds[0], true);
+    expiredCase.completion.status = 'failed';
+    await d.call('completeCase', expiredRun, expiredCase);
+    await d.call('finish', expiredRun, 'failed');
+    await c.call('expireAdditionalTrace', expiredCase.runId);
+    assert.equal(await d.call('supplement'), true);
+    const expiredReport = await c.call('report', expiredEnterprise.id);
+    assert.equal(expiredReport.cases[0].traceStatus, 'missing_trace');
+    assert.equal(expiredReport.traceLinksPending, undefined);
+
     const cancelled = await c.call('create', 'cancelled-experiment');
     await c.call('start', cancelled.id);
     const running = await c.call('claim');
@@ -408,7 +443,7 @@ if (process.argv[2] === 'replica') {
     assert.deepEqual((await c.call('pendingStops', null, 'other-owner')).items, []);
     await assert.rejects(c.call('overview', cancelled.id), { code: 'BENCHMARK_NOT_FOUND' });
     assert.equal((await c.call('ack', running)).state, 'received', 'reconnect reattaches an acknowledged job pending cancellation');
-    await assert.rejects(c.call('submit', running, running.input.runIds[0]), { code: 'BENCHMARK_CALLBACK_CONFLICT' });
+    await assert.rejects(c.call('submit', running, running.input.runIds[0]), { code: 'HARBOR_CASE_STALE' });
     assert.equal(await c.call('finish', running), 'failed');
     assert.deepEqual((await d.call('pendingStops')).items, []);
     assert.equal((await c.call('ack', running)).state, 'failed', 'confirmed cancellation stays terminal');

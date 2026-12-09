@@ -24,6 +24,7 @@ import { runWithHarborLease } from './harbor-work-lease';
 const digest = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const notFound = () => benchmarkError('BENCHMARK_NOT_FOUND', 'not-found', 'Benchmark resource not found.');
 const forbidden = () => benchmarkError('BENCHMARK_CALLBACK_FORBIDDEN', 'forbidden', 'The credential is scoped to another Benchmark resource.');
+const staleHarborCase = () => benchmarkError('HARBOR_CASE_STALE', 'conflict', 'This Harbor Case can no longer accept a result.');
 const conflict = () => benchmarkError('BENCHMARK_CALLBACK_CONFLICT', 'conflict', 'The Benchmark callback conflicts with the recorded run state.');
 export const staleBenchmarkAttempt = () => benchmarkError('BENCHMARK_DEVICE_ATTEMPT_STALE', 'conflict',
   'The Benchmark delivery attempt is stale or has not been acknowledged.');
@@ -80,9 +81,8 @@ function executionFence(row: NativeBenchmarkCase, attempt?: number) {
 function callbackAttempt(row: NativeBenchmarkCase, attempt?: number, harborAnchorId?: string, replay = false) {
   if (row.harborAnchorId !== harborAnchorId) throw staleBenchmarkAttempt();
   if (row.harborAnchorId) {
-    if (row.superseded && !replay || row.deviceDelivery?.acknowledgedAt === undefined) {
-      throw staleBenchmarkAttempt();
-    }
+    if (!replay && (row.superseded || row.result.runStatus === 'cancelled')) throw staleHarborCase();
+    if (row.deviceDelivery?.acknowledgedAt === undefined) throw staleBenchmarkAttempt();
     return attempt ?? row.deviceDelivery.attempt;
   }
   return attempt;
@@ -294,7 +294,8 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         if (!resourceId || !identityPattern.test(anchor) || !validCredential(credential, harborToken(projectId, anchor))) throw forbidden();
         const locator = await records.lookup(projectId, kind, resourceId);
         const row = locator && await records.getCase(locator);
-        if (row?.harborAnchorId !== anchor || row.superseded || row.deviceDelivery?.acknowledgedAt === undefined) throw forbidden();
+        if (row?.harborAnchorId !== anchor || row.deviceDelivery?.acknowledgedAt === undefined) throw forbidden();
+        if (row.superseded || row.result.runStatus === 'cancelled') throw staleHarborCase();
         return { projectId, kind, resourceId, harborAnchorId: anchor };
       }
       const [id] = (credential ?? '').split('.');

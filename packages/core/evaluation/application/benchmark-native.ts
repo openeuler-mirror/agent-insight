@@ -22,6 +22,15 @@ import { harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbo
 import { createHarborAdditionalWorker, unavailableHarborResult, unsupportedHarborEvaluator } from './harbor-additional-evaluation';
 
 const experimentPrefix = 'benchmark-native-';
+function requireLegacyEvaluatorSnapshots(record: NativeBenchmarkExperiment, refs = record.experiment.plan.additionalEvaluators) {
+  if (!/^bexp_[a-f0-9]{32}$/.test(record.experiment.id)) return;
+  const missing = refs?.filter(ref => ref.key.startsWith('custom-') &&
+    !record.pinnedAdditionalEvaluators?.some(definition => definition.id === ref.key && definition.version === ref.version));
+  if (missing?.length) {
+    throw benchmarkError('HARBOR_LEGACY_EVALUATOR_SNAPSHOT_MISSING', 'conflict',
+      'Custom evaluator definitions are missing from the historical experiment. Check the history migration preview before re-running.');
+  }
+}
 const unavailable = () => benchmarkError('BENCHMARK_ENVIRONMENT_NOT_READY', 'conflict', 'A registered Benchmark worker and evaluator are required.', true);
 const changed = () => benchmarkError('BENCHMARK_SELECTION_CHANGED', 'conflict', 'The Benchmark dataset or execution selection has changed.');
 const missing = () => benchmarkError('BENCHMARK_NOT_FOUND', 'not-found', 'Benchmark resource not found.');
@@ -428,6 +437,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const source = 'sourceExperimentId' in input;
       if (source && !service.recognizesExperiment(input.sourceExperimentId)) return { state: 'skipped' };
       const prior = source ? await readExperiment(context, input.sourceExperimentId) : undefined;
+      if (prior) requireLegacyEvaluatorSnapshots(prior);
       const manifest = source ? prior?.manifest : await resolveManifest(context, input.datasetId);
       if (!manifest) return { state: 'skipped' };
       const selection = prior?.experiment.plan ?? input as BenchmarkSelection;
@@ -577,6 +587,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const prior = await records.created?.(context, operation, digest);
       if (prior) return { id: prior.experiment.id, runId: prior.runId! };
       const source = await readExperiment(context, id);
+      requireLegacyEvaluatorSnapshots(source);
       if (!environment) throw unavailable();
       const preparation = await records.getPreparation(context, environment.taskId);
       const plan = { ...source.experiment.plan, environment };
@@ -729,6 +740,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const selected = rows.find(row => row.result.caseId === caseId && !row.superseded);
       if (record.experiment.plan.adapterKey !== 'harbor' || record.cancelled || !selected ||
           selected.result.execution.submissionSource === 'imported' || !retryReady(selected, rows)) throw invalid();
+      requireLegacyEvaluatorSnapshots(record);
       await readySelection(context, record.experiment.plan, record.manifest.adapterKey);
       const jobId = 'benchmark-job-' + randomUUID();
       const next = await harborJobs.prepare(context, record, runRows(record).filter(row => row.result.caseId === caseId), jobId);
@@ -755,6 +767,8 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         if (supplemental) {
           const work = supplemental.additionalEvaluation;
           if (!config.additionalEvaluation || !work || work.state !== 'completed' || !retryReady(supplemental, rows)) throw invalid();
+          requireLegacyEvaluatorSnapshots(record, work.results.filter(result =>
+            harborAdditionalResultId(supplemental.result.execution.runId, result.evaluator) === resultId).map(result => result.evaluator));
           const retryId = 'be-' + randomUUID();
           (supplemental.harborEvaluationRetries ??= {})[operation] = retryId;
           work.results = work.results.filter(result => harborAdditionalResultId(supplemental.result.execution.runId, result.evaluator) !== resultId);
