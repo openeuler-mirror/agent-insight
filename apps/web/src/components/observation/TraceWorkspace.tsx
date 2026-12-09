@@ -117,8 +117,14 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
       const value = await api.spanPage(projectId, initialTraceId, { cursor }, controller.signal);
       if (!controller.signal.aborted) setDetail(previous => {
         if (!previous || value.revision !== previous.revision || previous.nextSpanCursor !== cursor) return previous;
-        const spans = [...new Map([...previous.spans, ...value.spans].map(span => [span.spanId, span])).values()];
-        return { ...previous, spans, nextSpanCursor: value.nextSpanCursor };
+        const merged = new Map(previous.spans.map(span => [span.spanId, span]));
+        for (const span of value.spans) {
+          const prior = merged.get(span.spanId);
+          merged.set(span.spanId, prior ? {
+            ...span, attributes: { ...prior.attributes, ...span.attributes },
+          } : span);
+        }
+        return { ...previous, spans: [...merged.values()], nextSpanCursor: value.nextSpanCursor };
       });
     } catch (failure) {
       if (!controller.signal.aborted) {
@@ -238,7 +244,8 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     return () => active.abort();
   }, [projectId]);
   const cost = spanNumber(fields['gen_ai.usage.cost'], fields.cost);
-  const duration = formatDurationMs(Number(paneIndex.duration) / 1000000, localeTag);
+  const traceLatency = childAgent ? undefined : detail?.latencyMs;
+  const duration = formatDurationMs(traceLatency === undefined ? Number(paneIndex.duration) / 1_000_000 : traceLatency ?? undefined, localeTag);
   const status = detail?.status;
   const anomaly = reliability?.anomalyStatus === 'detected' ? 'abnormal' : reliability?.anomalyStatus;
   const statusLabels = {
@@ -351,7 +358,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
         </details> : null}
         <h2 className="mb-2 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
-          <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId}
+          <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId} traceLatencyMs={traceLatency}
           recoveryScopes={recoveryScopes} recoveryArchiveComplete={!detail.nextSpanCursor && !detail.indexing} onAgentFocus={setFocusedAgentId}
           spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
           spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}

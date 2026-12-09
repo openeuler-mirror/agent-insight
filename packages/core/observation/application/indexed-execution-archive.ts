@@ -3,6 +3,7 @@ import type { ExecutionArchiveService } from '../interfaces/execution-archive-se
 import type { ObservationBrowserService } from '../interfaces/observation-browser-service';
 import type { ObservationRasService } from '../interfaces/observation-ras-service';
 import type { ObservationService, ObservationSpan } from '../interfaces/trace-service';
+import { isJiuwenSpan } from '../adapters/jiuwen-otlp';
 import { indexedExecutions, splitIndexedExecution, text } from './indexed-observation';
 import { observationError } from '../validation/observation-errors';
 import { summarizeRasEvents } from './ras-events';
@@ -11,7 +12,7 @@ import { executionReliabilityMarkers } from './execution-reliability-markers';
 const missing = () => observationError('EXECUTION_ARCHIVE_NOT_FOUND', 'not-found', 'Execution not found.');
 
 export function createIndexedExecutionArchive(
-  observation: Pick<ObservationService, 'getTraceDetail'>, browser: Pick<ObservationBrowserService, 'listExecutions'>,
+  observation: Pick<ObservationService, 'getTraceDetail' | 'getTraceSpanPage'>, browser: Pick<ObservationBrowserService, 'listExecutions'>,
   ras?: Pick<ObservationRasService, 'listEvents'>,
 ): ExecutionArchiveService {
   async function get(context: WorkspaceContext, id: string) {
@@ -44,6 +45,20 @@ export function createIndexedExecutionArchive(
     return result;
   }
 
+  async function reliabilityExecution(context: WorkspaceContext, id: string) {
+    const { items: [indexed] } = await browser.listExecutions(context, { executionId: id, limit: 1, fields: 'light' });
+    if (indexed?.executionId === id) return indexed;
+    const key = splitIndexedExecution(id);
+    if (!key?.spanId) throw missing();
+    const detail = await observation.getTraceSpanPage(context, key.traceId, { limit: 1, focus: key.spanId });
+    const span = detail.spans.find(item => item.spanId === key.spanId);
+    if (!span || !isJiuwenSpan(span)) throw missing();
+    const child = indexedExecutions(detail).find(item => item.executionId === id);
+    if (!child) throw missing();
+    const a = span.attributes;
+    return { ...child, taskId: text(a.taskId, a.task_id, a['task.id']) };
+  }
+
   return {
     async list(context, query) {
       const result = await browser.listExecutions({ ...context, workspaceId: context.projectId }, query);
@@ -71,8 +86,7 @@ export function createIndexedExecutionArchive(
     },
     async reliability(context, id) {
       const workspace = { ...context, workspaceId: context.projectId };
-      const row = (await browser.listExecutions(workspace, { executionId: id, limit: 1, fields: 'light' })).items[0];
-      if (row?.executionId !== id) throw missing();
+      const row = await reliabilityExecution(workspace, id);
       const events = ras && row.taskId ? (await ras.listEvents(workspace, { taskIds: [row.taskId], limit: 200 })).events : [];
       const evidence = events.map(row => ({ row, payload: JSON.parse(row.payloadJson) }));
       const summary = summarizeRasEvents(evidence);

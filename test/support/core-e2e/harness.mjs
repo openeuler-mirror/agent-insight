@@ -55,9 +55,9 @@ export async function poll(operation, expected, { timeoutMs = 25_000, intervalMs
   assert.fail('Expected state did not arrive: ' + JSON.stringify(state).slice(0, 2400));
 }
 
-function serverProcess(args, cwd, env, log) {
+function serverProcess(args, cwd, env, log, executable = process.execPath) {
   const output = createWriteStream(log, { mode: 0o600 });
-  const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(executable, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.pipe(output, { end: false });
   child.stderr.pipe(output, { end: false });
   const finished = new Promise((resolve, reject) => {
@@ -81,12 +81,40 @@ function serverProcess(args, cwd, env, log) {
 async function healthy(url, service) {
   try {
     await poll(async () => {
-      if (service.child.exitCode !== null) return 'failed';
+      if (service.child.exitCode !== null || service.child.signalCode !== null) return 'failed';
       try { return (await fetch(url, { signal: AbortSignal.timeout(750) })).status === 200 ? 'ready' : 'waiting'; }
       catch { return 'waiting'; }
     }, state => state !== 'waiting', { timeoutMs: 25_000 }).then(state => assert.equal(state, 'ready'));
   } catch (error) {
     throw new Error('Service did not start. Log: ' + service.log, { cause: error });
+  }
+}
+
+async function startClickHouse(root, log, executable) {
+  const port = await freePort();
+  await mkdir(root);
+  const config = join(root, 'config.xml');
+  await writeFile(config, `<clickhouse>
+  <listen_host>127.0.0.1</listen_host>
+  <http_port>${port}</http_port>
+  <path>data/</path>
+  <logger><level>warning</level><console>true</console></logger>
+  <background_schedule_pool_size>8</background_schedule_pool_size>
+  <background_buffer_flush_schedule_pool_size>1</background_buffer_flush_schedule_pool_size>
+  <background_message_broker_schedule_pool_size>1</background_message_broker_schedule_pool_size>
+  <background_distributed_schedule_pool_size>1</background_distributed_schedule_pool_size>
+  <mark_cache_size>134217728</mark_cache_size>
+  <profiles><default><max_threads>4</max_threads></default></profiles>
+  <users><default><password/><networks><ip>127.0.0.1</ip></networks><profile>default</profile></default></users>
+</clickhouse>`, { mode: 0o600 });
+  const service = serverProcess(['server', '--config-file', config], root, safeEnv, log, executable);
+  const origin = 'http://127.0.0.1:' + port;
+  try {
+    await healthy(origin + '/ping', service);
+    return { origin, close: () => service.close() };
+  } catch (error) {
+    await service.close();
+    throw error;
   }
 }
 
@@ -186,7 +214,10 @@ async function prepareWeb(workspace, apiUrl, log) {
     { ...safeEnv, AGENT_INSIGHT_API_URL: apiUrl, NEXT_TELEMETRY_DISABLED: '1' }, log);
   const [code] = await once(process.child, 'exit');
   await process.close();
-  assert.equal(code, 0, 'Web production build failed. Log: ' + log);
+  if (code !== 0) {
+    const logTail = (await readFile(log, 'utf8')).trimEnd().split('\n').slice(-30).join('\n');
+    assert.fail('Web production build failed. Log: ' + log + '\n' + logTail);
+  }
   return web;
 }
 
@@ -227,7 +258,10 @@ export async function createCoreSuite(t) {
   await healthy(origin + '/login', webService);
   const { chromium } = await import('playwright');
   const executablePath = process.env.CORE_E2E_CHROME_PATH;
-  browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' });
+  const channel = process.env.CORE_E2E_CHROME_CHANNEL ?? 'chrome';
+  browser = await chromium.launch(executablePath ? { executablePath } : { channel });
+  const clickhouseBinary = process.env.E2E_CLICKHOUSE_BINARY;
+  if (clickhouseBinary) accessSync(clickhouseBinary, constants.X_OK);
   return async (id, scenario) => {
     const root = join(workspace, id);
     const logs = join(artifacts, id);
@@ -245,6 +279,7 @@ export async function createCoreSuite(t) {
     const username = 'e2e-owner';
     const password = 'e2e-' + randomUUID();
     const faultDistribution = id === '005' ? join(root, 'fault-release') : undefined;
+    let clickhouse;
     let backend;
     let browserContext;
     let model;
@@ -257,8 +292,15 @@ export async function createCoreSuite(t) {
     try {
       model = await modelFixture();
       await writeJson(configPath, nativeConfig(model.origin));
-      await compose('up', '-d', '--wait', '--wait-timeout', '55', 'clickhouse');
-      const { stdout: analytical } = await compose('port', 'clickhouse', '8123');
+      let analyticalUrl;
+      if (clickhouseBinary) {
+        clickhouse = await startClickHouse(join(root, 'clickhouse'), join(logs, 'clickhouse.log'), resolve(clickhouseBinary));
+        analyticalUrl = clickhouse.origin;
+      } else {
+        await compose('up', '-d', '--wait', '--wait-timeout', '55', 'clickhouse');
+        const { stdout: analytical } = await compose('port', 'clickhouse', '8123');
+        analyticalUrl = 'http://' + analytical.trim();
+      }
       const runtimeEnv = { ...safeEnv, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config'),
         XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state'), XDG_CACHE_HOME: join(home, '.cache'),
         OPENCODE_CONFIG_DIR: configDir, OPENCODE_DISABLE_MODELS_FETCH: 'true', OPENCODE_DISABLE_AUTOUPDATE: 'true',
@@ -270,7 +312,7 @@ export async function createCoreSuite(t) {
       const env = {
         ...runtimeEnv, OBS_PORT: String(backendPort), OBS_HOST: '127.0.0.1', OBS_TOKEN: token,
         OBS_ARTIFACT_DIRECTORY: join(root, 'artifacts'), OBS_WORK_FALLBACK_MS: '250',
-        CLICKHOUSE_URL: 'http://' + analytical.trim(), SQLITE_PATH: join(root, 'platform.sqlite3'),
+        CLICKHOUSE_URL: analyticalUrl, SQLITE_PATH: join(root, 'platform.sqlite3'),
         PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ADMIN: username, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
         PLATFORM_LOCAL_ACCOUNT_ORIGIN: origin,
         PLATFORM_INSTALL_ARTIFACT_DIRECTORY: release, PLATFORM_MODEL_ALLOWED_ORIGINS: model.origin,
@@ -374,7 +416,8 @@ export async function createCoreSuite(t) {
     } finally {
       await writeJson(join(logs, 'result.json'), { id, result, error: errorMessage, stages, model: model?.evidence(), nativeVersion });
       const results = await Promise.allSettled([browserContext?.close(), backend?.close(), model?.close()]);
-      await compose('down', '--volumes', '--timeout', '4');
+      if (clickhouseBinary) await clickhouse?.close();
+      else await compose('down', '--volumes', '--timeout', '4');
       for (const cleanup of results) if (cleanup.status === 'rejected') throw cleanup.reason;
     }
   };

@@ -78,6 +78,11 @@ CORE_E2E_CASES=all node --test test/ST/core-e2e.test.mjs
 
 将 `all` 改为逗号分隔的场景编号可单独复验。可通过 `CORE_E2E_CHROME_PATH` 和 `CORE_E2E_OPENCODE_BINARY` 指定工具路径，通过 `CORE_E2E_ARTIFACTS` 指定证据目录。执行时生产编译 Web，逐例启动独立 SQLite、ClickHouse 和 API。模型 HTTP 响应来自本地协议夹具，浏览器、OpenCode 工具和 Trace 上报实际执行。报告记录源码提交、工作区状态和各阶段结果。缺少产品能力或部署依赖的用例记录为 `BLOCKED`，整轮以非零状态退出。
 
+
+AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。两个目标共用同一个门禁，运行完整 UT、Web 生产编译和核心 E2E 001–005。PR 的流水线页可查看每项结果。
+
+流水线使用固定摘要的 CI 镜像。镜像预装 Node.js、Chromium、OpenCode 和 ClickHouse。依赖按仓库锁文件安装。CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。核心 E2E 失败时，流水线上传 `core-e2e-failure` 制品，记录场景、阶段、耗时和错误类别。
+
 新代码的引用在当前目录结构内闭合，历史实现可在 Git 历史中查阅。
 
 在仓库根目录使用 TypeScript 5.9.3 检查全部 core 接口、SDK 声明和契约调用示例：
@@ -190,6 +195,14 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 已有 Agent Insight 采集器发出的 OTLP 中若携带 `agent.insight.framework`，观测层会统一映射框架、会话、模型、Token、工具和输入输出字段。采集器应把目标地址指向新的项目 OTLP 地址，使用该项目的 Bearer 凭据。原始字段仍可按 Span 查看。
 
+在 JiuwenSwarm 团队 Trace 详情中，按执行主体查看模型和工具调用。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下；直接打开某个调用可定位到对应分支。
+
+Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。
+
+CodeAgent、Claude Code 和 DeepSeek Harness 通过原生日志生成的会话 Trace 在列表、详情和耗时筛选中使用同一个有效耗时。从每轮用户输入计到该轮最后一条执行结果，累加各轮已确认的区间。两轮之间等待输入的时间会从耗时中扣除。原始时间轴保留事件发生的时间。
+
+DeepSeek Harness 详情把模型步骤和工具调用挂在主 Agent 下。模型步骤从同轮同步骤的开始事件计到模型结果，包含 Harness 的步内准备时间。工具耗时按调用 ID 从调用计到结果。缺少可配对的事件时保留已知时间，普通日志事件继续显示为时间点。
+
 安装页会按所选框架展示上报地址。表中的路径均从 `/v1/projects/{projectId}/observation/` 开始。
 
 | 框架 | Trace 数据来源及路径 |
@@ -245,7 +258,7 @@ macOS 和 Linux 的新 Hook 按会话写入本地队列。每条事件最多 16 
 
 OpenClaw 在 Linux 和 macOS 上可为已配置的 Gateway 启用官方 `diagnostics-otel`，需要已安装且可加载的兼容插件。执行安装命令后重启同一个 Gateway 配置。对于 JSON5、拆分配置或已有其他接收地址的配置，按官方指南手动设置 `diagnostics.otel`。[OpenClaw OTLP 配置](https://docs.openclaw.ai/gateway/opentelemetry/configuration)
 
-OpenClaw 旧版原生诊断只有模型用量和消息处理记录时，可在会话结束后运行 `node --import tsx apps/client/cli/export-openclaw-trace.ts --session-key agent:main:main`。使用 `AGENT_INSIGHT_PLATFORM_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 指定接收平台。可用 `--state-dir` 指定原生状态目录，默认读取 OpenClaw 的状态目录。导出包含会话中的模型、工具和可确认的子 Agent 关系。需要上传对话正文及工具输入输出时显式加 `--include-content`。同一批会话选择一种上报方式，避免模型用量重复统计。
+OpenClaw 旧版原生诊断只有模型用量和消息处理记录时，可在会话结束后运行 `node --import tsx apps/client/cli/export-openclaw-trace.ts --session-key agent:main:main`。使用 `AGENT_INSIGHT_PLATFORM_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 指定接收平台。可用 `--state-dir` 指定原生状态目录，默认读取 OpenClaw 的状态目录。导出包含会话中的模型、工具和可确认的子 Agent 关系。原生会话为同一条模型消息记录了开始时间和完成时间时，详情会显示这段耗时。只有诊断插件汇报的会话级用量时，单次模型耗时仍为空。需要上传对话正文及工具输入输出时显式加 `--include-content`。同一批会话选择一种上报方式，避免模型用量重复统计。
 
 QwenPaw 首次启动或重启时，等服务日志出现 `Background startup completed` 再发验收任务。HTTP 已可访问时采集插件可能仍在装配。Qwen Code 安装后重启客户端，原生导出器按各自地址发送 Trace 和日志并处理重试。按 Qwen Code 筛选可查看 `qwencode` 和 `qwen-code` 服务上报的 Trace。
 
@@ -257,9 +270,9 @@ Claude Code 默认隐藏对话正文。需要在 Trace 中查看正文时，可�
 
 迁移验收期间，旧框架快照仍可经 `/v1/projects/{projectId}/observation/ingest/upload` 提交，并用返回的 `upload_id` 查询。Claude 的旧 Hook 可以把本机转发器设为上报地址。转发器会封装上下文为 OTLP Logs，平台将它关联到同一上报者的原生 Trace 或已有会话快照。
 
-Codex 旧采集器在同一批次上报同一执行的多个状态时，平台按已确认的执行 ID 保留完成快照并还原工具和子 Agent 的父节点。
+Codex 采集器在发送 OTLP 前按 Trace ID 和 Span ID 合并同一批次内重复记录。生命周期事件优先保留完成状态，普通节点保留最后一次更新。平台对第三方在同一批中发送的冲突 Span 仍执行原有校验。
 
-Claude Code 用原生日志中的提示和 Agent 来源关联子 Agent。缺少关联信息的事件保留在会话级。DeepSeek Harness 用原生父会话 ID 连接同一项目、同一上报者的父子 Trace。
+Claude Code 按原生日志记录还原模型、工具和子 Agent 耗时，依据提示、委派标识与 Agent 来源关联子 Agent。缺少明确归属的事件留在主 Agent 下。CodeAgent 在同一运行内配对模型及工具的请求和结果，按已上报的父运行或委派标识恢复子 Agent。DeepSeek Harness 用原生父会话 ID 连接同一项目、同一上报者的父子 Trace。
 
 LlamaIndex 流式调用的 Token 由更新后的采集器在模型流结束时采集。发布时将 `extensions/observation/agent-runtimes/llamaindex/` 下的 `agent_insight_llamaindex/` 目录打包为 `agent-insight-llamaindex.zip`，排除 `__pycache__` 和 `*.pyc`，登记为现有的 `llamaindex-collector` 下载资产。已安装的客户端更新采集器后重新执行任务，即可采集旧版本未采到的 Token。
 

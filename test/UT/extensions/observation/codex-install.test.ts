@@ -77,7 +77,25 @@ test('published Codex installers preserve the profile and collect using the auth
   assert.ok(readFileSync(assets.vsixPath).includes(Buffer.from('extension/ide-trace-core.cjs')));
 
   const { createRelay, loadCollectorConfig }=require(join(collector,'relay.cjs'));
-  const local = await createRelay({config:loadCollectorConfig(configPath),port:0,stateDir:join(scratch,'relay-state')});
+  const { DurableTraceWriter } = require(join(collector,'../shared/trace-transport.cjs'));
+  const stateDir = join(scratch,'relay-state');
+  const writer = new DurableTraceWriter({ framework:'codex', stateDir });
+  const traceId = 'e'.repeat(32), spanId = '1'.repeat(16);
+  const now = Date.now();
+  const rollout = { traceId, spanId, sessionId:'rollout-thread', eventId:'native-rollout-result', kind:'llm',
+    name:'llm.gpt-6.2-sol', startTimeMs:now, endTimeMs:now,
+    attributes:{ 'codex.execution.id':'rollout-thread:turn:turn-id', 'codex.content.source':'rollout' } };
+  const lifecycle = { ...rollout, spanId:'2'.repeat(16), eventId:'native-rollout-execution', kind:'agent', name:'agent.codex',
+    attributes:{ 'codex.execution.id':'rollout-thread:turn:turn-id', 'codex.lifecycle.event_type':'execution_snapshot' } };
+  for (const event of [
+    { ...rollout, output:'initial native result' },
+    { ...rollout, startTimeMs:now+5, endTimeMs:now+5, output:'latest native result' },
+    { ...rollout, traceId:'f'.repeat(32), output:'same span id in another trace' },
+    { ...lifecycle, endTimeMs:now+9, output:'completed native execution',
+      attributes:{ ...lifecycle.attributes, 'codex.execution.status':'completed' } },
+    { ...lifecycle, endTimeMs:now+12, attributes:{ ...lifecycle.attributes, 'codex.execution.status':'in_progress' } },
+  ]) await writer.append(event);
+  const local = await createRelay({config:loadCollectorConfig(configPath),port:0,stateDir});
   await local.start();
   t.after(() => local.stop());
   const base = 'http://127.0.0.1:'+local.address().port;
@@ -92,6 +110,10 @@ test('published Codex installers preserve the profile and collect using the auth
   assert.ok(wire.length);
   assert.ok(wire.every(batch=>batch.path===tracePath && batch.authorization==='Bearer '+token));
   const spans=wire.flatMap(batch=>parseOtlp(batch.payload));
+  assert.deepEqual(spans.filter(span=>span.spanId===spanId).map(span=>[span.traceId,span.attributes['output.value']]), [
+    [traceId,'latest native result'], ['f'.repeat(32),'same span id in another trace'],
+  ]);
+  assert.equal(spans.find(span=>span.spanId===lifecycle.spanId)?.attributes['codex.execution.status'],'completed');
   assert.ok(spans.some(span=>JSON.stringify(span).includes('codex fixture prompt')));
   assert.ok(spans.some(span=>JSON.stringify(span).includes('codex fixture result')));
 

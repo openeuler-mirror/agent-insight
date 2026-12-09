@@ -48,6 +48,11 @@ CORE_E2E_CASES=all node --test test/ST/core-e2e.test.mjs
 
 Replace `all` with comma-separated scenario IDs to run selected cases. Set `CORE_E2E_CHROME_PATH` or `CORE_E2E_OPENCODE_BINARY` to use a specific executable. The suite builds Web for production and runs each case with isolated SQLite, ClickHouse, and API instances. A local model protocol fixture supplies model responses while the browser, native tools, and Trace ingestion run normally. Set `CORE_E2E_ARTIFACTS` to keep the reports at a chosen path. A blocked case records which capability or dependency is missing and makes the suite exit nonzero.
 
+
+The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Both targets use the same check for all unit tests, the Web production build, and core E2E scenarios 001–005. Check the PR pipeline page for results.
+
+The workflow pins a CI image that supplies Node.js, Chromium, OpenCode, and ClickHouse. It installs dependencies from the repository lockfiles. CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. When core E2E fails, the pipeline uploads the `core-e2e-failure` artifact with scenario and stage results, durations, and error categories.
+
 ## Run the priority Mock workflows
 
 Set the corresponding platform startup flags and sign in with project credentials. The Mock uses process-local data and clears it on restart. The [workflow matrix](../../../../design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#第-2-步优先能力联调) lists the flags and sample pages.
@@ -126,6 +131,12 @@ Select **Dify** on the install page. If your containers require another Trace en
 
 When an Agent Insight collector sends OTLP with `agent.insight.framework`, observation normalizes its framework, session, model, token, tool, input, and output fields. Point the collector at the project OTLP URL and use the project Bearer credential. Original attributes remain available on each span.
 
+JiuwenSwarm team Trace details group model and tool calls by execution subject. Experts that share a session ID remain in separate branches, and same-name child Agents appear under their own expert. A link to a call opens its branch in the Trace.
+
+In the Trace tree, an Agent's timeline bar runs from the earliest start to the latest end across that Agent and its loaded descendant spans. It updates as additional pages load.
+
+For sessions reconstructed from CodeAgent, Claude Code, and DeepSeek Harness native logs, the Trace list, details, and duration filters share one active duration. It sums each observed round from the user input through its last recorded execution result, excluding idle time between rounds. The timeline preserves the original event timestamps. Claude Code uses durations reported by native completion events. CodeAgent pairs model and tool requests with their results. The call tree places events with reliable ownership under their child Agent.
+
 The install page lists the reporting URLs for the selected frameworks. Paths in this table use the prefix `/v1/projects/{projectId}/observation/`.
 
 | Frameworks | Trace source and path |
@@ -181,7 +192,7 @@ The macOS and Linux Hooks write to a local queue grouped by session. Events are 
 
 On Linux and macOS, OpenClaw setup enables the official `diagnostics-otel` plugin for the configured Gateway. A compatible, loadable plugin must already be installed. Restart the same Gateway profile after setup. For JSON5, split configurations, or profiles with a different OTLP destination, configure `diagnostics.otel` manually using the official guide. [OpenClaw OTLP settings](https://docs.openclaw.ai/gateway/opentelemetry/configuration)
 
-When legacy OpenClaw diagnostics only export model usage and message handling, run `node --import tsx apps/client/cli/export-openclaw-trace.ts --session-key agent:main:main` after the session finishes. Set `AGENT_INSIGHT_PLATFORM_URL` and `AGENT_INSIGHT_CAPTURE_TOKEN` for the destination platform. Set a matching `PROJECT_ID` when the platform uses a custom scope. Use `--state-dir` to specify a native state directory. The exporter reads the default OpenClaw state directory when unset. The export includes models, tools, and confirmed child-agent relationships. Pass `--include-content` to include conversation text and tool inputs and outputs. Use one reporting method per session to avoid duplicate usage.
+When legacy OpenClaw diagnostics only export model usage and message handling, run `node --import tsx apps/client/cli/export-openclaw-trace.ts --session-key agent:main:main` after the session finishes. Set `AGENT_INSIGHT_PLATFORM_URL` and `AGENT_INSIGHT_CAPTURE_TOKEN` for the destination platform. Set a matching `PROJECT_ID` when the platform uses a custom scope. Use `--state-dir` to specify a native state directory. The exporter reads the default OpenClaw state directory when unset. The export includes models, tools, and confirmed child-agent relationships. A model call shows its duration when the native session records both timestamps for that message. Aggregate usage from the diagnostics plugin alone cannot establish individual model call durations. Pass `--include-content` to include conversation text and tool inputs and outputs. Use one reporting method per session to avoid duplicate usage.
 
 On first start or restart, wait for `Background startup completed` in the QwenPaw service log before submitting a test task. The HTTP service can start accepting requests while collection plugins are still loading. Restart Qwen Code after setup. Its native exporter sends and retries traces and logs using their respective endpoints. The Qwen Code filter covers the `qwencode` and `qwen-code` service names.
 
@@ -193,9 +204,11 @@ If an installed collector requires the previous address or the `x-witty-api-key`
 
 Framework clients submit interactions to `/v1/projects/{projectId}/observation/ingest/upload` using project capture credentials. Use the returned `upload_id` to open the Trace. Claude supplements can enrich JSON session snapshots submitted by the same reporting identity. The framework handler emits standard spans and uses the same Trace batch intake and indexing as native OTLP.
 
-When an older Codex collector sends multiple states for the same execution in one batch, the platform keeps the completed snapshot and restores tool and child-agent parent links using the execution ID.
+Before sending OTLP, the Codex collector consolidates spans with the same Trace ID and Span ID. It keeps the completed snapshot for lifecycle events and the latest update for other spans. The platform still rejects conflicting copies sent by third-party producers.
 
-Claude Code uses prompt and agent-source attributes from native logs to link child work. Events with insufficient correlation stay at the session level. DeepSeek Harness links parent and child Traces by the native parent-session ID within the same project and reporting identity.
+Claude Code links child work using native prompt, delegation, and agent-source attributes. Events with insufficient correlation remain under the main Agent. DeepSeek Harness links parent and child Traces by the native parent-session ID within the same project and reporting identity.
+
+DeepSeek Harness Trace details show model steps and tool calls under the main Agent. The model step starts at the matching step-start event and ends at the model result. This includes Harness preparation within the step. Tool duration runs from the call to its result with the same call ID. When an event has no matching boundary, the detail keeps the known timestamp. Ordinary log events remain points on the timeline.
 
 The updated LlamaIndex collector records usage when the model stream finishes. Package the `agent_insight_llamaindex/` directory under `extensions/observation/agent-runtimes/llamaindex/` as `agent-insight-llamaindex.zip`, excluding `__pycache__` and `*.pyc`. Register the archive as the existing `llamaindex-collector` download asset. Update existing collectors and rerun the task to capture usage absent from earlier runs.
 

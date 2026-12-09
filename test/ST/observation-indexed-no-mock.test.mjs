@@ -55,7 +55,7 @@ async function start(t, env) {
       cutoff.abort();
     }
   });
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 150; attempt++) {
     if (process.exitCode !== null) break;
     try {
       if ((await fetch(origin + '/health', { signal: AbortSignal.timeout(1000) })).ok) return { origin, log: () => output };
@@ -1145,4 +1145,124 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.deepEqual(logBodies.sort(), ['native-json', 'native-protobuf']);
     assert.deepEqual(metricCounts.sort(), ['4', '5']);
   } finally { await archiveDb.end(); }
+
+  const timedSession = 'turn-duration-with-60s-user-wait';
+  const observedLogs = [
+    { service: 'CodeAgentOC', framework: 'codeagent', prompt: 'user_prompt', outcome: 'api_response',
+      duringWait: [['api_request', 49_000, { query_source: 'extract_memories', 'execution.agent_run_id': 'fixture-memory' }],
+        ['api_response', 50_000, { 'execution.agent_run_id': 'fixture-memory' }]] },
+    { service: 'claude-code', framework: 'claudecode', prompt: 'claude_code.user_prompt', outcome: 'claude_code.assistant_response',
+      duringWait: [['claude_code.assistant_response', 50_000, { query_source: 'away_summary' }]] },
+    { service: 'deepseek-harness', framework: 'deepseek-harness', prompt: 'user/message', outcome: 'turn/end',
+      promptBody: { source: { kind: 'user' }, content: 'Report a timed round' }, duringWait: [['tool/result', 50_000]] },
+  ];
+  const timedLog = (name, offset, body, fields = {}) => ({
+    timeUnixNano: String(BigInt(startNano) + BigInt(offset) * 1_000_000n),
+    attributes: [attr('session.id', timedSession), attr('event.name', name), ...Object.entries(fields).map(([key, value]) => attr(key, value))],
+    ...(body && { body: { stringValue: JSON.stringify(body) } }),
+  });
+  for (const [i, [begin, end]] of [[63_000, 65_000], [0, 3_000]].entries()) {
+    const resourceLogs = observedLogs.map(({ service, framework, prompt, outcome, promptBody, duringWait }) => {
+      const scope = framework === 'codeagent' ? { inference_id: 'request-' + i, 'execution.agent_run_id': timedSession } :
+        framework === 'claudecode' ? { 'prompt.id': 'prompt-' + i } : {};
+      return {
+        resource: { attributes: [attr('service.name', service)] },
+        scopeLogs: [{ logRecords: [timedLog(prompt, begin, promptBody, scope), timedLog(outcome, end, undefined, scope),
+        ...(framework === 'codeagent' ? [
+          timedLog('api_request', begin + 100, undefined, scope),
+          ...(i ? [
+            timedLog('tool_request', begin + 20, undefined, { ...scope, tool_call_id: 'read-1', function_name: 'read' }),
+            timedLog('tool_response', begin + 41, undefined, { ...scope, tool_call_id: 'read-1', function_name: 'read' }),
+          ] : []),
+        ] : []),
+        ...(framework === 'claudecode' ? [
+          timedLog('claude_code.api_request', end - 100, undefined, { ...scope, duration_ms: '800', model: 'fixture-model' }),
+          ...(i ? [
+            timedLog('claude_code.tool_result', begin + 60, undefined,
+              { ...scope, duration_ms: '21', tool_use_id: 'read-1', tool_name: 'Read' }),
+          ] : []),
+        ] : []),
+        ...(framework === 'deepseek-harness' ? [
+          timedLog('step/start', begin + 20, { turn: 2 - i, step: 1 }),
+          timedLog('assistant/message', end - 100, { turn: 2 - i, step: 1 }),
+          ...(i ? [
+            timedLog('tool/call', end - 70, { turn: 1, step: 1, callId: 'read-1', name: 'read' }),
+            timedLog('tool/result', end - 49, { turn: 1, step: 1, callId: 'read-1' }),
+          ] : []),
+        ] : []),
+        ...(i ? duringWait.map(([name, offset, fields]) => timedLog(name, offset, undefined, fields)) : [])] }],
+      };
+    });
+    assert.equal((await json(i ? second : first, '/otlp/v1/logs', 'POST', { resourceLogs }))[0], 200);
+  }
+  const filteredLogs = clauses => '/observation-data?' + new URLSearchParams({ taskId: timedSession, filters: JSON.stringify(clauses) });
+  const latency = (operator, value) => ({ column: 'latency', operator, value });
+  let timingRows;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    timingRows = (await read(second, filteredLogs([latency('>=', 4500), latency('<=', 5500)]))).items;
+    if (timingRows.length === 3) break;
+    await delay(100);
+  }
+  assert.deepEqual(timingRows.map(row => row.framework).sort(), observedLogs.map(row => row.framework).sort());
+  for (const row of timingRows) {
+    assert.equal(row.latencyMs, 5_000);
+    const tracePath = '/traces/' + row.traceId;
+    const detail = await read(first, tracePath);
+    const page = await read(second, tracePath + '?spanLimit=1');
+    assert.deepEqual([detail.latencyMs, page.latencyMs], [5_000, 5_000]);
+    const timestamps = detail.spans.flatMap(span => [span.startTimeUnixNano, span.endTimeUnixNano].filter(Boolean).map(BigInt))
+      .sort((a, b) => a < b ? -1 : Number(a > b));
+    assert.equal(timestamps.at(-1) - timestamps[0], 65_000_000_000n);
+    assert.ok(page.nextSpanCursor);
+    assert.equal((await read(first, tracePath + '?spanLimit=1&spanCursor=' + encodeURIComponent(page.nextSpanCursor))).latencyMs, 5_000);
+    const elapsedMs = span => span.endTimeUnixNano && Number(BigInt(span.endTimeUnixNano) - BigInt(span.startTimeUnixNano)) / 1_000_000;
+    if (row.framework !== 'deepseek-harness') {
+      const root = detail.spans.find(span => span.spanId === detail.rootSpanId);
+      assert.equal(root.attributes['gen_ai.operation.name'], 'invoke_agent');
+      assert.equal(root.spanId, page.rootSpanId);
+      const pairs = [['chat', row.framework === 'claudecode' ? 800 : 1900], ['execute_tool', 21]];
+      for (const [operation, duration] of pairs) {
+        const span = detail.spans.find(item => item.attributes['gen_ai.operation.name'] === operation && elapsedMs(item) === duration);
+        assert.ok(span, operation + ' projects the measured duration for ' + row.framework);
+        assert.equal(span.parentSpanId, root.spanId);
+        const focused = await read(second, tracePath + '?spanLimit=1&spanId=' + span.spanId);
+        assert.equal(focused.rootSpanId, root.spanId);
+        const node = focused.spans.find(item => item.spanId === span.spanId);
+        assert.equal(elapsedMs(node), duration);
+        assert.equal(node.parentSpanId, span.parentSpanId);
+      }
+    }
+    if (row.framework === 'deepseek-harness') {
+      const root = detail.spans.find(span => span.spanId === detail.rootSpanId);
+      assert.equal(root.name, 'DeepSeek Harness');
+      assert.equal(root.spanId, page.rootSpanId);
+      const latestModel = detail.spans.filter(span => span.name === 'assistant/message')
+        .sort((a, b) => a.startTimeUnixNano.localeCompare(b.startTimeUnixNano)).at(-1);
+      const tool = detail.spans.find(span => span.name === 'tool/call');
+      assert.ok([latestModel, tool].every(span => span.parentSpanId === root.spanId));
+      assert.equal(detail.spans.find(span => span.attributes['gen_ai.tool.call.id'] === 'read-1' &&
+        span.name === 'tool/result').parentSpanId, tool.spanId);
+      assert.equal(elapsedMs(latestModel), 1880);
+      assert.equal(elapsedMs(tool), 21);
+      for (const sample of [latestModel, tool]) {
+        const focused = await read(second, tracePath + '?spanLimit=1&spanId=' + sample.spanId);
+        assert.equal(focused.rootSpanId, root.spanId);
+        assert.deepEqual(focused.spans.find(span => span.spanId === sample.spanId), sample);
+      }
+      const exported = await read(first, tracePath + '/export');
+      const initialModel = exported.spans.find(span => span.name === 'assistant/message' && span.spanId !== latestModel.spanId);
+      const initialPrompt = exported.spans.filter(span => span.attributes.role === 'user')
+        .sort((a, b) => a.startTimeUnixNano.localeCompare(b.startTimeUnixNano))[0];
+      const [status, imported] = await json(first, '/traces/imports', 'POST', { ...exported, spans: [root, initialPrompt, initialModel] });
+      assert.equal(status, 201, JSON.stringify(imported));
+      const importedPath = '/traces/' + imported.rootExecutionId + '?spanLimit=1';
+      const importedPage = await read(second, importedPath);
+      const importedNext = await read(second, importedPath + '&spanCursor=' + encodeURIComponent(importedPage.nextSpanCursor));
+      assert.equal(importedNext.rootSpanId, importedPage.rootSpanId);
+      assert.equal(importedNext.spanCount, 3);
+      assert.equal(importedPage.latencyMs, 2900);
+      assert.equal(importedNext.latencyMs, 2900);
+    }
+  }
+  assert.equal((await read(first, filteredLogs([latency('>=', 60_000)]))).items.length, 0);
 });

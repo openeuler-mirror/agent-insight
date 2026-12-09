@@ -78,6 +78,7 @@ export interface ObservationTraceSummary extends TraceSummary {
   readonly traceId: string;
   readonly startedAt: string;
   readonly name: string;
+  readonly latencyMs?: number | null;
 }
 
 export interface ObservationTraceDetail extends ObservationTraceSummary, TraceDetail {

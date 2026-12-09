@@ -5,7 +5,8 @@ import { AlertTriangle, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDow
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { defaultTraceBranches, indexTraceSpans, spanPayloadText, traceDescendants, traceOwningAgent, traceSpanFailed, traceSpanIsUserMessage, traceSpanName, traceSpanPayload, traceUsage } from '@/lib/observation/trace-detail';
+import { defaultTraceBranches, indexTraceSpans, spanPayloadText, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
+  traceSpanFailed, traceSpanIsUserMessage, traceSpanName, traceSpanPayload, traceTimelineRange, traceUsage } from '@/lib/observation/trace-detail';
 import { traceSpawnedChild } from '@/lib/observation/trace-event-detail';
 import { traceAgentContextKind } from '@/lib/observation/trace-agent-detail';
 import { formatDurationMs } from '@/lib/trace-duration';
@@ -20,6 +21,7 @@ import { TraceRasBadge, traceRasName } from './TraceRasDetails';
 
 const pageSize = 200;
 const slowMs = 60000;
+const spanNameCell = 'min-w-[min(160px,50%)] flex-1';
 const spanTokenCell = 'ml-1 w-16 shrink-0 text-right font-mono text-xs tabular-nums text-foreground-muted';
 const spanClockCell = 'hidden @min-[600px]/span-tree:inline-block w-28 shrink-0 whitespace-nowrap text-right font-mono text-xs tabular-nums text-foreground-muted';
 const spanDurationCell = 'w-24 shrink-0 whitespace-nowrap text-right font-mono text-xs tabular-nums';
@@ -64,10 +66,6 @@ function SpanClockCell({ row, duration }: { row: SpanRow; duration: string }) {
     : <span className={spanClockCell} title={title}>-</span>;
 }
 
-function durationMs(row: SpanRow) {
-  return row.end === undefined ? undefined : Number(row.end - row.start) / 1000000;
-}
-
 function filterKind(row: SpanRow) {
   if (row.kind === 'message' && traceSpanIsUserMessage(row.span)) return 'user';
   return row.kind === 'span' && traceSpanIsChain(row.span) ? 'chain' : row.kind;
@@ -85,12 +83,13 @@ function matchesSearch(row: SpanRow, term: string) {
     payload.calls, payload.reasoning, payload.prompt].some(item => spanPayloadText(item).toLowerCase().includes(term));
 }
 
-export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, projectId, initialSpanId, spanHref, evidence,
+export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, projectId, initialSpanId, spanHref, evidence, traceLatencyMs,
   revision, loadSpanPage, spanPageLoading, spanPageError, recoveryScopes = noRecoveryScopes, recoveryArchiveComplete = false, onAgentFocus }: {
   index: SpanIndex;
   fullIndex: SpanIndex;
   projectId: string;
   initialSpanId?: string;
+  traceLatencyMs?: number | null;
   spanHref(id: string): string;
   evidence?: ReactNode;
   revision?: string;
@@ -182,15 +181,16 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
     const matched: string[] = [];
     for (const row of spanRows) {
       const item = index.byId.get(row.id)!;
-      if ((kinds.length && !kinds.includes(filterKind(item))) || (slowOnly && (durationMs(item) ?? 0) < slowMs) ||
-        (minDuration && (durationMs(item) ?? 0) < minDuration) || (minTokens && (item.tokens ?? 0) < minTokens) ||
+      const duration = traceDisplayDurationMs(index, item, traceLatencyMs) ?? 0;
+      if ((kinds.length && !kinds.includes(filterKind(item))) || (slowOnly && duration < slowMs) ||
+        (minDuration && duration < minDuration) || (minTokens && (item.tokens ?? 0) < minTokens) ||
         (errorsOnly && item.kind !== 'ras' && !traceSpanFailed(item.span)) ||
         (activeTerm && !summaries.get(row.id)?.toLowerCase().includes(activeTerm) && !matchesSearch(item, activeTerm))) continue;
       matched.push(row.id);
       for (let id: string | undefined = row.id; id && !allowed.has(id); id = index.rowById.get(id)?.parentId) allowed.add(id);
     }
     return { allowed, matched };
-  }, [index, spanRows, summaries, activeTerm, criteria, kinds, minDuration, minTokens, slowOnly, errorsOnly]);
+  }, [index, spanRows, summaries, activeTerm, criteria, kinds, minDuration, minTokens, slowOnly, errorsOnly, traceLatencyMs]);
 
   const expanded = (id: string) => branchState[id] ??
     (allExpanded === undefined ? defaultBranches.has(id) : allExpanded || id === index.rootId);
@@ -388,9 +388,9 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
             <input type="checkbox" checked={errorsOnly} onChange={event => { preservePosition(); setErrorsOnly(event.target.checked); }} />{t('traceTree.anomalyFilter')}
           </label>}
         </div>}
-        <div className="flex shrink-0 items-center border-b border-border py-1 pl-2.5 pr-2 text-xs uppercase tracking-wider text-foreground-muted">
-          <span className="flex-1">{t('traceTree.spanColumn')}</span>
-          <span className="mx-2 flex-1 text-left">{t('traceTree.spanShare')}</span>
+        <div className="flex shrink-0 items-center border-b border-border py-1 pr-2 text-xs uppercase tracking-wider text-foreground-muted">
+          <span className={spanNameCell}><span className="pl-2.5">{t('traceTree.spanColumn')}</span></span>
+          <span className="mx-2 min-w-[60px] flex-1 text-left">{t('traceTree.spanShare')}</span>
           <span className={spanTokenCell}>{t('traceTree.spanTokens')}</span>
           <span className={spanClockCell}>{t('traceTree.spanStart')}</span>
           <span className={spanDurationCell}>{t('traceTree.spanDuration')}</span>
@@ -403,7 +403,8 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
             const item = index.byId.get(row.id)!;
             const nested = parentIds.has(row.id);
             const name = summaries.get(row.id) ?? traceSpanName(item.span) ?? t('observation.trace-workspace.untitled-span');
-            const spanDuration = durationMs(item);
+            const range = traceTimelineRange(index, item);
+            const spanDuration = traceDisplayDurationMs(index, item, traceLatencyMs);
             const durationText = formatDurationMs(spanDuration, localeTag);
             const agent = item.kind === 'agent';
             const isSelected = selected?.span.spanId === row.id;
@@ -429,22 +430,24 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
                   : isSelected ? 'bg-primary-subtle' : 'hover:bg-background-secondary',
                 isSelected && 'shadow-[inset_2px_0_0] shadow-primary',
                 !isSelected && activeMatch && 'shadow-[inset_2px_0_0] shadow-amber-500')}>
-              <TreeConnector depth={row.depth} isLast={isLast} prefixBits={prefixBits.slice(-7)} />
-              {nested ? <button type="button" aria-label={t(expanded(row.id) ? 'traceTree.collapseAll' : 'traceTree.expandAll') + ' ' + name}
-                className="flex size-4 shrink-0 items-center justify-center rounded-sm p-0 text-foreground-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                disabled={!!filtered} onClick={event => {
-                  event.stopPropagation(); preservePosition(); setBranchState(previous => ({ ...previous, [row.id]: !expanded(row.id) }));
-                }}>
-                {filtered || expanded(row.id) ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-              </button> : <span className="size-4 shrink-0" />}
-              <TraceSpanBadge span={item.span} className="ml-0.5" />
-              {nodeMarkers.has(row.id) && <span className="ml-1"><TraceRasBadge markers={nodeMarkers.get(row.id)!} compact /></span>}
-              {failed && <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-xs text-error"><AlertTriangle className="size-3" aria-hidden />{t('tracePage.statusFailed')}</span>}
-              <span className={cn('ml-1.5 min-w-0 flex-1 truncate text-foreground',
-                agent ? row.depth === 0 ? 'text-sm font-semibold' : 'text-sm font-medium' : 'text-xs font-normal')}>{name}</span>
-              {agent && row.depth > 0 && <Link href={spanHref(row.id)} className="shrink-0 rounded-sm border border-primary bg-primary-subtle px-1.5 text-[10px] font-semibold text-primary"
-                onClick={event => event.stopPropagation()}>Trace</Link>}
-              <GanttBar left={percent(item.start - index.first)} width={percent((item.end ?? item.start) - item.start)} faint={item.kind === 'task'}
+              <div className={cn(spanNameCell, 'flex items-center overflow-hidden')}>
+                <TreeConnector depth={row.depth} isLast={isLast} prefixBits={prefixBits.slice(-7)} />
+                {nested ? <button type="button" aria-label={t(expanded(row.id) ? 'traceTree.collapseAll' : 'traceTree.expandAll') + ' ' + name}
+                  className="flex size-4 shrink-0 items-center justify-center rounded-sm p-0 text-foreground-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  disabled={!!filtered} onClick={event => {
+                    event.stopPropagation(); preservePosition(); setBranchState(previous => ({ ...previous, [row.id]: !expanded(row.id) }));
+                  }}>
+                  {filtered || expanded(row.id) ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                </button> : <span className="size-4 shrink-0" />}
+                <TraceSpanBadge span={item.span} className="ml-0.5" />
+                {nodeMarkers.has(row.id) && <span className="ml-1"><TraceRasBadge markers={nodeMarkers.get(row.id)!} compact /></span>}
+                {failed && <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-xs text-error"><AlertTriangle className="size-3" aria-hidden />{t('tracePage.statusFailed')}</span>}
+                <span className={cn('ml-1.5 min-w-0 flex-1 truncate text-foreground',
+                  agent ? row.depth === 0 ? 'text-sm font-semibold' : 'text-sm font-medium' : 'text-xs font-normal')}>{name}</span>
+                {agent && row.depth > 0 && <Link href={spanHref(row.id)} className="shrink-0 rounded-sm border border-primary bg-primary-subtle px-1.5 text-[10px] font-semibold text-primary"
+                  onClick={event => event.stopPropagation()}>Trace</Link>}
+              </div>
+              <GanttBar left={percent(range.start - index.first)} width={percent((range.end ?? range.start) - range.start)} faint={item.kind === 'task'}
                 barClass={failed ? 'bg-error' : isSelected ? 'bg-primary' : slow ? 'bg-warning' : visual.bar} />
               <span className={spanTokenCell} title={tokens?.toLocaleString(localeTag)}>{compactTokens(tokens)}</span>
               <SpanClockCell row={item} duration={durationText} />
@@ -469,6 +472,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-card-border bg-card">
         {selected && (selected.kind === 'agent' || selected.span.spanId === index.rootId
           ? <TraceAgentDetails key={selected.span.spanId} row={selected} index={index} fullIndex={fullIndex} projectId={projectId}
+              latencyMs={selected.span.spanId === index.rootId ? traceLatencyMs : undefined}
               onSelect={select} spanHref={spanHref} evidence={evidence} preferredTab={agentTab} onTabChange={setAgentTab} nodeMarkers={nodeMarkers} />
           : <TraceSpanDetails key={selected.span.spanId} span={selected.span} duration={formatDurationMs(durationMs(selected), localeTag)}
               source={selectedAgent(index, selected.span.spanId)?.span} modelEvent={modelEvent} spawnedChild={spawnedChild} spanHref={spanHref}

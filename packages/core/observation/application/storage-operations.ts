@@ -23,6 +23,8 @@ export interface BatchRow {
   error_id: string | null;
 }
 
+export type JiuwenStructure = { spans: ObservationSpan[]; dispatchTargets: ReadonlyMap<string, string[]> };
+
 type Read<I, O> = StorageOperation<'snapshot', 'workspace', I, O>;
 type Write<I, O> = StorageOperation<'transaction', 'workspace', I, O>;
 
@@ -37,7 +39,8 @@ export interface ObservationOperations {
     traceId: string; receiptIds: readonly string[]; masked: readonly string[]; revision: string; limit: number;
     after?: { start: string; id: string }; focus?: string;
   }, {
-    spans: ObservationSpan[]; anchors: ObservationSpan[]; count: number; root?: string; tokens?: number; status?: TraceStatus; name?: string; timestamp?: string;
+    spans: ObservationSpan[]; anchors: ObservationSpan[]; jiuwenStructure?: JiuwenStructure; logStructure?: ObservationSpan[];
+    count: number; root?: string; tokens?: number; status?: TraceStatus; name?: string; timestamp?: string; latencyMs?: number | null;
   }>;
   'observation.related-log-traces': StorageOperation<'analytical-query', 'workspace', {
     parentSessionId: string; excludeTraceId: string;

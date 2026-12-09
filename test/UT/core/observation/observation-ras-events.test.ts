@@ -36,7 +36,8 @@ test('the execution readback keeps recorded anchors and links only results for t
   const traceAnchor = { call_id: 'read-1', channel: 'tool_call' };
   const app = createObservationRasMock();
   const archive = createIndexedExecutionArchive(
-    { async getTraceDetail() { throw new Error('Reliability readback must not load Trace spans'); } },
+    { async getTraceDetail() { throw new Error('Reliability readback must not load Trace spans'); },
+      async getTraceSpanPage() { throw new Error('Indexed reliability readback must not query detail pages'); } },
     { async listExecutions() {
       return { items: [{ id: traceId, executionId: traceId, taskId, timestamp: time(0),
         traceStatus: 'success', status: 'unscored', ownership: 'user', isSubagent: false, anomaly: 'abnormal' }] };

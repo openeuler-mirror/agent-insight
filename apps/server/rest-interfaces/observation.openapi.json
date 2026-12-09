@@ -1271,6 +1271,12 @@
             "type": "integer",
             "minimum": 0
           },
+          "latencyMs": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "日志生成的 Trace 按轮计算的有效耗时，单位为毫秒。无法确定起止时间时返回 null。"
+          },
           "status": {
             "type": "string",
             "enum": [
