@@ -19,6 +19,7 @@ test('invalid or repeated query values cannot override a selected execution',()=
  assert.equal(diagnosisSearchValue(new URLSearchParams({executionId:trace}),'executionId'),trace);
 });
 test('experiment reports return to their case while rejecting unrelated and unsafe destinations',()=>{
+ assert.equal(safeDiagnosisReturnTo('/experiments/benchmark-1','/diagnosis'),'/experiments/benchmark-1');
  const destination='/experiments/experiment-1/cases/'+trace;
  const href=new URL(diagnosisReportHref('run-id',destination),'https://example.test');
  assert.equal(safeDiagnosisReturnTo(href.searchParams.get('returnTo')??undefined,'/diagnosis'),destination);

@@ -67,12 +67,21 @@ export interface BenchmarkTarget {
   platform: string;
   agents: string[];
   models: string[];
+  agentModels?: Record<string, string[]>;
   ready: boolean;
   canPrepare: boolean;
   unavailableReasons: string[];
   missingCapabilities: string[];
   parameterDefinitions: BenchmarkRuntimeDefinition[];
   executionProfile?: { key: string; definitionDigest: string; label?: string };
+}
+
+export interface BenchmarkCatalogItem {
+  id: string;
+  name: string;
+  state: 'available' | 'importing' | 'retrying' | 'ready' | 'unavailable';
+  datasetId?: string;
+  caseCount?: number;
 }
 
 export interface BenchmarkSelection {
@@ -100,12 +109,14 @@ export interface PreparationReference {
 
 export interface EnvironmentTask extends PreparationReference {
   state: 'checking' | 'preparing' | 'ready' | 'needs_action' | 'failed';
+  phase?: 'queued' | 'checking';
   message: string;
   issues: { code: string; message: string }[];
   durationHint?: 'first_install_minutes' | 'minutes';
 }
 
 export interface BenchmarkPlan extends BenchmarkSelection {
+  agentLabel?: string;
   mode: 'benchmark';
   dataset: BenchmarkDatasetRevision;
   adapterKey: string;
@@ -134,6 +145,15 @@ export type BenchmarkVerdict = 'pass' | 'warn' | 'fail' | 'unknown';
 export interface BenchmarkCaseResult {
   caseId: string;
   externalCaseId: string | null;
+  instruction?: string;
+  canRerun?: boolean;
+  canRetryEvaluation?: boolean;
+  trialStarted?: boolean;
+  cancelledFrom?: BenchmarkCaseState;
+  timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
+  traceStatus?: 'missing_key' | 'missing_atif' | 'missing_trace' | 'conversion_failed' | 'upload_failed' | 'awaiting_jiuwen' | 'queued';
+  metricDefinitions?: Record<string, { label?: string; format?: string; scale?: number; precision?: number; unit?: string;
+    trueValue?: unknown; falseValue?: unknown; trueLabel?: string; falseLabel?: string }>;
   runStatus: BenchmarkCaseState;
   outcome: BenchmarkVerdict | null;
   score: number | null;
@@ -152,6 +172,7 @@ export interface BenchmarkReport {
   status: string;
   benchmark: { key: string; displayName: string; evaluatorKey: string; presentation?: BenchmarkPresentation | null };
   progress: { total: number; completed: number; pending: number; coverageRate: number };
+  traceLinksPending?: boolean;
   outcomes: Record<BenchmarkVerdict, number>;
   metrics: {
     primary: { key: string; value: number | null; numerator?: number; denominator: number } | null;
@@ -200,7 +221,8 @@ export function buildBenchmarkPlan(
     throw createUiError("web.errors.benchmark.benchmarkExecutionLimits", "WEB_BENCHMARK_EXECUTION_LIMITS");
   }
   return {
-    mode: 'benchmark', dataset, adapterKey, evaluatorKey, ...selection,
+    mode: 'benchmark', dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+    adapterKey, evaluatorKey, ...selection,
     ...(environment && { environment: { taskId: environment.taskId, contextDigest: environment.contextDigest } }),
   };
 }
@@ -245,6 +267,12 @@ export function createBenchmarkClient(transport: typeof fetch = fetch) {
     return body as T;
   }
   return {
+    catalog(projectId: string, signal?: AbortSignal) {
+      return read<{ items: BenchmarkCatalogItem[] }>(evaluation(projectId) + '/benchmark/dataset-catalog', signal);
+    },
+    importDataset(projectId: string, id: string, signal?: AbortSignal) {
+      return post<{ accepted: true }>(evaluation(projectId) + '/benchmark/dataset-catalog/' + identifier(id) + '/import', {}, signal);
+    },
     targets(projectId: string, dataset: BenchmarkDatasetRevision, signal?: AbortSignal) {
       return read<{ benchmarkKey: string; items: BenchmarkTarget[] }>('/v1/platform/execution-targets?' +
         new URLSearchParams({ projectId, datasetId: dataset.id, revision: dataset.revision }), signal);

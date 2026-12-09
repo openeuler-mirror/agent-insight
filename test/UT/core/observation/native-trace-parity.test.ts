@@ -5,11 +5,12 @@ import { buildNativeCollaboration } from '../../../../packages/core/observation/
 import { createHash } from 'node:crypto';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../../../packages/core/foundation/storage';
 import { createErrorReporter } from '../../../../packages/core/foundation/common/errors/runtime';
-import type { ObservationOperations } from '../../../../packages/core/observation/application/storage-operations';
+import type { ObservationOperations } from '../../../../packages/core/observation/interfaces/internal/storage-operations';
 import { structureClaudeSubagents } from '../../../../packages/core/observation/adapters/framework-otlp-logs';
+import { conversationStructureAttributes, isConversationLog, presentConversationLogTrace } from '../../../../packages/core/observation/application/conversation-log-trace';
 import { createObservation, traceRunStatus } from '../../../../packages/core/observation/application/observation';
 import { canonicalObservationJson, parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
-import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
+import type { ObservationSpan, ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createCollectorReplay } from '../../../support/observation-collector';
 
 test('preserves imported native call evidence without treating ordinary tools as Agents', () => {
@@ -75,6 +76,89 @@ function testTrace(spans: ObservationTraceDetail['spans']): ObservationTraceDeta
     trace: { id: root.traceId, revision: 'test', spanCount: spans.length, timestamp: '2026-11-30T00:00:00Z', status: 'success' },
     interactions: { items: [] }, revision: 'test' };
 }
+
+test('uses the same Harbor OpenCode task source when projecting raw Trace spans', () => {
+  const root = { traceId: 'a'.repeat(32), spanId: '1'.repeat(16), name: 'opencode', startTimeUnixNano: '1000000',
+    attributes: { 'service.name': 'harbor', 'atif.schema_version': 'ATIF-v1.7', framework: 'opencode', 'agent.name': 'build' } };
+  const model = { ...root, spanId: '2'.repeat(16), parentSpanId: root.spanId, name: 'model', startTimeUnixNano: '2000000',
+    attributes: { 'openinference.span.kind': 'LLM', 'input.value': JSON.stringify({ messages: [
+      { role: 'system', content: 'Use safe tools' }, { role: 'user', content: 'Inspect files' },
+    ] }) } };
+  const [execution] = indexedExecutions(testTrace([root, model]));
+  assert.equal(execution.input, 'Inspect files');
+  assert.equal(execution.agentName, 'build');
+  const withInput = { ...root, attributes: { ...root.attributes, 'input.value': 'Original instruction' } };
+  assert.equal(indexedExecutions(testTrace([withInput, model]))[0].input, 'Original instruction');
+  assert.equal(indexedExecutions(testTrace([root]))[0].input, 'OTel Session');
+});
+
+test('reads legacy Benchmark pages and indexed Token counts without loading all 5000 spans', async () => {
+  const context = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'benchmark-trace-read' };
+  const logger = { log() {} };
+  const store = {
+    async read(operation) {
+      if (operation === 'observation.trace-batches') return [{ receipt_id: 'published-receipt', principal_id: 'owner', state: 'indexed' }];
+      assert.equal(operation, 'observation.deletion-masks');
+      return [];
+    },
+  } as TransactionalStore<ObservationOperations>;
+  for (const framework of ['opencode', 'xiaoo'] as const) {
+    const traceId = framework === 'opencode' ? 'a'.repeat(32) : 'b'.repeat(32);
+    const rootId = '1'.repeat(16);
+    const modelId = '2'.repeat(16);
+    const toolId = '3'.repeat(16);
+    const makeSpan = (spanId: string, name: string, parentSpanId: string | undefined, startTimeUnixNano: string, kind: string,
+      fields: ObservationSpan['attributes']): ObservationSpan => ({
+      traceId, spanId, name, parentSpanId, startTimeUnixNano, endTimeUnixNano: '20000000',
+      attributes: { 'service.name': 'harbor', 'agent_insight.source': 'otlp',
+        ...(framework === 'opencode' ? { 'openinference.span.kind': kind.toUpperCase() } :
+          { 'gen_ai.span.kind': kind, 'witty.agent.name': 'xiaoo' }), ...fields },
+    });
+    const saved = [
+      makeSpan(rootId, framework, undefined, '0', 'agent', framework === 'opencode'
+        ? { 'atif.schema_version': 'ATIF-v1.7', 'agent.name': 'build', 'llm.token_count.total': '17' } : {}),
+      makeSpan(modelId, 'fixture/model', rootId, '12000000', 'llm', framework === 'opencode'
+        ? { 'llm.token_count.prompt': '12', 'llm.token_count.completion': '5' }
+        : { 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }),
+      makeSpan(toolId, 'read', modelId, '17000000', 'tool', { 'tool.name': 'read' }),
+    ];
+    const all = [...saved, ...Array.from({ length: 4997 }, (_, index) =>
+      makeSpan((index + 4).toString(16).padStart(16, '0'), 'later model call', rootId, '19000000', 'llm',
+        framework === 'opencode' ? { 'llm.token_count.total': 1 } : { 'gen_ai.usage.total_tokens': 1 }))];
+    let fullReads = 0;
+    const analytical = {
+      async query(operation, _context, input) {
+        if (operation === 'observation.read-spans') {
+          assert.deepEqual(input.traceIds, [traceId]);
+          fullReads++;
+          return saved;
+        }
+        assert.equal(operation, 'observation.span-page');
+        assert.equal(input.traceId, traceId);
+        const start = input.after ? all.findIndex(span => span.spanId === input.after.id) + 1 : 0;
+        return { spans: all.slice(start, start + input.limit + 1),
+          anchors: start > 0 ? [saved[0]] : [], count: all.length, root: rootId, tokens: 5014 };
+      },
+    } as Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>;
+    const service = createObservation(store, analytical, {} as ArtifactStore, createErrorReporter(logger), logger, 'read', 500);
+    const detail = await service.getTraceDetail(context, traceId);
+    const first = await service.getTraceSpanPage(context, traceId, { limit: 1 });
+    const second = await service.getTraceSpanPage(context, traceId, { limit: 1, cursor: first.nextSpanCursor });
+    const last = await service.getTraceSpanPage(context, traceId, { limit: 1, cursor: second.nextSpanCursor });
+    assert.equal(detail.traceId, traceId, 'existing Case links still address the same Trace');
+    assert.equal(detail.rootSpanId, rootId);
+    assert.equal(first.summaryTokens, 5014);
+    const page30 = await service.getTraceSpanPage(context, traceId, { limit: 30 });
+    assert.equal(page30.spans.length, 30);
+    assert.equal(page30.summaryTokens, 5014);
+    assert.equal(fullReads, 1, 'only the explicit full-detail request reads all spans');
+    assert.deepEqual(detail.spans.map(span => [span.spanId, span.parentSpanId]), saved.map(span => [span.spanId, span.parentSpanId]));
+    assert.deepEqual(detail.spans.map(span => span.attributes['gen_ai.operation.name']), ['invoke_agent', 'chat', 'execute_tool']);
+    assert.equal(second.spans.find(span => span.spanId === modelId)?.attributes['gen_ai.usage.input_tokens'], '12');
+    assert.equal(last.spans.find(span => span.spanId === toolId)?.attributes['gen_ai.tool.name'], 'read');
+    assert.ok(saved.every(span => span.attributes['gen_ai.operation.name'] === undefined), 'historical rows remain unchanged');
+  }
+});
 
 test('links the actual Pi child under its delegation tool and resolves the Hermes session alias without an extra edge', () => {
   for (const framework of ['pi-agent', 'hermes']) {
@@ -160,6 +244,112 @@ test('assigns Claude model and assistant events using explicit prompt scope and 
   const addressed = { ...model, attributes: { ...model.attributes, agent_id: 'specific' } };
   const child = { ...another, attributes: { ...another.attributes, agent_id: 'specific' } };
   assert.equal(structureClaudeSubagents([root, addressed, completed, child], root.spanId)[1].parentSpanId, child.spanId);
+});
+
+function conversationEvent(framework: 'claudecode' | 'codeagent', sequence: number, name: string, time: number,
+  attributes: ObservationSpan['attributes'] = {}): ObservationSpan {
+  const at = String(BigInt(time) * 1_000_000n);
+  return { traceId: 'b'.repeat(32), spanId: sequence.toString(16).padStart(16, '0'), name,
+    startTimeUnixNano: at, endTimeUnixNano: at, attributes: {
+      'agent_insight.source': 'otlp-log', 'agent_insight.framework': framework, 'task.id': 'session', 'event.name': name,
+      ...attributes,
+    } };
+}
+
+test('restores Claude Code native completion timing, partial pages and confirmed delegation ownership', () => {
+  const event = (seq: number, name: string, time: number, attributes: ObservationSpan['attributes'] = {}) =>
+    conversationEvent('claudecode', seq, name, time, { 'prompt.id': 'prompt', ...attributes });
+  const user = event(1, 'user_prompt', 10, { role: 'user', input: 'Inspect the order' });
+  const main = event(2, 'api_request', 120, { duration_ms: '100', query_source: 'sdk' });
+  const delegation = event(3, 'tool_result', 320, { 'gen_ai.tool.name': 'Agent', 'gen_ai.tool.call.id': 'delegation',
+    duration_ms: 190, 'agent_insight.claude.subagent_type': 'order-verifier' });
+  const child = event(4, 'subagent_completed', 318, { duration_ms: 188, agent_type: 'order-verifier', 'agent.source': 'flagSettings' });
+  const childModel = event(5, 'api_request', 230, { query_source: 'agent:custom', duration_ms: 90, request_id: 'child-request' });
+  const childRead = event(6, 'tool_result', 260, { request_id: 'child-request', duration_ms: 21, 'gen_ai.tool.name': 'Read' });
+  const unknown = event(7, 'api_request', 420, { duration_ms: 'invalid' });
+  const input = [childRead, user, child, unknown, delegation, main, childModel];
+  const full = presentConversationLogTrace(input)!;
+  const read = (row: ObservationSpan, view = full) => view.spans.find(span => span.spanId === row.spanId)!;
+  assert.equal(full.spans[0].name, 'Claude Code');
+  assert.equal(read(main).parentSpanId, full.rootSpanId);
+  assert.deepEqual([read(main).startTimeUnixNano, read(main).endTimeUnixNano], ['20000000', '120000000']);
+  assert.equal(read(delegation).parentSpanId, full.rootSpanId);
+  assert.equal(read(child).parentSpanId, delegation.spanId);
+  assert.equal(read(childModel).parentSpanId, child.spanId);
+  assert.deepEqual([read(childRead).parentSpanId, read(childRead).startTimeUnixNano], [child.spanId, '239000000']);
+  assert.equal(read(unknown).endTimeUnixNano, undefined);
+  assert.equal(main.startTimeUnixNano, '120000000');
+  const compact: ReadonlySet<string> = new Set(conversationStructureAttributes);
+  const structure = input.map(span => ({ ...span,
+    attributes: Object.fromEntries(Object.entries(span.attributes).filter(([key]) => compact.has(key))) }));
+  const page = presentConversationLogTrace([childModel], structure)!;
+  assert.equal(page.rootSpanId, full.rootSpanId);
+  assert.deepEqual(read(childModel, page), read(childModel));
+  assert.ok(page.spans.some(span => span.spanId === child.spanId));
+  assert.ok(page.spans.some(span => span.spanId === delegation.spanId));
+  const extraDelegation = event(8, 'tool_result', 320, { ...delegation.attributes, 'gen_ai.tool.call.id': 'another' });
+  assert.equal(read(childModel, presentConversationLogTrace([...input, extraDelegation])!).parentSpanId, full.rootSpanId);
+  const ongoingDelegation = event(9, 'tool_decision', 135, { decision: 'accept', 'gen_ai.tool.name': 'Agent',
+    'gen_ai.tool.call.id': 'ongoing', 'agent_insight.claude.subagent_type': 'other-verifier' });
+  assert.equal(read(childModel, presentConversationLogTrace([...input, ongoingDelegation])!).parentSpanId, full.rootSpanId);
+  const imported = presentConversationLogTrace([read(main)], [full.spans[0]])!;
+  assert.equal(imported.rootSpanId, full.rootSpanId);
+  assert.equal(imported.added, 0);
+  assert.equal(isConversationLog({ ...main, attributes: { ...main.attributes, 'agent_insight.source': 'otlp' } }), false);
+});
+
+test('restores CodeAgent matched request intervals and explicit child-run hierarchy without guessing duplicate pairs', () => {
+  const event = (seq: number, name: string, time: number, attributes: ObservationSpan['attributes'] = {}) =>
+    conversationEvent('codeagent', seq, name, time, { 'execution.agent_run_id': 'session', ...attributes });
+  const childRun = { 'execution.agent_run_id': 'worker', 'execution.parent_agent_run_id': 'session', agent_name: 'Verifier' };
+  const user = event(1, 'user_prompt', 10, { role: 'user', input: 'Inspect the order' });
+  const mainRequest = event(2, 'api_request', 20, { inference_id: 'main' });
+  const main = event(3, 'api_response', 75, { inference_id: 'main', 'gen_ai.operation.name': 'chat' });
+  const delegationRequest = event(4, 'tool_request', 80, { 'gen_ai.tool.call.id': 'delegation',
+    'gen_ai.tool.name': 'Agent', 'gen_ai.tool.call.arguments': '{"subagent_type":"Verifier"}' });
+  const start = event(5, 'agent.start', 90, childRun);
+  const childRequest = event(6, 'api_request', 100, { ...childRun, inference_id: 'verify' });
+  const child = event(7, 'api_response', 150, { ...childRun, inference_id: 'verify', 'gen_ai.operation.name': 'chat' });
+  const stop = event(8, 'agent.end', 170, childRun);
+  const delegation = event(9, 'tool_response', 180, { 'gen_ai.tool.call.id': 'delegation',
+    'gen_ai.operation.name': 'execute_tool', 'agent_insight.codeagent.child_run_id': 'worker',
+    'gen_ai.tool.call.result': 'Verified' });
+  const unknown = event(10, 'api_response', 190, { inference_id: 'missing' });
+  const duplicate = event(11, 'api_request', 110, { ...childRun, inference_id: 'verify' });
+  const unlinked = event(12, 'agent.start', 195, { 'execution.agent_run_id': 'unlinked' });
+  const toolFallback = { 'otel.log.trace_id': 'c'.repeat(32), 'otel.log.span_id': 'd'.repeat(16), 'gen_ai.tool.name': 'Read' };
+  const toolRequest = event(13, 'tool_request', 210, toolFallback);
+  const toolResponse = event(14, 'tool_response', 230, toolFallback);
+  const memoryRun = { 'execution.agent_run_id': 'memory', 'execution.parent_agent_run_id': 'session' };
+  const memoryStart = event(15, 'agent.start', 240, memoryRun);
+  const memoryWork = event(16, 'api_request', 250, { ...memoryRun, query_source: 'extract_memories' });
+  const input = [delegation, child, main, delegationRequest, childRequest, user, unknown, stop, start, mainRequest,
+    unlinked, toolRequest, toolResponse, memoryStart, memoryWork];
+  const full = presentConversationLogTrace(input)!;
+  const read = (row: ObservationSpan, view = full) => view.spans.find(span => span.spanId === row.spanId)!;
+  assert.equal(full.spans[0].name, 'CodeAgent');
+  assert.equal(read(main).parentSpanId, full.rootSpanId);
+  assert.deepEqual([read(main).startTimeUnixNano, read(main).endTimeUnixNano], ['20000000', '75000000']);
+  assert.equal(read(delegation).parentSpanId, full.rootSpanId);
+  assert.deepEqual([read(delegation).startTimeUnixNano, read(delegation).endTimeUnixNano], ['80000000', '180000000']);
+  assert.equal(read(delegation).attributes['gen_ai.tool.name'], 'Agent');
+  assert.equal(read(delegation).attributes['gen_ai.tool.call.arguments'], '{"subagent_type":"Verifier"}');
+  assert.equal(read(delegationRequest).parentSpanId, delegation.spanId);
+  assert.equal(read(start).parentSpanId, delegation.spanId);
+  assert.equal(read(start).endTimeUnixNano, '170000000');
+  assert.equal(read(child).parentSpanId, start.spanId);
+  assert.equal(read(child).startTimeUnixNano, '100000000');
+  assert.equal(read(unknown).endTimeUnixNano, undefined);
+  assert.equal(read(unlinked).attributes['gen_ai.operation.name'], undefined);
+  assert.deepEqual([read(toolResponse).startTimeUnixNano, read(toolResponse).endTimeUnixNano], ['210000000', '230000000']);
+  assert.equal(read(memoryStart).attributes['gen_ai.operation.name'], undefined);
+  const partial = presentConversationLogTrace([child], input)!;
+  assert.equal(partial.rootSpanId, full.rootSpanId);
+  assert.deepEqual(read(child, partial), read(child));
+  assert.ok(partial.spans.some(span => span.spanId === start.spanId));
+  assert.ok(partial.spans.some(span => span.spanId === delegation.spanId));
+  const ambiguous = presentConversationLogTrace([...input, duplicate])!;
+  assert.equal(read(child, ambiguous).endTimeUnixNano, undefined);
 });
 
 

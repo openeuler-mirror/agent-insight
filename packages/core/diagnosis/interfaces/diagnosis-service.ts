@@ -24,7 +24,7 @@ export interface DiagnosisAnalyzer<Input, Result> {
   analyze(context: WorkspaceContext, input: Input): Promise<Result>;
 }
 
-export type DiagnosisArtifact = Pick<ArtifactRef, 'id' | 'revision' | 'digest'>;
+export type DiagnosisArtifact = Pick<ArtifactRef, 'id' | 'revision' | 'digest'> & { readonly sizeBytes?: number };
 
 export interface DiagnosisEvidence {
   readonly kind?: string;
@@ -57,7 +57,17 @@ export interface DiagnosisContextSnapshot {
   readonly value: import('./diagnosis-plugin-service').DiagnosisOptions;
 }
 
+export interface DiagnosisRunCapabilities {
+  readonly skillOptimization: {
+    readonly available: boolean;
+    readonly reason?: 'run-incomplete' | 'skill-unrecorded' | 'findings-unlinked';
+    readonly eligibleFindings: readonly number[];
+  };
+  readonly skillVerification?: { readonly executionId: string };
+}
+
 export interface DiagnosisRun {
+  readonly capabilities?: DiagnosisRunCapabilities;
   readonly protocol?: import('./diagnosis-plugin-service').DiagnosisRunProtocol;
   readonly id: string;
   readonly createdAt?: string;

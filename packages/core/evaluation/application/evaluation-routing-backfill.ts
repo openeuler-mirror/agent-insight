@@ -2,29 +2,11 @@ import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type { BackfillRoutingRequest, RoutingBackfill } from '../interfaces/evaluation-configuration-service';
 import { requestError } from '../validation/evaluation-request-input';
-
-type RoutingResult = RoutingBackfill['results'][number];
-export type RoutingCandidate = { id: string; query: string; owner: string; json: string };
-export type RoutingUpdate = { candidate: RoutingCandidate; result: RoutingResult };
-export interface RoutingBackfillRepository {
-  claim(context: WorkspaceContext, key: string, digest: string, leaseMs: number):
-    Promise<{ token: string } | { result: RoutingBackfill }>;
-  renew(context: WorkspaceContext, key: string, token: string, leaseMs: number): Promise<boolean>;
-  abandon(context: WorkspaceContext, key: string, token: string): Promise<void>;
-  candidates(context: WorkspaceContext, options: BackfillRoutingRequest):
-    Promise<{ count: number; items: readonly RoutingCandidate[] }>;
-  finish(context: WorkspaceContext, key: string, token: string, count: number, rows: readonly RoutingUpdate[],
-    conflict: () => ApiError): Promise<RoutingBackfill>;
-}
-
-export interface RoutingBackfillOptions {
-  readonly completeText: (context: WorkspaceContext, prompt: string) => Promise<string | undefined>;
-  readonly canBackfillAll: (context: WorkspaceContext) => boolean;
-  readonly leaseMs: number;
-}
+import type {
+  RoutingBackfillRepository, RoutingBackfillOptions, RoutingUpdate,
+} from '../interfaces/internal/evaluation-routing-backfill';
 
 export const backfillInProgress = () => new ApplicationError({ code: 'EVALUATION_CONFIG_BACKFILL_IN_PROGRESS', category: 'conflict',
   safeMessage: 'Routing backfill is in progress. Retry using the same idempotency key.', retryable: true });

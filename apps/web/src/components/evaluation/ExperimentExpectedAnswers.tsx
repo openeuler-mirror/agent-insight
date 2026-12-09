@@ -6,6 +6,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { Translate } from '@/i18n/messages';
 import type { FaultMode } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion, type ExperimentEvidence } from '@/lib/api/evaluation';
@@ -198,10 +199,50 @@ export function DatasetExpectedAnswers({ cases, dataset, comparison = false, fau
   faultModes?: readonly FaultMode[];
 }) {
   const { t, locale } = useI18n();
-  const covered = cases.filter(item => item.expectedOutput.trim()).length;
-  const reliability = dataset?.datasetKind === 'reliability';
   const heading = 'whitespace-nowrap border-b border-border px-3 py-[9px] text-[10.5px] font-semibold uppercase tracking-[0.045em] text-foreground-muted';
   const cell = 'border-b border-border px-3 py-[9px] align-middle text-[12.5px] text-foreground-secondary';
+  if (dataset?.benchmark) {
+    const selected = new Set(cases.map(item => item.id));
+    const panel = dataset.benchmark.presentation?.referencePanel;
+    const title = panel?.title || t('evaluation.benchmarkExperimentForm.referenceTitle', { name: dataset.benchmark.displayName });
+    return <section>
+      <h2 className="mb-1 text-sm font-extrabold">{t('evaluation.benchmarkExperimentForm.confirmContract')}</h2>
+      {panel?.description && <p className="mb-3 text-xs leading-[1.6] text-foreground-secondary">
+        {evaluationPublicText(panel.description)}
+      </p>}
+      <div className="mb-3 rounded-[10px] border border-primary-subtle-border bg-primary-subtle px-3.5 py-3">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          <h3 className="text-[12.5px] font-bold text-primary">{evaluationPublicText(title)}</h3>
+          <span className={chip + ' border-transparent bg-background-secondary text-foreground-secondary'}>
+            {t('evaluation.benchmarkExperimentForm.datasetBound')}
+          </span>
+          <span className={chip + ' border-transparent bg-background-secondary text-foreground-secondary'}>
+            {t('evaluation.datasetParity.readOnly')}
+          </span>
+        </div>
+        <p className="text-[11.5px] leading-[1.65] text-foreground-secondary">
+          {t('evaluation.benchmarkExperimentForm.hiddenReferenceDescription')}
+        </p>
+      </div>
+      <div className="max-h-[420px] overflow-auto rounded-[10px] border border-border">
+        <table className="w-full min-w-[460px] border-collapse text-left">
+          <thead className="sticky top-0 z-[1] bg-background-secondary"><tr>
+            <th scope="col" className={heading}>{t('evaluation.experimentWorkspace.case')}</th>
+            <th scope="col" className={heading}>{t('evaluation.benchmarkExperimentForm.referenceContract')}</th>
+          </tr></thead>
+          <tbody>{dataset.cases.filter(item => selected.has(item.id)).map(item => <tr key={item.id}>
+            <td className={cell + ' w-[60%] break-all font-mono text-foreground'}>{item.externalCaseId || item.id}</td>
+            <td className={cell}><span className={caseStatus(true)}>
+              {t('evaluation.benchmarkExperimentForm.hiddenReference')}
+            </span></td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </section>;
+  }
+
+  const covered = cases.filter(item => item.expectedOutput.trim()).length;
+  const reliability = dataset?.datasetKind === 'reliability';
   return <section className="space-y-3">
     <h2 className="mb-1 text-sm font-extrabold">{t(key + 'checkDatasetAnswers')}</h2>
     <p className="text-xs leading-[1.6] text-foreground-secondary">{t(key + (comparison ? 'comparisonDatasetReference' :

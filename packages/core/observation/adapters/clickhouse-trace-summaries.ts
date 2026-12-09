@@ -4,7 +4,7 @@ import { registerAnalyticalOperations, registerTransactions } from '../../founda
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { executionFactsSql } from './clickhouse-browser-facts';
-import type { SummaryBasis } from '../application/trace-revision';
+import type { SummaryBasis, TraceSummaryMask, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
 import { groupedSummaryViews, readSummaryInputs, summaryVersions } from './trace-summary-versions';
 
 function table(structure: string, rows: readonly object[] = []) {
@@ -20,7 +20,7 @@ const baseTables = {
   ras_faults: table('task_id String'),
 };
 
-export function createTraceSummaryProjection(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp) {
+export function createTraceSummaryProjection(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp): TraceSummaryProjection {
   const records = registerTransactions(runner, 'workspace', 'observation.trace-summary');
   const analytics = registerAnalyticalOperations('workspace', 'observation.trace-summary');
   const read = records.snapshot('prepare', (session, context, ids: readonly string[], pendingReceipt?: string) =>
@@ -46,7 +46,7 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
   });
 
   async function prepare(context: WorkspaceContext, traceIds: readonly string[], pendingReceipt?: string,
-    addedMasks: Awaited<ReturnType<typeof read>>['masks'] = []): Promise<SummaryBasis | undefined> {
+    addedMasks: readonly TraceSummaryMask[] = []): Promise<SummaryBasis | undefined> {
     if (!traceIds.length) return;
     const inputs = await read(context, traceIds, pendingReceipt);
     const masks = [...new Map([...inputs.masks, ...addedMasks].map(mask => [

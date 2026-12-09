@@ -327,6 +327,13 @@
                     },
                     "evaluationId": {
                       "type": "string"
+                    },
+                    "mediaType": {
+                      "type": "string"
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "required": [

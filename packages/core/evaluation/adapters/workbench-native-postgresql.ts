@@ -4,7 +4,10 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import type { WorkbenchAsset, WorkbenchSession } from '../interfaces/workbench-evaluation-service';
-import { nextWorkbenchWork, type NativeWorkbenchExperiment, type WorkbenchClaim, type WorkbenchOperation, type WorkbenchRecords } from '../application/workbench-native-records';
+import { nextWorkbenchWork } from '../application/workbench-native-records';
+import type {
+  NativeWorkbenchExperiment, WorkbenchClaim, WorkbenchOperation, WorkbenchTransactionalRecords,
+} from '../interfaces/internal/workbench-native-records';
 import { workbenchError } from '../validation/workbench-evaluation-input';
 
 interface Owner { projectId: string; workspaceId: string; ownerId: string }
@@ -94,11 +97,7 @@ async function saveReceipt<R>(session: WriteSession, operation: StoredOp, result
   return prior;
 }
 
-export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContext>): WorkbenchRecords & {
-  listSessions(context: WorkspaceContext, diagnosisId?: string): Promise<readonly WorkbenchSession[]>;
-  getSessionIn(db: ReadSession, context: WorkspaceContext, id: string): Promise<WorkbenchSession>;
-  createSessionIn(db: WriteSession, context: WorkspaceContext, session: WorkbenchSession): Promise<WorkbenchSession>;
-} {
+export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContext>): WorkbenchTransactionalRecords {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.workbench');
   async function createSessionIn(db: WriteSession, context: WorkspaceContext, session: WorkbenchSession) {
     await db.execute(createSession, { ...owner(context), id: session.id, session });

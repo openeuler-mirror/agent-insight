@@ -1,20 +1,19 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../foundation/storage';
-import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
-import type { ExecutionArchiveService } from '../../observation/interfaces/execution-archive-service';
-import type { ObservationService, TraceEvidence } from '../../observation/interfaces/trace-service';
-import type { SkillFlow } from '../../optimization/interfaces/skill-optimization-service';
-import type { TraceDiagnosisRecords, StoredNativeDebugJob } from '../adapters/trace-diagnosis-run-records';
+import type { TraceEvidence } from '../../observation/interfaces/trace-service';
 import type {
   TraceDiagnosisReport, TraceDiagnosisService, AnalysisMatch, DebugProgress, DebugFinding, ImportedDebugDiagnosis, SkillsReview, StartDebugTask,
 } from '../interfaces/execution-diagnosis-service';
+import type { StoredNativeDebugJob } from '../interfaces/internal/trace-diagnosis-records';
+import type { ArchivedDebugEvidence } from '../interfaces/internal/debug-evidence';
+import type { NativeTraceDiagnosisOptions } from '../interfaces/internal/native-debug';
 import {
-  checkRecordedTrace, debugDigest, findDebugEvidence, makeTraceDiagnosisReport, parseModelFindings, parseSkillReview, promptEvidence, type ArchivedDebugEvidence,
+  checkRecordedTrace, debugDigest, findDebugEvidence, makeTraceDiagnosisReport, parseModelFindings, parseSkillReview, promptEvidence,
 } from './trace-diagnosis-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { createNativeDebugWorker, type NativeDebugModel, type NativeDebugReporter, type ReadDebugSkill } from './native-debug-worker';
-import { matchesRecordedSkillContent, resolveDiagnosisSkill, type ReadDiagnosisSkillDigest } from './analyze-trace';
+import { createNativeDebugWorker } from './native-debug-worker';
+import { matchesRecordedSkillContent, resolveDiagnosisSkill } from './analyze-trace';
 import { alignRecordedWorkflow } from './workflow-alignment';
 
 interface DebugInput { evidence: ArchivedDebugEvidence; snapshot?: TraceEvidence; skillContent?: string }
@@ -122,20 +121,7 @@ function skillHeadings(content: string) {
 }
 const simplify = (value: string) => value.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-export function createNativeTraceDiagnosis(options: {
-  records: TraceDiagnosisRecords;
-  observation: Pick<ObservationService, 'getTraceDetail' | 'freeze'>;
-  archive: Pick<ExecutionArchiveService, 'reliability'>;
-  executionProjection: ObservationExecutionProjection;
-  artifacts: ArtifactStore;
-  readSkill: ReadDebugSkill;
-  readSkillDigest?: ReadDiagnosisSkillDigest;
-  complete?: NativeDebugModel;
-  instructions?: string;
-  alignmentModel?(context: WorkspaceContext): Promise<NativeDebugModel | undefined>;
-  extractWorkflow?(context: WorkspaceContext, content: string, model: NativeDebugModel): Promise<Extract<SkillFlow, { parsed: true }> | undefined>;
-  reportError: NativeDebugReporter;
-}): TraceDiagnosisService & { workOnce(context: WorkspaceContext): Promise<boolean>; acceptsDiagnosisId(id: string): boolean } {
+export function createNativeTraceDiagnosis(options: NativeTraceDiagnosisOptions): TraceDiagnosisService & { workOnce(context: WorkspaceContext): Promise<boolean>; acceptsDiagnosisId(id: string): boolean } {
   const { records, observation, archive, executionProjection, artifacts,
     readSkill, readSkillDigest, complete, alignmentModel, extractWorkflow, reportError } = options;
 

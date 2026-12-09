@@ -14,6 +14,7 @@ import { TraceFrameworkTag, TraceSystemTag } from './TraceSystemTag';
 import { useI18n } from '@/i18n/provider';
 import { cn } from '@/lib/utils';
 import { copyTraceText } from '@/lib/trace-copy';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 
 const columns = {
   traceId: { label: 'TraceId', width: 130, min: 90 },
@@ -210,7 +211,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
         return <span className="block truncate" title={task}>{task}</span>;
       }
       case 'agent': {
-        const agent = item.agentName || item.agents?.[0] || item.framework || item.platform || '—';
+        const agent = evaluationPublicText(item.agentName || item.agents?.[0] || item.framework || item.platform || '—');
         const source = traceProductSourceLabel(item.sourceKind);
         return <>
           <span className="block truncate" title={agent}>{agent}</span>

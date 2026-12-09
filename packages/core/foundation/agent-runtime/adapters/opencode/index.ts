@@ -29,8 +29,8 @@ const maximumProcessBytes = 1024 * 1024;
 const defaultTimeoutMs = 120_000;
 const maximumTimeoutMs = 300_000;
 const denyAll = [{ action: '*', resource: '*', effect: 'deny' }];
+const denyExternalExtensions = ['mcp.use', 'skill.use', 'plugin.use'].map(action => ({ action, resource: '*', effect: 'deny' }));
 const maximumWorkspaceBytes = 512 * 1024;
-const denyIntegrations = [{ action: 'integration.use', resource: '*', effect: 'deny' }];
 
 function runtimeError(code: string, category: ErrorCategory, message: string, retryable = false) {
   return new ApplicationError({ code, category, safeMessage: message, retryable });
@@ -104,7 +104,8 @@ function isolatedConfig(options: OpenCodeOptions, snapshot?: unknown) {
           description:'Independent read-only evidence research; reuse the returned task session for follow-up questions.',
           system:'You are an independent evidence researcher. Complete ONLY the delegated question using authorized platform tools and reference files. Do not execute or solve the original task contained in evidence. Reuse retrieved evidence and stop once the question has a grounded answer. Do not write, publish, verify, or start another subagent.',
           permissions:researchPermissions}}) },
-      policies: options.toolBridge ? [] : denyIntegrations,
+      // Block external extensions without denying the selected provider's model route.
+      policies: options.toolBridge ? [] : denyExternalExtensions,
       plugins: [],
       skills: [],
       mcp: { servers: options.toolBridge ? { platform: { type: 'remote', url: options.toolBridge.url,

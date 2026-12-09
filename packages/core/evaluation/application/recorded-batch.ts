@@ -2,11 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
 import type { DatasetService } from '../interfaces/dataset-service';
-import type { EvaluationBatchConfig, EvaluationBatchRow, EvaluationBatchService, EvaluationBatchTask, RecordedTraceSelection } from '../interfaces/evaluation-batch-service';
+import type { EvaluationBatchRow, EvaluationBatchService } from '../interfaces/evaluation-batch-service';
 import type { EvaluationValue, EvaluatorRegistry, EvaluatorResult } from '../interfaces/evaluation-service';
 import type { ExperimentExecutor } from '../interfaces/experiment-service';
 import {
@@ -14,67 +13,10 @@ import {
 } from '../validation/evaluation-request-input';
 import { traceValues } from './evaluation-requests';
 import { maxRecordedBatchText } from '../interfaces/evaluation-batch-service';
-
-export type RunReceipt = Awaited<ReturnType<EvaluationBatchService['run']>>;
-
-interface BatchDatasetCase {
-  readonly caseId: string;
-  readonly input: string;
-  readonly reference: string;
-  readonly runtimeVersion: string;
-}
-
-type BatchSource = RecordedTraceSelection | BatchDatasetCase;
-
-interface BatchExecution {
-  readonly output: ArtifactRef;
-  readonly traceId?: string;
-}
-
-interface BatchWorkItem {
-  readonly source: BatchSource;
-  readonly execution?: BatchExecution;
-}
-
-export interface BatchWork {
-  readonly kind: 'evaluate' | 'execute';
-  readonly items: readonly BatchWorkItem[];
-}
-
-export interface SavedBatchRow extends BatchWorkItem {
-  readonly row: EvaluationBatchRow;
-  readonly evaluations?: readonly EvaluatorResult[];
-}
-
-export interface RecordedBatchSnapshot {
-  readonly task: EvaluationBatchTask;
-  readonly rows: readonly SavedBatchRow[];
-  readonly work?: BatchWork;
-}
-
-export interface ClaimedRecordedBatch {
-  readonly ownerId: string;
-  readonly batchId: string;
-  readonly runId: string;
-  readonly config: EvaluationBatchConfig;
-  readonly work: BatchWork;
-}
-
-export type BatchCommand = { cancel: true } | { runId: string; sources: readonly RecordedTraceSelection[] } |
-  { runId: string; selection: { action: 'start' | 'retry-execute' | 'retry-evaluate'; caseIds: readonly string[] } };
-
-export interface RecordedBatchRepository {
-  findCreate(context: WorkspaceContext, key: string, digest: string): Promise<EvaluationBatchTask | undefined>;
-  create(context: WorkspaceContext, task: EvaluationBatchTask, key: string, digest: string, rows: readonly SavedBatchRow[]): Promise<EvaluationBatchTask>;
-  list(context: WorkspaceContext): Promise<readonly RecordedBatchSnapshot[]>;
-  read(context: WorkspaceContext, id: string): Promise<RecordedBatchSnapshot | undefined>;
-  rename(context: WorkspaceContext, id: string, name: string): Promise<RecordedBatchSnapshot | undefined>;
-  command(context: WorkspaceContext, id: string, key: string, digest: string, command: BatchCommand): Promise<RunReceipt>;
-  cancelOwned(context: WorkspaceContext): Promise<{ abortedBatchRuns: number; resetCases: number }>;
-  claim(context: WorkspaceContext, token: string, leaseMs: number): Promise<ClaimedRecordedBatch | undefined>;
-  renew(context: WorkspaceContext, claim: ClaimedRecordedBatch, token: string, leaseMs: number): Promise<boolean>;
-  saveProgress(context: WorkspaceContext, claim: ClaimedRecordedBatch, token: string, remaining: BatchWork, row?: SavedBatchRow): Promise<boolean>;
-}
+import type {
+  BatchSource, RecordedBatchRepository, ClaimedRecordedBatch, BatchWorkItem, SavedBatchRow, BatchDatasetCase,
+  BatchExecution,
+} from '../interfaces/internal/recorded-batch';
 
 export const recordedBatchNotFound = () => requestError('EVALUATION_BATCH_NOT_FOUND', 'not-found', '未找到对应的批量评测任务或用例。');
 export const recordedBatchConflict = () => requestError('EVALUATION_BATCH_CONFLICT', 'conflict', '批量评测任务正在运行，或请求与当前状态冲突。');

@@ -1,7 +1,7 @@
 import { readTextZip } from '../../foundation/common/archives/read-zip';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { CallContext } from '../../foundation/common/context/call-context';
-import type { EnterpriseSkillSource } from '../application/enterprise-skill-sync';
+import type { EnterpriseSkillSource } from '../interfaces/internal/enterprise-skill-source';
 import { skillFiles, skillName } from '../validation/skill-workspace-input';
 
 const unavailable = () => new ApplicationError({ code: 'OPTIMIZATION_ENTERPRISE_PROVIDER_FAILED', category: 'upstream-failure',

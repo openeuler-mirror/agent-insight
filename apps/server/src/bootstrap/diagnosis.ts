@@ -21,14 +21,14 @@ interface PluginDependencies extends Dependencies {
   identify: ObservationExecutionProjection['identify'];
   resolveSkills?: (context: WorkspaceContext, spans: readonly ObservationSpan[]) => Promise<DiagnosisSkillBaseline[]>;
 }
-interface Registration { key: string; entry: string; factory: string }
+interface Registration { key: string; entry: string; factory: string; default?: boolean }
 interface RegistrySnapshot { path: string; entries: readonly Registration[] }
 
 function readRegistry(path: string): RegistrySnapshot {
   const entries: unknown = JSON.parse(readFileSync(path, 'utf8'));
   if (!Array.isArray(entries) || entries.some(entry => !entry || typeof entry.key !== 'string' ||
     typeof entry.entry !== 'string' || !/^[a-zA-Z0-9_-]+\/index\.ts$/.test(entry.entry) || !/^[a-zA-Z][a-zA-Z0-9_]+$/.test(entry.factory)) ||
-    new Set(entries.map(entry => entry.key)).size !== entries.length)
+    new Set(entries.map(entry => entry.key)).size !== entries.length || entries.filter(entry => entry.default === true).length > 1 || entries.some(entry => entry.default !== undefined && typeof entry.default !== 'boolean'))
     throw new Error('Invalid or duplicate diagnosis analyzer registration.');
   return { path, entries: entries as Registration[] };
 }
@@ -72,6 +72,6 @@ export function composeDiagnosis(options: Omit<Parameters<typeof createDiagnosis
     resolveSkills: async (context, spans) => (await Promise.all(collectDiagnosisSkills(spans)
       .map(skill => resolveDiagnosisSkill(context, skill, options.readSkillDigest)))).filter(skill => skill !== undefined),
   }, registry);
-  const defaultAnalyzer = selectDefaultDiagnosisAnalyzer(plugins, options.defaultAnalyzerKey);
+  const defaultAnalyzer = selectDefaultDiagnosisAnalyzer(plugins, options.defaultAnalyzerKey ?? registry.entries.find(entry => entry.default)?.key);
   return createDiagnosisServices({ ...options, model, plugins, defaultAnalyzer });
 }

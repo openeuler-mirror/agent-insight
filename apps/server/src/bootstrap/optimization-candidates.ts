@@ -2,17 +2,21 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/agent-runtime';
-import type { EvaluationTaskRecords } from '../../../../packages/core/evaluation/application/evaluation-task-records';
+import type { EvaluationTaskRecords } from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
-import type { BehaviorComparison, createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
-import type { WorkbenchRecords } from '../../../../packages/core/evaluation/application/workbench-native-records';
-import type { WorkbenchQualityRecords } from '../../../../packages/core/evaluation/application/workbench-quality-records';
+import type { createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
+import type { BehaviorComparison } from '../../../../packages/core/evaluation/interfaces/internal/candidate-comparison';
+import type { WorkbenchRecords } from '../../../../packages/core/evaluation/interfaces/internal/workbench-native-records';
+import type { WorkbenchQualityRecords } from '../../../../packages/core/evaluation/interfaces/internal/workbench-quality-records';
 import type { ExperimentService, FrozenExperimentPlan } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
-import type { createSkillCatalogRecords } from '../../../../packages/core/optimization/adapters/skill-catalog-records';
+import type { SkillCatalogRecords } from '../../../../packages/core/optimization/interfaces/internal/skill-catalog-records';
 import type { CandidateRetest, SkillOptimizationSessions } from '../../../../packages/core/optimization/interfaces/skill-optimization-service';
 import { filesDigest } from '../../../../packages/core/optimization/validation/skill-workspace-input';
-import { createSkillCandidates, proposedDraft, type CandidateStore, type OptimizationDiagnosis, type StoredCandidate } from '../../../../packages/core/optimization/application/skill-candidates';
+import { createSkillCandidates, proposedDraft } from '../../../../packages/core/optimization/application/skill-candidates';
+import type {
+  CandidateStore, OptimizationDiagnosis, StoredCandidate,
+} from '../../../../packages/core/optimization/interfaces/internal/skill-candidates';
 
 const kind = 'optimization-candidate-retest';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -31,7 +35,7 @@ export function composeOptimizationCandidates(options: {
   experiments: Pick<ExperimentService, 'report'>;
   readExperimentPlan(context: WorkspaceContext, id: string): Promise<FrozenExperimentPlan>;
   readTrace(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
-  catalog: ReturnType<typeof createSkillCatalogRecords>;
+  catalog: SkillCatalogRecords;
   sessions: SkillOptimizationSessions;
   comparison: ReturnType<typeof createCandidateComparison>;
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;

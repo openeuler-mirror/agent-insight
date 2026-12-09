@@ -4,12 +4,7 @@ import type {
   AgentEvaluationVersion, AgentEvaluationVersionService, EvaluationAgentIdentity,
 } from '../interfaces/agent-evaluation-version-service';
 import { evaluationOperationKey, requestError } from '../validation/evaluation-request-input';
-
-interface Declaration {
-  readonly keyDigest: string;
-  readonly version: AgentEvaluationVersion;
-}
-export type AgentEvaluationVersionState = readonly Declaration[];
+import type { AgentEvaluationVersionState } from '../interfaces/internal/agent-evaluation-versions';
 
 function digest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');

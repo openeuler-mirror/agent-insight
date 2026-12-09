@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { ClaimedEvaluationTask, EvaluationTaskRecords } from './evaluation-task-records';
+import type { ClaimedEvaluationTask, EvaluationTaskRecords } from '../interfaces/internal/evaluation-task-records';
 
 export function createEvaluationTaskWorker(records: EvaluationTaskRecords, reporter: ErrorReporter, leaseMs: number,
   handlers: Readonly<Record<string, (context: WorkspaceContext, task: ClaimedEvaluationTask) => Promise<unknown>>>) {

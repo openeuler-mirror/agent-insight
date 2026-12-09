@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage } from '@/lib/errors/api-request';
+import { safeUUID } from '@/lib/safe-uuid';
 
 export function useEvaluationMutation() {
   const pending = useRef<AbortController | null>(null);
@@ -13,7 +14,7 @@ export function useEvaluationMutation() {
     if (pending.current) return;
     const request = new AbortController();
     pending.current = request;
-    if (key.current?.action !== action) key.current = { action, id: crypto.randomUUID() };
+    if (key.current?.action !== action) key.current = { action, id: safeUUID() };
     setBusy(true);
     setError('');
     try {

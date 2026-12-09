@@ -5,7 +5,9 @@ import { createTrajectoryCustomEvaluatorResolver, judgeCustomTrajectory } from '
 import { evaluateNativeTrajectory, trajectoryQuality, taskCompletion } from '../../../../packages/core/evaluation/application/trajectory-judge';
 import { createNativeTrajectory } from '../../../../packages/core/evaluation/application/trajectory-native';
 import type { CustomEvaluator } from '../../../../packages/core/evaluation/interfaces/custom-evaluator-service';
-import type { StoredTrajectoryRun, TrajectoryEntry, TrajectoryRecords } from '../../../../packages/core/evaluation/application/trajectory-records';
+import type {
+  StoredTrajectoryRun, TrajectoryEntry, TrajectoryRecords,
+} from '../../../../packages/core/evaluation/interfaces/internal/trajectory-records';
 import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 const context = { projectId: 'p', workspaceId: 'p', principalId: 'actor', requestId: 'unit' };

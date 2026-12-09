@@ -6,6 +6,9 @@ export interface DeviceSocketCapability {
   readonly inventory?: unknown;
 }
 
+export const deviceCommandReadyOperation = 'device.commands.ready';
+export type DeviceCommandLane = 'standard' | 'harbor';
+
 export interface DeviceSocketReady {
   readonly type: 'READY';
   readonly capabilities?: readonly DeviceSocketCapability[];

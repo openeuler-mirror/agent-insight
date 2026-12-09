@@ -199,10 +199,13 @@ function nativeConfig(modelOrigin) {
 }
 
 async function prepareWeb(workspace, apiUrl, log) {
-  const paths = execFileSync('git', ['ls-files', '-z', '--', 'apps/web', 'packages', 'package.json', 'package-lock.json'],
+  const trackedPaths = (...flags) => execFileSync('git',
+    ['ls-files', '-z', ...flags, '--', 'apps/web', 'packages', 'package.json', 'package-lock.json'],
     { cwd: projectRoot, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const deletedPaths = new Set(trackedPaths('--deleted'));
   const source = join(workspace, 'web-source');
-  for (const path of paths) {
+  for (const path of trackedPaths()) {
+    if (deletedPaths.has(path)) continue;
     const target = join(source, path);
     await mkdir(dirname(target), { recursive: true });
     await copyFile(join(projectRoot, path), target);
@@ -318,6 +321,7 @@ export async function createCoreSuite(t) {
         PLATFORM_INSTALL_ARTIFACT_DIRECTORY: release, PLATFORM_MODEL_ALLOWED_ORIGINS: model.origin,
         PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
         EVALUATION_OPENCODE_BINARY: binary, EVALUATION_OPENCODE_CONFIG: configPath, EVALUATION_OPENCODE_MODEL: 'fixture/' + fixtureModel,
+        ...(id === '004' && { EVALUATION_BENCHMARK_MOCK: '1' }),
         ...(faultDistribution && { PLATFORM_FAULT_DISTRIBUTION_DIRECTORY: faultDistribution }),
       };
       const migration = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], projectRoot, env,

@@ -9,6 +9,7 @@ export interface TraceSummary {
   startedAt: string;
   spanCount: number;
   name: string;
+  latencyMs?: number | null;
 }
 
 export interface ObservationSpan {
@@ -29,6 +30,7 @@ export interface TraceDetail {
   indexing?: boolean;
   spans: ObservationSpan[];
   spanCount?: number;
+  latencyMs?: number | null;
   nextSpanCursor?: string;
   summaryTokens?: number;
 }

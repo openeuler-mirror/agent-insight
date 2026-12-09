@@ -1,8 +1,9 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { Logger } from '../../foundation/common/logging/logger';
-import type { TraceDiagnosisRecords, StoredNativeDebugJob } from '../adapters/trace-diagnosis-run-records';
+import type { TraceDiagnosisRecords, StoredNativeDebugJob } from '../interfaces/internal/trace-diagnosis-records';
 import type { DiagnosisRun, DiagnosisRunService, DiagnosisTaskService } from '../interfaces/diagnosis-service';
 import type { DiagnosisPluginRunService } from '../interfaces/diagnosis-plugin-service';
+import { diagnosisRunCapabilities } from './diagnosis-optimization-evidence';
 import { pluginSubmission } from '../validation/diagnosis-plugin-input';
 import { diagnosisError, diagnosisIdentifier } from '../validation/diagnosis-input';
 interface Reader extends Pick<DiagnosisRunService,'getRun'> { matchesRunId(id:string):boolean }
@@ -23,7 +24,7 @@ export function createDiagnosisRuns(options:{
     const run=await current.getRun(context,id);
     const analyzerKey=run.protocol?.binding.descriptor.ref.key??run.analyzer?.key;
     if(analyzerKey&&!((await registeredKeys(context)).has(analyzerKey)))throw missing();
-    return run;
+    return {...run,capabilities:diagnosisRunCapabilities(run)};
   }
   return {
     matchesRunId:current.matchesRunId,

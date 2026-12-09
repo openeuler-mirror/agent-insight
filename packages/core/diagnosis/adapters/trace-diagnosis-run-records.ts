@@ -5,22 +5,16 @@ import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
+import type { DebugStatus } from '../interfaces/execution-diagnosis-service';
+import {
+  caseDiagnosisJobPrefix, type TraceDiagnosisRecords, type NativeDebugDocumentKind, type NativeDebugKind,
+  type NativeDebugHistoryOptions, type NativeDebugSubmission, type StoredNativeDebugJob,
+} from '../interfaces/internal/trace-diagnosis-records';
 import { diagnosisError } from '../validation/diagnosis-input';
 
-export type NativeDebugKind = 'debug' | 'skills' | 'workbench' | 'case-diagnosis' | 'trace-diagnosis' | 'diagnosis';
-type Status = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
-type DocumentKind = 'match' | 'imported' | 'history';
-interface Scope { projectId: string; workspaceId: string; ownerId: string; kind: NativeDebugKind | DocumentKind }
+interface Scope { projectId: string; workspaceId: string; ownerId: string; kind: NativeDebugKind | NativeDebugDocumentKind }
 interface Key extends Scope { id: string }
 interface Operation extends Scope { key: string; digest: string }
-interface Submission {
-  subjectId?: string;
-  key: string;
-  digest: string;
-  fingerprint: string;
-  input: unknown;
-  force?: boolean;
-}
 interface JobRow {
   cursor_at?: string;
   owner_id: string;
@@ -29,7 +23,7 @@ interface JobRow {
   subject_id: string;
   request_id: string;
   fingerprint: string;
-  status: Status;
+  status: DebugStatus;
   input_json: string;
   result_json: string | null;
   error_json: string | null;
@@ -42,7 +36,6 @@ interface DocumentRow { record_id: string; subject_id: string; payload_json: str
 interface OperationRow { record_id: string; fingerprint: string }
 
 const owned = 'project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind=$4';
-export const caseDiagnosisJobPrefix = 'case-diagnosis-run-';
 const scope = (context: WorkspaceContext, kind: Scope['kind']): Scope => ({
   projectId: context.projectId, workspaceId: context.workspaceId, ownerId: context.principalId, kind,
 });
@@ -65,6 +58,12 @@ const diagnosisPage = statement<'read', { projectId: string; workspaceId: string
   ' AND ($4::text IS NULL OR ' + executionOf + '=$4) AND ($5::timestamptz IS NULL OR (created_at,job_id)<($5,$6))' +
   ' ORDER BY created_at DESC,job_id DESC LIMIT $7',
   q => [q.projectId,q.workspaceId,q.ownerId,q.executionId??null,q.before?.at??null,q.before?.id??null,q.limit+1,q.analyzerKeys]);
+const reviewedExecutions = statement<'read', { projectId: string; workspaceId: string; ownerId: string; analyzerKeys: readonly string[] }, { execution_id: string }>(
+  'read', 'native-debug.reviewed-executions',
+  "SELECT DISTINCT " + executionOf + " AS execution_id FROM diagnosis_native_jobs WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind='diagnosis'" +
+  " AND status IN ('pending','running','done') AND input_json::json->'binding'->'descriptor'->'ref'->>'key'=ANY($4::text[])" +
+  ' AND ' + executionOf + ' IS NOT NULL ORDER BY execution_id',
+  q => [q.projectId, q.workspaceId, q.ownerId, q.analyzerKeys]);
 const lockRun = statement<'lock', Key, JobRow>('lock', 'native-debug.lock-diagnosis-run', selectJob, keyed);
 const deleteRun = statement<'write', Key, never>('write', 'native-debug.delete-run',
   'DELETE FROM diagnosis_native_jobs WHERE ' + owned + " AND job_id=$5 AND status IN ('done','failed','skipped')", keyed);
@@ -106,7 +105,7 @@ const updateJobProgress = statement<'write', Key & { token: string; progress: un
   'UPDATE diagnosis_native_jobs SET result_json=$7 WHERE ' +
   owned + " AND job_id=$5 AND status='running' AND lease_token=$6 AND lease_until>clock_timestamp()",
   s => [...keyed(s), s.token, JSON.stringify(s.progress)]);
-const settleJob = statement<'write', Key & { token: string; status: Status; result?: unknown; error?: ApiError }, never>('write', 'native-debug.settle',
+const settleJob = statement<'write', Key & { token: string; status: DebugStatus; result?: unknown; error?: ApiError }, never>('write', 'native-debug.settle',
   "UPDATE diagnosis_native_jobs SET status=$7,result_json=COALESCE($8, CASE WHEN kind IN ('case-diagnosis','debug','trace-diagnosis','diagnosis') THEN result_json END)," +
   'error_json=$9,finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE ' +
   owned + " AND job_id=$5 AND status='running' AND lease_token=$6 AND lease_until>clock_timestamp()",
@@ -134,7 +133,7 @@ const missingDebugRecord = (kind: string) => diagnosisError(
 const conflict = (kind: Scope['kind']) => diagnosisError(kind === 'diagnosis' ? 'DIAGNOSIS_IDEMPOTENCY_CONFLICT' : 'TRACE_DIAGNOSIS_IDEMPOTENCY_CONFLICT', 'conflict', 'This idempotency key belongs to a different request.');
 const iso = (value?: Date | string | null) => value ? new Date(value).toISOString() : undefined;
 
-function decode(row: JobRow) {
+function decode(row: JobRow): StoredNativeDebugJob {
   return {
     id: row.job_id, ownerId: row.owner_id, subjectId: row.subject_id, kind: row.kind, status: row.status,
     requestId: row.request_id, fingerprint: row.fingerprint, leaseToken: row.lease_token ?? undefined,
@@ -144,7 +143,6 @@ function decode(row: JobRow) {
     createdAt: iso(row.created_at)!, startedAt: iso(row.started_at), finishedAt: iso(row.finished_at),
   };
 }
-export type StoredNativeDebugJob = ReturnType<typeof decode>;
 
 async function readOne(db: ReadSession, key: Key) {
   const [row] = await db.query(getJob, key);
@@ -160,7 +158,7 @@ async function reserve(db: WriteSession, op: Operation, recordId: string) {
   return replay(db, op);
 }
 
-export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceContext>) {
+export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceContext>): TraceDiagnosisRecords {
   const operations = registerTransactions(runner, 'workspace', 'diagnosis.trace-diagnosis');
   const runLatest = operations.snapshot('latest', async (db, context, kind: NativeDebugKind, subjectId: string) => {
     const ownedKey = scope(context, kind);
@@ -182,6 +180,8 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
   });
   const runDiagnosisPage = operations.snapshot('diagnosis-page', async (db, context, query: DiagnosisPageQuery) =>
     (await db.query(diagnosisPage, { projectId:context.projectId,workspaceId:context.workspaceId,ownerId:context.principalId,...query })).map(decode));
+  const runReviewedExecutions = operations.snapshot('reviewed-executions', async (db, context, analyzerKeys: readonly string[]) =>
+    (await db.query(reviewedExecutions, { projectId: context.projectId, workspaceId: context.workspaceId, ownerId: context.principalId, analyzerKeys })).map(row => row.execution_id));
   const runDeleteDiagnosis = operations.transaction('delete-diagnosis-history', async (db, context, entries: readonly {id:string;kind:NativeDebugKind}[]) => {
     // All rows are locked in one stable order and all validation precedes mutation.
     for (const entry of [...entries].sort((a,b)=>a.id.localeCompare(b.id))) {
@@ -210,7 +210,7 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     if(!job) throw diagnosisError('DIAGNOSIS_RUN_DELETED','not-found','The previously submitted diagnosis was deleted. Use a new request key to start a new task.');
     return job;
   });
-  const runSubmit = operations.transaction('submit', async (db, context, kind: NativeDebugKind, id: string, data: Submission) => {
+  const runSubmit = operations.transaction('submit', async (db, context, kind: NativeDebugKind, id: string, data: NativeDebugSubmission) => {
     const ownedKey = scope(context, kind);
     const op = { ...ownedKey, key: data.key, digest: data.digest };
     const prior = await reserve(db, op, id);
@@ -254,12 +254,12 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
   ) => (await db.execute(settleJob, {
     ...scope(context, job.kind), id: job.id, token: job.leaseToken!, status: error ? 'failed' : 'done', result, error,
   })).affectedRows > 0);
-  const runGet = operations.snapshot('get', async (db, context, kind: DocumentKind, id: string) => {
+  const runGet = operations.snapshot('get', async (db, context, kind: NativeDebugDocumentKind, id: string) => {
     const [row] = await db.query(getDocument, { ...scope(context, kind), id });
     return row && JSON.parse(row.payload_json) as unknown;
   });
   const runSave = operations.transaction('save', async (
-    db, context, kind: DocumentKind, options: { replace?: boolean; key?: string; fingerprint?: string; },
+    db, context, kind: NativeDebugDocumentKind, options: NativeDebugHistoryOptions,
     id: string, body: unknown, subjectId: string,
   ) => {
     const ownedKey = scope(context, kind);
@@ -291,6 +291,7 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     async latest(context: WorkspaceContext, kind: NativeDebugKind, subjectId: string) {
       return runLatest(context, kind, subjectId);
     },
+    reviewedExecutions(context: WorkspaceContext, analyzerKeys: readonly string[]) { return analyzerKeys.length ? runReviewedExecutions(context, analyzerKeys) : Promise.resolve([]); },
     listDiagnosisRuns(context: WorkspaceContext, query: DiagnosisPageQuery) { return runDiagnosisPage(context,query); },
     deleteDiagnosisRuns(context: WorkspaceContext, entries: readonly {id:string;kind:NativeDebugKind}[]) { return runDeleteDiagnosis(context,entries); },
     deleteRuns(context: WorkspaceContext, ids: readonly string[], kind: NativeDebugKind = 'trace-diagnosis') { return runDelete(context, ids, kind); },
@@ -305,7 +306,7 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     async previouslySubmitted(context: WorkspaceContext, kind: NativeDebugKind, key: string, digest: string) {
       return runPreviouslySubmitted(context, kind, key, digest);
     },
-    async submit(context: WorkspaceContext, kind: NativeDebugKind, data: Submission) {
+    async submit(context: WorkspaceContext, kind: NativeDebugKind, data: NativeDebugSubmission) {
       const id = (kind === 'case-diagnosis' ? caseDiagnosisJobPrefix : kind === 'trace-diagnosis' ? 'trace-diagnosis-run-' : kind === 'diagnosis' ? 'diagnosis-run-' : 'diagnostic-job-') + randomUUID();
       return runSubmit(context, kind, id, data);
     },
@@ -324,12 +325,10 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     async settle(context: WorkspaceContext, job: StoredNativeDebugJob, result: unknown, error?: ApiError) {
       return runSettle(context, job, error, result);
     },
-    async get<T>(context: WorkspaceContext, kind: DocumentKind, id: string): Promise<T | undefined> {
+    async get<T>(context: WorkspaceContext, kind: NativeDebugDocumentKind, id: string): Promise<T | undefined> {
       return await runGet(context, kind, id) as T | undefined;
     },
-    async save<T>(context: WorkspaceContext, kind: DocumentKind, id: string, subjectId: string, body: T, options: {
-      replace?: boolean; key?: string; fingerprint?: string;
-    } = {}): Promise<T> {
+    async save<T>(context: WorkspaceContext, kind: NativeDebugDocumentKind, id: string, subjectId: string, body: T, options: NativeDebugHistoryOptions = {}): Promise<T> {
       return await runSave(context, kind, options, id, body, subjectId) as T;
     },
     async history<T>(context: WorkspaceContext, subjectId?: string, cursorId?: string) {
@@ -342,5 +341,3 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     },
   };
 }
-
-export type TraceDiagnosisRecords = ReturnType<typeof createTraceDiagnosisRecords>;

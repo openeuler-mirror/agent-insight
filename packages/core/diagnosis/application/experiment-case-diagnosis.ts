@@ -8,7 +8,8 @@ import type { ExperimentManagementReader } from '../../evaluation/interfaces/exp
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
-import type { CaseDiagnosisReader, CaseDiagnosisRecords, CaseDiagnosisService, CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
+import type { CaseDiagnosisService, CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
+import type { CaseDiagnosisReader, CaseDiagnosisRecords } from '../interfaces/internal/case-diagnosis-records';
 import { caseDiagnosisResultIds, caseDiagnosisStartInput, diagnosisError } from '../validation/diagnosis-input';
 
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -17,7 +18,7 @@ export function createExperimentCaseDiagnosis(
   experiments: ExperimentManagementReader,
   observation: Pick<ObservationService, 'getTraceDetail' | 'freeze'>,
   records: CaseDiagnosisRecords & { checkCapability(context: WorkspaceContext, input: DiagnosisPluginSubmission): Promise<DiagnosisCapability> },
-  benchmark?: { matches: (experimentId: string) => boolean; read: CaseDiagnosisReader },
+  benchmark?: { matches: (experimentId: string) => boolean; read: CaseDiagnosisReader; evidence?(context: WorkspaceContext, target: CaseDiagnosisTarget): Promise<DiagnosisInput['evidence']> },
 ): CaseDiagnosisService {
   async function readTrace(context: WorkspaceContext, id: string) {
     try { return await observation.getTraceDetail(context, id); }
@@ -52,10 +53,14 @@ export function createExperimentCaseDiagnosis(
   }
 
   async function evidenceFor(context: WorkspaceContext, snapshot: CaseDiagnosisTarget, inputHash: string): Promise<DiagnosisInput['evidence']> {
-    if (!snapshot.traceId || !snapshot.traceRevision) return [];
-    const frozen = await observation.freeze(context, snapshot.traceId, { revision: snapshot.traceRevision }, 'case-preview:' + inputHash);
-    return [{ kind: 'trace', schema: { type: 'agent-insight.trace-bundle', version: '2' }, role: 'primary', traceId: snapshot.traceId,
-      artifact: { id: frozen.artifact.id, revision: frozen.artifact.revision, digest: frozen.artifact.digest } }];
+    const evidence: DiagnosisInput['evidence'][number][] = [];
+    if (snapshot.traceId && snapshot.traceRevision) {
+      const frozen = await observation.freeze(context, snapshot.traceId, { revision: snapshot.traceRevision }, 'case-preview:' + inputHash);
+      evidence.push({ kind: 'trace', schema: { type: 'agent-insight.trace-bundle', version: '2' }, role: 'primary', traceId: snapshot.traceId,
+        artifact: { id: frozen.artifact.id, revision: frozen.artifact.revision, digest: frozen.artifact.digest } });
+    }
+    if (snapshot.artifacts?.length && benchmark?.evidence) evidence.push(...await benchmark.evidence(context, snapshot));
+    return evidence;
   }
 
   async function preview(context: WorkspaceContext, experimentId: string, caseId: string, resultIds: string[]) {
@@ -68,7 +73,9 @@ export function createExperimentCaseDiagnosis(
     const snapshot = { ...target, results };
     const inputHash = fingerprint(snapshot);
     const evidence = await evidenceFor(context, snapshot, inputHash);
-    const capability = await records.checkCapability(context, { evidence, options: {} });
+    const capability = snapshot.artifacts?.length && !evidence.length && benchmark?.evidence
+      ? { available: false, missingEvidence: ['artifacts'], code: 'DIAGNOSIS_ARTIFACTS_UNREADABLE' }
+      : await records.checkCapability(context, { evidence, options: {} });
     return { inputHash, snapshot, capability };
   }
 
@@ -114,7 +121,7 @@ const digest = (inputHash: string, resultIds: readonly string[]) => hash([inputH
 /** Source correlation only. All jobs, leases, progress, cancellation and errors belong to the common task service. */
 export function createCaseDiagnosisTasks(tasks: DiagnosisSourceTaskService) {
   async function startCaseRun(context: WorkspaceContext, input: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot) {
-    const { id } = await tasks.startSourceRun(context, { ...input, executionId: snapshot.traceId }, key, {
+    const { id } = await tasks.startSourceRun(context, { ...input, executionId: input.evidence.some(source => (source.kind ?? (source.traceId ? 'trace' : 'artifact')) === 'trace') ? snapshot.traceId : undefined }, key, {
       source: caseSource(snapshot.experimentId, snapshot.caseId), contexts: [caseDiagnosisContext(snapshot)],
       digest: digest(snapshot.inputHash, snapshot.results.map(result => result.id)),
     });

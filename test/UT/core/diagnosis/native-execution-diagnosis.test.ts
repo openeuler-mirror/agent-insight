@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { findDebugEvidence, makeTraceDiagnosisReport, parseModelFindings, parseSkillReview } from '../../../../packages/core/diagnosis/application/trace-diagnosis-evidence';
 import { createNativeTraceDiagnosis } from '../../../../packages/core/diagnosis/application/native-execution-diagnosis';
-import type { TraceDiagnosisRecords, StoredNativeDebugJob } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-run-records';
+import type { TraceDiagnosisRecords, StoredNativeDebugJob } from '../../../../packages/core/diagnosis/interfaces/internal/trace-diagnosis-records';
 import type { ObservationSpan, ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 const traceId = 'a9'.repeat(16);

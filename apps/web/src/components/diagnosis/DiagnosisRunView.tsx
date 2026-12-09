@@ -1,7 +1,7 @@
 'use client';
 import { readCaseDiagnosisContext } from '../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { CaseDiagnosisSnapshot } from '../../../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
-import { usesStructuredTraceData } from '@/lib/diagnosis/workbench-profiles';
+import { TraceSkillsVerification } from './SkillsVerification';
 import { DiagnosisProtocolReport } from './DiagnosisProtocolReport';
 
 import { safeUUID } from '@/lib/safe-uuid';
@@ -244,7 +244,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         </div>}
         {!run && error === undefined && <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.diagnosis-run-view.loading-diagnosis-task')}</p>}
         {run && <>
-          {run.state === 'completed' && (!run.diagnosisDetails || caseSnapshot) && <a href={'#' + diagnosisOptimizationHistoryAnchor}
+          {run.state === 'completed' && <a href={'#' + diagnosisOptimizationHistoryAnchor}
             className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
             {translate('diagnosis.runParity.viewOptimizationHistory')}<ChevronDown className="size-4" aria-hidden />
           </a>}
@@ -307,7 +307,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
               {run.findings ? translate('diagnosis.diagnosis-run-view.no-findings') : translate('diagnosis.diagnosis-run-view.the-server-did-not-return-a-report-summary')}
             </p>}
           </section>}
-          {run.state === 'completed' && (!run.diagnosisDetails || caseSnapshot) && <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />}
+          {run.state === 'completed' && <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />}
         </>}
       </div>
     );
@@ -316,7 +316,8 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
   if (run?.protocol) return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
     <WorkspaceTopBar title={run.protocol.binding.descriptor.title[locale]} />
     <PageContainer className="space-y-4 text-sm"><div><Link href={backHref} className="inline-flex items-center rounded-md border border-border bg-card px-2.5 align-top text-[11px] leading-[18px] text-foreground-secondary hover:bg-background-secondary focus-visible:outline-2 focus-visible:outline-primary">{backHref==='/diagnosis'?translate('diagnosis.workbench.12a6637c3c'):'← '+translate('common.back')}</Link></div>{caseSnapshot&&<CaseSnapshot snapshot={caseSnapshot} evidence={run.evidence}/>}<DiagnosisProtocolReport projectId={projectId} run={run} reload={reload} />
-      {run.state==='completed'&&(!usesStructuredTraceData(run)||caseSnapshot)&&<DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run}/>}
+      {run.capabilities?.skillVerification&&<TraceSkillsVerification projectId={projectId} executionId={run.capabilities.skillVerification.executionId}/>}
+      {run.state==='completed'&&<DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run}/>}
       {error!==undefined&&<p role="alert" className="text-error">{errorMessage(error)}</p>}
     </PageContainer>
   </main>;

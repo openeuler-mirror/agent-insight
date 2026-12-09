@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createOpenClawSessionTrace } from '../src/capabilities/openclaw-session-trace';
+import { createOpenClawSessionTrace } from '../../../extensions/observation/agent-runtimes/openclaw/openclaw-session-trace';
 import { deviceIdPattern } from '../src/communication/device-request';
 import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 

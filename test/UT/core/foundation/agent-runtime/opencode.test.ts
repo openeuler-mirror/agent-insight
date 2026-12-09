@@ -42,6 +42,8 @@ assert.ok(resolve(process.cwd(), '..') === process.env.HOME);
 assert.deepEqual(config.permissions, [{ action: '*', resource: '*', effect: 'deny' }]);
 assert.deepEqual(config.agents.build.permissions, config.permissions);
 assert.deepEqual(config.plugins, []);
+assert.deepEqual(config.policies, ['mcp.use', 'skill.use', 'plugin.use'].map(action => ({ action, resource: '*', effect: 'deny' })),
+  'Block external extensions without blocking the selected provider');
 assert.deepEqual(config.mcp, { servers: {} });
 assert.equal(Object.keys(config.providers).join(), 'local');
 if (args[0] === 'api') {

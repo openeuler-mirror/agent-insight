@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { copyTraceText } from '@/lib/trace-copy';
 import { formatDurationMs } from '@/lib/trace-duration';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { TraceModelEvent } from '@/lib/observation/trace-model-event';
 
 import { useState } from 'react';
@@ -103,7 +104,7 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
           <span className="text-xs font-bold text-error">{t('tracePage.statusFailed')}</span>
         </div>
         {spanText(span.attributes['exception.message'], span.attributes.error, span.attributes.errorMessage) &&
-          <pre className="whitespace-pre-wrap break-words p-2.5 text-xs text-error">{spanText(span.attributes['exception.message'], span.attributes.error, span.attributes.errorMessage)}</pre>}
+          <pre className="whitespace-pre-wrap break-words p-2.5 text-xs text-error">{evaluationPublicText(spanText(span.attributes['exception.message'], span.attributes.error, span.attributes.errorMessage) ?? '')}</pre>}
       </div>}
       {!projectedRecovery && (modelEvent ? <TraceLlmEventBody event={modelEvent} /> :
         <TraceEventBody span={span} title={title} event={event} spawnedChild={spawnedChild} spanHref={spanHref} select={select} />)}

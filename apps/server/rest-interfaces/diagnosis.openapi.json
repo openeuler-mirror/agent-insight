@@ -1008,6 +1008,12 @@
           "digest": {
             "type": "string",
             "minLength": 1
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 67108864,
+            "description": "Byte length required by bounded artifact evidence readers; optional for Trace references."
           }
         },
         "required": [
@@ -1344,6 +1350,56 @@
             "maxItems": 16,
             "items": {
               "$ref": "#/components/schemas/DiagnosisContextSnapshot"
+            }
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "skillOptimization"
+            ],
+            "properties": {
+              "skillOptimization": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "available",
+                  "eligibleFindings"
+                ],
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "eligibleFindings": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "run-incomplete",
+                      "skill-unrecorded",
+                      "findings-unlinked"
+                    ]
+                  }
+                }
+              },
+              "skillVerification": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "executionId"
+                ],
+                "properties": {
+                  "executionId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
             }
           }
         },

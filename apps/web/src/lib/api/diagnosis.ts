@@ -1,3 +1,4 @@
+import type { DiagnosisRunCapabilities } from '../../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import { createUiError } from '../../i18n/client-message';
 import { ApiRequestError, type ApiError } from '../errors/api-request';
 import type { DiagnosisContextSnapshot, DiagnosisSourceRef } from '../../../../../packages/core/diagnosis/interfaces/diagnosis-service';
@@ -7,10 +8,11 @@ import { requestResponse } from './json-request';
 
 export type { Artifacts, Candidate, Finding, TraceEvent, TraceDiagnosisMetadata } from '../../../../../packages/core/diagnosis/interfaces/trace-diagnosis-run-service';
 
-interface AssetRef { id: string; revision: string; digest: string }
+interface AssetRef { id: string; revision: string; digest: string; sizeBytes?: number }
 export interface DiagnosisEvidence { kind?: string; artifact: AssetRef; traceId?: string }
 export interface DiagnosisSkillBaseline { name: string; version: number; digest?: string }
 export interface DiagnosisRun {
+  capabilities?: DiagnosisRunCapabilities;
   protocol?: import('../../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service').DiagnosisRunProtocol;
   diagnosisDetails?: TraceDiagnosisMetadata;
   id: string;

@@ -58,6 +58,8 @@ export interface TraceSearchClause {
 }
 
 export interface ObservedExecutionQuery {
+  /** Trusted server-side selection; applied before LIMIT and aggregate counts. Not a public REST parameter. */
+  readonly excludeExecutionIds?: readonly string[];
   readonly executionId?: string;
   readonly taskId?: string;
   readonly traceId?: string;
@@ -67,6 +69,8 @@ export interface ObservedExecutionQuery {
   readonly tagIds?: readonly string[];
   readonly framework?: string;
   readonly agentName?: string;
+  readonly agentNames?: readonly string[];
+  readonly agentHarnesses?: readonly string[];
   readonly sourceKind?: string;
   readonly traceUser?: string;
   readonly ownership?: ObservedExecution['ownership'];

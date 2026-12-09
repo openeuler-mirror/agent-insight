@@ -15,7 +15,31 @@
         "x-websocket": {
           "fromDevice": { "type": "READY" },
           "fromServer": { "type": "COMMAND", "command": { "$ref": "#/components/schemas/Command" } },
-          "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。"
+          "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。",
+          "nativeEvaluation": "支持普通 xiaoO 或 JiuwenSwarm 评测的设备声明 evaluation.execute 版本 2。xiaoO 回传 OTLP，JiuwenSwarm 回传原生会话引用及回答，平台等到归属匹配的 Trace 入库后评分。OpenCode 继续使用版本 1。",
+          "harborBenchmark": {
+            "description": "benchmark.execute 继续使用 version '1'。PROGRESS 和 RESULT 沿用 requestId、commandType、version、messageId 和 attempt，messageId 对应 Harbor Job 命令。",
+            "preparation": {
+              "description": "支持环境预检的设备在 READY.inventory 声明 harborPreparation: true。使用同一命令类型接收预检，检查并准备所选 Agent、模型和 Harbor 环境。",
+              "input": { "kind": "harbor-prepare", "platform": "opencode", "agent": "opencode", "model": "provider/model" },
+              "result": { "kind": "harbor-prepare", "issue": "<可选的 DEVICE_HARBOR_ 错误码>" }
+            },
+            "progress": {
+              "type": "PROGRESS",
+              "progress": { "kind": "harbor-job", "completedTrials": 0, "startedRunIds": [], "startedAtByRunId": {} },
+              "description": "Harbor 启动和逐题回执后上报已确认的 Trial 数。可选的 startedRunIds 表示已启动的 Case Run，可分批上报。startedAtByRunId 可选，以本批 Run ID 为键，值为执行机 Trial 启动时间（Unix 毫秒）。"
+            },
+            "caseResult": {
+              "type": "RESULT",
+              "result": { "kind": "harbor-case", "runId": "<Case Run ID>", "completion": { "$ref": "./benchmark.openapi.json#/components/schemas/ExecutionCompletion" } },
+              "description": "completion 引用该 Case Run 通过 HTTP 上传的产物。平台持久保存后返回 state 为 received 的 RECEIPT，命令继续执行。相同结果可重放，现有 HTTP 完成回调共用同一回执。Job 输入可携带 deferredTrace: true，表示 Trace 可独立排队，并通过现有 Case Run HTTP progress 回调关联。"
+            },
+            "jobResult": {
+              "type": "RESULT",
+              "result": { "kind": "harbor-job", "status": "succeeded" },
+              "description": "status 可为 succeeded、failed、cancelled 或 interrupted。前三种提交 Job 终态。客户端重启时使用 interrupted 交还未完成的 Trial，平台保留已确认结果并按恢复策略处理剩余题目。此前已 ACK 的 Job 如果仍待取消确认，重连 ACK 会收到 CANCEL，设备清理后回传 cancelled。"
+            }
+          }
         },
         "responses": {
           "101": { "description": "WebSocket 握手完成，后续消息遵循 x-websocket 定义。" },
@@ -105,6 +129,14 @@
           "caseId": { "type": "string" },
           "prompt": { "type": "string" },
           "timeoutMs": { "type": "integer", "minimum": 1 },
+          "model": { "type": "string", "maxLength": 256 },
+          "runtime": {
+            "description": "仅版本 2 使用。",
+            "oneOf": [
+              { "type": "object", "required": ["platform", "agent"], "properties": { "platform": { "enum": ["xiaoo"] }, "agent": { "enum": ["xiaoo"] } } },
+              { "type": "object", "required": ["platform", "agent"], "properties": { "platform": { "enum": ["openjiuwen"] }, "agent": { "enum": ["jiuwenswarm", "jiuwenswarm-enterprise"] } } }
+            ]
+          },
           "traceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
           "spanId": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
         }
@@ -115,7 +147,7 @@
         "properties": {
           "messageId": { "$ref": "#/components/schemas/Identifier" },
           "type": { "type": "string", "enum": ["evaluation.execute"] },
-          "version": { "type": "string", "enum": ["1"] },
+          "version": { "type": "string", "enum": ["1", "2"] },
           "correlationId": { "type": "string" },
           "payload": { "$ref": "#/components/schemas/Artifact" },
           "attempt": { "$ref": "#/components/schemas/Attempt" },
@@ -144,6 +176,25 @@
                 "type": "object",
                 "required": ["resourceSpans"],
                 "properties": { "resourceSpans": { "type": "array", "minItems": 1, "items": { "type": "object" } } }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["messageId", "attempt", "outcome", "nativeTrace"],
+            "properties": {
+              "messageId": { "$ref": "#/components/schemas/Identifier" },
+              "attempt": { "$ref": "#/components/schemas/Attempt" },
+              "outcome": { "type": "string", "enum": ["processed"] },
+              "nativeTrace": {
+                "type": "object",
+                "description": "JiuwenSwarm 企业版必须提供 requestId；回答未随网关事件返回时，平台从关联 Trace 取回。",
+                "required": ["sessionId", "text"],
+                "properties": {
+                  "sessionId": { "$ref": "#/components/schemas/Identifier" },
+                  "requestId": { "$ref": "#/components/schemas/Identifier" },
+                  "text": { "type": "string" }
+                }
               }
             }
           },

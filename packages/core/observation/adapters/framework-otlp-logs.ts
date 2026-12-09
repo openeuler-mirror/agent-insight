@@ -57,8 +57,34 @@ function setOutput(values: Record<string, ObservationValue>, output: string | un
   copy(values, 'agent_insight.framework.output', output);
 }
 
+function codeAgentDelegatedRun(value: ObservationValue | undefined) {
+  const ids = new Set<string>();
+  function collect(item: ObservationValue | undefined, depth: number) {
+    if (depth > 4 || ids.size > 1 || item == null) return;
+    if (typeof item === 'string') {
+      if (item.length > 65_536 || !/^[\s]*[\[{]/.test(item)) return;
+      try { collect(JSON.parse(item), depth + 1); } catch { /* Tool text has no structured identity. */ }
+    } else if (Array.isArray(item)) {
+      for (const nested of item) collect(nested, depth + 1);
+    } else if (typeof item === 'object') {
+      const record = object(item);
+      for (const key of ['agentId', 'agent_id', 'subagent_session_id', 'session_id']) {
+        const id = text(record[key]);
+        if (id) ids.add(id.trim());
+      }
+      for (const nested of Object.values(record)) collect(nested, depth + 1);
+    }
+  }
+  collect(value, 0);
+  if (ids.size === 1) return [...ids][0];
+}
+
 function applyConversationEvent(framework: string, name: string, values: Record<string, ObservationValue>, body: Attributes) {
   const codeAgent = framework === 'codeagent';
+  if (!codeAgent && (name === 'tool_result' || name === 'tool_decision')) {
+    const parameters = bodyFields(values.tool_parameters ?? values.tool_input ?? body.tool_parameters ?? body.tool_input);
+    copy(values, 'agent_insight.claude.subagent_type', text(parameters.subagent_type, parameters.subagentType));
+  }
   if (name === 'user_prompt') {
     values.role = 'user';
     copy(values, 'input', text(values.prompt, body.prompt));
@@ -82,7 +108,12 @@ function applyConversationEvent(framework: string, name: string, values: Record<
     copy(values, 'gen_ai.tool.name', text(values.tool_name, values.function_name, body.tool_name));
     copy(values, 'gen_ai.tool.call.id', text(values.tool_use_id, values.tool_call_id, values.call_id, body.callId));
     copy(values, 'gen_ai.tool.call.arguments', values.tool_input ?? values.function_args);
-    copy(values, 'gen_ai.tool.call.result', values.result ?? values.output ?? values.response_body ?? values.response_text ?? body.result);
+    const result = values.result ?? values.output ?? values.response_body ?? values.response_text ?? values.tool_result ?? body.result;
+    copy(values, 'gen_ai.tool.call.result', result);
+    const tool = text(values['gen_ai.tool.name'])?.toLowerCase();
+    if (codeAgent && (!tool || ['agent', 'task', 'subagent'].includes(tool))) {
+      copy(values, 'agent_insight.codeagent.child_run_id', codeAgentDelegatedRun(values.response_body ?? result));
+    }
     if (failed(values.success ?? values.result_status ?? values.status ?? body.status)) values['otel.status_code'] = 'ERROR';
   }
 }
@@ -98,6 +129,8 @@ function applyHarnessEvent(name: string, values: Record<string, ObservationValue
   const message = object(body.message);
   const source = object(message.source);
   const usage = object(body.usage);
+  copy(values, 'agent_insight.dsh.turn', body.turn);
+  copy(values, 'agent_insight.dsh.step', body.step);
   if (name === 'user/message' && object(body.source).kind === 'user') {
     values.role = 'user';
     copy(values, 'input', messageText(body.content));
@@ -115,7 +148,7 @@ function applyHarnessEvent(name: string, values: Record<string, ObservationValue
     copy(values, 'gen_ai.tool.call.arguments', body.arguments);
   } else if (name === 'tool/result') {
     const blocks = Array.isArray(message.content) ? message.content.map(object) : [];
-    copy(values, 'gen_ai.tool.call.id', text(source.callId, body.callId, blocks[0]?.toolCallId));
+    copy(values, 'gen_ai.tool.call.id', text(source.callId, body.callId, message.toolCallId, blocks[0]?.toolCallId));
     copy(values, 'gen_ai.tool.call.result', blocks[0]?.content ?? body.result);
     if (blocks.some(block => block.isError === true)) values['otel.status_code'] = 'ERROR';
   } else if (name === 'turn/end' && object(body.reason).kind === 'error') values['otel.status_code'] = 'ERROR';
@@ -197,7 +230,8 @@ export function structureClaudeSubagents(spans: readonly ObservationSpan[], root
     const tool = text(attributes['gen_ai.tool.name'], attributes.tool_name)?.toLowerCase();
     const dispatch = span.name === 'tool_result' || (span.name === 'tool_decision' && attributes.decision === 'accept');
     if (dispatch && (tool === 'agent' || tool === 'task')) {
-      const { subagent_type: kind } = bodyFields(attributes.tool_parameters ?? attributes.tool_input);
+      const kind = text(attributes['agent_insight.claude.subagent_type'],
+        bodyFields(attributes.tool_parameters ?? attributes.tool_input).subagent_type);
       const key = claudePromptAgent(attributes['prompt.id'], kind);
       if (key) {
         const ids = dispatches.get(key) ?? new Set<string>();

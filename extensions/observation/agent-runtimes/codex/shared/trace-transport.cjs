@@ -563,21 +563,23 @@ function canonicalSpanAttributes(event, options = {}) {
   return attrs;
 }
 
-function keepLatestCodexSnapshots(events) {
-  const snapshots = new Map();
+function keepLatestCodexSpans(events) {
+  const spans = new Map();
   const terminal = event => ["completed", "failed", "interrupted"].includes(event.attributes?.["codex.execution.status"]);
   for (const event of events) {
-    const execution = event.attributes?.["codex.execution.id"];
-    const key = event.traceId && event.spanId && event.eventId &&
-      typeof execution === "string" && execution && Number.isFinite(event.startTimeMs)
-      ? JSON.stringify([event.traceId, event.spanId, event.eventId, execution, event.sessionId,
-        event.parentSpanId, event.name, event.kind, event.startTimeMs])
-      : Symbol();
-    const existing = snapshots.get(key);
-    if (!existing || (terminal(existing) !== terminal(event)
-      ? terminal(event) : event.endTimeMs >= existing.endTimeMs)) snapshots.set(key, event);
+    const key = JSON.stringify([event.traceId, event.spanId]);
+    const existing = spans.get(key);
+    if (existing) {
+      const previousTerminal = terminal(existing);
+      const currentTerminal = terminal(event);
+      if (previousTerminal && !currentTerminal) continue;
+      if (previousTerminal === currentTerminal &&
+          event.attributes?.["codex.lifecycle.event_type"] === "execution_snapshot" &&
+          event.endTimeMs < existing.endTimeMs) continue;
+    }
+    spans.set(key, event);
   }
-  return snapshots.values();
+  return spans.values();
 }
 
 function canonicalEventsToOtlp(events, options = {}) {
@@ -587,9 +589,16 @@ function canonicalEventsToOtlp(events, options = {}) {
   const redactOptions = { redactLocalPaths: options.redactLocalPaths };
   const grouped = new Map();
 
-  for (const rawEvent of framework === "codex" ? keepLatestCodexSnapshots(events) : events) {
+  const normalized = events.map(rawEvent => {
     const event = redactValue(rawEvent, new WeakSet(), redactOptions);
     if (!event?.sessionId) throw new Error("Canonical event is missing sessionId");
+    return {
+      ...event,
+      traceId: event.traceId || stableTraceId(framework, event.sessionId),
+      spanId: event.spanId || stableSpanId(event.eventId || JSON.stringify(event)),
+    };
+  });
+  for (const event of framework === "codex" ? keepLatestCodexSpans(normalized) : normalized) {
     const list = grouped.get(event.sessionId) || [];
     list.push(event);
     grouped.set(event.sessionId, list);
@@ -611,8 +620,8 @@ function canonicalEventsToOtlp(events, options = {}) {
           const endedAt = Math.max(startedAt, Number(event.endTimeMs) || startedAt);
           const statusCode = event.status === "error" || event.status === "failed" ? 2 : 1;
           return {
-            traceId: event.traceId || stableTraceId(framework, event.sessionId),
-            spanId: event.spanId || stableSpanId(event.eventId || JSON.stringify(event)),
+            traceId: event.traceId,
+            spanId: event.spanId,
             ...(event.parentSpanId ? { parentSpanId: event.parentSpanId } : {}),
             name: event.name || `${event.kind || "span"}.${framework}`,
             kind: 1,

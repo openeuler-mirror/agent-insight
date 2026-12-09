@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
 import { errorMessage } from '@/lib/errors/api-request';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { traceColumns, type TraceClause } from '@/lib/api/trace-clauses';
 import { hasTracePageFilters, tracePageFilterParams, traceProductSourceLabel, type TraceFilterOptions, type TracePageFilters } from '@/lib/api/trace-operations';
 import type { TraceTag } from '@/lib/api/version-management';
@@ -16,6 +17,7 @@ import { TraceClauseEditor, TraceFacetReadState, useTraceFacetValues } from './T
 
 type Choice = readonly [string, string];
 const choices = (values: string[] = []): Choice[] => values.map(value => [value, value]);
+const publicChoices = (values?: string[]): Choice[] => choices(values).map(([id, label]) => [id, evaluationPublicText(label)]);
 const picker = 'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const maxTagFilters = 20;
 
@@ -24,8 +26,9 @@ function TraceQuickFilter({ label, value, options, onChange }: {
 }) {
   const selected = value ?? '';
   const current = options.find(([id]) => id === selected);
-  const available = current ? options : [...options, [selected, selected] as const];
-  return <Dropdown label={label} selected={current?.[1] ?? selected} active={selected !== options[0]?.[0]}>
+  const visibleSelection = current?.[1] ?? evaluationPublicText(selected);
+  const available = current ? options : [...options, [selected, visibleSelection] as const];
+  return <Dropdown label={label} selected={visibleSelection} active={selected !== options[0]?.[0]}>
     {close => available.map(([id, text]) => <button key={id} type="button" aria-pressed={id === selected}
       className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-background-secondary focus-visible:ring-2 focus-visible:ring-ring"
       onClick={() => { onChange(id); close(); }}>
@@ -425,11 +428,11 @@ export function TraceFilterBar({ projectId, filters, clauses, choices: available
       {quick('anomaly', t('traceFilter.reliability'), [all, ['abnormal', t('traceFilter.abnormal')],
         ['detecting', t('observation.trace-search.detecting')], ['normal', t('observation.trace-search.no-anomalies')]])}
       <TraceTimePicker filters={filters} onChange={onChange} />
-      {quick('framework', t('tracePage.filterFramework'), [all, ...choices(available?.frameworks)])}
+      {quick('framework', t('tracePage.filterFramework'), [all, ...publicChoices(available?.frameworks)])}
       {quick('sourceKind', t('traceFilter.productSource'), [all, ...choices(available?.sources).map(([id, text]) => [id, traceProductSourceLabel(id) ?? text] as const)])}
       <TraceTagFilter tags={tags} tagIds={filters.tagIds} onChange={onChange} />
       {available?.users && quick('traceUser', t('tracePage.filterUser'), [['', t('tracePage.filterUserAll')], ...choices(available.users)])}
-      {quick('agentName', t('tracePage.filterAgent'), [['', t('tracePage.filterAgentAll')], ...choices(available?.agents)])}
+      {quick('agentName', t('tracePage.filterAgent'), [['', t('tracePage.filterAgentAll')], ...publicChoices(available?.agents)])}
       {quick('scope', t('traceFilter.scope'), [['', t('traceFilter.rootOnly')], ['subagent', t('traceFilter.childOnly')], ['all', t('traceFilter.rootAndChild')]])}
       {showReset && <Button type="button" size="sm" variant="ghost" className="h-7 gap-1 text-xs text-foreground-muted"
         onClick={() => { setSearch(''); closeFields(); onReset(); }}><X size={12} aria-hidden />{t('tracePage.resetFilters')}</Button>}

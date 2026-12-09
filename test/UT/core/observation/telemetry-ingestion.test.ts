@@ -4,15 +4,107 @@ import { gzipSync } from 'node:zlib';
 import { createTelemetryIngestion } from '../../../../packages/core/observation/application/telemetry-ingestion';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { createObservationTelemetryMock } from '../../../../packages/core/observation/adapters/observation-telemetry-mock';
-import { createStoredObservationFramework, frameworkDigest, type FrameworkSessionState } from '../../../../packages/core/observation/application/stored-framework-intake';
+import {
+  createStoredObservationFramework, frameworkDigest,
+} from '../../../../packages/core/observation/application/stored-framework-intake';
+import type { FrameworkSessionState } from '../../../../packages/core/observation/interfaces/internal/framework-intake';
 import type { FrameworkContextItem } from '../../../../packages/core/observation/interfaces/observation-framework-service';
 import type { NormalizedTraceIntake, ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createCollectorReplay } from '../../../support/observation-collector';
+import { logTraceLatencyMs } from '../../../../packages/core/observation/application/log-trace-timing';
+import { presentDeepSeekLogTrace } from '../../../../packages/core/observation/application/deepseek-log-trace';
+import { serializeTraceBundle } from '../../../../packages/core/observation/application/trace-bundle';
+import { parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
 
 const context = { projectId: 'project', workspaceId: 'workspace', principalId: 'collector', requestId: 'request' };
 const wire = { media: 'json', compression: 'identity', maxBytes: 1024 } as const;
 const bytes = (packet: unknown) => Buffer.from(JSON.stringify(packet));
 const errorCode = (code: string) => (error: unknown) => error instanceof ApplicationError && error.definition.code === code;
+
+test('native log Trace duration sums completed work by turn across out-of-order batches', async () => {
+  const replay = createCollectorReplay();
+  const start = 1_700_000_000_000_000_000n;
+  const attributes = (fields: Record<string, string>) => Object.entries(fields).map(([key, stringValue]) => ({ key, value: { stringValue } }));
+  const event = (session: string, name: string, ms: number, body?: object, fields?: Record<string, string>) => ({
+    timeUnixNano: String(start + BigInt(ms) * 1_000_000n), attributes: attributes({ 'session.id': session, 'event.name': name, ...fields }),
+    ...(body && { body: { stringValue: JSON.stringify(body) } }),
+  });
+  const source = (name: string, logRecords: unknown[]) => ({ resource: { attributes: attributes({ 'service.name': name }) },
+    scopeLogs: [{ logRecords }] });
+  const userMessage = { source: { kind: 'user' }, content: 'test question' };
+  for (const [begin, end] of [[63_000, 65_000], [0, 3_000]]) {
+    await replay.ingest('logs', { resourceLogs: [
+      source('CodeAgentOC', [event('turns', 'user_prompt', begin), event('turns', 'api_request', begin + 100),
+        event('turns', 'api_response', end), event('turns', 'session_metadata', end + 2_000)]),
+      source('claude-code', [event('turns', 'claude_code.user_prompt', begin), event('turns', 'claude_code.api_request', end - 100),
+        event('turns', 'claude_code.assistant_response', end), event('turns', 'claude_code.session_metadata', end + 2_000)]),
+      source('deepseek-harness', [event('turns', 'user/message', begin, userMessage), event('turns', 'assistant/message', end - 100),
+        event('turns', 'turn/end', end), event('turns', 'user/message', end + 2_000, { source: { kind: 'compact-checkpoint' } })]),
+    ] });
+  }
+  await replay.ingest('logs', { resourceLogs: [
+    source('CodeAgentOC', [event('turns', 'api_request', 48_000, undefined,
+      { query_source: 'extract_memories', 'execution.agent_run_id': 'memory' }),
+    event('turns', 'api_response', 50_000, undefined, { 'execution.agent_run_id': 'memory' })]),
+    source('claude-code', [event('turns', 'claude_code.assistant_response', 50_000, undefined, { query_source: 'away_summary' })]),
+    source('deepseek-harness', [event('turns', 'tool/result', 50_000)]),
+    source('CodeAgentOC', [event('request-only', 'api_request', 0), event('request-only', 'api_response', 5_000)]),
+    source('deepseek-harness', [event('still-open', 'user/message', 0, userMessage)]),
+  ] });
+  const harness = (name: string, at: number, seq: number, body?: object) =>
+    event('harness-steps', name, at, body, { 'event.seq': String(seq) });
+  const readCall = { turn: 1, step: 1, callId: 'read-1' };
+  for (const logs of [
+    [harness('assistant/message', 932, 17, { turn: 1, step: 1 }),
+      harness('tool/result', 961, 19, { ...readCall, message: { source: { callId: 'read-1' } } }),
+      harness('assistant/message', 1835, 23, { turn: 1, step: 2 }), harness('turn/end', 1848, 25, { turn: 1 }),
+      harness('step/end', 63730, 33), harness('turn/end', 63737, 34)],
+    [harness('turn/start', 0, 6, { turn: 1 }), harness('step/start', 48, 8, { turn: 1, step: 1 }),
+      harness('user/message', 57, 10, userMessage), harness('tool/call', 940, 18, { ...readCall, name: 'read' }),
+      harness('step/start', 983, 21, { turn: 1, step: 2 }), harness('turn/start', 61902, 27),
+      harness('step/start', 61929, 29), harness('user/message', 61945, 30, userMessage),
+      harness('assistant/message', 63723, 32)],
+  ]) await replay.ingest('logs', { resourceLogs: [source('deepseek-harness', logs)] });
+
+  const indexed = await replay.read();
+  const known = indexed.filter(item => item.executions[0].taskId === 'turns');
+  assert.equal(known.length, 3);
+  for (const { detail, executions: [execution] } of known) {
+    assert.equal(execution.latencyMs, 5_000, execution.framework);
+    assert.equal(detail.latencyMs, 5_000);
+    assert.ok(detail.spans.filter(span => ['session_metadata', 'user_prompt', 'turn/end'].includes(span.name))
+      .every(span => span.startTimeUnixNano === span.endTimeUnixNano));
+  }
+  assert.equal(indexed.find(item => item.executions[0].taskId === 'request-only')?.detail.latencyMs, 5_000);
+  assert.equal(indexed.find(item => item.executions[0].taskId === 'still-open')?.detail.latencyMs, null);
+  const steps = indexed.find(item => item.executions[0].taskId === 'harness-steps')!;
+  const { detail } = steps;
+  const root = detail.spans.find(span => span.spanId === detail.rootSpanId)!;
+  assert.equal(root.name, 'DeepSeek Harness');
+  assert.equal(detail.latencyMs, 3583);
+  const duration = (span: ObservationSpan) => Number(BigInt(span.endTimeUnixNano!) - BigInt(span.startTimeUnixNano)) / 1_000_000;
+  const models = detail.spans.filter(span => span.name === 'assistant/message')
+    .sort((a, b) => a.startTimeUnixNano.localeCompare(b.startTimeUnixNano));
+  assert.deepEqual(models.map(duration), [884, 852, 1794]);
+  assert.ok(models.every(span => span.parentSpanId === root.spanId));
+  const tool = detail.spans.find(span => span.name === 'tool/call')!;
+  assert.equal(tool.parentSpanId, root.spanId);
+  assert.equal(duration(tool), 21);
+  const result = detail.spans.find(span => span.name === 'tool/result')!;
+  assert.equal(result.parentSpanId, tool.spanId);
+  const page = await replay.readSpanPage(detail.traceId, 1, models[1].spanId);
+  assert.equal(page.rootSpanId, root.spanId);
+  assert.equal(duration(page.spans.find(span => span.spanId === models[1].spanId)!), 852);
+  const unfinished = detail.spans.filter(span => span.spanId === root.spanId || span.spanId === models[0].spanId ||
+    (span.name === 'user/message' && span.startTimeUnixNano < models[1].startTimeUnixNano));
+  const imported = parseTraceImport(JSON.parse(Buffer.from(serializeTraceBundle(detail.traceId, unfinished)).toString()), 'harness-export');
+  const importedRoot = imported.spans.find(span => span.name === 'DeepSeek Harness')!;
+  const importedModel = imported.spans.find(span => span.name === 'assistant/message')!;
+  const importedPage = presentDeepSeekLogTrace([importedModel], imported.spans)!;
+  assert.equal(importedPage.rootSpanId, importedRoot.spanId);
+  assert.equal(importedPage.added, 0);
+  assert.equal(logTraceLatencyMs(imported.spans, importedRoot), 875);
+});
 
 test('OTLP facade forwards traces in their original encoding and treats empty telemetry as a successful no-op', async () => {
   const body = bytes({ resourceSpans: [] });

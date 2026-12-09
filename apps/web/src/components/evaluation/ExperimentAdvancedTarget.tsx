@@ -5,21 +5,23 @@ import { createEvaluationRequests } from '@/lib/api/evaluation-requests';
 import type { DeviceSelection, ExperimentAgents } from '@/lib/api/evaluation-requests';
 import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
+import { experimentAgentKey } from '@/lib/experiment-agent-choices';
+import { ExperimentChoiceField } from './ExperimentChoiceField';
 
 const api = createEvaluationRequests();
-const field = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
 
-export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, initialTarget, onChange }: {
-  projectId: string; reliability: boolean; scopedAgent?: string;
+
+export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, scopedHarness, required, initialTarget, onChange }: {
+  projectId: string; reliability: boolean; scopedAgent?: string; scopedHarness?: string; required?: boolean;
   initialTarget?: { targetKey: string; selection: DeviceSelection };
   onChange: (value?: { targetKey: string; selection: DeviceSelection }) => void;
 }) {
   const { t } = useI18n();
   const id = useId();
-  const [open, setOpen] = useState(Boolean(initialTarget));
+  const [open, setOpen] = useState(Boolean(required || initialTarget));
   const [agents, setAgents] = useState<ExperimentAgents>();
   const [identifier, setIdentifier] = useState(initialTarget
-    ? initialTarget.targetKey + ':' + initialTarget.selection.clientId + ':' + initialTarget.selection.agent : '');
+    ? JSON.stringify([initialTarget.targetKey, initialTarget.selection.clientId, initialTarget.selection.platform, initialTarget.selection.agent]) : '');
   const [model, setModel] = useState(initialTarget?.selection.model ?? '');
   const [error, setError] = useState('');
   useEffect(() => {
@@ -31,9 +33,11 @@ export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, 
     return () => active.abort();
   }, [open, projectId]);
 
-  const choices = agents?.agents.filter(entry => !scopedAgent || entry.name === scopedAgent).flatMap(entry => entry.targets.flatMap(target =>
+  const choices = agents?.agents.flatMap(entry => entry.targets.flatMap(target =>
+    (!scopedAgent || (scopedHarness === undefined ? entry.name === scopedAgent
+      : experimentAgentKey(target.platform, target.agent) === experimentAgentKey(scopedHarness, scopedAgent))) &&
     (reliability ? target.supportsFaultInjection : target.supportsGenericTrace)
-      ? [{ id: target.targetKey + ':' + target.clientId + ':' + target.agent, entry, target }]
+      ? [{ id: JSON.stringify([target.targetKey, target.clientId, target.platform, target.agent]), entry, target }]
       : []
   )) ?? [];
   const selected = choices.find(choice => choice.id === identifier);
@@ -55,18 +59,16 @@ export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, 
       </p>)}
       {agents && choices.length === 0 && <p className="text-foreground-muted">{t('evaluation.experimentAdvancedTarget.noDeviceAndAgentCombinationsAre')}</p>}
       {choices.length > 0 && <>
-        <label htmlFor={id}>{t('evaluation.experimentAdvancedTarget.deviceAndAgent')}</label>
-        <select id={id} className={field} value={identifier} onChange={event => {
-          const value = event.target.value;
+        <ExperimentChoiceField id={id} label={t('evaluation.experimentAdvancedTarget.deviceAndAgent')} value={identifier} onChange={value => {
           setIdentifier(value);
           setModel('');
           update(value, '');
         }}>
-          <option value="">{t('evaluation.experimentAdvancedTarget.useTheDefaultExecutionTarget')}</option>
+          <option value="">{t(required ? 'evaluation.experimentForm.selectAnExecutionTarget' : 'evaluation.experimentAdvancedTarget.useTheDefaultExecutionTarget')}</option>
           {choices.map(({ id: value, entry, target }) => <option key={value} value={value}>
             {entry.label || entry.name} · {target.platform} · {target.hostname || target.host || target.clientId}
           </option>)}
-        </select>
+        </ExperimentChoiceField>
       </>}
       {selected && <>
         {selected.entry.traces !== undefined && <p className="text-foreground-muted">
@@ -74,12 +76,11 @@ export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, 
             traces: selected.entry.traces, value2: selected.entry.frameworks.join(t('evaluation.shared.listSeparator')),
           })}
         </p>}
-        {selected.target.models.length ? <label className="block space-y-1">{t('evaluation.experimentAdvancedTarget.model')}
-          <select className={field} value={model} onChange={event => { setModel(event.target.value); update(identifier, event.target.value); }}>
+        {selected.target.models.length ? <ExperimentChoiceField label={t('evaluation.experimentAdvancedTarget.model')} value={model}
+          onChange={value => { setModel(value); update(identifier, value); }}>
             <option value="">{t('evaluation.experimentAdvancedTarget.deviceDefault')}</option>
             {selected.target.models.filter(item => item.id).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-        </label> : <p className="text-foreground-muted">{t('evaluation.experimentAdvancedTarget.model')} · {t('evaluation.experimentAdvancedTarget.deviceDefault')}</p>}
+        </ExperimentChoiceField> : <p className="text-foreground-muted">{t('evaluation.experimentAdvancedTarget.model')} · {t('evaluation.experimentAdvancedTarget.deviceDefault')}</p>}
       </>}
     </div>
   </details>;

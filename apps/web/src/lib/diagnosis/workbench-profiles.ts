@@ -33,12 +33,12 @@ function genericWorkbench(run: DiagnosisRun | undefined, _data: WorkbenchArtifac
         const cancelled = run!.state === 'cancelled' && stage.state === 'skipped' && index === sourceStages.length - 1;
         const state: WorkbenchStageState = cancelled ? 'cancelled' : stage.state === 'running' && run!.state === 'stopping' ? 'stopping' : stage.state;
         const first = p?.events.find(event => event.stageId === stage.id);
-        return { id: stage.id, title: stage.title, panelId: 'process', state,
+        return { id: stage.id, title: text.label(stage.title), panelId: 'process', state,
             message: activities.findLast(event => event.stageId === stage.id)?.message ?? (cancelled ? t('diagnosis.workbench.a6cb355add') : undefined), startedAt: first ? Date.parse(first.at) : undefined };
     });
     const result = p?.result ?? (run!.state === 'completed' ? { summary: '', findings: run!.findings ?? [], report: { sections: [], payload: undefined } } : undefined);
     const report: WorkbenchReport | undefined = result ? { title: t('diagnosis.protocol.report'), listLabel: t('diagnosis.workbench.findings'),
-        introduction: [...(result.summary ? [{ type: 'markdown' as const, title: t('diagnosis.workbench.summary'), content: result.summary }] : []), ...result.report.sections], additional: result.report.payload,
+        introduction: [...(result.summary ? [{ type: 'markdown' as const, title: t('diagnosis.workbench.summary'), content: result.summary }] : []), ...result.report.sections.map(section => ({ ...section, title: text.label(section.title), ...(section.type === 'markdown' && { content: text.label(section.content) }), ...(section.type === 'table' && { columns: section.columns.map(text.label) }) }))], additional: result.report.payload,
         findings: result.findings.map((finding, index) => ({ index, name: finding.explanation.split('\n')[0] || finding.code, category: finding.code, summary: finding.explanation.includes('\n') ? [finding.explanation.slice(finding.explanation.indexOf('\n') + 1)] : [], badges: [], more: [],
             sections: finding.evidence.length ? [{ title: t('diagnosis.workbench.evidence'), block: { kind: 'sections', sections: [{ type: 'evidence', title: '', references: [...finding.evidence] }] } }] : [] })) } : undefined;
     const failure = run!.failure ? errorMessage(new ApiRequestError(500, run!.failure)) : error;

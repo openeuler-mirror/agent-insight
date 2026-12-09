@@ -4,8 +4,8 @@ import { defineStatement as sql } from '../../foundation/storage/runtime/stateme
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import type { OptimizationSessionSummary, SkillFiles, SkillPublication } from '../interfaces/skill-optimization-service';
 import { missing, skillWorkspaceError } from '../validation/skill-workspace-input';
-import type { OptimizationSessionStore, StoredOptimizationSession } from '../application/skill-optimization-sessions';
-import type { createSkillCatalogRecords } from './skill-catalog-records';
+import type { OptimizationSessionTransactionalRecords, StoredOptimizationSession } from '../interfaces/internal/skill-optimization-sessions';
+import type { PublishOptimizationDraft } from '../interfaces/internal/skill-catalog-records';
 
 type SessionDetails = Pick<StoredOptimizationSession, 'messages' | 'iterations' | 'base' | 'plan' | 'applied' | 'draftSequence' | 'diagnosisSource' | 'diagnosisRunId' | 'opening' | 'closed'>;
 
@@ -51,7 +51,7 @@ function fromRow(row: SessionRow | undefined, includeClosed = false): StoredOpti
 }
 
 export function createSkillOptimizationSessionRecords(runner: TransactionRunner<WorkspaceContext>,
-  publish: ReturnType<typeof createSkillCatalogRecords>['publishOptimizationDraft']) {
+  publish: PublishOptimizationDraft): OptimizationSessionTransactionalRecords {
   const operations = registerTransactions(runner, 'workspace', 'optimization.skill-sessions');
   const runList = operations.snapshot('list', async (
     db, context, skillId: string, version: number,

@@ -3,15 +3,16 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { Logger } from '../../foundation/common/logging/logger';
 import type { ArtifactStore } from '../../foundation/storage';
-import type { TraceDiagnosisRecords, StoredNativeDebugJob } from '../adapters/trace-diagnosis-run-records';
+import type { TraceDiagnosisRecords, StoredNativeDebugJob } from '../interfaces/internal/trace-diagnosis-records';
 import type { DiagnosisAnalyzerRef, DiagnosisEvidence, DiagnosisRun } from '../interfaces/diagnosis-service';
 import type { DiagnosisExecutionBinding, DiagnosisJson, DiagnosisPluginRegistry, DiagnosisPluginRunService, DiagnosisPluginSubmission,
-  DiagnosisProgressInput, DiagnosisRunProtocol, DiagnosisSourceSubmission, DiagnosisCapability } from '../interfaces/diagnosis-plugin-service';
+  DiagnosisPluginDescriptor, DiagnosisProgressInput, DiagnosisRunProtocol, DiagnosisSourceSubmission, DiagnosisCapability } from '../interfaces/diagnosis-plugin-service';
 import { assertJson, pluginError, pluginSubmission, validPluginKey, validateOptions, validatePluginResult } from '../validation/diagnosis-plugin-input';
 import { diagnosisIdentifier } from '../validation/diagnosis-input';
 import type { DiagnosisEvidenceAccess } from '../interfaces/diagnosis-evidence-service';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { createNativeDebugWorker, type NativeDebugReporter } from './native-debug-worker';
+import { createNativeDebugWorker } from './native-debug-worker';
+import type { NativeDebugReporter } from '../interfaces/internal/native-debug';
 const kind = 'diagnosis' as const;
 export const diagnosisPluginRunPrefix = 'diagnosis-run-';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -34,8 +35,17 @@ export function createDiagnosisPluginRuns(options: {
     if (digest && plugin.descriptor.digest !== digest) throw diagnosisError('DIAGNOSIS_ANALYZER_CHANGED', 'conflict', 'The bound analyzer implementation is no longer available.');
     return plugin;
   }
+  function selectPlugin(input: DiagnosisPluginSubmission) {
+    const preferred = requirePlugin(input.analyzer ?? options.defaultAnalyzer);
+    const kinds = new Set(input.evidence.map(e => e.kind ?? (e.traceId ? 'trace' : 'artifact')));
+    const supports = (descriptor: DiagnosisPluginDescriptor) => descriptor.requiredEvidence.every(kind => kinds.has(kind));
+    if (input.analyzer || supports(preferred.descriptor)) return preferred;
+    const matches = registry.list().filter(supports);
+    if (matches.length > 1) throw diagnosisError('DIAGNOSIS_ANALYZER_AMBIGUOUS', 'conflict', 'More than one diagnosis method supports these evidence kinds. Configure an explicit default.');
+    return matches.length === 1 ? requirePlugin(matches[0].ref) : preferred;
+  }
   async function checkCapability(context: WorkspaceContext, input: DiagnosisPluginSubmission): Promise<DiagnosisCapability> {
-    const plugin = requirePlugin(input.analyzer ?? options.defaultAnalyzer);
+    const plugin = selectPlugin(input);
     validateOptions(input.options ?? {}, plugin.descriptor.optionsSchema);
     const kinds = new Set(input.evidence.map(e => e.kind ?? (e.traceId ? 'trace' : 'artifact')));
     const missingEvidence = plugin.descriptor.requiredEvidence.filter(kind => !kinds.has(kind));
@@ -44,7 +54,7 @@ export function createDiagnosisPluginRuns(options: {
     return { available: true, missingEvidence: [] };
   }
   async function prepare(context: WorkspaceContext, input: DiagnosisPluginSubmission): Promise<DiagnosisExecutionBinding> {
-    const plugin = requirePlugin(input.analyzer ?? options.defaultAnalyzer);
+    const plugin = selectPlugin(input);
     const capability = await checkCapability(context, input);
     if (!capability.available) throw diagnosisError(capability.code!, 'invalid-content', 'The analyzer requires additional evidence kinds.');
     const modelKey = plugin.descriptor.requiresModel ? await options.selectModel?.(context) : undefined;
@@ -161,8 +171,7 @@ export function createDiagnosisPluginRuns(options: {
     const digest = origin?.digest ?? hash(request);
     const previous = await records.previouslySubmitted(context, kind, operationKey, digest);
     if (previous) return { id: previous.id };
-    const requestedPlugin = requirePlugin(request.analyzer ?? options.defaultAnalyzer);
-    validateOptions(request.options ?? {}, requestedPlugin.descriptor.optionsSchema);
+    if (request.analyzer) validateOptions(request.options ?? {}, requirePlugin(request.analyzer).descriptor.optionsSchema);
     const input = await options.evidence.prepare(context, request, 'diagnosis:' + hash([operationKey, digest]));
     const binding = await prepare(context, input);
     const submission = clone({ ...input, analyzer: binding.descriptor.ref });

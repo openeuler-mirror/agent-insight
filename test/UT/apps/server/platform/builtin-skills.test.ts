@@ -5,7 +5,7 @@ import { loadPlatformSkills } from '../../../../../apps/server/src/bootstrap/bui
 
 test('loads all platform Skill instructions with their bundled resources', () => {
   const skills = loadPlatformSkills();
-  assert.deepEqual(Object.keys(skills.diagnosis), ['diagnosis']);
+  assert.deepEqual(Object.keys(skills.diagnosis), ['diagnosis', 'artifact-diagnosis']);
   assert.deepEqual(Object.keys(skills.evaluation), [
     'skill-benchmark-generator', 'routing-benchmark-generator', 'outcome-benchmark-generator',
   ]);

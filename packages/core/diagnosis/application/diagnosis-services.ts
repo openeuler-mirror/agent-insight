@@ -4,17 +4,19 @@ import type { ArtifactStore } from '../../foundation/storage';
 import type { Logger } from '../../foundation/common/logging/logger';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
-import type { TraceDiagnosisRecords } from '../adapters/trace-diagnosis-run-records';
+import type { TraceDiagnosisRecords } from '../interfaces/internal/trace-diagnosis-records';
 import type { DiagnosisAnalyzerRef, DiagnosisRun } from '../interfaces/diagnosis-service';
 import type { DiagnosisEvidenceReader } from '../interfaces/diagnosis-evidence-service';
 import type { DiagnosisPluginRegistry } from '../interfaces/diagnosis-plugin-service';
-import { type ReadDiagnosisSkillDigest } from './analyze-trace';
+import type { ReadDiagnosisSkillDigest } from '../interfaces/internal/trace-diagnostics';
+import { createDiagnosisExecutionQueries } from './diagnosis-execution-queries';
 import { createCaseDiagnosisTasks } from './experiment-case-diagnosis';
 import { createDiagnosisEvidenceAccess } from './diagnosis-evidence';
 import { createDiagnosisPluginRuns } from './diagnosis-plugin-runs';
 import { createDiagnosisRuns } from './diagnosis-runs';
+import { createArtifactDiagnosisEvidence } from '../adapters/artifact-diagnosis-evidence';
 import { diagnosisOptimizationEvidence } from './diagnosis-optimization-evidence';
-import type { NativeDebugReporter } from './native-debug-worker';
+import type { NativeDebugReporter } from '../interfaces/internal/native-debug';
 
 /** E2 owns one task lifecycle for all diagnosis sources. */
 export function createDiagnosisServices(options: {
@@ -36,13 +38,19 @@ export function createDiagnosisServices(options: {
   const { records, logger, instanceId, model } = options;
   const current = createDiagnosisPluginRuns({
     records, registry: options.plugins, defaultAnalyzer: options.defaultAnalyzer, artifacts: options.artifacts,
-    evidence: createDiagnosisEvidenceAccess(options.observation, options.projection, options.artifacts, options.evidenceReaders),
+    evidence: createDiagnosisEvidenceAccess(options.observation, options.projection, options.artifacts, [createArtifactDiagnosisEvidence(options.artifacts).reader, ...(options.evidenceReaders ?? [])]),
     selectModel: model.select, logger, instanceId, reportError: options.reportError,
   });
   const caseRecords = createCaseDiagnosisTasks(current);
   const runs = createDiagnosisRuns({ records, current, logger, instanceId });
   return {
     runs, caseRecords,
+    executionQueries(browser: Parameters<typeof createDiagnosisExecutionQueries>[0]['browser']) {
+      return createDiagnosisExecutionQueries({ browser, async reviewedExecutions(context) {
+        const keys = (await current.listAnalyzers(context)).analyzers.map(item => item.ref.key);
+        return records.reviewedExecutions(context, keys);
+      } });
+    },
     workers: [{ name: 'diagnosis-worker', run: current.workOnce }],
     async readOptimizationSource(context: WorkspaceContext, id: string) {
       return diagnosisOptimizationEvidence(await runs.getRun(context, id));

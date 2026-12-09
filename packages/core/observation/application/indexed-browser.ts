@@ -7,34 +7,20 @@ import { compareExecutions, matchesExecution, matchesSelector, readObservationPa
 import {
   aggregateFleetCollaboration, buildAgents, buildBreakdowns, buildDashboard, buildFleetAgent, buildReliability, buildTrends, groupAgentRecords, windowTime,
 } from './observation-fleet';
-import type { ObservationBrowserService, ObservedExecution, ObservedExecutionQuery } from '../interfaces/observation-browser-service';
-import type { ExecutionTag, ObservationService, ObservationTraceDetail, TraceTagService } from '../interfaces/trace-service';
-
+import type { ObservedExecution, ObservedExecutionQuery } from '../interfaces/observation-browser-service';
 import { indexedExecutions, splitIndexedExecution } from './indexed-observation';
-import type { ObservationRasService } from '../interfaces/observation-ras-service';
-import type { TraceBrowserIndex } from './trace-browser-index';
-import { applyExecutionAnnotation, type ExecutionAnnotation, type ExecutionAnnotationStore, type ExecutionCorrectionOutcome } from './execution-annotations';
+import type { TraceBrowserIndex } from '../interfaces/internal/trace-browser-index';
+import { applyExecutionAnnotation } from './execution-annotations';
+import type { ExecutionAnnotation } from '../interfaces/internal/execution-annotations';
+import type { IndexedObservationBrowser, IndexedObservationBrowserOptions } from '../interfaces/internal/indexed-browser';
 
-type IndexedReader = Pick<ObservationService, 'getTraceDetail' | 'getNativeCollaboration'> & {
-  listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number }): Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
-};
-type BatchTags = (context: WorkspaceContext, traceIds: readonly string[]) => Promise<ReadonlyMap<string, readonly ExecutionTag[]>>;
 const archiveTraces = 2000;
 const immutable = () => observationError('OBSERVATION_INDEXED_TRACE_READ_ONLY', 'unavailable',
   'Editing or deleting indexed Trace records is unavailable.');
 
-export function createIndexedObservationBrowser({ observation, traceTags, readBindings, ras, annotations, saveFinalResult, readCorrections, removeExecutions, browserIndex, now = Date.now }: {
-  browserIndex?: TraceBrowserIndex;
-  observation: IndexedReader; traceTags: TraceTagService; readBindings: BatchTags; now?: () => number;
-  ras?: Pick<ObservationRasService, 'summarizeTasks'>;
-  annotations?: ExecutionAnnotationStore;
-  saveFinalResult?: (context: WorkspaceContext, execution: ObservedExecution, result: string) => Promise<ExecutionAnnotation>;
-  readCorrections?: (context: WorkspaceContext, ids: readonly string[]) => Promise<ReadonlyMap<string, ExecutionCorrectionOutcome>>;
-  removeExecutions?: (context: WorkspaceContext, rows: readonly ObservedExecution[]) => Promise<number>;
-}): ObservationBrowserService & {
-  findByTaskIds(context: WorkspaceContext, taskIds: readonly string[]): Promise<ReadonlyMap<string, ObservedExecution>>;
-  findUniqueByTaskIds(context: WorkspaceContext, taskIds: readonly string[]): Promise<ReadonlyMap<string, ObservedExecution | null>>;
-} {
+export function createIndexedObservationBrowser({
+  observation, traceTags, readBindings, ras, annotations, saveFinalResult, readCorrections, removeExecutions, browserIndex, now = Date.now,
+}: IndexedObservationBrowserOptions): IndexedObservationBrowser {
   async function projectAnnotations(context: WorkspaceContext, rows: ObservedExecution[], saved: ReadonlyMap<string, ExecutionAnnotation>) {
     const ids = [...new Set([...saved.values()].flatMap(item => item.rejudgeJobId ? [item.rejudgeJobId] : []))];
     const outcomes = ids.length ? await readCorrections?.(context, ids) : undefined;

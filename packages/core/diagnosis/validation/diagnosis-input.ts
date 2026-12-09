@@ -38,7 +38,8 @@ export function diagnosisInput(value: unknown): DiagnosisInput {
     const source = fields(item, ['artifact', 'traceId', 'kind', 'schema', 'role']);
     const schema = source.schema === undefined ? undefined : fields(source.schema, ['type', 'version']);
     if (source.role !== undefined && source.role !== 'primary' && source.role !== 'context') throw invalid('Invalid evidence role.');
-    const asset = fields(source.artifact, ['id', 'revision', 'digest']);
+    const asset = fields(source.artifact, ['id', 'revision', 'digest', 'sizeBytes']);
+    if (asset.sizeBytes !== undefined && (typeof asset.sizeBytes !== 'number' || !Number.isSafeInteger(asset.sizeBytes) || asset.sizeBytes <= 0 || asset.sizeBytes > 64 * 1024 ** 2)) throw invalid('Invalid artifact size.');
     return {
       ...(schema && { schema: { type: diagnosisIdentifier(schema.type, 'evidence schema'), version: diagnosisIdentifier(schema.version, 'evidence version') } }),
       ...(source.role !== undefined && { role: source.role as 'primary' | 'context' }),
@@ -47,6 +48,7 @@ export function diagnosisInput(value: unknown): DiagnosisInput {
         id: diagnosisIdentifier(asset.id, 'artifact ID'),
         revision: diagnosisIdentifier(asset.revision, 'artifact revision'),
         digest: diagnosisIdentifier(asset.digest, 'artifact digest'),
+        ...(asset.sizeBytes !== undefined && { sizeBytes: asset.sizeBytes as number }),
       },
       ...(source.traceId !== undefined && { traceId: diagnosisIdentifier(source.traceId, 'Trace ID') }),
     };

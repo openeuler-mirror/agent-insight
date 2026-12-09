@@ -124,3 +124,34 @@ test('diagnosis Mock follows run lifecycle and persists idempotent conversation 
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });
+
+
+test('diagnosis execution REST returns one filtered page and total with authorized, bounded query parameters', async t => {
+  const { createDiagnosisExecutionController } = await import('../../../../../apps/server/src/controllers/diagnosis-executions');
+  const { createDiagnosisExecutionQueries } = await import('../../../../../packages/core/diagnosis/application/diagnosis-execution-queries');
+  const owner = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'r' };
+  let reads = 0; const queries: unknown[] = [];
+  const service = createDiagnosisExecutionQueries({ async reviewedExecutions(context) {
+    assert.equal(context.principalId, 'owner'); reads++; return ['reviewed'];
+  }, browser: { async listExecutions(context, query) { assert.equal(context.principalId, 'owner'); queries.push(query); return { items: [] }; },
+    async getTraceListStatistics(_context, query) { queries.push(query); return { total: 700, failedCount: 0, avgLatencyMs: 0, toolErrorRate: 0 }; } } });
+  const authorize = createProjectAccess(createBootstrapAccess({ projectId: 'p', token: 'diagnosis-pagination-token', principalId: 'owner' }));
+  const controller = createDiagnosisExecutionController(service, authorize);
+  const reporter = createErrorReporter({ log() {} });
+  const server = createServer((req, res) => void controller(req, res, new URL(req.url!, 'http://test'), 'r').then(handled => { if (!handled) json(res, 404, {}); }).catch(error => {
+    const captured = reporter.capture(error, { requestId: 'r', module: 'diagnosis' }); json(res, httpStatusForError(captured.category), captured.response);
+  }));
+  server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const path = 'http://127.0.0.1:' + address.port + '/v1/projects/p/diagnosis/executions';
+  const response = await fetch(path + '?diagnosis=unreviewed&page=2&limit=10&agentName=agent&scope=subagent', { headers: { Authorization: 'Bearer diagnosis-pagination-token' } });
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { items: [], total: 700 }); assert.equal(reads, 1);
+  assert.equal(queries.length, 2); assert.deepEqual(queries[0], queries[1]);
+  const query = queries[0] as { page: number; limit: number; excludeExecutionIds: string[]; scope: string };
+  assert.equal(query.page, 2); assert.equal(query.limit, 10); assert.equal(query.scope, 'subagent'); assert.deepEqual(query.excludeExecutionIds, ['reviewed']);
+  assert.equal((await fetch(path)).status, 401); assert.equal(reads, 1);
+  for (const query of ['diagnosis=invalid', 'limit=0', 'page=0', 'page=2&cursor=bad']) {
+    assert.equal((await fetch(path + '?' + query, { headers: { Authorization: 'Bearer diagnosis-pagination-token' } })).status, 400);
+  }
+  await service.list(owner, { limit: 10, diagnosis: 'all' }); assert.equal(reads, 1, 'The ordinary list must not read diagnosis state');
+});

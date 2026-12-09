@@ -244,7 +244,8 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     return () => active.abort();
   }, [projectId]);
   const cost = spanNumber(fields['gen_ai.usage.cost'], fields.cost);
-  const duration = formatDurationMs(Number(paneIndex.duration) / 1000000, localeTag);
+  const traceLatency = childAgent ? undefined : detail?.latencyMs;
+  const duration = formatDurationMs(traceLatency === undefined ? Number(paneIndex.duration) / 1_000_000 : traceLatency ?? undefined, localeTag);
   const status = detail?.status;
   const anomaly = reliability?.anomalyStatus === 'detected' ? 'abnormal' : reliability?.anomalyStatus;
   const statusLabels = {
@@ -357,7 +358,8 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
         </details> : null}
         <h2 className="mb-2 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
-          <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId}
+          <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId} traceLatencyMs={traceLatency}
+          summaryTokens={childAgent ? undefined : detail.summaryTokens}
           recoveryScopes={recoveryScopes} recoveryArchiveComplete={!detail.nextSpanCursor && !detail.indexing} onAgentFocus={setFocusedAgentId}
           spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
           spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}

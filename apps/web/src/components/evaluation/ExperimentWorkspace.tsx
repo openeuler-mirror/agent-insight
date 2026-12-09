@@ -1,10 +1,11 @@
 'use client';
 
+import { requestUuid } from '@/lib/client/request-uuid';
 import { ExperimentReportAnalytics } from './ExperimentReportAnalytics';
-import { ExperimentBaselineTrend } from './ExperimentBaselineTrend';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { ExperimentList } from './ExperimentList';
 import { BenchmarkResultView } from './BenchmarkResultView';
+import { HarborExperimentReport } from './HarborExperimentReport';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { ExperimentRenameButton } from './ExperimentRenameButton';
@@ -15,14 +16,17 @@ import { PageContainer } from '@/components/shell/PageContainer';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { createEvaluationClient } from '@/lib/api/evaluation';
-import type { Experiment, ExperimentJob, ExperimentReport, ExperimentResult } from '@/lib/api/evaluation';
+import type { Experiment, ExperimentReport, ExperimentResult } from '@/lib/api/evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { ExperimentForm } from './ExperimentForm';
-import { ExperimentManagement } from './ExperimentManagement';
+import { ExperimentComments } from './ExperimentManagement';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import type { ExperimentCasePage } from '@/lib/experiment-case-page';
 import type { WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
+import { experimentScoreValues } from '@/lib/experiment-score';
+import { benchmarkAgentDisplayName, isEnterpriseExperimentTarget } from '@/lib/experiment-agent-choices';
+import { useExperimentAgentCatalog } from './useExperimentAgentCatalog';
 
 const api = createEvaluationClient();
 const stateLabel = (t: Translate): Record<Experiment['state'], string> => ({
@@ -33,18 +37,22 @@ const stateLabel = (t: Translate): Record<Experiment['state'], string> => ({
   failed: t('evaluation.experimentWorkspace.failed'),
   cancelled: t('evaluation.experimentWorkspace.canceled'),
 });
-const modeLabel = (t: Translate) => ({
-  score_only: t('evaluation.experimentWorkspace.scoreExistingTraces'), execute_then_score: t('evaluation.experimentWorkspace.runAndScore'),
-  device_execute_then_score: t('evaluation.experimentWorkspace.runOnASelectedDeviceAnd'), benchmark: 'Benchmark',
-});
 const stateBadge: Record<Experiment['state'], string> = {
   draft: 'ai-badge-gr', queued: 'ai-badge-y', running: 'ai-badge-y', completed: 'ai-badge-g',
   failed: 'ai-badge-r', cancelled: 'ai-badge-gr',
 };
 
-function active(state: ExperimentJob['state']) {
+function active(state: Experiment['state']) {
   return state === 'queued' || state === 'running';
 }
+
+const harborEvaluationReasons: Readonly<Record<string, string>> = {
+  BENCHMARK_ADDITIONAL_TRACE_MISSING: 'evaluation.experimentWorkspace.harborTraceMissing',
+  BENCHMARK_ADDITIONAL_TRACE_NOT_READY: 'evaluation.experimentWorkspace.harborTraceNotReady',
+  BENCHMARK_ADDITIONAL_EVALUATOR_UNAVAILABLE: 'evaluation.experimentWorkspace.harborEvaluatorUnavailable',
+  BENCHMARK_ADDITIONAL_EVALUATION_FAILED: 'evaluation.experimentWorkspace.harborEvaluationFailed',
+  BENCHMARK_ADDITIONAL_CASE_FAILED: 'evaluation.experimentWorkspace.harborCaseFailed',
+};
 
 function ExperimentResults({ experimentId, items, caseLinks = true }: {
   experimentId: string; items: ExperimentResult[]; caseLinks?: boolean;
@@ -68,7 +76,9 @@ function ExperimentResults({ experimentId, items, caseLinks = true }: {
               <td className="p-3">
                 {item.status === 'scored'
                   ? <><span className="font-semibold">{item.score}</span> <span className="text-foreground-muted">（{item.minimum}–{item.maximum}）</span></>
-                  : <span>{t('evaluation.experimentWorkspace.unscored', { reason: item.reason })}</span>}
+                  : <span>{t('evaluation.experimentWorkspace.unscored', {
+                    reason: Object.hasOwn(harborEvaluationReasons, item.reason) ? t(harborEvaluationReasons[item.reason]) : item.reason,
+                  })}</span>}
                 {item.traceId && <Link className="ml-2 text-primary hover:underline"
                   href={`/trace/${encodeURIComponent(item.traceId)}`}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
                 {item.evidence && (
@@ -134,12 +144,13 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
     let polling = false;
     async function load() {
       try {
-        const data = await api.getExperimentReport(projectId, id, request.signal, { includeBaseline: true });
+        const data = await api.getExperimentReport(projectId, id, request.signal);
         if (request.signal.aborted) return;
         setReadError('');
         setReport(data);
-        polling = !!data.job && active(data.job.state);
-        if (polling) timer = setTimeout(() => void load(), 1000);
+        const running = Boolean(data.cancellationPending || data.job && active(data.job.state));
+        polling = running || Boolean(data.traceLinksPending);
+        if (polling) timer = setTimeout(() => void load(), running ? 1000 : 5000);
       } catch (failure) {
         if (request.signal.aborted) return;
         setReadError(errorMessage(failure));
@@ -163,7 +174,7 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
     setSubmitting(true);
     try {
       if (action === 'start') {
-        startKey.current ??= crypto.randomUUID();
+        startKey.current ??= requestUuid();
         await api.startExperiment(projectId, id, startKey.current, request.signal);
       } else {
         const result = await api.cancelExperiment(projectId, id, request.signal);
@@ -187,6 +198,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   </Button>;
   const refreshButton = <Button variant="outline" size="sm" onClick={() => setRefresh(previous => previous + 1)}>{t('evaluation.experimentWorkspace.refresh')}</Button>;
   const experiment = report?.experiment;
+  const benchmarkPlan = experiment?.plan.mode === 'benchmark' ? experiment.plan : undefined;
+  const agentCatalog = useExperimentAgentCatalog(projectId, !!benchmarkPlan && isEnterpriseExperimentTarget(benchmarkPlan));
   const title = experiment?.name ?? t('evaluation.experimentAnalytics.title');
   const rename = experiment && <ExperimentRenameButton experimentId={id} projectId={projectId} name={experiment.name} showLabel
       onRenamed={name => {
@@ -219,72 +232,89 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const { job, results } = report;
   const plan = experiment.plan;
   const state = job?.state ?? experiment.state;
+  const scored = experimentScoreValues(results).length;
+  const unscored = results.filter(result => result.status === 'unscored').length;
+  const partial = state === 'completed' && (experiment.listSummary?.partial ?? (scored > 0 && unscored > 0));
   const device = plan.mode === 'device_execute_then_score' ? plan.deviceSelection : undefined;
+  const harbor = plan.mode === 'benchmark' && plan.adapterKey === 'harbor' ? plan : undefined;
+  const comparison = plan.mode === 'score_only' && plan.comparison;
+  const executionTarget = harbor ?? device;
   const agentVersion = plan.mode === 'device_execute_then_score' ? plan.agentVersion : undefined;
   const labels = evaluatorLabels(t);
-  const agent = plan.mode === 'benchmark' ? plan.agent : plan.mode === 'device_execute_then_score'
+  const agent = plan.mode === 'benchmark' ? benchmarkAgentDisplayName(plan, agentCatalog, t('evaluation.experimentList.jiuwenEnterprise'))
+    : plan.mode === 'device_execute_then_score'
     ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : plan.watch?.agentName ?? plan.comparison?.agentName;
   const count = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
-  const configuration = <>
+  const caseCount = job?.totalCases ?? experiment.listSummary?.caseCount ??
+    (plan.mode === 'score_only' ? plan.evidence.length : plan.caseIds?.length);
+  const assetVersions = (datasetName?: string) => <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-xs">
+    <span className="text-foreground-muted">{t('evaluation.experimentWorkspace.selectedAssetVersions')}</span>
+    {agentVersion && <span className="ai-badge ai-badge-gr">{t('evaluation.agentVersions.version')} · v{agentVersion.revision}</span>}
+    {plan.dataset && <Link className="ai-badge ai-badge-gr" href={'/dataset/' + encodeURIComponent(plan.dataset.id) +
+      '?revision=' + encodeURIComponent(plan.dataset.revision)}>
+      {datasetName ?? t('evaluation.experimentWorkspace.datasets')} v{plan.dataset.revision} ↗
+    </Link>}
+    {(plan.mode === 'benchmark' ? plan.additionalEvaluators ?? [] : plan.evaluators).map(evaluator =>
+      <Link key={evaluator.key + '@' + evaluator.version} className="ai-badge ai-badge-gr"
+        href={'/metrics/evaluators/' + encodeURIComponent(evaluator.key) + '?' + new URLSearchParams({ version: evaluator.version })}>
+        {labels[evaluator.key]?.name ?? evaluator.key} · v{evaluator.version} ↗
+      </Link>)}
+  </div>;
+  const configuration = (datasetName?: string) => <>
     {plan.dataset && <p className="text-foreground-muted">{t('evaluation.experimentWorkspace.datasets')} <Link className="text-primary hover:underline"
       href={`/dataset/${encodeURIComponent(plan.dataset.id)}?revision=${encodeURIComponent(plan.dataset.revision)}`}>
-      v{plan.dataset.revision}</Link></p>}
-    {(experiment.plan.mode === 'execute_then_score' || experiment.plan.mode === 'device_execute_then_score') &&
-      <p className="text-foreground-muted">{t('evaluation.experimentWorkspace.executionTarget', { executionTarget: experiment.plan.executionTarget })}</p>}
-    {job && <p className="break-words text-foreground-muted">{t('evaluation.experimentWorkspace.runId')} <span className="font-mono text-xs">{job.id}</span></p>}
+      {datasetName && datasetName + ' '}v{plan.dataset.revision}</Link></p>}
+    {(plan.mode === 'execute_then_score' || plan.mode === 'device_execute_then_score') &&
+      <p className="text-foreground-muted">{t('evaluation.experimentWorkspace.executionTarget', { executionTarget: plan.executionTarget })}</p>}
+    {job && !harbor && <p className="break-words text-foreground-muted">{t('evaluation.experimentWorkspace.runId')} <span className="font-mono text-xs">{job.id}</span></p>}
   </>;
-  const summary = <div className="space-y-2 rounded-[10px] border border-border bg-card p-4 text-xs">
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-      <span role="status" className={'ai-badge !px-2 !text-[11px] ' + stateBadge[state]}>{stateLabel(t)[state]}</span>
-      <span>{plan.mode === 'score_only' && plan.watch ? t('evaluation.experimentAutomatic.watch')
-        : plan.mode === 'score_only' && plan.comparison ? t('evaluation.experimentAutomatic.comparison') : modeLabel(t)[plan.mode]}</span>
-      {agent && <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportAgent')} </span>{agent}</span>}
-      {device && <>
-        <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportModel')} </span>
-          {device.model || t('evaluation.experimentWorkspace.deviceDefaultModel')}</span>
-        <span className="wrap-anywhere"><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportPlatform')} </span>
-          {device.platform} · {device.clientId}</span>
-      </>}
-      <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.evaluators')} </span>{count}</span>
-      <span className="text-foreground-muted">{t('evaluation.experimentList.created')} · {new Date(experiment.createdAt).toLocaleString(localeTag, { hour12: false })}</span>
-      {job && <span>{t('evaluation.experimentWorkspace.ofCasesProcessed', { completedCases: job.completedCases, totalCases: job.totalCases })}</span>}
-      <div className="ml-auto flex flex-wrap gap-2">
-        {refreshButton}
+  const summary = (datasetName?: string) => <div className="space-y-2 rounded-[10px] border border-border bg-card p-4 text-xs">
+    <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2">
+        <span role="status" className={'ai-badge !px-2 !text-[11px] ' + (partial || report.cancellationPending ? 'ai-badge-y' : stateBadge[state])}>
+          {report.cancellationPending ? t('evaluation.harborReport.stopping') : partial ? t('evaluation.experimentList.partial') : stateLabel(t)[state]}
+        </span>
+        {agent && <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportAgent')} </span>{agent}</span>}
+        {executionTarget && <>
+          <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportModel')} </span>
+            {executionTarget.model || t('evaluation.experimentWorkspace.deviceDefaultModel')}</span>
+          <span className="wrap-anywhere"><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.reportPlatform')} </span>
+            {executionTarget.platform} · {executionTarget.clientId}</span>
+        </>}
+        {harbor && <>
+          <span><span className="text-foreground-muted">{t('evaluation.harborReport.concurrency')} </span>{harbor.concurrency}</span>
+          <span className="text-foreground-muted">{t('evaluation.harborReport.runLimit', { seconds: harbor.timeoutSeconds })}</span>
+        </>}
+        {caseCount !== undefined && <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.case')} </span>{caseCount}</span>}
+        <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.evaluators')} </span>{count}</span>
+        <span className="text-foreground-muted">{t('evaluation.experimentWorkspace.createdOn', { time: new Date(experiment.createdAt).toLocaleString(localeTag, { hour12: false }) })}</span>
+        {job && active(job.state) && <span>{t('evaluation.experimentWorkspace.caseProgress', { completed: job.completedCases, total: job.totalCases })}</span>}
+        {unscored > 0 && state !== 'draft' && !active(state) && <>
+          <span>{t('evaluation.experimentWorkspace.scoredResults', { count: scored })}</span>
+          <span>{t('evaluation.experimentWorkspace.unscoredResults', { count: unscored })}</span>
+        </>}
+      </div>
+      {(embedded || experiment.state === 'draft' || job && active(job.state)) && <div className="ml-auto flex shrink-0 flex-wrap gap-2">
+        {embedded && refreshButton}
         {experiment.state === 'draft' && !embedded?.executionDetails && <Button size="sm" disabled={submitting} onClick={() => void submit('start')}>{t('evaluation.experimentWorkspace.startExperiment')}</Button>}
         {job && active(job.state) && <Button variant="outline" size="sm" disabled={submitting} onClick={() => void submit('cancel')}>{t('evaluation.experimentWorkspace.cancelRun')}</Button>}
-      </div>
-    </div>
-    {!embedded && plan.mode !== 'benchmark' && (plan.dataset || agentVersion || plan.evaluators.length > 0) &&
-      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
-        <span className="text-foreground-muted">{t('evaluation.experimentWorkspace.selectedAssetVersions')}</span>
-        {agentVersion && <span className="ai-badge ai-badge-gr">{t('evaluation.agentVersions.version')} · v{agentVersion.revision}</span>}
-        {plan.dataset && <Link className="ai-badge ai-badge-gr" href={'/dataset/' + encodeURIComponent(plan.dataset.id) +
-          '?revision=' + encodeURIComponent(plan.dataset.revision)}>
-          {t('evaluation.experimentWorkspace.datasets')} v{plan.dataset.revision} ↗
-        </Link>}
-        {plan.evaluators.map(evaluator => <Link key={evaluator.key + '@' + evaluator.version} className="ai-badge ai-badge-gr"
-          href={'/metrics/evaluators/' + encodeURIComponent(evaluator.key) + '?' + new URLSearchParams({ version: evaluator.version })}>
-          {labels[evaluator.key]?.name ?? evaluator.key} · v{evaluator.version} ↗
-        </Link>)}
       </div>}
-    {!embedded && (plan.mode === 'benchmark' ? configuration : job &&
-      <p className="break-words text-foreground-muted">{t('evaluation.experimentWorkspace.runId')} <span className="font-mono text-xs">{job.id}</span></p>)}
+    </div>
+    {!embedded && (plan.dataset || count > 0) && assetVersions(datasetName)}
     {job?.errorId && <p role="alert" className="break-words text-error">{t('evaluation.experimentWorkspace.experimentFailedErrorId', { value1: job.errorCode ?? 'EXPERIMENT_FAILED', errorId: job.errorId })}</p>}
   </div>;
   return layout(<>
       {!embedded && <PendingExperimentCancellations projectId={projectId} revision={refresh} />}
-      {readError && <p role="alert" className="mb-3 break-words text-sm text-error">{readError}</p>}
+      {readError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 break-words text-sm text-error">{readError}{refreshButton}</div>}
       {actionError && <p role="alert" className="mb-3 break-words text-sm text-error">{actionError}</p>}
-      {embedded && plan.mode !== 'benchmark' && <div className="mb-3.5">{summary}</div>}
+      {embedded && plan.mode !== 'benchmark' && <div className="mb-3.5">{summary()}</div>}
       {experiment.plan.mode === 'benchmark'
         ? <>
-          <div className="mb-3.5">{summary}</div>
-          {!!report.baselineTrend?.length && <div className="mb-3.5">
-            <ExperimentBaselineTrend key={experiment.id} points={report.baselineTrend} />
-          </div>}
-          <h2 className="mb-2 text-base font-semibold">{t('evaluation.experimentWorkspace.scores')}</h2>
-          <BenchmarkResultView key={experiment.id} projectId={projectId} experimentId={experiment.id} revision={refresh} />
-          {experiment.plan.additionalEvaluators?.length && results.length > 0 ? <div className="my-3 space-y-2">
+          {experiment.plan.adapterKey === 'harbor' ? <HarborExperimentReport key={experiment.id} projectId={projectId}
+            id={experiment.id} revision={refresh} results={results} evaluatorKey={experiment.plan.evaluatorKey}
+            initialCasePage={initialCasePage} summary={summary} onChanged={refreshReport} /> :
+            <BenchmarkResultView key={experiment.id} projectId={projectId} experimentId={experiment.id} revision={refresh} summary={summary} />}
+          {experiment.plan.adapterKey !== 'harbor' && experiment.plan.additionalEvaluators?.length && results.length > 0 ? <div className="my-3 space-y-2">
             <h3 className="text-sm font-medium">{t('evaluation.experimentWorkspace.additionalEvaluatorResults')}</h3>
             <ExperimentResults experimentId={experiment.id} items={results.filter(item =>
               experiment.plan.mode === 'benchmark' && experiment.plan.additionalEvaluators?.some(reference =>
@@ -292,13 +322,16 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
           </div> : undefined}
         </>
         : <ExperimentReportAnalytics projectId={projectId} report={report} revision={refresh} initialCasePage={initialCasePage}
-          onChanged={refreshReport} onOpenCase={embedded ? openCase : undefined} summary={embedded ? undefined : summary}
+          onChanged={refreshReport} onOpenCase={embedded ? openCase : undefined}
+          summary={embedded ? undefined : comparison && experiment.state !== 'draft' && !(job && active(job.state)) ? assetVersions() : summary()}
           workbench={embedded && {
-            preset: embedded.preset, traceSource: embedded.traceSource, configuration, skillComparison: embedded.skillComparison,
+            preset: embedded.preset, traceSource: embedded.traceSource, configuration: configuration(), skillComparison: embedded.skillComparison,
           }} />}
       {embedded?.executionDetails}
-      {!embedded && <ExperimentManagement projectId={projectId} id={id} experiment={experiment} tableIncludesCases={plan.mode !== 'benchmark'}
-        onChanged={refreshReport} />}
+      {!embedded && !comparison &&
+        <div className="mt-3.5 rounded-[10px] border border-border bg-card px-4 py-3.5">
+          <ExperimentComments projectId={projectId} id={id} scope={{}} inline title={t('evaluation.harborReport.experimentComments')} />
+        </div>}
   </>);
 }
 

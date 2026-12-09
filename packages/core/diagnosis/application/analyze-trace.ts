@@ -1,21 +1,15 @@
 import { createHash } from 'node:crypto';
-import type { TraceDiagnosisRun as DiagnosisRun, DiagnosisModule } from '../interfaces/trace-diagnosis-run-service';
-import type { CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService, ObservationSpan } from '../../observation/interfaces/trace-service';
 import type { DiagnosisEvidence, DiagnosisSkillBaseline } from '../interfaces/diagnosis-service';
+import type { AnalyzeTrace, ReadDiagnosisSkillDigest, RecordedDiagnosisSkill, TraceDiagnosisFinding } from '../interfaces/internal/trace-diagnostics';
 import { diagnosisError } from '../validation/diagnosis-input';
 
-type Finding = NonNullable<DiagnosisRun['findings']>[number];
 const maxTraceBytes = 32 * 1024 ** 2;
 const maxDiagnosisBytes = 64 * 1024 ** 2;
 export const traceDiagnosticsAnalyzer = { key: 'trace-integrity', version: '1' } as const;
-export type ReportDiagnosisProgress = (module: DiagnosisModule, state: 'running' | 'completed') => Promise<void>;
-export type ReadDiagnosisSkillDigest = (context: WorkspaceContext, name: string, version: number, contentSha256?: string) => Promise<string | undefined>;
-export interface RecordedDiagnosisSkill extends DiagnosisSkillBaseline { contentSha256?: string }
-
 export function matchesRecordedSkillContent(content: string, contentSha256?: string) {
   return contentSha256 === undefined || createHash('sha256').update(content).digest('hex') === contentSha256;
 }
@@ -54,7 +48,7 @@ export async function resolveDiagnosisSkill(context: WorkspaceContext, observed:
   return digest ? { ...skill, digest } : skill;
 }
 
-function outline(spans: readonly ObservationSpan[], source: DiagnosisEvidence): Finding[] {
+function outline(spans: readonly ObservationSpan[], source: DiagnosisEvidence): TraceDiagnosisFinding[] {
   const ids = new Set(spans.map(span => span.spanId));
   let failures = 0, unfinished = 0, roots = 0, missingParents = 0;
   const skillFailures = new Map<string, { skill: RecordedDiagnosisSkill; count: number }>();
@@ -78,7 +72,7 @@ function outline(spans: readonly ObservationSpan[], source: DiagnosisEvidence): 
     if (span.parentSpanId === undefined) roots++;
     else if (!ids.has(span.parentSpanId)) missingParents++;
   }
-  const findings: Finding[] = [];
+  const findings: TraceDiagnosisFinding[] = [];
   const add = (code: string, explanation: string) => findings.push({ code, explanation, evidence: [source] });
   add('TRACE_SPAN_COUNTS', `Snapshot contains ${spans.length} spans and ${roots} root spans.`);
   if (failures) add('TRACE_RECORDED_FAILURES', `${failures} spans report failure, interruption, or timeout.`);
@@ -92,7 +86,7 @@ function outline(spans: readonly ObservationSpan[], source: DiagnosisEvidence): 
 }
 
 export function createTraceDiagnostics(observation: Pick<ObservationService, 'getFrozenSnapshot'>, artifacts: ArtifactStore,
-  readSkillDigest?: ReadDiagnosisSkillDigest) {
+  readSkillDigest?: ReadDiagnosisSkillDigest): AnalyzeTrace {
   async function read(context: WorkspaceContext, traceId: string, artifact: ArtifactRef): Promise<readonly ObservationSpan[]> {
     try {
       const chunks: Uint8Array[] = [];
@@ -114,9 +108,8 @@ export function createTraceDiagnostics(observation: Pick<ObservationService, 'ge
       throw diagnosisError('DIAGNOSIS_EVIDENCE_UNAVAILABLE', 'unavailable', '无法读取固定的 Trace 快照。');
     }
   }
-  return async (context: WorkspaceContext, evidence: readonly DiagnosisEvidence[], caseFindings: readonly Finding[] = [],
-    caseSnapshot?: CaseDiagnosisTarget, progress?: ReportDiagnosisProgress) => {
-    const findings: Finding[] = [...caseFindings];
+  return async (context, evidence, caseFindings = [], caseSnapshot, progress) => {
+    const findings: TraceDiagnosisFinding[] = [...caseFindings];
     const skills = new Map<string, RecordedDiagnosisSkill>();
     let totalBytes = 0;
     if (evidence.length) await progress?.('trace', 'running');

@@ -190,11 +190,11 @@
             }
           }
         },
-        "x-native-scope": "普通实验和工作台实验均支持重命名或停止已开启的持续评估。"
+        "x-native-scope": "普通实验和工作台实验支持重命名或停止持续评估。Harbor 实验支持重命名。"
       },
       "delete": {
         "operationId": "deleteManagedExperiment",
-        "x-native-scope": "普通实验原子撤销活动执行租约并从列表移除。工作台和实验式轨迹按各自任务规则清理。",
+        "x-native-scope": "普通实验原子撤销活动执行租约并从列表移除。Harbor 实验停止活动 Job 后续工作并从列表移除。工作台和实验式轨迹按各自任务规则清理。",
         "x-implementation-status": "implemented",
         "x-mock-scope": "EVALUATION_EXPERIMENT_TRAJECTORY_MOCK=1 或 EVALUATION_WORKBENCH_MOCK=1；仅删除调用者拥有的模拟实验。",
         "summary": "删除实验",
@@ -335,7 +335,7 @@
             }
           }
         ],
-        "description": "复制源实验创建时固定的评测集、评估器、运行参数、Trace 来源和已选用例。生成独立实验名称和运行编号，普通实验不传请求体。工作进程按原执行端及版本领取；Benchmark 执行环境按其合同准备。同一幂等键重放原实验副本编号与运行编号。",
+        "description": "复制源实验创建时固定的评测集、评估器、运行参数、Trace 来源和已选用例。生成独立实验名称和运行编号，普通实验不传请求体。工作进程按原执行端及版本领取；Benchmark 执行环境按其合同准备。同一幂等键重放原实验副本编号与运行编号。Harbor Job 题包超额时返回 HTTP 413。",
         "requestBody": {
           "required": false,
           "content": {
@@ -574,7 +574,7 @@
       ],
       "delete": {
         "operationId": "deleteExperimentCase",
-        "x-native-scope": "普通和实验式轨迹实验支持删除未运行的用例及其关联评分。删除最后一条用例时移除实验。",
+        "x-native-scope": "普通和实验式轨迹实验支持删除未运行的用例及其关联评分。Harbor 实验支持删除单个用例，包括正在运行的用例。删除最后一条用例时移除实验。",
         "x-implementation-status": "implemented",
         "x-mock-scope": "EVALUATION_EXPERIMENT_TRAJECTORY_MOCK=1；仅删除实验式轨迹 Mock 的用例。",
         "summary": "从实验中移除用例",
@@ -615,7 +615,7 @@
             }
           }
         },
-        "description": "同时停止该用例后续工作并清理它的结果。移除最后一条用例时实验一并删除。"
+        "description": "同时停止该用例后续工作。对 Harbor，已收到其他用例的结果会保留。如果需停止该用例所属的共享作业，尚未提交结果的其余用例将重新排队。移除最后一条用例时实验一并删除。"
       }
     },
     "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/cases/{caseId}/retry": {
@@ -650,7 +650,7 @@
       ],
       "post": {
         "operationId": "retryExperimentCase",
-        "x-native-scope": "普通实验结束后按原计划重试未评分项，或用原执行器版本重新执行用例。已取消的普通实验须新建运行。实验式轨迹在原批次和 Case 下按已固定的 Trace、参考用例及评估器重新评分，适用于失败、已取消或两项内置评分只完成一项的用例。工作台 A/B 使用固定的 Skill 版本和输入重新运行指定组。",
+        "x-native-scope": "普通实验结束后按原计划重试未评分项，或用原执行器版本重新执行用例。已取消的普通实验须新建运行。实验式轨迹在原批次和 Case 下按已固定的 Trace、参考用例及评估器重新评分，适用于失败、已取消或两项内置评分只完成一项的用例。工作台 A/B 使用固定的 Skill 版本和输入重新运行指定组。Harbor Benchmark 使用原 Task 快照为失败 Case 创建单题 Job。",
         "x-implementation-status": "implemented",
         "x-mock-scope": "EVALUATION_EXPERIMENT_TRAJECTORY_MOCK=1；仅重试实验式轨迹 Mock 的用例。",
         "summary": "按原配置重跑用例或重试失败评分",
@@ -688,7 +688,7 @@
             }
           }
         ],
-        "description": "沿用已保存的评测计划与执行端版本。原实验仍在运行或没有可重试的评分时返回 409。"
+        "description": "沿用已保存的评测计划与执行端版本。原实验仍在运行或没有可重试的评分时返回 409。Harbor Job 题包超额时返回 HTTP 413。"
       }
     },
     "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/results/{resultId}": {
@@ -868,7 +868,7 @@
           }
         ],
         "description": "使用已保存的输入、参考答案和原评估器版本重新评分。成功后仅替换指定机器评分并清理其人工调整。",
-        "x-native-scope": "普通 Trace 评分实验使用原输出和指定评估器重评。生成 Trace 的普通实验支持重跑用例。工作台实验使用原用例及评估器重评。"
+        "x-native-scope": "普通 Trace 评分实验使用原输出和指定评估器重评。生成 Trace 的普通实验支持重跑用例。工作台实验使用原用例及评估器重评。Harbor 使用原 Trial 重评已结束的官方结果，或使用原 Trace 单独重评追加评估器。"
       }
     },
     "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/comments": {

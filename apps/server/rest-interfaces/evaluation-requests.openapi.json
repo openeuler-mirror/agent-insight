@@ -1485,6 +1485,10 @@
       "PendingCancellation": {
         "type": "object",
         "properties": {
+          "experimentDeleted": {
+            "type": "boolean",
+            "description": "The experiment has been hidden while the executor confirms cancellation."
+          },
           "id": {
             "type": "string",
             "minLength": 1,

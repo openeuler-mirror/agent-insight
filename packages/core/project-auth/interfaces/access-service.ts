@@ -2,10 +2,6 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 
 export type ProjectIdentity = Pick<WorkspaceContext, 'principalId' | 'projectId' | 'workspaceId'>;
 
-export interface CredentialVerifier {
-  authenticate(credential: string | undefined, projectId: string): Promise<ProjectIdentity>;
-}
-
 export interface AccessService {
   authenticate(input: {
     readonly credential: string | undefined;

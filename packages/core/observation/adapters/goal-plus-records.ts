@@ -5,8 +5,8 @@ import type { TransactionRunner } from '../../foundation/storage/interfaces/tran
 import {
   collaborationIdForGoal, collaborationSessions, collectGoalSnapshots, goalPlusGoalId, goalPlusIntents, hashIdentity,
   nonempty, projectGoalPlusGoal,
-  type GoalProjection, type GoalTraceIntent, type Resolution,
 } from '../application/goal-plus-projection';
+import type { GoalProjection, GoalTraceIntent, ReadGoalTracePage, Resolution } from '../interfaces/internal/goal-plus-projection';
 import { indexedExecutions } from '../application/indexed-observation';
 import { observationError } from '../validation/observation-errors';
 import type { ObservedExecution } from '../interfaces/observation-browser-service';
@@ -28,8 +28,6 @@ const readSnapshots = stmt<'read', Owner, SnapshotRow>('read', 'observation.goal
     WHERE ${ownerWhere}
     ORDER BY source_id,kind,entity_key,revision DESC,observed_at DESC,snapshot_id DESC`, owner);
 
-type ReadTracePage = (context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: true }) =>
-  Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
 type IdentifiedExecution = { execution: ObservedExecution; method: string; priority: number };
 
 async function traceResolver(intents: readonly GoalTraceIntent[], traces: AsyncIterable<ObservationTraceDetail>) {
@@ -97,7 +95,7 @@ function graphNode(sessionId: string, name: string, resolutions: Resolution[]): 
 
 export function createGoalPlusCollaborationProjection(
   db: TransactionRunner<WorkspaceContext>,
-  observation: { listIndexedTraceDetails: ReadTracePage },
+  observation: { listIndexedTraceDetails: ReadGoalTracePage },
 ): GoalPlusCollaborationProjection {
   const operations = registerTransactions(db, 'workspace', 'observation.goal');
   const runRecords = operations.snapshot('records', async (storage, context) => ({

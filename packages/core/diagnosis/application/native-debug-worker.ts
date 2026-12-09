@@ -1,17 +1,7 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { Logger } from '../../foundation/common/logging/logger';
-import type { ApiError } from '../../foundation/common/errors/safe-error';
-import type { TraceDiagnosisRecords, NativeDebugKind, StoredNativeDebugJob } from '../adapters/trace-diagnosis-run-records';
-
-export interface NativeDebugModel {
-  (context: WorkspaceContext, prompt: string): Promise<{ text: string; modelLabel?: string } | undefined>;
-}
-export interface NativeDebugReporter {
-  (error: unknown, context: WorkspaceContext, jobId?: string): ApiError;
-}
-export interface ReadDebugSkill {
-  (context: WorkspaceContext, name: string, version?: number): Promise<{ content: string }>;
-}
+import type { NativeDebugReporter } from '../interfaces/internal/native-debug';
+import type { TraceDiagnosisRecords, NativeDebugKind, StoredNativeDebugJob } from '../interfaces/internal/trace-diagnosis-records';
 
 export function createNativeDebugWorker(
   records: TraceDiagnosisRecords, kinds: NativeDebugKind[], reportError: NativeDebugReporter,
@@ -20,8 +10,9 @@ export function createNativeDebugWorker(
 ) {
   const leaseMs = 15_000;
   return async (context: WorkspaceContext): Promise<boolean> => {
-    const job = await records.claim(context, kinds, leaseMs);
-    if (!job) return false;
+    const claimed = await records.claim(context, kinds, leaseMs);
+    if (!claimed) return false;
+    const job = claimed;
     const fields = { requestId: job.requestId, jobId: job.id, module: 'diagnosis', instanceId: diagnostics?.instanceId };
     diagnostics?.logger.log('info', 'Diagnosis job claimed', fields, { operation: 'diagnosis.claim' });
     const lost = new AbortController();

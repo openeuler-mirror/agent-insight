@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { TraceSkillsVerification } from './SkillsVerification';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { createAnalysisMatchApi, type AnalysisMatch, type AnalysisMode } from '@/lib/api/analysis-match';
@@ -86,7 +87,7 @@ export function AnalysisMatchPanel({ projectId, executionId, refreshAfter, onAli
   </section>;
 }
 
-export function DiagnosisPanel({ executionId }: {
+export function DiagnosisPanel({ projectId, executionId }: {
   projectId: string; executionId: string; traceId?: string; reportReturnTo?: string; locateSpan?: (spanId: string) => boolean;
 }) {
   const { t } = useI18n();
@@ -94,5 +95,6 @@ export function DiagnosisPanel({ executionId }: {
     <h3 className="font-semibold">{t('diagnosis.workspace.title')}</h3>
     <p className="text-foreground-muted">{t('diagnosis.workspace.snapshotHint')}</p>
     <Button asChild size="sm"><Link href={'/diagnosis?' + new URLSearchParams({ executionId })}>{t('diagnosis.workspace.openWorkspace')}</Link></Button>
+    <TraceSkillsVerification projectId={projectId} executionId={executionId}/>
   </section>;
 }

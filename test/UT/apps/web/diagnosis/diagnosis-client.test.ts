@@ -76,3 +76,39 @@ test('the unified diagnosis client rejects bad snapshots and artifacts without i
   await assert.rejects(malformed.artifact('p', 'run', 'custom.json'), /WEB_API_RESPONSE_ERROR/);
   assert.equal(await createDiagnosisClient(async () => Response.json(null)).artifact('p', 'run', 'custom.json'), null);
 });
+
+
+test('unreviewed pages make one bounded request each with 301 diagnoses and 1001 executions', async t => {
+  const original = globalThis.fetch;
+  const calls: URL[] = [];
+  const rows = Array.from({ length: 1001 }, (_, index) => ({ executionId: String(index + 1).padStart(32, '0'), input: 'query ' + index }));
+  const runs = rows.slice(0, 301).map((row, index) => ({ id: 'diagnosis-run-' + index, state: 'completed', evidence: [{ traceId: row.executionId }] }));
+  const diagnosed = new Set(runs.map(run => run.evidence[0].traceId));
+  const eligible = rows.filter(row => !diagnosed.has(row.executionId));
+  const controller = new AbortController();
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), 'http://test'); calls.push(url);
+    assert.equal(init?.signal, controller.signal);
+    const q = url.searchParams;
+    if (url.pathname.endsWith('/diagnosis/executions')) {
+      assert.equal(q.get('diagnosis'), 'unreviewed'); assert.equal(q.get('limit'), '10');
+      assert.equal(q.get('agentName'), 'agent'); assert.equal(q.get('skill'), 'reader'); assert.equal(q.get('scope'), 'main');
+      const offset = (Number(q.get('page')) - 1) * 10;
+      return Response.json({ items: eligible.slice(offset, offset + 10), total: eligible.length });
+    }
+    // Reproduce the former transport as well: using it would add ten requests per page.
+    const source = url.pathname.endsWith('/diagnosis/runs') ? runs : rows;
+    const offset = Number(q.get('cursor') ?? 0), limit = Number(q.get('limit') ?? 100);
+    return Response.json({ items: source.slice(offset, offset + limit), ...(offset + limit < source.length && { nextCursor: String(offset + limit) }) });
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const { apiFetch } = await import('../../../../../apps/web/src/lib/diagnosis/presentation-client');
+  const read = async (page: number) => (await apiFetch('/v1/projects/p/observation/observation-data?' +
+    new URLSearchParams({ diagnosis: 'unreviewed', page: String(page), pageSize: '10', agentName: 'agent', skill: 'reader' }), { signal: controller.signal })).json();
+  const first = await read(1); assert.equal(calls.length, 1);
+  const second = await read(2); assert.equal(calls.length, 2);
+  assert.deepEqual(first.records.map((row: { upload_id: string }) => row.upload_id), eligible.slice(0, 10).map(row => row.executionId));
+  assert.deepEqual(second.records.map((row: { upload_id: string }) => row.upload_id), eligible.slice(10, 20).map(row => row.executionId));
+  assert.equal(first.total, 700); assert.equal(second.total, 700); assert.equal(second.hasMore, true);
+  assert.ok(calls.every(url => url.pathname.endsWith('/diagnosis/executions')));
+});

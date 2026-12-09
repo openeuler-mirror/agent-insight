@@ -66,6 +66,14 @@ test('routes filter, paginate, edit and remove sample records; fleet reads refle
     const badRun = (await request('/observation-data?filters=' + encodeURIComponent(filters))).items[0];
     assert.equal(badRun.executionId, 'mock-trace-diagnosis-execution');
     assert.ok(badRun.output);
+    const scopedAgents = new URLSearchParams({ scope: 'main' });
+    scopedAgents.append('agentNames', 'different-agent');
+    scopedAgents.append('agentNames', badRun.agentName);
+    scopedAgents.append('agentHarnesses', badRun.framework ?? badRun.platform ?? '');
+    assert.deepEqual((await request('/observation-data?' + scopedAgents)).items.map((row: { executionId: string }) => row.executionId),
+      [badRun.executionId, 'mock-observation-reviewed']);
+    scopedAgents.set('agentHarnesses', 'different-harness');
+    assert.equal((await request('/observation-data?' + scopedAgents)).items.length, 0);
     assert.equal((await request('/observation-data?fields=light&executionId=' + badRun.executionId)).items[0].output, undefined);
     assert.equal((await request('/observation-data?view=experiment&traceId=' + traceId)).items[0].traceRevision, 'latest');
     assert.equal((await request('/observation-data?timeFrom=2027-01-01T00:00:00Z')).items.length, 0);

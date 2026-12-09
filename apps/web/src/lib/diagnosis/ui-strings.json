@@ -347,5 +347,18 @@
   "验收对象路径不一致": "diagnosis.workspace.signal.verification_target_mismatch",
   "失败集群": "diagnosis.workspace.signal.cluster",
   "基础设施异常": "diagnosis.workspace.signal.infrastructure_hint",
-  "失败后已恢复": "diagnosis.workspace.signal.recovered"
+  "失败后已恢复": "diagnosis.workspace.signal.recovered",
+  "Artifact evidence": "diagnosis.artifacts.label0",
+  "Artifact analysis": "diagnosis.artifacts.label1",
+  "Evidence limits": "diagnosis.artifacts.label2",
+  "Artifact inventory": "diagnosis.artifacts.label3",
+  "Artifact quotations": "diagnosis.artifacts.label4",
+  "Omitted artifacts": "diagnosis.artifacts.label5",
+  "No execution Trace is available. Findings are limited to the recorded artifact content and assessments.": "diagnosis.artifacts.label6",
+  "File": "diagnosis.artifacts.label7",
+  "Digest": "diagnosis.artifacts.label8",
+  "Excerpt truncated": "diagnosis.artifacts.label9",
+  "Quote": "diagnosis.artifacts.label10",
+  "Reason": "diagnosis.artifacts.label11",
+  "Execution Trace is not analyzed by this artifact strategy.": "diagnosis.artifacts.traceNotAnalyzed"
 }

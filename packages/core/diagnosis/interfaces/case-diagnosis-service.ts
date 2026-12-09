@@ -1,5 +1,5 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { DiagnosisInput, DiagnosisRun } from './diagnosis-service';
+import type { DiagnosisRun } from './diagnosis-service';
 
 export interface CaseDiagnosisTarget {
   experimentName?: string;
@@ -10,7 +10,7 @@ export interface CaseDiagnosisTarget {
   traceRevision?: string;
   interactionCount: number;
   results: CaseDiagnosisResult[];
-  artifacts?: { id: string; name: string; digest: string; evaluationId?: string }[];
+  artifacts?: { id: string; name: string; digest: string; evaluationId?: string; mediaType?: string; sizeBytes?: number }[];
 }
 
 export interface CaseDiagnosisResult {
@@ -53,14 +53,4 @@ export interface CaseDiagnosisSnapshot extends CaseDiagnosisTarget {
   experimentId: string;
   caseId: string;
   inputHash: string;
-}
-
-export type CaseDiagnosisReader = (context: WorkspaceContext, experimentId: string, caseId: string) => Promise<CaseDiagnosisTarget>;
-
-export interface CaseDiagnosisRecords {
-  listCaseRuns(context: WorkspaceContext, subject: { experimentId: string; caseId: string }): Promise<CaseRun[]>;
-  startCaseRun(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot): Promise<{ id: string; state?: DiagnosisRun['state'] }>;
-  queueCaseRun?(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot): Promise<{ id: string; state?: DiagnosisRun['state'] }>;
-  findQueuedCaseRun?(context: WorkspaceContext, experimentId: string, caseId: string, key: string, inputHash: string,
-    resultIds: readonly string[]): Promise<{ id: string; state?: DiagnosisRun['state'] } | undefined>;
 }

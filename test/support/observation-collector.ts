@@ -5,7 +5,9 @@ import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../p
 import { createObservationTelemetryMock } from '../../packages/core/observation/adapters/observation-telemetry-mock';
 import { indexedExecutions } from '../../packages/core/observation/application/indexed-observation';
 import { createObservation } from '../../packages/core/observation/application/observation';
-import type { AcceptedBatch, BatchRow, ObservationOperations } from '../../packages/core/observation/application/storage-operations';
+import type {
+  AcceptedBatch, BatchRow, ObservationOperations,
+} from '../../packages/core/observation/interfaces/internal/storage-operations';
 import { createTelemetryIngestion } from '../../packages/core/observation/application/telemetry-ingestion';
 import type { ObservationSpan, OtlpWireFormat } from '../../packages/core/observation/interfaces/trace-service';
 
@@ -76,7 +78,7 @@ export function createCollectorReplay(options?: Parameters<typeof createTelemetr
         const trace = visible.filter(span => span.traceId === input.traceId);
         const anchors = trace.filter(span => span.spanId === input.focus);
         return { spans: trace.slice(0, input.limit + 1), anchors, count: trace.length,
-          jiuwenStructure: { spans: trace, dispatchTargets: new Map() } };
+          jiuwenStructure: { spans: trace, dispatchTargets: new Map() }, logStructure: trace };
       }
       assert.equal(operation, 'observation.read-spans');
       return visible.filter(span => input.traceIds?.includes(span.traceId));

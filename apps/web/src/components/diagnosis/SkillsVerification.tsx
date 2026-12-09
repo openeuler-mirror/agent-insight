@@ -1,11 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
 import { StatusBadge } from '@/components/feedback/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
+import { safeUUID } from '@/lib/safe-uuid';
+import { createExecutionDiagnosisApi } from '@/lib/api/execution-diagnosis';
 import type { SkillsResult } from '@/lib/api/execution-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { DiagnosisProgressFeed } from './DiagnosisProgressFeed';
@@ -30,7 +32,8 @@ export function SkillsVerification({ result, error, submitting, start }: {
   const suggestions = analysis?.skillSuggestions ?? [];
   const hasUsableData = !running && status === 'done' && actions.length > 0;
   const failed = !running && (status === 'failed' || error !== undefined);
-  const failure = error !== undefined ? errorMessage(error) : result?.row?.error?.message;
+  const failure = error !== undefined ? errorMessage(error) : result?.row?.error
+    ? errorMessage(new ApiRequestError(500, result.row.error)) : undefined;
   const attentionCount = actions.filter(item => item.coverage !== 'covered').length;
   const errorCode = error instanceof ApiRequestError ? error.details.code : undefined;
   const missingAsset = errorCode === 'OPTIMIZATION_RESOURCE_NOT_FOUND';
@@ -166,4 +169,59 @@ function Suggestion({ label, text }: { label: string; text: string }) {
     <span className="font-semibold">{label}</span>
     <span className="ml-1 text-foreground-muted">{text}</span>
   </div>;
+}
+
+const skillChecks = createExecutionDiagnosisApi();
+/** Independent persisted task; a failed or skipped check never blocks diagnosis. */
+export function TraceSkillsVerification({ projectId, executionId }: { projectId: string; executionId: string }) {
+  const { t } = useI18n();
+  const [result, setResult] = useState<SkillsResult>();
+  const [error, setError] = useState<unknown>();
+  const [submitting, setSubmitting] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const operation = useRef<AbortController | null>(null);
+  const retryRequest = useRef<{ force: boolean; key: string } | null>(null);
+  useEffect(() => {
+    setResult(undefined); setError(undefined); setSubmitting(false); retryRequest.current = null;
+    return () => { operation.current?.abort(); operation.current = null; };
+  }, [projectId, executionId]);
+  useEffect(() => {
+    if (submitting) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function read() {
+      try {
+        const value = await skillChecks.skills(projectId, executionId, controller.signal);
+        if (controller.signal.aborted) return;
+        setResult(value); setError(undefined);
+        if (value.row && ['pending', 'running'].includes(value.row.status)) timer = setTimeout(read, 1000);
+      } catch (failure) {
+        if (!controller.signal.aborted) {
+          setError(failure);
+          if (failure instanceof ApiRequestError && [401, 403, 404].includes(failure.status)) setResult(undefined);
+        }
+      }
+    }
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [projectId, executionId, submitting, refresh]);
+  async function start(force: boolean) {
+    if (operation.current) return;
+    const controller = operation.current = new AbortController();
+    setSubmitting(true); setError(undefined);
+    try {
+      const request = retryRequest.current ??= { force, key: safeUUID() };
+      const value = await skillChecks.runSkills(projectId, executionId, request.force, request.key, controller.signal);
+      if (!controller.signal.aborted) { retryRequest.current = null; setResult(value); setRefresh(value => value + 1); }
+    } catch (failure) { if (!controller.signal.aborted) setError(failure); }
+    finally {
+      if (operation.current === controller) {
+        operation.current = null;
+        if (!controller.signal.aborted) setSubmitting(false);
+      }
+    }
+  }
+  return <section aria-label={t('diagnosis.skillsVerification.title')} className="shrink-0 pt-4">
+    <SkillsVerification result={result} error={error} submitting={submitting} start={force => void start(force)} />
+  </section>;
 }

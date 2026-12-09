@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { GoalPlusDetail, GoalPlusSnapshot, GoalPlusTraceLink } from '../interfaces/observation-relationships-service';
+import type { GoalPlusDetail, GoalPlusSnapshot } from '../interfaces/observation-relationships-service';
+import type {
+  GoalProjection, GoalProjectionSource, GoalSourceSnapshots, GoalTraceIntent, GoalTraceResolver, Resolution, RunProjection, SessionProjection,
+} from '../interfaces/internal/goal-plus-projection';
 
 type Row = Readonly<Record<string, unknown>>;
 type Run = GoalPlusDetail['runs'][number];
@@ -24,18 +27,6 @@ export function sanitizeGoalPlusText(value: string, max: number) {
   return value.replace(inlineSecret, (_match, key, separator) => key + separator + '[REDACTED]')
     .replace(absolutePath, '[LOCAL_PATH]').slice(0, max);
 }
-export type GoalTraceIntent = {
-  role: string;
-  ids: string[];
-  fallback?: string;
-  framework?: string;
-};
-export type Resolution = { state: 'linked' | 'ambiguous' | 'unresolved'; links: GoalPlusTraceLink[] };
-export type GoalTraceResolver = (intent: GoalTraceIntent) => Resolution;
-export type GoalProjectionSource = { sourceId: string; scanCompletedAt?: string };
-type SessionProjection = { id: string; role: string; candidateId?: string; resolved: Resolution; observedAt: string };
-export type RunProjection = { run: Run; sessions: SessionProjection[]; observations: GoalPlusSnapshot[]; verifiedIterations: number };
-export type GoalProjection = { goal: GoalPlusDetail; runs: RunProjection[]; main: Resolution[]; resolutions: Resolution[]; currentRuns: Set<string> };
 
 function model(value: unknown) {
   return first(value, record(value).model, record(value).modelId, record(value).model_id);
@@ -88,8 +79,7 @@ function goalIntents(snapshot: GoalPlusSnapshot) {
   return { main, related: [...workers, ...checks] };
 }
 
-export type GoalSourceSnapshots = ReturnType<typeof collectGoalSnapshots>;
-export function collectGoalSnapshots(snapshots: readonly GoalPlusSnapshot[]) {
+export function collectGoalSnapshots(snapshots: readonly GoalPlusSnapshot[]): GoalSourceSnapshots {
   const goals = snapshots.filter(row => row.kind === 'goal');
   const runs = snapshots.filter(row => row.kind === 'run');
   const byRun = new Map<string, GoalPlusSnapshot[]>();

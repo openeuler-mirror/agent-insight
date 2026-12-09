@@ -3,7 +3,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { createNativeOpenCodeEvaluationRuntime } from '../../../../apps/client/src/capabilities/native-opencode-evaluation';
+import { createNativeOpenCodeEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-opencode-evaluation';
 import type { DeviceEvaluationInput } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 
@@ -33,7 +33,7 @@ assert.equal(process.env.HOME, ${JSON.stringify(process.env.HOME)});
 assert.equal(process.env.OPENCODE_CONFIG, ${JSON.stringify(configPath)});
 assert.deepEqual(JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, 'utf8')).plugins, ['local-user-plugin']);
 assert.equal(process.env.DEVICE_CLIENT_TOKEN, undefined);
-assert.equal(value('--agent'), 'custom-agent');
+assert.equal(value('--agent'), prompt === 'choose plan' || prompt === 'wrong agent' ? 'plan' : 'custom-agent');
 assert.equal(value('--model'), 'local/requested');
 assert.ok(args.includes('--standalone') && !args.includes('--auto'));
 assert.match(requestedSession, /^ses_[0-9a-f]{26}$/);
@@ -50,7 +50,7 @@ fs.mkdirSync(dir, { recursive:true });
 const records = [
   event('message.updated', { info:{ id:'user', sessionID:sid, role:'user', time:{ created:date } } }, date),
   event('message.part.updated', { part:{ id:'input', sessionID:sid, messageID:'user', type:'text', text:prompt } }, date + 1),
-  event('message.updated', { info:{ id:'answer', sessionID:sid, role:'assistant', agent:'custom-agent', modelID:'requested', time:{ created:date + 2, completed:date + 4 } } }, date + 4),
+  event('message.updated', { info:{ id:'answer', sessionID:sid, role:'assistant', agent:prompt === 'wrong agent' ? 'build' : value('--agent'), modelID:'requested', time:{ created:date + 2, completed:date + 4 } } }, date + 4),
   event('message.part.updated', { part:{ id:'output', sessionID:sid, messageID:'answer', type:'text', text:'Local answer' } }, date + 3),
   { t:date+5, kind:'execution.terminal', sessionID:sid, payload:{ status:'success' } },
 ];
@@ -81,6 +81,11 @@ test('runs OpenCode in the configured device environment and uses the completed 
   const second = JSON.parse(await readFile(execution, 'utf8'));
   assert.notEqual(second.sid, first.sid);
   assert.notEqual(second.spool, first.spool);
+  const runtimeAgent = { platform: 'opencode' as const, agent: 'plan' };
+  const planned = await runtime.execute({ ...input, prompt: 'choose plan', runtime: runtimeAgent });
+  assert.equal(planned.trace.resourceSpans[0].scopeSpans[0].spans.find(span => !span.parentSpanId)?.name, 'invoke_agent plan');
+  await assert.rejects(runtime.execute({ ...input, prompt: 'wrong agent', runtime: runtimeAgent }),
+    error => error instanceof ApplicationError && error.definition.code === 'DEVICE_OPENCODE_TRACE_UNAVAILABLE');
 });
 
 test('rejects a successful CLI exit unless it captured the requested session', async t => {

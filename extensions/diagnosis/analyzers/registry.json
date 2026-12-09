@@ -2,6 +2,12 @@
   {
     "key": "diagnosis",
     "entry": "diagnosis/index.ts",
-    "factory": "createDiagnosisPlugin"
+    "factory": "createDiagnosisPlugin",
+    "default": true
+  },
+  {
+    "key": "artifact-diagnosis",
+    "entry": "artifact-diagnosis/index.ts",
+    "factory": "createArtifactDiagnosisPlugin"
   }
 ]

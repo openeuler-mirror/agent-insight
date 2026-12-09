@@ -46,14 +46,10 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
    const page=Number(q.get('page')??1),size=Number(q.get('pageSize')??10);
    let rows: Record<string,unknown>[],total:number;
    if(q.get('diagnosis')==='unreviewed'){
-    const history=await api.list(projectId,undefined,signal);const diagnosed=new Set(history.map(structuredDiagnosisRunView).map(view).filter(run=>['done','queued','running','stopping'].includes(run.status)).map(run=>run.executionId));
-    rows=[];let cursor:string|undefined;
-    do{const query=new URLSearchParams(filtered);query.set('limit','200');if(cursor)query.set('cursor',cursor);
-     const data=await (await requestResponse(fetch,url.pathname+'?'+query,signal)).json();
-     rows.push(...data.items.filter((row:{executionId:string})=>!diagnosed.has(row.executionId)));
-     if(data.nextCursor&&data.nextCursor===cursor)throw new Error('Observation cursor did not advance.');cursor=data.nextCursor;
-    }while(cursor);
-    total=rows.length;rows=rows.slice((page-1)*size,page*size);
+    const query=new URLSearchParams(filtered);query.set('limit',String(size));query.set('page',String(page));query.set('diagnosis','unreviewed');
+    const path=`/v1/projects/${encodeURIComponent(projectId)}/diagnosis/executions?${query}`;
+    const data=await (await requestResponse(fetch,path,signal)).json();
+    rows=data.items;total=data.total;
    }else{
     const query=new URLSearchParams(filtered);query.set('limit',String(size));query.set('page',String(page));
     const stats=new URLSearchParams(filtered);stats.set('summary','statistics');

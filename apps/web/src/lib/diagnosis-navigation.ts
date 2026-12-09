@@ -14,7 +14,7 @@ export function safeDiagnosisReturnTo(value: string | undefined, fallback: strin
   const target = new URL(candidate, 'https://agent-insight.invalid');
   if (target.pathname === '/diagnosis' && !target.searchParams.has('runId')) return candidate;
   return /^\/trace(?:\/[a-z0-9_.-]+)?$/i.test(target.pathname)
-    || /^\/experiments\/[a-z0-9_-]+\/cases\/[a-z0-9_.-]+$/i.test(target.pathname) ? candidate : fallback;
+    || /^\/experiments\/[a-z0-9_-]+(?:\/cases\/[a-z0-9_.-]+)?$/i.test(target.pathname) ? candidate : fallback;
 }
 
 export function diagnosisWorkspaceHref(executionId?: string, returnTo?: string): string {
