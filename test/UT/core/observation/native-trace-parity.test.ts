@@ -92,6 +92,65 @@ test('uses the same Harbor OpenCode task source when projecting raw Trace spans'
   assert.equal(indexedExecutions(testTrace([root]))[0].input, 'OTel Session');
 });
 
+test('reads existing Benchmark Trace IDs and recomputes historical Token counts across pages', async () => {
+  const context = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'benchmark-trace-read' };
+  const logger = { log() {} };
+  const store = {
+    async read(operation) {
+      if (operation === 'observation.trace-batches') return [{ receipt_id: 'published-receipt', principal_id: 'owner', state: 'indexed' }];
+      assert.equal(operation, 'observation.deletion-masks');
+      return [];
+    },
+  } as TransactionalStore<ObservationOperations>;
+  for (const framework of ['opencode', 'xiaoo'] as const) {
+    const traceId = framework === 'opencode' ? 'a'.repeat(32) : 'b'.repeat(32);
+    const rootId = '1'.repeat(16);
+    const modelId = '2'.repeat(16);
+    const toolId = '3'.repeat(16);
+    const makeSpan = (spanId: string, name: string, parentSpanId: string | undefined, startTimeUnixNano: string, kind: string,
+      fields: ObservationSpan['attributes']): ObservationSpan => ({
+      traceId, spanId, name, parentSpanId, startTimeUnixNano, endTimeUnixNano: '20000000',
+      attributes: { 'service.name': 'harbor', 'agent_insight.source': 'otlp',
+        ...(framework === 'opencode' ? { 'openinference.span.kind': kind.toUpperCase() } :
+          { 'gen_ai.span.kind': kind, 'witty.agent.name': 'xiaoo' }), ...fields },
+    });
+    const saved = [
+      makeSpan(rootId, framework, undefined, '0', 'agent', framework === 'opencode'
+        ? { 'atif.schema_version': 'ATIF-v1.7', 'agent.name': 'build', 'llm.token_count.total': '17' } : {}),
+      makeSpan(modelId, 'fixture/model', rootId, '12000000', 'llm', framework === 'opencode'
+        ? { 'llm.token_count.prompt': '12', 'llm.token_count.completion': '5' }
+        : { 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }),
+      makeSpan(toolId, 'read', modelId, '17000000', 'tool', { 'tool.name': 'read' }),
+    ];
+    const analytical = {
+      async query(operation, _context, input) {
+        if (operation === 'observation.read-spans') {
+          assert.deepEqual(input.traceIds, [traceId]);
+          return saved;
+        }
+        assert.equal(operation, 'observation.span-page');
+        assert.equal(input.traceId, traceId);
+        const start = input.after ? saved.findIndex(span => span.spanId === input.after.id) + 1 : 0;
+        return { spans: saved.slice(start, start + input.limit + 1),
+          anchors: start > 0 ? [saved[0]] : [], count: saved.length, root: rootId, tokens: 0 };
+      },
+    } as Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>;
+    const service = createObservation(store, analytical, {} as ArtifactStore, createErrorReporter(logger), logger, 'read', 500);
+    const detail = await service.getTraceDetail(context, traceId);
+    const first = await service.getTraceSpanPage(context, traceId, { limit: 1 });
+    const second = await service.getTraceSpanPage(context, traceId, { limit: 1, cursor: first.nextSpanCursor });
+    const last = await service.getTraceSpanPage(context, traceId, { limit: 1, cursor: second.nextSpanCursor });
+    assert.equal(detail.traceId, traceId, 'existing Case links still address the same Trace');
+    assert.equal(detail.rootSpanId, rootId);
+    assert.equal(first.summaryTokens, 17);
+    assert.deepEqual(detail.spans.map(span => [span.spanId, span.parentSpanId]), saved.map(span => [span.spanId, span.parentSpanId]));
+    assert.deepEqual(detail.spans.map(span => span.attributes['gen_ai.operation.name']), ['invoke_agent', 'chat', 'execute_tool']);
+    assert.equal(second.spans.find(span => span.spanId === modelId)?.attributes['gen_ai.usage.input_tokens'], '12');
+    assert.equal(last.spans.find(span => span.spanId === toolId)?.attributes['gen_ai.tool.name'], 'read');
+    assert.ok(saved.every(span => span.attributes['gen_ai.operation.name'] === undefined), 'historical rows remain unchanged');
+  }
+});
+
 test('links the actual Pi child under its delegation tool and resolves the Hermes session alias without an extra edge', () => {
   for (const framework of ['pi-agent', 'hermes']) {
     const traceId = 'a'.repeat(32);

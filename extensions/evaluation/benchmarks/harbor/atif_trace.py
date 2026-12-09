@@ -82,6 +82,10 @@ def convert(source, destination, session_id, execution=None, *, opencode_agent=N
     attribute = resource.resource.attributes.add()
     attribute.key = "witty.session.id"
     attribute.value.string_value = session_id
+    if trajectory.get("agent", {}).get("name") == "opencode" or opencode_agent:
+        attribute = resource.resource.attributes.add()
+        attribute.key = "agent.insight.framework"
+        attribute.value.string_value = "opencode"
     for scope in resource.scope_spans:
         if scope.spans:
             link_opencode_tools(trajectory, scope.spans)

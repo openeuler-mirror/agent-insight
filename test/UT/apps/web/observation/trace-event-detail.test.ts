@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans } from '../../../../../apps/web/src/lib/observation/trace-detail';
-import { traceEventDetail, traceSpawnedChild } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
+import { indexTraceSpans, traceSpanName, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
+import { traceEventDetail, traceEventTitle, traceSpawnedChild } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
 
 const traceId = 'a'.repeat(32);
 function span(spanId: string, attributes: ObservationSpan['attributes'], parentSpanId?: string): ObservationSpan {
@@ -10,9 +10,19 @@ function span(spanId: string, attributes: ObservationSpan['attributes'], parentS
 }
 
 test('shows the original instruction in the Harbor ATIF root details', () => {
-  const detail = traceEventDetail(span('opencode', { 'service.name': 'harbor', 'atif.schema_version': 'ATIF-v1.7',
-    'agent.name': 'build', 'gen_ai.operation.name': 'invoke_agent', 'input.value': 'Inspect files' }));
+  const root = span('opencode', { 'service.name': 'harbor', 'atif.schema_version': 'ATIF-v1.7',
+    'agent.name': 'build', 'gen_ai.operation.name': 'invoke_agent', 'input.value': 'Inspect files' });
+  const model = span('model', { 'service.name': 'harbor', 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'deepseek/deepseek-flash',
+    'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }, root.spanId);
+  const tool = span('tool', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'read',
+    'exception.message': 'Harbor Trial request failed' }, model.spanId);
+  const detail = traceEventDetail(root);
   assert.equal(detail.input, 'Inspect files');
+  assert.deepEqual([root, model, tool].map(traceSpanName), ['build', 'deepseek/deepseek-flash', 'read']);
+  assert.deepEqual(indexTraceSpans([root, model, tool], root.spanId).items.map(item => item.kind), ['model', 'agent', 'tool']);
+  assert.equal(traceUsage([root, model, tool], root).total, 17);
+  assert.equal(traceEventDetail(tool).reason, 'Benchmark request failed');
+  assert.equal(traceEventTitle(span('Harbor', {})), 'Benchmark');
 });
 
 test('uses the captured tool payload, identifier, error reason and signed exit code in the event pane', () => {

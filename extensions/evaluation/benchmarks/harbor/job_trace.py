@@ -65,7 +65,9 @@ def bind_xiaoo(trace, spans, run_id):
 
     resource = resources[0].setdefault("resource", {})
     resource["attributes"] = session_attributes([item for item in resource.get("attributes", [])
-                                                if item.get("key") != "service.name"]) + [attribute("service.name", "harbor")]
+                                                if item.get("key") not in {"service.name", "agent.insight.framework"}]) + [
+        attribute("service.name", "harbor"), attribute("agent.insight.framework", "xiaoo"),
+    ]
     for span in spans:
         span["traceId"] = trace_id
         span["spanId"] = span_id(span["spanId"])

@@ -15,7 +15,8 @@ import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { projectJiuwenTeam } from '../adapters/jiuwen-otlp';
+import { normalizeJiuwenTrajectorySpan, projectJiuwenTeam } from '../adapters/jiuwen-otlp';
+import { benchmarkTraceTokens, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision, type SummaryBasis } from './trace-revision';
 import { logTimingPolicy, logTraceLatencyMs } from './log-trace-timing';
@@ -90,10 +91,11 @@ function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string 
   logStructure?: readonly ObservationSpan[], focus?: string) {
   const logged = presentDeepSeekLogTrace(rows, logStructure) ?? presentConversationLogTrace(rows, logStructure, focus);
   if (logged) return logged;
-  const team = projectJiuwenTeam(jiuwenStructure?.spans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
+  const teamSpans = jiuwenStructure?.spans.map(normalizeJiuwenTrajectorySpan);
+  const team = projectJiuwenTeam(teamSpans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
   if (!team) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId), added: 0 };
   const visible = new Map(rows.map(span => [span.spanId, team.apply(span)]));
-  const context = new Map([...team.synthetic, ...(jiuwenStructure?.spans ?? []).map(span => team.apply(span))].map(span => [span.spanId, span]));
+  const context = new Map([...team.synthetic, ...(teamSpans ?? []).map(span => team.apply(span))].map(span => [span.spanId, span]));
   const include = (id: string | undefined) => {
     while (id && !visible.has(id)) {
       const span = context.get(id);
@@ -191,7 +193,7 @@ export function createObservation(
     ]);
     const mask = deleted.get(traceId) ?? new Set<string>();
     if (mask.has('')) throw observationError('TRACE_NOT_FOUND', 'not-found', '未找到该 Trace。');
-    const available = withoutDeletedSpans(indexed, mask);
+    const available = normalizeLegacyBenchmarkSpans(withoutDeletedSpans(indexed, mask)).map(normalizeJiuwenTrajectorySpan);
     const rawSummary = summarize(traceId, available, traceRevision(receiptIds, [...mask]));
     const { spans, rootSpanId, added } = presentTraceSpans(available, rawSummary.rootSpanId);
     const summary = { ...rawSummary, rootSpanId, spanCount: rawSummary.spanCount + added };
@@ -230,7 +232,9 @@ export function createObservation(
       { traceId, receiptIds, masked: [...mask], revision, limit: page.limit, after, focus: page.focus }),
     'TRACE_ANALYTICAL_UNAVAILABLE');
     const window = result.spans.slice(0, page.limit);
-    const rows = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
+    const stored = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
+    const benchmarkRows = normalizeLegacyBenchmarkSpans(stored);
+    const rows = benchmarkRows.map(normalizeJiuwenTrajectorySpan);
     const rawSummary = { ...summarize(traceId, rows, revision, !page.cursor && result.count <= window.length),
       ...(result.latencyMs !== undefined && { latencyMs: result.latencyMs }),
       ...(result.status && { status: result.status }), ...(result.root && { rootSpanId: result.root }),
@@ -241,7 +245,15 @@ export function createObservation(
       : undefined;
     const { spans, rootSpanId, added } = presentTraceSpans(rows, rawSummary.rootSpanId, result.jiuwenStructure, result.logStructure, page.focus);
     const summary = { ...rawSummary, rootSpanId, spanCount: result.count + added };
-    return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens: result.tokens,
+    let summaryTokens = result.tokens;
+    if (!page.cursor && benchmarkRows.some((span, i) => span !== stored[i])) {
+      const complete = nextSpanCursor
+        ? normalizeLegacyBenchmarkSpans(withoutDeletedSpans(await untilStored(() => analytical.query('observation.read-spans',
+          context, { traceIds: [traceId], receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE'), mask))
+        : rows;
+      summaryTokens = benchmarkTraceTokens(complete, rootSpanId);
+    }
+    return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens,
       indexing: batches.some(batch => batch.state === 'accepted'),
       interactions: { items: spans.map(span => ({ id: span.spanId, name: span.name })) } };
   }
@@ -310,7 +322,7 @@ export function createObservation(
     return { items: traceIds.flatMap(id => {
       const mask = deleted.get(id) ?? new Set<string>();
       if (mask.has('')) return [];
-      const spans = withoutDeletedSpans(byTrace.get(id) ?? [], mask);
+      const spans = normalizeLegacyBenchmarkSpans(withoutDeletedSpans(byTrace.get(id) ?? [], mask)).map(normalizeJiuwenTrajectorySpan);
       const trace = summarize(id, spans, traceRevision(groups.get(id)!, [...mask]));
       return [{ trace, spans }];
     }),

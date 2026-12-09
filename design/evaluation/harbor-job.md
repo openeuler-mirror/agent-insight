@@ -4,6 +4,7 @@
 
 ## 接口
 
+- OpenCode 和 xiaoO 的 OTLP 资源使用 `agent.insight.framework` 声明实际框架。`service.name` 继续标识执行器。观测模块在入库和读取历史详情时归一化 Span 类型与证据字段，保留 Trace ID、Span ID 和现有 Case 关联。
 - Web 沿用现有 `/v1` 数据集、目标、实验、取消和报告接口。Case 重跑沿用现有 Case retry 接口与幂等键，在原实验下生成只含该题的 Job。
 - 删除 Case 沿用 `DELETE /v1/projects/{projectId}/evaluation/experiments/{experimentId}/cases/{caseId}`，成功返回 `deleted` 和 `experimentDeleted`。事务中移除实验选题并结束该题后续评分，保留源数据集和已存证据。删除最后一题时，从报告和实验列表隐藏该实验。重复删除返回当前删除结果。
 - 整场实验重命名、删除、评论和人工评分沿用评测 REST。删除且仍等待设备确认的 Harbor 实验出现在现有取消列表，设备确认后移除该条目。Harbor 的评论和追加评估器修正分保存在实验记录中。列表和详情使用同一批结果和生效分汇总。

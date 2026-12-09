@@ -1,4 +1,5 @@
 import type { ObservationSpan } from '../api/observation';
+import { evaluationPublicText } from '../evaluation-public-text';
 
 export const traceKinds = ['agent', 'task', 'model', 'tool', 'skill', 'message', 'ras', 'span'] as const;
 export type TraceKind = typeof traceKinds[number];
@@ -46,7 +47,13 @@ export function spanText(...items: unknown[]): string | undefined {
 export function traceSpanName(span: ObservationSpan) {
   const fields = span.attributes;
   const kind = traceSpanKind(span);
-  if (kind === 'agent') return spanText(fields['agent.name'], fields['gen_ai.agent.name'], fields.agentName, span.name);
+  if (kind === 'agent') {
+    const name = spanText(fields['agent.name'], fields['gen_ai.agent.name'], fields.agentName, span.name);
+    return name && evaluationPublicText(name);
+  }
+  if (kind === 'model' && fields['service.name'] === 'harbor') {
+    return spanText(fields['gen_ai.request.model'], fields['gen_ai.response.model'], span.name);
+  }
   if (kind === 'tool') return spanText(fields['gen_ai.tool.name'], fields.toolName, span.name);
   if (kind === 'skill') {
     const name = spanText(fields['skill.name'], fields.skillName);
@@ -60,7 +67,8 @@ export function traceSpanName(span: ObservationSpan) {
     const firstLine = message?.split(/\r?\n/).map(line => line.trim()).find(Boolean);
     if (firstLine) return firstLine;
   }
-  return spanText(span.name);
+  const name = spanText(span.name);
+  return name && evaluationPublicText(name);
 }
 
 export function traceSpanFailed(span: ObservationSpan) {

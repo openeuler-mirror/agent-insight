@@ -1,4 +1,5 @@
 import type { ObservationSpan } from '../api/observation';
+import { evaluationPublicText } from '../evaluation-public-text';
 import { indexTraceSpans, spanText, traceDescendants, traceDurationMs, traceSpanKind, traceSpanName, traceSpanPayload,
   traceTimelineRange, traceUsage } from './trace-detail';
 
@@ -43,11 +44,12 @@ export function traceEventDetail(span: ObservationSpan) {
   const payload = traceSpanPayload(span);
   const status = eventStatus(fields);
   const error = fields['tool.error'] ?? fields.toolError ?? fields.error;
+  const reason = spanText(fields['exception.message'], fields['error.message'], fields['tool.error.message'], fields.errorMessage, error, record(error).message);
   return {
     kind,
     status,
     failure: eventFailure(status, fields['otel.status_code']),
-    reason: spanText(fields['exception.message'], fields['error.message'], fields['tool.error.message'], fields.errorMessage, error, record(error).message),
+    reason: reason && evaluationPublicText(reason),
     exitCode: toolExitCode(fields['tool.exit_code'] ?? fields.toolExitCode ?? fields.exitCode ?? fields['qoder.tool.exit_code']),
     input: structured((tool ? fields['gen_ai.tool.call.arguments'] ?? fields['tool.arguments'] : undefined) ??
       fields.trace_args ?? interaction.trace_args ?? payload.input),

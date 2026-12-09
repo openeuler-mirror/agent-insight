@@ -64,7 +64,11 @@ export function normalizeCollectorOtlpAttributes(name: string, declared: string 
   const native = typeof service === 'string' ? nativeServices.get(service.toLowerCase()) : undefined;
   const framework = declared ?? native;
   if (!framework || (collector !== framework && native !== framework)) return;
+  normalizeCollectorSpanFields(name, framework, resource, reported, values);
+}
 
+export function normalizeCollectorSpanFields(name: string, framework: string, resource: Attributes, reported: Attributes,
+  values: Record<string, ObservationValue>) {
   values['agent_insight.framework'] = framework;
   const kind = values['agent.insight.kind'] ?? values['agent.insight.span.kind'] ?? values['agent.insight.trace_type'] ??
     values['openinference.span.kind'] ?? values['gen_ai.span.kind'];
@@ -78,6 +82,9 @@ export function normalizeCollectorOtlpAttributes(name: string, declared: string 
     if (name === 'openclaw.tool.execution') values['gen_ai.operation.name'] ??= 'execute_tool';
   }
   applyAliases(values, collectorAliases);
+  if (framework === 'xiaoo' && values['gen_ai.operation.name'] === 'invoke_agent') {
+    applyAliases(values, { 'agent.name': ['witty.agent.name'] });
+  }
   if (framework === 'jiuwen') applyAliases(values, { 'gen_ai.conversation.id': ['agentteam.session.id'] });
   if (framework === 'llamaindex') normalizeLlamaIndexOtlpSpan(name, values, reported['gen_ai.operation.name']);
   const session = values['session.id'] ?? resource['session.id'];
