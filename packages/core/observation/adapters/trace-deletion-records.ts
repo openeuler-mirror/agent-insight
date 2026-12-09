@@ -20,9 +20,19 @@ const trace = (input: TraceKey) => [input.projectId, input.traceId];
 const position = (input: Position) => [...trace(input), input.spanId];
 const reserve = sql<'write', TraceIds, never>('write', 'observation.deletion.guard-create',
   `INSERT INTO observation_trace_mutation_guards(project_id,trace_id)
-     SELECT $1, value FROM unnest($2::varchar[]) value ORDER BY value ON CONFLICT DO NOTHING`, traces);
+     SELECT $1, value FROM unnest($2::varchar[]) value ORDER BY value ON CONFLICT DO NOTHING`, traces, {
+    sql: `INSERT INTO observation_trace_mutation_guards(project_id,trace_id) SELECT $1, value
+      FROM unnest($2::varchar[]) value
+      ORDER BY value
+      ON DUPLICATE KEY UPDATE trace_id=observation_trace_mutation_guards.trace_id`
+  });
 const lock = sql<'lock', TraceIds, never>('lock', 'observation.deletion.guard',
-  'SELECT trace_id FROM observation_trace_mutation_guards WHERE project_id=$1 AND trace_id=ANY($2::varchar[]) ORDER BY trace_id', traces);
+  'SELECT trace_id FROM observation_trace_mutation_guards WHERE project_id=$1 AND trace_id=ANY($2::varchar[]) ORDER BY trace_id', traces, {
+    sql: `SELECT g.trace_id FROM JSON_TABLE($2,'$[*]' COLUMNS(id VARCHAR(32) PATH '$')) ids
+      STRAIGHT_JOIN observation_trace_mutation_guards g FORCE INDEX (PRIMARY)
+        ON g.project_id=$1 AND g.trace_id=ids.id COLLATE utf8mb4_nopad_bin
+      ORDER BY g.trace_id`,
+  });
 const owners = sql<'read', TraceIds, { trace_id: string; principal_id: string; state: string }>('read', 'observation.deletion.owner',
   `SELECT DISTINCT t.trace_id,b.principal_id,b.state FROM observation_trace_batches t
     JOIN observation_batches b ON b.receipt_id=t.receipt_id WHERE t.project_id=$1 AND t.trace_id=ANY($2::varchar[])`, traces);

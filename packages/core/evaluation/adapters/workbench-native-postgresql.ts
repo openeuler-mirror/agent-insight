@@ -47,10 +47,10 @@ const experimentList = statement<'read', Owner & { name: string; version: number
   key => [...ownedValues(key), key.name, String(key.version)]);
 const insertExperiment = statement<'write', StoredExperiment, never>('write', 'workbench.create-experiment',
   'INSERT INTO ' + experiments + '(project_id,workspace_id,owner_id,experiment_id,body_json,due_at) VALUES($1,$2,$3,$4,$5,$6)',
-  key => [...keyValues(key), JSON.stringify(key.experiment), nextWorkbenchWork(key.experiment)]);
+  key => [...keyValues(key), JSON.stringify(key.experiment), nextWorkbenchWork(key.experiment)], { utcParams: [6] });
 const saveExperiment = statement<'write', StoredExperiment, never>('write', 'workbench.update-experiment',
   'UPDATE ' + experiments + ' SET body_json=$5,due_at=$6 WHERE ' + owned + ' AND experiment_id=$4',
-  key => [...keyValues(key), JSON.stringify(key.experiment), nextWorkbenchWork(key.experiment)]);
+  key => [...keyValues(key), JSON.stringify(key.experiment), nextWorkbenchWork(key.experiment)], { utcParams: [6] });
 const readOp = statement<'read', StoredOp, { request_digest: string; response_json: string }>('read', 'workbench.operation',
   'SELECT request_digest,response_json FROM ' + operations + ' WHERE ' + owned + ' AND operation_key=$4', opValues);
 const insertOp = statement<'write', StoredOp & { result: unknown }, never>('write', 'workbench.reserve-operation',
@@ -74,7 +74,7 @@ const renewClaim = statement<'write', Key & { token: string }, never>('write', '
 const finishClaim = statement<'write', StoredExperiment & { token: string }, never>('write', 'workbench.finish-claim',
   'UPDATE ' + experiments + ' SET body_json=$5,due_at=$6,worker_token=NULL,worker_until=NULL WHERE ' + owned +
   ' AND experiment_id=$4 AND worker_token=$7',
-  key => [...keyValues(key), JSON.stringify(key.experiment), nextWorkbenchWork(key.experiment), key.token]);
+  key => [...keyValues(key), JSON.stringify(key.experiment), nextWorkbenchWork(key.experiment), key.token], { utcParams: [6] });
 
 function parsed<T>(row?: Row): T {
   if (!row) throw missing();

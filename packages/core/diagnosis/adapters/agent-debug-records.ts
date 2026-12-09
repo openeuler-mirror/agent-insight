@@ -103,11 +103,16 @@ const saveDocument = statement<'write', Key & { subjectId: string; body: unknown
   'INSERT INTO diagnosis_native_documents(project_id,workspace_id,owner_id,kind,record_id,subject_id,payload_json)' +
   ' VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(project_id,workspace_id,owner_id,kind,record_id)' +
   ' DO UPDATE SET payload_json=EXCLUDED.payload_json,subject_id=EXCLUDED.subject_id WHERE $8::boolean',
-  s => [...keyed(s), s.subjectId, JSON.stringify(s.body), s.replace]);
+  s => [...keyed(s), s.subjectId, JSON.stringify(s.body), s.replace], {
+    sql: `INSERT INTO diagnosis_native_documents(project_id,workspace_id,owner_id,kind,record_id,subject_id,payload_json) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    onDuplicate: `UPDATE diagnosis_native_documents
+      SET payload_json=$7,subject_id=$6
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind=$4 AND record_id=$5 AND $8`
+  });
 const history = statement<'read', Scope & { subjectId?: string; cursor?: DocumentRow }, DocumentRow>('read', 'native-debug.history',
   'SELECT * FROM diagnosis_native_documents WHERE ' + owned + ' AND ($5::text IS NULL OR subject_id=$5)' +
   ' AND ($6::timestamptz IS NULL OR (created_at,record_id)<($6,$7)) ORDER BY created_at DESC,record_id DESC LIMIT 21',
-  s => [...scopeValues(s), s.subjectId ?? null, s.cursor?.created_at ?? null, s.cursor?.record_id ?? null]);
+  s => [...scopeValues(s), s.subjectId ?? null, s.cursor?.created_at ?? null, s.cursor?.record_id ?? null], { utcParams: [6] });
 const deleteDocument = statement<'write', Key, never>('write', 'native-debug.delete-document',
   'DELETE FROM diagnosis_native_documents WHERE ' + owned + ' AND record_id=$5', keyed);
 

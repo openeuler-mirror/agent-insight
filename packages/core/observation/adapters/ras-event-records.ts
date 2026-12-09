@@ -22,7 +22,7 @@ const record = stmt<'read', EventKey, StoredRow>('read', 'observation.ras.read-d
 const insert = stmt<'write', EventKey & { principalId: string; row: RasEvent; fingerprint: string }, never>('write', 'observation.ras.insert',
   `INSERT INTO observation_ras_events (project_id,workspace_id,task_id,delivery_id,principal_id,event_at,fingerprint,event_json)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-  input => [...parts(input),input.taskId,input.deliveryId,input.principalId,input.row.ts,input.fingerprint,JSON.stringify(input.row)]);
+  input => [...parts(input),input.taskId,input.deliveryId,input.principalId,input.row.ts,input.fingerprint,JSON.stringify(input.row)], { utcParams: [6] });
 const list = stmt<'read', Query, StoredRow>('read', 'observation.ras.list',
   `SELECT event_json,fingerprint FROM observation_ras_events WHERE ${where}
     AND ($3::varchar IS NULL OR principal_id=$3) AND ($4 OR task_id=ANY($5::varchar[]))

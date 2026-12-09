@@ -102,7 +102,7 @@ const insertExperiment = statement<'write', OwnerScope & ExperimentWrite, ViewRo
     input.key, input.requestDigest, input.createdAt, input.plan.cases.length,
     input.plan.mode !== 'score_only' ? input.plan.executionTarget : null,
     input.plan.mode !== 'score_only' ? input.plan.runtimeVersion : null,
-  ],
+  ], { utcParams: [10] },
 );
 const findCreated = statement<'read', OperationKey, ViewRow & { request_digest: string }>(
   'read', 'evaluation.find-experiment-create', `SELECT ${viewColumns}, request_digest
@@ -152,7 +152,20 @@ const listBaselineCandidates = statement<'read', OwnedExperiment & {
       AND view_plan_json::json->'dataset'->>'digest' IS NOT DISTINCT FROM $9
     ORDER BY created_at DESC, experiment_id DESC LIMIT 200`,
   input => [...experimentValues(input), input.plan.mode, input.totalCases,
-    input.plan.dataset?.id ?? null, input.plan.dataset?.revision ?? null, input.plan.dataset?.digest ?? null],
+    input.plan.dataset?.id ?? null, input.plan.dataset?.revision ?? null, input.plan.dataset?.digest ?? null], {
+    sql: `WITH current_experiment AS ( SELECT created_at AS cutoff
+      FROM evaluation_experiments
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND experiment_id=$4 AND deleted_at IS NULL ) SELECT experiment_id, name, view_plan_json, created_at, state, total_cases, CASE WHEN $5='score_only' THEN NULL ELSE ( SELECT JSON_ARRAYAGG(item.id
+      ORDER BY item.idx)
+      FROM JSON_TABLE(e.plan_json,'$.cases[*]' COLUMNS(idx FOR ORDINALITY,id VARCHAR(512) PATH '$.id')) item ) END AS case_ids
+      FROM evaluation_experiments e
+      CROSS JOIN current_experiment
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND deleted_at IS NULL AND state='completed' AND (created_at<cutoff OR (created_at=cutoff AND experiment_id<=$4)) AND view_plan_json::json->>'mode'=$5 AND total_cases=$6 AND view_plan_json::json->'dataset'->>'id' IS NOT DISTINCT
+      FROM $7 AND view_plan_json::json->'dataset'->>'revision' IS NOT DISTINCT
+      FROM $8 AND view_plan_json::json->'dataset'->>'digest' IS NOT DISTINCT
+      FROM $9
+      ORDER BY created_at DESC, experiment_id DESC LIMIT 200`
+  },
 );
 const listBaselineScores = statement<'read', OwnerScope & { ids: string[] }, BaselineScoreRow>(
   'read', 'evaluation.experiment-baseline-scores',
@@ -162,7 +175,12 @@ const listBaselineScores = statement<'read', OwnerScope & { ids: string[] }, Bas
       CROSS JOIN jsonb_array_elements(e.results_json::jsonb) AS r(result)
     WHERE ${owner} AND deleted_at IS NULL AND state='completed' AND experiment_id=ANY($4::varchar[])
       AND result->>'status'='scored'`,
-  input => [...ownerValues(input), input.ids],
+  input => [...ownerValues(input), input.ids], {
+    sql: `SELECT experiment_id, result->>'caseId' AS case_id, result->'evaluator'->>'key' AS evaluator_key, result->'evaluator'->>'version' AS evaluator_version, (result->>'score')::double precision AS score
+      FROM evaluation_experiments e
+      CROSS JOIN JSON_TABLE(e.results_json,'$[*]' COLUMNS(result JSON PATH '$')) AS r
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND deleted_at IS NULL AND state='completed' AND experiment_id=ANY($4::varchar[]) AND result->>'status'='scored'`
+  },
 );
 const renameExperiment = statement<'write', OwnedExperiment & { name: string }, ViewRow>(
   'write', 'evaluation.rename-experiment', `UPDATE evaluation_experiments SET name=$5 WHERE ${owned} RETURNING ${viewColumns}`,
@@ -376,7 +394,7 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
         const experiment = view(row);
         const agentName = experiment.plan.mode === 'device_execute_then_score' ? experiment.plan.deviceSelection.agent
           : row.target_agent || (experiment.plan.mode === 'execute_then_score' ? experiment.plan.executionTarget : undefined);
-        const watchMode = experiment.plan.mode === 'score_only' && experiment.plan.watch !== undefined && row.watch_mode;
+        const watchMode = experiment.plan.mode === 'score_only' && experiment.plan.watch !== undefined && Boolean(row.watch_mode);
         const listSummary = summarizeExperimentList(row.state, row.total_cases, results, result =>
           scores.get(managedExperimentResultId(row.experiment_id, result)));
         return { ...experiment, listSummary: { ...listSummary, watchMode, ...(agentName && { agentName }) } };

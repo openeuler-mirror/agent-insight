@@ -9,6 +9,7 @@
     "observation:start": "tsx apps/server/src/bootstrap/http.ts"
   },
   "dependencies": {
+    "mariadb": "3.5.2",
     "pdfjs-dist": "5.4.624",
     "pg": "8.22.0",
     "protobufjs": "8.8.1",

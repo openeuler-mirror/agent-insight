@@ -113,11 +113,11 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
     const engine = process.env.OBS_TEST_TRANSACTIONAL || 'postgresql';
     const sqlite = engine === 'sqlite';
     const gauss = engine === 'opengauss';
-    assert.ok(sqlite || gauss || engine === 'postgresql');
+    assert.ok(sqlite || gauss || engine === 'mariadb' || engine === 'postgresql');
     if (gauss) assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
     const stack = 'ordinary-watch-st-' + randomUUID().slice(0, 12);
     const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f',
-      'deploy/compose/observation-acceptance.yaml', ...engine === 'postgresql' ? ['--profile', 'postgresql'] : [], ...args], {
+      'deploy/compose/observation-acceptance.yaml', ...['postgresql', 'mariadb'].includes(engine) ? ['--profile', engine] : [], ...args], {
       cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' }, encoding: 'utf8', timeout: 75_000,
     }).trim();
     const cleanups = [];
@@ -137,6 +137,7 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
     const env = {
       PATH: process.env.PATH, LANG: 'en_US.UTF-8',
       ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') }
+        : engine === 'mariadb' ? { MARIADB_URL: 'mariadb://obs_test:AcceptanceOnly9-@' + compose('port', engine, '3306') + '/observation?sslmode=disable' }
         : gauss ? { OPENGAUSS_URL: 'postgresql://obs_test:AcceptanceOnly9-@' + compose('port', engine, '5432') + '/observation' }
           : { POSTGRESQL_URL: 'postgresql://omm@' + compose('port', engine, '5432') + '/postgres' }),
       OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123'), OBS_CLICKHOUSE_DATABASE: 'default',

@@ -74,7 +74,10 @@ const reserveOperation = statement<'write', Reservation, never>(
   'write', 'evaluation.reserve-dataset-operation', `INSERT INTO evaluation_dataset_operations
     (project_id, workspace_id, owner_id, operation_key, request_digest, dataset_id, revision)
     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-  input => [...operationValues(input), input.requestDigest, input.id, input.revision],
+  input => [...operationValues(input), input.requestDigest, input.id, input.revision], {
+    sql: `INSERT INTO evaluation_dataset_operation_keys(project_id,workspace_id,owner_id,operation_key) VALUES ($1,$2,$3,$4)`,
+    deferOriginal: true
+  },
 );
 const getOperation = statement<'read', OperationKey, OperationRow>(
   'read', 'evaluation.get-dataset-operation', `SELECT request_digest, dataset_id, revision::varchar AS revision
@@ -85,7 +88,7 @@ const getOperation = statement<'read', OperationKey, OperationRow>(
 const insertHead = statement<'write', DatasetKey & { timestamp: string; source?: 'trace' }, never>(
   'write', 'evaluation.insert-dataset-head', `INSERT INTO evaluation_datasets
     (project_id, workspace_id, owner_id, dataset_id, revision, created_at, generation_source) VALUES ($1,$2,$3,$4,1,$5,$6)`,
-  input => [...datasetValues(input), input.timestamp, input.source ?? 'manual'],
+  input => [...datasetValues(input), input.timestamp, input.source ?? 'manual'], { utcParams: [5] },
 );
 const updateHead = statement<'write', RevisionKey & { expectedRevision: string; generationSource?: 'manual' | 'trace' }, never>(
   'write', 'evaluation.update-dataset-head', `UPDATE evaluation_datasets SET revision=$5
@@ -109,7 +112,7 @@ const insertRevision = statement<'write', RevisionKey & DatasetWrite, never>(
       data.targetSkill || null, JSON.stringify(data.tags), data.datasetKind, data.cases.length,
       JSON.stringify(data.fields), JSON.stringify(data.cases), input.timestamp,
     ];
-  },
+  }, { utcParams: [16] },
 );
 
 type StoredDraft = DatasetDraftSnapshot & { digest: string };

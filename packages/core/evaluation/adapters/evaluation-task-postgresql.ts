@@ -70,7 +70,11 @@ const appendView = statement<'write', Lease & { event: unknown; limit: number },
   `UPDATE evaluation_task_jobs SET view_json=(view_json::jsonb || jsonb_build_array(
     $5::jsonb || jsonb_build_object('sequence', jsonb_array_length(view_json::jsonb)+1)))::text
     WHERE ${leased} AND jsonb_array_length(view_json::jsonb)<$6`,
-  q => [...leaseValues(q), JSON.stringify(q.event), q.limit]);
+  q => [...leaseValues(q), JSON.stringify(q.event), q.limit], {
+    sql: `UPDATE evaluation_task_jobs
+      SET view_json=JSON_ARRAY_APPEND(view_json,'$',JSON_SET(JSON_EXTRACT($5,'$'),'$.sequence',JSON_LENGTH(view_json)+1))
+      WHERE project_id=$1 AND workspace_id=$2 AND job_id=$3 AND lease_token=$4 AND state='running' AND lease_until>clock_timestamp() AND jsonb_array_length(view_json::jsonb)<$6`
+  });
 const finish = statement<'write', Lease & { outcome: { result: unknown } | { error: ApiError } }, never>('write', 'evaluation.task-finish',
   `UPDATE evaluation_task_jobs SET state=$5,result_json=$6,error_json=$7,lease_token=NULL,lease_until=NULL WHERE ${leased}`,
   q => [...leaseValues(q), 'error' in q.outcome ? 'failed' : 'succeeded',

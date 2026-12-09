@@ -59,13 +59,13 @@ async function start(t, env) {
 
 test('dataset versions, retries and scope stay consistent across two platform instances', { timeout: 160_000 }, async t => {
   const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
-  assert.ok(['postgresql', 'opengauss', 'sqlite'].includes(engine));
+  assert.ok(['postgresql', 'opengauss', 'mariadb', 'sqlite'].includes(engine));
   if (engine === 'opengauss') assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
   const project = 'datasets-st-' + randomUUID().slice(0, 12);
   const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
   function compose(...args) {
     return execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
-      ...engine === 'postgresql' ? ['--profile', 'postgresql'] : [], ...args],
+      ...['postgresql', 'mariadb'].includes(engine) ? ['--profile', engine] : [], ...args],
       { cwd: root, env: composeEnv, encoding: 'utf-8', timeout: 90_000 });
   }
   t.after(() => compose('down', '-v', '--timeout', '3'));
@@ -73,12 +73,13 @@ test('dataset versions, retries and scope stay consistent across two platform in
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const sqlService = engine === 'sqlite' ? [] : [engine];
   compose('up', '-d', '--wait', '--wait-timeout', '75', ...sqlService, 'clickhouse');
-  const database = engine === 'sqlite' ? undefined : compose('port', engine, '5432').trim();
+  const database = engine === 'sqlite' ? undefined : compose('port', engine, engine === 'mariadb' ? '3306' : '5432').trim();
   const analytical = compose('port', 'clickhouse', '8123').trim();
   const token = randomUUID();
   const env = {
     ...process.env,
     POSTGRESQL_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : '',
+    MARIADB_URL: engine === 'mariadb' ? 'mariadb://obs_test:AcceptanceOnly9-@' + database + '/observation?sslmode=disable' : '',
     OPENGAUSS_URL: engine === 'opengauss' ? 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation' : '',
     OBS_DATABASE_URL: '', OBS_TRANSACTIONAL_ADAPTER: '',
     SQLITE_PATH: join(temporary, 'platform.sqlite3'),

@@ -28,11 +28,11 @@ const insert = sql<'write', BySession & { record: GeneratorRecord; key?: string 
   'write', 'optimization.insert-generator', `INSERT INTO optimization_generator_sessions
    (project_id, workspace_id, owner_id, session_id, operation_key, original_title, title, updated_at, content_json)
    VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8)`,
-  input => [...sessionValues(input), input.key ?? null, input.record.title, input.record.updatedAt, JSON.stringify(input.record)],
+  input => [...sessionValues(input), input.key ?? null, input.record.title, input.record.updatedAt, JSON.stringify(input.record)], { utcParams: [7] },
 );
 const save = sql<'write', BySession & { record: GeneratorRecord }, never>('write', 'optimization.save-generator',
   'UPDATE optimization_generator_sessions SET title=$5, updated_at=$6, content_json=$7 WHERE ' + owner + ' AND session_id=$4',
-  input => [...sessionValues(input), input.record.title, input.record.updatedAt, JSON.stringify(input.record)],
+  input => [...sessionValues(input), input.record.title, input.record.updatedAt, JSON.stringify(input.record)], { utcParams: [6] },
 );
 const remove = sql<'write', BySession, never>('write', 'optimization.remove-generator',
   "UPDATE optimization_generator_sessions SET deleted_at=CURRENT_TIMESTAMP, content_json='{}' WHERE " + owner + ' AND session_id=$4', sessionValues);

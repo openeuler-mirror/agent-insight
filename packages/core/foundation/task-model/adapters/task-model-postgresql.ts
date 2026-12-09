@@ -24,7 +24,11 @@ const addSession = statement<'write', Scope & { draft: SessionDraft }, never>('w
   input => [...values(input), JSON.stringify(input.draft)]);
 const callCount = statement<'read', Scope, { count: number; active: number }>('read', 'task-model.calls.count',
   'SELECT count(*)::integer AS count, count(*) FILTER (WHERE ended_at IS NULL AND lease_until>clock_timestamp())::integer AS active ' +
-  'FROM platform_task_model_calls WHERE ' + owns, values);
+  'FROM platform_task_model_calls WHERE ' + owns, values, {
+    sql: `SELECT count(*)::integer AS count, COUNT(IF(ended_at IS NULL AND lease_until>CURRENT_TIMESTAMP(6),1,NULL)) AS active
+      FROM platform_task_model_calls
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND task_id=$4`
+  });
 const addCall = statement<'write', Call & { input: string }, never>('write', 'task-model.call.reserve',
   `INSERT INTO platform_task_model_calls(project_id,workspace_id,owner_id,task_id,call_id,input_text,lease_until)
     VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '150 seconds')`,

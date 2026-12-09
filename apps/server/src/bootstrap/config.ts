@@ -24,16 +24,19 @@ export function databaseConfig(env: NodeJS.ProcessEnv = process.env) {
 
   const postgres = env.POSTGRESQL_URL;
   const gauss = env.OPENGAUSS_URL;
+  const maria = env.MARIADB_URL;
   const configured = env.OBS_TRANSACTIONAL_ADAPTER;
   if (postgres && gauss) throw new Error('POSTGRESQL_URL and OPENGAUSS_URL conflict');
-  if (configured && !['sqlite', 'postgresql', 'opengauss'].includes(configured)) {
+  if (maria && (postgres || gauss || (env.OBS_DATABASE_URL && env.OBS_DATABASE_URL !== maria))) throw new Error('Transaction database configuration conflict');
+  if (configured && !['sqlite', 'postgresql', 'opengauss', 'mariadb'].includes(configured)) {
     throw new Error('Invalid OBS_TRANSACTIONAL_ADAPTER');
   }
-  const external = gauss || postgres || env.OBS_DATABASE_URL;
-  const adapter = gauss || (!postgres && configured === 'opengauss') ? 'opengauss' : 'postgresql';
+  const external = maria || gauss || postgres || env.OBS_DATABASE_URL;
+  const explicitAdapter = maria ? 'mariadb' : gauss ? 'opengauss' : postgres ? 'postgresql' : undefined;
+  const adapter = explicitAdapter ?? (configured === 'mariadb' || configured === 'opengauss' ? configured : 'postgresql');
   if (configured && external && configured !== adapter) throw new Error('Transaction database configuration conflict');
   if (!external && configured && configured !== 'sqlite') throw new Error('External transaction database URL is required');
-  const transactional = external ? { adapter: adapter as 'postgresql' | 'opengauss', connectionString: external }
+  const transactional = external ? { adapter: adapter as 'postgresql' | 'opengauss' | 'mariadb', connectionString: external }
     : { adapter: 'sqlite' as const, filename: env.SQLITE_PATH || 'data/platform.sqlite3' };
   return { transactional, clickhouseUrl, clickhouseDatabase,
     clickhouseCredentials: user ? { user, password: password ?? '' } : undefined };

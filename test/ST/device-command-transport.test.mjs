@@ -11,7 +11,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 
 const root = new URL('../../', import.meta.url);
-const sqlite = process.env.OBS_TEST_TRANSACTIONAL === 'sqlite';
+const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
+const sqlite = engine === 'sqlite';
 const base = '/v1/projects/default';
 const faults = '/v1/platform/fault-injection';
 const experiments = base + '/evaluation/experiments';
@@ -132,7 +133,7 @@ test('both device command kinds share one WebSocket across replicas and reject s
   const cleanups = [];
   function compose(...args) {
     return execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
-      '--profile', 'postgresql', ...args], { cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' },
+      '--profile', engine, ...args], { cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' },
       encoding: 'utf8', timeout: 75_000 });
   }
   t.after(async () => {
@@ -145,12 +146,13 @@ test('both device command kinds share one WebSocket across replicas and reject s
   });
   await mkdir(join(distribution, 'skills', fault), { recursive: true });
   await writeFile(join(distribution, 'skills', fault, 'SKILL.md'), '# Synthetic transport fixture\n');
-  compose('up', '-d', '--wait', '--wait-timeout', '50', ...(sqlite ? [] : ['postgresql']), 'clickhouse');
+  compose('up', '-d', '--wait', '--wait-timeout', '50', ...(sqlite ? [] : [engine]), 'clickhouse');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|SYSTEMROOT)$/.test(key)));
   const admin = 'transport-owner';
   const other = 'other-transport-owner';
   const password = randomUUID();
   Object.assign(env, { ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') } :
+    engine === 'mariadb' ? { MARIADB_URL: 'mariadb://obs_test:AcceptanceOnly9-@' + compose('port', engine, '3306').trim() + '/observation?sslmode=disable' } :
     { POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres' }),
     CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(), OBS_ARTIFACT_DIRECTORY: artifacts,
     OBS_TOKEN: randomUUID(), OBS_HOST: '127.0.0.1', OBS_WORK_FALLBACK_MS: String(fallbackMs),

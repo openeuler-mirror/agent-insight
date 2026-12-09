@@ -1,3 +1,5 @@
+import { createMariaRunner } from '../adapters/transactional/mariadb/session';
+import { migrateMaria } from '../adapters/transactional/mariadb/database';
 import { resolve } from 'node:path';
 import type { WorkspaceContext } from '../../common/context/call-context';
 import { createClickHouseHttp, createClickHouseReadiness } from '../adapters/analytical/clickhouse/http';
@@ -20,7 +22,7 @@ const schemaDirectory = resolve(__dirname, '../schema');
 
 type TransactionalDatabase =
   | { readonly adapter: 'sqlite'; readonly filename: string }
-  | { readonly adapter: 'postgresql' | 'opengauss'; readonly connectionString: string };
+  | { readonly adapter: 'postgresql' | 'opengauss' | 'mariadb'; readonly connectionString: string };
 
 type DatabaseConfig = ({ readonly transactional: TransactionalDatabase } | { readonly databaseUrl: string }) & {
   readonly clickhouseUrl: string;
@@ -43,7 +45,7 @@ function transactionDatabase(config: DatabaseConfig, requested?: string): Transa
 }
 
 function plans(adapter: TransactionalDatabase['adapter']) {
-  const dialect = adapter === 'sqlite' ? 'sqlite' : 'opengauss';
+  const dialect = adapter === 'postgresql' ? 'opengauss' : adapter;
   return {
     transactional: readSchemaPlan(resolve(schemaDirectory, 'transactional', dialect, 'upgrades')),
     analytical: readSchemaPlan(resolve(schemaDirectory, 'analytical/clickhouse/upgrades')),
@@ -53,7 +55,7 @@ function plans(adapter: TransactionalDatabase['adapter']) {
 type TransactionConfig = { database: TransactionalDatabase; schema: readonly SchemaMigration[] };
 
 function postgres({ database, schema }: TransactionConfig) {
-  if (database.adapter === 'sqlite') throw new Error('Expected an external transaction database');
+  if (database.adapter !== 'postgresql' && database.adapter !== 'opengauss') throw new Error('Expected a PostgreSQL protocol database');
   const { connectionString } = database;
   const runner = createPostgresWireRunner<WorkspaceContext>(connectionString, schema,
     database.adapter === 'opengauss' ? openGaussStatement : undefined);
@@ -69,6 +71,10 @@ function postgres({ database, schema }: TransactionConfig) {
 
 const providers = {
   transactional: {
+    mariadb({ database, schema }: TransactionConfig) {
+      if (database.adapter !== 'mariadb') throw new Error('Expected a MariaDB database');
+      return createMariaRunner<WorkspaceContext>(database.connectionString, schema);
+    },
     postgresql: postgres,
     opengauss: postgres,
     sqlite({ database, schema }: TransactionConfig) {
@@ -135,6 +141,9 @@ export async function migratePlatformStorage(config: DatabaseConfig, adapters: P
   });
   if (database.adapter === 'sqlite') {
     await migrateSqlite(database.filename, schema.transactional);
+    await migrateAnalytics();
+  } else if (database.adapter === 'mariadb') {
+    await migrateMaria(database.connectionString, schema.transactional);
     await migrateAnalytics();
   } else {
     await migratePostgres(database.connectionString, schema.transactional, migrateAnalytics,

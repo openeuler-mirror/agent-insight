@@ -103,7 +103,7 @@ const createSkill = sql<'write', SkillKey & { id: string; description: string; c
   'write', 'optimization.create-skill', `INSERT INTO optimization_skills
     (project_id, workspace_id, owner_id, name, skill_id, description, category, origin, enabled, active_version, latest_version, created_at, updated_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,1,$10,$10)`,
-  input => [...skillValues(input), input.id, input.description, input.category, input.origin, input.origin === 'uploaded', input.timestamp],
+  input => [...skillValues(input), input.id, input.description, input.category, input.origin, input.origin === 'uploaded', input.timestamp], { utcParams: [10] },
 );
 type InsertVersion = VersionKey & {
   files: SkillFiles; changeLog?: string; status: 'not_required' | 'pending'; timestamp: string;
@@ -111,17 +111,17 @@ type InsertVersion = VersionKey & {
 const insertVersion = sql<'write', InsertVersion, never>(
   'write', 'optimization.insert-skill-version', `INSERT INTO optimization_skill_versions
     (skill_id, version, content_digest, files_json, change_log, verification_status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-  input => [...versionValues(input), filesDigest(input.files), JSON.stringify(input.files), input.changeLog ?? null, input.status, input.timestamp],
+  input => [...versionValues(input), filesDigest(input.files), JSON.stringify(input.files), input.changeLog ?? null, input.status, input.timestamp], { utcParams: [7] },
 );
 const updateHead = sql<'write', { id: string; timestamp: string; active: number; latest: number; description: string; category: string }, never>(
   'write', 'optimization.update-skill-head', `UPDATE optimization_skills
     SET active_version=$2, latest_version=$3, description=$4, category=$5, updated_at=$6 WHERE skill_id=$1`,
-  input => [input.id, input.active, input.latest, input.description, input.category, input.timestamp],
+  input => [input.id, input.active, input.latest, input.description, input.category, input.timestamp], { utcParams: [6] },
 );
 const setEnabled = sql<'write', { id: string; enabled: boolean; timestamp: string }, never>(
   'write', 'optimization.set-skill-enabled',
   'UPDATE optimization_skills SET enabled=$2, updated_at=$3 WHERE skill_id=$1',
-  input => [input.id, input.enabled, input.timestamp],
+  input => [input.id, input.enabled, input.timestamp], { utcParams: [3] },
 );
 const deleteSkill = sql<'write', { id: string }, never>(
   'write', 'optimization.delete-skill', 'DELETE FROM optimization_skills WHERE skill_id=$1', input => [input.id],
@@ -132,7 +132,7 @@ const deleteVersion = sql<'write', VersionKey, never>(
 const verifyVersion = sql<'write', VersionKey & { status: ExternalVerificationResult; timestamp: string; operator: string; note?: string }, VersionRow>(
   'write', 'optimization.verify-skill-version', `UPDATE optimization_skill_versions SET verification_status=$3, verified_at=$4,
     verified_by=$5, verification_note=$6 WHERE skill_id=$1 AND version=$2 RETURNING ` + versionColumns,
-  input => [...versionValues(input), input.status, input.timestamp, input.operator, input.note?.trim() || null],
+  input => [...versionValues(input), input.status, input.timestamp, input.operator, input.note?.trim() || null], { utcParams: [4] },
 );
 const saveFlow = sql<'write', VersionKey & { flow: SkillFlow }, never>(
   'write', 'optimization.save-skill-flow', 'UPDATE optimization_skill_versions SET flow_json=$3 WHERE skill_id=$1 AND version=$2',

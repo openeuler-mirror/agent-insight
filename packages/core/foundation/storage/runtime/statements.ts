@@ -1,7 +1,15 @@
 import type { Statement } from '../interfaces/transactional/session';
 
 type Kind = 'read' | 'lock' | 'write';
+interface MariaStatement {
+  sql?: string;
+  /** One-based parameters bound to UTC DATETIME columns. Text fields retain their original spelling. */
+  utcParams?: readonly number[];
+  deferOriginal?: boolean;
+  onDuplicate?: string;
+}
 interface SqlBinding {
+  maria?: MariaStatement;
   sql: string;
   params(input: unknown): unknown[];
 }
@@ -9,10 +17,10 @@ interface SqlBinding {
 const bindings = new WeakMap<object, SqlBinding>();
 
 export function defineStatement<K extends Kind, Input, Row>(
-  kind: K, name: string, sql: string, params: (input: Input) => unknown[],
+  kind: K, name: string, sql: string, params: (input: Input) => unknown[], maria?: MariaStatement,
 ): Statement<K, Input, Row> {
   const statement = Object.freeze({ kind, name });
-  bindings.set(statement, { sql, params: value => params(value as Input) });
+  bindings.set(statement, { sql, maria, params: value => params(value as Input) });
   return statement as Statement<K, Input, Row>;
 }
 

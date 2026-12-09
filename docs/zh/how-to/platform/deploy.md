@@ -11,9 +11,12 @@
 | SQLite | `SQLITE_PATH` | 留空时在部署数据目录创建 `platform.sqlite3` |
 | PostgreSQL | `POSTGRESQL_URL` | 填现有目标库的连接串，例如 `postgresql://platform@example.invalid:5432/agent_insight` |
 | openGauss | `OPENGAUSS_URL` | 填兼容 PostgreSQL 协议的目标库连接串，例如 `postgresql://platform@example.invalid:5432/agent_insight` |
+| MariaDB 11.4+ | `MARIADB_URL` | 使用已创建的独立库，例如 `mariadb://platform:example@example.invalid:3306/agent_insight?sslmode=verify-full` |
 | ClickHouse | `CLICKHOUSE_URL`，以及 `CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` | 源码启动时空地址使用 `http://127.0.0.1:8123`。镜像启动脚本在地址为空时使用配套 ClickHouse 容器 |
 
-使用外置事务库时，先创建目标库并给平台账号授予执行建表和升级所需的权限。PostgreSQL 和 openGauss 的连接串只能选一个。连接错误会终止初始化。已有部署还可使用 `OBS_DATABASE_URL` 和原有 `OBS_CLICKHOUSE_*` 配置。
+使用外置事务库时，先创建目标库并给平台账号授予执行建表和升级所需的权限。PostgreSQL、openGauss 和 MariaDB 的连接串只能选一个。连接错误会终止初始化。已有部署还可使用 `OBS_DATABASE_URL` 和原有 `OBS_CLICKHOUSE_*` 配置。
+
+MariaDB 首次迁移使用空库。给平台账号授予目标库的表、索引创建及升级权限和业务读写权限。连接默认验证服务端证书及主机名，自签 CA 可通过 `sslrootcert` 指定容器内可读的证书路径。仅在本机隔离测试中可显式使用 `sslmode=disable`。启用二进制日志时使用 ROW 或 MIXED 格式。源代码和镜像均通过 `npm run observation:migrate` 初始化，`/ready` 校验版本及迁移状态。恢复中断的 DDL 升级时使用升级前的备份，保留迁移历史以校验一致性。
 
 SQLite 默认用于单机部署。新库文件和旧 `master` 的 `witty_insight.db` 使用不同的 schema，旧数据需要单独导入。切换事务库的连接配置也需要单独迁移数据。ClickHouse 继续保存 Trace、Span 和分析数据。
 

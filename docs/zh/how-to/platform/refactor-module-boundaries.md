@@ -33,7 +33,7 @@
 
 ## 基础能力的调用边界
 
-存储契约在 `packages/core/foundation/storage/interfaces/` 下按事务型（`transactional/`）、分析型（`analytical/`）、文件产物（`artifacts/`）和缓存（`cache/`）组织。`adapters/` 按同样四类放实现。操作登记和维护契约由事务型和分析型共用。装配和操作宿主放在 `runtime/`，迁移计划和 SQL 放在 `schema/`。当前事务适配器以 `postgresql` 登记，并使用 `schema/transactional/opengauss/upgrades/` 中的迁移。openGauss Lite 的验收也通过这套 PostgreSQL 协议实现连接。
+存储契约在 `packages/core/foundation/storage/interfaces/` 下按事务型（`transactional/`）、分析型（`analytical/`）、文件产物（`artifacts/`）和缓存（`cache/`）组织。`adapters/` 按同样四类放实现。操作登记和维护契约由事务型和分析型共用。装配和操作宿主放在 `runtime/`，迁移计划和 SQL 放在 `schema/`。PostgreSQL 适配器以 `postgresql` 登记，并使用 `schema/transactional/opengauss/upgrades/` 中的迁移。openGauss Lite 通过同一协议连接。MariaDB 使用独立的原生协议适配器和 `schema/transactional/mariadb/upgrades/` 中的迁移。
 
 将存储操作登记在业务存储适配器里。启动装配时，按稳定名称绑定操作类型、可信身份范围和对应处理器。业务方法传入已验证的上下文和参数，Foundation 校验登记项及范围，再打开事务或执行分析操作。以保存评测集为例，适配器调用 `storage.transaction('evaluation.dataset.save-version', context, input)`，一次事务完成版本、版本头和幂等回执写入。[评测集保存实现](../../../../packages/core/evaluation/adapters/dataset-transactions.ts)
 
@@ -99,7 +99,7 @@ tsc -p tsconfig.contracts.json
 
 链路追踪的 IP 列显示 API 接收 OTLP Trace 时观测到的公网地址。本机上报、私网连接和未采集到地址的历史记录显示为空。通过反向代理部署时，将 `AGENT_INSIGHT_TRUSTED_PROXY_HEADER` 设为 `x-forwarded-for`、`x-real-ip` 或 `cf-connecting-ip`，并在 `AGENT_INSIGHT_TRUSTED_PROXY_ADDRESSES` 中用逗号分隔 API 信任的代理 IP。代理需将实际连接地址追加到 `x-forwarded-for` 或覆盖单地址请求头。
 
-存储由 foundation 装配。默认提供 SQLite 事务库、ClickHouse 分析库、本地或共享目录文件产物，以及进程内有界缓存。可用 `OBS_TRANSACTIONAL_ADAPTER`、`OBS_ANALYTICAL_ADAPTER`、`OBS_ARTIFACT_ADAPTER`、`OBS_CACHE_ADAPTER` 选择已注册实现，当前可选择 SQLite、PostgreSQL 或 openGauss 事务库。分析库、文件产物和缓存使用 `clickhouse`、`filesystem`、`memory`。多实例共享数据库和制品目录。缓存可在各进程独立清空。
+存储由 foundation 装配。默认提供 SQLite 事务库、ClickHouse 分析库、本地或共享目录文件产物，以及进程内有界缓存。可用 `OBS_TRANSACTIONAL_ADAPTER`、`OBS_ANALYTICAL_ADAPTER`、`OBS_ARTIFACT_ADAPTER`、`OBS_CACHE_ADAPTER` 选择已注册实现，当前可选择 SQLite、PostgreSQL、openGauss 或 MariaDB 事务库。分析库、文件产物和缓存使用 `clickhouse`、`filesystem`、`memory`。多实例共享数据库和制品目录。缓存可在各进程独立清空。
 
 ### 运行首轮观测验收
 
@@ -107,9 +107,9 @@ tsc -p tsconfig.contracts.json
 
 `node --test test/ST/observation-multi-instance.test.mjs` 会通过 Docker Compose 启动隔离的 openGauss Lite（ARM64）和 ClickHouse、建立验证表，并启动两个平台进程。测试中断的是本次创建的实例与数据库。成功后可在输出的临时目录核对每个实例的日志。离线验收可用 `OBS_TEST_OPENGAUSS_ARCHIVE` 指定与测试校验值一致的 Lite 包。设置 `OBS_TEST_TRANSACTIONAL=postgresql` 可额外运行 PostgreSQL 版本。
 
-按[平台部署指南](deploy.md)运行源码或镜像启动入口。未配置 PostgreSQL 或 openGauss 地址时使用本地 SQLite，ClickHouse 必须可用。部署流程由单个进程执行 `npm run observation:migrate`。迁移建立事务表，并在需要时创建 ClickHouse 数据库和分析表。新部署自动使用 `default`，无需配置 `PROJECT_ID`。升级旧部署时，先在事务库、分析库和归档目录的副本上迁移旧范围（例如 `acceptance`）到 `default`。保持原主键关系和文件摘要，重算归档作用域与文件引用。登录并抽查旧 Trace 原始数据和实验后再切换服务地址。两个后端进程使用同一数据库和 `OBS_ARTIFACT_DIRECTORY`，共用 `OBS_TOKEN`，分别设置 `OBS_PORT` 和 `OBS_INSTANCE_ID`。用 `npm run observation:start` 启动。`GET /health` 检查进程存活。`GET /ready` 检查两库是否可用，失败时返回带定位编号的 503。SQLite 的迁移历史由 API 在打开数据库时校验，运行中的就绪检查读取 SQLite 的结构版本。SQLite 写锁繁忙时，API 在限定时间内异步重试开启事务。PostgreSQL 和 openGauss 在同一次网络往返中开启事务、获取写事务所需的迁移锁并校验迁移历史。迁移成功并通过就绪探针后再引流。生产默认输出 warn 及以上到 stdout。文件模式使用每实例独立的 `OBS_LOG_DIRECTORY`，可通过 `OBS_LOG_MAX_FILE_BYTES`、`OBS_LOG_MAX_TOTAL_BYTES`、`OBS_LOG_RETENTION_DAYS` 调整轮转。
+按[平台部署指南](deploy.md)运行源码或镜像启动入口。未配置外置事务库地址时使用本地 SQLite，ClickHouse 必须可用。部署流程由单个进程执行 `npm run observation:migrate`。迁移建立事务表，并在需要时创建 ClickHouse 数据库和分析表。新部署自动使用 `default`，无需配置 `PROJECT_ID`。升级旧部署时，先在事务库、分析库和归档目录的副本上迁移旧范围（例如 `acceptance`）到 `default`。保持原主键关系和文件摘要，重算归档作用域与文件引用。登录并抽查旧 Trace 原始数据和实验后再切换服务地址。两个后端进程使用同一数据库和 `OBS_ARTIFACT_DIRECTORY`，共用 `OBS_TOKEN`，分别设置 `OBS_PORT` 和 `OBS_INSTANCE_ID`。用 `npm run observation:start` 启动。`GET /health` 检查进程存活。`GET /ready` 检查两库是否可用，失败时返回带定位编号的 503。SQLite 的迁移历史由 API 在打开数据库时校验，运行中的就绪检查读取 SQLite 的结构版本。SQLite 写锁繁忙时，API 在限定时间内异步重试开启事务。PostgreSQL 和 openGauss 在同一次网络往返中开启事务、获取写事务所需的迁移锁并校验迁移历史。迁移成功并通过就绪探针后再引流。生产默认输出 warn 及以上到 stdout。文件模式使用每实例独立的 `OBS_LOG_DIRECTORY`，可通过 `OBS_LOG_MAX_FILE_BYTES`、`OBS_LOG_MAX_TOTAL_BYTES`、`OBS_LOG_RETENTION_DAYS` 调整轮转。
 
-Trace 索引、删除、可见摘要同步、评测任务、实验重试、数据集生成、配置解析、录制批次、诊断、Skill 工作台及设备投递在任务事务提交后发出唤醒通知。PostgreSQL 和 openGauss 由每个 API 实例通过专用连接监听，SQLite 在当前 API 进程内分发。启动和重连时会立即补查，设备发送 `READY` 时也会检查积压。事件队列的空闲扫描默认每 10 秒一次，可用 `OBS_WORK_FALLBACK_MS` 调整（100–60000 毫秒）。持续监测和基准任务的到期处理另有最长 1 秒的扫描间隔。任务、租约和回执由数据库保存，扫描可补回漏收的通知和过期的租约。
+Trace 索引、删除、可见摘要同步、评测任务、实验重试、数据集生成、配置解析、录制批次、诊断、Skill 工作台及设备投递在任务事务提交后发出唤醒通知。PostgreSQL 和 openGauss 由每个 API 实例通过专用连接监听，MariaDB 实例轮询随事务提交的队列版本，SQLite 在当前 API 进程内分发。启动和重连时会立即补查，设备发送 `READY` 时也会检查积压。事件队列的空闲扫描默认每 10 秒一次，可用 `OBS_WORK_FALLBACK_MS` 调整（100–60000 毫秒）。持续监测和基准任务的到期处理另有最长 1 秒的扫描间隔。任务、租约和回执由数据库保存，扫描可补回漏收的通知和过期的租约。
 
 链路追踪列表、筛选项和统计按当前账号从 ClickHouse 的可见摘要索引选择摘要修订。普通账号使用自己的回执范围，项目管理员使用合并范围。事务库和 ClickHouse 的同步版本一致时，查询直接使用此索引。同步未完成或版本变化时，读取回执和删除记录核对可见范围。用户修改、标签、重评和可靠性筛选沿用事务库的实时数据。升级或恢复备份后，先保持所有旧版 API 停止，再由单个部署进程运行 `npm run observation:migrate` 回填已索引的 Trace，回填成功后启动新版 API。
 
