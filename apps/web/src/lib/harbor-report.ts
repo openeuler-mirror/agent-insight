@@ -7,6 +7,7 @@ const progressStage: Record<BenchmarkCaseState, number | null> = {
   running_agent: 2, execution_failed: 2, collecting: 3, uploading: 3, cleaning: 4,
   submitted: 5, submission_invalid: 5, evaluation_failed: 5, evaluated: 6, cancelled: null,
 };
+const progressStages = ['schedule', 'prepare', 'trial', 'upload', 'receive', 'verify', 'summarize'] as const;
 
 export function harborCaseWaitingForStart(status: BenchmarkCaseState, trialStarted?: boolean) {
   return status === 'running_agent' && trialStarted !== true;
@@ -23,6 +24,27 @@ export function harborProgressSteps(status: BenchmarkCaseState, imported: boolea
     if (index === current) return 'running';
     return 'pending';
   });
+}
+
+type CaseProgressStep = {
+  stage: typeof progressStages[number] | 'score';
+  state: ReturnType<typeof harborProgressSteps>[number];
+};
+
+export function harborCaseProgress(item: Pick<BenchmarkCaseResult, 'runStatus' | 'trialStarted' | 'scoringStartedAt' | 'cancelledFrom' | 'execution' | 'evaluation'>) {
+  const imported = item.execution.submissionSource === 'imported';
+  const trackedScoring = !imported && item.scoringStartedAt !== undefined;
+  const scoring = trackedScoring && item.runStatus === 'running_agent';
+  const waiting = !scoring && harborCaseWaitingForStart(item.runStatus, item.trialStarted);
+  const cancelledFrom = !trackedScoring && item.cancelledFrom && harborCaseWaitingForStart(item.cancelledFrom, item.trialStarted) ? 'pending' :
+    item.cancelledFrom ?? (item.evaluation ? 'submitted' : item.trialStarted || trackedScoring ? 'running_agent' : 'pending');
+  const steps = harborProgressSteps(waiting ? 'pending' : item.runStatus, imported, cancelledFrom).flatMap<CaseProgressStep>((state, index) => {
+    const stage = progressStages[index];
+    return stage === 'trial' && trackedScoring
+      ? [{ stage, state: 'completed' }, { stage: 'score', state }]
+      : [{ stage, state }];
+  });
+  return { waiting, scoring, trackedScoring, steps };
 }
 
 export function isNativeBenchmarkExperiment(id: string) {

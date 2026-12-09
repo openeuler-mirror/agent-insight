@@ -178,8 +178,8 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     return trace;
   }
 
-  async function trialStartedAt(workspace: string, runId: string) {
-    const marker = await lstat(join(workspace, 'trial-started', runId)).catch(() => undefined);
+  async function markerTime(workspace: string, directory: 'trial-started' | 'scoring-started', runId: string) {
+    const marker = await lstat(join(workspace, directory, runId)).catch(() => undefined);
     if (marker?.isFile()) return Math.trunc(marker.mtimeMs);
   }
 
@@ -207,7 +207,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       const runFacts: BenchmarkExecutionCompletion['runFacts'] = reference
         ? { jiuwenSessionId: reference.sessionId, jiuwenRequestId: reference.requestId }
         : harborTraceFailure(trace) || trace === 'queued' ? { harborTraceStatus: trace } : trace ? { traceId: trace } : {};
-    const startedAt = await trialStartedAt(workspace, runId);
+    const startedAt = await markerTime(workspace, 'trial-started', runId);
     if (startedAt && startedAt > 0) runFacts.harborTrialStartedAt = startedAt;
       const completion: BenchmarkExecutionCompletion = { kind: 'execution', status: error ? 'failed' : 'succeeded',
         artifacts: [receipt], runFacts, cleanup: {}, ...(error && { error }) };
@@ -225,6 +225,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     const signal = outer ?? new AbortController().signal;
     const knownRuns = new Set(job.runIds);
     const announced = new Set<string>();
+    const announcedScoring = new Set<string>();
     const sending = new Map<string, Promise<void>>();
     const retryAfter = new Map<string, number>();
     const rejected = new Map<string, unknown>();
@@ -283,29 +284,46 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       }
       return waiting;
     }
-    async function reportStarted(force = false) {
-      const entries = await readdir(join(workspace, 'trial-started')).catch((error: NodeJS.ErrnoException) => {
+    async function unreportedMarkers(directory: 'trial-started' | 'scoring-started', reported: ReadonlySet<string>) {
+      const entries = await readdir(join(workspace, directory)).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return [];
         throw error;
       });
-      const fresh = entries.filter(id => knownRuns.has(id) && !announced.has(id));
+      return entries.filter(id => knownRuns.has(id) && !reported.has(id));
+    }
+    async function reportStarted(force = false) {
+      const fresh = await unreportedMarkers('trial-started', announced);
       if (!fresh.length && force) {
         await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size, startedRunIds: [] }, progressSignal);
       }
       // Bound frame size and only acknowledge markers after the server accepts the batch.
       for (let offset = 0; offset < fresh.length; offset += 100) {
         const startedRunIds = fresh.slice(offset, offset + 100);
-        const times = await Promise.all(startedRunIds.map(async id => [id, await trialStartedAt(workspace, id)] as const));
+        const times = await Promise.all(startedRunIds.map(async id => [id, await markerTime(workspace, 'trial-started', id)] as const));
         await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size,
           startedRunIds, startedAtByRunId: Object.fromEntries(times.flatMap(([id, time]) => time && time > 0 ? [[id, time] as const] : [])),
         }, progressSignal);
         for (const id of startedRunIds) announced.add(id);
       }
     }
+    async function reportScoringStarted() {
+      const fresh = await unreportedMarkers('scoring-started', announcedScoring);
+      for (let offset = 0; offset < fresh.length; offset += 100) {
+        const batch = fresh.slice(offset, offset + 100);
+        const times = await Promise.all(batch.map(async id => [id, await markerTime(workspace, 'scoring-started', id)] as const));
+        const valid = times.flatMap(([id, time]) => time && time > 0 ? [[id, time] as const] : []);
+        if (!valid.length) continue;
+        await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size,
+          scoringStartedAtByRunId: Object.fromEntries(valid),
+        }, progressSignal);
+        for (const [id] of valid) announcedScoring.add(id);
+      }
+    }
     function startProgress() {
       if (progressTask || progressUnavailable || progressSignal.aborted) return;
       progressTask = reportStarted(sendInitialProgress).then(async () => {
         sendInitialProgress = false;
+        await reportScoringStarted();
         const remaining = pending.size;
         if (remaining === reportedRemaining) return;
         await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - remaining }, progressSignal);

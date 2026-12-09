@@ -10,7 +10,7 @@ import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
 import { averageExperimentScore } from '@/lib/experiment-score';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
-import { harborCaseCanRerun, harborCaseFailed, harborCaseScores, harborCaseWaitingForStart, harborProgressSteps, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/harbor-report';
+import { harborCaseCanRerun, harborCaseFailed, harborCaseProgress, harborCaseScores, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/harbor-report';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import { stateNames } from './BenchmarkResultView';
@@ -20,7 +20,6 @@ import { useEvaluationMutation } from './useEvaluationMutation';
 const api = createBenchmarkClient();
 const evaluation = createEvaluationClient();
 const management = createExperimentManagementApi();
-const stages = ['schedule', 'prepare', 'trial', 'upload', 'receive', 'verify', 'summarize'] as const;
 
 export function useHarborReport(projectId: string, id: string, page: number, pageSize: number, revision: number, caseId?: string) {
   const [report, setReport] = useState<BenchmarkReport>();
@@ -60,13 +59,11 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
   const title = useId();
   const failed = harborCaseFailed(item.runStatus);
   const complete = item.runStatus === 'evaluated';
-  const trialWaiting = harborCaseWaitingForStart(item.runStatus, item.trialStarted);
-  const cancelledFrom = item.cancelledFrom && harborCaseWaitingForStart(item.cancelledFrom, item.trialStarted) ? 'pending' :
-    item.cancelledFrom ?? (item.evaluation ? 'submitted' : item.trialStarted ? 'running_agent' : 'pending');
-  const active = !failed && !complete && !trialWaiting && item.runStatus !== 'pending' && item.runStatus !== 'cancelled';
+  const { waiting, scoring, trackedScoring, steps } = harborCaseProgress(item);
+  const active = !failed && !complete && !waiting && item.runStatus !== 'pending' && item.runStatus !== 'cancelled';
   const Icon = failed ? CircleAlert : complete ? Check : active ? LoaderCircle : item.runStatus === 'cancelled' ? Minus : Circle;
   const status = complete ? t('evaluation.experimentWorkspace.completed') :
-    trialWaiting ? t('evaluation.harborReport.trialWaiting') :
+    waiting ? t('evaluation.harborReport.trialWaiting') : scoring ? t('evaluation.harborReport.scoring') :
       item.runStatus === 'running_agent' ? t('evaluation.harborReport.trialRunning') : stateNames(t)[item.runStatus];
   const task = item.externalCaseId ?? item.caseId;
   const timing = item.timing;
@@ -100,20 +97,21 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
       </p>
       {item.failure && <p className="mt-2 break-words text-sm text-error">{evaluationFailureMessage(item.failure.code, item.failure.message || item.failure.code, t)}</p>}
       <ol className="mt-3 divide-y divide-border border-t border-border">
-        {harborProgressSteps(trialWaiting ? 'pending' : item.runStatus, item.execution.submissionSource === 'imported', cancelledFrom).map((state, index) => {
+        {steps.map(({ stage, state }) => {
           const Step = state === 'completed' ? Check : state === 'running' ? LoaderCircle : state === 'failed' ? CircleAlert : Circle;
-          return <li key={stages[index]} className="flex items-start gap-3 py-3 text-sm">
+          const stageStartedAt = stage === 'score' ? item.scoringStartedAt : timing?.stageStartedAt;
+          return <li key={stage} className="flex items-start gap-3 py-3 text-sm">
             <Step aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${state === 'completed' ? 'text-success' :
               state === 'failed' ? 'text-error' : state === 'running' ? 'motion-safe:animate-spin' : 'text-foreground-muted'}`} />
             <div className="min-w-0 flex-1">
-              <div className="flex justify-between gap-3"><span>{t('evaluation.harborReport.stage.' + stages[index])}</span>
+              <div className="flex justify-between gap-3"><span>{t('evaluation.harborReport.stage.' + (stage === 'trial' && trackedScoring ? 'answer' : stage))}</span>
                 <span className="text-xs text-foreground-muted">{t('evaluation.harborReport.step.' + state)}</span></div>
-              {stages[index] === 'trial' && state !== 'skipped' && state !== 'unreached' && (item.execution.traceId
+              {stage === 'trial' && state !== 'skipped' && state !== 'unreached' && (item.execution.traceId
                 ? <Link href={'/trace/' + encodeURIComponent(item.execution.traceId)} target="_blank" rel="noopener noreferrer"
                   className="mt-1 inline-block text-xs text-primary hover:underline">{t('evaluation.harborReport.viewExecutionTrace')}</Link>
                 : item.traceStatus && <p className="mt-1 text-xs text-foreground-muted">{t('evaluation.harborReport.traceStatus.' + item.traceStatus)}</p>)}
-              {state === 'running' && timing && <p className="mt-1 text-xs text-foreground-muted">
-                {t('evaluation.harborReport.stageDuration', { duration: format(timing.stageStartedAt) })}
+              {state === 'running' && stageStartedAt !== undefined && <p className="mt-1 text-xs text-foreground-muted">
+                {t('evaluation.harborReport.stageDuration', { duration: format(stageStartedAt) })}
               </p>}
             </div>
           </li>;

@@ -331,6 +331,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   const runs = join(directory, 'runs');
   const executed = join(directory, 'executed-cases');
   const release = join(directory, 'release');
+  const holdScoring = join(directory, 'hold-scoring');
   const holdMultiCaseJob = join(directory, 'hold-multiple-trials');
   const metricsOnly = join(directory, 'metrics-only');
   const downloads = join(directory, 'downloads');
@@ -388,6 +389,12 @@ for index, item in enumerate(config['tasks']):
     started = Path('trial-started')
     started.mkdir(exist_ok=True)
     (started / request['runId']).touch()
+    if len(config['tasks']) == 2 and index == 0 and Path(${JSON.stringify(holdScoring)}).exists():
+        scoring = Path('scoring-started')
+        scoring.mkdir(exist_ok=True)
+        (scoring / request['runId']).touch()
+        while Path(${JSON.stringify(holdScoring)}).exists():
+            time.sleep(.02)
     with Path(${JSON.stringify(executed)}).open('a') as stream:
         print(request['runId'], file=stream)
     agent = request['agent']
@@ -796,8 +803,33 @@ else process.exitCode = 1;
     assert.deepEqual(await benchmark.create(context, draft, 'experiment-' + count), experiment);
     if (count === 1) sourceExperimentId = experiment.id;
     dropNextCaseReceipt = count === 2;
+    if (count === 2) await writeFile(holdScoring, 'hold');
     const job = await benchmark.start(context, experiment.id, 'begin');
     const readReport = async () => (await fetch(config.url + '/v1/projects/default/evaluation/benchmark/experiments/' + experiment.id)).json();
+    if (count === 2) {
+      const report = await waitFor(async () => {
+        const status = await readReport();
+        return status.cases.some(row => row.scoringStartedAt !== undefined) && status;
+      }, 'The active verifier was not reported before the score was returned');
+      const marked = report.cases.filter(row => row.scoringStartedAt !== undefined);
+      assert.equal(marked.length, 1);
+      const [scoring] = marked;
+      assert.equal(scoring.runStatus, 'running_agent');
+      assert.equal(scoring.score, null);
+      assert(scoring.scoringStartedAt >= scoring.timing.startedAt);
+      const command = commands.find(item => item.input.jobId === job.id);
+      const progress = { kind: 'harbor-job', completedTrials: 0, scoringStartedAtByRunId: { 'unrelated-run': Date.now() } };
+      await assert.rejects(benchmark.progressHarborJob(context, clientId, command.messageId, command.attempt, progress),
+        error => error.definition.code === 'HARBOR_JOB_PROGRESS_INVALID');
+      const owner = { ...context, ownerId: context.principalId };
+      await assert.rejects(realHandler.progress(owner, clientId, { messageId: command.messageId, attempt: command.attempt,
+        progress: { ...progress, scoringStartedAtByRunId: { [scoring.execution.runId]: 'invalid' } } }),
+      error => error.definition.code === 'HARBOR_JOB_PROGRESS_INVALID');
+      await benchmark.progressHarborJob(context, clientId, command.messageId, command.attempt,
+        { ...progress, scoringStartedAtByRunId: { [scoring.execution.runId]: Date.now() }, startedRunIds: [] });
+      assert.equal((await readReport()).cases.find(row => row.caseId === scoring.caseId).scoringStartedAt, scoring.scoringStartedAt);
+      await rm(holdScoring);
+    }
     const first = await waitFor(async () => {
       while (await benchmark.work('default')) {}
       const report = await readReport();
@@ -821,6 +853,7 @@ else process.exitCode = 1;
       Array.from({ length: count }, () => ['running_agent', false]), 'every Case waits for its own start confirmation after the Job is acknowledged');
     if (count === 2) {
       assert.equal(first.cases.find(row => row.outcome === 'pass').trialStarted, true);
+      assert.equal(typeof first.cases.find(row => row.outcome === 'pass').scoringStartedAt, 'number');
       assert.equal(first.cases.find(row => row.outcome !== 'pass').trialStarted, false);
       const records = createBenchmarkRecords(replica);
       const locator = await records.lookup(context.projectId, 'execution', command.messageId);
