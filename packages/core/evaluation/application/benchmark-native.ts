@@ -68,9 +68,12 @@ function publicDataset(manifest: BenchmarkManifest): BenchmarkDataset {
     name: manifest.name, readOnly: true, description: '', targetAgent: '', targetSkill: '', tags: [], fields: [],
     caseCount: manifest.cases.length, createdAt: manifest.createdAt, updatedAt: manifest.createdAt,
     benchmark: { adapterKey: manifest.adapterKey, evaluatorKey: manifest.evaluatorKey, displayName: manifest.name, status: 'ready' },
-    cases: manifest.cases.map(({ id, externalCaseId, input }) => ({
-      id, externalCaseId, input, expectedOutput: '', evaluationFocus: '', tags: [], trajectory: '', values: {},
-    })),
+    cases: manifest.cases.map(({ id, externalCaseId, input, evaluationPayload }) => {
+      const timeouts = manifest.adapterKey === 'harbor' && evaluationPayload && typeof evaluationPayload === 'object' &&
+        !Array.isArray(evaluationPayload) && evaluationPayload.harborAgentTimeouts;
+      return { id, externalCaseId, input, expectedOutput: '', evaluationFocus: '', tags: [], trajectory: '',
+        values: { ...(Array.isArray(timeouts) && { harborAgentTimeouts: timeouts }) } };
+    }),
   };
 }
 
@@ -116,6 +119,7 @@ function cancelExperiment(record: NativeBenchmarkExperiment, rows: readonly Nati
       row.additionalEvaluation.ticket = undefined;
     }
     if (!settledBenchmarkCase(row.result)) {
+      row.result.cancelledFrom = row.result.runStatus;
       row.result.runStatus = 'cancelled';
       if (row.result.timing) row.result.timing.finishedAt = at;
       if (row.result.evaluation) row.result.evaluation.status = 'cancelled';
@@ -236,10 +240,10 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   const deviceSocket: BenchmarkDeviceSocket = {
     register: (context, clientId, harbor, preparation) => records.recordPoll(context, clientId, harbor, preparation),
     refresh: (context, clients) => records.refreshDevices(context, clients),
-    readyClients: (context, clients, harbor, preparation) => preparation
+    readyClients: (context, clients, harbor, preparation, parallel) => preparation
       ? records.readyHarborPreparations?.(context, clients) ?? Promise.resolve([])
-      : records.readySocketClients(context, clients, now(), harbor),
-    async claim(context, clientId, supportsHarbor, supportsPreparation) {
+      : records.readySocketClients(context, clients, now(), harbor, parallel),
+    async claim(context, clientId, supportsHarbor, supportsPreparation, lane) {
       if (supportsPreparation && config.harborPreflight && records.pendingHarborPreparation && records.changeHarborPreparation) {
         const id = await records.pendingHarborPreparation(context, clientId);
         const command = id && await records.changeHarborPreparation(context, id, ({ harbor, preparation }, current) => {
@@ -260,9 +264,10 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         }
       }
       if (supportsHarbor) {
-        const job = await harborJobs.claim(context, clientId);
+        const job = await harborJobs.claim(context, clientId, lane === 'harbor');
         if (job) return job;
       }
+      if (lane === 'harbor') return null;
       const current = now();
       const sent = await records.claimExecution(context, clientId, 'socket', current, (row, record, locator) => {
         const { deviceDelivery: previous, result } = row;
@@ -484,6 +489,12 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       if (preparation.state !== 'ready' || preparation.contextDigest !== plan.environment.contextDigest ||
         preparation.contextDigest !== selectionDigest(asset, plan)) throw changed();
       const row = draftRecord(draft, manifest);
+      if (manifest.adapterKey === 'harbor') {
+        const device = (await devices.listRegistered(context)).find(device => device.id === plan.clientId);
+        const platform = device?.platforms.find(platform => platform.id === plan.platform);
+        const label = platform?.evaluationAgents?.find(agent => agent.id === plan.agent)?.label.trim();
+        if (label && label !== plan.agent) row.experiment.plan.agentLabel = label;
+      }
       if (plan.additionalEvaluators?.length) {
         const refs = plan.additionalEvaluators;
         const evaluation = config.additionalEvaluation;
@@ -602,7 +613,14 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
     async report(context, id, filter) {
       const { record, rows, allRows } = await recordView(context, id);
-      const items = rows.map(row => ({ ...row.result, row }));
+      const items = rows.map(row => {
+        const { outcome, primaryMetric, score } = row.result;
+        // Earlier native Harbor verifications synthesized a warning for partial credit.
+        const partial = row.harborAnchorId && outcome === 'warn' && primaryMetric?.key === 'reward' &&
+          typeof primaryMetric.value === 'number' && primaryMetric.value > 0 && primaryMetric.value < 1 &&
+          score === primaryMetric.value * 100;
+        return { ...row.result, outcome: partial ? 'unknown' as const : outcome, row };
+      });
       const complete = items.filter(settledBenchmarkCase).length;
       const outcomes: Record<BenchmarkVerdict, number> = { pass: 0, warn: 0, fail: 0, unknown: 0 };
       const scored = items.flatMap(item => item.score === null ? [] : [item.score]);

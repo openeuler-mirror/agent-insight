@@ -664,8 +664,10 @@ if (benchmarkCallbacksRequested) {
 const benchmarkManifestPath = process.env.EVALUATION_BENCHMARK_MANIFEST;
 const benchmarkManifest = !benchmarkMockEnabled && benchmarkManifestPath
   ? parseBenchmarkManifest(JSON.parse(readFileSync(benchmarkManifestPath, 'utf8'))) : undefined;
-const harborImports = !benchmarkMockEnabled && process.env.EVALUATION_HARBOR_IMPORTS ? createHarborImportCatalog(createHarborImportRecords(runner), createHarborImports({
+const defaultHarborImport = process.env.EVALUATION_HARBOR_STORE && process.env.EVALUATION_BENCHMARK_SIGNING_KEY;
+const harborImports = !benchmarkMockEnabled && (process.env.EVALUATION_HARBOR_IMPORTS || defaultHarborImport) ? createHarborImportCatalog(createHarborImportRecords(runner), createHarborImports({
   configPath: process.env.EVALUATION_HARBOR_IMPORTS,
+  report: error => reporter.capture(error, { requestId: randomUUID(), module: 'harbor-hub-import', instanceId }),
   store: required('EVALUATION_HARBOR_STORE'),
   harborCli: process.env.EVALUATION_HARBOR_CLI,
   python: process.env.EVALUATION_HARBOR_PYTHON,

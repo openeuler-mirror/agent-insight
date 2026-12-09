@@ -117,9 +117,9 @@ export interface NativeBenchmarkRecords {
   recordPoll(context: WorkspaceContext, clientId: string, harbor?: boolean, preparation?: boolean): Promise<void>;
   refreshDevices(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
   activeDevices(context: WorkspaceContext, harbor?: boolean, preparation?: boolean): Promise<Set<string>>;
-  readySocketClients(context: WorkspaceContext, clientIds: readonly string[], at: number, harbor?: boolean): Promise<readonly string[]>;
+  readySocketClients(context: WorkspaceContext, clientIds: readonly string[], at: number, harbor?: boolean, parallel?: boolean): Promise<readonly string[]>;
   claimExecution<T>(context: WorkspaceContext, clientId: string, delivery: 'socket' | 'harbor', at: number,
-    claim: (row: NativeBenchmarkCase, experiment: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator, at: number) => T): Promise<T | undefined>;
+    claim: (row: NativeBenchmarkCase, experiment: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator, at: number) => T, parallel?: boolean): Promise<T | undefined>;
   due(projectId: string): Promise<BenchmarkCaseLocator | undefined>;
   dueHarbor(projectId: string): Promise<BenchmarkCaseLocator | undefined>;
   dueAdditional?(projectId: string): Promise<BenchmarkCaseLocator | undefined>;

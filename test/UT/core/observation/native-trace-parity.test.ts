@@ -76,6 +76,21 @@ function testTrace(spans: ObservationTraceDetail['spans']): ObservationTraceDeta
     interactions: { items: [] }, revision: 'test' };
 }
 
+test('uses the same Harbor OpenCode task source when projecting raw Trace spans', () => {
+  const root = { traceId: 'a'.repeat(32), spanId: '1'.repeat(16), name: 'opencode', startTimeUnixNano: '1000000',
+    attributes: { 'service.name': 'harbor', 'atif.schema_version': 'ATIF-v1.7', framework: 'opencode', 'agent.name': 'build' } };
+  const model = { ...root, spanId: '2'.repeat(16), parentSpanId: root.spanId, name: 'model', startTimeUnixNano: '2000000',
+    attributes: { 'openinference.span.kind': 'LLM', 'input.value': JSON.stringify({ messages: [
+      { role: 'system', content: 'Use safe tools' }, { role: 'user', content: 'Inspect files' },
+    ] }) } };
+  const [execution] = indexedExecutions(testTrace([root, model]));
+  assert.equal(execution.input, 'Inspect files');
+  assert.equal(execution.agentName, 'build');
+  const withInput = { ...root, attributes: { ...root.attributes, 'input.value': 'Original instruction' } };
+  assert.equal(indexedExecutions(testTrace([withInput, model]))[0].input, 'Original instruction');
+  assert.equal(indexedExecutions(testTrace([root]))[0].input, 'OTel Session');
+});
+
 test('links the actual Pi child under its delegation tool and resolves the Hermes session alias without an extra edge', () => {
   for (const framework of ['pi-agent', 'hermes']) {
     const traceId = 'a'.repeat(32);

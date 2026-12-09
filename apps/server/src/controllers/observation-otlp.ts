@@ -13,6 +13,7 @@ const protobufStatus = new Type('Status').add(new Field('message', 2, 'string'))
 const corsHeaders = ['Authorization', 'Content-Type', 'Content-Encoding', 'Idempotency-Key'];
 const emptyExportResponse = Buffer.alloc(0);
 const observationEventsAccepted = 'X-Agent-Insight-Observation-Events-Accepted';
+const observationTraceId = 'X-Agent-Insight-Trace-Id';
 
 type Options = {
   readonly authorize: CaptureProjectRequest;
@@ -44,7 +45,8 @@ export function createObservationOtlpController(options: Options) {
           throw observationError('OBSERVATION_INGEST_ORIGIN_NOT_ALLOWED', 'forbidden', 'This origin is not configured for cross-origin ingestion.');
         }
         res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, X-Error-Id, X-Error-Code, ' + observationEventsAccepted);
+        res.setHeader('Access-Control-Expose-Headers', ['X-Request-Id', 'X-Error-Id', 'X-Error-Code',
+          observationEventsAccepted, observationTraceId].join(', '));
       }
       if (req.method === 'OPTIONS') {
         const method = req.headers['access-control-request-method'];
@@ -74,6 +76,9 @@ export function createObservationOtlpController(options: Options) {
       });
       if (signal === 'logs' && receipt && 'observationEventsAccepted' in receipt && receipt.observationEventsAccepted) {
         res.setHeader(observationEventsAccepted, '1');
+      }
+      if (signal === 'traces' && receipt && 'traceIds' in receipt && receipt.traceIds.length === 1 && receipt.receipt.state !== 'failed') {
+        res.setHeader(observationTraceId, receipt.traceIds[0]);
       }
       res.writeHead(200, responseHeaders).end(protobuf ? emptyExportResponse : '{}');
     } catch (error) {

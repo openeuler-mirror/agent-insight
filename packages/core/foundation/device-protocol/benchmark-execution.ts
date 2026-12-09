@@ -46,6 +46,7 @@ export interface HarborJobProgress {
   kind: 'harbor-job';
   completedTrials: number;
   startedRunIds?: string[];
+  startedAtByRunId?: Record<string, number>;
 }
 
 export const harborTraceFailures = ['missing_key', 'missing_atif', 'missing_trace', 'conversion_failed', 'upload_failed'] as const;

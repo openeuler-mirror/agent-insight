@@ -9,7 +9,7 @@ import { errorMessage } from '@/lib/errors/api-request';
 import { downloadBlob } from '@/lib/client/download-blob';
 import { benchmarkArtifactPreview, benchmarkHtmlPreview, benchmarkPreviewLimit } from '@/lib/client/benchmark-artifact-preview';
 import { useI18n } from '@/i18n/provider';
-import { evaluationPublicText } from '@/lib/evaluation-public-text';
+import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { Translate } from '@/i18n/messages';
 import { box, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned } from './ExperimentReportPresentation';
 
@@ -199,7 +199,7 @@ export function BenchmarkResultView({ projectId, experimentId, revision, summary
                 {open && <tr id={evidenceId}><td colSpan={7} className="border-b border-border p-3.5">
                   <div className="space-y-2 text-sm">
               {item.summary && <p className="break-words">{evaluationPublicText(item.summary)}</p>}
-              {item.failure && <p className="break-words text-error">{evaluationPublicText(item.failure.message || t('evaluation.benchmarkResultView.runFailed'))} · {evaluationPublicText(item.failure.code)}</p>}
+              {item.failure && <p className="break-words text-error">{evaluationFailureMessage(item.failure.code, item.failure.message || t('evaluation.benchmarkResultView.runFailed'), t)} · {evaluationPublicText(item.failure.code)}</p>}
               <p>{t('evaluation.benchmarkResultView.run', { runId: item.execution.runId, value2: item.execution.submissionSource ? ' · ' + item.execution.submissionSource : '' })}</p>
               {item.execution.traceId && <Link href={'/trace/' + encodeURIComponent(item.execution.traceId)}
                 className="text-primary hover:underline">{t('evaluation.benchmarkResultView.viewTrace')}</Link>}

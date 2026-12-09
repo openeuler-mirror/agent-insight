@@ -2179,6 +2179,14 @@
         "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。",
         "description": "使用下发时发给评分端的一次运行凭据下载执行端已提交的文件。凭据只允许读取本次评测引用的产物。"
       }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "EvaluationBearer": { "type": "http", "scheme": "bearer" },
+      "DeviceBearer": { "$ref": "./device-execution.openapi.json#/components/securitySchemes/DeviceBearer" },
+      "ProjectBearer": { "$ref": "./evaluation.openapi.json#/components/securitySchemes/ProjectBearer" },
+      "ProjectSession": { "$ref": "./evaluation.openapi.json#/components/securitySchemes/ProjectSession" }
     },
     "schemas": {
       "BenchmarkDatasetRevision": {
@@ -2263,6 +2271,7 @@
               "benchmark"
             ]
           },
+          "agentLabel": { "type": "string", "readOnly": true, "description": "Device-reported Agent name at experiment creation." },
           "dataset": {
             "$ref": "#/components/schemas/BenchmarkDatasetRevision"
           },
@@ -2492,6 +2501,11 @@
               "needs_action",
               "failed"
             ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": ["queued", "checking"],
+            "description": "Harbor 环境检查的设备接单阶段"
           },
           "message": {
             "type": "string"
@@ -3398,13 +3412,14 @@
             "type": "string",
             "description": "Task instruction from the frozen experiment manifest for a Harbor Case."
           },
+          "cancelledFrom": { "type": "string", "description": "Last known Case state before cancellation, when available." },
           "trialStarted": {
             "type": "boolean",
             "description": "Whether the device has reported the start of this Harbor Trial. Absent for older clients."
           },
           "timing": {
             "type": "object",
-            "description": "Harbor Case phase timestamps in Unix milliseconds, recorded by the server.",
+            "description": "Harbor Case timestamps in Unix milliseconds. startedAt uses the device Trial start when available, bounded by server acknowledgement and receipt times.",
             "properties": {
               "startedAt": { "type": "integer" },
               "stageStartedAt": { "type": "integer" },

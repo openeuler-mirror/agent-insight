@@ -1,7 +1,8 @@
 import type { BenchmarkTarget } from './api/benchmark';
-import type { ExperimentAgent } from './api/evaluation-requests';
+import type { DeviceSelection, ExperimentAgent } from './api/evaluation-requests';
 import { experimentAgentKey, experimentAgentName, experimentHarness,
   experimentTraceScope, type ExperimentTraceAgent } from '../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
+import { isEnterpriseEvaluationAgent } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 export { experimentAgentKey, experimentHarness };
 export type { ExperimentTraceAgent };
@@ -14,6 +15,19 @@ export function experimentTraceFilters(agent: ExperimentTraceAgent) {
 
 export function experimentCandidateHarness(agent: ExperimentAgent) {
   return experimentHarness(agent.platform ?? agent.targets[0]?.platform ?? agent.frameworks[0]);
+}
+
+export function isEnterpriseExperimentTarget(target: DeviceSelection) {
+  return experimentHarness(target.platform) === 'openjiuwen' && isEnterpriseEvaluationAgent(target.agent);
+}
+
+export function benchmarkAgentDisplayName(target: DeviceSelection & { agentLabel?: string }, agents: readonly ExperimentAgent[], enterpriseFallback: string) {
+  if (target.agentLabel) return target.agentLabel;
+  if (!isEnterpriseExperimentTarget(target)) return target.agent;
+  const label = agents.find(candidate => candidate.name === target.agent &&
+    candidate.targets.some(device => device.clientId === target.clientId && device.platform === target.platform &&
+      device.agent === target.agent))?.label?.trim();
+  return label && !isEnterpriseEvaluationAgent(label) ? label : enterpriseFallback;
 }
 
 interface AgentChoice {

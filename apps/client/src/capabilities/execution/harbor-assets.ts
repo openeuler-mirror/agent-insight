@@ -2,8 +2,22 @@ import { createHash } from 'node:crypto';
 import { access, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import agentAssets from '../../../../../extensions/evaluation/benchmarks/harbor/client-assets.json' with { type: 'json' };
 
 declare const __AGENT_INSIGHT_HARBOR_ASSETS__: Readonly<Record<string, string>> | undefined;
+
+export async function verifyHarborAgentAssets(script: string, agent: string) {
+  if (agent !== 'xiaoo' && agent !== 'jiuwenswarm') return;
+  const { directory, source, files } = agentAssets[agent];
+  const repoScript = typeof __AGENT_INSIGHT_HARBOR_ASSETS__ === 'undefined' &&
+    script === fileURLToPath(new URL('../../../../../extensions/evaluation/benchmarks/harbor/job.py', import.meta.url));
+  const location = repoScript ? fileURLToPath(new URL('../../../../../' + source + '/', import.meta.url)) : join(dirname(script), directory);
+  for (const file of files) {
+    if (await access(join(location, file)).then(() => false, () => true)) {
+      throw new Error(agent === 'xiaoo' ? 'DEVICE_HARBOR_XIAOO_ASSETS_MISSING' : 'DEVICE_HARBOR_JIUWEN_ASSETS_MISSING');
+    }
+  }
+}
 
 export async function harborJobScript(stateDirectory: string) {
   if (typeof __AGENT_INSIGHT_HARBOR_ASSETS__ === 'undefined') {

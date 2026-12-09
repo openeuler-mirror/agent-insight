@@ -92,7 +92,7 @@ export function openLegacyHarborHistory(connectionString: string, artifactRoot: 
         const dataset = await load<{ public_dataset: { name: string } }>({ digest: head.dataset_hash, path: head.dataset_ref });
         const config = binding.run_config;
         const metadata = await load<{ configSnapshotJson?: string | null }>({ digest: head.metadata_hash, path: head.metadata_ref });
-        const snapshot = JSON.parse(metadata.configSnapshotJson || '{}') as { coreAssets?: { evaluators?: Record<string, { release_id?: string }> } } | null;
+        const snapshot = JSON.parse(metadata.configSnapshotJson || '{}') as { agentLabel?: string; coreAssets?: { evaluators?: Record<string, { release_id?: string }> } } | null;
         const { rows } = await pool.query<Case>(
           `SELECT c.case_id,c.trace_id,j.job_id AS run_id,j.protocol_state AS run_state,j.completion_hash AS execution_hash,
             j.completion_ref AS execution_ref,selected_job.job_id AS evaluation_id
@@ -184,6 +184,7 @@ export function openLegacyHarborHistory(connectionString: string, artifactRoot: 
           runId: head.current_run_id ?? undefined, datasetId: head.dataset_id, datasetName: dataset.public_dataset.name,
           hub: binding.dataset_source?.hub, benchmarkKey: binding.dataset_source?.benchmarkKey,
           clientId: config.clientId ?? '', platform: config.platform ?? '', agent: config.agent ?? '',
+          agentLabel: typeof snapshot?.agentLabel === 'string' ? snapshot.agentLabel.trim() : undefined,
           model: config.model ?? '', timeoutSeconds: config.harborAgentTimeoutOverrideSeconds ?? 600, concurrency: config.executionConcurrency ?? 1,
           cases, comments, evaluators: [...evaluators.values()] };
       }

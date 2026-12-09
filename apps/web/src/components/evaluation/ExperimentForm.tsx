@@ -325,23 +325,30 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     };
   }, [projectId]);
 
+  const pollAgents = step <= 2 && !benchmarkExperiment.checking;
   useEffect(() => {
+    if (benchmarkExperiment.checking) return;
     const active = new AbortController();
-    setAgents(undefined);
-    setAgentErrors([]);
-    requests.wizardAgents(projectId, active.signal).then(value => {
-      if (!active.signal.aborted) {
-        setAgents(value.agents);
-        setAgentErrors(value.errors.map(errorMessage));
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const value = await requests.wizardAgents(projectId, active.signal);
+        if (!active.signal.aborted) {
+          setAgents(value.agents);
+          setAgentErrors(value.errors.map(errorMessage));
+        }
+      } catch (failure) {
+        if (!active.signal.aborted) {
+          setAgents([]);
+          setAgentErrors([errorMessage(failure)]);
+        }
+      } finally {
+        if (pollAgents && !active.signal.aborted) timer = setTimeout(refresh, 10_000);
       }
-    }).catch(failure => {
-      if (!active.signal.aborted) {
-        setAgents([]);
-        setAgentErrors([errorMessage(failure)]);
-      }
-    });
-    return () => active.abort();
-  }, [projectId]);
+    }
+    void refresh();
+    return () => { active.abort(); clearTimeout(timer); };
+  }, [projectId, pollAgents, benchmarkExperiment.checking]);
 
   useEffect(() => {
     if (!versionPlatform || !versionAgent) return;
@@ -736,13 +743,16 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   </>;
   const sourceSummary = mode === 'watch' ? t('evaluation.experimentAutomatic.watchInitialCount', { count: mappings.size })
     : mode === 'comparison' ? modelA.trim() + ' / ' + modelB.trim()
-    : t(mode === 'score_only' ? 'evaluation.experimentParity.scoreCases' : 'evaluation.experimentParity.executeCases', {
+    : t(mode === 'score_only' ? 'evaluation.experimentParity.scoreCases'
+      : isBenchmark ? 'evaluation.benchmarkExperimentForm.generateCases' : 'evaluation.experimentParity.executeCases', {
       count: mode === 'score_only' ? mappings.size : selectedExecutionCaseIds.size,
     });
+  const benchmarkName = dataset?.benchmark?.displayName || selectedDataset?.name;
   const summaries = [
     [experimentNameText, dataset?.name].filter(Boolean).join(' · '),
     isBenchmark ? sourceSummary : t(modeLabels[mode]),
-    isBenchmark ? t('evaluation.benchmarkExperimentForm.hiddenReference')
+    isBenchmark ? benchmarkName ? t('evaluation.benchmarkExperimentForm.referenceSummary', { name: evaluationPublicText(benchmarkName) })
+      : t('evaluation.benchmarkExperimentForm.hiddenReference')
       : referenceCases.length ? t('evaluation.experimentParity.caseCount', { count: referenceCases.length }) : '—',
     isBenchmark ? t('evaluation.experimentParity.selectedEvaluators', { count: refs.length + 1 })
       : selectedRefs.length ? selectedRefs.map(ref => evaluationPublicText(ref.key)).join(' · ') : '—',
@@ -752,7 +762,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     : step4Evaluators;
   return <form onSubmit={submit} noValidate>
     <ExperimentStepper currentStep={step} availableThrough={isBenchmark ? Math.min(visited, step) : visited}
-      summaries={summaries} disabled={saving || benchmarkExperiment.checking} onNavigate={next => {
+      summaries={summaries} benchmark={isBenchmark} disabled={saving || benchmarkExperiment.checking} onNavigate={next => {
         if (next > 1 && designIssue) { setStep(1); setError(t(designIssue)); return; }
         setStep(next);
         setError('');
@@ -963,12 +973,14 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
         <p role="alert" className="text-sm text-error">{evaluationPublicText(benchmarkExperiment.customError)}</p>}
       {localizedError && <p role="alert" className="mt-3 break-words text-sm text-error">{localizedError}</p>}
       {savedId && localizedError && <Link className="text-sm text-primary hover:underline" href={`/experiments/${encodeURIComponent(savedId)}`}>{t('evaluation.experimentList.openDraft')}</Link>}
-      <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-border pt-3">
-        {step > 1 && <Button type="button" size="sm" variant="outline" disabled={benchmarkExperiment.checking}
+      <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+        {step > 1 && <Button type="button" size="sm" variant="ghost"
+          className="h-[30px] rounded-lg px-3.5 text-xs font-semibold text-foreground-secondary" disabled={benchmarkExperiment.checking}
           onClick={() => { setError(''); benchmarkExperiment.setError(''); setStep(value => value - 1); }}>
           ← {t('evaluation.experimentWizard.previous')}
         </Button>}
-        {step < 4 ? <Button key="advance" type="button" size="sm" onClick={event => {
+        {step < 4 ? <Button key="advance" type="button" size="sm"
+          className="h-[30px] rounded-lg px-3.5 text-xs font-semibold shadow-none" onClick={event => {
           event.preventDefault();
           nextStep();
         }} disabled={selectingTraces > 0 ||
@@ -976,8 +988,11 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
           (step === 2 && mode === 'execute_then_score' && (isBenchmark
             ? benchmarkExperiment.checking || !benchmarkExperiment.validExecution : selectedExecutionCaseIds.size === 0))}>
           {step === 2 && benchmarkExperiment.checking ? t('evaluation.benchmarkExperimentForm.checkingEnvironment')
-            : t('evaluation.experimentWizard.advance', { step: t('evaluation.experimentWizard.' + experimentSteps[step]) }) + ' →'}
-        </Button> : <Button key="submit" type="submit" size="sm" disabled={saving || selectingTraces > 0 ||
+            : t('evaluation.experimentWizard.advance', {
+              step: t('evaluation.experimentWizard.' + (step === 1 && isBenchmark ? 'configureAnswer' : experimentSteps[step])),
+            }) + ' →'}
+        </Button> : <Button key="submit" type="submit" size="sm"
+          className="h-[30px] rounded-lg px-3.5 text-xs font-semibold shadow-none" disabled={saving || selectingTraces > 0 ||
           (isBenchmark ? !benchmarkExperiment.validExecution : (mode === 'execute_then_score' && !dataset) || Boolean(step4Issue) || !selectedRefs.length)}>
           {saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWizard.startExperiment')}
         </Button>}

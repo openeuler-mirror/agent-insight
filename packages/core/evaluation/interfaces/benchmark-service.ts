@@ -1,5 +1,5 @@
 import type { BenchmarkDeviceCommand, BenchmarkDeviceDelivery } from '../../foundation/device-protocol/benchmark-execution';
-import type { DeviceSocketState } from '../../foundation/device-protocol/schemas/socket';
+import type { DeviceCommandLane, DeviceSocketState } from '../../foundation/device-protocol/schemas/socket';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactUploadMetadata, ArtifactUploadReceipt, ArtifactUploadTarget } from '../../foundation/storage/interfaces/artifacts/upload';
 import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
@@ -52,11 +52,13 @@ export type BenchmarkPreparation = { requestId: string } & (
 
 export interface BenchmarkEnvironment extends PreparationReference {
   state: 'checking' | 'preparing' | 'ready' | 'needs_action' | 'failed';
+  phase?: 'queued' | 'checking';
   message: string;
   issues: { code: string; message: string }[];
 }
 
 export interface BenchmarkPlan extends BenchmarkSelection {
+  agentLabel?: string;
   mode: 'benchmark';
   dataset: EvaluationAsset;
   adapterKey: string;
@@ -162,6 +164,7 @@ export interface BenchmarkCaseResult {
   canRerun?: boolean;
   canRetryEvaluation?: boolean;
   trialStarted?: boolean;
+  cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
   traceStatus?: import('../../foundation/device-protocol/benchmark-execution').HarborTraceFailure | 'awaiting_jiuwen' | 'queued';
   metricDefinitions?: DatasetValue;
@@ -241,8 +244,8 @@ export interface BenchmarkService {
 export interface BenchmarkDeviceSocket {
   register(context: WorkspaceContext, clientId: string, harbor?: boolean, preparation?: boolean): Promise<void>;
   refresh(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
-  readyClients(context: WorkspaceContext, clientIds: readonly string[], harbor?: boolean, preparation?: boolean): Promise<readonly string[]>;
-  claim(context: WorkspaceContext, clientId: string, harbor?: boolean, canPrepare?: boolean): Promise<BenchmarkDeviceCommand | null>;
+  readyClients(context: WorkspaceContext, clientIds: readonly string[], harbor?: boolean, preparation?: boolean, parallel?: boolean): Promise<readonly string[]>;
+  claim(context: WorkspaceContext, clientId: string, harbor?: boolean, canPrepare?: boolean, lane?: DeviceCommandLane): Promise<BenchmarkDeviceCommand | null>;
   acknowledge(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; receivedDigest: string }):
     Promise<{ state: DeviceSocketState }>;
   progress(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; progress: BenchmarkCallbackProgress }):

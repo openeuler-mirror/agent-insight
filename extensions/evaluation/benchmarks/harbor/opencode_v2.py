@@ -150,8 +150,6 @@ class OpenCodeMounted(OpenCodeV2):
         model = self._execution_model_name()
         if local["agent"] != self.options.native_agent or local["version"] != self._version:
             raise ValueError("挂载的 OpenCode 版本或 Agent 与派题不一致")
-        instruction, agent, definition = resolve_command_prompt(local, instruction, model)
-        self._instruction = instruction
         provider, _, model_id = model.partition("/")
         env = self._sandbox_model_env(model, provider, model_id)
         settings = json.loads(env["OPENCODE_CONFIG_CONTENT"])
@@ -159,6 +157,25 @@ class OpenCodeMounted(OpenCodeV2):
         if profile.return_code:
             raise RuntimeError("无法在沙箱读取 OpenCode 用户配置")
         user = json.loads(profile.stdout)
+        if not local.get("command"):
+            from opencode_profile import COMMAND_PROMPT, COMMAND_DIRECTORIES
+            match = COMMAND_PROMPT.match(instruction.lstrip())
+            if match:
+                name = match[1]
+                definition = (user.get("commands") or {}).get(name)
+                if definition is not None:
+                    local["command"] = {"name": name, "definition": definition}
+                else:
+                    for directory in COMMAND_DIRECTORIES:
+                        file = shlex.quote(f"{PROFILE_MOUNT}/config-home/opencode/{directory}/{name}.md")
+                        found = await self.exec_as_agent(environment, command=f"test ! -f {file} || head -c 32769 -- {file}")
+                        if found.stdout:
+                            if len(found.stdout.encode()) > 32768:
+                                raise ValueError(f"OpenCode 命令 /{name} 超过 32 KiB")
+                            local["command"] = {"name": name, "markdown": found.stdout}
+                            break
+        instruction, agent, definition = resolve_command_prompt(local, instruction, model)
+        self._instruction = instruction
         user["providers"] = settings["providers"]
         agents = user.setdefault("agents", {})
         agents[agent] = {**agents.get(agent, {}), **definition}
@@ -183,7 +200,7 @@ class OpenCodeMounted(OpenCodeV2):
             if name not in env:
                 if name not in os.environ:
                     raise ValueError(f"OpenCode 配置引用了未设置的环境变量 {name}")
-                if name in {"PATH", "HOME"} or name.startswith(("XDG_", "OPENCODE_", "INSIGHT_", "AGENT_INSIGHT_")):
+                if name in {"PATH", "HOME"} or name.startswith(("XDG_", "OPENCODE_", "INSIGHT_", "AGENT_INSIGHT_", "DEVICE_", "OBS_", "EVALUATION_", "PLATFORM_")):
                     raise ValueError(f"OpenCode 配置不能引用客户端运行变量 {name}")
                 env[name] = os.environ[name]
         prefix = (

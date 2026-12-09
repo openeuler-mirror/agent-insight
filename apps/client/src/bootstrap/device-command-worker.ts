@@ -1,5 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { maximumDeviceEvaluationResultBytes } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
-import type { DeviceSocketCapability, DeviceSocketCommand, DeviceSocketState } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
+import type { DeviceCommandLane, DeviceSocketCapability, DeviceSocketCommand, DeviceSocketState } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 import { DeviceRequestError } from '../communication/device-request';
 import { openDeviceSpool } from '../communication/device-spool';
 
@@ -22,7 +24,8 @@ interface StoredCommand {
 }
 
 interface DeviceCommandChannel {
-  receive(signal?: AbortSignal): Promise<DeviceSocketCommand>;
+  receive(signal?: AbortSignal, lane?: DeviceCommandLane): Promise<DeviceSocketCommand>;
+  release?(command: DeviceSocketCommand): void;
   cancelSignal(command: DeviceSocketCommand): AbortSignal;
   maintain?(command: DeviceSocketCommand, signal: AbortSignal): Promise<void>;
   ack(command: DeviceSocketCommand, signal?: AbortSignal): Promise<DeviceSocketState>;
@@ -33,11 +36,20 @@ export function openDeviceCommandSpool(root: string, scope: string) {
   return openDeviceSpool<StoredCommand>(root, scope, maximumDeviceEvaluationResultBytes + 256 * 1024);
 }
 
+function commandLane(command: DeviceSocketCommand): DeviceCommandLane {
+  const input = command.input;
+  if (command.type === deviceBenchmarkKind && input && typeof input === 'object' && 'kind' in input &&
+    (input.kind === 'harbor-job' || input.kind === 'harbor-prepare')) return 'harbor';
+  return 'standard';
+}
+
 const key = ({ type, version }: Pick<DeviceSocketCommand, 'type' | 'version'>) => type + ':' + version;
 
 export function createDeviceCommandWorker(
   spool: Awaited<ReturnType<typeof openDeviceCommandSpool>>, channel: DeviceCommandChannel, handlers: readonly DeviceCommandHandler[],
 ) {
+  const running = new Map<string, Promise<void>>();
+  let harborRecovered = false;
   const registered = new Map(handlers.map(handler => [key(handler.capability), handler]));
 
   async function process(record: StoredCommand, handler: DeviceCommandHandler, signal?: AbortSignal) {
@@ -102,24 +114,91 @@ export function createDeviceCommandWorker(
     }
   }
 
+  async function receive(signal?: AbortSignal, lane?: DeviceCommandLane) {
+    const command = await channel.receive(signal, lane);
+    if (lane && commandLane(command) !== lane) {
+      channel.release?.(command);
+      throw new Error('DEVICE_COMMAND_UNSUPPORTED');
+    }
+    return command;
+  }
+
+  async function store(command: DeviceSocketCommand, handler: DeviceCommandHandler) {
+    const previous = await spool.read(command.messageId);
+    if (previous && (previous.command.payload.digest !== command.payload.digest || key(previous.command) !== key(command))) {
+      throw new Error('DEVICE_COMMAND_DIGEST_MISMATCH');
+    }
+    if (previous && previous.command.attempt > command.attempt) return;
+    const result = previous?.result !== undefined && handler.rebind ? handler.rebind(command, previous.result) : previous?.result;
+    const record = { command, started: previous?.started, result };
+    await spool.save(record);
+    return record;
+  }
+
+  function handlerFor(command: DeviceSocketCommand) {
+    const handler = registered.get(key(command));
+    if (!handler) {
+      channel.release?.(command);
+      throw new Error('DEVICE_COMMAND_UNSUPPORTED');
+    }
+    return handler;
+  }
+
+  function startHarbor(command: DeviceSocketCommand, delivered: boolean, signal: AbortSignal, onError: (error: unknown) => boolean) {
+    const handler = handlerFor(command);
+    // A redelivery can replace a stale attempt only after its local workspace is released.
+    const current = running.get(command.messageId);
+    const work = (current ?? Promise.resolve()).then(async () => {
+      let backoff = 1000;
+      while (!signal.aborted) {
+        try {
+          const record = delivered ? await store(command, handler) : await spool.read(command.messageId);
+          delivered = false;
+          if (record) await process(record, handler, signal);
+          return;
+        } catch (error) {
+          if (signal.aborted || !onError(error)) return;
+          await delay(backoff, undefined, { signal }).catch(() => undefined);
+          backoff = Math.min(backoff * 2, 30_000);
+        }
+      }
+    }).finally(() => {
+      channel.release?.(command);
+      if (running.get(command.messageId) === work) running.delete(command.messageId);
+    });
+    running.set(command.messageId, work);
+  }
+
   return {
-    async work(signal?: AbortSignal) {
+    async work(signal?: AbortSignal, lane?: DeviceCommandLane) {
       for (const record of await spool.pending()) {
+        if (lane && commandLane(record.command) !== lane) continue;
         const handler = registered.get(key(record.command));
-        if (handler && await process(record, handler, signal)) return true;
+        if (handler) {
+          try {
+            if (await process(record, handler, signal)) return true;
+          } finally { channel.release?.(record.command); }
+        }
       }
-      const command = await channel.receive(signal);
-      const handler = registered.get(key(command));
-      if (!handler) throw new Error('DEVICE_COMMAND_UNSUPPORTED');
-      const previous = await spool.read(command.messageId);
-      if (previous && (previous.command.payload.digest !== command.payload.digest || key(previous.command) !== key(command))) {
-        throw new Error('DEVICE_COMMAND_DIGEST_MISMATCH');
+      const command = await receive(signal, lane);
+      const handler = handlerFor(command);
+      try {
+        const record = await store(command, handler);
+        return record ? await process(record, handler, signal) : false;
+      } finally { channel.release?.(command); }
+    },
+    async workHarbor(signal: AbortSignal, onError: (error: unknown) => boolean) {
+      if (!harborRecovered) {
+        for (const { command } of await spool.pending()) {
+          if (commandLane(command) === 'harbor' && registered.has(key(command))) startHarbor(command, false, signal, onError);
+        }
+        harborRecovered = true;
       }
-      if (previous && previous.command.attempt > command.attempt) return false;
-      const result = previous?.result !== undefined && handler.rebind ? handler.rebind(command, previous.result) : previous?.result;
-      const record = { command, started: previous?.started, result };
-      await spool.save(record);
-      return process(record, handler, signal);
+      startHarbor(await receive(signal, 'harbor'), true, signal, onError);
+      return true;
+    },
+    async waitForIdle() {
+      await Promise.all(running.values());
     },
   };
 }

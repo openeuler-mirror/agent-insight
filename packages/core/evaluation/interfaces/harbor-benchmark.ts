@@ -15,6 +15,7 @@ export interface HarborTrial extends HarborTaskSnapshot {
   runId: string;
   agent: string;
   model: string;
+  opencodeAgent?: string;
 }
 
 export interface HarborBenchmark {

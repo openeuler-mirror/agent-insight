@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client/benchmark-artifact-preview';
 import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
 import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
-import { evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
-import { experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
+import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
+import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
+import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
 import { harborCaseCanRerun, harborCaseScores, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
@@ -65,11 +66,30 @@ test('keeps the same Agent identity in either selection order and scopes namesak
     { agentNames: ['xiaoo', 'defaultagent', 'xiaoO'], agentHarnesses: ['xiaoo'] });
 });
 
+test('displays the registered Benchmark enterprise Agent name without exposing the selection ID', () => {
+  const target = { clientId: 'device-a', platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) };
+  const catalog: ExperimentAgent[] = [{ name: target.agent, label: 'Harbor Workspace Check', platform: target.platform,
+    executable: true, frameworks: [target.platform],
+    targets: [{ ...target, targetKey: 'registered-device', supportsGenericTrace: true, models: [] }] }];
+  const fallback = 'JiuwenSwarm Enterprise';
+  assert.equal(benchmarkAgentDisplayName(target, catalog, fallback), 'Harbor Workspace Check');
+  assert.equal(benchmarkAgentDisplayName({ ...target, clientId: 'device-b' }, catalog, fallback), fallback);
+  assert.equal(benchmarkAgentDisplayName(target, [{ ...catalog[0], label: target.agent }], fallback), fallback);
+  assert.equal(benchmarkAgentDisplayName({ ...target, agent: 'jiuwenswarm-enterprise' }, [], fallback), fallback);
+  assert.equal(benchmarkAgentDisplayName({ ...target, agent: 'jiuwenswarm' }, catalog, fallback), 'jiuwenswarm');
+  assert.equal(benchmarkAgentDisplayName({ ...target, agentLabel: 'Frozen Agent' }, [], fallback), 'Frozen Agent');
+  assert.equal(benchmarkAgentDisplayName({ ...target, platform: 'opencode', agent: 'build' }, catalog, fallback), 'build');
+});
+
 test('keeps execution implementation terms out of evaluation metadata and error text', () => {
   assert.equal(evaluationPublicText('执行 Harbor Trial 失败 · DEVICE_HARBOR_PREPARATION_FAILED'),
     '执行 Benchmark 失败 · DEVICE_BENCHMARK_PREPARATION_FAILED');
   assert.equal(evaluationPublicText('导入失败 · HARBOR_TASK_BUNDLE_TOO_LARGE'), '导入失败 · BENCHMARK_TASK_BUNDLE_TOO_LARGE');
   assert.equal(evaluationPublicText('SWE-bench Verified'), 'SWE-bench Verified');
+  assert.equal(evaluationFailureMessage('VERIFIER_RAW_DOWNLOAD_FAILED', 'fallback', createTranslator('zh')),
+    '评分器无法从镜像和上游下载依赖文件。');
+  assert.equal(evaluationFailureMessage('VERIFIER_RAW_DOWNLOAD_FAILED', 'fallback', createTranslator('en')),
+    'The verifier could not download dependencies from the mirror or upstream.');
 });
 
 test('advances with preparation proof only for the exact ready Benchmark configuration', () => {
@@ -115,14 +135,18 @@ test('uses scoped report, Case and artifact requests and presents official and s
   const additional = { caseId: 'case-2', evaluator: trajectory, status: 'scored' as const, score: 4, minimum: 0, maximum: 5 };
   assert.deepEqual(harborCaseScores(item, [additional], 'harbor', [trajectory]), { overall: 40, result: 0, trajectory: 80 });
   assert.deepEqual(harborCaseScores(item, [], 'harbor', []), { overall: 0, result: 0, trajectory: undefined });
-  const booleanLabels = { pass: 'Pass', fail: 'Fail' };
+  const booleanLabels = { pass: 'Pass', fail: 'Fail', yes: 'Yes', no: 'No' };
   const metrics = (value: typeof item) => harborMetrics(value, 'en-US', booleanLabels).map(({ key, text }) => [key, text]);
   assert.deepEqual(metrics(item), [['accuracy', '0.5']], 'zero is a valid official score and hides raw reward');
   assert.deepEqual(metrics({ ...item, score: 100, nativeMetrics: { reward: 1 } }), []);
   assert.deepEqual(metrics({ ...item, score: null }), [['reward', '0'], ['accuracy', '0.5']]);
   assert.deepEqual(metrics({ ...item, score: null, nativeMetrics: {} }), [['reward', '0']]);
-  assert.deepEqual(metrics({ ...item, score: null, nativeMetrics: { accuracy: .5, valid: true, report: 'Legacy check' } }),
-    [['accuracy', '0.5'], ['valid', 'Pass'], ['report', 'Legacy check']]);
+  assert.deepEqual(metrics({ ...item, score: null, nativeMetrics: { accuracy: .5, valid: true, missing: null, report: 'Legacy check' } }),
+    [['accuracy', '0.5'], ['valid', 'Yes'], ['missing', '—'], ['report', 'Legacy check']]);
+  assert.deepEqual(metrics({ ...item, nativeMetrics: { accuracy: 0.85, points: 0 }, metricDefinitions: {
+    accuracy: { label: 'Accuracy', format: 'percentage', scale: 100, precision: 1 },
+    points: { label: 'Score', unit: ' pts' },
+  } }), [['accuracy', '85.0%'], ['points', '0 pts']]);
   const archive = { artifactId: 'verifier', name: 'verifier.zip', kind: 'verifier', mediaType: 'application/zip', sha256: 'digest', sizeBytes: 3 };
   const stdout = { ...archive, artifactId: 'stdout', name: 'test-stdout.txt', mediaType: 'text/plain' };
   const trial = { ...archive, artifactId: 'trial', name: 'harbor-trial.json', kind: 'submission', mediaType: 'application/json' };
@@ -133,7 +157,9 @@ test('uses scoped report, Case and artifact requests and presents official and s
   assert.equal(harborCaseCanRerun(item, 'running'), false);
   assert.equal(harborCaseCanRerun({ ...item, execution: { ...item.execution, submissionSource: 'imported' } }, 'completed'), false);
   assert.deepEqual(harborProgressSteps('evaluation_failed', false),
-    ['completed', 'completed', 'completed', 'completed', 'completed', 'failed', 'pending']);
+    ['completed', 'completed', 'completed', 'completed', 'completed', 'failed', 'unreached']);
+  assert.deepEqual(harborProgressSteps('cancelled', false, 'running_agent'),
+    ['completed', 'completed', 'cancelled', 'unreached', 'unreached', 'unreached', 'unreached']);
   assert.deepEqual(harborProgressSteps('evaluated', true), ['skipped', 'skipped', 'skipped', 'skipped', 'completed', 'completed', 'completed']);
   assert.equal(isNativeBenchmarkExperiment('benchmark-native-test'), true);
   assert.equal(isNativeBenchmarkExperiment('bexp_' + 'a'.repeat(32)), true);

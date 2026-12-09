@@ -14,9 +14,12 @@ import { createBenchmarkClient, type PreparationReference } from '@/lib/api/benc
 import { createEvaluationClient, type Experiment } from '@/lib/api/evaluation';
 import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
+import type { ExperimentAgent } from '@/lib/api/evaluation-requests';
+import { benchmarkAgentDisplayName, isEnterpriseExperimentTarget } from '@/lib/experiment-agent-choices';
 import { ExperimentRenameButton } from './ExperimentRenameButton';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { useEvaluationMutation } from './useEvaluationMutation';
+import { useExperimentAgentCatalog } from './useExperimentAgentCatalog';
 
 const api = createEvaluationClient();
 const management = createExperimentManagementApi();
@@ -46,7 +49,9 @@ function StatusChip({ experiment }: { experiment: Experiment }) {
   </span>;
 }
 
-function ExperimentRow({ projectId, item, onChanged }: { projectId: string; item: Experiment; onChanged: () => void }) {
+function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
+  projectId: string; item: Experiment; agentCatalog: readonly ExperimentAgent[]; onChanged: () => void;
+}) {
   const router = useRouter();
   const { t, localeTag } = useI18n();
   const operation = useEvaluationMutation();
@@ -56,7 +61,9 @@ function ExperimentRow({ projectId, item, onChanged }: { projectId: string; item
   const id = encodeURIComponent(item.id);
   const path = '/experiments/' + id;
   const selectionAgent = plan.mode === 'score_only' ? plan.watch?.agentName ?? plan.comparison?.agentName : undefined;
-  const agent = selectionAgent ?? listSummary?.agentName ?? (plan.mode === 'benchmark' ? plan.agent : plan.mode === 'device_execute_then_score'
+  const agent = plan.mode === 'benchmark' && isEnterpriseExperimentTarget(plan)
+    ? benchmarkAgentDisplayName(plan, agentCatalog, t('evaluation.experimentList.jiuwenEnterprise'))
+    : selectionAgent ?? listSummary?.agentName ?? (plan.mode === 'benchmark' ? plan.agent : plan.mode === 'device_execute_then_score'
     ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : undefined);
   const caseCount = listSummary?.caseCount ?? (plan.mode === 'benchmark' ? plan.caseIds.length : plan.mode === 'score_only' ? plan.evidence.length : undefined);
   const evaluatorCount = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
@@ -152,6 +159,8 @@ export function ExperimentList({ projectId }: { projectId: string }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
+  const agentCatalog = useExperimentAgentCatalog(projectId, items?.some(({ plan }) =>
+    plan.mode === 'benchmark' && isEnterpriseExperimentTarget(plan)) ?? false);
   useEffect(() => {
     const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -218,7 +227,7 @@ export function ExperimentList({ projectId }: { projectId: string }) {
               <th scope="col" style={heading}>{t('common.action')}</th>
             </tr></thead>
             <tbody>{items.map(item => <ExperimentRow
-              key={item.id} item={item} projectId={projectId} onChanged={refresh} />)}</tbody>
+              key={item.id} item={item} projectId={projectId} agentCatalog={agentCatalog} onChanged={refresh} />)}</tbody>
           </table>}
         </div>
       {total > 0 && <div className="mt-3 flex shrink-0 flex-wrap items-center justify-end gap-3 text-xs text-foreground-muted">

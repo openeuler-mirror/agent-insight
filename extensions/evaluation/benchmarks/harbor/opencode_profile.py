@@ -50,6 +50,9 @@ def resolve_command_prompt(local, instruction, model):
         raise ValueError(f"OpenCode command {label} selects a different model from the experiment")
     if settings.get("agent") not in (None, name):
         target = local.get("commandAgent")
+        target_name = settings["agent"]
+        if not target and isinstance(target_name, str) and target_name in local.get("definitions", {}):
+            target = {"id": target_name, "definition": local["definitions"][target_name]}
         if not target or target["id"] != settings["agent"]:
             raise ValueError(f"OpenCode command {label} requires an unavailable Agent")
         name, definition = target["id"], target["definition"]

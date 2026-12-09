@@ -8,14 +8,15 @@ const progressStage: Record<BenchmarkCaseState, number | null> = {
   submitted: 5, submission_invalid: 5, evaluation_failed: 5, evaluated: 6, cancelled: null,
 };
 
-export function harborProgressSteps(status: BenchmarkCaseState, imported: boolean) {
-  const current = progressStage[status];
+export function harborProgressSteps(status: BenchmarkCaseState, imported: boolean, cancelledFrom?: BenchmarkCaseState) {
+  const current = progressStage[status === 'cancelled' ? cancelledFrom ?? 'pending' : status] ?? 0;
   return Array.from({ length: 7 }, (_, index) => {
     if (imported && index < 4) return 'skipped';
-    if (current === null) return 'unknown';
+    if (index === current && status === 'cancelled') return 'cancelled';
+    if (index > current && (status === 'cancelled' || harborCaseFailed(status))) return 'unreached';
     if (status === 'evaluated' || index < current) return 'completed';
     if (index === current && harborCaseFailed(status)) return 'failed';
-    if (index === current && status !== 'pending') return 'running';
+    if (index === current) return 'running';
     return 'pending';
   });
 }
@@ -62,7 +63,7 @@ export function harborCaseScores(
   return { overall: average([...result, ...trajectoryScores]), result: average(result), trajectory: average(trajectoryScores) };
 }
 
-export function harborMetrics(item: BenchmarkCaseResult, locale: string, booleanLabels: { pass: string; fail: string }) {
+export function harborMetrics(item: BenchmarkCaseResult, locale: string, booleanLabels: { pass: string; fail: string; yes: string; no: string }) {
   const source = item.nativeMetrics;
   const raw = source && typeof source === 'object' && !Array.isArray(source) ? Object.entries(source) : [];
   const primary = item.primaryMetric;
@@ -70,20 +71,20 @@ export function harborMetrics(item: BenchmarkCaseResult, locale: string, boolean
   return metrics.flatMap(([key, value]) => {
     if (key === 'reward' && item.score !== null) return [];
     const definition = item.metricDefinitions?.[key];
-    const label = definition?.label || key;
+    const label = typeof definition?.label === 'string' && definition.label.trim() ? definition.label : key;
     if (definition?.format === 'boolean' && value === definition.trueValue) return [{ key, label, text: definition.trueLabel || booleanLabels.pass }];
     if (definition?.format === 'boolean' && value === definition.falseValue) return [{ key, label, text: definition.falseLabel || booleanLabels.fail }];
-    if (typeof value === 'boolean') return [{ key, label, text: value ? booleanLabels.pass : booleanLabels.fail }];
+    if (value == null || value === '') return [{ key, label, text: '—' }];
+    if (typeof value === 'boolean') return [{ key, label, text: value ? booleanLabels.yes : booleanLabels.no }];
     if (typeof value === 'string') return [{ key, label, text: value }];
     if (typeof value !== 'number' || !Number.isFinite(value)) return [];
     const precision = definition?.precision;
-    const maximumFractionDigits = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 20
-      ? precision : 15;
+    const digits = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 20
+      ? precision : undefined;
     const scaled = value * (typeof definition?.scale === 'number' && Number.isFinite(definition.scale) ? definition.scale : 1);
-    const formatted = scaled.toLocaleString(locale, {
-      maximumFractionDigits, ...(definition?.format === 'percentage' && { style: 'percent' as const }),
-    });
-    return [{ key, label, text: formatted + (definition?.unit ? ' ' + definition.unit : '') }];
+    const formatted = scaled.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits ?? 2 });
+    const suffix = definition?.format === 'percentage' ? '%' : '';
+    return [{ key, label, text: formatted + suffix + (definition?.unit ?? '') }];
   });
 }
 

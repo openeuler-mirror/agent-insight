@@ -9,7 +9,7 @@ import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
 import { harborCaseCanRerun, harborCaseFailed, harborMetrics, harborVerifierArchive, isHarborTrajectoryScore } from '@/lib/harbor-report';
 import { useI18n } from '@/i18n/provider';
-import { evaluationPublicText } from '@/lib/evaluation-public-text';
+import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import { BenchmarkArtifactItem, stateNames, verdictNames } from './BenchmarkResultView';
 import { CaseEvidence, ExecutionFailureNotice, ExperimentCaseDetail, experimentCaseAction, ScoreGroup, useCaseDiagnosisSelection } from './ExperimentCaseDetail';
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
@@ -29,12 +29,12 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
 }) {
   const { t, localeTag } = useI18n();
   const verdicts = verdictNames(t);
-  const metrics = item.runStatus === 'evaluated' ? harborMetrics(item, localeTag, verdicts) : [];
+  const metrics = item.runStatus === 'evaluated' ? harborMetrics(item, localeTag, { ...verdicts, yes: t('evaluation.datasetParity.yes'), no: t('evaluation.datasetParity.no') }) : [];
   const verdict = item.outcome;
   const label = item.runStatus === 'evaluated' && verdict && verdict !== 'unknown' ? verdicts[verdict] : stateNames(t)[item.runStatus];
   const tone = item.runStatus !== 'evaluated' ? (harborCaseFailed(item.runStatus) ? 'bg-error-subtle text-error' : 'bg-background-secondary text-foreground-muted') :
     verdict === 'pass' ? 'bg-success-subtle text-success' :
-    verdict === 'fail' ? 'bg-error-subtle text-error' : 'bg-warning-subtle text-warning';
+    verdict === 'fail' ? 'bg-error-subtle text-error' : verdict === 'warn' ? 'bg-warning-subtle text-warning' : 'bg-background-secondary text-foreground-muted';
   const formatScore = (value?: number | null) => value?.toLocaleString(localeTag, { maximumFractionDigits: 2 });
   const score = formatScore(adjustment?.humanScore ?? item.score);
   const archive = harborVerifierArchive(item);
@@ -167,7 +167,8 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
     {report && !item && <p role="alert" className="text-sm text-error">{t('web.errors.evaluationDetails.experimentCaseNotFound')}</p>}
     {item && report && <>
       {harborCaseFailed(item.runStatus) && <ExecutionFailureNotice
-        failure={item.failure ? { code: evaluationPublicText(item.failure.code), message: item.failure.message ? evaluationPublicText(item.failure.message) : undefined } : undefined}
+        failure={item.failure ? { code: evaluationPublicText(item.failure.code), message: item.failure.message
+          ? evaluationFailureMessage(item.failure.code, item.failure.message, t) : undefined } : undefined}
         label={stateNames(t)[item.runStatus]} />}
       <CaseEvidence input={item.instruction ?? ''} referenceContract={{ title: t('evaluation.harborReport.referenceContract'),
         value: t('evaluation.harborReport.referenceDescription') }} />

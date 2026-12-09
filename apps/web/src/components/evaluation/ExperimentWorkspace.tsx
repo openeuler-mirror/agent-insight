@@ -25,6 +25,8 @@ import type { Translate } from '@/i18n/messages';
 import type { ExperimentCasePage } from '@/lib/experiment-case-page';
 import type { WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { experimentScoreValues } from '@/lib/experiment-score';
+import { benchmarkAgentDisplayName, isEnterpriseExperimentTarget } from '@/lib/experiment-agent-choices';
+import { useExperimentAgentCatalog } from './useExperimentAgentCatalog';
 
 const api = createEvaluationClient();
 const stateLabel = (t: Translate): Record<Experiment['state'], string> => ({
@@ -196,6 +198,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   </Button>;
   const refreshButton = <Button variant="outline" size="sm" onClick={() => setRefresh(previous => previous + 1)}>{t('evaluation.experimentWorkspace.refresh')}</Button>;
   const experiment = report?.experiment;
+  const benchmarkPlan = experiment?.plan.mode === 'benchmark' ? experiment.plan : undefined;
+  const agentCatalog = useExperimentAgentCatalog(projectId, !!benchmarkPlan && isEnterpriseExperimentTarget(benchmarkPlan));
   const title = experiment?.name ?? t('evaluation.experimentAnalytics.title');
   const rename = experiment && <ExperimentRenameButton experimentId={id} projectId={projectId} name={experiment.name} showLabel
       onRenamed={name => {
@@ -237,7 +241,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const executionTarget = harbor ?? device;
   const agentVersion = plan.mode === 'device_execute_then_score' ? plan.agentVersion : undefined;
   const labels = evaluatorLabels(t);
-  const agent = plan.mode === 'benchmark' ? plan.agent : plan.mode === 'device_execute_then_score'
+  const agent = plan.mode === 'benchmark' ? benchmarkAgentDisplayName(plan, agentCatalog, t('evaluation.experimentList.jiuwenEnterprise'))
+    : plan.mode === 'device_execute_then_score'
     ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : plan.watch?.agentName ?? plan.comparison?.agentName;
   const count = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
   const caseCount = job?.totalCases ?? experiment.listSummary?.caseCount ??

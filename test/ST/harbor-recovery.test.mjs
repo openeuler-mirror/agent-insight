@@ -25,6 +25,7 @@ const context = { projectId: 'default', workspaceId: 'default', principalId: 'ha
 const clientId = 'harbor-device';
 const leaseMs = 1_000;
 const ref = { key: 'fixture-supplement', version: '1' };
+const enterpriseAgent = 'jiuwen-ee-' + 'a'.repeat(32);
 const enterpriseReference = { sessionId: 'web_harbor-trial', requestId: '98765432-1234-4123-8123-123456789012' };
 const enterpriseTraceId = 'e'.repeat(32);
 const manifest = {
@@ -68,8 +69,9 @@ async function runReplica(options) {
     devices: { async listRegistered() {
       return [{ id: clientId, name: 'Device', hostname: null, status: 'online', platforms: [
         { id: 'opencode', models: ['model'] },
-        { id: 'openjiuwen', models: ['enterprise-model', 'personal-model'], benchmarkAgents: [
-          { id: 'jiuwenswarm', models: ['personal-model'] }, { id: 'jiuwenswarm-enterprise', models: ['enterprise-model'] },
+        { id: 'openjiuwen', models: ['enterprise-model', 'personal-model'],
+          evaluationAgents: [{ id: enterpriseAgent, label: 'Fixture enterprise agent', models: ['enterprise-model'] }], benchmarkAgents: [
+          { id: 'jiuwenswarm', models: ['personal-model'] }, { id: enterpriseAgent, models: ['enterprise-model'] },
         ] },
       ] }];
     } },
@@ -78,9 +80,9 @@ async function runReplica(options) {
         const taskMaxExtractedBytes = settings.taskMaxExtractedBytes ?? options.taskMaxExtractedBytes;
         return { artifact: await store(actor, JSON.stringify(trials)), timeoutSeconds: 30, taskMaxExtractedBytes };
       },
-      async verify(actor) {
+      async verify(actor, trial) {
         await checkpoint('verify', actor);
-        return failVerification ? { failure: { code: 'FIXTURE_VERIFICATION_FAILED', message: 'Fixture verifier failed.' } } : { rewards: { reward: 1 } };
+        return failVerification ? { failure: { code: 'FIXTURE_VERIFICATION_FAILED', message: 'Fixture verifier failed.' } } : { rewards: { reward: trial.agent === 'jiuwenswarm-enterprise' ? 0.5 : 1 } };
       },
     },
     additionalEvaluation: {
@@ -131,7 +133,7 @@ async function runReplica(options) {
       const dataset = await service.dataset(context);
       const selection = { clientId, platform: 'opencode', agent: 'opencode', model: 'model',
         timeoutSeconds: 4, concurrency: 2, caseIds: dataset.cases.slice(0, count).map(row => row.id),
-        ...(enterprise && { platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise', model: 'enterprise-model' }) };
+        ...(enterprise && { platform: 'openjiuwen', agent: enterpriseAgent, model: 'enterprise-model' }) };
       const prep = await service.prepare(context, { ...selection, requestId: 'prepare-' + key, datasetId: dataset.id, mode: 'trigger' });
       assert.equal(prep.state, 'checking');
       assert.deepEqual(await service.deviceSocket.readyClients(context, [clientId], true, true), [clientId]);
@@ -148,11 +150,12 @@ async function runReplica(options) {
     cancel: id => service.cancel(context, id),
     remove: id => service.remove(context, id),
     pendingStops: (cursor, principalId = context.principalId) => managed.listPending({ ...context, principalId }, { limit: 1, cursor }),
-    claim: () => service.deviceSocket.claim(context, clientId, true),
+    claim: lane => service.deviceSocket.claim(context, clientId, true, false, lane),
     ack: command => service.deviceSocket.acknowledge(context, clientId, command.messageId,
       { attempt: command.attempt, receivedDigest: command.payload.digest }),
     renew: command => service.renewHarborJob(context, clientId, command.messageId, command.attempt),
-    finish: command => service.completeHarborJob(context, clientId, command.messageId, command.attempt, { kind: 'harbor-job', status: 'succeeded' }),
+    finish: (command, status = 'succeeded') => service.completeHarborJob(context, clientId, command.messageId, command.attempt,
+      { kind: 'harbor-job', status }),
     interrupt: command => service.completeHarborJob(context, clientId, command.messageId, command.attempt, { kind: 'harbor-job', status: 'interrupted' }),
     async submit(command, runId) {
       const { callback, completion } = await prepareTrial(command, runId);
@@ -282,6 +285,21 @@ if (process.argv[2] === 'replica') {
     await b.call('confirmCheck', resumedCheck);
     assert.equal((await a.call('preparation', check.taskId)).state, 'ready');
 
+    const parallelExperiments = [];
+    for (const key of ['parallel-first', 'parallel-second']) parallelExperiments.push(await a.call('create', key, 1));
+    const parallelJobs = await Promise.all(parallelExperiments.map(exp => a.call('start', exp.id)));
+    const firstParallel = await a.call('claim', 'harbor');
+    assert.equal((await b.call('ack', firstParallel)).state, 'received');
+    assert.equal(await b.call('claim'), null, 'legacy dispatch still requires the device to finish its job');
+    const claims = await Promise.all([a.call('claim', 'harbor'), b.call('claim', 'harbor')]);
+    const offered = claims.filter(Boolean);
+    assert.equal(offered.length, 1, 'replicas must claim the second job once');
+    assert.deepEqual(new Set([firstParallel, ...offered].map(command => command.input.jobId)), new Set(parallelJobs.map(job => job.id)));
+    assert.equal((await a.call('ack', offered[0])).state, 'received');
+    for (const command of [firstParallel, ...offered]) {
+      assert.equal(await b.call('finish', command, 'failed'), 'failed');
+    }
+
     const experiment = await a.call('create');
     const firstJob = await a.call('start', experiment.id);
     assert.deepEqual(await b.call('start', experiment.id), firstJob);
@@ -357,6 +375,7 @@ if (process.argv[2] === 'replica') {
 
     const d = await startReplica(t, options);
     const enterprise = await c.call('create', 'enterprise-trace', 1, true);
+    assert.equal(enterprise.plan.agentLabel, 'Fixture enterprise agent');
     await c.call('start', enterprise.id);
     const enterpriseRun = await c.call('claim');
     await c.call('ack', enterpriseRun);
@@ -365,6 +384,8 @@ if (process.argv[2] === 'replica') {
     assert.equal(await d.call('verify'), true);
     const waitingForTrace = await c.call('report', enterprise.id);
     assert.equal(waitingForTrace.status, 'completed');
+    assert.equal(waitingForTrace.cases[0].score, 50);
+    assert.equal(waitingForTrace.cases[0].outcome, 'unknown');
     assert.equal(waitingForTrace.traceLinksPending, true);
     assert.equal(waitingForTrace.cases[0].execution.traceId, null);
     assert.equal(waitingForTrace.cases[0].traceStatus, 'awaiting_jiuwen');

@@ -14,11 +14,12 @@ import type { BenchmarkExecutionCompletion } from '../../../../../packages/core/
 import { harborTrialArtifactName } from '../../../../../packages/core/evaluation/interfaces/harbor-benchmark';
 import { createBenchmarkChannel } from '../../communication/benchmark-channel';
 import { DeviceRequestError, deviceBaseUrl } from '../../communication/device-request';
-import { deviceSearchPath } from './environment-probe';
+import { deviceSearchPath, probeCommand } from './environment-probe';
 import { harborJobScript } from './harbor-assets';
 import { openHarborTraceDelivery, uploadHarborTrace, type HarborTraceFile } from './harbor-trace-delivery';
 import { checkHarborVersion, type HarborRuntime } from './harbor-runtime';
-import { resolveHarborOpenCodeModel, resolveOpenCodeAgent } from './device-platforms';
+import { resolveHarborJiuwenModel, resolveHarborOpenCodeModel, resolveMountedHarborOpenCode } from './device-platforms';
+import { prepareHarborEnterprise } from './harbor-enterprise';
 
 const exists = (path: string) => access(path).then(() => true, (error: NodeJS.ErrnoException) => {
   if (error.code === 'ENOENT') return false;
@@ -78,9 +79,10 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
   }
 
   function start({ python, binary }: HarborRuntime, workspace: string, archive: string, signal: AbortSignal,
-    model: Awaited<ReturnType<typeof resolveHarborOpenCodeModel>>, selection: HarborJobInput['selection'], definition?: string) {
+    model: Awaited<ReturnType<typeof resolveHarborOpenCodeModel>>, selection: HarborJobInput['selection'],
+    mounted?: NonNullable<Awaited<ReturnType<typeof resolveMountedHarborOpenCode>>>) {
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-      /^(?:HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XIAOO_CONFIG|JIUWENSWARM_DATA_DIR|EXTENSION_DIRS|TMPDIR|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|HARBOR_[A-Z0-9_]+|OPENAI_[A-Z0-9_]+|ANTHROPIC_[A-Z0-9_]+|DEVICE_HARBOR_(?:OPENCODE_CONFIG|XIAOO_CONFIG|MIRRORS)|INSIGHT_HARBOR_[A-Z0-9_]+|AGENT_INSIGHT_(?:HOME|HARBOR_ENTERPRISE_CONFIG|JIUWEN_[A-Z0-9_]+))$/.test(name)));
+      /^(?:HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XIAOO_CONFIG|XIAOO_MCP_CONFIG|JIUWENSWARM_DATA_DIR|EXTENSION_DIRS|TMPDIR|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_DEFAULT_PLATFORM|DOCKER_CONFIG|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|HARBOR_[A-Z0-9_]+|OPENAI_[A-Z0-9_]+|ANTHROPIC_[A-Z0-9_]+|DEVICE_HARBOR_(?:OPENCODE_CONFIG|XIAOO_CONFIG|MIRRORS)|INSIGHT_HARBOR_[A-Z0-9_]+|AGENT_INSIGHT_(?:HOME|HARBOR_ENTERPRISE_CONFIG|JIUWEN_[A-Z0-9_]+))$/.test(name)));
     env.PATH = deviceSearchPath();
     env.LITELLM_LOCAL_MODEL_COST_MAP = 'True';
     if (model) {
@@ -88,9 +90,14 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       env.INSIGHT_HARBOR_MODEL_API_KEY = model.apiKey;
       env.INSIGHT_HARBOR_MODEL_BASE_URL = model.baseURL;
     }
-    if (definition && selection) {
-      env.DEVICE_HARBOR_OPENCODE_AGENT = selection.agent;
-      env.DEVICE_HARBOR_OPENCODE_AGENT_DEFINITION = definition;
+    if (mounted) {
+      env.DEVICE_HARBOR_OPENCODE_CONFIG = join(workspace, 'opencode-client.json');
+      env.DEVICE_HARBOR_OPENCODE_AGENT = mounted.adapter.agent;
+      env.INSIGHT_HARBOR_OPENCODE = JSON.stringify(mounted.adapter);
+      for (const match of JSON.stringify([mounted.adapter, mounted.descriptor.profile, model?.config]).matchAll(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
+        const name = match[1];
+        if (!/^(?:PATH$|HOME$|XDG_|OPENCODE_|AGENT_INSIGHT_|INSIGHT_|DEVICE_|OBS_|EVALUATION_|PLATFORM_)/.test(name)) env[name] = process.env[name];
+      }
     }
     if (selection?.platform === 'openjiuwen' && selection.agent !== 'jiuwenswarm-enterprise' && isEnterpriseEvaluationAgent(selection.agent)) {
       env.INSIGHT_HARBOR_ENTERPRISE_AGENT = selection.agent;
@@ -104,8 +111,9 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       cwd: workspace, env, detached: true, shell: false, stdio: ['ignore', 'ignore', 'inherit'],
     });
     let timer: NodeJS.Timeout | undefined;
+    let closed = false;
     function stop() {
-      if (!child.pid || timer) return;
+      if (closed || !child.pid || timer) return;
       try { process.kill(-child.pid, 'SIGTERM'); } catch {}
       timer = setTimeout(() => {
         try { process.kill(-child.pid!, 'SIGKILL'); } catch {}
@@ -117,6 +125,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     return { stop, finished: new Promise<boolean>(resolve => {
       child.once('error', () => resolve(false));
       child.once('close', code => {
+        closed = true;
         signal.removeEventListener('abort', stop);
         if (timer) clearTimeout(timer);
         if (child.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }
@@ -167,14 +176,13 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     return trace;
   }
 
-  function reportProgress(job: HarborJobInput, pending: ReadonlySet<string>, reporter: HarborJobReporter, signal: AbortSignal) {
-    return reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size }, signal);
+  async function trialStartedAt(workspace: string, runId: string) {
+    const marker = await lstat(join(workspace, 'trial-started', runId)).catch(() => undefined);
+    if (marker?.isFile()) return Math.trunc(marker.mtimeMs);
   }
 
-  async function deliver(job: HarborJobInput, workspace: string, pending: Set<string>, reporter: HarborJobReporter, signal: AbortSignal) {
-    for (const runId of pending) {
+  async function deliver(job: HarborJobInput, workspace: string, runId: string, reporter: HarborJobReporter, signal: AbortSignal) {
       const path = join(workspace, 'ready', runId + '.json');
-      if (!await exists(path)) continue;
       const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       let bytes: Buffer;
       try {
@@ -184,25 +192,25 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       } finally { await handle.close(); }
       const sha256 = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
       const delivery = { runId, callbackToken: job.callbackToken };
-      const packet = JSON.parse(bytes.toString('utf8')) as { runId?: string; error?: unknown;
+      const packet = JSON.parse(bytes.toString('utf8')) as { runId?: string; error?: unknown; errorCode?: unknown;
         enterpriseTrace?: { sessionId: string; requestId: string } };
       if (packet.runId !== runId) throw new Error('DEVICE_HARBOR_TRIAL_INVALID');
       const receipt = await channel.upload(delivery, { name: harborTrialArtifactName, mediaType: 'application/json', sha256, bytes }, signal);
       const error = typeof packet.error === 'string'
-        ? { code: 'HARBOR_TRIAL_FAILED', message: 'The Harbor Trial did not produce a valid result. See the submitted Trial packet.' } : undefined;
+        ? { code: typeof packet.errorCode === 'string' && /^[A-Z][A-Z0-9_]{1,79}$/.test(packet.errorCode) ? packet.errorCode : 'HARBOR_TRIAL_FAILED',
+          message: packet.error.trim().slice(0, 512) || 'The Harbor Trial did not produce a valid result.' } : undefined;
       const reference = packet.enterpriseTrace;
       const trace = reference ? undefined : (job.selection && job.selection.platform !== 'opencode' && isEnterpriseEvaluationAgent(job.selection.agent))
         ? 'missing_trace' : await traceReceipt(job, workspace, runId, signal);
       const runFacts: BenchmarkExecutionCompletion['runFacts'] = reference
         ? { jiuwenSessionId: reference.sessionId, jiuwenRequestId: reference.requestId }
         : harborTraceFailure(trace) || trace === 'queued' ? { harborTraceStatus: trace } : trace ? { traceId: trace } : {};
+    const startedAt = await trialStartedAt(workspace, runId);
+    if (startedAt && startedAt > 0) runFacts.harborTrialStartedAt = startedAt;
       const completion: BenchmarkExecutionCompletion = { kind: 'execution', status: error ? 'failed' : 'succeeded',
         artifacts: [receipt], runFacts, cleanup: {}, ...(error && { error }) };
       await reporter.complete({ kind: 'harbor-case', runId, completion }, signal);
       await writeFile(join(workspace, runId + '.received'), '', { mode: 0o600 });
-      pending.delete(runId);
-      await reportProgress(job, pending, reporter, signal);
-    }
   }
 
   async function run(job: HarborJobInput, directory: string, reporter: HarborJobReporter, outer?: AbortSignal): Promise<HarborJobResult> {
@@ -214,16 +222,71 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     for (const id of pending) if (await exists(join(workspace, id + '.received'))) pending.delete(id);
     const signal = outer ?? new AbortController().signal;
     const knownRuns = new Set(job.runIds);
-    let announced = new Set<string>();
+    const announced = new Set<string>();
+    const sending = new Map<string, Promise<void>>();
+    const retryAfter = new Map<string, number>();
+    const rejected = new Map<string, unknown>();
+    const progressStop = new AbortController();
+    const progressSignal = AbortSignal.any([signal, progressStop.signal]);
+    let progressTask: Promise<void> | undefined;
+    let progressUnavailable = false;
+    let sendInitialProgress = true;
+    let reportedRemaining = pending.size;
+    function retryable(error: unknown) {
+      return error instanceof TypeError || error instanceof DOMException && error.name === 'TimeoutError' ||
+        error instanceof DeviceRequestError && (error.status >= 500 || error.status === 408 || error.status === 429);
+    }
+    async function startReady(runIds: Iterable<string> = pending) {
+      for (const runId of runIds) {
+        if (sending.has(runId) || rejected.has(runId) || (retryAfter.get(runId) ?? 0) > Date.now()) continue;
+        if (!await exists(join(workspace, 'ready', runId + '.json'))) {
+          retryAfter.delete(runId);
+          continue;
+        }
+        const attempt = deliver(job, workspace, runId, reporter, signal).then(() => {
+          pending.delete(runId);
+          retryAfter.delete(runId);
+        }, error => {
+          if (retryable(error)) {
+            retryAfter.set(runId, Date.now() + 1000);
+          } else {
+            retryAfter.delete(runId);
+            rejected.set(runId, error);
+          }
+        }).finally(() => { sending.delete(runId); });
+        sending.set(runId, attempt);
+      }
+    }
     async function reportStarted(force = false) {
       const entries = await readdir(join(workspace, 'trial-started')).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return [];
         throw error;
       });
-      const next = new Set([...announced, ...entries.filter(id => knownRuns.has(id))]);
-      if (!force && next.size === announced.size) return;
-      await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size, startedRunIds: [...next] }, signal);
-      announced = next;
+      const fresh = entries.filter(id => knownRuns.has(id) && !announced.has(id));
+      if (!fresh.length && force) {
+        await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size, startedRunIds: [] }, progressSignal);
+      }
+      // Bound frame size and only acknowledge markers after the server accepts the batch.
+      for (let offset = 0; offset < fresh.length; offset += 100) {
+        const startedRunIds = fresh.slice(offset, offset + 100);
+        const times = await Promise.all(startedRunIds.map(async id => [id, await trialStartedAt(workspace, id)] as const));
+        await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size,
+          startedRunIds, startedAtByRunId: Object.fromEntries(times.flatMap(([id, time]) => time && time > 0 ? [[id, time] as const] : [])),
+        }, progressSignal);
+        for (const id of startedRunIds) announced.add(id);
+      }
+    }
+    function startProgress() {
+      if (progressTask || progressUnavailable || progressSignal.aborted) return;
+      progressTask = reportStarted(sendInitialProgress).then(async () => {
+        sendInitialProgress = false;
+        const remaining = pending.size;
+        if (remaining === reportedRemaining) return;
+        await reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - remaining }, progressSignal);
+        reportedRemaining = remaining;
+      }).catch(error => {
+        if (!retryable(error)) progressUnavailable = true;
+      }).finally(() => { progressTask = undefined; });
     }
     const started = join(workspace, 'started');
     const finished = join(workspace, 'finished');
@@ -239,17 +302,23 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       if (!await exists(started)) {
         let runtime: HarborRuntime;
         let model: Awaited<ReturnType<typeof resolveHarborOpenCodeModel>>;
-        let definition: string | undefined;
+        let mounted: Awaited<ReturnType<typeof resolveMountedHarborOpenCode>> | undefined;
         try {
           runtime = await prepare(signal);
           const selection = job.selection;
-          if (selection && (selection.platform === 'opencode' || selection.agent === 'opencode')) {
-            if (selection.agent !== 'opencode' && !selection.agent.startsWith('opencode-host.')) {
-              definition = await resolveOpenCodeAgent(configuration.openCode, selection.agent, signal);
-            }
-            if (configuration.openCode && !selection.agent.startsWith('opencode-host.')) {
-              model = await resolveHarborOpenCodeModel(configuration.openCode, selection.model, signal);
-            }
+          if (selection?.platform === 'openjiuwen' && selection.agent === 'jiuwenswarm') {
+            model = await resolveHarborJiuwenModel(selection.model, signal);
+          } else if (selection?.platform === 'opencode' && selection.agent !== 'opencode') {
+            mounted = await resolveMountedHarborOpenCode(configuration.openCode, selection.agent.replace(/^opencode-host\./, ''), selection.model, signal);
+            model = mounted.connection;
+          } else if (selection?.agent === 'opencode' && configuration.openCode) {
+            model = await resolveHarborOpenCodeModel(configuration.openCode, selection.model, signal);
+          } else if (selection?.agent === 'xiaoo') {
+            const output = await probeCommand(runtime.python, [script, 'xiaoo-model-env', '--', selection.model], { signal });
+            if (!output) throw new Error('DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE');
+            model = JSON.parse(output) as NonNullable<typeof model>;
+          } else if (selection?.platform === 'openjiuwen' && isEnterpriseEvaluationAgent(selection.agent)) {
+            await prepareHarborEnterprise(runtime.python, script, selection.agent, signal);
           }
         } catch (error) {
           signal.throwIfAborted();
@@ -260,14 +329,15 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
         }
         const archive = join(workspace, 'job.zip');
         await download(job, archive, signal);
+        if (mounted) await writeFile(join(workspace, 'opencode-client.json'), JSON.stringify(mounted.descriptor), { mode: 0o600 });
         const mark = await open(started, 'wx', 0o600);
         try { await mark.sync(); } finally { await mark.close(); }
         const directoryHandle = await open(workspace, 'r');
         try { await directoryHandle.sync(); } finally { await directoryHandle.close(); }
         enforceDeadline(Date.now() + job.timeoutSeconds * 1000);
-        running = start(runtime, workspace, archive, AbortSignal.any([signal, deadline.signal]), model, job.selection, definition);
+        running = start(runtime, workspace, archive, AbortSignal.any([signal, deadline.signal]), model, job.selection, mounted);
       }
-      await reportStarted(true);
+      startProgress();
       let outcome: 'failed' | 'succeeded' | undefined = await exists(finished)
         ? (await readFile(finished, 'utf8') === 'failed' ? 'failed' : 'succeeded') : undefined;
       if (running) {
@@ -280,25 +350,32 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
             await writeFile(finished, outcome, { mode: 0o600 });
             break;
           }
-          try {
-            await reportStarted();
-            await deliver(job, workspace, pending, reporter, signal);
-          } catch (error) {
-            signal.throwIfAborted();
-            if (!(error instanceof TypeError) &&
-                !(error instanceof DOMException && error.name === 'TimeoutError') &&
-                !(error instanceof DeviceRequestError && (error.status >= 500 || error.status === 408 || error.status === 429))) throw error;
-            await Promise.race([running.finished, delay(1000, undefined, { signal })]);
-          }
+          await startReady();
+          startProgress();
         }
       }
-      await reportStarted();
-      await deliver(job, workspace, pending, reporter, signal);
+      await Promise.all(sending.values());
+      await startReady();
+      await Promise.all(sending.values());
+      // Finished Trials stay in the spool until their receipts are acknowledged.
+      // Only a missing result can require the platform to recover an interrupted Case.
+      while (retryAfter.size) {
+        signal.throwIfAborted();
+        startProgress();
+        await delay(Math.max(0, Math.min(...retryAfter.values()) - Date.now()), undefined, { signal });
+        await startReady([...retryAfter.keys()]);
+        await Promise.all(sending.values());
+      }
+      signal.throwIfAborted();
+      if (rejected.size) throw rejected.values().next().value;
       return { kind: 'harbor-job', status: !pending.size ? outcome ?? 'succeeded' : outcome === 'failed' ? 'failed' : 'interrupted' };
     } finally {
+      progressStop.abort();
       if (timeout) clearTimeout(timeout);
       running?.stop();
       await running?.finished;
+      await Promise.all(sending.values());
+      await progressTask;
     }
   }
   return Object.assign(run, { deliverTraces: traces?.work });

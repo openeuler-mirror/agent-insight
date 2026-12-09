@@ -10,7 +10,8 @@ import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
-import { detectDevicePlatforms, resolveHarborOpenCodeModel, resolveOpenCodeAgent } from '../../../../apps/client/src/capabilities/execution/device-platforms';
+import { detectDevicePlatforms, resolveHarborJiuwenModel, resolveHarborOpenCodeModel, resolveMountedHarborOpenCode, resolveOpenCodeAgent } from '../../../../apps/client/src/capabilities/execution/device-platforms';
+import { detectHarborRuntime } from '../../../../apps/client/src/capabilities/execution/harbor-runtime';
 import { deviceInstallOrigin } from '../../../../apps/client/src/install/device-client-files';
 
 const build = resolve('deploy/collectors/build-device-client.mjs');
@@ -45,6 +46,8 @@ async function buildInto(t: TestContext) {
     { platform: 'macos', variant: 'ras-client', frameworks: [], path: 'device-client-install.sh' },
   ]);
   assert.deepEqual(manifest.assets.find((item: { key?: string }) => item.key === 'device-client'), { key: 'device-client', path: 'device-client.cjs' });
+  assert.deepEqual(manifest.assets.find((item: { key?: string }) => item.key === 'jiuwen-enterprise-admin'),
+    { key: 'jiuwen-enterprise-admin', path: 'jiuwen-enterprise-admin.tar.gz' });
   return { root, script, directory };
 }
 
@@ -61,8 +64,11 @@ test('reads the active OpenCode provider key from both credential export formats
   const binary = join(root, 'mock-opencode');
   await writeFile(binary, `#!${process.execPath}
     const [, command, action, integration] = process.argv.slice(2);
-    const providers = ['current', 'legacy', 'unconfigured', 'missing-key'];
-    if (command === 'api' && action === 'model.list') {
+    const providers = ['current', 'legacy', 'unconfigured', 'missing-key', 'broken-export'];
+    if (process.argv[2] === '--version') console.log('2.2.0');
+    else if (command === 'api' && action === 'config.get') {
+      console.log(JSON.stringify([{ type: 'document', info: { commands: { review: { agent: 'hidden', template: 'Review' } } } }]));
+    } else if (command === 'api' && action === 'model.list') {
       console.log(JSON.stringify({ data: providers.map(providerID => ({
         enabled: true, providerID, id: 'test-model', package: '@opencode/ai/providers/test',
       })) }));
@@ -74,8 +80,10 @@ test('reads the active OpenCode provider key from both credential export formats
         { id: 'subagent', mode: 'subagent' },
       ] }));
     } else if (command === 'api' && action === 'provider.list') {
+      if (require('node:fs').existsSync(__filename + '.offline')) process.exit(1);
       console.log(JSON.stringify({ data: providers.map(id => ({ id, integrationID: id })) }));
     } else if (command === 'auth' && action === 'export') {
+      if (integration === 'broken-export') process.exit(1);
       const data = [
         { active: true, integrationID: 'unrelated', value: { type: 'key', key: 'unrelated-fixture-key' } },
         { active: false, integrationID: integration, value: { type: 'key', key: 'inactive-fixture-key' } },
@@ -93,15 +101,46 @@ test('reads the active OpenCode provider key from both credential export formats
   assert.deepEqual(platforms.find(row => row.id === 'opencode')?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
   assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
   await assert.rejects(resolveOpenCodeAgent(binary, 'hidden', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  const mounted = await resolveMountedHarborOpenCode(binary, 'build', 'current/test-model', signal);
+  assert.equal(mounted.adapter.definitions.hidden.mode, 'primary');
+  assert.deepEqual(Object.keys(mounted.adapter.definitions).sort(), ['build', 'hidden', 'plan']);
+  await assert.rejects(resolveMountedHarborOpenCode(binary, 'hidden', 'current/test-model', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
   for (const provider of ['current', 'legacy']) {
     const model = provider + '/test-model';
     const settings = await resolveHarborOpenCodeModel(binary, model, signal);
     assert.equal(settings?.apiKey, 'active-fixture-key');
     assert.equal(JSON.parse(settings!.config).model, model);
   }
-  for (const provider of ['unconfigured', 'missing-key']) {
+  const keyless = await resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', signal);
+  assert(keyless);
+  assert.equal(keyless.apiKey, undefined);
+  assert.equal(JSON.parse(keyless.config).model, 'unconfigured/test-model');
+  for (const provider of ['broken-export', 'missing-key']) {
     await assert.rejects(resolveHarborOpenCodeModel(binary, provider + '/test-model', signal), /DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE/);
   }
+  await writeFile(binary + '.offline', '');
+  await assert.rejects(resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', signal), /MODEL_UNAVAILABLE/);
+});
+
+test('reuses a compatible Harbor environment when the first candidate lacks ATIF', { skip: unsupported }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'harbor-atif-runtime-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const current = join(root, 'managed'), legacy = join(root, 'legacy'), bin = join(root, 'bin');
+  const originalPath = process.env.PATH;
+  t.after(() => { if (originalPath === undefined) delete process.env.PATH; else process.env.PATH = originalPath; });
+  process.env.PATH = bin;
+  for (const directory of [bin, join(current, 'bin'), join(legacy, 'bin')]) await mkdir(directory, { recursive: true });
+  const executable = (path: string, body: string) => writeFile(path, '#!' + process.execPath + '\n' + body, { mode: 0o700 });
+  await executable(join(bin, 'docker'), "console.log('27.0')");
+  for (const directory of [current, legacy]) {
+    await executable(join(directory, 'bin', 'harbor'), "console.log('0.27.0')");
+    await executable(join(directory, 'bin', 'python'), directory === legacy ? "console.log('0.27.0')" :
+      "if (process.argv.at(-1).includes('harbor_atif2otel')) process.exit(1); console.log('0.27.0')");
+  }
+  const prepare = await detectHarborRuntime(current, legacy);
+  assert(prepare);
+  const runtime = await prepare(AbortSignal.timeout(5000));
+  assert.equal(runtime.binary, await realpath(join(legacy, 'bin', 'harbor')));
 });
 
 test('the release contains a single portable installer and a standalone device worker', { skip: unsupported }, async t => {
@@ -111,6 +150,18 @@ test('the release contains a single portable installer and a standalone device w
     assert.equal(deviceInstallOrigin(invalid), undefined);
   }
   const { root, directory, script } = await buildInto(t);
+  const bundled = await readFile(join(directory, 'device-client.cjs'), 'utf8');
+  assert.match(bundled, /benchmark-mirrors\.json/);
+  assert.match(bundled, /https:\/\/raw\.gitcode\.com\/\{owner\}\/\{repo\}\/raw\/\{commit\}\/\{path\}/);
+  assert.match(bundled, /swebench-verified-x86-64-[ab]/);
+  assert.match(bundled, /install-jiuwen-enterprise\.py/);
+  const adminArchive = await command('tar', ['-tzf', join(directory, 'jiuwen-enterprise-admin.tar.gz')], {});
+  assert.equal(adminArchive.code, 0, adminArchive.stderr);
+  assert.deepEqual(adminArchive.stdout.trim().split('\n').sort(), [
+    'enterprise-control.cjs', 'enterprise_rail/__init__.py', 'enterprise_rail/bridge.py',
+    'enterprise_rail/client_config.py', 'enterprise_rail/rail.py', 'enterprise_rail/sandbox_search.py',
+    'install-jiuwen-enterprise-rail.cjs', 'install-jiuwen-enterprise.py', 'ws-client.cjs',
+  ]);
   const syntax = await command('bash', ['-n'], {}, script);
   assert.equal(syntax.code, 0, syntax.stderr);
   const worker = await command(process.execPath, [join(directory, 'device-client.cjs')], { cwd: root, env: { PATH: process.env.PATH } });
@@ -301,6 +352,7 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   await once(platform, 'listening');
 
   const origin = 'http://127.0.0.1:' + (platform.address() as AddressInfo).port;
+  const gateway = origin.replace('http:', 'ws:') + '/ws';
   const settings = join(root, 'service.json');
   const startId = randomUUID();
   const readyFile = join(root, 'ready-' + startId + '.json');
@@ -340,11 +392,12 @@ test('the standalone worker outside the repository detects platforms and Harbor 
     if (request.url !== '/ws') return;
     socket.once('message', raw => {
       assert.deepEqual(JSON.parse(raw.toString()), { type: 'req', id: 'catalog', method: 'models.list', params: {} });
-      socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models: [{ model_name: 'local-jiuwen' }] } }));
+      socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models: [{ model_name: 'local-jiuwen',
+        model_provider: 'OpenAI', api_base: 'https://models.example/v1', api_key: 'fixture-model-key' }] } }));
     });
   });
   const worker = spawn(process.execPath, [join(directory, 'device-client.cjs'), settings], {
-    cwd: root, env: { HOME: root, PATH: process.env.PATH, AGENT_INSIGHT_JIUWEN_WS_URL: origin.replace('http:', 'ws:') + '/ws' }, stdio: 'ignore',
+    cwd: root, env: { HOME: root, PATH: process.env.PATH, AGENT_INSIGHT_JIUWEN_WS_URL: gateway }, stdio: 'ignore',
   });
   const finished = once(worker, 'close');
   t.after(async () => { worker.kill('SIGTERM'); await finished; });
@@ -355,19 +408,33 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   assert.equal(request.headers.authorization, 'Bearer ' + deviceCredential);
   const frames = on(socket, 'message', { signal });
   const next = async () => JSON.parse((await frames.next()).value![0].toString());
-  assert.deepEqual(await next(), { type: 'READY', capabilities: [
-    { type: 'evaluation.execute', version: '1' },
-    { type: 'evaluation.execute', version: '2' },
-    { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
-  ] });
-  const heartbeat = await next();
-  assert.equal(heartbeat.type, 'REQUEST');
-  assert.equal(heartbeat.operation, 'device.heartbeat');
-  await assert.rejects(readFile(readyFile), { code: 'ENOENT' });
-  socket.send(JSON.stringify({ type: 'RECEIPT', requestId: heartbeat.requestId,
-    data: { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] } }));
-  const inventory = await next();
-  assert.equal(inventory.operation, 'device.capabilities');
+  let ready = false;
+  let negotiated = false;
+  let inventory;
+  while (!ready || !inventory) {
+    const frame = await next();
+    if (frame.type === 'READY') {
+      assert.equal(negotiated, true, 'fall back to the legacy READY after the old server rejects the new operation');
+      assert.deepEqual(frame.capabilities, [
+        { type: 'evaluation.execute', version: '1' },
+        { type: 'evaluation.execute', version: '2' },
+        { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
+      ]);
+      ready = true;
+    } else if (frame.operation === 'device.commands.ready') {
+      assert.deepEqual(frame.payload, {});
+      negotiated = true;
+      socket.send(JSON.stringify({ type: 'RECEIPT', requestId: frame.requestId,
+        error: { status: 400, code: 'DEVICE_OPERATION_UNSUPPORTED' } }));
+    } else if (frame.operation === 'device.heartbeat') {
+      await assert.rejects(readFile(readyFile), { code: 'ENOENT' });
+      socket.send(JSON.stringify({ type: 'RECEIPT', requestId: frame.requestId,
+        data: { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] } }));
+    } else {
+      assert.equal(frame.operation, 'device.capabilities');
+      inventory = frame;
+    }
+  }
   assert.deepEqual(inventory.payload.platforms, [{ id: 'opencode', models: ['local/opencode'],
     evaluationAgents: [{ id: 'build', label: 'build', models: [] }, { id: 'plan', label: 'plan', models: [] }] },
     { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'] },
@@ -378,7 +445,78 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   await frames.return?.();
   const [assets] = await readdir(join(root, 'harbor-assets'));
   assert.equal((await stat(join(root, 'harbor-assets', assets, 'job.py'))).isFile(), true);
+  const harbor = join(root, 'harbor-assets', assets);
+  for (const path of ['jiuwen_extension/extension.py', 'jiuwen_extension/extension.yaml',
+    'install-jiuwen-enterprise.py', 'install-jiuwen-enterprise-rail.cjs',
+    'xiaoo-trace-collector/hooks.json', 'xiaoo-trace-collector/hooker_main.py', 'xiaoo-trace-collector/otel_trace.py',
+    'xiaoo-trace-collector/otel_spans.py', 'xiaoo-trace-collector/otlp_http.py', 'xiaoo-trace-collector/session_ids.py']) {
+    assert.ok((await readFile(join(harbor, path))).length > 0, path);
+  }
+  const trialCheck = await command('python3', ['-B', '-c', String.raw`
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from benchmark import stage_dataset_trial
+from job_trace import stage_trace
+
+def attr(key, text):
+    return {"key": key, "value": {"stringValue": text}}
+
+with TemporaryDirectory() as work:
+    trial = Path(work)
+    agent = trial / "agent"
+    agent.mkdir()
+    for reason, code in [
+        ("Command failed (exit 1): fixture-private\nstderr: JIUWEN_PROCESS_FAILURE TOOL_EXECUTION_FAILED", "JIUWEN_PROCESS_FAILED"),
+        ("Command failed (exit 1): fixture-private\nstderr: xiaoO Hook pre_tool 需要可运行的 node", "AGENT_HOOK_UNAVAILABLE"),
+        ("Enterprise session has no available node", "ENTERPRISE_NODE_UNAVAILABLE"),
+    ]:
+        (trial / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "RuntimeError", "exception_message": reason}}))
+        stage_dataset_trial({"runId": "run"}, trial, trial / "ready")
+        packet = json.loads((trial / "ready/run.json").read_text())
+        assert packet["errorCode"] == code and "fixture-private" not in packet["error"]
+
+    root = {"traceId": "a" * 32, "spanId": "b" * 16, "attributes": [
+        attr("http.request.header.cookie", "fixture-private"), attr("session.id", "fixture-session"),
+        attr("gen_ai.span.kind", "tool"), attr("tool.output", '{"private":"fixture-private"')]}
+    child = {"traceId": "a" * 32, "spanId": "c" * 16, "parentSpanId": root["spanId"]}
+    resource = {"resource": {"attributes": [attr("service.name", "unrelated")]}, "scopeSpans": [{"spans": [root, child]}]}
+    payload = {"resourceSpans": [resource]}
+    def stage(name, filename):
+        (agent / filename).write_text(json.dumps(payload))
+        stage_trace({"agent": name, "runId": name}, trial, trial / "traces")
+    stage("xiaoo", "xiaoo-trace.otlp.json")
+    text = (trial / "traces/xiaoo.json").read_text()
+    assert "fixture-private" not in text and "fixture-session" not in text and "harbor:xiaoo" in text
+    first, second = json.loads(text)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert first["spanId"] == second["parentSpanId"] != root["spanId"]
+    stage("jiuwenswarm", "jiuwen-trace.otlp.json")
+    assert (trial / "traces/jiuwenswarm.status").read_text() == "conversion_failed"
+    resource["resource"]["attributes"] = [attr("service.name", "jiuwenswarm")]
+    root["attributes"] = [attr("http.request.header.cookie", "fixture-private")]
+    stage("jiuwenswarm", "jiuwen-trace.otlp.json")
+    assert "fixture-private" not in (trial / "traces/jiuwenswarm.json").read_text()
+`], { cwd: harbor });
+  assert.equal(trialCheck.code, 0, trialCheck.stderr);
+  const hooks = JSON.parse(await readFile(join(harbor, 'xiaoo-trace-collector/hooks.json'), 'utf8'));
+  assert.ok(Array.isArray(hooks) && hooks.length > 0);
   await assert.rejects(stat(join(root, 'benchmark-runtime')), { code: 'ENOENT' });
   assert.deepEqual(JSON.parse(await readFile(readyFile, 'utf8')), { clientId: 'device-bundle', startId });
   assert.equal((await stat(readyFile)).mode & 0o777, 0o600);
+  for (const name of ['AGENT_INSIGHT_JIUWEN_WS_URL', 'HARBOR_MODEL_API_KEY_NAME', 'INSIGHT_HARBOR_MODEL_CONFIG']) {
+    const previous = process.env[name];
+    delete process.env[name];
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  process.env.AGENT_INSIGHT_JIUWEN_WS_URL = gateway;
+  const connection = await resolveHarborJiuwenModel('local-jiuwen', signal);
+  assert.equal(connection?.apiKey, 'fixture-model-key');
+  assert.equal(connection?.baseURL, 'https://models.example/v1');
+  assert.deepEqual(JSON.parse(connection!.config), {
+    agent: 'jiuwenswarm', model: 'local-jiuwen', apiFormat: 'openai_chat_completions',
+  });
+  await assert.rejects(resolveHarborJiuwenModel('missing', signal), /DEVICE_HARBOR_JIUWEN_MODEL_UNAVAILABLE/);
 });

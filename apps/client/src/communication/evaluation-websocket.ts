@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
+import { deviceCommandReadyOperation } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 import type {
-  DeviceSocketCapability, DeviceSocketCommand, DeviceSocketControlRequest, DeviceSocketEvent, DeviceSocketReady, DeviceSocketRequest, DeviceSocketState,
+  DeviceCommandLane, DeviceSocketCapability, DeviceSocketCommand, DeviceSocketControlRequest, DeviceSocketEvent, DeviceSocketReady, DeviceSocketRequest, DeviceSocketState,
 } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 import { DeviceRequestError, deviceBaseUrl, deviceIdPattern } from './device-request';
 
@@ -69,8 +70,8 @@ export function validateDeviceSocketCommand(value: unknown, projectId: string): 
 export function createDeviceCommandWebSocket(url: URL, token: string, projectId: string, capabilities: readonly DeviceSocketCapability[]) {
   let connection: WebSocket | undefined;
   let connectionLifetime: AbortController | undefined;
-  let receiver: Waiter<DeviceSocketCommand> | undefined;
-  let active: { messageId: string; attempt: number; stop: AbortController } | undefined;
+  const receivers = new Map<DeviceCommandLane | undefined, Waiter<DeviceSocketCommand>>();
+  const active = new Map<string, AbortController>();
   let heartbeat: NodeJS.Timeout | undefined;
   let closed = false;
   const pending = new Map<string, Operation>();
@@ -79,9 +80,9 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
   const connectionFailures = new WeakMap<WebSocket, unknown>();
   const ready: DeviceSocketReady = { type: 'READY', capabilities };
 
-  function takeReceiver() {
-    const owned = receiver;
-    receiver = undefined;
+  function takeReceiver(lane?: DeviceCommandLane) {
+    const owned = receivers.get(lane);
+    receivers.delete(lane);
     owned?.cleanup();
     return owned;
   }
@@ -100,7 +101,7 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
     connection = undefined;
     connectionLifetime = undefined;
     clearTimeout(heartbeat);
-    takeReceiver()?.reject(error);
+    for (const lane of receivers.keys()) takeReceiver(lane)?.reject(error);
     for (const id of pending.keys()) takeOperation(id)?.reject(error);
     lifetime?.abort(error);
   }
@@ -121,10 +122,16 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
     socket.send(JSON.stringify(frame), error => { if (error) disconnect(socket, disconnected()); });
   }
 
-  function cancelSignal(command: DeviceSocketCommand) {
-    const { messageId, attempt } = command;
-    if (!active || active.messageId !== messageId || active.attempt !== attempt) active = { messageId, attempt, stop: new AbortController() };
-    return active.stop.signal;
+  const commandKey = (messageId: string, attempt: number) => messageId + ':' + attempt;
+
+  function cancelSignal({ messageId, attempt }: DeviceSocketCommand) {
+    const key = commandKey(messageId, attempt);
+    let stop = active.get(key);
+    if (!stop) {
+      stop = new AbortController();
+      active.set(key, stop);
+    }
+    return stop.signal;
   }
 
   function receipt(frame: Record<string, unknown>) {
@@ -160,7 +167,7 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
       try {
         for (const listen of connected) listen(lifetime.signal);
         for (const { frame } of queued) if (pending.has(frame.requestId)) send(socket, frame);
-        if (receiver) send(socket, ready);
+        if (receivers.has(undefined)) send(socket, ready);
       } catch (error) {
         disconnect(socket, error);
       }
@@ -174,11 +181,11 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
         if (frame?.type === 'CANCEL') {
           if (typeof frame.messageId !== 'string' || !deviceIdPattern.test(frame.messageId) ||
               !Number.isSafeInteger(frame.attempt) || frame.attempt < 1) throw invalidFrame();
-          if (active && active.messageId === frame.messageId && active.attempt === frame.attempt) active.stop.abort();
-        } else if (frame?.type === 'COMMAND' && receiver) {
+          active.get(commandKey(frame.messageId, frame.attempt))?.abort();
+        } else if (frame?.type === 'COMMAND' && receivers.has(frame.lane)) {
           const command = validateDeviceSocketCommand(frame.command, projectId);
           cancelSignal(command);
-          takeReceiver()?.resolve(command);
+          takeReceiver(frame.lane)?.resolve(command);
         } else if (frame?.type === 'RECEIPT') {
           receipt(frame);
         } else if (frame?.type === 'EVENT') {
@@ -235,31 +242,54 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
       await once(socket, 'close', { signal }).catch(error => { if (signal?.aborted) throw error; });
       throw connectionFailures.get(socket) ?? disconnected();
     },
-    async receive(signal?: AbortSignal) {
+    async supportsCommandLanes(signal?: AbortSignal) {
+      try {
+        return await exchange({ type: 'REQUEST', requestId: randomUUID(), operation: deviceCommandReadyOperation,
+          version: '1', payload: {} }, signal) === true;
+      } catch (error) {
+        if (error instanceof DeviceRequestError && error.code === 'DEVICE_OPERATION_UNSUPPORTED') return false;
+        throw error;
+      }
+    },
+    async receive(signal?: AbortSignal, lane?: DeviceCommandLane) {
       signal?.throwIfAborted();
       if (closed) throw new Error('DEVICE_WEBSOCKET_CLOSED');
-      if (receiver) throw new Error('DEVICE_WEBSOCKET_BUSY');
-      active = undefined;
+      if (receivers.has(lane)) throw new Error('DEVICE_WEBSOCKET_BUSY');
       return new Promise<DeviceSocketCommand>((resolve, reject) => {
         const cancel = () => {
           if (connection) disconnect(connection, signal?.reason);
-          else takeReceiver()?.reject(signal?.reason);
+          else takeReceiver(lane)?.reject(signal?.reason);
         };
-        receiver = { resolve, reject, cleanup: () => signal?.removeEventListener('abort', cancel) };
+        const waiter = { resolve, reject, cleanup: () => signal?.removeEventListener('abort', cancel) };
+        receivers.set(lane, waiter);
         signal?.addEventListener('abort', cancel, { once: true });
         if (signal?.aborted) { cancel(); return; }
+        if (lane) {
+          void exchange({ type: 'REQUEST', requestId: randomUUID(), operation: deviceCommandReadyOperation,
+            version: '1', payload: { lane, capabilities } }, signal).catch(error => {
+            if (receivers.get(lane) === waiter) takeReceiver(lane)?.reject(error);
+          });
+          return;
+        }
         try {
           const socket = connection ?? open();
           if (socket.readyState === WebSocket.OPEN) send(socket, ready);
         } catch (error) {
-          takeReceiver()?.reject(error);
+          takeReceiver(lane)?.reject(error);
         }
       });
+    },
+    release({ messageId, attempt }: DeviceSocketCommand) {
+      active.delete(commandKey(messageId, attempt));
     },
     ack: acknowledge,
     async maintain(command: DeviceSocketCommand, signal: AbortSignal) {
       while (!signal.aborted && !closed) {
-        if (connection) await once(connection, 'close', { signal }).catch(() => undefined);
+        const lifetime = connectionLifetime?.signal;
+        if (lifetime && !lifetime.aborted) {
+          const disconnectedOrDone = AbortSignal.any([lifetime, signal]);
+          await once(disconnectedOrDone, 'abort').catch(() => undefined);
+        }
         let backoff = 500;
         while (!signal.aborted && !closed) {
           try {

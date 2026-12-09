@@ -137,23 +137,23 @@ const delivery = (alias: string) => `(${alias}record_json::jsonb->'deviceDeliver
 const acknowledged = (alias: string) => `(${delivery(alias)}->>'acknowledgedAt')`;
 const harborAnchor = "(c.record_json::jsonb->>'harborAnchorId')";
 const harborLeader = "(c.record_json::jsonb->'harborJob')";
-function socketCandidate(at: string) {
+function socketCandidate(at: string, parallel: string) {
   return `(c.state='pending' OR (c.state='dispatching' AND ${delivery('c.')} IS NOT NULL
     AND ${acknowledged('c.')} IS NULL AND c.available_at<=${at}))
     AND (c.record_json::jsonb->>'superseded') IS NULL
-    AND NOT EXISTS (SELECT 1 FROM ${caseTable} a WHERE ${sameClient} AND a.state IN (${activeExecution})
-      AND (${delivery('a.')} IS NULL OR ${acknowledged('a.')} IS NOT NULL OR a.available_at>${at}))`;
+    AND (${parallel} OR NOT EXISTS (SELECT 1 FROM ${caseTable} a WHERE ${sameClient} AND a.state IN (${activeExecution})
+      AND (${delivery('a.')} IS NULL OR ${acknowledged('a.')} IS NOT NULL OR a.available_at>${at})))`;
 }
-const forSocket = statement<'read', Owned & { clientId: string; at: number; harbor: boolean }, LocatedRow>('read', 'benchmark.socket-find',
-  `${selectDevice} WHERE ${clientScope} AND ${socketCandidate('$5')}
+const forSocket = statement<'read', Owned & { clientId: string; at: number; harbor: boolean; parallel: boolean }, LocatedRow>('read', 'benchmark.socket-find',
+  `${selectDevice} WHERE ${clientScope} AND ${socketCandidate('$5', '$7')}
     AND (CASE WHEN $6 THEN ${harborLeader} IS NOT NULL ELSE ${harborAnchor} IS NULL END)
-    ORDER BY (c.state='pending'),c.created_at,c.run_id LIMIT 1`, c => [...values(c), c.clientId, new Date(c.at), c.harbor]);
+    ORDER BY (c.state='pending'),c.created_at,c.run_id LIMIT 1`, c => [...values(c), c.clientId, new Date(c.at), c.harbor, c.parallel]);
 const socketClients = statement<'read', Pick<Owned, 'projectId' | 'workspaceId'> &
-  { clientIds: readonly string[]; at: number; harbor: boolean }, { client_id: string }>('read', 'benchmark.socket-ready-clients',
+  { clientIds: readonly string[]; at: number; harbor: boolean; parallel: boolean }, { client_id: string }>('read', 'benchmark.socket-ready-clients',
   `SELECT DISTINCT c.client_id FROM ${caseTable} c WHERE c.project_id=$1 AND c.workspace_id=$2 AND c.client_id=ANY($3::varchar[])
-    AND ${socketCandidate('$4')}
+    AND ${socketCandidate('$4', '$6')}
     AND (CASE WHEN $5 THEN ${harborLeader} IS NOT NULL ELSE ${harborAnchor} IS NULL END)
-    ORDER BY c.client_id`, c => [c.projectId, c.workspaceId, c.clientIds, new Date(c.at), c.harbor]);
+    ORDER BY c.client_id`, c => [c.projectId, c.workspaceId, c.clientIds, new Date(c.at), c.harbor, c.parallel]);
 const poll = statement<'write', Owned & { clientId: string; harbor?: boolean; preparation?: boolean }, never>('write', 'benchmark.device-poll',
   `INSERT INTO benchmark_native_devices (project_id,workspace_id,owner_id,client_id,polled_at,harbor_jobs,harbor_preparation)
     VALUES ($1,$2,$3,$4,clock_timestamp(),COALESCE($5::boolean,false),COALESCE($6::boolean,false))
@@ -268,6 +268,16 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
           scoredCases: row.scored_cases, totalCases: row.total_cases, isCurrent: experiment.id === row.experiment_id };
       }).reverse();
     });
+  function harborPreparationStatus(preparation: BenchmarkEnvironment, harbor: NativeHarborPreparation, at: number): BenchmarkEnvironment {
+    if (harbor.expiresAt <= at) {
+      return { ...preparation, state: 'needs_action', message: 'The execution device did not complete the environment check in time.',
+        issues: [{ code: 'HARBOR_PREPARATION_TIMEOUT', message: 'Confirm the execution device is online and can receive commands.' }] };
+    }
+    const checking = harbor.acknowledged && (harbor.offeredUntil ?? 0) > at;
+    return { ...preparation, phase: checking ? 'checking' : 'queued',
+      message: checking ? preparation.message : 'Waiting for the selected execution device to receive the environment check.' };
+  }
+
   const createPreparationOperation = storage.transaction('create-preparation',
     async (session, context, preparation: BenchmarkEnvironment, requestHash: string, harbor?: NativeHarborPreparation) => {
       const key = { ...context, id: preparation.taskId };
@@ -275,16 +285,16 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       if (harbor && inserted.affectedRows === 1) await notifyWork(session, 'device-execution');
       const prior = data<NativePreparationRecord>((await session.query(readPreparation, key))[0]);
       if (prior.requestHash !== requestHash) throw conflict();
-      return prior.preparation;
+      return prior.harbor && prior.preparation.state === 'checking'
+        ? harborPreparationStatus(prior.preparation, prior.harbor, await storageTime(session))
+        : prior.preparation;
     });
   const getPreparationOperation = storage.snapshot('get-preparation',
     async (session, context, id: string) => {
       const { preparation, harbor } = data<NativePreparationRecord>((await session.query(readPreparation, { ...context, id }))[0]);
-      if (harbor && preparation.state === 'checking' && harbor.expiresAt <= await storageTime(session)) {
-        return { ...preparation, state: 'needs_action' as const, message: 'The execution device did not complete the environment check in time.',
-          issues: [{ code: 'HARBOR_PREPARATION_TIMEOUT', message: 'Confirm the execution device is online and can receive commands.' }] };
-      }
-      return preparation;
+      return harbor && preparation.state === 'checking'
+        ? harborPreparationStatus(preparation, harbor, await storageTime(session))
+        : preparation;
     });
   const findPreparation = storage.snapshot('find-harbor-preparation', async (session, context, clientId: string) =>
     (await session.query(pendingPreparation, { ...context, clientId, at: await storageTime(session) }))[0]?.preparation_id);
@@ -315,8 +325,8 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     async (session, context, harbor: boolean = false, preparation: boolean = false) =>
       new Set((await session.query(activeDevices, { ...context, harbor, preparation })).map(row => row.client_id)));
   const readySocketClients = storage.snapshot('ready-socket-clients',
-    async (session, context, clientIds: readonly string[], at: number, harbor: boolean) =>
-      (await session.query(socketClients, { ...context, clientIds, at: harbor ? await storageTime(session) : at, harbor })).map(row => row.client_id));
+    async (session, context, clientIds: readonly string[], at: number, harbor: boolean, parallel: boolean) =>
+      (await session.query(socketClients, { ...context, clientIds, at: harbor ? await storageTime(session) : at, harbor, parallel: harbor && parallel })).map(row => row.client_id));
   const dueCaseOperation = storage.snapshot('due-case',
     async (session, context, projectId: string) =>
       location(context, (await session.query(forProcessor, projectId))[0]));
@@ -351,8 +361,9 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
   const claimExecution = storage.transaction('claim-execution', async <T>(
     session: WriteSession, context: WorkspaceContext, clientId: string, delivery: 'socket' | 'harbor', at: number,
     claim: (row: NativeBenchmarkCase, experiment: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator, at: number) => T,
+    parallel: boolean = false,
   ) => {
-    const key = { ...context, clientId, at, harbor: delivery === 'harbor' };
+    const key = { ...context, clientId, at, harbor: delivery === 'harbor', parallel: delivery === 'harbor' && parallel };
     if (!(await session.lockRows(lockDevice, key, 'exclusive')).length) return;
     if (key.harbor) key.at = await storageTime(session);
     const locator = location(context, (await session.query(forSocket, key))[0]);
@@ -404,7 +415,7 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     recordPoll: recordPollOperation,
     refreshDevices: (context, devices) => devices.length ? refreshDevicesOperation(context, devices) : Promise.resolve(),
     activeDevices: activeDevicesOperation,
-    readySocketClients: (context, clients, at, harbor = false) => clients.length ? readySocketClients(context, clients, at, harbor) : Promise.resolve([]),
+    readySocketClients: (context, clients, at, harbor = false, parallel = false) => clients.length ? readySocketClients(context, clients, at, harbor, parallel) : Promise.resolve([]),
     claimExecution,
     due(projectId) {
       const context = jobContext(projectId, 'benchmark-dispatch');

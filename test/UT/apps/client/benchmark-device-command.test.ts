@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { DeviceRequestError } from '../../../../apps/client/src/communication/device-request';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { WebSocketServer } from 'ws';
+import { createHarborJobRunner } from '../../../../apps/client/src/capabilities/execution/harbor-job';
+import { uploadHarborTrace } from '../../../../apps/client/src/capabilities/execution/harbor-trace-delivery';
 import { createBenchmarkCommandHandler, openBenchmarkSpool } from '../../../../apps/client/src/bootstrap/benchmark-worker';
 import { createDeviceCommandWorker, openDeviceCommandSpool } from '../../../../apps/client/src/bootstrap/device-command-worker';
 import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../../../../apps/client/src/communication/evaluation-websocket';
@@ -147,3 +149,78 @@ for (const fenced of [false, true]) {
     }
   });
 }
+
+test('a restarted Harbor client retries a spooled Trial and preserves its diagnostic while progress is blocked', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'harbor-finished-'));
+  const workspace = join(root, 'job');
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(workspace, { mode: 0o700 });
+  await mkdir(join(workspace, 'ready'));
+  const runId = 'case-finished';
+  const error = 'OpenCode 挂载检查失败：当前版本缺少命令定义';
+  const packet = JSON.stringify({ runId, error, errorCode: 'AGENT_MOUNT_FAILED' });
+  for (const [path, text] of [['started', ''], ['finished', 'failed'], ['ready/' + runId + '.json', packet]]) {
+    await writeFile(join(workspace, path), text);
+  }
+  let attempts = 0;
+  const uploads: string[] = [];
+  const server = createServer(async (req, res) => {
+    attempts++;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    uploads.push(bytes.toString());
+    if (attempts === 1) res.writeHead(503).end();
+    else res.end(JSON.stringify({ artifactId: 'saved-trial', size: bytes.length, sha256: req.headers['x-artifact-sha256'] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const token = 'fixture-callback-token-32-bytes-long';
+  const run = await createHarborJobRunner({ cache: root, script: join(workspace, 'started'),
+    prepare: async () => assert.fail('a finished Case must never restart Harbor') }, {
+    url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, projectId: 'default', clientId: 'device', token });
+  let receipts = 0;
+  let progressReports = 0;
+  const outcome = await run({ kind: 'harbor-job', jobId: 'job', runIds: [runId], timeoutSeconds: 60,
+    bundle: { digest: 'unused', sizeBytes: 1 }, callbackToken: token }, workspace, {
+    async progress(_input, signal) {
+      progressReports++;
+      if (!signal.aborted) await once(signal, 'abort');
+    },
+    async complete(result) {
+      receipts++;
+      assert.equal(progressReports, 1);
+      assert.deepEqual(result.completion.error, { code: 'AGENT_MOUNT_FAILED', message: error });
+    },
+  }, AbortSignal.timeout(8000));
+  assert.equal(outcome.status, 'failed');
+  assert.equal(receipts, 1);
+  assert.deepEqual(uploads, [packet, packet]);
+  assert.equal(await readFile(join(workspace, runId + '.received'), 'utf8'), '');
+});
+
+test('Harbor accepts a Trace upload only when the OTLP receipt confirms its Trace ID', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'harbor-trace-receipt-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'trace.json');
+  const traceId = 'a'.repeat(32);
+  await writeFile(path, '{"resourceSpans":[]}');
+  let acknowledged: string | undefined;
+  const server = createServer((req, res) => {
+    req.resume();
+    if (acknowledged) res.setHeader('X-Agent-Insight-Trace-Id', acknowledged);
+    res.end('{}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const project = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1/projects/default';
+  const upload = () => uploadHarborTrace(project, 'fixture-capture-key', 'fixture-run', { path, traceId, extension: 'json' },
+    AbortSignal.timeout(3000));
+  assert.equal(await upload(), false);
+  acknowledged = 'b'.repeat(32);
+  assert.equal(await upload(), false);
+  acknowledged = traceId;
+  assert.equal(await upload(), true);
+});

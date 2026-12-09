@@ -53,7 +53,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     return rows;
   }
 
-  async function claim(context: WorkspaceContext, clientId: string): Promise<BenchmarkDeviceCommand | null> {
+  async function claim(context: WorkspaceContext, clientId: string, parallel: boolean): Promise<BenchmarkDeviceCommand | null> {
     if (!harbor) return null;
     const sent = await records.claimExecution(context, clientId, 'harbor', now(), (row, record, locator, current) => {
       const job = row.harborJob;
@@ -72,7 +72,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       row.availableAt = current + deliveryLeaseMs;
       row.result.runStatus = 'dispatching';
       return { attempt, bytes, input, correlationId: locator.experimentId, messageId: locator.id };
-    });
+    }, parallel);
     if (!sent) return null;
     const { bytes, ...command } = sent;
     async function* content() { yield bytes; }
@@ -153,10 +153,19 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
           throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'The reported Trial does not belong to this Harbor Job.');
         }
         for (const row of rows) {
-          if (row.harborAnchorId === locator.id && !row.superseded && !row.executionReceipt) {
-            row.result.trialStarted ||= started.has(row.result.execution.runId);
-            if (row.result.trialStarted) row.result.timing ??= { startedAt: current, stageStartedAt: current };
+          const runId = row.result.execution.runId;
+          if (row.harborAnchorId !== locator.id || row.superseded || row.result.trialStarted) continue;
+          if (!started.has(runId)) {
+            if (!row.executionReceipt) row.result.trialStarted ??= false;
+            continue;
           }
+          row.result.trialStarted = true;
+          const timing = row.result.timing;
+          const latest = timing?.stageStartedAt ?? current;
+          const reported = input.startedAtByRunId?.[runId];
+          const startedAt = Math.min(latest, Math.max(delivery.acknowledgedAt, reported ?? timing?.startedAt ?? current));
+          if (timing) timing.startedAt = startedAt;
+          else row.result.timing = { startedAt, stageStartedAt: startedAt };
         }
       }
       extend(rows, anchor, current, anchor.executionDeadline!);
@@ -210,6 +219,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
   function retire(row: NativeBenchmarkCase, at: number) {
     row.superseded = true;
     if (!settledBenchmarkCase(row.result)) {
+      row.result.cancelledFrom = row.result.runStatus;
       row.result.runStatus = 'cancelled';
       if (row.result.timing) row.result.timing.finishedAt = at;
       if (row.result.evaluation) row.result.evaluation.status = 'cancelled';

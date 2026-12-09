@@ -179,7 +179,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
 
   async function recordExecution(locator: BenchmarkCaseLocator, input: BenchmarkExecutionCompletion, attempt?: number, harborAnchorId?: string) {
     const record = await records.getExperiment(locator.context, locator.experimentId);
-    const { harborTraceStatus, ...runFacts } = input.runFacts;
+    const { harborTraceStatus, harborTrialStartedAt, ...runFacts } = input.runFacts;
     const hash = benchmarkFingerprint(harborAnchorId ? { ...input, runFacts } : input);
     return records.changeCase(locator, (row, at) => {
       executionFence(row, callbackAttempt(row, attempt, harborAnchorId, Boolean(row.executionReceipt)));
@@ -200,7 +200,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         row.result.traceStatus = harborTraceStatus;
       }
       const { jiuwenSessionId, jiuwenRequestId } = input.runFacts;
-      if (harborAnchorId && record.experiment.plan.agent === 'jiuwenswarm-enterprise' &&
+      if (harborAnchorId && harborAdapterAgent(record.experiment.plan.platform, record.experiment.plan.agent) === 'jiuwenswarm-enterprise' &&
         typeof jiuwenSessionId === 'string' && /^web_[A-Za-z0-9_-]{1,124}$/.test(jiuwenSessionId) &&
         typeof jiuwenRequestId === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(jiuwenRequestId)) {
         row.enterpriseTrace = { sessionId: jiuwenSessionId, requestId: jiuwenRequestId };
@@ -212,6 +212,11 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
       row.result.runStatus = status;
       if (harborAnchorId) {
         const timing = row.result.timing ??= { startedAt: row.deviceDelivery?.acknowledgedAt ?? at, stageStartedAt: at };
+        if (!row.result.trialStarted && typeof harborTrialStartedAt === 'number' &&
+            Number.isSafeInteger(harborTrialStartedAt) && harborTrialStartedAt > 0) {
+          timing.startedAt = Math.min(at, Math.max(row.deviceDelivery?.acknowledgedAt ?? 0, harborTrialStartedAt));
+          row.result.trialStarted = true;
+        }
         timing.stageStartedAt = at;
         if (status !== 'submitted') timing.finishedAt = at;
       }
@@ -357,9 +362,11 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         const harborMetrics = row.harborAnchorId && raw.rewards && typeof raw.rewards === 'object' && !Array.isArray(raw.rewards)
           ? raw.rewards : undefined;
         const validVerdict = verdict === 'pass' || verdict === 'warn' || verdict === 'fail';
-        const metricsOnly = score === null && harborMetrics && Object.keys(harborMetrics).length > 0 &&
+        const numericMetrics = harborMetrics && Object.keys(harborMetrics).length > 0 &&
           Object.values(harborMetrics).every(value => typeof value === 'number' && Number.isFinite(value));
-        if (completed && (!validVerdict || score === null) && !metricsOnly) throw invalidScore();
+        const optionalVerdict = numericMetrics && (score === null || verdict === undefined &&
+          typeof harborMetrics.reward === 'number' && score === harborMetrics.reward * 100);
+        if (completed && (!validVerdict || score === null) && !optionalVerdict) throw invalidScore();
         const outcome = validVerdict ? verdict : 'unknown';
         const summary = input.error?.message ?? (typeof raw.summary === 'string' ? raw.summary.slice(0, 4096) :
           completed ? 'Evaluator score recorded.' : 'Evaluator did not produce a score.');
@@ -473,7 +480,10 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
               return true;
             }), async ownershipSignal => {
               const result = snapshot && artifact
-                ? await harbor.verify({ ...locator.context, signal: ownershipSignal }, { ...snapshot, runId: locator.id, agent, model: plan.model }, artifact)
+                ? await harbor.verify({ ...locator.context, signal: ownershipSignal }, {
+                  ...snapshot, runId: locator.id, agent, model: plan.model,
+                  ...(plan.platform === 'opencode' && plan.agent !== 'opencode' && { opencodeAgent: plan.agent.replace(/^opencode-host\./, '') }),
+                }, artifact)
                 : { failure: { code: 'HARBOR_RESULT_INVALID', message: 'The Harbor Trial or frozen Task is missing.' } };
               if (ownershipSignal.aborted) return;
               const reward = 'rewards' in result ? result.rewards.reward : undefined;
@@ -483,7 +493,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
                 normalized.rewards = result.rewards;
                 if (typeof reward === 'number' && Number.isFinite(reward) && reward >= 0 && reward <= 1) {
                   normalized.score = reward * 100;
-                  normalized.verdict = reward === 1 ? 'pass' : reward === 0 ? 'fail' : 'warn';
+                  if (reward === 0 || reward === 1) normalized.verdict = reward === 1 ? 'pass' : 'fail';
                 }
               }
               await this.completeEvaluation({ projectId: locator.context.projectId, kind: 'evaluation', resourceId: next.evaluationId, dispatchTicket,

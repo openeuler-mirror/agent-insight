@@ -102,8 +102,11 @@ export function traceSpanPayload(span: ObservationSpan) {
   const fields = span.attributes;
   const embedded = fields.interaction;
   const interaction = embedded && typeof embedded === 'object' ? embedded as Record<string, unknown> : {};
+  const harborTaskInput = !span.parentSpanId && fields['service.name'] === 'harbor' && fields['atif.schema_version']
+    ? spanText(fields['input.value']) : undefined;
   return {
-    input: fields.input ?? fields.query ?? fields['gen_ai.tool.call.arguments'] ?? interaction.input ?? fields['gen_ai.input.messages'],
+    input: fields.input ?? fields.query ?? fields['gen_ai.tool.call.arguments'] ?? interaction.input ??
+      harborTaskInput ?? fields['gen_ai.input.messages'],
     output: fields.output ?? fields.finalResult ?? fields['gen_ai.tool.call.result'] ?? interaction.output ?? fields['gen_ai.output.messages'],
     content: interaction.content ?? fields.content,
     calls: interaction.tool_calls ?? interaction.parts ?? fields.toolCalls,

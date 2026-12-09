@@ -180,8 +180,8 @@ test('connection listeners get a lifetime that ends with that socket', async t =
 });
 
 for (const [name, explicitInventory, runsEvaluations] of [
-  ['a control-only client sends its heartbeat and preserves registration inventory', false, false],
-  ['a control-only client also waits for the reported inventory', true, false],
+  ['a device without OpenCode reports an empty platform inventory', false, false],
+  ['a device without OpenCode waits for the configured platform inventory', true, false],
   ['an evaluation client sends READY before its first heartbeat', true, true],
   ['a device with OpenCode reports the configured model without an inventory file', false, true],
 ] as const) {
@@ -202,8 +202,9 @@ for (const [name, explicitInventory, runsEvaluations] of [
     const inventoryPath = join(root, 'inventory.json');
     const readyPath = join(root, 'ready.json');
     const startId = randomUUID();
-    const reportsInventory = explicitInventory || runsEvaluations;
-    const platforms = [{ id: 'opencode', ...(explicitInventory && { version: '2.0.32' }), models: ['local/model'] }];
+    const platforms = explicitInventory || runsEvaluations
+      ? [{ id: 'opencode', models: ['local/model'], ...(explicitInventory ? { version: '2.0.32' } : { evaluationAgents: [] }) }]
+      : [];
     if (explicitInventory) await writeFile(inventoryPath, JSON.stringify(platforms), { mode: 0o600 });
     sockets.on('connection', (socket, request) => {
       assert.equal(request.headers.authorization, 'Bearer test-device-control-only-token');
@@ -213,8 +214,10 @@ for (const [name, explicitInventory, runsEvaluations] of [
         observed.push(frame.operation ?? frame.type);
         assert.equal(existsSync(readyPath), false);
         if (frame.type === 'READY') {
-          assert.equal(runsEvaluations, true);
-          assert.deepEqual(frame.capabilities, [{ type: 'evaluation.execute', version: '1' }]);
+          assert.deepEqual(frame.capabilities, [
+            ...(runsEvaluations ? [{ type: 'evaluation.execute', version: '1' }] : []),
+            { type: 'evaluation.execute', version: '2' },
+          ]);
           return;
         }
         assert.equal(frame.type, 'REQUEST');
@@ -222,7 +225,6 @@ for (const [name, explicitInventory, runsEvaluations] of [
           assert.deepEqual(frame.payload, { agentVersion: '0.0.0', includePending: true });
           socket.send(JSON.stringify({ type: 'RECEIPT', requestId: frame.requestId,
             data: { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] } }));
-          if (!reportsInventory) sockets.emit('fixture-ready');
         } else {
           assert.equal(frame.operation, 'device.capabilities');
           assert.deepEqual(frame.payload.platforms, platforms);
@@ -245,8 +247,7 @@ for (const [name, explicitInventory, runsEvaluations] of [
     const closed = once(child, 'close');
     try {
       await ready;
-      assert.deepEqual(observed, [...(runsEvaluations ? ['READY'] : []), 'device.heartbeat',
-        ...(reportsInventory ? ['device.capabilities'] : [])]);
+      assert.deepEqual(observed, ['READY', 'device.heartbeat', 'device.capabilities']);
       for (let attempt = 0; attempt < 30 && !existsSync(readyPath); attempt++) await delay(20);
       assert.deepEqual(JSON.parse(await readFile(readyPath, 'utf8')), { clientId: 'test-device', startId });
       assert.equal((await stat(readyPath)).mode & 0o777, 0o600);

@@ -12,9 +12,11 @@ import { ApplicationError } from '../../../packages/core/foundation/common/error
 import type { DevicePlatformReport } from '../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
 import { createHarborJobRunner } from '../src/capabilities/execution/harbor-job';
-import { harborJobScript } from '../src/capabilities/execution/harbor-assets';
+import { harborJobScript, verifyHarborAgentAssets } from '../src/capabilities/execution/harbor-assets';
 import { detectHarborRuntime } from '../src/capabilities/execution/harbor-runtime';
-import { detectDevicePlatforms, resolveHarborOpenCodeModel, resolveOpenCodeAgent } from '../src/capabilities/execution/device-platforms';
+import { prepareHarborEnterprise } from '../src/capabilities/execution/harbor-enterprise';
+import { detectDevicePlatforms, resolveHarborJiuwenModel, resolveHarborOpenCodeModel, resolveMountedHarborOpenCode,
+  resolveOpenCodeAgent } from '../src/capabilities/execution/device-platforms';
 import { findExecutable, probeCommand } from '../src/capabilities/execution/environment-probe';
 import type { HarborPreparationInput, HarborPreparationResult } from '../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { startDeviceControl } from '../src/bootstrap/device-control';
@@ -85,7 +87,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   const script = process.env.DEVICE_HARBOR_JOB_SCRIPT ?? await harborJobScript(directory).catch(() => undefined);
   const inventory = process.env.DEVICE_CLIENT_PLATFORM_INVENTORY;
   const [prepare, xiaoOBinary] = await Promise.all([
-    script && detectHarborRuntime(resolve(directory, 'benchmark-runtime'), legacyRuntime, process.env.DEVICE_HARBOR_PYTHON),
+    script && detectHarborRuntime(resolve(directory, 'benchmark-runtime'), legacyRuntime, process.env.DEVICE_HARBOR_PYTHON, script),
     inventory ? undefined : xiaoOTraceExecutable(),
   ]);
   const xiaoO = xiaoOBinary ? createNativeXiaoOEvaluationRuntime(xiaoOBinary) : undefined;
@@ -142,13 +144,19 @@ async function openWorker(config: { url: string; token: string; projectId: strin
         ? platform?.benchmarkAgents?.find(item => item.id === input.agent ||
           input.agent === 'jiuwenswarm-enterprise' && item.id === process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT)?.models
         : openCode || input.agent === input.platform ? platform?.models : undefined;
-      const adapter = adapters[kind];
+      const mountedOpenCode = openCode && input.agent !== 'opencode';
+      const adapter = mountedOpenCode ? 'opencode_v2:OpenCodeMounted' : adapters[kind];
       if (!adapter || !models?.includes(input.model)) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' };
-      if (openCode) {
-        if (input.agent !== 'opencode') await resolveOpenCodeAgent(binary, input.agent, signal);
+      await verifyHarborAgentAssets(script, kind);
+      if (mountedOpenCode) {
+        await resolveMountedHarborOpenCode(binary, input.agent.replace(/^opencode-host\./, ''), input.model, signal);
+      } else if (openCode) {
         await resolveHarborOpenCodeModel(binary, input.model, signal);
+      } else if (kind === 'jiuwenswarm') {
+        await resolveHarborJiuwenModel(input.model, signal);
       }
       const runtime = await prepare(signal);
+      if (enterprise) await prepareHarborEnterprise(runtime.python, script, input.agent, signal);
       const checked = await probeCommand(runtime.python, [script, 'check-agent', kind, '--', input.model], { signal, timeout: 20_000,
         ...(enterprise && input.agent !== kind && { env: { ...process.env, INSIGHT_HARBOR_ENTERPRISE_AGENT: input.agent } }) });
       if (!checked) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE' };
@@ -164,7 +172,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     }
   } : undefined;
   if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor, checkHarbor || undefined));
-  const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : { work: channel.waitForDisconnect };
+  const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : undefined;
   const startControl = async (signal: AbortSignal) => {
     control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,
       configDirectory: process.env.DEVICE_RAS_CONFIG_DIRECTORY, platforms, discoverPlatforms, signal,
@@ -173,7 +181,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
       onError: error => process.stderr.write(errorCode(error) + '\n') });
     return control;
   };
-  return { spool, channel, worker, benchmarkSpool, startControl, deliverHarborTraces: harbor?.deliverTraces };
+  return { spool, channel, worker, benchmarkSpool, startControl, supportsHarbor: !!harbor, deliverHarborTraces: harbor?.deliverTraces };
 }
 
 async function main() {
@@ -182,7 +190,7 @@ async function main() {
   const token = required('DEVICE_CLIENT_TOKEN');
   const identity = { projectId: deploymentProjectId(process.env.DEVICE_CLIENT_PROJECT_ID), clientId: required('DEVICE_CLIENT_ID') };
   const scope = createHash('sha256').update(JSON.stringify([new URL(url).href.replace(/\/$/, ''), identity])).digest('hex');
-  const { spool, channel, worker, benchmarkSpool, startControl, deliverHarborTraces } = await openWorker({ url, token, ...identity }, scope);
+  const { spool, channel, worker, benchmarkSpool, startControl, supportsHarbor, deliverHarborTraces } = await openWorker({ url, token, ...identity }, scope);
   const lock = await spool.lock();
   let benchmarkLock: Awaited<ReturnType<typeof spool.lock>> | undefined;
   let control: Awaited<ReturnType<typeof startDeviceControl>> | undefined;
@@ -192,29 +200,55 @@ async function main() {
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
   const lockLost = () => lock.signal.aborted || benchmarkLock?.signal.aborted;
-  let retryDelay = 1000;
   try {
     benchmarkLock = await benchmarkSpool?.lock();
     const signal = AbortSignal.any([stop.signal, lock.signal, ...(benchmarkLock ? [benchmarkLock.signal] : [])]);
     control = await startControl(signal);
     traceDelivery = deliverHarborTraces?.(signal, error => process.stderr.write(errorCode(error) + '\n'));
-    while (!signal.aborted) {
-      try {
-        const worked = await worker.work(signal);
-        if (worked) retryDelay = 1000;
-      } catch (error) {
-        if (stop.signal.aborted) return;
-        if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
-        if (error instanceof DeviceRequestError && (error.status === 401 || error.status === 403)) throw error;
-        process.stderr.write(errorCode(error) + '\n');
-        await delay(retryDelay + Math.floor(Math.random() * 500), undefined, { signal }).catch(() => undefined);
-        retryDelay = Math.min(retryDelay * 2, 30_000);
+    const unauthorized = (error: unknown) => error instanceof DeviceRequestError && (error.status === 401 || error.status === 403);
+    let fatal: unknown;
+    const report = (error: unknown) => {
+      if (unauthorized(error)) {
+        fatal = error;
+        stop.abort();
+        return false;
+      }
+      process.stderr.write(errorCode(error) + '\n');
+      return true;
+    };
+    async function poll(work: () => Promise<boolean>, untilSuccess = false) {
+      let retryDelay = 1000;
+      while (!signal.aborted) {
+        try {
+          if (await work()) {
+            if (untilSuccess) return;
+            retryDelay = 1000;
+          }
+        } catch (error) {
+          if (signal.aborted || !report(error)) return;
+          await delay(retryDelay + Math.floor(Math.random() * 500), undefined, { signal }).catch(() => undefined);
+          retryDelay = Math.min(retryDelay * 2, 30_000);
+        }
       }
     }
+    let lanes = false;
+    if (worker && supportsHarbor) await poll(async () => {
+      lanes = await channel.supportsCommandLanes(signal);
+      return true;
+    }, true);
+    if (worker && lanes) {
+      await Promise.all([
+        poll(() => worker.work(signal, 'standard')),
+        poll(() => worker.workHarbor(signal, report)),
+      ]);
+    } else {
+      await poll(() => worker?.work(signal) ?? channel.waitForDisconnect(signal));
+    }
+    if (fatal) throw fatal;
     if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
   } finally {
     stop.abort();
-    await traceDelivery;
+    await Promise.all([traceDelivery, worker?.waitForIdle()]);
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
     control?.close();

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { createHarborBenchmark, readLegacyHarborSnapshots } from '../../extensions/evaluation/benchmarks/harbor/index.ts';
 import { createHarborImports } from '../../extensions/evaluation/benchmarks/harbor/import-catalog.ts';
 import { createBenchmarkRecords } from '../../packages/core/evaluation/adapters/benchmark-native-postgresql.ts';
@@ -53,6 +55,195 @@ function exportTaskDigest(files) {
   return 'sha256:' + sha256(records.join(''));
 }
 
+test('SWE-bench Verified mirrors apply to old full snapshots when a Job selects only one Case', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'harbor-verified-ST-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const context = { workspaceId: 'default', projectId: 'default', principalId: 'owner', requestId: 'verified-system-test' };
+  const store = join(directory, 'store');
+  const artifacts = createFilesystemArtifactStore(join(directory, 'artifacts'));
+  const harbor = createHarborBenchmark(store, artifacts);
+  const imports = { store, parseManifest: parseBenchmarkManifest };
+  const [defaultImport] = createHarborImports(imports);
+  assert.equal(defaultImport.id, 'swe-bench-verified');
+  assert.equal(defaultImport.autoImport, true);
+  assert.deepEqual(createHarborImports({ ...imports, reservedIds: [defaultImport.id] }), []);
+  assert.deepEqual(createHarborImports({ ...imports, reservedIds: ['manual-dataset'] }).map(entry => entry.id), [defaultImport.id]);
+  const python = promisify(execFile);
+  const { stdout } = await python('python3', ['-B', '-c', `
+import argparse, json, os, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, 'extensions/evaluation/benchmarks/harbor')
+from benchmark import (VERIFIED_BENCHMARK, mirror_settings, prepare_swe_base, trial_mirror_arguments,
+                       verified_task_ids, write_json, xiaoo_host_model_env)
+from job import create_manifest
+from swe_raw.sitecustomize import install
+
+root = Path(sys.argv[1])
+config = root / 'xiaoo.toml'
+config.write_text('[llm]\\nprovider = "local"\\nmodel = "test"\\napi_key_env = "CUSTOM_XIAOO_KEY"\\napi_base = "https://example.invalid/v1"\\n')
+with patch.dict(os.environ, {'XIAOO_CONFIG': str(config), 'CUSTOM_XIAOO_KEY': 'xiaoo-fixture-key'}, clear=True):
+    connection = xiaoo_host_model_env('local/test')
+    assert connection['INSIGHT_HARBOR_MODEL_API_KEY'] == 'xiaoo-fixture-key'
+with patch.dict(os.environ, {'XIAOO_CONFIG': str(config), **connection}, clear=True):
+    assert xiaoo_host_model_env('local/test') == connection
+    assert xiaoo_host_model_env('local/test', mounted_store=True)['INSIGHT_HARBOR_MODEL_API_KEY'] == ''
+store = root / 'store'
+source = root / 'tasks'
+ids = sorted(verified_task_ids())
+assert len(ids) == 500
+for index, task_id in enumerate(ids):
+    name = 'swe-bench/' + task_id if index % 2 else task_id
+    task = source / task_id
+    task.mkdir(parents=True)
+    (task / 'task.toml').write_text(f'[task]\\nname = "{name}"\\n')
+    (task / 'instruction.md').write_text('Fixture for ' + task_id)
+
+def manifest():
+    return create_manifest(argparse.Namespace(source=source, store=store, hub=None, benchmark_key=None,
+        id='verified-fixture', name='Verified fixture', revision='1', created_at='2026-01-01T00:00:00Z'))
+
+task_id = 'swe-bench/pallets__flask-5014'
+def selected(dataset):
+    return next(item['evaluationPayload'] for item in dataset['cases'] if item['externalCaseId'].removeprefix('swe-bench/') == task_id.split('/')[1])
+
+complete = selected(manifest())
+# Same count and selected Case, but a different unselected Task ID.
+task = source / ids[0] / 'task.toml'
+task.write_text('[task]\\nname = "other-project"\\n')
+different = selected(manifest())
+task.write_text(f'[task]\\nname = "{ids[1]}"\\n')
+duplicate = selected(manifest())  # Both spellings of one ID are present and another ID is missing.
+
+# Task-local Verified declarations must agree and describe official, unique IDs.
+declared = root / 'declared'
+def declared_task(directory, name, marked):
+    directory.mkdir(parents=True, exist_ok=True)
+    config = f'[task]\\nname = "{name}"\\n'
+    if marked:
+        config += f'[metadata.insight]\\nbenchmarkKey = "{VERIFIED_BENCHMARK}"\\n'
+    (directory / 'task.toml').write_text(config)
+    (directory / 'instruction.md').write_text(name)
+source = declared
+declared_task(source / 'one', ids[0], True)
+assert manifest()['cases'][0]['evaluationPayload']['benchmarkKey'] == VERIFIED_BENCHMARK
+for name, marked in [('unofficial-fixture', True), (ids[1], False), ('swe-bench/' + ids[0], True)]:
+    declared_task(source / 'two', name, marked)
+    try:
+        manifest()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Invalid Verified subset accepted')
+
+image = root / 'image-task'
+image.mkdir()
+(image / 'task.toml').write_text('[environment]\\ndocker_image = "swebench/sweb.eval.x86_64.pallets_1776_flask-5014:latest"\\n[verifier.env]\\nPYTHONPATH = "/original"\\n')
+with patch.dict(os.environ, {'AGENT_INSIGHT_HOME': str(root)}, clear=True):
+    settings = mirror_settings({'hub': VERIFIED_BENCHMARK + '@v1'})
+    rules = settings['dataset']
+    raw = 'https://raw.gitcode.com/{owner}/{repo}/raw/{commit}/{path}'
+    assert rules['githubRawTemplate'] == raw
+    assert all(repo.startswith('swr.cn-east-3.myhuaweicloud.com/') for repo in rules['dockerImageRepositories'])
+    assert mirror_settings({'hub': 'example/fixture'})['dataset'] == {}
+    with patch('benchmark.DockerPlatformProbe') as docker, patch('benchmark.prepare_swe_image') as pull:
+        docker.return_value.endpoint = 'unix:///docker.sock'
+        pull.return_value = 'linux/amd64'
+        assert prepare_swe_base(image, rules['dockerImageRepositories']) == 'linux/amd64'
+        assert pull.call_args.args[1:] == ('pallets__flask-5014', rules['dockerImageRepositories'])
+    args = trial_mirror_arguments(settings, image, [])
+    assert 'INSIGHT_SWE_RAW_TEMPLATE=' + raw in args
+    assert 'PYTHONPATH=/opt/insight-swe-raw:/original' in args
+    assert '/opt/insight-swe-raw' in args[args.index('--mounts') + 1]
+    overrides = root / 'mirrors.json'
+    private_raw = 'https://mirror.example/{owner}/{repo}/{commit}/{path}'
+    write_json(overrides, {'datasets': {VERIFIED_BENCHMARK: {'githubRawTemplate': private_raw}}})
+    os.environ['DEVICE_HARBOR_MIRRORS'] = str(overrides)
+    assert mirror_settings({'benchmarkKey': VERIFIED_BENCHMARK})['dataset'] == {**rules, 'githubRawTemplate': private_raw}
+    overrides.unlink()
+    write_json(overrides, {'datasets': {VERIFIED_BENCHMARK: {'githubRawTemplate': '', 'dockerImageRepositories': []}}})
+    assert mirror_settings({'benchmarkKey': VERIFIED_BENCHMARK})['dataset'] == {}
+    (root / 'client').mkdir()
+    write_json(root / 'client/harbor-verifier.json', {'pypiIndexUrl': 'https://legacy.example/simple'})
+    for value, expected in [('https://current.example/simple', 'https://current.example/simple'), (None, 'https://legacy.example/simple')]:
+        overrides.write_text(json.dumps({'common': {'pypiIndexUrl': value}}))
+        env = mirror_settings({})['env']
+        assert env['PIP_INDEX_URL'] == env['UV_DEFAULT_INDEX'] == expected
+
+class RequestTimeout(Exception):
+    pass
+
+class OfflineRequests:
+    RequestException = RequestTimeout
+
+    def __init__(self):
+        self.calls = []
+
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        raise RequestTimeout()
+
+requests = OfflineRequests()
+install(requests, raw, root)
+commit = 'a' * 40
+url = f'https://raw.githubusercontent.com/pallets/flask/{commit}/requirements.txt'
+try:
+    requests.get(url, headers={'Authorization': 'fixture-only'})
+except RequestTimeout:
+    pass
+else:
+    raise AssertionError('An unavailable Raw dependency must fail')
+assert requests.calls == [
+    (f'https://raw.gitcode.com/pallets/flask/raw/{commit}/requirements.txt', {'timeout': (4, 12)}),
+    (url, {'headers': {'Authorization': 'fixture-only'}, 'timeout': (5, 20)}),
+]
+print(json.dumps({'complete': complete, 'different': different, 'duplicate': duplicate,
+                  'marker': next(root.glob('insight-raw-failure-*')).name}))
+`, directory]);
+  const { complete, different, duplicate, marker } = JSON.parse(stdout);
+  assert.equal(complete.benchmarkKey, undefined, 'the old manifest has no Verified identity');
+  for (const [snapshot, key] of [[complete, 'swe-bench/swe-bench-verified'], [different, undefined], [duplicate, undefined],
+    [{ ...complete, hub: 'example/other@v1' }, undefined]]) {
+    const trial = { ...snapshot, runId: 'verified-run', agent: 'opencode-v2', model: 'fixture/model' };
+    const { artifact } = await harbor.bundle(context, [trial], { concurrency: 1, timeoutSeconds: 600 });
+    const bundle = join(directory, 'job.zip');
+    await writeFile(bundle, await artifacts.read(context, artifact));
+    const packed = await python('python3', ['-B', '-c', `
+import io, json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as job:
+    plan = json.loads(job.read('plan.json'))
+    with zipfile.ZipFile(io.BytesIO(job.read('task-bundles.zip'))) as tasks:
+        with zipfile.ZipFile(io.BytesIO(tasks.read('verified-run.zip'))) as task:
+            request = json.loads(task.read('request.json'))
+    assert plan['cases'] == [request]
+    print(json.dumps(request))
+`, bundle]);
+    assert.deepEqual(JSON.parse(packed.stdout), key ? { ...trial, benchmarkKey: key } : trial);
+  }
+  const trial = { ...complete, runId: 'verified-run', agent: 'opencode-v2', model: 'fixture/model' };
+  for (const [snapshot, rewards, evidence, failureCode] of [
+    [trial, { reward: 0 }, { [marker]: '' }, 'VERIFIER_RAW_DOWNLOAD_FAILED'],
+    [trial, null, { [marker]: '' }, 'VERIFIER_RAW_DOWNLOAD_FAILED'],
+    [trial, { reward: 0 }, { 'test-stdout.txt': Buffer.from('error: Failed to download wheel: dep\nRequest timed out\n').toString('base64') }, 'VERIFIER_DEPENDENCY_TIMEOUT'],
+    [trial, { reward: 0 }, { [marker]: '', 'report.json': 'e30=' }, undefined],
+    [{ ...trial, ...different }, { reward: 0 }, { [marker]: '' }, undefined],
+  ]) {
+    const result = { id: 'trial-local', task_name: snapshot.taskId, finished_at: '2026-01-01T00:00:00Z',
+      agent_execution: { finished_at: '2026-01-01T00:00:00Z' }, agent_info: { name: snapshot.agent },
+      config: { agent: { name: 'opencode_v2:OpenCodeV2', model_name: snapshot.model } }, verifier_result: { rewards } };
+    const artifact = await artifacts.put(context, [Buffer.from(JSON.stringify({ runId: snapshot.runId, result, evidence }))]);
+    const checked = await harbor.verify(context, snapshot, artifact);
+    if (snapshot === trial && !failureCode) {
+      for (const opencodeAgent of ['build', 'plan']) {
+        const rejected = await harbor.verify(context, { ...snapshot, opencodeAgent }, artifact);
+        assert.equal(rejected.failure?.code, 'HARBOR_RESULT_INVALID');
+      }
+    }
+    if (failureCode) assert.equal(checked.failure?.code, failureCode);
+    else assert.deepEqual(checked.rewards, rewards);
+  }
+});
+
 test('Harbor dataset manifests reject incomplete or inconsistent exports', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'harbor-manifest-ST-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -63,8 +254,24 @@ test('Harbor dataset manifests reject incomplete or inconsistent exports', async
   const files = { 'task.toml': '[task]\nname = "example/question"\n', 'instruction.md': 'question' };
   await mkdir(task, { recursive: true });
   for (const [path, text] of Object.entries(files)) await writeFile(join(task, path), text);
-  await writeFile(configPath, JSON.stringify([{ id: 'fixture', source, autoImport: true }]));
-  const [entry] = createHarborImports({ configPath, store, parseManifest: parseBenchmarkManifest });
+  await writeFile(configPath, JSON.stringify([
+    { autoImport: false }, { id: 'fixture', hub: 'bad hub', autoImport: true },
+    { id: 'fixture', source, autoImport: true }, { id: 'fixture', source, autoImport: false },
+    { id: 'manual', source: '~/datasets', autoImport: false },
+  ]));
+  const failures = [];
+  const [entry, manual] = createHarborImports({ configPath, store, parseManifest: parseBenchmarkManifest, report: error => failures.push(error.message) });
+  assert.equal(entry.id, 'fixture');
+  assert.equal(manual.autoImport, false);
+  assert.equal(manual.digest, sha256(JSON.stringify(['manual', ['source', join(homedir(), 'datasets')]])));
+  assert.equal(failures.length, 2);
+  assert.match(failures[0], /entry 2/);
+  assert.match(failures[1], /entry 4/);
+  for (const invalid of ['precision = -1', 'format = "unknown"', 'format = "boolean"\ntrueValue = 1\nfalseValue = 1']) {
+    await writeFile(join(task, 'task.toml'), files['task.toml'] + '[metadata.insight.metrics.quality]\nlabel = "Quality"\n' + invalid);
+    await assert.rejects(entry.load(new AbortController().signal), failure => /invalid metadata.insight.metrics/.test(failure.cause?.message));
+  }
+  await writeFile(join(task, 'task.toml'), files['task.toml']);
   const manifest = join(source, 'dataset.toml');
   await writeFile(join(source, 'metric.py'), 'example metric');
   const expectedDigest = exportTaskDigest(files);
@@ -84,7 +291,12 @@ test('Harbor dataset manifests reject incomplete or inconsistent exports', async
   }
 });
 
-test('published Hub tasks run in version-1 Jobs with independent official and additional scores', { timeout: 30_000 }, async t => {
+test('published Hub tasks run in version-1 Jobs with independent official and additional scores', { timeout: 45_000 }, async t => {
+  for (const [key, value] of Object.entries({ XIAOO_MCP_CONFIG: '/fixture/mcp.json', DOCKER_DEFAULT_PLATFORM: 'linux/amd64' })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
   const directory = await mkdtemp(join(tmpdir(), 'harbor-job-ST-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const source = join(directory, 'tasks');
@@ -103,7 +315,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   await writeFile(join(hubSource, 'metric.py'), metric);
   const manifest = ['[dataset]\nname = "example/fixture"\nversion = "1.0"\n'];
   for (const id of ['fixture-b', 'fixture-a']) {
-    const config = id === 'fixture-a' ? 'version = "1.0"\n[task]\nname = "example/fixture-a"\n' : 'version = "1.0"\n';
+    const config = id === 'fixture-a' ? 'version = "1.0"\n[task]\nname = "example/fixture-a"\n[agent]\ntimeout_sec = 120\n' : 'version = "1.0"\n';
     await writeFile(join(hubSource, id, 'task.toml'), config);
     const files = { 'instruction.md': id, 'task.toml': config };
     if (id === 'fixture-b') files['asset.bin'] = largeTaskAsset;
@@ -116,6 +328,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   const cli = join(directory, 'harbor-fixture');
   const openCode = join(directory, 'opencode-fixture');
   const runs = join(directory, 'runs');
+  const executed = join(directory, 'executed-cases');
   const release = join(directory, 'release');
   const holdMultiCaseJob = join(directory, 'hold-multiple-trials');
   const metricsOnly = join(directory, 'metrics-only');
@@ -141,9 +354,13 @@ if sys.argv[1] == 'datasets':
         log.write('fixture\\n')
     exit(0)
 assert sys.argv[1] == 'run'
+assert os.environ["DOCKER_DEFAULT_PLATFORM"] == "linux/amd64" and os.environ["XIAOO_MCP_CONFIG"] == "/fixture/mcp.json"
 assert os.environ["DEVICE_HARBOR_OPENCODE_AGENT"] == "build"
-assert json.loads(os.environ["DEVICE_HARBOR_OPENCODE_AGENT_DEFINITION"])["system"] == "Build changes"
+assert json.loads(os.environ["INSIGHT_HARBOR_OPENCODE"])["definition"]["system"] == "Build changes"
+descriptor = json.loads(Path(os.environ["DEVICE_HARBOR_OPENCODE_CONFIG"]).read_text())
+assert descriptor["profile"]["settings"]["commands"]["check"]["template"] == "Check the repository"
 config = json.loads(Path(sys.argv[sys.argv.index('-c') + 1]).read_text())
+assert config["agents"][0]["import_path"] == "opencode_v2:OpenCodeMounted"
 with Path(${JSON.stringify(runs)}).open('a') as stream:
     stream.write(str(len(config['tasks'])) + '\\n')
 ready = Path('ready')
@@ -151,9 +368,8 @@ ready.mkdir()
 traces = Path('traces')
 traces.mkdir()
 for index, item in enumerate(config['tasks']):
-    if len(config['tasks']) > 1 and Path(${JSON.stringify(holdMultiCaseJob)}).exists():
-        while True:
-            time.sleep(.02)
+    while len(config['tasks']) > 1 and Path(${JSON.stringify(holdMultiCaseJob)}).exists():
+        time.sleep(.02)
     task = Path(item['path'])
     request = json.loads((task.parent / 'request.json').read_text())
     task_name = tomllib.loads((task / 'task.toml').read_text()).get('task', {}).get('name', task.name)
@@ -171,11 +387,14 @@ for index, item in enumerate(config['tasks']):
     started = Path('trial-started')
     started.mkdir(exist_ok=True)
     (started / request['runId']).touch()
+    with Path(${JSON.stringify(executed)}).open('a') as stream:
+        print(request['runId'], file=stream)
     agent = request['agent']
     packet = {'runId': request['runId'], 'evidence': {'test-stdout.txt': 'b2s='}, 'result': {
         'id': 'trial-local', 'task_name': task_name, 'finished_at': '2026-01-01T00:00:00Z',
-        'agent_execution': {'finished_at': '2026-01-01T00:00:00Z'}, 'agent_info': {'name': agent},
-        'config': {'agent': {'name': 'opencode_v2:OpenCodeV2', 'model_name': request['model']}},
+        'agent_execution': {'finished_at': '2026-01-01T00:00:00Z'}, 'agent_info': {'name': 'opencode-mounted'},
+        'config': {'agent': {'import_path': 'opencode_v2:OpenCodeMounted', 'model_name': request['model'],
+                             'kwargs': {'native_agent': 'build'}}},
         'verifier_result': {'rewards': {'quality': 0.8} if Path(${JSON.stringify(metricsOnly)}).exists() else {'reward': 0 if index else 1}}}}
     temp = ready / 'next'
     temp.write_text(json.dumps(packet))
@@ -202,6 +421,13 @@ for index, item in enumerate(config['tasks']):
   assert.deepEqual([hubDataset.id, localDataset.id], ['fixture', 'local-fixture']);
   assert.deepEqual(hubDataset.cases.map(item => item.externalCaseId), ['example/fixture-b', 'example/fixture-a']);
   assert.deepEqual(localDataset.cases.map(item => item.externalCaseId), ['fixture-a', 'fixture-b']);
+  const snapshotDir = join(store, 'datasets', hubDataset.cases[0].evaluationPayload.datasetVersion);
+  await rename(snapshotDir, snapshotDir + '.offline');
+  assert.equal((await catalog.catalog(context)).find(item => item.id === hubDataset.id).state, 'unavailable');
+  assert.deepEqual(await catalog.list(context, hubDataset.id), []);
+  await assert.rejects(catalog.request(context, hubDataset.id), error => error.definition.code === 'HARBOR_SNAPSHOT_MISSING');
+  await rename(snapshotDir + '.offline', snapshotDir);
+  assert.equal((await catalog.catalog(context)).find(item => item.id === hubDataset.id).state, 'ready');
   const frozenFiles = join(store, 'datasets', hubDataset.cases[0].evaluationPayload.datasetVersion, '.harbor');
   assert.equal(await readFile(join(frozenFiles, 'dataset.toml'), 'utf8'), manifest.join('\n'));
   assert.equal(await readFile(join(frozenFiles, 'metric.py'), 'utf8'), metric);
@@ -273,7 +499,7 @@ for index, item in enumerate(config['tasks']):
     } : undefined,
   };
   const records = createBenchmarkRecords(database);
-  const benchmark = createNativeBenchmark({ records, artifacts, importedManifests: catalog.list,
+  const benchmarkOptions = { records, artifacts, importedManifests: catalog.list,
     harborExecutionLeaseMs: 1_000,
     signingKey: 'harbor-test-only-signing-key-32-bytes', harbor: createHarborBenchmark(store, artifacts), devices: {
       async listRegistered() { return [{ id: clientId, name: 'Harbor', hostname: null, status: 'online', platforms: [{ id: 'opencode', models: ['fixture/model'],
@@ -310,7 +536,9 @@ for index, item in enumerate(config['tasks']):
       },
     }, reporter: error => {
       if (error.message !== 'Fixture evaluator failure') t.diagnostic(String(error));
-    } });
+    } };
+  const benchmark = createNativeBenchmark(benchmarkOptions);
+  const withPreparation = createNativeBenchmark({ ...benchmarkOptions, harborPreflight: true });
   const api = createBenchmarkController(benchmark, async () => context, undefined, benchmark);
   const feedbackApi = createExperimentFeedbackController(benchmark.feedback, async () => context, 16 * 1024, benchmark.recognizesExperiment);
   const datasetApi = createEvaluationController({
@@ -324,8 +552,12 @@ for index, item in enumerate(config['tasks']):
   let traceUploadFailure;
   let failedTraceUploads = 0;
   let httpCompletions = 0;
+  let stalledUpload;
+  let uploadOutage;
+  let stalledProgress;
   let deviceWire;
   const caseFrames = [];
+  const trialStarts = new Map();
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -348,10 +580,24 @@ for index, item in enumerate(config['tasks']):
         assert(key.startsWith('harbor-trace-br-'));
         assert.equal(traces.get(key) ?? trace, trace);
         traces.set(key, trace);
-        res.writeHead(200).end('{}');
+        res.writeHead(200, { 'X-Agent-Insight-Trace-Id': trace }).end('{}');
         return;
       }
       if (req.method === 'POST' && /\/benchmark\/runs\/[^/]+\/complete$/.test(url.pathname)) httpCompletions++;
+      if (uploadOutage && req.headers['x-artifact-resource'] === uploadOutage.runId) {
+        uploadOutage.digests.push(req.headers['x-artifact-sha256']);
+        if (uploadOutage.offline) {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          assert.equal('sha256:' + sha256(Buffer.concat(chunks)), req.headers['x-artifact-sha256']);
+          res.writeHead(503).end();
+          return;
+        }
+      }
+      if (stalledUpload && req.headers['x-artifact-resource'] === stalledUpload.runId) {
+        stalledUpload.arrived = true;
+        await stalledUpload.promise;
+      }
       if (await api(req, res, url, context.requestId) || await feedbackApi(req, res, url, context.requestId) ||
           await experimentApi(req, res, url, context.requestId) ||
           await upload(req, res, url, context.requestId)) return;
@@ -361,16 +607,28 @@ for index, item in enumerate(config['tasks']):
         .end(JSON.stringify({ code: error.definition?.code ?? 'TEST_ERROR' }));
     }
   });
-  const realHandler = createBenchmarkDeviceHandler(benchmark, request => ({ ...request, principalId: request.ownerId }));
+  const realHandler = createBenchmarkDeviceHandler(withPreparation, request => ({ ...request, principalId: request.ownerId }));
   const commands = [];
+  const acknowledgements = new Map();
   let reconnectGate;
   const socket = createDeviceExecutionSocket(server, { projectId: 'default', scanIntervalMs: 60, heartbeatIntervalMs: 120,
     authorize: createDeviceExecutionAuthorizer({ projectId: 'default', resolve: async (_project, credential) => credential === token
       ? { clientId, principalId: 'owner' } : undefined }), defaultCapability: { type: 'benchmark.execute', version: '1' },
     handlers: [{ ...realHandler,
+      async progress(actor, deviceId, frame) {
+        if (stalledProgress?.messageId === frame.messageId) {
+          stalledProgress.arrived = true;
+          await stalledProgress.promise;
+        }
+        const response = await realHandler.progress(actor, deviceId, frame);
+        for (const [id, time] of Object.entries(frame.progress.startedAtByRunId ?? {})) trialStarts.set(id, time);
+        return response;
+      },
       async acknowledge(actor, deviceId, frame) {
         if (reconnectGate?.messageId === frame.messageId) await reconnectGate.promise;
-        return realHandler.acknowledge(actor, deviceId, frame);
+        const state = await realHandler.acknowledge(actor, deviceId, frame);
+        if (state === 'received') acknowledgements.set(frame.messageId, (acknowledgements.get(frame.messageId) ?? 0) + 1);
+        return state;
       },
       async claim(...args) {
         const command = await realHandler.claim(...args);
@@ -399,7 +657,11 @@ for index, item in enumerate(config['tasks']):
   const commandSpool = await openDeviceCommandSpool(state, 'commands');
   await writeFile(openCode, `#!${process.execPath}
 const command = process.argv[4];
-if (command === 'agent.list') console.log(JSON.stringify([{ id: 'build', mode: 'primary', system: 'Build changes' }]));
+if (process.argv[2] === '--version') console.log('2.2.0');
+else if (command === 'agent.list') console.log(JSON.stringify([{ id: 'build', mode: 'primary', system: 'Build changes' }]));
+else if (command === 'config.get') console.log(JSON.stringify({ data: [
+  { type: 'document', info: { commands: { check: { template: 'Check the repository' } } } },
+] }));
 else if (command === 'model.list') console.log(JSON.stringify([
   { enabled: true, providerID: 'fixture', id: 'model', package: '@opencode/ai/providers/fixture', settings: { apiKey: 'fixture' } },
 ]));
@@ -415,6 +677,7 @@ else process.exitCode = 1;
   let traceStop = new AbortController();
   let traceDone = run.deliverTraces(AbortSignal.any([traceStop.signal, stop.signal]));
   t.after(async () => {
+    stalledProgress?.release();
     stop.abort();
     channel.close();
     await socket.close();
@@ -426,6 +689,7 @@ else process.exitCode = 1;
   workerDone.catch(() => undefined);
   const asset = await benchmark.dataset(context);
   assert.equal(asset.benchmark.supportsAdditionalEvaluators, true);
+  assert.deepEqual(asset.cases.find(row => row.externalCaseId === 'example/fixture-a').values.harborAgentTimeouts, [{ seconds: 120 }]);
   const lists = config.url + '/v1/projects/default/evaluation/datasets';
   let cursor;
   for (const id of ['fixture', 'local-fixture', 'on-demand', 'ordinary-dataset']) {
@@ -540,6 +804,7 @@ else process.exitCode = 1;
       const locator = await records.lookup(context.projectId, 'execution', command.messageId);
       await waitFor(async () => (await records.getCase(locator)).harborJob.progress?.completedTrials === 1,
         'the platform did not record the first Trial progress');
+      assert(trialStarts.has(first.cases.find(row => row.outcome === 'pass').execution.runId));
       const replays = caseFrames.filter(frame => frame.messageId === command.messageId);
       assert.equal(replays.length, 2, 'a lost WebSocket receipt replays the Case result');
       assert.deepEqual(replays[0].result, replays[1].result);
@@ -559,7 +824,15 @@ else process.exitCode = 1;
         '/content?view=harbor-job-tasks', { headers: { Authorization: 'Bearer ' + command.input.callbackToken } });
       assert.equal(bundle.status, 200, 'the Job bundle remains readable after its first Trial is scored');
       await bundle.arrayBuffer();
+      uploadOutage = { runId: command.input.runIds[1], offline: true, digests: [] };
+      const progressGate = Promise.withResolvers();
+      stalledProgress = { messageId: command.messageId, arrived: false, promise: progressGate.promise, release: progressGate.resolve };
       await writeFile(release, 'continue');
+      await waitFor(async () => stalledProgress.arrived && uploadOutage.digests.length >= 2 &&
+        await readFile(join(spool.workspace(command.messageId), 'finished'), 'utf8').catch(() => '') === 'succeeded',
+      'the client must retry the completed Trial while progress is still blocked');
+      assert.equal(await benchmark.workHarbor(context), false, 'an upload outage must not trigger a recovery Job');
+      uploadOutage.offline = false;
     }
     const report = await waitFor(async () => {
       while (await benchmark.work('default')) {}
@@ -592,6 +865,22 @@ else process.exitCode = 1;
     assert.equal(evidence.status, 200);
     assert.equal(evidence.headers.get('content-type'), 'application/zip');
     if (count === 2) {
+      assert(stalledProgress.arrived, 'the report completed with a progress receipt still blocked');
+      const records = createBenchmarkRecords(replica);
+      const locator = await records.lookup(context.projectId, 'execution', command.messageId);
+      await waitFor(async () => (await records.getCase(locator)).harborJob.finish === 'succeeded',
+        'the Job result must be acknowledged while progress is still blocked');
+      stalledProgress.release();
+      stalledProgress = undefined;
+      assert.deepEqual(commands.filter(item => item.input.kind === 'harbor-job').map(item => item.input.runIds.length), [1, 2]);
+      assert.deepEqual((await readFile(runs, 'utf8')).trim().split('\n'), ['1', '2']);
+      const executions = (await readFile(executed, 'utf8')).trim().split('\n');
+      for (const id of command.input.runIds) assert.equal(executions.filter(runId => runId === id).length, 1);
+      assert.deepEqual(report.cases.map(item => item.execution.runId).sort(), [...command.input.runIds].sort());
+      assert(uploadOutage.digests.length >= 3);
+      assert.equal(new Set(uploadOutage.digests).size, 1, 'all retries upload the same frozen Trial packet');
+      t.diagnostic(`503 recovery: ${uploadOutage.digests.length} uploads for one Trial; both Cases executed once`);
+      uploadOutage = undefined;
       const retry = report.cases.find(item => item.outcome === 'fail');
       retriedCase = { experimentId: experiment.id, caseId: retry.caseId, runId: retry.execution.runId };
     }
@@ -743,6 +1032,9 @@ else process.exitCode = 1;
   assert.equal(metricReport.cases[0].traceStatus, 'upload_failed');
   assert.equal(metricReport.cases[0].execution.traceId, null);
   const { startedAt, stageStartedAt, finishedAt } = metricReport.cases[0].timing;
+  const metricRunId = metricReport.cases[0].execution.runId;
+  const metricCompletion = caseFrames.find(frame => frame.result.runId === metricRunId).result.completion;
+  assert.equal(startedAt, metricCompletion.runFacts.harborTrialStartedAt);
   assert(startedAt <= stageStartedAt && stageStartedAt <= finishedAt);
 
   // Simulate a recoverable OTLP outage that outlives the initial supplemental scoring wait.
@@ -828,4 +1120,101 @@ else process.exitCode = 1;
     .some(item => item.experimentId === cancelExperiment.id), false);
   stop.abort();
   await Promise.all([workerDone, traceDone]);
+
+  // The preceding scenarios used legacy READY. Negotiate both lanes on one new client connection.
+  const parallelChannel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), token, config.projectId,
+    [{ type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } }]);
+  const parallelStop = new AbortController();
+  const checks = [];
+  const allowChecks = Promise.withResolvers();
+  const parallelSpool = await openDeviceCommandSpool(state, 'parallel-commands');
+  const parallelHandler = createBenchmarkCommandHandler(spool, parallelChannel, config, undefined, restartedRunner,
+    async (_input, signal) => {
+      checks.push(signal);
+      await allowChecks.promise;
+      signal.throwIfAborted();
+      return { kind: 'harbor-prepare' };
+    });
+  const parallelWorker = createDeviceCommandWorker(parallelSpool, parallelChannel, [parallelHandler]);
+  const errors = [];
+  assert.equal(await parallelChannel.supportsCommandLanes(parallelStop.signal), true);
+  async function poll(next) {
+    while (!parallelStop.signal.aborted) {
+      try { await next(); }
+      catch (error) {
+        if (parallelStop.signal.aborted) return;
+        // A lost connection fails an outstanding pull. Active commands reconnect through their ACKs.
+        if (error.message !== 'DEVICE_WEBSOCKET_DISCONNECTED') throw error;
+      }
+    }
+  }
+  const dispatch = Promise.all([
+    poll(() => parallelWorker.work(parallelStop.signal, 'standard')),
+    poll(() => parallelWorker.workHarbor(parallelStop.signal, error => { errors.push(error); return true; })),
+  ]);
+  dispatch.catch(() => undefined);
+  try {
+    const jobs = [];
+    for (const name of ['parallel-a', 'parallel-b']) {
+      const ready = await benchmark.prepare(context, { ...selection, requestId: 'prepare-' + name, datasetId: asset.id, mode: 'trigger' });
+      const experiment = await benchmark.create(context, { name, plan: { ...selection, mode: 'benchmark',
+        dataset: { id: asset.id, revision: asset.revision, digest: asset.digest }, adapterKey: 'harbor', evaluatorKey: 'harbor',
+        environment: { taskId: ready.taskId, contextDigest: ready.contextDigest } } }, name);
+      jobs.push({ experiment, job: await benchmark.start(context, experiment.id, name) });
+    }
+    const active = await waitFor(async () => {
+      const offered = jobs.map(({ job }) => commands.find(command => command.input.jobId === job.id));
+      if (offered.some(command => !command)) return;
+      const rows = await Promise.all(offered.map(async command => records.getCase(
+        await records.lookup(context.projectId, 'execution', command.messageId))));
+      if (rows.every(row => row.harborJob.progress && !row.harborJob.finish)) return offered;
+    }, 'two Harbor Jobs did not start on the same device');
+    assert.notEqual(active[0].messageId, active[1].messageId);
+    reconnectGate = undefined;
+    deviceWire.destroy();
+    await waitFor(() => active.every(command => (acknowledgements.get(command.messageId) ?? 0) >= 2),
+      'both active Jobs must reattach on reconnect');
+
+    const requests = await Promise.all(['parallel-check-a', 'parallel-check-b'].map(requestId =>
+      withPreparation.prepare(context, { ...selection, requestId, datasetId: asset.id, mode: 'trigger' })));
+    assert.deepEqual(requests.map(request => request.phase), ['queued', 'queued']);
+    await waitFor(() => checks.length === 2, 'two environment checks did not start while both Jobs were running');
+    const status = () => Promise.all(requests.map(request => withPreparation.preparation(context, request.taskId)));
+    assert.deepEqual((await status()).map(request => request.phase), ['checking', 'checking']);
+    allowChecks.resolve();
+    await waitFor(async () => (await status()).every(request => request.state === 'ready'),
+      'the two environment checks did not finish while the Jobs were held');
+    assert((await Promise.all(jobs.map(({ experiment }) => benchmark.report(context, experiment.id, {}))))
+      .every(report => report.cases.every(row => row.runStatus === 'running_agent')));
+
+    await benchmark.cancel(context, jobs[0].experiment.id);
+    await waitFor(async () => {
+      const locator = await records.lookup(context.projectId, 'execution', active[0].messageId);
+      return (await records.getCase(locator)).harborJob.stopConfirmed;
+    }, 'the selected Job did not confirm cancellation');
+    assert((await benchmark.report(context, jobs[1].experiment.id, {})).cases.every(row => row.runStatus === 'running_agent'));
+    stalledUpload = { runId: active[1].input.runIds[0], ...Promise.withResolvers(), arrived: false };
+    await rm(holdMultiCaseJob);
+    try {
+      await waitFor(async () => {
+        while (await benchmark.work('default')) {}
+        const report = await benchmark.report(context, jobs[1].experiment.id, {});
+        return stalledUpload.arrived &&
+          report.cases.some(row => row.execution.runId === active[1].input.runIds[1] && row.runStatus === 'evaluated');
+      }, 'the second Case did not finish while the first Case upload was stalled');
+    } finally {
+      stalledUpload.resolve();
+    }
+    await waitFor(async () => {
+      while (await benchmark.work('default')) {}
+      const report = await benchmark.report(context, jobs[1].experiment.id, {});
+      return report.status === 'completed' && report.cases.every(row => row.runStatus === 'evaluated');
+    }, 'the other Job did not complete independently after the cancellation');
+    assert.deepEqual(errors, []);
+  } finally {
+    allowChecks.resolve();
+    parallelStop.abort();
+    parallelChannel.close();
+    await Promise.all([dispatch, parallelWorker.waitForIdle()]);
+  }
 });

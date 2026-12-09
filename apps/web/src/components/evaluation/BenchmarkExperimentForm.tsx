@@ -62,7 +62,8 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const currentResponse = targetResponse?.scope === targetScope ? targetResponse : undefined;
   const targets = currentResponse?.items;
   const targetError = currentResponse?.error;
-  const [targetIndex, setTargetIndex] = useState(-1);
+  const [pinnedTarget, setPinnedTarget] = useState<{ clientId: string; platform: string; name?: string }>();
+  const targetIndex = targets?.findIndex(item => item.clientId === pinnedTarget?.clientId && item.platform === pinnedTarget.platform) ?? -1;
   const configuredAgent = useRef('');
   const identity = experimentAgentKey(agentHarness, agent);
   const supportsAgent = useCallback((item?: BenchmarkTarget) => !!item?.agents.includes(agent) &&
@@ -84,18 +85,29 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const preparationRequest = useRef<{ content: string; key: string }>(undefined);
   useEffect(() => () => pending.current?.abort(), []);
 
-  useEffect(() => {
-    const active = new AbortController();
-    if (!dataset || !targetScope) return;
-    const { id, revision, digest } = dataset;
-    benchmarkApi.targets(projectId, { id, revision, digest }, active.signal).then(value => {
-      if (!active.signal.aborted) setTargetResponse({ scope: targetScope, items: value.items });
-    }).catch(failure => { if (!active.signal.aborted) setTargetResponse({ scope: targetScope, error: errorMessage(failure) }); });
-    return () => active.abort();
-  }, [projectId, dataset, targetScope]);
-
   const taskId = preparation?.task.taskId;
   const checking = preparation?.task.state === 'checking' || preparation?.task.state === 'preparing';
+  const pollTargets = step <= 2 && !checking && !busy;
+  useEffect(() => {
+    if (!dataset || !targetScope || checking || busy) return;
+    const active = new AbortController();
+    const { id, revision, digest } = dataset;
+    const scope = targetScope;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const value = await benchmarkApi.targets(projectId, { id, revision, digest }, active.signal);
+        if (!active.signal.aborted) setTargetResponse({ scope, items: value.items });
+      } catch (failure) {
+        if (!active.signal.aborted) setTargetResponse({ scope, error: errorMessage(failure) });
+      } finally {
+        if (pollTargets && !active.signal.aborted) timer = setTimeout(refresh, 10_000);
+      }
+    }
+    void refresh();
+    return () => { active.abort(); clearTimeout(timer); };
+  }, [projectId, dataset, targetScope, pollTargets, checking, busy]);
+
   useEffect(() => {
     if (!taskId || !checking) return;
     const active = new AbortController();
@@ -198,7 +210,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const selectTarget = useCallback((index: number) => {
     const next = targets?.[index];
     configuredAgent.current = identity;
-    setTargetIndex(index);
+    setPinnedTarget(next && { clientId: next.clientId, platform: next.platform, name: next.name });
     const models = next?.agentModels?.[agent] ?? next?.models ?? [];
     setModel(isHarbor && models.length === 1 ? models[0] : '');
     configure(next?.parameterDefinitions.find(item =>
@@ -206,11 +218,12 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   }, [targets, agent, identity, isHarbor, configure]);
 
   useEffect(() => {
-    if (!dataset || !targets || (configuredAgent.current === identity && supportsAgent(target))) return;
-    const originalIndex = initialPlan?.agent === agent && targetIndex === -1
-      ? targets.findIndex(item => item.clientId === initialPlan.clientId && item.platform === initialPlan.platform && supportsAgent(item)) : -1;
-    if (originalIndex >= 0 && initialPlan) {
-      selectTarget(originalIndex);
+    if (!dataset || !targets || (configuredAgent.current === identity && pinnedTarget)) return;
+    if (initialPlan?.agent === agent && configuredAgent.current !== identity &&
+        (!agentHarness || experimentHarness(initialPlan.platform) === experimentHarness(agentHarness))) {
+      const original = targets.findIndex(item => item.clientId === initialPlan.clientId && item.platform === initialPlan.platform);
+      selectTarget(original);
+      if (original < 0) setPinnedTarget({ clientId: initialPlan.clientId, platform: initialPlan.platform });
       setModel(initialPlan.model);
       const options = initialPlan.agentOptions;
       if (options) {
@@ -222,13 +235,13 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     }
     const index = targets.findIndex(item => supportsAgent(item) && (item.ready || item.canPrepare));
     if (index !== targetIndex || configuredAgent.current !== identity) selectTarget(index);
-  }, [dataset, targets, target, targetIndex, agent, identity, initialPlan, selectTarget, supportsAgent]);
+  }, [dataset, targets, pinnedTarget, targetIndex, agent, agentHarness, identity, initialPlan, selectTarget, supportsAgent]);
 
   function resetDataset() {
     preparationRequest.current = undefined;
     configuredAgent.current = '';
     setTargetResponse(undefined);
-    setTargetIndex(-1);
+    setPinnedTarget(undefined);
     setModel('');
     setCustomOptions(undefined);
     setCustomError('');
@@ -328,7 +341,9 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     ? t('evaluation.experimentDataset.evaluatorName', { name: benchmark.displayName }) : t('evaluation.experimentForm.officialDatasetEvaluator'));
   const clientField = <ExperimentChoiceField label={t('evaluation.benchmarkExperimentForm.executionClient')}
     value={String(targetIndex)} onChange={value => selectTarget(Number(value))} required>
-    <option value="-1" disabled>{t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
+    <option value="-1" disabled>{pinnedTarget && !target
+      ? (pinnedTarget.name ?? pinnedTarget.clientId) + ' · ' + t('evaluation.benchmarkExperimentForm.unavailable')
+      : t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
     {targets?.map((item, index) => (supportsAgent(item) || index === targetIndex) &&
       <option key={item.clientId + ':' + item.platform} value={index} disabled={!item.ready && !item.canPrepare}>
         {evaluationPublicText(item.name)} · {evaluationPublicText(item.platform)}
@@ -339,6 +354,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const modelField = <ExperimentChoiceField label={t('evaluation.benchmarkExperimentForm.executionModel')}
     value={model} onChange={value => { setModel(value); resetPreparation(); }} disabled={!target} required={isHarbor}>
     <option value="">{t(isHarbor ? 'evaluation.benchmarkExperimentForm.selectHarborModel' : 'evaluation.benchmarkExperimentForm.useTheDeviceSDefaultModel')}</option>
+    {model && !selectedModels.includes(model) && <option value={model} disabled>{model}</option>}
     {selectedModels.map(value => <option key={value} value={value}>{evaluationPublicText(value)}</option>)}
   </ExperimentChoiceField>;
   const runLimits = <>
@@ -399,7 +415,8 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const preparationStatus = <>
     {preparation && <div aria-live="polite" className="space-y-1 text-sm">
       <p role={preparation.task.state === 'failed' || preparation.task.state === 'needs_action' ? 'alert' : 'status'}>
-        {preparation.task.state === 'checking' ? t('evaluation.benchmarkExperimentForm.preparationChecking')
+        {preparation.task.state === 'checking' ? t(preparation.task.phase === 'queued'
+          ? 'evaluation.benchmarkExperimentForm.preparationQueued' : 'evaluation.benchmarkExperimentForm.preparationChecking')
           : preparation.task.state === 'ready' ? t('evaluation.benchmarkExperimentForm.preparationReady')
             : preparation.task.issues.length ? t('evaluation.benchmarkExperimentForm.preparationNeedsAction')
               : evaluationPublicText(preparation.task.message)}{!isHarbor && ` · ${preparation.task.taskId}`}

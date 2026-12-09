@@ -27,10 +27,11 @@ export function CheckMark({ size = 10 }: { size?: number }) {
   );
 }
 
-export function ExperimentStepper({ currentStep: step, availableThrough: maxVisited, summaries, disabled, onNavigate: onJump }: {
+export function ExperimentStepper({ currentStep: step, availableThrough: maxVisited, summaries, benchmark, disabled, onNavigate: onJump }: {
   currentStep: number;
   availableThrough: number;
   summaries: readonly string[];
+  benchmark?: boolean;
   disabled?: boolean;
   onNavigate: (s: number) => void;
 }) {
@@ -74,7 +75,7 @@ export function ExperimentStepper({ currentStep: step, availableThrough: maxVisi
                   fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap',
                   color: active ? 'var(--primary)' : reachable ? 'var(--foreground)' : 'var(--foreground-muted)',
                 }}>
-                  {t('evaluation.experimentWizard.' + key)}
+                  {t('evaluation.experimentWizard.' + (benchmark && key === 'traceSource' ? 'configureAnswer' : key))}
                   {idx === 3 && (
                     <span style={{
                       fontSize: 8.5, fontWeight: 700, padding: '1px 5px', borderRadius: 4,

@@ -7,8 +7,12 @@ import type { DeviceSocketState } from '../../../../packages/core/foundation/dev
 import { parseBenchmarkDeviceProgress, parseBenchmarkDeviceResult, parseHarborJobResult } from './benchmark';
 import type { DeviceSocketHandler } from './device-execution-socket';
 
+function isHarborJobProgress(input: unknown): input is { kind: 'harbor-job' } {
+  return Boolean(input && typeof input === 'object' && 'kind' in input && input.kind === 'harbor-job');
+}
+
 function parseHarborProgress(input: unknown): HarborJobProgress | undefined {
-  if (!input || typeof input !== 'object' || !('kind' in input) || input.kind !== 'harbor-job') return;
+  if (!isHarborJobProgress(input)) return;
   const completedTrials = 'completedTrials' in input ? input.completedTrials : undefined;
   if (typeof completedTrials !== 'number' || !Number.isSafeInteger(completedTrials) || completedTrials < 0 || completedTrials > 2000) {
     throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial progress.');
@@ -18,7 +22,22 @@ function parseHarborProgress(input: unknown): HarborJobProgress | undefined {
     throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial progress.');
   }
   const startedRunIds = started?.map(value => benchmarkString(value, 'runId'));
-  return { kind: 'harbor-job', completedTrials, ...(startedRunIds && { startedRunIds }) };
+  const timestamps = 'startedAtByRunId' in input ? input.startedAtByRunId : undefined;
+  let startedAtByRunId: Record<string, number> | undefined;
+  if (timestamps !== undefined) {
+    if (!timestamps || typeof timestamps !== 'object' || Array.isArray(timestamps)) {
+      throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial start times.');
+    }
+    const ids = new Set(startedRunIds);
+    startedAtByRunId = Object.create(null) as Record<string, number>;
+    for (const [id, time] of Object.entries(timestamps)) {
+      if (!ids.has(id) || typeof time !== 'number' || !Number.isSafeInteger(time) || time <= 0) {
+        throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial start time.');
+      }
+      startedAtByRunId[id] = time;
+    }
+  }
+  return { kind: 'harbor-job', completedTrials, ...(startedRunIds && { startedRunIds }), ...(startedAtByRunId && { startedAtByRunId }) };
 }
 
 function parseHarborCaseResult(input: unknown): HarborCaseResult<BenchmarkExecutionCompletion> | undefined {
@@ -39,22 +58,25 @@ export function createBenchmarkDeviceHandler(nativeBenchmark: {
 }, registeredDeviceOwner: (context: WorkspaceContext & { ownerId?: string }) => WorkspaceContext): DeviceSocketHandler {
   const benchmarkDevice = nativeBenchmark.deviceSocket;
   return {
-    type: deviceBenchmarkKind, version: '1',
+    type: deviceBenchmarkKind, version: '1', harborLane: true,
+    independentProgress: isHarborJobProgress,
     register: (context, clientId, inventory) => benchmarkDevice.register(registeredDeviceOwner(context), clientId,
       supportsHarborJob(inventory), supportsHarborPreparation(inventory)),
     refresh: (context, candidates) => benchmarkDevice.refresh(context, candidates.flatMap(({ clientId, context }) =>
       context.ownerId ? [{ clientId, ownerId: context.ownerId }] : [])),
-    async readyClients(context, candidates) {
+    async readyClients(context, candidates, lane) {
       const owned = candidates.filter(({ context }) => context.ownerId);
       const [legacy, harbor, preparations] = await Promise.all([
-        benchmarkDevice.readyClients(context, owned.map(({ clientId }) => clientId)),
-        benchmarkDevice.readyClients(context, owned.filter(({ inventory }) => supportsHarborJob(inventory)).map(({ clientId }) => clientId), true),
-        benchmarkDevice.readyClients(context, owned.filter(({ inventory }) => supportsHarborPreparation(inventory)).map(({ clientId }) => clientId), true, true),
+        lane === 'harbor' ? [] : benchmarkDevice.readyClients(context, owned.map(({ clientId }) => clientId)),
+        lane === 'standard' ? [] : benchmarkDevice.readyClients(context,
+          owned.filter(({ inventory }) => supportsHarborJob(inventory)).map(({ clientId }) => clientId), true, false, lane === 'harbor'),
+        lane === 'standard' ? [] : benchmarkDevice.readyClients(context,
+          owned.filter(({ inventory }) => supportsHarborPreparation(inventory)).map(({ clientId }) => clientId), true, true),
       ]);
       return [...legacy, ...harbor, ...preparations];
     },
-    claim: (context, clientId, inventory) => benchmarkDevice.claim(registeredDeviceOwner(context), clientId,
-      supportsHarborJob(inventory), supportsHarborPreparation(inventory)),
+    claim: (context, clientId, inventory, lane) => benchmarkDevice.claim(registeredDeviceOwner(context), clientId,
+      lane !== 'standard' && supportsHarborJob(inventory), lane !== 'standard' && supportsHarborPreparation(inventory), lane),
     async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
       return (await benchmarkDevice.acknowledge(registeredDeviceOwner(context), clientId, messageId, { attempt, receivedDigest })).state;
     },

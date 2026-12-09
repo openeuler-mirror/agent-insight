@@ -16,7 +16,9 @@ python3 extensions/evaluation/benchmarks/harbor/job.py manifest /path/tasks /pat
 
 ## 自动导入题集
 
-在平台配置 `EVALUATION_HARBOR_IMPORTS` 指向以下 JSON 文件。源码部署的 Hub 条目需要平台安装 Harbor 0.27.0，可通过 `EVALUATION_HARBOR_CLI` 指定它的路径。每个条目使用一个稳定的 `id`，指定 `hub` 或 `source`。设置 `autoImport: true` 随服务启动导入，设置为 `false` 则在用户第一次从实验向导选中时导入。本地 `source` 的相对路径以配置文件所在目录为准。
+启用 Harbor 存储和 Benchmark 签名配置后，平台默认从 Hub 导入 SWE-bench Verified。手工 Benchmark 清单可以并存，若已占用同一题集 ID，则优先使用手工清单。通过 `EVALUATION_HARBOR_IMPORTS` 指向以下 JSON 文件可以覆盖默认目录。每个条目使用一个稳定的 `id`，指定 `hub` 或 `source`。`autoImport: true` 随服务启动导入，`false` 在用户第一次从实验向导选中时导入。本地 `source` 的相对路径以配置文件所在目录为准，`~` 和 `~/…` 指向服务进程用户的主目录。单个条目格式有误时，服务报告其在清单中的序号并继续处理其余题集。若已发布题集因共享存储缺少快照变为不可用，恢复原版本的快照目录即可。
+
+容器部署内置 Harbor CLI。源码部署优先使用 `EVALUATION_HARBOR_CLI` 指定的程序或 PATH 上支持导出的 Harbor。缺失时使用 uv 或 Python 3.12 在 Harbor 存储目录准备并缓存平台 CLI。本地目录导入只需要平台 Python。
 
 ```json
 [
@@ -33,7 +35,7 @@ python3 extensions/evaluation/benchmarks/harbor/job.py manifest /path/tasks /pat
 
 导入中的状态在实验向导的题集选择器查看。发布后可在「评测数据集」按 Benchmark 筛选。官方评估器按题集命名，出现在「评估器」的「预置评估器」中，并在实验向导选择该题集时自动绑定。
 
-通过 `source` 导入本地 SWE-bench Verified 时，设置 `benchmarkKey: "swe-bench/swe-bench-verified"`，平台校验题号后会保留镜像匹配和评分依赖超时识别。已登记的本地题集需要为带来源标记的版本配置一个新的 ID。
+通过 `source` 导入本地 SWE-bench Verified 子集时，设置 `benchmarkKey: "swe-bench/swe-bench-verified"`。平台校验题号后启用镜像和评分依赖故障识别。没有来源标记的本地题集如果与官方 500 个题号完全一致，平台会在下次派题时自动识别，已有题集无需重新导入。题号可以使用原始格式，也可以带 `swe-bench/` 前缀。
 
 Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[tasks]]` 的顺序建立 Case。每项用 `组织/题名` 和 `sha256` 摘要固定题包，导出的题包须位于根部以题名命名的直属目录下。缺题、题名冲突或摘要不符时，导入失败。没有 `dataset.toml` 的目录按现有 Task 布局导入。
 
@@ -45,15 +47,23 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 部署新版时应用事务库迁移，并更新需要运行新实验的常驻客户端。支持环境检查的客户端重新连接后会登记该能力，实验向导据此判断能否发起检查。
 
+同一台执行设备可以同时处理多项环境检查和多个 Harbor 实验。实验里的并行数控制本次实验内同时运行的用例数量。向导会区分等待执行机接单和正在检查。先更新平台实例，再更新常驻客户端，使客户端可以验证平台返回的 OTLP Trace 接收回执。新客户端连接旧平台时沿用串行派单。
+
 常驻客户端安装包内含对应版本的执行脚本。使用自定义脚本时，可以通过 `DEVICE_HARBOR_JOB_SCRIPT` 指向同版本的 `job.py`。非默认模型端点可按 Harbor 运行环境配置 `HARBOR_MODEL_API_KEY_NAME` 和 `HARBOR_MODEL_BASE_URL`，执行设备同时提供实际的模型环境变量。
 
-常驻客户端使用登记时取得的采集 Key。直接运行客户端程序时，可通过 `DEVICE_HARBOR_CAPTURE_KEY` 提供同项目的采集 Key。设备通过现有 OTLP Trace 入口上报，并把 Trace ID 关联到对应的 Case Run。自动创建的 Harbor 环境包含 OpenCode 的 ATIF 转换依赖 `harbor-atif2otel==0.1.1`。复用已有环境时，可以为该环境安装该包。JiuwenSwarm 企业版沿用 Worker 的遥测配置，平台按会话和请求编号关联已有 Trace。
+常驻客户端使用登记时取得的采集 Key。直接运行客户端程序时，可通过 `DEVICE_HARBOR_CAPTURE_KEY` 提供同项目的采集 Key。设备通过现有 OTLP Trace 入口上报，并把 Trace ID 关联到对应的 Case Run。自动创建的 Harbor 环境包含 OpenCode 的 ATIF 转换依赖 `harbor-atif2otel==0.1.1`。客户端在复用已有环境前会验证 ATIF 转换和 OTLP 编码依赖。环境缺少依赖时，客户端在环境准备阶段尝试使用兼容环境或新建独立运行时。JiuwenSwarm 企业版沿用 Worker 的遥测配置，平台按会话和请求编号关联已有 Trace。
 
 平台和客户端更新后，新 Job 的 Trace 可在客户端后台补传。临时上传失败时，队列在设备本地保留，客户端重启后继续，最长重试七天。官方评测先完成，链路补回后自动重试因缺少链路证据而未计分的追加评估项。部署时先更新平台，再更新常驻客户端。
 
-私有镜像通过设备上的 `DEVICE_HARBOR_MIRRORS` JSON 文件配置。在 `datasets` 中按 Hub 名称设置 `dockerImageRepositories` 或 `githubRawTemplate`。JiuwenSwarm 企业版另需预先配置企业账号与工具中继，使用 `INSIGHT_HARBOR_ENTERPRISE_AGENT` 指定执行端 Agent。
+OpenCode 的 Harbor Trace 在「任务内容」优先显示根 Span 中的题目指令，缺少时读取最早的模型用户输入。两处都缺少输入时显示 `OTel Session`。「Agent」显示实际使用的 Agent，例如 `build` 或 `plan`。若已有 Trace 的任务内容显示为 `opencode`，可在更新服务端后运行部署流程中的观测迁移，使用已上报的 Span 重建摘要。
 
-在实验向导中选择一题或多题后启动。执行设备领取一个 Job，通过 WebSocket 回报进度。每道题完成后，设备通过 HTTP 上传 Trial 产物，再通过 WebSocket 提交产物引用。平台可立即核验该题，报告逐题显示评分和产物。从 HTTP 结果回调迁移到 WebSocket 回报时，先更新平台实例，再启用设备的 WebSocket 逐题回报。平台继续接收现有 HTTP 结果回调。
+常驻客户端自带 SWE-bench Verified 的 SWR 基础镜像仓、GitCode Raw 规则和公共 PyPI 下载源。评分器优先从 GitCode 读取依赖文件，失败时限时回源。可通过 `DEVICE_HARBOR_MIRRORS` JSON 文件覆盖规则，在 `common` 中设置 `pypiIndexUrl`、`uvReleaseBaseUrl` 和 `pythonInstallMirror`，在 `datasets` 中按 Hub 名称设置 `dockerImageRepositories` 或 `githubRawTemplate`。`null` 关闭指定公共默认值，空数组关闭题集基础镜像仓，空字符串关闭题集 Raw 镜像。已有 `harbor-verifier.json` 的 Python 包源继续优先用于评分。
+
+选中具体 OpenCode v2 Agent 时，客户端从 OpenCode 读取模型、命令、Skills、插件、MCP 和权限，在题目沙箱挂载该 Agent 的配置和匹配版本的运行时。已登记的通用 `opencode` 入口仍可使用。xiaoO 使用本机密钥文件或当前选中配置引用的密钥变量，准备检查和实际运行读取相同来源。
+
+JiuwenSwarm 企业版使用所选 Agent 的已登记企业账号检查和准备工具中继。只有兼容的中继已就绪，客户端才通过准备检查。如果需要企业宿主机管理员操作，通过现有认证下载入口 `/v1/platform/install-assets/jiuwen-enterprise-admin` 获取管理包。在企业部署机解压后，以有管理权限的账号执行 `python3 install-jiuwen-enterprise.py <企业部署目录> --agent-id <所选 Agent ID>`。
+
+在实验向导中选择一题或多题后启动。执行设备领取一个 Job，通过 WebSocket 回报进度。每道题完成后，设备独立通过 HTTP 上传 Trial 产物，再通过 WebSocket 提交产物引用。某题临时上传失败时单独重试，其他已完成题继续回传和评分。从 HTTP 结果回调迁移到 WebSocket 回报时，先更新平台实例，再启用设备的 WebSocket 逐题回报。平台继续接收现有 HTTP 结果回调。
 
 平台连接切换时，同一设备可在租约内继续原 Job。如果执行租约提前到期，平台保留已收到的 Trial 结果，并将未完成的题在原设备上排队恢复一次。恢复仍使用原实验和 Job ID，每道补跑题使用新的 Case Run。超时、取消和恢复后再次中断的题可从现有报告查看。
 

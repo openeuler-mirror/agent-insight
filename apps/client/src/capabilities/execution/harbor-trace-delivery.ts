@@ -49,7 +49,7 @@ export async function uploadHarborTrace(project: string, captureKey: string, run
   if (response.status >= 500 || response.status === 408 || response.status === 429) {
     throw new DeviceRequestError(response.status, 'DEVICE_HARBOR_TRACE_UPLOAD_FAILED');
   }
-  return response.ok;
+  return response.ok && response.headers.get('X-Agent-Insight-Trace-Id') === source.traceId;
 }
 
 export async function openHarborTraceDelivery(cache: string, config: { url: string; projectId: string; clientId: string; token: string },

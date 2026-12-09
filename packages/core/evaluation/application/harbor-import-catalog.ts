@@ -8,6 +8,7 @@ import { runWithHarborLease } from './harbor-work-lease';
 export interface HarborImport extends HarborImportSource {
   name?: string;
   autoImport?: boolean;
+  hasSnapshot(manifest: BenchmarkManifest): Promise<boolean>;
   load(signal: AbortSignal): Promise<BenchmarkManifest>;
 }
 
@@ -39,13 +40,14 @@ export function createHarborImportCatalog(records: HarborImportRecords, entries:
       const [rows, manifests] = await Promise.all([records.states(context, ids), records.published(context, ids)]);
       const states = new Map(rows.map(row => [row.id, row]));
       const ready = new Map(manifests.map(row => [row.id, row.manifest]));
-      return entries.map(entry => {
+      return Promise.all(entries.map(async (entry): Promise<HarborCatalogItem> => {
         const state = states.get(entry.id);
         const manifest = state?.digest === entry.digest ? ready.get(entry.id) : undefined;
+        if (manifest && !await entry.hasSnapshot(manifest)) return { id: entry.id, name: manifest.name, state: 'unavailable' };
         return { id: entry.id, name: manifest?.name ?? entry.name ?? entry.id,
           state: manifest ? 'ready' : !state ? 'available' : state.digest !== entry.digest ? 'unavailable' : state.retrying ? 'retrying' : 'importing',
           ...(manifest && { datasetId: manifest.id, caseCount: manifest.cases.length }) };
-      });
+      }));
     },
     async request(context: WorkspaceContext, id: string) {
       const source = sources.get(id);
@@ -53,13 +55,22 @@ export function createHarborImportCatalog(records: HarborImportRecords, entries:
       if ((await records.register(context, [source])).length) {
         throw benchmarkError('HARBOR_IMPORT_SOURCE_CHANGED', 'conflict', 'The configured dataset source has changed.');
       }
+      const [published] = await records.published(context, [id]);
+      if (published && !await source.hasSnapshot(published.manifest)) {
+        throw benchmarkError('HARBOR_SNAPSHOT_MISSING', 'conflict', 'Restore the published Harbor dataset snapshot before using it.');
+      }
     },
     async list(context: WorkspaceContext, datasetId?: string) {
       const selected = datasetId === undefined ? ids : ids.filter(id => id === datasetId.toLowerCase());
       if (!selected.length) return [];
-      const entries = await records.published(context, selected);
-      const published = new Map(entries.filter(entry => entry.digest === sources.get(entry.id)?.digest).map(entry => [entry.id, entry.manifest]));
-      return selected.flatMap(id => published.get(id) ?? []);
+      const rows = await records.published(context, selected);
+      const published = new Map(rows.map(row => [row.id, row]));
+      const manifests = await Promise.all(selected.map(async id => {
+        const row = published.get(id);
+        const source = sources.get(id)!;
+        if (row?.digest === source.digest && await source.hasSnapshot(row.manifest)) return row.manifest;
+      }));
+      return manifests.filter((manifest): manifest is BenchmarkManifest => !!manifest);
     },
     async work(context: WorkspaceContext) {
       const allowed = await eligible(context);

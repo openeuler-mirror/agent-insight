@@ -79,7 +79,7 @@ export function createHarborBenchmark(
       try {
         const path = join(work, 'trial.json');
         await pipeline(await artifacts.read(context, result), createWriteStream(path, { mode: 0o600 }), { signal: context.signal });
-        const checked = await run(['verify', path, work], trial, context.signal) as
+        const checked = await run(['verify', path, work, '--store', store], trial, context.signal) as
           { runId?: string; rewards?: Record<string, number>; failure?: { code: string; message: string } };
         const verifier = join(work, 'verifier.zip');
         const included = await stat(verifier).then(item => item.isFile(), error => {

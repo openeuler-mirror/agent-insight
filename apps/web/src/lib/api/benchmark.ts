@@ -109,12 +109,14 @@ export interface PreparationReference {
 
 export interface EnvironmentTask extends PreparationReference {
   state: 'checking' | 'preparing' | 'ready' | 'needs_action' | 'failed';
+  phase?: 'queued' | 'checking';
   message: string;
   issues: { code: string; message: string }[];
   durationHint?: 'first_install_minutes' | 'minutes';
 }
 
 export interface BenchmarkPlan extends BenchmarkSelection {
+  agentLabel?: string;
   mode: 'benchmark';
   dataset: BenchmarkDatasetRevision;
   adapterKey: string;
@@ -147,6 +149,7 @@ export interface BenchmarkCaseResult {
   canRerun?: boolean;
   canRetryEvaluation?: boolean;
   trialStarted?: boolean;
+  cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
   traceStatus?: 'missing_key' | 'missing_atif' | 'missing_trace' | 'conversion_failed' | 'upload_failed' | 'awaiting_jiuwen' | 'queued';
   metricDefinitions?: Record<string, { label?: string; format?: string; scale?: number; precision?: number; unit?: string;

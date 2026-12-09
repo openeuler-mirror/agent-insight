@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { prepareHarborEnterprise } from '../../../../apps/client/src/capabilities/execution/harbor-enterprise';
 import { createBenchmarkRunner } from '../../../../apps/client/src/handlers/benchmark-execution';
 import { detectHarborRuntime } from '../../../../apps/client/src/capabilities/execution/harbor-runtime';
 
@@ -71,7 +73,8 @@ test('detects Docker and a Harbor bootstrap, then prepares and reuses the pinned
   assert.ok(prepare);
   await assert.rejects(readFile(installs), { code: 'ENOENT' });
   const signal = AbortSignal.timeout(10_000);
-  const installed = await prepare(signal);
+  const [installed, concurrent] = await Promise.all([prepare(signal), prepare(signal)]);
+  assert.deepEqual(concurrent, installed);
   assert.equal(await readFile(installs, 'utf8'), 'install\n');
   const reused = await detectHarborRuntime(directory, legacy);
   assert.ok(reused);
@@ -83,4 +86,41 @@ test('detects Docker and a Harbor bootstrap, then prepares and reuses the pinned
   await writeFile(join(root, 'docker.down'), '');
   assert.equal(await detectHarborRuntime(directory, legacy), undefined);
   await assert.rejects(reused(signal), /DEVICE_HARBOR_DOCKER_UNAVAILABLE/);
+});
+
+test('cancelling enterprise preparation also stops the running Rail child', { skip: process.platform === 'win32' }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'harbor-rail-cancel-'));
+  const controller = new AbortController();
+  t.after(async () => { controller.abort(); await rm(root, { recursive: true, force: true }); });
+  const heartbeat = join(root, 'child-heartbeat');
+  const script = join(root, 'install-jiuwen-enterprise.py');
+  await writeFile(script, `import subprocess, sys
+subprocess.run([sys.executable, "-c", """import signal, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+for i in range(400):
+    Path(${JSON.stringify(heartbeat)}).write_text(str(i))
+    time.sleep(0.025)
+"""], check=True)
+`);
+  const operation = prepareHarborEnterprise('python3', script, 'jiuwenswarm-enterprise', controller.signal);
+  try {
+    let ready = false;
+    for (let i = 0; i < 100 && !ready; i++) {
+      await delay(25);
+      ready = await readFile(heartbeat, 'utf8').then(value => Number(value) > 0, () => false);
+    }
+    assert(ready, 'the nested Rail process should be running before cancellation');
+    controller.abort();
+    await assert.rejects(operation, { name: 'AbortError' });
+    const last = await readFile(heartbeat, 'utf8');
+    await delay(150);
+    assert.equal(await readFile(heartbeat, 'utf8'), last);
+  } finally {
+    controller.abort();
+    await operation.catch(() => undefined);
+  }
+  await writeFile(script, 'import sys\nprint("JIUWEN_ADMIN: fixture", file=sys.stderr)\nsys.exit(1)\n');
+  await assert.rejects(prepareHarborEnterprise('python3', script, 'jiuwenswarm-enterprise', AbortSignal.timeout(5000)),
+    /DEVICE_HARBOR_ENTERPRISE_ADMIN_REQUIRED/);
 });

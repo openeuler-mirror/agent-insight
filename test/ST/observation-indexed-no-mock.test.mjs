@@ -926,10 +926,31 @@ test('real observation search, shared tags and measured fleet data work on Postg
 
   const traceTask = 'Require a benchmark regression fixture\nInclude a "quoted" name.';
   const jiuwenMessage = source => '你收到一条消息：\n' + JSON.stringify({ source, type: 'user input', content: traceTask });
+  const harborRoot = (agent, task) => span(rootSpanId, 'opencode', undefined, 20_000_000, [
+    attr('agent.name', agent), attr('atif.schema_version', 'ATIF-v1.7'),
+    ...(agent === 'opencode' ? [] : [attr('framework', 'opencode')]),
+    ...(task ? [attr('input.value', task)] : []),
+  ]);
+  const harborChat = (id, at, key, messages) => ({
+    ...span(id, 'model', rootSpanId, 10_000_000, [attr('openinference.span.kind', 'LLM'), attr(key, JSON.stringify(messages))]),
+    startTimeUnixNano: String(startTime + BigInt(at)),
+  });
   const taskTraces = [
-    { service: 'harbor', spans: [span(rootSpanId, 'opencode', undefined, 20_000_000, [
-      attr('agent.name', 'opencode'), attr('atif.schema_version', 'ATIF-v1.7'), attr('input.value', traceTask),
-    ])] },
+    ...['opencode', 'build', 'plan'].map(agent => ({ service: 'harbor', agent, rootInput: traceTask,
+      spans: [harborRoot(agent, traceTask), harborChat(childSpanId, 1, 'input.value', [{ role: 'user', content: 'A different model message' }])] })),
+    { service: 'harbor', agent: 'build', spans: [
+      harborRoot('build'),
+      harborChat('83'.repeat(8), 3, 'input.value', [{ role: 'user', content: 'A later model message' }]),
+      harborChat(childSpanId, 1, 'input.value', [{ role: 'system', content: 'A system prompt' }]),
+      harborChat('82'.repeat(8), 2, 'input.value', { messages: [{ role: 'system', content: 'Another system prompt' },
+        { type: 'human', content: traceTask }] }),
+    ] },
+    { service: 'harbor', agent: 'plan', spans: [
+      harborRoot('plan'), harborChat(childSpanId, 1, 'gen_ai.input.messages', [{ role: 'user', content: traceTask }]),
+    ] },
+    { service: 'harbor', agent: 'plan', expectedInput: 'OTel Session', spans: [
+      harborRoot('plan'), harborChat(childSpanId, 1, 'input.value', [{ role: 'system', content: 'Only system instructions' }]),
+    ] },
     { service: 'xiaoo', spans: [
       span(rootSpanId, 'agent xiaoo', undefined, 20_000_000, [attr('gen_ai.operation.name', 'invoke_agent')]),
       {
@@ -963,19 +984,21 @@ test('real observation search, shared tags and measured fleet data work on Postg
     for (let attempt = 0; attempt < 50; attempt++) {
       const { items: [execution] } = await read(second, path);
       if (execution) {
-        assert.equal(execution.input, traceTask, item.service);
+        assert.equal(execution.input, item.expectedInput ?? traceTask, item.agent ?? item.service);
+        if (item.agent) assert.equal(execution.agentName, item.agent);
         break;
       }
       if (attempt === 49) assert.fail('Missing task input for ' + item.service);
       await delay(100);
     }
-    if (item.rawInput) {
+    if (item.rawInput || item.rootInput) {
       const detail = await read(second, '/traces/' + item.traceId);
-      assert.equal(detail.spans.find(span => span.spanId === rootSpanId).attributes['openjiuwen.span.input'], item.rawInput);
+      const attributes = detail.spans.find(span => span.spanId === rootSpanId).attributes;
+      assert.equal(attributes[item.rootInput ? 'input.value' : 'openjiuwen.span.input'], item.rootInput ?? item.rawInput);
     }
   }
   const taskSearch = '/observation-data?' + new URLSearchParams({ query: 'benchmark regression fixture', scope: 'main', fields: 'light' });
-  const expectedTaskTraces = taskTraces.map(item => item.traceId).sort();
+  const expectedTaskTraces = taskTraces.filter(item => !item.expectedInput).map(item => item.traceId).sort();
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
 
   // Reproduce summaries written before task input extraction while retaining the original spans.

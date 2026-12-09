@@ -12,9 +12,9 @@ import tempfile
 import zipfile
 
 from benchmark import (
-    JOB_BUNDLE_LIMIT, HarborBundleLimit,
+    JOB_BUNDLE_LIMIT, VERIFIED_BENCHMARK, HarborBundleLimit,
     dataset_execution_budget, dataset_task_specs, dispatch_job_bundle, import_dataset, jiuwen_installation,
-    read_json, run_dataset_job, task_extraction_limit, validate_dataset_trial, write_json,
+    is_verified_snapshot, read_json, run_dataset_job, task_extraction_limit, validate_dataset_trial, verified_task_ids, write_json,
     task_directory, tree_digest, xiaoo_config_path, xiaoo_host_model_env,
 )
 
@@ -22,6 +22,12 @@ from benchmark import (
 def build_bundle(store, output, plan):
     task_limit = task_extraction_limit(plan)
     cases = plan["cases"]
+    unmarked_versions = {case["datasetVersion"] for case in cases if not (case.get("hub") or case.get("benchmarkKey"))}
+    verified_versions = {version for version in unmarked_versions if is_verified_snapshot(store, version)}
+    cases = [{**case, "benchmarkKey": VERIFIED_BENCHMARK}
+             if case["datasetVersion"] in verified_versions and not (case.get("hub") or case.get("benchmarkKey"))
+             else case for case in cases]
+    plan = {**plan, "cases": cases}
     versions = {case["datasetVersion"] for case in cases}
     budget = max(dataset_execution_budget(store, {
         "datasetVersion": version,
@@ -74,11 +80,15 @@ def execute_bundle(archive_path, work, harbor_cli, cache):
 def create_manifest(args):
     imported = import_dataset(args.source, args.store)
     cases = dataset_task_specs(args.store, imported)
-    key = "swe-bench/swe-bench-verified"
     benchmark_key = args.benchmark_key
-    if benchmark_key == key or args.hub and args.hub.split("@", 1)[0] == key:
-        official = set(read_json(Path(__file__).with_name("swe-bench-verified-ids.json")))
-        if not all(case["taskId"].removeprefix("swe-bench/") in official for case in cases):
+    declared = [case.get("benchmarkKey") for case in cases]
+    task_declared = not args.hub and VERIFIED_BENCHMARK in declared
+    if task_declared and (any(key != VERIFIED_BENCHMARK for key in declared) or benchmark_key not in (None, "", VERIFIED_BENCHMARK)):
+        raise ValueError("Every Task in a declared Verified subset must use the same benchmarkKey")
+    if task_declared or benchmark_key == VERIFIED_BENCHMARK or args.hub and args.hub.split("@", 1)[0] == VERIFIED_BENCHMARK:
+        official = verified_task_ids()
+        ids = {case["taskId"].removeprefix("swe-bench/") for case in cases}
+        if len(ids) != len(cases) or not ids <= official:
             raise ValueError("The source contains Task IDs outside SWE-bench Verified")
     manifest = {
         "id": args.id, "name": args.name, "adapterKey": "harbor", "evaluatorKey": "harbor",
@@ -87,6 +97,8 @@ def create_manifest(args):
     }
     for i, case in enumerate(cases, 1):
         snapshot = {key: case[key] for key in ("taskId", "datasetVersion", "publicHash")}
+        if case.get("agentTimeouts"):
+            snapshot["harborAgentTimeouts"] = case["agentTimeouts"]
         if isinstance(case.get("metricDefinitions"), dict):
             snapshot["metricDefinitions"] = case["metricDefinitions"]
         if args.hub:
@@ -151,6 +163,7 @@ def main():
     verify = commands.add_parser("verify")
     verify.add_argument("submission", type=Path)
     verify.add_argument("workspace", type=Path)
+    verify.add_argument("--store", type=Path)
     importer = commands.add_parser("manifest")
     importer.add_argument("source", type=Path)
     importer.add_argument("store", type=Path)
@@ -159,12 +172,14 @@ def main():
     importer.add_argument("--revision", default="1")
     importer.add_argument("--created-at", required=True)
     importer.add_argument("--hub")
-    importer.add_argument("--benchmark-key", choices=["swe-bench/swe-bench-verified"])
+    importer.add_argument("--benchmark-key", choices=[VERIFIED_BENCHMARK])
     legacy = commands.add_parser("legacy-snapshots")
     legacy.add_argument("store", type=Path)
     check = commands.add_parser("check-agent")
     check.add_argument("agent", choices=["opencode", "xiaoo", "jiuwenswarm", "jiuwenswarm-enterprise"])
     check.add_argument("model")
+    xiaoo = commands.add_parser("xiaoo-model-env")
+    xiaoo.add_argument("model")
     args = parser.parse_args()
     if args.command == "execute":
         sys.exit(execute_bundle(args.archive, args.work.resolve(), args.harbor, args.cache)["exitCode"])
@@ -175,7 +190,7 @@ def main():
             result = {"failure": error.details}
     elif args.command == "verify":
         try:
-            result = validate_dataset_trial(args.submission, json.load(sys.stdin), args.workspace)
+            result = validate_dataset_trial(args.submission, json.load(sys.stdin), args.workspace, store=args.store)
             files = sorted((args.workspace / "verifier").iterdir())
             if files:
                 with zipfile.ZipFile(args.workspace / "verifier.zip", "x", zipfile.ZIP_DEFLATED) as archive:
@@ -187,6 +202,11 @@ def main():
         result = legacy_snapshots(args.store, json.load(sys.stdin))
     elif args.command == "check-agent":
         result = check_agent(args.agent, args.model)
+    elif args.command == "xiaoo-model-env":
+        mounted = xiaoo_config_path().with_name("llm_secrets.json").is_file()
+        model_env = xiaoo_host_model_env(args.model, mounted_store=mounted)
+        result = {"config": model_env["INSIGHT_HARBOR_MODEL_CONFIG"], "apiKey": model_env["INSIGHT_HARBOR_MODEL_API_KEY"],
+                  "baseURL": model_env["INSIGHT_HARBOR_MODEL_BASE_URL"]}
     else:
         result = create_manifest(args)
     print(json.dumps(result, ensure_ascii=False))

@@ -50,6 +50,7 @@ export interface LegacyHarborExperiment {
   clientId: string;
   platform: string;
   agent: string;
+  agentLabel?: string;
   model: string;
   timeoutSeconds: number;
   concurrency: number;
@@ -91,6 +92,7 @@ export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
     experiment: { id: source.id, name: source.name, createdAt: source.createdAt, state: 'draft', plan: {
       mode: 'benchmark', dataset: { id: manifest.id, revision: manifest.revision, digest: benchmarkFingerprint(manifest) },
       adapterKey: 'harbor', evaluatorKey: 'harbor', caseIds: manifest.cases.map(item => item.id),
+      ...(source.agentLabel && { agentLabel: source.agentLabel }),
       clientId: source.clientId, platform, agent, model: source.model, timeoutSeconds: source.timeoutSeconds, concurrency: source.concurrency,
       ...(source.evaluators?.length && { additionalEvaluators: [...source.evaluators] }),
     } },
@@ -140,7 +142,12 @@ export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
       if (!(error instanceof ApplicationError) || error.definition.code !== 'BENCHMARK_NOT_FOUND') throw error;
     });
     if (!prior) await records.create(context, row, 'legacy-harbor:' + source.id, benchmarkFingerprint([row, cases]), cases);
-    else if (!prior.legacyHistoryVersion) await records.changeExperiment(context, source.id, (current, currentCases) => {
+    else if (prior.legacyHistoryVersion && !prior.deletedAt && !prior.experiment.plan.agentLabel && source.agentLabel) {
+      await records.changeExperiment(context, source.id, current => {
+        if (!current.deletedAt) current.experiment.plan.agentLabel ??= source.agentLabel;
+        return { value: undefined };
+      });
+    } else if (!prior.legacyHistoryVersion) await records.changeExperiment(context, source.id, (current, currentCases) => {
       if (current.legacyHistoryVersion || current.deletedAt || current.runId !== row.runId) return { value: undefined };
       const imported = new Map(cases.map(item => [item.result.execution.runId, item]));
       const activeIds = new Set(current.experiment.plan.caseIds);
@@ -163,6 +170,7 @@ export async function migrateLegacyHarborExperiment(context: WorkspaceContext,
           retainedResults.add(harborAdditionalResultId(item.result.execution.runId, result.evaluator));
         }
       }
+      if (source.agentLabel) current.experiment.plan.agentLabel ??= source.agentLabel;
       current.experiment.plan.additionalEvaluators ??= row.experiment.plan.additionalEvaluators;
       if (row.feedback) {
         const feedback = current.feedback ??= { comments: [], scores: {} };

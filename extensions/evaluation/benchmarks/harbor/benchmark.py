@@ -16,7 +16,7 @@ import sys
 import tempfile
 import tomllib
 import uuid
-from functools import cached_property
+from functools import cache, cached_property
 from urllib.parse import urlsplit
 
 if __package__:
@@ -61,6 +61,39 @@ def task_identifier(value):
 def task_directory(value):
     name = task_identifier(value)
     return "_" + hashlib.sha256(name.encode()).hexdigest() if "/" in name else name
+
+
+VERIFIED_BENCHMARK = "swe-bench/swe-bench-verified"
+
+
+@cache
+def verified_task_ids():
+    return frozenset(read_json(Path(__file__).with_name("swe-bench-verified-ids.json")))
+
+
+def is_verified_snapshot(store, version):
+    if not re.fullmatch(r"[0-9a-f]{64}", version):
+        return False
+    root = store / "datasets" / version
+    if root.is_symlink():
+        return False
+    official = verified_task_ids()
+    names = {task_directory("swe-bench/" + task_id): task_id for task_id in official}
+    try:
+        tasks = [path for path in root.iterdir() if path.name != ".harbor"]
+        if len(tasks) != len(official) or {names.get(path.name, path.name) for path in tasks} != official:
+            return False
+        # The frozen directory stores all Tasks. The experiment may have selected only one.
+        for task in tasks:
+            config_path = task / "task.toml"
+            if task.is_symlink() or config_path.is_symlink():
+                return False
+            config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+            if "benchmarkKey" in config.get("metadata", {}).get("insight", {}):
+                return False
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def trial_task_matches(actual, task_id):
@@ -169,6 +202,36 @@ def declared_agent_timeouts(config):
     ]
 
 
+def validate_metric_definitions(task, definitions):
+    def invalid(detail):
+        raise ValueError(f"{task}: invalid metadata.insight.metrics: {detail}")
+
+    if not isinstance(definitions, dict):
+        invalid("expected a table")
+    fields = {"label", "format", "trueLabel", "falseLabel", "trueValue", "falseValue", "unit", "scale", "precision"}
+    for name, metric in definitions.items():
+        if not isinstance(metric, dict) or metric.keys() - fields:
+            invalid(f"{name}: expected a metric table with supported fields")
+        if not isinstance(metric.get("label"), str) or not metric["label"].strip():
+            invalid(f"{name}: missing label")
+        if metric.get("format", "number") not in ("number", "percentage", "boolean"):
+            invalid(f"{name}: unsupported format")
+        for key in ("trueLabel", "falseLabel", "unit"):
+            if key in metric and not isinstance(metric[key], str):
+                invalid(f"{name}: {key} must be a string")
+        for key in ("scale", "trueValue", "falseValue"):
+            if key not in metric or (key != "scale" and isinstance(metric[key], bool)):
+                continue
+            if type(metric[key]) not in (int, float) or not math.isfinite(metric[key]):
+                invalid(f"{name}: invalid {key}")
+        if metric.get("format") == "boolean":
+            yes, no = metric.get("trueValue"), metric.get("falseValue")
+            if yes is None or no is None or (isinstance(yes, bool) == isinstance(no, bool) and yes == no):
+                invalid(f"{name}: expected distinct trueValue and falseValue")
+        if "precision" in metric and (type(metric["precision"]) is not int or not 0 <= metric["precision"] <= 20):
+            invalid(f"{name}: precision must be an integer from 0 to 20")
+
+
 def import_dataset(source, store):
     source = source.resolve(strict=True)
     if store.is_relative_to(source):
@@ -214,6 +277,8 @@ def import_dataset(source, store):
                 raise ValueError(f"{name}: empty Harbor task instruction")
             insight = config.get("metadata", {}).get("insight", {})
             metrics = insight.get("metrics")
+            if metrics is not None:
+                validate_metric_definitions(name, metrics)
             cases.append({"taskId": name, "input": instruction,
                           "agentTimeouts": declared_agent_timeouts(config),
                           **({"benchmarkKey": insight["benchmarkKey"]} if "benchmarkKey" in insight else {}),
@@ -293,11 +358,8 @@ def completed_result(trial):
     result = read_json(trial / "result.json")
     if result.get("exception_info") or not result.get("finished_at"):
         problem = result.get("exception_info") or {}
-        message = problem.get("exception_message") or ""
-        if message.startswith(("OpenCode 挂载检查失败：", "挂载的 OpenCode 无法在题目沙箱运行",
-                               "所选企业 Agent 与 Benchmark 工具桥的绑定不一致")):
-            raise ValueError(message[:512])
-        raise ValueError(f"Harbor trial incomplete: {problem.get('exception_type', trial.name)}")
+        from trial_failure import TrialFailure
+        raise TrialFailure(problem if isinstance(problem, dict) else {})
     return result
 
 
@@ -380,7 +442,13 @@ def xiaoo_host_model_env(model, *, mounted_store=False):
     key_name = config.get("api_key_env")
     if key_name is not None and (not isinstance(key_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_name)):
         raise ValueError("xiaoO [llm].api_key_env 必须是环境变量名")
-    key = os.environ.get(key_name, "") if key_name and not mounted_store else ""
+    key = ""
+    if key_name and not mounted_store:
+        selected = json.loads(os.environ.get("INSIGHT_HARBOR_MODEL_CONFIG") or "{}")
+        if selected == {"agent": XIAOO_AGENT, "model": model}:
+            key = os.environ.get("INSIGHT_HARBOR_MODEL_API_KEY", "")
+        else:
+            key = os.environ.get(key_name, "")
     if key_name and not mounted_store and not key.strip():
         raise ValueError("执行客户端进程缺少 xiaoO [llm].api_key_env 指定的密钥")
     base_url = config.get("api_base") or ""
@@ -415,28 +483,55 @@ def legacy_index_environment():
     return {"PIP_INDEX_URL": index, "UV_DEFAULT_INDEX": index}
 
 
+def mirror_key(request):
+    return (request.get("benchmarkKey") or request.get("hub") or "").split("@", 1)[0]
+
+
 def mirror_settings(request):
-    key = (request.get("benchmarkKey") or request.get("hub") or "").split("@", 1)[0]
-    env = legacy_index_environment()
+    key = mirror_key(request)
+    defaults = read_json(Path(__file__).with_name("benchmark-mirrors.json"))
+    options = defaults["datasets"].get(key, {})
+    common = defaults.get("common", {})
     dataset = {}
     if location := os.environ.get("DEVICE_HARBOR_MIRRORS"):
         config = read_json(Path(location))
-        options = config.get("datasets", {}).get(key, {})
-        if repositories := options.get("dockerImageRepositories"):
-            if not isinstance(repositories, list) or not all(isinstance(item, str) and
-                    re.fullmatch(r"[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+", item) for item in repositories):
-                raise ValueError("Invalid Harbor Docker mirror repository")
-            dataset["dockerImageRepositories"] = repositories
-        if template := options.get("githubRawTemplate"):
-            if not isinstance(template, str):
-                raise ValueError("Invalid Harbor GitHub raw mirror template")
-            url = urlsplit(template)
-            if (url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment
-                    or "{" in url.netloc or sorted(re.findall(r"\{[^{}]*\}", template))
-                    != ["{commit}", "{owner}", "{path}", "{repo}"]):
-                raise ValueError("Invalid Harbor GitHub raw mirror template")
-            dataset["githubRawTemplate"] = template
+        options = {**options, **config.get("datasets", {}).get(key, {})}
+        common = {**common, **config.get("common", {})}
+    env = harbor_download_environment(common)
+    if common.get("pypiIndexUrl") is None:
+        env.update(legacy_index_environment())
+    if repositories := options.get("dockerImageRepositories"):
+        if not isinstance(repositories, list) or not all(isinstance(item, str) and
+                re.fullmatch(r"[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+", item) for item in repositories):
+            raise ValueError("Invalid Harbor Docker mirror repository")
+        dataset["dockerImageRepositories"] = repositories
+    if template := options.get("githubRawTemplate"):
+        if not isinstance(template, str):
+            raise ValueError("Invalid Harbor GitHub raw mirror template")
+        url = urlsplit(template)
+        if (url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment
+                or "{" in url.netloc or sorted(re.findall(r"\{[^{}]*\}", template))
+                != ["{commit}", "{owner}", "{path}", "{repo}"]):
+            raise ValueError("Invalid Harbor GitHub raw mirror template")
+        dataset["githubRawTemplate"] = template
     return {"env": env, "dataset": dataset}
+
+
+def harbor_download_environment(common):
+    env = {}
+    for key, names in (
+        ("pypiIndexUrl", ("PIP_INDEX_URL", "UV_DEFAULT_INDEX")),
+        ("uvReleaseBaseUrl", ("UV_INSTALLER_GITHUB_BASE_URL",)),
+        ("pythonInstallMirror", ("UV_PYTHON_INSTALL_MIRROR",)),
+    ):
+        address = common.get(key)
+        if address is None:
+            continue
+        url = urlsplit(address) if isinstance(address, str) and not any(c.isspace() for c in address) else None
+        if not url or url.scheme not in ("http", "https") or not url.hostname or "@" in url.netloc or url.query or url.fragment:
+            raise ValueError(f"Invalid Harbor download source: {key}")
+        env.update(dict.fromkeys(names, address))
+    return env
 
 
 SWE_IMAGE = re.compile(r"swebench/sweb\.eval\.x86_64\.([a-z0-9_.-]+_1776_[a-z0-9_.-]+):latest")
@@ -468,9 +563,10 @@ def prepare_swe_base(task, repositories, *, job=None):
     source, instance = match[0], match[1].replace("_1776_", "__", 1)
     if not job:
         return prepare_swe_image(source, instance, repositories)
-    if source not in job.swe_images:
-        job.swe_images[source] = prepare_swe_image(source, instance, repositories)
-    return job.swe_images[source]
+    image_key = (source, tuple(repositories))
+    if image_key not in job.swe_images:
+        job.swe_images[image_key] = prepare_swe_image(source, instance, repositories)
+    return job.swe_images[image_key]
 
 
 def prepare_swe_image(source, instance, repositories):
@@ -671,9 +767,11 @@ def matches_agent(result, request):
         return False
     name, import_path = config.get("name"), config.get("import_path")
     dispatched_agent = request["agent"]
-    if dispatched_agent.startswith("opencode-host."):
-        native_agent = dispatched_agent.removeprefix("opencode-host.")
-        identity = (result.get("agent_info") or {}).get("name")
+    identity = (result.get("agent_info") or {}).get("name")
+    if dispatched_agent.startswith("opencode-host.") or dispatched_agent == "opencode-v2" and request.get("opencodeAgent") is not None:
+        native_agent = request.get("opencodeAgent") if dispatched_agent == "opencode-v2" else dispatched_agent.removeprefix("opencode-host.")
+        if not native_agent:
+            return False
         return identity == "opencode-mounted" and config.get("kwargs", {}).get("native_agent") == native_agent and (
             (name == OPENCODE_MOUNTED_IMPORT and not import_path)
             or (import_path == OPENCODE_MOUNTED_IMPORT and name in (None, identity))
@@ -711,13 +809,22 @@ def trial_rewards(result):
     return rewards
 
 
-def verified_dependency_timeout(request, archive, rewards):
-    identity = request.get("benchmarkKey") or request.get("hub") or ""
-    if identity.split("@", 1)[0] != "swe-bench/swe-bench-verified" or rewards.get("reward") != 0:
+def verified_scoring_failure(request, archive, rewards, *, store=None):
+    identity = mirror_key(request)
+    if (identity and identity != VERIFIED_BENCHMARK) or (not identity and store is None):
+        return None
+    if rewards.get("reward") not in (0, None):
         return None
     verifier = archive / "verifier"
+    if (verifier / "report.json").is_file():
+        return None
+    if any(p.is_file() and re.fullmatch(r"insight-raw-failure-[0-9a-f]{64}", p.name)
+           for p in verifier.glob("insight-raw-failure-*")):
+        if identity or is_verified_snapshot(store, request["datasetVersion"]):
+            return {"code": "VERIFIER_RAW_DOWNLOAD_FAILED",
+                    "message": "The verifier could not download dependencies from the mirror or upstream."}
     log = verifier / "test-stdout.txt"
-    if (verifier / "report.json").is_file() or not log.is_file():
+    if rewards.get("reward") != 0 or not log.is_file():
         return None
 
     with log.open("rb") as stream:
@@ -733,6 +840,8 @@ def verified_dependency_timeout(request, archive, rewards):
         r"\b(?:timed out|(?:request|operation|connection|network) timeout|deadline (?:has )?elapsed)\b",
         dependency_error[0], re.IGNORECASE,
     ):
+        return None
+    if not identity and not is_verified_snapshot(store, request["datasetVersion"]):
         return None
     package = re.match(r"(?:wheel:\s*)?`?([A-Za-z0-9_.-]+(?:==[A-Za-z0-9_.+!-]+)?)(?:`|\s|$)", dependency_error[1])
     detail = f"（{package[1][:160]}）" if package else ""
@@ -767,7 +876,7 @@ def verify_trial_submission(request, client_run):
             if not isinstance(details, dict) or any(details.get(key) != value for key, value in expected.items()):
                 raise ValueError("xiaoO 挂载回执与 Trial 不一致")
     rewards = trial_rewards(result)
-    failure = verified_dependency_timeout(request, archive, rewards)
+    failure = verified_scoring_failure(request, archive, rewards)
     return receipt, rewards, failure
 
 
@@ -888,9 +997,9 @@ def extract_task_archive(archive, source):
 
 
 class HarborJobPreparation:
-    def __init__(self, work, settings):
+    def __init__(self, work):
         self.work = work
-        self.settings = settings
+        self.settings = {}
         self.docker = DockerPlatformProbe()
         self.swe_images = {}
         self.profiles = {}
@@ -900,12 +1009,18 @@ class HarborJobPreparation:
     def jiuwen(self):
         return jiuwen_installation()
 
+    def mirrors(self, request):
+        key = mirror_key(request)
+        if key not in self.settings:
+            self.settings[key] = mirror_settings(request)
+        return self.settings[key]
+
 
 def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo_config=None, *, job=None):
     agent = request["agent"]
     if agent.startswith("opencode-host.") and not opencode_config:
         raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
-    settings = job.settings if job else mirror_settings(request)
+    settings = job.mirrors(request) if job else mirror_settings(request)
     image_platform = prepare_swe_base(task, settings["dataset"].get("dockerImageRepositories"), job=job)
     mount_platform = image_platform
     if job and image_platform is None and (opencode_config or xiaoo_config or agent in HARNESSES or agent in {XIAOO_AGENT, JIUWEN_AGENT}):
@@ -1031,7 +1146,7 @@ class HarborDatasetRuntime:
         paths = [trial.task.path for trial in trials]
         if len(paths) != len(cases) or set(paths) != set(cases):
             raise ValueError("Harbor Job tasks differ from frozen Case selection")
-        preparation = HarborJobPreparation(work, mirror_settings(plan["cases"][0]))
+        preparation = HarborJobPreparation(work)
         cache = Path(plan["harnessCache"])
         opencode_config = plan.get("opencodeConfig")
         xiaoo_config = plan.get("xiaooConfig")
@@ -1039,8 +1154,12 @@ class HarborDatasetRuntime:
             case = cases[task]
             case_dir = work / identifier(case["runId"])
             case_dir.mkdir(mode=0o700)
+            execution_case = case
+            if opencode_config and case["agent"] == "opencode-v2":
+                agent = read_json(Path(opencode_config))["agent"]
+                execution_case = {**case, "agent": "opencode-host." + identifier(agent)}
             args, settings, platform = prepare_task_runtime(
-                case, task, case_dir, cache,
+                execution_case, task, case_dir, cache,
                 Path(opencode_config) if opencode_config else None,
                 Path(xiaoo_config) if xiaoo_config else None,
                 job=preparation,
@@ -1143,7 +1262,7 @@ def stage_dataset_trial(case, trial, ready):
             evidence[file.name] = base64.b64encode(file.read_bytes()).decode("ascii")
         packet["evidence"] = evidence
     except (OSError, ValueError, TypeError, KeyError) as error:
-        packet = {"runId": run_id, "error": str(error)[:512]}
+        packet = {"runId": run_id, "error": str(error)[:512], "errorCode": getattr(error, "code", "HARBOR_TRIAL_FAILED")}
 
     ready.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ready) as staging:
@@ -1155,7 +1274,7 @@ def stage_dataset_trial(case, trial, ready):
         path.replace(ready / f"{run_id}.json")
 
 
-def validate_dataset_trial(file, request, evidence_dir):
+def validate_dataset_trial(file, request, evidence_dir, *, store=None):
     if file.stat().st_size > TRIAL_RESULT_LIMIT:
         raise ValueError("Harbor Trial result exceeds the result limit")
     packet = read_json(file)
@@ -1168,7 +1287,6 @@ def validate_dataset_trial(file, request, evidence_dir):
     if (packet.get("runId") != request["runId"] or not trial_task_matches(result["task_name"], request["taskId"])
             or not result.get("finished_at") or not ran_agent or not matches_agent(result, request)):
         raise ValueError("Harbor Trial differs from the frozen Case")
-    rewards = trial_rewards(result)
     evidence = packet["evidence"]
     if not isinstance(evidence, dict) or len(evidence) > 128:
         raise ValueError("Invalid Harbor Trial evidence")
@@ -1183,9 +1301,10 @@ def validate_dataset_trial(file, request, evidence_dir):
         if used > TRIAL_EVIDENCE_LIMIT:
             raise ValueError("Harbor Trial evidence exceeds the result limit")
         (verifier / name).write_bytes(raw)
-    failure = verified_dependency_timeout(request, evidence_dir, rewards)
+    rewards = (result.get("verifier_result") or {}).get("rewards")
+    failure = verified_scoring_failure(request, evidence_dir, rewards if isinstance(rewards, dict) else {}, store=store)
     return {"runId": request["runId"], "trialId": trial_id,
-            **({"failure": failure} if failure else {"rewards": rewards})}
+            **({"failure": failure} if failure else {"rewards": trial_rewards(result)})}
 
 
 def run_dataset_job(plan_path, harbor_cli="harbor"):
@@ -1209,6 +1328,13 @@ def run_dataset_job(plan_path, harbor_cli="harbor"):
     mounted = agent.startswith("opencode-host.")
     mounted_xiaoo_secrets = bool(plan.get("xiaooConfig")) and xiaoo_config_path().with_name("llm_secrets.json").is_file()
     model_env = xiaoo_host_model_env(request["model"], mounted_store=mounted_xiaoo_secrets) if agent == XIAOO_AGENT else None
+    if agent == "opencode-v2" and plan.get("opencodeConfig") and os.environ.get("INSIGHT_HARBOR_OPENCODE"):
+        local = read_json(Path(plan["opencodeConfig"]))
+        request = {**request, "agent": "opencode-host." + identifier(local["agent"])}
+        model_env = {**os.environ, "INSIGHT_HARBOR_MODEL_CONFIG": json.dumps({
+            **json.loads(os.environ["INSIGHT_HARBOR_MODEL_CONFIG"]), "agent": request["agent"],
+        })}
+        mounted = True
     agent_args, model_env = agent_run_options(
         request, os.environ.get("HARBOR_MODEL_API_KEY_NAME"), os.environ.get("HARBOR_MODEL_BASE_URL"), model_env, mounted,
         agent_config=config["agents"][0] if timeout is not None else None,

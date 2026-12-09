@@ -9,6 +9,12 @@ function span(spanId: string, attributes: ObservationSpan['attributes'], parentS
   return { traceId, spanId, parentSpanId, name: spanId, startTimeUnixNano: '0', endTimeUnixNano: '20000000', attributes };
 }
 
+test('shows the original instruction in the Harbor ATIF root details', () => {
+  const detail = traceEventDetail(span('opencode', { 'service.name': 'harbor', 'atif.schema_version': 'ATIF-v1.7',
+    'agent.name': 'build', 'gen_ai.operation.name': 'invoke_agent', 'input.value': 'Inspect files' }));
+  assert.equal(detail.input, 'Inspect files');
+});
+
 test('uses the captured tool payload, identifier, error reason and signed exit code in the event pane', () => {
   const detail = traceEventDetail(span('tool', {
     kind: 'tool', input: 'generic input', output: 'generic output',

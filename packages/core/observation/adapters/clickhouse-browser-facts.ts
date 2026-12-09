@@ -23,15 +23,28 @@ const sumKnown = (collection: string, selector: string) => `arrayReduce('sumOrNu
 const value = (key: string) => numeric(key, 's.6');
 const selectString = (...keys: string[]) => `coalesce(${keys.map(key => attributePresent(key, 's.6')).join(',')})`;
 
-const firstXiaooPrompt = `nullIf(arrayFirst(prompt -> NOT empty(prompt),
-  arrayMap(s -> ifNull(${selectString('gen_ai.prompt','input.value')}, ''), arraySort(s -> (s.3,s.1), ${modelSpans}))), '')`;
+const firstPrompt = (spans: string, input: string) => `nullIf(arrayFirst(prompt -> NOT empty(trimBoth(prompt)),
+  arrayMap(s -> ifNull(${input}, ''), arraySort(s -> (s.3,s.1), ${spans}))), '')`;
+const rawMessages = (key: string) => `coalesce(${attributePresent(key, 's.6')}, JSONExtractRaw(s.6, '${key}'))`;
+const userMessage = (messages: string) => `arrayFirst(message -> lowerUTF8(trimBoth(coalesce(${attributePresent('role','message')},
+  ${attributePresent('type','message')}, 'user'))) IN ('user','human')
+  AND ${attributePresent('content','message')} IS NOT NULL,
+  if(startsWith(trimBoth(${messages}), '{'), JSONExtractArrayRaw(${messages}, 'messages'),
+    JSONExtractArrayRaw(${messages})))`;
+const harborModelSpans = `arrayFilter(s -> s.1 != root_key AND NOT s.7 AND
+  (${isModel('s.6')} OR upperUTF8(${attribute('openinference.span.kind','s.6')}) = 'LLM'), ${children})`;
+const firstHarborPrompt = firstPrompt(harborModelSpans, `coalesce(${attributePresent('content', userMessage(rawMessages('input.value')))},
+  ${attributePresent('content', userMessage(rawMessages('gen_ai.input.messages')))},
+  ${attributePresent('gen_ai.prompt','s.6')})`);
+const firstXiaooPrompt = firstPrompt(modelSpans, selectString('gen_ai.prompt','input.value'));
 const jiuwenMessage = `trimBoth(${attribute('openjiuwen.span.input')})`;
 const jiuwenEnvelopePrefix = "'你收到一条消息：'";
 const jiuwenEnvelope = `if(startsWith(${jiuwenMessage}, ${jiuwenEnvelopePrefix}),
   substring(${jiuwenMessage}, length(${jiuwenEnvelopePrefix}) + 1), ${jiuwenMessage})`;
 const nativeTaskInput = `multiIf(
-  ${attribute('service.name')} = 'harbor' AND ${text('gen_ai.agent.name','agent.name','witty.agent.name')} = 'opencode'
-    AND ${attributePresent('atif.schema_version')} IS NOT NULL, ${attributePresent('input.value')},
+  ${attribute('service.name')} = 'harbor' AND ${attributePresent('atif.schema_version')} IS NOT NULL
+    AND (framework = 'opencode' OR ${text('gen_ai.agent.name','agent.name','witty.agent.name')} = 'opencode'),
+    coalesce(${attributePresent('input.value')}, ${firstHarborPrompt}, 'OTel Session'),
   framework = 'xiaoo', ${firstXiaooPrompt},
   framework = 'jiuwen', coalesce(if(${attribute('type', jiuwenEnvelope)} = 'user input',
     ${attributePresent('content', jiuwenEnvelope)}, NULL), ${attributePresent('openjiuwen.span.input')}),

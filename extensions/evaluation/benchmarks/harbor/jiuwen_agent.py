@@ -18,6 +18,15 @@ VERSION_CHECK = "from importlib.metadata import version; print(version('workswar
 EXTENSION_FILES = ("extension.py", "extension.yaml")
 
 
+def extension_directory():
+    script = Path(__file__).resolve()
+    adjacent = script.parent / "jiuwen_extension"
+    if adjacent.is_dir():
+        return adjacent
+    source = script.parent / "../../../observation/agent-runtimes/jiuwen"
+    return source.resolve() if source.is_dir() else script.parent / "../../scripts/jiuwen_extension"
+
+
 class JiuwenOptions(InstalledAgentOptions):
     # Harbor validates the Job before its plugin prepares the runtime for each sandbox.
     runtime_venv: str | None = None
@@ -55,8 +64,7 @@ class JiuwenSwarm(BaseInstalledAgent):
     async def configure(self, environment):
         if self.skills_dir or self.mcp_servers:
             raise ValueError("This JiuwenSwarm adapter does not provision task-supplied skills or MCP servers")
-        adjacent = Path(__file__).resolve().parent / "jiuwen_extension"
-        source = adjacent if adjacent.is_dir() else Path(__file__).resolve().parents[2] / "scripts/jiuwen_extension"
+        source = extension_directory()
         extension = f"{ADAPTER_DIR}/extensions/agent-insight-observability"
         prepared = await self.exec_as_root(environment, command=f"mkdir -p {extension}")
         if prepared.return_code != 0:
