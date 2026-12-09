@@ -258,7 +258,7 @@ macOS 和 Linux 的新 Hook 按会话写入本地队列。每条事件最多 16 
 
 OpenClaw 在 Linux 和 macOS 上可为已配置的 Gateway 启用官方 `diagnostics-otel`，需要已安装且可加载的兼容插件。执行安装命令后重启同一个 Gateway 配置。对于 JSON5、拆分配置或已有其他接收地址的配置，按官方指南手动设置 `diagnostics.otel`。[OpenClaw OTLP 配置](https://docs.openclaw.ai/gateway/opentelemetry/configuration)
 
-OpenClaw 旧版原生诊断只有模型用量和消息处理记录时，可在会话结束后运行 `node --import tsx apps/client/cli/export-openclaw-trace.ts --session-key agent:main:main`。使用 `AGENT_INSIGHT_PLATFORM_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 指定接收平台。可用 `--state-dir` 指定原生状态目录，默认读取 OpenClaw 的状态目录。导出包含会话中的模型、工具和可确认的子 Agent 关系。需要上传对话正文及工具输入输出时显式加 `--include-content`。同一批会话选择一种上报方式，避免模型用量重复统计。
+OpenClaw 旧版原生诊断只有模型用量和消息处理记录时，可在会话结束后运行 `node --import tsx apps/client/cli/export-openclaw-trace.ts --session-key agent:main:main`。使用 `AGENT_INSIGHT_PLATFORM_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 指定接收平台。可用 `--state-dir` 指定原生状态目录，默认读取 OpenClaw 的状态目录。导出包含会话中的模型、工具和可确认的子 Agent 关系。原生会话为同一条模型消息记录了开始时间和完成时间时，详情会显示这段耗时。只有诊断插件汇报的会话级用量时，单次模型耗时仍为空。需要上传对话正文及工具输入输出时显式加 `--include-content`。同一批会话选择一种上报方式，避免模型用量重复统计。
 
 QwenPaw 首次启动或重启时，等服务日志出现 `Background startup completed` 再发验收任务。HTTP 已可访问时采集插件可能仍在装配。Qwen Code 安装后重启客户端，原生导出器按各自地址发送 Trace 和日志并处理重试。按 Qwen Code 筛选可查看 `qwencode` 和 `qwen-code` 服务上报的 Trace。
 

@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 
 type Data = Record<string, unknown>;
 type Attributes = Record<string, string | number | boolean | undefined>;
-type NativeMessage = { id: string; time: number; role: string; body: Data };
+type NativeMessage = { id: string; time: number; role: string; body: Data; modelCompletedAt?: number };
 type ToolCall = { id: string; name: string; args: unknown; result?: NativeMessage };
 type Session = {
   id: string;
@@ -19,6 +19,11 @@ const maxInputBytes = 16 * 1024 * 1024;
 const maxSessions = 64;
 const maxTextLength = 8_000;
 const secretKey = /^(?:authorization|password|credentials?|token|secret|api_?key|.*[_-]key|.*[_-]token|.*secret|apiKey|accessToken)$/i;
+const modelStreamApis = new Set([
+  'openai-completions', 'openai-responses', 'azure-openai-responses', 'openai-codex-responses', 'anthropic-messages',
+  'bedrock-converse-stream', 'google-generative-ai', 'google-gemini-cli', 'google-vertex', 'mistral-conversations',
+]);
+const completedModelReasons = new Set(['stop', 'length', 'toolUse']);
 
 function record(value: unknown): Data {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Data : {};
@@ -31,6 +36,14 @@ function text(value: unknown) {
 function timestamp(value: unknown) {
   const parsed = typeof value === 'string' ? Date.parse(value) : value;
   return typeof parsed === 'number' && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function modelCompletion(body: Data, appendedAt: number | undefined) {
+  if (body.role !== 'assistant' || !modelStreamApis.has(text(body.api) ?? '') || !text(body.provider) || !text(body.model) ||
+      body.model === 'acp-runtime' || !completedModelReasons.has(text(body.stopReason) ?? '')) return;
+  // Pi timestamps the assistant before starting the stream and appends it on message_end.
+  const started = typeof body.timestamp === 'number' ? timestamp(body.timestamp) : undefined;
+  return started !== undefined && appendedAt !== undefined && appendedAt >= started ? appendedAt : undefined;
 }
 
 function content(message: Data) {
@@ -146,9 +159,12 @@ export async function createOpenClawSessionTrace(stateDirectory: string, session
         const item = record(JSON.parse(line));
         const body = record(item.message);
         const entryId = text(item.id);
-        const time = timestamp(body.timestamp) ?? timestamp(item.timestamp);
+        const appendedAt = timestamp(item.timestamp);
+        const time = timestamp(body.timestamp) ?? appendedAt;
         const role = text(body.role);
-        return item.type === 'message' && entryId && time && role ? [{ id: entryId, time, role, body }] : [];
+        if (item.type !== 'message' || !entryId || !time || !role) return [];
+        const modelCompletedAt = modelCompletion(body, appendedAt);
+        return [{ id: entryId, time, role, body, ...(modelCompletedAt !== undefined && { modelCompletedAt }) }];
       }).sort((a, b) => a.time - b.time);
       if (!messages.some(message => message.role === 'assistant')) return;
       const children = new Map<string, Session>();
@@ -174,13 +190,13 @@ export async function createOpenClawSessionTrace(stateDirectory: string, session
   if (!root) throw new Error('OPENCLAW_SESSION_NOT_FOUND');
   const traceId = identifier('openclaw-session', root.id, revisionOf(root), String(includeContent)).slice(0, 32);
   const spans: Array<{ traceId: string; spanId: string; parentSpanId?: string; name: string;
-    startTimeUnixNano: string; endTimeUnixNano: string; attributes: ReturnType<typeof encodeAttributes> }> = [];
+    startTimeUnixNano: string; endTimeUnixNano?: string; attributes: ReturnType<typeof encodeAttributes> }> = [];
 
-  function span(session: Session, key: string, name: string, start: number, end: number, attributes: Attributes, parentSpanId?: string) {
+  function span(session: Session, key: string, name: string, start: number, end: number | undefined, attributes: Attributes, parentSpanId?: string) {
     const spanId = identifier(traceId, session.id, key).slice(0, 16);
     spans.push({ traceId, spanId, parentSpanId, name,
       startTimeUnixNano: String(BigInt(start) * 1_000_000n),
-      endTimeUnixNano: String(BigInt(Math.max(start, end)) * 1_000_000n),
+      ...(end !== undefined && { endTimeUnixNano: String(BigInt(Math.max(start, end)) * 1_000_000n) }),
       attributes: encodeAttributes({ 'gen_ai.conversation.id': session.id, ...attributes }) });
     return spanId;
   }
@@ -190,21 +206,23 @@ export async function createOpenClawSessionTrace(stateDirectory: string, session
     const assistants = messages.filter(message => message.role === 'assistant');
     const input = messages.find(message => message.role === 'user');
     const output = assistants.map(message => content(message.body)).filter(Boolean).at(-1);
-    const rootSpan = span(session, 'agent', session.label, messages[0].time, messages.at(-1)!.time, {
+    const completedAt = messages.reduce((latest, message) => Math.max(latest, message.modelCompletedAt ?? message.time), messages[0].time);
+    const rootSpan = span(session, 'agent', session.label, messages[0].time, completedAt, {
       'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': session.label,
       input: includeContent && input ? content(input.body) : undefined,
       output: includeContent ? output : undefined,
     }, parentSpanId);
     for (const message of assistants) {
       const model = text(message.body.model);
-      const llm = span(session, 'llm:' + message.id, model ?? 'Model call', message.time, message.time, {
+      const llm = span(session, 'llm:' + message.id, model ?? 'Model call', message.time, message.modelCompletedAt, {
         'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model,
         output: includeContent ? content(message.body) : undefined, ...addUsage(message.body),
       }, rootSpan);
       for (const [index, call] of (session.tools.get(message.id) ?? []).entries()) {
         const { id: toolId, name, args, result } = call;
         const error = result?.body.isError === true;
-        const tool = span(session, 'tool:' + message.id + ':' + index, name, message.time, result?.time ?? message.time, {
+        const toolStart = message.modelCompletedAt ?? message.time;
+        const tool = span(session, 'tool:' + message.id + ':' + index, name, toolStart, result?.time ?? toolStart, {
           'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': name,
           'gen_ai.tool.call.id': toolId,
           'gen_ai.tool.call.arguments': includeContent

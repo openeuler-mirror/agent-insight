@@ -12,12 +12,13 @@ test('projects an older OpenClaw transcript with tool results, usage and linked 
   const rootKey = 'agent:main:main';
   const childKey = 'agent:main:subagent:verify';
   const at = Date.parse('2026-11-30T03:46:28.000Z');
-  const message = (id: string, offset: number, role: string, fields: Record<string, unknown>) => ({
-    id, type: 'message', timestamp: new Date(at + offset).toISOString(),
+  const message = (id: string, offset: number, role: string, fields: Record<string, unknown>, recordedOffset = offset) => ({
+    id, type: 'message', timestamp: new Date(at + recordedOffset).toISOString(),
     message: { role, timestamp: at + offset, ...fields },
   });
   const text = (content: string) => [{ type: 'text', text: content }];
   const usage = { input: 12, output: 6, totalTokens: 18 };
+  const nativeModel = { api: 'openai-completions', provider: 'preview', model: 'fixture', stopReason: 'stop', usage };
   try {
     await mkdir(sessionDirectory, { recursive: true });
     await mkdir(join(directory, 'subagents'));
@@ -32,29 +33,30 @@ test('projects an older OpenClaw transcript with tool results, usage and linked 
       message('root-question', 0, 'user', { content: text('Check the order') }),
       message('unrelated-call', 2, 'assistant', { model: 'fixture', usage, content: [
         { type: 'toolCall', id: 'unrelated', name: 'inspect', arguments: {} },
-      ] }),
+      ] }, 4),
       message('unrelated-result', 3, 'toolResult', { toolCallId: 'unrelated', isError: false,
         details: { childSessionKey: childKey, runId: 'run-child' }, content: text('A copied run description') }),
-      message('root-call', 10, 'assistant', { model: 'fixture', usage, content: [
+      message('root-call', 10, 'assistant', { ...nativeModel, stopReason: 'toolUse', content: [
         { type: 'toolCall', id: 'spawn', name: 'sessions_spawn', arguments: { task: 'verify', token: 'secret' } },
         { type: 'toolCall', id: 'read-missing', name: 'read', arguments: { path: '/missing' } },
-      ] }),
+      ] }, 18),
       message('root-dispatch', 20, 'toolResult', { toolCallId: 'spawn', isError: false, content: text('accepted'),
         details: { childSessionKey: childKey, runId: 'run-child' } }),
       message('root-tool-error', 21, 'toolResult', { toolCallId: 'read-missing', isError: true, content: text('file missing') }),
-      message('root-second-read-call', 80, 'assistant', { model: 'fixture', usage, content: [
+      message('root-second-read-call', 80, 'assistant', { ...nativeModel, content: [
         { type: 'toolCall', id: 'read-missing', name: 'read', arguments: { path: '/other' } },
-      ] }),
+      ] }, 79),
       message('root-second-read', 81, 'toolResult', { toolCallId: 'read-missing', isError: false, content: text('found') }),
-      message('root-answer', 90, 'assistant', { model: 'fixture', usage, content: text('B-817 VERIFIED') }),
+      message('root-answer', 90, 'assistant', { ...nativeModel, content: text('B-817 VERIFIED') }, 105),
     ].map(item => JSON.stringify(item)).join('\n') + '\n');
     await writeFile(join(sessionDirectory, 'child.jsonl'), [
       message('child-question', 30, 'user', { content: text('verify') }),
-      message('child-call', 40, 'assistant', { model: 'fixture', usage, content: [
+      message('child-call', 40, 'assistant', { ...nativeModel, stopReason: 'toolUse', content: [
         { type: 'toolCall', id: 'inspect', name: 'read', arguments: { path: 'order.txt' } },
-      ] }),
+      ] }, 45),
       message('child-read', 50, 'toolResult', { toolCallId: 'inspect', isError: false, content: text('B-817') }),
-      message('child-answer', 70, 'assistant', { model: 'fixture', usage, content: text('B-817 VERIFIED') }),
+      message('child-answer', 70, 'assistant', { ...nativeModel, model: 'acp-runtime', provider: 'openclaw',
+        content: text('B-817 VERIFIED') }, 74),
     ].map(item => JSON.stringify(item)).join('\n') + '\n');
 
     const trace = await createOpenClawSessionTrace(directory, rootKey, true);
@@ -78,6 +80,14 @@ test('projects an older OpenClaw transcript with tool results, usage and linked 
     assert.equal(childLlm?.parentSpanId, child.spanId);
     assert.equal(main.attributes.output, 'B-817 VERIFIED');
     assert.equal(spans.filter(s => s.attributes['gen_ai.operation.name'] === 'chat').length, 6);
+    const millis = (nanos?: string) => nanos === undefined ? null : Number(BigInt(nanos) / 1_000_000n) - at;
+    const modelTimes = spans.filter(s => s.attributes['gen_ai.operation.name'] === 'chat')
+      .map(s => [millis(s.startTimeUnixNano), millis(s.endTimeUnixNano)])
+      .sort(([left], [right]) => left! - right!);
+    assert.deepEqual(modelTimes, [[2, null], [10, 18], [40, 45], [70, null], [80, null], [90, 105]]);
+    assert.equal(millis(main.endTimeUnixNano), 105);
+    assert.deepEqual([millis(tool.startTimeUnixNano), millis(tool.endTimeUnixNano)], [18, 20]);
+    assert.deepEqual([millis(childTools[0].startTimeUnixNano), millis(childTools[0].endTimeUnixNano)], [45, 50]);
     const reusedTool = spans.filter(s => s.attributes['gen_ai.tool.call.id'] === 'read-missing');
     assert.equal(reusedTool.length, 2);
     assert.equal(reusedTool.find(s => s.attributes['gen_ai.tool.call.result'] === 'file missing')
