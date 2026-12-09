@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans } from '../../../../../apps/web/src/lib/observation/trace-detail';
+import { indexTraceSpans, traceDisplayDurationMs } from '../../../../../apps/web/src/lib/observation/trace-detail';
 import { traceAgentProfile, traceAgentTimelineTree } from '../../../../../apps/web/src/lib/observation/trace-agent-detail';
 
 function span(spanId: string, parentSpanId: string | undefined, kind: string, index: number,
@@ -25,6 +25,9 @@ test('keeps Agent timeline events and nesting scoped to explicit span ownership'
   assert.equal(index.byId.get('root')?.span.startTimeUnixNano, '3000000');
   assert.equal(index.byId.get('root')?.span.endTimeUnixNano, undefined);
   assert.equal(index.byId.get('llm')?.end, 2000000n);
+  assert.equal(traceDisplayDurationMs(index, index.byId.get('root')!, 3), 3);
+  assert.equal(traceDisplayDurationMs(index, index.byId.get('child')!, 3), 4);
+  assert.equal(traceDisplayDurationMs(index, index.byId.get('llm')!, 3), 1);
   const root = traceAgentProfile(index, 'root');
   assert.deepEqual(root.events.map(row => row.span.spanId), ['llm', 'read', 'independent', 'task']);
   assert.deepEqual(root.children.map(row => row.span.spanId), ['child']);

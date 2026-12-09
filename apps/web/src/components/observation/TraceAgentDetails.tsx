@@ -42,7 +42,7 @@ function countKinds(rows: readonly SpanRow[]) {
   return counts;
 }
 
-export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, spanHref, evidence, preferredTab, onTabChange, nodeMarkers }: {
+export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, spanHref, evidence, preferredTab, onTabChange, nodeMarkers, latencyMs }: {
   row: SpanRow;
   index: SpanIndex;
   fullIndex: SpanIndex;
@@ -53,6 +53,7 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
   preferredTab: TraceAgentTab;
   onTabChange(tab: TraceAgentTab): void;
   nodeMarkers: NodeMarkers;
+  latencyMs?: number | null;
 }) {
   const { t, localeTag } = useI18n();
   const descendants = useMemo(() => traceDescendants(index, row.span.spanId), [index, row.span.spanId]);
@@ -70,8 +71,9 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
     ...(evidence ? [{ id: 'evidence' as const, label: t('traceDetail.evidence') }] : []),
   ];
   const tab = tabs.some(item => item.id === preferredTab) ? preferredTab : 'overview';
-  const duration = durationMs(traceTimelineRange(index, row));
-  const share = index.duration > 0n && duration !== undefined ? Math.min(100, duration * 100000000 / Number(index.duration)) : undefined;
+  const duration = latencyMs === undefined ? durationMs(traceTimelineRange(index, row)) : latencyMs ?? undefined;
+  const totalDuration = latencyMs === undefined ? Number(index.duration) / 1_000_000 : duration;
+  const share = totalDuration && duration !== undefined ? Math.min(100, duration * 100 / totalDuration) : undefined;
   const fields = row.span.attributes;
   const parallel = spanNumber(fields.parallelCallCount);
   const subtype = spanText(fields.subagentType, fields['agent.subagent.type']);
@@ -93,13 +95,13 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
         <span style={{ fontSize: '0.6875rem', color: 'var(--foreground-muted)' }}>{t('traceDetail.spanDepth')}: {depth}</span>
         {subtype && name?.toLowerCase() !== subtype.toLowerCase() && <span style={{ fontSize: '0.5625rem', padding: '0.125rem 0.4375rem', background: 'var(--background-tertiary)', border: '1px solid var(--border)', color: 'var(--foreground-muted)', borderRadius: 4 }}>{subtype}</span>}
       </div>
-      {share !== undefined && <div className="mb-2">
-        <div className="h-1 overflow-hidden rounded-sm bg-background-secondary">
+      {duration !== undefined && <div className="mb-2">
+        {share !== undefined && <div className="h-1 overflow-hidden rounded-sm bg-background-secondary">
           <div className={cn('h-full rounded-sm transition-[width]', slow ? 'bg-warning' : 'bg-primary')} style={{ width: share + '%' }} />
-        </div>
+        </div>}
         <div className="mt-0.5 flex justify-between text-xs text-foreground-muted">
           <span className={cn('font-semibold', slow ? 'text-warning' : 'text-foreground')}>{formatDurationMs(duration, localeTag)}</span>
-          <span>{t('traceDetail.durationShare', { percent: Math.round(share) })}</span>
+          {share !== undefined && <span>{t('traceDetail.durationShare', { percent: Math.round(share) })}</span>}
         </div>
       </div>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 0, borderBottom: '1px solid var(--border)', marginTop: '0.25rem' }}>

@@ -135,6 +135,8 @@ JiuwenSwarm team Trace details group model and tool calls by execution subject. 
 
 In the Trace tree, an Agent's timeline bar runs from the earliest start to the latest end across that Agent and its loaded descendant spans. It updates as additional pages load.
 
+For sessions reconstructed from CodeAgent, Claude Code, and DeepSeek Harness native logs, the Trace list, details, and duration filters share one active duration. It sums each observed round from the user input through its last recorded execution result, excluding idle time between rounds. The timeline preserves the original event timestamps. Claude Code uses durations reported by native completion events. CodeAgent pairs model and tool requests with their results. The call tree places events with reliable ownership under their child Agent.
+
 The install page lists the reporting URLs for the selected frameworks. Paths in this table use the prefix `/v1/projects/{projectId}/observation/`.
 
 | Frameworks | Trace source and path |
@@ -204,7 +206,9 @@ Framework clients submit interactions to `/v1/projects/{projectId}/observation/i
 
 When an older Codex collector sends multiple states for the same execution in one batch, the platform keeps the completed snapshot and restores tool and child-agent parent links using the execution ID.
 
-Claude Code uses prompt and agent-source attributes from native logs to link child work. Events with insufficient correlation stay at the session level. DeepSeek Harness links parent and child Traces by the native parent-session ID within the same project and reporting identity.
+Claude Code links child work using native prompt, delegation, and agent-source attributes. Events with insufficient correlation remain under the main Agent. DeepSeek Harness links parent and child Traces by the native parent-session ID within the same project and reporting identity.
+
+DeepSeek Harness Trace details show model steps and tool calls under the main Agent. The model step starts at the matching step-start event and ends at the model result. This includes Harness preparation within the step. Tool duration runs from the call to its result with the same call ID. When an event has no matching boundary, the detail keeps the known timestamp. Ordinary log events remain points on the timeline.
 
 The updated LlamaIndex collector records usage when the model stream finishes. Package the `agent_insight_llamaindex/` directory under `extensions/observation/agent-runtimes/llamaindex/` as `agent-insight-llamaindex.zip`, excluding `__pycache__` and `*.pyc`. Register the archive as the existing `llamaindex-collector` download asset. Update existing collectors and rerun the task to capture usage absent from earlier runs.
 

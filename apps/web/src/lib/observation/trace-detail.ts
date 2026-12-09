@@ -185,6 +185,13 @@ export function traceDurationMs({ start, end }: { start: bigint; end?: bigint })
   return end === undefined ? undefined : Number(end - start) / 1_000_000;
 }
 
+export function traceDisplayDurationMs(index: ReturnType<typeof indexTraceSpans>,
+  row: ReturnType<typeof indexTraceSpans>['items'][number], rootLatencyMs?: number | null) {
+  return row.kind === 'agent' && row.span.spanId === index.rootId && rootLatencyMs !== undefined
+    ? rootLatencyMs ?? undefined
+    : traceDurationMs(traceTimelineRange(index, row));
+}
+
 export function traceDescendants(data: ReturnType<typeof indexTraceSpans>, id: string) {
   const index = data.ordered.findIndex(row => row.id === id);
   if (index < 0) return [];

@@ -118,8 +118,9 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       anomaly: a.anomalyStatus === 'detected' || a.anomaly === 'abnormal' ? 'abnormal' : a.anomalyStatus === 'detecting' ? 'detecting' : 'normal',
       label: text(a.label),
       model: text(modelName(span), models.length === 1 ? models[0].name : undefined),
-      latencyMs: duration(span) ?? measure(a.latency) ??
-        (!isSubagent && ended ? Number(BigInt(ended.startTimeUnixNano) - BigInt(span.startTimeUnixNano)) / 1_000_000 : undefined),
+      latencyMs: !isSubagent && trace.latencyMs !== undefined ? trace.latencyMs ?? undefined :
+        duration(span) ?? measure(a.latency) ??
+          (!isSubagent && ended ? Number(BigInt(ended.startTimeUnixNano) - BigInt(span.startTimeUnixNano)) / 1_000_000 : undefined),
       modelTimeMs: total(modelSpans.map(duration)),
       toolTimeMs: total(toolSpans.map(duration)),
       tokens: measure(a.tokens, a['gen_ai.usage.total_tokens']) ?? total([inputTokens, outputTokens]),
@@ -161,7 +162,7 @@ export function indexedExecutionTrace(trace: ObservationTraceDetail, spanId: str
     spans.push(span);
     for (const child of children.get(span.spanId) ?? []) pending.push(child);
   }
-  return { ...trace, rootSpanId: root.spanId, spans, name: root.name };
+  return { ...trace, rootSpanId: root.spanId, spans, name: root.name, latencyMs: undefined };
 }
 
 export function splitIndexedExecution(id: string): { traceId: string; spanId?: string } | undefined {

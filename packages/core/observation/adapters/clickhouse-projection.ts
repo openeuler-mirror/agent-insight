@@ -5,6 +5,9 @@ import type { StorageOperationRegistry } from '../../foundation/storage';
 import { createAnalyticalStore } from '../../foundation/storage/runtime/operation-host';
 import type { JiuwenStructure, ObservationOperations as Catalog } from '../application/storage-operations';
 import { isJiuwenSpan, jiuwenDelegatedTools, jiuwenDispatchTargetPaths, jiuwenStructureAttributes, jiuwenToolResult } from './jiuwen-otlp';
+import { logTimingPolicy } from '../application/log-trace-timing';
+import { deepSeekStructureAttributes, deepSeekStructureEvents, isDeepSeekLog } from '../application/deepseek-log-trace';
+import { conversationStructureAttributes, conversationStructureEvents, isConversationLog } from '../application/conversation-log-trace';
 
 const traceId = /^[0-9a-f]{32}$/;
 const receiptId = /^[0-9a-f-]{36}$/;
@@ -25,6 +28,22 @@ function parseStructure(response: string): JiuwenStructure {
       attributes: Object.fromEntries(Object.entries(row.attributes).filter(([, value]) => value !== '')) };
   });
   return { spans, dispatchTargets: hints };
+}
+
+function parseLogStructure(response: string): ObservationSpan[] {
+  return response.trim().split('\n').filter(Boolean).map(line => {
+    const { attributes, parentSpanId, endTimeUnixNano, ...span } = JSON.parse(line) as
+      Omit<ObservationSpan, 'attributes'> & { attributes: Record<string, string> };
+    return { ...span, parentSpanId: parentSpanId || undefined, endTimeUnixNano: endTimeUnixNano || undefined,
+      attributes: Object.fromEntries(Object.entries(attributes).flatMap(([key, value]) => value ? [[key, JSON.parse(value)]] : [])) };
+  });
+}
+
+function compactLogField(key: string) {
+  if (key !== 'agent_insight.claude.subagent_type') return `JSONExtractRaw(fields,'${key}')`;
+  const alternatives = ['tool_parameters', 'tool_input'].flatMap(name => ['subagent_type', 'subagentType'].flatMap(kind =>
+    [`JSONExtractString(fields,'${name}','${kind}')`, `JSONExtractString(JSONExtractString(fields,'${name}'),'${kind}')`]));
+  return `toJSONString(coalesce(${[`JSONExtractString(fields,'${key}')`, ...alternatives].map(value => `nullIf(${value},'')`).join(',')},''))`;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -113,7 +132,8 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           const visible = `FROM observation_spans WHERE project_id={project:String} AND trace_id={trace:String}
             AND receipt_id IN ({receipts:Array(String)}) AND NOT has({masked:Array(String)},toString(span_id))`;
           const resume = input.after ? 'WHERE (start_ns,span_key)>({start:UInt64},{after:String})' : '';
-          const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, tokens, trace_status AS status, framework FROM
+          const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, tokens, trace_status AS status,
+            framework, source_kind, latency_ms FROM
             observation_trace_summaries FINAL WHERE project_id={project:String} AND trace_key={trace:String}
               AND summary_revision={revision:String} AND NOT is_subagent LIMIT 1 FORMAT JSONEachRow`;
           const [rows, meta] = await Promise.all([
@@ -126,9 +146,9 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           const spans = parseSpans(rows);
           const summary = meta.trim() ? JSON.parse(meta.trim()) as {
             root: string; count: string | number; timestamp_ms: string | number; name: string; tokens: number | null; status: TraceStatus;
-            framework: string | null;
+            framework: string | null; source_kind: string | null; latency_ms: number | null;
           } : undefined;
-          const seen = new Map(spans.map(span => [span.spanId, span]));
+          const seen = new Map(spans.slice(0, input.limit).map(span => [span.spanId, span]));
           const anchors: ObservationSpan[] = [];
           async function load(ids: string[]) {
             const need = ids.filter(id => matches(id, spanId) && !seen.has(id));
@@ -171,8 +191,32 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
                 AND countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_member') OVER () > 0
               FORMAT JSONEachRow`, scope));
           }
-          return { spans, anchors, jiuwenStructure, count: Number(summary?.count ?? spans.length), root: summary?.root,
+          let logStructure: ObservationSpan[] | undefined;
+          const sample = [...spans, ...anchors].find(span => isDeepSeekLog(span) || isConversationLog(span));
+          const logFramework = sample?.attributes['agent_insight.framework'] ??
+            (summary?.source_kind === 'otlp-log' ? summary.framework : undefined);
+          const logFields = logFramework === 'deepseek-harness' ? deepSeekStructureAttributes :
+            logFramework === 'codeagent' || logFramework === 'claudecode' ? conversationStructureAttributes : undefined;
+          if (logFields && (input.after || spans.length > input.limit || Number(summary?.count) > spans.length)) {
+            const fields = logFields.map(key => `'${key}',${compactLogField(key)}`).join(',');
+            const eventNames = (logFramework === 'deepseek-harness' ? deepSeekStructureEvents : conversationStructureEvents)
+              .map(name => `'${name}'`).join(',');
+            logStructure = parseLogStructure(await client.execute(`WITH toUInt64OrZero(JSONExtractString(span,'startTimeUnixNano')) AS start_ns
+              SELECT toString(trace_id) AS traceId, toString(span_id) AS spanId,
+              JSONExtractString(span,'parentSpanId') AS parentSpanId,
+              JSONExtractString(span,'name') AS name, JSONExtractString(span,'startTimeUnixNano') AS startTimeUnixNano,
+              JSONExtractString(span,'endTimeUnixNano') AS endTimeUnixNano,
+              map(${fields}) AS attributes
+              FROM (SELECT trace_id, span_id, argMax(span_json,sequence_id) AS span, JSONExtractRaw(span,'attributes') AS fields
+                ${visible} GROUP BY trace_id,span_id)
+              WHERE JSONExtractString(fields,'agent_insight.framework')={logFramework:String}
+                AND JSONExtractString(fields,'agent_insight.source')='otlp-log'
+              QUALIFY name IN (${eventNames}) OR start_ns=min(start_ns) OVER () OR start_ns=max(start_ns) OVER ()
+              FORMAT JSONEachRow`, {...scope, logFramework: String(logFramework)}));
+          }
+          return { spans, anchors, jiuwenStructure, logStructure, count: Number(summary?.count ?? spans.length), root: summary?.root,
             tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
+            latencyMs: summary && logTimingPolicy(summary.framework, summary.source_kind) ? summary.latency_ms : undefined,
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };
         },
       },

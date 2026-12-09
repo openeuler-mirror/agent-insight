@@ -18,6 +18,9 @@ import { decodeOtlpWire } from '../adapters/otlp-wire';
 import { projectJiuwenTeam } from '../adapters/jiuwen-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision, type SummaryBasis } from './trace-revision';
+import { logTimingPolicy, logTraceLatencyMs } from './log-trace-timing';
+import { presentDeepSeekLogTrace } from './deepseek-log-trace';
+import { presentConversationLogTrace } from './conversation-log-trace';
 
 async function untilStored<T>(action: () => Promise<T>, code = 'TRACE_STORAGE_UNAVAILABLE'): Promise<T> {
   try {
@@ -67,7 +70,7 @@ export function traceRunStatus(root: ObservationSpan | undefined): TraceStatus {
   return root.endTimeUnixNano !== undefined || typeof attributes.executionId === 'string' ? 'success' : 'running';
 }
 
-function summarize(traceId: string, spans: readonly ObservationSpan[], revision: string) {
+function summarize(traceId: string, spans: readonly ObservationSpan[], revision: string, complete = true) {
   const first = spans.reduce<ObservationSpan | undefined>((earliest, span) =>
     !earliest || BigInt(span.startTimeUnixNano) < BigInt(earliest.startTimeUnixNano) ? span : earliest, undefined);
   const timestamp = new Date(Number(BigInt(first?.startTimeUnixNano ?? 0) / 1000000n)).toISOString();
@@ -77,11 +80,16 @@ function summarize(traceId: string, spans: readonly ObservationSpan[], revision:
   const partialOpenCode = !root && framework === 'opencode';
   const visible = root ?? (partialOpenCode ? spans.find(span => span.name === 'execution.started') : undefined) ?? first;
   const status = frameworkCompletion(spans, root) ? 'success' : partialOpenCode ? 'running' : traceRunStatus(visible);
+  const latencyMs = complete ? logTraceLatencyMs(spans, visible) :
+    logTimingPolicy(visible?.attributes['agent_insight.framework'], visible?.attributes['agent_insight.source']) ? null : undefined;
   return { id: traceId, traceId, timestamp, startedAt: timestamp, revision, spanCount: spans.length,
-    name: visible?.name ?? traceId, status, rootSpanId: visible?.spanId };
+    name: visible?.name ?? traceId, status, rootSpanId: visible?.spanId, ...(latencyMs !== undefined && { latencyMs }) };
 }
 
-function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string | undefined, jiuwenStructure?: JiuwenStructure) {
+function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string | undefined, jiuwenStructure?: JiuwenStructure,
+  logStructure?: readonly ObservationSpan[], focus?: string) {
+  const logged = presentDeepSeekLogTrace(rows, logStructure) ?? presentConversationLogTrace(rows, logStructure, focus);
+  if (logged) return logged;
   const team = projectJiuwenTeam(jiuwenStructure?.spans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
   if (!team) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId), added: 0 };
   const visible = new Map(rows.map(span => [span.spanId, team.apply(span)]));
@@ -223,14 +231,15 @@ export function createObservation(
     'TRACE_ANALYTICAL_UNAVAILABLE');
     const window = result.spans.slice(0, page.limit);
     const rows = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
-    const rawSummary = { ...summarize(traceId, rows, revision),
+    const rawSummary = { ...summarize(traceId, rows, revision, !page.cursor && result.count <= window.length),
+      ...(result.latencyMs !== undefined && { latencyMs: result.latencyMs }),
       ...(result.status && { status: result.status }), ...(result.root && { rootSpanId: result.root }),
       ...(result.timestamp && { timestamp: result.timestamp, startedAt: result.timestamp }), ...(result.name && { name: result.name }) };
     const last = window.at(-1);
     const nextSpanCursor = result.spans.length > page.limit && last
       ? Buffer.from(JSON.stringify([traceId, revision, last.startTimeUnixNano, last.spanId])).toString('base64url')
       : undefined;
-    const { spans, rootSpanId, added } = presentTraceSpans(rows, rawSummary.rootSpanId, result.jiuwenStructure);
+    const { spans, rootSpanId, added } = presentTraceSpans(rows, rawSummary.rootSpanId, result.jiuwenStructure, result.logStructure, page.focus);
     const summary = { ...rawSummary, rootSpanId, spanCount: result.count + added };
     return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens: result.tokens,
       indexing: batches.some(batch => batch.state === 'accepted'),

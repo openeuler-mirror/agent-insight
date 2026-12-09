@@ -199,6 +199,10 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。
 
+CodeAgent、Claude Code 和 DeepSeek Harness 通过原生日志生成的会话 Trace 在列表、详情和耗时筛选中使用同一个有效耗时。从每轮用户输入计到该轮最后一条执行结果，累加各轮已确认的区间。两轮之间等待输入的时间会从耗时中扣除。原始时间轴保留事件发生的时间。
+
+DeepSeek Harness 详情把模型步骤和工具调用挂在主 Agent 下。模型步骤从同轮同步骤的开始事件计到模型结果，包含 Harness 的步内准备时间。工具耗时按调用 ID 从调用计到结果。缺少可配对的事件时保留已知时间，普通日志事件继续显示为时间点。
+
 安装页会按所选框架展示上报地址。表中的路径均从 `/v1/projects/{projectId}/observation/` 开始。
 
 | 框架 | Trace 数据来源及路径 |
@@ -268,7 +272,7 @@ Claude Code 默认隐藏对话正文。需要在 Trace 中查看正文时，可�
 
 Codex 旧采集器在同一批次上报同一执行的多个状态时，平台按已确认的执行 ID 保留完成快照并还原工具和子 Agent 的父节点。
 
-Claude Code 用原生日志中的提示和 Agent 来源关联子 Agent。缺少关联信息的事件保留在会话级。DeepSeek Harness 用原生父会话 ID 连接同一项目、同一上报者的父子 Trace。
+Claude Code 按原生日志记录还原模型、工具和子 Agent 耗时，依据提示、委派标识与 Agent 来源关联子 Agent。缺少明确归属的事件留在主 Agent 下。CodeAgent 在同一运行内配对模型及工具的请求和结果，按已上报的父运行或委派标识恢复子 Agent。DeepSeek Harness 用原生父会话 ID 连接同一项目、同一上报者的父子 Trace。
 
 LlamaIndex 流式调用的 Token 由更新后的采集器在模型流结束时采集。发布时将 `extensions/observation/agent-runtimes/llamaindex/` 下的 `agent_insight_llamaindex/` 目录打包为 `agent-insight-llamaindex.zip`，排除 `__pycache__` 和 `*.pyc`，登记为现有的 `llamaindex-collector` 下载资产。已安装的客户端更新采集器后重新执行任务，即可采集旧版本未采到的 Token。
 

@@ -76,7 +76,7 @@ export function createCollectorReplay(options?: Parameters<typeof createTelemetr
         const trace = visible.filter(span => span.traceId === input.traceId);
         const anchors = trace.filter(span => span.spanId === input.focus);
         return { spans: trace.slice(0, input.limit + 1), anchors, count: trace.length,
-          jiuwenStructure: { spans: trace, dispatchTargets: new Map() } };
+          jiuwenStructure: { spans: trace, dispatchTargets: new Map() }, logStructure: trace };
       }
       assert.equal(operation, 'observation.read-spans');
       return visible.filter(span => input.traceIds?.includes(span.traceId));

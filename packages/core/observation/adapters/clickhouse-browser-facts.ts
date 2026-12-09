@@ -1,3 +1,5 @@
+import { logTimingPolicies, logTraceSource } from '../application/log-trace-timing';
+
 const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
 const attributePresent = (key: string, span = 'attributes') =>
   `if(empty(trimBoth(${attribute(key, span)})), NULL, ${attribute(key, span)})`;
@@ -22,6 +24,36 @@ const spanDuration = (span: string) => elapsed(span + '.3', span + '.4');
 const sumKnown = (collection: string, selector: string) => `arrayReduce('sumOrNull', arrayMap(s -> ${selector}, ${collection}))`;
 const value = (key: string) => numeric(key, 's.6');
 const selectString = (...keys: string[]) => `coalesce(${keys.map(key => attributePresent(key, 's.6')).join(',')})`;
+const loggedFramework = attribute('agent_insight.framework', 's.6');
+const sameLoggedFramework = `${loggedFramework}=log_timing_framework AND ${attribute('agent_insight.source', 's.6')}='${logTraceSource}'`;
+const timingEvent = attribute('event.name', 's.6');
+const among = (field: string, values: readonly string[]) => values.length ? `${field} IN (${values.map(value => `'${value}'`).join(',')})` : 'false';
+const eventFor = (names: readonly string[]) => among(timingEvent, names);
+const timingCondition = (condition: (policy: typeof logTimingPolicies[number]) => string) =>
+  `(${logTimingPolicies.map(policy => `(log_timing_framework='${policy.framework}' AND ${condition(policy)})`).join(' OR ')})`;
+const timingAttribute = (key: (policy: typeof logTimingPolicies[number]) => string | undefined) =>
+  `multiIf(${logTimingPolicies.map(policy => `log_timing_framework='${policy.framework}',${attribute(key(policy) ?? '', 's.6')}`).join(',')},'')`;
+const ignoredSource = timingCondition(policy => among(attribute('query_source', 's.6'), policy.ignoredSources ?? []));
+const runId = timingAttribute(policy => policy.backgroundRun);
+const foreground = `${sameLoggedFramework} AND NOT ${ignoredSource} AND NOT has(ignored_log_runs,${runId})`;
+const logPrompt = `(${attribute('role', 's.6')}='user' AND ${timingCondition(policy => eventFor([policy.prompt]))})`;
+const observedOutcome = timingCondition(policy => eventFor(policy.outcomes));
+const completedAtEnd = timingCondition(policy => eventFor(policy.completedAtEnd ?? []));
+const fallbackStart = timingCondition(policy => eventFor(policy.fallback ? [policy.fallback.begin] : []));
+const fallbackOutcome = timingCondition(policy => eventFor(policy.fallback?.outcomes ?? []));
+const timingEnd = timingCondition(policy => eventFor(policy.terminal ? [policy.terminal] : []));
+const emptyTiming = "tuple(toUInt64(0),toUInt64(0),toUInt64(0),toUInt8(0),'')";
+const logDuration = `arrayFold((acc, point) -> multiIf(point.2=1,
+    tuple(point.1,toUInt64(0),toUInt64(acc.3+if(acc.2>0,acc.2-acc.1,0)),toUInt8(acc.4 OR acc.2>0),point.3),
+    acc.1=0 OR (notEmpty(acc.5) AND notEmpty(point.3) AND acc.5!=point.3),acc,
+    point.2=3,tuple(toUInt64(0),toUInt64(0),toUInt64(acc.3+point.1-acc.1),toUInt8(1),''),
+    tuple(acc.1,point.1,acc.3,acc.4,acc.5)),
+  arraySort(arrayFilter(point -> point.2>0,arrayMap(s ->
+    tuple(if(${completedAtEnd},ifNull(s.4,s.3),s.3),multiIf(NOT (${foreground}),0,
+      if(has_log_prompt,${logPrompt},${fallbackStart}),1,
+      if(has_log_prompt,${timingEnd},${fallbackOutcome}),3,
+      has_log_prompt AND ${observedOutcome},2,0),
+      if(has_log_prompt,${timingAttribute(policy => policy.correlation)},${timingAttribute(policy => policy.fallback?.correlation)})), trace_spans))),${emptyTiming})`;
 
 export function executionFactsSql(includeSubagents: boolean) {
   return `WITH
@@ -80,13 +112,23 @@ export function executionFactsSql(includeSubagents: boolean) {
     ),
     timing AS (
       SELECT *,
+        ${attribute('agent_insight.framework', 'root_attributes')} AS log_timing_framework,
+        NOT is_subagent AND ${attribute('agent_insight.source', 'root_attributes')}='${logTraceSource}'
+          AND log_timing_framework IN (${logTimingPolicies.map(policy => `'${policy.framework}'`).join(',')}) AS is_log_timing,
+        if(is_log_timing,arrayMap(s -> ${runId},arrayFilter(s -> ${sameLoggedFramework} AND ${ignoredSource}
+          AND notEmpty(${runId}),trace_spans)),[]) AS ignored_log_runs,
+        is_log_timing AND arrayExists(s -> ${foreground} AND ${logPrompt},trace_spans) AS has_log_prompt,
+        if(is_log_timing,${logDuration},${emptyTiming}) AS log_timing,
         coalesce(${number('inputTokens','gen_ai.usage.input_tokens')}, ${sumKnown(modelSpans,value('gen_ai.usage.input_tokens'))}) AS input_tokens,
         coalesce(${number('outputTokens','gen_ai.usage.output_tokens')}, ${sumKnown(modelSpans,value('gen_ai.usage.output_tokens'))}) AS output_tokens,
         coalesce(${number('cost','gen_ai.usage.cost')}, ${sumKnown(modelSpans,`coalesce(${value('cost')},${value('gen_ai.usage.cost')})`)}) AS total_cost,
-        coalesce(${spanDuration('current_span')}, ${numeric('latency')},
+        if(is_log_timing, if(log_timing.4 OR log_timing.2>0,
+          toFloat64(log_timing.3 + if(log_timing.2>0, log_timing.2-log_timing.1, 0)) / 1000000, NULL),
+          coalesce(${spanDuration('current_span')}, ${numeric('latency')},
           if(NOT is_subagent AND NOT empty(completions),
-            ${elapsed('current_span.3', 'completions[1].3')},NULL)) AS latency_ms,
-        coalesce(${text('framework','agent_insight.framework','agent.framework')}, ${attributePresent('framework','root_attributes')}) AS framework,
+            ${elapsed('current_span.3', 'completions[1].3')},NULL))) AS latency_ms,
+        if(is_log_timing,log_timing_framework,
+          coalesce(${text('framework','agent_insight.framework','agent.framework')}, ${attributePresent('framework','root_attributes')})) AS framework,
         arrayFilter(x -> NOT empty(x), arrayMap(s -> ifNull(${selectString(...model)}, ''), language_spans)) AS derived_models,
         coalesce(${text('executionStatus','execution_status')}, '') AS reported_execution,
         coalesce(${text('traceStatus','trace_status')}, '') AS reported_trace,
@@ -103,7 +145,7 @@ export function executionFactsSql(includeSubagents: boolean) {
           if(NOT is_subagent AND NOT empty(reported_outputs),
             ${attributePresent('agent_insight.framework.output','(arrayFirst(s -> s.3 = arrayMax(x -> x.3, reported_outputs), reported_outputs)).6')},NULL)) AS output_text,
         ${text('traceUser','user','enduser.id')} AS trace_user,
-        ${text('sourceKind','agent_insight.source')} AS source_kind,
+        if(is_log_timing,'${logTraceSource}',${text('sourceKind','agent_insight.source')}) AS source_kind,
         if(${attribute('ownership')} = 'system' OR ${attribute('agentOwnership')} = 'system','system','user') AS ownership,
         multiIf(NOT is_subagent AND NOT empty(completions),'success',
           NOT is_subagent AND framework='opencode' AND root_span.2 != '','running',reported_execution='in_progress','running',
