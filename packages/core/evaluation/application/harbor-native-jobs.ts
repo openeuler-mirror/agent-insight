@@ -111,6 +111,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
           if (row.harborAnchorId !== locator.id) continue;
           row.deviceDelivery = { ...delivery, acknowledgedAt: current };
           row.result.runStatus = 'running_agent';
+          row.result.trialStarted ??= false;
           row.executionDeadline = row.availableAt = deadline;
         }
       } else if (harborExecutionExpires(anchor) <= current) throw staleBenchmarkAttempt();
