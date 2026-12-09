@@ -20,7 +20,9 @@ import { useInsightRead } from './InsightReadState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createEvaluationClient } from '@/lib/api/evaluation';
-import { createBenchmarkClient, type BenchmarkCatalogItem } from '@/lib/api/benchmark';
+import { createBenchmarkClient, type BenchmarkCatalogItem, type ReliabilityCatalog } from '@/lib/api/benchmark';
+import { ReliabilityClassPicker } from './ReliabilityClassPicker';
+import { reliabilityClassConditions, reliabilityClassLabel, reliabilityConditionLabel, reliabilitySlots } from '@/lib/harbor-reliability';
 import {
   createAgentEvaluationVersionApi, type AgentEvaluationVersion, type AgentEvaluationVersionRef,
 } from '@/lib/api/agent-evaluation-versions';
@@ -208,6 +210,20 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const [executionCaseSelection, setExecutionCaseSelection] = useState<{ datasetKey: string; ids: ReadonlySet<string> }>();
   const isBenchmark = (dataset?.datasetKind ?? selectedDataset?.datasetKind ??
     (plan?.mode === 'benchmark' && datasetId === plan.dataset.id ? 'benchmark' : undefined)) === 'benchmark';
+  const initialReliability = plan?.mode === 'benchmark' ? plan.reliability : undefined;
+  const [reliabilityMode, setReliabilityMode] = useState(Boolean(initialReliability));
+  const [reliabilityClasses, setReliabilityClasses] = useState<string[]>(() => initialReliability?.classes ?? []);
+  const [reliabilitySubtypes, setReliabilitySubtypes] = useState<Record<string, string[]>>(() => {
+    const grouped: Record<string, string[]> = {};
+    if (initialReliability?.conditions && !Array.isArray(initialReliability.conditions)) {
+      for (const [condition, klass] of Object.entries(initialReliability.conditions)) {
+        grouped[klass] = [...(grouped[klass] ?? []), condition];
+      }
+    }
+    return grouped;
+  });
+  const [reliabilityCatalog, setReliabilityCatalog] = useState<ReliabilityCatalog>();
+  const [reliabilityCatalogError, setReliabilityCatalogError] = useState('');
   const [normalMode, setMode] = useState<ExperimentMode>(initialWatch ? 'watch' : initialComparison ? 'comparison'
     : plan ? (plan.mode === 'execute_then_score' || plan.mode === 'device_execute_then_score' ? 'execute_then_score' : 'score_only')
       : initialDataset?.id ? 'execute_then_score' : 'score_only');
@@ -262,14 +278,34 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     setVisited(value => Math.max(value, 3));
     setStep(value => value === 2 ? 3 : value);
   }, []);
+  const datasetResolved = !datasetId || Boolean(dataset) || Boolean(selectedDataset);
+  const reliabilityAvailable = Boolean(isBenchmark && (dataset?.benchmark?.adapterKey ?? selectedDataset?.benchmark?.adapterKey) === 'harbor');
+  const selectedReliabilityConditions = useMemo(() => (
+    reliabilityCatalog?.classes
+      .filter(group => reliabilityClasses.includes(group.key))
+      .flatMap(group => reliabilityClassConditions(reliabilityCatalog.conditions, group)
+        .filter(name => (reliabilitySubtypes[group.key] ?? group.defaults).includes(name))) ?? []
+  ), [reliabilityCatalog, reliabilityClasses, reliabilitySubtypes]);
+  const reliabilitySelection = useMemo(() => (
+    reliabilityMode && reliabilityCatalog && reliabilityClasses.length > 0
+      ? { classes: reliabilityClasses, conditions: selectedReliabilityConditions }
+      : undefined
+  ), [reliabilityMode, reliabilityCatalog, reliabilityClasses, selectedReliabilityConditions]);
+  const reliabilityPreviewSlots = useMemo(() => (
+    reliabilitySelection && reliabilityCatalog
+      ? reliabilitySlots(reliabilityCatalog.defaults, selectedReliabilityConditions)
+      : undefined
+  ), [reliabilitySelection, reliabilityCatalog, selectedReliabilityConditions]);
   const benchmarkExperiment = useBenchmarkExperiment({
     projectId, dataset: dataset?.datasetKind === 'benchmark' ? dataset : undefined,
     evaluators: assets?.evaluators ?? [], step, agent: agentName, agentHarness, caseIds: selectedExecutionCaseIds,
-    initialPlan: plan?.mode === 'benchmark' && datasetId === plan.dataset.id ? plan : undefined, onReady: onBenchmarkReady,
+    initialPlan: plan?.mode === 'benchmark' && datasetId === plan.dataset.id ? plan : undefined,
+    reliability: reliabilitySelection,
+    onReady: onBenchmarkReady,
   });
   const serverTargets = dataset?.datasetKind === 'reliability' ? [] : (assets?.targets ?? []).filter(item => item.key !== 'device');
   const agentChoices = experimentAgentChoices(agents, isBenchmark, benchmarkExperiment.targets,
-    mode === 'execute_then_score' && serverTargets.some(item => item.key === 'opencode'));
+    mode === 'execute_then_score' && serverTargets.some(item => item.key === 'opencode'), reliabilityMode);
   const activeAgent = matchExperimentAgent(agentChoices, agentName, agentHarness);
   const selectedHarness = activeAgent?.harness ?? agentHarness;
   const traceAgentName = activeAgent ? activeAgent.traceAgentName : initialWatch?.traceAgentName ?? initialComparison?.traceAgentName;
@@ -308,6 +344,40 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
         ? next(previous?.datasetKey === datasetKey ? previous.ids : selectedExecutionCaseIds) : next,
     }));
   }
+
+  useEffect(() => {
+    if (assets && datasetResolved && reliabilityMode && !reliabilityAvailable) {
+      setReliabilityMode(false);
+    }
+  }, [assets, datasetResolved, reliabilityAvailable, reliabilityMode]);
+
+  useEffect(() => {
+    if (!reliabilityMode || reliabilityCatalog) return;
+    const active = new AbortController();
+    setReliabilityCatalogError('');
+    benchmark.reliabilityCatalog(projectId, active.signal).then(catalog => {
+      if (active.signal.aborted) return;
+      setReliabilityCatalog(catalog);
+      setReliabilityClasses(current => {
+        const valid = current.filter(key => catalog.classes.some(group => group.key === key));
+        return valid.length ? valid : catalog.classes.map(group => group.key);
+      });
+      setReliabilitySubtypes(current => {
+        const next: Record<string, string[]> = { ...current };
+        const initialList = Array.isArray(initialReliability?.conditions) ? initialReliability.conditions : undefined;
+        for (const group of catalog.classes) {
+          if (!next[group.key]?.length) {
+            const restored = initialList?.filter(name => catalog.conditions.some(cond => cond.name === name && cond.class === group.key));
+            next[group.key] = restored?.length ? restored : group.defaults;
+          }
+        }
+        return next;
+      });
+    }).catch(failure => {
+      if (!active.signal.aborted) setReliabilityCatalogError(errorMessage(failure));
+    });
+    return () => active.abort();
+  }, [projectId, reliabilityMode, reliabilityCatalog, initialReliability]);
 
   useEffect(() => {
     const active = new AbortController();
@@ -534,7 +604,10 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     : !agentName.trim() || (!activeAgent && agents && agentHarness === undefined) ? 'evaluation.experimentAutomatic.selectAgent'
       : datasetId && dataset?.id !== datasetId ? 'evaluation.experimentForm.selectADataset'
         : isBenchmark && dataset?.benchmark?.status !== 'ready' ? 'evaluation.benchmarkExperimentForm.theDatasetIsNotReady'
-          : (isBenchmark && (activeAgent?.disabled || !activeAgent)) ? 'evaluation.experimentForm.agentUnavailableForDataset' : undefined;
+          : reliabilityMode && (!reliabilityCatalog || reliabilityClasses.length === 0) ? 'evaluation.reliability.selectClassRequired'
+            : (isBenchmark && (activeAgent?.disabled || !activeAgent))
+              ? (reliabilityMode ? 'evaluation.reliability.unsupportedAgent' : 'evaluation.experimentForm.agentUnavailableForDataset')
+              : undefined;
 
   function nextStep() {
     if (pendingImport) return;
@@ -764,6 +837,12 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   </>;
   const sourceSummary = mode === 'watch' ? t('evaluation.experimentAutomatic.watchInitialCount', { count: mappings.size })
     : mode === 'comparison' ? modelA.trim() + ' / ' + modelB.trim()
+    : reliabilityPreviewSlots
+      ? t('evaluation.reliability.runCountSummary', {
+        tasks: selectedExecutionCaseIds.size,
+        slots: reliabilityPreviewSlots.length,
+        total: selectedExecutionCaseIds.size * reliabilityPreviewSlots.length,
+      })
     : t(mode === 'score_only' ? 'evaluation.experimentParity.scoreCases'
       : isBenchmark ? 'evaluation.benchmarkExperimentForm.generateCases' : 'evaluation.experimentParity.executeCases', {
       count: mode === 'score_only' ? mappings.size : selectedExecutionCaseIds.size,
@@ -772,14 +851,20 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const summaries = [
     [experimentNameText, dataset?.name].filter(Boolean).join(' · '),
     isBenchmark ? sourceSummary : t(modeLabels[mode]),
-    isBenchmark ? benchmarkName ? t('evaluation.benchmarkExperimentForm.referenceSummary', { name: evaluationPublicText(benchmarkName) })
-      : t('evaluation.benchmarkExperimentForm.hiddenReference')
+    isBenchmark
+      ? reliabilityPreviewSlots
+        ? t('evaluation.reliability.plannedRunsSummary', {
+          tasks: selectedExecutionCaseIds.size,
+          total: selectedExecutionCaseIds.size * reliabilityPreviewSlots.length,
+        })
+        : benchmarkName ? t('evaluation.benchmarkExperimentForm.referenceSummary', { name: evaluationPublicText(benchmarkName) })
+          : t('evaluation.benchmarkExperimentForm.hiddenReference')
       : referenceCases.length ? t('evaluation.experimentParity.caseCount', { count: referenceCases.length }) : '—',
-    isBenchmark ? t('evaluation.experimentParity.selectedEvaluators', { count: refs.length + 1 })
+    isBenchmark ? t('evaluation.experimentParity.selectedEvaluators', { count: (reliabilityMode ? 0 : refs.length) + 1 })
       : selectedRefs.length ? selectedRefs.map(ref => evaluationPublicText(ref.key)).join(' · ') : '—',
   ];
   const displayedEvaluators = isBenchmark
-    ? benchmarkExperiment.supportsAdditional ? benchmarkExperiment.evaluatorOptions : []
+    ? benchmarkExperiment.supportsAdditional && !reliabilityMode ? benchmarkExperiment.evaluatorOptions : []
     : step4Evaluators;
   return <form onSubmit={submit} noValidate>
     <ExperimentStepper currentStep={step} availableThrough={isBenchmark ? Math.min(visited, step) : visited}
@@ -838,18 +923,57 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
           <span style={wizardLabel}>{t('evaluation.experimentParity.experimentType')}</span>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline"
-              className={mode !== 'comparison' ? 'border-primary-border bg-primary-subtle text-primary' : 'bg-background-secondary text-foreground-muted'}
-              aria-pressed={mode !== 'comparison'} onClick={() => {
+              className={mode !== 'comparison' && !reliabilityMode ? 'border-primary-border bg-primary-subtle text-primary' : 'bg-background-secondary text-foreground-muted'}
+              aria-pressed={mode !== 'comparison' && !reliabilityMode} onClick={() => {
+                if (reliabilityMode) {
+                  benchmarkExperiment.resetPreparation();
+                  setReliabilityMode(false);
+                  setVisited(1);
+                }
                 if (mode === 'comparison') changeMode(datasetId ? 'execute_then_score' : 'score_only');
               }}>
               {t('evaluation.experimentParity.singleGroup')}
             </Button>
             <Button type="button" size="sm" variant="outline"
               className={mode === 'comparison' ? 'border-group-a-border bg-group-a-subtle text-group-a' : 'bg-background-secondary text-foreground-muted'}
-              aria-pressed={mode === 'comparison'} disabled={isBenchmark} onClick={() => changeMode('comparison')}>
+              aria-pressed={mode === 'comparison'} disabled={isBenchmark} onClick={() => {
+                if (reliabilityMode) setReliabilityMode(false);
+                changeMode('comparison');
+              }}>
               {t('evaluation.experimentAutomatic.comparison')}
             </Button>
+            <Button type="button" size="sm" variant="outline"
+              className={reliabilityMode ? 'border-primary-border bg-primary-subtle text-primary' : 'bg-background-secondary text-foreground-muted'}
+              aria-pressed={reliabilityMode}
+              disabled={!reliabilityAvailable}
+              title={reliabilityAvailable ? undefined : t('evaluation.reliability.onlyHarborTooltip')}
+              onClick={() => {
+                if (!reliabilityAvailable) return;
+                benchmarkExperiment.resetPreparation();
+                setReliabilityMode(true);
+                setVisited(1);
+                setError('');
+                if (normalMode === 'comparison') setMode('execute_then_score');
+              }}>
+              {t('evaluation.reliability.experimentType')}
+            </Button>
           </div>
+          {reliabilityMode && (
+            <ReliabilityClassPicker
+              catalog={reliabilityCatalog ?? null}
+              error={reliabilityCatalogError}
+              selected={reliabilityClasses}
+              onChange={next => {
+                benchmarkExperiment.resetPreparation();
+                setReliabilityClasses(next);
+              }}
+              selectedSubtypes={reliabilitySubtypes}
+              onSubtypesChange={(key, next) => {
+                benchmarkExperiment.resetPreparation();
+                setReliabilitySubtypes(previous => ({ ...previous, [key]: next }));
+              }}
+            />
+          )}
         </div>
         {mode === 'comparison' && <>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -932,6 +1056,15 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
             </> : !availableVersions?.error && <p role="status" className="text-xs text-foreground-muted">{t('common.loading')}</p>}
           </div>}
         </>)}
+        {mode === 'execute_then_score' && reliabilityPreviewSlots && (
+          <div className="rounded-md border border-primary-subtle-border bg-primary-subtle px-3 py-2 text-xs text-foreground-secondary">
+            {t('evaluation.reliability.runCountSummary', {
+              tasks: selectedExecutionCaseIds.size,
+              slots: reliabilityPreviewSlots.length,
+              total: selectedExecutionCaseIds.size * reliabilityPreviewSlots.length,
+            })}
+          </div>
+        )}
         {mode === 'execute_then_score' && dataset && <ExperimentExecutionCases key={datasetKey} cases={dataset.cases} reliability={reliability} faultModes={faultModes}
           benchmark={dataset.benchmark} selected={selectedExecutionCaseIds} onChange={setSelectedExecutionCaseIds} />}
         {isBenchmark && benchmarkExperiment.preparationStatus}
@@ -960,10 +1093,11 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
             <h2 className="text-sm font-semibold">{t('evaluation.experimentWizard.expectedAnswers')}</h2>
             <p className="text-sm text-foreground-muted">{t('evaluation.experimentAnswers.comparisonNoDataset')}</p>
           </section>
-          : <DatasetExpectedAnswers cases={referenceCases} dataset={dataset} comparison={mode === 'comparison'} faultModes={faultModes} />)}
-      {step === 4 && <ExperimentEvaluatorPicker evaluators={displayedEvaluators} selected={isBenchmark ? refs : selectedRefs} onChange={setRefs}
+          : <DatasetExpectedAnswers cases={referenceCases} dataset={dataset} comparison={mode === 'comparison'} faultModes={faultModes} reliabilitySlots={reliabilityPreviewSlots} />)}
+      {step === 4 && <ExperimentEvaluatorPicker evaluators={displayedEvaluators} selected={isBenchmark ? (reliabilityMode ? [] : refs) : selectedRefs} onChange={setRefs}
         official={isBenchmark ? benchmarkExperiment.official : undefined}
         names={isBenchmark ? new Map(benchmarkExperiment.customOptions?.map(item => [item.key, evaluationPublicText(item.name)])) : undefined}
+        reliabilityLocked={reliabilityMode}
         context={isBenchmark ? undefined : step4Context} summary={[
           [t('evaluation.experimentForm.experimentName'), experimentNameText || '—'],
           [t('evaluation.experimentList.agent'), evaluationPublicText(agentLabel || '—')],
@@ -972,6 +1106,13 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
           [t('evaluation.experimentWizard.expectedAnswers'), isBenchmark ? t('evaluation.benchmarkExperimentForm.hiddenReference')
             : mode === 'comparison' && !dataset ? t('evaluation.experimentAutomatic.noReference')
               : step4Context.referenceCount + ' / ' + step4Context.caseCount],
+          ...(reliabilityMode ? [[
+            t('evaluation.reliability.perturbationTypes'),
+            reliabilityClasses.map(key => reliabilityClassLabel(key, t)).join(t('evaluation.shared.listSeparator')) +
+              (selectedReliabilityConditions.length
+                ? ` (${selectedReliabilityConditions.map(name => reliabilityConditionLabel(name, undefined, t)).join(t('evaluation.shared.listSeparator'))})`
+                : ''),
+          ] as [string, string]] : []),
           ...(isBenchmark ? [
             [t('evaluation.experimentParity.hostAndModel'), evaluationPublicText([benchmarkExperiment.target?.hostname ||
               benchmarkExperiment.target?.name, benchmarkExperiment.model].filter(Boolean).join(' / ') || '—')] as [string, string],

@@ -43,13 +43,14 @@ function issueText(t: Translate, issue: ExperimentEvaluatorIssue) {
   return t('evaluation.experimentParity.gate.' + issue.code, { missing: issue.missing ?? 0, total: issue.total ?? 0 });
 }
 
-export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, onChange }: {
+export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, reliabilityLocked, onChange }: {
   evaluators: readonly EvaluatorDescriptor[];
   selected: readonly EvaluatorRef[];
   summary: readonly [string, string][];
   context?: ExperimentEvaluatorContext;
   official?: EvaluatorDescriptor & { name: string; description?: string };
   names?: ReadonlyMap<string, string>;
+  reliabilityLocked?: boolean;
   onChange: (refs: EvaluatorRef[]) => void;
 }) {
   const { t } = useI18n();
@@ -63,11 +64,13 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
     ? official.name : names?.get(reference.key) ?? labels[reference.key]?.name ?? reference.key);
   const search = query.trim().toLocaleLowerCase();
   const unavailable = selected.filter(reference => !evaluators.some(item => sameEvaluator(item, reference)));
-  const cards: { card: EvaluatorDescriptor; issue?: ExperimentEvaluatorIssue }[] = [
-    ...(official ? [{ card: official }] : []),
-    ...evaluators.map(card => ({ card, issue: context && evaluatorSelectionIssue(card, context) })),
-    ...unavailable.map(reference => ({ card: { ...reference, required: [] }, issue: { code: 'versionUnavailable' as const } })),
-  ];
+  const cards: { card: EvaluatorDescriptor; issue?: ExperimentEvaluatorIssue }[] = reliabilityLocked
+    ? (official ? [{ card: official }] : [])
+    : [
+      ...(official ? [{ card: official }] : []),
+      ...evaluators.map(card => ({ card, issue: context && evaluatorSelectionIssue(card, context) })),
+      ...unavailable.map(reference => ({ card: { ...reference, required: [] }, issue: { code: 'versionUnavailable' as const } })),
+    ];
   const filtered = cards.filter(({ card }) => {
     const copy = labels[card.key];
     return (source === 'all' || source === sourceOf(card)) &&
@@ -85,7 +88,9 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
 
   return <section>
     <h2 className="mb-1 text-sm font-extrabold">{t('evaluation.experimentWizard.evaluators')}</h2>
-    <p className="mb-3 text-xs text-foreground-muted">{t('evaluation.experimentParity.evaluatorHelp')}</p>
+    <p className="mb-3 text-xs text-foreground-muted">
+      {t(reliabilityLocked ? 'evaluation.reliability.officialEvaluatorOnly' : 'evaluation.experimentParity.evaluatorHelp')}
+    </p>
     <dl className="mb-3.5 grid gap-px overflow-hidden rounded-[10px] border border-border bg-border"
       style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}>
       {summary.map(([label, value]) => <div key={label} className="bg-background-secondary px-3 py-2.5">
@@ -93,21 +98,23 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
         <dd className="max-h-[180px] overflow-auto text-xs font-bold wrap-anywhere">{value}</dd>
       </div>)}
     </dl>
-    <p className="mb-3 text-xs leading-relaxed text-foreground-secondary">{t('evaluation.experimentParity.evaluatorRequirements')}</p>
-    <div className="mb-3 flex flex-wrap items-center gap-3">
-      <Input className="max-w-sm" type="search" aria-label={t('evaluation.experimentParity.searchEvaluators')}
-        placeholder={t('evaluation.experimentParity.searchEvaluators')} value={query}
-        onChange={event => { setQuery(event.target.value); setPage(1); }} />
-      <label className="flex items-center gap-2 text-xs">
-        {t('evaluation.experimentParity.evaluatorSource')}
-        <select value={source} className="h-[34px] rounded-lg border border-input-border bg-background px-2.5 text-sm"
-          onChange={event => { setSource(event.target.value as Source); setPage(1); }}>
-          {sources.filter(value => value !== 'benchmark' || official).map(value =>
-            <option key={value} value={value}>{t('evaluation.experimentParity.source.' + value)}</option>)}
-        </select>
-      </label>
-      <span aria-live="polite" className="ml-auto text-xs text-foreground-muted">{selectedCount}</span>
-    </div>
+    {!reliabilityLocked && <>
+      <p className="mb-3 text-xs leading-relaxed text-foreground-secondary">{t('evaluation.experimentParity.evaluatorRequirements')}</p>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <Input className="max-w-sm" type="search" aria-label={t('evaluation.experimentParity.searchEvaluators')}
+          placeholder={t('evaluation.experimentParity.searchEvaluators')} value={query}
+          onChange={event => { setQuery(event.target.value); setPage(1); }} />
+        <label className="flex items-center gap-2 text-xs">
+          {t('evaluation.experimentParity.evaluatorSource')}
+          <select value={source} className="h-[34px] rounded-lg border border-input-border bg-background px-2.5 text-sm"
+            onChange={event => { setSource(event.target.value as Source); setPage(1); }}>
+            {sources.filter(value => value !== 'benchmark' || official).map(value =>
+              <option key={value} value={value}>{t('evaluation.experimentParity.source.' + value)}</option>)}
+          </select>
+        </label>
+        <span aria-live="polite" className="ml-auto text-xs text-foreground-muted">{selectedCount}</span>
+      </div>
+    </>}
     {selected.length > 0 && <ul aria-label={selectedCount} className="mb-3 flex flex-wrap gap-1.5">
       {selected.map(item => {
         const name = nameOf(item);

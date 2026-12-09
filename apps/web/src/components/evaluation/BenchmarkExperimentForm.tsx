@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient } from '@/lib/api/benchmark';
-import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
+import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask, ReliabilitySelection } from '@/lib/api/benchmark';
+import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds } from '@/lib/harbor-reliability';
 import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
 import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
@@ -44,7 +45,7 @@ function RuntimeParameter({ definition, value, onChange }: {
   </label>;
 }
 
-export function useBenchmarkExperiment({ projectId, dataset, evaluators, initialPlan, agent, agentHarness, caseIds, step, onReady }: {
+export function useBenchmarkExperiment({ projectId, dataset, evaluators, initialPlan, agent, agentHarness, caseIds, step, reliability, onReady }: {
   projectId: string;
   dataset?: DatasetVersion;
   evaluators: EvaluatorDescriptor[];
@@ -53,6 +54,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   agentHarness?: string;
   caseIds: ReadonlySet<string>;
   step: number;
+  reliability?: ReliabilitySelection;
   onReady: () => void;
 }) {
   const { t } = useI18n();
@@ -67,7 +69,8 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const configuredAgent = useRef('');
   const identity = experimentAgentKey(agentHarness, agent);
   const supportsAgent = useCallback((item?: BenchmarkTarget) => !!item?.agents.includes(agent) &&
-    (agentHarness === undefined || experimentHarness(item.platform) === experimentHarness(agentHarness)), [agent, agentHarness]);
+    (agentHarness === undefined || experimentHarness(item.platform) === experimentHarness(agentHarness)) &&
+    (!reliability || isReliabilitySupportedAgent(item.platform, agent)), [agent, agentHarness, reliability]);
   const [model, setModel] = useState('');
   const [runtimeKey, setRuntimeKey] = useState('');
   const [values, setValues] = useState<BenchmarkAgentOptions['values']>({});
@@ -145,7 +148,8 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const runtime = runtimes.find(item => item.runtimeKey === runtimeKey) ?? runtimes[0];
   const benchmark = dataset?.benchmark;
   const isHarbor = benchmark?.adapterKey === 'harbor';
-  const supportsAdditional = benchmark?.supportsAdditionalEvaluators;
+  const supportsAdditional = !reliability && benchmark?.supportsAdditionalEvaluators;
+  const recommendedMinTimeout = isHarbor ? recommendedMinTimeoutSeconds(dataset?.cases ?? [], caseIds) : undefined;
   useEffect(() => {
     if (step !== 4 || !supportsAdditional) return;
     const active = new AbortController();
@@ -218,7 +222,8 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   }, [targets, agent, identity, isHarbor, configure]);
 
   useEffect(() => {
-    if (!dataset || !targets || (configuredAgent.current === identity && pinnedTarget)) return;
+    const pinnedValid = !pinnedTarget || !target || supportsAgent(target);
+    if (!dataset || !targets || (configuredAgent.current === identity && pinnedTarget && pinnedValid)) return;
     if (initialPlan?.agent === agent && configuredAgent.current !== identity &&
         (!agentHarness || experimentHarness(initialPlan.platform) === experimentHarness(agentHarness))) {
       const original = targets.findIndex(item => item.clientId === initialPlan.clientId && item.platform === initialPlan.platform);
@@ -281,6 +286,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
       caseIds: dataset.cases.filter(item => caseIds.has(item.id)).map(item => item.id),
       clientId: target.clientId, platform: target.platform, agent, model, timeoutSeconds, concurrency, agentOptions,
       executionProfileDigest: target.executionProfile?.definitionDigest,
+      ...(reliability && { reliability }),
     };
   }
 
@@ -334,7 +340,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     const environment = benchmarkPreparationReference(preparation, selected);
     if (!environment) throw createUiError('evaluation.benchmarkExperimentForm.prepareTheEnvironmentForTheSelected', 'WEB_BENCHMARK_ENVIRONMENT');
     const plan = buildBenchmarkPlan(dataset, benchmark.adapterKey, benchmark.evaluatorKey, selected, environment);
-    return { ...plan, ...(additionalEvaluators.length && { additionalEvaluators }) };
+    return { ...plan, ...(!reliability && additionalEvaluators.length && { additionalEvaluators }) };
   }
 
   const officialName = benchmark?.presentation?.evaluator?.displayName ?? (isHarbor
@@ -365,7 +371,11 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds')}<Input type="number" min={30} max={3600}
       required value={timeoutSeconds} onChange={event => {
         setTimeoutSeconds(Number(event.target.value)); resetPreparation();
-      }} /></label>
+      }} />{recommendedMinTimeout !== undefined && (
+        <small className="block text-xs text-foreground-muted">
+          {t('evaluation.benchmarkExperimentForm.recommendedMinTimeout', { seconds: recommendedMinTimeout })}
+        </small>
+      )}</label>
   </>;
   const executionFields = <>
     {benchmark?.presentation?.execution?.notice &&

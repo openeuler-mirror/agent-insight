@@ -39,6 +39,15 @@ test('interpolates review counts in both diagnosis languages', () => {
   assert.equal(en('diagnosis.skillsVerification.progress', { count: 2 }), 'Review progress (2 updates)');
 });
 
+test('interpolates Harbor reliability labels in both languages', () => {
+  const zh = createTranslator('zh');
+  const en = createTranslator('en');
+  assert.equal(zh('evaluation.reliability.runCountSummary', { tasks: 5, slots: 6, total: 30 }), '可靠性评测：5 题 × 6 = 30 次运行');
+  assert.equal(en('evaluation.reliability.runCountSummary', { tasks: 5, slots: 6, total: 30 }), 'Reliability: 5 tasks × 6 = 30 runs');
+  assert.equal(zh('evaluation.benchmarkExperimentForm.recommendedMinTimeout', { seconds: 900 }), '建议不低于 900 秒（基于题目超时配置）');
+  assert.equal(en('evaluation.benchmarkExperimentForm.recommendedMinTimeout', { seconds: 900 }), 'Recommended minimum: 900s (from task timeout settings)');
+});
+
 test('the dictionaries carry the same keys and interpolation parameters', async () => {
   const [zh, en] = await Promise.all([
     import('../../../../../apps/web/src/i18n/zh.json').then(module => module.default),

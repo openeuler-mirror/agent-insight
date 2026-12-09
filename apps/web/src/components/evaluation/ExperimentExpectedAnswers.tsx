@@ -13,6 +13,7 @@ import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type Da
 import { createObservationClient } from '@/lib/api/observation';
 import { errorMessage } from '@/lib/errors/api-request';
 import { readConversationPreview, reliabilityCaseFaultLabel, truncateCasePreview } from '@/lib/dataset-presentation';
+import { reliabilityConditionLabel, type ReliabilitySlot } from '@/lib/harbor-reliability';
 import { experimentTraceInput, experimentTraceOutput, hasEvaluationCatalog } from '@/lib/experiment-reference-import';
 import { ExperimentReferenceImport } from './ExperimentReferenceImport';
 
@@ -192,21 +193,36 @@ function DatasetCaseRules({ values, datasetId }: { values?: ReferenceCase['value
   </AnswerPopover></div>;
 }
 
-export function DatasetExpectedAnswers({ cases, dataset, comparison = false, faultModes }: {
+export function DatasetExpectedAnswers({ cases, dataset, comparison = false, faultModes, reliabilitySlots }: {
   cases: readonly ReferenceCase[];
   dataset?: DatasetVersion;
   comparison?: boolean;
   faultModes?: readonly FaultMode[];
+  reliabilitySlots?: readonly ReliabilitySlot[];
 }) {
   const { t, locale } = useI18n();
   const heading = 'whitespace-nowrap border-b border-border px-3 py-[9px] text-[10.5px] font-semibold uppercase tracking-[0.045em] text-foreground-muted';
   const cell = 'border-b border-border px-3 py-[9px] align-middle text-[12.5px] text-foreground-secondary';
   if (dataset?.benchmark) {
     const selected = new Set(cases.map(item => item.id));
+    const selectedCases = dataset.cases.filter(item => selected.has(item.id));
     const panel = dataset.benchmark.presentation?.referencePanel;
     const title = panel?.title || t('evaluation.benchmarkExperimentForm.referenceTitle', { name: dataset.benchmark.displayName });
+    const rows = reliabilitySlots
+      ? selectedCases.flatMap(item => reliabilitySlots.map(slot => ({ item, slot })))
+      : selectedCases.map(item => ({ item, slot: undefined as ReliabilitySlot | undefined }));
     return <section>
-      <h2 className="mb-1 text-sm font-extrabold">{t('evaluation.benchmarkExperimentForm.confirmContract')}</h2>
+      <h2 className="mb-1 text-sm font-extrabold">
+        {t(reliabilitySlots ? 'evaluation.reliability.confirmPlannedRuns' : 'evaluation.benchmarkExperimentForm.confirmContract')}
+      </h2>
+      {reliabilitySlots && (
+        <p className="mb-2 text-xs font-medium text-foreground-secondary">
+          {t('evaluation.reliability.plannedRunsSummary', {
+            tasks: selectedCases.length,
+            total: rows.length,
+          })}
+        </p>
+      )}
       {panel?.description && <p className="mb-3 text-xs leading-[1.6] text-foreground-secondary">
         {evaluationPublicText(panel.description)}
       </p>}
@@ -228,10 +244,12 @@ export function DatasetExpectedAnswers({ cases, dataset, comparison = false, fau
         <table className="w-full min-w-[460px] border-collapse text-left">
           <thead className="sticky top-0 z-[1] bg-background-secondary"><tr>
             <th scope="col" className={heading}>{t('evaluation.experimentWorkspace.case')}</th>
+            {reliabilitySlots && <th scope="col" className={heading}>{t('evaluation.reliability.perturbationColumn')}</th>}
             <th scope="col" className={heading}>{t('evaluation.benchmarkExperimentForm.referenceContract')}</th>
           </tr></thead>
-          <tbody>{dataset.cases.filter(item => selected.has(item.id)).map(item => <tr key={item.id}>
-            <td className={cell + ' w-[60%] break-all font-mono text-foreground'}>{item.externalCaseId || item.id}</td>
+          <tbody>{rows.map(({ item, slot }) => <tr key={slot ? `${item.id}:${slot.condition}:${slot.repeat}` : item.id}>
+            <td className={cell + ' w-[50%] break-all font-mono text-foreground'}>{item.externalCaseId || item.id}</td>
+            {slot && <td className={cell}>{reliabilityConditionLabel(slot.condition, slot.repeat, t)}</td>}
             <td className={cell}><span className={caseStatus(true)}>
               {t('evaluation.benchmarkExperimentForm.hiddenReference')}
             </span></td>

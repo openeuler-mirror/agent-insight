@@ -11,10 +11,12 @@ import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-p
 import { averageExperimentScore } from '@/lib/experiment-score';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { harborCaseCanRerun, harborCaseFailed, harborCaseScores, harborProgressSteps, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/harbor-report';
+import { reliabilityClassLabel, reliabilityConditionLabel } from '@/lib/harbor-reliability';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import { stateNames } from './BenchmarkResultView';
 import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText, truncate } from './ExperimentReportPresentation';
+import { ReliabilityEvidenceBadge, ReliabilityPanel } from './ReliabilityPanel';
 import { useEvaluationMutation } from './useEvaluationMutation';
 
 const api = createBenchmarkClient();
@@ -186,12 +188,15 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
     });
   }
   const casePage = casePageParams({ page, limit, cursors: [] }).toString();
-  const experimentScore = report?.status === 'completed'
+  const isReliability = Boolean(report?.reliability);
+  const experimentScore = !isReliability && report?.status === 'completed'
     ? averageExperimentScore(results) ?? report.metrics.averageScore.value ?? undefined : undefined;
 
   return <div className="space-y-3.5">
     {summary(report?.benchmark.displayName)}
-    <ExperimentOverallScore total={report?.progress.total} score={experimentScore} />
+    {report?.reliability
+      ? <ReliabilityPanel summary={report.reliability} />
+      : <ExperimentOverallScore total={report?.progress.total} score={experimentScore} />}
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
@@ -204,11 +209,16 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
         {t('evaluation.experimentAnalytics.focusCaseUnavailable')}
       </p>}
       {currentPage?.cases.length ? <div className="overflow-x-auto">
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 960 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: isReliability ? 1160 : 960 }}>
           <thead><tr>
             <th scope="col" style={{ ...head, width: 240 }}>{t('evaluation.harborReport.taskIdentifier')}</th>
+            {isReliability && <>
+              <th scope="col" style={{ ...head, width: 150 }}>{t('evaluation.reliability.conditionColumn')}</th>
+              <th scope="col" style={{ ...head, width: 76 }}>{t('evaluation.reliability.repeatColumn')}</th>
+            </>}
             <th scope="col" style={head}>{t('evaluation.harborReport.taskInstruction')}</th>
             <th scope="col" style={{ ...head, width: 220 }}>{t('evaluation.experimentAnalytics.progress')}</th>
+            {isReliability && <th scope="col" style={{ ...head, width: 160 }}>{t('evaluation.reliability.evidenceColumn')}</th>}
             {(['overallScore', 'resultScore', 'trajectoryScore'] as const).map(key =>
               <th key={key} scope="col" style={{ ...head, width: 72 }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
             <th scope="col" style={{ ...head, ...pinned, zIndex: 2, textAlign: 'center' }}>{t('evaluation.experimentAnalytics.actions')}</th>
@@ -216,12 +226,31 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
           <tbody>{currentPage.cases.map(item => {
             const scores = harborCaseScores(item, results, evaluatorKey, descriptors);
             const active = item.runStatus !== 'evaluated' && item.runStatus !== 'cancelled' && !harborCaseFailed(item.runStatus);
+            const rel = item.reliability;
             return <tr key={item.caseId} ref={item.caseId === focus ? focusedRow : undefined} style={{
               scrollMarginBlock: 80, background: item.caseId === highlighted ? 'var(--background-secondary)' : undefined,
             }}>
               <td style={cell} className="wrap-anywhere font-mono">{item.externalCaseId ?? item.caseId}</td>
+              {isReliability && <>
+                <td style={cell} title={rel ? `${rel.condition}${rel.class ? ` · ${rel.class}` : ''}` : undefined}>
+                  {rel ? <>
+                    <span>{reliabilityConditionLabel(rel.condition, rel.repeat, t)}</span>
+                    {rel.class && (
+                      <span className="block text-[11px] text-foreground-muted">
+                        {reliabilityClassLabel(rel.class, t)}
+                      </span>
+                    )}
+                  </> : '—'}
+                </td>
+                <td style={cell} className="tabular-nums">{rel ? rel.repeat : '—'}</td>
+              </>}
               <td style={{ ...cell, maxWidth: 320 }} title={item.instruction}>{item.instruction ? truncate(item.instruction, 100) : '—'}</td>
               <td style={cell}><HarborExecutionProgress item={item} /></td>
+              {isReliability && (
+                <td style={cell}>
+                  {rel ? <ReliabilityEvidenceBadge condition={rel.condition} evidence={rel.evidence} /> : '—'}
+                </td>
+              )}
               <td style={{ ...cell, fontWeight: 700 }}>{scoreText(scores.overall, localeTag)}</td>
               <td style={cell}>{scoreText(scores.result, localeTag)}</td>
               <td style={cell}>{scoreText(scores.trajectory, localeTag)}</td>
@@ -229,7 +258,7 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
                 <div className="flex items-center justify-center gap-1.5">
                   <CaseDetailsLink id={id} caseId={item.caseId} casePage={casePage}
                     style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)' }} />
-                  {isNativeBenchmarkExperiment(id) && <button type="button" style={action} className="text-foreground-muted hover:text-foreground disabled:opacity-50"
+                  {isNativeBenchmarkExperiment(id) && item.canDelete !== false && !isReliability && <button type="button" style={action} className="text-foreground-muted hover:text-foreground disabled:opacity-50"
                     disabled={operation.busy} onClick={() => removeCase(item.caseId, active)}>
                     {t(active ? 'evaluation.experimentList.stopAndDelete' : 'common.delete')}
                   </button>}

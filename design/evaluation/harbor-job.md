@@ -69,3 +69,12 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 本地题包通过任务元数据声明 SWE-bench Verified 子集时，所有任务必须使用同一标记，并且规范化后的任务 ID 唯一且属于官方集合。数据集 Case 通过 `values.harborAgentTimeouts` 提供题目声明的时限。新实验保存设备上报的 Agent 展示名，取消 Case 时保存最后已知的执行状态。缺少这两项快照的历史记录按已有信息展示。
 
 Harbor 的有限数值 reward 在 0 至 1 之间时折算为百分制。仅两个端点产生通过或未通过结论。客户端在写入待上传目录前清理敏感 Trace 属性，按本次运行重建 xiaoO 会话与 span 关系，并校验 JiuwenSwarm 个人版的遥测来源。企业版使用设备上报的 Agent 身份关联 session 和 request。
+
+## 可靠性评测
+
+可靠性评测沿用 Benchmark 实验链路与 `HarborJob`，每个运行槽位（`数据集用例 × 条件 × 重复序号`）作为一条独立 Case 记录执行与评分。
+
+- **目录与预检**：`GET /v1/projects/{projectId}/evaluation/benchmark/reliability/catalog` 从 Harbor 扩展的 `reliability-catalog` 读取扰动大类、小类与默认重复次数。环境预检 `harbor-prepare` 可携带 `reliability.catalogVersion`，客户端校验扰动目录版本（不一致返回 `DEVICE_HARBOR_RELIABILITY_VERSION_MISMATCH`）、拒绝非挂载 OpenCode（`DEVICE_HARBOR_RELIABILITY_AGENT_UNSUPPORTED`）、检查 `Reliable*` 适配器 Schema、预检 JiuwenSwarm 沙箱模型配置，并向 `check-agent` 传入 `--reliability --catalog-version`。
+- **创建校验与冻结**：创建实验时 `plan.reliability` 接收 `{ classes, conditions? }`，仅允许 Harbor 数据集及受支持目标（挂载 OpenCode `opencode-host.*`、`xiaoo`、`jiuwenswarm` 与 `openjiuwen` 企业版 Agent，否则 `RELIABILITY_AGENT_UNSUPPORTED`），禁止同时选择追加评估器（`RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED`），按目录校验大类与小类（`RELIABILITY_CLASS_INVALID` / `RELIABILITY_CONDITION_INVALID`），校验总槽位数不超过 `EVALUATION_RELIABILITY_MAX_SLOTS`（默认 2000，`RELIABILITY_SLOTS_EXCEEDED`），并通过 `task-budgets` 校验 `timeoutSeconds` 满足所选任务预算（`RELIABILITY_TIMEOUT_TOO_SHORT`，单次运行上限仍保持 `3600` 秒）。
+- **槽位展开、派单与证据**：启动和复测时为每道题按 `normal` 重复 `1..baselineRepeats` 及各所选小类展开槽位（`datasetCaseId:condition:repeat`），同一道题的槽位相邻排列；`HarborJobInput` 携带 `reliability: true`，每个 `HarborTrial` 携带 `{ condition, perturbTools, maxInjections, repeat, catalogVersion }`。官方校验通过 `verify` 接收 `reliabilityEvidence` 并归档 `reliability.zip`（`kind: 'reliability'`）与 `agent.zip`（`kind: 'agent'`）。
+- **报告、筛选、重跑与限制**：`listExperiments` 和报告 `progress.total` 使用展开后的总槽位数；`GET /v1/projects/{projectId}/evaluation/benchmark/experiments/{experimentId}` 支持 `condition` 和 `class` 筛选（非冻结配置项返回 400 `CASE_CONDITION_FILTER_INVALID`），并在读取时计算 `ReliabilitySummary` 返回于 `reliability`。支持单槽位重跑和整场实验复用，禁止删除单个槽位（`409 HARBOR_RELIABILITY_CASE_DELETE_UNSUPPORTED`），可靠性实验不计入普通基线趋势。
