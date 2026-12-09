@@ -54,7 +54,7 @@ jobs:
           set -euo pipefail
           test_status=0
           npm test || test_status=1
-          if ! node --test test/ST/core-e2e.test.mjs; then
+          if ! node --test test/ST/e2e/core-e2e.test.mjs; then
             test_status=1
             node test/support/core-e2e/ci-failure-summary.mjs "$CORE_E2E_ARTIFACTS"
           fi

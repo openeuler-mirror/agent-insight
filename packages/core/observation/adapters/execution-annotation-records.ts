@@ -2,7 +2,7 @@ import { registerTransactions } from '../../foundation/storage/runtime/operation
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
-import type { ExecutionAnnotation, ExecutionAnnotationPatch, ExecutionAnnotationStore } from '../application/execution-annotations';
+import type { ExecutionAnnotation, ExecutionAnnotationPatch, ExecutionAnnotationRecords } from '../interfaces/internal/execution-annotations';
 
 type Scope = Pick<WorkspaceContext, 'projectId'|'workspaceId'|'principalId'>;
 type Single = Scope & { executionId: string };
@@ -35,7 +35,7 @@ const decode = (row: Row): ExecutionAnnotation => ({
   userFeedback: row.feedback_json === null ? undefined : JSON.parse(row.feedback_json),
 });
 
-export function createExecutionAnnotationRecords(db: TransactionRunner<WorkspaceContext>): ExecutionAnnotationStore & { patchIn: typeof patchIn } {
+export function createExecutionAnnotationRecords(db: TransactionRunner<WorkspaceContext>): ExecutionAnnotationRecords {
   const operations = registerTransactions(db, 'workspace', 'observation.annotations');
   const runList = operations.snapshot('list', (storage, context, executionIds: readonly string[]) => storage.query(byIds, { ...context, executionIds }));
   const runPatch = operations.transaction('patch', (storage, context, executionId: string, patch: ExecutionAnnotationPatch) => patchIn(storage, context, executionId, patch));

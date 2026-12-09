@@ -1,20 +1,10 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ApiError } from '../../foundation/common/errors/safe-error';
-import type { AgentDebugRecords, NativeDebugKind, StoredNativeDebugJob } from '../adapters/agent-debug-records';
-
-export interface NativeDebugModel {
-  (context: WorkspaceContext, prompt: string): Promise<{ text: string; modelLabel?: string } | undefined>;
-}
-export interface NativeDebugReporter {
-  (error: unknown, context: WorkspaceContext): ApiError;
-}
-export interface ReadDebugSkill {
-  (context: WorkspaceContext, name: string, version?: number): Promise<{ content: string }>;
-}
+import type { AgentDebugRecords, NativeDebugKind } from '../interfaces/internal/agent-debug-records';
+import type { ExecuteNativeDebugJob, NativeDebugReporter } from '../interfaces/internal/native-debug';
 
 export function createNativeDebugWorker(
   records: AgentDebugRecords, kinds: NativeDebugKind[], reportError: NativeDebugReporter,
-  execute: (context: WorkspaceContext, job: StoredNativeDebugJob) => Promise<unknown>,
+  execute: ExecuteNativeDebugJob,
 ) {
   const leaseMs = 15_000;
   return async (context: WorkspaceContext): Promise<boolean> => {

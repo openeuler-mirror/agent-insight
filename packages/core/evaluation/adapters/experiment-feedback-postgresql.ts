@@ -3,7 +3,7 @@ import type { CallContext, WorkspaceContext } from '../../foundation/common/cont
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { feedbackError } from '../validation/experiment-feedback-input';
-import { type ExperimentFeedbackRepository, type SavedScore, type StoredComment } from '../application/experiment-feedback';
+import type { ExperimentFeedbackRepository, SavedScore, StoredComment } from '../interfaces/internal/experiment-feedback';
 import type { ExperimentCommentScope } from '../interfaces/experiment-feedback-service';
 
 type Scope = { projectId: string; workspaceId: string; ownerId: string; experimentId: string };

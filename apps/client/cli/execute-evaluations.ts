@@ -2,7 +2,7 @@ import { deploymentProjectId } from '../../../packages/core/foundation/common/co
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/native-opencode-evaluation';
+import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/execution/native-opencode-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
 import type { DevicePlatformReport } from '../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';

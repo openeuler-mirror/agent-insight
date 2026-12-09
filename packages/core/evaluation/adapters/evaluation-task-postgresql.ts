@@ -7,7 +7,10 @@ import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { requestError } from '../validation/evaluation-request-input';
-import type { ClaimedEvaluationTask, EvaluationTaskAdmission, EvaluationTaskRecord, EvaluationTaskRecords, EvaluationTaskState } from '../application/evaluation-task-records';
+import type {
+  ClaimedEvaluationTask, EvaluationTaskAdmission, EvaluationTaskRecord, EvaluationTaskTransactionalRecords,
+  EvaluationTaskState,
+} from '../interfaces/internal/evaluation-task-records';
 
 type Project = { projectId: string; workspaceId: string };
 type Owner = Project & { ownerId: string };
@@ -110,12 +113,7 @@ function view(row: Row): EvaluationTaskRecord {
 }
 
 export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceContext>,
-  queueForKind: (kind: string) => WorkQueue = () => 'evaluation-task'): EvaluationTaskRecords & {
-  enqueueIn: typeof enqueueIn;
-  finishIn: typeof finishIn;
-  readIn: typeof readIn;
-  appendView(context: WorkspaceContext, task: ClaimedEvaluationTask, event: unknown, limit: number): Promise<boolean>;
-} {
+  queueForKind: (kind: string) => WorkQueue = () => 'evaluation-task'): EvaluationTaskTransactionalRecords {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.task');
   const replayOperation = storage.snapshot('replay',
     (db, context, op: Pick<EvaluationTaskAdmission, "kind" | "key" | "fingerprint">) =>

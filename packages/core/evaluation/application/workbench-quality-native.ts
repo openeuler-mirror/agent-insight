@@ -4,27 +4,17 @@ import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import { filesDigest, skillFiles, skillName } from '../../optimization/validation/skill-workspace-input';
 import type { SkillFiles } from '../../optimization/interfaces/skill-optimization-service';
-import { qualityContext, type RepairRecord, type StaticRecord, type WorkbenchQualityRecords } from './workbench-quality-records';
+import { qualityContext } from './workbench-quality-records';
+import type { RepairRecord, StaticRecord } from '../interfaces/internal/workbench-quality-records';
 import type {
-  WorkbenchAsset, WorkbenchService, WorkbenchRepairCandidate, WorkbenchRepairPlan, WorkbenchRepairSession,
+  WorkbenchAsset, WorkbenchRepairCandidate, WorkbenchRepairPlan, WorkbenchRepairSession,
   WorkbenchRepairSessionSummary, WorkbenchStaticOverview, WorkbenchStaticRun, WorkbenchTask,
 } from '../interfaces/workbench-evaluation-service';
 import { workbenchError } from '../validation/workbench-evaluation-input';
 import { scanWorkbenchStatic } from './workbench-static-check';
+import type { NativeWorkbenchQualityOptions } from '../interfaces/internal/workbench-quality-native';
 
 export const nativeWorkbenchRepairPrefix = 'wb-native-repair-';
-type CatalogReader = WorkbenchService['getSkillVersion'];
-type SessionReader = WorkbenchService['getSession'];
-
-export interface NativeWorkbenchQualityOptions {
-  records: WorkbenchQualityRecords;
-  getSession: SessionReader;
-  getSkillVersion: CatalogReader;
-  complete(context: WorkspaceContext, prompt: string): Promise<string>;
-  publish(context: CallContext, name: string, files: SkillFiles, operationKey: string): Promise<{ version: number }>;
-  reportError?(error: unknown, context: WorkspaceContext): ApiError;
-  leaseMs?: number;
-}
 
 const digest = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const missing = () => workbenchError('WORKBENCH_QUALITY_NOT_FOUND', 'The workbench evaluation or repair was not found.', 'not-found');

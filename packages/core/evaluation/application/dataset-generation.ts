@@ -1,14 +1,14 @@
 import { setImmediate } from 'node:timers/promises';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
-import type { DatasetGenerationRecords } from '../adapters/dataset-generation-postgresql';
+import type { DatasetGenerationRow } from '../interfaces/internal/dataset-generation-records';
 import type { DatasetGenerationProgress, GenerationWindow, TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../interfaces/dataset-generation-service';
-import type { DatasetDraft, DatasetService } from '../interfaces/dataset-service';
+import type { DatasetDraft } from '../interfaces/dataset-service';
 import { hash, lexicalSteps, normalizeText, signatureSteps, taskType, type Candidate } from './dataset-sampling';
 import { PRODUCTION_POLICY, productionSampleSteps } from './dataset-sampling/production';
 import { prepareDatasetWrite } from './datasets';
 import { requestError } from '../validation/evaluation-request-input';
+import type { DatasetGenerationOptions } from '../interfaces/internal/dataset-generation-options';
 
 const stages = ['queued', 'read', 'dedup', 'stratify', 'sample', 'convert', 'save', 'complete', 'failed'] as const;
 const maxScanned = 5_000;
@@ -17,23 +17,12 @@ const day = 86_400_000;
 const stageCount = 7;
 type Summary = NonNullable<DatasetGenerationProgress['summary']>;
 type Stage = DatasetGenerationProgress['stage'];
-type ReadTraceDetails = (context: WorkspaceContext, query: {
-  cursor: string; limit: number; ownReceiptsOnly: boolean;
-}) => Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
 type Source = {
   traceId: string;
   revision: string;
 } & ({ input: string; output: string; cells: string[] } | {
   exclusion: 'EXECUTION_NOT_SUCCESSFUL' | 'CONTEXT_UNCONFIRMED' | 'MISSING_TEXT' | 'TRUNCATED';
 });
-interface Options {
-  datasets: DatasetService;
-  listTraceDetails: ReadTraceDetails;
-  records: DatasetGenerationRecords;
-  reporter: ErrorReporter;
-  leaseMs: number;
-  now?: () => number;
-}
 
 const text = (...values: unknown[]) => values.find((item): item is string => typeof item === 'string' && !!item.trim());
 
@@ -74,7 +63,7 @@ function source(trace: ObservationTraceDetail, root: NonNullable<ReturnType<type
   return { ...ref, input: normalizeText(input), output: normalizeText(output), cells };
 }
 
-export function createNativeDatasetGeneration({ datasets, listTraceDetails, records, reporter, leaseMs, now = Date.now }: Options):
+export function createNativeDatasetGeneration({ datasets, listTraceDetails, records, reporter, leaseMs, now = Date.now }: DatasetGenerationOptions):
   TraceDatasetGenerationService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   async function* available(context: WorkspaceContext, window: GenerationWindow, renew?: () => Promise<void>) {
     let cursor = '';
@@ -83,7 +72,7 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
     const to = window.to ?? new Date(now()).toISOString();
     while (true) {
       await renew?.();
-      const page = await listTraceDetails(context, { cursor, limit: 25, ownReceiptsOnly: true });
+      const page = await listTraceDetails(context, { cursor, limit: 25, ownReceiptsOnly: true, fullyIndexedOnly: true });
       count += page.items.length;
       if (count > maxScanned) {
         throw requestError('DATASET_GENERATION_TRACE_LIMIT', 'invalid-content', '项目归档 Trace 超出当前生成扫描上限。');
@@ -170,7 +159,7 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
       sampledOutCount: candidates.size - selected.length, exclusions: [...exclusions.values()].sort((a, b) => a.code.localeCompare(b.code)) } };
   }
 
-  function progress(row: Awaited<ReturnType<DatasetGenerationRecords['get']>>): DatasetGenerationProgress {
+  function progress(row: DatasetGenerationRow): DatasetGenerationProgress {
     const config = JSON.parse(row.config_json) as TraceDatasetGenerationConfig;
     const state = row.status === 'published' || row.status === 'failed' ? row.status : 'generating';
     return {
@@ -188,8 +177,8 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
     async options(context, window, filter) {
       const platforms = new Set<string>();
       const agents = new Map<string, { agentKey: string; name: string; traceCount: number }>();
-      for await (const identity of available(context, window)) {
-        const { platform, agentKey, name } = identity;
+      for await (const { trace, platform, agentKey, name } of available(context, window)) {
+        if (trace.status !== 'success') continue;
         platforms.add(platform);
         if (filter !== undefined && filter !== platform) continue;
         const current = agents.get(agentKey) ?? { agentKey, name, traceCount: 0 };

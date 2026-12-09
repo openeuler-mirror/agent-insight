@@ -1,9 +1,9 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { traceStepSample, type ArchivedDebugEvidence } from './agent-debug-evidence';
-import type { WorkflowDelegation } from './workflow-delegation';
+import type { ArchivedDebugEvidence, WorkflowDelegation } from '../interfaces/internal/debug-evidence';
+import { traceStepSample } from './agent-debug-evidence';
 import type { SkillWorkflowDefinition } from '../../optimization/interfaces/skill-optimization-service';
-import type { NativeDebugModel, NativeDebugReporter } from './native-debug-worker';
+import type { NativeDebugModel, NativeDebugReporter } from '../interfaces/internal/native-debug';
 import { generateExecutionMatchPrompt } from './workflow-alignment-prompts';
 
 const invalid = () => diagnosisError('AGENT_DEBUG_ALIGNMENT_RESULT_INVALID', 'upstream-failure',

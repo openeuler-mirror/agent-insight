@@ -13,7 +13,8 @@ import { createWorkbenchWorkspace } from '../../../../../packages/core/optimizat
 import { createSkillGeneratorMock } from '../../../../../packages/core/optimization/adapters/skill-generator-mock';
 import { missing } from '../../../../../packages/core/optimization/validation/skill-workspace-input';
 import { createSkillOptimizationMock } from '../../../../../packages/core/optimization/adapters/skill-optimization-mock';
-import { createSkillOptimizationSessions, type StoredOptimizationSession } from '../../../../../packages/core/optimization/application/skill-optimization-sessions';
+import { createSkillOptimizationSessions } from '../../../../../packages/core/optimization/application/skill-optimization-sessions';
+import type { StoredOptimizationSession } from '../../../../../packages/core/optimization/interfaces/internal/skill-optimization-sessions';
 
 test('the skill library supports upload, versioning, file reads, Flow and archive download', async t => {
   const call = await harness(t);

@@ -1,25 +1,12 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { EvaluatorRegistry } from '../interfaces/evaluation-service';
-import type { ExperimentExecutor } from '../interfaces/experiment-service';
 import type {
-  ExperimentRetryBase, ExperimentRetryOutcome, ExperimentRetryRecords, ExperimentRetryService, ExperimentRetryTarget,
+  ExperimentRetryBase, ExperimentRetryOutcome, ExperimentRetryService, ExperimentRetryTarget,
 } from '../interfaces/experiment-retry-service';
 import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../validation/experiment-input';
 import { managedExperimentResultId } from './experiment-management';
-import { evaluateExperimentCase, getExperimentEvaluators, type ExperimentTrajectoryReader } from './experiments';
-import { validateExperimentWatchEvaluators, type ScoreExperimentWatchCase } from './experiment-watch';
-
-interface Dependencies {
-  records: ExperimentRetryRecords;
-  evaluators: EvaluatorRegistry;
-  runtimes: readonly ExperimentExecutor[];
-  scoreWatchCase?: ScoreExperimentWatchCase;
-  readTrajectory?: ExperimentTrajectoryReader;
-  reporter: ErrorReporter;
-  instanceId: string;
-  leaseMs: number;
-}
+import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
+import { validateExperimentWatchEvaluators } from './experiment-watch';
+import type { ExperimentRetryDependencies } from '../interfaces/internal/experiment-retries';
 
 function select(id: string, target: ExperimentRetryTarget, { state, plan, results }: ExperimentRetryBase) {
   if (state === 'cancelled') {
@@ -52,7 +39,7 @@ function select(id: string, target: ExperimentRetryTarget, { state, plan, result
   return { caseId: pinned.id, refs };
 }
 
-export function createExperimentRetries({ records, evaluators, runtimes, scoreWatchCase, readTrajectory, reporter, instanceId, leaseMs }: Dependencies):
+export function createExperimentRetries({ records, evaluators, runtimes, scoreWatchCase, readTrajectory, reporter, instanceId, leaseMs }: ExperimentRetryDependencies):
   ExperimentRetryService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   const runtimeByKey = new Map(runtimes.map(runtime => [runtime.key + '@' + runtime.version, runtime]));
   return {

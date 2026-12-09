@@ -73,7 +73,10 @@ import { createWorkbenchWorkspace } from '../../../../packages/core/optimization
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
 import { createSkillOptimizationSessions } from '../../../../packages/core/optimization/application/skill-optimization-sessions';
 import { createSkillOptimizationSessionRecords } from '../../../../packages/core/optimization/adapters/skill-optimization-session-records';
-import { createEnterpriseSkillSync, requireEnterpriseSyncLease, type EnterpriseSyncJournal } from '../../../../packages/core/optimization/application/enterprise-skill-sync';
+import {
+  createEnterpriseSkillSync, requireEnterpriseSyncLease,
+} from '../../../../packages/core/optimization/application/enterprise-skill-sync';
+import type { EnterpriseSyncJournal } from '../../../../packages/core/optimization/interfaces/internal/enterprise-skill-source';
 import { createEnterpriseSkillHttp } from '../../../../packages/core/optimization/adapters/enterprise-skill-http';
 import { createGrayscaleTasks } from '../../../../packages/core/evaluation/application/grayscale-tasks';
 import { createGrayscaleTaskRecords } from '../../../../packages/core/evaluation/adapters/grayscale-tasks-postgresql';
@@ -247,7 +250,7 @@ import { createPlatformStorage } from '../../../../packages/core/foundation/stor
 import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
 import type { WorkQueue } from '../../../../packages/core/foundation/storage/runtime/work-notifications';
 import { DEFAULT_PROJECT_ID } from '../../../../packages/core/foundation/common/context/deployment-project';
-import type { EvaluationTaskAdmission } from '../../../../packages/core/evaluation/application/evaluation-task-records';
+import type { EvaluationTaskAdmission } from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
 
 const config = databaseConfig();
 const projectId = DEFAULT_PROJECT_ID;

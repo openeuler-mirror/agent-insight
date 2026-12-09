@@ -1,7 +1,7 @@
 import type {
   ExecutionRecoveryAction, ExecutionRecoveryResult, ExecutionReliabilityAnchor, ExecutionReliabilityMarker,
 } from '../interfaces/execution-archive-service';
-import type { RasEventWithPayload } from './ras-events';
+import type { RasEventWithPayload } from '../interfaces/internal/ras-events';
 import { text } from './indexed-observation';
 
 function record(value: unknown): Record<string, unknown> {

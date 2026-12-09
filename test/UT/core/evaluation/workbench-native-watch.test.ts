@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
 import { createNativeWorkbench, matchWorkbenchTrace } from '../../../../packages/core/evaluation/application/workbench-native';
-import type { NativeWorkbenchExperiment } from '../../../../packages/core/evaluation/application/workbench-native-records';
+import type { NativeWorkbenchExperiment } from '../../../../packages/core/evaluation/interfaces/internal/workbench-native-records';
 const asset = { name: 'order-skill', version: 2 };
 const reference = { id: 'order', input: 'Where is order 9?', expectedOutput: 'Shipped' };
 const traceId = 'a'.repeat(32);

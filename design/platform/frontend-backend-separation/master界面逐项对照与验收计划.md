@@ -710,7 +710,7 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 | M20 · 触发评测 Skill 切换和阶段 | 旧 `trigger/[skillName]/page.tsx:733–777,1022–1125` → 新 [TriggerEvaluation](../../../apps/web/src/components/evaluation/TriggerEvaluation.tsx) | Chrome 使用受控 REST 检查跨页选择 Skill、切换后更新版本和 URL、配置执行结果展开状态、历史打开对应结果和保留草稿。旧配置弹窗和部分执行指标仍有差异。 |
 | M19 · 灰度任务历史和深链 | 新 [GrayscaleEvaluation](../../../apps/web/src/components/evaluation/GrayscaleEvaluation.tsx) | 对照旧历史边栏，Chrome 验证抽屉、取消保留草稿、选择旧任务、浏览器返回、Trace 返回、历史失败重试和分侧响应。源服务在单批结束后提交运行结果，暂无历史删除。 |
 
-在独立 PostgreSQL 和 ClickHouse 上运行 [平台配置多实例系统测试](../../../test/ST/platform-settings-multi-instance.test.mjs)。保存后另一实例从设备心跳返回同一快照，实际客户端同步命令写入 `opencode.json` 后服务返回 `written`，测试提交加载回执后返回 `ras_loaded`。同时验证重复回执不回退和过期修订拒绝写入。浏览器状态使用受控设备响应。设备 IP、托管进程和恢复状态仍需与可用的设备数据契约对齐。
+在独立 PostgreSQL 和 ClickHouse 上运行 [平台配置多实例系统测试](../../../test/ST/foundation/settings/platform-settings-multi-instance.test.mjs)。保存后另一实例从设备心跳返回同一快照，实际客户端同步命令写入 `opencode.json` 后服务返回 `written`，测试提交加载回执后返回 `ras_loaded`。同时验证重复回执不回退和过期修订拒绝写入。浏览器状态使用受控设备响应。设备 IP、托管进程和恢复状态仍需与可用的设备数据契约对齐。
 
 ### 2026-12-03 · 工作台顶部 Skill 选择与诊断引用时间
 
@@ -836,7 +836,7 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 对照固定 master 的 `src/app/(main)/skill-history/page.tsx:57–75,88–202`，新版 [SkillHistory](../../../apps/web/src/components/optimization/SkillHistory.tsx) 沿用旧表头、状态、任务 ID 优先、浏览器时间格式和空态，列表固定时间倒序，首批最多 200 条。页头复用观测 REST 的 Skill 统计，分页不重复调用统计。统计失败时可继续浏览已返回的列表，页头仅在取得总数后显示数字。
 
-双版 Chrome 使用相同三条执行，新版初始构建误将当页两条显示为总数。修复后跨页读回同一总数，并验证相同任务 ID 的两条执行各自定位、无数据和无权限、统计错误、指定执行直达及中英文列名。在独立 PostgreSQL、ClickHouse 中，以 [Skill 多实例系统测试](../../../test/ST/skill-catalog-multi-instance.test.mjs) 的服务和导入流程验证四条真实入库 Trace，三条匹配 Skill 的记录在三个实例之间通过游标完整读回，汇总返回 3。系统测试同时使用真实 OpenCode v2.0.32 和本机模型响应夹具。
+双版 Chrome 使用相同三条执行，新版初始构建误将当页两条显示为总数。修复后跨页读回同一总数，并验证相同任务 ID 的两条执行各自定位、无数据和无权限、统计错误、指定执行直达及中英文列名。在独立 PostgreSQL、ClickHouse 中，以 [Skill 多实例系统测试](../../../test/ST/optimization/skill-catalog-multi-instance.test.mjs) 的服务和导入流程验证四条真实入库 Trace，三条匹配 Skill 的记录在三个实例之间通过游标完整读回，汇总返回 3。系统测试同时使用真实 OpenCode v2.0.32 和本机模型响应夹具。
 
 最终生产预览 Chrome 另核对浏览器时间格式、带前后空格的历史深链归一、空白名称不查询全局统计，以及实际 REST 返回空列表时页头显示 0。
 
@@ -1303,7 +1303,7 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 ### 2026-12-04 · 诊断运行中的 Trace 检查证据
 
 - M29–M30 对照 `3aedcc9ad` 的 `progress-observer.ts:65–92` 中「静态证据已获取」的阶段。[诊断 Core](../../../packages/core/diagnosis/application/native-agent-debug.ts)先用冻结的 Trace 输入执行现有步骤检查，再调用现有模型。进度记录使用已检查的步骤和已有错误标记，并按实际模块归组。报告复用该批检查。沿用诊断作业状态、租约、现有 JSON 结果和 REST 进度字段，失败、取消和归档都保留已写入的检查。此阶段是已记录的 Trace 证据，旧工具事件、逐模块模型分析和诊断到优化计划的交接继续跟踪。
-- [系统测试](../../../test/ST/agent-debug-native.test.mjs)在模型响应挂起时从两个真实 REST 实例读回同一批模块事件，覆盖报告完成、模型失败以及跨实例取消。修复前两实例只有等待、运行状态。Chrome 在隔离 PostgreSQL、ClickHouse 和双实例环境读取运行中的模块证据，刷新后仍可见。模型随后返回报告，支持从证据定位 Span 并打开对应 Skill 版本候选。隔离流程使用实际 OpenCode 与本机模型夹具。接口类型检查及 568 项单测通过，1 项打包用例跳过。43954 预览 API 更新，43953 浏览器复验已保存的三模块、13 步及旧归档回链。
+- [系统测试](../../../test/ST/diagnosis/agent-debug-native.test.mjs)在模型响应挂起时从两个真实 REST 实例读回同一批模块事件，覆盖报告完成、模型失败以及跨实例取消。修复前两实例只有等待、运行状态。Chrome 在隔离 PostgreSQL、ClickHouse 和双实例环境读取运行中的模块证据，刷新后仍可见。模型随后返回报告，支持从证据定位 Span 并打开对应 Skill 版本候选。隔离流程使用实际 OpenCode 与本机模型夹具。接口类型检查及 568 项单测通过，1 项打包用例跳过。43954 预览 API 更新，43953 浏览器复验已保存的三模块、13 步及旧归档回链。
 
 ### 2026-12-04 · 流程对齐的用例读回与失败反馈
 
@@ -1436,9 +1436,9 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 | 原版路由盘点 | `git ls-tree -r --name-only 3aedcc9ad23453e53fb43d6d1b96f902528199c6 src/app` | 每个 `page.tsx` 恰好一条 M 记录，私有目录单列，回调单列。用旧侧栏、页签、相邻页面及文档核对入口。 |
 | 新版路由与路径 | `rg --files apps/web/src/app`，筛出 `page.tsx` | M 表有效映射和 N 表合计覆盖当前新版全部 56 个页面文件。能点到相关组件和新契约。 |
 | 代码和契约 | `npm test`、`npm run check:types`、`npm --prefix apps/web run build` | 测试/类型/生产构建结果。记录真实失败或环境限制。 |
-| 观测集成 | `node --import tsx --test test/ST/observation-multi-instance.test.mjs test/ST/observation-indexed-no-mock.test.mjs` | 真写入及读回、主子 Trace、跨实例、筛选/权限。浏览器仍需核对用户看到的页面。 |
-| 实验和评测集 | `node --import tsx --test test/ST/experiment-multi-instance.test.mjs test/ST/ordinary-experiment-watch.test.mjs test/ST/dataset-multi-instance.test.mjs` | 真实 Trace 评分、监听和数据集版本。给实验测试配置 `EXPERIMENT_TEST_OPENCODE_BINARY` 并检查被跳过项，再记录真实 OpenCode 执行。Benchmark 用单独的 [benchmark-native](../../../test/ST/benchmark-native.test.mjs)，实际部署额外核对设备和镜像。 |
-| 诊断、Skill 和账号 | [诊断](../../../test/ST/agent-debug-native.test.mjs)、[故障](../../../test/ST/fault-lifecycle-native.test.mjs)、[Skill 目录](../../../test/ST/skill-catalog-multi-instance.test.mjs)、[工作台](../../../test/ST/workbench-repair-native.test.mjs)、[本地账号](../../../test/ST/platform-local-accounts.test.mjs)、[外部登录](../../../test/ST/platform-external-identity.test.mjs) | 按对应模块选择真实用例，记录角色、请求目标和可回读的结果。 |
+| 观测集成 | `node --import tsx --test test/ST/observation/observation-multi-instance.test.mjs test/ST/observation/observation-indexed-no-mock.test.mjs` | 真写入及读回、主子 Trace、跨实例、筛选/权限。浏览器仍需核对用户看到的页面。 |
+| 实验和评测集 | `node --import tsx --test test/ST/evaluation/experiment-multi-instance.test.mjs test/ST/evaluation/ordinary-experiment-watch.test.mjs test/ST/evaluation/dataset-multi-instance.test.mjs` | 真实 Trace 评分、监听和数据集版本。给实验测试配置 `EXPERIMENT_TEST_OPENCODE_BINARY` 并检查被跳过项，再记录真实 OpenCode 执行。Benchmark 用单独的 [benchmark-native](../../../test/ST/evaluation/benchmark-native.test.mjs)，实际部署额外核对设备和镜像。 |
+| 诊断、Skill 和账号 | [诊断](../../../test/ST/diagnosis/agent-debug-native.test.mjs)、[故障](../../../test/ST/foundation/fault-injection/fault-lifecycle-native.test.mjs)、[Skill 目录](../../../test/ST/optimization/skill-catalog-multi-instance.test.mjs)、[工作台](../../../test/ST/optimization/workbench-repair-native.test.mjs)、[本地账号](../../../test/ST/project-auth/platform-local-accounts.test.mjs)、[外部登录](../../../test/ST/project-auth/platform-external-identity.test.mjs) | 按对应模块选择真实用例，记录角色、请求目标和可回读的结果。 |
 
 ### 每项结果记录
 
@@ -1507,12 +1507,12 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 
 - 以隔离 PostgreSQL、ClickHouse 和两套 REST 运行 `experiment-multi-instance.test.mjs`，19 项通过。用例先返回失败，再用同一个请求键在两实例提交重试，读回结果分 0、轨迹分 67。实际 OpenCode v2.1.4 通过设备 WebSocket 接收完整任务，父 Agent 触发子 Agent 读取本地文件，同一 Trace 归档父子 Span。重复投递只确认已保存结果，未再次调用模型或工具。套件复验断线补发、两实例重启恢复和灰度对比。
 - `agent-debug-native.test.mjs` 验证模型响应暂缓时，两实例可读到相同的已记录 Trace 检查进度，归档保持相同报告和 Span 证据。检验了完成、取消和失败后证据保留，以及独立 Skills 步骤核验的总结及建议。
-- [Skill 跨实例系统测试](../../../test/ST/skill-catalog-multi-instance.test.mjs)补齐同一条路径的断言。诊断关联实际执行的 Skill v2，选择一项发现，生成的同一个候选随后在实际 OpenCode 中与基线分别执行同一固定用例。跨实例读取基线 0 分、候选 100 分及原诊断编号。模型使用本机固定响应。当前候选流程已验证，旧版工作台的计划审阅和工具过程仍见 M29–M30 的待评审方案。43953 和 43954 在系统测试后保持可访问。
+- [Skill 跨实例系统测试](../../../test/ST/optimization/skill-catalog-multi-instance.test.mjs)补齐同一条路径的断言。诊断关联实际执行的 Skill v2，选择一项发现，生成的同一个候选随后在实际 OpenCode 中与基线分别执行同一固定用例。跨实例读取基线 0 分、候选 100 分及原诊断编号。模型使用本机固定响应。当前候选流程已验证，旧版工作台的计划审阅和工具过程仍见 M29–M30 的待评审方案。43953 和 43954 在系统测试后保持可访问。
 
 ### M27、M30 · 优化报告的复测状态
 
 - 对照固定 master 的 `SkillWorkbenchShell.tsx:622–637` 和 `OptimizationRecordsPanel.tsx:240–246`，恢复点击后的复测提示及结果更新。候选的同步复测按租约、异步复测按任务状态投影为现有 REST 的「复测中」。报告打开时自动读回活跃候选，临时失败后继续读取，完成、失去访问权限或收起报告即停止。发布版本元数据单独读取。沿用现有复测入口及持久化结构。[优化报告](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx)
-- 在双实例系统测试中暂缓同一诊断候选的实际 OpenCode 模型响应。修复前两实例均读到「待复测」，修复后均读到「复测中」，完成后读回基线 0 分、候选 100 分。中英文浏览器受控响应覆盖自动刷新、新分数、503 恢复、权限撤销和收起后停止读取。572 项单测通过，1 项打包用例跳过。Web 和 Core/REST 类型检查及生产构建通过。43953 更新至 `pE66eqK8fVHM5Kf2Gv25Z`，60 条路由一致，账号登录、已有诊断归档、Skill 和工作台数据均从预览读回。[跨实例系统测试](../../../test/ST/skill-catalog-multi-instance.test.mjs)
+- 在双实例系统测试中暂缓同一诊断候选的实际 OpenCode 模型响应。修复前两实例均读到「待复测」，修复后均读到「复测中」，完成后读回基线 0 分、候选 100 分。中英文浏览器受控响应覆盖自动刷新、新分数、503 恢复、权限撤销和收起后停止读取。572 项单测通过，1 项打包用例跳过。Web 和 Core/REST 类型检查及生产构建通过。43953 更新至 `pE66eqK8fVHM5Kf2Gv25Z`，60 条路由一致，账号登录、已有诊断归档、Skill 和工作台数据均从预览读回。[跨实例系统测试](../../../test/ST/optimization/skill-catalog-multi-instance.test.mjs)
 
 ### M29–M30 · 诊断模块的新进展提示
 
@@ -1522,35 +1522,35 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 ### N06.1 · 流程语义对齐与归因证据
 
 - 对照固定 master 的 `flow-parse-prompt.ts`、`flow-parser.ts:1237–1514` 与 `alignment-attribution.ts:220–335`。复用原版的 Skill 流程提取与语义匹配提示词，以及匹配、部分匹配和过渡步骤的分数口径。用现有工作区模型和当次执行记录的 Skill 版本，从已归档 Span 生成可核验的步骤映射。响应沿用现有 `analyze-match` 的 `match` 和 `attribution`，在诊断 Core 现有记录上保存。未配置模型时沿用标题比对。当前实际步骤来自已索引的 Span，子 Skill 委派分段、图形细节与将归因写入优化点仍待对齐。[流程对齐实现](../../../packages/core/diagnosis/application/workflow-alignment.ts)
-- 隔离 PostgreSQL、ClickHouse 及双实例用本机固定模型响应复现只按标题比对，随后验证不同名称的步骤绑定到实际 Span、可选步骤不计缺失、覆盖率按实际映射计算为 0.25、外部故障和 Skill 改进分类。模型引用陌生执行编号时拒绝并保留上一份对齐，归因输出无效时仍读回本次已完成的对齐。套件也运行实际 OpenCode 基线及候选。中文浏览器提交复验局部 Trace 与归因不可用提示，英文浏览器读取校验错误提示。575 项单测通过，1 项打包用例跳过。43954 通过既有诊断归档和 Skill 数据复验，43953 更新至 `u5XoXkY_L0DhChiCeTVAc`，生产路由清单 60 项一致。[双实例系统测试](../../../test/ST/agent-debug-native.test.mjs)
+- 隔离 PostgreSQL、ClickHouse 及双实例用本机固定模型响应复现只按标题比对，随后验证不同名称的步骤绑定到实际 Span、可选步骤不计缺失、覆盖率按实际映射计算为 0.25、外部故障和 Skill 改进分类。模型引用陌生执行编号时拒绝并保留上一份对齐，归因输出无效时仍读回本次已完成的对齐。套件也运行实际 OpenCode 基线及候选。中文浏览器提交复验局部 Trace 与归因不可用提示，英文浏览器读取校验错误提示。575 项单测通过，1 项打包用例跳过。43954 通过既有诊断归档和 Skill 数据复验，43953 更新至 `u5XoXkY_L0DhChiCeTVAc`，生产路由清单 60 项一致。[双实例系统测试](../../../test/ST/diagnosis/agent-debug-native.test.mjs)
 
 ### N06.1 · 父子执行的委派与独立对齐
 
 - 对照固定 master 的 `flow-parser.ts:1111–1193,1237–1411,1526–1667`。按新版归档的 Span 父子链和观测执行编号分组，将一个已发生的委派交给主流程匹配。时间重叠的主流程步骤仍由主流程评估。子 Agent 内部步骤及嵌套委派保留各自证据和 Skill 引用。覆盖率按主流程的一次委派计数，避免随子 Agent 内部 Span 数增长而改变。这和 master 把子步骤展开计数的覆盖率口径有差异。单独打开子执行时使用该子 Agent 的已记录版本，或父调用中唯一带版本的 Skill 引用。[委派投影](../../../packages/core/diagnosis/application/workflow-delegation.ts)
-- 隔离 PostgreSQL、ClickHouse 使用含嵌套子 Agent 和并行主步骤的 OTLP 归档。修复前无法按主流程委派记录读回，修复后双实例读到同一份映射。主流程 0.75 分，改进建议仅对应主 Agent 的并行动作。子执行按 v1 独立对齐，保留更深层委派。模型使用本机固定响应。系统套件也执行真实 OpenCode 的基线和候选。委派这组断言使用受控 OTLP 归档。沿用现有 REST 的对齐结果，普通读取和标题比对也保留对应边界。图形细节、直接加载后缺少树证据的 Skill 区间，以及写回优化点继续跟踪。[双实例系统测试](../../../test/ST/agent-debug-native.test.mjs)
+- 隔离 PostgreSQL、ClickHouse 使用含嵌套子 Agent 和并行主步骤的 OTLP 归档。修复前无法按主流程委派记录读回，修复后双实例读到同一份映射。主流程 0.75 分，改进建议仅对应主 Agent 的并行动作。子执行按 v1 独立对齐，保留更深层委派。模型使用本机固定响应。系统套件也执行真实 OpenCode 的基线和候选。委派这组断言使用受控 OTLP 归档。沿用现有 REST 的对齐结果，普通读取和标题比对也保留对应边界。图形细节、直接加载后缺少树证据的 Skill 区间，以及写回优化点继续跟踪。[双实例系统测试](../../../test/ST/diagnosis/agent-debug-native.test.mjs)
 - 575 项单测通过，1 项打包用例跳过，Core/REST 类型检查通过。43954 更新后以原账号读回已有诊断归档和 Skill 运行；43953 继续使用构建 `u5XoXkY_L0DhChiCeTVAc` 的用例对齐结果页。
 
 ### M28 · 预期执行链路的解析和重新解析
 
 - 对照固定 master 的 `SkillCatalogV2.tsx:1461–1494`、`parse-flow/route.ts:30–72` 和 `flow-parser.ts:240–560`。保留原版的折叠入口和 React Flow 图形。复用原版提示词与静态图生成逻辑，用现有配置模型解析所选 `SKILL.md`，保存步骤、条件分支、可选步骤和循环。点击重新解析会实际请求模型。解析期间可读取旧结果，成功保存前核对版本摘要和前次读取状态。未配置模型时仍使用编号步骤。诊断的期望流程复用提取器，诊断与目录各自保存结果。[Skill 流程提取](../../../packages/core/optimization/application/skill-model-flow.ts)
-- 双实例复现无编号说明无法解析，修复后验证正文提取、已归档流程、并发重新解析、迟到响应、非法分支引用和原结果保留。Skill 目录系统测试覆盖未配置模型的编号步骤和实际 OpenCode 候选复测。浏览器核对默认折叠入口和受控流程的三个图节点及缩放控件。抽屉提交受浏览器控制超时影响，按真实 REST 系统测试验收提交和保存。575 项单测通过，1 项打包用例跳过。Core/REST 类型检查和生产构建通过，43953 更新至 `RnvDwD1owahxujEbk5ZLM`，43954 同步更新并读回原有数据。[双实例系统测试](../../../test/ST/agent-debug-native.test.mjs)
+- 双实例复现无编号说明无法解析，修复后验证正文提取、已归档流程、并发重新解析、迟到响应、非法分支引用和原结果保留。Skill 目录系统测试覆盖未配置模型的编号步骤和实际 OpenCode 候选复测。浏览器核对默认折叠入口和受控流程的三个图节点及缩放控件。抽屉提交受浏览器控制超时影响，按真实 REST 系统测试验收提交和保存。575 项单测通过，1 项打包用例跳过。Core/REST 类型检查和生产构建通过，43953 更新至 `RnvDwD1owahxujEbk5ZLM`，43954 同步更新并读回原有数据。[双实例系统测试](../../../test/ST/diagnosis/agent-debug-native.test.mjs)
 
 ### M23–M24、M30 · 草稿的文件保留和结构检查
 
 - 对照固定 master 的 `skill-opt-bridge.ts:348–418` 和 `OptimizationConversation.tsx:739–740`。模型省略原有文件时，[优化 Core](../../../packages/core/optimization/application/skill-draft-verification.ts)补回原始内容并检查候选目录，核对文件引用及高风险静态发现。工作台在本轮回复下显示还原和结构检查结果，跨实例刷新后可读。诊断生成的候选在优化报告显示同样的检查结果。行为复测记录在报告的现有复测区域。
-- [双实例系统测试](../../../test/ST/skill-catalog-multi-instance.test.mjs)先复现遗漏引用文件从草稿消失。修复后确认参考文件内容保留、缺失引用正确提示、会话及候选读回，实跑 OpenCode 基线和候选复测得分 0 和 100，模型使用本机固定响应。中英文浏览器用受控响应复验本轮回复、保存后不重复显示、历史位于输入框上方和诊断候选报告。575 项单测通过，1 项打包用例跳过，Web 和 Core/REST 类型检查通过。43953 更新至 `LhZ9fpBeN-t5_g0e0Xuka`，60 项生产路由一致。账号登录后从 43953 读回既有诊断归档及 Skill 数据，并检查旧通用评测地址回到工作台、轨迹和灰度深链仍可达。master 的计划审阅和 OpenCode 优化过程中逐条回执继续跟踪 M29–M30。
+- [双实例系统测试](../../../test/ST/optimization/skill-catalog-multi-instance.test.mjs)先复现遗漏引用文件从草稿消失。修复后确认参考文件内容保留、缺失引用正确提示、会话及候选读回，实跑 OpenCode 基线和候选复测得分 0 和 100，模型使用本机固定响应。中英文浏览器用受控响应复验本轮回复、保存后不重复显示、历史位于输入框上方和诊断候选报告。575 项单测通过，1 项打包用例跳过，Web 和 Core/REST 类型检查通过。43953 更新至 `LhZ9fpBeN-t5_g0e0Xuka`，60 项生产路由一致。账号登录后从 43953 读回既有诊断归档及 Skill 数据，并检查旧通用评测地址回到工作台、轨迹和灰度深链仍可达。master 的计划审阅和 OpenCode 优化过程中逐条回执继续跟踪 M29–M30。
 
 ### N06.1 · 用例详情的失败提示与无 Trace 状态
 
 - 固定 master 的 `ExecutionRecordsTable.tsx:324–343` 从评测行打开实验 Case 详情，`ExperimentCaseDetail.tsx:739–751` 在输入和输出之前显示失败原因，版式来自 `BenchmarkFailureNotice.tsx:54–75`。[新版 Case 详情](../../../apps/web/src/components/evaluation/ExperimentCaseDetail.tsx)沿用提示位置、错误色和结构。轨迹评测从现有 Case REST 读已保存的原因、错误码和编号。普通实验复用报告中的作业故障编号，说明来源为实验。当用例当前从运行中变为失败时，继续读回该故障编号。未生成 Trace 的失败用例仍可读，须核实已纳入实验且与固定评测集条目一致。
-- [双实例系统测试](../../../test/ST/experiment-multi-instance.test.mjs)先复现已保存原因在 Case REST 消失，修复后验证两实例读回相同诊断、重试成功后清除失败，并实际运行 OpenCode 的正常、失败、取消及恢复。19 项通过。用例读取单测先复现缺 Trace 时误判为未纳入实验，中英文浏览器用受控 REST 复验失败提示在证据之前、无 Trace、从运行变失败、已完成及未纳入实验。576 项单测通过，1 项打包用例跳过，Web/Core 类型检查和生产构建通过。43953 更新至 `20mF81bG5-2amkMl8K1IB`，60 项生产路由一致，原账号读回既有诊断、Skill 和已完成实验用例。失败样本来自隔离系统测试及浏览器夹具。
+- [双实例系统测试](../../../test/ST/evaluation/experiment-multi-instance.test.mjs)先复现已保存原因在 Case REST 消失，修复后验证两实例读回相同诊断、重试成功后清除失败，并实际运行 OpenCode 的正常、失败、取消及恢复。19 项通过。用例读取单测先复现缺 Trace 时误判为未纳入实验，中英文浏览器用受控 REST 复验失败提示在证据之前、无 Trace、从运行变失败、已完成及未纳入实验。576 项单测通过，1 项打包用例跳过，Web/Core 类型检查和生产构建通过。43953 更新至 `20mF81bG5-2amkMl8K1IB`，60 项生产路由一致，原账号读回既有诊断、Skill 和已完成实验用例。失败样本来自隔离系统测试及浏览器夹具。
 - 复核流程对齐对应关系。固定 master 的 `skill-eval/page.tsx:1357–1389` 在后台完成对齐，`4331–4393` 展示汇总分，单条评测结果从行内进入实验 Case。新版的手动「流程对齐分析」区和 Mermaid 源码展示仍是界面差异。这里没有对应的 master 图形子界面。归因写入优化点、诊断后的计划审阅与优化工具回执继续按 N06.1、M29–M30 跟踪。
 
 ### M30 · 诊断报告的阶段时间和权限状态
 
 - 对照固定 master 的 `DiagnosisRunPanel.tsx:30–81`、`AgentDebugCard.tsx:480–551` 和 `safe-uuid.ts`，在 [Case 诊断报告](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx)复用「诊断任务概况」。等待时间按已保存的任务入队时间计算，最近真实进展来自后台各阶段的状态更新时间，最近成功读取状态由浏览器单独记录。后台仅为实际执行的阶段记录时间。旧报告缺少时刻时仍可读原状态。
 - 轮询短暂失败时保留本轮已收到的阶段证据。报告读取返回 401、403 或 404 时清除页面中的报告和输入快照，另一任务的响应也不会覆盖当前报告。迁入 master 的 HTTP 兼容 UUID，用于重新诊断、诊断与独立 Skills 核验的提交。重试复用原提交编号。
-- 用例任务单测先复现阶段记录无时间。[双实例 Benchmark 系统测试](../../../test/ST/benchmark-native.test.mjs)使用已注册设备和本地评分夹具，验证后台报告的入队时间、各阶段持久化时间及跨实例一致。中英文浏览器用受控响应复验等待时间、真实进展、最近读取、模拟普通 HTTP 缺少 `crypto.randomUUID` 时重试键复用、503 保留与 403 清除。577 项单测通过，1 项打包用例跳过，Web/Core 类型与生产构建通过。
+- 用例任务单测先复现阶段记录无时间。[双实例 Benchmark 系统测试](../../../test/ST/evaluation/benchmark-native.test.mjs)使用已注册设备和本地评分夹具，验证后台报告的入队时间、各阶段持久化时间及跨实例一致。中英文浏览器用受控响应复验等待时间、真实进展、最近读取、模拟普通 HTTP 缺少 `crypto.randomUUID` 时重试键复用、503 保留与 403 清除。577 项单测通过，1 项打包用例跳过，Web/Core 类型与生产构建通过。
 - 宿主磁盘耗尽引发 Docker 停机。恢复本地运行中的预览数据卷后，按已有部署记录核对 PostgreSQL 和 ClickHouse 的数据库及 Docker 实际端口，43954 通过既有归档及 Skill 运行读回。43953 更新至 `sqtouYYq-GyXjZcuav2tI`，60 项生产路由一致，账号登录和已有数据读回通过。实际模型维度的中间产物、诊断到计划交接和 OpenCode 优化回执继续按 M29–M30 跟踪。
 
 ### M29–M30 · 模块进展的证据回链与归档前的分析

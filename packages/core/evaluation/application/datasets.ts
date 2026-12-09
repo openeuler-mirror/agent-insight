@@ -2,36 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { BenchmarkFaultMode } from '../interfaces/benchmark-service';
 import type {
-  DatasetCase, DatasetDocument, DatasetDraftService, DatasetDraftSnapshot, DatasetField, DatasetFieldType, DatasetService, DatasetSummary, DatasetValue, DatasetVersion,
+  DatasetCase, DatasetDocument, DatasetDraftService, DatasetField, DatasetFieldType, DatasetService,
+  DatasetValue,
 } from '../interfaces/dataset-service';
 import { datasetError, maxDatasetBytes, validateDatasetMetadata } from '../validation/dataset-input';
 import { conversationTurns } from '../validation/dataset-jsonl';
-
-export interface DatasetWrite {
-  id: string;
-  digest: string;
-  document: DatasetDocument;
-  timestamp: string;
-  operationKey: string;
-}
-
-export interface DatasetPersistence {
-  list(context: WorkspaceContext, cursor: string, limit: number): Promise<readonly DatasetSummary[]>;
-  get(context: WorkspaceContext, id: string, revision?: string): Promise<DatasetVersion | undefined>;
-  create(context: WorkspaceContext, input: DatasetWrite): Promise<DatasetVersion>;
-  replace(context: WorkspaceContext, input: DatasetWrite & { expectedRevision: string; generatedMetadata?: true }): Promise<DatasetVersion>;
-  remove(context: WorkspaceContext, id: string): Promise<boolean>;
-  drafts?: {
-    get(context: WorkspaceContext, id: string): Promise<DatasetDraftSnapshot | null>;
-    save(context: WorkspaceContext, draft: DatasetWrite, baseRevision: string, expectedDraft: string): Promise<DatasetDraftSnapshot>;
-    discard(context: WorkspaceContext, id: string, expectedDraft: string): Promise<void>;
-    publish(context: WorkspaceContext, id: string, expectedDraft: string, key: string): Promise<DatasetVersion>;
-  };
-}
-
-interface DatasetServiceOptions {
-  listFaultModes?(context: WorkspaceContext): Promise<readonly BenchmarkFaultMode[] | undefined>;
-}
+import type { DatasetServiceOptions, DatasetWrite, DatasetPersistence } from '../interfaces/internal/dataset-persistence';
 
 const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const fieldTypes = new Set<DatasetFieldType>(['text', 'number', 'boolean', 'json']);

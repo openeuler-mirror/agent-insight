@@ -3,7 +3,8 @@ import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/trans
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
-import { frameworkDigest, type FrameworkIntakeLedger, type FrameworkSessionState } from '../application/stored-framework-intake';
+import { frameworkDigest } from '../application/stored-framework-intake';
+import type { FrameworkIntakeLedger, FrameworkSessionState } from '../interfaces/internal/framework-intake';
 import type { FrameworkContextItem } from '../interfaces/observation-framework-service';
 
 type SessionKey = Pick<WorkspaceContext,'projectId'|'workspaceId'|'principalId'> & { id: string };

@@ -1,18 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { SettingDocument } from '../../foundation/settings/setting-service';
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { DiagnosisConversation, DiagnosisQuestion, DiagnosisSession, ScopedDiagnosisService } from '../interfaces/diagnosis-service';
+import type { TraceConversationOptions, TraceConversationState, TraceSessionRegistration } from '../interfaces/internal/trace-conversation';
 import { diagnosisError } from '../validation/diagnosis-input';
 import { diagnosisHistorySummaryLimit, summarizeDiagnosisSession } from './conversation-summary';
-
-type Turn = { fingerprint: string; token?: string; expiresAt?: number; answer?: string };
-type SessionRegistration = { readonly session: DiagnosisSession; readonly request: string };
-export type TraceConversationState = Omit<DiagnosisConversation, 'sessions'> & {
-  turns: Record<string, Turn>;
-  registered?: readonly SessionRegistration[];
-};
 
 export function emptyTraceConversation(): TraceConversationState {
   return { session: null, messages: [], turns: {} };
@@ -50,12 +43,7 @@ function executionPrompt(trace: ObservationTraceDetail, question: DiagnosisQuest
   ].join('\n');
 }
 
-export function createTraceConversation(options: {
-  matchesExecutionId(id: string): boolean;
-  readExecution(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail | undefined>;
-  journal(id: string, sessionId?: string): SettingDocument<TraceConversationState>;
-  complete(context: WorkspaceContext, prompt: string): Promise<{ text: string } | undefined>;
-}): Pick<ScopedDiagnosisService, 'matchesExecutionId' | 'getConversation' | 'ensureSession' | 'createSession' | 'ask'> {
+export function createTraceConversation(options: TraceConversationOptions): Pick<ScopedDiagnosisService, 'matchesExecutionId' | 'getConversation' | 'ensureSession' | 'createSession' | 'ask'> {
   async function readTrace(context: WorkspaceContext, id: string) {
     const trace = await options.readExecution(context, id);
     if (!trace) throw diagnosisError('DIAGNOSIS_EXECUTION_NOT_FOUND', 'not-found', 'The recorded execution was not found.');
@@ -66,7 +54,7 @@ export function createTraceConversation(options: {
     return { id: 'diag-session-' + randomUUID(), executionId, createdAt, updatedAt: createdAt };
   }
 
-  function registration(state: TraceConversationState, sessionId?: string): SessionRegistration | undefined {
+  function registration(state: TraceConversationState, sessionId?: string): TraceSessionRegistration | undefined {
     if (sessionId === undefined || state.session?.id === sessionId) return;
     const registered = state.registered?.find(item => item.session.id === sessionId);
     if (!registered) throw sessionMissing();

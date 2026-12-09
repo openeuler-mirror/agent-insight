@@ -1,73 +1,8 @@
-import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { EvaluationAsset, EvaluationValue, EvaluatorRef, EvaluatorResult } from '../interfaces/evaluation-service';
-import type { CaseTraceSelection } from '../interfaces/experiment-service';
-import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchSession } from '../interfaces/workbench-evaluation-service';
+import type { NativeWorkbenchExperiment } from '../interfaces/internal/workbench-native-records';
 
-export interface WorkbenchCaseTemplate {
-  id: string;
-  input: string;
-  expectedOutput: string;
-}
-export interface NativeWorkbenchCase extends WorkbenchCaseTemplate {
-  templateId: string;
-  comparisonSide?: 'a' | 'b';
-  comparisonVersion?: number;
-  selection?: CaseTraceSelection;
-  artifact?: ArtifactRef;
-  output?: EvaluationValue;
-  runtimeTraceId?: string;
-  state: 'pending' | 'completed' | 'failed' | 'cancelled';
-  results: readonly EvaluatorResult[];
-}
-export interface NativeWorkbenchExperiment {
-  id: string;
-  asset: WorkbenchAsset;
-  name: string;
-  draft: WorkbenchExperimentDraft;
-  dataset: EvaluationAsset;
-  templates: readonly WorkbenchCaseTemplate[];
-  evaluators: readonly EvaluatorRef[];
-  cases: readonly NativeWorkbenchCase[];
-  createdAt: string;
-  runId?: string;
-  cancelled?: boolean;
-  deleted?: boolean;
-  watch?: { since: string; cursor: string; dueAt: string };
-  trigger?: { configId: string; description: string; timeoutMs: number };
-  runtime?: { key: string; version: string; timeoutMs: number } & (
-    { files: Readonly<Record<string, string>> } |
-    { comparisonFiles: Partial<Record<'a' | 'b', Readonly<Record<string, string>>>> }
-  );
-}
-export interface WorkbenchClaim {
-  ownerId: string;
-  token: string;
-  experiment: NativeWorkbenchExperiment;
-}
-export interface WorkbenchOperation {
-  key: string;
-  digest: string;
-}
 
 export function nextWorkbenchWork(experiment: NativeWorkbenchExperiment, now = Date.now()) {
   if (!experiment.runId || experiment.cancelled || experiment.deleted) return null;
   if (experiment.cases.some(item => item.state === 'pending')) return new Date(now).toISOString();
   return experiment.watch?.dueAt ?? null;
-}
-
-export interface WorkbenchRecords {
-  createSession(context: WorkspaceContext, session: WorkbenchSession): Promise<WorkbenchSession>;
-  listSessions(context: WorkspaceContext): Promise<readonly WorkbenchSession[]>;
-  getSession(context: WorkspaceContext, id: string): Promise<WorkbenchSession>;
-  updateSession<R>(context: WorkspaceContext, id: string, update: (session: WorkbenchSession) => { session: WorkbenchSession; result: R }): Promise<R>;
-  operation<R>(context: WorkspaceContext, operation: WorkbenchOperation): Promise<R | undefined>;
-  createExperiment(context: WorkspaceContext, experiment: NativeWorkbenchExperiment, operation: WorkbenchOperation): Promise<NativeWorkbenchExperiment>;
-  listExperiments(context: WorkspaceContext, asset: WorkbenchAsset): Promise<readonly NativeWorkbenchExperiment[]>;
-  getExperiment(context: WorkspaceContext, id: string): Promise<NativeWorkbenchExperiment>;
-  changeExperiment<R>(context: WorkspaceContext, id: string, operation: WorkbenchOperation | undefined,
-    update: (experiment: NativeWorkbenchExperiment) => { experiment: NativeWorkbenchExperiment; result: R }): Promise<R>;
-  claim(context: WorkspaceContext, token: string): Promise<WorkbenchClaim | undefined>;
-  renew(context: WorkspaceContext, claim: WorkbenchClaim): Promise<boolean>;
-  finish(context: WorkspaceContext, claim: WorkbenchClaim, update: (experiment: NativeWorkbenchExperiment) => NativeWorkbenchExperiment): Promise<void>;
 }

@@ -4,7 +4,8 @@ import type { ObservationTraceDetail } from '../../observation/interfaces/trace-
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { traceValues } from '../application/evaluation-requests';
 import type { DatasetService } from '../interfaces/dataset-service';
-import { createTraceBackflow, type SelectBackflowExecutionTrace } from '../application/trace-backflow';
+import { createTraceBackflow } from '../application/trace-backflow';
+import type { SelectBackflowExecutionTrace } from '../interfaces/internal/trace-backflow';
 import type {
   EvaluationJobResult, EvaluationJobSpec, EvaluationJobStatus,
   EvaluationPageQuery, EvaluationRequestService, TraceSource,

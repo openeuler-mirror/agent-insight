@@ -3,7 +3,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { createNativeOpenCodeEvaluationRuntime } from '../../../../apps/client/src/capabilities/native-opencode-evaluation';
+import { createNativeOpenCodeEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-opencode-evaluation';
 import type { DeviceEvaluationInput } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 

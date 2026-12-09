@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { WorkbenchQualityRecords } from './workbench-quality-records';
+import type { WorkbenchQualityRecords } from '../interfaces/internal/workbench-quality-records';
 import { requestError } from '../validation/evaluation-request-input';
 
 const notFound = () => requestError('EVALUATION_RECORD_NOT_FOUND', 'not-found', '未找到已完成的评测记录。');

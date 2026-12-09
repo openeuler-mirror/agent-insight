@@ -3,6 +3,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import { experimentError, maxExperimentCases } from '../validation/experiment-input';
 import type { ExperimentModelComparison, ExperimentModelPair, ScoreExperimentCase } from '../interfaces/experiment-service';
+import type { ExperimentComparisonTraceReader } from '../interfaces/internal/experiment-model-comparison';
 
 const maxTraceCandidates = 1000;
 const text = (...values: unknown[]) => {
@@ -97,11 +98,6 @@ function pairModels(selection: ExperimentModelComparison, candidates: Candidate[
 
 export function buildModelComparison(selection: ExperimentModelComparison, traces: readonly ObservationTraceDetail[]) {
   return pairModels(selection, candidates(traces));
-}
-
-export interface ExperimentComparisonTraceReader {
-  (context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: true }):
-    Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
 }
 
 export async function findModelComparison(context: WorkspaceContext, selection: ExperimentModelComparison,

@@ -9,7 +9,9 @@ import { canRetryTrajectoryCase } from '../application/trajectory-judge';
 import { trajectoryDatasetVersion } from '../application/trajectory-views';
 import type { DatasetVersion } from '../interfaces/dataset-service';
 import type { TrajectoryResult, TrajectoryResultQuery, TrajectoryRunQuery } from '../interfaces/trajectory-evaluation-service';
-import type { ClaimedTrajectory, StoredTrajectoryRun, TrajectoryEntry, TrajectoryKind, TrajectoryRecords } from '../application/trajectory-records';
+import type {
+  ClaimedTrajectory, StoredTrajectoryRun, TrajectoryEntry, TrajectoryKind, TrajectoryRecords,
+} from '../interfaces/internal/trajectory-records';
 
 interface Scope { projectId: string; workspaceId: string; ownerId: string; kind: TrajectoryKind }
 type Run = Scope & { id: string };

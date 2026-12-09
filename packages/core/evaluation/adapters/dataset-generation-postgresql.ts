@@ -5,31 +5,17 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { requestError } from '../validation/evaluation-request-input';
-import type { DatasetWrite } from '../application/datasets';
+import type { DatasetWrite } from '../interfaces/internal/dataset-persistence';
+import type { DatasetGenerationLease as Lease, DatasetGenerationRecords, DatasetGenerationRow as Row } from '../interfaces/internal/dataset-generation-records';
 import type { DatasetGenerationProgress, TraceDatasetGenerationConfig } from '../interfaces/dataset-generation-service';
 import { deleteGeneratedDataset, publishGeneratedDataset } from './dataset-transactions';
 
 type Project = { projectId: string; workspaceId: string };
 type Scope = Project & { ownerId: string };
 type Dataset = Scope & { id: string };
-type Lease = Dataset & { token: string; leaseMs: number };
 type Stage = DatasetGenerationProgress['stage'];
 type Failure = NonNullable<DatasetGenerationProgress['error']>;
 type Summary = NonNullable<DatasetGenerationProgress['summary']>;
-interface Row {
-  dataset_id: string;
-  job_id: string;
-  owner_id: string;
-  status: 'queued' | 'running' | 'published' | 'failed' | 'deleted';
-  stage: Stage;
-  config_json: string;
-  request_digest: string;
-  source_json: string | null;
-  summary_json: string | null;
-  error_json: string | null;
-  generated_count: number;
-  deletion_id: string | null;
-}
 type Submission = Scope & { config: TraceDatasetGenerationConfig; digest: string; id: string; jobId: string };
 const project = (context: WorkspaceContext): Project => ({ projectId: context.projectId, workspaceId: context.workspaceId });
 const owner = (context: WorkspaceContext): Scope => ({ ...project(context), ownerId: context.principalId });
@@ -88,7 +74,7 @@ const clearSummary = statement<'write', Dataset, never>('write', 'evaluation.gen
 const missing = () => requestError('DATASET_GENERATION_NOT_FOUND', 'not-found', '找不到该评测集生成任务。');
 const conflict = () => requestError('DATASET_GENERATION_CONFLICT', 'conflict', '生成任务的状态或操作编号与请求不匹配。');
 
-export function createDatasetGenerationRecords(runner: TransactionRunner<WorkspaceContext>) {
+export function createDatasetGenerationRecords(runner: TransactionRunner<WorkspaceContext>): DatasetGenerationRecords {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.dataset-generation');
   const startOperation = storage.transaction('start',
     async (
@@ -205,5 +191,3 @@ export function createDatasetGenerationRecords(runner: TransactionRunner<Workspa
     },
   };
 }
-
-export type DatasetGenerationRecords = ReturnType<typeof createDatasetGenerationRecords>;

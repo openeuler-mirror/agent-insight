@@ -1,44 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
-import type { DatasetService } from '../interfaces/dataset-service';
-import type { EvaluatorRegistry } from '../interfaces/evaluation-service';
-import type { AppendExperimentCase, ExperimentCaseManagement, ManagedExperimentMutationService } from '../interfaces/experiment-management-service';
-import type { CaseResult, ExperimentCase, ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from '../interfaces/experiment-service';
+import type { AppendExperimentCase, ManagedExperimentMutationService } from '../interfaces/experiment-management-service';
 import { requestError } from '../validation/evaluation-request-input';
 import { readExperimentCaseInputs } from './experiment-case-context';
-import { canScoreWithoutTraceOutput, type ExperimentEvidence, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
-
-type Page = { cursor?: string; limit: number };
-type Result = { added: number; reused: number; evaluating: boolean };
-export type ManagedExperimentSnapshot = {
-  revision: string;
-  state: ExperimentState;
-  createdAt: string;
-  plan: FrozenExperimentPlan;
-  results: readonly CaseResult[];
-};
-type Addition = { selection: ScoreExperimentCase; frozen: ExperimentCase; results: readonly CaseResult[] };
-export interface ManagedExperimentMutationsRepository {
-  read(context: WorkspaceContext, id: string): Promise<ManagedExperimentSnapshot>;
-  replay(context: WorkspaceContext, id: string, key: string, fingerprint: string): Promise<Result | undefined>;
-  append(context: WorkspaceContext, id: string, key: string, fingerprint: string, revision: string, state: ExperimentState,
-    additions: readonly Addition[], reused: number): Promise<Result>;
-  remove(context: WorkspaceContext, id: string): Promise<{ deleted: true; cancellationPending: boolean }>;
-  removeCase(context: WorkspaceContext, id: string, caseId: string): Promise<{ deleted: true; experimentDeleted: boolean }>;
-  listPending(context: WorkspaceContext, page: Page): ReturnType<ExperimentCaseManagement['listPendingCancellations']>;
-}
-interface Dependencies {
-  records: ManagedExperimentMutationsRepository;
-  datasets: Pick<DatasetService, 'get'>;
-  observation: {
-    getTraceDetail(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
-    listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: boolean }):
-      Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
-  };
-  evidence: ExperimentEvidence;
-  evaluators: EvaluatorRegistry;
-}
+import { canScoreWithoutTraceOutput, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
+import type { ManagedExperimentSnapshot, ManagedExperimentMutationDependencies, Addition } from '../interfaces/internal/managed-experiment-mutations';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const textKey = (value: string) => value.normalize('NFKC').trim();
 const conflict = (code: string, message: string) => requestError(code, 'conflict', message);
@@ -63,7 +30,7 @@ function outputSpan(trace: ObservationTraceDetail) {
   return [...trace.spans].reverse().find(({ attributes }) => output(attributes) != null);
 }
 
-export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, observation }: Dependencies): ManagedExperimentMutationService {
+export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, observation }: ManagedExperimentMutationDependencies): ManagedExperimentMutationService {
   async function version(context: WorkspaceContext, snapshot: ManagedExperimentSnapshot) {
     const { dataset } = snapshot.plan;
     if (!dataset) return undefined;

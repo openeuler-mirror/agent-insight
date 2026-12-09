@@ -1,18 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { ObservationService, ObservationSpan } from '../../observation/interfaces/trace-service';
-import type { DatasetService } from '../interfaces/dataset-service';
-import type { EvaluationConfiguration, EvaluationConfigurationService } from '../interfaces/evaluation-configuration-service';
+import type { ObservationSpan } from '../../observation/interfaces/trace-service';
+import type { EvaluationConfiguration } from '../interfaces/evaluation-configuration-service';
 import type {
   EvaluationJobResult, EvaluationJobSpec, EvaluationJobStatus, EvaluationRequestService, SchedulerEvaluator,
 } from '../interfaces/evaluation-requests-service';
-import type { EvaluatorRegistry, EvaluationValue } from '../interfaces/evaluation-service';
-import type { ClaimedEvaluationTask, EvaluationTaskAdmission, EvaluationTaskRecord, EvaluationTaskRecords } from './evaluation-task-records';
-import type { ExperimentCase, ExperimentExecutor } from '../interfaces/experiment-service';
+import type { EvaluationValue } from '../interfaces/evaluation-service';
+import type {
+  ClaimedEvaluationTask, EvaluationTaskAdmission, EvaluationTaskRecord,
+} from '../interfaces/internal/evaluation-task-records';
+import type { ExperimentCase } from '../interfaces/experiment-service';
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
-import { invalid, modelResultJson, type EvaluationTextModel } from './skill-evaluation-model';
+import { invalid, modelResultJson } from './skill-evaluation-model';
+import type { EvaluationJobDependencies } from '../interfaces/internal/evaluation-jobs';
 
 export const nativeEvaluationJobPrefix = 'evaluation-job-native-';
 const kind = 'independent-evaluation';
@@ -23,19 +24,6 @@ type RejudgeInput = { kind: 'rejudge'; output: EvaluationValue; query: string; t
 type StoredResult = { results: EvaluationJobResult[]; completedCases: number };
 type RejudgeCorrection = { executionId: string; query: string; output: string };
 type DirectJobService = Pick<EvaluationRequestService, 'submit' | 'list' | 'get' | 'cancel' | 'results' | 'readRecord' | 'stopOwnedRuns'>;
-
-interface Dependencies {
-  records: EvaluationTaskRecords;
-  datasets: Pick<DatasetService, 'get'>;
-  configs: Pick<EvaluationConfigurationService, 'list'>;
-  evaluators: EvaluatorRegistry;
-  runtimes: readonly ExperimentExecutor[];
-  readTrace: ObservationService['getTraceDetail'];
-  readEvidence(context: WorkspaceContext, source: { traceId?: string; artifact: { id: string; revision: string; digest: string } }):
-    Promise<{ traceId: string; spans: readonly ObservationSpan[] }>;
-  model: EvaluationTextModel;
-  reporter: ErrorReporter;
-}
 
 function ordered(spans: readonly ObservationSpan[]) {
   return [...spans].sort((a, b) => a.startTimeUnixNano.length - b.startTimeUnixNano.length ||
@@ -65,7 +53,7 @@ function jobStatus(row: EvaluationTaskRecord): EvaluationJobStatus {
     ...view, ...(row.error && { error: row.error }) };
 }
 
-export function createEvaluationJobs({ records, datasets, configs, evaluators, runtimes, readTrace, readEvidence, model, reporter }: Dependencies) {
+export function createEvaluationJobs({ records, datasets, configs, evaluators, runtimes, readTrace, readEvidence, model, reporter }: EvaluationJobDependencies) {
   const runtimeRegistry = new Map(runtimes.map(runtime => [runtime.key + '@' + runtime.version, runtime]));
 
   async function prepare(context: WorkspaceContext, input: EvaluationJobSpec, correction?: RejudgeCorrection): Promise<{ view: Admission; task: DirectInput | RejudgeInput }> {

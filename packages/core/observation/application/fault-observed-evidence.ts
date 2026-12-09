@@ -1,16 +1,9 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { FaultObservedEvidence } from '../../foundation/fault-injection/fault-injection-service';
-import type { ObservedExecution } from '../interfaces/observation-browser-service';
-import type { ObservationRasService, RasEvent } from '../interfaces/observation-ras-service';
-import type { ObservationService } from '../interfaces/trace-service';
+import type { RasEvent } from '../interfaces/observation-ras-service';
+import type { FaultObservedEvidenceDependencies } from '../interfaces/internal/fault-observed-evidence';
 import { indexedExecutionTrace } from './indexed-observation';
-
-type Dependencies = {
-  resolveExecution(context: WorkspaceContext, taskId: string): Promise<ObservedExecution | undefined>;
-  readTrace: ObservationService['getTraceDetail'];
-  listRasEvents: ObservationRasService['listEvents'];
-};
 
 const object = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value : undefined;
@@ -33,7 +26,7 @@ function eventMarker(event: RasEvent) {
   };
 }
 
-export async function readFaultObservedEvidence(context: WorkspaceContext, taskId: string, dependencies: Dependencies): Promise<FaultObservedEvidence> {
+export async function readFaultObservedEvidence(context: WorkspaceContext, taskId: string, dependencies: FaultObservedEvidenceDependencies): Promise<FaultObservedEvidence> {
   const [execution, { events }] = await Promise.all([
     dependencies.resolveExecution(context, taskId), dependencies.listRasEvents(context, { taskIds: [taskId], limit: 200 }),
   ]);

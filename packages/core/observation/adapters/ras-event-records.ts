@@ -5,7 +5,8 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { observationError } from '../validation/observation-errors';
-import { serializeRasEvent, summarizeRasEvents, type RasEventWithPayload } from '../application/ras-events';
+import { serializeRasEvent, summarizeRasEvents } from '../application/ras-events';
+import type { RasEventWithPayload } from '../interfaces/internal/ras-events';
 import type { ObservedExecution } from '../interfaces/observation-browser-service';
 import type { ObservationRasService, RasEvent, RasEventInput } from '../interfaces/observation-ras-service';
 

@@ -76,20 +76,22 @@ flowchart TB
 | E4 设备命令 | 持久登记发给设备的命令。平台从共享记录分配命令，并通过 WebSocket 发送给持有设备连接的进程。按命令编号保存收件确认和执行结果，设备重连后补投未确认命令，客户端按编号去重。 | `foundation/device-commands/` |
 | E5 项目与鉴权 | 负责 IAM 登录和外部账号绑定。Controller 处理跳转和回调，认证适配器验证外部身份，模块按提供方和稳定账号标识找到同一个平台用户。登录时无需选项目，访问项目时再由 `AccessService.authorize()` 检查成员权限。 | `project-auth/` |
 
-`foundation/` 集中放平台共用的代码。除了设备命令，里面还有设备通信协议、存储、日志和平台内置 Agent 运行时。
+`foundation/` 集中放平台共用的能力，包括设备命令、设备管理与协议、故障注入、模型配置、任务模型转发、平台设置、用量、快速开始、存储、日志与内置 Agent 运行时。
 
 ### 2.2 各目录分别放什么
 
 | 位置 | 维护什么 |
 | --- | --- |
-| `apps/web/` | 页面、组件、HTTP 请求和界面错误展示。 |
-| `apps/server/` | `rest-interfaces/` 放 OpenAPI；`controllers/` 接页面和设备的 HTTP 请求，设备命令下发、收件确认和结果走同一条 WebSocket，OTLP Trace 上报由 `traces.ts` 接收；`bootstrap/` 按配置创建服务，把服务交给对应的请求处理函数，然后启动 HTTP 服务。 |
-| `apps/client/` | `src/communication/` 负责与平台可靠收发，`src/handlers/` 分派平台命令。`cli/` 接收本机管理命令，两种入口共用 `src/capabilities/` 中的业务能力。 |
-| `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权五个业务模块，以及平台通用能力 foundation。五个业务模块的公开服务、扩展接口和调用所需类型统一放在各自的 `interfaces/`。业务流程和内部协作契约放 `application/`，共用入参校验放 `validation/`，格式转换和存储接入放 `adapters/`。 |
+| `apps/web/` | 页面、组件、HTTP 请求和界面错误展示。`app/session/` 和 `app/client-errors/` 提供会话和错误上报的同源入口。 |
+| `apps/server/` | `rest-interfaces/` 放 OpenAPI JSON 契约；`src/controllers/` 处理页面和设备请求，设备命令下发、收件确认和结果走同一条 WebSocket，OTLP 上报经 `observation-otlp.ts` 处理；`bootstrap/` 按配置创建服务，把服务交给对应的请求处理函数，然后启动 HTTP 服务。 |
+| `apps/client/` | `src/communication/` 负责与平台可靠收发，`src/handlers/` 分派平台命令。`cli/` 提供安装、运行和本机导出等入口，`src/capabilities/` 提供设备执行及可靠性能力。 |
+| `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权五个业务模块，以及平台通用能力 foundation。五个业务模块的公开服务、扩展接口及其输入输出放在各自的 `interfaces/` 根层。内部存储和协作契约放在 `interfaces/internal/`。业务流程实现在 `application/`，共用入参校验放 `validation/`，格式转换和存储接入实现在 `adapters/`。 |
 | `packages/core/foundation/storage/` | 稳定存储接口、数据库及文件和缓存实现、表结构迁移。从本包 `index.ts` 导入。 |
-| `packages/core/foundation/` | 下设 device-commands、device-protocol、agent-runtime、quickstart、storage 和 common。common 集中提供上下文、分页、产物引用、错误与日志。 |
-| `extensions/` | 一级按所属模块划分，二级按扩展类型划分。每一类在自己的 registry.json 登记实现。 |
+| `packages/core/foundation/` | 设备、运行时、模型、配置和存储等子模块按职责独立维护。`common/` 提供上下文、分页、产物引用、错误和日志。 |
+| `extensions/` | 一级按所属模块划分，二级按扩展类型划分。每一类在自己的 registry.json 登记实现。框架专用采集、解析和 OTLP 转换随框架扩展维护，诊断、评测、优化的内置 Skill 随各自模块交付。 |
 | [`example/`](../../../example/) | 面向用户和开发者的示例应用。每个应用单独放一个子目录，说明如何运行，以及在平台上能看到什么。 |
+| `test/` | 测试用例和测试专用支撑。单测按模块归入 `UT/`，系统测试按被测模块归入 `ST/`，跨模块核心 E2E 集中在 `ST/e2e/`。夹具、测试运行辅助代码和配套资源归入 `support/`。 |
+| `tools/` | 按需运行的项目开发和维护工具，例如 Benchmark 接入、PR 自检、独立运行的数据库迁移、回填和校验工具。 |
 | `deploy/`、`docs/`、`design/` | 部署文件、公开指南、仓内需求与设计。 |
 
 ### 2.3 新代码和测试放在哪里
@@ -99,13 +101,17 @@ flowchart TB
 | 页面跨模块 | 业务页面入口放在 `apps/web/src/app/(main)/`，按主要操作归入对应路由组。实验详情归评测，Skill 管理入口归优化，Trace 共用组件放 `apps/web/src/components/`。主导航由 `(main)/layout.tsx` 提供。括号路由组保留原 URL。 |
 | 界面语言 | 登录页和主导航共用语言切换。前端 i18n 从 `apps/web/src/i18n/` 下的中英文 JSON 读取文案，并在浏览器中保留选择。词典随前端构建发布。 |
 | Web 错误处理 | 公共请求错误类型、错误码文案及请求编号的展示放在 `apps/web/src/lib/errors/`。各业务客户端直接引用公共模块。 |
-| UT 与 ST | 单元测试放在 `test/UT/<模块>/`。系统测试直接放在 `test/ST/`，每个用例验证一条完整流程，例如采集器上报 Trace 后用户能在页面查到。Benchmark 发布的 Case 随业务资产交付。 |
+| 客户端采集与执行 | 框架专用的原生数据读取、格式转换及采集器归 `extensions/observation/agent-runtimes/<框架>/`。本机导出命令在 `apps/client/cli/` 处理参数和上报。设备实验执行适配归 `apps/client/src/capabilities/execution/`。 |
+| UT 与 ST | 单元测试放在 `test/UT/<模块>/`。系统测试按主要被测模块放在 `test/ST/<模块>/`，foundation 用例放在 `test/ST/foundation/<子模块>/`。跨模块核心 E2E 的入口和场景集中在 `test/ST/e2e/`。测试共用辅助代码和测试夹具归 `test/support/`。Benchmark 发布的 Case 随业务资产交付。 |
+| 新增文件和目录 | 新增文件先按模块和职责核对能否放入既有目录。需要在仓库结构中新增目录时，在创建前说明路径、职责和现有目录无法承载的原因，经人工评审通过后再创建。 |
 | foundation 的依赖 | 业务模块按需引用 foundation；其子模块内部单向依赖。客户端按需引用 device-protocol 的共享代码，交付时核对依赖。 |
 | 谁启动评测 | 启动实验由 Controller 调用 ExperimentService.start；直接提交评测作业则调用 EvaluationRequestService.submit。服务启动时装配对应 worker，评测模块负责执行、记录进度和返回结果。 |
 
+快速开始的现有单测按入口分别归入 [Server 测试](../../../test/UT/apps/server/foundation/quickstart-guide-http.test.ts)和 [Web 测试](../../../test/UT/apps/web/foundation/quickstart-guide.test.ts)。
+
 ### 2.4 设备管理员怎样使用本机 CLI
 
-以下命令名为设计示例。
+当前本机 CLI 提供设备安装、运行、Trace 导出和 RAS 同步。以下统一的本机管理命令及通用采集会话管理为后续设计示例。
 
 | 管理员在设备上执行 | 运行中的客户端如何处理 |
 | --- | --- |
@@ -117,18 +123,23 @@ flowchart TB
 
 ### 2.5 完整项目目录树
 
-下图描述功能迁入后的目录结构，业务模块列出具有代表性的接口和实现。旧实现和历史迁移基线可在 Git 历史中查阅。
+下图列出当前仓库的目录和代表性文件。未来的通用采集会话管理和统一 CLI 在第 2.4 节与第 4.3 节单列。旧实现和迁移基线可在 Git 历史中查阅。
 
-<details><summary>展开完整目标目录（含各模块文件）</summary>
+<details><summary>展开当前目录（含代表性模块文件）</summary>
 
 ```text
 agent-insight/
+├── .atomgit/workflows/             # AtomGit PR 验证
+├── .github/                        # GitHub 仓库配置
+├── licenses/                       # 第三方许可
 ├── apps/
 │   ├── web/src/
-│   │   ├── app/                    # 页面按主要工作流归类，以下为现有页面的目标位置示例
+│   │   ├── app/                    # 页面按主要工作流归类
 │   │   │   ├── layout.tsx
 │   │   │   ├── page.tsx
 │   │   │   ├── login/page.tsx
+│   │   │   ├── session/route.ts
+│   │   │   ├── client-errors/route.ts
 │   │   │   └── (main)/             # 共用主导航；括号目录不进入 URL
 │   │   │       ├── layout.tsx
 │   │   │       ├── (observation)/  # trace/、observe/collaborations/
@@ -137,36 +148,35 @@ agent-insight/
 │   │   │       ├── (optimization)/ # skill-workbench/、skill-opt/[name]/[version]/
 │   │   │       └── (platform)/     # dashboard/、accessconfig/client/、modelconfig/
 │   │   ├── components/             # 页面共用控件
+│   │   ├── i18n/                   # 中英文词典与加载入口
 │   │   └── lib/{api,errors}/       # 发 HTTP 请求、展示可定位的错误
 │   ├── server/
 │   │   ├── rest-interfaces/
-│   │   │   └── <领域>.openapi.yaml  # 六个领域分别维护路径和请求响应
+│   │   │   └── <能力>.openapi.json # 对外路径和请求响应契约
 │   │   └── src/
-│   │       ├── controllers/{traces,experiments,evaluation-jobs,diagnoses,candidates,clients,access}.ts
-│   │       └── bootstrap/{http,composition}.ts
-│   └── client/                         # 独立部署在设备上
-│       ├── cli/                        # 本机管理员的命令行入口
-│       │   ├── index.ts                # 解析参数，连接本机客户端，显示结果或错误码
-│       │   ├── collection.ts           # 按采集实例 ID 停止指定采集
-│       │   └── ras.ts                  # 启动、停止 RAS，查看或修改本机配置
+│   │       ├── controllers/{observation-otlp,experiments,evaluation-requests,diagnosis,device-management,access}.ts
+│   │       ├── http/               # 认证、解码等 HTTP 公共处理
+│   │       └── bootstrap/{http,config,builtin-skills,migrate-observation}.ts
+│   └── client/                     # 独立部署在设备上
+│       ├── cli/                    # 安装、设备运行和本机导出命令
+│       │   ├── {install-device-client,run-installed-device,execute-evaluations,execute-benchmarks,sync-ras}.ts
+│       │   └── {export-openclaw-trace,export-workbuddy-trace}.ts
 │       └── src/
-│           ├── local-management.ts      # 接收本机 CLI 请求，调用运行中客户端的能力
-│           ├── bootstrap/register-handlers.ts  # 启动客户端：加载已启用的框架能力，登记命令处理函数，启动通信和采集订阅
-│           ├── communication/           # 连接平台、重连、本地持久收发队列
-│           ├── handlers/                # 标准命令处理函数；运行时路由由 bootstrap 装配
+│           ├── bootstrap/{device-command-worker,benchmark-worker,device-control}.ts
+│           ├── communication/      # 连接平台、重连、本地持久收发队列
+│           ├── handlers/           # 标准设备命令处理
+│           ├── install/            # 设备文件及常驻服务安装
 │           └── capabilities/
-│               ├── collection/          # 管理采集会话、绑定已启用的采集实现、提交上报
-│               ├── ras/                 # 本机检测、处置与恢复
-│               └── execution/           # 接收执行参数、调用运行器、收集产物
+│               ├── ras/            # 本机检测、处置与恢复
+│               └── execution/native-opencode-evaluation.ts
 ├── packages/
 │   └── core/
 │       ├── observation/
 │       │   ├── interfaces/
 │       │   │   ├── trace-service.ts
-│       │   │   └── observation-browser-service.ts
-│       │   ├── application/
-│       │   │   ├── observation.ts
-│       │   │   └── trace-browser-index.ts
+│       │   │   ├── observation-browser-service.ts
+│       │   │   └── internal/{storage-operations,trace-browser-index}.ts
+│       │   ├── application/observation.ts
 │       │   ├── validation/
 │       │   │   └── observation-telemetry-input.ts
 │       │   └── adapters/
@@ -177,10 +187,9 @@ agent-insight/
 │       │   │   ├── evaluation-service.ts   # 评测器及注册契约
 │       │   │   ├── dataset-service.ts
 │       │   │   ├── experiment-service.ts
-│       │   │   └── evaluation-requests-service.ts
-│       │   ├── application/
-│       │   │   ├── experiments.ts
-│       │   │   └── evaluation-task-records.ts  # 用例与存储适配器之间的内部契约
+│       │   │   ├── evaluation-requests-service.ts
+│       │   │   └── internal/{dataset-persistence,dataset-generation-records,evaluation-task-records}.ts
+│       │   ├── application/experiments.ts
 │       │   ├── validation/
 │       │   │   ├── dataset-input.ts
 │       │   │   └── dataset-jsonl.ts
@@ -189,7 +198,8 @@ agent-insight/
 │       ├── diagnosis/
 │       │   ├── interfaces/
 │       │   │   ├── diagnosis-service.ts
-│       │   │   └── case-diagnosis-service.ts
+│       │   │   ├── case-diagnosis-service.ts
+│       │   │   └── internal/agent-debug-records.ts
 │       │   ├── application/
 │       │   │   └── case-diagnosis-jobs.ts
 │       │   ├── validation/
@@ -198,7 +208,8 @@ agent-insight/
 │       ├── optimization/
 │       │   ├── interfaces/
 │       │   │   ├── skill-optimization-service.ts
-│       │   │   └── skill-generator-service.ts
+│       │   │   ├── skill-generator-service.ts
+│       │   │   └── internal/{enterprise-skill-source,skill-candidates}.ts
 │       │   ├── application/
 │       │   │   └── skill-candidates.ts
 │       │   ├── validation/
@@ -207,7 +218,8 @@ agent-insight/
 │       ├── project-auth/
 │       │   ├── interfaces/
 │       │   │   ├── access-service.ts
-│       │   │   └── account-session-service.ts
+│       │   │   ├── account-session-service.ts
+│       │   │   └── internal/{account-credentials,external-identity-provider}.ts
 │       │   ├── application/
 │       │   │   └── project-access.ts
 │       │   ├── validation/
@@ -217,21 +229,26 @@ agent-insight/
 │       └── foundation/                 # 平台通用能力，子模块独立引用
 │           ├── quickstart/                # 当前调用者的快速开始进度
 │           │   └── quickstart-guide-service.ts
-│           ├── device-commands/            # E4 设备任务下发、投递状态和回执
+│           ├── device-management/           # 设备登记、凭据和安装交付
+│           ├── device-commands/              # E4 设备任务下发、投递状态和回执
 │           │   ├── device-command-service.ts # 对其他模块提供下发命令、查询回执的接口
 │           │   └── application/
-│           │       ├── enqueue-command.ts       # 给指定设备登记待领取命令
-│           │       ├── get-receipt.ts           # 按设备和消息编号查询投递状态
+│           │       ├── commands.ts             # 任务入队、确认与回执
 │           │       └── delivery-state-rules.ts  # 根据当前状态和新回执判断下一状态
 │           ├── device-protocol/            # 设备与平台共用的消息格式、确认与重试规则
 │           │   ├── index.ts                # 客户端与平台共用的协议入口
 │           │   ├── schemas/             # 各版本的消息公共字段、收件确认、执行结果及兼容样例
-│           │   ├── ports.ts             # MessageChannel、MessageHandler、DeviceTransport
-│           │   └── delivery.ts          # 双端共用的去重、重试及确认规则
-│           ├── agent-runtime/     # 平台执行内部 Agent 任务的共用入口
-│           │   ├── index.ts                # 定义并导出 AgentRuntime、AgentRuntimeProvider 及公共输入输出
-│           │   ├── registry.ts             # 校验并选择启用的运行时实现
-│           │   └── providers/opencode/     # 首期适配平台已有的 OpenCode 运行逻辑
+│           │   ├── ports.ts                       # 消息与设备传输契约
+│           │   └── {evaluation-execution,benchmark-execution}.ts
+│           ├── agent-runtime/               # 平台内置 Agent 运行时
+│           │   ├── {index,interactive-service,background-task-service}.ts
+│           │   ├── application/
+│           │   └── adapters/opencode/        # OpenCode 运行时适配
+│           ├── fault-injection/             # 故障目录、试验与结果
+│           ├── model-config/                 # 模型配置、凭据和连接校验
+│           ├── settings/                     # 平台设置及持久化
+│           ├── task-model/                   # 设备任务与模型转发的关联
+│           ├── usage/                        # 平台用量统计
 │           ├── storage/                    # 仓内的公共存储模块，由数据库重构专项维护
 │           │   ├── index.ts                # 存储契约的统一导出入口
 │           │   ├── interfaces/
@@ -246,20 +263,18 @@ agent-insight/
 │           │   ├── runtime/                # 适配器生命周期、操作宿主、SQL 绑定和事务错误
 │           │   ├── adapters/
 │           │   │   ├── transactional/
-│           │   │   │   ├── postgresql/       # 当前装配的 PostgreSQL 协议实现
-│           │   │   │   ├── opengauss/        # 独立适配器预留位置
+│           │   │   │   ├── postgresql/       # PostgreSQL 协议驱动与事务会话
+│           │   │   │   ├── opengauss/        # openGauss 方言及迁移 SQL 适配
 │           │   │   │   └── sqlite/           # 单机本地事务库
 │           │   │   ├── analytical/clickhouse/
 │           │   │   ├── artifacts/filesystem/
 │           │   │   └── cache/memory/
-│           │   ├── schema/
-│           │   │   ├── schema-plan.ts      # 读取迁移文件、计算校验和及检查已执行版本
-│           │   │   ├── transactional/
-│           │   │   │   ├── opengauss/upgrades/  # 当前 PostgreSQL 协议适配器使用的 SQL
-│           │   │   │   ├── postgresql/upgrades/ # 预留位置
-│           │   │   │   └── sqlite/upgrades/     # SQLite 基线与后续迁移
-│           │   │   └── analytical/clickhouse/upgrades/
-│           │   └── migration_tools/        # 跨库或旧模型的数据导出、转换、回填和校验
+│           │   └── schema/
+│           │       ├── schema-plan.ts      # 读取迁移文件、计算校验和及检查已执行版本
+│           │       ├── transactional/
+│           │       │   ├── opengauss/upgrades/  # PostgreSQL 和 openGauss 共用的迁移文件
+│           │       │   └── sqlite/upgrades/     # SQLite 基线与后续迁移
+│           │       └── analytical/clickhouse/upgrades/
 │           └── common/                         # 各业务模块共同使用的能力
 │               ├── context/call-context.ts      # 当前身份、项目、请求编号、取消信号
 │               ├── shared-interfaces/{pagination,artifact-ref}.ts
@@ -267,26 +282,25 @@ agent-insight/
 │               └── logging/{logger,redaction,rotation}.ts
 ├── extensions/                     # 模块 / 扩展类型 / 具体实现
 │   ├── observation/
-│   │   ├── agent-runtimes/         # 接入用户侧 Agent 运行时；各包在 registry.json 登记，可提供采集、RAS 和执行能力
-│   │   └── processors/             # registry.json 和各上报数据处理实现
-│   ├── evaluation/
-│   │   ├── evaluators/             # registry.json 和各结果或轨迹评估器
-│   │   ├── benchmarks/             # registry.json 和各 Benchmark 任务定义
-│   │   └── datasets/               # registry.json 和各独立评测集
-│   └── diagnosis/
-│       └── analyzers/              # registry.json 和各诊断分析器
+│   │   ├── agent-runtimes/         # 框架扩展和 registry.json
+│   │   │   ├── openclaw/{setup.mjs,openclaw-session-trace.ts}
+│   │   │   ├── workbuddy/local-trace.ts
+│   │   │   └── opencode/collector-v2.ts
+│   │   └── processors/             # 上报数据处理实现
+│   ├── evaluation/{evaluators,benchmarks,datasets,skills}/
+│   ├── diagnosis/{analyzers,skills}/
+│   └── optimization/skills/
 ├── example/                        # 面向用户和开发者的示例应用
 │   └── order-lookup/               # 运行订单查询，生成可在 Trace 页面导入的文件
-├── deploy/                         # 平台部署入口，按构建和运行方式组织
-│   ├── images/
-│   │   ├── Dockerfile              # 从指定版本的发布包构建平台镜像，两种 CPU 架构共用
-│   │   ├── Dockerfile.local        # 从本地源码构建
-│   │   ├── Dockerfile.dockerignore、Dockerfile.local.dockerignore
-│   │   └── docker-entrypoint.sh、container-runtime.py  # 容器内启动与运行支持
+├── deploy/                         # 平台及采集器的构建和部署
+│   ├── collectors/build-client-install.mjs
+│   ├── images/Dockerfile           # API 与 Web 镜像的多阶段构建
 │   └── compose/
-│       ├── compose.yaml            # 单机运行，引用统一版本的多架构镜像
-│       └── compose.source.yaml     # 源码挂载、缓存和启动参数的附加配置
-├── scripts/develop_start.sh        # 本地开发启动脚本
+│       ├── platform.yaml           # 平台镜像部署
+│       └── observation-acceptance.yaml # 系统测试使用的隔离数据库
+├── scripts/{prepare-deployment-env,start-source,start-image}.sh
+├── tools/                          # 按需运行的项目开发和维护工具
+│   └── skills/                     # Benchmark 接入、PR 自检
 ├── docs/                           # 面向使用者、部署人员和开发者的公开文档
 │   ├── README.md                   # 文档导航
 │   ├── zh/                         # 中文；按 tutorial、how-to、reference、explanation 分类
@@ -296,12 +310,17 @@ agent-insight/
 │   └── <业务领域>/<主题>/           # 单项需求资料
 └── test/                           # 项目测试统一放在这里
     ├── UT/                         # 单元测试，按被测模块组织
-    │   ├── apps/{web,server}/
-    │   ├── apps/client/{cli,src}/
+    │   ├── apps/{web,server,client}/
     │   ├── core/{observation,evaluation,diagnosis,optimization,project-auth}/
-    │   ├── core/foundation/{device-commands,device-protocol,agent-runtime,quickstart,storage,common}/
-    │   └── extensions/<模块>/<类型>/<实现名>/
-    └── ST/                         # 系统测试，用例直接放在此目录，按端到端场景命名
+    │   ├── core/foundation/{device-commands,agent-runtime,storage,common}/
+    │   └── extensions/observation/
+    ├── ST/                         # 按主要被测模块归档的系统测试
+    │   ├── {observation,evaluation,diagnosis,optimization,project-auth}/
+    │   ├── foundation/{device-commands,fault-injection,settings}/
+    │   └── e2e/                    # 核心 E2E 入口，以及场景 001–005
+    └── support/                    # 测试夹具、测试运行辅助代码和配套资源
+        ├── core-e2e/               # 核心 E2E 的运行辅助、场景资源及测试专用依赖
+        └── observation-collector.ts # 回放采集输出，复用平台解析流程并模拟存储
 ```
 
 </details>
@@ -310,16 +329,19 @@ agent-insight/
 
 | 模块内位置 | 职责 |
 | --- | --- |
-| `interfaces/` | 在 `*-service.ts` 等文件声明模块公开的服务、扩展接口及相关输入输出类型。模块外的业务调用从对应契约导入。新增评估器时，在 `extensions/evaluation/evaluators/<名称>/` 编写实现并在该类注册表登记。 |
-| `application/` | 实现业务步骤、调用已选的扩展、决定事务范围。只在模块内部使用的协作接口随用例放置。简单规则可以写成同文件的函数。多个流程共用或需要独立测试的规则，在本目录按业务含义命名。例如 `delivery-state-rules.ts` 规定设备命令执行成功后，再收到“已收件”仍保留成功状态。 |
+| `interfaces/` 根层 | 声明模块公开的服务、扩展契约及其输入输出。模块外的业务调用从这里导入。新增评估器时，在 `extensions/evaluation/evaluators/<名称>/` 编写实现并登记。 |
+| `interfaces/internal/` | 显式声明本模块需要的存储接口、外部协作接口、装配依赖及共用输入输出。供本模块的业务流程、适配器、对应的启动装配及测试使用。 |
+| `application/` | 实现业务步骤、调用已选的扩展、决定事务范围。实现私有的类型和辅助规则随用例放置。 |
 | `validation/`（按需） | 维护调用方与模块共用的业务入参校验、错误定义和输入规范化。HTTP 路由参数与传输层解析归 `apps/server/src/http/`。 |
-| `adapters/`（按需） | 封装有独立职责的接入或转换，如验证外部凭据、按授权范围读取证据。与 dev 对接时，存储适配接入 Storage Core，数据库驱动和方言由存储宿主管理。 |
+| `adapters/`（按需） | 实现存储读写、外部调用和格式转换，按 `interfaces/internal/` 中的输入输出约定实现需要装配的接口。数据库驱动和方言归存储基础模块。 |
 
 ## 3. 模块接口怎么设计
 
 ### 3.1 哪些方法要提供给模块外的代码调用？
 
 **“公开”是相对于当前模块而言的。** 写进模块服务接口（`interfaces/*-service.ts`）的方法，其他业务模块、平台 Controller 或本地 SDK 都可以按约定调用。是否给前端或外部系统提供 HTTP 路径，以及谁有权限调用，由 REST 和授权设计分别决定。
+
+内部契约由业务需要定义，适配器提供具体实现。例如 `evaluation/interfaces/dataset-service.ts` 定义评测集公开服务，`evaluation/interfaces/internal/dataset-persistence.ts` 定义业务流程需要的读写操作，`evaluation/adapters/dataset-transactions.ts` 实现这些操作。内部接口使用显式签名，具体适配器的 `ReturnType` 适用于实现内部的类型推导。
 
 A、B、D 取自现有观测页，表中服务和函数名是重构建议。C 使用后文的工具调用顺序评估器作为扩展示例。
 
@@ -436,7 +458,7 @@ SDK 草案中的四个方法名建议改得更明确：`report()` → `getReport
 
 | 要新增什么 | 开发者改哪里 |
 | --- | --- |
-| Agent 框架 | 在 `extensions/observation/agent-runtimes/<key>/` 声明采集、RAS、执行入口，按需启用；使用自有格式上报时，可提供服务端函数将数据转成平台格式。 |
+| Agent 框架 | 在 `extensions/observation/agent-runtimes/<key>/` 声明采集、RAS、执行入口，按需启用。框架专用的本地 Trace 转换放在框架包内；服务端接收私有事件时，按框架扩展契约转换。 |
 | 上报数据处理 | 在 `extensions/observation/processors/<key>/` 实现 ObservationProcessor，声明阶段与版本，在该类注册表登记。框架专用格式转换由框架包的服务端入口实现。 |
 | 客户端命令 | 增加版本化消息契约、handler 和相应 capability。已有命令接入新框架时复用原 handler。 |
 | 评估器 | 在 `extensions/evaluation/evaluators/` 声明输入要求并实现评分。输入可以是结果、轨迹或两者。 |
@@ -734,7 +756,7 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 | T5 采集 | 并发入队遵守队首和容量，重复批次返回原回执；删除和迟到 Span 交错后不复活 Trace，indexed 可与 CH 事实核对。 |
 | T6 生命周期与权限 / T7 迁移与回滚 | 取消或撤权后旧代次和旧权限均不能生效。迁移与业务写双向互斥，多表中途失败后版本、额度、回执全部回滚。 |
 
-本地部署默认选择 SQLite。选择外置事务库由 `POSTGRESQL_URL` 或 `OPENGAUSS_URL` 决定，已配置连接失败时停止初始化。SQLite 使用独立的 schema 迁移和单写事务，将任务唤醒记录在当前事务中，提交成功后发送进程内通知。启动补查和低频扫描负责补投。数据文件归单机持久目录，跨主机部署使用共享外置事务库。旧库导入独立于启动迁移。
+本地部署默认选择 SQLite。选择外置事务库由 `POSTGRESQL_URL` 或 `OPENGAUSS_URL` 决定，已配置连接失败时停止初始化。SQLite 使用独立的 schema 迁移和单写事务，将任务唤醒记录在当前事务中，提交成功后发送进程内通知。启动补查和低频扫描负责补投。数据文件归单机持久目录，跨主机部署使用共享外置事务库。旧库导入独立于启动迁移。表结构迁移 SQL 和维护接口归存储模块，源码和镜像部署通过服务端的迁移入口执行。独立运行的数据导出、转换、回填和校验工具统一归 `tools/`。
 
 ### 5.3 多架构镜像和部署文件放在哪里
 

@@ -4,7 +4,8 @@ import type { CallContext, WorkspaceContext } from '../../foundation/common/cont
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import { initialGeneratorSettings, type GeneratorRecord, type GeneratorRecords } from '../application/skill-generator';
+import { initialGeneratorSettings } from '../application/skill-generator';
+import type { GeneratorRecord, GeneratorRecords } from '../interfaces/internal/skill-generator-records';
 import { missing, skillWorkspaceError } from '../validation/skill-workspace-input';
 
 interface Scope { projectId: string; workspaceId: string; ownerId: string }

@@ -1,0 +1,34 @@
+import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
+import type { ErrorReporter } from '../../../foundation/common/errors/app-error';
+import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
+import type { DatasetService } from '../dataset-service';
+import type { AgentEvaluationVersionService } from '../agent-evaluation-version-service';
+import type { EvaluatorRegistry, EvaluationEvidence, EvaluationEvidenceReader, EvaluationValue } from '../evaluation-service';
+import type { CaseTraceSelection, ExperimentExecutor, ExperimentService } from '../experiment-service';
+import type { ExperimentRecords } from './experiment-records';
+import type { ExperimentComparisonTraceReader } from './experiment-model-comparison';
+import type { ScoreExperimentWatchCase } from './experiment-watch';
+
+export interface ExperimentEvidence {
+  readOutputs(context: WorkspaceContext, trace: Pick<CaseTraceSelection, 'traceId' | 'revision'>, key: string):
+    Promise<{ artifact: ArtifactRef; outputs: ReadonlyMap<string, EvaluationValue>; input?: string; inputForSpan?(spanId: string): string | undefined }>;
+  readTrajectory?: ExperimentTrajectoryReader;
+}
+
+export type ExperimentTrajectoryReader = (context: WorkspaceContext, traceId: string, artifact: ArtifactRef | undefined,
+  key: string) => Promise<{ trajectory: EvaluationEvidence; reader: EvaluationEvidenceReader } | undefined>;
+
+export interface ExperimentServiceDependencies {
+  records: ExperimentRecords;
+  datasets: DatasetService;
+  evaluators: EvaluatorRegistry;
+  evidence: ExperimentEvidence;
+  comparisonTraces?: ExperimentComparisonTraceReader;
+  scoreWatchCase?: ScoreExperimentWatchCase;
+  runtimes: readonly ExperimentExecutor[];
+  agentVersions?: Pick<AgentEvaluationVersionService, 'listVersions'>;
+  listDeviceExecutionTargets?: ExperimentService['listDeviceExecutionTargets'];
+  reporter: ErrorReporter;
+  instanceId: string;
+  leaseMs: number;
+}

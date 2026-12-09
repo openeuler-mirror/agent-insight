@@ -4,7 +4,8 @@ import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import { backfillInProgress, type RoutingBackfillRepository } from '../application/evaluation-routing-backfill';
+import { backfillInProgress } from '../application/evaluation-routing-backfill';
+import type { RoutingBackfillRepository } from '../interfaces/internal/evaluation-routing-backfill';
 import { requestError } from '../validation/evaluation-request-input';
 import type { BackfillRoutingRequest, RoutingBackfill } from '../interfaces/evaluation-configuration-service';
 

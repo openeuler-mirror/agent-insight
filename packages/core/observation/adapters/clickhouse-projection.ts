@@ -3,7 +3,7 @@ import type { ObservationSpan, TraceStatus } from '../interfaces/trace-service';
 import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
 import type { StorageOperationRegistry } from '../../foundation/storage';
 import { createAnalyticalStore } from '../../foundation/storage/runtime/operation-host';
-import type { JiuwenStructure, ObservationOperations as Catalog } from '../application/storage-operations';
+import type { JiuwenStructure, ObservationOperations as Catalog } from '../interfaces/internal/storage-operations';
 import { isJiuwenSpan, jiuwenDelegatedTools, jiuwenDispatchTargetPaths, jiuwenStructureAttributes, jiuwenToolResult } from './jiuwen-otlp';
 import { logTimingPolicy } from '../application/log-trace-timing';
 import { deepSeekStructureAttributes, deepSeekStructureEvents, isDeepSeekLog } from '../application/deepseek-log-trace';

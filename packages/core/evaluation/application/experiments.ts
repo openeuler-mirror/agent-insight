@@ -1,43 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { DatasetService, DatasetVersion } from '../interfaces/dataset-service';
-import type { AgentEvaluationVersionService } from '../interfaces/agent-evaluation-version-service';
-import type { Evaluator, EvaluatorRef, EvaluatorRegistry, EvaluationEvidence, EvaluationEvidenceReader, EvaluationValue } from '../interfaces/evaluation-service';
-import type { CaseResult, CaseTraceSelection, ExperimentCase, ExperimentDeviceSelection, ExperimentDraft, ExperimentExecutor, ExperimentService, FrozenExperimentPlan, ScoreExperimentCase } from '../interfaces/experiment-service';
-import type { ClaimedExperiment, ExperimentRecords } from './experiment-records';
+import type { DatasetVersion } from '../interfaces/dataset-service';
+import type { Evaluator, EvaluatorRef, EvaluatorRegistry, EvaluationValue } from '../interfaces/evaluation-service';
+import type {
+  CaseResult, ExperimentCase, ExperimentDeviceSelection, ExperimentDraft, ExperimentExecutor,
+  ExperimentService, FrozenExperimentPlan, ScoreExperimentCase,
+} from '../interfaces/experiment-service';
+import type { ClaimedExperiment } from '../interfaces/internal/experiment-records';
 import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExperimentId, maxExperimentCases, parseExperimentDraft } from '../validation/experiment-input';
 import { readExperimentCaseContext, readExperimentCaseInputs } from './experiment-case-context';
-import { findModelComparison, type ExperimentComparisonTraceReader } from './experiment-model-comparison';
-import { validateExperimentWatchEvaluators, type ScoreExperimentWatchCase } from './experiment-watch';
+import { findModelComparison } from './experiment-model-comparison';
+import { validateExperimentWatchEvaluators } from './experiment-watch';
+import type { ExperimentTrajectoryReader, ExperimentServiceDependencies } from '../interfaces/internal/experiments';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const missing = () => experimentError('EXPERIMENT_NOT_FOUND', 'not-found', '未找到该实验。');
-
-export interface ExperimentEvidence {
-  readOutputs(context: WorkspaceContext, trace: Pick<CaseTraceSelection, 'traceId' | 'revision'>, key: string):
-    Promise<{ artifact: ArtifactRef; outputs: ReadonlyMap<string, EvaluationValue>; input?: string; inputForSpan?(spanId: string): string | undefined }>;
-  readTrajectory?: ExperimentTrajectoryReader;
-}
-
-export type ExperimentTrajectoryReader = (context: WorkspaceContext, traceId: string, artifact: ArtifactRef | undefined,
-  key: string) => Promise<{ trajectory: EvaluationEvidence; reader: EvaluationEvidenceReader } | undefined>;
-
-interface Dependencies {
-  records: ExperimentRecords;
-  datasets: DatasetService;
-  evaluators: EvaluatorRegistry;
-  evidence: ExperimentEvidence;
-  comparisonTraces?: ExperimentComparisonTraceReader;
-  scoreWatchCase?: ScoreExperimentWatchCase;
-  runtimes: readonly ExperimentExecutor[];
-  agentVersions?: Pick<AgentEvaluationVersionService, 'listVersions'>;
-  listDeviceExecutionTargets?: ExperimentService['listDeviceExecutionTargets'];
-  reporter: ErrorReporter;
-  instanceId: string;
-  leaseMs: number;
-}
 
 function defaultExperimentName(now: Date) {
   const pad = (part: number) => String(part).padStart(2, '0');
@@ -103,7 +80,7 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
 export function createExperimentService({
   records, datasets, evaluators, evidence, runtimes, agentVersions, comparisonTraces, listDeviceExecutionTargets = async () => ({ agents: [] }),
   scoreWatchCase, reporter, instanceId, leaseMs,
-}: Dependencies):
+}: ExperimentServiceDependencies):
   ExperimentService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   function getRuntime(target: string, version?: string) {
     const runtime = runtimes.find(candidate => candidate.key === target && (version === undefined || version === candidate.version));

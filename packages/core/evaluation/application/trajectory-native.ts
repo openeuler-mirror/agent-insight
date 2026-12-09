@@ -10,11 +10,15 @@ import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import type { CaseResult, ExperimentReport, ExperimentState } from '../interfaces/experiment-service';
 import type { TrajectoryDraft, TrajectoryEvaluationService, TrajectoryPair, TrajectoryResult, TrajectoryRun, TrajectoryRunQuery } from '../interfaces/trajectory-evaluation-service';
 import type { TrajectoryExperimentService } from '../interfaces/trajectory-experiment-service';
-import type { StoredTrajectoryRun, TrajectoryEntry, TrajectoryKind, TrajectoryRecords } from './trajectory-records';
+import type {
+  StoredTrajectoryRun, TrajectoryEntry, TrajectoryKind, TrajectoryRecords,
+} from '../interfaces/internal/trajectory-records';
 import { invalidTrajectoryInput, trajectoryError, trajectoryResultMissing, trajectoryRunMissing } from '../validation/trajectory-evaluation-input';
 import { trajectoryDatasetVersion } from './trajectory-views';
-import { evaluateNativeTrajectory, taskCompletion, trajectoryQuality, type TrajectoryJudge, type TrajectoryJudgementInput } from './trajectory-judge';
-import { judgeCustomTrajectory, unavailableTrajectoryEvaluator, type ResolveTrajectoryEvaluator } from './trajectory-custom-evaluators';
+import { evaluateNativeTrajectory, taskCompletion, trajectoryQuality } from './trajectory-judge';
+import type { TrajectoryJudge, TrajectoryJudgementInput } from '../interfaces/internal/trajectory-judge';
+import { judgeCustomTrajectory, unavailableTrajectoryEvaluator } from './trajectory-custom-evaluators';
+import type { ResolveTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
 
 const experimentPrefix = 'trajectory-experiment-';
 export const isNativeTrajectoryExperimentId = (id: string) => id.startsWith(experimentPrefix);

@@ -5,7 +5,8 @@ import { registerTransactions } from '../../foundation/storage/runtime/operation
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import type { DiagnosisInput, DiagnosisRun, DiagnosisRunService } from '../interfaces/diagnosis-service';
-import { createTraceDiagnostics, traceDiagnosticsAnalyzer, type ReportDiagnosisProgress } from '../application/analyze-trace';
+import { traceDiagnosticsAnalyzer } from '../application/analyze-trace';
+import type { AnalyzeTrace, ReportDiagnosisProgress, TraceDiagnosisRecords } from '../interfaces/internal/trace-diagnostics';
 import { diagnosisError } from '../validation/diagnosis-input';
 import type { CaseDiagnosisSnapshot } from '../interfaces/case-diagnosis-service';
 import { diagnosisOptimizationEvidence } from '../application/diagnosis-optimization-evidence';
@@ -30,7 +31,7 @@ const saveRun = statement<'write', Selector & { digest: string; run: DiagnosisRu
 const runPrefix = 'diagnosis-run-';
 
 export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceContext>, projectId: string,
-  analyze: ReturnType<typeof createTraceDiagnostics>) {
+  analyze: AnalyzeTrace): TraceDiagnosisRecords {
   const operations = registerTransactions(runner, 'workspace', 'diagnosis.trace-runs');
   const runReplay = operations.snapshot('replay', async (db, _context, operation: Selector) => (await db.query(readOperation, operation)).at(0));
   const runStartRun = operations.transaction('start-run', async (

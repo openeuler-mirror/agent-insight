@@ -16,8 +16,9 @@
 
 ```sh
 OBS_TEST_TRANSACTIONAL=mariadb node --import tsx --test --test-concurrency=1 \
-  test/ST/mariadb-transactions.test.mjs test/ST/dataset-multi-instance.test.mjs \
-  test/ST/device-command-transport.test.mjs test/ST/ordinary-experiment-watch.test.mjs
+  test/ST/foundation/storage/mariadb-transactions.test.mjs test/ST/evaluation/dataset-multi-instance.test.mjs \
+  test/ST/foundation/device-commands/device-command-transport.test.mjs \
+  test/ST/evaluation/ordinary-experiment-watch.test.mjs
 ```
 
 `OBS_TEST_MARIADB_SQL_MODE=ORACLE,STRICT_TRANS_TABLES` 可验证服务器启用 Oracle 兼容模式的部署。平台使用原生 MariaDB SQL，在自己的连接内使用严格写入、普通字符串和顺序赋值语义。

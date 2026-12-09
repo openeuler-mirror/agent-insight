@@ -2,11 +2,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ObservedExecution } from '../interfaces/observation-browser-service';
 import type { ObservationService, ObservationSpan } from '../interfaces/trace-service';
 import { observationError } from '../validation/observation-errors';
-
-export interface TraceDeletion {
-  traceId: string;
-  spanIds?: readonly string[];
-}
+import type { RemoveTraceRecords, TraceDeletion } from '../interfaces/internal/trace-deletion';
 
 export function withoutDeletedSpans(spans: readonly ObservationSpan[], removed: ReadonlySet<string>): ObservationSpan[] {
   if (!removed.size) return [...spans];
@@ -31,7 +27,7 @@ export function withoutDeletedSpans(spans: readonly ObservationSpan[], removed: 
 
 export function createTraceDeletion(
   observation: Pick<ObservationService, 'getTraceDetail'>,
-  remove: (context: WorkspaceContext, deletions: readonly TraceDeletion[]) => Promise<void>,
+  remove: RemoveTraceRecords,
 ) {
   return async (context: WorkspaceContext, executions: readonly ObservedExecution[]) => {
     const selected = new Map<string, Set<string> | null>();

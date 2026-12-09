@@ -5,9 +5,11 @@ import { trajectoryError } from '../validation/trajectory-evaluation-input';
 import type { DatasetVersion } from '../interfaces/dataset-service';
 import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import type { CaseResult, ExperimentReport, ExperimentState } from '../interfaces/experiment-service';
-import type { TrajectoryExperimentResult, TrajectoryExperimentService } from '../interfaces/trajectory-experiment-service';
+import type { TrajectoryExperimentResult } from '../interfaces/trajectory-experiment-service';
 import type { TrajectoryResult, TrajectoryRun } from '../interfaces/trajectory-evaluation-service';
-import { createTrajectoryEvaluationSimulator, type TrajectoryEvaluationMockOptions } from './trajectory-evaluation-mock';
+import { createTrajectoryEvaluationSimulator } from './trajectory-evaluation-mock';
+import type { TrajectoryEvaluationMockOptions } from '../interfaces/internal/trajectory-evaluation-mock';
+import type { TrajectoryExperimentMock } from '../interfaces/internal/trajectory-experiment-mock';
 
 const prefix = 'mock-trajectory-experiment-';
 export const isTrajectoryExperimentMockId = (id: string) => id.startsWith(prefix);
@@ -35,10 +37,6 @@ function scores(run: TrajectoryRun, row: TrajectoryResult): CaseResult[] {
 
 function datasetRef(dataset: DatasetVersion): EvaluationAsset {
   return { id: dataset.id, revision: dataset.revision, digest: dataset.digest };
-}
-
-export interface TrajectoryExperimentMock extends TrajectoryExperimentService {
-  readDataset(context: CallContext, id: string, revision?: string): Promise<DatasetVersion>;
 }
 
 export function createTrajectoryExperimentMock(options: TrajectoryEvaluationMockOptions = {}): TrajectoryExperimentMock {

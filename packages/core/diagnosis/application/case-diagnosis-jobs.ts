@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { caseDiagnosisJobPrefix, type AgentDebugRecords, type StoredNativeDebugJob } from '../adapters/agent-debug-records';
-import type { CaseDiagnosisRecords, CaseDiagnosisSnapshot } from '../interfaces/case-diagnosis-service';
+import { caseDiagnosisJobPrefix, type AgentDebugRecords, type StoredNativeDebugJob } from '../interfaces/internal/agent-debug-records';
+import type { CaseDiagnosisSnapshot } from '../interfaces/case-diagnosis-service';
+import type { CaseDiagnosisRecords } from '../interfaces/internal/case-diagnosis-records';
+import type { NativeDebugReporter } from '../interfaces/internal/native-debug';
+import type { AnalyzeDiagnosisRun } from '../interfaces/internal/trace-diagnostics';
 import type { DiagnosisInput, DiagnosisModuleProgress, DiagnosisRun } from '../interfaces/diagnosis-service';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { type ReportDiagnosisProgress, traceDiagnosticsAnalyzer } from './analyze-trace';
-import { createNativeDebugWorker, type NativeDebugReporter } from './native-debug-worker';
+import { traceDiagnosticsAnalyzer } from './analyze-trace';
+import { createNativeDebugWorker } from './native-debug-worker';
 
 interface StoredCaseInput {
   diagnosis: DiagnosisInput;
@@ -31,8 +34,7 @@ function state(status: StoredNativeDebugJob['status']): DiagnosisRun['state'] {
 }
 
 export function createCaseDiagnosisJobs(records: AgentDebugRecords, previous: CaseDiagnosisRecords,
-  analyze: (context: WorkspaceContext, id: string, input: DiagnosisInput, snapshot: CaseDiagnosisSnapshot,
-    update: ReportDiagnosisProgress) => Promise<DiagnosisRun>, reportError: NativeDebugReporter) {
+  analyze: AnalyzeDiagnosisRun, reportError: NativeDebugReporter) {
   const kind = 'case-diagnosis';
   const workOnce = createNativeDebugWorker(records, [kind], reportError, async (context, job) => {
     const input = job.input as StoredCaseInput;
