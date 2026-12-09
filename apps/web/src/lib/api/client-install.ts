@@ -178,7 +178,7 @@ export const installAssets = {
   'opencode-commands.si-optimizer': { label: 'web.labels.client-install.openCodeOptimize', filename: 'si-optimizer.md' },
   'opencode-offline-fix': { label: 'web.labels.client-install.openCodeOffline', filename: 'opencode-offline-fix.sh' },
   'opencode-tui': { label: 'web.labels.client-install.openCodeTerminal', filename: 'opencode-tui.ts' },
-  'opencode-uploader': { label: 'web.labels.client-install.openCodeUploader', filename: 'opencode-uploader.js' },
+  'opencode-uploader': { label: 'web.labels.client-install.openCodeUploader', filename: 'opencode-uploader.cjs' },
   'pi-agent.assets': { label: 'web.labels.client-install.piCollector', files: [
     'pi-agent-bundle.zip', 'package.json', 'pi-agent-insight.ts', 'pi-trace-core.cjs', 'self-check.cjs', 'uninstall.cjs',
     'install.cjs', 'trace-transport.cjs', 'install-modules.cjs', 'pi-trace-helpers.cjs',

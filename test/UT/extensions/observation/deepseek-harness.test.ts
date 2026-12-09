@@ -15,7 +15,7 @@ import { createCollectorReplay } from '../../../support/observation-collector';
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const source = new URL('../../../../extensions/observation/agent-runtimes/deepseek-harness/index.js', import.meta.url);
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'fixture', requestId: 'fixture' };
-const origin = 'https://preview.example';
+const origin = 'http://192.0.2.40:3000';
 const traces = '/v1/projects/default/observation/otlp/v1/traces';
 const token = 'synthetic-harness-credential-20261202';
 
@@ -99,7 +99,7 @@ test('Harness runtime keeps native metadata and redaction without sending raw TT
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const logs = traces.replace(/traces$/, 'logs');
-  process.env[key] = JSON.stringify({ endpoint:'http://127.0.0.1:' + address.port + logs, token, live:true });
+  process.env[key] = JSON.stringify({ endpoint:'http://[::ffff:7f00:1]:' + address.port + logs, token, live:true });
   const { apply } = await import(source.href);
   apply({
     on(name: string, callback: Function) { if (name === 'session/event') handler.event = callback; },

@@ -9,8 +9,7 @@ export function openCodeExportSettings(env: Record<string, string | undefined>, 
   let endpoint: URL;
   try { endpoint = new URL(env.AGENT_INSIGHT_PLATFORM_URL); } catch { return; }
   if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== '/') return;
-  if (endpoint.protocol !== 'https:' &&
-      !(endpoint.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname))) return;
+  if (!['http:', 'https:'].includes(endpoint.protocol)) return;
   const scope = createHash('sha256').update(JSON.stringify([endpoint.origin, project, token])).digest('hex').slice(0, 24);
   const directory = join(home, 'opencode-otlp', scope);
   endpoint.pathname = '/v1/projects/' + project + '/observation/otlp/v1/traces';

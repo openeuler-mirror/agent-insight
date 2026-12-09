@@ -17,12 +17,12 @@ function save(file, data, mode) {
 }
 fs.mkdirSync(insight, { recursive: true, mode: 0o700 });
 fs.mkdirSync(plugins, { recursive: true });
-save(path.join(insight, 'opencode-uploader.js'), Buffer.from(${JSON.stringify(uploader.toString('base64'))}, 'base64'), 0o644);
+save(path.join(insight, 'opencode-uploader.cjs'), Buffer.from(${JSON.stringify(uploader.toString('base64'))}, 'base64'), 0o644);
 const envFile = path.join(insight, '.env');
 let previous = '';
 try { previous = fs.readFileSync(envFile, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 const settings = previous.split(/\\r?\\n/).filter(line =>
-  !/^\\s*(?:export\\s+)?(?:AGENT_INSIGHT_PLATFORM_URL|AGENT_INSIGHT_CAPTURE_TOKEN|AGENT_INSIGHT_API_KEY|PROJECT_ID)\\s*=/.test(line));
+  !/^\\s*(?:export\\s+)?(?:AGENT_INSIGHT_PLATFORM_URL|AGENT_INSIGHT_CAPTURE_TOKEN|AGENT_INSIGHT_API_KEY|AGENT_INSIGHT_OPENCODE_UPLOADER|PROJECT_ID)\\s*=/.test(line));
 settings.push('AGENT_INSIGHT_PLATFORM_URL=' + ${JSON.stringify(origin)}, 'AGENT_INSIGHT_API_KEY=' + ${JSON.stringify(apiKey)});
 save(envFile, settings.join('\\n').trimStart() + '\\n', 0o600);
 save(path.join(plugins, 'opencode-collector.js'), Buffer.from(${JSON.stringify(collector.toString('base64'))}, 'base64'), 0o644);

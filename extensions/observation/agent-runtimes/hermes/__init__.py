@@ -200,9 +200,8 @@ def _scoped_pair(capture: Dict[str, Any]) -> tuple[str, str]:
         return "", ""
     try:
         url = urlsplit(endpoint)
-        loopback = url.hostname in ("localhost", "127.0.0.1", "::1")
         if (not url.hostname or url.username or url.password or url.query or url.fragment or
-                not PROJECT_TRACES.fullmatch(url.path) or (url.scheme != "https" and not (url.scheme == "http" and loopback))):
+                not PROJECT_TRACES.fullmatch(url.path) or url.scheme not in ("http", "https")):
             return "", ""
     except ValueError:
         return "", ""

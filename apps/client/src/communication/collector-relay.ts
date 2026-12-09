@@ -18,7 +18,6 @@ const routes = new Map<string, string>([
   ['/api/ingest/collaborations/events', 'ingest/collaborations/events'],
 ]);
 const tokenPattern = /^[!-~]{24,512}$/;
-const loopbackHostnames = new Set(['localhost', '127.0.0.1', '[::1]']);
 const loopbackAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const maxRequestBytes = 32 * 1024 ** 2;
 const forwardingHeaders = ['content-type', 'content-encoding', 'idempotency-key'] as const;
@@ -78,7 +77,7 @@ async function readBatch(req: IncomingMessage) {
 
 export function createCollectorRelay(config: CollectorRelayConfig) {
   const url = URL.parse(config.origin);
-  if (!url || (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopbackHostnames.has(url.hostname))) ||
+  if (!url || !['http:', 'https:'].includes(url.protocol) ||
       url.pathname !== '/' || url.username || url.password || url.search || url.hash ||
       !deviceIdPattern.test(config.projectId) || !tokenPattern.test(config.projectToken) || !tokenPattern.test(config.sourceToken)) {
     throw new Error('COLLECTOR_RELAY_CONFIGURATION_INVALID');

@@ -21,7 +21,7 @@ function safeUrl(input: string) {
   try {
     const url = new URL(input)
     if (url.username || url.password || url.search || url.hash || /[\u0000-\u0020\u007f]/u.test(input)) return
-    if (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) return url
+    if (['http:', 'https:'].includes(url.protocol)) return url
   } catch {}
 }
 

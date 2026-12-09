@@ -53,7 +53,7 @@ test('Windows WorkBuddy schedules the legacy watcher and persists a scoped OTLP 
   await once(server, 'listening');
   const address = server.address();
   assert(address && typeof address === 'object');
-  const origin = `http://127.0.0.1:${address.port}`;
+  const origin = `http://[::ffff:7f00:1]:${address.port}`;
   const children: ChildProcess[] = [];
   t.after(async () => {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) {

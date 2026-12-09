@@ -5,6 +5,7 @@ import { createOpenCodeV2Adapter } from '../../../../extensions/observation/agen
 import { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 import { traceRunStatus } from '../../../../packages/core/observation/application/observation';
+import { openCodeExportSettings } from '../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 import { createOpenCodeExportQueue } from '../../../../extensions/observation/agent-runtimes/opencode/uploader';
 import { readOpenCodeRuns } from '../../../../extensions/observation/agent-runtimes/opencode/spool';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
@@ -159,6 +160,12 @@ test('an interrupted run without a model response still has a terminal root', ()
 test('OpenCode retries a durable batch after restart with the same body and idempotency key', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'opencode-export-test-'));
   try {
+    const origin = 'http://192.0.2.40:3000';
+    const token = 'fixture-capture-key';
+    const settings = openCodeExportSettings({ AGENT_INSIGHT_PLATFORM_URL: origin, AGENT_INSIGHT_API_KEY: token }, directory);
+    assert.equal(settings?.endpoint.href, origin + '/v1/projects/default/observation/otlp/v1/traces');
+    assert.equal(settings.token, token);
+    assert.equal(openCodeExportSettings({ AGENT_INSIGHT_PLATFORM_URL: 'ftp://192.0.2.40', AGENT_INSIGHT_API_KEY: token }, directory), undefined);
     const sent: { key: string; body: string }[] = [];
     const batch = encodeOpenCodeRun(run);
     const queue = createOpenCodeExportQueue(directory);

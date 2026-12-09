@@ -47,7 +47,7 @@ test('published Codex installers preserve the profile and collect using the auth
   t.after(() => receiver.close());
   const address=receiver.address();
   assert.ok(address && typeof address !== 'string');
-  const endpoint = 'http://127.0.0.1:' + address.port + tracePath;
+  const endpoint = 'http://[::ffff:7f00:1]:' + address.port + tracePath;
   const bin=join(scratch,'bin'), home=join(scratch,'codex-home'), insight=join(scratch,'insight');
   mkdirSync(home);
   mkdirSync(bin);

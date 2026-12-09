@@ -153,8 +153,7 @@ function configure(path, original, endpoint, key) {
 try {
   const address = new URL(process.env.AGENT_INSIGHT_OTLP_TRACES_URL ?? '');
   const key = process.env.AGENT_INSIGHT_CAPTURE_TOKEN ?? process.env.AGENT_INSIGHT_API_KEY ?? '';
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname);
-  if ((address.protocol !== 'https:' && !(address.protocol === 'http:' && loopback)) ||
+  if (!['http:', 'https:'].includes(address.protocol) ||
       address.username || address.password || address.search || address.hash ||
       address.pathname !== '/v1/projects/default/observation/otlp/v1/traces' || !/^[!-~]{24,512}$/.test(key)) {
     throw new SetupError('Open the Agent Insight installation page to obtain a valid personal OTLP installer.');

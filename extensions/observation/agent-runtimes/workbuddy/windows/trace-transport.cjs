@@ -77,10 +77,9 @@ function apiKeyHash(apiKey) {
 
 function capturePair(input, token, origin) {
   const endpoint = input && URL.canParse(input) ? new URL(input) : undefined;
-  const loopback = endpoint && ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname);
   if (!endpoint || !/^\/v1\/projects\/[A-Za-z0-9_-]+\/observation\/otlp\/v1\/traces$/.test(endpoint.pathname) ||
       endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
-      (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && loopback)) ||
+      !['http:', 'https:'].includes(endpoint.protocol) ||
       (origin && (!URL.canParse(origin) || endpoint.origin !== new URL(origin).origin))) {
     throw new Error('Provide the full project OTLP Trace endpoint supplied by the Agent Insight installer.');
   }

@@ -47,7 +47,7 @@ test('Qwen Code native installer updates scoped OTLP and retires only its legacy
   await once(receiver, 'listening');
   const address = receiver.address();
   assert(address && typeof address === 'object');
-  const origin = `http://127.0.0.1:${address.port}`;
+  const origin = `http://[::ffff:7f00:1]:${address.port}`;
   const env = { ...process.env, HOME: root, AGENT_INSIGHT_HOME: insight, AGENT_INSIGHT_PLATFORM_URL: origin,
     AGENT_INSIGHT_OTLP_TRACES_URL: origin + projectPath, AGENT_INSIGHT_CAPTURE_TOKEN: 'qwen-fixture',
     AGENT_INSIGHT_API_KEY: 'old-environment-key' };
