@@ -13,9 +13,10 @@ import zipfile
 
 from benchmark import (
     JOB_BUNDLE_LIMIT, VERIFIED_BENCHMARK, HarborBundleLimit,
-    dataset_execution_budget, dataset_task_specs, dispatch_job_bundle, import_dataset, jiuwen_installation,
-    is_verified_snapshot, read_json, run_dataset_job, task_extraction_limit, validate_dataset_trial, verified_task_ids, write_json,
-    task_directory, tree_digest, xiaoo_config_path, xiaoo_host_model_env,
+    dataset_execution_budget, dataset_task_specs, dispatch_job_bundle, has_duplicate_tasks,
+    import_dataset, jiuwen_installation, is_verified_snapshot, read_json, reliability_catalog,
+    run_dataset_job, task_budgets, task_extraction_limit, validate_dataset_trial, verified_task_ids,
+    write_json, task_directory, tree_digest, xiaoo_config_path, xiaoo_host_model_env,
 )
 
 
@@ -28,11 +29,13 @@ def build_bundle(store, output, plan):
              if case["datasetVersion"] in verified_versions and not (case.get("hub") or case.get("benchmarkKey"))
              else case for case in cases]
     plan = {**plan, "cases": cases}
+    if has_duplicate_tasks(cases):
+        plan["bundleLayout"] = "dedup"
     versions = {case["datasetVersion"] for case in cases}
     budget = max(dataset_execution_budget(store, {
         "datasetVersion": version,
         "agentTimeoutSeconds": plan["agentTimeoutOverrideSeconds"],
-        "taskIds": [case["taskId"] for case in cases if case["datasetVersion"] == version],
+        "taskIds": list(dict.fromkeys(case["taskId"] for case in cases if case["datasetVersion"] == version)),
     })["timeoutSeconds"] for version in versions)
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
         tasks = Path(staging) / "task-bundles.zip"
@@ -137,7 +140,9 @@ def legacy_snapshots(store, tasks):
     return result
 
 
-def check_agent(agent, model):
+def check_agent(agent, model, *, reliability=False, catalog_version=None):
+    if catalog_version is not None and reliability_catalog()["version"] != catalog_version:
+        return {"ready": False, "issue": "DEVICE_HARBOR_RELIABILITY_VERSION_MISMATCH"}
     if agent == "xiaoo":
         mounted_secrets = xiaoo_config_path().with_name("llm_secrets.json").is_file()
         xiaoo_host_model_env(model, mounted_store=mounted_secrets)
@@ -145,7 +150,12 @@ def check_agent(agent, model):
         jiuwen_installation()
     elif agent == "jiuwenswarm-enterprise":
         from enterprise_rail.client_config import configuration
-        configuration(os.environ.get("INSIGHT_HARBOR_ENTERPRISE_AGENT"))
+        cfg = configuration(os.environ.get("INSIGHT_HARBOR_ENTERPRISE_AGENT"))
+        if reliability:
+            from enterprise_rail.bridge import RELIABILITY_VERSION, post
+            ready = post(cfg["url"], cfg["clientToken"], "ready", {}, 5)
+            if ready.get("reliabilityVersion") != RELIABILITY_VERSION:
+                return {"ready": False, "issue": "DEVICE_HARBOR_RELIABILITY_ENTERPRISE_UPGRADE_REQUIRED"}
     return {"ready": True}
 
 
@@ -178,6 +188,11 @@ def main():
     check = commands.add_parser("check-agent")
     check.add_argument("agent", choices=["opencode", "xiaoo", "jiuwenswarm", "jiuwenswarm-enterprise"])
     check.add_argument("model")
+    check.add_argument("--reliability", action="store_true")
+    check.add_argument("--catalog-version")
+    commands.add_parser("reliability-catalog")
+    budgets = commands.add_parser("task-budgets")
+    budgets.add_argument("store", type=Path)
     xiaoo = commands.add_parser("xiaoo-model-env")
     xiaoo.add_argument("model")
     args = parser.parse_args()
@@ -191,17 +206,26 @@ def main():
     elif args.command == "verify":
         try:
             result = validate_dataset_trial(args.submission, json.load(sys.stdin), args.workspace, store=args.store)
-            files = sorted((args.workspace / "verifier").iterdir())
-            if files:
-                with zipfile.ZipFile(args.workspace / "verifier.zip", "x", zipfile.ZIP_DEFLATED) as archive:
-                    for file in files:
-                        archive.write(file, file.name)
+            for folder in ("verifier", "reliability", "agent"):
+                directory = args.workspace / folder
+                if not directory.is_dir():
+                    continue
+                files = sorted(directory.iterdir())
+                if files:
+                    with zipfile.ZipFile(args.workspace / f"{folder}.zip", "x", zipfile.ZIP_DEFLATED) as archive:
+                        for file in files:
+                            if file.is_file() and not file.is_symlink():
+                                archive.write(file, file.name)
         except (OSError, ValueError, TypeError, KeyError):
             result = {"failure": {"code": "HARBOR_RESULT_INVALID", "message": "The Harbor Trial could not be verified."}}
     elif args.command == "legacy-snapshots":
         result = legacy_snapshots(args.store, json.load(sys.stdin))
     elif args.command == "check-agent":
-        result = check_agent(args.agent, args.model)
+        result = check_agent(args.agent, args.model, reliability=args.reliability, catalog_version=args.catalog_version)
+    elif args.command == "reliability-catalog":
+        result = reliability_catalog()
+    elif args.command == "task-budgets":
+        result = task_budgets(args.store, json.load(sys.stdin))
     elif args.command == "xiaoo-model-env":
         mounted = xiaoo_config_path().with_name("llm_secrets.json").is_file()
         model_env = xiaoo_host_model_env(args.model, mounted_store=mounted)

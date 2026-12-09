@@ -16,6 +16,7 @@ from harbor.models.model_api_format import ModelApiFormat
 
 from harness_cache import XIAOO_AGENT, XIAOO_VERSION
 from opencode_profile import IGNORED_ASSETS, copy_asset
+from reliability import XIAOO_PLUGIN
 
 
 COLLECTOR_DIR = "/tmp/insight-xiaoo-collector"
@@ -122,7 +123,8 @@ def rebase_hook_command(command, parent, packages, stage_argument):
     return re.sub(words, replace, command)
 
 
-def stage_xiaoo_profile(local, directory, config_path, instruction="", model_config=None):
+def stage_xiaoo_profile(local, directory, config_path, instruction="", model_config=None, *, reliability=False):
+    """Stage a sandbox profile while retaining the user's active extensions."""
     result = subprocess.run([local["executable"], "--cli", "--version"],
                             check=True, capture_output=True, text=True, timeout=5)
     local["version"] = result.stdout.strip()
@@ -211,6 +213,14 @@ def stage_xiaoo_profile(local, directory, config_path, instruction="", model_con
     hooker["plugins"] = staged_plugins
     hooker["disabled"] = [item for item in hooker.get("disabled", []) if item not in collector_ids]
     hooker["enabled"] = [item for item in hooker.get("enabled", []) if item not in collector_ids]
+    if reliability:
+        manifest = Path(__file__).resolve().parent / "reliability/xiaoo/plugin.json"
+        bridge_ids = {hook["id"] for hook in json.loads(manifest.read_text())}
+        staged_plugins.append(XIAOO_PLUGIN)
+        hooker["disabled"] = [item for item in hooker["disabled"] if item not in bridge_ids]
+        # An opt-in host configuration must still activate the experiment-owned bridge.
+        if str(hooker.get("default", "All")).lower() != "all":
+            hooker["enabled"] = sorted(set(hooker["enabled"]) | bridge_ids)
 
     mcp_path = os.environ.get("XIAOO_MCP_CONFIG")
     candidates = [
@@ -414,7 +424,10 @@ class XiaoO(BaseInstalledAgent):
         config_name = "config-trace.toml" if self._collector_ready else "config.toml"
         command += (
             'export XDG_CONFIG_HOME="$HOME/.config"; mkdir -p "$XDG_CONFIG_HOME/xiaoo" "$HOME/.xiaoo"; '
-            f'ln -s {profile}/{config_name} "$XDG_CONFIG_HOME/xiaoo/config.toml"; '
+            # xiaoO 0.3 may save resolved model credentials beside its config.
+            f'cp {profile}/{config_name} "$XDG_CONFIG_HOME/xiaoo/config.toml"; '
+            f'if [ -f {profile}/llm_secrets.json ]; then '
+            f'cp {profile}/llm_secrets.json "$XDG_CONFIG_HOME/xiaoo/llm_secrets.json"; fi; '
         )
         for alias, target in inventory.get("homeLinks", {}).items():
             parent = shlex.quote(str(Path(alias).parent))
@@ -426,12 +439,12 @@ class XiaoO(BaseInstalledAgent):
                 probe = 'node --version >/dev/null 2>&1 || { export PATH="/opt/insight-xiaoo/bin:$PATH"; node --version; }'
             command += f'{{ {probe}; }} >/dev/null 2>&1 || {{ echo {error} >&2; exit 127; }}; '
         command += (
-            f'{EXECUTABLE} --cli run --config {profile}/{config_name} --mcp-config {profile}/mcp.json '
-            f'--agent {shlex.quote(agent)} --format json {prompt_arg} </dev/null > {logs}/xiaoo.jsonl; '
+            f'printf %s {shlex.quote(json.dumps(inventory))} > {logs}/xiaoo-runtime.json; '
+            f'{EXECUTABLE} --cli run --config "$XDG_CONFIG_HOME/xiaoo/config.toml" --mcp-config {profile}/mcp.json '
+            f'--agent {shlex.quote(agent)} --format json {prompt_arg} </dev/null > {logs}/xiaoo.jsonl 2> {logs}/xiaoo-stderr.log; '
             f'mkdir -p {artifacts}; '
             f'if [ ! -e {artifacts}/xiaoo-response.json ]; then '
-            f'(set -C; tail -n 1 {logs}/xiaoo.jsonl > {artifacts}/xiaoo-response.json); fi; '
-            f'printf %s {shlex.quote(json.dumps(inventory))} > {logs}/xiaoo-runtime.json'
+            f'(set -C; tail -n 1 {logs}/xiaoo.jsonl > {artifacts}/xiaoo-response.json); fi'
         )
         env = {"AGENT_INSIGHT_XIAOO_MODEL": self.model_name.partition("/")[2]}
         if api_key := os.environ.get("INSIGHT_HARBOR_MODEL_API_KEY"):

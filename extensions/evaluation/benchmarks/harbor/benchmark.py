@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import base64
+import errno
 import zipfile
 import hashlib
 import json
@@ -26,6 +27,8 @@ if __package__:
         jiuwen_task_image, mounted_jiuwen_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount,
     )
     from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
+    from .reliability import catalog as reliability_catalog, requested_rules
+    from .reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
 else:
     from harness_cache import (
         CUSTOM_AGENTS, HARNESSES, JIUWEN_AGENT, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT,
@@ -33,6 +36,13 @@ else:
         jiuwen_task_image, mounted_jiuwen_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount,
     )
     from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
+    from reliability import catalog as reliability_catalog, requested_rules
+    from reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
+
+RELIABLE_OPENCODE_MOUNTED_IMPORT = "reliability.agents:ReliableOpenCodeMounted"
+RELIABLE_XIAOO_MOUNTED_IMPORT = "reliability.agents:ReliableXiaoOMounted"
+RELIABLE_JIUWEN_IMPORT = "reliability.agents:ReliableJiuwenSwarm"
+RELIABLE_JIUWEN_ENTERPRISE_IMPORT = "jiuwen_enterprise_agent:ReliableJiuwenEnterprise"
 
 
 def read_json(path):
@@ -354,16 +364,95 @@ def dataset_execution_budget(store, plan):
     return {"timeoutSeconds": math.ceil(longest_trial)}
 
 
-def completed_result(trial):
+AGENT_DEFAULT_TIMEOUT_SEC = 600.0
+VERIFIER_DEFAULT_TIMEOUT_SEC = 600.0
+
+
+def task_budgets(store, cases):
+    """Return the required answer+verifier timeout budget across the selected tasks."""
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("At least one Harbor task is required")
+    seen = set()
+    required = 0.0
+    for item in cases:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid Harbor task budget request")
+        version = item["datasetVersion"]
+        name = item["taskId"]
+        if (version, name) in seen:
+            continue
+        seen.add((version, name))
+        config = tomllib.loads((task_path(store, version, name) / "task.toml").read_text(encoding="utf-8"))
+        agent_raw = config.get("agent", {}).get("timeout_sec")
+        verifier_raw = config.get("verifier", {}).get("timeout_sec")
+        agent_sec = AGENT_DEFAULT_TIMEOUT_SEC if agent_raw is None else agent_raw
+        verifier_sec = VERIFIER_DEFAULT_TIMEOUT_SEC if verifier_raw is None else verifier_raw
+        for val in (agent_sec, verifier_sec):
+            if type(val) not in (int, float) or not math.isfinite(val) or val <= 0:
+                raise ValueError("Invalid Harbor phase timeout")
+        required = max(required, float(agent_sec) + float(verifier_sec))
+    return {"requiredTimeoutSeconds": math.ceil(required) + 120}
+
+
+def graded_failure(result):
+    """Whether a trial's exception still left a valid reward, by Harbor's own error policy.
+
+    Harbor grades and keeps the reward after errors such as ``AgentTimeoutError`` or
+    ``NonZeroAgentExitCodeError`` (``policy.has_valid_reward``); result.json carries that policy.
+    """
+    problem = result.get("exception_info") or {}
+    return bool(problem) and (problem.get("policy") or {}).get("has_valid_reward") is True
+
+
+def watchdog_graded_failure(result, evidence_dir):
+    """Accept the verifier verdict when the answer watchdog ended a provider retry.
+
+    Harbor may report the provider error encountered before the watchdog stopped
+    OpenCode. Match the stop to this trial and the bridge PID before counting it.
+    The caller still requires a finite verifier reward and an intact submission.
+    """
+    problem = result.get("exception_info") or {}
+    policy = problem.get("policy") or {}
+    if not (policy.get("should_grade") is True and policy.get("should_retry") is True
+            and policy.get("has_valid_reward") is False):
+        return False
+    trial_name = result.get("trial_name")
+    if not trial_name:
+        return False
+    events = read_lines(evidence_dir / "hooks.jsonl")
+    if not events or events[0].get("hook") != "bridge.ready":
+        return False
+    ready = events[0]
+    pid = (ready.get("payload") or {}).get("pid")
+    if type(pid) is not int or pid <= 1:
+        return False
+    for event in events:
+        if event.get("contract") != CONTRACT or event.get("run_id") != trial_name:
+            return False
+    for event in events:
+        payload = event.get("payload") or {}
+        if (event.get("hook") == "watchdog.stopped" and payload.get("pid") == pid
+                and isinstance(payload.get("stopped"), list) and pid in payload["stopped"]):
+            return True
+    return False
+
+
+def completed_result(trial, accept_graded_failures=False, *, evidence_directory="agent"):
+    """Read a finished trial and apply the reliability scoring rules to agent exceptions."""
     result = read_json(trial / "result.json")
-    if result.get("exception_info") or not result.get("finished_at"):
+    accepted = accept_graded_failures and (graded_failure(result)
+                                          or watchdog_graded_failure(result, trial / evidence_directory))
+    if (result.get("exception_info") and not accepted) or not result.get("finished_at"):
         problem = result.get("exception_info") or {}
-        from trial_failure import TrialFailure
+        if __package__:
+            from .trial_failure import TrialFailure
+        else:
+            from trial_failure import TrialFailure
         raise TrialFailure(problem if isinstance(problem, dict) else {})
     return result
 
 
-def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, benchmark_key=None, *, public_hash=None):
+def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, benchmark_key=None, reliability=None, *, public_hash=None):
     task = task_path(store, version, name, public_hash=public_hash)
     run_id = identifier(run_id) if run_id else str(uuid.uuid4())
     request = {"runId": run_id, "datasetVersion": version, "taskId": name,
@@ -372,6 +461,9 @@ def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, 
         request["hub"] = hub
     if benchmark_key:
         request["benchmarkKey"] = benchmark_key
+    if reliability is not None:
+        requested_rules(reliability)
+        request["reliability"] = reliability
     public = outbox / run_id / task_directory(name)
     shutil.copytree(task, public)
     request["publicHash"] = tree_digest(public)
@@ -612,10 +704,23 @@ def trial_mirror_arguments(settings, task, harness_args):
     return args
 
 
-def agent_run_options(request, api_key_name=None, base_url=None, model_env=None, mounted=False, *, agent_config=None):
+def agent_run_options(request, api_key_name=None, base_url=None, model_env=None, mounted=False, *, xiaoo_mounted=False, agent_config=None, public=None):
     agent = identifier(request["agent"])
     native_agent = agent.removeprefix("opencode-host.") if agent.startswith("opencode-host.") else None
     agent_spec = OPENCODE_MOUNTED_IMPORT if native_agent else CUSTOM_AGENTS.get(agent, agent)
+    reliability = request.get("reliability")
+    if reliability is not None:
+        if native_agent:
+            agent_spec = RELIABLE_OPENCODE_MOUNTED_IMPORT
+        elif agent == XIAOO_AGENT and xiaoo_mounted:
+            agent_spec = RELIABLE_XIAOO_MOUNTED_IMPORT
+        elif agent == JIUWEN_AGENT:
+            agent_spec = RELIABLE_JIUWEN_IMPORT
+        elif agent == JIUWEN_ENTERPRISE_AGENT:
+            agent_spec = RELIABLE_JIUWEN_ENTERPRISE_IMPORT
+        else:
+            raise ValueError("可靠性评测需要挂载执行机上的 OpenCode、xiaoO 或 JiuwenSwarm 个人版，也可使用已配置工具桥的 JiuwenSwarm 商用版")
+        condition, rules = requested_rules(reliability)
     if agent_config is None:
         args = ["-a", agent_spec, "-m", request["model"]]
     else:
@@ -637,6 +742,14 @@ def agent_run_options(request, api_key_name=None, base_url=None, model_env=None,
         if not model_env.get("INSIGHT_HARBOR_OPENCODE") or not config:
             raise ValueError("Local OpenCode runtime and model configuration are required")
         args.extend(["--ak", f"native_agent={native_agent}"])
+    if reliability is not None:
+        # The watchdog follows the same answer deadline as Harbor.
+        timeout = (agent_config or {}).get("override_timeout_sec")
+        if timeout is None and public:
+            timeout = tomllib.loads((public / "task.toml").read_text(encoding="utf-8")).get("agent", {}).get("timeout_sec")
+        args.extend(["--ak", f"reliability_condition={condition}", "--ak", f"reliability_rules={json.dumps(rules)}"])
+        if timeout and agent != JIUWEN_ENTERPRISE_AGENT:
+            args.extend(["--ak", f"agent_timeout_sec={timeout}"])
     if api_key_name and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
         args.extend(["--api-key-name", api_key_name])
     if base_url and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
@@ -672,7 +785,8 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     config = harbor_agent_timeout_config(agent_timeout_seconds) if agent_timeout_seconds is not None else None
     agent_options, env = agent_run_options(
         request, api_key_name, base_url, model_env, mounted,
-        agent_config=config["agents"][0] if config else None,
+        xiaoo_mounted=agent == XIAOO_AGENT and any(arg.startswith("binary_source=") for arg in harness_args),
+        agent_config=config["agents"][0] if config else None, public=public,
     )
     args = [harbor_cli, "run", "-p", str(public.resolve()), *agent_options,
             "--jobs-dir", str(run), "--job-name", "job"]
@@ -705,14 +819,16 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     execution.check_returncode()
     if len(trials) != 1:
         raise ValueError(f"{run_id}: expected one completed trial")
-    return collect_trial_submission(request, run, trials[0].parent, mounted, harness_args)
+    return collect_trial_submission(request, run, trials[0].parent, mounted, harness_args, model_env)
 
 
-def collect_trial_submission(request, run, trial, mounted, harness_args):
+def collect_trial_submission(request, run, trial, mounted, harness_args, model_env=None):
     agent = request["agent"]
     name = request["taskId"]
     run_id = request["runId"]
-    result = completed_result(trial)
+    reliability = request.get("reliability")
+    condition, rules = requested_rules(reliability) if reliability is not None else (None, [])
+    result = completed_result(trial, accept_graded_failures=reliability is not None)
     if not trial_task_matches(result["task_name"], name) or not (result.get("agent_execution") or {}).get("finished_at"):
         raise ValueError(f"{run_id}: missing completed agent execution for {name}")
     if agent == JIUWEN_ENTERPRISE_AGENT:
@@ -732,7 +848,20 @@ def collect_trial_submission(request, run, trial, mounted, harness_args):
     trajectory = trial / "agent/trajectory.json"
     if trajectory.is_file() and not trajectory.is_symlink():
         shutil.copy2(trajectory, archive / "trajectory.json")
+    keep_agent_output(trial / "agent", archive / "agent", secrets=secret_values(os.environ, model_env))
+    if reliability is not None:
+        evidence = archive / "reliability"
+        evidence.mkdir()
+        for fname in EVIDENCE_FILES:
+            source = trial / "agent" / fname
+            if source.is_file() and not source.is_symlink():
+                shutil.copy2(source, evidence / fname)
+        summary = summarize(trial / "agent", condition, rules)
+        write_json(evidence / "summary.json", summary)
     receipt = {**request, "trialId": result["id"], "submissionHash": tree_digest(archive)}
+    if reliability is not None:
+        receipt["reliabilityEvidence"] = {key: summary[key] for key in (
+            "strict", "decided", "applied", "modelFeedbackConfirmed", "providerErrors")}
     if mounted:
         inventory = trial / "agent/opencode-runtime.json"
         if not inventory.is_file() or inventory.is_symlink() or inventory.stat().st_size > 64 * 1024:
@@ -761,43 +890,108 @@ def collect_trial_submission(request, run, trial, mounted, harness_args):
     return receipt
 
 
+# Agent logs kept in the submission, with separate filenames for truncated copies.
+AGENT_FILES = {
+    "opencode.txt": "opencode.tail.txt",
+    "opencode-server.log": "opencode-server.tail.log",
+    "xiaoo-stderr.log": "xiaoo-stderr.tail.log",
+}
+AGENT_OUTPUT_LIMIT = 4 * 1024 * 1024
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.IGNORECASE)
+
+
+def secret_values(*environments):
+    """Values of credential-like variables (name has KEY/TOKEN/SECRET/PASSWORD, 8+ characters)."""
+    return sorted({value for env in environments for name, value in (env or {}).items()
+                   if SECRET_NAME.search(name) and isinstance(value, str) and len(value) >= 8}, key=len, reverse=True)
+
+
+def keep_agent_output(agent_dir, destination, limit=AGENT_OUTPUT_LIMIT, secrets=()):
+    """Copy the agent's raw output and log into the submission, so a failure can be read afterwards.
+
+    Harbor keeps only the head and tail of a failed command's output, and OpenCode's own log is
+    discarded with the sandbox. Each file in ``AGENT_FILES`` is kept whole up to ``limit`` bytes; a
+    larger file keeps its last complete lines within the limit under its tail name. Every value in
+    ``secrets`` is replaced with ``[REDACTED]``. Returns the written paths; missing files are skipped.
+    """
+    written = []
+    for name, tail_name in AGENT_FILES.items():
+        source = Path(agent_dir) / name
+        if not source.is_file() or source.is_symlink():
+            continue
+        size = source.stat().st_size
+        with source.open("rb") as handle:
+            handle.seek(max(0, size - limit))
+            content = handle.read()
+        for secret in secrets:
+            content = content.replace(secret.encode(), b"[REDACTED]")
+        if size > limit:
+            content = content[content.find(b"\n") + 1:]
+        destination = Path(destination)
+        destination.mkdir(exist_ok=True)
+        target = destination / (name if size <= limit else tail_name)
+        target.write_bytes(content)
+        written.append(target)
+    return written
+
+
 def matches_agent(result, request):
     config = result["config"]["agent"]
     if config["model_name"] != request["model"]:
         return False
     name, import_path = config.get("name"), config.get("import_path")
     dispatched_agent = request["agent"]
+    reliability = request.get("reliability")
+    kwargs = config.get("kwargs", {})
+    if reliability is not None and kwargs.get("reliability_condition") != reliability["condition"]:
+        return False
     identity = (result.get("agent_info") or {}).get("name")
     if dispatched_agent.startswith("opencode-host.") or dispatched_agent == "opencode-v2" and request.get("opencodeAgent") is not None:
         native_agent = request.get("opencodeAgent") if dispatched_agent == "opencode-v2" else dispatched_agent.removeprefix("opencode-host.")
         if not native_agent:
             return False
-        return identity == "opencode-mounted" and config.get("kwargs", {}).get("native_agent") == native_agent and (
-            (name == OPENCODE_MOUNTED_IMPORT and not import_path)
-            or (import_path == OPENCODE_MOUNTED_IMPORT and name in (None, identity))
+        expected_identity = "reliable-opencode-mounted" if reliability is not None else "opencode-mounted"
+        adapter = RELIABLE_OPENCODE_MOUNTED_IMPORT if reliability is not None else OPENCODE_MOUNTED_IMPORT
+        return identity == expected_identity and kwargs.get("native_agent") == native_agent and (
+            (name == adapter and not import_path)
+            or (import_path == adapter and name in (None, identity))
         )
     if dispatched_agent == "jiuwenswarm":
-        kwargs = config.get("kwargs", {})
         if "runtime_source" in kwargs and (kwargs["runtime_source"] not in {"linux-cache", "client-installation"}
-                or kwargs.get("version") != (result.get("agent_info") or {}).get("version")):
+                or kwargs.get("version") != identity_version(result)):
             return False
     if dispatched_agent == XIAOO_AGENT:
-        kwargs = config.get("kwargs", {})
         if kwargs.get("binary_source") and (
             kwargs["binary_source"] not in ("client-installation", "linux-release")
             or kwargs.get("native_agent") != "defaultagent"
             or not re.fullmatch(r"[0-9a-f]{64}", str(kwargs.get("binary_sha256")))
-            or (result.get("agent_info") or {}).get("version") != kwargs.get("version")
+            or identity_version(result) != kwargs.get("version")
         ):
             return False
+    expected_identity = dispatched_agent
     custom_import = CUSTOM_AGENTS.get(dispatched_agent)
+    if dispatched_agent == XIAOO_AGENT and reliability is not None:
+        expected_identity = "reliable-xiaoo-mounted"
+        custom_import = RELIABLE_XIAOO_MOUNTED_IMPORT
+        if not kwargs.get("binary_source"):
+            return False
+    if dispatched_agent == JIUWEN_AGENT and reliability is not None:
+        expected_identity = "reliable-jiuwenswarm"
+        custom_import = RELIABLE_JIUWEN_IMPORT
+    if dispatched_agent == JIUWEN_ENTERPRISE_AGENT and reliability is not None:
+        expected_identity = "reliable-jiuwenswarm-enterprise"
+        custom_import = RELIABLE_JIUWEN_ENTERPRISE_IMPORT
     if not custom_import:
         return name == request["agent"] and not import_path
     # Harbor can record a custom class in either field, depending on the CLI version.
     known_adapter = (name == custom_import and not import_path) or (
-        import_path == custom_import and name in (None, dispatched_agent)
+        import_path == custom_import and name in (None, expected_identity)
     )
-    return known_adapter and (result.get("agent_info") or {}).get("name") == dispatched_agent
+    return known_adapter and identity == expected_identity
+
+
+def identity_version(result):
+    return (result.get("agent_info") or {}).get("version")
 
 
 def trial_rewards(result):
@@ -860,9 +1054,17 @@ def verify_trial_submission(request, client_run):
     archive = client_run / "submission"
     if tree_digest(archive) != receipt["submissionHash"]:
         raise ValueError("Submission checksum mismatch")
-    result = completed_result(archive)
-    if {p.name for p in archive.iterdir()} - {"result.json", "artifacts", "verifier", "trajectory.json"}:
+    reliable = "reliability" in request
+    result = completed_result(archive, accept_graded_failures=reliable, evidence_directory="reliability")
+    allowed = {"result.json", "artifacts", "verifier", "trajectory.json", "agent"}
+    if reliable:
+        allowed.add("reliability")
+    if {p.name for p in archive.iterdir()} - allowed:
         raise ValueError("Unexpected source trial file")
+    output = archive / "agent"
+    if output.exists() and (not output.is_dir() or any(
+            p.name not in {*AGENT_FILES, *AGENT_FILES.values()} or not p.is_file() for p in output.iterdir())):
+        raise ValueError("Unexpected agent output file")
     if (result["id"] != receipt["trialId"] or not trial_task_matches(result["task_name"], request["taskId"])
             or not matches_agent(result, request)
             or not (result.get("agent_execution") or {}).get("finished_at")):
@@ -892,6 +1094,17 @@ def receive(store, run_id, client_run):
         shutil.copytree(client_run / "submission", archive, symlinks=True)
         write_json(staged / "run.json", receipt)
         receipt, rewards, failure = verify_trial_submission(request, staged)
+        evidence = None
+        if "reliability" in request:
+            summary = archive / "reliability" / "summary.json"
+            if not summary.is_file():
+                raise ValueError("客户端不支持可靠性扰动，请升级：提交中缺少可靠性证据")
+            if any(not entry.is_file() or entry.name not in {*EVIDENCE_FILES, "summary.json"}
+                   for entry in summary.parent.iterdir()):
+                raise ValueError("Unexpected reliability evidence file")
+            evidence = {key: value for key, value in read_json(summary).items() if key not in {"rules", "confidence"}}
+            if "condition" in evidence and evidence["condition"] != request["reliability"]["condition"]:
+                raise ValueError("Reliability evidence differs from the dispatched condition")
         try:
             staged.rename(destination)
         except OSError:
@@ -899,7 +1112,8 @@ def receive(store, run_id, client_run):
                 raise
             if read_json(destination / "run.json") != receipt:
                 raise ValueError("A different submission was already received for this run")
-    return {**receipt, "failure": failure} if failure else {**receipt, "rewards": rewards}
+    reliability = {"reliabilityEvidence": evidence} if evidence is not None else {}
+    return {**receipt, "failure": failure, **reliability} if failure else {**receipt, "rewards": rewards, **reliability}
 
 
 JOB_BUNDLE_LIMIT = 1024**3
@@ -931,28 +1145,121 @@ def check_task_archive_limits(task_id, entries, size, task_limit, job_size):
         raise HarborBundleLimit("HARBOR_JOB_EXTRACTED_TOO_LARGE", task_id, job_size + size, JOB_EXTRACTION_LIMIT)
 
 
+def has_duplicate_tasks(cases):
+    return len({(case["datasetVersion"], case["taskId"]) for case in cases}) < len(cases)
+
+
+def bundle_task_key(dataset_version, task_id):
+    return hashlib.sha256(f"{dataset_version}\0{task_identifier(task_id)}".encode("utf-8")).hexdigest()
+
+
+def expected_case_request(case):
+    expected = {key: case[key] for key in ("runId", "taskId", "datasetVersion", "publicHash", "agent", "model")}
+    expected.update({key: case[key] for key in ("hub", "benchmarkKey", "reliability") if case.get(key) is not None})
+    return expected
+
+
+def link_task_tree(source, target):
+    target.mkdir(mode=source.stat().st_mode & 0o777)
+    dirs = []
+    for root, dirnames, filenames in os.walk(source, followlinks=False):
+        rel = Path(root).relative_to(source)
+        dst_dir = target / rel
+        for dirname in dirnames:
+            src_sub = Path(root) / dirname
+            if src_sub.is_symlink():
+                raise ValueError("Linked Harbor Task directory")
+            dst_sub = dst_dir / dirname
+            mode = src_sub.stat().st_mode & 0o777
+            dst_sub.mkdir(mode=mode)
+            dirs.append((dst_sub, mode))
+        for filename in filenames:
+            src_file = Path(root) / filename
+            info = src_file.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Unsupported file in Harbor package")
+            dst_file = dst_dir / filename
+            try:
+                os.link(src_file, dst_file)
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                shutil.copy2(src_file, dst_file)
+    for dst_sub, mode in reversed(dirs):
+        dst_sub.chmod(mode)
+    target.chmod(source.stat().st_mode & 0o777)
+
+
+def _collect_task_members(task, task_id, entry_offset):
+    paths = []
+    size = 0
+    members = task.rglob("*")
+    for entry_count, path in enumerate(members, entry_offset):
+        if entry_count > TASK_ARCHIVE_ENTRIES:
+            actual = entry_count + sum(1 for _ in members)
+            raise HarborBundleLimit("HARBOR_TASK_BUNDLE_TOO_MANY_ENTRIES", task_id, actual, TASK_ARCHIVE_ENTRIES)
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode):
+            size += info.st_size
+        elif not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Unsupported Harbor Task archive member")
+        paths.append(path)
+    return paths, size
+
+
 def dispatch_job_bundle(store, cases, output, task_limit):
+    if not cases or len({identifier(case["runId"]) for case in cases}) != len(cases):
+        raise ValueError("Harbor Job requires distinct Cases")
+    for case in cases:
+        if case.get("reliability") is not None:
+            requested_rules(case["reliability"])
     total = 0
+    dedup = has_duplicate_tasks(cases)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
+        if dedup:
+            seen_tasks = {}
+            for case in cases:
+                version = case["datasetVersion"]
+                task_id = case["taskId"]
+                task_key = bundle_task_key(version, task_id)
+                if task_key in seen_tasks:
+                    if seen_tasks[task_key] != case["publicHash"]:
+                        raise ValueError("Task contents differ from frozen snapshot")
+                    continue
+                directory = task_directory(task_id)
+                task = task_path(store, version, task_id, public_hash=case["publicHash"])
+                paths, size = _collect_task_members(task, task_id, 2)
+                check_task_archive_limits(task_id, len(paths) + 1, size, task_limit, total)
+                total += size
+                if tree_digest(task) != case["publicHash"]:
+                    raise ValueError("Task contents differ from frozen snapshot")
+                seen_tasks[task_key] = case["publicHash"]
+                with archive.open(f"tasks/{task_key}.zip", "w") as member:
+                    with zipfile.ZipFile(member, "w", compression=zipfile.ZIP_DEFLATED) as packed:
+                        packed.write(task, directory)
+                        for path in sorted(paths):
+                            packed.write(path, f"{directory}/{path.relative_to(task).as_posix()}")
+                if output.tell() > JOB_BUNDLE_LIMIT:
+                    raise HarborBundleLimit("HARBOR_JOB_BUNDLE_TOO_LARGE", task_id, output.tell(), JOB_BUNDLE_LIMIT)
+            for case in cases:
+                run_id = identifier(case["runId"])
+                request = json.dumps(case, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                if total + len(request) > JOB_EXTRACTION_LIMIT:
+                    raise HarborBundleLimit("HARBOR_JOB_EXTRACTED_TOO_LARGE", case["taskId"],
+                                            total + len(request), JOB_EXTRACTION_LIMIT)
+                total += len(request)
+                archive.writestr(f"requests/{run_id}.json", request)
+                if output.tell() > JOB_BUNDLE_LIMIT:
+                    raise HarborBundleLimit("HARBOR_JOB_BUNDLE_TOO_LARGE", case["taskId"], output.tell(), JOB_BUNDLE_LIMIT)
+            return
         for case in cases:
             run_id = identifier(case["runId"])
             task_id = case["taskId"]
             directory = task_directory(task_id)
             task = task_path(store, case["datasetVersion"], task_id, public_hash=case["publicHash"])
             request = json.dumps(case, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            paths = []
-            size = len(request)
-            members = task.rglob("*")
-            for entry_count, path in enumerate(members, 3):
-                if entry_count > TASK_ARCHIVE_ENTRIES:
-                    actual = entry_count + sum(1 for _ in members)
-                    raise HarborBundleLimit("HARBOR_TASK_BUNDLE_TOO_MANY_ENTRIES", task_id, actual, TASK_ARCHIVE_ENTRIES)
-                info = path.lstat()
-                if stat.S_ISREG(info.st_mode):
-                    size += info.st_size
-                elif not stat.S_ISDIR(info.st_mode):
-                    raise ValueError("Unsupported Harbor Task archive member")
-                paths.append(path)
+            paths, task_size = _collect_task_members(task, task_id, 3)
+            size = len(request) + task_size
             check_task_archive_limits(task_id, len(paths) + 2, size, task_limit, total)
             total += size
             if tree_digest(task) != case["publicHash"]:
@@ -1016,10 +1323,11 @@ class HarborJobPreparation:
         return self.settings[key]
 
 
-def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo_config=None, *, job=None):
+def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo_config=None, *, job=None, reliability=None):
     agent = request["agent"]
     if agent.startswith("opencode-host.") and not opencode_config:
         raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
+    is_reliability = bool(request.get("reliability")) if reliability is None else bool(reliability)
     settings = job.mirrors(request) if job else mirror_settings(request)
     image_platform = prepare_swe_base(task, settings["dataset"].get("dockerImageRepositories"), job=job)
     mount_platform = image_platform
@@ -1032,11 +1340,11 @@ def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo
         model = request["model"]
         if opencode_config:
             command = COMMAND_PROMPT.match(instruction.lstrip())
-            profile_key = (agent, model, descriptor, command[1] if command else None)
+            profile_key = (agent, model, descriptor, command[1] if command else None, is_reliability)
         else:
             from xiaoo_agent import command_parts, stage_xiaoo_profile
             name, _ = command_parts(instruction)
-            profile_key = (agent, model, descriptor, name.lower())
+            profile_key = (agent, model, descriptor, name.lower(), is_reliability)
 
         if job and profile_key in job.profiles:
             local, profile = job.profiles[profile_key]
@@ -1055,7 +1363,7 @@ def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo
                 if configured != model:
                     raise ValueError("xiaoO 模型与本次派题不一致，请刷新后重试")
                 profile = work / "xiaoo-profile"
-                stage_xiaoo_profile(local, profile, config_path, instruction, llm)
+                stage_xiaoo_profile(local, profile, config_path, instruction, llm, reliability=is_reliability)
             if job:
                 job.profiles[profile_key] = (local, profile)
 
@@ -1089,15 +1397,89 @@ def stage_job_snapshot(work, case, archive):
     source = snapshot_case_directory(work, case) / "request"
     extract_task_archive(archive, source)
     request, task = checked_answer_request(source)
-    expected = {key: case[key] for key in ("runId", "taskId", "datasetVersion", "publicHash", "agent", "model")}
-    expected.update({key: case[key] for key in ("hub", "benchmarkKey") if case.get(key)})
-    if request != expected:
+    if request != expected_case_request(case):
         raise ValueError("Task bundle differs from the frozen Harbor Job Case")
     return task
 
 
-def stage_job_snapshots(work, cases, task_limit):
+def _stage_dedup_snapshots(work, archive, cases, task_limit):
+    unique_tasks = {}
+    for case in cases:
+        task_key = bundle_task_key(case["datasetVersion"], case["taskId"])
+        if task_key in unique_tasks:
+            if unique_tasks[task_key][2] != case["publicHash"]:
+                raise ValueError("Task bundle differs from the frozen Harbor Job Case")
+            continue
+        unique_tasks[task_key] = (case["datasetVersion"], case["taskId"], case["publicHash"])
+    expected_names = {f"tasks/{key}.zip" for key in unique_tasks} | {
+        f'requests/{identifier(case["runId"])}.json' for case in cases
+    }
+    members = archive.infolist()
+    if len(members) != len(expected_names) or expected_names != {member.filename for member in members}:
+        raise ValueError("Harbor Job archive differs from the frozen Case selection")
+    if any(member.compress_type != zipfile.ZIP_STORED or member.file_size <= 0
+           or member.compress_size != member.file_size for member in members):
+        raise ValueError("Invalid Harbor Job task archive member")
+    if sum(member.file_size for member in members) > JOB_BUNDLE_LIMIT:
+        raise ValueError("Harbor Job Task archives exceed the transfer limit")
+
+    total = 0
+    shared_dirs = {}
+    for task_key, (_, task_id, public_hash) in unique_tasks.items():
+        with tempfile.TemporaryFile(dir=work) as packed, archive.open(f"tasks/{task_key}.zip") as incoming:
+            shutil.copyfileobj(incoming, packed)
+            with zipfile.ZipFile(packed) as task_archive:
+                entries = task_archive.infolist()
+                size = sum(entry.file_size for entry in entries)
+                check_task_archive_limits(task_id, len(entries), size, task_limit, total)
+                total += size
+                shared_root = work / "shared-tasks" / task_key
+                extract_task_archive(task_archive, shared_root)
+                directory = task_directory(task_id)
+                shared_task = shared_root / directory
+                if (not shared_task.is_dir() or shared_task.is_symlink()
+                        or {entry.name for entry in shared_root.iterdir()} != {directory}):
+                    raise ValueError("Invalid Harbor Task archive layout")
+                if tree_digest(shared_task) != public_hash:
+                    raise ValueError("Task checksum does not match dispatch")
+                shared_dirs[task_key] = shared_task
+
+    tasks = []
+    for case in cases:
+        run_id = identifier(case["runId"])
+        member_name = f"requests/{run_id}.json"
+        info = archive.getinfo(member_name)
+        if info.file_size > 2 * 1024**2:
+            raise ValueError("Harbor Job request exceeds size limit")
+        if total + info.file_size > JOB_EXTRACTION_LIMIT:
+            raise HarborBundleLimit("HARBOR_JOB_EXTRACTED_TOO_LARGE", case["taskId"],
+                                    total + info.file_size, JOB_EXTRACTION_LIMIT)
+        total += info.file_size
+        request = json.loads(archive.read(member_name).decode("utf-8"))
+        identifier(request["runId"])
+        task_identifier(request["taskId"])
+        if request.get("reliability") is not None:
+            requested_rules(request["reliability"])
+        if request != expected_case_request(case):
+            raise ValueError("Task bundle differs from the frozen Harbor Job Case")
+        source = snapshot_case_directory(work, case) / "request"
+        source.mkdir(parents=True, exist_ok=True)
+        write_json(source / "request.json", request)
+        slot_task = source / task_directory(case["taskId"])
+        link_task_tree(shared_dirs[bundle_task_key(case["datasetVersion"], case["taskId"])], slot_task)
+        tasks.append(slot_task)
+    return tasks
+
+
+def stage_job_snapshots(work, cases, task_limit, *, bundle_layout=None):
+    if bundle_layout not in (None, "dedup"):
+        raise ValueError("Unsupported Harbor Job bundle layout")
+    if not cases or len({identifier(case["runId"]) for case in cases}) != len(cases):
+        raise ValueError("Harbor Job requires distinct Cases")
     archive_path = work / "task-bundles.zip"
+    if bundle_layout == "dedup":
+        with zipfile.ZipFile(archive_path) as archive:
+            return _stage_dedup_snapshots(work, archive, cases, task_limit)
     names = [f'{identifier(case["runId"])}.zip' for case in cases]
     tasks = []
     total = 0
@@ -1146,6 +1528,8 @@ class HarborDatasetRuntime:
         paths = [trial.task.path for trial in trials]
         if len(paths) != len(cases) or set(paths) != set(cases):
             raise ValueError("Harbor Job tasks differ from frozen Case selection")
+        if len({trial.trial_name for trial in trials}) != len(trials):
+            raise ValueError("Harbor Job produced colliding Trial names")
         preparation = HarborJobPreparation(work)
         cache = Path(plan["harnessCache"])
         opencode_config = plan.get("opencodeConfig")
@@ -1163,6 +1547,7 @@ class HarborDatasetRuntime:
                 Path(opencode_config) if opencode_config else None,
                 Path(xiaoo_config) if xiaoo_config else None,
                 job=preparation,
+                reliability=bool(case.get("reliability")),
             )
             flags = {"--mounts": [], "--ak": [], "--ve": []}
             values = trial_mirror_arguments(settings, task, args)
@@ -1178,6 +1563,17 @@ class HarborDatasetRuntime:
             trial.environment = EnvironmentConfig.model_validate(environment)
             trial.agent = trial.agent.model_copy(deep=True)
             trial.agent.kwargs.update(parse_kwargs(flags["--ak"]))
+            if case.get("reliability") is not None:
+                condition, rules = requested_rules(case["reliability"])
+                trial.agent.kwargs["reliability_condition"] = condition
+                trial.agent.kwargs["reliability_rules"] = rules
+                if case["agent"] != JIUWEN_ENTERPRISE_AGENT:
+                    task_timeout = tomllib.loads((task / "task.toml").read_text(encoding="utf-8")).get("agent", {}).get("timeout_sec")
+                    agent_timeout = getattr(trial.agent, "override_timeout_sec", None) or task_timeout
+                    if agent_timeout:
+                        trial.agent.kwargs["agent_timeout_sec"] = agent_timeout
+                    else:
+                        trial.agent.kwargs.pop("agent_timeout_sec", None)
             trial.verifier = trial.verifier.model_copy(deep=True)
             trial.verifier.env.update(parse_env_vars(flags["--ve"]))
             write_json(case_dir / "trial.json", {"trialName": trial.trial_name, "taskId": case["taskId"]})
@@ -1216,11 +1612,23 @@ TRIAL_RESULT_LIMIT = 32 * 1024 * 1024
 TRIAL_EVIDENCE_LIMIT = 22 * 1024 * 1024
 
 
+def resolve_answer_timeout(result, evidence_dir, evidence):
+    if (evidence.get("condition") != "normal" or evidence.get("complete")
+            or not isinstance(evidence.get("tools"), list)):
+        return
+    if (result.get("exception_info") or {}).get("exception_type") == "AgentTimeoutError":
+        evidence["answerTimedOut"] = True
+    else:
+        evidence["answerTimedOut"] = watchdog_graded_failure(result, evidence_dir)
+
+
 def stage_dataset_trial(case, trial, ready):
     run_id = identifier(case["runId"])
     packet = {"runId": run_id}
     try:
-        result = completed_result(trial)
+        reliability = case.get("reliability")
+        condition, rules = requested_rules(reliability) if reliability is not None else (None, [])
+        result = completed_result(trial, accept_graded_failures=reliability is not None)
         rewards = (result.get("verifier_result") or {}).get("rewards")
         if isinstance(rewards, dict):
             rewards = {name: value if type(value) in (int, float) and math.isfinite(value) else None
@@ -1228,18 +1636,25 @@ def stage_dataset_trial(case, trial, ready):
         config = result["config"]["agent"]
         info = result.get("agent_info") or {}
         steps = result.get("step_results") or []
+        allowed_kwargs = {"native_agent", "binary_source", "binary_sha256", "version", "runtime_source", "reliability_condition"}
         packet["result"] = {
             **{key: result[key] for key in ("id", "task_name", "finished_at")},
+            **({"trial_name": result["trial_name"]} if result.get("trial_name") else {}),
             "agent_execution": {"finished_at": (result.get("agent_execution") or {}).get("finished_at")},
             "step_results": [{"agent_execution": {"finished_at": (step.get("agent_execution") or {}).get("finished_at")}} for step in steps],
             "config": {"agent": {
                 **{key: config.get(key) for key in ("name", "import_path", "model_name")},
-                "kwargs": {key: value for key, value in config.get("kwargs", {}).items()
-                           if key in {"native_agent", "binary_source", "binary_sha256", "version", "runtime_source"}},
+                "kwargs": {key: value for key, value in config.get("kwargs", {}).items() if key in allowed_kwargs},
             }},
             "agent_info": {key: info.get(key) for key in ("name", "version")},
             "verifier_result": {"rewards": rewards},
         }
+        if reliability is not None and result.get("exception_info"):
+            problem = result["exception_info"]
+            packet["result"]["exception_info"] = {
+                "exception_type": problem.get("exception_type"),
+                "policy": {"has_valid_reward": (problem.get("policy") or {}).get("has_valid_reward")},
+            }
         if case["agent"] == JIUWEN_ENTERPRISE_AGENT:
             reference_file = trial / "agent" / "enterprise-session.json"
             if not reference_file.is_symlink() and reference_file.is_file() and reference_file.stat().st_size <= 1024:
@@ -1261,6 +1676,35 @@ def stage_dataset_trial(case, trial, ready):
                 raise ValueError("Harbor Trial evidence exceeds the result limit")
             evidence[file.name] = base64.b64encode(file.read_bytes()).decode("ascii")
         packet["evidence"] = evidence
+        if reliability is not None:
+            summary = summarize(trial / "agent", condition, rules)
+            rel_evidence = {key: value for key, value in summary.items() if key not in {"rules", "confidence"}}
+            resolve_answer_timeout(result, trial / "agent", rel_evidence)
+            packet["reliabilityEvidence"] = rel_evidence
+            rel_files = {}
+            rel_used = 0
+            for name in EVIDENCE_FILES:
+                source = trial / "agent" / name
+                if source.is_file() and not source.is_symlink():
+                    raw = source.read_bytes()
+                    rel_used += len(raw)
+                    if rel_used > TRIAL_EVIDENCE_LIMIT:
+                        raise ValueError("Harbor Trial reliability evidence exceeds the result limit")
+                    rel_files[name] = base64.b64encode(raw).decode("ascii")
+            summary_bytes = json.dumps(summary, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            if rel_used + len(summary_bytes) > TRIAL_EVIDENCE_LIMIT:
+                raise ValueError("Harbor Trial reliability evidence exceeds the result limit")
+            rel_files["summary.json"] = base64.b64encode(summary_bytes).decode("ascii")
+            packet["reliabilityFiles"] = rel_files
+        agent_dir = trial / "agent"
+        if agent_dir.is_dir():
+            with tempfile.TemporaryDirectory() as agent_tmp:
+                written = keep_agent_output(agent_dir, Path(agent_tmp), secrets=secret_values(os.environ))
+                if written:
+                    packet["agentFiles"] = {
+                        item.name: base64.b64encode(item.read_bytes()).decode("ascii")
+                        for item in written
+                    }
     except (OSError, ValueError, TypeError, KeyError) as error:
         packet = {"runId": run_id, "error": str(error)[:512], "errorCode": getattr(error, "code", "HARBOR_TRIAL_FAILED")}
 
@@ -1301,10 +1745,60 @@ def validate_dataset_trial(file, request, evidence_dir, *, store=None):
         if used > TRIAL_EVIDENCE_LIMIT:
             raise ValueError("Harbor Trial evidence exceeds the result limit")
         (verifier / name).write_bytes(raw)
+    if (agent_files := packet.get("agentFiles")) is not None:
+        if not isinstance(agent_files, dict) or len(agent_files) > len(AGENT_FILES) * 2:
+            raise ValueError("Invalid Harbor agent output files")
+        if agent_files:
+            agent_out = evidence_dir / "agent"
+            agent_out.mkdir(mode=0o700)
+            allowed_agent_files = {*AGENT_FILES, *AGENT_FILES.values()}
+            for name, data in agent_files.items():
+                if name not in allowed_agent_files:
+                    raise ValueError("Unexpected agent output file")
+                raw = base64.b64decode(data, validate=True)
+                if len(raw) > AGENT_OUTPUT_LIMIT:
+                    raise ValueError("Harbor agent output exceeds the size limit")
+                (agent_out / name).write_bytes(raw)
+    reliability = request.get("reliability")
+    rel_evidence = None
+    if reliability is not None:
+        raw_evidence = packet.get("reliabilityEvidence")
+        rel_files = packet.get("reliabilityFiles")
+        if (not isinstance(raw_evidence, dict) or not isinstance(rel_files, dict)
+                or "hooks.jsonl" not in rel_files or "summary.json" not in rel_files):
+            return {
+                "runId": request["runId"],
+                "trialId": trial_id,
+                "failure": {
+                    "code": "HARBOR_RELIABILITY_EVIDENCE_MISSING",
+                    "message": "客户端不支持可靠性扰动，请升级：提交中缺少可靠性证据",
+                },
+            }
+        rel_dir = evidence_dir / "reliability"
+        rel_dir.mkdir(mode=0o700)
+        allowed_rel_files = {*EVIDENCE_FILES, "summary.json"}
+        rel_used = 0
+        for name, data in rel_files.items():
+            if name not in allowed_rel_files:
+                raise ValueError("Unexpected reliability evidence file")
+            raw = base64.b64decode(data, validate=True)
+            rel_used += len(raw)
+            if rel_used > TRIAL_EVIDENCE_LIMIT:
+                raise ValueError("Harbor Trial reliability evidence exceeds the result limit")
+            (rel_dir / name).write_bytes(raw)
+        rel_evidence = {key: value for key, value in raw_evidence.items() if key not in {"rules", "confidence"}}
+        summary_data = read_json(rel_dir / "summary.json")
+        if (rel_evidence.get("condition") != reliability["condition"]
+                or ("condition" in summary_data and summary_data["condition"] != reliability["condition"])):
+            raise ValueError("Reliability evidence differs from the dispatched condition")
     rewards = (result.get("verifier_result") or {}).get("rewards")
     failure = verified_scoring_failure(request, evidence_dir, rewards if isinstance(rewards, dict) else {}, store=store)
-    return {"runId": request["runId"], "trialId": trial_id,
-            **({"failure": failure} if failure else {"rewards": trial_rewards(result)})}
+    return {
+        "runId": request["runId"],
+        "trialId": trial_id,
+        **({"failure": failure} if failure else {"rewards": trial_rewards(result)}),
+        **({"reliabilityEvidence": rel_evidence} if rel_evidence is not None else {}),
+    }
 
 
 def run_dataset_job(plan_path, harbor_cli="harbor"):
@@ -1319,7 +1813,24 @@ def run_dataset_job(plan_path, harbor_cli="harbor"):
         raise ValueError("Invalid Harbor Job concurrency")
     config = harbor_agent_timeout_config(timeout)
     cases = plan["cases"]
-    if not cases or len({case["taskId"] for case in cases}) != len(cases) or len({case["runId"] for case in cases}) != len(cases):
+    if not cases or len({case["runId"] for case in cases}) != len(cases):
+        raise ValueError("Harbor Job requires distinct Cases and Task references")
+    reliability_flags = [case.get("reliability") is not None for case in cases]
+    if any(reliability_flags) and not all(reliability_flags):
+        raise ValueError("Harbor Job reliability cases cannot be mixed with ordinary cases")
+    if all(reliability_flags):
+        slots = set()
+        for case in cases:
+            rel = case["reliability"]
+            condition, _ = requested_rules(rel)
+            repeat = rel.get("repeat", 1)
+            if type(repeat) is not int or repeat < 1:
+                raise ValueError("Invalid Harbor reliability repeat")
+            slot = (case["taskId"], condition, repeat)
+            if slot in slots:
+                raise ValueError("Harbor Job requires distinct reliability slots")
+            slots.add(slot)
+    elif len({case["taskId"] for case in cases}) != len(cases):
         raise ValueError("Harbor Job requires distinct Cases and Task references")
     request = cases[0]
     agent = request["agent"]
@@ -1335,11 +1846,14 @@ def run_dataset_job(plan_path, harbor_cli="harbor"):
             **json.loads(os.environ["INSIGHT_HARBOR_MODEL_CONFIG"]), "agent": request["agent"],
         })}
         mounted = True
+    tasks = stage_job_snapshots(work, cases, task_extraction_limit(plan), bundle_layout=plan.get("bundleLayout"))
     agent_args, model_env = agent_run_options(
         request, os.environ.get("HARBOR_MODEL_API_KEY_NAME"), os.environ.get("HARBOR_MODEL_BASE_URL"), model_env, mounted,
+        xiaoo_mounted=bool(plan.get("xiaooConfig")),
         agent_config=config["agents"][0] if timeout is not None else None,
+        public=tasks[0],
     )
-    config["tasks"] = [{"path": str(task)} for task in stage_job_snapshots(work, cases, task_extraction_limit(plan))]
+    config["tasks"] = [{"path": str(task)} for task in tasks]
     config_path = work / "job-config.json"
     write_json(config_path, config)
     module_path = str(Path(__file__).resolve().parent)
@@ -1360,6 +1874,7 @@ def main():
     cli.add_argument("--store", type=Path, help="Private platform data directory")
     commands = cli.add_subparsers(dest="command", required=True)
     commands.add_parser("xiaoo-model")
+    commands.add_parser("reliability-catalog")
     dataset_job = commands.add_parser("dataset-job")
     dataset_job.add_argument("plan", type=Path)
     dataset_job.add_argument("--harbor-cli", default="harbor")
@@ -1389,12 +1904,16 @@ def main():
     commands.add_parser("dispatch-job-bundle")
     runner.add_argument("--hub")
     runner.add_argument("--benchmark-key")
+    runner.add_argument("--reliability", type=json.loads,
+                        help='JSON {"condition": ..., "perturbTools": [...], "maxInjections": n}')
     args = cli.parse_args()
-    if args.command not in ("answer", "xiaoo-model", "dataset-job", "verify-dataset-trial") and not args.store:
+    if args.command not in ("answer", "xiaoo-model", "reliability-catalog", "dataset-job", "verify-dataset-trial") and not args.store:
         cli.error("--store is required for platform operations")
     store = args.store.resolve() if args.store else None
     if args.command == "xiaoo-model":
         outcome = {"model": xiaoo_model_config()[0]}
+    elif args.command == "reliability-catalog":
+        outcome = reliability_catalog()
     elif args.command == "dataset-job":
         outcome = run_dataset_job(args.plan, args.harbor_cli)
     elif args.command == "verify-dataset-trial":
@@ -1406,7 +1925,7 @@ def main():
     elif args.command == "dataset-execution-budget":
         outcome = dataset_execution_budget(store, read_json(args.plan))
     elif args.command == "dispatch":
-        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub, benchmark_key=args.benchmark_key)
+        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub, benchmark_key=args.benchmark_key, reliability=args.reliability)
     elif args.command == "dispatch-job-bundle":
         with tempfile.TemporaryFile() as output:
             dispatch_job_bundle(store, json.load(sys.stdin), output, DEFAULT_TASK_EXTRACTION_LIMIT)
