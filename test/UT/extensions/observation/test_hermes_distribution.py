@@ -61,8 +61,21 @@ class HermesDistributionTest(unittest.TestCase):
                                "AGENT_INSIGHT_PLATFORM_URL": origin, "AGENT_INSIGHT_OTLP_TRACES_URL": origin + PROJECT_TRACES,
                                "AGENT_INSIGHT_CAPTURE_TOKEN": "new-key", "AGENT_INSIGHT_API_KEY": "legacy-process-key"}
                 environment.pop("AGENT_INSIGHT_DATA_DIR", None)
-                subprocess.run(["bash", distribution / catalog["installers"][0]["path"]], env=environment, check=True, capture_output=True)
                 installed = hermes / "plugins/agent_insight_hermes"
+                installed.mkdir(parents=True)
+                (installed / "__init__.py").write_text("raise RuntimeError('legacy Hermes plugin was still loaded')\n")
+                (installed / "plugin.yaml").write_text("name: agent_insight_hermes\nversion: 0.2.0\n")
+                old_queue = insight / "data/hermes-otel-spool"
+                old_queue.mkdir(parents=True)
+                (old_queue / "unsent.json").write_text('{"legacy": true}')
+                old_config = json.dumps({"host": origin, "api_key": "previous-plugin-key", "spool_dir": str(old_queue)})
+                (installed / "config.json").write_text(old_config)
+                for _ in range(2):
+                    subprocess.run(["bash", distribution / catalog["installers"][0]["path"]],
+                                   env=environment, check=True, capture_output=True)
+                self.assertEqual(list(installed.parent.iterdir()), [installed])
+                self.assertEqual((installed / "config.json").read_text(), old_config)
+                self.assertEqual((old_queue / "unsent.json").read_text(), '{"legacy": true}')
                 self.assertEqual((installed / "capture.json").stat().st_mode & 0o777, 0o600)
                 self.assertIn("pre_llm_call", (installed / "plugin.yaml").read_text())
                 self.assertEqual((hermes / "enable.log").read_text().splitlines(),
@@ -107,7 +120,9 @@ cases = [
 ]
 for variable, route in cases:
     os.environ[variable] = sys.argv[2] + route
-    exporter = plugin._DeltaExporter(plugin._load_config())
+    fallback = plugin._load_config()
+    fallback['spool_dir'] = str(capture_file.parent / 'fallback-spool')
+    exporter = plugin._DeltaExporter(fallback)
     try:
         assert exporter._send(b'{"resourceSpans":[]}')[0]
     finally:
@@ -135,6 +150,7 @@ for variable, route in cases:
                     ("/custom/v1/traces", None, "legacy-process-key"),
                 ])
                 self.assertEqual(legacy.read_text(), "AGENT_INSIGHT_API_KEY=old-key\nAGENT_INSIGHT_HOST=https://legacy.example\n")
+                self.assertEqual((old_queue / "unsent.json").read_text(), '{"legacy": true}')
                 if fixture := os.environ.get("COLLECTOR_TEST_OTLP_OUTPUT"):
                     Path(fixture).write_text(json.dumps([payload for _, _, _, payload in received[:-5]]))
             finally:

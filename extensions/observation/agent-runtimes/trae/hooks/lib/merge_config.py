@@ -11,16 +11,26 @@ from pathlib import Path
 def merge(template, destination, installed):
     config = json.loads(destination.read_text(encoding="utf-8")) if destination.exists() else {"version": 1}
     hooks = config.setdefault("hooks", {})
+    managed_directories = {installed, Path.home() / ".agent-insight" / "trae-hooks"}
+    try:
+        marker = destination.with_name("agent-insight-trae-directory.json")
+        directory = json.loads(marker.read_text(encoding="utf-8")).get("directory")
+        if isinstance(directory, str) and Path(directory).is_absolute():
+            managed_directories.add(Path(directory) / "trae-hooks")
+    except (OSError, ValueError, AttributeError):
+        pass
+
     for name, groups in template["hooks"].items():
         existing = hooks.setdefault(name, [])
         managed = set()
         for group in groups:
             for hook in group["hooks"]:
                 command = hook["command"]
-                managed.add(command.replace("__HOOK_DIR__", str(installed)))
                 script = command.split("__HOOK_DIR__/", 1)[1].rstrip('"')
+                for directory in managed_directories:
+                    managed.add(command.replace("__HOOK_DIR__", str(directory)))
+                    managed.add("bash " + shlex.quote(str(directory / script)))
                 hook["command"] = "bash " + shlex.quote(str(installed / script))
-                managed.add(hook["command"])
 
         for group in existing[:]:
             original = group.get("hooks", [])

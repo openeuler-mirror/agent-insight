@@ -230,7 +230,7 @@ Claude Code 的结构化补充事件使用 `eventName: agent_insight.claude.cont
 
 OpenCode 由本地采集器记录事件，上传程序将事件转换为 OTLP Trace。每轮一个 Trace，同一会话的各轮共享会话 ID。开始后先发开始事件和已结束的子 Span，结束后补发最终根 Span。子 Agent 挂在发起它的 `task` 调用下。工具详情显示 OpenCode 上报的调用状态。断网时批次保留在本地，上线后用同一个幂等键重发。
 
-采集器使用安装时配置的平台地址。服务器 IP 可以通过 HTTP 接收 OTLP，也可以使用 HTTPS。覆盖安装 OpenCode 会更新采集插件和上传程序。
+采集器使用安装时配置的平台地址。服务器 IP 可以通过 HTTP 接收 OTLP，也可以使用 HTTPS。覆盖安装 OpenCode 会更新采集插件和上传程序，并把使用同一插件标识的旧版 `Witty-Skill-Insight.ts` 备份到 OpenCode 配置目录下。使用 OpenCode v2 后台服务时，可在任务结束后执行 `opencode service restart` 重新加载采集器。
 
 独立账号在「客户端安装」默认勾选 OpenCode。身份校验完成后，可在「Agent 接入」另选框架并复制目标操作系统的命令。同一条命令同时支持 Linux 和 macOS 时，运行时根据系统下载对应脚本。清空选择后，安装脚本会在终端提示选择当前系统可用的框架。右栏可复制个人上报 Key，并查看所选框架的上报通道。OpenCode 安装脚本将账号的 `AGENT_INSIGHT_API_KEY` 与平台地址写入本机 `~/.agent-insight/.env`。重启 OpenCode 后会自动上报。该 Key 可用于 OTLP 和安装产物，改密或停用账号会使已有 Key 失效。
 

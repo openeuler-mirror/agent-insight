@@ -1,9 +1,9 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { readFileSync, statSync } = require('node:fs');
 const { homedir } = require('node:os');
-const { join, resolve } = require('node:path');
+const { basename, dirname, join, resolve } = require('node:path');
 const { MANIFEST, atomicFile, readRegularFile, validatePackage, withFileRollback, writeManifest } =
   require('./shared/install-modules.cjs');
 const { acquireProcessLock, releaseProcessLock } = require('./shared/trace-transport.cjs');
@@ -13,12 +13,28 @@ const files = ['package.json', 'LICENSE', 'NOTICE', 'extensions/pi-agent-insight
   'scripts/self-check.cjs', 'scripts/uninstall.cjs', 'shared/trace-transport.cjs', 'shared/pi-trace-helpers.cjs',
   'shared/install-modules.cjs'];
 
-function profilePackages(file) {
+function profileSettings(file) {
   try {
-    return JSON.parse(readFileSync(file, 'utf8')).packages || [];
+    return JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
-    if (error.code === 'ENOENT') return [];
+    if (error.code === 'ENOENT') return {};
     throw error;
+  }
+}
+
+function packagePath(entry, profile) {
+  const source = typeof entry === 'string' ? entry : entry?.source;
+  return typeof source === 'string' ? resolve(profile, source) : '';
+}
+
+async function isPreviousCollector(directory, current) {
+  if (directory === current || basename(directory) !== 'pi-agent' || basename(dirname(directory)) !== 'collectors') return false;
+  try {
+    const manifest = JSON.parse((await readRegularFile(join(directory, 'package.json')))?.toString('utf8') || '{}');
+    return manifest.name === '@agent-insight/pi-agent-trace-collector' &&
+      Array.isArray(manifest.pi?.extensions) && manifest.pi.extensions.includes('./extensions/pi-agent-insight.ts');
+  } catch {
+    return false;
   }
 }
 
@@ -55,10 +71,7 @@ async function install() {
   if (!version || version[0] === 0 && (version[1] < 82 || version[1] === 82 && version[2] < 1)) {
     throw new Error('Pi Agent setup requires Pi CLI 0.82.1 or later.');
   }
-  const registered = () => profilePackages(settings).some(item => {
-    const source = typeof item === 'string' ? item : item?.source;
-    return typeof source === 'string' && resolve(profile, source) === packageDir;
-  });
+  const registered = () => (profileSettings(settings).packages || []).some(item => packagePath(item, profile) === packageDir);
 
   const locks = [];
   try {
@@ -85,6 +98,14 @@ async function install() {
       if (!registered()) throw new Error('The package is missing from the active Pi profile.');
       const check = await selfCheck({ configPath: config });
       if (!check.ok) throw new Error('The local Pi Agent collector did not pass its self-check.');
+      const active = profileSettings(settings);
+      const retained = [];
+      for (const item of active.packages) {
+        if (!await isPreviousCollector(packagePath(item, profile), packageDir)) retained.push(item);
+      }
+      if (retained.length !== active.packages.length) {
+        await atomicFile(settings, JSON.stringify({ ...active, packages: retained }, null, 2) + '\n', statSync(settings).mode & 0o777);
+      }
     });
   } finally {
     for (const lock of locks.reverse()) await releaseProcessLock(lock);
