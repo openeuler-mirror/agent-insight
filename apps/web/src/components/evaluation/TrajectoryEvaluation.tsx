@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
-import { AnalysisMatchPanel } from '@/components/diagnosis/AgentDebugPanel';
+import { AnalysisMatchPanel } from '@/components/diagnosis/DiagnosisPanel';
 import { StatusBadge, type StatusKind } from '@/components/feedback/StatusBadge';
 import { PageHeader } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';

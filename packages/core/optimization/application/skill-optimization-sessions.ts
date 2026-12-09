@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { SettingDocument } from '../../foundation/settings/setting-service';
 import type { OptimizationPlan, OptimizationPoint, OptimizationSession, OptimizationSessionSummary, SkillCatalogService,
   SkillDraft, SkillFiles, SkillOptimizationSessions, SkillPublication, SkillReference } from '../interfaces/skill-optimization-service';
-import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
+import { filesDigest, invalid, missing, optimizationSessionKey, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 import { restoreDraftFiles, verifyDraftFiles } from './skill-draft-verification';
 
 export const nativeOptimizationSessionPrefix = 'skill-opt-session-';
@@ -17,13 +17,15 @@ export type StoredOptimizationSession = OptimizationSession & {
   draftSequence: number;
   revision: number;
   diagnosisRunId?: string;
+  opening?: { fingerprint: string };
+  closed?: true;
 };
 
 type PublishDraft = (files: SkillFiles, summary: string) => Promise<SkillPublication>;
 export interface OptimizationSessionStore {
   list(context: WorkspaceContext, skillId: string, version: number): Promise<OptimizationSessionSummary[]>;
   insert(context: WorkspaceContext, record: StoredOptimizationSession): Promise<void>;
-  read(context: WorkspaceContext, id: string): Promise<StoredOptimizationSession>;
+  read(context: WorkspaceContext, id: string, includeClosed?: boolean): Promise<StoredOptimizationSession>;
   update<Result>(context: WorkspaceContext, id: string,
     change: (session: StoredOptimizationSession, publish: PublishDraft) => Result | Promise<Result>): Promise<Result>;
   remove(context: WorkspaceContext, id: string): Promise<void>;
@@ -107,15 +109,24 @@ export function createSkillOptimizationSessions(options: {
       const base = await catalog.getVersion(context, name, version, false);
       return records.list(context, base.skill.id, version);
     },
-    async openSession(input, name, version) {
+    async openSession(input, name, version, key) {
       const context = contextOf(input);
       const base = await catalog.getVersion(context, name, version, false);
+      const operation = key === undefined ? undefined : optimizationSessionKey(key);
+      const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      const identity = operation === undefined ? undefined : hash(['optimization-session',context.projectId,context.workspaceId,context.principalId,operation]);
+      const suffix = identity ? [identity.slice(0,8),identity.slice(8,12),identity.slice(12,16),identity.slice(16,20),identity.slice(20,32)].join('-') : randomUUID();
+      const opening = operation === undefined ? undefined : { fingerprint: hash([name,version,base.skill.id,base.skill.revision,base.skill.digest]) };
       const draft: StoredOptimizationSession = {
-        id: nativeOptimizationSessionPrefix + randomUUID(), title: (name + ' v' + version).slice(0, 120), skillName: name,
+        id: nativeOptimizationSessionPrefix + suffix, opening, title: (name + ' v' + version).slice(0, 120), skillName: name,
         baseVersion: version, updatedAt: new Date().toISOString(), base: base.skill, revision: 0, messages: [], iterations: [], applied: {}, draftSequence: 0,
       };
       await records.insert(context, draft);
-      return visible(draft);
+      if (!opening) return visible(draft);
+      const saved = await records.read(context, draft.id, true);
+      if (saved.opening?.fingerprint !== opening.fingerprint) throw conflict('This request key was used for a different optimization session.');
+      if (saved.closed) throw missing();
+      return visible(saved);
     },
     async getSession(input, id) {
       const context = contextOf(input);

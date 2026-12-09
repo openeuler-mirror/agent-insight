@@ -78,3 +78,10 @@ test('log file limits hold across writes and logger restarts', (t) => {
   assert.doesNotMatch(JSON.stringify(logs), /secret-header|body-contents/);
   assert.equal(readFileSync(unrelated, 'utf8'), 'leave other service logs alone');
 });
+
+test('safe model performance counters survive redaction while model and tool bodies remain private',async()=>{
+ const {createLogRedactor}=await import('../../../../../packages/core/foundation/common/logging/safe-log-details');
+ assert.deepEqual(createLogRedactor().redact({operation:'agent.model.complete',durationMs:42,count:3,inputTokens:200,outputTokens:10,toolCount:4,requestBytes:1000,
+  prompt:'private',response:'private',arguments:'private',apiKey:'private'}),
+  {operation:'agent.model.complete',durationMs:42,count:3,inputTokens:200,outputTokens:10,toolCount:4,requestBytes:1000});
+});

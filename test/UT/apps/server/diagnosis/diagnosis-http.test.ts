@@ -8,13 +8,13 @@ import { createDiagnosisMock } from '../../../../../packages/core/diagnosis/adap
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createBootstrapAccess } from '../../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
 import { createDiagnosisClient } from '../../../../../apps/web/src/lib/api/diagnosis';
-import { createDiagnosisConversationApi } from '../../../../../apps/web/src/lib/api/diagnosis-conversation';
+import { readServerEvents } from '../../../../../apps/web/src/lib/api/event-stream';
 import { createFaultHistoryClient } from '../../../../../apps/web/src/lib/api/fault-history';
 
-test('diagnosis Mock follows run lifecycle and persists idempotent conversation replies through existing REST clients', async () => {
+test('diagnosis Mock follows run lifecycle and persists idempotent conversation replies through REST and the shared SSE decoder', async () => {
   const projectId = 'diagnosis-mock-test';
   const token = 'diagnosis-test-private-token';
-  const executionId = 'mock-agent-debug-execution';
+  const executionId = 'mock-trace-diagnosis-execution';
   const spanId = 'aaaaaaaaaaaaaaaa';
   let now = 1_700_000_000_000;
   const service = createDiagnosisMock({ executionId, spanIds: [spanId], now: () => now, delayMs: 300 });
@@ -60,7 +60,7 @@ test('diagnosis Mock follows run lifecycle and persists idempotent conversation 
     assert.equal(report.state, 'completed');
     assert.deepEqual(report.evidence, [evidence]);
     assert.ok(report.report?.digest.startsWith('sha256:'));
-    assert.equal((await transport('/v1/projects/' + projectId + '/diagnosis/runs/mock-agent-debug-owned')).status, 404);
+    assert.equal((await transport('/v1/projects/' + projectId + '/diagnosis/runs/mock-trace-diagnosis-owned')).status, 404);
     assert.equal((await post('runs/from-trace', {})).status, 404);
     assert.equal((await post('runs', { evidence: [evidence] }, 'run', 'wrong-project')).status, 403);
 
@@ -69,18 +69,30 @@ test('diagnosis Mock follows run lifecycle and persists idempotent conversation 
     const session = await history.ensureSession(projectId, executionId);
     assert.equal((await history.ensureSession(projectId, executionId)).id, session.id);
     assert.equal((await post('sessions', { executionId, runtimeSessionId: 'external' })).status, 403);
-    const conversation = createDiagnosisConversationApi(transport);
+    async function ask(question: object, key: string, onText: (part: string) => void) {
+      const response = await post('streams', question, key);
+      assert.equal(response.status, 200);
+      let sessionId: unknown;
+      for await (const frame of readServerEvents(response, 'The diagnosis stream was interrupted.')) {
+        const body = JSON.parse(frame.data);
+        assert.notEqual(frame.event, 'error', JSON.stringify(body));
+        if (frame.event === 'text') { assert.equal(typeof body.delta, 'string'); onText(body.delta); }
+        if (frame.event === 'done') sessionId = body.sessionId;
+      }
+      assert.equal(typeof sessionId, 'string');
+      return sessionId;
+    }
     const question = { executionId, sessionId: session.id, message: 'What happened?', spanIds: [spanId] };
     const parts: string[] = [];
-    assert.equal(await conversation.ask(projectId, question, 'ask', part => parts.push(part)), session.id);
+    assert.equal(await ask(question, 'ask', part => parts.push(part)), session.id);
     assert.ok(parts.length > 1);
     const replayed: string[] = [];
-    await conversation.ask(projectId, question, 'ask', part => replayed.push(part));
+    await ask(question, 'ask', part => replayed.push(part));
     assert.deepEqual(replayed, parts);
     assert.equal((await post('streams', { ...question, message: 'different' }, 'ask')).status, 409);
     assert.equal((await post('streams', { ...question, spanIds: ['foreign-span'] }, 'bad-span')).status, 404);
     assert.equal((await post('streams', { ...question, sessionId: 'foreign-session' }, 'bad-session')).status, 404);
-    await conversation.ask(projectId, { ...question, message: 'How can I verify it?' }, 'next', () => {});
+    await ask({ ...question, message: 'How can I verify it?' }, 'next', () => {});
     const stored = await history.session(projectId, executionId);
     assert.equal(stored.messages.length, 4);
     assert.deepEqual(stored.messages.map(message => message.role), ['user', 'assistant', 'user', 'assistant']);
@@ -95,7 +107,7 @@ test('diagnosis Mock follows run lifecycle and persists idempotent conversation 
     assert.equal(latest.session?.id, created.id);
     assert.deepEqual(latest.messages, []);
     assert.deepEqual(latest.sessions?.map(item => item.id), [created.id, session.id]);
-    await conversation.ask(projectId, { ...question, sessionId: created.id, message: 'Independent second conversation' }, 'ask', () => {});
+    await ask({ ...question, sessionId: created.id, message: 'Independent second conversation' }, 'ask', () => {});
     const withSummaries = await history.session(projectId, executionId, undefined, {
       includeHistory: true, includeSummaries: true, sessionId: created.id,
     });

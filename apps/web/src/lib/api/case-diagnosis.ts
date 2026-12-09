@@ -19,6 +19,7 @@ export interface CaseDiagnosisResult {
 }
 
 export interface CaseDiagnosisPreview {
+  capability: { available: boolean; missingEvidence: readonly string[]; code?: string };
   inputHash: string;
   snapshot: {
     experimentName?: string;

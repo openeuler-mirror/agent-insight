@@ -226,7 +226,7 @@ export function createTraceOperations(transport: typeof fetch = fetch) {
         item = fallback.items.find(row => row.executionId === id);
       }
       if (!item) throw createUiError('tracePage.legacyTraceNotFound', 'WEB_TRACE_LEGACY_NOT_FOUND');
-      if (!item.traceId) return '/fault?' + new URLSearchParams({ executionId: item.executionId });
+      if (!item.traceId) return '/diagnosis?' + new URLSearchParams({ executionId: item.executionId });
 
       const detail = new URLSearchParams();
       const spanId = (item.isSubagent && item.spanId) || query.get('spanId') || query.get('step');

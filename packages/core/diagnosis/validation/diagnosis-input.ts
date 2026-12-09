@@ -35,9 +35,14 @@ export function diagnosisInput(value: unknown): DiagnosisInput {
     throw invalid('Submit between 1 and 100 evidence references.');
   }
   const evidence = body.evidence.map(item => {
-    const source = fields(item, ['artifact', 'traceId']);
+    const source = fields(item, ['artifact', 'traceId', 'kind', 'schema', 'role']);
+    const schema = source.schema === undefined ? undefined : fields(source.schema, ['type', 'version']);
+    if (source.role !== undefined && source.role !== 'primary' && source.role !== 'context') throw invalid('Invalid evidence role.');
     const asset = fields(source.artifact, ['id', 'revision', 'digest']);
     return {
+      ...(schema && { schema: { type: diagnosisIdentifier(schema.type, 'evidence schema'), version: diagnosisIdentifier(schema.version, 'evidence version') } }),
+      ...(source.role !== undefined && { role: source.role as 'primary' | 'context' }),
+      ...(source.kind !== undefined && { kind: diagnosisIdentifier(source.kind, 'evidence kind') }),
       artifact: {
         id: diagnosisIdentifier(asset.id, 'artifact ID'),
         revision: diagnosisIdentifier(asset.revision, 'artifact revision'),

@@ -469,7 +469,7 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
           }, true)}>{t('optimization.skillOptimizationSessions.consolidateOptimizationPoints')}</Button>}
         </div>
         {diagnosisSource && <div className="space-y-1 text-xs text-foreground-secondary">
-          <Link className="text-primary hover:underline" href={'/diagnosis-runs/' + encodeURIComponent(diagnosisSource.id)}>
+          <Link className="text-primary hover:underline" href={'/diagnosis/runs/' + encodeURIComponent(diagnosisSource.id)}>
             {t(diagnosisCopy + 'sourceReport')}
           </Link>
           <p>{t('diagnosis.runParity.executionVersion')}{' v' + version}</p>

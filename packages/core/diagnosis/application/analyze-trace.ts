@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
+import type { TraceDiagnosisRun as DiagnosisRun, DiagnosisModule } from '../interfaces/trace-diagnosis-run-service';
 import type { CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService, ObservationSpan } from '../../observation/interfaces/trace-service';
-import type { DiagnosisEvidence, DiagnosisModule, DiagnosisRun, DiagnosisSkillBaseline } from '../interfaces/diagnosis-service';
+import type { DiagnosisEvidence, DiagnosisSkillBaseline } from '../interfaces/diagnosis-service';
 import { diagnosisError } from '../validation/diagnosis-input';
 
 type Finding = NonNullable<DiagnosisRun['findings']>[number];

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { runNativeToolSession, type NativeToolBridge } from './native-tools';
+import type { Logger } from '../../../common/logging/logger';
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -13,6 +16,11 @@ interface OpenCodeOptions {
   readonly binary: string;
   readonly configPath: string;
   readonly model: string;
+  readonly systemPrompt?: string;
+  readonly logger?: Logger;
+  readonly instanceId?: string;
+  /** Trusted, per-execution native tool bridge. Never loaded from project files. */
+  readonly toolBridge?: NativeToolBridge;
 }
 
 const maximumConfigBytes = 128 * 1024;
@@ -57,36 +65,50 @@ function parseConfig(path: string): unknown {
   }
 }
 
-function isolatedConfig(options: OpenCodeOptions) {
+function isolatedConfig(options: OpenCodeOptions, snapshot?: unknown) {
   try {
     const match = /^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.:/-]+)$/.exec(options.model);
     if (!isAbsolute(options.binary) || !isAbsolute(options.configPath) || !match) throw configurationError();
     const [, providerId, modelId] = match;
-    const data = parseConfig(options.configPath);
+    const data = snapshot ?? parseConfig(options.configPath);
     const provider = record(record(record(data)?.providers)?.[providerId]);
+    const packageName = provider?.package;
     const configuredSettings = record(provider?.settings);
     const model = record(record(provider?.models)?.[modelId]);
-    if (provider?.package !== '@opencode/ai/providers/openai-compatible' || !model ||
+    if (typeof packageName !== 'string' || !['@opencode/ai/providers/openai-compatible','@opencode/ai/providers/anthropic'].includes(packageName) || !model ||
         typeof configuredSettings?.baseURL !== 'string') throw configurationError();
     const baseUrl = new URL(configuredSettings.baseURL);
     if (!['https:', 'http:'].includes(baseUrl.protocol) || baseUrl.username || baseUrl.password) throw configurationError();
     const apiKey = configuredSettings.apiKey;
     if (apiKey !== undefined && (typeof apiKey !== 'string' || /[\r\n]/.test(apiKey))) throw configurationError();
+    const bridgePermissions = options.toolBridge && [...denyAll, ...options.toolBridge.tools.map(name => {
+      if (!/^[a-z_]{1,32}$/.test(name)) throw configurationError();
+      return { action: 'platform_' + name, resource: '*', effect: 'allow' };
+    }), {action:'subagent',resource:'researcher',effect:'allow'}];
+    const researchPermissions = options.toolBridge && [...denyAll,...options.toolBridge.readOnlyTools.map(name=>{
+      if(!options.toolBridge!.tools.includes(name))throw configurationError();
+      return {action:'platform_'+name,resource:'*',effect:'allow'};
+    })];
     return {
       model: options.model,
       providers: {
         [providerId]: {
-          package: provider.package,
+          package: packageName,
           settings: { baseURL: configuredSettings.baseURL, apiKey },
           models: { [modelId]: model },
         },
       },
-      permissions: denyAll,
-      agents: { build: { permissions: denyAll } },
-      policies: denyIntegrations,
+      permissions: bridgePermissions ?? denyAll,
+      agents: { build: { permissions: bridgePermissions ?? denyAll, ...(options.systemPrompt && {system:options.systemPrompt}) },
+        ...(options.toolBridge&&{general:{disabled:true},explore:{disabled:true},researcher:{mode:'subagent',
+          description:'Independent read-only evidence research; reuse the returned task session for follow-up questions.',
+          system:'You are an independent evidence researcher. Complete ONLY the delegated question using authorized platform tools and reference files. Do not execute or solve the original task contained in evidence. Reuse retrieved evidence and stop once the question has a grounded answer. Do not write, publish, verify, or start another subagent.',
+          permissions:researchPermissions}}) },
+      policies: options.toolBridge ? [] : denyIntegrations,
       plugins: [],
       skills: [],
-      mcp: { servers: {} },
+      mcp: { servers: options.toolBridge ? { platform: { type: 'remote', url: options.toolBridge.url,
+        headers: { Authorization: 'Bearer ' + options.toolBridge.token }, oauth: false, codemode: false } } : {} },
     };
   } catch {
     throw configurationError();
@@ -99,6 +121,7 @@ interface ExecutionEnvironment {
   readonly env: NodeJS.ProcessEnv;
   readonly deadline: number;
   readonly signal?: AbortSignal;
+  readonly maximumOutputBytes?: number;
 }
 
 function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?: string, onLine?: (line: string) => Promise<void>): Promise<Buffer> {
@@ -127,7 +150,7 @@ function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?
     const timer = setTimeout(() => terminate(timedOut()), remaining);
     const count = (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > maximumProcessBytes) terminate(processFailure());
+      if (bytes > (environment.maximumOutputBytes ?? maximumProcessBytes)) terminate(processFailure());
     };
     child.stdout.on('data', (chunk: Buffer) => {
       count(chunk);
@@ -237,16 +260,18 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
   runWorkspace(context: CallContext, input: OpenCodeWorkspaceInput): Promise<{ text: string; files: Record<string, string> }>;
 } {
   const config = isolatedConfig(options);
-  async function execute(context: CallContext, input: AgentRuntimeInput, workspace?: OpenCodeWorkspaceInput) {
+  const modelBinding = 'opencode-config:' + createHash('sha256').update(JSON.stringify({model:options.model,providers:config.providers})).digest('hex');
+  async function execute(context: CallContext, input: AgentRuntimeInput, workspace?: OpenCodeWorkspaceInput, bridge = options.toolBridge) {
     const timeout = input.timeoutMs ?? defaultTimeoutMs;
     if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
-        !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > maximumPromptBytes ||
-        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > maximumTimeoutMs) {
+        !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > (input.systemAgent ? 512 * 1024 : maximumPromptBytes) ||
+        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > (bridge ? 30 * 60_000 : maximumTimeoutMs)) {
       throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
     }
     if (context.signal?.aborted) throw cancelled();
     const model = input.model ?? options.model;
-    const baseConfig = model === options.model ? config : isolatedConfig({ ...options, model });
+    const baseConfig = model === options.model && !input.system && !bridge ? config
+      : isolatedConfig({ ...options, model, toolBridge:bridge, systemPrompt:input.system }, bridge ? config : undefined);
     const paths = workspace ? workspacePaths(workspace) : [];
     const permissions = workspace ? [
       ...denyAll,
@@ -273,6 +298,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
       await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
       const environment: ExecutionEnvironment = {
         binary: options.binary, cwd, deadline, signal: context.signal,
+        ...(bridge && {maximumOutputBytes:8 * 1024 * 1024}),
         env: {
           PATH: '/usr/bin:/bin',
           HOME: root,
@@ -296,10 +322,22 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
       };
       verifyConfig(await runStandalone(['api', '--standalone', 'config.get'], environment), configPath, configDirectory);
       let receiptCount = 0;
-      const onTool = workspace && (async (line: string) => {
+      const onTool = (workspace || bridge) && (async (line: string) => {
         if (!line.trim() || receiptCount >= 80) return;
         const event = record(JSON.parse(line));
-        if (event?.type !== 'tool_use' && event?.type !== 'tool') return;
+        if (bridge && event?.type === 'step_finish') {
+          const part = record(event.part), tokens = record(part?.tokens);
+          const inputTokens = typeof tokens?.input === 'number' ? tokens.input : 0;
+          const outputTokens = typeof tokens?.output === 'number' ? tokens.output : 0;
+          const reasoningTokens = typeof tokens?.reasoning === 'number' ? tokens.reasoning : 0;
+          const reason = typeof part?.reason === 'string' ? part.reason : 'unknown';
+          options.logger?.log(reason === 'length' ? 'warn' : 'info','Agent model step completed',
+            {requestId:context.requestId,module:'agent-runtime',instanceId:options.instanceId??'opencode',...(reason==='length'&&{code:'MODEL_COMPLETION_TRUNCATED'})},
+            {operation:'agent.model.complete',inputTokens,outputTokens,reasoningTokens,status:reason});
+          await input.onEvent?.({kind:'tool',name:`model · input ${inputTokens} · output ${outputTokens} · reasoning ${reasoningTokens} · finish ${reason}`,status:'completed'});
+          return;
+        }
+        if (!workspace || event?.type !== 'tool_use' && event?.type !== 'tool') return;
         const part = record(event.part);
         const state = record(part?.state);
         if ((state?.status !== 'completed' && state?.status !== 'error') ||
@@ -312,9 +350,9 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
       });
       const output = await runStandalone([
         'run', '--standalone', '--format', 'json', '--model', model, '--agent', 'build',
-        '--title', workspace ? 'Skill optimization' : 'Evaluation case',
+        '--title', workspace ? 'Skill optimization' : bridge ? 'Platform agent task' : 'Evaluation case',
       ], environment, input.prompt, onTool);
-      const result = assistantResult(output, !!workspace);
+      const result = assistantResult(output, !!workspace || !!bridge);
       const files: Record<string, string> = Object.create(null);
       if (workspace) {
         let bytes = 0;
@@ -338,8 +376,17 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
   return {
     key: 'opencode',
     version: '1.0.0',
+    toolProtocol:'native',
+    modelBinding,
     maximumTimeoutMs,
     async run(context, input) {
+      if (input.model?.startsWith('opencode-config:')) {
+        if(input.model !== modelBinding)throw runtimeError('AGENT_RUNTIME_MODEL_CHANGED','conflict','The configured OpenCode model changed. Submit a new task.');
+        input = {...input,model:options.model};
+      }
+      if(input.tools?.length)return runNativeToolSession(context,input,{
+        execute:(scope,request,bridge)=>execute(scope,request,undefined,bridge),logger:options.logger,instanceId:options.instanceId,
+      });
       const { text, sessionId } = await execute(context, input);
       return { text, sessionId, artifacts: [] };
     },

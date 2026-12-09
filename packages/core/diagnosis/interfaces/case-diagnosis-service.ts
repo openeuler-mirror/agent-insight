@@ -43,7 +43,7 @@ export interface CaseDiagnosisService {
     candidates: CaseDiagnosisResult[];
   }>;
   preview(context: WorkspaceContext, experimentId: string, caseId: string, resultIds: string[]): Promise<{
-    inputHash: string; snapshot: CaseDiagnosisTarget;
+    inputHash: string; snapshot: CaseDiagnosisTarget; capability: import('./diagnosis-plugin-service').DiagnosisCapability;
   }>;
   start(context: WorkspaceContext, experimentId: string, caseId: string,
     input: CaseDiagnosisStartInput): Promise<{ id: string; state: DiagnosisRun['state'] }>;
@@ -59,8 +59,8 @@ export type CaseDiagnosisReader = (context: WorkspaceContext, experimentId: stri
 
 export interface CaseDiagnosisRecords {
   listCaseRuns(context: WorkspaceContext, subject: { experimentId: string; caseId: string }): Promise<CaseRun[]>;
-  startCaseRun(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot): Promise<{ id: string }>;
-  queueCaseRun?(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot): Promise<{ id: string }>;
+  startCaseRun(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot): Promise<{ id: string; state?: DiagnosisRun['state'] }>;
+  queueCaseRun?(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot): Promise<{ id: string; state?: DiagnosisRun['state'] }>;
   findQueuedCaseRun?(context: WorkspaceContext, experimentId: string, caseId: string, key: string, inputHash: string,
-    resultIds: readonly string[]): Promise<{ id: string } | undefined>;
+    resultIds: readonly string[]): Promise<{ id: string; state?: DiagnosisRun['state'] } | undefined>;
 }

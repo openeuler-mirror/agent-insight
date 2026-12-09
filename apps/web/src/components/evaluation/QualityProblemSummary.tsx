@@ -21,16 +21,16 @@ import { AlertTriangle, ArrowUpRight, Stethoscope } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createAgentDebugApi } from '@/lib/api/agent-debug';
+import { createExecutionDiagnosisApi } from '@/lib/api/execution-diagnosis';
 import type { QualityProblem, QualityReport } from '@/lib/api/evaluation-insights';
 import { useEvaluationMutation } from './useEvaluationMutation';
 
 const quality = 'evaluation.qualityInsights.';
 const copy = quality + 'problemSummary.';
-const diagnosis = createAgentDebugApi();
+const diagnosis = createExecutionDiagnosisApi();
 const colors = ['bg-warning', 'bg-primary', 'bg-success', 'bg-foreground-muted', 'bg-border-dark'];
 const impactColors = { high: 'text-error', medium: 'text-warning', low: 'text-foreground-muted' };
-const href = (id: string) => '/fault?' + new URLSearchParams({ executionId: id });
+const href = (id: string) => '/diagnosis?' + new URLSearchParams({ executionId: id });
 
 function ProblemRow({ row, maxImpact }: { row: QualityProblem; maxImpact: number }) {
   const { t, localeTag } = useI18n();

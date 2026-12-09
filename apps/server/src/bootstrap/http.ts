@@ -1,3 +1,5 @@
+import { composeDiagnosis } from './diagnosis';
+import { createDiagnosisRunController } from '../controllers/diagnosis-runs';
 import { createExternalLoginFixture } from '../../../../packages/core/project-auth/adapters/credentials/external-login-mock';
 import { createTaskModelController } from '../controllers/task-model';
 import { createNativeTaskModelProxy } from '../../../../packages/core/foundation/task-model/application/native-task-model';
@@ -164,19 +166,14 @@ import { createWorkbenchRecords } from '../../../../packages/core/evaluation/ada
 import { createWorkbenchQualityRecords } from '../../../../packages/core/evaluation/adapters/workbench-quality-postgresql';
 import { createNativeWorkbench, workbenchNativeIds } from '../../../../packages/core/evaluation/application/workbench-native';
 import { createNativeWorkbenchQuality } from '../../../../packages/core/evaluation/application/workbench-quality-native';
-import { createAgentDebugRecords } from '../../../../packages/core/diagnosis/adapters/agent-debug-records';
-import { agentDebugDiagnosisPrefix, createNativeAgentDebug } from '../../../../packages/core/diagnosis/application/native-agent-debug';
+import { createTraceDiagnosisRecords } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-run-records';
+import { createNativeTraceDiagnosis } from '../../../../packages/core/diagnosis/application/native-execution-diagnosis';
 import { analyzeModelSkillFlow } from '../../../../packages/core/optimization/application/skill-model-flow';
 import { createNativeDebugWorkbench } from '../../../../packages/core/diagnosis/application/native-debug-workbench';
 import { createDiagnosisMock } from '../../../../packages/core/diagnosis/adapters/diagnosis-mock';
-import { createTraceDiagnostics, matchesRecordedSkillContent } from '../../../../packages/core/diagnosis/application/analyze-trace';
-import { createCaseDiagnosisJobs } from '../../../../packages/core/diagnosis/application/case-diagnosis-jobs';
-import { diagnosisOptimizationEvidence } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
-import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
-import type { DiagnosisRun } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
+import { matchesRecordedSkillContent } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import { createTraceConversation, emptyTraceConversation } from '../../../../packages/core/diagnosis/application/trace-conversation';
-import { createTraceDiagnosisRecords } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-records';
-import { createAgentDebugMock, mockAgentDebugRoutes } from '../../../../packages/core/diagnosis/adapters/agent-debug-mock';
+import { createTraceDiagnosisMock, mockTraceDiagnosisRoutes } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-mock';
 import { createTrajectoryEvaluationMock } from '../../../../packages/core/evaluation/adapters/trajectory-evaluation-mock';
 import { createDeviceEvaluation } from '../../../../packages/core/evaluation/adapters/device-execution';
 import { createDeviceTraceOwnerLookup } from '../../../../packages/core/evaluation/adapters/device-trace-owner';
@@ -228,7 +225,7 @@ import { createSkillBenchmarkGenerator } from '../../../../packages/core/evaluat
 import { createFaultModeController } from '../controllers/fault-modes';
 import { createWorkbenchEvaluationController } from '../controllers/workbench-evaluation';
 import { createDiagnosisController } from '../controllers/diagnosis';
-import { createAgentDebugController } from '../controllers/agent-debug';
+import { createTraceDiagnosisController } from '../controllers/trace-diagnosis';
 import { createEvaluationStopController, createTrajectoryEvaluationController, createTrajectoryExperimentController } from '../controllers/trajectory-evaluation';
 import { createEvaluationController } from '../controllers/evaluation';
 import { createExperimentFeedbackController } from '../controllers/experiment-feedback';
@@ -407,6 +404,7 @@ const runtimeConfigured = ['EVALUATION_OPENCODE_BINARY', 'EVALUATION_OPENCODE_CO
   .some(name => process.env[name] !== undefined);
 const runtime = runtimeConfigured ? createOpenCodeRuntime({
   binary: required('EVALUATION_OPENCODE_BINARY'),
+  logger, instanceId,
   configPath: required('EVALUATION_OPENCODE_CONFIG'),
   model: required('EVALUATION_OPENCODE_MODEL'),
 }) : undefined;
@@ -715,7 +713,7 @@ const ordinaryExperimentManagement = createExperimentManagementReader({
   watch: experimentWatch,
 });
 const diagnosis = process.env.DIAGNOSIS_WORKSPACE_MOCK === '1'
-  ? createDiagnosisMock({ executionId: mockAgentDebugRoutes.demoExecution.executionId }) : undefined;
+  ? createDiagnosisMock({ executionId: mockTraceDiagnosisRoutes.demoExecution.executionId }) : undefined;
 const workbenchMockEnabled = process.env.EVALUATION_WORKBENCH_MOCK === '1';
 const managedExperimentMutationController = createManagedExperimentMutationController(
   managedExperimentMutations, authorize, maxEvaluationBodyBytes, !workbenchMockEnabled,
@@ -759,25 +757,19 @@ const nativeOptimization = createSkillOptimizationSessions({
   resolution: (id, version) => createSettingDocument(runner, 'skill-point-resolutions:' + id + ':' + version, 'principal', () => ({})),
   complete: completeWorkspaceText,
 });
-const debugRecords = createAgentDebugRecords(runner);
-const traceDiagnosisRecords = createTraceDiagnosisRecords(runner, projectId, createTraceDiagnostics(service, artifacts, readDiagnosisSkillDigest));
-const caseDiagnosisJobs = createCaseDiagnosisJobs(debugRecords, traceDiagnosisRecords, traceDiagnosisRecords.analyzeRun,
-  (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'case-diagnosis', instanceId }).response);
-const persistedDiagnosisReports = {
-  ...traceDiagnosisRecords,
-  matchesRunId: (id: string) => traceDiagnosisRecords.matchesRunId(id) || caseDiagnosisJobs.matchesRunId(id),
-  getRun: (context: WorkspaceContext, id: string) => (caseDiagnosisJobs.matchesRunId(id) ? caseDiagnosisJobs : traceDiagnosisRecords).getRun(context, id),
-};
+const debugRecords = createTraceDiagnosisRecords(runner);
+const diagnosisServices = composeDiagnosis({
+  runner, records: debugRecords, projectId, observation: service, projection: executionProjection, artifacts,
+  runtime,
+  registryPath: process.env.DIAGNOSIS_ANALYZER_REGISTRY || undefined,
+  defaultAnalyzerKey: process.env.DIAGNOSIS_DEFAULT_ANALYZER_KEY || undefined,
+  readSkillDigest: readDiagnosisSkillDigest, logger, instanceId,
+  reportError: (error, context, jobId) => reporter.capture(error, { requestId: context.requestId, module: 'diagnosis', instanceId, jobId }).response,
+});
+const diagnosisRunController = createDiagnosisRunController(diagnosisServices.runs, authorize, maxEvaluationBodyBytes);
+const persistedDiagnosisReports = diagnosisServices.runs;
+const readDiagnosisOptimizationSource = diagnosisServices.readOptimizationSource;
 const nativeWorkbenchRecords = createWorkbenchRecords(runner);
-async function readDiagnosisOptimizationSource(context: WorkspaceContext, id: string) {
-  if (caseDiagnosisJobs.matchesRunId(id)) return diagnosisOptimizationEvidence(await caseDiagnosisJobs.getRun(context, id));
-  if (id.startsWith(agentDebugDiagnosisPrefix)) {
-    const run = await debugRecords.get<DiagnosisRun>(context, 'imported', id);
-    if (!run) throw diagnosisError('DIAGNOSIS_RUN_NOT_FOUND', 'not-found', 'The diagnosis run was not found.');
-    return diagnosisOptimizationEvidence(run);
-  }
-  return traceDiagnosisRecords.readOptimizationSource(context, id);
-}
 const nativeCandidateRecords = createCandidateRecords(runner, skillRecords.publishOptimizationDraft);
 const candidateComposition = composeOptimizationCandidates({
   records: nativeCandidateRecords, tasks: evaluationTaskRecords,
@@ -1022,7 +1014,7 @@ const caseDiagnosisController = diagnosis ? createCaseDiagnosisController(create
         })) };
   },
 }), authorize, maxEvaluationBodyBytes) : createCaseDiagnosisController(
-  createExperimentCaseDiagnosis(ordinaryExperimentManagement, service, caseDiagnosisJobs, benchmark && readBenchmarkDiagnosisCase ? {
+  createExperimentCaseDiagnosis(ordinaryExperimentManagement, service, diagnosisServices.caseRecords, benchmark && readBenchmarkDiagnosisCase ? {
     matches: id => benchmark.recognizesExperiment(id), read: readBenchmarkDiagnosisCase,
   } : undefined), authorize, maxEvaluationBodyBytes, id => isOrdinaryExperimentId(id) || !!benchmark?.recognizesExperiment(id),
 );
@@ -1074,20 +1066,20 @@ const observationBrowserController = createObservationBrowserController(
 );
 const indexedArchive = createIndexedExecutionArchive(service, indexedBrowser, rasRecords);
 const executionArchiveController = process.env.OBSERVATION_EXECUTION_ARCHIVE_MOCK === '1'
-  ? createExecutionArchiveController(createExecutionArchiveMock(mockAgentDebugRoutes.demoExecution), authorize,
-      mockAgentDebugRoutes.demoExecution) : createExecutionArchiveController(indexedArchive, authorize);
+  ? createExecutionArchiveController(createExecutionArchiveMock(mockTraceDiagnosisRoutes.demoExecution), authorize,
+      mockTraceDiagnosisRoutes.demoExecution) : createExecutionArchiveController(indexedArchive, authorize);
 const debugReportError = (error: unknown, context: WorkspaceContext) =>
-  reporter.capture(error, { requestId: context.requestId, module: 'agent-debug', instanceId }).response;
-const nativeAgentDebug = process.env.DIAGNOSIS_AGENT_DEBUG_MOCK === '1' ? undefined : createNativeAgentDebug({
+  reporter.capture(error, { requestId: context.requestId, module: 'trace-diagnosis', instanceId }).response;
+const nativeTraceDiagnosis = process.env.DIAGNOSIS_MOCK === '1' ? undefined : createNativeTraceDiagnosis({
   executionProjection,
   records: debugRecords, observation: service, archive: indexedArchive, artifacts, readSkill: readSkillForWorkflow,
   readSkillDigest: readDiagnosisSkillDigest, complete: completeWorkspaceText,
-  instructions: builtinSkills.diagnosis['agent-debug-diagnosis'].instructions,
+  instructions: builtinSkills.diagnosis.diagnosis.instructions,
   alignmentModel: resolveWorkspaceCompletion, extractWorkflow: analyzeModelSkillFlow, reportError: debugReportError,
 });
-const agentDebugController = nativeAgentDebug
-  ? createAgentDebugController(nativeAgentDebug, authorize, maxEvaluationBodyBytes, { acceptsDiagnosisId: nativeAgentDebug.acceptsDiagnosisId })
-  : createAgentDebugController(createAgentDebugMock(), authorize, maxEvaluationBodyBytes, mockAgentDebugRoutes);
+const traceDiagnosisController = nativeTraceDiagnosis
+  ? createTraceDiagnosisController(nativeTraceDiagnosis, authorize, maxEvaluationBodyBytes, { acceptsDiagnosisId: nativeTraceDiagnosis.acceptsDiagnosisId })
+  : createTraceDiagnosisController(createTraceDiagnosisMock(), authorize, maxEvaluationBodyBytes, mockTraceDiagnosisRoutes);
 const nativeDebugWorkbench = process.env.DIAGNOSIS_DEBUG_WORKBENCH_MOCK === '1' ? undefined : createNativeDebugWorkbench({
   records: debugRecords, readSkill: readSkillForWorkflow, complete: completeWorkspaceText, reportError: debugReportError,
   run: runtime && ((context, prompt) => runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 })),
@@ -1200,8 +1192,9 @@ const server = createServer((req, res) => {
     if (caseDiagnosisController && await caseDiagnosisController(req, res, url, requestId)) return;
     if (evaluationBatchController && await evaluationBatchController(req, res, url, requestId)) return;
     if (specializedController && await specializedController(req, res, url, requestId)) return;
+    if (await diagnosisRunController(req, res, url, requestId)) return;
     if (diagnosisController && await diagnosisController(req, res, url, requestId)) return;
-    if (agentDebugController && await agentDebugController(req, res, url, requestId)) return;
+    if (traceDiagnosisController && await traceDiagnosisController(req, res, url, requestId)) return;
     if (deviceController && /^\/v1\/projects\/[^/]+\/clients\//.test(url.pathname)) {
       module = 'device-commands';
       if (deviceCommandController && await deviceCommandController(req, res, url, requestId)) return;
@@ -1346,7 +1339,7 @@ scheduleWorker('evaluation-task', 'evaluation-worker', createEvaluationTaskWorke
 }));
 scheduleWorker('trace-deletion', 'observation-deletion-worker', traceDeletion.workOnce);
 scheduleWorker('experiment-retry', 'evaluation-worker', experimentRetries.workOnce);
-if (!diagnosis) scheduleWorker('case-diagnosis', 'case-diagnosis-worker', caseDiagnosisJobs.workOnce);
+for (const worker of diagnosisServices.workers) scheduleWorker('diagnosis', worker.name, worker.run);
 if (datasetGeneration === nativeDatasetGeneration) scheduleWorker('dataset-generation', 'dataset-generation-worker', nativeDatasetGeneration.workOnce);
 if (evaluationConfiguration === nativeEvaluationConfiguration) scheduleWorker('configuration-parse', 'evaluation-config-worker', nativeEvaluationConfiguration.workOnce);
 if (evaluationBatch === recordedBatch) scheduleWorker('recorded-batch', 'evaluation-worker', recordedBatch.workOnce);
@@ -1354,7 +1347,7 @@ if (nativeBenchmark) scheduleWorker('benchmark', 'benchmark-worker', context => 
 if (!mockStandaloneTrajectory || !mockExperimentTrajectory) scheduleWorker('trajectory', 'trajectory-worker', nativeTrajectory.workOnce, true);
 if (nativeWorkbench) scheduleWorker('workbench', 'workbench-worker', nativeWorkbench.workOnce, true);
 if (workbenchQuality) scheduleWorker('workbench-repair', 'workbench-repair-worker', workbenchQuality.workOnce);
-if (nativeAgentDebug) scheduleWorker('agent-debug', 'agent-debug-worker', nativeAgentDebug.workOnce);
+if (nativeTraceDiagnosis) scheduleWorker('trace-diagnosis', 'trace-diagnosis-worker', nativeTraceDiagnosis.workOnce);
 if (nativeDebugWorkbench) scheduleWorker('debug-workbench', 'debug-workbench-worker', nativeDebugWorkbench.workOnce);
 
 const periodicWorkers = new Set(scheduledWorkers);

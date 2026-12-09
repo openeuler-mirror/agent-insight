@@ -1,12 +1,12 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { traceStepSample, type ArchivedDebugEvidence } from './agent-debug-evidence';
+import { traceStepSample, type ArchivedDebugEvidence } from './trace-diagnosis-evidence';
 import type { WorkflowDelegation } from './workflow-delegation';
 import type { SkillWorkflowDefinition } from '../../optimization/interfaces/skill-optimization-service';
 import type { NativeDebugModel, NativeDebugReporter } from './native-debug-worker';
 import { generateExecutionMatchPrompt } from './workflow-alignment-prompts';
 
-const invalid = () => diagnosisError('AGENT_DEBUG_ALIGNMENT_RESULT_INVALID', 'upstream-failure',
+const invalid = () => diagnosisError('TRACE_DIAGNOSIS_ALIGNMENT_RESULT_INVALID', 'upstream-failure',
   'The model returned an invalid workflow alignment. Retry with a model that supports structured responses.');
 const mappingStatuses = ['matched', 'partial', 'unexpected', 'non_business'] as const;
 type MappingStatus = typeof mappingStatuses[number];

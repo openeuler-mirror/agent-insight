@@ -1,10 +1,11 @@
+import type { TraceDiagnosisRun as DiagnosisRun, DiagnosisModule } from '../interfaces/trace-diagnosis-run-service';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { DiagnosisInput, DiagnosisRun, DiagnosisRunService } from '../interfaces/diagnosis-service';
+import type { DiagnosisInput, DiagnosisRunService } from '../interfaces/diagnosis-service';
 import { createTraceDiagnostics, traceDiagnosticsAnalyzer, type ReportDiagnosisProgress } from '../application/analyze-trace';
 import { diagnosisError } from '../validation/diagnosis-input';
 import type { CaseDiagnosisSnapshot } from '../interfaces/case-diagnosis-service';

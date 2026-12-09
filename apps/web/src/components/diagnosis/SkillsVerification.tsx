@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
 import { StatusBadge } from '@/components/feedback/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { SkillsResult } from '@/lib/api/agent-debug';
+import type { SkillsResult } from '@/lib/api/execution-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { DiagnosisProgressFeed } from './DiagnosisProgressFeed';
 
@@ -34,7 +34,7 @@ export function SkillsVerification({ result, error, submitting, start }: {
   const attentionCount = actions.filter(item => item.coverage !== 'covered').length;
   const errorCode = error instanceof ApiRequestError ? error.details.code : undefined;
   const missingAsset = errorCode === 'OPTIMIZATION_RESOURCE_NOT_FOUND';
-  const skipped = !running && (status === 'skipped' || missingAsset || errorCode === 'AGENT_DEBUG_RECORDED_SKILL_REQUIRED');
+  const skipped = !running && (status === 'skipped' || missingAsset || errorCode === 'TRACE_DIAGNOSIS_RECORDED_SKILL_REQUIRED');
 
   useEffect(() => {
     if (!running) return;

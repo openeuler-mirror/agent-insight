@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getModuleActivity, getNewModuleSequences, groupDebugReportEvidence, preserveTaskProgress } from '../../../../../apps/web/src/components/diagnosis/debug-report-evidence';
-import type { AgentDebugReport, DebugProgressEvent, DebugResult } from '../../../../../apps/web/src/lib/api/agent-debug';
+import type { ExecutionDiagnosisReport, DebugProgressEvent, DebugResult } from '../../../../../apps/web/src/lib/api/execution-diagnosis';
 
-const systemIssue: AgentDebugReport['issues'][number] = {
+const systemIssue: ExecutionDiagnosisReport['issues'][number] = {
   id: 'recorded-error',
   module: 'system',
   step: 2,

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { createCaseDiagnosisApi, type CaseDiagnosisPreview, type CaseDiagnosisRun } from '@/lib/api/case-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { effectiveExperimentScore } from '@/lib/experiment-score';
+import { diagnosisReportHref } from '@/lib/diagnosis-navigation';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { evaluatorLabels } from './EvaluatorCatalog';
@@ -43,6 +44,7 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
 }) {
   const { t, localeTag } = useI18n();
   const router = useRouter();
+  const returnTo = '/experiments/' + encodeURIComponent(id) + '/cases/' + encodeURIComponent(caseId);
   const [runs, setRuns] = useState<CaseDiagnosisRun[]>();
   const [historyError, setHistoryError] = useState('');
   const [historyRetry, setHistoryRetry] = useState(0);
@@ -57,8 +59,7 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
   const activePreview = selectionKey && preview?.selectionKey === selectionKey ? preview : undefined;
   const actionError = selectionKey && error?.selectionKey === selectionKey ? error.message : '';
   const preparing = Boolean(selectionKey && !activePreview && !actionError);
-  const readableEvidence = Boolean(activePreview &&
-    ((activePreview.snapshot.traceId && activePreview.snapshot.traceRevision) || activePreview.snapshot.artifacts?.length));
+  const readableEvidence = activePreview?.capability.available === true;
 
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
@@ -99,7 +100,7 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
     try {
       const { id: runId } = await api.start(projectId, id, caseId, selected.map(result => result.id),
         activePreview.inputHash, activePreview.requestKey, controller.signal);
-      if (!controller.signal.aborted) router.push('/diagnosis-runs/' + encodeURIComponent(runId));
+      if (!controller.signal.aborted) router.push(diagnosisReportHref(runId, returnTo));
     } catch (failure) {
       if (controller.signal.aborted) return;
       if (failure instanceof ApiRequestError && failure.status === 409) setPreview(undefined);
@@ -164,7 +165,7 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
         <span className={`rounded-md px-2 py-1 ${runColors[latest.state]}`}>{t(label + 'latestRun', { state: runLabel(latest.state, t) })}</span>
       </summary>
       <div className="mt-3 divide-y divide-border rounded-md border border-border">
-        {runs?.map(run => <Link key={run.id} href={'/diagnosis-runs/' + encodeURIComponent(run.id)}
+        {runs?.map(run => <Link key={run.id} href={diagnosisReportHref(run.id, returnTo)}
           className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-foreground hover:bg-background-secondary">
           <span>{t(label + 'caseDiagnosis')} · {new Date(run.createdAt).toLocaleString(localeTag, { hour12: false })}</span>
           <span className={`rounded-md px-2 py-1 ${runColors[run.state]}`}>{runLabel(run.state, t)}</span>

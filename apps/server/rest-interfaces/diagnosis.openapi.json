@@ -1,10 +1,10 @@
 {
   "openapi": "3.0.3",
-  "x-implementation-status": "contract-only",
+  "x-implementation-status": "implemented",
   "info": {
     "title": "Agent Insight 诊断 REST 契约",
-    "version": "1.0.0-draft",
-    "description": "诊断任务的创建和查询支持可选 Mock。使用方式见各操作的 Mock 范围。"
+    "version": "2.0.0",
+    "description": "项目 REST 调用 E2 统一诊断任务服务；所有来源共用任务、权限、租约、取消、报告与日志。来源适配层负责业务授权、输入预览和版本化快照。"
   },
   "security": [
     {
@@ -19,7 +19,7 @@
       "post": {
         "operationId": "DiagnosisService_analyze",
         "x-implementation-status": "implemented",
-        "x-real-scope": "默认使用已固定且调用者可访问的 Trace 快照，检查 Span 计数、失败、未结束及缺失父节点，保存报告引用和结果。",
+        "x-real-scope": "固定 Trace 证据并持久化受理任务；后台经 Foundation AgentRuntime 执行诊断分析器，按租约保存阶段制品、最终报告及统一 ApiError。",
         "x-mock-scope": "DIAGNOSIS_WORKSPACE_MOCK=1；从已知样例执行创建诊断运行。",
         "tags": [
           "诊断"
@@ -41,7 +41,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 512
+              "maxLength": 256,
+              "pattern": "^[\\x21-\\x2b\\x2d-\\x7e]+$"
             }
           }
         ],
@@ -148,21 +149,12 @@
                 "$ref": "#/components/schemas/DiagnosisInput"
               },
               "examples": {
-                "trace": {
+                "execution": {
                   "value": {
-                    "evidence": [
-                      {
-                        "artifact": {
-                          "id": "evidence-1",
-                          "revision": "1",
-                          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                        },
-                        "traceId": "trace-1"
-                      }
-                    ],
-                    "analyzer": {
-                      "key": "token-efficiency",
-                      "version": "1.0.0"
+                    "protocolVersion": 1,
+                    "executionId": "execution-1",
+                    "options": {
+                      "anchors": []
                     }
                   }
                 }
@@ -170,8 +162,354 @@
             }
           }
         },
-        "summary": "执行诊断",
+        "summary": "按固定分析器版本创建统一协议诊断任务",
         "description": "固定已授权证据，解析并记录分析器版本，持久受理后返回诊断编号。"
+      },
+      "get": {
+        "operationId": "DiagnosisService_listRuns",
+        "summary": "分页读取当前已登记方案的独立诊断任务",
+        "tags": [
+          "诊断"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "executionId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "description": "服务端返回的不透明游标，仅用于相同 executionId 筛选。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosisRunPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "按可信项目、工作区、调用者、已登记分析器和 executionId 查询所有来源的统一协议任务，数据库内过滤后分页。"
+      },
+      "delete": {
+        "operationId": "DiagnosisService_deleteRuns",
+        "summary": "在一个事务内批量删除已结束的当前独立诊断任务",
+        "tags": [
+          "诊断"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deletedIds"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "deletedIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "同一事务校验整批权限和终态并删除独立诊断任务；实验关联记录按来源保留，返回 DIAGNOSIS_SOURCE_RECORD_RETAINED (409)。保留创建回执，已删除任务同键重放返回 404。原 Trace 与不可变制品保留。"
       }
     },
     "/v1/projects/{projectId}/diagnosis/runs/{diagnosisId}": {
@@ -209,13 +547,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Diagnosis"
+                  "$ref": "#/components/schemas/DiagnosisRun"
                 }
               }
             }
           },
           "400": {
-            "description": "字段或契约无效",
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
             "content": {
               "application/json": {
                 "schema": {
@@ -225,7 +563,7 @@
             }
           },
           "401": {
-            "description": "凭据无效",
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
             "content": {
               "application/json": {
                 "schema": {
@@ -235,7 +573,7 @@
             }
           },
           "403": {
-            "description": "权限不足",
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
             "content": {
               "application/json": {
                 "schema": {
@@ -245,7 +583,7 @@
             }
           },
           "404": {
-            "description": "资源不可见或不存在",
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
             "content": {
               "application/json": {
                 "schema": {
@@ -255,7 +593,27 @@
             }
           },
           "409": {
-            "description": "幂等或状态冲突",
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
             "content": {
               "application/json": {
                 "schema": {
@@ -265,7 +623,27 @@
             }
           },
           "429": {
-            "description": "限流",
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
             "content": {
               "application/json": {
                 "schema": {
@@ -275,17 +653,7 @@
             }
           },
           "503": {
-            "description": "暂不可受理",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "分类错误及唯一定位编号",
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
             "content": {
               "application/json": {
                 "schema": {
@@ -294,7 +662,319 @@
               }
             }
           }
-        }
+        },
+        "description": "所有来源使用同一运行结果协议，包含来源关联、版本化上下文、阶段事件、制品引用和最终报告。"
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/runs/{diagnosisId}/stop": {
+      "post": {
+        "summary": "停止排队或运行中的诊断任务",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "diagnosisId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosisRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "DiagnosisService_stopRun",
+        "description": "持久请求取消当前协议或 Case 任务；通过详情确认终态。旧版独立任务与已移除方案返回 404。"
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/runs/{diagnosisId}/artifacts/{artifactKey}": {
+      "get": {
+        "operationId": "DiagnosisService_getArtifact",
+        "x-implementation-status": "implemented",
+        "tags": [
+          "诊断"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "diagnosisId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "artifactKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,127}$"
+            },
+            "description": "任务发布的制品 key，不固定为任何插件枚举。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosisJson"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "按任务与调用者授权读取当前任务绑定 JSON 制品。旧版或已移除方案返回 404。progress 在执行中可读；final 仅完成后开放。catalog 为 PR711 报告的可选快照，其他方案无需提供。"
       }
     }
   },
@@ -346,6 +1026,20 @@
           "traceId": {
             "type": "string",
             "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "description": "Evidence kind; omitted traceId references default to trace."
+          },
+          "schema": {
+            "$ref": "#/components/schemas/DiagnosisSchemaRef"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "context"
+            ]
           }
         },
         "required": [
@@ -378,16 +1072,41 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Evidence"
-            },
-            "minItems": 1
+            }
           },
           "analyzer": {
             "$ref": "#/components/schemas/AnalyzerRef",
             "description": "具体分析器及版本。提交时省略则按该用例的默认配置解析，新报告记录实际使用的版本。"
+          },
+          "protocolVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "executionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "options": {
+            "$ref": "#/components/schemas/DiagnosisOptions"
           }
         },
-        "required": [
-          "evidence"
+        "anyOf": [
+          {
+            "required": [
+              "executionId"
+            ]
+          },
+          {
+            "required": [
+              "evidence"
+            ],
+            "properties": {
+              "evidence": {
+                "minItems": 1
+              }
+            }
+          }
         ]
       },
       "Diagnosis": {
@@ -421,51 +1140,16 @@
             },
             "description": "提交时记录的输入证据。"
           },
-          "debugReport": {
-            "allOf": [
-              { "$ref": "./execution-agent-debug.openapi.json#/components/schemas/AgentDebugReport" }
-            ],
-            "description": "导入 Trace 调试报告时读取归档产物中的完整报告。旧报告或产物不可用时仍可读取已保存的发现摘要。"
-          },
-          "debugProgress": {
-            "allOf": [
-              { "$ref": "./execution-agent-debug.openapi.json#/components/schemas/DebugProgress" }
-            ],
-            "description": "导入时保存的真实调试任务进展。历史归档可能缺少此字段。"
-          },
-          "createdAt": { "type": "string", "format": "date-time", "description": "后台用例诊断任务的实际入队时间。" },
-          "caseSnapshot": {
-            "description": "提交用例诊断时保存的输入、输出、评分、Trace 版本及产物引用。",
-            "allOf": [
-              {
-                "$ref": "./experiment-case-diagnosis.openapi.json#/components/schemas/Preview/properties/snapshot"
-              },
-              {
-                "type": "object",
-                "required": ["experimentId", "caseId", "inputHash"],
-                "properties": {
-                  "experimentId": { "type": "string" },
-                  "caseId": { "type": "string" },
-                  "inputHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
-                }
-              }
-            ]
-          },
-          "progress": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": ["module", "state"],
-              "properties": {
-                "module": { "type": "string", "enum": ["evaluation", "trace", "benchmark", "report"] },
-                "state": { "type": "string", "enum": ["running", "completed", "failed"] },
-                "updatedAt": { "type": "string", "format": "date-time", "description": "后台持久化该阶段最近一次状态的时间。" }
-              }
-            }
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "后台用例诊断任务的实际入队时间。"
           },
           "skills": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/SkillBaseline" }
+            "items": {
+              "$ref": "#/components/schemas/SkillBaseline"
+            }
           },
           "findings": {
             "type": "array",
@@ -501,6 +1185,16 @@
           },
           "failure": {
             "$ref": "#/components/schemas/ApiError"
+          },
+          "source": {
+            "$ref": "#/components/schemas/DiagnosisSourceRef"
+          },
+          "contexts": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisContextSnapshot"
+            }
           }
         },
         "required": [
@@ -510,11 +1204,22 @@
       },
       "SkillBaseline": {
         "type": "object",
-        "required": ["name", "version"],
+        "required": [
+          "name",
+          "version"
+        ],
         "properties": {
-          "name": { "type": "string" },
-          "version": { "type": "integer", "minimum": 1 },
-          "digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
         }
       },
       "ApiError": {
@@ -548,6 +1253,822 @@
           "message",
           "retryable"
         ]
+      },
+      "DiagnosisRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "stopping",
+              "cancelled"
+            ]
+          },
+          "report": {
+            "$ref": "#/components/schemas/Asset"
+          },
+          "analyzer": {
+            "$ref": "#/components/schemas/AnalyzerRef",
+            "description": "具体分析器及版本。提交时省略则按该用例的默认配置解析，新报告记录实际使用的版本。"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "description": "提交时记录的输入证据。"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "后台用例诊断任务的实际入队时间。"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillBaseline"
+            }
+          },
+          "findings": {
+            "type": "array",
+            "description": "用于页面展示的诊断发现。完整报告仍由 report 指向。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "explanation",
+                "evidence"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "explanation": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "skill": {
+                  "$ref": "#/components/schemas/SkillBaseline"
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Evidence"
+                  }
+                }
+              }
+            }
+          },
+          "failure": {
+            "$ref": "#/components/schemas/ApiError"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/DiagnosisRunProtocol"
+          },
+          "source": {
+            "$ref": "#/components/schemas/DiagnosisSourceRef"
+          },
+          "contexts": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisContextSnapshot"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ]
+      },
+      "TraceDiagnosisMetadata": {
+        "type": "object",
+        "required": [
+          "executionId",
+          "anchors",
+          "status",
+          "phase",
+          "artifacts",
+          "updatedAt"
+        ],
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "stopping",
+              "stopped",
+              "failed",
+              "done"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "prepare",
+              "profile",
+              "scan",
+              "review",
+              "verify"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "artifacts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "startedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "finishedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "phase",
+                "message",
+                "at"
+              ],
+              "properties": {
+                "phase": {
+                  "type": "integer",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "stage",
+                    "tool"
+                  ]
+                }
+              }
+            }
+          },
+          "candidateProgress": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "candidateId",
+                "confirmed"
+              ],
+              "properties": {
+                "candidateId": {
+                  "type": "string"
+                },
+                "confirmed": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "summary": {
+            "type": "object",
+            "required": [
+              "title",
+              "findingCount",
+              "modes",
+              "trace"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "findingCount": {
+                "minimum": 0,
+                "type": "integer",
+                "nullable": true
+              },
+              "modes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "trace": {
+                "type": "object",
+                "required": [
+                  "timestamp"
+                ],
+                "properties": {
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "agent": {
+                    "type": "string"
+                  },
+                  "platform": {
+                    "type": "string"
+                  }
+                }
+              },
+              "modeNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "DiagnosisJson": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisJson"
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DiagnosisJson"
+            }
+          }
+        ]
+      },
+      "DiagnosisOptions": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/DiagnosisJson"
+        }
+      },
+      "DiagnosisSchemaRef": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "DiagnosisReportIdentity": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "renderer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "version",
+          "renderer"
+        ],
+        "additionalProperties": false
+      },
+      "DiagnosisPluginDescriptor": {
+        "type": "object",
+        "properties": {
+          "protocolVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "ref": {
+            "$ref": "#/components/schemas/AnalyzerRef"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "title": {
+            "type": "object",
+            "properties": {
+              "zh": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "zh",
+              "en"
+            ],
+            "additionalProperties": false
+          },
+          "requiredEvidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requiresModel": {
+            "type": "boolean"
+          },
+          "optionsSchema": {
+            "type": "object",
+            "description": "Bounded JSON Schema subset documented in design/diagnosis/plugin-protocol.md."
+          },
+          "report": {
+            "$ref": "#/components/schemas/DiagnosisReportIdentity"
+          }
+        },
+        "required": [
+          "protocolVersion",
+          "ref",
+          "digest",
+          "title",
+          "requiredEvidence",
+          "requiresModel",
+          "optionsSchema",
+          "report"
+        ],
+        "additionalProperties": false
+      },
+      "DiagnosisStage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "failed",
+              "skipped"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "details": {
+            "$ref": "#/components/schemas/DiagnosisOptions"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "state",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "DiagnosisProgressEvent": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "analyzer": {
+            "$ref": "#/components/schemas/AnalyzerRef"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "stage",
+              "activity",
+              "artifact"
+            ]
+          },
+          "stageId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/DiagnosisOptions"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "runId",
+          "requestId",
+          "analyzer",
+          "type",
+          "stageId",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "DiagnosisReportSection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "markdown"
+              },
+              "title": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "title",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "table"
+              },
+              "title": {
+                "type": "string"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DiagnosisJson"
+                  }
+                }
+              }
+            },
+            "required": [
+              "type",
+              "title",
+              "columns",
+              "rows"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "metrics"
+              },
+              "title": {
+                "type": "string"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "type",
+              "title",
+              "values"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "evidence"
+              },
+              "title": {
+                "type": "string"
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Evidence"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "title",
+              "references"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "DiagnosisPluginResult": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "report": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "renderer": {
+                "type": "string"
+              },
+              "sections": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosisReportSection"
+                }
+              },
+              "payload": {
+                "$ref": "#/components/schemas/DiagnosisOptions"
+              }
+            },
+            "required": [
+              "type",
+              "version",
+              "renderer",
+              "sections"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "summary",
+          "findings",
+          "report"
+        ],
+        "additionalProperties": false
+      },
+      "DiagnosisRunProtocol": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "binding": {
+            "type": "object",
+            "properties": {
+              "descriptor": {
+                "$ref": "#/components/schemas/DiagnosisPluginDescriptor"
+              },
+              "modelKey": {
+                "type": "string",
+                "description": "Opaque model binding, without credentials."
+              }
+            },
+            "required": [
+              "descriptor"
+            ],
+            "additionalProperties": false
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "executionId": {
+                "type": "string"
+              },
+              "options": {
+                "$ref": "#/components/schemas/DiagnosisOptions"
+              }
+            },
+            "required": [
+              "options"
+            ],
+            "additionalProperties": false
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisStage"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisProgressEvent"
+            }
+          },
+          "artifacts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "artifact": {
+                  "$ref": "#/components/schemas/Asset"
+                },
+                "visibility": {
+                  "type": "string",
+                  "enum": [
+                    "progress",
+                    "final"
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosisSchemaRef"
+                }
+              },
+              "required": [
+                "artifact",
+                "visibility"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "result": {
+            "$ref": "#/components/schemas/DiagnosisPluginResult"
+          }
+        },
+        "required": [
+          "version",
+          "binding",
+          "input",
+          "stages",
+          "events",
+          "artifacts"
+        ],
+        "additionalProperties": false
+      },
+      "DiagnosisRunPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisRun"
+            }
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        }
+      },
+      "DiagnosisSourceRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "description": "可信来源适配层生成的关联标识，不授予证据访问权限。"
+      },
+      "DiagnosisContextSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "value"
+        ],
+        "properties": {
+          "schema": {
+            "$ref": "#/components/schemas/DiagnosisSchemaRef"
+          },
+          "value": {
+            "$ref": "#/components/schemas/DiagnosisOptions"
+          }
+        },
+        "description": "受理时冻结、持久化的版本化来源上下文；按 schema 显式消费，不替代主要证据。"
+      },
+      "DiagnosisCapability": {
+        "type": "object",
+        "required": [
+          "available",
+          "missingEvidence"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "missingEvidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "code": {
+            "type": "string"
+          }
+        }
       }
     },
     "securitySchemes": {

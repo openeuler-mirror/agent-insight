@@ -96,10 +96,10 @@ const EVALUATION_ITEM: SidebarNavItem = {
 
 const DIAGNOSIS_ITEM: SidebarNavItem = {
     key: 'diagnosis',
-    href: '/fault',
-    labelKey: 'nav.fault',
+    href: '/diagnosis',
+    labelKey: 'diagnosis.workspace.title',
     icon: 'diagnosis',
-    matchPrefixes: ['/fault', '/diagnosis-runs'],
+    matchPrefixes: ['/diagnosis'],
 };
 
 const CONTINUOUS_OPTIMIZATION_ITEM: SidebarNavItem = {

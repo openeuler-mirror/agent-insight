@@ -9,7 +9,7 @@ test('redirects signed-out page visits to login while preserving the original li
   for (const href of [
     '/trace/abc?spanId=0123456789abcdef',
     '/experiments?page=2',
-    '/diagnosis-runs/debug?returnTo=%2Ffault%3Fstatus%3Dfailed',
+    '/diagnosis/debug?returnTo=%2Ffault%3Fstatus%3Dfailed',
   ]) {
     const target = new URL(href, 'http://localhost:43953');
     const login = new URL((await pageLoginRedirect(target, undefined, options))!, target);

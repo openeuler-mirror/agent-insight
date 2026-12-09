@@ -228,7 +228,7 @@ export function TraceSearch({ projectId }: { projectId: string }) {
   }
 
   function analysisHref(item: TraceRun) {
-    return `/fault?${new URLSearchParams({ executionId: item.executionId })}`;
+    return `/diagnosis?${new URLSearchParams({ executionId: item.executionId })}`;
   }
 
   async function openEvaluation(item: TraceRun) {

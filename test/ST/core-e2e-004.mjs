@@ -315,7 +315,7 @@ export async function scenario004(ctx) {
     await page.goto(origin + '/trace/' + baseline.id);
     await page.getByRole('button', { name: '执行证据', exact: true }).click();
     await page.getByRole('button', { name: 'Agent 调试', exact: true }).click();
-    const path = base + '/diagnosis/executions/' + baseline.executionId + '/agent-debug';
+    const path = base + '/diagnosis/executions/' + baseline.executionId + '/trace-diagnosis';
     const accepted = page.waitForResponse(response =>
       new URL(response.url()).pathname === path && response.request().method() === 'POST');
     await page.getByRole('button', { name: '启动智能诊断', exact: true }).click();
@@ -353,7 +353,7 @@ export async function scenario004(ctx) {
     assert.equal(attrs['skill.name'], name);
     assert.equal(version, skill.version);
     assert.equal(attrs['agent_insight.skill.content_sha256'], sha(baseFiles['SKILL.md']));
-    const path = base + '/diagnosis/executions/' + baseline.executionId + '/agent-debug/skills-analysis';
+    const path = base + '/diagnosis/executions/' + baseline.executionId + '/trace-diagnosis/skills-analysis';
     assert.match(skill.digest, /^sha256:[0-9a-f]{64}$/);
     assert.ok(diagnosis.archivedSkills?.some(value => value.name === name && value.version === skill.version && value.digest === skill.digest));
     const verification = await poll(() => request(path), value => value.row && terminal(value.row), { timeoutMs: 30000 });
@@ -402,9 +402,9 @@ export async function scenario004(ctx) {
     const hash = candidate.rootAttributes['agent_insight.skill.content_sha256'];
     assert.equal(hash, sha(optimization.draft.files['SKILL.md']));
     assert.notEqual(hash, baseline.rootAttributes['agent_insight.skill.content_sha256']);
-    const unpublished = await request(base + '/diagnosis/executions/' + candidate.executionId + '/agent-debug/skills-analysis',
+    const unpublished = await request(base + '/diagnosis/executions/' + candidate.executionId + '/trace-diagnosis/skills-analysis',
       { method: 'POST', status: 409, headers: { 'Idempotency-Key': randomUUID() }, body: { force: false } });
-    assert.equal(unpublished.code, 'AGENT_DEBUG_SKILL_CONTENT_MISMATCH');
+    assert.equal(unpublished.code, 'TRACE_DIAGNOSIS_SKILL_CONTENT_MISMATCH');
     return { taskId: candidate.taskId, traceId: candidate.id, output: candidate.output };
   });
 

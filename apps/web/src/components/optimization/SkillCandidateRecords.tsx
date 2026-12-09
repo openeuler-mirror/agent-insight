@@ -400,7 +400,7 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
       : 'staticQualityUnavailable';
     const sources = <div className="flex flex-wrap items-center gap-2 text-xs">
         {record.sourceDiagnosisId && <Link className="text-primary hover:underline"
-          href={`/diagnosis-runs/${encodeURIComponent(record.sourceDiagnosisId)}`}>{t('optimization.skillCandidateRecords.sourceDiagnosis')}</Link>}
+          href={`/diagnosis/runs/${encodeURIComponent(record.sourceDiagnosisId)}`}>{t('optimization.skillCandidateRecords.sourceDiagnosis')}</Link>}
         {record.sourceExperimentId && <ExperimentLink id={record.sourceExperimentId} label={t('optimization.skillCandidateRecords.sourceExperiment')} />}
         {retestExperimentId && retestExperimentId !== record.sourceExperimentId &&
           <ExperimentLink id={retestExperimentId} label={t('optimization.skillCandidateRecords.retestExperiment')} />}

@@ -227,7 +227,8 @@ export interface SkillOptimizationService {
   retestWithPlan(context: CallContext, candidateId: string, plan: SkillRetestPlan, key: string): Promise<{ id: string }>;
 
   listSessions(context: CallContext, name: string, version: number): Promise<OptimizationSessionSummary[]>;
-  openSession(context: CallContext, name: string, version: number): Promise<OptimizationSession>;
+  /** A scoped key replays creation; a changed baseline conflicts and a closed session is never recreated. */
+  openSession(context: CallContext, name: string, version: number, key?: string): Promise<OptimizationSession>;
   getSession(context: CallContext, id: string): Promise<OptimizationSession>;
   renameSession(context: CallContext, id: string, title: string): Promise<OptimizationSession>;
   closeSession(context: CallContext, id: string): Promise<void>;

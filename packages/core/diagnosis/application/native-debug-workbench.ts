@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { AgentDebugRecords } from '../adapters/agent-debug-records';
+import type { TraceDiagnosisRecords } from '../adapters/trace-diagnosis-run-records';
 import type { DebugDraft, DebugHistoryEntry, DebugJob, DebugOutput, DebugWorkbenchService } from '../interfaces/debug-workbench-service';
-import { debugDigest } from './agent-debug-evidence';
+import { debugDigest } from './trace-diagnosis-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
 import { createNativeDebugWorker, type NativeDebugModel, type NativeDebugReporter, type ReadDebugSkill } from './native-debug-worker';
 
 interface RuntimeResult { text: string; traceId?: string; sessionId?: string; tokenUsage?: number }
 interface Options {
-  records: AgentDebugRecords;
+  records: TraceDiagnosisRecords;
   readSkill: ReadDebugSkill;
   run?: (context: WorkspaceContext, prompt: string) => Promise<RuntimeResult>;
   complete?: NativeDebugModel;

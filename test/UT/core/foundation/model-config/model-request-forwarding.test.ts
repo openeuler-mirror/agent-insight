@@ -102,8 +102,8 @@ test('a model deadline survives garbage collection when the caller supplies a ca
     const caller = new AbortController();
     const config = { provider: 'custom', protocol: 'openai-compatible', baseUrl: 'https://fixture.test', model: 'fixture', testTimeoutMs: 125 };
     Promise.race([
-      assert.rejects(probe.complete(config, 'fixture prompt', caller.signal),
-        error => error.definition?.code === 'MODEL_COMPLETION_FAILED')
+      assert.rejects(probe.complete(config, 'fixture prompt', caller.signal, {timeoutMs:125}),
+        error => error.definition?.code === 'MODEL_COMPLETION_TIMEOUT')
         .then(() => assert.equal(requestSignal?.reason?.name, 'TimeoutError')),
       (async () => {
         for (let count = 0; count < 12; count++) { await delay(20); global.gc(); }
@@ -113,4 +113,81 @@ test('a model deadline survives garbage collection when the caller supplies a ca
     ]).catch(error => { console.error(error); process.exitCode = 1; });
   `], { encoding: 'utf-8', timeout: 5_000 });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
+});
+
+test('connection-test limits do not truncate business generation', async () => {
+  const requests: Record<string, unknown>[] = [];
+  const probe = createModelConnectionProbe(['https://supplier.test'], async (_url, init) => {
+    await delay(15);
+    assert.equal(init?.signal?.aborted, false);
+    requests.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }] });
+  });
+  const tinyTest = { ...config, testTimeoutMs: 1 };
+  assert.equal(await probe.complete(tinyTest, 'Return JSON.'), '{"ok":true}');
+  await probe.complete({ ...tinyTest, model: 'GLM-5.3-Flash' }, 'Choose one tool.', undefined,
+    { maxOutputTokens: 16_384, timeoutMs: 1000, json: true });
+  await probe.complete(tinyTest, 'Choose one tool.', undefined);
+  assert.equal(requests[1].max_tokens, 16_384);
+  assert.equal(requests[1].reasoning_effort, undefined);
+  assert.deepEqual(requests[1].response_format, { type: 'json_object' });
+  assert.equal(requests[2].reasoning_effort, undefined);
+});
+
+test('generation errors distinguish upstream rejection from token truncation without exposing provider bodies', async () => {
+  const truncated = createModelConnectionProbe(['https://supplier.test'], async () => Response.json({
+    choices: [{ finish_reason: 'length', message: { content: 'partial' } }],
+  }));
+  await assert.rejects(truncated.complete(config, 'Generate.'), error =>
+    error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED');
+  const denied = createModelConnectionProbe(['https://supplier.test'], async () => new Response('private upstream details', { status: 503 }));
+  await assert.rejects(denied.complete(config, 'Generate.'), error => error instanceof ApplicationError &&
+    error.definition.code === 'MODEL_UPSTREAM_HTTP_ERROR' && /503/.test(error.message) && !error.message.includes('private'));
+});
+
+test('ordinary model calls do not infer reasoning or inject gateway fields, and explicit forwarded fields remain intact', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const probe = createModelConnectionProbe(['https://supplier.test','https://direct.test'], async (_url, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({choices:[{finish_reason:'stop',message:{content:'{"ok":true}'}}]});
+  });
+  for (const model of ['GLM-5.3-Flash','arbitrary-alias']) {
+    await probe.complete({...config,model},'Pick a tool.');
+    await probe.complete({...config,model,baseUrl:'https://direct.test/v1'},'Pick a tool.');
+  }
+  assert.ok(bodies.every(body=>body.reasoning_effort===undefined && body.allowed_openai_params===undefined));
+  await probe.forward(config,'v1/chat/completions',parseOfflineModelRequest({
+    messages:[{role:'user',content:'Question'}],reasoning_effort:'caller-value',allowed_openai_params:['tools'],
+  }));
+  assert.equal(bodies.at(-1)?.reasoning_effort,'caller-value');
+  assert.deepEqual(bodies.at(-1)?.allowed_openai_params,['tools']);
+});
+
+test('native agent forwarding opts into bounded generation limits without changing public proxy defaults',async()=>{
+ const requests:Record<string,unknown>[]=[];
+ const probe=createModelConnectionProbe(['https://supplier.test'],async(_url,init)=>{
+  requests.push(JSON.parse(String(init?.body)));
+  return Response.json({choices:[{finish_reason:'stop',message:{content:'Done'}}]});
+ });
+ const native={inputTokens:0,stream:false,includeUsage:true,payload:{messages:[{role:'system',content:'Use tools.'},{role:'user',content:'Task.'}],max_tokens:16384}};
+ await assert.rejects(probe.forward(config,'v1/chat/completions',native),error=>error instanceof ApplicationError&&error.definition.code==='MODEL_PROXY_REQUEST_INVALID');
+ await probe.forward(config,'v1/chat/completions',native,undefined,undefined,{maxOutputTokens:16384,timeoutMs:300000});
+ assert.equal(requests[0].max_tokens,16384);assert.equal((requests[0].messages as {role:string}[])[0].role,'system');
+ assert.equal(requests[0].reasoning_effort,undefined);assert.equal(requests[0].allowed_openai_params,undefined);
+});
+
+test('native streaming model deadlines retain the generation timeout code',async()=>{
+ const probe=createModelConnectionProbe(['https://supplier.test'],async(_url,init)=>{
+  return new Response(new ReadableStream<Uint8Array>({start(controller){
+   init!.signal!.addEventListener('abort',()=>controller.error(init!.signal!.reason),{once:true});
+  }}),{headers:{'content-type':'text/event-stream'}});
+ });
+ const request={inputTokens:0,stream:true,includeUsage:true,payload:{messages:[{role:'user',content:'Task'}],stream:true,max_tokens:8}};
+ const reply=await probe.forward(config,'v1/chat/completions',request,undefined,undefined,{timeoutMs:20});
+ assert.equal(reply.kind,'stream');
+ if(reply.kind!=='stream')return;
+ // Keep the test alive while the production deadline's unref'ed timer runs.
+ const keepAlive=setTimeout(()=>{},1000);
+ try{await assert.rejects(async()=>{for await(const _ of reply.chunks){}},error=>error instanceof ApplicationError&&error.definition.code==='MODEL_COMPLETION_TIMEOUT');}
+ finally{clearTimeout(keepAlive);}
 });

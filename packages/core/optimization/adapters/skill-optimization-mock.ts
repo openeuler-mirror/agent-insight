@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import {
-  filesDigest, invalid, missing, skillFiles, skillName, skillWorkspaceError,
+  filesDigest, invalid, missing, optimizationSessionKey, skillFiles, skillName, skillWorkspaceError,
 } from '../validation/skill-workspace-input';
 import type {
   CandidateRetest, EnterpriseSkillSync, OptimizationPlan, OptimizationPoint, OptimizationSession, SkillCandidate, SkillDraft, SkillFiles,
@@ -395,13 +395,21 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       return structuredClone([...state.sessions.values()].filter(row => row.value.skillName === name && row.value.baseVersion === version)
         .map(row => withoutSessionDetails(row.value)).reverse());
     },
-    async openSession(context, name, version) {
+    async openSession(context, name, version, key) {
       const state = scope(context);
       versionOf(getSkill(state, name), version);
+      const operation = key === undefined ? undefined : 'open-session:' + optimizationSessionKey(key);
+      const fingerprint = JSON.stringify([name,version]);
+      const replay = operation && state.operations.get(operation);
+      if (replay) {
+        if (replay.input !== fingerprint) throw conflict('This request key was used for a different optimization session.');
+        return structuredClone(getSession(state,replay.id).value);
+      }
       if (state.sessions.size >= 64) throw conflict('The mock workspace has reached its session capacity.');
       const value: OptimizationSession = { id: id('session'), title: name + ' v' + version, skillName: name, baseVersion: version,
         updatedAt: timestamp(), messages: [], iterations: [] };
       state.sessions.set(value.id, { value, applied: new Map() });
+      if (operation) state.operations.set(operation,{input:fingerprint,id:value.id});
       return structuredClone(value);
     },
     async getSession(context, id) {
