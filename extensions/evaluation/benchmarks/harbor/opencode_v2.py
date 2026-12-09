@@ -1,0 +1,235 @@
+"""Run the OpenCode v2 CLI in a Harbor task sandbox."""
+import json
+import os
+import re
+import shlex
+from typing import Literal
+
+import semver
+
+from harbor.agents.installed.base import NonZeroAgentExitCodeError, with_prompt_template
+from harbor.agents.installed.opencode import OpenCode, OpenCodeOptions
+from harbor.models.model_api_format import ModelApiFormat
+
+from harness_cache import OPENCODE_V2_AGENT, OPENCODE_V2_VERSION
+from opencode_profile import PROFILE_MOUNT, resolve_command_prompt
+
+
+class OpenCodeV2(OpenCode):
+    executable = "opencode"
+
+    @staticmethod
+    def name():
+        return OPENCODE_V2_AGENT
+
+    def get_version_command(self):
+        return f"{self.executable} --version"
+
+    def parse_version(self, stdout):
+        return stdout.strip().removeprefix("opencode ").removeprefix("v")
+
+    async def install(self, environment):
+        if await self._detect_version(environment) != OPENCODE_V2_VERSION:
+            raise RuntimeError(f"OpenCode v2 requires {OPENCODE_V2_VERSION} in the task sandbox")
+        self._version = OPENCODE_V2_VERSION
+
+    def _sandbox_model_env(self, model, provider, model_id):
+        host_config = os.environ.get("INSIGHT_HARBOR_MODEL_CONFIG")
+        if host_config:
+            config = json.loads(host_config)
+            if config["model"] != model:
+                raise ValueError("OpenCode v2 connection does not match dispatched model")
+            provider_config = config["provider"]
+            settings = provider_config["settings"]
+            if base_url := os.environ.get("INSIGHT_HARBOR_MODEL_BASE_URL"):
+                settings["baseURL"] = base_url
+            if key := os.environ.get("INSIGHT_HARBOR_MODEL_API_KEY"):
+                settings["apiKey"] = key
+            return {"OPENCODE_CONFIG_CONTENT": json.dumps({"providers": {provider: provider_config}})}
+
+        connection = self.model_connection
+        settings = {}
+        if connection.execution_base_url:
+            settings["baseURL"] = connection.execution_base_url
+        provider_config = {"models": {model_id: {}}, "settings": settings}
+        if connection.model_api_format == ModelApiFormat.ANTHROPIC_MESSAGES:
+            provider_config["package"] = "@opencode/ai/providers/anthropic-compatible"
+        elif connection.user_supplied_base_url:
+            provider_config["package"] = "@opencode/ai/providers/openai-compatible"
+        env = dict(connection.env)
+        if connection.api_key:
+            provider_config["env"] = ["INSIGHT_OPENCODE_MODEL_KEY"]
+            env["INSIGHT_OPENCODE_MODEL_KEY"] = connection.api_key
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"providers": {provider: provider_config}})
+        return env
+
+    @with_prompt_template
+    async def run(self, instruction, environment, context):
+        self._instruction = instruction
+        model = self._execution_model_name()
+        provider, _, model_id = model.partition("/")
+        if not provider or not model_id:
+            raise ValueError("OpenCode v2 requires a provider/model selector")
+        env = self._sandbox_model_env(model, provider, model_id)
+        env["OPENCODE_DISABLE_MODELS_FETCH"] = "true"
+        skills = self._build_register_skills_command()
+        if skills:
+            await self.exec_as_agent(environment, command=skills, env=env)
+        agent = os.environ.get("DEVICE_HARBOR_OPENCODE_AGENT")
+        if agent:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,113}", agent):
+                raise ValueError("Invalid OpenCode Agent selector")
+            config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            config["agents"] = {agent: json.loads(os.environ["DEVICE_HARBOR_OPENCODE_AGENT_DEFINITION"])}
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+        await self._run_cli(environment, instruction, model, env, agent=agent)
+
+    async def _run_cli(self, environment, instruction, model, env, agent=None, prefix=""):
+        output = self.environment_logs_dir / self._OUTPUT_FILENAME
+        argv = [self.executable, "run", "--standalone", "--format", "json", "--auto", "--model", model]
+        if agent:
+            argv.extend(["--agent", agent])
+        argv.extend(["--", instruction])
+        result = await self.exec_as_agent(
+            environment,
+            command=f"set -o pipefail; {prefix}{shlex.join(argv)} </dev/null 2>&1 | tee {shlex.quote(str(output))}",
+            env=env,
+            cwd=environment.task_env_config.workdir if agent else None,
+        )
+        for line in (result.stdout or "").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "error":
+                raise NonZeroAgentExitCodeError("OpenCode v2 emitted an error: " + str(event.get("error")))
+        if agent and result.return_code:
+            raise NonZeroAgentExitCodeError(f"OpenCode exited with code {result.return_code}")
+
+
+def configure_mounted_web_tools(config, *, disabled, version):
+    if not disabled:
+        config.setdefault("websearch", False)
+        return
+
+    if semver.Version.parse(version) < semver.Version(2, 0, 29):
+        raise ValueError(f"Harbor 禁用联网工具需要 OpenCode v2.0.29 或更高版本，当前为 {version}")
+    config["websearch"] = False
+    policies = config.setdefault("policies", [])
+    if not isinstance(policies, list):
+        raise ValueError("OpenCode policies 必须是有序列表")
+    policies.extend({"action": "tool.use", "resource": f"{tool}:*", "effect": "deny"}
+                    for tool in ("websearch", "webfetch"))
+
+
+class OpenCodeMountedOptions(OpenCodeOptions):
+    native_agent: str
+    # Harbor validates the Job before the plugin selects the binary for each sandbox.
+    binary_source: Literal["client-installation", "linux-release"] | None = None
+
+
+class OpenCodeMounted(OpenCodeV2):
+    executable = "/usr/local/bin/opencode"
+    options_model = OpenCodeMountedOptions
+
+    @staticmethod
+    def name():
+        return "opencode-mounted"
+
+    async def install(self, environment):
+        if self.options.binary_source is None:
+            raise RuntimeError("挂载的 OpenCode 缺少可执行文件来源")
+        expected = self.options.version
+        if not expected or await self._detect_version(environment) != expected:
+            raise RuntimeError(f"挂载的 OpenCode 无法在题目沙箱运行或版本与 {expected} 不一致")
+        self._version = expected
+
+    @with_prompt_template
+    async def run(self, instruction, environment, context):
+        local = json.loads(os.environ["INSIGHT_HARBOR_OPENCODE"])
+        model = self._execution_model_name()
+        if local["agent"] != self.options.native_agent or local["version"] != self._version:
+            raise ValueError("挂载的 OpenCode 版本或 Agent 与派题不一致")
+        provider, _, model_id = model.partition("/")
+        env = self._sandbox_model_env(model, provider, model_id)
+        settings = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+        profile = await self.exec_as_agent(environment, command=f"cat {PROFILE_MOUNT}/settings.json")
+        if profile.return_code:
+            raise RuntimeError("无法在沙箱读取 OpenCode 用户配置")
+        user = json.loads(profile.stdout)
+        if not local.get("command"):
+            from opencode_profile import COMMAND_PROMPT, COMMAND_DIRECTORIES
+            match = COMMAND_PROMPT.match(instruction.lstrip())
+            if match:
+                name = match[1]
+                definition = (user.get("commands") or {}).get(name)
+                if definition is not None:
+                    local["command"] = {"name": name, "definition": definition}
+                else:
+                    for directory in COMMAND_DIRECTORIES:
+                        file = shlex.quote(f"{PROFILE_MOUNT}/config-home/opencode/{directory}/{name}.md")
+                        found = await self.exec_as_agent(environment, command=f"test ! -f {file} || head -c 32769 -- {file}")
+                        if found.stdout:
+                            if len(found.stdout.encode()) > 32768:
+                                raise ValueError(f"OpenCode 命令 /{name} 超过 32 KiB")
+                            local["command"] = {"name": name, "markdown": found.stdout}
+                            break
+        instruction, agent, definition = resolve_command_prompt(local, instruction, model)
+        self._instruction = instruction
+        user["providers"] = settings["providers"]
+        agents = user.setdefault("agents", {})
+        agents[agent] = {**agents.get(agent, {}), **definition}
+        configure_mounted_web_tools(user, disabled=self.options.disable_web_search, version=self._version)
+        env.update({
+            "OPENCODE_CONFIG_CONTENT": json.dumps(user),
+            "OPENCODE_DISABLE_PROJECT_CONFIG": "true",
+            "OPENCODE_CONFIG_PROJECT_DISABLE": "true",
+            "OPENCODE_DISABLE_CLAUDE_CODE": "true",
+            "OPENCODE_DISABLE_MODELS_FETCH": "true",
+            "INSIGHT_OPENCODE_AGENT": agent,
+            "INSIGHT_OPENCODE_INVENTORY": str(self.environment_logs_dir / "opencode-runtime.json"),
+            "INSIGHT_OPENCODE_MCP": json.dumps([
+                name for name, item in user.get("mcp", {}).get("servers", {}).items() if not item.get("disabled")
+            ]),
+            "INSIGHT_OPENCODE_PLUGINS": json.dumps([
+                target for item in user["plugins"]
+                if (target := item if isinstance(item, str) else item["package"]).startswith(f"{PROFILE_MOUNT}/assets/")
+            ]),
+        })
+        for name in re.findall(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", env["OPENCODE_CONFIG_CONTENT"]):
+            if name not in env:
+                if name not in os.environ:
+                    raise ValueError(f"OpenCode 配置引用了未设置的环境变量 {name}")
+                if name in {"PATH", "HOME"} or name.startswith(("XDG_", "OPENCODE_", "INSIGHT_", "AGENT_INSIGHT_", "DEVICE_", "OBS_", "EVALUATION_", "PLATFORM_")):
+                    raise ValueError(f"OpenCode 配置不能引用客户端运行变量 {name}")
+                env[name] = os.environ[name]
+        prefix = (
+            f'session_home=$(mktemp -d) && cp -R {PROFILE_MOUNT}/config-home "$session_home/config" || exit 1; '
+            'export HOME="$session_home" XDG_DATA_HOME="$session_home/data" '
+            'XDG_CACHE_HOME="$session_home/cache" XDG_STATE_HOME="$session_home/state" '
+            'XDG_CONFIG_HOME="$session_home/config"; '
+            'umask 077; printf "%s" "$OPENCODE_CONFIG_CONTENT" > "$XDG_CONFIG_HOME/opencode/opencode.json" || exit 1; '
+            'unset OPENCODE_CONFIG_CONTENT; '
+        )
+        try:
+            await self._run_cli(environment, instruction, model, env, agent=agent, prefix=prefix)
+        except NonZeroAgentExitCodeError:
+            await self._check_inventory(environment, env, required=False)
+            raise
+        await self._check_inventory(environment, env)
+
+    async def _check_inventory(self, environment, env, required=True):
+        inventory = await self.exec_as_agent(
+            environment, command=f'cat {shlex.quote(env["INSIGHT_OPENCODE_INVENTORY"])}',
+        )
+        if inventory.return_code:
+            if required:
+                raise RuntimeError("OpenCode 挂载检查失败：未收到沙箱工具清单")
+            return
+        report = json.loads(inventory.stdout)
+        if report.get("missingAgent"):
+            raise RuntimeError("OpenCode 挂载检查失败：Agent 未就绪 " + report["missingAgent"])
+        if report.get("missingPlugins"):
+            raise RuntimeError("OpenCode 挂载检查失败：插件未加载 " + ", ".join(report["missingPlugins"]))
+        if report["missing"]:
+            raise RuntimeError("OpenCode 挂载检查失败：本地 MCP 未就绪 " + ", ".join(report["missing"]))

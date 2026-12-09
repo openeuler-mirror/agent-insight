@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { mkdtemp, readFile } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import protobuf from 'protobufjs';
 import { require as loadTs } from 'tsx/cjs/api';
@@ -923,6 +924,97 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(openClaw.model, 'native-openclaw-model');
   assert.equal(openClaw.tokens, 10);
   assert.equal(openClaw.llmCalls, 1);
+
+  const traceTask = 'Require a benchmark regression fixture\nInclude a "quoted" name.';
+  const jiuwenMessage = source => '你收到一条消息：\n' + JSON.stringify({ source, type: 'user input', content: traceTask });
+  const harborRoot = (agent, task) => span(rootSpanId, 'opencode', undefined, 20_000_000, [
+    attr('agent.name', agent), attr('atif.schema_version', 'ATIF-v1.7'),
+    ...(agent === 'opencode' ? [] : [attr('framework', 'opencode')]),
+    ...(task ? [attr('input.value', task)] : []),
+  ]);
+  const harborChat = (id, at, key, messages) => ({
+    ...span(id, 'model', rootSpanId, 10_000_000, [attr('openinference.span.kind', 'LLM'), attr(key, JSON.stringify(messages)),
+      attr('llm.token_count.prompt', 12), attr('llm.token_count.completion', 5)]),
+    startTimeUnixNano: String(startTime + BigInt(at)),
+  });
+  const taskTraces = [
+    ...['opencode', 'build', 'plan'].map(agent => ({ service: 'harbor', agent, rootInput: traceTask,
+      spans: [harborRoot(agent, traceTask), harborChat(childSpanId, 1, 'input.value', [{ role: 'user', content: 'A different model message' }])] })),
+    { service: 'harbor', agent: 'build', spans: [
+      harborRoot('build'),
+      harborChat('83'.repeat(8), 3, 'input.value', [{ role: 'user', content: 'A later model message' }]),
+      harborChat(childSpanId, 1, 'input.value', [{ role: 'system', content: 'A system prompt' }]),
+      harborChat('82'.repeat(8), 2, 'input.value', { messages: [{ role: 'system', content: 'Another system prompt' },
+        { type: 'human', content: traceTask }] }),
+    ] },
+    { service: 'harbor', agent: 'plan', spans: [
+      harborRoot('plan'), harborChat(childSpanId, 1, 'gen_ai.input.messages', [{ role: 'user', content: traceTask }]),
+    ] },
+    { service: 'harbor', agent: 'plan', expectedInput: 'OTel Session', spans: [
+      harborRoot('plan'), harborChat(childSpanId, 1, 'input.value', [{ role: 'system', content: 'Only system instructions' }]),
+    ] },
+    { service: 'xiaoo', spans: [
+      span(rootSpanId, 'agent xiaoo', undefined, 20_000_000, [attr('gen_ai.operation.name', 'invoke_agent')]),
+      {
+        ...span('11'.repeat(8), 'later chat', rootSpanId, 20_000_000, [
+          attr('gen_ai.operation.name', 'chat'), attr('gen_ai.prompt', 'A later message'),
+        ]),
+        startTimeUnixNano: String(startTime + 11_000_000n),
+      },
+      {
+        ...span(childSpanId, 'initial chat', rootSpanId, 10_000_000, [
+          attr('gen_ai.operation.name', 'chat'), attr('input.value', traceTask),
+        ]),
+        startTimeUnixNano: String(startTime + 1_000_000n),
+      },
+      span('12'.repeat(8), 'tool call', rootSpanId, 10_000_000, [
+        attr('gen_ai.operation.name', 'execute_tool'), attr('input.value', 'A tool argument'),
+      ]),
+    ] },
+    ...['process_cli', 'web'].map(source => ({ service: 'jiuwenswarm', spans: [
+      span(rootSpanId, 'agent ' + source, undefined, 20_000_000, [
+        attr('gen_ai.operation.name', 'invoke_agent'), attr('openjiuwen.span.input', jiuwenMessage(source)),
+      ]),
+    ], rawInput: jiuwenMessage(source) })),
+  ].map(item => ({ ...item, traceId: randomUUID().replaceAll('-', '') }));
+  await assertNativeJson(first, 'traces', JSON.stringify({ resourceSpans: taskTraces.map(item => ({
+    resource: { attributes: [attr('service.name', item.service)] },
+    scopeSpans: [{ spans: item.spans.map(span => ({ ...span, traceId: item.traceId })) }],
+  })) }), postOptions);
+  for (const item of taskTraces) {
+    const path = '/observation-data?' + new URLSearchParams({ traceId: item.traceId, scope: 'main', fields: 'light' });
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const { items: [execution] } = await read(second, path);
+      if (execution) {
+        assert.equal(execution.input, item.expectedInput ?? traceTask, item.agent ?? item.service);
+        if (item.agent) assert.equal(execution.agentName, item.agent);
+        break;
+      }
+      if (attempt === 49) assert.fail('Missing task input for ' + item.service);
+      await delay(100);
+    }
+    if (item.rawInput || item.rootInput) {
+      const detail = await read(second, '/traces/' + item.traceId);
+      const attributes = detail.spans.find(span => span.spanId === rootSpanId).attributes;
+      assert.equal(attributes[item.rootInput ? 'input.value' : 'openjiuwen.span.input'], item.rootInput ?? item.rawInput);
+    }
+  }
+  const taskSearch = '/observation-data?' + new URLSearchParams({ query: 'benchmark regression fixture', scope: 'main', fields: 'light' });
+  const expectedTaskTraces = taskTraces.filter(item => !item.expectedInput).map(item => item.traceId).sort();
+  assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
+
+  // Reproduce summaries written before task input extraction while retaining the original spans.
+  compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
+    SELECT * REPLACE(span_name AS input_text, toNullable(toFloat64(0)) AS tokens) FROM observation_trace_summaries FINAL
+    WHERE project_id='default' AND trace_key IN (${expectedTaskTraces.map(id => `'${id}'`).join(',')}) AND NOT is_subagent`);
+  assert.deepEqual((await read(second, taskSearch)).items, []);
+  await promisify(execFile)('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
+  assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
+  for (const { traceId, spans } of taskTraces.filter(item => item.service === 'harbor')) {
+    const page = await read(second, '/traces/' + traceId + '?spanLimit=1');
+    assert.equal(page.summaryTokens, (spans.length - 1) * 17);
+    assert(page.nextSpanCursor, 'page size stays small after the summary rebuild');
+  }
 
   const session = 'session-events-collector';
   const logAt = (event, offset, fields, logBody) => ({

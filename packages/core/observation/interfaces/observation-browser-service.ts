@@ -67,6 +67,8 @@ export interface ObservedExecutionQuery {
   readonly tagIds?: readonly string[];
   readonly framework?: string;
   readonly agentName?: string;
+  readonly agentNames?: readonly string[];
+  readonly agentHarnesses?: readonly string[];
   readonly sourceKind?: string;
   readonly traceUser?: string;
   readonly ownership?: ObservedExecution['ownership'];

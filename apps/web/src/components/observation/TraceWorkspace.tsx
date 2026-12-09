@@ -359,6 +359,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
         <h2 className="mb-2 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
           <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId} traceLatencyMs={traceLatency}
+          summaryTokens={childAgent ? undefined : detail.summaryTokens}
           recoveryScopes={recoveryScopes} recoveryArchiveComplete={!detail.nextSpanCursor && !detail.indexing} onAgentFocus={setFocusedAgentId}
           spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
           spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}

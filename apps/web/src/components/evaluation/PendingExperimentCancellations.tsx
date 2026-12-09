@@ -51,9 +51,9 @@ export function PendingExperimentCancellations({ projectId, revision }: { projec
     })}</summary>
     {error && <p role="alert" className="mt-2 break-words text-error">{error}</p>}
     <ul className="mt-2 space-y-1">{items.map(item => <li key={item.id}>
-      <Link href={'/experiments/' + encodeURIComponent(item.experimentId)} className="text-primary hover:underline">
+      {item.experimentDeleted ? <span>{item.experimentId}</span> : <Link href={'/experiments/' + encodeURIComponent(item.experimentId)} className="text-primary hover:underline">
         {item.experimentId}{item.caseId ? ' · ' + item.caseId : ''}
-      </Link>
+      </Link>}
       {' · '}{item.state === 'pending' ? t('evaluation.pendingExperimentCancellations.waitingForTheExecutorToConfirm') : t('evaluation.pendingExperimentCancellations.needsAttention')}
       {item.error && <span className="break-words text-error">{' · ' + errorMessage(new ApiRequestError(409, item.error))}</span>}
     </li>)}</ul>

@@ -220,6 +220,53 @@ test('Qwen Code spans exported under the installed service name retain framework
   assert.equal(other.attributes['agent_insight.framework'], 'foreign');
 });
 
+test('new and unmarked Benchmark OTLP reports keep OpenCode and xiaoO span semantics', () => {
+  const rootId = 'a'.repeat(16);
+  const modelId = 'b'.repeat(16);
+  for (const framework of ['opencode', 'xiaoo'] as const) {
+    const kind = framework === 'opencode' ? 'openinference.span.kind' : 'gen_ai.span.kind';
+    const typed = (label: string, fields: Record<string, string> = {}) => otlpTextAttributes({
+      [kind]: framework === 'opencode' ? label.toUpperCase() : label,
+      ...(framework === 'xiaoo' && { 'witty.agent.name': 'xiaoo' }), ...fields,
+    });
+    const raw = [
+      { ...span, spanId: rootId, parentSpanId: undefined, name: framework,
+        attributes: typed('agent', framework === 'opencode'
+          ? { 'atif.schema_version': 'ATIF-v1.7', framework, 'agent.name': 'build' } : {}) },
+      { ...span, spanId: modelId, parentSpanId: rootId, name: 'fixture/model',
+        attributes: typed('llm', framework === 'opencode' ? { 'llm.model_name': 'fixture/model',
+          'llm.token_count.prompt': '12', 'llm.token_count.completion': '5' } : {
+          'gen_ai.request.model': 'fixture/model', 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5',
+        }) },
+      { ...span, parentSpanId: modelId, name: 'read', attributes: typed('tool', {
+        'tool.name': 'read', 'tool.arguments': '{"file":"fixture"}', 'tool.result': 'ok',
+      }) },
+    ];
+    for (const declared of [true, false]) {
+      const [agent, model, tool] = parseOtlp({ resourceSpans: [{ resource: { attributes: otlpTextAttributes({
+        'service.name': 'harbor', ...(declared && { 'agent.insight.framework': framework }),
+      }) }, scopeSpans: [{ spans: raw }] }] });
+      assert.deepEqual([agent, model, tool].map(item => item.attributes['gen_ai.operation.name']),
+        ['invoke_agent', 'chat', 'execute_tool']);
+      assert.ok([agent, model, tool].every(item => item.attributes['agent_insight.framework'] === framework));
+      assert.equal(agent.attributes['agent.name'], framework === 'opencode' ? 'build' : 'xiaoo');
+      assert.equal(model.attributes['gen_ai.request.model'], 'fixture/model');
+      assert.equal(model.attributes['gen_ai.usage.input_tokens'], '12');
+      assert.equal(model.attributes['gen_ai.usage.output_tokens'], '5');
+      assert.equal(tool.attributes['gen_ai.tool.name'], 'read');
+      assert.equal(tool.attributes['gen_ai.tool.call.arguments'], '{"file":"fixture"}');
+      assert.equal(tool.attributes['gen_ai.tool.call.result'], 'ok');
+      assert.deepEqual([agent, model, tool].map(item => [item.traceId, item.spanId, item.parentSpanId]),
+        raw.map(item => [item.traceId, item.spanId, item.parentSpanId]));
+    }
+  }
+  const [unrecognized] = parseOtlp({ resourceSpans: [{
+    resource: { attributes: otlpTextAttributes({ 'service.name': 'harbor' }) },
+    scopeSpans: [{ spans: [{ ...span, attributes: otlpTextAttributes({ 'openinference.span.kind': 'LLM' }) }] }],
+  }] });
+  assert.equal(unrecognized.attributes['gen_ai.operation.name'], undefined);
+});
+
 test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in the same Trace', async () => {
   const rootId = 'a'.repeat(16);
   const userMessage = '[{"role":"user","parts":[{"type":"text","content":"Check the order"}]}]';
@@ -259,6 +306,40 @@ test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in 
   assert.equal(tool.parentSpanId, agent.spanId);
   assert.equal(tool.attributes['gen_ai.tool.name'], 'lookup_order');
   assert.equal(tool.attributes['otel.status_code'], 'ERROR');
+});
+
+test('JiuwenSwarm personal and enterprise trajectory wrappers do not count as Agents or model calls', async () => {
+  const rootId = 'a'.repeat(16), stepId = 'b'.repeat(16), modelId = 'c'.repeat(16);
+  const scope = [
+    { id: rootId, kind: 'agent', operation: 'invoke_agent', parent: undefined },
+    { id: stepId, kind: 'step', operation: 'invoke_agent', parent: rootId },
+    { id: modelId, kind: 'inference', operation: 'chat', parent: stepId },
+    { id: 'd'.repeat(16), kind: 'reasoning', operation: 'chat', parent: modelId },
+    { id: 'e'.repeat(16), kind: 'tool', operation: 'execute_tool', parent: stepId },
+    { id: 'f'.repeat(16), kind: 'event', operation: undefined, parent: stepId },
+  ];
+  for (const sessionKey of ['openjiuwen.execution.subject.session_id', 'agentteam.session.id']) {
+    const { detail, executions } = await replayCollectorTrace({ resourceSpans: [{
+      resource: { attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm' }) },
+      scopeSpans: [{ spans: scope.map(item => ({ ...span, spanId: item.id, parentSpanId: item.parent, name: item.kind,
+        attributes: otlpTextAttributes({ 'openjiuwen.trajectory.record.kind': item.kind,
+          ...(item.operation && { 'gen_ai.operation.name': item.operation }),
+          [sessionKey]: 'fixture-session', 'openjiuwen.request.id': 'fixture-request',
+          ...(item.kind === 'agent' && { 'gen_ai.agent.name': 'order-agent' }),
+          ...(item.kind === 'inference' && { 'gen_ai.request.model': 'fixture', 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }),
+          ...(item.kind === 'tool' && { 'gen_ai.tool.name': 'lookup_order' }),
+        }) })) }],
+    }] });
+    const [execution] = executions;
+    assert.equal(executions.length, 1);
+    assert.equal(execution.agentName, 'order-agent');
+    assert.equal(execution.llmCalls, 1);
+    assert.equal(execution.toolCallCount, 1);
+    assert.equal(execution.tokens, 17);
+    assert.deepEqual(detail.spans.map(item => [item.spanId, item.parentSpanId]), scope.map(item => [item.id, item.parent]));
+    assert.ok(detail.spans.every(item => item.attributes['openjiuwen.request.id'] === 'fixture-request'));
+    assert.equal(detail.spans.find(item => item.spanId === stepId)?.attributes.kind, 'chain');
+  }
 });
 
 test('JiuwenSwarm team spans follow their declared subject across OTLP batches', async () => {

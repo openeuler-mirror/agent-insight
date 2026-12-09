@@ -38,12 +38,13 @@ function VerdictChip({ score }: { score: number }) {
   </span>;
 }
 
-function ScoreAdjuster({ projectId, id, resultId, result, onChanged }: {
+function ScoreAdjuster({ projectId, id, resultId, result, onChanged, allowRetry }: {
   projectId: string;
   id: string;
   resultId: string;
   result: CaseScore;
   onChanged: () => void;
+  allowRetry: boolean;
 }) {
   const { t, localeTag } = useI18n();
   const operation = useEvaluationMutation();
@@ -70,7 +71,7 @@ function ScoreAdjuster({ projectId, id, resultId, result, onChanged }: {
 
   return <>
     <div className="mt-[9px] flex flex-wrap items-center gap-[9px]">
-      <button className={action} type="button" disabled={operation.busy} onClick={() => {
+      {allowRetry && <button className={action} type="button" disabled={operation.busy} onClick={() => {
         setAccepted(false);
         void operation.run('retry', async (signal, key) => {
           await api.retryResult(projectId, id, resultId, key, signal);
@@ -79,7 +80,7 @@ function ScoreAdjuster({ projectId, id, resultId, result, onChanged }: {
             onChanged();
           }
         });
-      }}>↻ {t('evaluation.experimentManagement.reEvaluateThisResult')}</button>
+      }}>↻ {t('evaluation.experimentManagement.reEvaluateThisResult')}</button>}
       {manualAdjustmentAvailable && result.status === 'scored' && !editing && <button className={action} type="button" disabled={operation.busy} onClick={() => {
         const score = effectiveExperimentScore(result);
         setScore(score === undefined ? '' : String(Math.round(score * 10) / 10));
@@ -123,7 +124,7 @@ function ScoreAdjuster({ projectId, id, resultId, result, onChanged }: {
   </>;
 }
 
-export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, trajectory, traceId, onChanged, diagnosis }: {
+export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, trajectory, traceId, onChanged, diagnosis, allowRetry = true }: {
   projectId: string;
   id: string;
   result: CaseScore;
@@ -132,6 +133,7 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
   traceId?: string;
   onChanged: () => void;
   diagnosis?: { checked: boolean; disabled: boolean; select(checked: boolean): void };
+  allowRetry?: boolean;
 }) {
   const { t, localeTag } = useI18n();
   const [expanded, setExpanded] = useState(false);
@@ -180,7 +182,7 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
         version, ...(key.startsWith('custom-') && { custom: '1' }),
       })} className="mt-2 inline-block text-[11px] text-primary hover:underline">{label} · {version}</Link>
       {result.id && <>
-        <ScoreAdjuster projectId={projectId} id={id} resultId={result.id} result={result} onChanged={onChanged} />
+        <ScoreAdjuster projectId={projectId} id={id} resultId={result.id} result={result} onChanged={onChanged} allowRetry={allowRetry} />
         {!isNativeWorkbenchExperiment(id) && <div className="mt-[11px] border-t border-border pt-2.5">
           <ExperimentComments projectId={projectId} id={id} scope={{ resultId: result.id }}
             title={t('evaluation.experimentManagement.resultComments')} inline />

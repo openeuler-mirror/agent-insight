@@ -59,6 +59,7 @@ export interface ExperimentCaseManagement {
     readonly limit: number; readonly cursor?: string;
   }): Promise<{ readonly items: readonly {
     readonly id: string; readonly experimentId: string; readonly state: 'pending'; readonly updatedAt: string;
+    readonly experimentDeleted?: boolean;
   }[]; readonly nextCursor?: string }>;
 }
 

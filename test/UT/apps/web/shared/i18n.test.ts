@@ -23,6 +23,11 @@ test('translates interpolated copy while retaining zero and empty parameters', (
   assert.equal(t('web.aria.changeLanguage'), 'Language');
   assert.equal(t('web.project.labelled', { id: 0 }), 'Project 0');
   assert.equal(t('web.project.labelled', { id: '' }), 'Project ');
+  const zh = createTranslator('zh');
+  assert.equal(zh('evaluation.experimentDataset.evaluatorName', { name: 'SWE-bench Verified' }), 'SWE-bench Verified 评估器');
+  assert.equal(t('evaluation.experimentDataset.evaluatorName', { name: 'SWE-bench Verified' }), 'SWE-bench Verified Evaluator');
+  assert.equal(zh('evaluation.experimentDataset.caseCount', { count: 0 }), '0 道题');
+  assert.equal(t('evaluation.experimentDataset.caseCount', { count: 0 }), '0 cases');
 });
 
 test('interpolates review counts in both diagnosis languages', () => {

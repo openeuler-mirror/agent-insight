@@ -86,7 +86,7 @@ test('trace rejudge submits as a job and cancels using the returned job identifi
   });
 });
 
-test('experiment Agent choices include historical main Agents across pages and preserve discovered device targets', async () => {
+test('experiment Agent choices preserve device targets and historical main Agents without unknown framework labels', async () => {
   const target = {
     targetKey: 'registered-device', clientId: 'device-1', platform: 'opencode', agent: 'build',
     models: [], supportsGenericTrace: true,
@@ -97,20 +97,27 @@ test('experiment Agent choices include historical main Agents across pages and p
     calls.push(url);
     if (url.pathname.endsWith('/execution-targets')) {
       return Response.json({ agents: [
-        { name: 'build', label: 'Local build', frameworks: ['opencode'], executable: true, targets: [target] },
+         { name: 'build', label: 'Local build', frameworks: ['opencode', 'unknown'], executable: true, targets: [target] },
+        { name: 'xiaoo', platform: 'xiaoo', label: 'defaultagent', frameworks: ['xiaoo'], executable: true,
+          targets: [{ ...target, platform: 'xiaoo', agent: 'xiaoo' }] },
       ] });
     }
     const items = url.searchParams.get('cursor') === 'next'
-      ? [{ name: 'WorkBuddy', platform: 'workbuddy' }]
-      : [{ name: 'build', platform: 'opencode' }, { name: 'build', platform: 'other' }];
+      ? [{ name: 'WorkBuddy', platform: 'workbuddy' }, { name: 'Legacy', platform: ' Unknown ' },
+        { name: 'defaultagent', platform: 'xiaoo' }, { name: 'xiaoo', platform: 'xiaoo' }]
+      : [{ name: 'build', platform: 'opencode' }, { name: 'build', platform: 'other' }, { name: 'build', platform: 'unknown' }];
     return Response.json(url.searchParams.has('cursor') ? { items } : { items, nextCursor: 'next' });
   });
   const { agents, errors } = await client.wizardAgents('p');
   assert.deepEqual(errors, []);
-  assert.deepEqual(agents, [
-    { name: 'build', label: 'Local build', frameworks: ['opencode', 'other'], executable: true, targets: [target] },
-    { name: 'WorkBuddy', frameworks: ['workbuddy'], executable: false, targets: [] },
+  assert.deepEqual(agents.map(({ name, platform, hasHistory, executable }) => [name, platform, hasHistory, executable]), [
+    ['build', '', true, false], ['build', 'opencode', true, true], ['build', 'other', true, false],
+    ['Legacy', '', true, false], ['WorkBuddy', 'workbuddy', true, false], ['xiaoo', 'xiaoo', true, true],
   ]);
+  assert.deepEqual(agents.find(agent => agent.platform === 'opencode')?.targets, [target]);
+  await client.traces('p', { agentNames: ['xiaoo', 'defaultagent'], agentHarnesses: ['xiaoo'] });
+  assert.deepEqual(calls.at(-1)?.searchParams.getAll('agentNames'), ['xiaoo', 'defaultagent']);
+  assert.deepEqual(calls.at(-1)?.searchParams.getAll('agentHarnesses'), ['xiaoo']);
   const observationCalls = calls.filter(url => url.pathname.endsWith('/observation/agents'));
   assert.equal(observationCalls.length, 2);
   assert.ok(observationCalls.every(url => url.searchParams.get('agentType') === 'main'));

@@ -13,6 +13,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
 import { deviceBaseUrl } from '../../../../apps/client/src/communication/device-request';
 import { createDeviceCommandWebSocket } from '../../../../apps/client/src/communication/evaluation-websocket';
+import { createDeviceCommandWorker, openDeviceCommandSpool, pollDeviceCommands } from '../../../../apps/client/src/bootstrap/device-command-worker';
+import type { DeviceSocketCommand } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 
 test('reattaches active work without READY, routes CANCEL independently, and retries RESULT after disconnect', async t => {
   const config = { projectId: 'default', token: 'fixture-device-token-over-http' };
@@ -138,6 +140,114 @@ test('multiplexes out-of-order RPC and an event while a single READY waits for i
   assert.equal(await socket.progress(command, { phase: 'collecting' }, signal), 'received');
 });
 
+test('renegotiates native lanes across new, old and new instances without replaying active execution', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'device-mixed-instances-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const server = createServer();
+  const sockets = new WebSocketServer({ server });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const makeCommand = (id: string, type: string, input: object): DeviceSocketCommand => {
+    const bytes = Buffer.from(JSON.stringify(input));
+    return { type, version: '1', messageId: id, correlationId: id, attempt: 1, input,
+      payload: { id, projectId: 'default', revision: '1', sizeBytes: bytes.length, digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex') } };
+  };
+  const commands = [
+    makeCommand('active', 'benchmark.execute', { kind: 'harbor-job' }),
+    makeCommand('ordinary', 'evaluation.execute', {}),
+    makeCommand('fault', 'fault.execute', {}),
+    makeCommand('legacy-harbor', 'benchmark.execute', { kind: 'harbor-job' }),
+    makeCommand('new-standard', 'evaluation.execute', {}),
+    makeCommand('new-harbor', 'benchmark.execute', { kind: 'harbor-job' }),
+  ];
+  const executed: string[] = [];
+  const finished = new Set<string>();
+  const failures: unknown[] = [];
+  const capabilities = commands.slice(0, 3).map(({ type, version }) => ({ type, version }));
+  const channel = createDeviceCommandWebSocket(new URL(`ws://127.0.0.1:${(server.address() as AddressInfo).port}`),
+    'test-mixed-instance-token', 'default', capabilities);
+  const stopped = new AbortController();
+  t.after(async () => {
+    stopped.abort();
+    channel.close();
+    for (const socket of sockets.clients) socket.terminate();
+    await Promise.all([new Promise(resolve => sockets.close(resolve)), new Promise(resolve => server.close(resolve))]);
+  });
+  const continuing = Promise.withResolvers<void>();
+  const activeStarted = Promise.withResolvers<void>();
+  const worker = createDeviceCommandWorker(await openDeviceCommandSpool(directory, 'fixture'), channel,
+    capabilities.map(capability => ({ capability, cancelled: () => assert.fail('unexpected cancel'),
+      async execute(command, signal) {
+        executed.push(command.messageId);
+        if (command.messageId === 'active') {
+          activeStarted.resolve();
+          await continuing.promise;
+          signal?.throwIfAborted();
+        }
+        return { ok: true };
+      } })));
+  const negotiated: number[] = [];
+  const frames = [[], [], []] as string[][];
+  let connections = 0;
+  sockets.on('connection', socket => {
+    const instance = connections++;
+    const sent = new Set<string>();
+    const send = (value: unknown) => socket.send(JSON.stringify(value));
+    const assign = (command?: DeviceSocketCommand, lane?: string) => {
+      if (!command || sent.has(command.messageId)) return;
+      sent.add(command.messageId);
+      send({ type: 'COMMAND', command, ...(lane && { lane }) });
+    };
+    socket.on('message', data => {
+      const frame = JSON.parse(data.toString());
+      const receipt = (result: object) => send({ type: 'RECEIPT', requestId: frame.requestId, ...result });
+      if (frame.type === 'REQUEST') {
+        assert.equal(frame.operation, 'device.commands.ready');
+        if (!frame.payload.lane) {
+          negotiated.push(instance);
+          receipt(instance === 1 ? { error: { status: 400, code: 'DEVICE_OPERATION_UNSUPPORTED' } } : { data: true });
+        } else {
+          frames[instance].push(frame.payload.lane);
+          receipt({ data: true });
+          if (instance === 0 && frame.payload.lane === 'harbor') assign(commands[0], frame.payload.lane);
+          if (instance === 2) assign(commands[frame.payload.lane === 'harbor' ? 5 : 4], frame.payload.lane);
+        }
+      } else if (frame.type === 'READY') {
+        frames[instance].push('legacy');
+        assign(commands.slice(1, 4).find(command => !sent.has(command.messageId)));
+      } else if (frame.type === 'ACK') {
+        receipt({ state: 'received' });
+        if (instance === 0) void activeStarted.promise.then(() => socket.close());
+        if (instance === 1 && frame.messageId === 'active') continuing.resolve();
+      } else {
+        assert.equal(frame.type, 'RESULT');
+        finished.add(frame.messageId);
+        receipt({ state: 'processed' });
+        if (instance === 1 && commands.slice(0, 4).every(command => finished.has(command.messageId))) {
+          setTimeout(() => socket.close(), 20);
+        }
+      }
+    });
+  });
+  const timeout = AbortSignal.timeout(7_000);
+  const polling = pollDeviceCommands(channel, worker, AbortSignal.any([stopped.signal, timeout]), error => {
+    failures.push(error); return true;
+  });
+  try {
+    while (finished.size < commands.length) await delay(20, undefined, { signal: timeout });
+    assert.deepEqual(negotiated, [0, 1, 2]);
+    assert.deepEqual(new Set(frames[1]), new Set(['legacy']));
+    assert.deepEqual(new Set(frames[2]), new Set(['standard', 'harbor']));
+    assert.deepEqual(executed.sort(), commands.map(command => command.messageId).sort());
+    assert.deepEqual(failures, []);
+  } finally {
+    stopped.abort();
+    continuing.resolve();
+    await polling;
+    await worker.waitForIdle();
+  }
+});
+
 test('connection listeners get a lifetime that ends with that socket', async t => {
   const server = createServer();
   const sockets = new WebSocketServer({ server });
@@ -180,8 +290,8 @@ test('connection listeners get a lifetime that ends with that socket', async t =
 });
 
 for (const [name, explicitInventory, runsEvaluations] of [
-  ['a control-only client sends its heartbeat and preserves registration inventory', false, false],
-  ['a control-only client also waits for the reported inventory', true, false],
+  ['a device without OpenCode reports an empty platform inventory', false, false],
+  ['a device without OpenCode waits for the configured platform inventory', true, false],
   ['an evaluation client sends READY before its first heartbeat', true, true],
   ['a device with OpenCode reports the configured model without an inventory file', false, true],
 ] as const) {
@@ -202,8 +312,9 @@ for (const [name, explicitInventory, runsEvaluations] of [
     const inventoryPath = join(root, 'inventory.json');
     const readyPath = join(root, 'ready.json');
     const startId = randomUUID();
-    const reportsInventory = explicitInventory || runsEvaluations;
-    const platforms = [{ id: 'opencode', ...(explicitInventory && { version: '2.0.32' }), models: ['local/model'] }];
+    const platforms = explicitInventory || runsEvaluations
+      ? [{ id: 'opencode', models: ['local/model'], ...(explicitInventory ? { version: '2.0.32' } : { evaluationAgents: [] }) }]
+      : [];
     if (explicitInventory) await writeFile(inventoryPath, JSON.stringify(platforms), { mode: 0o600 });
     sockets.on('connection', (socket, request) => {
       assert.equal(request.headers.authorization, 'Bearer test-device-control-only-token');
@@ -213,8 +324,10 @@ for (const [name, explicitInventory, runsEvaluations] of [
         observed.push(frame.operation ?? frame.type);
         assert.equal(existsSync(readyPath), false);
         if (frame.type === 'READY') {
-          assert.equal(runsEvaluations, true);
-          assert.deepEqual(frame.capabilities, [{ type: 'evaluation.execute', version: '1' }]);
+          assert.deepEqual(frame.capabilities, [
+            ...(runsEvaluations ? [{ type: 'evaluation.execute', version: '1' }] : []),
+            { type: 'evaluation.execute', version: '2' },
+          ]);
           return;
         }
         assert.equal(frame.type, 'REQUEST');
@@ -222,7 +335,6 @@ for (const [name, explicitInventory, runsEvaluations] of [
           assert.deepEqual(frame.payload, { agentVersion: '0.0.0', includePending: true });
           socket.send(JSON.stringify({ type: 'RECEIPT', requestId: frame.requestId,
             data: { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] } }));
-          if (!reportsInventory) sockets.emit('fixture-ready');
         } else {
           assert.equal(frame.operation, 'device.capabilities');
           assert.deepEqual(frame.payload.platforms, platforms);
@@ -234,7 +346,8 @@ for (const [name, explicitInventory, runsEvaluations] of [
     });
     const ready = once(sockets, 'fixture-ready', { signal: AbortSignal.timeout(6_000) });
     const child = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
-      env: { PATH: process.env.PATH, DEVICE_CLIENT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, DEVICE_CLIENT_ID: 'test-device',
+      env: { HOME: root, PATH: '/usr/bin:/bin', AGENT_INSIGHT_JIUWEN_WS_URL: 'disabled',
+        DEVICE_CLIENT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, DEVICE_CLIENT_ID: 'test-device',
         DEVICE_CLIENT_TOKEN: 'test-device-control-only-token', DEVICE_CLIENT_STATE_DIRECTORY: root, DEVICE_RAS_CONFIG_DIRECTORY: join(root, 'ras'),
         DEVICE_CLIENT_START_ID: startId, DEVICE_CLIENT_READY_FILE: readyPath, DEVICE_CLIENT_AGENT_VERSION: '0.0.0',
         ...(explicitInventory && { DEVICE_CLIENT_PLATFORM_INVENTORY: inventoryPath }),
@@ -244,8 +357,7 @@ for (const [name, explicitInventory, runsEvaluations] of [
     const closed = once(child, 'close');
     try {
       await ready;
-      assert.deepEqual(observed, [...(runsEvaluations ? ['READY'] : []), 'device.heartbeat',
-        ...(reportsInventory ? ['device.capabilities'] : [])]);
+      assert.deepEqual(observed, ['READY', 'device.heartbeat', 'device.capabilities']);
       for (let attempt = 0; attempt < 30 && !existsSync(readyPath); attempt++) await delay(20);
       assert.deepEqual(JSON.parse(await readFile(readyPath, 'utf8')), { clientId: 'test-device', startId });
       assert.equal((await stat(readyPath)).mode & 0o777, 0o600);

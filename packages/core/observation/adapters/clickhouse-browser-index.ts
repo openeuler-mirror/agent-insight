@@ -138,6 +138,11 @@ function queryParameters(context: WorkspaceContext, request: Omit<ObservedExecut
   if (q.timeFrom !== undefined) terms.push(`timestamp_ms >= ${param(q.timeFrom)}`);
   if (q.timeTo !== undefined) terms.push(`timestamp_ms < ${param(q.timeTo)}`);
   if (q.framework) { const framework = param(q.framework); terms.push(`(framework=${framework} OR platform=${framework})`); }
+  if (q.agentNames) terms.push(`has(${param(q.agentNames)},ifNull(agent_name,''))`);
+  if (q.agentHarnesses) {
+    const harness = "coalesce(nullIf(nullIf(lowerUTF8(trimBoth(framework)),''),'unknown'),nullIf(lowerUTF8(trimBoth(platform)),'unknown'),'')";
+    terms.push(`has(${param(q.agentHarnesses)},${harness})`);
+  }
   if (q.status) { const status = param(q.status); terms.push(`(trace_status=${status} OR score_status=${status})`); }
   if (q.scope && q.scope !== 'all') terms.push(q.scope === 'main' ? 'NOT is_subagent' : 'is_subagent');
   if (q.view === 'experiment') terms.push('NOT is_subagent');

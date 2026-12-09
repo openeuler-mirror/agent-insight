@@ -80,6 +80,7 @@ test('OTLP HTTP forwards all three signal encodings with authorized context and 
   for (const response of [traces, logs]) {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'application/json');
+    assert.equal(response.headers.get('X-Agent-Insight-Trace-Id'), null);
     assert.deepEqual(await response.json(), {});
   }
   assert.equal(metrics.status, 200);
@@ -90,6 +91,26 @@ test('OTLP HTTP forwards all three signal encodings with authorized context and 
   ]);
   assert.ok(forwarded.every(packet => packet.projectId === 'team' && packet.principalId === 'reporter'));
   assert.deepEqual(forwarded[1].content, compressed);
+});
+
+test('OTLP exposes the durable Trace ID only for a single accepted Trace', async t => {
+  const traceId = 'a'.repeat(32);
+  const { send } = await start(t, {
+    async ingestOtlp(_context, input) {
+      const { ids, failed } = JSON.parse(Buffer.from(input.content).toString()) as { ids: string[]; failed?: boolean };
+      if (!ids.length) return;
+      return { receipt: { receiptId: 'fixture', sha256: 'digest', state: failed ? 'failed' : 'accepted' },
+        spanCount: ids.length, traceIds: ids };
+    },
+  });
+  for (const [ids, expected, failed] of [[[], null], [[traceId], traceId], [[traceId, 'b'.repeat(32)], null], [[traceId], null, true]] as const) {
+    const response = await send('traces', { method: 'POST', body: JSON.stringify({ ids, failed }),
+      headers: { Authorization: 'Bearer agent-collector', 'Content-Type': 'application/json', Origin: origin } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('X-Agent-Insight-Trace-Id'), expected);
+    assert.match(response.headers.get('Access-Control-Expose-Headers') ?? '', /X-Agent-Insight-Trace-Id/i);
+    assert.deepEqual(await response.json(), {});
+  }
 });
 
 test('OTLP logs acknowledge durable application events independently of generic HTTP success', async t => {

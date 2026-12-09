@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { datasetError, maxDatasetBytes } from '../../../../packages/core/evaluation/validation/dataset-input';
 import type { DatasetDraft, DatasetDraftService, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 import type { BenchmarkDataset, BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
+import type { HarborImportCatalogue } from '../../../../packages/core/evaluation/interfaces/harbor-import';
 import type { EvaluatorRegistry } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { parseDatasetJsonl } from '../../../../packages/core/evaluation/validation/dataset-jsonl';
 import { json, readJsonPayload, readPayload } from '../http/project-request';
@@ -52,10 +53,22 @@ export function createEvaluationController(service: DatasetService, config: {
   maxBodyBytes: number;
   evaluators: EvaluatorRegistry;
   benchmark?: BenchmarkService;
+  harborCatalog?: HarborImportCatalogue;
   drafts?: DatasetDraftService;
 }) {
   const maxBytes = Math.min(config.maxBodyBytes, maxDatasetBytes);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
+    const catalog = /^\/v1\/projects\/([A-Za-z0-9_-]+)\/evaluation\/benchmark\/dataset-catalog(?:\/([a-z0-9_-]{1,128})\/import)?$/.exec(url.pathname);
+    if (catalog) {
+      const [, projectId, id] = catalog;
+      const context = await config.authorize(req, projectId, requestId);
+      if (req.method === 'GET' && !id) return json(res, 200, { items: await config.harborCatalog?.catalog(context) ?? [] });
+      if (req.method === 'POST' && id && config.harborCatalog) {
+        await config.harborCatalog.request(context, id);
+        return json(res, 202, { accepted: true });
+      }
+      throw datasetError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
+    }
     const draftRoute = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/datasets\/([^/]+)\/draft(?:\/(publish))?$/.exec(url.pathname);
     if (draftRoute && config.drafts) {
       const [, projectId, id, publish] = draftRoute;
@@ -83,14 +96,22 @@ export function createEvaluationController(service: DatasetService, config: {
     const [, projectId, resource, id] = match;
     const context = await config.authorize(req, projectId, requestId);
     if (resource === 'evaluators') {
-      if (req.method === 'GET' && !id) return json(res, 200, { items: config.evaluators.list() });
+      if (req.method === 'GET' && !id) {
+        const builtin = config.evaluators.list();
+        const benchmarks = url.searchParams.get('includeBenchmark') === '1' ? await config.benchmark?.listDatasets?.(context) ?? [] : [];
+        return json(res, 200, { items: [...builtin, ...benchmarks.filter(item => item.benchmark.status === 'ready').map(item => ({
+          key: 'benchmark:' + item.id, version: item.revision, required: [],
+          benchmarkDataset: { id: item.id, name: item.name },
+        }))] });
+      }
       throw datasetError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
     }
     if (req.method === 'GET') {
       const benchmark = config.benchmark;
       if (id) {
         const revision = url.searchParams.get('revision') ?? undefined;
-        const version = benchmark?.recognizesDataset(id) ? await benchmark.dataset(context, revision) : await service.get(context, id, revision);
+        const version = benchmark && await benchmark.recognizesDataset(id, context)
+          ? await benchmark.dataset(context, revision, id) : await service.get(context, id, revision);
         return datasetResponse(res, 200, version);
       }
       const cursor = url.searchParams.get('cursor') ?? undefined;
@@ -98,14 +119,19 @@ export function createEvaluationController(service: DatasetService, config: {
       if (!benchmark || !Number.isInteger(limit) || limit < 1 || limit > 100) {
         return json(res, 200, await service.list(context, { cursor, limit }));
       }
-      if (cursor) {
-        return json(res, 200, await service.list(context, { cursor: benchmark.recognizesDataset(cursor) ? undefined : cursor, limit }));
+      if (cursor && !await benchmark.recognizesDataset(cursor, context)) {
+        return json(res, 200, await service.list(context, { cursor, limit }));
       }
-      const { cases: _cases, fields: _fields, ...fixture } = await benchmark.dataset(context);
-      const stored = await service.list(context, { limit: Math.max(limit - 1, 1) });
-      return json(res, 200, limit === 1
-        ? { items: [fixture], nextCursor: stored.items.length ? fixture.id : undefined }
-        : { items: [fixture, ...stored.items], nextCursor: stored.nextCursor });
+      const entries = benchmark.listDatasets ? await benchmark.listDatasets(context)
+        : await benchmark.dataset(context).then(({ cases: _cases, fields: _fields, ...dataset }) => [dataset]);
+      const start = cursor ? entries.findIndex(entry => entry.id === cursor) + 1 : 0;
+      const items = entries.slice(start, start + limit);
+      if (start + items.length < entries.length) return json(res, 200, { items, nextCursor: items.at(-1)?.id });
+      const remaining = limit - items.length;
+      const stored = await service.list(context, { limit: Math.max(remaining, 1) });
+      return json(res, 200, remaining === 0
+        ? { items, nextCursor: stored.items.length ? items.at(-1)?.id : undefined }
+        : { items: [...items, ...stored.items], nextCursor: stored.nextCursor });
     }
     if (req.method === 'POST' && !id) {
       const key = writeKey(req);
@@ -123,7 +149,7 @@ export function createEvaluationController(service: DatasetService, config: {
       return datasetResponse(res, 200, await service.replace(context, id, revision, body, key));
     }
     if (req.method === 'DELETE' && id) {
-      if (config.benchmark?.recognizesDataset(id)) {
+      if (await config.benchmark?.recognizesDataset(id, context)) {
         throw datasetError('DATASET_READ_ONLY', 'forbidden', '此评测集仅供读取。');
       }
       await service.remove(context, id);

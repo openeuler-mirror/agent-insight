@@ -61,11 +61,15 @@ export function matchesSelector(row: ObservedExecution, selector: ExecutionSelec
 export function matchesExecution(row: ObservedExecution, q: ObservedExecutionQuery): boolean {
   const term = q.query?.toLowerCase();
   const timestamp = Date.parse(row.timestamp);
+  const framework = row.framework?.trim().toLowerCase();
+  const platform = row.platform?.trim().toLowerCase();
+  const harness = framework && framework !== 'unknown' ? framework : platform === 'unknown' ? '' : platform ?? '';
   if (term && ![row.input, row.output, row.taskId, row.executionId, row.traceId].some(text => text?.toLowerCase().includes(term))) return false;
   return (q.timeFrom === undefined || timestamp >= q.timeFrom) && (q.timeTo === undefined || timestamp < q.timeTo) &&
     (!q.tagIds || q.tagIds.every(id => row.tags?.some(tag => tag.id === id))) &&
     (!q.executionId || row.executionId === q.executionId) && (!q.taskId || row.taskId === q.taskId) &&
     (!q.traceId || row.traceId === q.traceId) && (!q.framework || row.framework === q.framework || row.platform === q.framework) &&
+    (!q.agentNames || q.agentNames.includes(row.agentName ?? '')) && (!q.agentHarnesses || q.agentHarnesses.includes(harness)) &&
     (!q.agentName || row.agentName === q.agentName) && (!q.sourceKind || row.sourceKind === q.sourceKind) &&
     (!q.traceUser || row.traceUser === q.traceUser) && (!q.ownership || row.ownership === q.ownership) &&
     (!q.scope || q.scope === 'all' || row.isSubagent === (q.scope === 'subagent')) &&

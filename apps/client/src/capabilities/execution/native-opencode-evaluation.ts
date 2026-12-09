@@ -74,8 +74,9 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
       const sessionId = 'ses_' + randomBytes(13).toString('hex');
       try {
         const model = input.model || options.model;
+        const agent = input.runtime?.platform === 'opencode' ? input.runtime.agent : options.agent;
         const args = ['run', '--standalone', '--format', 'json', '--session', sessionId, '--title', 'Evaluation case',
-          ...(options.agent ? ['--agent', options.agent] : []), ...(model ? ['--model', model] : [])];
+          ...(agent ? ['--agent', agent] : []), ...(model ? ['--model', model] : [])];
         const env: NodeJS.ProcessEnv = { ...process.env, PWD: options.cwd, AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL: spool,
           ...(options.configPath && { OPENCODE_CONFIG: options.configPath }) };
         delete env.DEVICE_CLIENT_TOKEN;
@@ -97,6 +98,10 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
         if (!run) throw missingTrace();
         const trace = encodeOpenCodeRun(run);
         const root = trace.resourceSpans[0].scopeSpans[0].spans.find(span => !span.parentSpanId);
+        if (input.runtime?.platform === 'opencode') {
+          const identity = root?.attributes.find(attribute => attribute.key === 'agent.name')?.value;
+          if (!identity || !('stringValue' in identity) || identity.stringValue !== input.runtime.agent) throw missingTrace();
+        }
         const output = root?.attributes.find(attribute => attribute.key === 'output')?.value;
         const text = output && 'stringValue' in output ? output.stringValue : undefined;
         if (!text?.trim()) throw missingTrace();
