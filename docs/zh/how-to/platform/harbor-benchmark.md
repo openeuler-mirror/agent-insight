@@ -16,19 +16,15 @@ python3 extensions/evaluation/benchmarks/harbor/job.py manifest /path/tasks /pat
 
 ## 自动导入题集
 
-启用 Harbor 存储和 Benchmark 签名配置后，平台默认从 Hub 导入 SWE-bench Verified。手工 Benchmark 清单可以并存，若已占用同一题集 ID，则优先使用手工清单。通过 `EVALUATION_HARBOR_IMPORTS` 指向以下 JSON 文件可以覆盖默认目录。每个条目使用一个稳定的 `id`，指定 `hub` 或 `source`。`autoImport: true` 随服务启动导入，`false` 在用户第一次从实验向导选中时导入。本地 `source` 的相对路径以配置文件所在目录为准，`~` 和 `~/…` 指向服务进程用户的主目录。单个条目格式有误时，服务报告其在清单中的序号并继续处理其余题集。若已发布题集因共享存储缺少快照变为不可用，恢复原版本的快照目录即可。
+启用 Harbor 存储和 Benchmark 签名配置后，平台默认从 Hub 导入 SWE-bench Verified。手工 Benchmark 清单可以并存，若已占用同一题集 ID，则优先使用手工清单。通过 `EVALUATION_HARBOR_IMPORTS` 指定配置文件可以覆盖默认目录。配置的顶层是题集条目的列表，支持 JSON 和 `.yaml`、`.yml` 文件。每个条目使用一个稳定的 `id`，指定 `hub` 或 `source`。`autoImport: true` 随服务启动导入，`false` 在用户第一次从实验向导选中时导入。本地 `source` 的相对路径以配置文件所在目录为准，`~` 和 `~/…` 指向服务进程用户的主目录。单个条目格式有误时，服务报告其在清单中的序号并继续处理其余题集。若已发布题集因共享存储缺少快照变为不可用，恢复原版本的快照目录即可。
 
 容器部署内置 Harbor CLI。源码部署优先使用 `EVALUATION_HARBOR_CLI` 指定的程序或 PATH 上支持导出的 Harbor。缺失时使用 uv 或 Python 3.12 在 Harbor 存储目录准备并缓存平台 CLI。本地目录导入只需要平台 Python。
 
-```json
-[
-  {
-    "id": "swe-bench-verified",
-    "name": "SWE-bench Verified",
-    "hub": "swe-bench/swe-bench-verified",
-    "autoImport": true
-  }
-]
+```yaml
+- id: swe-bench-verified
+  name: SWE-bench Verified
+  hub: swe-bench/swe-bench-verified
+  autoImport: true
 ```
 
 平台启动后在后台导入。实例共用导入租约、下次重试时间和发布清单。下载并校验成功后，题集出现在现有评测集列表。相同来源和 ID 在重启后复用已冻结的版本，旧版共享目录中已有的清单校验后也会登记入库。变更来源时配置新 ID。手工清单可以和自动导入条目同时使用，ID 需要独立。

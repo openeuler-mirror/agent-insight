@@ -335,8 +335,22 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   const holdMultiCaseJob = join(directory, 'hold-multiple-trials');
   const metricsOnly = join(directory, 'metrics-only');
   const downloads = join(directory, 'downloads');
-  const catalogPath = join(directory, 'imports.json');
-  await writeFile(catalogPath, JSON.stringify([
+  const catalogPath = join(directory, 'imports.yml');
+  await writeFile(catalogPath, `# Harbor import catalogue
+---
+- id: fixture
+  name: Harbor fixture
+  hub: example/fixture@v1
+  autoImport: true
+- id: local-fixture
+  source: tasks
+  autoImport: true
+- id: on-demand
+  source: tasks
+  autoImport: false
+`);
+  const jsonCatalogPath = join(directory, 'imports.json');
+  await writeFile(jsonCatalogPath, JSON.stringify([
     { id: 'fixture', name: 'Harbor fixture', hub: 'example/fixture@v1', autoImport: true },
     { id: 'local-fixture', source: 'tasks', autoImport: true },
     { id: 'on-demand', source: 'tasks', autoImport: false },
@@ -422,8 +436,10 @@ for index, item in enumerate(config['tasks']):
   const imports = { configPath: catalogPath, store, harborCli: cli, parseManifest: parseBenchmarkManifest };
   const importFailures = [];
   const catalog = createHarborImportCatalog(createHarborImportRecords(database), createHarborImports(imports), error => importFailures.push(error));
-  const reopened = createHarborImportCatalog(createHarborImportRecords(replica), createHarborImports(imports), error => importFailures.push(error));
+  const reopened = createHarborImportCatalog(createHarborImportRecords(replica),
+    createHarborImports({ ...imports, configPath: jsonCatalogPath }), error => importFailures.push(error));
   assert.deepEqual(await catalog.list(context), []);
+  assert.deepEqual(await catalog.catalog(context), await reopened.catalog(context));
   while ((await Promise.all([catalog.work(context), reopened.work(context)])).some(Boolean)) {}
   const [hubDataset, localDataset] = await catalog.list(context);
   assert.deepEqual([hubDataset.id, localDataset.id], ['fixture', 'local-fixture']);
