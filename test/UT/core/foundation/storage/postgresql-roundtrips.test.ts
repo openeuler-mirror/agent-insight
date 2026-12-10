@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import type { Connection } from 'mariadb';
 import { resolve } from 'node:path';
 import { assertSchemaHistory, readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
-import { claimProcedureMigration, mariaMigrationPlan, sharedBaseline } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/baseline';
+import { claimProcedureMigration, codingDemoMigration, mariaMigrationPlan, sharedBaseline } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/baseline';
 import { checkMariaReadiness } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/database';
 import { openGaussMigrationSql } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql';
 import { openGaussStatement } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/statements';
@@ -57,10 +57,11 @@ test('MariaDB readiness requires the procedure and every claim trigger only afte
   const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/opengauss/upgrades'));
   const baseline = sharedBaseline(plan);
   const native = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
-  const ddl = native.find(step => step.version === claimProcedureMigration)!.sql;
+  const ddl = native.filter(step => [claimProcedureMigration, codingDemoMigration].includes(step.version))
+    .map(step => step.sql).join('\n');
   const triggers = Array.from(ddl.matchAll(/CREATE TRIGGER (\w+) AFTER (INSERT|UPDATE|DELETE) ON (\w+)/g),
     ([, name, event, tableName]) => ({ name, event, tableName }));
-  assert.equal(triggers.length, 13);
+  assert.equal(triggers.length, 16);
   let applied = baseline;
   let hasProcedure = false;
   let present = triggers;
@@ -77,6 +78,14 @@ test('MariaDB readiness requires the procedure and every claim trigger only afte
   await checkMariaReadiness(connection, baseline);
   assert.equal(routineLookup.mock.callCount(), 0);
   assert.equal(triggerLookup.mock.callCount(), 0);
+  applied = plan.filter(step => step.version !== codingDemoMigration);
+  const claimOnly = triggers.filter(trigger => trigger.tableName !== 'coding_demo_sessions');
+  present = claimOnly;
+  await assert.rejects(checkMariaReadiness(connection, applied), { reason: 'schema-incompatible' });
+  hasProcedure = true;
+  await checkMariaReadiness(connection, applied);
+  hasProcedure = false;
+  present = triggers;
   applied = [...plan];
   await assert.rejects(checkMariaReadiness(connection, plan), { reason: 'schema-incompatible' });
   hasProcedure = true;

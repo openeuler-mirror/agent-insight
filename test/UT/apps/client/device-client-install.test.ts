@@ -16,6 +16,7 @@ import { detectHarborRuntime } from '../../../../apps/client/src/capabilities/ex
 import { deviceInstallOrigin } from '../../../../apps/client/src/install/device-client-files';
 
 const build = resolve('deploy/collectors/build-device-client.mjs');
+const sandboxPreload = resolve('test/support/coding-demo-sandbox-preload.cjs');
 const enrollment = 'device-install.collectors.' + 'a'.repeat(43);
 const freshEnrollment = 'device-install.collectors.' + 'd'.repeat(43);
 const wrongAccount = 'device-install.collectors.' + 'e'.repeat(43);
@@ -457,7 +458,12 @@ process.exitCode=process.argv[2]==='print'?1:0;
   ]);
 });
 
-test('the standalone worker outside the repository detects platforms and Harbor before confirming readiness', { skip: unsupported }, async t => {
+for (const sandbox of ['available', 'unavailable'] as const) {
+  test('the standalone worker outside the repository detects platforms and Harbor before confirming readiness with sandbox ' + sandbox,
+    { skip: unsupported }, t => checkStandaloneReadiness(t, sandbox));
+}
+
+async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | 'unavailable') {
   const { root, directory } = await buildInto(t);
   const platform = createServer();
   const sockets = new WebSocketServer({ server: platform });
@@ -546,8 +552,8 @@ test('the standalone worker outside the repository detects platforms and Harbor 
       socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models } }));
     });
   });
-  const worker = spawn(process.execPath, [join(directory, 'device-client.cjs'), settings], {
-    cwd: root, env: { HOME: root, PATH: process.env.PATH }, stdio: 'ignore',
+  const worker = spawn(process.execPath, ['--require', sandboxPreload, join(directory, 'device-client.cjs'), settings], {
+    cwd: root, env: { HOME: root, PATH: process.env.PATH, TEST_CODING_DEMO_SANDBOX: sandbox }, stdio: 'ignore',
   });
   const finished = once(worker, 'close');
   t.after(async () => { worker.kill('SIGTERM'); await finished; });
@@ -567,6 +573,7 @@ test('the standalone worker outside the repository detects platforms and Harbor 
       assert.equal(negotiated, true, 'fall back to the legacy READY after the old server rejects the new operation');
       assert.deepEqual(frame.capabilities, [
         { type: 'evaluation.execute', version: '1' },
+        ...(sandbox === 'available' ? [{ type: 'coding-demo.run', version: '1' }] : []),
         { type: 'evaluation.execute', version: '2' },
         { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
       ]);
@@ -735,4 +742,4 @@ with TemporaryDirectory() as work:
   assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise', model: 'missing' },
     AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' });
   assert.equal(runtimePreparations, checks.length);
-});
+}

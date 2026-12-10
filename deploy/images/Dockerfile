@@ -39,6 +39,7 @@ COPY apps/server ./apps/server
 COPY apps/client ./apps/client
 COPY packages ./packages
 COPY extensions ./extensions
+COPY example/coding-demo ./example/coding-demo
 COPY --from=release /client-installers /app/client-installers
 COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
 COPY --from=harbor-platform /opt/harbor /opt/harbor

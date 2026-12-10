@@ -1,3 +1,9 @@
+import { createCodingDemoService } from '../../../../packages/core/coding-demo/application/coding-demo';
+import { createCodingDemoDeviceRuns } from '../../../../packages/core/coding-demo/application/device-runs';
+import { createCodingDemoRecords } from '../../../../packages/core/coding-demo/adapters/session-records';
+import { codingDemoCapability } from '../../../../packages/core/foundation/device-protocol/coding-demo';
+import { createCodingDemoController } from '../controllers/coding-demo';
+import { readCodingDemoAssets } from './coding-demo';
 import { createDiagnosisExecutionController } from '../controllers/diagnosis-executions';
 import { composeDiagnosis } from './diagnosis';
 import { createDiagnosisRunController } from '../controllers/diagnosis-runs';
@@ -1169,6 +1175,28 @@ const nativeTraceDiagnosis = process.env.DIAGNOSIS_MOCK === '1' ? undefined : cr
   instructions: builtinSkills.diagnosis.diagnosis.instructions,
   alignmentModel: resolveWorkspaceCompletion, extractWorkflow: analyzeModelSkillFlow, reportError: debugReportError,
 });
+const demoCommands = createDeviceCommands(registeredCommandRecords, async (context, target, operation) => {
+  const forbidden = (): never => {
+    throw commandError('DEVICE_COMMAND_FORBIDDEN', 'forbidden', 'Coding Demo command access denied.');
+  };
+  if (context.projectId !== projectId) forbidden();
+  const device = context.principalId === 'device:' + target;
+  if (operation === 'deliver') {
+    if (!device) forbidden();
+    return;
+  }
+  if (device) return;
+  // Workspace callers may enqueue/read only for devices registered to their own owner.
+  if (!(await deviceLifecycle.listRegistered(context)).some(client => client.id === target)) forbidden();
+}, 30_000);
+const codingDemoDevice = createCodingDemoDeviceRuns(demoCommands, artifacts, service);
+const codingDemoAssets = readCodingDemoAssets('example/coding-demo');
+const codingDemo = createCodingDemoController(createCodingDemoService({
+  ...codingDemoAssets,
+  records: createCodingDemoRecords(runner), devices: deviceLifecycle, runs: codingDemoDevice,
+  browser: indexedBrowser, tags: traceTags, diagnosis: nativeTraceDiagnosis ?? createTraceDiagnosisMock(),
+  skills: skillCatalog, modelReady: async context => Boolean((await modelConfiguration.readSettings(context)).activeConfigId),
+}), authorize, projectId, codingDemoAssets.downloads);
 const traceDiagnosisController = nativeTraceDiagnosis
   ? createTraceDiagnosisController(nativeTraceDiagnosis, authorize, maxEvaluationBodyBytes, { acceptsDiagnosisId: nativeTraceDiagnosis.acceptsDiagnosisId })
   : createTraceDiagnosisController(createTraceDiagnosisMock(), authorize, maxEvaluationBodyBytes, mockTraceDiagnosisRoutes);
@@ -1264,6 +1292,7 @@ const server = createServer((req, res) => {
     if (faultInjectionController && await faultInjectionController(req, res, url, requestId)) return;
     if (deviceManagementController && await deviceManagementController(req, res, url, requestId)) return;
     if (modelConfigurationController && await modelConfigurationController(req, res, url, requestId)) return;
+    if (await codingDemo(req, res, url, requestId)) return;
     if (quickstartGuideController && await quickstartGuideController(req, res, url, requestId)) return;
     if (modelBenchmarkGenerationController && await modelBenchmarkGenerationController(req, res, url, requestId)) return;
     if (benchmarkController && await benchmarkController(req, res, url, requestId)) return;
@@ -1343,10 +1372,24 @@ const deviceHandlers: DeviceSocketHandler[] = [ordinaryDeviceCapability, { type:
     return receipt.state === 'failed' ? 'failed' : 'processed';
   },
 }));
-function registeredDeviceOwner(context: WorkspaceContext & { ownerId?: string }): WorkspaceContext {
+function requireRegisteredDevice(context: WorkspaceContext & { ownerId?: string }): void {
   if (!context.ownerId) throw commandError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '此命令需要已注册设备。');
-  return { ...context, principalId: context.ownerId };
 }
+function registeredDeviceOwner(context: WorkspaceContext & { ownerId?: string }): WorkspaceContext {
+  requireRegisteredDevice(context);
+  return { ...context, principalId: context.ownerId! };
+}
+
+deviceHandlers.push({
+  ...codingDemoCapability,
+  claim: (context, clientId) => codingDemoDevice.claim(context, registeredDeviceOwner(context), clientId),
+  acknowledge: (context, clientId, frame) => {
+    // Delivery authorization still uses the device principal, but reject unregistered devices first.
+    requireRegisteredDevice(context);
+    return codingDemoDevice.acknowledge(context, clientId, frame);
+  },
+  complete: (context, clientId, frame) => codingDemoDevice.complete(context, registeredDeviceOwner(context), clientId, frame),
+});
 
 const faultDevice = faultLifecycle.device;
 if (faultDevice) {
@@ -1378,6 +1421,8 @@ const deviceSocket = createDeviceExecutionSocket(server, {
   scanIntervalMs: workFallbackMs,
   projectId, authorize: authorizeDeviceExecution, defaultCapability: ordinaryDeviceCapability, handlers: deviceHandlers,
   ...deviceControl,
+  onCapabilities: (context, clientId, capabilities) =>
+    deviceLifecycle.reportCommandCapabilities(context, clientId, capabilities),
   onError: (error, requestId) => { reporter.capture(error, { requestId, module: 'device-commands', instanceId }); },
 });
 const port = positiveInt('OBS_PORT', 4310, 1, 65535);

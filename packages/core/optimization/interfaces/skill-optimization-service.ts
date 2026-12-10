@@ -95,6 +95,11 @@ export interface SkillCatalogService {
   getFile(context: CallContext, name: string, version: number, path: string): Promise<{ isText: true; content: string; size: number; truncated: boolean }>;
   storeSkill(context: CallContext, name: string, files: SkillFiles, activate: boolean, origin?: 'uploaded' | 'generated', operationKey?: string): Promise<SkillVersionReceipt>;
   createVersion(context: CallContext, name: string, content: string, changeLog?: string, operationKey?: string): Promise<SkillVersionReceipt>;
+  storeVersionedSkill(context: CallContext, name: string, input: {
+    renderContent(version: number): string;
+    changeLog: string;
+    createIfMissing?: boolean;
+  }): Promise<SkillVersionReceipt>;
   activateVersion(context: CallContext, name: string, version: number): Promise<SkillVersionReceipt>;
   recordExternalVerification(context: CallContext, name: string, version: number,
     result: ExternalVerificationResult, note?: string): Promise<SkillVersionSummary>;
