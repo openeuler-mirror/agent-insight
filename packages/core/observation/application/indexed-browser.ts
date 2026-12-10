@@ -122,6 +122,7 @@ export function createIndexedObservationBrowser({
   }
 
   return {
+    executionSets:browserIndex?.executionSets,
     async findUniqueByTaskIds(context, taskIds) {
       const requested = new Set(taskIds);
       const matches = new Map<string, ObservedExecution | null>();

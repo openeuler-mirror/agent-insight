@@ -115,7 +115,7 @@ export function QualityHero({ report, showProblems }: { report: QualityReport; s
             </div>
           </div>
           {problem.exampleExecutionId && <Link className="shrink-0 rounded p-1 text-primary hover:bg-primary-subtle"
-            href={'/fault?' + new URLSearchParams({ executionId: problem.exampleExecutionId })}
+            href={'/diagnosis?' + new URLSearchParams({ executionId: problem.exampleExecutionId })}
             aria-label={t(copy + 'openDiagnosis', { problem: problem.desc })} prefetch={false}><ArrowUpRight size={14} aria-hidden /></Link>}
         </li>)}
       </ol> : <p className="py-3 text-xs text-foreground-muted">{t(copy + 'noProblems')}</p>}

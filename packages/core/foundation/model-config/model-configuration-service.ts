@@ -11,6 +11,8 @@ export interface ModelConnection {
   headers?: Record<string, string> | null;
 }
 
+export interface ModelCompletionOptions { timeoutMs?: number; maxOutputTokens?: number; json?: boolean }
+
 export type SearchProvider = 'tavily' | 'none';
 export type ModelSettingsChange =
   | { action: 'saveModel'; configId?: string; config: ModelConnection & { name: string } }
@@ -61,11 +63,15 @@ export interface ModelConfigurationService {
 }
 
 export interface ModelGenerationService {
-  completeText(context: CallContext, configId: string, prompt: string): Promise<string>;
+  bindModel(context: CallContext, configId?: string): Promise<{ configId: string; revision: string }>;
+  completeBoundText(context: CallContext, binding: { configId: string; revision: string }, prompt: string, options?: ModelCompletionOptions): Promise<string>;
+  completeText(context: CallContext, configId: string, prompt: string, options?: ModelCompletionOptions): Promise<string>;
   search(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
 }
 
+export interface ModelForwardOptions { readonly maxOutputTokens?: number; readonly timeoutMs?: number }
+
 export interface ModelRequestForwarder {
   forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,
-    onComplete?: (summary: ModelProxySummary) => Promise<void>): Promise<ModelProxyReply>;
+    onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply>;
 }

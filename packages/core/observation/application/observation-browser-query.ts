@@ -65,7 +65,7 @@ export function matchesExecution(row: ObservedExecution, q: ObservedExecutionQue
   const platform = row.platform?.trim().toLowerCase();
   const harness = framework && framework !== 'unknown' ? framework : platform === 'unknown' ? '' : platform ?? '';
   if (term && ![row.input, row.output, row.taskId, row.executionId, row.traceId].some(text => text?.toLowerCase().includes(term))) return false;
-  return (q.timeFrom === undefined || timestamp >= q.timeFrom) && (q.timeTo === undefined || timestamp < q.timeTo) &&
+  return (!q.excludeExecutionIds?.includes(row.executionId)) && (q.timeFrom === undefined || timestamp >= q.timeFrom) && (q.timeTo === undefined || timestamp < q.timeTo) &&
     (!q.tagIds || q.tagIds.every(id => row.tags?.some(tag => tag.id === id))) &&
     (!q.executionId || row.executionId === q.executionId) && (!q.taskId || row.taskId === q.taskId) &&
     (!q.traceId || row.traceId === q.traceId) && (!q.framework || row.framework === q.framework || row.platform === q.framework) &&

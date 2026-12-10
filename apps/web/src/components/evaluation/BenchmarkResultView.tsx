@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { BenchmarkCaseDiagnosis } from '@/components/diagnosis/BenchmarkCaseDiagnosis';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { benchmarkCaseStates, createBenchmarkClient } from '@/lib/api/benchmark';
@@ -215,6 +216,7 @@ export function BenchmarkResultView({ projectId, experimentId, revision, summary
                 {item.evidenceArtifacts.map(artifact => <BenchmarkArtifactItem key={artifact.artifactId} projectId={projectId} artifact={artifact}
                   evaluationId={item.evaluation?.evaluationId} />)}
               </ul></section>}
+              <BenchmarkCaseDiagnosis projectId={projectId} experimentId={experimentId} evaluatorKey={report.benchmark.evaluatorKey} item={item} />
                   </div>
                 </td></tr>}
               </Fragment>;

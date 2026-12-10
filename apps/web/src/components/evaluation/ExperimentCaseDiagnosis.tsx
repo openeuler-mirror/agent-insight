@@ -6,13 +6,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { createCaseDiagnosisApi, type CaseDiagnosisPreview, type CaseDiagnosisRun } from '@/lib/api/case-diagnosis';
+import { createCaseDiagnosisApi, type CaseDiagnosisPreview, type CaseDiagnosisRun, type CaseDiagnosisSelection } from '@/lib/api/case-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
-import { effectiveExperimentScore } from '@/lib/experiment-score';
+import { diagnosisReportHref } from '@/lib/diagnosis-navigation';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { evaluatorLabels } from './EvaluatorCatalog';
-import type { DiagnosableCaseScore } from './ExperimentCaseScoreCard';
 
 const api = createCaseDiagnosisApi();
 const label = 'evaluation.experimentCaseDiagnosis.';
@@ -31,18 +30,20 @@ function runLabel(state: CaseDiagnosisRun['state'], t: Translate) {
 type TaggedPreview = CaseDiagnosisPreview & { selectionKey: string; requestKey: string };
 type TaggedError = { selectionKey: string; message: string };
 
-export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, completedCount, evidenceAvailable, evidenceKey, onBusyChange }: {
+export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, completedCount, evidenceAvailable, evidenceKey, onBusyChange, returnTo: sourceReturnTo }: {
   projectId: string;
   id: string;
   caseId: string;
-  selected: readonly DiagnosableCaseScore[];
+  selected: readonly CaseDiagnosisSelection[];
   completedCount: number;
   evidenceAvailable: boolean;
   evidenceKey: string;
   onBusyChange(busy: boolean): void;
+  returnTo?: string;
 }) {
   const { t, localeTag } = useI18n();
   const router = useRouter();
+  const returnTo = sourceReturnTo ?? '/experiments/' + encodeURIComponent(id) + '/cases/' + encodeURIComponent(caseId);
   const [runs, setRuns] = useState<CaseDiagnosisRun[]>();
   const [historyError, setHistoryError] = useState('');
   const [historyRetry, setHistoryRetry] = useState(0);
@@ -57,8 +58,7 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
   const activePreview = selectionKey && preview?.selectionKey === selectionKey ? preview : undefined;
   const actionError = selectionKey && error?.selectionKey === selectionKey ? error.message : '';
   const preparing = Boolean(selectionKey && !activePreview && !actionError);
-  const readableEvidence = Boolean(activePreview &&
-    ((activePreview.snapshot.traceId && activePreview.snapshot.traceRevision) || activePreview.snapshot.artifacts?.length));
+  const readableEvidence = activePreview?.capability.available === true;
 
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
@@ -99,7 +99,7 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
     try {
       const { id: runId } = await api.start(projectId, id, caseId, selected.map(result => result.id),
         activePreview.inputHash, activePreview.requestKey, controller.signal);
-      if (!controller.signal.aborted) router.push('/diagnosis-runs/' + encodeURIComponent(runId));
+      if (!controller.signal.aborted) router.push(diagnosisReportHref(runId, returnTo));
     } catch (failure) {
       if (controller.signal.aborted) return;
       if (failure instanceof ApiRequestError && failure.status === 409) setPreview(undefined);
@@ -132,7 +132,7 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
           {selected.map(result => <span key={result.id}
             className="inline-flex max-w-full items-center gap-2 break-words rounded-md bg-primary-subtle px-2 py-1 text-xs text-primary">
             {presetLabels[result.evaluator.key]?.name ?? result.evaluator.key}
-            <span className="tabular-nums text-foreground-secondary">{effectiveExperimentScore(result)?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—'}</span>
+            <span className="tabular-nums text-foreground-secondary">{result.displayScore?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—'}</span>
           </span>)}
         </div> : <p className="mt-2 text-xs text-foreground-muted">{t(label + (completedCount ? 'selectAtLeastOneAbove' : 'availableAfterScoring'))}</p>}
         <p className={`mt-2 flex items-center gap-2 text-xs ${feedback === 'noLinkedEvidence' ? 'text-error' : 'text-foreground-secondary'}`} role="status">
@@ -164,7 +164,7 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
         <span className={`rounded-md px-2 py-1 ${runColors[latest.state]}`}>{t(label + 'latestRun', { state: runLabel(latest.state, t) })}</span>
       </summary>
       <div className="mt-3 divide-y divide-border rounded-md border border-border">
-        {runs?.map(run => <Link key={run.id} href={'/diagnosis-runs/' + encodeURIComponent(run.id)}
+        {runs?.map(run => <Link key={run.id} href={diagnosisReportHref(run.id, returnTo)}
           className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-foreground hover:bg-background-secondary">
           <span>{t(label + 'caseDiagnosis')} · {new Date(run.createdAt).toLocaleString(localeTag, { hour12: false })}</span>
           <span className={`rounded-md px-2 py-1 ${runColors[run.state]}`}>{runLabel(run.state, t)}</span>

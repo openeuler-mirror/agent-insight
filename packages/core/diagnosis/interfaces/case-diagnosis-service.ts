@@ -10,7 +10,7 @@ export interface CaseDiagnosisTarget {
   traceRevision?: string;
   interactionCount: number;
   results: CaseDiagnosisResult[];
-  artifacts?: { id: string; name: string; digest: string; evaluationId?: string }[];
+  artifacts?: { id: string; name: string; digest: string; evaluationId?: string; mediaType?: string; sizeBytes?: number }[];
 }
 
 export interface CaseDiagnosisResult {
@@ -43,7 +43,7 @@ export interface CaseDiagnosisService {
     candidates: CaseDiagnosisResult[];
   }>;
   preview(context: WorkspaceContext, experimentId: string, caseId: string, resultIds: string[]): Promise<{
-    inputHash: string; snapshot: CaseDiagnosisTarget;
+    inputHash: string; snapshot: CaseDiagnosisTarget; capability: import('./diagnosis-plugin-service').DiagnosisCapability;
   }>;
   start(context: WorkspaceContext, experimentId: string, caseId: string,
     input: CaseDiagnosisStartInput): Promise<{ id: string; state: DiagnosisRun['state'] }>;

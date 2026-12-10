@@ -80,3 +80,11 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 ## 数据库依赖怎么交付
 
 单机镜像安装可以随 Compose 提供必要的数据库服务，一键启动后各自使用持久卷。已有数据库的部署由用户填写连接信息，安装脚本负责验证和迁移。源码安装提供 ClickHouse 安装和连接指导，平台脚本检查数据库是否可用。Langfuse 也提供配套数据库的 Compose 环境，并支持连接用户自有的 ClickHouse。[Langfuse Compose](https://langfuse.com/self-hosting/deployment/docker-compose) · [使用自有 ClickHouse](https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse)
+
+## 自定义模型服务
+
+自定义模型地址需在 `PLATFORM_MODEL_ALLOWED_ORIGINS` 中按来源（协议、主机、端口，不含路径）放行。保存密钥前配置稳定的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。修改部署配置后重启 API。
+
+模型请求沿用平台通用协议，不根据模型名称指定推理等级，也不按网关地址注入专用参数。可配置推理等级留待独立功能接入；当前不主动发送推理等级字段，是否思考取决于上游模型的默认行为。
+
+连接测试超时仅控制健康检查；诊断的生成调用使用任务预算。`MODEL_COMPLETION_TIMEOUT`、`MODEL_COMPLETION_TRUNCATED`、`MODEL_UPSTREAM_HTTP_ERROR` 分别表示生成超时、输出截断和上游 HTTP 拒绝。可用返回的错误编号或请求编号查找平台日志。

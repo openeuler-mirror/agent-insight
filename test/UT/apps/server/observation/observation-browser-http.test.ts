@@ -64,7 +64,7 @@ test('routes filter, paginate, edit and remove sample records; fleet reads refle
       'OBSERVATION_CURSOR_INVALID');
     const filters = JSON.stringify([{ column: 'toolCallErrorCount', operator: '>', value: 0 }]);
     const badRun = (await request('/observation-data?filters=' + encodeURIComponent(filters))).items[0];
-    assert.equal(badRun.executionId, 'mock-agent-debug-execution');
+    assert.equal(badRun.executionId, 'mock-trace-diagnosis-execution');
     assert.ok(badRun.output);
     const scopedAgents = new URLSearchParams({ scope: 'main' });
     scopedAgents.append('agentNames', 'different-agent');

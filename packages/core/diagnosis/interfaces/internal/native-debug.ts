@@ -5,7 +5,7 @@ import type { ExecutionArchiveService } from '../../../observation/interfaces/ex
 import type { ObservationExecutionProjection } from '../../../observation/interfaces/observation-browser-service';
 import type { ObservationService } from '../../../observation/interfaces/trace-service';
 import type { SkillFlow } from '../../../optimization/interfaces/skill-optimization-service';
-import type { AgentDebugRecords, StoredNativeDebugJob } from './agent-debug-records';
+import type { TraceDiagnosisRecords, StoredNativeDebugJob } from './trace-diagnosis-records';
 import type { ReadDiagnosisSkillDigest } from './trace-diagnostics';
 
 export interface NativeDebugModel {
@@ -13,7 +13,7 @@ export interface NativeDebugModel {
 }
 
 export interface NativeDebugReporter {
-  (error: unknown, context: WorkspaceContext): ApiError;
+  (error: unknown, context: WorkspaceContext, jobId?: string): ApiError;
 }
 
 export interface ReadDebugSkill {
@@ -22,8 +22,8 @@ export interface ReadDebugSkill {
 
 export type ExecuteNativeDebugJob = (context: WorkspaceContext, job: StoredNativeDebugJob) => Promise<unknown>;
 
-export interface NativeAgentDebugOptions {
-  records: AgentDebugRecords;
+export interface NativeTraceDiagnosisOptions {
+  records: TraceDiagnosisRecords;
   observation: Pick<ObservationService, 'getTraceDetail' | 'freeze'>;
   archive: Pick<ExecutionArchiveService, 'reliability'>;
   executionProjection: ObservationExecutionProjection;
@@ -38,7 +38,7 @@ export interface NativeAgentDebugOptions {
 }
 
 export interface NativeDebugWorkbenchOptions {
-  records: AgentDebugRecords;
+  records: TraceDiagnosisRecords;
   readSkill: ReadDebugSkill;
   run?(context: WorkspaceContext, prompt: string): Promise<{
     text: string; traceId?: string; sessionId?: string; tokenUsage?: number;

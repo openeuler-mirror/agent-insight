@@ -1,4 +1,5 @@
-import type { WorkbenchSession } from '../../evaluation/interfaces/workbench-evaluation-service';
+import { createHash } from 'node:crypto';
+import type { WorkbenchService, WorkbenchSession } from '../../evaluation/interfaces/workbench-evaluation-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import type { SkillGeneratorService } from '../interfaces/skill-generator-service';
 import type { WorkspaceStore, WorkspaceCatalog } from '../interfaces/internal/workbench-workspace';
@@ -94,7 +95,12 @@ export function createWorkbenchWorkspace(workbench: WorkspaceStore, catalog: Wor
         const asset = bound(session);
         if (session.source !== 'management') throw conflict('Publish the Skill draft before starting standalone optimization.');
         if (!catalog.openSession) throw unavailable();
-        const optimization = await catalog.openSession(context, asset.name, asset.version);
+        const key = 'workbench-optimization:' + createHash('sha256')
+          .update(JSON.stringify([id, asset.name, asset.version, filesDigest(session.files)])).digest('hex');
+        const optimization = await catalog.openSession(context, asset.name, asset.version, key);
+        const current = await workbench.getSession(context, id);
+        if (current.source !== 'management' || current.skillName !== asset.name || current.workVersion !== asset.version ||
+            filesDigest(current.files) !== filesDigest(session.files)) throw conflict('The workspace Skill changed before the session could be linked.');
         return { optSessionId: optimization.id, reused: false,
           session: await workbench.linkWorkspaceSession(context, id, 'optimization', optimization.id) };
       });

@@ -16,7 +16,7 @@ const fact = {
 
 function fixture(visibility: TraceVisibilityReader, owner: string | undefined, projection: 'rows'|'empty'|'unavailable' = 'rows') {
   const statements: string[] = [];
-  const queries: Array<{ projected: boolean; sql: string; params: Record<string, string>; tables: readonly string[] }> = [];
+  const queries: Array<{ projected: boolean; sql: string; params: Record<string, string>; tables: readonly string[]; excluded?: readonly object[] }> = [];
   const runner: TransactionRunner<WorkspaceContext> = {
     async read(_context, work) {
       return work({
@@ -33,7 +33,7 @@ function fixture(visibility: TraceVisibilityReader, owner: string | undefined, p
   const clickhouse: ClickHouseHttp = {
     async execute(sql, params, _rows, external) {
       const projected = sql.includes('observation_trace_visibility');
-      queries.push({ projected, sql, params: params ?? {}, tables: Object.keys(external ?? {}) });
+      queries.push({ projected, sql, params: params ?? {}, tables: Object.keys(external ?? {}), excluded: external?.excluded_executions?.rows });
       if (projected && projection === 'unavailable') throw new Error('Projection unavailable');
       if (projected && projection === 'empty') return '';
       if (sql.includes('count() AS total')) return JSON.stringify({ total: 1, failed: 0, avg_ms: 1, tools: 0, tool_errors: 0 });
@@ -102,5 +102,41 @@ test('an empty projection result is only returned when the checkpoint still matc
     assert.equal(page.items.length, valid ? 0 : 1);
     assert.deepEqual(data.queries.map(query => query.projected), valid ? [true] : [true, false]);
     assert.equal(data.statements.includes('observation.browser.published'), !valid);
+  }
+});
+
+
+test('execution exclusion is applied before page limits and totals in projected and fallback SQL', async () => {
+  for (const projection of ['rows', 'unavailable'] as const) {
+    const data = fixture(stable, 'member', projection);
+    const excludeExecutionIds = ['another-execution', 'trace:subagent'];
+    const query = { limit: 10, page: 2, query: 'needle', excludeExecutionIds };
+    await data.index.page(context, query);
+    await data.index.statistics(context, query);
+    for (const call of data.queries) {
+      assert.match(call.sql, /execution_key NOT IN \(SELECT execution_id FROM excluded_executions\)/);
+      assert.deepEqual(call.excluded, excludeExecutionIds.map(execution_id => ({ execution_id })));
+      assert.ok(!Object.values(call.params).some(value => value.includes('another-execution')), 'Large membership sets belong in POST external tables, not URL parameters');
+      if (call.sql.includes('LIMIT 11')) assert.ok(call.sql.indexOf('excluded_executions)') < call.sql.indexOf('LIMIT 11'));
+    }
+  }
+});
+
+
+test('persisted execution sets filter before pagination and count with an account-scoped revision',async()=>{
+  for(const projection of ['rows','unavailable'] as const) {
+    const data=fixture(stable,'bound-account',projection);
+    const query={limit:10,page:2,excludeExecutionSets:{keys:['fixture-set'],revision:'42'}};
+    await data.index.page(context,query);await data.index.statistics(context,query,false);
+    const selections=data.queries.filter(call=>call.sql.includes("FROM facts"));
+    assert.ok(selections.length>=2);
+    for(const call of selections) {
+      assert.match(call.sql,/FROM observation_execution_filter_sets/);
+      assert.match(call.sql,/GROUP BY set_key,member_id HAVING argMax\(present,revision\)=1/);
+      assert.equal(call.params.set_revision,'42');
+      assert.ok(Object.values(call.params).includes(context.workspaceId));
+      assert.ok(Object.values(call.params).includes(context.principalId));
+      assert.equal(call.excluded,undefined);
+    }
   }
 });

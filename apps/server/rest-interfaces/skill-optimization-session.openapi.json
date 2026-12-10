@@ -14,9 +14,21 @@
         "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
         "summary": "以所选版本新建优化会话",
         "x-legacy-operation": "POST /api/skill-opt/sessions",
+        "description": "可选 Idempotency-Key 按项目、工作区和调用者持久去重。同键同 Skill 基线返回已有会话；改用其他 Skill 基线返回 409。会话删除后保留创建回执，同键重试返回 404，不重新创建。省略该头时每次创建独立会话。",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "1～256 个可见 ASCII 字符，不允许空格或逗号。重试同一次创建时保持不变。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
           }
         ],
         "responses": {

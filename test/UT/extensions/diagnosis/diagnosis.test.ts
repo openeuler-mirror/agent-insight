@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createTraceDiagnosisAnalyzer, validDiagnosisCommand } from '../../../../extensions/diagnosis/analyzers/diagnosis';
+import { spanBundle } from '../../../../extensions/diagnosis/analyzers/diagnosis/span-bundle';
+import { createToolAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/tool-agent';
+import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
+import { createLogRedactor } from '../../../../packages/core/foundation/common/logging/safe-log-details';
+import { context, traceId, spans, protocolModel } from '../../../support/diagnosis/pr711-model';
+
+const logger={log() {}};
+const analyzer=(mode:'empty'|'finding'|'invalid-quote')=>{
+  const model=protocolModel(mode);
+  return {model,analyzer:createTraceDiagnosisAnalyzer({logger,instanceId:'unit',
+    runtime:createToolAgentRuntime({complete:model.complete,logger,instanceId:'unit'})})};
+};
+test('v2 Span adaptation retains original span IDs, parent agents and untruncated source content',()=>{
+  const bundle=spanBundle(traceId,spans);
+  const interactions=bundle.executions[0].session.interactions;
+  assert.equal(bundle.executions.length,1);
+  assert.equal(interactions[0].content,'Export all three rows.');
+  assert.equal(interactions[2]._source_span,spans[2].spanId);
+  const noUser=spanBundle(traceId,[{...spans[0],attributes:{kind:'agent',query:'Metadata is not user evidence',output:'Recorded answer'}}]);
+  assert.ok(noUser.executions[0].session.interactions.every(i=>i.role!=='user'));
+  const long='original-'.repeat(50_000);
+  assert.equal(spanBundle(traceId,[{...spans[0],attributes:{kind:'agent',output:long}}]).executions[0].session.interactions[0].content,long);
+});
+test('JavaScript stages publish a successful empty report',async()=>{
+  const {analyzer:a}=analyzer('empty');const phases:string[]=[];
+  const result=await a.analyze(context,{traceId,spans,anchors:[],publish:async phase=>{phases.push(phase);}});
+  assert.equal(result.artifacts.validation?.passed,true);
+  assert.deepEqual(result.artifacts.output,[]);
+  assert.deepEqual(phases,['prepare','profile','scan','verify']);
+});
+test('original verification accepts a nonempty report with independent retrieval, early exclusion, all causal roles and corrections',async()=>{
+  const {analyzer:a,model}=analyzer('finding');
+  const result=await a.analyze(context,{traceId,spans,anchors:[]});
+  assert.equal(result.artifacts.validation?.passed,true);
+  assert.equal(model.delegates,2);
+  assert.equal(result.artifacts.output?.[0].fm_list[0].fm_type,'plan.req_omission');
+  assert.equal(result.artifacts.review?.[1].level,'初筛排除');
+  assert.equal(result.artifacts.trajectory?.events[2].meta?.source_refs?.[0].spanId,spans[2].spanId);
+});
+test('invented quotations fail original verification and never publish a final validated result',async()=>{
+  const model=protocolModel('invalid-quote');let feedbackSeen=false;const published:string[]=[];
+  const a=createTraceDiagnosisAnalyzer({logger,instanceId:'unit',
+    runtime:createToolAgentRuntime({logger,instanceId:'unit',async complete(context,prompt){
+      if(prompt.includes('output[0].fm_list[0].evidence[0]'))feedbackSeen=true;
+      return model.complete(context,prompt);
+    }})});
+  await assert.rejects(a.analyze(context,{traceId,spans,anchors:[],publish:async phase=>{published.push(phase);}}),
+    error=>error instanceof ApplicationError&&error.definition.code==='AGENT_RUNTIME_REPEATED_TOOL_FAILURE');
+  assert.ok(!published.includes('verify'));
+  assert.equal(feedbackSeen,true);
+});
+test('nested application error codes remain searchable while raw validation text stays redacted',()=>{
+  const cause=new ApplicationError({code:'TRACE_DIAGNOSIS_VALIDATION_FAILED',category:'invalid-content',safeMessage:'private trace body',retryable:false});
+  const error=new ApplicationError({code:'AGENT_RUNTIME_REPEATED_TOOL_FAILURE',category:'upstream-failure',safeMessage:'Failed',retryable:true},{cause});
+  const log=JSON.stringify(createLogRedactor().redact({error}));
+  assert.match(log,/TRACE_DIAGNOSIS_VALIDATION_FAILED/);assert.doesNotMatch(log,/private trace body/);
+});
+
+test('imported nested tool calls survive normalization and native projected tool calls are not duplicated',()=>{
+  const root={...spans[0],attributes:{executionId:'original',query:'metadata only'}};
+  const child={...spans[1],spanId:'child',attributes:{executionId:'child-original'},name:'child-agent'};
+  const raw={...spans[2],parentSpanId:'child',attributes:{role:'assistant',content:'Checking',interaction:{tool_calls:[{id:'call',function:{name:'lookup',arguments:'{}'},state:'error',output:'original failure'}]}}};
+  const imported=spanBundle(traceId,[root,child,raw]);
+  assert.equal(imported.executions.length,2);
+  assert.equal(imported.executions[1].execution.parentExecutionId,imported.executions[0].execution.id);
+  assert.deepEqual(imported.executions[1].session.interactions[0].tool_calls,raw.attributes.interaction.tool_calls);
+  const projected={...spans[3],parentSpanId:'child',attributes:{kind:'tool','gen_ai.tool.call.id':'call','gen_ai.tool.name':'lookup','gen_ai.tool.call.result':'original failure','otel.status_code':'ERROR'}};
+  const native=spanBundle(traceId,[root,child,raw,projected]);
+  assert.equal(native.executions[1].session.interactions.flatMap(i=>i.tool_calls??[]).length,1);
+});
+
+test('diagnosis commands reject CLI abbreviations, inline output paths and alternate library roots',()=>{
+  assert.equal(validDiagnosisCommand('trajectory.js',['trajectory.json','node','--index','2']),true);
+  assert.equal(validDiagnosisCommand('fault_modes.js',['show','plan.req_omission','--json']),true);
+  for (const [script,args] of [
+    ['trajectory.js',['trajectory.json','nodes','--out=/private/tmp/escape']],
+    ['trajectory.js',['trajectory.json','nodes','--o','scripts/trajectory.js']],
+    ['fault_modes.js',['--fm-dir=/private','list']],
+    ['fault_modes.js',['--fm-dir','/private','list']],
+    ['verify_output.js',['--trajectory','trajectory.json','--output=/private/secret']],
+    ['verify_output.js',['--trajectory','trajectory.json','--output','output.json','--fm','references']],
+  ] as [string,string[]][]) assert.equal(validDiagnosisCommand(script,args),false,JSON.stringify(args));
+});
+
+test('early-exclusion feedback identifies byte-for-byte reason mismatch without rewriting model evidence', async () => {
+  const {diagnosisDraftProblem}=await import('../../../../extensions/diagnosis/analyzers/diagnosis');
+  const candidate={level:'初筛排除',confirmed:false,reason:'Observed recovery.',disposition:{status:'excluded',reason:'A paraphrase.'}};
+  assert.match(diagnosisDraftProblem(JSON.stringify([candidate]))!,/byte for byte/);
+  candidate.disposition.reason=candidate.reason;
+  assert.equal(diagnosisDraftProblem(JSON.stringify([candidate])),undefined);
+  assert.match(diagnosisDraftProblem('{"candidates":[]}')!,/JSON array/);
+  assert.match(diagnosisDraftProblem('[{"id":"C1","fm_type":"exec.logic_error","level":"high"}]','candidates.json')!,/Required fields/);
+  assert.equal(diagnosisDraftProblem('[{"candidate_id":"0:exec.logic_error","step_index":0,"fm_id":"exec.logic_error","level":"高","note":"Original evidence."}]','candidates.json'),undefined);
+});
+
+
+test('native tool reasoning remains in the frozen source and JavaScript diagnosis trajectory', async () => {
+  const observed=[spans[0],{...spans[1],attributes:{kind:'tool','gen_ai.tool.name':'read','gen_ai.reasoning':'Check all rows before filtering.','gen_ai.tool.call.arguments':{path:'rows.csv'},output:'Three rows read.'}},spans[2],spans[3]];
+  const source=spanBundle(traceId,observed);
+  assert.equal(source.executions[0].session.interactions[1].reasoning_content,'Check all rows before filtering.');
+  const {analyzer:a}=analyzer('empty');
+  const result=await a.analyze(context,{traceId,spans:observed,anchors:[]});
+  assert.equal(result.artifacts.trajectory?.events[1].belief,'Check all rows before filtering.');
+  assert.match(result.artifacts.trajectory?.events[1].output ?? '',/Three rows read/);
+});
+
+test('documented read-only library validation and prepared node outputs use the same command contract',()=>{
+ assert.equal(validDiagnosisCommand('validate_fault_modes.js',[]),true);
+ assert.equal(validDiagnosisCommand('trajectory.js',['trajectory.json','nodes','--level','2','--mode','summary','--out','nodes_L2.json']),true);
+ assert.equal(validDiagnosisCommand('trajectory.js',['trajectory.json','nodes','--out','scripts/trajectory.js']),false);
+ assert.equal(validDiagnosisCommand('validate_fault_modes.js',['--fm-dir','/private']),false);
+});
+
+test('native tool affordances expose the file contract and publish through original stage validation',async()=>{
+ const phases:string[]=[];
+ const a=createTraceDiagnosisAnalyzer({logger,instanceId:'native-contract',runtime:{key:'alternate-native-runtime',version:'fixture',toolProtocol:'native',
+  async run(ctx,input){
+   const tools=new Map(input.tools!.map(tool=>[tool.name,tool]));
+   const call=(name:string,args:Record<string,unknown>,readOnly=false)=>tools.get(name)!.invoke(ctx,args,{readOnly});
+   const list=await call('list',{});assert.ok(JSON.stringify(list.output).includes('workflows/sop-scan.md'));
+   const missing=await call('read',{path:'workflows/sop-verify.md'});assert.equal((missing.output as {exists:boolean}).exists,false);
+   const stats=await call('javascript',{script:'trajectory.js',args:['stats']});assert.ok(stats.output);
+   await assert.rejects(call('javascript',{script:'diagnosis_stage.js',args:['scan','--help']},true));
+   await assert.rejects(call('javascript',{script:'trajectory.js',args:['nodes','--out','nodes_L2.json']},true));
+   await assert.rejects(call('publish',{phase:'scan'},true));
+   await call('write',{path:'candidates.json',content:'[]'});
+   assert.equal((await call('publish',{phase:'scan'})).completed,true);
+   return {text:'Verified.',artifacts:[]};
+  }}});
+ const result=await a.analyze(context,{traceId,spans,anchors:[],publish:async phase=>{phases.push(phase);}});
+ assert.equal(result.artifacts.validation?.passed,true);assert.deepEqual(phases,['prepare','profile','scan','verify']);
+});
+
+test('the host validates reviewed artifacts when a native agent ends without an explicit verification tool',async()=>{
+ for(const mode of ['finding','invalid-quote'] as const){
+ const model=protocolModel(mode);
+ const a=createTraceDiagnosisAnalyzer({logger,instanceId:'host-finalization',runtime:{key:'native-fixture',version:'1',toolProtocol:'native',
+  async run(ctx,input){
+   assert.equal(input.requireToolCompletion,false);
+   const runtime=createToolAgentRuntime({logger,instanceId:'host-finalization',complete:model.complete});
+   const tools=input.tools!.map(tool=>tool.name!=='javascript'?tool:{...tool,
+    async invoke(context:typeof ctx,action:Readonly<Record<string,unknown>>,scope:{readOnly:boolean}){
+     if(action.script==='diagnosis_stage.js'&&Array.isArray(action.args)&&action.args[0]==='verify')return {completed:true,output:'Agent finished after review'};
+     if(action.script==='diagnosis_stage.js'&&Array.isArray(action.args))return input.tools!.find(tool=>tool.name==='publish')!.invoke(context,{phase:action.args[0]},scope);
+     return tool.invoke(context,action,scope);
+    }});
+   return runtime.run(ctx,{...input,agentKey:runtime.key,tools});
+  }}});
+ if(mode==='invalid-quote')await assert.rejects(a.analyze(context,{traceId,spans,anchors:[]}),
+  error=>error instanceof ApplicationError&&error.definition.code==='TRACE_DIAGNOSIS_VALIDATION_FAILED');
+ else {const result=await a.analyze(context,{traceId,spans,anchors:[]});
+  assert.equal(result.artifacts.validation?.passed,true);assert.equal(result.artifacts.output?.[0].fm_list[0].fm_type,'plan.req_omission');}
+ }
+});

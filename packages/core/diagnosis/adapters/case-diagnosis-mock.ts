@@ -25,7 +25,7 @@ export function createCaseDiagnosisMock(options: {
     const results = target.results.filter(row => wanted.has(row.id)).sort((left, right) => left.id.localeCompare(right.id));
     if (results.length !== wanted.size) throw caseDiagnosisError('CASE_DIAGNOSIS_RESULT_NOT_FOUND', 'not-found', 'A selected evaluation result is missing.');
     const snapshot = { ...target, results };
-    return { inputHash: fingerprint(snapshot), snapshot };
+    return { inputHash: fingerprint(snapshot), snapshot, capability: { available: Boolean(snapshot.traceId), missingEvidence: snapshot.traceId ? [] : ['trace'] } };
   }
 
   return {

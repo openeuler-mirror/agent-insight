@@ -40,3 +40,8 @@ export function filesDigest(files: SkillFiles) {
   const entries = Object.entries(files).sort(([left], [right]) => left < right ? -1 : left === right ? 0 : 1);
   return 'sha256:' + createHash('sha256').update(JSON.stringify(entries)).digest('hex');
 }
+
+export function optimizationSessionKey(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 256 || /[\x00-\x1f\x7f]/.test(value)) throw invalid('idempotencyKey');
+  return value;
+}

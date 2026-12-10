@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
+import strings from '../../../../../apps/web/src/lib/diagnosis/ui-strings.json';
+import { buildDiagnosisWorkbench } from '../../../../../apps/web/src/lib/diagnosis/workbench-profiles';
+import type { DiagnosisRun } from '../../../../../apps/web/src/lib/api/diagnosis';
+import type { Artifacts } from '../../../../../apps/web/src/lib/diagnosis/presentation';
+const t=createTranslator('zh');
+const text={t,label(value:string){const key=(strings as Record<string,string>)[value];return key?t(key):value;}};
+function generic(stageCount:number):DiagnosisRun {
+ return {id:'diagnosis-run-generic',state:'completed',evidence:[],protocol:{version:1,binding:{descriptor:{protocolVersion:1,ref:{key:'different-workflow',version:'1'},digest:'a'.repeat(64),title:{zh:'不同方法',en:'Different method'},requiredEvidence:[],requiresModel:false,optionsSchema:{type:'object'},report:{type:'different-report',version:'3',renderer:'generic'}}},input:{options:{}},artifacts:{},
+  stages:Array.from({length:stageCount},(_,i)=>({id:'stage-'+i,title:'Stage '+i,state:'completed',updatedAt:'2026-12-07T00:00:00Z'})),events:[],
+  result:{summary:'A different result',findings:[{code:'CUSTOM_CHECK',explanation:'Custom conclusion',evidence:[]}],report:{type:'different-report',version:'3',renderer:'generic',sections:[{type:'table',title:'Custom details',columns:['Key'],rows:[['Own result']]},{type:'metrics',title:'Metrics',values:[{label:'Count',value:7}]}],payload:{entirelyDifferent:{items:[1,2]}}}}}};
+}
+const finding={fm_type:'exec.logic_error',name:'Omitted rows',level:'高',confidence:'高',silent:true,
+ development:{manifestation:{event_id:'e2',step_index:2,note:'One requested row is missing'},direct_cause:{event_id:'e1',step_index:1,note:'Filtered only a page'},root_cause:{event_id:'e1',step_index:1,note:'Incomplete selection rule'}},
+ evidence:[{event_id:'e1',quote:'Use first page',explanation:'The recorded decision'}],fix:{actions:[{dimension:'skill',action:'Read all pages'}],verification:'Expect three rows'}};
+const artifacts:Artifacts={profile:{eventCount:3,l1Count:3,agents:{},tools:{}},trajectory:{goal:'Export all rows',events:[{step_index:1,event_id:'e1',agent_name:'agent',event_type:'llm',input:'',output:'Use first page',belief:'',error:''},{step_index:2,event_id:'e2',agent_name:'agent',event_type:'llm',input:'',output:'Two rows exported',belief:'',error:''}]},scan:[{step_index:2,fm_id:'exec.logic_error',level:'高',note:'Potential omission'}],output:[{step_index:2,fm_list:[finding]}]};
+function legacy(state:'completed'|'failed'='completed'):DiagnosisRun {
+ return {id:'trace-diagnosis-run-legacy',state,evidence:[],diagnosisDetails:{executionId:'trace',anchors:[],status:state==='completed'?'done':'failed',phase:'verify',artifacts:{},updatedAt:'2026-12-07T00:00:00Z'}};
+}
+test('PR711 data maps into shared trace, candidates and finding blocks without losing evidence or repair content',()=>{
+ const snapshot=buildDiagnosisWorkbench(legacy(),{...artifacts},{},'/runs/legacy',text);
+ assert.deepEqual(snapshot.stages.map(s=>[s.title,s.state]),[['轨迹画像','completed'],['异常分析','completed'],['根因诊断','completed']]);
+ assert.deepEqual(snapshot.panels.map(p=>p.kind),['trace','candidates','findings']);
+ const report=snapshot.panels.find(p=>p.kind==='findings');assert.ok(report?.kind==='findings');
+ const item=report.report.findings[0];assert.equal(item.name,'Omitted rows');
+ assert.deepEqual(item.sections.map(s=>s.block.kind),['breadcrumbs','timeline','fix']);
+ const repair=item.sections[2].block;assert.ok(repair.kind==='fix');assert.equal(repair.actions?.[0].text,'Read all pages');assert.equal(repair.verification,'Expect three rows');
+ const evidence=item.more[0].block;assert.ok(evidence.kind==='evidence');assert.deepEqual(evidence.quotes,[{quote:'Use first page',explanation:'The recorded decision',step:1}]);
+});
+test('one and five stage methods use the shared panels while keeping their own report content',()=>{
+ for(const count of [1,5]){const snapshot=buildDiagnosisWorkbench(generic(count),{methodSpecificArtifact:{format:'other-format',items:[1,2]}}, {},'/runs/example',text);
+  assert.equal(snapshot.stages.length,count);assert.deepEqual(snapshot.stages.map(s=>s.id),Array.from({length:count},(_,i)=>'stage-'+i));
+  assert.deepEqual(snapshot.panels.map(p=>p.kind),['activity','findings']);const report=snapshot.panels[1];assert.ok(report.kind==='findings');
+  assert.equal(report.report.introduction?.[0].type,'markdown');assert.equal(report.report.introduction?.[1].type,'table');assert.deepEqual(report.report.additional,{entirelyDifferent:{items:[1,2]}});assert.equal(report.report.findings[0].category,'CUSTOM_CHECK');assert.equal(report.report.findings[0].name,'Custom conclusion');
+ }
+});
+test('PR711 early exclusions keep the original skipped root-cause stage and empty report explanation',()=>{
+ const snapshot=buildDiagnosisWorkbench(legacy(),{...artifacts,output:[],scan:[{step_index:2,fm_id:'exec.logic_error',level:'初筛排除',note:'Evidence excludes it'}]}, {},'/runs/example',text);
+ assert.equal(snapshot.stages[2].state,'skipped');const panel=snapshot.panels[2];assert.ok(panel.kind==='findings');assert.equal(panel.report.findings.length,0);assert.ok(panel.report.empty?.description);
+});
+test('failure context remains attached to the active stage without publishing a final report',()=>{
+ const run=legacy('failed');run.failure={code:'MODEL_COMPLETION_TRUNCATED',error_id:'error-123',request_id:'request-123',message:'Output limit',retryable:false};
+ const snapshot=buildDiagnosisWorkbench(run,{...artifacts,output:undefined},{},'/runs/example',text);
+ assert.equal(snapshot.stages[2].state,'failed');assert.equal(snapshot.panels[2].kind,'message');assert.match(snapshot.failure!.message,/MODEL_COMPLETION_TRUNCATED/);assert.match(snapshot.failure!.message,/error-123/);
+});
+
+test('a cancelled generic task keeps completed stages and marks its interrupted stage as cancelled',()=>{
+ const run=generic(2);run.state='cancelled';run.protocol!.stages[1].state='skipped';delete run.protocol!.result;
+ const snapshot=buildDiagnosisWorkbench(run,{}, {},'/runs/example',text);
+ assert.deepEqual(snapshot.stages.map(stage=>stage.state),['completed','cancelled']);assert.equal(snapshot.panels[1].kind,'message');
+});
