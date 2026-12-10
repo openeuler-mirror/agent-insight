@@ -250,9 +250,11 @@ def stage_xiaoo_profile(local, directory, config_path, instruction="", model_con
     llm.pop("api_key", None)
     store = config_path.parent / "llm_secrets.json"
     if store.is_file():
-        # Docker needs a mount point inside the read-only profile directory.
-        (directory / store.name).touch(mode=0o600)
-        mounts.append((str(store.resolve(strict=True)), f"{PROFILE_MOUNT}/{store.name}"))
+        # Docker needs mount points inside the read-only profile directory for the encrypted store and its key.
+        for candidate in (store, config_path.parent / ".llm_secrets.json.key"):
+            if candidate.is_file():
+                (directory / candidate.name).touch(mode=0o600)
+                mounts.append((str(candidate.resolve(strict=True)), f"{PROFILE_MOUNT}/{candidate.name}"))
     elif llm.get("api_key_env"):
         llm["api_key_env"] = "INSIGHT_XIAOO_MODEL_KEY"
 
@@ -426,8 +428,8 @@ class XiaoO(BaseInstalledAgent):
             'export XDG_CONFIG_HOME="$HOME/.config"; mkdir -p "$XDG_CONFIG_HOME/xiaoo" "$HOME/.xiaoo"; '
             # xiaoO 0.3 may save resolved model credentials beside its config.
             f'cp {profile}/{config_name} "$XDG_CONFIG_HOME/xiaoo/config.toml"; '
-            f'if [ -f {profile}/llm_secrets.json ]; then '
-            f'cp {profile}/llm_secrets.json "$XDG_CONFIG_HOME/xiaoo/llm_secrets.json"; fi; '
+            f'for secret_file in llm_secrets.json .llm_secrets.json.key; do '
+            f'if [ -f {profile}/"$secret_file" ]; then cp {profile}/"$secret_file" "$XDG_CONFIG_HOME/xiaoo/$secret_file"; fi; done; '
         )
         for alias, target in inventory.get("homeLinks", {}).items():
             parent = shlex.quote(str(Path(alias).parent))

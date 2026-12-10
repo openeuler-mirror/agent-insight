@@ -479,6 +479,29 @@ class HarborBenchmarkTest(unittest.TestCase):
             self.assertTrue(bridge_ids | {"user-hook"} <= set(hooks["enabled"]))
             self.assertFalse(bridge_ids & set(hooks["disabled"]))
 
+    def test_xiaoo_stage_profile_mounts_encrypted_secrets_and_key_together(self):
+        import xiaoo_agent
+
+        cfg_dir = self.root / "xiaoo-cfg"
+        cfg_dir.mkdir()
+        config = cfg_dir / "config.toml"
+        config.write_text('[llm]\nprovider = "openai-compatible"\nmodel = "DeepSeek-V4-Pro"\n')
+        secrets = cfg_dir / "llm_secrets.json"
+        secrets.write_bytes(b"\x01\x02encrypted")
+        key = cfg_dir / ".llm_secrets.json.key"
+        key.write_text("hex-key")
+
+        profile = self.root / "profile-secrets"
+        local = {"executable": "/fixture/xiaoo", "agent": "defaultagent"}
+        with patch.object(xiaoo_agent.subprocess, "run", return_value=SimpleNamespace(stdout="0.3.0")):
+            xiaoo_agent.stage_xiaoo_profile(local, profile, config)
+
+        mounts = dict(local["hook_mounts"])
+        self.assertEqual(mounts[str(secrets.resolve())], f"{xiaoo_agent.PROFILE_MOUNT}/llm_secrets.json")
+        self.assertEqual(mounts[str(key.resolve())], f"{xiaoo_agent.PROFILE_MOUNT}/.llm_secrets.json.key")
+        self.assertTrue((profile / "llm_secrets.json").is_file())
+        self.assertTrue((profile / ".llm_secrets.json.key").is_file())
+
     def test_xiaoo_receives_the_benchmark_instruction_as_a_single_prompt_argument_and_logs_stderr(self):
         import xiaoo_agent
 
@@ -486,6 +509,9 @@ class HarborBenchmarkTest(unittest.TestCase):
         executable.write_text(
             "#!/bin/sh\n"
             'echo "xiaoo diagnostic" >&2\n'
+            'if [ -n "$XDG_CONFIG_HOME" ] && [ -f "$XDG_CONFIG_HOME/xiaoo/llm_secrets.json" ]; then\n'
+            '    [ -f "$XDG_CONFIG_HOME/xiaoo/.llm_secrets.json.key" ] || { echo "missing .llm_secrets.json.key" >&2; exit 65; }\n'
+            'fi\n'
             'for arg in "$@"; do\n'
             '    case "$arg" in --prompt=*) printf "%s" "${arg#--prompt=}"; exit 0;; esac\n'
             "done\nexit 64\n"
@@ -496,6 +522,7 @@ class HarborBenchmarkTest(unittest.TestCase):
         (profile / "inventory.json").write_text("{}")
         (profile / "config.toml").write_text("[llm]\n")
         (profile / "llm_secrets.json").write_text('{"k":"v"}')
+        (profile / ".llm_secrets.json.key").write_text("secret-key")
         environment = SimpleNamespace(task_env_config=SimpleNamespace(workdir=str(self.task)))
         instruction = '--题目\n保留 "引号"、\'单引号\'、$HOME 和 `printf expanded`。\n\n'
 
