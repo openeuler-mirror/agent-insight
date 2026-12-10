@@ -26,8 +26,8 @@
             },
             "progress": {
               "type": "PROGRESS",
-              "progress": { "kind": "harbor-job", "completedTrials": 0, "startedRunIds": [], "startedAtByRunId": {} },
-              "description": "Harbor 启动和逐题回执后上报已确认的 Trial 数。可选的 startedRunIds 表示已启动的 Case Run，可分批上报。startedAtByRunId 可选，以本批 Run ID 为键，值为执行机 Trial 启动时间（Unix 毫秒）。"
+              "progress": { "kind": "harbor-job", "completedTrials": 0, "startedRunIds": [], "startedAtByRunId": {}, "scoringStartedAtByRunId": {} },
+              "description": "设备上报已确认的 Trial 数。可选的 startedRunIds 表示已启动的 Case Run，可分批上报。startedAtByRunId 以本批已启动的 Run ID 为键。scoringStartedAtByRunId 以本 Job 中已开始评分的 Run ID 为键。两者的值均为执行机记录的 Unix 毫秒时间。"
             },
             "caseResult": {
               "type": "RESULT",

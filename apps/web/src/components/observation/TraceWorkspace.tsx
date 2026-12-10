@@ -198,13 +198,14 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     }
   }
 
-  const index = useMemo(() => indexTraceSpans(detail?.spans ?? [], detail?.rootSpanId), [detail]);
+  const timelineSpans = useMemo(() => detail?.displayUserSpan ? [...detail.spans, detail.displayUserSpan] : detail?.spans ?? [], [detail]);
+  const index = useMemo(() => indexTraceSpans(timelineSpans, detail?.rootSpanId), [timelineSpans, detail?.rootSpanId]);
   const traceRoot = index.byId.get(index.rootId ?? '')?.span;
   const childAgent = initialSpanId ? traceChildAgent(index, initialSpanId) : undefined;
   const fields = (childAgent ?? traceRoot)?.attributes ?? {};
   const framework = spanText(fields['agent_insight.framework'], fields['agent.framework'], fields.framework, traceRoot?.attributes['agent_insight.framework']);
   const scopedSpans = useMemo(() => childAgent ? [childAgent, ...traceDescendants(index, childAgent.spanId).map(row => row.span)]
-    : detail?.spans ?? [], [childAgent, index, detail]);
+    : timelineSpans, [childAgent, index, timelineSpans]);
   const paneIndex = useMemo(() => childAgent ? indexTraceSpans(scopedSpans, childAgent.spanId) : index, [childAgent, scopedSpans, index]);
   const usage = useMemo(() => traceUsage(scopedSpans, childAgent ?? traceRoot), [scopedSpans, childAgent, traceRoot]);
   const totalTokens = childAgent ? usage.total : detail?.summaryTokens ?? usage.total;

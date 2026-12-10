@@ -158,6 +158,10 @@ test('a restarted Harbor client retries a spooled Trial and preserves its diagno
   await mkdir(workspace, { mode: 0o700 });
   await mkdir(join(workspace, 'ready'));
   const runId = 'case-finished';
+  for (const stage of ['trial-started', 'scoring-started']) {
+    await mkdir(join(workspace, stage));
+    await writeFile(join(workspace, stage, runId), '');
+  }
   const error = 'OpenCode 挂载检查失败：当前版本缺少命令定义';
   const packet = JSON.stringify({ runId, error, errorCode: 'AGENT_MOUNT_FAILED' });
   for (const [path, text] of [['started', ''], ['finished', 'failed'], ['ready/' + runId + '.json', packet]]) {
@@ -193,12 +197,59 @@ test('a restarted Harbor client retries a spooled Trial and preserves its diagno
       receipts++;
       assert.equal(progressReports, 1);
       assert.deepEqual(result.completion.error, { code: 'AGENT_MOUNT_FAILED', message: error });
+      const { harborTrialStartedAt, harborScoringStartedAt } = result.completion.runFacts;
+      assert(typeof harborTrialStartedAt === 'number' && typeof harborScoringStartedAt === 'number');
+      assert(harborScoringStartedAt >= harborTrialStartedAt);
     },
   }, AbortSignal.timeout(8000));
   assert.equal(outcome.status, 'failed');
   assert.equal(receipts, 1);
   assert.deepEqual(uploads, [packet, packet]);
   assert.equal(await readFile(join(workspace, runId + '.received'), 'utf8'), '');
+});
+
+test('a rejected Harbor scoring frame does not stop later Trial start reports', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'harbor-scoring-rejected-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  for (const directory of ['ready', 'trial-started', 'scoring-started']) await mkdir(join(workspace, directory));
+  const first = 'case-first', second = 'case-second';
+  await Promise.all([
+    writeFile(join(workspace, 'started'), ''), writeFile(join(workspace, 'finished'), 'succeeded'),
+    writeFile(join(workspace, 'trial-started', first), ''), writeFile(join(workspace, 'scoring-started', first), ''),
+    writeFile(join(workspace, 'ready', first + '.json'), JSON.stringify({ runId: first })),
+  ]);
+  const started = new Set<string>();
+  const received = new Set<string>();
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (!started.has(second)) res.writeHead(503).end();
+    else res.end(JSON.stringify({ artifactId: 'saved-trial', size: Buffer.concat(chunks).length,
+      sha256: req.headers['x-artifact-sha256'] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const token = 'fixture-callback-token-32-bytes-long';
+  const run = await createHarborJobRunner({ cache: workspace, script: join(workspace, 'started'),
+    prepare: async () => assert.fail('a spooled Job must never restart Harbor') }, {
+    url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, projectId: 'default', clientId: 'device', token });
+  const outcome = await run({ kind: 'harbor-job', jobId: 'job', runIds: [first, second], timeoutSeconds: 60,
+    bundle: { digest: 'unused', sizeBytes: 1 }, callbackToken: token }, workspace, {
+    async progress(input) {
+      if (input.scoringStartedAtByRunId) {
+        assert.deepEqual(Object.keys(input.scoringStartedAtByRunId), [first]);
+        await writeFile(join(workspace, 'trial-started', second), '');
+        await writeFile(join(workspace, 'ready', second + '.json'), JSON.stringify({ runId: second }));
+        throw new DeviceRequestError(400, 'HARBOR_JOB_PROGRESS_INVALID');
+      }
+      for (const id of input.startedRunIds ?? []) started.add(id);
+    },
+    async complete({ runId }) { received.add(runId); },
+  }, AbortSignal.timeout(6000));
+  assert.equal(outcome.status, 'succeeded');
+  assert.deepEqual(started, new Set([first, second]));
+  assert.deepEqual(received, started);
 });
 
 test('a late Case 403 is isolated and two Harbor Jobs share the Trial upload limit', async t => {

@@ -78,7 +78,8 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
   const parallel = spanNumber(fields.parallelCallCount);
   const subtype = spanText(fields.subagentType, fields['agent.subagent.type']);
   const name = traceSpanName(row.span);
-  const failed = descendants.some(item => traceSpanFailed(item.span)) || traceSpanFailed(row.span);
+  const failed = traceSpanFailed(row.span) ||
+    (row.span.spanId !== fullIndex.rootId && descendants.some(item => traceSpanFailed(item.span)));
   const slow = (duration ?? 0) > slowMs;
   return <section aria-label={t('observation.trace-timeline.step-details')} className="min-h-0 min-w-0"
     style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>

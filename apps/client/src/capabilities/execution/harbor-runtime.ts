@@ -13,6 +13,7 @@ const runtimeProbe = [
 ].join('\n');
 const harborEnvironment = () => ({ ...probeEnvironment(), LITELLM_LOCAL_MODEL_COST_MAP: 'True' });
 export type HarborRuntime = { binary: string; python: string };
+export type PrepareHarborRuntime = (signal: AbortSignal, validate?: () => Promise<void>) => Promise<HarborRuntime>;
 
 export async function checkHarborVersion(binary: string, signal?: AbortSignal) {
   return await probeCommand(binary, ['--version'], { signal, timeout: 5000, env: harborEnvironment() }) === version;
@@ -104,8 +105,7 @@ export async function detectHarborRuntime(directory: string, legacyDirectory: st
   }
 
   let installation: { controller: AbortController; result: Promise<HarborRuntime>; waiters: number } | undefined;
-  async function prepare(signal: AbortSignal): Promise<HarborRuntime> {
-    if (!await dockerReady(signal)) throw new Error('DEVICE_HARBOR_DOCKER_UNAVAILABLE');
+  async function ensureRuntime(signal: AbortSignal): Promise<HarborRuntime> {
     if (runtime && await access(runtime.binary).then(() => true, () => false)) return runtime;
     signal.throwIfAborted();
     if (!installation) {
@@ -128,11 +128,17 @@ export async function detectHarborRuntime(directory: string, legacyDirectory: st
       signal.throwIfAborted();
       if (!shared.controller.signal.aborted) throw error;
       // A new caller arrived while the previous install was unwinding.
-      return prepare(signal);
+      return ensureRuntime(signal);
     } finally {
       removeAbortListener?.();
       if (--shared.waiters === 0) shared.controller.abort();
     }
   }
+  const prepare: PrepareHarborRuntime = async (signal, validate) => {
+    const [ready] = await Promise.all([dockerReady(signal), validate?.()]);
+    if (!ready) throw new Error('DEVICE_HARBOR_DOCKER_UNAVAILABLE');
+    signal.throwIfAborted();
+    return ensureRuntime(signal);
+  };
   return prepare;
 }

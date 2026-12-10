@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans, traceChildAgent, traceSpanName, traceTaskIteration, traceTimelinePercent, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
+import { indexTraceSpans, traceChildAgent, traceSpanFailed, traceSpanName, traceTaskIteration, traceTimelinePercent, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
 import { formatDurationMs } from '../../../../../apps/web/src/lib/trace-duration';
 import { traceEventDetail, traceEventTitle, traceSpawnedChild } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
 
@@ -48,6 +48,12 @@ test('uses reported message text and keeps a generic chain out of tool-call meta
   assert.deepEqual(chain.input, { caseId: 1 });
   assert.equal(chain.output, 0);
   assert.equal(chain.callId, undefined);
+});
+
+test('recognizes a Trae execution failure without an OTLP error status', () => {
+  assert.equal(traceSpanFailed(span('agent', { executionStatus: 'failed' })), true);
+  assert.equal(traceSpanFailed(span('agent', { execution_status: 'interrupted' })), true);
+  assert.equal(traceSpanFailed(span('agent', { executionStatus: 'completed' })), false);
 });
 
 test('follows captured task-to-child Agent edges and rejects ambiguous session links', () => {

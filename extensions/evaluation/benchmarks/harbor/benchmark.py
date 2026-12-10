@@ -958,7 +958,10 @@ def dispatch_job_bundle(store, cases, output, task_limit):
             if tree_digest(task) != case["publicHash"]:
                 raise ValueError("Task contents differ from frozen snapshot")
             with archive.open(f"{run_id}.zip", "w") as member:
-                with zipfile.ZipFile(member, "w", compression=zipfile.ZIP_DEFLATED) as packed:
+                # Hub exports can carry Unix epoch timestamps, which ZIP cannot represent.
+                with zipfile.ZipFile(
+                    member, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False,
+                ) as packed:
                     packed.writestr("request.json", request)
                     packed.write(task, directory)
                     for path in sorted(paths):
@@ -1184,15 +1187,21 @@ class HarborDatasetRuntime:
 
         by_trial = {trial.trial_name: cases[task] for trial, task in zip(trials, paths, strict=True)}
 
-        async def mark_trial_started(event):
+        def mark_stage(event, directory):
             try:
-                started = work / "trial-started"
+                started = work / directory
                 started.mkdir(mode=0o700, exist_ok=True)
                 (started / identifier(by_trial[event.trial_name]["runId"])).touch(mode=0o600, exist_ok=False)
             except FileExistsError:
                 pass
             except OSError:
-                print("Could not record Harbor Trial start", file=sys.stderr)
+                print(f"Could not record Harbor Trial progress: {directory}", file=sys.stderr)
+
+        async def mark_trial_started(event):
+            mark_stage(event, "trial-started")
+
+        async def mark_scoring_started(event):
+            mark_stage(event, "scoring-started")
 
         async def stage_result(event):
             case = by_trial[event.trial_name]
@@ -1206,6 +1215,7 @@ class HarborDatasetRuntime:
             await asyncio.to_thread(stage_dataset_trial, case, trial, work / "ready")
 
         job.on_trial_started(mark_trial_started)
+        job.on_verification_started(mark_scoring_started)
         job.on_trial_ended(stage_result)
 
     async def on_job_end(self, job_result):

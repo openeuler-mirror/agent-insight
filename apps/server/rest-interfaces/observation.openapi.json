@@ -556,6 +556,10 @@
                             "$ref": "#/components/schemas/Span"
                           }
                         },
+                        "displayUserSpan": {
+                          "description": "从已有输入推导的 USER 展示节点，仅随完整详情或首个分页返回，不计入 spans、spanCount、会话归档和导出。",
+                          "allOf": [{ "$ref": "#/components/schemas/Span" }]
+                        },
                         "interactions": {
                           "type": "object"
                         },
