@@ -1,5 +1,5 @@
 import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { execute, findExecutable, findPython, probeCommand, probeEnvironment } from './environment-probe';
 
 const version = '0.27.0';
@@ -34,17 +34,19 @@ async function installedRuntime(entry: string, pythonOverride?: string, signal?:
 
 export async function detectHarborRuntime(directory: string, legacyDirectory: string, pythonOverride?: string, script?: string) {
   const managed = join(directory, 'bin', 'harbor');
+  const configuredDirectory = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME;
   const [docker, harbor, uv, python] = await Promise.all([
     findExecutable('docker'), findExecutable('harbor'), findExecutable('uv'), findPython(12, pythonOverride),
   ]);
   if (!docker) return;
   const dockerReady = (signal?: AbortSignal) => probeCommand(docker, ['info', '--format', '{{.ServerVersion}}'], { signal, timeout: 5000 });
-  const [current, legacy, onPath, dockerVersion, uvVersion] = await Promise.all([
+  const [configured, current, legacy, onPath, dockerVersion, uvVersion] = await Promise.all([
+    configuredDirectory && isAbsolute(configuredDirectory) ? installedRuntime(join(configuredDirectory, 'bin', 'harbor')) : undefined,
     installedRuntime(managed), installedRuntime(join(legacyDirectory, 'bin', 'harbor')),
     harbor && installedRuntime(harbor, pythonOverride && python), dockerReady(), uv && probeCommand(uv, ['--version']),
   ]);
   if (!dockerVersion) return;
-  const runtime = current ?? legacy ?? onPath ??
+  const runtime = configured ?? current ?? legacy ?? onPath ??
     (harbor && !pythonOverride && await installedRuntime(harbor, python));
   if (!runtime && !uvVersion && !python) return;
 

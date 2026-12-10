@@ -247,6 +247,7 @@ export interface BenchmarkService {
 
 export interface BenchmarkDeviceSocket {
   register(context: WorkspaceContext, clientId: string, harbor?: boolean, preparation?: boolean): Promise<void>;
+  unregister(context: WorkspaceContext, clientId: string): Promise<void>;
   refresh(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
   readyClients(context: WorkspaceContext, clientIds: readonly string[], harbor?: boolean, preparation?: boolean, parallel?: boolean): Promise<readonly string[]>;
   claim(context: WorkspaceContext, clientId: string, harbor?: boolean, canPrepare?: boolean, lane?: DeviceCommandLane): Promise<BenchmarkDeviceCommand | null>;

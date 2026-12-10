@@ -67,7 +67,7 @@ export function validateDeviceSocketCommand(value: unknown, projectId: string): 
   return command;
 }
 
-export function createDeviceCommandWebSocket(url: URL, token: string, projectId: string, capabilities: readonly DeviceSocketCapability[]) {
+export function createDeviceCommandWebSocket(url: URL, token: string, projectId: string, initialCapabilities: readonly DeviceSocketCapability[]) {
   let connection: WebSocket | undefined;
   let connectionLifetime: AbortController | undefined;
   const receivers = new Map<DeviceCommandLane | undefined, Waiter<DeviceSocketCommand>>();
@@ -78,7 +78,7 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
   const subscribers = new Set<(event: DeviceSocketEvent) => void>();
   const connected = new Set<(signal?: AbortSignal) => void>();
   const connectionFailures = new WeakMap<WebSocket, unknown>();
-  const ready: DeviceSocketReady = { type: 'READY', capabilities };
+  let ready: DeviceSocketReady = { type: 'READY', capabilities: initialCapabilities };
 
   function takeReceiver(lane?: DeviceCommandLane) {
     const owned = receivers.get(lane);
@@ -263,6 +263,17 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
         throw error;
       }
     },
+    async updateCapabilities(capabilities: readonly DeviceSocketCapability[], signal: AbortSignal) {
+      signal.throwIfAborted();
+      ready = { type: 'READY', capabilities };
+      try {
+        await exchange({ type: 'REQUEST', requestId: randomUUID(), operation: deviceCommandReadyOperation,
+          version: '1', payload: { capabilities } }, signal);
+      } catch (error) {
+        if (!(error instanceof DeviceRequestError) || error.code !== 'DEVICE_OPERATION_UNSUPPORTED') throw error;
+        if (receivers.has(undefined) && connection?.readyState === WebSocket.OPEN) send(connection, ready);
+      }
+    },
     async receive(signal?: AbortSignal, lane?: DeviceCommandLane) {
       signal?.throwIfAborted();
       if (closed) throw new Error('DEVICE_WEBSOCKET_CLOSED');
@@ -278,7 +289,7 @@ export function createDeviceCommandWebSocket(url: URL, token: string, projectId:
         if (signal?.aborted) { cancel(); return; }
         if (lane) {
           void exchange({ type: 'REQUEST', requestId: randomUUID(), operation: deviceCommandReadyOperation,
-            version: '1', payload: { lane, capabilities } }, signal).catch(error => {
+            version: '1', payload: { lane, capabilities: ready.capabilities } }, signal).catch(error => {
             if (receivers.get(lane) === waiter) takeReceiver(lane)?.reject(error);
           });
           return;

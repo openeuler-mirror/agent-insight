@@ -15,7 +15,7 @@ from urllib.error import HTTPError
 from harbor.agents.base import BaseAgent
 from harbor.agents.options import AgentOptions
 
-from enterprise_rail.bridge import FAILURE, RELAY_VERSION, TOOLS, post
+from enterprise_rail.bridge import FAILURE, RELAY_VERSION, TOOLS, post, workspace_directory
 from enterprise_rail.client_config import configuration
 
 AGENT = "jiuwenswarm-enterprise"
@@ -183,6 +183,10 @@ class JiuwenEnterprise(BaseAgent):
     async def run(self, instruction, environment, context):
         if not self.model_name or not self.context_id:
             raise ValueError("Harbor requires a model and Trial ID for the enterprise Agent")
+        directory = await environment.exec("pwd -P", timeout_sec=8)
+        if directory.return_code != 0:
+            raise RuntimeError("Could not read the Harbor working directory")
+        cwd = workspace_directory((directory.stdout or "").removesuffix("\n"))
         trial = str(self.context_id)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         journal = Journal(self.logs_dir / "enterprise-tool-receipts.sqlite3")
@@ -264,7 +268,7 @@ class JiuwenEnterprise(BaseAgent):
                     "rail_unavailable": "Enterprise Benchmark Rail is not enabled",
                 }
                 raise RuntimeError(reasons.get(hello.get("reason"), "Unable to create an authorized enterprise Agent session"))
-            lease = (await self.request("bind", {"session": session, "trial": trial, "probe": probe_path}))["lease"]
+            lease = (await self.request("bind", {"session": session, "trial": trial, "probe": probe_path, "cwd": cwd}))["lease"]
             binding = {"session": session, "lease": lease}
             probe = await environment.exec(f'umask 077 && printf %s {challenge} > {probe_path}', timeout_sec=8)
             if probe.return_code:

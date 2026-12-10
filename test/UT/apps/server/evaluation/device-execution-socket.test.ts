@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import WebSocket from 'ws';
 import { createDeviceExecutionAuthorizer } from '../../../../../apps/server/src/controllers/device-execution';
 import { createDeviceExecutionSocket } from '../../../../../apps/server/src/controllers/device-execution-socket';
-import type { DeviceEvaluationCommand } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { nativeDeviceEvaluationVersion, type DeviceEvaluationCommand } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 
 const projectId = 'default';
@@ -61,6 +65,83 @@ async function ready(socket: WebSocket) {
 }
 
 const authenticate = createDeviceExecutionAuthorizer({ projectId, fixed: { clientId, token } });
+
+test('refreshes Harbor on the running client when its local runtime appears and disappears', {
+  timeout: 20_000, skip: process.platform !== 'linux' && process.platform !== 'darwin',
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'insight-live-harbor-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runtime = join(root, 'existing-runtime');
+  const bin = join(runtime, 'bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(root, 'docker'), `#!${process.execPath}\nconsole.log('27.5.1');\n`, { mode: 0o700 });
+  const changes: unknown[] = [];
+  let connections = 0;
+  let heartbeats = 0;
+  const app = await fixture(t, {
+    authorize: authenticate,
+    handlers: [
+      { type: command.type, version: nativeDeviceEvaluationVersion, async claim() { return null; },
+        async acknowledge() { return 'received'; }, async complete() { return 'processed'; } },
+      { type: 'benchmark.execute', version: '1', harborLane: true,
+        async register(_, device, inventory) {
+          assert.equal(device, clientId);
+          changes.push(inventory);
+        },
+        async unregister(_, device) {
+          assert.equal(device, clientId);
+          changes.push('withdrawn');
+        },
+        async claim() { return null; },
+        async acknowledge() { return 'received'; }, async complete() { return 'processed'; } },
+    ],
+    operations: [
+      { operation: 'device.heartbeat', version: '1', async handle(_, _device, payload) {
+        const { includePending } = payload as { includePending: boolean };
+        connections += Number(includePending);
+        heartbeats++;
+        return { nextHeartbeatSeconds: 5, refreshCapabilities: !includePending, pendingConfigs: [] };
+      } },
+      { operation: 'device.capabilities', version: '1', async handle(_, _device, payload) {
+        return { acceptedRevision: (payload as { revision: string }).revision };
+      } },
+    ],
+  });
+  const child = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
+    env: { HOME: root, PATH: root, AGENT_INSIGHT_JIUWEN_WS_URL: 'disabled',
+      AGENT_INSIGHT_BENCHMARK_RUNTIME: runtime, DEVICE_CLIENT_URL: new URL(app.http).origin,
+      DEVICE_CLIENT_ID: clientId, DEVICE_CLIENT_TOKEN: token, DEVICE_CLIENT_STATE_DIRECTORY: root },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  const closed = once(child, 'close');
+  let stderr = '';
+  child.stderr?.on('data', chunk => { stderr += chunk; });
+  const signal = AbortSignal.timeout(16_000);
+  const waitFor = async (condition: () => boolean) => {
+    while (!condition()) await delay(25, undefined, { signal });
+  };
+  const harbor = join(bin, 'harbor');
+  try {
+    await waitFor(() => heartbeats === 1);
+    assert.deepEqual(changes, []);
+    const executable = `#!${process.execPath}\nconsole.log('0.27.0');\n`;
+    await writeFile(join(bin, 'python'), executable, { mode: 0o700 });
+    await writeFile(harbor, executable, { mode: 0o700 });
+    await waitFor(() => changes.length === 1);
+    assert.deepEqual(changes, [{ harborJob: true, harborPreparation: true }]);
+    await chmod(harbor, 0o600);
+    await waitFor(() => changes.length === 2);
+    assert.deepEqual(changes, [{ harborJob: true, harborPreparation: true }, 'withdrawn']);
+    assert.equal(connections, 1);
+  } catch (error) {
+    t.diagnostic(JSON.stringify({ heartbeats, changes, connections, stderr }));
+    throw error;
+  } finally {
+    child.kill('SIGTERM');
+    const cleanup = setTimeout(() => child.kill('SIGKILL'), 2_000).unref();
+    try { assert.deepEqual(await closed, [0, null], stderr); } finally { clearTimeout(cleanup); }
+  }
+});
 
 test('device controls and command progress can share a socket with a pending command receiver', { timeout: 5000 }, async t => {
   let publish = true;

@@ -167,6 +167,8 @@ const poll = statement<'write', Owned & { clientId: string; harbor?: boolean; pr
 const activeDevices = statement<'read', Owned & { harbor: boolean; preparation: boolean }, { client_id: string }>('read', 'benchmark.active-devices',
   `SELECT client_id FROM benchmark_native_devices WHERE ${owner} AND polled_at > clock_timestamp() - interval '90 seconds'
      AND (NOT $4 OR harbor_jobs) AND (NOT $5 OR harbor_preparation)`, c => [...values(c), c.harbor, c.preparation]);
+const removeDevice = statement<'write', Owned & { clientId: string }, never>('write', 'benchmark.device-remove',
+  `DELETE FROM benchmark_native_devices WHERE ${owner} AND client_id=$4`, c => [...values(c), c.clientId]);
 const refreshDevice = statement<'write', Owned & { clientId: string }, never>('write', 'benchmark.device-refresh',
   `UPDATE benchmark_native_devices SET polled_at=clock_timestamp() WHERE ${owner} AND client_id=$4
     AND polled_at < clock_timestamp() - interval '15 seconds'`, c => [...values(c), c.clientId]);
@@ -318,6 +320,9 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
   const recordPollOperation = storage.transaction('record-poll', async (session, context, clientId: string, harbor?: boolean, preparation?: boolean) => {
     await session.execute(poll, { ...context, clientId, harbor, preparation });
   });
+  const removeDeviceOperation = storage.transaction('remove-device', async (session, context, clientId: string) => {
+    await session.execute(removeDevice, { ...context, clientId });
+  });
   const refreshDevicesOperation = storage.transaction('refresh-devices', async (session, context,
     devices: readonly { clientId: string; ownerId: string }[],
   ) => {
@@ -415,6 +420,7 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       return lookupCaseOperation(context, kind, projectId, id);
     },
     recordPoll: recordPollOperation,
+    removeDevice: removeDeviceOperation,
     refreshDevices: (context, devices) => devices.length ? refreshDevicesOperation(context, devices) : Promise.resolve(),
     activeDevices: activeDevicesOperation,
     readySocketClients: (context, clients, at, harbor = false, parallel = false) => clients.length ? readySocketClients(context, clients, at, harbor, parallel) : Promise.resolve([]),

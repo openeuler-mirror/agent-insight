@@ -312,9 +312,10 @@ process.exitCode=process.argv[2]==='print'?1:0;
 
   const args = ['--token', enrollment, '--work-dir', root, '--opencode-model', 'fixture/test'];
   const xiaooConfig = join(root, 'xiaoo config.toml');
+  const benchmarkRuntime = join(root, 'existing Harbor');
   const jiuwenEnterpriseConfig = join(root, 'enterprise config.json');
   const jiuwenWsUrl = 'ws://127.0.0.1:19900/ws';
-  const first = await start(args, { XIAOO_CONFIG: xiaooConfig, AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG: jiuwenEnterpriseConfig,
+  const first = await start(args, { XIAOO_CONFIG: xiaooConfig, AGENT_INSIGHT_BENCHMARK_RUNTIME: benchmarkRuntime, AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG: jiuwenEnterpriseConfig,
     AGENT_INSIGHT_JIUWEN_WS_URL: jiuwenWsUrl });
   assert.equal(first.code, 0, first.stderr);
   assert.equal(identityAvailable, true);
@@ -339,6 +340,7 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(settings.insightHome, insight);
   assert.equal(settings.xdgConfigHome, env.XDG_CONFIG_HOME);
   assert.equal(settings.xiaooConfig, xiaooConfig);
+  assert.equal(settings.benchmarkRuntime, benchmarkRuntime);
   assert.equal(settings.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
   assert.equal(settings.jiuwenWsUrl, jiuwenWsUrl);
 
@@ -356,6 +358,7 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.notEqual(restarted.startId, settings.startId);
   assert.notEqual(restarted.readyFile, settings.readyFile);
   assert.equal(restarted.xiaooConfig, xiaooConfig);
+  assert.equal(restarted.benchmarkRuntime, benchmarkRuntime);
   assert.equal(restarted.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
   assert.equal(restarted.jiuwenWsUrl, jiuwenWsUrl);
   const next = await start(['--token', freshEnrollment, '--select']);
@@ -613,6 +616,63 @@ with TemporaryDirectory() as work:
             raise AssertionError("Unexpected sandbox errors must propagate")
         journal.db.close()
     asyncio.run(run_tools())
+
+    from enterprise_rail.bridge import PREFLIGHT_CALL, Relay
+    with patch.dict("sys.modules", {
+        "openjiuwen.core.foundation.tool.base": SimpleNamespace(Tool=object),
+        "openjiuwen.core.foundation.tool.schema": SimpleNamespace(ToolOutput=object),
+        "openjiuwen.core.runner": SimpleNamespace(Runner=object),
+        "openjiuwen.harness.prompts": SimpleNamespace(PromptSection=object),
+        "openjiuwen.harness.rails.base": SimpleNamespace(DeepAgentRail=object),
+    }):
+        from enterprise_rail.rail import InsightHarborWorkspaceRail
+
+    async def check_directory_prompt():
+        state, client_key, rail_key = trial / "relay", "c" * 32, "r" * 32
+        relay = Relay(state, client_key, rail_key)
+        rail = InsightHarborWorkspaceRail()
+        with patch("enterprise_rail.rail.settings", return_value={"url": "fixture", "state": str(state), "railToken": rail_key}):
+            rail.init(None)
+        host_section = SimpleNamespace(name="directory_boundaries", content={"en": "/host/chat-23/work"}, priority=87)
+        sections = {host_section.name: host_section, "identity": object()}
+        identity = sections["identity"]
+        builder = SimpleNamespace(get_section=sections.get, remove_section=sections.pop,
+                                  add_section=lambda section: sections.update({section.name: section}))
+        ctx = SimpleNamespace(agent=SimpleNamespace(system_prompt_builder=builder),
+                              inputs=SimpleNamespace(tools=[SimpleNamespace(name="bash"), SimpleNamespace(name="host_tool")]),
+                              request_force_finish=lambda _: (_ for _ in ()).throw(AssertionError("unexpected failure")))
+
+        async def finish_probe(binding):
+            _, polled = await asyncio.to_thread(relay.dispatch, "poll", client_key, binding)
+            assert polled["operation"]["call"] == PREFLIGHT_CALL
+            status, _ = relay.dispatch("complete", client_key, {**binding, "call": PREFLIGHT_CALL,
+                                                               "result": {"success": True}})
+            assert status == 200
+
+        with patch("enterprise_rail.rail.post", side_effect=lambda _, token, action, body, timeout: relay.dispatch(action, token, body)[1]):
+            for count, cwd in enumerate(("/testbed", "/workspace/with spaces")):
+                session = f"session-{count}"
+                ctx.session = SimpleNamespace(get_session_id=lambda: session)
+                status, receipt = relay.dispatch("bind", client_key, {"session": session, "trial": session,
+                                                 "probe": "/tmp/insight-harbor-" + "0" * 32, "cwd": cwd})
+                assert status == 200
+                binding = {"session": session, "lease": receipt["lease"]}
+                pending = asyncio.create_task(finish_probe(binding))
+                await rail.before_model_call(ctx)
+                await pending
+                prompt = sections[host_section.name]
+                assert all(cwd in text and "chat-23" not in text for text in prompt.content.values())
+                assert prompt.priority == host_section.priority and sections["identity"] is identity
+                assert [tool.name for tool in ctx.inputs.tools] == ["bash"]
+                if count:
+                    await rail.on_model_exception(ctx)
+                else:
+                    await rail.after_model_call(ctx)
+                assert sections[host_section.name] is host_section
+            ctx.session = SimpleNamespace(get_session_id=lambda: "ordinary-session")
+            await rail.before_model_call(ctx)
+            assert sections[host_section.name] is host_section
+    asyncio.run(check_directory_prompt())
 
     case = {"runId": "run", "taskId": "fixture", "agent": "demo", "model": "model"}
     times = ["2026-12-09T23:53:%02d+08:00" % i for i in range(6)]

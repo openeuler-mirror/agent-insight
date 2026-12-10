@@ -39,6 +39,7 @@ export type InstalledService = {
   opencodeBinary?: string;
   opencodeConfig?: string;
   opencodeModel?: string;
+  benchmarkRuntime?: string;
   insightHome?: string;
   xdgConfigHome?: string;
   xiaooConfig?: string;
@@ -64,6 +65,7 @@ export function isInstalledService(value: unknown): value is InstalledService {
     typeof service.startId === 'string' && uuid.test(service.startId) && typeof service.path === 'string' &&
     (service.path === '' || safeText(service.path)) &&
     optionalPath(service.opencodeBinary) && optionalPath(service.opencodeConfig) && optionalText(service.opencodeModel) &&
+    optionalPath(service.benchmarkRuntime) &&
     optionalPath(service.insightHome) && optionalPath(service.xdgConfigHome) && optionalPath(service.xiaooConfig) &&
     optionalPath(service.jiuwenEnterpriseConfig) && optionalText(service.jiuwenWsUrl);
 }

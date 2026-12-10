@@ -233,6 +233,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
 
   const deviceSocket: BenchmarkDeviceSocket = {
     register: (context, clientId, harbor, preparation) => records.recordPoll(context, clientId, harbor, preparation),
+    unregister: (context, clientId) => records.removeDevice(context, clientId),
     refresh: (context, clients) => records.refreshDevices(context, clients),
     readyClients: (context, clients, harbor, preparation, parallel) => preparation
       ? records.readyHarborPreparations?.(context, clients) ?? Promise.resolve([])

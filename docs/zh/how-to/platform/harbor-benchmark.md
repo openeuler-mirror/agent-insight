@@ -39,7 +39,7 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 ## 准备执行设备
 
-客户端启动时检查 Docker，并优先复用自己已准备的运行时、旧版运行时或 `PATH` 中兼容的 Harbor 0.27.0。点击环境检查时，执行设备验证所选 Agent 和模型，并在需要时使用 `uv` 或 Python 创建独立运行时。后续 Job 复用该运行时。首次准备时执行设备需要访问对应的软件源。可通过 `DEVICE_HARBOR_PYTHON` 指定 Python。
+执行客户端启动时检查 Docker 和 Harbor，运行中随设备心跳约每 60 秒复查。客户端按顺序检查 `AGENT_INSIGHT_BENCHMARK_RUNTIME` 指定的虚拟环境、自己的缓存、旧版缓存以及 `PATH` 中兼容的 Harbor 0.27.0。执行客户端安装时可以通过该变量复用本机已有虚拟环境，值为包含 `bin/harbor` 的环境目录。探测结果变化时，客户端在原连接上更新执行能力。点击环境检查时，执行设备验证所选 Agent 和模型，并在需要时使用 `uv` 或 Python 创建独立运行时，后续 Job 复用该运行时。首次准备时执行设备需要访问对应的软件源。可通过 `DEVICE_HARBOR_PYTHON` 指定 Python。
 
 部署新版时应用事务库迁移，并更新需要运行新实验的常驻客户端。支持环境检查的客户端重新连接后会登记该能力，实验向导据此判断能否发起检查。
 
@@ -47,7 +47,7 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 常驻客户端安装包内含对应版本的执行脚本。使用自定义脚本时，可以通过 `DEVICE_HARBOR_JOB_SCRIPT` 指向同版本的 `job.py`。非默认模型端点可按 Harbor 运行环境配置 `HARBOR_MODEL_API_KEY_NAME` 和 `HARBOR_MODEL_BASE_URL`，执行设备同时提供实际的模型环境变量。
 
-常驻客户端使用登记时取得的采集 Key。直接运行客户端程序时，可通过 `DEVICE_HARBOR_CAPTURE_KEY` 提供同项目的采集 Key。设备通过现有 OTLP Trace 入口上报，并把 Trace ID 关联到对应的 Case Run。自动创建的 Harbor 环境包含 OpenCode 的 ATIF 转换依赖 `harbor-atif2otel==0.1.1`。客户端在复用已有环境前会验证 ATIF 转换和 OTLP 编码依赖。环境缺少依赖时，客户端在环境准备阶段尝试使用兼容环境或新建独立运行时。JiuwenSwarm 企业版沿用 Worker 的遥测配置，平台按会话和请求编号关联已有 Trace。
+常驻客户端使用登记时取得的采集 Key。直接运行客户端程序时，可通过 `DEVICE_HARBOR_CAPTURE_KEY` 提供同项目的采集 Key。设备通过现有 OTLP Trace 入口上报，并把 Trace ID 关联到对应的 Case Run。自动创建的 Harbor 环境包含 OpenCode 的 ATIF 转换依赖 `harbor-atif2otel==0.1.1`。客户端在复用已有环境前会验证 ATIF 转换和 OTLP 编码依赖。环境缺少依赖时，客户端在环境准备阶段尝试使用兼容环境或新建独立运行时。JiuwenSwarm 企业版沿用 Worker 的遥测配置，平台按会话和请求编号关联已有 Trace。企业版 Harbor 会话的目录提示使用答题容器的默认工作目录。升级此集成时，执行端、企业工具桥和 Rail 需使用同一版本。
 
 平台和客户端更新后，新 Job 的 Trace 可在客户端后台补传。临时上传失败时，队列在设备本地保留，客户端重启后继续，最长重试七天。官方评测先完成，链路补回后自动重试因缺少链路证据而未计分的追加评估项。部署时先更新平台，再更新常驻客户端。
 

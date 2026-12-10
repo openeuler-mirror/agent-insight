@@ -12,7 +12,7 @@
 - 整场实验重命名、删除、评论和人工评分沿用评测 REST。删除且仍等待设备确认的 Harbor 实验出现在现有取消列表，设备确认后移除该条目。Harbor 的评论和追加评估器修正分保存在实验记录中。列表和详情使用同一批结果和生效分汇总。
 - 设备在 `READY.inventory` 声明 `harborJob: true`。平台在同一个 `benchmark.execute`、`version: '1'` 中发送 `kind: 'harbor-job'` 载荷。载荷包含 Job ID、Case Run IDs、题包摘要、大小、运行预算和回调凭据。命令编号使用首个 Case Run 的 ID，它只用来定位持久化的 Job。
 - 支持预检的客户端声明 `harborPreparation: true`。现有实验环境准备接口入队后返回 `checking`，执行端通过同一命令类型接收 `harbor-prepare` 并检查所选 Agent、模型、Docker 与 Harbor。状态和投递次数保存在同一条准备记录中。执行端回执绑定设备身份、准备编号和投递次数，前端沿用准备轮询接口。
-- 新客户端在原 WebSocket 上调用版本为 `1` 的 `device.commands.ready`。空对象查询支持情况，包含 `lane` 和 `capabilities` 时申请该通道的下一条命令。设备可同时等待 `standard` 和 `harbor`，平台在命令帧标明通道。Harbor 环境检查与 Job 走 `harbor`，标准任务仍走串行消费。旧客户端继续发送 `READY`，旧平台返回 `DEVICE_OPERATION_UNSUPPORTED` 时新客户端回退到旧协议。
+- 新客户端在原 WebSocket 上调用版本为 `1` 的 `device.commands.ready`。空对象查询支持情况，包含 `lane` 和 `capabilities` 时申请该通道的下一条命令，只发送 `capabilities` 时更新能力而不新建接单请求。客户端在设备心跳的发现周期内复查 Docker 和 Harbor，按结果更新 Benchmark 能力。能力撤销后平台清除 Benchmark 执行登记，已确认的命令仍可通过原连接回传。设备可同时等待 `standard` 和 `harbor`，平台在命令帧标明通道。Harbor 环境检查与 Job 走 `harbor`，标准任务仍走串行消费。旧客户端继续发送 `READY`，旧平台返回 `DEVICE_OPERATION_UNSUPPORTED` 时新客户端回退到旧协议。
 - 环境准备继续使用原 REST 路径。Harbor 准备记录的 `state` 为 `checking` 时，可同时返回 `phase`。设备 ACK 之前为 `queued`，收到 ACK 且租约有效时为 `checking`。
 - 设备 ACK 后，通过现有 Benchmark 产物读取路径指定 `view=harbor-job-tasks`，获取冻结题包。设备启动后用 `PROGRESS` 回报已收到平台确认的 Trial 数。每个 Trial 仍通过统一 HTTP 上传接口保存产物，设备随后以 `harbor-case` 类型的 `RESULT` 携带 Case Run ID 和产物引用。平台落库后返回 `RECEIPT`，其余 Trial 继续执行。`harbor-job` 类型的 `RESULT` 提交 Job 终态，收尾尚未收到执行结果的 Case。旧设备可继续使用现有 HTTP Case complete 回调，两种回传共用幂等回执。
 
@@ -67,6 +67,8 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 创建实验时冻结追加评估器的标识和版本。对已发布的自定义 LLM 评估器，同时冻结 Prompt、模型和 Skill 内容。官方结果提交时登记追加评分，独立后台任务按 Case Run 领取，通过持久化租约保护写回。必要时等待 Trace 完成索引，最多两分钟。各追加评估器复用同一个冻结 Trace 和输出，逐项存储结果。调度中断后已记录的评估项继续保留。官方分数及聚合指标独立发布，追加结果复用现有实验报告的 `results`。Case 故障诊断通过现有接口读取该题的官方和追加评分。同配置复用沿用评估器版本，重跑 Case 使用新 Run 的 Trace。
 
 企业版设备随 Case 回传经过 Trial 校验的会话和请求编号。平台在所属账号的观测索引中匹配已完成的主 Agent Trace，再关联 Case。没有追加评估器时也可补回链接。
+
+九问企业版执行端在答题容器内用 `pwd -P` 获取工具的默认工作目录，通过 v3 工具桥绑定到本次 Trial 的九问会话。预检通过后，Rail 用该目录替换送给模型的 `directory_boundaries`，并在调用结束后恢复原提示段。题面通过原来的消息通道发送。
 
 ### 导入与运行快照
 
