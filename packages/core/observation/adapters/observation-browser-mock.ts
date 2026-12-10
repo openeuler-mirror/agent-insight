@@ -20,9 +20,9 @@ const notFound = () => observationError('OBSERVATION_RECORD_NOT_FOUND', 'not-fou
 
 function fixtureRows(initial: number, principal: string): ObservedExecution[] {
   const fixture: ObservedExecution = {
-    executionId: 'mock-agent-debug-execution', taskId: 'mock-agent-debug-task',
+    executionId: 'mock-trace-diagnosis-execution', taskId: 'mock-trace-diagnosis-task',
     timestamp: new Date(initial - 0.3 * hour).toISOString(), platform: 'mock', framework: 'mock',
-    agentName: 'Mock Agent', model: 'mock-observation-model', input: 'Demo task for Agent Debug',
+    agentName: 'Mock Agent', model: 'mock-observation-model', input: 'Demo task for Diagnosis',
     output: 'Task completed', status: 'failed', traceStatus: 'failed', ownership: 'user',
     isSubagent: false, anomaly: 'abnormal', traceUser: principal, sourceKind: 'mock',
     latencyMs: 2430, modelTimeMs: 1230, toolTimeMs: 520, inputTokens: 840, outputTokens: 140, tokens: 980, llmCalls: 2,

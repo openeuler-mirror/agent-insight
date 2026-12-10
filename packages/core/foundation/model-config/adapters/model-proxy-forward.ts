@@ -1,6 +1,6 @@
 import { modelConfigError } from '../model-configuration-input';
 import type { ModelProtocolPath, ModelProxyReply, ModelProxySummary, TaskModelRequest } from '../../task-model/task-model-service';
-import type { ModelConnection } from '../model-configuration-service';
+import type { ModelConnection, ModelForwardOptions } from '../model-configuration-service';
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue | undefined =>
@@ -10,11 +10,13 @@ const capTokens = 4096;
 const failure = () => modelConfigError('MODEL_PROXY_UPSTREAM_FAILED', 'upstream-failure', 'The configured provider returned an invalid response.');
 const invalid = () => modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'The model request exceeds its permitted bounds.');
 
-function payloadFor(config: ModelConnection, input: TaskModelRequest) {
+function payloadFor(config: ModelConnection, input: TaskModelRequest, options: ModelForwardOptions = {}) {
+  const limit = options.maxOutputTokens ?? capTokens;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32768) throw invalid();
   const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
   const chosenLimit = max_tokens ?? max_completion_tokens ?? capTokens;
   if (n !== undefined && n !== 1 || max_tokens !== undefined && max_completion_tokens !== undefined ||
-      typeof chosenLimit !== 'number' || !Number.isSafeInteger(chosenLimit) || chosenLimit < 1 || chosenLimit > capTokens) throw invalid();
+      typeof chosenLimit !== 'number' || !Number.isSafeInteger(chosenLimit) || chosenLimit < 1 || chosenLimit > limit) throw invalid();
   const completionLimit = max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
   const body = JSON.stringify({ ...rest, ...completionLimit, model: config.model });
   if (Buffer.byteLength(body) > 256 * 1024) throw invalid();
@@ -26,6 +28,8 @@ function counts(value: unknown, current: ModelProxySummary) {
   const number = (input: unknown, fallback: number) =>
     typeof input === 'number' && Number.isSafeInteger(input) && input >= 0 ? input : fallback;
   if (!usage) return;
+  const reasoning = object(usage.completion_tokens_details)?.reasoning_tokens;
+  if (typeof reasoning === 'number' && Number.isSafeInteger(reasoning) && reasoning >= 0) current.reasoningTokens = reasoning;
   current.inputTokens = number(usage.prompt_tokens ?? usage.input_tokens, current.inputTokens);
   current.outputTokens = number(usage.completion_tokens ?? usage.output_tokens, current.outputTokens);
   current.totalTokens = number(usage.total_tokens, current.inputTokens + current.outputTokens);
@@ -36,6 +40,8 @@ function outputs(value: ObjectValue, summary: ModelProxySummary) {
   counts(object(value.message)?.usage, summary);
   const choices = Array.isArray(value.choices) ? value.choices : [];
   const choice = object(choices[0]);
+  const finish = choice?.finish_reason ?? object(value.delta)?.stop_reason ?? value.stop_reason;
+  if (typeof finish === 'string') summary.finishReason = finish;
   const message = object(choice?.message) ?? object(choice?.delta);
   const anthropic = Array.isArray(value.content) ? value.content.map(part => object(part)?.text)
     : [object(value.delta)?.text];
@@ -92,10 +98,10 @@ function collectEvents(summary: ModelProxySummary) {
 }
 
 export async function forwardModelRequest(config: ModelConnection, path: ModelProtocolPath, input: TaskModelRequest,
-  request: (body: string) => Promise<Response>, onComplete?: (summary: ModelProxySummary) => Promise<void>): Promise<ModelProxyReply> {
+  request: (body: string) => Promise<Response>, onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply> {
   const nativePath = config.protocol === 'anthropic' ? 'v1/messages' : 'v1/chat/completions';
   if (path !== nativePath) throw modelConfigError('MODEL_PROXY_PROTOCOL_MISMATCH', 'invalid-input', 'The requested protocol does not match the configured provider.');
-  const body = payloadFor(config, input);
+  const body = payloadFor(config, input, options);
   let response: Response;
   try { response = await request(body); } catch { throw failure(); }
   const mediaType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase();

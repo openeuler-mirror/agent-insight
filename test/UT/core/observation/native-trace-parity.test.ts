@@ -478,3 +478,25 @@ test('AcTrail native OTLP preserves framework, model usage and tool evidence acr
   assert.equal(spans[5].parentSpanId, tool);
   assert.equal(spans[0].attributes['service.name'], 'existing-monitor-profile');
 });
+
+test('projects Jiuwen delegation to the reported child subject and leaves main iterations in the same execution', () => {
+  const main = { 'openjiuwen.execution.subject.id': 'main', 'openjiuwen.execution.subject.kind': 'main_agent' };
+  const root: ObservationSpan = { traceId: 'b'.repeat(32), spanId: '1'.repeat(16), name: 'Jiuwen root', startTimeUnixNano: '1000000',
+    attributes: { ...main, 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.trace.root': true } };
+  const iteration = { ...root, spanId: '2'.repeat(16), parentSpanId: root.spanId, name: 'task_iteration.1',
+    attributes: { ...main, 'gen_ai.operation.name': 'invoke_agent', 'deepagent.task.iteration': '1' } };
+  const delegate = { ...root, spanId: '3'.repeat(16), parentSpanId: root.spanId, name: 'execute_tool subagent_spawn',
+    attributes: { ...main, 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'subagent_spawn',
+      'gen_ai.tool.call.result': '{"success":true,"data":{"subagent_id":"worker-session"}}' } };
+  const child = { ...root, spanId: '4'.repeat(16), parentSpanId: root.spanId, name: 'worker',
+    attributes: { 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'subagent',
+      'openjiuwen.execution.subject.id': 'worker', 'openjiuwen.execution.subject.session_id': 'worker-session',
+      'openjiuwen.execution.subject.parent_id': 'main', 'openjiuwen.execution.subject.display_name': 'Arithmetic Checker' } };
+  const trace = testTrace([root, iteration, delegate, child]);
+  assert.equal(indexedExecutions(trace).length, 2);
+  const graph = buildNativeCollaboration(trace, 0, 50);
+  assert.deepEqual(graph.nodes.map(node => node.spanId), [root.spanId, child.spanId]);
+  assert.equal(graph.automaticEvents.length, 1);
+  assert.equal(graph.automaticEvents[0].fromAnchor.spanId, delegate.spanId);
+  assert.equal(graph.automaticEvents[0].toSessionId, child.spanId);
+});

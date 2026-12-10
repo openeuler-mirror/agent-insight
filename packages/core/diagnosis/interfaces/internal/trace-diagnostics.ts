@@ -1,8 +1,9 @@
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
 import type { CaseDiagnosisSnapshot, CaseDiagnosisTarget } from '../case-diagnosis-service';
-import type { DiagnosisEvidence, DiagnosisInput, DiagnosisModule, DiagnosisRun, DiagnosisRunService, DiagnosisSkillBaseline } from '../diagnosis-service';
+import type { DiagnosisEvidence, DiagnosisInput, DiagnosisRunService, DiagnosisSkillBaseline } from '../diagnosis-service';
 import type { CaseDiagnosisRecords } from './case-diagnosis-records';
+import type { TraceDiagnosisRun as DiagnosisRun, DiagnosisModule } from '../trace-diagnosis-run-service';
 
 export interface RecordedDiagnosisSkill extends DiagnosisSkillBaseline {
   contentSha256?: string;

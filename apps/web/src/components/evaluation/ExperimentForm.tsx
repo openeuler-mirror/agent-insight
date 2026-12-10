@@ -15,6 +15,7 @@ import { ExperimentEvaluatorPicker } from './ExperimentEvaluatorPicker';
 import { useBenchmarkExperiment } from './BenchmarkExperimentForm';
 import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { experimentAgentChoices, experimentTraceFilters, matchExperimentAgent } from '@/lib/experiment-agent-choices';
+import { isEnterpriseEvaluationAgent } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { DatasetExpectedAnswers, TraceExpectedAnswers } from './ExperimentExpectedAnswers';
 import { useInsightRead } from './InsightReadState';
 import { Button } from '@/components/ui/button';
@@ -167,6 +168,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const plan = source?.plan;
   const initialWatch = plan?.mode === 'score_only' ? plan.watch : undefined;
   const initialComparison = plan?.mode === 'score_only' ? plan.comparison : undefined;
+  const initialSourceAgent = plan?.mode === 'score_only' ? plan.sourceAgent : undefined;
   const initialEvidence = plan?.mode === 'score_only' && !initialComparison ? plan.evidence : [];
   const initialDevice = plan?.mode === 'device_execute_then_score'
     ? { targetKey: plan.executionTarget, selection: plan.deviceSelection } : undefined;
@@ -178,10 +180,10 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const agentErrors = [deviceAgentError, observedAgentError].filter(Boolean);
   const agents = useMemo(() => deviceAgents || observedAgents
     ? mergeExperimentAgents(deviceAgents ?? [], observedAgents) : undefined, [deviceAgents, observedAgents]);
-  const initialAgent = initialWatch?.agentName ?? initialComparison?.agentName ?? initialDevice?.selection.agent ??
+  const initialAgent = initialWatch?.agentName ?? initialComparison?.agentName ?? initialSourceAgent?.agentName ?? initialDevice?.selection.agent ??
     (plan?.mode === 'benchmark' ? plan.agent : source?.listSummary?.agentName) ?? '';
   const [agentName, setAgentName] = useState(initialAgent);
-  const [agentHarness, setAgentHarness] = useState(initialWatch?.agentHarness ?? initialComparison?.agentHarness ??
+  const [agentHarness, setAgentHarness] = useState(initialWatch?.agentHarness ?? initialComparison?.agentHarness ?? initialSourceAgent?.agentHarness ??
     initialDevice?.selection.platform ?? (plan?.mode === 'benchmark' ? plan.platform : undefined));
   const [step, setStep] = useState(1);
   const [visited, setVisited] = useState(1);
@@ -272,7 +274,8 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     mode === 'execute_then_score' && serverTargets.some(item => item.key === 'opencode'));
   const activeAgent = matchExperimentAgent(agentChoices, agentName, agentHarness);
   const selectedHarness = activeAgent?.harness ?? agentHarness;
-  const traceAgentName = activeAgent ? activeAgent.traceAgentName : initialWatch?.traceAgentName ?? initialComparison?.traceAgentName;
+  const traceAgentName = activeAgent ? activeAgent.traceAgentName :
+    [initialWatch, initialComparison, initialSourceAgent].find(agent => agent?.agentName === agentName)?.traceAgentName;
   const agentScope = { agentHarness: selectedHarness, traceAgentName };
   const automatic = mode === 'watch' || mode === 'comparison' ? automaticTraceSource(mode, agentName, modelA, modelB, agentScope) : undefined;
   const modelScope = JSON.stringify([agentName, selectedHarness, traceAgentName]);
@@ -633,7 +636,9 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     } else if (automatic?.comparison) {
       nextPlan = { mode: 'score_only', evaluators: selectedRefs, evidence: [], comparison: automatic.comparison, ...(asset && { dataset: asset }) };
     } else if (mode === 'score_only') {
-      nextPlan = { mode, evaluators: selectedRefs, evidence, ...(asset && { dataset: asset }) };
+      const sourceAgent = selectedHarness === 'openjiuwen' && isEnterpriseEvaluationAgent(agentName)
+        ? { agentName, ...agentScope } : undefined;
+      nextPlan = { mode, evaluators: selectedRefs, evidence, ...(asset && { dataset: asset }), ...(sourceAgent && { sourceAgent }) };
     } else if (asset) {
       const caseIds = referenceCases.map(item => item.id);
       const selection = caseIds.length === dataset?.cases.length ? {} : { caseIds };

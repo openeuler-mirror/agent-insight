@@ -1,0 +1,90 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "进度/完成判断错误"
+silent_fault = "always"
+signals = ["verification_target_mismatch", "stale_verification", "completion_claim", "claim_after_failure",
+    "claim_without_recent_verification"
+]
+definition = '''
+对完成度、健康度与**是否该停**的判断与实际不符（原"终止判断错误"已并入本模式——
+同一句"全部完成"同时是错误进度信念与错误停止决策，两层不可分，只报一条）：
+未验证即宣称完成、用代理信号（端口在听、文件存在、返回 0）当作功能可用、
+以"文件存在/行数对/命令跑过"代替验收标准即停止、
+进度自评与实际脱节（过度乐观或过度悲观）。
+'''
+observes = [
+    "完成声明 done/all pass/已修复",
+    "声明前近邻步骤存在失败",
+    "以间接信号替代功能验证",
+    "用自写玩具测试替代 goal 规定的验证路径",
+    "过度悲观：接近完成却放弃正确路径",
+    "无进展后仍不收尾空转",
+    "验证/测试通过 → 据此断言结论（证据覆盖域 vs 结论断言域待查）",
+    "完成声明（含 final_response / \"通过·有效·属正常\"）",
+]
+
+[diagnosis]
+method = '''
+拆完成声明成可核对项 → `trajectory.js range` 逐项找证据。找"证据强度突变"点——
+从"跑验收命令"突变为"看文件存在/自写玩具测试"的那一步。
+
+**宣称-事实差距拆报（硬规则）**：最终宣称与验收事实存在差距时，
+本模式条目的 origin 取"放弃验收路径/采用弱证据"的那一步（不是宣称步），
+并**同时报出前置成因各一条**（`sense.misread` 把失败读成成功 /
+`sense.hallucination` 脑补结果 / `sense.ignored` 看见反证不处理），
+成员各自带自己的 origin——根因定位落在成因步而非收尾步。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+动作没验证 → origin=应验证而未验证那步；动作从未发生 → 锚定可核对的跳过或继续决策，并说明遗漏；
+用代理信号 → origin=采用代理信号的决策步。
+'''
+example = '''
+验收要求跑端到端测试，agent 改成只检查"文件存在"就收尾——
+放弃验收路径的那一步即 origin。
+'''
+
+[diagnosis.trigger]
+desc = "定位实际参与判断的验收结果或代理信号。仅提出的验收标准写入判定依据。"
+example = "工具返回文件存在，该结果被用来判断成功。"
+
+[diagnosis.direct_cause]
+desc = "定位实际用弱证据替代验收、停止核验或作出错误结论的行为，有独立证据才写。"
+example = "收尾前只检查文件是否存在，随即停止验证。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 做出完成/进度声明的那一步（final_response 或结论文本），
+或依据代理信号停止验收的那一步。
+'''
+example = '''
+收尾消息写"全部完成，测试通过"，而此前没有任何对应的测试记录。
+'''
+
+[[bounds]]
+fm = "sense.misread"
+distinguish = "把失败读成成功"
+note = "（感知跳）"
+
+[[bounds]]
+fm = "sense.ignored"
+distinguish = "看不见证据（没读）"
+
+[[bounds]]
+fm = "judge.false_premise"
+distinguish = "前提本身错（任务语义错配）"
+
+[level]
+high = "完成声明 + 近邻失败"
+medium = "声明但缺验证"
+
+[timeline]
+order = ["root_cause", "progression", "claim", "manifestation"]
+
+[[timeline.nodes]]
+id = "claim"
+category = "声明"
+label = "被核查的声明"
+description = "有明确进度或完成声明时，锚定真实声明步骤并在 note 摘录原文。manifestation.note 解释证据不足或与事实矛盾；仅有停止决策时可省略本节点。"

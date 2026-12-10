@@ -1,4 +1,4 @@
-import type { AgentDebugReport, DebugProgressEvent, DebugResult, DebugStatus, SkillsResult } from '../../lib/api/agent-debug';
+import type { ExecutionDiagnosisReport, DebugProgressEvent, DebugResult, DebugStatus, SkillsResult } from '../../lib/api/execution-diagnosis';
 
 export const debugModuleNames = {
   memory: 'Memory',
@@ -64,9 +64,9 @@ export function getModuleActivity({ events, running, failed, unavailable, hasFin
   return events.length ? 'evidence' : 'missing';
 }
 
-type Issue = AgentDebugReport['issues'][number];
-type Check = NonNullable<AgentDebugReport['phase1Grid']>[number];
-type StepRecord = NonNullable<AgentDebugReport['stepRecords']>[number];
+type Issue = ExecutionDiagnosisReport['issues'][number];
+type Check = NonNullable<ExecutionDiagnosisReport['phase1Grid']>[number];
+type StepRecord = NonNullable<ExecutionDiagnosisReport['stepRecords']>[number];
 type ModuleRecords = { issues: Issue[]; checks: Check[] };
 
 function evidenceDetails({ evidence, reasoning }: Pick<Issue, 'evidence' | 'reasoning'>) {
@@ -79,7 +79,7 @@ function matchingRecord(candidates: readonly StepRecord[], spanId?: string) {
   if (candidates.length === 1 && (!spanId || !candidates[0].spanId)) return candidates[0];
 }
 
-export function groupDebugReportEvidence({ issues, phase1Grid, stepRecords }: Pick<AgentDebugReport, 'issues' | 'phase1Grid' | 'stepRecords'>) {
+export function groupDebugReportEvidence({ issues, phase1Grid, stepRecords }: Pick<ExecutionDiagnosisReport, 'issues' | 'phase1Grid' | 'stepRecords'>) {
   const groups = new Map<string, ModuleRecords>();
   const recordsByStep = new Map<number, StepRecord[]>();
   function group(module: string) {

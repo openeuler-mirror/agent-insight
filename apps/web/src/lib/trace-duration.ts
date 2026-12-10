@@ -1,5 +1,7 @@
 export function formatDurationMs(milliseconds: number | null | undefined, locale?: string): string {
   if (milliseconds == null || !Number.isFinite(milliseconds) || milliseconds < 0) return '—';
+  if (milliseconds > 0 && milliseconds < 0.001) return '<' + (0.001).toLocaleString(locale) + 'ms';
+  if (milliseconds > 0 && milliseconds < 1) return milliseconds.toLocaleString(locale, { maximumFractionDigits: 3 }) + 'ms';
   if (milliseconds < 1_000) return Math.round(milliseconds).toLocaleString(locale) + 'ms';
   const [unit, scale] = milliseconds < 60_000 ? ['s', 1_000] as const
     : milliseconds < 3_600_000 ? ['m', 60_000] as const : ['h', 3_600_000] as const;

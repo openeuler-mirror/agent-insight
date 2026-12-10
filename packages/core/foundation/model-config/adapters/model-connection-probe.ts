@@ -1,5 +1,6 @@
+import { ApplicationError } from '../../common/errors/runtime';
 import { modelConfigError } from '../model-configuration-input';
-import type { ModelConnection } from '../model-configuration-service';
+import type { ModelConnection, ModelCompletionOptions, ModelForwardOptions } from '../model-configuration-service';
 import type { ModelProtocolPath, ModelProxySummary, TaskModelRequest } from '../../task-model/task-model-service';
 import { forwardModelRequest } from './model-proxy-forward';
 
@@ -59,7 +60,7 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
       const response = await request(config, target(config), JSON.stringify({ model: config.model, ...payload }), deadline.signal);
       if (!response.ok || !response.body) {
         await response.body?.cancel();
-        throw new Error('Non-successful model reply');
+        throw modelConfigError('MODEL_UPSTREAM_HTTP_ERROR', 'upstream-failure', 'The model service returned HTTP ' + response.status + '.');
       }
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -83,21 +84,33 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
   return {
     target,
     async forward(config: ModelConnection, path: ModelProtocolPath, input: TaskModelRequest, signal?: AbortSignal,
-      onComplete?: (summary: ModelProxySummary) => Promise<void>) {
+      onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions) {
       const url = target(config);
-      const deadline = modelDeadline(Math.min(config.testTimeoutMs, 120_000), signal);
+      const timeoutMs = options?.timeoutMs ?? 120_000;
+      if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw modelConfigError(
+        'MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
+      const deadline = modelDeadline(timeoutMs, signal);
+      const forwardFailure = (error: unknown): never => {
+        if (!signal?.aborted && deadline.timedOut()) throw modelConfigError(
+          'MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.');
+        throw error;
+      };
       let stream = false;
       try {
-        const reply = await forwardModelRequest(config, path, input, body => request(config, url, body, deadline.signal), onComplete);
+        const reply = await forwardModelRequest(config, path, input, body => request(config, url, body, deadline.signal), onComplete, options);
         if (reply.kind !== 'stream') return reply;
         stream = true;
         return { ...reply, chunks: (async function* () {
           try {
             yield* reply.chunks;
+          } catch (error) {
+            forwardFailure(error);
           } finally {
             deadline.clear();
           }
         })() };
+      } catch (error) {
+        return forwardFailure(error);
       } finally {
         if (!stream) deadline.clear();
       }
@@ -118,11 +131,19 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
       }
       return { success: true as const, elapsedMs: Math.round(performance.now() - begin), timeoutMs: config.testTimeoutMs };
     },
-    async complete(config: ModelConnection, prompt: string, signal?: AbortSignal) {
+    async complete(config: ModelConnection, prompt: string, signal?: AbortSignal, options: ModelCompletionOptions = {}) {
       target(config);
       try {
-        const data = await invoke({ ...config, testTimeoutMs: Math.min(config.testTimeoutMs, 120_000) },
-          { messages: [{ role: 'user', content: prompt }], max_tokens: 4_096 }, signal);
+        const timeoutMs = options.timeoutMs ?? 120_000;
+        const maxTokens = options.maxOutputTokens ?? 4_096;
+        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000 ||
+            !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32_768)
+          throw modelConfigError('MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
+        const data = await invoke({ ...config, testTimeoutMs: timeoutMs },
+          { messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens,
+            ...(options.json && config.protocol === 'openai-compatible' && { response_format: { type: 'json_object' } }) }, signal);
+        if (data?.stop_reason === 'max_tokens' || data?.choices?.[0]?.finish_reason === 'length')
+          throw modelConfigError('MODEL_COMPLETION_TRUNCATED', 'upstream-failure', 'The model response reached the output token limit before completion.');
         if (config.protocol === 'anthropic') {
           if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) throw new Error('Incomplete model content');
           const text = data.content.filter((item: { type?: string }) => item?.type === 'text')
@@ -135,7 +156,9 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
         if (choice?.finish_reason !== 'stop' || typeof content !== 'string' || !content.trim()) throw new Error('Incomplete model content');
         return content;
       } catch (error) {
-        if (signal?.aborted) throw error;
+        if (signal?.aborted || error instanceof ApplicationError) throw error;
+        if (error instanceof DOMException && error.name === 'TimeoutError')
+          throw modelConfigError('MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.');
         throw modelConfigError('MODEL_COMPLETION_FAILED', 'upstream-failure', 'The configured model did not return a complete text response.');
       }
     },

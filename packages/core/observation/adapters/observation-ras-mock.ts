@@ -9,8 +9,8 @@ interface StoredEvent {
   payload: RasEventInput['payload'];
   row: RasEvent;
 }
-const demoTask = 'mock-agent-debug-task';
-const demoExecution = 'mock-agent-debug-execution';
+const demoTask = 'mock-trace-diagnosis-task';
+const demoExecution = 'mock-trace-diagnosis-execution';
 export function createObservationRasMock({ now = Date.now }: { now?: () => number } = {}): ObservationRasService {
   const byOwner = new Map<string, Map<string, StoredEvent>>();
 

@@ -24,23 +24,31 @@ function modelNames(names: unknown[]) {
 const selectionUnavailable = 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE';
 const harborModelOverridden = () => Boolean(process.env.HARBOR_MODEL_API_KEY_NAME || process.env.INSIGHT_HARBOR_MODEL_CONFIG);
 
-async function openCodeData(binary: string, args: string[], signal?: AbortSignal, required = false): Promise<unknown[]> {
-  const output = await probeCommand(binary, ['--standalone', ...args], {
+async function queryOpenCodeData(binary: string, args: string[], signal?: AbortSignal): Promise<unknown[] | undefined> {
+  const options = {
     cwd: process.env.DEVICE_OPENCODE_WORKING_DIRECTORY,
     maxBuffer: 8 * 1024 * 1024, timeout: 15_000, signal,
     env: { ...process.env, OPENCODE_CONFIG: process.env.DEVICE_OPENCODE_CONFIG ?? process.env.OPENCODE_CONFIG,
       OPENCODE_DISABLE_MODELS_FETCH: 'true', OPENCODE_DISABLE_AUTOUPDATE: '1' },
-  });
-  signal?.throwIfAborted();
-  if (output) {
+  };
+  const globalFlag = ['--standalone', ...args];
+  const invocations = args[0] === 'api' ? [['api', '--standalone', ...args.slice(1)], globalFlag] : [globalFlag];
+  for (const invocation of invocations) {
+    const output = await probeCommand(binary, invocation, options);
+    signal?.throwIfAborted();
+    if (!output) continue;
     try {
       const response: unknown = JSON.parse(output);
       const data = response && typeof response === 'object' && 'data' in response ? response.data : response;
       if (Array.isArray(data)) return data;
     } catch { /* An unreadable catalog is unavailable. */ }
   }
-  if (required) throw new Error('DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE');
-  return [];
+}
+
+async function openCodeData(binary: string, args: string[], signal?: AbortSignal, required = false): Promise<unknown[]> {
+  const data = await queryOpenCodeData(binary, args, signal);
+  if (!data && required) throw new Error('DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE');
+  return data ?? [];
 }
 
 type OpenCodeModel = { providerID: string; id: string; enabled: true; package: string;
@@ -69,11 +77,12 @@ function openCodeAgent(value: unknown): value is OpenCodeAgent {
 }
 
 async function openCodeAgents(binary: string, signal?: AbortSignal, includeHidden = false) {
-  return (await openCodeData(binary, ['api', 'agent.list'], signal)).filter(openCodeAgent).filter(agent => includeHidden || !agent.hidden);
+  return (await queryOpenCodeData(binary, ['api', 'agent.list'], signal))?.filter(openCodeAgent)
+    .filter(agent => includeHidden || !agent.hidden);
 }
 
 export async function resolveOpenCodeAgent(binary: string | undefined, id: string, signal: AbortSignal) {
-  const agent = binary && (await openCodeAgents(binary, signal)).find(row => row.id === id);
+  const agent = binary && (await openCodeAgents(binary, signal))?.find(row => row.id === id);
   if (!agent) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   const definition = JSON.stringify(openCodeAgentDefinition(agent));
   if (Buffer.byteLength(definition) > 32 * 1024) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
@@ -147,8 +156,8 @@ export async function resolveMountedHarborOpenCode(binary: string | undefined, a
   signal.throwIfAborted();
   const version = output?.replace(/^opencode\s+/i, '').replace(/^v/, '');
   if (!version || !/^2\.\d+\.\d+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$/.test(version) || !entries.length) throw unavailable();
+  if (!agents?.some(item => item.id === agent && !item.hidden)) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   const definitions = Object.fromEntries(agents.map(item => [item.id, openCodeAgentDefinition(item)]));
-  if (!agents.some(item => item.id === agent && !item.hidden)) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   const directories: string[] = [];
   const documents: { info: OpenCodeSettings; origin: string }[] = [];
   for (const entry of entries) {
@@ -327,14 +336,21 @@ async function enterpriseJiuwenAgents(script?: string) {
 export async function detectDevicePlatforms(openCode: string | undefined, configuredModel: string | undefined, script?: string): Promise<DevicePlatformReport> {
   const [openCodeCatalog, agents, xiaoO, personal, enterprise] = await Promise.all([
     openCode ? openCodeModels(openCode, configuredModel) : undefined,
-    openCode ? openCodeAgents(openCode) : [],
+    openCode ? openCodeAgents(openCode) : undefined,
     xiaoOPlatform(script), personalJiuwenModels(), enterpriseJiuwenAgents(script),
   ]);
   const models = modelNames([...personal, ...enterprise.flatMap(agent => agent.models)]);
   const jiuwenAgents = [...(personal.length ? [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: personal }] : []), ...enterprise];
+  const openCodeTargets = [...new Set(agents?.map(row => row.id))].slice(0, 32)
+    .map(id => ({ id, label: id, models: [] as string[] }));
+  const configuredOpenCodeVersion = !agents && openCode && configuredModel
+    ? await probeCommand(openCode, ['--version'])
+    : undefined;
+  const defaultOpenCodeAvailable = openCodeCatalog?.length &&
+    (agents || /^(?:opencode\s+)?v?2\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/i.test(configuredOpenCodeVersion ?? ''));
   const platforms: DevicePlatformReport = [
-    ...(openCodeCatalog ? [{ id: 'opencode' as const, models: openCodeCatalog, evaluationAgents: [...new Set(agents.map(row => row.id))]
-      .slice(0, 32).map(id => ({ id, label: id, models: [] as string[] })) }] : []),
+    ...(openCodeCatalog ? [{ id: 'opencode' as const, models: openCodeCatalog,
+      ...(openCodeTargets.length || !defaultOpenCodeAvailable ? { evaluationAgents: openCodeTargets } : {}) }] : []),
     ...(xiaoO ? [xiaoO] : []),
     ...(models.length ? [{ id: 'openjiuwen' as const, models, evaluationAgents: jiuwenAgents,
       benchmarkAgents: jiuwenAgents.map(({ id, models }) => ({ id, models })) }] : []),

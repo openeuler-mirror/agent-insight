@@ -11,7 +11,7 @@ import { useI18n } from '@/i18n/provider';
 import type { ObservationSpan } from '@/lib/api/observation';
 import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
 import {
-  spanText, traceSpanFailed, traceSpanIsUserMessage, traceSpanKind, traceSpanName, traceSpanUsage,
+  spanText, traceSpanFailed, traceSpanIsUserMessage, traceSpanKind, traceSpanName, traceSpanUsage, traceTaskIteration,
 } from '@/lib/observation/trace-detail';
 import { traceEventDetail, traceEventTitle, type TraceSpawnedChild } from '@/lib/observation/trace-event-detail';
 import { cn } from '@/lib/utils';
@@ -31,7 +31,7 @@ export function traceSpanVisualKind(span: ObservationSpan) {
 }
 
 export function traceSpanIsChain(span: ObservationSpan) {
-  return span.attributes.kind === 'chain' || span.attributes.trace_kind === 'chain';
+  return traceTaskIteration(span) !== undefined || span.attributes.kind === 'chain' || span.attributes.trace_kind === 'chain';
 }
 
 function messageBadgeLabel(span: ObservationSpan, t: ReturnType<typeof useI18n>['t']) {
@@ -44,7 +44,8 @@ function messageBadgeLabel(span: ObservationSpan, t: ReturnType<typeof useI18n>[
 export function TraceSpanBadge({ span, size = 'xs', className }: { span: ObservationSpan; size?: 'xs' | 'sm'; className?: string }) {
   const { t } = useI18n();
   const kind = traceSpanKind(span);
-  const label = kind === 'message' ? messageBadgeLabel(span, t) : ({
+  const label = traceTaskIteration(span) !== undefined ? t('observation.trace-timeline.kind-iteration')
+    : kind === 'message' ? messageBadgeLabel(span, t) : ({
     agent: 'AGENT', task: 'TASK', model: 'LLM', tool: 'TOOL', skill: 'SKILL', ras: 'RAS',
     span: traceSpanIsChain(span) ? 'CHAIN' : 'SPAN',
   })[kind];
@@ -73,7 +74,9 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
   const event = traceEventDetail(span);
   const projectedRecovery = reliabilityMarkers?.length && span.spanId.startsWith('ras:');
   const usage = traceSpanUsage(span);
-  const title = traceEventTitle(span, event) ?? t('observation.trace-workspace.untitled-span');
+  const iteration = traceTaskIteration(span);
+  const title = iteration === undefined ? traceEventTitle(span, event) ?? t('observation.trace-workspace.untitled-span')
+    : t('observation.trace-timeline.task-iteration', { number: iteration });
   const startClock = formatClockMs(span.startTimeUnixNano);
   const endClock = formatClockMs(span.endTimeUnixNano);
   const displayedDuration = spawnedChild?.duration === undefined ? duration : formatDurationMs(spawnedChild.duration, localeTag);

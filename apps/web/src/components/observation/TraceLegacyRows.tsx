@@ -152,7 +152,7 @@ export function GanttBar({ left, width, barClass, faint }: { left: number; width
                 className={cn('absolute h-full rounded-sm transition-[width]', barClass, faint && 'opacity-50')}
                 style={{
                     // left/width are derived percentages — only quantitative geometry uses inline style.
-                    left: `${Math.min(left, 99)}%`,
+                    left: `min(${Math.min(left, 100)}%, calc(100% - 4px))`,
                     width: `max(4px, ${Math.min(width, 100 - left)}%)`,
                 }}
             />

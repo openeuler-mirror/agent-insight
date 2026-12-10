@@ -1,3 +1,4 @@
+import { isJiuwenInternalAgentSpan } from '../adapters/jiuwen-otlp';
 import type { ObservedExecution, ObservationExecutionProjection } from '../interfaces/observation-browser-service';
 import type { ObservationSpan, ObservationTraceDetail } from '../interfaces/trace-service';
 import { benchmarkModelPrompt } from '../adapters/harbor-benchmark-otlp';
@@ -42,6 +43,7 @@ function isTool(span: ObservationSpan) {
   return span.attributes.kind === 'tool' || operation(span) === 'execute_tool';
 }
 function isAgent(span: ObservationSpan) {
+  if (isJiuwenInternalAgentSpan(span)) return false;
   return typeof span.attributes.executionId === 'string' || span.attributes.kind === 'agent' ||
     ['invoke_agent', 'create_agent', 'execute_agent'].some(name => name === operation(span));
 }

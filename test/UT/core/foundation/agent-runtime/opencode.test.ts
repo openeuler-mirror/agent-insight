@@ -42,6 +42,8 @@ assert.ok(resolve(process.cwd(), '..') === process.env.HOME);
 assert.deepEqual(config.permissions, [{ action: '*', resource: '*', effect: 'deny' }]);
 assert.deepEqual(config.agents.build.permissions, config.permissions);
 assert.deepEqual(config.plugins, []);
+assert.deepEqual(config.policies, ['mcp.use', 'skill.use', 'plugin.use'].map(action => ({ action, resource: '*', effect: 'deny' })),
+  'Block external extensions without blocking the selected provider');
 assert.deepEqual(config.mcp, { servers: {} });
 assert.equal(Object.keys(config.providers).join(), 'local');
 if (args[0] === 'api') {
@@ -103,4 +105,17 @@ test('terminates the process on timeout and on abort', async t => {
   const signal = AbortSignal.timeout(500);
   await assert.rejects(runtime.run({ ...context, signal }, { agentKey: 'opencode', prompt: 'timeout' }),
     error => error instanceof ApplicationError && error.definition.code === 'AGENT_RUNTIME_CANCELLED');
+});
+
+
+test('configured model bindings are opaque and rejected when the provider snapshot changes',async t=>{
+ const options=await protocolBinary(t),runtime=createOpenCodeRuntime(options);
+ assert.match(runtime.modelBinding!,/^opencode-config:[a-f0-9]{64}$/);
+ assert.ok(!runtime.modelBinding!.includes('fixture-only'));
+ const configuration=JSON.parse(await readFile(options.configPath,'utf8'));
+ configuration.providers.local.settings.apiKey='second-fixture-key';
+ await writeFile(options.configPath,JSON.stringify(configuration));
+ const changed=createOpenCodeRuntime(options);assert.notEqual(runtime.modelBinding,changed.modelBinding);
+ await assert.rejects(changed.run(context,{agentKey:'opencode',prompt:'unused',model:runtime.modelBinding}),
+  error=>error instanceof ApplicationError&&error.definition.code==='AGENT_RUNTIME_MODEL_CHANGED');
 });

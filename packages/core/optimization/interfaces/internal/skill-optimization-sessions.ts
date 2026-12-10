@@ -11,13 +11,15 @@ export type StoredOptimizationSession = OptimizationSession & {
   draftSequence: number;
   revision: number;
   diagnosisRunId?: string;
+  opening?: { fingerprint: string };
+  closed?: true;
 };
 
 type PublishDraft = (files: SkillFiles, summary: string) => Promise<SkillPublication>;
 export interface OptimizationSessionStore {
   list(context: WorkspaceContext, skillId: string, version: number): Promise<OptimizationSessionSummary[]>;
   insert(context: WorkspaceContext, record: StoredOptimizationSession): Promise<void>;
-  read(context: WorkspaceContext, id: string): Promise<StoredOptimizationSession>;
+  read(context: WorkspaceContext, id: string, includeClosed?: boolean): Promise<StoredOptimizationSession>;
   update<Result>(context: WorkspaceContext, id: string,
     change: (session: StoredOptimizationSession, publish: PublishDraft) => Result | Promise<Result>): Promise<Result>;
   remove(context: WorkspaceContext, id: string): Promise<void>;

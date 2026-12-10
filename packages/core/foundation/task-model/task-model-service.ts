@@ -20,6 +20,8 @@ export type OfflineModelReply =
 
 export type ModelProxyReply = OfflineModelReply | { readonly kind: 'stream'; readonly chunks: AsyncIterable<Uint8Array> };
 export interface ModelProxySummary {
+  finishReason?: string;
+  reasoningTokens?: number;
   text: string;
   inputTokens: number;
   outputTokens: number;

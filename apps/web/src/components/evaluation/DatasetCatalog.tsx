@@ -21,6 +21,7 @@ import { useRouter } from 'next/navigation';
 import { ClipboardList, Pencil, PlayCircle, Sparkles, Trash2 } from 'lucide-react';
 import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion } from '@/lib/api/evaluation';
 import { createDatasetGenerationApi, type GenerationConfig } from '@/lib/api/dataset-generation';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { errorMessage } from '@/lib/errors/api-request';
 import { getUiErrorMessage } from '@/i18n/client-message';
 import { parseDatasetCases, uploadedDatasetFields } from '@/lib/dataset-presentation';
@@ -268,7 +269,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
     setImportingJsonl(true);
     setTableActionError('');
     const fingerprint = JSON.stringify([file.name, file.size, file.lastModified]);
-    if (jsonlAttempt.current?.fingerprint !== fingerprint) jsonlAttempt.current = { fingerprint, key: crypto.randomUUID() };
+    if (jsonlAttempt.current?.fingerprint !== fingerprint) jsonlAttempt.current = { fingerprint, key: requestUuid() };
     try {
       const dataset = await api.importDataset(projectId, file, jsonlAttempt.current.key, operations.current.signal);
       jsonlAttempt.current = undefined;
