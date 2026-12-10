@@ -3,14 +3,14 @@
   "info": {
     "title": "Agent Insight 客户端安装 API",
     "version": "0.1.0",
-    "description": "下载平台构建发布的客户端安装脚本及资产，并生成常驻客户端的短时一次性安装令牌。"
+    "description": "下载安装脚本和资产，获取固定安装 Key，并生成常驻客户端的一次性注册令牌。"
   },
   "paths": {
     "/install": {
       "get": {
         "operationId": "downloadClientBootstrap",
         "summary": "下载 Linux 和 macOS 的共用客户端安装脚本",
-        "description": "脚本识别操作系统并连接部署配置的公开源地址。安装时在终端传入个人采集 Key 或含采集安装权限的一次性设备令牌。",
+        "description": "脚本识别操作系统并连接部署配置的公开源地址。普通 Agent 一键安装传入固定设备安装 Key，由脚本申请一次性注册令牌。仅采集时传入个人上报 Key。",
         "security": [],
         "responses": {
           "200": {
@@ -41,7 +41,7 @@
       "get": {
         "operationId": "downloadClientInstaller",
         "summary": "下载指定操作系统及框架的客户端安装脚本",
-        "description": "独立账号可使用个人上报 Key 下载组合安装器。标准安装执行明确选择的框架；自动安装在本机提示选择当前可用框架。常驻客户端使用设备登记令牌。",
+        "description": "独立账号可使用个人上报 Key 下载组合安装器。固定安装 Key 可下载 standard 或 auto 采集器脚本，脚本内使用当前账号的个人上报 Key。",
         "security": [
           {
             "ProjectSession": []
@@ -51,6 +51,9 @@
           },
           {
             "AccountSession": []
+          },
+          {
+            "DeviceInstallBearer": []
           }
         ],
         "parameters": [
@@ -146,7 +149,7 @@
       "post": {
         "operationId": "issuePersonalCollectorInstallAccess",
         "summary": "获取当前账号的客户端安装权限和可用资产",
-        "description": "独立账号登录后发起。个人 Key 可下载组合安装脚本和上报 OTLP，响应禁止缓存。frameworks 记录当前发布包在两个命令卡支持的框架。",
+        "description": "独立账号登录后发起。个人上报 Key 用于下载采集器和上报 OTLP。固定设备安装 Key 用于换取注册令牌和下载采集器。响应禁止缓存。",
         "security": [
           {
             "AccountSession": []
@@ -204,7 +207,7 @@
         ],
         "responses": {
           "200": {
-            "description": "当前账号上报 Key",
+            "description": "当前账号的个人上报 Key、固定设备安装 Key 和资产状态",
             "content": {
               "application/json": {
                 "schema": {
@@ -257,6 +260,10 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "deviceInstallKey": {
+                      "type": "string",
+                      "description": "账号凭据版本和平台签名配置有效期间可复用的设备安装 Key。"
                     }
                   }
                 }
@@ -477,7 +484,7 @@
       "post": {
         "operationId": "createClientInstallToken",
         "summary": "为当前账号生成短时一次性安装令牌",
-        "description": "为当前账号生成与项目、账号和用途绑定的一次性令牌。安装页支持 HTTP 和 HTTPS。成功注册或重装后令牌立即失效。",
+        "description": "登录会话或客户端的固定设备安装 Key 可获取与项目、账号和用途绑定的一次性令牌。令牌可通过 HTTP 或 HTTPS 申请，注册或重装成功后失效。",
         "security": [
           {
             "ProjectSession": []
@@ -487,6 +494,9 @@
           },
           {
             "AccountSession": []
+          },
+          {
+            "DeviceInstallBearer": []
           }
         ],
         "requestBody": {
@@ -594,6 +604,11 @@
         "in": "cookie",
         "name": "ai_account_session",
         "description": "已登录的账号会话。服务端验证账号属于请求的部署范围。"
+      },
+      "DeviceInstallBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "固定设备安装 Key，限普通采集安装脚本和一次性设备注册令牌入口。"
       }
     },
     "schemas": {

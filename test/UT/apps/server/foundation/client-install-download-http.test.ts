@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import test, { type TestContext } from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import { createDeviceLifecycleController } from '../../../../../apps/server/src/controllers/device-lifecycle';
+import { createDeviceLifecycleMock } from '../../../../../packages/core/foundation/device-management/adapters/device-lifecycle-mock';
 import { createClientInstallDownloadController } from '../../../../../apps/server/src/controllers/client-install-download';
 import { json, type ProjectRequest } from '../../../../../apps/server/src/http/project-request';
 import { createClientInstallApi, installAssets, installerVariants } from '../../../../../apps/web/src/lib/api/client-install';
@@ -14,11 +16,11 @@ import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createClientInstallDownloadMock } from '../../../../../packages/core/foundation/device-management/adapters/client-install-download-mock';
 import { createPersonalInstallers } from '../../../../../packages/core/foundation/device-management/adapters/personal-installers';
-import { createAccountCaptureKeys } from '../../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
+import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
 
 const prefix = '/v1/platform';
 const token = 'local-download-test-credential';
-async function setup(t: TestContext, personal = false, bootstrap = false) {
+async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now) {
   const authorize: ProjectRequest = async (req, projectId, requestId) => {
     if (req.headers.authorization !== 'Bearer ' + token) {
       throw new ApplicationError({
@@ -40,14 +42,21 @@ async function setup(t: TestContext, personal = false, bootstrap = false) {
       };
     },
   } : fixtures;
+  const account = async (id: string) => id === 'fixture' ? { username: 'fixture', revision: 1 } : undefined;
+  const captureKeys = createAccountCaptureKeys('fixture-signing-secret', 'mock-project', account);
+  const installKeys = createAccountDeviceInstallKeys('fixture-signing-secret', 'mock-project', account);
   const controller = createClientInstallDownloadController(distribution, authorize, 'mock-project', personal ? {
-    keys: createAccountCaptureKeys('fixture-signing-secret', 'mock-project', async id =>
-      id === 'fixture' ? { username: 'fixture', revision: 1 } : undefined),
+    keys: captureKeys,
+    installKeys,
     origin: platformOrigin,
     installers: createPersonalInstallers(distribution, platformOrigin),
   } : undefined, platformOrigin);
+  const lifecycle = createDeviceLifecycleController(createDeviceLifecycleMock(now), authorize, 'mock-project',
+    64 * 1024, undefined, undefined, captureKeys, installKeys);
   const server = createServer((req, res) => {
-    void controller(req, res, new URL(req.url!, 'http://local'), 'download-test').then(handled => {
+    const url = new URL(req.url!, 'http://local');
+    void controller(req, res, url, 'download-test').then(async handled => {
+      handled ||= await lifecycle(req, res, url, 'download-test');
       if (!handled) json(res, 404, { code: 'ROUTE_NOT_FOUND' });
     }).catch(error => {
       if (error instanceof ApplicationError) json(res, httpStatusForError(error.definition.category), {
@@ -82,14 +91,15 @@ test('the short bootstrap is public and embeds only its configured platform orig
 });
 
 test('a signed-in user prepares a personal installer and the resulting Key is scoped to collector installation', async t => {
-  const { origin } = await setup(t, true);
+  let now = Date.now();
+  const { origin } = await setup(t, true, false, () => now);
   const path = origin + prefix + '/installers/standard?platform=macos&frameworks=opencode';
   const session = { Authorization: 'Bearer ' + token };
   assert.equal((await fetch(path, { method: 'POST', headers: { ...session, Origin: 'https://unrelated.example' } })).status, 403);
   const issued = await fetch(path, { method: 'POST', headers: { ...session, Origin: 'https://platform.example' } });
   assert.equal(issued.status, 200);
   assert.equal(issued.headers.get('cache-control'), 'no-store');
-  const { apiKey } = await issued.json();
+  const { apiKey, deviceInstallKey } = await issued.json();
   const headers = { Authorization: 'Bearer ' + apiKey };
   const artifact = await fetch(path, { headers });
   assert.equal(artifact.status, 200);
@@ -99,6 +109,51 @@ test('a signed-in user prepares a personal installer and the resulting Key is sc
   assert.ok(!script.includes(token));
   assert.equal((await fetch(path, { method: 'POST', headers: { ...headers, Origin: 'https://platform.example' } })).status, 401);
   assert.equal((await fetch(origin + prefix + '/installers/ras-client?platform=macos', { headers })).status, 403);
+
+  const durableHeaders = { Authorization: 'Bearer ' + deviceInstallKey };
+  const fallback = await fetch(path, { headers: durableHeaders });
+  assert.equal(fallback.status, 200);
+  const fallbackScript = await fallback.text();
+  assert.ok(fallbackScript.includes(apiKey));
+  assert.ok(!fallbackScript.includes(deviceInstallKey));
+  assert.equal((await fetch(origin + prefix + '/installers/ras-client?platform=macos', { headers: durableHeaders })).status, 401);
+  const tokenPath = origin + prefix + '/reliability/install-tokens';
+  const enroll = (authorization: string) => fetch(tokenPath, { method: 'POST',
+    headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ platform: 'linux', installCollectors: true }) });
+  assert.equal((await enroll(headers.Authorization)).status, 401);
+  const renew = async () => {
+    const response = await enroll(durableHeaders.Authorization);
+    assert.equal(response.status, 201);
+    return (await response.json()).installToken as string;
+  };
+  const register = (installToken: string, existing?: { clientId: string; deviceCredential: string }) =>
+    fetch(origin + '/v1/projects/mock-project/platform/reliability/clients/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(existing && { Authorization: 'Bearer ' + existing.deviceCredential }) },
+      body: JSON.stringify({ installToken, client: { hostname: 'fixture-device' }, installCollectors: true,
+        ...(existing && { existingClientId: existing.clientId }) }),
+    });
+  const firstToken = await renew();
+  const first = await register(firstToken);
+  assert.equal(first.status, 201);
+  const registered = await first.json();
+  assert.equal(registered.captureKey, apiKey);
+  assert.equal((await register(firstToken)).status, 401);
+  const unused = await renew();
+  now += 24 * 60 * 60_000;
+  assert.equal((await register(unused)).status, 401);
+  const reread = await fetch(path, { method: 'POST', headers: { ...session, Origin: 'https://platform.example' } });
+  assert.equal((await reread.json()).deviceInstallKey, deviceInstallKey);
+  const nextToken = await renew();
+  const reinstalled = await register(nextToken, registered);
+  assert.equal(reinstalled.status, 201);
+  const reused = await reinstalled.json();
+  assert.equal(reused.clientId, registered.clientId);
+  assert.equal(reused.deviceCredential, registered.deviceCredential);
+  const another = await register(await renew());
+  assert.equal(another.status, 201);
+  assert.notEqual((await another.json()).clientId, registered.clientId);
 });
 
 test('one Bash command installs OpenCode and configures Claude with the same Key', async t => {

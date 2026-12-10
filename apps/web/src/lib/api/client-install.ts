@@ -16,6 +16,7 @@ export type InstallerVariant = keyof typeof installerVariants;
 
 export interface InstallationAccess {
   apiKey: string;
+  deviceInstallKey?: string;
   username?: string;
   frameworks?: { linux: string[]; macos?: string[]; windows: string[] };
   autoGen?: { filename: string };
@@ -51,7 +52,7 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   difyEndpoint?: string;
   mctsRepository?: string;
   frameworks?: InstallationAccess['frameworks'];
-  enrollment?: EnrollmentToken | null;
+  deviceInstallKey?: string;
 } = {}): {
   linux?: string;
   windows?: string;
@@ -70,7 +71,7 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   const dify = selected.includes('dify');
   const mcts = selected.includes('mcts-xgovernor');
   const showWindows = !dify && !mcts;
-  const { frameworks, difyEndpoint = '', mctsRepository = '', enrollment } = options;
+  const { frameworks, difyEndpoint = '', mctsRepository = '', deviceInstallKey } = options;
   const availableOn = (available: string[]) => available.length > 0 && selected.every(value => available.includes(value));
   const linuxAvailable = !frameworks || availableOn(frameworks.linux);
   const macosAvailable = availableOn(frameworks?.macos ?? []);
@@ -100,12 +101,12 @@ export function integrationInstallCommands(origin: string, selected: readonly st
     ...(dify && endpoint ? ['--dify-endpoint', shellQuote(endpoint)] : []),
     ...(mcts ? ['--mcts-repo', shellQuote(repository)] : []),
   ];
-  const credential = enrollment === undefined ? apiKey && '--key ' + shellQuote(apiKey)
-    : enrollment?.installToken && !enrollmentTokenExpired(enrollment.expiresAt) && '--token ' + shellQuote(enrollment.installToken);
+  const credential = deviceInstallKey ? '--install-key ' + shellQuote(deviceInstallKey)
+    : apiKey && '--key ' + shellQuote(apiKey);
   return {
     ...base,
     linux: (linuxAvailable || macosAvailable) && credential
-      ? `(set -o pipefail; curl -fsS ${shellQuote(new URL('/install', origin).href)} | bash -s -- ${[credential, ...args].join(' ')})` : undefined,
+      ? `curl -fsS ${shellQuote(new URL('/install', origin).href)} | bash -s -- ${[credential, ...args].join(' ')}` : undefined,
     windows: windowsAvailable && apiKey ? windowsInstallCommand(origin, variant, selected, apiKey) : undefined,
   };
 }
@@ -340,7 +341,7 @@ export function createClientInstallApi(transport: typeof fetch = fetch) {
     if (typeof result?.apiKey !== 'string' || !/^aic1_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(result.apiKey)) {
       throw createUiError("web.errors.clientInstall.apiResponseError", "WEB_API_RESPONSE_ERROR");
     }
-    const { apiKey, username, frameworks, autoGen } = result;
+    const { apiKey, deviceInstallKey, username, frameworks, autoGen } = result;
     const selection = Array.isArray(frameworks?.linux) && frameworks.linux.every(value => typeof value === 'string') &&
       Array.isArray(frameworks.windows) && frameworks.windows.every(value => typeof value === 'string') ? {
         linux: frameworks.linux, windows: frameworks.windows,
@@ -348,6 +349,7 @@ export function createClientInstallApi(transport: typeof fetch = fetch) {
       } : undefined;
     return {
       apiKey,
+      ...(typeof deviceInstallKey === 'string' && /^aii1_[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{43}$/.test(deviceInstallKey) && { deviceInstallKey }),
       ...(typeof username === 'string' && username.trim() && !containsControl(username) && { username }),
       ...(selection && { frameworks: selection }),
       ...(typeof autoGen?.filename === 'string' && autoGenWheel.test(autoGen.filename) && { autoGen: { filename: autoGen.filename } }),

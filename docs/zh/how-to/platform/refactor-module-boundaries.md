@@ -224,7 +224,7 @@ DeepSeek Harness 详情把模型步骤和工具调用挂在主 Agent 下。模�
 
 Claude Code 的结构化补充事件使用 `eventName: agent_insight.claude.context`、`service.name: claude-code` 及 `body.kvlistValue` 中的 `sessionId` 和 `items`。即使上下文与原生日志先后到达，平台也按同一上报者和会话关联。补充事件及协作事件成功持久化后，OTLP Logs 响应包含 `X-Agent-Insight-Observation-Events-Accepted: 1`。滚动升级期间，收到不含此头的 HTTP 200 时，采集器保留待发事件。Claude Code 每个会话最多保存 512 条不同的补充项，超过上限时返回 HTTP 413。
 
-「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。单独安装采集器时使用个人上报 Key。勾选「同时安装常驻客户端」后，页面自动生成带一次性令牌的命令。脚本通过平台的 HTTP 或 HTTPS 地址注册设备、安装所选采集器，并启动用户服务。客户端收到已认证 WebSocket 的心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
+「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。选中普通 Agent 时，命令默认安装采集器和常驻客户端，同一平台、账号和框架配置下可以反复使用同一条命令。脚本以固定安装 Key 向平台申请一次性设备注册令牌。设备注册失败时，仍可用安装 Key 下载采集器安装脚本。采集器安装失败时，脚本继续尝试启动常驻服务。若 RAS 事件队列初始化失败，设备仍可上线接收普通任务，安装器会单独报告该项失败。Windows PowerShell 命令只安装采集器。客户端收到已认证 WebSocket 的心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
 
 普通 Agent 支持多选，LangChain / LangGraph、LlamaIndex 和 AutoGen 各自单独选择。选中 Python 方案后，页面只展示该框架的安装或 OTLP 接入步骤，再点一次可收起。
 

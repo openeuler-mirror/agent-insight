@@ -112,7 +112,7 @@ import { createAccountsController } from '../controllers/accounts';
 import { createAccessService } from '../../../../packages/core/project-auth/application/project-access';
 import { accountMockSessionPrefix, createAccountSessionMock } from '../../../../packages/core/project-auth/adapters/credentials/account-session-mock';
 import { accountLocalSessionPrefix, createPostgresAccountSessions } from '../../../../packages/core/project-auth/adapters/credentials/postgres-account-sessions';
-import { createAccountCaptureKeys } from '../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
+import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
 import { createOrganizationIdentity, createOidcIdentity } from '../../../../packages/core/project-auth/adapters/credentials/external-identity-providers';
 import { createPostgresExternalIdentity, externalAccountSessionPrefix } from '../../../../packages/core/project-auth/adapters/credentials/postgres-external-identity';
 import { createExperimentManagementController } from '../controllers/experiment-management';
@@ -319,6 +319,7 @@ const access = accountService || externalIdentity ? createAccessService({
 }) : bootstrapAccess;
 const authorize = createProjectAccess(access);
 const captureKeys = localAccount && createAccountCaptureKeys(token, projectId, localAccount.captureAccount);
+const deviceInstallKeys = localAccount && createAccountDeviceInstallKeys(token, projectId, localAccount.captureAccount);
 const authorizeCapture = async (...[req, requestedProject, requestId]: Parameters<typeof authorize>) => {
   const personal = requestedProject === projectId && await captureKeys?.verify(bearerOf(req));
   const context = await (personal ? { ...personal, requestId } : authorize(req, requestedProject, requestId));
@@ -543,7 +544,7 @@ const installDistribution = process.env.PLATFORM_INSTALL_DOWNLOAD_MOCK === '1' ?
 const installDownloadController = createClientInstallDownloadController(
   installDistribution,
   authorize, projectId,
-  captureKeys && accountOrigin ? { keys: captureKeys, origin: accountOrigin.origin,
+  captureKeys && deviceInstallKeys && accountOrigin ? { keys: captureKeys, installKeys: deviceInstallKeys, origin: accountOrigin.origin,
     installers: createPersonalInstallers(installDistribution, accountOrigin.origin),
   } : undefined,
   accountOrigin?.origin,
@@ -556,7 +557,7 @@ if (deviceControlToken && (deviceControlToken.length < 24 || deviceControlToken 
 const deviceManagement = process.env.PLATFORM_DEVICE_MANAGEMENT_MOCK === '1'
   ? createDeviceManagementMock(Date.now, deviceLifecycle.listRegistered) : createStoredDeviceConfiguration(runner, deviceLifecycle.listRegistered);
 const deviceLifecycleController = createDeviceLifecycleController(
-  deviceLifecycle, authorize, projectId, maxEvaluationBodyBytes, deviceControlToken, deviceManagement, captureKeys,
+  deviceLifecycle, authorize, projectId, maxEvaluationBodyBytes, deviceControlToken, deviceManagement, captureKeys, deviceInstallKeys,
 );
 const deviceManagementController = createDeviceManagementController(deviceManagement, authorize, projectId, maxEvaluationBodyBytes);
 const qualityInsight = process.env.EVALUATION_QUALITY_INSIGHT_MOCK === '1'
