@@ -3417,6 +3417,10 @@
             "type": "boolean",
             "description": "Whether the device has reported the start of this Harbor Trial. Absent for older clients."
           },
+          "scoringStartedAt": {
+            "type": "integer",
+            "description": "Device verifier start in Unix milliseconds, bounded by Trial start (or acknowledgement) and the server receipt time. Optional for older devices and Trials without a verifier start report."
+          },
           "timing": {
             "type": "object",
             "description": "Harbor Case timestamps in Unix milliseconds. startedAt uses the device Trial start when available, bounded by server acknowledgement and receipt times.",
@@ -3917,6 +3921,11 @@
                 "type": "string",
                 "description": "Optional Trace delivery status, independent from the official Trial result.",
                 "enum": ["queued", "missing_key", "missing_atif", "missing_trace", "conversion_failed", "upload_failed"]
+              },
+              "harborScoringStartedAt": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional verifier start in Unix milliseconds. The Harbor Case result carries this timestamp even if device progress has not arrived."
               }
             },
             "additionalProperties": true

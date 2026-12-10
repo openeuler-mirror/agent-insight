@@ -1,16 +1,14 @@
 'use client';
 
-import { requestUuid } from '@/lib/client/request-uuid';
 import { FlaskConical, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { PageContainer } from '@/components/shell/PageContainer';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createBenchmarkClient, type PreparationReference } from '@/lib/api/benchmark';
 import { createEvaluationClient, type Experiment } from '@/lib/api/evaluation';
 import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
@@ -20,10 +18,10 @@ import { ExperimentRenameButton } from './ExperimentRenameButton';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useExperimentAgentCatalog } from './useExperimentAgentCatalog';
+import { useSameConfigExperiment } from './useSameConfigExperiment';
 
 const api = createEvaluationClient();
 const management = createExperimentManagementApi();
-const benchmark = createBenchmarkClient();
 
 const heading: CSSProperties = {
   textAlign: 'left', padding: '8px 12px', fontSize: 11, fontWeight: 600,
@@ -55,8 +53,7 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
   const router = useRouter();
   const { t, localeTag } = useI18n();
   const operation = useEvaluationMutation();
-  const [preparing, setPreparing] = useState('');
-  const preparationKey = useRef<string>(undefined);
+  const sameConfig = useSameConfigExperiment(projectId, item.id, operation.run);
   const { plan, listSummary } = item;
   const id = encodeURIComponent(item.id);
   const path = '/experiments/' + id;
@@ -69,35 +66,6 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
   const evaluatorCount = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
   const active = ['running', 'queued'].includes(item.state);
   const overall = listSummary?.overallScore;
-
-  function copy() {
-    void operation.run('copy', async (signal, key) => {
-      let preparation: PreparationReference | undefined;
-      try {
-        if (plan.mode === 'benchmark') {
-          preparationKey.current ??= requestUuid();
-          let current = await benchmark.prepareReuse(projectId, item.id, preparationKey.current, signal);
-          while (current.state === 'checking' || current.state === 'preparing') {
-            setPreparing(current.message);
-            await new Promise(resolve => setTimeout(resolve, 1500));
-            signal.throwIfAborted();
-            current = await benchmark.preparation(projectId, current.taskId, signal);
-          }
-          if (current.state === 'ready') preparation = current;
-          else if (current.state !== 'skipped') {
-            preparationKey.current = undefined;
-            throw new Error([current.message, ...current.issues.map(issue => issue.code),
-              'EXPERIMENT_ENVIRONMENT_NOT_READY'].filter(Boolean).join(' · '));
-          }
-        }
-        const created = await management.copyExperiment(projectId, item.id, key, signal, preparation);
-        preparationKey.current = undefined;
-        if (!signal.aborted) router.push('/experiments/' + encodeURIComponent(created.id));
-      } finally {
-        if (!signal.aborted) setPreparing('');
-      }
-    });
-  }
 
   return <tr className="cursor-pointer transition-colors hover:bg-background-secondary" onClick={() => router.push(path)}>
     <td style={{ ...cell, fontWeight: 500 }}>
@@ -132,8 +100,10 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
     </time></td>
     <td style={{ ...cell, whiteSpace: 'nowrap' }} onClick={event => event.stopPropagation()}>
       <div className="flex items-center gap-2">
-        <button type="button" disabled={operation.busy}
-          className="text-primary hover:underline disabled:opacity-50" onClick={copy}>{t('evaluation.experimentList.sameConfiguration')}</button>
+        <button type="button" disabled={operation.busy} title={sameConfig.title}
+          className="text-primary hover:underline disabled:opacity-50" onClick={() => sameConfig.start(plan.mode === 'benchmark')}>
+          {sameConfig.label ?? t('evaluation.experimentList.sameConfiguration')}
+        </button>
         {operation.busy ? <span className="text-foreground-muted">{t('evaluation.experimentList.reuseConfiguration')}</span>
           : <Link href={'/experiments/new?reuseFrom=' + id} className="text-primary hover:underline">{t('evaluation.experimentList.reuseConfiguration')}</Link>}
         <button type="button" disabled={operation.busy} className="text-error hover:underline disabled:opacity-50" onClick={() => {
@@ -145,7 +115,7 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
           }
         }}>{t(active ? 'evaluation.experimentList.stopAndDelete' : 'common.delete')}</button>
       </div>
-      {preparing && <p role="status" className="mt-2 max-w-sm whitespace-normal text-foreground-muted">{preparing}</p>}
+      {sameConfig.notice && <p role="status" className="mt-2 max-w-sm whitespace-normal text-foreground-muted">{sameConfig.notice}</p>}
       {operation.error && <p role="alert" className="mt-2 max-w-sm whitespace-normal break-words text-error">{operation.error}</p>}
     </td>
   </tr>;

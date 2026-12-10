@@ -8,7 +8,8 @@ import { isJiuwenSpan, jiuwenDelegatedTools, jiuwenDispatchTargetPaths, jiuwenSt
 import { logTimingPolicy } from '../application/log-trace-timing';
 import { deepSeekStructureAttributes, deepSeekStructureEvents, isDeepSeekLog } from '../application/deepseek-log-trace';
 import { conversationStructureAttributes, conversationStructureEvents, isConversationLog } from '../application/conversation-log-trace';
-import { needsBenchmarkTraceCompatibility } from './harbor-benchmark-otlp';
+import { benchmarkConversationFramework, benchmarkModelSpanSql, needsBenchmarkTraceCompatibility } from './harbor-benchmark-otlp';
+import { harborModelPromptSql } from './clickhouse-browser-facts';
 
 import { traceSummaryRevision } from './trace-summary-versions';
 
@@ -182,6 +183,28 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
               if (root && !seen.has(root.spanId)) anchors.push(root);
             }
           }
+          let benchmarkUserPrompt: string | null | undefined;
+          const benchmarkRoot = !input.after
+            ? (summary?.root ? seen.get(summary.root) : [...spans, ...anchors].find(span => !span.parentSpanId)) : undefined;
+          const benchmarkFramework = benchmarkRoot && benchmarkConversationFramework(benchmarkRoot);
+          if (benchmarkRoot && benchmarkFramework) {
+            const nativePrompt = benchmarkRoot.attributes['input.value'];
+            const rootPrompt = benchmarkFramework === 'opencode' && typeof nativePrompt === 'string' && nativePrompt.trim()
+              ? nativePrompt : '';
+            const candidate = rootPrompt ? 'CAST(NULL AS Nullable(String))' : harborModelPromptSql('fields', benchmarkFramework === 'xiaoo');
+            const query = await client.execute(`WITH ${candidate} AS prompt,
+              toUInt64OrZero(JSONExtractString(span,'startTimeUnixNano')) AS start_ns
+              SELECT countIf(JSONExtractString(fields,'role')='user' OR
+                       JSONExtractString(fields,'trace_kind')='user') AS reported,
+                argMinIf(prompt, tuple(start_ns, span_id), notEmpty(JSONExtractString(span,'parentSpanId'))
+                  AND JSONExtractString(fields,'service.name')='harbor' AND JSONExtractString(fields,'agent_insight.source')='otlp'
+                  AND ${benchmarkModelSpanSql('fields')}) AS earliest
+              FROM (SELECT span_id, argMax(span_json,sequence_id) AS span, JSONExtractRaw(span,'attributes') AS fields
+                ${visible} GROUP BY span_id)
+              FORMAT JSONEachRow`, scope);
+            const { reported, earliest } = JSON.parse(query) as { reported: string | number; earliest: string | null };
+            benchmarkUserPrompt = Number(reported) ? null : rootPrompt || earliest || null;
+          }
           let jiuwenStructure: JiuwenStructure | undefined;
           if (summary?.framework === 'jiuwen' || summary?.framework === 'jiuwenswarm' ||
               spans.some(isJiuwenSpan) || anchors.some(isJiuwenSpan)) {
@@ -226,7 +249,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
               QUALIFY name IN (${eventNames}) OR start_ns=min(start_ns) OVER () OR start_ns=max(start_ns) OVER ()
               FORMAT JSONEachRow`, {...scope, logFramework: String(logFramework)}));
           }
-          return { spans, anchors, jiuwenStructure, logStructure, count: Number(summary?.count ?? spans.length), root: summary?.root,
+          return { spans, anchors, jiuwenStructure, logStructure, benchmarkUserPrompt, count: Number(summary?.count ?? spans.length), root: summary?.root,
             tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
             latencyMs: summary && logTimingPolicy(summary.framework, summary.source_kind) ? summary.latency_ms : undefined,
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };

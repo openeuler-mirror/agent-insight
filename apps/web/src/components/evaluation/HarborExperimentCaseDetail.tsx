@@ -7,7 +7,7 @@ import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import type { BenchmarkCaseResult } from '@/lib/api/benchmark';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
-import { harborCaseCanRerun, harborCaseFailed, harborMetrics, harborVerifierArchive, isHarborTrajectoryScore } from '@/lib/harbor-report';
+import { harborCaseCanRerun, harborCaseFailed, harborCaseProgressLabel, harborMetrics, harborVerifierArchive, isHarborTrajectoryScore } from '@/lib/harbor-report';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import { BenchmarkArtifactItem, stateNames, verdictNames } from './BenchmarkResultView';
@@ -31,7 +31,9 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
   const verdicts = verdictNames(t);
   const metrics = item.runStatus === 'evaluated' ? harborMetrics(item, localeTag, { ...verdicts, yes: t('evaluation.datasetParity.yes'), no: t('evaluation.datasetParity.no') }) : [];
   const verdict = item.outcome;
-  const label = item.runStatus === 'evaluated' && verdict && verdict !== 'unknown' ? verdicts[verdict] : stateNames(t)[item.runStatus];
+  const progress = harborCaseProgressLabel(item);
+  const label = item.runStatus === 'evaluated' && verdict && verdict !== 'unknown' ? verdicts[verdict] :
+    progress ? t(progress) : stateNames(t)[item.runStatus];
   const tone = item.runStatus !== 'evaluated' ? (harborCaseFailed(item.runStatus) ? 'bg-error-subtle text-error' : 'bg-background-secondary text-foreground-muted') :
     verdict === 'pass' ? 'bg-success-subtle text-success' :
     verdict === 'fail' ? 'bg-error-subtle text-error' : verdict === 'warn' ? 'bg-warning-subtle text-warning' : 'bg-background-secondary text-foreground-muted';

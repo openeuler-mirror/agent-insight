@@ -27,6 +27,8 @@ import type { WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { experimentScoreValues } from '@/lib/experiment-score';
 import { benchmarkAgentDisplayName, isEnterpriseExperimentTarget } from '@/lib/experiment-agent-choices';
 import { useExperimentAgentCatalog } from './useExperimentAgentCatalog';
+import { useEvaluationMutation } from './useEvaluationMutation';
+import { useSameConfigExperiment } from './useSameConfigExperiment';
 
 const api = createEvaluationClient();
 const stateLabel = (t: Translate): Record<Experiment['state'], string> => ({
@@ -201,13 +203,19 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const benchmarkPlan = experiment?.plan.mode === 'benchmark' ? experiment.plan : undefined;
   const agentCatalog = useExperimentAgentCatalog(projectId, !!benchmarkPlan && isEnterpriseExperimentTarget(benchmarkPlan));
   const title = experiment?.name ?? t('evaluation.experimentAnalytics.title');
+  const copyOperation = useEvaluationMutation();
+  const sameConfig = useSameConfigExperiment(projectId, id, copyOperation.run);
+  const repeat = experiment && <Button type="button" size="sm" variant="outline" disabled={copyOperation.busy}
+    title={sameConfig.title} onClick={() => sameConfig.start(Boolean(benchmarkPlan))}>
+    {sameConfig.label ?? t('evaluation.experimentList.sameConfiguration')}
+  </Button>;
   const rename = experiment && <ExperimentRenameButton experimentId={id} projectId={projectId} name={experiment.name} showLabel
       onRenamed={name => {
         setReport(previous => previous && ({ ...previous, experiment: { ...previous.experiment, name } }));
         setRefresh(value => value + 1);
       }} />;
   function layout(content: ReactNode) {
-    if (!embedded) return <><WorkspaceTopBar title={title} actions={rename} />
+    if (!embedded) return <><WorkspaceTopBar title={title} actions={<>{repeat}{rename}</>} />
       <PageContainer className={report && experiment ? '!pt-2' : undefined}>{back}{content}</PageContainer></>;
     return <section ref={embeddedReport} data-workbench-experiment-result className="min-w-0">
       <div hidden={Boolean(caseId)}>
@@ -305,6 +313,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   </div>;
   return layout(<>
       {!embedded && <PendingExperimentCancellations projectId={projectId} revision={refresh} />}
+      {!embedded && sameConfig.notice && <p role="status" className="mb-3 text-sm text-foreground-muted">{sameConfig.notice}</p>}
+      {!embedded && copyOperation.error && <p role="alert" className="mb-3 break-words text-sm text-error">{copyOperation.error}</p>}
       {readError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 break-words text-sm text-error">{readError}{refreshButton}</div>}
       {actionError && <p role="alert" className="mb-3 break-words text-sm text-error">{actionError}</p>}
       {embedded && plan.mode !== 'benchmark' && <div className="mb-3.5">{summary()}</div>}

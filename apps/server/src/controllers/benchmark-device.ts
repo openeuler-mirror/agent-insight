@@ -37,7 +37,22 @@ function parseHarborProgress(input: unknown): HarborJobProgress | undefined {
       startedAtByRunId[id] = time;
     }
   }
-  return { kind: 'harbor-job', completedTrials, ...(startedRunIds && { startedRunIds }), ...(startedAtByRunId && { startedAtByRunId }) };
+  const scoring = 'scoringStartedAtByRunId' in input ? input.scoringStartedAtByRunId : undefined;
+  let scoringStartedAtByRunId: Record<string, number> | undefined;
+  if (scoring !== undefined) {
+    if (!scoring || typeof scoring !== 'object' || Array.isArray(scoring) || Object.keys(scoring).length > 2000) {
+      throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial scoring start times.');
+    }
+    scoringStartedAtByRunId = Object.create(null) as Record<string, number>;
+    for (const [id, time] of Object.entries(scoring)) {
+      if (typeof time !== 'number' || !Number.isSafeInteger(time) || time <= 0) {
+        throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial scoring start time.');
+      }
+      scoringStartedAtByRunId[benchmarkString(id, 'runId')] = time;
+    }
+  }
+  return { kind: 'harbor-job', completedTrials, ...(startedRunIds && { startedRunIds }),
+    ...(startedAtByRunId && { startedAtByRunId }), ...(scoringStartedAtByRunId && { scoringStartedAtByRunId }) };
 }
 
 function parseHarborCaseResult(input: unknown): HarborCaseResult<BenchmarkExecutionCompletion> | undefined {

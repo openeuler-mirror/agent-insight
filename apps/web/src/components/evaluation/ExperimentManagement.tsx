@@ -1,12 +1,10 @@
 'use client';
 
-import { requestUuid } from '@/lib/client/request-uuid';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createBenchmarkClient, type PreparationReference } from '@/lib/api/benchmark';
 import type { Experiment } from '@/lib/api/evaluation';
 import {
   createExperimentManagementApi, type CommentScope, type ExperimentComment,
@@ -17,30 +15,15 @@ import { isNativeWorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { canAppendExperimentCases } from '@/lib/experiment-append-cases';
 import { AddExperimentCasesDialog } from './AddExperimentCasesDialog';
 import { useEvaluationMutation } from './useEvaluationMutation';
+import { useSameConfigExperiment } from './useSameConfigExperiment';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 
 const api = createExperimentManagementApi();
-const benchmark = createBenchmarkClient();
 const textClass = 'w-full rounded-md border border-border bg-background p-2 text-sm';
 const panelClass = 'space-y-3 rounded-md border border-border p-4 text-sm';
 const caseStateLabel = (t: Translate) => ({ queued: t('evaluation.experimentManagement.queued'), running: t('evaluation.experimentManagement.running'), completed: t('evaluation.experimentManagement.completed'), failed: t('evaluation.experimentManagement.failed'), cancelled: t('evaluation.experimentManagement.canceled') });
 
-
-async function waitForEnvironment(signal: AbortSignal) {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const abort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', abort);
-      resolve();
-    }, 1500);
-    signal.addEventListener('abort', abort, { once: true });
-  });
-}
 
 const commentBox = {
   width: '100%', minHeight: 56, padding: '7px 9px', fontSize: 12, lineHeight: 1.6,
@@ -144,7 +127,7 @@ export function ExperimentManagement({ projectId, id, experiment, onChanged, tab
   const { t } = useI18n();
   const router = useRouter();
   const operation = useEvaluationMutation();
-  const reuseRequest = useRef<string>(undefined);
+  const sameConfig = useSameConfigExperiment(projectId, id, operation.run);
   const [open, setOpen] = useState(false);
   const [appendOpen, setAppendOpen] = useState(false);
   const [data, setData] = useState<ManagementData>();
@@ -193,30 +176,12 @@ export function ExperimentManagement({ projectId, id, experiment, onChanged, tab
           {t('evaluation.experimentManagement.viewAndManageExperimentCases')}
         </Button>}
         {experiment && <>
-          <Button type="button" variant="outline" size="sm" disabled={operation.busy} onClick={() => {
-            if (window.confirm(t('evaluation.experimentManagement.startANewRunWithThis'))) void operation.run('copy', async (signal, key) => {
-              let environment: PreparationReference | undefined;
-              const nativeExperiment = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id);
-              if (!nativeExperiment && !workbenchRuntime && experiment.plan.mode !== 'score_only') {
-                reuseRequest.current ??= requestUuid();
-                let task = await benchmark.prepareReuse(projectId, id, reuseRequest.current, signal);
-                while (task.state === 'checking' || task.state === 'preparing') {
-                  setNotice(task.message);
-                  await waitForEnvironment(signal);
-                  task = await benchmark.preparation(projectId, task.taskId, signal);
-                }
-                if (task.state === 'ready') environment = task;
-                else if (task.state !== 'skipped') {
-                  reuseRequest.current = undefined;
-                  throw new Error([task.message, ...task.issues.map(issue => issue.code),
-                    'EXPERIMENT_ENVIRONMENT_NOT_READY'].filter(Boolean).join(' · '));
-                }
-              }
-              const created = await api.copyExperiment(projectId, id, key, signal, environment);
-              reuseRequest.current = undefined;
-              if (!signal.aborted) router.push('/experiments/' + encodeURIComponent(created.id));
-            });
-          }}>{t('evaluation.experimentManagement.repeatWithSameConfiguration')}</Button>
+          <Button type="button" variant="outline" size="sm" disabled={operation.busy} title={sameConfig.title} onClick={() => {
+            if (!window.confirm(t('evaluation.experimentManagement.startANewRunWithThis'))) return;
+            setNotice('');
+            const nativeExperiment = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id);
+            sameConfig.start(!nativeExperiment && !workbenchRuntime && experiment.plan.mode !== 'score_only');
+          }}>{sameConfig.label ?? t('evaluation.experimentManagement.repeatWithSameConfiguration')}</Button>
           {!workbenchRuntime && <>
           {!tableIncludesCases && canAppendExperimentCases(experiment) && <Button type="button" variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setAppendOpen(true)}>{t('evaluation.experimentManagement.addTraceCases')}</Button>}
           {experiment.plan.dataset && <Button type="button" variant="outline" size="sm" disabled={operation.busy || experiment.state === 'running' || experiment.state === 'queued'}
@@ -237,6 +202,7 @@ export function ExperimentManagement({ projectId, id, experiment, onChanged, tab
         </>}
 
       </div>
+      {sameConfig.notice && <p role="status">{sameConfig.notice}</p>}
       {notice && <p role="status">{notice}</p>}
       {operation.error && <p className="text-error" role="alert">{operation.error}</p>}
       {open && <>

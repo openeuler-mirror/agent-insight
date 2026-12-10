@@ -49,6 +49,14 @@ function trace(row: NativeBenchmarkCase, value?: string) {
   row.result.execution.traceId = value;
 }
 
+export function recordHarborScoringStart(row: NativeBenchmarkCase, reported: unknown, receivedAt: number) {
+  if (row.result.scoringStartedAt !== undefined || typeof reported !== 'number' ||
+      !Number.isSafeInteger(reported) || reported <= 0) return;
+  const timing = row.result.timing;
+  const start = timing?.startedAt ?? row.deviceDelivery?.acknowledgedAt ?? receivedAt;
+  row.result.scoringStartedAt = Math.min(receivedAt, timing?.finishedAt ?? receivedAt, Math.max(start, reported));
+}
+
 function filesOf(row: NativeBenchmarkCase, kind: BenchmarkCallbackKind) {
   return kind === 'execution' ? row.executionArtifacts : row.evaluationArtifacts;
 }
@@ -179,12 +187,15 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
 
   async function recordExecution(locator: BenchmarkCaseLocator, input: BenchmarkExecutionCompletion, attempt?: number, harborAnchorId?: string) {
     const record = await records.getExperiment(locator.context, locator.experimentId);
-    const { harborTraceStatus, harborTrialStartedAt, ...runFacts } = input.runFacts;
+    const { harborTraceStatus, harborTrialStartedAt, harborScoringStartedAt, ...runFacts } = input.runFacts;
     const hash = benchmarkFingerprint(harborAnchorId ? { ...input, runFacts } : input);
     return records.changeCase(locator, (row, at) => {
       executionFence(row, callbackAttempt(row, attempt, harborAnchorId, Boolean(row.executionReceipt)));
       if (row.executionReceipt) {
         if (row.executionReceipt.hash !== hash) throw conflict();
+        if (harborAnchorId && !row.superseded && row.result.runStatus !== 'cancelled') {
+          recordHarborScoringStart(row, harborScoringStartedAt, at);
+        }
         const evaluationRunId = row.executionReceipt.evaluationRunId ?? row.result.evaluation?.evaluationId;
         return { accepted: true as const, status: row.executionReceipt.status,
           ...(evaluationRunId && { evaluationRunId }) };
@@ -214,9 +225,11 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         const timing = row.result.timing ??= { startedAt: row.deviceDelivery?.acknowledgedAt ?? at, stageStartedAt: at };
         if (!row.result.trialStarted && typeof harborTrialStartedAt === 'number' &&
             Number.isSafeInteger(harborTrialStartedAt) && harborTrialStartedAt > 0) {
-          timing.startedAt = Math.min(at, Math.max(row.deviceDelivery?.acknowledgedAt ?? 0, harborTrialStartedAt));
+          timing.startedAt = Math.min(at, row.result.scoringStartedAt ?? at,
+            Math.max(row.deviceDelivery?.acknowledgedAt ?? 0, harborTrialStartedAt));
           row.result.trialStarted = true;
         }
+        recordHarborScoringStart(row, harborScoringStartedAt, at);
         timing.stageStartedAt = at;
         if (status !== 'submitted') timing.finishedAt = at;
       }

@@ -6,17 +6,23 @@ const subjectKind = 'openjiuwen.execution.subject.kind';
 const subjectParent = 'openjiuwen.execution.subject.parent_id';
 const subjectSession = 'openjiuwen.execution.subject.session_id';
 const recordKind = 'openjiuwen.trajectory.record.kind';
+const subjectDisplayName = 'openjiuwen.execution.subject.display_name';
 const runtimeAgent = 'gen_ai.agent.id';
 const agentName = 'gen_ai.agent.name';
 const operation = 'gen_ai.operation.name';
 const toolName = 'gen_ai.tool.name';
 export const jiuwenToolResult = 'gen_ai.tool.call.result';
 const framework = 'agent_insight.framework';
+const jiuwenFrameworkKeys = [framework, 'agent.framework', 'agent.insight.framework', 'service.name'];
+const jiuwenFrameworks = ['jiuwen', 'jiuwenswarm', 'openjiuwen'];
 const roles = new Set(['team_leader', 'team_member', 'subagent']);
 const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
 const trajectoryOperations: Readonly<Record<string, string>> = {
   agent: 'invoke_agent', inference: 'chat', tool: 'execute_tool',
 };
+const processSessionPrefix = 'process_cli_';
+const processAgentStep = '^agent[.].+([.]invoke|[.]task_iteration[.][0-9]+)$';
+const processAgentStepName = new RegExp(processAgentStep);
 export const jiuwenDelegatedTools = ['task', 'task_tool', 'spawn_teammate', 'spawn_agent', 'subagent_spawn', 'delegate_task'];
 export const jiuwenDispatchTargetPaths = [[], ['data'], ['result'], ['output']].flatMap(prefix =>
   ['subagent_id', 'subagentId', 'agent_id', 'agentId', 'session_id', 'sessionId', 'subagent_session_id', 'subagentSessionId']
@@ -36,10 +42,26 @@ function text(fields: SpanFields, key: string) {
 }
 
 export function isJiuwenSpan(span: ObservationSpan) {
-  return [framework, 'agent.framework', 'agent.insight.framework', 'service.name'].some(key => {
-    const name = text(span.attributes, key)?.toLowerCase();
-    return name === 'jiuwen' || name === 'jiuwenswarm' || name === 'openjiuwen';
-  });
+  return jiuwenFrameworkKeys.some(key => jiuwenFrameworks.includes(text(span.attributes, key)?.toLowerCase() ?? ''));
+}
+
+function isJiuwenProcessMain(fields: SpanFields) {
+  return fields[subjectKind] === 'main_agent' && text(fields, subjectSession)?.startsWith(processSessionPrefix);
+}
+
+export function jiuwenProcessAgentStepSql(fields: string, name: string, parent: string) {
+  const frameworks = jiuwenFrameworkKeys.map(key => `lowerUTF8(JSONExtractString(${fields}, '${key}'))`).join(',');
+  return `(notEmpty(${parent}) AND JSONExtractString(${fields}, '${subjectKind}')='main_agent'
+    AND startsWith(JSONExtractString(${fields}, '${subjectSession}'), '${processSessionPrefix}')
+    AND JSONExtractString(${fields}, '${recordKind}')='agent' AND match(${name}, '${processAgentStep}')
+    AND hasAny([${frameworks}], [${jiuwenFrameworks.map(value => `'${value}'`).join(',')}]))`;
+}
+
+export function presentJiuwenProcessRoot(span: ObservationSpan): ObservationSpan {
+  const fields = span.attributes;
+  if (span.parentSpanId || fields[recordKind] !== 'turn' || !isJiuwenSpan(span) || !isJiuwenProcessMain(fields)) return span;
+  const label = text(fields, agentName) ?? text(fields, subjectDisplayName) ?? 'main_agent';
+  return { ...span, attributes: { ...fields, 'agent.name': label } };
 }
 
 function userInput(raw: string | undefined) {
@@ -79,7 +101,8 @@ export function normalizeJiuwenTrajectorySpan(span: ObservationSpan): Observatio
   const fields = span.attributes;
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;
-  if (kind === 'step' || kind === 'reasoning' || kind === 'event' || (kind === 'turn' && span.parentSpanId)) {
+  const processStep = kind === 'agent' && span.parentSpanId && isJiuwenProcessMain(fields) && processAgentStepName.test(span.name);
+  if (kind === 'step' || kind === 'reasoning' || kind === 'event' || (kind === 'turn' && span.parentSpanId) || processStep) {
     if (fields.kind === 'chain' && fields[operation] == null) return span;
     const attributes: Record<string, ObservationValue> = { ...fields, kind: 'chain' };
     delete attributes[operation];

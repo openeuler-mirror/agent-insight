@@ -43,6 +43,7 @@ export interface ObservationOperations {
     after?: { start: string; id: string }; focus?: string;
   }, {
     spans: ObservationSpan[]; anchors: ObservationSpan[]; jiuwenStructure?: JiuwenStructure; logStructure?: ObservationSpan[];
+    benchmarkUserPrompt?: string | null;
     count: number; root?: string; tokens?: number; status?: TraceStatus; name?: string; timestamp?: string; latencyMs?: number | null;
   }>;
   'observation.related-log-traces': StorageOperation<'analytical-query', 'workspace', {

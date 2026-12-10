@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -50,7 +50,15 @@ test('detects Docker and a Harbor bootstrap, then prepares and reuses the pinned
   await writeFile(join(root, 'docker'), script(`
     const fs = require('node:fs');
     if (fs.existsSync(__filename + '.down') || process.argv[2] !== 'info') process.exit(1);
-    console.log('27.5.1');
+    if (fs.existsSync(__filename + '.observe')) {
+      fs.writeFileSync(__filename + '.started', '');
+      const timer = setInterval(() => {
+        if (fs.existsSync(__filename + '.validated')) {
+          clearInterval(timer);
+          console.log('27.5.1');
+        }
+      }, 10);
+    } else console.log('27.5.1');
   `), { mode: 0o700 });
   const installs = join(root, 'installs');
   const executable = script("if (process.env.LITELLM_LOCAL_MODEL_COST_MAP !== 'True') process.exit(1); console.log('0.27.0');");
@@ -73,7 +81,16 @@ test('detects Docker and a Harbor bootstrap, then prepares and reuses the pinned
   assert.ok(prepare);
   await assert.rejects(readFile(installs), { code: 'ENOENT' });
   const signal = AbortSignal.timeout(10_000);
-  const [installed, concurrent] = await Promise.all([prepare(signal), prepare(signal)]);
+  await assert.rejects(prepare(signal, async () => { throw new Error('invalid selection'); }), /invalid selection/);
+  await assert.rejects(readFile(installs), { code: 'ENOENT' });
+  await writeFile(join(root, 'docker.observe'), '');
+  const [installed, concurrent] = await Promise.all([
+    prepare(signal, async () => {
+      while (!await access(join(root, 'docker.started')).then(() => true, () => false)) await delay(10, undefined, { signal });
+      await writeFile(join(root, 'docker.validated'), '');
+    }),
+    prepare(signal),
+  ]);
   assert.deepEqual(concurrent, installed);
   assert.equal(await readFile(installs, 'utf8'), 'install\n');
   const reused = await detectHarborRuntime(directory, legacy);
