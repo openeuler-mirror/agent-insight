@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 function toMsTimestamp(v) {
@@ -225,6 +226,8 @@ function createStateBuilder() {
           request_id: payload.request_id,
           ...(payload.transport_request_id ? { transport_request_id: payload.transport_request_id } : {}),
           ...(payload.started_at ? { started_at: payload.started_at } : {}),
+          ...(payload.completed_at ? { completed_at: payload.completed_at } : {}),
+          ...(payload.state ? { state: payload.state } : {}),
           ...(payload.status_code ? { status_code: payload.status_code } : {}),
           ...(payload.error_type ? { error_type: payload.error_type } : {}),
           ...(payload.call_id ? { call_id: payload.call_id } : {}),
@@ -606,7 +609,8 @@ function buildMessagesForSession(state, sid) {
       m.trace_kind = "llm"
       m.inference_request_id = [...inference.requestIds][0]
       m.inference_session_id = sid
-      m.inference_attempts = [...inference.attempts.values()]
+      m.inference_attempts = [...inference.attempts.values()].sort((a, b) =>
+        (toMsTimestamp(a.started_at) || 0) - (toMsTimestamp(b.started_at) || 0) || String(a.call_id).localeCompare(String(b.call_id)))
       const callIds = [...new Set(m.inference_attempts.map(attempt => attempt.call_id).filter(Boolean))]
       if (callIds.length) m.inference_call_ids = callIds
       const upstreamIds = [...new Map(m.inference_attempts
@@ -629,6 +633,76 @@ function buildMessagesForSession(state, sid) {
   return messages
 }
 
+function inferenceText(value) {
+  return typeof value === 'string' && value.length <= 512 && value && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined
+}
+
+const inferenceHash = value => createHash('sha256').update(value).digest('hex')
+const inferenceIdentity = (sid, mid) => 'oc_' + inferenceHash(JSON.stringify([sid, mid])).slice(0, 32)
+
+function applyInferenceGatewayRecords(state, directory) {
+  const transportProofs = new Map()
+  const provenMessages = new Set()
+  for (const [key, inference] of state.inferenceByMessage) {
+    const [sid, mid] = JSON.parse(key)
+    const info = state.msgInfo.get(mid)
+    const expected = inferenceIdentity(sid, mid)
+    if (info?.role !== 'assistant' || info.sessionID !== sid || inference.requestIds.size !== 1 || !inference.requestIds.has(expected)) continue
+    for (const attempt of inference.attempts.values()) {
+      if (attempt.call_id) provenMessages.add(JSON.stringify([sid, attempt.call_id]))
+      if (!attempt.transport_request_id || !attempt.attempt_id || attempt.request_id !== expected) continue
+      const proofKey = JSON.stringify([sid, attempt.transport_request_id, attempt.attempt_id])
+      const owners = transportProofs.get(proofKey) || new Set()
+      owners.add(mid)
+      transportProofs.set(proofKey, owners)
+    }
+  }
+  state.inferenceUnassigned = new Map()
+  for (const sid of state.sessions.keys()) {
+    const folder = path.join(directory, inferenceHash(sid))
+    let files
+    try { files = fs.readdirSync(folder, { withFileTypes: true }) } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+      continue
+    }
+    for (const file of files) {
+      if (!file.isFile() || !/^[a-f0-9-]{36}\.json$/i.test(file.name)) continue
+      let call
+      try { call = JSON.parse(fs.readFileSync(path.join(folder, file.name), 'utf8')) } catch { continue }
+      if (call?.agent !== 'opencode' || call.session_id !== sid || toMsTimestamp(call.started_at) === null ||
+        file.name !== call.call_id + '.json' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(call.call_id)) continue
+      const attemptId = inferenceText(call.attempt_id)
+      const transportRequestId = inferenceText(call.request_id)
+      const owners = !call.message_id && transportProofs.get(JSON.stringify([sid, transportRequestId, attemptId]))
+      const lateMessageId = owners?.size === 1 ? [...owners][0] : undefined
+      const mid = inferenceText(call.message_id) || lateMessageId
+      const info = state.msgInfo.get(mid)
+      const expected = inferenceIdentity(sid, mid)
+      const upstreamRequestId = inferenceText(call.upstream_request_id)
+      const metadata = {
+        call_id: call.call_id, started_at: call.started_at, completed_at: toMsTimestamp(call.completed_at) === null ? undefined : call.completed_at,
+        status_code: Number.isInteger(call.status_code) ? call.status_code : undefined,
+        state: inferenceText(call.state), error_type: inferenceText(call.error_type),
+        ...(upstreamRequestId && { upstream_request_id: upstreamRequestId, upstream_request_id_source: 'model-response-header' }),
+      }
+      if (info?.role === 'assistant' && info.sessionID === sid && attemptId && (transportRequestId === expected || lateMessageId)) {
+        const key = JSON.stringify([sid, mid])
+        const current = state.inferenceByMessage.get(key) || { requestIds: new Set(), attempts: new Map() }
+        current.requestIds.add(expected)
+        const previous = current.attempts.get(attemptId)
+        const attemptKey = previous?.call_id && previous.call_id !== call.call_id ? attemptId + ':' + call.call_id : attemptId
+        current.attempts.set(attemptKey, { ...current.attempts.get(attemptKey), ...metadata,
+          request_id: expected, ...(lateMessageId && { transport_request_id: transportRequestId }), attempt_id: attemptId })
+        state.inferenceByMessage.set(key, current)
+      } else if (!provenMessages.has(JSON.stringify([sid, call.call_id]))) {
+        const unassigned = state.inferenceUnassigned.get(sid) || []
+        unassigned.push({ ...metadata, request_id: transportRequestId, attempt_id: attemptId, reason: 'missing_message_anchor' })
+        state.inferenceUnassigned.set(sid, unassigned)
+      }
+    }
+  }
+}
+
 function mergeGraph(state, rootSid) {
   const { children, sessionAgent, sysPrompts } = state
   const merged = []
@@ -639,8 +713,9 @@ function mergeGraph(state, rootSid) {
     if (!sid || seen.has(sid)) continue
     seen.add(sid)
     const unassigned = state.inferenceUnassigned?.get(sid)
-    if (unassigned?.length) merged.push({ role: 'system', content: '', inference_session_id: sid,
-      inference_unassigned_calls: unassigned, ...(sid !== rootSid ? { subagent_session_id: sid } : {}) })
+    for (const call of unassigned || []) merged.push({ role: 'system', content: '', inference_session_id: sid,
+      timeInfo: { created: toMsTimestamp(call.started_at) }, inference_unassigned_calls: [call],
+      ...(sid !== rootSid && { subagent_session_id: sid }) })
 
     const sysEntries = sysPrompts.get(sid)?.captures ?? []
     const sysMessages = sysEntries.map(entry => ({
@@ -673,4 +748,5 @@ function mergeGraph(state, rootSid) {
   return merged
 }
 
-export { createStateBuilder, mergeGraph, listJsonlFiles, extractTaskChildSessionId };
+export {
+  applyInferenceGatewayRecords, createStateBuilder, mergeGraph, listJsonlFiles, extractTaskChildSessionId };

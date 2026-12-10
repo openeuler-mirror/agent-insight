@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { mergeQoderHooks } from '../../../../../extensions/observation/agent-runtimes/qoder/qoder_setup.mjs';
 import { replayCollectorTrace } from '../../../../support/observation-collector';
 
 const projectPath = '/v1/projects/test-qoder/observation/otlp/v1/traces';
@@ -63,10 +64,12 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   await Promise.all([once(legacyWatch, 'spawn'), once(unrelated, 'spawn')]);
   writeFileSync(join(legacySpool, 'uploader.lock'), JSON.stringify({ pid: legacyWatch.pid }));
   writeFileSync(join(reusedPidSpool, 'uploader.lock'), JSON.stringify({ pid: unrelated.pid }));
-  mkdirSync(join(home, '.qoder-cn'));
-  const settingsFile = join(home, '.qoder-cn', 'settings.json');
+  const qoderConfig = join(home, 'custom Qoder config');
+  mkdirSync(qoderConfig);
+  const settingsFile = join(qoderConfig, 'settings.json');
   const oldHook = { name: 'agent-insight-qoder', type: 'command', command: 'node /old/qoder_trace_collector.mjs' };
-  writeFileSync(settingsFile, JSON.stringify({ hooks: {
+  const providers = { custom: { baseUrl: 'https://model.example.test/v1', type: 'openai' } };
+  writeFileSync(settingsFile, JSON.stringify({ providers, hooks: {
     SessionStart: [{ hooks: [{ name: 'user-hook' }, oldHook] }],
     StopFailure: [{ hooks: [oldHook] }],
   } }));
@@ -99,7 +102,7 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   const origin = `http://[::ffff:7f00:1]:${address.port}`;
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, AGENT_INSIGHT_HOME: insight, AGENT_INSIGHT_PLATFORM_URL: origin,
     AGENT_INSIGHT_API_KEY: 'qoder-fixture', AGENT_INSIGHT_CAPTURE_TOKEN: 'qoder-fixture',
-    AGENT_INSIGHT_OTLP_TRACES_URL: origin + projectPath };
+    AGENT_INSIGHT_OTLP_TRACES_URL: origin + projectPath, QODERCN_CONFIG_DIR: qoderConfig };
   delete env.AGENT_INSIGHT_DATA_DIR;
   execFileSync(process.execPath, [resolve('deploy/collectors/build-qoder.mjs'), distribution], {
     env: { ...process.env, JETBRAINS_HOME: '' }, timeout: 20_000,
@@ -123,10 +126,19 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   assert.equal(packaged.name, 'agent-insight-qoder-desktop');
   assert.equal(packaged.main, './extension.js');
   assert.deepEqual(manifest.installers.map(row => [row.platform, row.variant, row.frameworks]), [
-    ['linux', 'standard', ['qoder']], ['macos', 'standard', ['qoder']],
+    ['linux', 'standard', ['qoder']], ['macos', 'standard', ['qoder']], ['windows', 'standard', ['qoder']],
   ]);
   const installer = join(distribution, manifest.installers[0].path);
-  assert.match(readFileSync(installer, 'utf8'), /Apache License/);
+  const unixInstaller = readFileSync(installer, 'utf8');
+  assert.match(unixInstaller, /Apache License/);
+  assert.equal(manifest.installers[2].path, 'qoder-cn-cli-setup.ps1');
+  const windowsInstaller = readFileSync(join(distribution, manifest.installers[2].path), 'utf8');
+  assert.match(windowsInstaller, /Apache License/);
+  assert.match(windowsInstaller, /Get-Command node -CommandType Application/);
+  assert.match(windowsInstaller, /exit \$LASTEXITCODE/);
+  const sharedSetup = unixInstaller.split("<<'AGENT_INSIGHT_QODER_INSTALL'\n")[1]?.split('\nAGENT_INSIGHT_QODER_INSTALL')[0];
+  assert.ok(sharedSetup);
+  assert.ok(windowsInstaller.includes("@'\n" + sharedSetup + "\n'@"));
   assert.match(execFileSync('bash', [installer], { env, encoding: 'utf8' }), /Qoder CN CLI/);
   assert.equal(readFileSync(legacyConfig, 'utf8'), legacy);
   const config = readFileSync(join(insight, 'qoder-cli.config'), 'utf8');
@@ -142,6 +154,7 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   execFileSync('bash', [installer], { env });
   await waitForWatcher(spool, firstWatch);
   const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+  assert.deepEqual(settings.providers, providers);
   assert.equal(settings.hooks.SessionStart.length, 2);
   assert.equal(settings.hooks.SessionStart[0].hooks[0].name, 'user-hook');
   assert.equal(settings.hooks.StopFailure, undefined);
@@ -174,7 +187,20 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   assert.equal(root.attributes.input, 'Inspect the fixture');
   assert(spans.every(row => row.traceId === root.traceId));
   assert.equal(tool.parentSpanId, root.spanId);
-  assert(existsSync(join(home, '.qoder-cn/settings.json')));
+  assert.equal(existsSync(join(home, '.qoder-cn/settings.json')), false);
+});
+
+test('Windows Qoder CN CLI hooks pass paths with spaces as native arguments', () => {
+  const node = 'C:\\Program Files\\nodejs\\node.exe';
+  const collector = 'C:\\Users\\Example User\\.agent-insight\\qoder_trace_collector.mjs';
+  const settings = mergeQoderHooks({}, { nodePath: node, collectorPath: collector, platform: 'win32', isolatedCapture: true });
+  const hook = settings.hooks.SessionStart[0].hooks[0];
+  assert.equal(hook.command, node);
+  assert.deepEqual(hook.args, ['--no-warnings', collector]);
+  const shared = mergeQoderHooks({}, { nodePath: node, collectorPath: 'C:\\Users\\Example\\collector.mjs',
+    platform: 'win32', isolatedCapture: true }).hooks.SessionStart[0].hooks[0];
+  assert.equal(shared.command, 'node --no-warnings C:/Users/Example/collector.mjs');
+  assert.equal(shared.args, undefined);
 });
 
 test('Qoder JetBrains compiles against the selected IDE and publishes a complete plugin ZIP',

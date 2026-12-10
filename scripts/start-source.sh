@@ -49,6 +49,7 @@ export OBS_ARTIFACT_DIRECTORY="$artifacts"
 export OBS_LOG_DIRECTORY="$logs"
 export OBS_PORT="$api_port"
 export AGENT_INSIGHT_API_URL="http://127.0.0.1:$api_port"
+export AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN=$(read_env AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN)
 export PLATFORM_LOCAL_ACCOUNT_ORIGIN=${public_origin:-http://127.0.0.1:$web_port}
 
 api_pid=''

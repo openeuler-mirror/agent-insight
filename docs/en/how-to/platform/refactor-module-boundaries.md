@@ -191,11 +191,21 @@ On Linux, xiaoO 0.1.0 provides collection through Hooks. Download `xiaoo-collect
 
 xiaoO one-click setup on Linux requires Python 3.11 or later. It registers the Hooks and stores the endpoint and personal key. Reinstalling replaces recognized earlier Agent Insight collector registrations and preserves existing files and other plugins. The Trace endpoint supports HTTP and HTTPS. Restart xiaoO after setup. The release builder also publishes `xiaoo-collector.py` for manual setup.
 
-Qoder CN CLI one-click setup on Linux and macOS merges the collector into existing Hooks. Qoder Desktop and JetBrains use their own plugin packages.
+Qoder CN CLI one-click setup on Linux, macOS, and Windows merges the collector into existing Hooks. Qoder Desktop and JetBrains use their own plugin packages.
 
 Download `agent-insight-qoder.vsix` from the install page and use **Install from VSIX** in Qoder Desktop. Run **Agent Insight: Configure Qoder Desktop Collector**, enter the full project OTLP Trace URL as Host, enter the project capture credential, and restart Qoder. The extension merges `~/.qoder/settings.json` or `~/.qoder-cn/settings.json` for the desktop distribution. Tool and session events then reach the platform directly over OTLP Trace.
 
 The unified release build generates the Qoder Desktop VSIX. To publish the JetBrains plugin, set `JETBRAINS_HOME` to an IDE installation with JBR and the IDE libraries. The install page then provides `agent-insight-qoder-jetbrains.zip`.
+
+### Enable the client model gateway
+
+Installing the OpenCode or Qoder CN CLI collector prepares the gateway. The Agent uses its configured provider until you explicitly enable forwarding. From the Agent project, run `sh ~/.agent-insight/model-proxy.sh opencode` on Linux, or `& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" opencode` in Windows PowerShell 5.1 or 7. Use `qoder` for Qoder CN CLI or `opencode,qoder` for both. If you set `AGENT_INSIGHT_HOME`, run the launcher from that directory. If Qoder CN CLI uses a custom configuration directory, pass the same `--config-dir`.
+
+The launcher checks the local gateway, backs up the configuration, and updates supported HTTP endpoints. The gateway listens on loopback and forwards to the original provider with the Agent's existing model authentication. OpenCode can start its enabled gateway as needed. After restarting the machine, run the launcher before using Qoder CN CLI. Reinstalling the collector prepares the gateway release and preserves the current model configuration and running gateway.
+
+Every forwarded attempt has its own `X-Request-Id`. The provider's response request ID, when available, is tracked separately. Both IDs can be copied from Trace details. Calls without a verified model span appear at the Trace level. Set the Web runtime's `AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN` to the analysis service's HTTP(S) scheme, host, and port to enable links to `/model-performance?GlobalTrackNO=<ID>`.
+
+To restore direct model access, close the Agent, restore the configuration from the printed `latest.jsonc` path, and restart the Agent. `original.jsonc` preserves the first copy. Keep any edits made after the most recent enable command. Backups may contain model credentials.
 
 The release build provides the Trae installer and VSIX. Setup merges the global Hook configuration. In Trae, enable global Hooks and select local automatic execution once. The plugin uses the personal key to send multi-turn messages, tool calls, and child Agents to the OTLP Trace endpoint. Upgrading with the same platform address and personal key preserves the pending queue. Existing links still open archived Traces.
 

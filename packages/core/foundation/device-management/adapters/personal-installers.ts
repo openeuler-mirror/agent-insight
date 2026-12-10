@@ -30,6 +30,7 @@ function compatible(framework: string, platform: InstallerPlatform) {
 }
 
 const dedicated = new Set(['codex', 'deepseek-harness', 'mcts-xgovernor', 'pi-agent']);
+const gatewayFrameworks = new Set(['opencode', 'qoder']);
 
 export function createPersonalInstallers(distribution: ClientInstallDownloadService, origin: string): PersonalInstallService {
   const asset = (context: CallContext, key: string) => optionalArtifact(() => distribution.getAsset(context, { key }));
@@ -78,7 +79,10 @@ export function createPersonalInstallers(distribution: ClientInstallDownloadServ
         if (!script) throw deviceManagementError('INSTALL_ARTIFACT_NOT_AVAILABLE', 'not-found', 'No installer was published for: ' + framework);
         return { framework, kind: 'script', artifact: script.bytes.toString('base64') };
       }));
-      const settings = { origin, projectId: context.projectId, key, platform, steps, available: auto ? frameworks : [] };
+      const prepareGateway = requested.some(framework => gatewayFrameworks.has(framework));
+      const gateway = prepareGateway ? await asset(context, 'llm-gateway-bundle').catch(() => undefined) : undefined;
+      const settings = { origin, projectId: context.projectId, key, platform, steps, available: auto ? frameworks : [],
+        gateway: prepareGateway ? gateway?.bytes.toString('base64') ?? null : undefined };
       const source = 'const install = ' + JSON.stringify(settings) + ';\n' + runner;
       const windows = platform === 'windows';
       const artifact = windows
@@ -94,6 +98,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
 const { createInterface } = require('node:readline/promises');
 const { Writable } = require('node:stream');
 const windows = process.platform === 'win32';
@@ -191,6 +196,59 @@ function configureLlamaIndex(artifact) {
   process.stdout.write('LlamaIndex configured. Use the application registration on the installation page.\n');
 }
 
+function prepareGateway() {
+  if (install.gateway === undefined) return;
+  const components = ['inference_proxy.mjs', 'inference_config.mjs', 'inference_gateway.mjs',
+    'inference_runtime.mjs', 'model-proxy.sh', 'model-proxy.ps1'];
+  let staging;
+  try {
+    const bundle = JSON.parse(Buffer.from(install.gateway || '', 'base64').toString('utf8'));
+    if (bundle.version !== 1 || !Array.isArray(bundle.components) || bundle.components.length !== components.length) {
+      throw new Error('Invalid LLM gateway release');
+    }
+    const files = bundle.components.map(({ name, sha256, bytes, data }, index) => {
+      if (name !== components[index] || !Number.isInteger(bytes) || bytes < 1 || bytes > 2 * 1024 * 1024 ||
+          typeof data !== 'string' || data.length !== Math.ceil(bytes / 3) * 4) {
+        throw new Error('Invalid LLM gateway component');
+      }
+      const content = Buffer.from(data, 'base64');
+      if (content.length !== bytes || checksum(content) !== sha256) throw new Error('Invalid LLM gateway checksum');
+      return [name, content];
+    });
+    const metadata = bundle.components.map(({ name, sha256, bytes }) => ({ name, sha256, bytes }));
+    if (bundle.release !== 'release-' + checksum(JSON.stringify(metadata)).slice(0, 24)) {
+      throw new Error('Invalid LLM gateway release');
+    }
+    const versions = path.join(insight, 'inference-versions');
+    fs.mkdirSync(versions, { recursive: true, mode: 0o700 });
+    if (fs.lstatSync(versions).isSymbolicLink()) throw new Error('Invalid LLM gateway versions directory');
+    staging = path.join(versions, '.staging-' + randomUUID().replaceAll('-', ''));
+    fs.mkdirSync(staging, { mode: 0o700 });
+    for (const [name, content] of files) save(path.join(staging, name), content);
+    const manifest = path.join(staging, 'release.json');
+    save(manifest, JSON.stringify({ version: bundle.version, release: bundle.release, components: metadata }));
+    const agents = install.steps.filter(step => ['opencode', 'qoder'].includes(step.framework)).map(step => step.framework);
+    run(process.execPath, [path.join(staging, 'inference_runtime.mjs'), 'install-prepared', insight, manifest, agents.join(',')],
+      { stdio: 'ignore', timeout: 45000, windowsHide: true });
+    const launcher = path.resolve(insight, windows ? 'model-proxy.ps1' : 'model-proxy.sh');
+    const quoted = "'" + launcher.replaceAll("'", windows ? "''" : "'\\''") + "'";
+    const command = (windows ? '& ' : 'sh ') + quoted + " '" + agents.join(',') + "'";
+    process.stdout.write('LLM gateway ready. Enable explicitly: ' + command + '\n');
+  } catch {
+    process.stderr.write('LLM gateway components unavailable. Collector installation continues. Reinstall to prepare the gateway.\n');
+  } finally {
+    try {
+      if (staging) fs.rmSync(staging, { recursive: true, force: true });
+    } catch {
+      process.stderr.write('LLM gateway staging directory could not be cleaned up.\n');
+    }
+  }
+}
+
+function checksum(contents) {
+  return createHash('sha256').update(contents).digest('hex');
+}
+
 async function choose() {
   const device = windows ? 'CONIN$' : '/dev/tty';
   const fallback = install.available.includes('opencode') ? 'opencode' : install.available[0];
@@ -224,6 +282,7 @@ async function main() {
     else if (step.kind === 'llamaindex') configureLlamaIndex(step.artifact);
     else runScript(Buffer.from(step.artifact, 'base64'));
   }
+  prepareGateway();
 }
 main().catch(error => { process.stderr.write('Agent Insight setup: ' + error.message + '\n'); process.exitCode = 1; });
 `;

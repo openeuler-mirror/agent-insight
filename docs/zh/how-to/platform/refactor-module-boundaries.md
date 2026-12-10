@@ -256,11 +256,21 @@ xiaoO 0.1.0 在 Linux 上通过 Hook 采集。先从安装页下载 `xiaoo-colle
 
 xiaoO 的 Linux 一键安装需要 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key。重装时会替换配置中识别到的旧 Agent Insight 采集器注册，并保留原安装文件和其他插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
 
-Qoder CN CLI 的一键安装在 Linux 和 macOS 合并现有 Hook 配置。Qoder Desktop 和 JetBrains 使用各自的插件包。
+Qoder CN CLI 的一键安装在 Linux、macOS 和 Windows 合并现有 Hook 配置。Qoder Desktop 和 JetBrains 使用各自的插件包。
 
 Qoder 桌面版从安装页下载 `agent-insight-qoder.vsix`，在扩展视图选择「从 VSIX 安装」。执行「Agent Insight: Configure Qoder Desktop Collector」，把安装页的完整项目 OTLP Trace URL 填为 Host，填入项目采集凭据后重启 Qoder。扩展按桌面发行版合并 `~/.qoder/settings.json` 或 `~/.qoder-cn/settings.json`，之后工具和会话事件通过 OTLP Trace 直连平台。
 
 统一发布会生成 Qoder Desktop VSIX。发布 JetBrains 插件时，给统一构建设置 `JETBRAINS_HOME`，指向提供 JBR 和 IDE 库的安装目录。安装页随后提供 `agent-insight-qoder-jetbrains.zip`。
+
+### 启用客户端模型网关
+
+OpenCode 或 Qoder CN CLI 的采集安装会准备模型网关组件。正常使用 Agent 仍走原模型地址。需要关联推理请求时，在 Agent 项目目录中显式启用。Linux 使用 `sh ~/.agent-insight/model-proxy.sh opencode`，Windows PowerShell 5.1 或 PowerShell 7 使用 `& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" opencode`。Qoder CN CLI 使用参数 `qoder`，两个框架都启用时使用 `opencode,qoder`。自定义 `AGENT_INSIGHT_HOME` 时，从自定义目录执行。Qoder CN CLI 使用自定义配置目录时，传入同样的 `--config-dir`。
+
+命令先检查本机网关是否就绪，再备份配置并改写支持的 HTTP 模型地址。平台采集 Key 与模型认证各自沿用原配置。网关只监听回环地址，模型请求直接发往原上游。已启用的 OpenCode 可以在请求时拉起网关。Qoder CN CLI 重启机器后，先执行启用命令，再启动 CLI。重装采集组件会准备新网关版本，并保留已运行的网关和模型配置。
+
+每次实际转发生成一个 `X-Request-Id`，重试各有独立 ID。模型服务响应头返回的请求 ID 单独保留。Trace 与模型节点详情可查看和复制这些 ID，无法确定模型节点归属的请求只列在 Trace 级。部署 Web 时可设置 `AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN`，值为分析服务的 HTTP(S) 协议、主机与端口。推理分析链接使用 `/model-performance?GlobalTrackNO=<ID>`。
+
+需要恢复直连时，关闭 Agent，将启用命令打印的 `latest.jsonc` 恢复到对应的模型配置文件，再重启 Agent。`original.jsonc` 保留首次配置的原件。若最后一次启用后又修改过其他配置，恢复前应保留这些修改。备份可能含模型凭据，应保存在本机。
 
 Trae 安装脚本和 VSIX 均由发布构建提供。脚本合并全局 Hook 配置。首次使用时在 Trae 设置里启用全局 Hooks，将命令执行方式设为「本地自动运行」。新版插件通过个人 Key 向 OTLP Trace 入口上报多轮消息、工具和子 Agent。使用同一平台和个人 Key 升级时，插件继续读取待确认的本地队列。已经归档的历史 Trace 继续按原链接访问。
 

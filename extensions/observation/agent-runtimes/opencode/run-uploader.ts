@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -30,13 +31,16 @@ async function lock(directory: string) {
 }
 
 async function main() {
-  const settings = openCodeExportSettings(process.env, process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'));
+  const home = process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight');
+  const settings = openCodeExportSettings(process.env, home);
   if (!settings) throw new Error('OPENCODE_OTLP_CONFIGURATION_REQUIRED');
   await mkdir(settings.directory, { recursive: true, mode: 0o700 });
   const release = await lock(settings.directory);
   if (!release) return;
   const queue = createOpenCodeExportQueue(join(settings.directory, 'queue'));
   const send = traceDelivery(settings.endpoint, settings.token);
+  const account = createHash('sha256').update(process.env.AGENT_INSIGHT_API_KEY || settings.token).digest('hex').slice(0, 16);
+  const gatewayDirectory = join(home, 'inference-gateway', account, 'opencode');
   const interval = Number(process.env.AGENT_INSIGHT_OPENCODE_POLL_MS) || 2000;
   const watch = process.env.AGENT_INSIGHT_OPENCODE_EXPORT_WATCH === '1';
   let stopping = false;
@@ -55,10 +59,13 @@ async function main() {
       try {
         const files = openCodeSpoolFiles(settings.spool).sort();
         const timestamps = await Promise.all(files.map(async file => { const info = await stat(file); return [file, info.size, info.mtimeMs]; }));
-        const current = JSON.stringify([timestamps, [...processes].map(pid => [pid, isOpenCodeProcessAlive(pid)])]);
+        const gatewayRevision = await readFile(join(gatewayDirectory, 'updated'), 'utf8').catch(error => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        });
+        const current = JSON.stringify([timestamps, gatewayRevision, [...processes].map(pid => [pid, isOpenCodeProcessAlive(pid)])]);
         if (current !== fingerprint || Date.now() >= settleAt) {
           if (current !== fingerprint) lastActivity = Date.now();
-          const state = await readOpenCodeRuns(files);
+          const state = await readOpenCodeRuns(files, Date.now(), isOpenCodeProcessAlive, gatewayDirectory);
           processes = state.processes;
           watching = state.watching;
           settleAt = state.settleAt;

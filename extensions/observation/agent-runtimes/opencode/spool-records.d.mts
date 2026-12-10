@@ -11,5 +11,6 @@ export function createStateBuilder(): {
   finish(): SpoolState;
 };
 export function listJsonlFiles(directory: string): string[];
+export function applyInferenceGatewayRecords(state: SpoolState, directory: string): void;
 export function mergeGraph(state: SpoolState, rootSession: string): OpenCodeRun['interactions'];
 export function extractTaskChildSessionId(part: unknown): string | undefined;

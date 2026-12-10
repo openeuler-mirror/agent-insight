@@ -12,5 +12,6 @@ if (!endpoint || !/^\/v1\/projects\/[A-Za-z0-9_-]+\/observation\/otlp\/v1\/trace
 }
 if (!credential || !/^[A-Za-z0-9._~+/-]+=*$/.test(credential)) throw new Error('The Agent Insight capture credential is missing or invalid.');
 
-installQoderCollector({ scope: 'user', product: 'cli', isolatedCapture: true, host: endpoint.href, apiKey: credential });
+installQoderCollector({ scope: 'user', product: 'cli', isolatedCapture: true, configDir: process.env.QODERCN_CONFIG_DIR,
+  host: endpoint.href, apiKey: credential });
 process.stdout.write('Qoder CN CLI collector installed. Restart the terminal and Qoder CN CLI to start reporting.\n');

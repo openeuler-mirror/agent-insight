@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
 import { defaultTraceBranches, indexTraceSpans, traceSpanKind, traceSpanName } from '../../../../../apps/web/src/lib/observation/trace-detail';
 import { traceModelEvent, traceModelSummary } from '../../../../../apps/web/src/lib/observation/trace-model-event';
+import { traceInferenceCalls, resolveInferenceAnalysisOrigin, inferenceAnalysisUrl } from '../../../../../apps/web/src/lib/observation/trace-inference';
 
 const traceId = 'a'.repeat(32);
 const agent = '1000000000000000';
@@ -12,6 +13,48 @@ function span(spanId: string, time: number, attributes: ObservationSpan['attribu
   return { traceId, spanId, parentSpanId, name: spanId, startTimeUnixNano: String(BigInt(time) * 1_000_000n),
     endTimeUnixNano: String(BigInt(time + 120) * 1_000_000n), attributes };
 }
+
+test('keeps the distinct gateway attempts and response IDs scoped to their model span', () => {
+  const firstId = '955ed466-20c5-42e0-99ce-d6a788106a11';
+  const retryId = '955ed466-20c5-42e0-99ce-d6a788106a12';
+  const unmatchedId = '955ed466-20c5-42e0-99ce-d6a788106a13';
+  const root = span(agent, 0, { kind: 'agent', 'agent_insight.inference.unassigned_calls': JSON.stringify([
+    { call_id: unmatchedId, state: 'timeout', upstream_request_id: 'trace-only' },
+    { call_id: firstId, upstream_request_id: 'stale duplicate' },
+  ]) }, '');
+  const first = span(firstCall, 100, { kind: 'llm', 'agent_insight.inference.call_ids': [firstId],
+    'agent_insight.inference.attempts': JSON.stringify([
+      { call_id: firstId, started_at: '2026-01-01T00:00:00Z', status_code: 503, upstream_request_id: 'model-first' },
+      { call_id: retryId, started_at: '2026-01-01T00:00:01Z', status_code: 200 },
+    ]),
+    'agent_insight.inference.upstream_request_ids': JSON.stringify([
+      { call_id: retryId, request_id: 'model-retry' }, { call_id: unmatchedId, request_id: 'foreign' },
+    ]),
+  });
+  const second = span(secondCall, 200, { kind: 'llm', 'agent_insight.inference.call_ids': '{bad' });
+  const event = traceModelEvent(first, [root, first, second]);
+  assert.deepEqual(event.inferenceCalls?.map(call => [call.callId, call.upstreamRequestId, call.statusCode]), [
+    [firstId, 'model-first', 503], [retryId, 'model-retry', 200],
+  ]);
+  assert.equal(traceModelEvent(second, [root, first, second]).inferenceCalls, undefined);
+  assert.deepEqual(traceInferenceCalls([root, first, second]).map(call => [call.callId, call.upstreamRequestId, !!call.unassigned]), [
+    [firstId, 'model-first', false], [retryId, 'model-retry', false], [unmatchedId, 'trace-only', true],
+  ]);
+});
+
+test('builds inference analysis links only from the configured HTTP origin and encodes the exact ID', () => {
+  const origin = resolveInferenceAnalysisOrigin(' https://analysis.example.test:4310/ ');
+  assert.equal(origin, 'https://analysis.example.test:4310');
+  assert.equal(inferenceAnalysisUrl(origin, 'upstream id+?/#&'),
+    'https://analysis.example.test:4310/model-performance?GlobalTrackNO=upstream+id%2B%3F%2F%23%26');
+  for (const value of [undefined, '', 'https://user:pass@analysis.example.test', 'https://analysis.example.test/other',
+    'https://analysis.example.test/?x=1', 'https://analysis.example.test/#x', '//analysis.example.test', 'javascript:alert(1)',
+    'https://analys\nis.example.test', 'https://analysis.example.test\\x']) {
+    assert.equal(resolveInferenceAnalysisOrigin(value), undefined);
+    assert.equal(inferenceAnalysisUrl(value, 'real-id'), undefined);
+  }
+  assert.equal(inferenceAnalysisUrl(origin, 'invalid\nID'), undefined);
+});
 
 test('projects captured OTLP request history, generation settings and distinct response/think blocks into the legacy model pane', () => {
   const root = span(agent, 0, { kind: 'agent', 'agent.name': 'Workbench Agent' }, '');
