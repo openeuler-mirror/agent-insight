@@ -59,6 +59,10 @@ OpenCode 的 Harbor Trace 在「任务内容」优先显示根 Span 中的题目
 
 在 Harbor 实验向导的「待执行 Agent」中，选择执行客户端上报的具名 OpenCode Agent，例如 `build` 或 `plan`。已保存默认 OpenCode 入口的旧实验可沿用原配置重跑。选中具体 OpenCode v2 Agent 时，客户端从 OpenCode 读取模型、命令、Skills、插件、MCP 和权限，在题目沙箱挂载该 Agent 的配置和匹配版本的运行时。xiaoO 使用本机密钥文件或当前选中配置引用的密钥变量，准备检查和实际运行读取相同来源。Harbor 在沙箱中用逐题采集 Hook 替换本机的 Insight 上报 Hook，Trace 由常驻客户端统一回传并关联 Case。
 
+OpenCode 的提供商目录为空时，客户端仍可按已配置的内置提供商标识从本机凭据库导出模型 Key，供 Harbor 沙箱完成认证。普通实验由本机 OpenCode 直接读取本机凭据库。
+
+JiuwenSwarm 个人版默认连接本机 `ws://127.0.0.1:19000/ws`，可用 `AGENT_INSIGHT_JIUWEN_WS_URL` 指定其他地址。在 Linux 上，客户端通过监听端口识别 `jiuwenswarm-personal-gateway.service`，从正在运行的 Gateway 定位 venv 和数据目录。执行账号需要能读取 Gateway 的进程信息。容器部署可通过 `AGENT_INSIGHT_JIUWEN_CONTAINER` 显式指定，也可以沿用本机端口匹配。已有通过 `PATH` 安装的个人版仍可使用。
+
 JiuwenSwarm 企业版使用所选 Agent 的已登记企业账号检查和准备工具中继。只有兼容的中继已就绪，客户端才通过准备检查。如果需要企业宿主机管理员操作，通过现有认证下载入口 `/v1/platform/install-assets/jiuwen-enterprise-admin` 获取管理包。在企业部署机解压后，以有管理权限的账号执行 `python3 install-jiuwen-enterprise.py <企业部署目录> --agent-id <所选 Agent ID>`。
 
 在实验向导中选择一题或多题后启动。执行设备领取一个 Job，通过 WebSocket 回报进度。每道题完成后，设备独立通过 HTTP 上传 Trial 产物，再通过 WebSocket 提交产物引用。同一常驻客户端在所有 Job 间共享 4 个 Trial 回传名额。某题临时上传失败时单独重试，其他已完成题继续回传和评分。旧 Case 被拒绝的结果保存在设备工作目录旁、以 `.rejected-trials` 结尾的私有目录中，可按运维保留策略清理。从 HTTP 回调迁移到 WebSocket 回报时，先更新平台实例。客户端每次连接时协商派单能力，连接旧平台时回退到串行领取。平台继续接收现有 HTTP 结果回调。
