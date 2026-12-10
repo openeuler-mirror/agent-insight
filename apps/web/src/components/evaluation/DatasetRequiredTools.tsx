@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
+import { requestUuid } from '@/lib/client/request-uuid';
 import type { RequiredTool, ToolArgumentType, ToolArgumentValue } from '@/lib/dataset-tool-expectations';
 
 const control = 'mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm';
 const argumentTypes = ['text', 'number', 'boolean', 'null', 'json'] as const;
-const newId = () => crypto.randomUUID();
 type ArgumentRow = { id: string; key: string; value: ToolArgumentValue };
 type ToolRow = { id: string; name: string; arguments: ArgumentRow[] };
 
@@ -73,13 +73,13 @@ export function DatasetRequiredTools({ turnId, initial }: { turnId: string; init
         {tool.arguments.map(argument => <ArgumentFields key={argument.id} tool={prefix} argument={argument}
           onRemove={() => updateArguments(tool.id, rows => rows.filter(row => row.id !== argument.id))} />)}
         <button className="ai-btn-s inline-flex items-center gap-1" type="button"
-          onClick={() => updateArguments(tool.id, rows => [...rows, { id: newId(), key: '', value: '' }])}>
+          onClick={() => updateArguments(tool.id, rows => [...rows, { id: requestUuid(), key: '', value: '' }])}>
           <Plus size={13} />{t('evaluation.datasetToolEditor.addArgument')}
         </button>
       </section>;
     })}
     <button className="ai-btn-s inline-flex w-fit items-center gap-1" type="button" disabled={tools.length >= 30}
-      onClick={() => setTools(rows => [...rows, { id: newId(), name: '', arguments: [] }])}>
+      onClick={() => setTools(rows => [...rows, { id: requestUuid(), name: '', arguments: [] }])}>
       <Plus size={13} />{t('evaluation.datasetToolEditor.addTool')}
     </button>
   </fieldset>;

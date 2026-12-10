@@ -63,7 +63,11 @@ test('reads the active OpenCode provider key from both credential export formats
   t.after(() => rm(root, { recursive: true, force: true }));
   const binary = join(root, 'mock-opencode');
   await writeFile(binary, `#!${process.execPath}
-    const [, command, action, integration] = process.argv.slice(2);
+    const fs = require('node:fs');
+    const raw = process.argv.slice(2);
+    const [, command, action, integration] = raw[0] === 'api' && raw[1] === '--standalone'
+      ? [raw[1], raw[0], ...raw.slice(2)] : raw;
+    if (fs.existsSync(__filename + '.subcommand-flags') && command === 'api' && raw[0] !== 'api') process.exit(1);
     const providers = ['current', 'legacy', 'unconfigured', 'missing-key', 'broken-export'];
     if (process.argv[2] === '--version') console.log('2.2.0');
     else if (command === 'api' && action === 'config.get') {
@@ -73,6 +77,11 @@ test('reads the active OpenCode provider key from both credential export formats
         enabled: true, providerID, id: 'test-model', package: '@opencode/ai/providers/test',
       })) }));
     } else if (command === 'api' && action === 'agent.list') {
+      if (fs.existsSync(__filename + '.agent-list-unavailable')) process.exit(1);
+      if (fs.existsSync(__filename + '.no-agents')) {
+        console.log(JSON.stringify({ data: [] }));
+        process.exit();
+      }
       console.log(JSON.stringify({ data: [
         { id: 'build', mode: 'primary', system: 'Build changes' },
         { id: 'plan', mode: 'primary', system: 'Plan changes' },
@@ -100,11 +109,23 @@ test('reads the active OpenCode provider key from both credential export formats
   const platforms = await detectDevicePlatforms(binary, 'current/test-model');
   assert.deepEqual(platforms.find(row => row.id === 'opencode')?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
   assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  await writeFile(binary + '.subcommand-flags', '');
+  const currentCli = await detectDevicePlatforms(binary, undefined);
+  assert.ok(currentCli.find(row => row.id === 'opencode')?.models?.includes('current/test-model'));
+  assert.deepEqual(currentCli.find(row => row.id === 'opencode')?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
   await assert.rejects(resolveOpenCodeAgent(binary, 'hidden', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
   const mounted = await resolveMountedHarborOpenCode(binary, 'build', 'current/test-model', signal);
   assert.equal(mounted.adapter.definitions.hidden.mode, 'primary');
   assert.deepEqual(Object.keys(mounted.adapter.definitions).sort(), ['build', 'hidden', 'plan']);
   await assert.rejects(resolveMountedHarborOpenCode(binary, 'hidden', 'current/test-model', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  await writeFile(binary + '.no-agents', '');
+  const defaultOnly = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
+  assert.ok(defaultOnly?.models?.includes('current/test-model'));
+  assert.equal(defaultOnly?.evaluationAgents, undefined);
+  await writeFile(binary + '.agent-list-unavailable', '');
+  const configuredDefault = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
+  assert.deepEqual(configuredDefault?.models, ['current/test-model']);
+  assert.equal(configuredDefault?.evaluationAgents, undefined);
   for (const provider of ['current', 'legacy']) {
     const model = provider + '/test-model';
     const settings = await resolveHarborOpenCodeModel(binary, model, signal);
@@ -214,6 +235,12 @@ const root=path.join(process.env.AGENT_INSIGHT_HOME,'device-client');
 const launchctl=path.basename(process.argv[1])==='launchctl';
 const action=process.argv[2];
 const pending=process.env.TEST_COLLECTOR_MARKER+'.launchctl-state';
+if (!launchctl && process.env.TEST_SYSTEMD_LOG) {
+  fs.appendFileSync(process.env.TEST_SYSTEMD_LOG,JSON.stringify({
+    args:process.argv.slice(2), runtime:process.env.XDG_RUNTIME_DIR, bus:process.env.DBUS_SESSION_BUS_ADDRESS,
+  })+'\\n');
+  process.exit(0);
+}
 if (launchctl) {
   fs.appendFileSync(process.env.TEST_COLLECTOR_MARKER+'.launchctl-log',action+'\\n');
   if (action==='print') {
@@ -273,7 +300,11 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(await readFile(join(insight, '.env'), 'utf8'), 'KEEP_EXISTING=1\n');
 
   const args = ['--token', enrollment, '--work-dir', root, '--opencode-model', 'fixture/test'];
-  const first = await start(args);
+  const xiaooConfig = join(root, 'xiaoo config.toml');
+  const jiuwenEnterpriseConfig = join(root, 'enterprise config.json');
+  const jiuwenWsUrl = 'ws://127.0.0.1:19900/ws';
+  const first = await start(args, { XIAOO_CONFIG: xiaooConfig, AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG: jiuwenEnterpriseConfig,
+    AGENT_INSIGHT_JIUWEN_WS_URL: jiuwenWsUrl });
   assert.equal(first.code, 0, first.stderr);
   assert.equal(identityAvailable, true);
   const [register] = requests.filter(item => item.url.endsWith('/register'));
@@ -294,6 +325,11 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(settings.workingDirectory, await realpath(root));
   assert.equal(settings.opencodeBinary, join(shims, 'opencode'));
   assert.equal(settings.opencodeModel, 'fixture/test');
+  assert.equal(settings.insightHome, insight);
+  assert.equal(settings.xdgConfigHome, env.XDG_CONFIG_HOME);
+  assert.equal(settings.xiaooConfig, xiaooConfig);
+  assert.equal(settings.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
+  assert.equal(settings.jiuwenWsUrl, jiuwenWsUrl);
 
   const launchctlLog = collectorMarker + '.launchctl-log';
   const beforeReinstall = platformName === 'macos' ? await readFile(launchctlLog, 'utf8') : '';
@@ -308,6 +344,9 @@ process.exitCode=process.argv[2]==='print'?1:0;
   const restarted = JSON.parse(await readFile(service, 'utf8'));
   assert.notEqual(restarted.startId, settings.startId);
   assert.notEqual(restarted.readyFile, settings.readyFile);
+  assert.equal(restarted.xiaooConfig, xiaooConfig);
+  assert.equal(restarted.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
+  assert.equal(restarted.jiuwenWsUrl, jiuwenWsUrl);
   const next = await start(['--token', freshEnrollment, '--select']);
   assert.equal(next.code, 0, next.stderr);
   const registrations = requests.filter(item => item.url.endsWith('/register'));
@@ -337,6 +376,30 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.doesNotMatch(managerFailed.stdout, /Device connected/);
   assert.equal(requests.filter(item => item.url.endsWith('/register')).length, 3);
   assert.equal(requests.filter(item => item.url === '/v1/platform/install-assets/device-client').every(item => item.auth === 'Bearer ' + captureKey), true);
+
+  const systemdLog = join(root, 'systemd.log');
+  const unit = 'agent-insight-device-' + scope + '.service';
+  const fixture = `
+    const fs = require('node:fs/promises');
+    const lstat = fs.lstat;
+    const uid = process.getuid();
+    fs.lstat = async (path, ...options) => path === '/run/user/' + uid + '/systemd/private'
+      ? { uid, isSocket: () => true }
+      : lstat(path, ...options);
+    const { startManagedDeviceService } = require(process.argv[1]);
+    startManagedDeviceService('linux', process.argv[2], ['/usr/bin/node', '/tmp/worker.cjs', '/tmp/service.json'], '/tmp');
+  `;
+  const linux = await command(process.execPath, ['--import', 'tsx', '-e', fixture,
+    resolve('apps/client/src/install/managed-device-service.ts'), scope], {
+    env: { ...env, TEST_SYSTEMD_LOG: systemdLog },
+  });
+  assert.equal(linux.code, 0, linux.stderr);
+  const runtime = '/run/user/' + process.getuid!();
+  assert.deepEqual((await readFile(systemdLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line)), [
+    { args: ['--user', 'daemon-reload'], runtime },
+    { args: ['--user', 'enable', join(env.XDG_CONFIG_HOME, 'systemd', 'user', unit)], runtime },
+    { args: ['--user', 'restart', unit], runtime },
+  ]);
 });
 
 test('the standalone worker outside the repository detects platforms and Harbor before confirming readiness', { skip: unsupported }, async t => {
@@ -357,7 +420,13 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   const startId = randomUUID();
   const readyFile = join(root, 'ready-' + startId + '.json');
   const binaries = join(root, 'bin');
+  const insightHome = join(root, 'session-insight');
+  const xdgConfigHome = join(root, 'session-config');
+  const xiaooConfig = join(root, 'xiaoo config.toml');
+  const jiuwenEnterpriseConfig = join(root, 'enterprise config.json');
+  const agentSettings = { insightHome, xdgConfigHome, xiaooConfig, jiuwenEnterpriseConfig, jiuwenWsUrl: gateway };
   await mkdir(binaries);
+  await mkdir(join(insightHome, 'xiaoo-trace-collector'), { recursive: true });
   const fixture = (code: string) => `#!${process.execPath}\n${code}\n`;
   await Promise.all([
     writeFile(join(binaries, 'docker'), fixture("if (process.argv[2] === 'info') console.log('27.5.1');"), { mode: 0o700 }),
@@ -376,7 +445,17 @@ test('the standalone worker outside the repository detects platforms and Harbor 
         { enabled: false, providerID: 'local', id: 'disabled', package: provider },
       ] }));
     `), { mode: 0o700 }),
-    writeFile(join(binaries, 'xiaoo'), fixture("if (process.argv[2] === '--cli') console.log('0.1.0');"), { mode: 0o700 }),
+    writeFile(join(insightHome, 'xiaoo-trace-collector', 'plugin.json'), '{}'),
+    writeFile(xiaooConfig, '# xiaoo-trace-collector'),
+    writeFile(join(binaries, 'xiaoo'), fixture(`
+      const expected = ${JSON.stringify({
+        AGENT_INSIGHT_HOME: insightHome, XDG_CONFIG_HOME: xdgConfigHome, XIAOO_CONFIG: xiaooConfig,
+        AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG: jiuwenEnterpriseConfig, AGENT_INSIGHT_JIUWEN_WS_URL: gateway,
+      })};
+      if (!Object.entries(expected).every(([name, value]) => process.env[name] === value)) process.exit(2);
+      if (process.argv.slice(2).join(' ') === '--cli run --help') console.log('--format --agent --prompt');
+      else if (process.argv.slice(2).join(' ') === '--cli --version') console.log('0.1.0');
+    `), { mode: 0o700 }),
     writeFile(join(binaries, 'python3.11'), fixture(`
       if (process.argv[2] === '-I') console.log('1');
       else if (process.argv[3] === 'xiaoo-model' && require('node:fs').statSync(process.argv[2]).isFile()) console.log('{"model":"local/xiaoo"}');
@@ -384,7 +463,7 @@ test('the standalone worker outside the repository detects platforms and Harbor 
     `), { mode: 0o700 }),
   ]);
   await writeFile(settings, JSON.stringify({ version: 1, agentVersion: 'fixture', workingDirectory: root, stateDirectory: root,
-    path: binaries, startId, readyFile }), { mode: 0o600 });
+    path: binaries, startId, readyFile, ...agentSettings }), { mode: 0o600 });
   await writeFile(join(root, 'identity.json'), JSON.stringify({ version: 1, origin, clientId: 'device-bundle',
     deviceCredential, captureKey, enrollmentFingerprint: 'a'.repeat(64) }), { mode: 0o600 });
 
@@ -397,7 +476,7 @@ test('the standalone worker outside the repository detects platforms and Harbor 
     });
   });
   const worker = spawn(process.execPath, [join(directory, 'device-client.cjs'), settings], {
-    cwd: root, env: { HOME: root, PATH: process.env.PATH, AGENT_INSIGHT_JIUWEN_WS_URL: gateway }, stdio: 'ignore',
+    cwd: root, env: { HOME: root, PATH: process.env.PATH }, stdio: 'ignore',
   });
   const finished = once(worker, 'close');
   t.after(async () => { worker.kill('SIGTERM'); await finished; });
@@ -438,7 +517,8 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   }
   assert.deepEqual(inventory.payload.platforms, [{ id: 'opencode', models: ['local/opencode'],
     evaluationAgents: [{ id: 'build', label: 'build', models: [] }, { id: 'plan', label: 'plan', models: [] }] },
-    { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'] },
+    { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'],
+      evaluationAgents: [{ id: 'xiaoo', label: 'defaultagent', models: ['local/xiaoo'] }] },
     { id: 'openjiuwen', models: ['local-jiuwen'], benchmarkAgents: [{ id: 'jiuwenswarm', models: ['local-jiuwen'] }],
       evaluationAgents: [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: ['local-jiuwen'] }] }]);
   socket.send(JSON.stringify({ type: 'RECEIPT', requestId: inventory.requestId, data: { acceptedRevision: inventory.payload.revision } }));

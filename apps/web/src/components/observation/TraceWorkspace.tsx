@@ -22,7 +22,7 @@ import { useI18n } from '@/i18n/provider';
 import { createExecutionEvidence, type ExecutionReliability } from '@/lib/api/execution-evidence';
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
-import { indexTraceSpans, spanNumber, spanText, traceDescendants, traceSpanKind, traceUsage } from '@/lib/observation/trace-detail';
+import { indexTraceSpans, spanNumber, spanText, traceChildAgent, traceDescendants, traceUsage } from '@/lib/observation/trace-detail';
 import { formatDurationMs } from '@/lib/trace-duration';
 import type { TraceRecoveryScope } from '@/lib/observation/trace-reliability';
 
@@ -200,8 +200,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
 
   const index = useMemo(() => indexTraceSpans(detail?.spans ?? [], detail?.rootSpanId), [detail]);
   const traceRoot = index.byId.get(index.rootId ?? '')?.span;
-  const activeSpan = initialSpanId && index.byId.get(initialSpanId)?.span;
-  const childAgent = activeSpan && activeSpan.spanId !== index.rootId && traceSpanKind(activeSpan) === 'agent' ? activeSpan : undefined;
+  const childAgent = initialSpanId ? traceChildAgent(index, initialSpanId) : undefined;
   const fields = (childAgent ?? traceRoot)?.attributes ?? {};
   const framework = spanText(fields['agent_insight.framework'], fields['agent.framework'], fields.framework, traceRoot?.attributes['agent_insight.framework']);
   const scopedSpans = useMemo(() => childAgent ? [childAgent, ...traceDescendants(index, childAgent.spanId).map(row => row.span)]

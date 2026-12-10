@@ -5,6 +5,7 @@ import { Upload } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
 import { getUiErrorMessage } from '@/i18n/client-message';
 import { Input } from '@/components/ui/input';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { evaluatorCatalogFieldKeyFromLabel, parseDatasetCases, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
 import type { FaultMode } from '@/lib/api/benchmark';
 import { conversationFromForm, DatasetConversationFields, newConversationTurn, type ConversationTurn } from './DatasetConversationFields';
@@ -206,7 +207,7 @@ export function FieldEditor({ existing, busy, error, onClose, onSave }: {
         setLocalError(t('evaluation.datasetParity.catalogFieldExists', { key: catalogKey }) + ' · WEB_DATASET_FIELD_KEY');
         return;
       }
-      onSave({ key: catalogKey ?? 'field_' + crypto.randomUUID().replaceAll('-', ''), label: cleanLabel,
+      onSave({ key: catalogKey ?? 'field_' + requestUuid().replaceAll('-', ''), label: cleanLabel,
         type: catalogKey ? 'json' : type });
     }}>
     <label className="block text-sm">{t('evaluation.datasetParity.fieldName')}

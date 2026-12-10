@@ -1,8 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { TLSSocket } from 'node:tls';
-import { modelProtocolPath, parseOfflineModelRequest } from '../../../../packages/core/foundation/task-model/task-model-input';
-import type { CaptureModelService } from '../../../../packages/core/observation/interfaces/capture-model-service';
-import { sendOfflineModelReply } from '../http/offline-model-reply';
 import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
 import type { LangfuseTraceIntake, OpenCodeSkillSync } from '../../../../packages/core/observation/interfaces/collector-integration-service';
 import { readOtlpPayload } from '../http/otlp-json';
@@ -36,10 +33,9 @@ export function createCollectorIntegrationController(options: {
   maxBytes: number;
   langfuse?: LangfuseTraceIntake;
   skills?: Pick<OpenCodeSkillSync, 'listManifest'> & Partial<Pick<OpenCodeSkillSync, 'syncVersion'>>;
-  model?: CaptureModelService;
 }) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
-    const match = /^\/v1\/projects\/([A-Za-z0-9_-]+)\/observation\/(langfuse\/api\/public\/otel\/v1\/traces|ingest\/sync\/(?:manifest|opencode)|model-proxy\/(?:chat\/completions|messages))$/.exec(url.pathname);
+    const match = /^\/v1\/projects\/([A-Za-z0-9_-]+)\/observation\/(langfuse\/api\/public\/otel\/v1\/traces|ingest\/sync\/(?:manifest|opencode))$/.exec(url.pathname);
     if (!match) return false;
     const [, projectId, path] = match;
     if (path.startsWith('langfuse/')) {
@@ -48,16 +44,6 @@ export function createCollectorIntegrationController(options: {
       const context = await options.langfuse.authenticate({ projectId, requestId, ...keys(req) });
       const { bytes, wire } = await readOtlpPayload(req, options.maxBytes, 'LANGFUSE_TRACE', { protobuf: true });
       json(res, 200, await options.langfuse.ingest(context, bytes, wire));
-      return true;
-    }
-    if (path.startsWith('model-proxy/')) {
-      const protocol = modelProtocolPath('v1/' + path.slice('model-proxy/'.length));
-      if (!options.model || !protocol || req.method !== 'POST') return false;
-      if (!req.headers.authorization) throw observationError('AUTH_REQUIRED', 'unauthenticated', 'Provide project ingest credentials.');
-      const context = await options.authorize(req, projectId, requestId);
-      const input = parseOfflineModelRequest(await readJsonBody(req, options.maxBytes, 'OBSERVATION_MODEL_PROXY'));
-      if (!input.model) throw observationError('OBSERVATION_MODEL_PROXY_INVALID', 'invalid-input', 'Provide a model name.');
-      await sendOfflineModelReply(res, await options.model.forward(context, protocol, input));
       return true;
     }
     const manifest = path.endsWith('/manifest');

@@ -181,7 +181,7 @@ Trace 内容仍由观测存储提供。标签、人工分、评论和引导进�
 | 评测和诊断 | `EVALUATION_DATASET_GENERATION_MOCK`、`EVALUATION_REQUESTS_MOCK`、`EVALUATION_BATCH_MOCK`、`EVALUATION_CONFIGURATION_MOCK`、`EVALUATION_QUALITY_INSIGHT_MOCK`、`EVALUATION_SPECIALIZED_MOCK`。调试工作台开启 `DIAGNOSIS_DEBUG_WORKBENCH_MOCK`，用例诊断沿用 `DIAGNOSIS_WORKSPACE_MOCK`。 |
 | 优化 | `OPTIMIZATION_WORKSPACE_MOCK` 覆盖 Skill 目录、版本、生成和候选。与 `EVALUATION_WORKBENCH_MOCK` 一起开启可联动工作台。Skill 生成使用 `PLATFORM_AGENT_RUNTIME_MOCK` 验证示例交互。 |
 | 账号与登录 | `PLATFORM_ACCOUNT_MOCK=1`，配置 HTTPS 的 `PLATFORM_ACCOUNT_MOCK_ORIGIN`，以及本地测试账号 `PLATFORM_ACCOUNT_MOCK_ADMIN` 和密码 `PLATFORM_ACCOUNT_MOCK_ADMIN_PASSWORD`。将 `PLATFORM_ACCOUNT_MOCK_EXTERNAL_MODE` 设置为 `organization` 或 `idaas_oauth` 可验证对应浏览器跳转；使用已配置测试账号完成授权。未设置时为独立账号登录。 |
-| 设备及模型外部接口 | `PLATFORM_INSTALL_DOWNLOAD_MOCK` 提供可下载样例，`PLATFORM_DEVICE_LIFECYCLE_MOCK` 和 `PLATFORM_DEVICE_MANAGEMENT_MOCK` 一起开启可验证配置快照和回执。任务代理使用 `PLATFORM_TASK_MODEL_MOCK`，采集模型代理使用 `OBSERVATION_MODEL_PROXY_MOCK`。 |
+| 设备及模型外部接口 | `PLATFORM_INSTALL_DOWNLOAD_MOCK` 提供可下载样例，`PLATFORM_DEVICE_LIFECYCLE_MOCK` 和 `PLATFORM_DEVICE_MANAGEMENT_MOCK` 一起开启可验证配置快照和回执。任务模型代理使用 `PLATFORM_TASK_MODEL_MOCK` 验证离线响应。 |
 
 安装器样例和 Worker 安装脚本只输出说明，适合验证下载及附件格式。两个 VSIX 包和两个清单依赖交付产物。模拟模型结果保存在对应进程内，普通实验和 Trace 存储继续走真实链路。[REST 与 Core 覆盖表](../../../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#第-2-步接口与-mock-核对)
 
@@ -203,7 +203,7 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 在 JiuwenSwarm 团队 Trace 详情中，按执行主体查看模型和工具调用。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下；直接打开某个调用可定位到对应分支。
 
-Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。
+Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。有正耗时的短 Span 保留可见时间条，亚毫秒耗时显示小数。JiuwenSwarm 的任务迭代显示为同一 Agent 的步骤，子 Agent 根据上报的执行主体和委托关系关联。
 
 CodeAgent、Claude Code 和 DeepSeek Harness 通过原生日志生成的会话 Trace 在列表、详情和耗时筛选中使用同一个有效耗时。从每轮用户输入计到该轮最后一条执行结果，累加各轮已确认的区间。两轮之间等待输入的时间会从耗时中扣除。原始时间轴保留事件发生的时间。
 
@@ -252,7 +252,7 @@ WorkBuddy 5.11.7 macOS 版完成任务后，会将原生 Trace 写入 `~/.workbu
 
 xiaoO 0.1.0 在 Linux 上通过 Hook 采集。先从安装页下载 `xiaoo-collector.py`，放到固定目录。用 Python 3.9 或更高版本运行 `python3 /绝对路径/xiaoo-collector.py manifest > /绝对路径/xiaoo-hooks.json`。将生成的 JSON 绝对路径添加到 xiaoO 配置的 `[hooker].plugins` 列表。启动 xiaoO 前，从安装页复制 `AGENT_INSIGHT_OTLP_TRACES_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 并设置到进程环境。可用 `AGENT_INSIGHT_XIAOO_MODEL` 填写模型显示名。采集器在会话结束后发送 Trace，包含工具输入输出、模型用量和子 Agent 关系。网络失败时保留待发批次，后续会话状态事件触发补发。采集前请确认允许上报任务和工具内容。
 
-xiaoO 的 Linux 一键安装需要 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key，保留现有插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
+xiaoO 的 Linux 一键安装需要 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key。重装时会替换配置中识别到的旧 Agent Insight 采集器注册，并保留原安装文件和其他插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
 
 Qoder CN CLI 的一键安装在 Linux 和 macOS 合并现有 Hook 配置。Qoder Desktop 和 JetBrains 使用各自的插件包。
 
@@ -417,6 +417,8 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 批量评测可执行固定版本评测集的选定用例，或直接评分已有 Trace。选择自动评分会在执行后打分。手动评分和仅重评会使用已保存的输出。普通实验的设备选择能列出当前用户登记、在线且具备执行能力的 OpenCode 设备，可选择设备声明的模型。
 
+JiuwenSwarm 企业 Agent 的历史 Trace 通过企业目录中的稳定 Agent ID 或可唯一匹配的上报名称查找。专用于单个企业 Agent 的 OTLP Worker 应在 Resource 或主 Span 中上报 `gen_ai.agent.id`，其值使用客户端目录公布的 `jiuwen-ee-…`，并在 `gen_ai.agent.name` 保留业务名称。一个 Worker 服务多个 Agent 时，在每次执行的主 Span 上报对应身份。仅含通用名称 `jiuwenswarm` 的历史报文无法确定企业 Agent 归属。创建评测和追加 Case 使用同一 Agent 范围。设备离线后仍可使用该账号已保存的目录查询历史 Trace，新任务只能选在线设备。
+
 ### 运行工作台内嵌评测和 Agent 调试
 
 工作台的 Skill A/B 实验可选择已保存的评测集用例，或用已有 Trace 的输入重新运行。各组使用固定的 Skill 文件和已配置的 OpenCode，报告并排显示结果，可单独重新运行某组用例。
@@ -542,6 +544,8 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 独立账号用户可以在个人菜单中选择「修改密码」。普通改密需输入当前密码，首次使用激活密码时只需输入并确认新密码。提交失败时，表单内显示错误，已输入的内容留在当前页面供更正。
 
+模型注册和联网搜索配置通过 `/v1/projects/{projectId}/platform/model-config` 读取和更新，连通性测试走同一路径下的 `/test`。现有模型配置继续以项目和账号为范围保存，评测、诊断和优化按各自的业务流程调用已配置的模型。
+
 模型注册列表支持按配置名称、模型名称、服务地址和供应商显示名搜索，可与供应商分类同时使用。没有匹配结果时，可一键清除搜索和分类筛选。
 
 在模型注册中选择供应商，查看其专用配置提示和模型建议。在表单中切换供应商时，会填入所选供应商提供的默认地址和模型。可逐行添加自定义请求头。在「高级设置」中选择接口协议及连接测试超时，新建配置默认 60 秒。编辑时，在供应商、服务地址和协议保持一致的情况下，凭据留空会沿用已保存的值。输入新的请求头会替换原有的请求头，编辑表单内在 Key 输入框显示固定掩码，并在请求头区显示已保存的数量。对应字段有配置时，可使用其复选框清除。修改连接参数时，填写新连接需要的凭据。
@@ -578,7 +582,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 ### 同步 Skill 与删除 Trace
 
-将 `OBSERVATION_OPENCODE_SKILL_DIRECTORY` 指向绝对路径。副本用同一挂载并按项目和调用者隔离。同步在完整版本写入后原子切换指针。采集模型代理从当前调用者的模型配置匹配模型名和协议。
+将 `OBSERVATION_OPENCODE_SKILL_DIRECTORY` 指向绝对路径。副本用同一挂载并按项目和调用者隔离。同步在完整版本写入后原子切换指针。
 
 删除执行前，服务核对所选 Trace 的所有上报身份。删除子 Agent 保留其他 Span。删除提交后，实时查询隐藏目标，后台清理 ClickHouse 投影。包含已删数据的原始回执停止下载，混合批次中保留 Trace 仍可单独导出。已固定的历史评测快照继续可用。
 

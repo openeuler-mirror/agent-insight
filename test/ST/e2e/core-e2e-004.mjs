@@ -213,13 +213,13 @@ export async function scenario004(ctx) {
 
   await stage('trace-fixture', async () => {
     await ctx.login();
-    const models = await request(base + '/evaluation/settings', { method: 'POST', body: {
+    const models = await request(base + '/platform/model-config', { method: 'POST', body: {
       action: 'saveModel', config: { provider: 'custom', name: 'Trace-only fixture', model: 'fixture-model',
         protocol: 'openai-compatible', baseUrl: ctx.modelOrigin + '/v1', apiKey: 'fixture-only', testTimeoutMs: 15000 },
     } });
     const id = models.configs.find(row => row.name === 'Trace-only fixture')?.id;
     assert.ok(id);
-    await request(base + '/evaluation/settings', { method: 'POST', body: { action: 'activateModel', configId: id } });
+    await request(base + '/platform/model-config', { method: 'POST', body: { action: 'activateModel', configId: id } });
 
     installed = await ctx.installOpenCode();
     const upload = new FormData();

@@ -11,6 +11,7 @@ import type { Translate } from '@/i18n/messages';
 import type { FaultMode } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion, type ExperimentEvidence } from '@/lib/api/evaluation';
 import { createObservationClient } from '@/lib/api/observation';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { errorMessage } from '@/lib/errors/api-request';
 import { readConversationPreview, reliabilityCaseFaultLabel, truncateCasePreview } from '@/lib/dataset-presentation';
 import { experimentTraceInput, experimentTraceOutput, hasEvaluationCatalog } from '@/lib/experiment-reference-import';
@@ -339,7 +340,7 @@ function SaveReferenceDataset({ projectId, name, agentName, cases }: {
         cases: rows,
       };
       const digest = JSON.stringify(draft);
-      if (operation.current?.digest !== digest) operation.current = { digest, id: crypto.randomUUID() };
+      if (operation.current?.digest !== digest) operation.current = { digest, id: requestUuid() };
       const savedDataset = await datasetsApi.create(projectId, draft, operation.current.id, request.signal);
       if (!request.signal.aborted) { setSaved(savedDataset); dialog.current?.close(); }
     } catch (failure) {

@@ -76,6 +76,7 @@ export interface ExperimentModelPair {
 
 export type ExperimentPlan = PlanAssets & (
   | { readonly mode: 'score_only'; readonly dataset?: EvaluationAsset; readonly evidence: readonly ScoreExperimentCase[];
+      readonly sourceAgent?: ExperimentTraceAgent;
       readonly watch?: ExperimentTraceAgent;
       readonly comparison?: ExperimentModelComparison;
       readonly comparisonPairs?: readonly ExperimentModelPair[] }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '@/i18n/provider';
 import { createEvaluationClient, type DatasetDraft, type DatasetVersion } from '@/lib/api/evaluation';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { errorMessage } from '@/lib/errors/api-request';
 import { editableDataset } from '@/lib/dataset-presentation';
 import { Input } from '@/components/ui/input';
@@ -47,7 +48,7 @@ export function DatasetDefinitionDialog({ projectId, existing, imported, onClose
       datasetKind: kind,
     };
     const fingerprint = JSON.stringify(draft);
-    if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
+    if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: requestUuid() };
     const controller = new AbortController();
     request.current = controller;
     setSaving(true);

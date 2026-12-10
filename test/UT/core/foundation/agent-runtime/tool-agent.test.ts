@@ -21,7 +21,11 @@ test('parallel independent searches receive separate read-only histories', async
   ]});
   assert.equal(searches,2);assert.deepEqual(seen,[true,true]);
 });
-test('an uncooperative model is bounded by cancellation and by the runtime deadline',async()=>{
+test('an uncooperative model is bounded by cancellation and by the runtime deadline', async t => {
+  // AbortSignal.timeout() does not keep Node's event loop alive on its own.
+  const keepAlive = setTimeout(() => {}, 1_000);
+  t.after(() => clearTimeout(keepAlive));
+
   const runtime=createToolAgentRuntime({logger,instanceId:'test',complete:async()=>new Promise(()=>{})});
   const input={agentKey:runtime.key,prompt:'Wait.',tools:[{name:'verify',description:'verify',async invoke(){return {output:'done',completed:true};}}]};
   await assert.rejects(runtime.run(context,{...input,timeoutMs:30}),code('AGENT_RUNTIME_TIMEOUT'));

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import threading
 import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -67,6 +68,12 @@ class InstallerTest(unittest.TestCase):
             legacy_runtime.write_text("# Previous managed xiaoO collector")
             queue = legacy.parent / "queue.json"
             queue.write_text("preserve original queues")
+            relocated = root / "other insight" / "xiaoo-trace-collector" / "plugin.json"
+            relocated.parent.mkdir(parents=True)
+            relocated_runtime = relocated.with_name("collector.py")
+            relocated_runtime.write_bytes((out / "xiaoo-collector.py").read_bytes())
+            relocated_manifest = subprocess.check_output([sys.executable, str(relocated_runtime), "manifest"], text=True)
+            relocated.write_text(relocated_manifest)
             unrelated = root / "custom" / "xiaoo-trace-collector" / "plugin.json"
             unrelated.parent.mkdir(parents=True)
             unrelated.write_text('[]')
@@ -74,6 +81,7 @@ class InstallerTest(unittest.TestCase):
                    '\r\n[hooker] # hooks\r\nplugins = [\r\n'
                    '  "/keep/existing.json", # keep this comment\r\n'
                    f'  {json.dumps(str(unrelated))},\r\n'
+                   f'  {json.dumps(str(relocated))},\r\n'
                    f'  {json.dumps(str(legacy))}\r\n]\r\n'
                    '\r\n[other]\r\nvalue = true\r\n')
             config.write_bytes(old.encode())
@@ -110,6 +118,7 @@ class InstallerTest(unittest.TestCase):
                     })
                     self.assertIn(b"# keep this comment\r\n", updated)
                     self.assertEqual(legacy.read_text(), legacy_manifest)
+                    self.assertEqual(relocated.read_text(), relocated_manifest)
                     self.assertEqual(queue.read_text(), "preserve original queues")
                     hooks = json.loads(plugin.read_text())
                     by_point = {item["hook_point"]: item["command"] for item in hooks}

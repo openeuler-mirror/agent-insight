@@ -120,7 +120,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   const opened = await Promise.all([api(a, workspace + '/generation', 200, generation), api(b, workspace + '/generation', 200, generation)]);
   assert.equal(opened[0].generatorSessionId, opened[1].generatorSessionId);
 
-  const settings = await api(a, base + '/evaluation/settings', 200, { method: 'POST', payload: { action: 'saveModel', config: {
+  const settings = await api(a, base + '/platform/model-config', 200, { method: 'POST', payload: { action: 'saveModel', config: {
     provider: 'custom', name: 'Fixture repair model', protocol: 'openai-compatible', model: 'repair-fixture',
     apiKey: 'fixture-repair-key', baseUrl: providerOrigin + '/v1', testTimeoutMs: 10_000,
   } } });

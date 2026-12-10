@@ -19,15 +19,30 @@ export function traceSpanIsUserMessage(span: ObservationSpan) {
   return span.attributes.role === 'user' || span.attributes.trace_kind === 'user';
 }
 
+const jiuwenSubjectId = 'openjiuwen.execution.subject.id';
+const jiuwenSubjectKind = 'openjiuwen.execution.subject.kind';
+
+export function traceTaskIteration(span: ObservationSpan) {
+  const fields = span.attributes;
+  if (!span.parentSpanId || fields['openjiuwen.trace.root'] === true || !spanText(fields[jiuwenSubjectId])) return;
+  const iteration = spanNumber(fields['deepagent.task.iteration']);
+  return Number.isSafeInteger(iteration) ? iteration : undefined;
+}
+
 export function traceSpanKind(span: ObservationSpan): TraceKind {
   const fields = span.attributes;
   const operation = fields['gen_ai.operation.name'];
   if (fields.kind === 'ras' && span.spanId.startsWith('ras:')) return 'ras';
-  if (fields.kind === 'agent' || typeof fields.executionId === 'string' || operation === 'invoke_agent' || operation === 'create_agent' || operation === 'execute_agent') return 'agent';
+  if (traceTaskIteration(span) !== undefined) return 'span';
+  if (fields.kind === 'agent' || typeof fields.executionId === 'string' || operation === 'invoke_agent' || operation === 'create_agent' || operation === 'execute_agent') {
+    const nestedMain = span.parentSpanId && fields[jiuwenSubjectKind] === 'main_agent' && fields['openjiuwen.trace.root'] !== true;
+    return nestedMain ? 'span' : 'agent';
+  }
   if (fields.kind === 'task' || operation === 'delegate_task') return 'task';
   if (fields.kind === 'skill' || typeof fields['skill.name'] === 'string' || operation === 'execute_skill') return 'skill';
   if (fields.kind === 'tool' || operation === 'execute_tool') {
     const framework = spanText(fields['agent.framework'], fields['agent.insight.framework'], fields['agent_insight.framework']);
+    if (fields['gen_ai.tool.name'] === 'subagent_spawn' && spanText(fields[jiuwenSubjectId])) return 'task';
     if (framework === 'opencode') {
       const tool = spanText(fields['gen_ai.tool.name'], fields.toolName)?.toLowerCase();
       if (tool === 'task') return 'task';
@@ -48,7 +63,9 @@ export function traceSpanName(span: ObservationSpan) {
   const fields = span.attributes;
   const kind = traceSpanKind(span);
   if (kind === 'agent') {
-    const name = spanText(fields['agent.name'], fields['gen_ai.agent.name'], fields.agentName, span.name);
+    const role = fields[jiuwenSubjectKind];
+    const displayName = role === 'subagent' || role === 'team_member' ? fields['openjiuwen.execution.subject.display_name'] : undefined;
+    const name = spanText(displayName, fields['agent.name'], fields['gen_ai.agent.name'], fields.agentName, span.name);
     return name && evaluationPublicText(name);
   }
   if (kind === 'model' && fields['service.name'] === 'harbor') {
@@ -192,6 +209,10 @@ export function traceTimelineRange(index: ReturnType<typeof indexTraceSpans>, ro
   return index.agentTimelineRanges.get(row.span.spanId) ?? row;
 }
 
+export function traceTimelinePercent(offset: bigint, duration: bigint) {
+  return duration > 0n ? Number(offset) / Number(duration) * 100 : 0;
+}
+
 export function traceDurationMs({ start, end }: { start: bigint; end?: bigint }) {
   return end === undefined ? undefined : Number(end - start) / 1_000_000;
 }
@@ -210,6 +231,22 @@ export function traceDescendants(data: ReturnType<typeof indexTraceSpans>, id: s
   let end = index + 1;
   while (end < data.ordered.length && data.ordered[end].depth > root.depth) end++;
   return data.ordered.slice(index + 1, end).map(row => data.byId.get(row.id)!);
+}
+
+export function traceChildAgent(index: ReturnType<typeof indexTraceSpans>, spanId: string) {
+  const row = index.byId.get(spanId);
+  if (row?.kind !== 'agent' || spanId === index.rootId) return;
+  const fields = row.span.attributes;
+  const subject = spanText(fields[jiuwenSubjectId]);
+  if (!subject) return row.span;
+  const role = fields[jiuwenSubjectKind];
+  if (role !== 'subagent' && role !== 'team_member') return;
+  const declaredParent = spanText(fields['openjiuwen.execution.subject.parent_id']);
+  for (let parent = index.rowById.get(spanId)?.parentId; parent; parent = index.rowById.get(parent)?.parentId) {
+    const ancestor = index.byId.get(parent)?.span;
+    const caller = spanText(ancestor?.attributes[jiuwenSubjectId]);
+    if (caller && caller !== subject && (!declaredParent || declaredParent === caller)) return row.span;
+  }
 }
 
 export function traceOwningAgent(data: ReturnType<typeof indexTraceSpans>, spanId?: string) {

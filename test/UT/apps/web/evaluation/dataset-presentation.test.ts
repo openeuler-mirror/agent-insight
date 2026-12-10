@@ -1,4 +1,4 @@
-import { deepEqual, equal, throws } from 'node:assert/strict';
+import { deepEqual, equal, match, notEqual, throws } from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseDatasetCases, readConversationPreview } from '../../../../../apps/web/src/lib/dataset-presentation';
 import { readRequiredTools } from '../../../../../apps/web/src/lib/dataset-tool-expectations';
@@ -15,13 +15,20 @@ test('previews archived turns with stable fallback IDs and retains historical ru
   equal(readConversationPreview([{ input: 'Start', expectation: 'invalid' }]), undefined);
 });
 
-test('dataset imports accept the old CSV reference output and preserve quoted text and trajectories', () => {
+test('dataset imports preserve quoted CSV fields and assign UUIDs on HTTP origins', t => {
+  const getRandomValues = crypto.getRandomValues.bind(crypto);
+  t.mock.getter(globalThis, 'crypto', () => ({ getRandomValues }));
   const csv = 'input,reference_output,trajectory\r\n"Check, please","Answer ""yes""","Step 1"\r\n"multiline\ninput",ok,';
   const result = parseDatasetCases(csv, 'cases.csv');
   deepEqual(result.cases.map(({ input, expectedOutput, trajectory }) => ({ input, expectedOutput, trajectory })), [
     { input: 'Check, please', expectedOutput: 'Answer "yes"', trajectory: 'Step 1' },
     { input: 'multiline\ninput', expectedOutput: 'ok', trajectory: '' },
   ]);
+  const [first, second] = result.cases.map(item => item.id);
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  match(first, uuid);
+  match(second, uuid);
+  notEqual(first, second);
 });
 
 test('CSV imports reject unclosed and misplaced quotes', () => {

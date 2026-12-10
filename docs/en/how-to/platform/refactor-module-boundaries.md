@@ -90,7 +90,7 @@ Each REST operation lists the relevant flags and scope in its `x-mock-scope`. Ke
 | Observation and Skill sync | Use the scoped observation flags for search, relationships and ingestion. Enable `OBSERVATION_SKILL_SYNC_MOCK` with `OPTIMIZATION_WORKSPACE_MOCK` to download pinned Skill archives. Use `OBSERVATION_LANGFUSE_MOCK` and its dedicated credentials to submit OTLP JSON over HTTPS. |
 | Evaluation, diagnosis, and optimization | Use the flags for dataset generation, evaluation requests, batches, configuration, quality, and specialized evaluation. Enable `DIAGNOSIS_WORKSPACE_MOCK` for case diagnosis. Enable `OPTIMIZATION_WORKSPACE_MOCK` together with `EVALUATION_WORKBENCH_MOCK` for linked Skill operations. |
 | Account flows | Enable `PLATFORM_ACCOUNT_MOCK` with an HTTPS origin and a local fixture account. Set `PLATFORM_ACCOUNT_MOCK_EXTERNAL_MODE` to `organization` or `idaas_oauth` to follow the selected login flow. Authenticate with the configured test account. |
-| Devices and model access | Use `PLATFORM_INSTALL_DOWNLOAD_MOCK` for fixture downloads. Enable both lifecycle and management flags to verify device configuration snapshots and acknowledgements. Use `PLATFORM_TASK_MODEL_MOCK` and `OBSERVATION_MODEL_PROXY_MOCK` for offline model replies. |
+| Devices and model access | Use `PLATFORM_INSTALL_DOWNLOAD_MOCK` for fixture downloads. Enable both lifecycle and management flags to verify device configuration snapshots and acknowledgements. Use `PLATFORM_TASK_MODEL_MOCK` for offline task-model replies. |
 
 Install and worker samples print an explanation. Two VSIX packages and two manifests require distribution artifacts. PDF parsing, protobuf ingest and real provider requests require their dedicated integration tests. The [REST and Core coverage matrix](../../../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#第-2-步接口与-mock-核对) records the applicable modes.
 
@@ -138,7 +138,7 @@ When an Agent Insight collector sends OTLP with `agent.insight.framework`, obser
 
 JiuwenSwarm team Trace details group model and tool calls by execution subject. Experts that share a session ID remain in separate branches, and same-name child Agents appear under their own expert. A link to a call opens its branch in the Trace.
 
-In the Trace tree, an Agent's timeline bar runs from the earliest start to the latest end across that Agent and its loaded descendant spans. It updates as additional pages load.
+In the Trace tree, an Agent's timeline bar runs from the earliest start to the latest end across that Agent and its loaded descendant spans. It updates as additional pages load. Short spans with a positive duration retain a visible bar, and sub-millisecond durations show decimal places. JiuwenSwarm displays task iterations as steps within the same Agent and links child Agents using reported execution subjects and delegation details.
 
 For sessions reconstructed from CodeAgent, Claude Code, and DeepSeek Harness native logs, the Trace list, details, and duration filters share one active duration. It sums each observed round from the user input through its last recorded execution result, excluding idle time between rounds. The timeline preserves the original event timestamps. Claude Code uses durations reported by native completion events. CodeAgent pairs model and tool requests with their results. The call tree places events with reliable ownership under their child Agent.
 
@@ -157,7 +157,7 @@ Use the LogRecord `eventName` values `agent_insight.collaboration.session` and `
 
 For Claude Code context, use `eventName: agent_insight.claude.context` with `service.name: claude-code` and `sessionId` and `items` in `body.kvlistValue`. The platform associates context with native Logs by reporting identity and session regardless of arrival order. Once application events are persisted, the Logs response includes `X-Agent-Insight-Observation-Events-Accepted: 1`. During rolling upgrades, collectors retain pending events if an HTTP 200 response omits this header. Each Claude Code session can store up to 512 distinct context items. Additional items receive HTTP 413.
 
-The client install page provides one `curl` command for Linux and macOS. A personal reporting key configures collectors. Selecting **Also install the resident client** automatically generates the command with a single-use token. The installer enrolls the device over HTTP or HTTPS, installs the selected collectors, and starts the user service. It reports the device online after receiving an authenticated WebSocket heartbeat receipt. Reinstalling under the same account keeps the device identity.
+The client install page provides one `curl` command for Linux and macOS. A personal reporting key configures collectors. Selecting **Also install the resident client** automatically generates the command with a single-use token. The installer enrolls the device over HTTP or HTTPS, installs the selected collectors, and starts the user service. On Linux, an SSH installation can connect to an existing systemd manager for the current user. The installer reports the device online after receiving an authenticated WebSocket heartbeat receipt. Reinstalling under the same account keeps the device identity.
 
 To upgrade an existing collector, rerun the installation command for its framework. The framework installer updates Agent Insight-managed plugins or reporting settings and replaces or archives known conflicting components. Custom settings and pending data scoped to other accounts are preserved. Reload the framework configuration or restart the process after any running task finishes.
 
@@ -187,7 +187,7 @@ After a task completes, WorkBuddy 5.11.7 on macOS writes a native Trace under `~
 
 On Linux, xiaoO 0.1.0 provides collection through Hooks. Download `xiaoo-collector.py` from the install page and place it in a stable directory. With Python 3.9 or later, run `python3 /absolute/path/xiaoo-collector.py manifest > /absolute/path/xiaoo-hooks.json`. Add the absolute path to the generated JSON to the `[hooker].plugins` list in your xiaoO configuration. Before starting xiaoO, copy `AGENT_INSIGHT_OTLP_TRACES_URL` and `AGENT_INSIGHT_CAPTURE_TOKEN` from the install page into the process environment. Optionally use `AGENT_INSIGHT_XIAOO_MODEL` to set the model display name. The collector sends the Trace after the session ends, including tool inputs and outputs, model usage, and child-agent relationships. On network failure it retains pending batches and retries on the next session state event. Enable collection for tasks and tools whose contents may be sent to the platform.
 
-xiaoO one-click setup on Linux requires Python 3.11 or later. It registers the Hooks, stores the endpoint and personal key, and preserves existing plugins. The Trace endpoint supports HTTP and HTTPS. Restart xiaoO after setup. The release builder also publishes `xiaoo-collector.py` for manual setup.
+xiaoO one-click setup on Linux requires Python 3.11 or later. It registers the Hooks and stores the endpoint and personal key. Reinstalling replaces recognized earlier Agent Insight collector registrations and preserves existing files and other plugins. The Trace endpoint supports HTTP and HTTPS. Restart xiaoO after setup. The release builder also publishes `xiaoo-collector.py` for manual setup.
 
 Qoder CN CLI one-click setup on Linux and macOS merges the collector into existing Hooks. Qoder Desktop and JetBrains use their own plugin packages.
 
@@ -291,6 +291,8 @@ The **Evaluation execution** header shows evaluated cases, the average score, an
 The Agent selector includes main Agents with recorded traces and Agent targets reported by online devices. Select a historical Agent to filter recorded traces. Generating traces requires a matching execution target. Search evaluators or filter them by source in the final step. Case details show task input, the expected answer, and the recorded output side by side.
 
 The batch workspace can execute selected cases from a pinned dataset revision or score existing Traces. Manual scoring and rescores reuse saved output. Ordinary experiments can select an eligible enrolled OpenCode device and one of its declared models. Benchmark reports support static HTML preview and original downloads. Case diagnosis uses recorded scores and artifacts, plus a pinned Trace when available.
+
+Historical JiuwenSwarm Enterprise Traces match the stable Agent ID from the device catalog or an unambiguous reported name. For a worker dedicated to one enterprise Agent, send the catalog's `jiuwen-ee-…` identifier as `gen_ai.agent.id` on the OTLP Resource or main span, and keep the display name in `gen_ai.agent.name`. A shared worker should set these attributes on the main span of each execution. A historical payload containing only the generic `jiuwenswarm` name has no attributable enterprise identity. The experiment wizard and case append use the same Agent scope. A saved directory can still match historical Traces while its device is offline. New tasks require an online device.
 
 ## Run native Workbench evaluation and diagnosis
 
@@ -444,6 +446,8 @@ Choose **Change password** from the personal menu. A regular change requires the
 
 Opening a protected page such as Experiments, Debug Workbench, or Traces while signed out or after your session expires takes you to the sign-in page. After signing in, you return to the original link with its query parameters.
 
+Read and update model registration and web search settings at `/v1/projects/{projectId}/platform/model-config`. Test provider connectivity at `/test` under the same path. Saved model configurations are scoped by project and account. Evaluation, diagnosis, and optimization use these models through their own workflows.
+
 Search the Model Registry by configuration name, model name, service URL, or provider display name. Search and provider category filters can be used together. The empty results panel can clear both filters.
 
 In Model Registry, choose a provider to see its configuration guidance and suggested models. Changing the provider in the form fills in the new provider’s default URL and model when available. Add custom request headers one row at a time. Set the API protocol and connection test timeout under **Advanced settings**. New configurations default to 60 seconds. When the provider, service address, and protocol stay the same, blank credential fields keep their saved values. Adding header rows replaces the saved headers. The edit form shows a fixed mask in the saved key field and the saved header count in the headers section. Use the checkbox next to the corresponding saved credential to clear it. Supply the credentials for the new connection when changing its settings.
@@ -498,7 +502,7 @@ Enterprise sync uses `ORG_SKILL_LIST_URL`, `ORG_SKILL_DOWNLOAD_URL` with an `{id
 
 ### Synchronize Skills and delete Traces
 
-Set `OBSERVATION_OPENCODE_SKILL_DIRECTORY` to an absolute path shared by the platform replicas. The service isolates projects and callers and updates the managed link after the entire Skill version has been written. The capture proxy selects a matching model and protocol from the caller's own model configuration.
+Set `OBSERVATION_OPENCODE_SKILL_DIRECTORY` to an absolute path shared by the platform replicas. The service isolates projects and callers and updates the managed link after the entire Skill version has been written.
 
 Deletion checks the caller's ownership of every selected Trace. Deleting a subagent keeps the other spans. Live queries hide deleted data after the transaction commits and a worker cleans up the ClickHouse projections. A raw receipt containing deleted data can no longer be downloaded. Remaining Traces in a mixed receipt can still be exported individually. Pinned historical evaluation snapshots remain available.
 

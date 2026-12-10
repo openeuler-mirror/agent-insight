@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 const setupContext = '/v1/projects/default';
-const settings = setupContext + '/evaluation/settings';
+const settings = setupContext + '/platform/model-config';
 
 export async function scenario001(ctx) {
   const { page, origin, browserContext, request, stage, username, modelOrigin, modelName } = ctx;

@@ -24,8 +24,7 @@ import { createDocumentParser } from '../../../../packages/core/foundation/task-
 import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { createPersonalInstallers } from '../../../../packages/core/foundation/device-management/adapters/personal-installers';
 import { createCollectorIntegrationController } from '../controllers/collector-integration';
-import { createCaptureModelMock, createOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/collector-integration-mock';
-import { createCaptureModelForwarding } from '../../../../packages/core/observation/application/capture-model-forwarding';
+import { createOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/collector-integration-mock';
 import { createSkillSyncManifest } from '../../../../packages/core/observation/application/skill-sync-manifest';
 import { createManagedOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/managed-opencode-skill-sync';
 import { createLangfuseTraceIntake } from '../../../../packages/core/observation/adapters/langfuse-trace-intake';
@@ -785,7 +784,7 @@ const experimentRetries = createExperimentRetries({
 const experimentRetryController = createExperimentRetryController(experimentRetries, authorize);
 const managedExperimentMutations = createManagedExperimentMutations({
   records: createManagedExperimentRecords(runner), datasets, observation: service,
-  evidence: experimentEvidence, evaluators,
+  evidence: experimentEvidence, evaluators, projection: executionProjection,
 });
 const ordinaryExperimentManagement = createExperimentManagementReader({
   experiments, datasets, readTrace: service.getTraceDetail, retries: experimentRetries, readPlan: managedExperimentMutations.readPlan,
@@ -1237,7 +1236,6 @@ const collectorIntegrationController = createCollectorIntegrationController({
   langfuse: captureKeys || langfusePublicKey && langfuseSecretKey
     ? createLangfuseTraceIntake({ projectId, publicKey: langfusePublicKey, secretKey: langfuseSecretKey, personal: captureKeys?.verify }, service)
     : undefined,
-  model: process.env.OBSERVATION_MODEL_PROXY_MOCK === '1' ? createCaptureModelMock() : createCaptureModelForwarding(storedModelConfiguration),
   skills: process.env.OBSERVATION_SKILL_SYNC_MOCK === '1' ? createOpenCodeSkillSync(skillCatalog) : {
     ...createSkillSyncManifest(skillCatalog),
     syncVersion: createManagedOpenCodeSkillSync(process.env.OBSERVATION_OPENCODE_SKILL_DIRECTORY, skillCatalog),

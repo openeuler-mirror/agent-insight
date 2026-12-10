@@ -10,6 +10,8 @@ import { deepSeekStructureAttributes, deepSeekStructureEvents, isDeepSeekLog } f
 import { conversationStructureAttributes, conversationStructureEvents, isConversationLog } from '../application/conversation-log-trace';
 import { needsBenchmarkTraceCompatibility } from './harbor-benchmark-otlp';
 
+import { traceSummaryRevision } from './trace-summary-versions';
+
 const traceId = /^[0-9a-f]{32}$/;
 const receiptId = /^[0-9a-f-]{36}$/;
 const spanId = /^[0-9a-f]{16}$/;
@@ -128,7 +130,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
       handler: {
         contract: { consistency: 'stable', binding: 'revision' },
         async run(context, input) {
-          const scope = { project: context.projectId, trace: input.traceId, revision: input.revision, focus: input.focus ?? '',
+          const scope = { project: context.projectId, trace: input.traceId, revision: traceSummaryRevision(input.revision), focus: input.focus ?? '',
             receipts: clickhouseArray(input.receiptIds), masked: clickhouseArray(input.masked) };
           const visible = `FROM observation_spans WHERE project_id={project:String} AND trace_id={trace:String}
             AND receipt_id IN ({receipts:Array(String)}) AND NOT has({masked:Array(String)},toString(span_id))`;

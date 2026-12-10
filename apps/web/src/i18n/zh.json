@@ -3490,6 +3490,8 @@
   "observation.trace-timeline.filter-kind": "步骤类型",
   "observation.trace-timeline.all-kinds": "全部类型",
   "observation.trace-timeline.kind-agent": "Agent",
+  "observation.trace-timeline.kind-iteration": "迭代",
+  "observation.trace-timeline.task-iteration": "任务迭代 {{number}}",
   "observation.trace-timeline.kind-message": "消息",
   "observation.trace-timeline.kind-model": "模型",
   "observation.trace-timeline.kind-tool": "工具",

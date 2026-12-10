@@ -262,7 +262,7 @@ export async function scenario003(ctx) {
   });
 
   const generated = await stage('skill-generation', async () => {
-    const config = await request(evaluation + '/settings', post({
+    const config = await request(project + '/platform/model-config', post({
       action: 'saveModel', config: {
         provider: 'custom', name: 'Core case 003 model', protocol: 'openai-compatible', model: 'fixture-model',
         baseUrl: ctx.modelOrigin + '/v1', testTimeoutMs: 10000,

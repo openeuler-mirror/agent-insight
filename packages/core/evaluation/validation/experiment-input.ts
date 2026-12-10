@@ -109,10 +109,11 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
       ...(traceAgentName && { traceAgentName }) };
   }
   const watch = plan.watch === undefined ? undefined : traceAgent(object(plan.watch));
+  const sourceAgent = plan.sourceAgent === undefined ? undefined : traceAgent(object(plan.sourceAgent));
   const models = plan.comparison === undefined ? undefined : object(plan.comparison);
   const comparison = models && { ...traceAgent(models), modelA: selector(models.modelA, 256), modelB: selector(models.modelB, 256) };
-  if (comparison && (watch || plan.evidence.length || comparison.modelA === comparison.modelB) ||
-      watch && plan.dataset !== undefined || !comparison && !watch && !plan.evidence.length) throw invalidExperimentPlan();
+  if (comparison && (watch || sourceAgent || plan.evidence.length || comparison.modelA === comparison.modelB) ||
+      watch && (plan.dataset !== undefined || sourceAgent) || !comparison && !watch && !plan.evidence.length) throw invalidExperimentPlan();
   const caseIds = new Set<string>();
   const evidence: ScoreExperimentCase[] = plan.evidence.map(item => {
     const selection = object(item);
@@ -135,7 +136,8 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     };
   });
   const dataset = plan.dataset === undefined ? undefined : datasetVersion(plan.dataset);
-  return { name, plan: { ...assets, ...(dataset && { dataset }), mode: plan.mode, evidence, ...(watch && { watch }), ...(comparison && { comparison }) } };
+  return { name, plan: { ...assets, ...(dataset && { dataset }), mode: plan.mode, evidence,
+    ...(sourceAgent && { sourceAgent }), ...(watch && { watch }), ...(comparison && { comparison }) } };
 }
 
 export function parseExperimentRetryKey(value: unknown) {

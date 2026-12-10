@@ -11,7 +11,7 @@ const checkpoint = { epoch: '4', generation: 'generation' };
 const traceId = '00000000000000000000000000000001';
 const fact = {
   trace_key: traceId, execution_key: traceId, timestamp_ms: 100, page_value: 100,
-  summary_revision: 'projected-revision', visibility_observed_ip: '192.0.2.1',
+  summary_revision: 'storage-revision', visibility_trace_revision: 'projected-revision', visibility_observed_ip: '192.0.2.1',
 };
 
 function fixture(visibility: TraceVisibilityReader, owner: string | undefined, projection: 'rows'|'empty'|'unavailable' = 'rows') {

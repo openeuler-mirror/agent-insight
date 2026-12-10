@@ -112,8 +112,14 @@ export function executionFactsSql(includeSubagents: boolean) {
         toUInt64OrZero(JSONExtractString(latest, 'startTimeUnixNano')) AS start_ns,
         toUInt64OrNull(JSONExtractString(latest, 'endTimeUnixNano')) AS end_ns,
         JSONExtractString(latest, 'name') AS span_name, JSONExtractRaw(latest, 'attributes') AS attributes,
-        JSONType(attributes,'executionId') = 'String' OR JSONExtractString(attributes, 'kind') = 'agent'
-          OR JSONExtractString(attributes, 'gen_ai.operation.name') IN ('invoke_agent','create_agent','execute_agent') AS is_agent
+        (JSONType(attributes,'executionId') = 'String' OR JSONExtractString(attributes, 'kind') = 'agent'
+          OR JSONExtractString(attributes, 'gen_ai.operation.name') IN ('invoke_agent','create_agent','execute_agent'))
+        AND NOT (
+          parent_key != '' AND NOT JSONExtractBool(attributes, 'openjiuwen.trace.root')
+          AND (JSONExtractString(attributes, 'openjiuwen.execution.subject.kind') = 'main_agent'
+            OR (JSONExtractString(attributes, 'openjiuwen.execution.subject.id') != ''
+              AND JSONHas(attributes, 'deepagent.task.iteration')))
+        ) AS is_agent
       FROM committed
     ),
     grouped AS (
