@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { lstat, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -33,8 +33,9 @@ export function renderManagedDeviceService(platform: Platform, name: string, inv
   ].join('\n');
 }
 
-function manager(executable: string, args: string[], optional = false, timeout = 15_000) {
-  const result = spawnSync(executable, args, { stdio: 'ignore', timeout, killSignal: 'SIGKILL' });
+function manager(executable: string, args: string[], { optional = false, timeout = 15_000, env }:
+  { optional?: boolean; timeout?: number; env?: NodeJS.ProcessEnv } = {}) {
+  const result = spawnSync(executable, args, { stdio: 'ignore', timeout, killSignal: 'SIGKILL', env });
   if (!result.error && result.status === 0) return true;
   if (optional && !result.error) return false;
   throw new DeviceServiceManagerError(executable === 'systemctl'
@@ -42,11 +43,20 @@ function manager(executable: string, args: string[], optional = false, timeout =
     : 'Could not start the device with launchd. Run the installer in the logged-in user session.');
 }
 
+async function systemdEnvironment() {
+  if (process.env.XDG_RUNTIME_DIR || process.env.DBUS_SESSION_BUS_ADDRESS || !process.getuid) return;
+  const uid = process.getuid();
+  const runtime = '/run/user/' + uid;
+  const socket = await lstat(join(runtime, 'systemd', 'private')).catch(() => undefined);
+  // Remote shells can lack a session environment even when the user's manager is running.
+  if (socket?.isSocket() && socket.uid === uid) return { ...process.env, XDG_RUNTIME_DIR: runtime };
+}
+
 async function waitForLaunchAgentRemoval(service: string) {
   const deadline = performance.now() + 10_000;
   let remaining = deadline - performance.now();
   while (remaining > 0) {
-    if (!manager('launchctl', ['print', service], true, Math.ceil(remaining))) return;
+    if (!manager('launchctl', ['print', service], { optional: true, timeout: Math.ceil(remaining) })) return;
     remaining = deadline - performance.now();
     if (remaining <= 0) break;
     await delay(Math.min(100, remaining));
@@ -59,11 +69,13 @@ export async function startManagedDeviceService(platform: Platform, scope: strin
   if (platform === 'linux') {
     const name = 'agent-insight-device-' + scope + '.service';
     const directory = resolve(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user');
+    const path = join(directory, name);
+    const env = await systemdEnvironment();
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeAtomicFile(join(directory, name), renderManagedDeviceService(platform, name, invocation, state));
-    manager('systemctl', ['--user', 'daemon-reload']);
-    manager('systemctl', ['--user', 'enable', name]);
-    manager('systemctl', ['--user', 'restart', name]);
+    await writeAtomicFile(path, renderManagedDeviceService(platform, name, invocation, state));
+    manager('systemctl', ['--user', 'daemon-reload'], { env });
+    manager('systemctl', ['--user', 'enable', path], { env });
+    manager('systemctl', ['--user', 'restart', name], { env });
   } else {
     const name = 'com.agent-insight.device.' + scope;
     const folder = join(homedir(), 'Library', 'LaunchAgents');
@@ -72,7 +84,7 @@ export async function startManagedDeviceService(platform: Platform, scope: strin
     const service = domain + '/' + name;
     await mkdir(folder, { recursive: true, mode: 0o700 });
     await writeAtomicFile(path, renderManagedDeviceService(platform, name, invocation, state));
-    if (manager('launchctl', ['print', service], true)) {
+    if (manager('launchctl', ['print', service], { optional: true })) {
       manager('launchctl', ['bootout', service]);
       // bootout can return while launchd still has the label registered.
       await waitForLaunchAgentRemoval(service);
