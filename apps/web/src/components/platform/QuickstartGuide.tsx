@@ -146,6 +146,13 @@ export function QuickstartGuide() {
         <span className="truncate">{text('title')}</span>
       </span>} />
       <PageContainer variant="wide" className="gap-5 bg-background">
+        <section className="rounded-lg border border-border bg-card p-4">
+          <h2 className="font-semibold">{t('platform.codingDemo.title')}</h2>
+          <p className="mt-1 text-sm text-foreground-secondary">{t('platform.codingDemo.description')}</p>
+          <Button variant="outline" className="mt-3" asChild>
+            <Link href="/demo/coding">{t('platform.codingDemo.open')}</Link>
+          </Button>
+        </section>
         <section className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-primary-border bg-primary-subtle px-2.5 py-1 text-xs font-medium text-primary">

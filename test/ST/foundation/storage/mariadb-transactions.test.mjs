@@ -326,13 +326,25 @@ test('MariaDB enforces all four conditional keys across connections with an olde
   }
 });
 
-test('MariaDB archives a settled model call and persists device disconnect and reconnect', { timeout: 100_000 }, async t => {
+test('MariaDB archives a settled model call and persists device presence and Coding Demo sessions after upgrading', { timeout: 100_000 }, async t => {
   const { createPostgresTaskModelRecords } = require('../../../../packages/core/foundation/task-model/adapters/task-model-postgresql.ts');
   const { createNativeTaskModelProxy } = require('../../../../packages/core/foundation/task-model/application/native-task-model.ts');
   const { createStoredDeviceLifecycle } = require('../../../../packages/core/foundation/device-management/adapters/device-lifecycle-storage.ts');
   const { url } = isolatedDatabase(t);
   const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
-  await migrateMaria(url, shared, readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
+  const native = readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades');
+  const prior = shared.filter(step => step.version !== '067-coding-demo.sql');
+  await migrateMaria(url, prior, native);
+  const older = await createConnection(mariaOptions(url));
+  try {
+    await older.query(`INSERT INTO platform_registered_devices
+      (project_id,client_id,owner_id,credential_hash,name,platforms_json,last_seen_at)
+      VALUES ('p','legacy-device','owner','legacy-hash','legacy device','[]','2026-02-01 23:59:59.123')`);
+  } finally {
+    await older.end();
+  }
+  await migrateMaria(url, shared, native);
+  await migrateMaria(url, shared, native);
   const runtime = createMariaRunner(url, shared);
   t.after(() => runtime.close());
   const context = { projectId: 'p', workspaceId: 'w', principalId: 'owner', requestId: 'regression' };
@@ -366,15 +378,47 @@ test('MariaDB archives a settled model call and persists device disconnect and r
 
   let time = Date.parse('2026-02-01T23:59:59.123Z');
   const devices = createStoredDeviceLifecycle(runtime.store.runner, () => time);
+  const [legacy] = await devices.listRegistered(context);
+  assert.equal(legacy.id, 'legacy-device');
+  assert.deepEqual(legacy.commands, []);
   const { installToken } = await devices.issueInstallToken(context, 'linux');
   const { clientId } = await devices.registerDevice(context.projectId, installToken, { name: 'test device' }, {});
   time += 1000;
   await devices.updatePresence(context.projectId, clientId, false);
-  const [offline] = await devices.listRegistered(context);
+  const offline = (await devices.listRegistered(context)).find(device => device.id === clientId);
   assert.equal(offline.status, 'offline');
   assert.equal(offline.lastSeenAt, '2026-02-01T23:59:59.123Z');
   await devices.updatePresence(context.projectId, clientId, true);
-  const [online] = await devices.listRegistered(context);
+  const online = (await devices.listRegistered(context)).find(device => device.id === clientId);
   assert.equal(online.status, 'online');
   assert.equal(online.lastSeenAt, '2026-02-02T00:00:00.123Z');
+
+  const capability = { type: 'coding-demo.run', version: '1' };
+  const demoTime = '2026-02-02T00:00:01.123Z';
+  time = Date.parse(demoTime);
+  await devices.reportCommandCapabilities(context, clientId, [capability]);
+  const peer = createMariaRunner(url, shared);
+  t.after(() => peer.close());
+  const peerDevices = createStoredDeviceLifecycle(peer.store.runner, () => time);
+  const ready = (await peerDevices.listRegistered(context)).find(device => device.id === clientId);
+  assert.deepEqual(ready.commands, [capability]);
+  assert.equal(ready.lastSeenAt, demoTime);
+
+  const { createCodingDemoRecords } = require('../../../../packages/core/coding-demo/adapters/session-records.ts');
+  const demos = createCodingDemoRecords(runtime.store.runner);
+  const peerDemos = createCodingDemoRecords(peer.store.runner);
+  const demo = { id: 'demo-a', status: 'active', clientId };
+  const [first, same] = await Promise.all([
+    demos.create(context, demo), peerDemos.create(context, { ...demo, id: 'demo-b' }),
+  ]);
+  assert.equal(same.id, first.id);
+  assert.equal((await peerDemos.current(context)).id, first.id);
+  const other = { ...context, principalId: 'another-owner' };
+  assert.equal(await peerDemos.get(other, first.id), undefined);
+  assert.equal((await peerDemos.create(other, demo)).id, demo.id);
+  await demos.change(context, first.id, saved => ({ ...saved, status: 'reset' }));
+  assert.equal(await peerDemos.current(context), undefined);
+  const next = { ...demo, id: 'demo-next' };
+  assert.deepEqual(await peerDemos.create(context, next), next);
+  assert.equal((await demos.get(context, first.id)).status, 'reset');
 });

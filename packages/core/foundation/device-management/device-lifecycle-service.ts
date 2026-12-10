@@ -1,5 +1,5 @@
 import type { CallContext } from '../common/context/call-context';
-import type { PlatformClient } from './device-management-service';
+import type { DeviceCommandCapability, PlatformClient } from './device-management-service';
 
 export interface DeviceRegistrationDraft {
   name?: string;
@@ -28,6 +28,8 @@ export interface DeviceLifecycleService {
     acceptedRevision: string; serverTime: string;
   }>;
   resolveDevice(projectId: string, credential: string): Promise<{ clientId: string; principalId: string }>;
+  reportCommandCapabilities(context: CallContext & { readonly ownerId?: string }, clientId: string,
+    capabilities: readonly DeviceCommandCapability[]): Promise<void>;
   listRegistered(context: CallContext): Promise<PlatformClient[]>;
   authorizeControl(projectId: string, clientId: string, credential: string): Promise<{ clientId: string; user: string }>;
   updatePresence(projectId: string, clientId: string, connected: boolean): Promise<void>;

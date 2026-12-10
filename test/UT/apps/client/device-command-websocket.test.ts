@@ -7,13 +7,14 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
 import { deviceBaseUrl } from '../../../../apps/client/src/communication/device-request';
 import { createDeviceCommandWebSocket } from '../../../../apps/client/src/communication/evaluation-websocket';
 import { createDeviceCommandWorker, openDeviceCommandSpool, pollDeviceCommands } from '../../../../apps/client/src/bootstrap/device-command-worker';
+import { codingDemoCapability } from '../../../../packages/core/foundation/device-protocol/coding-demo';
 import type { DeviceSocketCommand } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 
 test('reattaches active work without READY, routes CANCEL independently, and retries RESULT after disconnect', async t => {
@@ -289,11 +290,13 @@ test('connection listeners get a lifetime that ends with that socket', async t =
   assert.equal(seen[1]?.aborted, true);
 });
 
-for (const [name, explicitInventory, runsEvaluations] of [
-  ['a device without OpenCode reports an empty platform inventory', false, false],
-  ['a device without OpenCode waits for the configured platform inventory', true, false],
-  ['an evaluation client sends READY before its first heartbeat', true, true],
-  ['a device with OpenCode reports the configured model without an inventory file', false, true],
+const sandboxPreload = resolve('test/support/coding-demo-sandbox-preload.cjs');
+for (const [name, explicitInventory, runsEvaluations, sandbox] of [
+  ['a device without OpenCode reports an empty platform inventory', false, false, 'available'],
+  ['a device without OpenCode waits for the configured platform inventory', true, false, 'available'],
+  ['an evaluation client sends READY before its first heartbeat with sandbox available', true, true, 'available'],
+  ['an evaluation client sends READY before its first heartbeat with sandbox unavailable', true, true, 'unavailable'],
+  ['a device with OpenCode reports the configured model without an inventory file', false, true, 'unavailable'],
 ] as const) {
   test(name, {
     skip: process.platform !== 'linux' && process.platform !== 'darwin',
@@ -326,6 +329,7 @@ for (const [name, explicitInventory, runsEvaluations] of [
         if (frame.type === 'READY') {
           assert.deepEqual(frame.capabilities, [
             ...(runsEvaluations ? [{ type: 'evaluation.execute', version: '1' }] : []),
+            ...(runsEvaluations && sandbox === 'available' ? [codingDemoCapability] : []),
             { type: 'evaluation.execute', version: '2' },
           ]);
           return;
@@ -345,8 +349,8 @@ for (const [name, explicitInventory, runsEvaluations] of [
       });
     });
     const ready = once(sockets, 'fixture-ready', { signal: AbortSignal.timeout(6_000) });
-    const child = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
-      env: { HOME: root, PATH: '/usr/bin:/bin', AGENT_INSIGHT_JIUWEN_WS_URL: 'disabled',
+    const child = spawn(process.execPath, ['--require', sandboxPreload, '--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
+      env: { HOME: root, PATH: '/usr/bin:/bin', AGENT_INSIGHT_JIUWEN_WS_URL: 'disabled', TEST_CODING_DEMO_SANDBOX: sandbox,
         DEVICE_CLIENT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, DEVICE_CLIENT_ID: 'test-device',
         DEVICE_CLIENT_TOKEN: 'test-device-control-only-token', DEVICE_CLIENT_STATE_DIRECTORY: root, DEVICE_RAS_CONFIG_DIRECTORY: join(root, 'ras'),
         DEVICE_CLIENT_START_ID: startId, DEVICE_CLIENT_READY_FILE: readyPath, DEVICE_CLIENT_AGENT_VERSION: '0.0.0',

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createConnection, type Connection, type PoolConfig } from 'mariadb';
 import { assertSchemaHistory, type SchemaMigration } from '../../../schema/schema-plan';
-import { claimProcedureMigration, mariaMigrationPlan, verifyMariaBaseline } from './baseline';
+import { claimProcedureMigration, codingDemoMigration, mariaMigrationPlan, verifyMariaBaseline } from './baseline';
 import { storageSchemaIncompatible } from '../../../runtime/transaction-failure';
 
 export function mariaOptions(dsn: string): PoolConfig {
@@ -121,7 +121,12 @@ export async function checkMariaReadiness(con: Connection, plan: readonly Schema
   const triggers = await con.query<{ name: string; tableName: string; event: string }[]>(`
     SELECT TRIGGER_NAME AS name, EVENT_OBJECT_TABLE AS tableName, EVENT_MANIPULATION AS event
     FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=BINARY DATABASE() AND ACTION_TIMING='AFTER'`);
-  const missing = claimTriggers.filter(expected => !triggers.some(actual =>
+  const expectedTriggers = plan.some(step => step.version === codingDemoMigration)
+    ? claimTriggers.concat(['INSERT', 'UPDATE', 'DELETE'].map(event => ({
+      name: 'coding_demo_current_session_' + event.toLowerCase(), tableName: 'coding_demo_sessions', event,
+    })))
+    : claimTriggers;
+  const missing = expectedTriggers.filter(expected => !triggers.some(actual =>
     actual.name === expected.name && actual.tableName === expected.tableName && actual.event === expected.event));
   if (missing.length) throw storageSchemaIncompatible(new Error('Missing MariaDB triggers: ' + missing.map(t => t.name).join(', ')));
 }

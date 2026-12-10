@@ -4,6 +4,11 @@ export type DeviceStatus = 'online' | 'offline' | 'unbound';
 export type RasPlatform = 'opencode' | 'openjiuwen' | 'xiaoo';
 export type RasValue = string | number | boolean | null;
 
+export interface DeviceCommandCapability {
+  readonly type: string;
+  readonly version: string;
+}
+
 export interface PlatformClient {
   id: string;
   name: string;
@@ -13,6 +18,7 @@ export interface PlatformClient {
   agentVersion?: string;
   platforms: { id: RasPlatform; version?: string; models?: string[]; benchmarkAgents?: { id: string; models: string[] }[];
     evaluationAgents?: { id: string; label: string; models: string[]; traceAgentName?: string }[] }[];
+  commands?: readonly DeviceCommandCapability[];
 }
 
 export interface PlatformClientQuery {
