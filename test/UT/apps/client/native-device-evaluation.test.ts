@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { WebSocketServer } from 'ws';
+import { createNativeXiaoOEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-xiaoo-evaluation';
+import { createNativeJiuwenEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-jiuwen-evaluation';
+
+const input = { runId: 'run-1', caseId: 'case-1', prompt: 'a local test prompt',
+  timeoutMs: 3000, traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) };
+
+test('xiaoO returns the isolated collector Trace from the native CLI invocation', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'xiaoo-evaluation-test-'));
+  const binary = join(directory, 'xiaoo');
+  try {
+    await writeFile(binary, `#!${process.execPath}
+      const args = process.argv.slice(2);
+      if (!args.includes('--prompt=a local test prompt') || !args.includes('defaultagent') ||
+          !args.includes('test-provider') || !args.includes('test-model') || process.env.DEVICE_CLIENT_TOKEN) process.exit(3);
+      const span = { name:'xiaoo', traceId:'1'.repeat(32), spanId:'2'.repeat(16), startTimeUnixNano:'100', endTimeUnixNano:'300',
+        attributes:[{ key:'output', value:{stringValue:'native xiaoO answer'} }] };
+      fetch(process.env.AGENT_INSIGHT_OTLP_TRACES_URL,{
+        method:'POST', headers:{Authorization:'Bearer '+process.env.AGENT_INSIGHT_CAPTURE_TOKEN},
+        body:JSON.stringify({resourceSpans:[{scopeSpans:[{spans:[span]}]}]})
+      }).then(r=>{ if(!r.ok) process.exitCode=4; }).catch(()=>{process.exitCode=5;});
+    `);
+    await chmod(binary, 0o700);
+    const result = await createNativeXiaoOEvaluationRuntime(binary).execute({ ...input, model: 'test-provider/test-model' });
+    assert.equal(result.text, 'native xiaoO answer');
+    assert.equal(result.trace.resourceSpans[0].scopeSpans[0].spans[0].spanId, '2'.repeat(16));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('JiuwenSwarm returns the native session reference and its final answer', async t => {
+  const gateway = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(gateway, 'listening');
+  const address = gateway.address();
+  assert.ok(address && typeof address !== 'string');
+  const before = process.env.AGENT_INSIGHT_JIUWEN_WS_URL;
+  process.env.AGENT_INSIGHT_JIUWEN_WS_URL = 'ws://127.0.0.1:' + address.port + '/ws';
+  t.after(() => {
+    if (before === undefined) delete process.env.AGENT_INSIGHT_JIUWEN_WS_URL;
+    else process.env.AGENT_INSIGHT_JIUWEN_WS_URL = before;
+    for (const socket of gateway.clients) socket.terminate();
+    gateway.close();
+  });
+  gateway.on('connection', socket => socket.on('message', raw => {
+    const message = JSON.parse(raw.toString());
+    const send = (value: unknown) => socket.send(JSON.stringify(value));
+    if (message.method === 'session.create') {
+      assert.equal(message.params.persist_session, false);
+      send({ type: 'res', id: message.id, ok: true, payload: { session_id: 'ordinary-test-session' } });
+    } else if (message.method === 'chat.send') {
+      assert.equal(message.params.model_name, 'jiuwen-test-model');
+      assert.equal(message.params.content, input.prompt);
+      send({ type: 'event', event: 'chat.final', payload: { session_id: 'other-session', content: 'ignored' } });
+      send({ type: 'event', event: 'chat.final', payload: { session_id: 'ordinary-test-session', event_type: 'runtime.accepted' } });
+      send({ type: 'event', event: 'chat.final', payload: { session_id: 'ordinary-test-session', content: 'native Jiuwen answer' } });
+    } else assert.fail(message.method);
+  }));
+  const result = await createNativeJiuwenEvaluationRuntime().execute({ ...input, model: 'jiuwen-test-model',
+    runtime: { platform: 'openjiuwen', agent: 'jiuwenswarm' } });
+  assert.deepEqual(result, { nativeTrace: { sessionId: 'ordinary-test-session', text: 'native Jiuwen answer' } });
+});

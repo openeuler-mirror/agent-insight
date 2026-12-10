@@ -42,6 +42,6 @@ Edit existing UI copy in [zh.json](src/i18n/zh.json) and [en.json](src/i18n/en.j
 
 The [page and REST coverage table](../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#页面迁移进度) tracks migrated pages, current operations, and legacy capabilities still to migrate. Specifications marked `contract-only` under [REST interfaces](../server/rest-interfaces) describe endpoints awaiting service wiring. Pages keep the platform's error and request identifiers when those endpoints return a coded failure.
 
-Benchmark environment preparation is available from the new experiment form. The experiment detail starts the run and links to the report and downloadable artifacts. Skill evaluation links to the trajectory workspace, which supports independent batches and experiment-backed batches. The Skill workbench exposes static and experiment evaluation, and Trace evidence includes Agent debugging and Skills analysis.
+Benchmark environment preparation is available from the new experiment form. The experiment detail starts the run and links to the report and downloadable artifacts. Skill evaluation links to the trajectory workspace, which supports independent batches and experiment-backed batches. The Skill workbench exposes static and experiment evaluation, and Trace evidence includes diagnosis and Skills analysis.
 
 Web unit tests live under `test/UT/apps/web/`, grouped by module. Run `npm test` from this package for the Web subset, or from the repository root for the full unit suite.

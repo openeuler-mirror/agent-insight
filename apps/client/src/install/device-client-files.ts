@@ -16,6 +16,7 @@ const digest = /^[a-f0-9]{64}$/;
 export const safeText = (value: unknown): value is string => typeof value === 'string' &&
   value.length > 0 && !/[\x00-\x1f\x7f]/.test(value);
 const absolutePath = (value: unknown): value is string => safeText(value) && isAbsolute(value);
+const optionalPath = (value: unknown) => value === undefined || absolutePath(value);
 const optionalText = (value: unknown) => value === undefined || safeText(value);
 
 export type InstalledIdentity = {
@@ -38,6 +39,11 @@ export type InstalledService = {
   opencodeBinary?: string;
   opencodeConfig?: string;
   opencodeModel?: string;
+  insightHome?: string;
+  xdgConfigHome?: string;
+  xiaooConfig?: string;
+  jiuwenEnterpriseConfig?: string;
+  jiuwenWsUrl?: string;
 };
 
 export function isInstalledIdentity(value: unknown): value is InstalledIdentity {
@@ -57,8 +63,9 @@ export function isInstalledService(value: unknown): value is InstalledService {
     absolutePath(service.stateDirectory) && absolutePath(service.readyFile) &&
     typeof service.startId === 'string' && uuid.test(service.startId) && typeof service.path === 'string' &&
     (service.path === '' || safeText(service.path)) &&
-    (service.opencodeBinary === undefined || absolutePath(service.opencodeBinary)) &&
-    (service.opencodeConfig === undefined || absolutePath(service.opencodeConfig)) && optionalText(service.opencodeModel);
+    optionalPath(service.opencodeBinary) && optionalPath(service.opencodeConfig) && optionalText(service.opencodeModel) &&
+    optionalPath(service.insightHome) && optionalPath(service.xdgConfigHome) && optionalPath(service.xiaooConfig) &&
+    optionalPath(service.jiuwenEnterpriseConfig) && optionalText(service.jiuwenWsUrl);
 }
 
 export async function readPrivateJson(path: string): Promise<unknown> {

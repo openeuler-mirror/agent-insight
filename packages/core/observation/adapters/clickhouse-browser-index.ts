@@ -4,7 +4,7 @@ import { clickhouseArray, type ClickHouseExternalTable, type ClickHouseHttp } fr
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause } from '../interfaces/observation-browser-service';
+import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause, ObservationExecutionSetIndex } from '../interfaces/observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
 import { traceFacetLimit } from '../application/observation-browser-query';
 import type { TraceVisibilityReader } from '../interfaces/internal/trace-visibility';
@@ -134,10 +134,25 @@ function queryParameters(context: WorkspaceContext, request: Omit<ObservedExecut
     ['execution_key', q.executionId], ['trace_key', q.traceId], ['task_key', q.taskId], ['agent_name', q.agentName],
     ['source_kind', q.sourceKind], ['trace_user', q.traceUser], ['ownership', q.ownership], ['anomaly', q.anomaly], ['model_name', q.model],
   ] as const) if (value !== undefined) terms.push(`${field} = ${param(value)}`);
+  if(q.excludeExecutionSets?.keys.length) {
+    const selection=q.excludeExecutionSets;
+    if(!/^\d+$/.test(selection.revision)) throw observationQueryInvalid();
+    parameters.set_revision=selection.revision;
+    terms.push(`execution_key NOT IN (SELECT member_id FROM observation_execution_filter_sets
+      WHERE project_id=${param(context.projectId)} AND workspace_id=${param(context.workspaceId)} AND owner_id=${param(context.principalId)}
+        AND set_key IN ${param(selection.keys)} AND revision<={set_revision:UInt64}
+      GROUP BY set_key,member_id HAVING argMax(present,revision)=1)`);
+  }
+  if (q.excludeExecutionIds?.length) terms.push('execution_key NOT IN (SELECT execution_id FROM excluded_executions)');
   if (q.taskIds) terms.push(`has(${param(q.taskIds)},task_key)`);
   if (q.timeFrom !== undefined) terms.push(`timestamp_ms >= ${param(q.timeFrom)}`);
   if (q.timeTo !== undefined) terms.push(`timestamp_ms < ${param(q.timeTo)}`);
   if (q.framework) { const framework = param(q.framework); terms.push(`(framework=${framework} OR platform=${framework})`); }
+  if (q.agentNames) terms.push(`has(${param(q.agentNames)},ifNull(agent_name,''))`);
+  if (q.agentHarnesses) {
+    const harness = "coalesce(nullIf(nullIf(lowerUTF8(trimBoth(framework)),''),'unknown'),nullIf(lowerUTF8(trimBoth(platform)),'unknown'),'')";
+    terms.push(`has(${param(q.agentHarnesses)},${harness})`);
+  }
   if (q.status) { const status = param(q.status); terms.push(`(trace_status=${status} OR score_status=${status})`); }
   if (q.scope && q.scope !== 'all') terms.push(q.scope === 'main' ? 'NOT is_subagent' : 'is_subagent');
   if (q.view === 'experiment') terms.push('NOT is_subagent');
@@ -162,7 +177,7 @@ type Fact = {
   fault_severity: string | null; fault_recovered: 0|1|boolean|null;
   page_value?: string | number;
 };
-type ProjectedFact = Fact & { summary_revision: string; visibility_observed_ip: string | null };
+type ProjectedFact = Fact & { visibility_trace_revision: string; visibility_observed_ip: string | null };
 
 function indexedRow(row: Fact, revision: string): ObservedExecution {
   return {
@@ -200,7 +215,10 @@ function grouped<T>(values: readonly T[], id: (value: T) => string, key: (value:
 const jsonRows = <T>(response: string): T[] => response.trim().split('\n').filter(Boolean).map(row => JSON.parse(row) as T);
 type ExecutionQuery = Omit<ObservedExecutionQuery,'limit'|'cursor'> & { taskIds?: readonly string[] };
 type PageQuery = { limit: number; offset?: number; cursorValue?: string | number; cursorId?: string };
-type ScopeQuery = Pick<ObservedExecutionQuery,'traceId'|'executionId'|'tagIds'|'anomaly'>;
+type ScopeQuery = Pick<ObservedExecutionQuery,'traceId'|'executionId'|'tagIds'|'anomaly'|'excludeExecutionIds'>;
+function exclusionTables(query: ScopeQuery): Record<string, ClickHouseExternalTable> {
+  return query.excludeExecutionIds?.length ? { excluded_executions: table('execution_id String', query.excludeExecutionIds.map(execution_id => ({ execution_id }))) } : {};
+}
 const maxCandidateTraces = 512;
 
 async function findCandidates(
@@ -291,6 +309,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       const tables = {
         summary_versions: table('trace_id String, summary_revision String', summaryVersions(receipts, masks)),
         ...overlays,
+        ...exclusionTables(query),
       };
       return { tables, receipts, masks };
     } catch (cause) {
@@ -333,7 +352,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       const overlays = await runOverlays(context, owner, query);
       const rows = await readRows<T>(storedExecutionFacts(visibilityRevisionsSql(owner)) + '\n' + sql, {
         ...params, visibility_generation: checkpoint.generation, ...(owner !== undefined && { visibility_owner: owner }),
-      }, overlays);
+      }, { ...overlays, ...exclusionTables(query) });
       if (await visibility.isCurrent(context, checkpoint)) return rows;
     } catch {
       context.signal?.throwIfAborted();
@@ -362,7 +381,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       ${page ? 'LIMIT ' + (page.limit + 1) : ''}${page?.offset ? ' OFFSET {pageOffset:UInt64}' : ''}`;
     const projected = await executeProjected<ProjectedFact>(context, query, sql, parameters);
     if (projected) return projected.map(row => ({
-      value: row.page_value!, row: { ...indexedRow(row,row.summary_revision), observedIp: row.visibility_observed_ip ?? undefined },
+      value: row.page_value!, row: { ...indexedRow(row,row.visibility_trace_revision), observedIp: row.visibility_observed_ip ?? undefined },
     }));
     const candidates = await findCandidates(readRows, context, query, page);
     let scope = await requestScope(context, query, candidates?.traceIds);
@@ -497,7 +516,18 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
     };
   });
 
+  const appendSets=analytics.append('execution-filter-sets',async(context,entries:Parameters<ObservationExecutionSetIndex['append']>[1])=>{
+    if(!entries.length) return;
+    if(entries.length>256 || entries.some(entry=>!/^\d+$/.test(entry.revision))) throw observationQueryInvalid();
+    try {
+      await client.execute('INSERT INTO observation_execution_filter_sets FORMAT JSONEachRow',{},entries.map(entry=>({
+        project_id:context.projectId,workspace_id:context.workspaceId,owner_id:context.principalId,
+        set_key:entry.key,member_id:entry.id,revision:entry.revision,present:Number(entry.present),
+      })));
+    } catch(cause) { throw observationError('TRACE_ANALYTICAL_UNAVAILABLE','unavailable','Trace analytical storage is temporarily unavailable.',true,cause); }
+  });
   return {
+    executionSets:{append:appendSets},
     async page(context, query) {
       const signature = pageKey(context,query);
       let cursorValue: string | number | undefined;

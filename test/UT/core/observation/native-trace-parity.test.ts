@@ -77,6 +77,89 @@ function testTrace(spans: ObservationTraceDetail['spans']): ObservationTraceDeta
     interactions: { items: [] }, revision: 'test' };
 }
 
+test('uses the same Harbor OpenCode task source when projecting raw Trace spans', () => {
+  const root = { traceId: 'a'.repeat(32), spanId: '1'.repeat(16), name: 'opencode', startTimeUnixNano: '1000000',
+    attributes: { 'service.name': 'harbor', 'atif.schema_version': 'ATIF-v1.7', framework: 'opencode', 'agent.name': 'build' } };
+  const model = { ...root, spanId: '2'.repeat(16), parentSpanId: root.spanId, name: 'model', startTimeUnixNano: '2000000',
+    attributes: { 'openinference.span.kind': 'LLM', 'input.value': JSON.stringify({ messages: [
+      { role: 'system', content: 'Use safe tools' }, { role: 'user', content: 'Inspect files' },
+    ] }) } };
+  const [execution] = indexedExecutions(testTrace([root, model]));
+  assert.equal(execution.input, 'Inspect files');
+  assert.equal(execution.agentName, 'build');
+  const withInput = { ...root, attributes: { ...root.attributes, 'input.value': 'Original instruction' } };
+  assert.equal(indexedExecutions(testTrace([withInput, model]))[0].input, 'Original instruction');
+  assert.equal(indexedExecutions(testTrace([root]))[0].input, 'OTel Session');
+});
+
+test('reads legacy Benchmark pages and indexed Token counts without loading all 5000 spans', async () => {
+  const context = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'benchmark-trace-read' };
+  const logger = { log() {} };
+  const store = {
+    async read(operation) {
+      if (operation === 'observation.trace-batches') return [{ receipt_id: 'published-receipt', principal_id: 'owner', state: 'indexed' }];
+      assert.equal(operation, 'observation.deletion-masks');
+      return [];
+    },
+  } as TransactionalStore<ObservationOperations>;
+  for (const framework of ['opencode', 'xiaoo'] as const) {
+    const traceId = framework === 'opencode' ? 'a'.repeat(32) : 'b'.repeat(32);
+    const rootId = '1'.repeat(16);
+    const modelId = '2'.repeat(16);
+    const toolId = '3'.repeat(16);
+    const makeSpan = (spanId: string, name: string, parentSpanId: string | undefined, startTimeUnixNano: string, kind: string,
+      fields: ObservationSpan['attributes']): ObservationSpan => ({
+      traceId, spanId, name, parentSpanId, startTimeUnixNano, endTimeUnixNano: '20000000',
+      attributes: { 'service.name': 'harbor', 'agent_insight.source': 'otlp',
+        ...(framework === 'opencode' ? { 'openinference.span.kind': kind.toUpperCase() } :
+          { 'gen_ai.span.kind': kind, 'witty.agent.name': 'xiaoo' }), ...fields },
+    });
+    const saved = [
+      makeSpan(rootId, framework, undefined, '0', 'agent', framework === 'opencode'
+        ? { 'atif.schema_version': 'ATIF-v1.7', 'agent.name': 'build', 'llm.token_count.total': '17' } : {}),
+      makeSpan(modelId, 'fixture/model', rootId, '12000000', 'llm', framework === 'opencode'
+        ? { 'llm.token_count.prompt': '12', 'llm.token_count.completion': '5' }
+        : { 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }),
+      makeSpan(toolId, 'read', modelId, '17000000', 'tool', { 'tool.name': 'read' }),
+    ];
+    const all = [...saved, ...Array.from({ length: 4997 }, (_, index) =>
+      makeSpan((index + 4).toString(16).padStart(16, '0'), 'later model call', rootId, '19000000', 'llm',
+        framework === 'opencode' ? { 'llm.token_count.total': 1 } : { 'gen_ai.usage.total_tokens': 1 }))];
+    let fullReads = 0;
+    const analytical = {
+      async query(operation, _context, input) {
+        if (operation === 'observation.read-spans') {
+          assert.deepEqual(input.traceIds, [traceId]);
+          fullReads++;
+          return saved;
+        }
+        assert.equal(operation, 'observation.span-page');
+        assert.equal(input.traceId, traceId);
+        const start = input.after ? all.findIndex(span => span.spanId === input.after.id) + 1 : 0;
+        return { spans: all.slice(start, start + input.limit + 1),
+          anchors: start > 0 ? [saved[0]] : [], count: all.length, root: rootId, tokens: 5014 };
+      },
+    } as Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>;
+    const service = createObservation(store, analytical, {} as ArtifactStore, createErrorReporter(logger), logger, 'read', 500);
+    const detail = await service.getTraceDetail(context, traceId);
+    const first = await service.getTraceSpanPage(context, traceId, { limit: 1 });
+    const second = await service.getTraceSpanPage(context, traceId, { limit: 1, cursor: first.nextSpanCursor });
+    const last = await service.getTraceSpanPage(context, traceId, { limit: 1, cursor: second.nextSpanCursor });
+    assert.equal(detail.traceId, traceId, 'existing Case links still address the same Trace');
+    assert.equal(detail.rootSpanId, rootId);
+    assert.equal(first.summaryTokens, 5014);
+    const page30 = await service.getTraceSpanPage(context, traceId, { limit: 30 });
+    assert.equal(page30.spans.length, 30);
+    assert.equal(page30.summaryTokens, 5014);
+    assert.equal(fullReads, 1, 'only the explicit full-detail request reads all spans');
+    assert.deepEqual(detail.spans.map(span => [span.spanId, span.parentSpanId]), saved.map(span => [span.spanId, span.parentSpanId]));
+    assert.deepEqual(detail.spans.map(span => span.attributes['gen_ai.operation.name']), ['invoke_agent', 'chat', 'execute_tool']);
+    assert.equal(second.spans.find(span => span.spanId === modelId)?.attributes['gen_ai.usage.input_tokens'], '12');
+    assert.equal(last.spans.find(span => span.spanId === toolId)?.attributes['gen_ai.tool.name'], 'read');
+    assert.ok(saved.every(span => span.attributes['gen_ai.operation.name'] === undefined), 'historical rows remain unchanged');
+  }
+});
+
 test('links the actual Pi child under its delegation tool and resolves the Hermes session alias without an extra edge', () => {
   for (const framework of ['pi-agent', 'hermes']) {
     const traceId = 'a'.repeat(32);
@@ -386,4 +469,26 @@ test('AcTrail native OTLP preserves framework, model usage and tool evidence acr
   assert.equal(spans[5].attributes.output, '"fixture contents"');
   assert.equal(spans[5].parentSpanId, tool);
   assert.equal(spans[0].attributes['service.name'], 'existing-monitor-profile');
+});
+
+test('projects Jiuwen delegation to the reported child subject and leaves main iterations in the same execution', () => {
+  const main = { 'openjiuwen.execution.subject.id': 'main', 'openjiuwen.execution.subject.kind': 'main_agent' };
+  const root: ObservationSpan = { traceId: 'b'.repeat(32), spanId: '1'.repeat(16), name: 'Jiuwen root', startTimeUnixNano: '1000000',
+    attributes: { ...main, 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.trace.root': true } };
+  const iteration = { ...root, spanId: '2'.repeat(16), parentSpanId: root.spanId, name: 'task_iteration.1',
+    attributes: { ...main, 'gen_ai.operation.name': 'invoke_agent', 'deepagent.task.iteration': '1' } };
+  const delegate = { ...root, spanId: '3'.repeat(16), parentSpanId: root.spanId, name: 'execute_tool subagent_spawn',
+    attributes: { ...main, 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'subagent_spawn',
+      'gen_ai.tool.call.result': '{"success":true,"data":{"subagent_id":"worker-session"}}' } };
+  const child = { ...root, spanId: '4'.repeat(16), parentSpanId: root.spanId, name: 'worker',
+    attributes: { 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'subagent',
+      'openjiuwen.execution.subject.id': 'worker', 'openjiuwen.execution.subject.session_id': 'worker-session',
+      'openjiuwen.execution.subject.parent_id': 'main', 'openjiuwen.execution.subject.display_name': 'Arithmetic Checker' } };
+  const trace = testTrace([root, iteration, delegate, child]);
+  assert.equal(indexedExecutions(trace).length, 2);
+  const graph = buildNativeCollaboration(trace, 0, 50);
+  assert.deepEqual(graph.nodes.map(node => node.spanId), [root.spanId, child.spanId]);
+  assert.equal(graph.automaticEvents.length, 1);
+  assert.equal(graph.automaticEvents[0].fromAnchor.spanId, delegate.spanId);
+  assert.equal(graph.automaticEvents[0].toSessionId, child.spanId);
 });

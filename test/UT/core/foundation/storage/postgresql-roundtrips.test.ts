@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Pool } from 'pg';
+import { resolve } from 'node:path';
+import { assertSchemaHistory, readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
+import { openGaussMigrationSql } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql';
+import { openGaussStatement } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/statements';
 import { createPostgresWireRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/postgresql/session';
 
 test('PostgreSQL transaction startup checks the schema and takes the write guard in one round trip', async t => {
@@ -43,4 +47,24 @@ test('PostgreSQL transaction startup checks the schema and takes the write guard
   } finally {
     await runner.close();
   }
+});
+
+
+test('published transactional migrations retain their filename and checksum during diagnosis upgrades', () => {
+  const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/opengauss/upgrades'));
+  const diagnosisIndex = plan.find(migration => migration.version === '065-diagnosis-execution-index.sql')!;
+  assert.ok(openGaussMigrationSql(diagnosisIndex.sql).includes("AND (input_json::json->'binding'->'descriptor'->'ref'->>'key') IS NOT NULL"));
+  const path = "j.details::jsonb->'events'->0->>'id'";
+  const filter = `SELECT id FROM jobs WHERE (${path}) IS NULL`;
+  assert.equal(openGaussStatement(`SELECT id FROM jobs WHERE ${path} IS NULL`), filter);
+  assert.equal(openGaussStatement(filter), filter);
+  const published = plan.find(migration => migration.version.startsWith('030-'))!;
+  assert.equal(published.version, '030-agent-debug-native.sql');
+  assert.equal(published.checksum, '1f654064b31125198647f22ad8f1e3e6b95a2a0243e4b8b55f45468496443e08');
+  const history = plan.slice(0, plan.indexOf(published) + 1).map(({ version, checksum }) => ({ version, checksum }));
+  assert.doesNotThrow(() => assertSchemaHistory(history, plan));
+  assert.throws(() => assertSchemaHistory(history, plan.map(migration => migration === published
+    ? { ...migration, version: '030-renamed.sql' } : migration)), /migration history/);
+  assert.throws(() => assertSchemaHistory(history, plan.map(migration => migration === published
+    ? { ...migration, checksum: 'changed' } : migration)), /migration history/);
 });

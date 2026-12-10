@@ -1,0 +1,14 @@
+{
+  "common": {
+    "pypiIndexUrl": "https://mirrors.aliyun.com/pypi/simple/"
+  },
+  "datasets": {
+    "swe-bench/swe-bench-verified": {
+      "githubRawTemplate": "https://raw.gitcode.com/{owner}/{repo}/raw/{commit}/{path}",
+      "dockerImageRepositories": [
+        "swr.cn-east-3.myhuaweicloud.com/agent-insight/swebench-verified-x86-64-a",
+        "swr.cn-east-3.myhuaweicloud.com/agent-insight/swebench-verified-x86-64-b"
+      ]
+    }
+  }
+}

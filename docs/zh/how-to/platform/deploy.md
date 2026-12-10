@@ -38,6 +38,8 @@ bash scripts/start-source.sh
 
 脚本分别安装平台和 Web 的 npm 依赖，生成客户端安装产物并构建 Web，然后执行数据库迁移。API 的 `/ready` 通过后启动 Web。默认入口是 `http://127.0.0.1:4311`。文件产物放在 `data/artifacts/`，日志从 `logs/` 查看。可以通过 `PLATFORM_DATA_DIRECTORY`、`PLATFORM_LOG_DIRECTORY` 指定路径。
 
+默认在 `data/client-installers/<Git 提交号>/` 缓存完整安装包。切换提交后会重新构建。安装包源码有本地改动或部署包没有 Git 信息时，每次启动重新构建。构建 AutoGen 安装包需要 pip 能获取构建依赖。离线部署可在构建机上生成同版本安装包，并将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。升级时一并更新这个自定义目录。
+
 通过服务器 IP 访问时，在 `.env` 中把 `WEB_BIND_HOST` 设为服务器的监听 IP，把 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为浏览器访问的地址，例如 `http://192.0.2.40:4311`。登录时使用配置中的协议、主机和端口。也可以用反向代理提供 HTTPS，把该变量改为代理公开的 HTTPS 地址。
 
 ## 镜像安装
@@ -70,12 +72,22 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 登录平台后打开「客户端安装」，选中 OpenCode 等框架，在 Agent 所在机器执行页面给出的 `curl` 命令。安装程序识别本机操作系统。OpenCode 安装脚本把平台地址及个人上报 Key 写到客户端的 `~/.agent-insight/.env`。
 
+升级已有采集器时，重新执行所选框架的安装命令。安装器更新该框架由 Agent Insight 管理的插件或上报配置，对已知会冲突的旧组件做替换或备份停用。用户自定义配置和不同账号的待发数据应各自保留。已经运行的框架进程需要重新加载配置或在任务结束后重启。
+
 普通 Agent 框架可以多选。选择 LangChain / LangGraph、LlamaIndex 或 AutoGen 时，页面会清空其他选择，只展示该框架的接入步骤。LangChain / LangGraph 提供 OTLP 环境变量和应用代码，LlamaIndex 提供一键安装和应用注册代码，AutoGen 提供 Python SDK 安装命令和应用配置。再点一次该选项即可收起。
 
-需要接受实验任务时勾选「同时安装常驻客户端」，页面会自动生成带一次性令牌的 curl 命令。在目标设备上执行该命令。常驻客户端用已有的 OpenCode 可执行文件及用户配置运行任务。Linux 需要可用的 systemd 用户会话，macOS 使用 LaunchAgent。安装程序将设备身份保存在 Agent Insight 客户端目录，使用经平台确认的 WebSocket 启动回执判断设备是否上线。重装时复用同一账号的设备身份。独立部署、DNS 或代理配置发生变化时，请确认脚本发布地址与控制台的公开地址一致。
+需要接受实验任务时勾选「同时安装常驻客户端」，页面会自动生成带一次性令牌的 curl 命令。在目标设备上执行该命令。常驻客户端用已有的 OpenCode 可执行文件及用户配置运行任务。Linux 需要可用的 systemd 用户服务管理器。通过 SSH 安装时，脚本可连接当前用户已运行的 systemd 用户服务管理器。macOS 使用 LaunchAgent。安装程序将设备身份保存在 Agent Insight 客户端目录，使用经平台确认的 WebSocket 启动回执判断设备是否上线。重装时复用同一账号的设备身份。独立部署、DNS 或代理配置发生变化时，请确认脚本发布地址与控制台的公开地址一致。
 
 源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。常驻客户端主机需要 Node.js 20.3 或以上版本。设备通过平台公开的 HTTP 或 HTTPS 地址注册，分别使用 `ws://` 或 `wss://` 连接。使用入口代理时，需要转发设备 WebSocket。
 
 ## 数据库依赖怎么交付
 
 单机镜像安装可以随 Compose 提供必要的数据库服务，一键启动后各自使用持久卷。已有数据库的部署由用户填写连接信息，安装脚本负责验证和迁移。源码安装提供 ClickHouse 安装和连接指导，平台脚本检查数据库是否可用。Langfuse 也提供配套数据库的 Compose 环境，并支持连接用户自有的 ClickHouse。[Langfuse Compose](https://langfuse.com/self-hosting/deployment/docker-compose) · [使用自有 ClickHouse](https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse)
+
+## 自定义模型服务
+
+自定义模型地址需在 `PLATFORM_MODEL_ALLOWED_ORIGINS` 中按来源（协议、主机、端口，不含路径）放行。保存密钥前配置稳定的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。修改部署配置后重启 API。
+
+模型请求沿用平台通用协议，不根据模型名称指定推理等级，也不按网关地址注入专用参数。可配置推理等级留待独立功能接入；当前不主动发送推理等级字段，是否思考取决于上游模型的默认行为。
+
+连接测试超时仅控制健康检查；诊断的生成调用使用任务预算。`MODEL_COMPLETION_TIMEOUT`、`MODEL_COMPLETION_TRUNCATED`、`MODEL_UPSTREAM_HTTP_ERROR` 分别表示生成超时、输出截断和上游 HTTP 拒绝。可用返回的错误编号或请求编号查找平台日志。

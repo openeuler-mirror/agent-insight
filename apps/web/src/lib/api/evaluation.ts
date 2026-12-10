@@ -1,3 +1,4 @@
+import type { ExperimentTraceAgent } from '../experiment-agent-choices';
 import { createUiError } from '../../i18n/client-message';
 import { ApiRequestError } from '../errors/api-request';
 import type { ApiError } from '../errors/api-request';
@@ -56,6 +57,7 @@ export interface EvaluatorDescriptor {
   key: string;
   version: string;
   required: string[];
+  benchmarkDataset?: { id: string; name: string };
 }
 
 export interface EvaluatorRef {
@@ -94,9 +96,9 @@ type ExperimentExecutionPlan = { dataset: ExperimentDatasetRef; executionTarget:
 
 export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
   | ({ mode: 'score_only'; evidence: ExperimentEvidence[] } & (
-      { dataset?: ExperimentDatasetRef; watch?: never; comparison?: never; comparisonPairs?: never }
-      | { dataset?: never; watch: { agentName: string }; comparison?: never; comparisonPairs?: never }
-      | { dataset?: ExperimentDatasetRef; watch?: never; comparison: { agentName: string; modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
+      { dataset?: ExperimentDatasetRef; sourceAgent?: ExperimentTraceAgent; watch?: never; comparison?: never; comparisonPairs?: never }
+      | { dataset?: never; sourceAgent?: never; watch: ExperimentTraceAgent; comparison?: never; comparisonPairs?: never }
+      | { dataset?: ExperimentDatasetRef; sourceAgent?: never; watch?: never; comparison: ExperimentTraceAgent & { modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
     ))
   | (ExperimentExecutionPlan & { mode: 'execute_then_score' })
   | (ExperimentExecutionPlan & { mode: 'device_execute_then_score'; deviceSelection: DeviceSelection; agentVersion?: AgentEvaluationVersionRef })
@@ -113,7 +115,7 @@ export interface Experiment extends ExperimentDraft {
   id: string;
   createdAt: string;
   state: 'draft' | JobState;
-  listSummary?: { caseCount: number; overallScore: number | null; partial: boolean; agentName?: string; watchMode?: boolean };
+  listSummary?: { caseCount: number; overallScore: number | null; partial: boolean; agentName?: string; watchMode?: boolean; cancellationPending?: boolean };
 }
 
 export interface ExperimentJob {
@@ -152,6 +154,8 @@ export interface ExperimentBaselinePoint {
 }
 
 export interface ExperimentReport {
+  cancellationPending?: boolean;
+  traceLinksPending?: boolean;
   experiment: Experiment;
   job?: ExperimentJob;
   results: ExperimentResult[];
@@ -216,9 +220,9 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
     cancelExperiment(projectId: string, id: string, signal?: AbortSignal) {
       return request<ExperimentReport>(experiment(projectId, id) + '/cancellation', { method: 'PUT', signal });
     },
-    listEvaluators(projectId: string, signal?: AbortSignal) {
+    listEvaluators(projectId: string, signal?: AbortSignal, includeBenchmark = false) {
       return request<{ items: EvaluatorDescriptor[] }>(
-        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators`, { signal },
+        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators` + (includeBenchmark ? '?includeBenchmark=1' : ''), { signal },
       );
     },
     list(projectId: string, cursor?: string, signal?: AbortSignal) {

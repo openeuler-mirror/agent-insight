@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import tempfile
 import sys
@@ -23,9 +24,68 @@ HOOKER = r"""(?:hooker|"hooker"|'hooker')"""
 PLUGINS = r"""(?:plugins|"plugins"|'plugins')"""
 TABLE = re.compile(r"^[ \t]*\[[ \t]*" + HOOKER + r"[ \t]*\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)", re.MULTILINE)
 LIST = re.compile(r"^[ \t]*(?:" + HOOKER + r"[ \t]*\.[ \t]*)?" + PLUGINS + r"[ \t]*=[ \t]*\[", re.MULTILINE)
+ARRAY_TOKEN = re.compile(
+    r'(?P<gap>\s+|#[^\r\n]*)|(?P<comma>,)|(?P<end>\])|'
+    r'(?P<value>"""(?:\\.|(?!""").)*"""|\'\'\'(?:(?!\'\'\').)*\'\'\'|"(?:\\.|[^"\\\r\n])*"|\'[^\'\r\n]*\')',
+    re.DOTALL,
+)
 
 
-def add_plugin(document, plugin):
+def managed_plugin(path, hooks):
+    if path.name != "plugin.json" or path.parent.name != "xiaoo-trace-collector":
+        return False
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, list) or len(manifest) != len(hooks):
+            return False
+        actual = set()
+        for entry in manifest:
+            command = shlex.split(entry["command"])
+            if len(command) != 4 or command[0] != "exec":
+                return False
+            python = Path(command[1])
+            runtime = Path(command[2]).resolve()
+            if runtime == path.with_name("hooker_main.py") and command[1] == "python3":
+                prefix = "insight_xiaoo_"
+            elif runtime == path.with_name("collector.py") and python.is_absolute() and re.fullmatch(r"python(?:3(?:\.\d+)?)?", python.name):
+                prefix = "agent_insight_xiaoo_"
+            else:
+                return False
+            if entry["id"] != prefix + command[3]:
+                return False
+            actual.add((entry["hook_point"], command[3]))
+        return actual == {(hook, kind) for kind, hook in hooks.items()}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
+def detach_plugins(document, plugins, removed, expected):
+    for array in LIST.finditer(document):
+        position = array.end()
+        values = []
+        while token := ARRAY_TOKEN.match(document, position):
+            position = token.end()
+            if token.lastgroup == "end":
+                break
+            if token.lastgroup == "value":
+                values.append([token, None])
+            elif token.lastgroup == "comma" and values:
+                values[-1][1] = token
+        try:
+            if [tomllib.loads("value = " + entry.group())["value"] for entry, _ in values] != plugins:
+                continue
+        except tomllib.TOMLDecodeError:
+            continue
+        edits = [token.span() for index in removed for token in values[index] if token is not None]
+        candidate = document
+        for start, end in sorted(edits, reverse=True):
+            candidate = candidate[:start] + candidate[end:]
+        if is_expected(candidate, expected):
+            return candidate
+    raise ValueError("Could not detach old xiaoO hooker.plugins safely from config.toml.")
+
+
+def add_plugin(document, plugin, hooks):
     parsed = tomllib.loads(document)
     hooker = parsed.get("hooker", {})
     if not isinstance(hooker, dict):
@@ -33,13 +93,29 @@ def add_plugin(document, plugin):
     plugins = hooker.get("plugins", [])
     if not isinstance(plugins, list) or not all(isinstance(item, str) for item in plugins):
         raise ValueError("xiaoO hooker.plugins must be a list of plugin paths.")
-    for existing in plugins:
+    removed = []
+    selected = False
+    for index, existing in enumerate(plugins):
         try:
             path = Path(existing)
-            if path.is_absolute() and path.resolve() == Path(plugin):
-                return document
+            if not path.is_absolute():
+                continue
+            path = path.resolve()
+            if path == Path(plugin):
+                if selected:
+                    removed.append(index)
+                selected = True
+            elif managed_plugin(path, hooks):
+                removed.append(index)
         except (OSError, RuntimeError, ValueError):
             continue
+
+    if removed:
+        retained = [item for index, item in enumerate(plugins) if index not in removed]
+        document = detach_plugins(document, plugins, removed, dict(parsed, hooker=dict(hooker, plugins=retained)))
+        plugins = retained
+    if selected:
+        return document
 
     expected = dict(parsed, hooker=dict(hooker, plugins=[plugin, *plugins]))
     quoted = json.dumps(plugin, ensure_ascii=False)
@@ -105,7 +181,7 @@ def install(archive):
     with os.fdopen(os.open(lock_path, os.O_CREAT | os.O_WRONLY, 0o600), "wb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         original = config.read_bytes().decode("utf-8") if config.exists() else ""
-        updated = add_plugin(original, str(plugin))
+        updated = add_plugin(original, str(plugin), collector.HOOKS)
         destination.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_atomic(runtime, source)
         write_atomic(destination / "connection.json", json.dumps({"endpoint": endpoint, "token": token}).encode() + b"\n")

@@ -14,6 +14,9 @@ export const jiuwenToolResult = 'gen_ai.tool.call.result';
 const framework = 'agent_insight.framework';
 const roles = new Set(['team_leader', 'team_member', 'subagent']);
 const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
+const trajectoryOperations: Readonly<Record<string, string>> = {
+  agent: 'invoke_agent', inference: 'chat', tool: 'execute_tool',
+};
 export const jiuwenDelegatedTools = ['task', 'task_tool', 'spawn_teammate', 'spawn_agent', 'subagent_spawn', 'delegate_task'];
 export const jiuwenDispatchTargetPaths = [[], ['data'], ['result'], ['output']].flatMap(prefix =>
   ['subagent_id', 'subagentId', 'agent_id', 'agentId', 'session_id', 'sessionId', 'subagent_session_id', 'subagentSessionId']
@@ -39,9 +42,60 @@ export function isJiuwenSpan(span: ObservationSpan) {
   });
 }
 
-function isAgent(span: ObservationSpan) {
+function userInput(raw: string | undefined) {
+  const prefix = '你收到一条消息：\n';
+  if (!raw?.startsWith(prefix)) return raw;
+  try {
+    const message: unknown = JSON.parse(raw.slice(prefix.length));
+    if (message && typeof message === 'object' && 'type' in message && message.type === 'user input' &&
+        'content' in message && typeof message.content === 'string') return message.content;
+  } catch { /* A nonstandard envelope is retained as reported. */ }
+  return raw;
+}
+
+export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields): ObservationSpan {
   const fields = span.attributes;
-  return fields[recordKind] === 'agent' || fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');
+  const role = fields[subjectKind];
+  if (!isJiuwenSpan(span) || (span.parentSpanId && fields['openjiuwen.trace.root'] !== true) ||
+      (role !== 'main_agent' && role !== 'team_leader')) return span;
+  const enterpriseId = [text(fields, runtimeAgent), text(resource, runtimeAgent)]
+    .find(id => id && /^jiuwen-ee-[0-9a-f]{32}$/.test(id));
+  const name = enterpriseId && (text(resource, agentName) ?? text(fields, agentName));
+  const input = fields.input == null ? userInput(text(fields, 'openjiuwen.span.input')) : undefined;
+  const output = fields.output == null ? text(fields, 'openjiuwen.span.output') : undefined;
+  if (!enterpriseId && input === undefined && output === undefined) return span;
+  return { ...span, attributes: { ...fields,
+    ...(enterpriseId && { [runtimeAgent]: enterpriseId, agentName: enterpriseId, 'agent.name': enterpriseId }),
+    ...(name && { [agentName]: name }), ...(input !== undefined && { input }), ...(output !== undefined && { output }) } };
+}
+
+export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
+  const fields = span.attributes;
+  return !!span.parentSpanId && fields['openjiuwen.trace.root'] !== true &&
+    (fields[subjectKind] === 'main_agent' || Boolean(text(fields, subjectId) && fields['deepagent.task.iteration'] != null));
+}
+
+export function normalizeJiuwenTrajectorySpan(span: ObservationSpan): ObservationSpan {
+  const fields = span.attributes;
+  const kind = text(fields, recordKind);
+  if (!kind || !isJiuwenSpan(span)) return span;
+  if (kind === 'step' || kind === 'reasoning' || kind === 'event' || (kind === 'turn' && span.parentSpanId)) {
+    if (fields.kind === 'chain' && fields[operation] == null) return span;
+    const attributes: Record<string, ObservationValue> = { ...fields, kind: 'chain' };
+    delete attributes[operation];
+    return { ...span, attributes };
+  }
+  const canonical = Object.hasOwn(trajectoryOperations, kind) ? trajectoryOperations[kind] : undefined;
+  return canonical && fields[operation] == null
+    ? { ...span, attributes: { ...fields, [operation]: canonical } }
+    : span;
+}
+
+function isAgent(span: ObservationSpan) {
+  if (isJiuwenInternalAgentSpan(span)) return false;
+  const fields = span.attributes;
+  const kind = text(fields, recordKind);
+  return kind ? kind === 'agent' : fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');
 }
 
 function compareSpans(left: ObservationSpan, right: ObservationSpan) {

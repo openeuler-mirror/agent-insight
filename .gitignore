@@ -38,6 +38,7 @@
 # misc
 .DS_Store
 *.pem
+/.obsidian/
 
 # debug
 npm-debug.log*

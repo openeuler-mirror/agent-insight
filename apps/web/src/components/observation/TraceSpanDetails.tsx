@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { copyTraceText } from '@/lib/trace-copy';
 import { formatDurationMs } from '@/lib/trace-duration';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { TraceModelEvent } from '@/lib/observation/trace-model-event';
 
 import { useState } from 'react';
@@ -10,7 +11,7 @@ import { useI18n } from '@/i18n/provider';
 import type { ObservationSpan } from '@/lib/api/observation';
 import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
 import {
-  spanText, traceSpanFailed, traceSpanIsUserMessage, traceSpanKind, traceSpanName, traceSpanUsage,
+  spanText, traceSpanFailed, traceSpanIsUserMessage, traceSpanKind, traceSpanName, traceSpanUsage, traceTaskIteration,
 } from '@/lib/observation/trace-detail';
 import { traceEventDetail, traceEventTitle, type TraceSpawnedChild } from '@/lib/observation/trace-event-detail';
 import { cn } from '@/lib/utils';
@@ -30,7 +31,7 @@ export function traceSpanVisualKind(span: ObservationSpan) {
 }
 
 export function traceSpanIsChain(span: ObservationSpan) {
-  return span.attributes.kind === 'chain' || span.attributes.trace_kind === 'chain';
+  return traceTaskIteration(span) !== undefined || span.attributes.kind === 'chain' || span.attributes.trace_kind === 'chain';
 }
 
 function messageBadgeLabel(span: ObservationSpan, t: ReturnType<typeof useI18n>['t']) {
@@ -43,7 +44,8 @@ function messageBadgeLabel(span: ObservationSpan, t: ReturnType<typeof useI18n>[
 export function TraceSpanBadge({ span, size = 'xs', className }: { span: ObservationSpan; size?: 'xs' | 'sm'; className?: string }) {
   const { t } = useI18n();
   const kind = traceSpanKind(span);
-  const label = kind === 'message' ? messageBadgeLabel(span, t) : ({
+  const label = traceTaskIteration(span) !== undefined ? t('observation.trace-timeline.kind-iteration')
+    : kind === 'message' ? messageBadgeLabel(span, t) : ({
     agent: 'AGENT', task: 'TASK', model: 'LLM', tool: 'TOOL', skill: 'SKILL', ras: 'RAS',
     span: traceSpanIsChain(span) ? 'CHAIN' : 'SPAN',
   })[kind];
@@ -72,7 +74,9 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
   const event = traceEventDetail(span);
   const projectedRecovery = reliabilityMarkers?.length && span.spanId.startsWith('ras:');
   const usage = traceSpanUsage(span);
-  const title = traceEventTitle(span, event) ?? t('observation.trace-workspace.untitled-span');
+  const iteration = traceTaskIteration(span);
+  const title = iteration === undefined ? traceEventTitle(span, event) ?? t('observation.trace-workspace.untitled-span')
+    : t('observation.trace-timeline.task-iteration', { number: iteration });
   const startClock = formatClockMs(span.startTimeUnixNano);
   const endClock = formatClockMs(span.endTimeUnixNano);
   const displayedDuration = spawnedChild?.duration === undefined ? duration : formatDurationMs(spawnedChild.duration, localeTag);
@@ -103,7 +107,7 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
           <span className="text-xs font-bold text-error">{t('tracePage.statusFailed')}</span>
         </div>
         {spanText(span.attributes['exception.message'], span.attributes.error, span.attributes.errorMessage) &&
-          <pre className="whitespace-pre-wrap break-words p-2.5 text-xs text-error">{spanText(span.attributes['exception.message'], span.attributes.error, span.attributes.errorMessage)}</pre>}
+          <pre className="whitespace-pre-wrap break-words p-2.5 text-xs text-error">{evaluationPublicText(spanText(span.attributes['exception.message'], span.attributes.error, span.attributes.errorMessage) ?? '')}</pre>}
       </div>}
       {!projectedRecovery && (modelEvent ? <TraceLlmEventBody event={modelEvent} /> :
         <TraceEventBody span={span} title={title} event={event} spawnedChild={spawnedChild} spanHref={spanHref} select={select} />)}

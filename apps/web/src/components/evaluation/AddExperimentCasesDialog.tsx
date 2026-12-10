@@ -12,6 +12,7 @@ import { createTraceOperations, type TraceRun } from '@/lib/api/trace-operations
 import { truncateCasePreview } from '@/lib/dataset-presentation';
 import { errorMessage } from '@/lib/errors/api-request';
 import { appendCaseEvidence, appendTraceInput, frozenAppendCandidates, type PickedAppendCase } from '@/lib/experiment-append-cases';
+import { experimentAgentKey, experimentCandidateHarness, experimentTraceFilters } from '@/lib/experiment-agent-choices';
 import { experimentSpanOutput, experimentTraceOutput } from '@/lib/experiment-reference-import';
 import { useInsightRead } from './InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
@@ -60,11 +61,19 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
   }, [projectId, datasetId, datasetRevision, datasetDigest, t]);
   const datasetState = useInsightRead(readDataset, Boolean(pinned));
   const dataset = datasetState?.data;
-  const boundAgent = (experiment.plan.mode === 'score_only' ? experiment.plan.watch?.agentName : undefined) ||
-    experiment.listSummary?.agentName;
+  const bound = experiment.plan.mode === 'score_only' ? experiment.plan.sourceAgent ?? experiment.plan.watch : undefined;
+  const boundAgent = bound?.agentName ?? experiment.listSummary?.agentName;
   const readAgents = useCallback((signal: AbortSignal) => requests.wizardAgents(projectId, signal), [projectId]);
-  const agentOptions = useInsightRead(readAgents, !boundAgent && (!pinned || !!dataset))?.data?.agents;
-  const filters = useMemo(() => ({ scope: 'main', agentName: boundAgent || agent || undefined }), [boundAgent, agent]);
+  const agentOptions = useInsightRead(readAgents, !pinned || !!dataset)?.data?.agents;
+  const selected = agentOptions?.find(item => experimentAgentKey(experimentCandidateHarness(item), item.name) === agent);
+  const boundOption = boundAgent ? agentOptions?.find(item => item.name === boundAgent &&
+    (!bound?.agentHarness || experimentCandidateHarness(item) === bound.agentHarness)) : undefined;
+  const choice = boundOption ?? selected;
+  const filters = useMemo(() => {
+    const source = bound ?? (choice && { agentName: choice.name, agentHarness: experimentCandidateHarness(choice),
+      traceAgentName: choice.traceAgentName });
+    return { scope: 'main', ...(source ? experimentTraceFilters(source) : { agentName: boundAgent }) };
+  }, [bound, boundAgent, choice]);
   const readPage = useCallback((signal: AbortSignal) =>
     traces.page(projectId, filters, page, pageSize, signal, true), [projectId, filters, page, readAttempt]);
   const readCount = useCallback((signal: AbortSignal) => traces.statistics(projectId, filters, signal), [projectId, filters]);
@@ -155,7 +164,7 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
       <header className="flex items-center gap-2.5 border-b border-border px-[18px] py-3.5">
         <h2 id={title} className="text-sm font-semibold">{t(copy + 'addCasesToThisExperiment')}</h2>
         {(boundAgent || total !== undefined) && <span className="text-[11.5px] text-foreground-muted">
-          {boundAgent && t(copy + 'appendAgent', { agent: boundAgent })}{boundAgent && total !== undefined && ' · '}
+          {boundAgent && t(copy + 'appendAgent', { agent: boundOption?.label ?? boundAgent })}{boundAgent && total !== undefined && ' · '}
           {total !== undefined && t(copy + 'appendTraceTotal', { count: total })}
         </span>}
         {!boundAgent && !!agentOptions?.length && <label className="flex items-center gap-1.5 text-xs">
@@ -163,7 +172,10 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
           <select className={field} value={agent} disabled={operation.busy}
             onChange={event => { setAgent(event.target.value); setPage(1); }}>
             <option value="">{t('common.all')}</option>
-            {agentOptions.map(item => <option value={item.name} key={item.name}>{item.label || item.name}</option>)}
+            {agentOptions.map(item => {
+              const key = experimentAgentKey(experimentCandidateHarness(item), item.name);
+              return <option value={key} key={key}>{item.label || item.name}</option>;
+            })}
           </select>
         </label>}
         <Button type="button" size="sm" variant="ghost" className="ml-auto" disabled={operation.busy}

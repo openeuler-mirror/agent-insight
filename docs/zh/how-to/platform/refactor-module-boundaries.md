@@ -153,7 +153,7 @@ Agent 概览先展示父子 Agent，再展示调用统计和 Token 消耗。系�
 - Benchmark 默认自动生成结果。要从外部测试程序推送进度、终态和产物，同时设置 `EVALUATION_BENCHMARK_CALLBACK_DEVICE_SECRET` 和 `EVALUATION_BENCHMARK_CALLBACK_EVALUATION_SECRET`。两个密钥各至少 24 字符，且彼此及与平台项目令牌不同。回调凭据是 `base64url(resourceId).base64url(HMAC-SHA256(secret, JSON.stringify([projectId, kind, resourceId])))`。执行用 `execution` 和执行 ID，评估用 `evaluation` 和评估 ID。六个入口的请求字段及 multipart 表单见 [Benchmark REST 契约](../../../../apps/server/rest-interfaces/benchmark.openapi.json)。
 - 工作台静态评测通过样例使用 `workbench-mock-session-example`。使用 `workbench-mock-session-static-repair` 启动失败样例，静态检查阻塞后可进入 AI 修复会话，查看模拟候选差异与复验结果。
 - 工作台 Watch Mode 从已有 Trace 启动。启动后自动追加一条模拟 Trace 并评分。可从实验报告查看结果并停止自动跟踪。
-- 实验式轨迹评测和 Agent 调试可同时开启 `OBSERVATION_EXECUTION_ARCHIVE_MOCK=1`。选择示例任务 `mock-agent-debug-task`，或读取示例执行 `mock-agent-debug-execution` 的会话与可靠性证据。
+- 实验式轨迹评测和 Agent 调试可同时开启 `OBSERVATION_EXECUTION_ARCHIVE_MOCK=1`。选择示例任务 `mock-trace-diagnosis-task`，或读取示例执行 `mock-trace-diagnosis-execution` 的会话与可靠性证据。
 - 手工可靠性评测集沿用普通评测集的版本写入。先运行数据库升级脚本，再在联调环境开启 `EVALUATION_BENCHMARK_MOCK=1` 使用故障模式目录。关闭调试开关后，已保存的版本仍可读。未配置真实故障模式目录时，写入会返回 `DATASET_FAULT_REGISTRY_UNAVAILABLE`。
 - 同时启用 `EVALUATION_BENCHMARK_MOCK=1` 和 `DIAGNOSIS_WORKSPACE_MOCK=1` 后，完成 Benchmark 再打开用例详情。选择该次评分，预览关联 Trace 或产物并确认诊断。从同一用例打开诊断报告。
 - 优化候选发布后显示为待外部验证。在工作台或版本详情登记验证结果。只有通过的版本可以单独激活。Skill 生成的模型选项来自项目模型配置，联网搜索开关要求项目已配置 Tavily。
@@ -203,7 +203,7 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 在 JiuwenSwarm 团队 Trace 详情中，按执行主体查看模型和工具调用。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下；直接打开某个调用可定位到对应分支。
 
-Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。
+Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。有正耗时的短 Span 保留可见时间条，亚毫秒耗时显示小数。JiuwenSwarm 的任务迭代显示为同一 Agent 的步骤，子 Agent 根据上报的执行主体和委托关系关联。
 
 CodeAgent、Claude Code 和 DeepSeek Harness 通过原生日志生成的会话 Trace 在列表、详情和耗时筛选中使用同一个有效耗时。从每轮用户输入计到该轮最后一条执行结果，累加各轮已确认的区间。两轮之间等待输入的时间会从耗时中扣除。原始时间轴保留事件发生的时间。
 
@@ -230,6 +230,8 @@ Claude Code 的结构化补充事件使用 `eventName: agent_insight.claude.cont
 
 OpenCode 由本地采集器记录事件，上传程序将事件转换为 OTLP Trace。每轮一个 Trace，同一会话的各轮共享会话 ID。开始后先发开始事件和已结束的子 Span，结束后补发最终根 Span。子 Agent 挂在发起它的 `task` 调用下。工具详情显示 OpenCode 上报的调用状态。断网时批次保留在本地，上线后用同一个幂等键重发。
 
+采集器使用安装时配置的平台地址。服务器 IP 可以通过 HTTP 接收 OTLP，也可以使用 HTTPS。覆盖安装 OpenCode 会更新采集插件和上传程序，并把使用同一插件标识的旧版 `Witty-Skill-Insight.ts` 备份到 OpenCode 配置目录下。使用 OpenCode v2 后台服务时，可在任务结束后执行 `opencode service restart` 重新加载采集器。
+
 独立账号在「客户端安装」默认勾选 OpenCode。身份校验完成后，可在「Agent 接入」另选框架并复制目标操作系统的命令。同一条命令同时支持 Linux 和 macOS 时，运行时根据系统下载对应脚本。清空选择后，安装脚本会在终端提示选择当前系统可用的框架。右栏可复制个人上报 Key，并查看所选框架的上报通道。OpenCode 安装脚本将账号的 `AGENT_INSIGHT_API_KEY` 与平台地址写入本机 `~/.agent-insight/.env`。重启 OpenCode 后会自动上报。该 Key 可用于 OTLP 和安装产物，改密或停用账号会使已有 Key 失效。
 
 LangChain 或 LangGraph 项目复制接入卡中的环境变量及 Python 导出器配置。将 `config` 传给应用的 `invoke` 或 `ainvoke`。LangGraph 应用可将 `AGENT_INSIGHT_LANGCHAIN_FRAMEWORK` 设为 `langgraph`，使 Trace 按该框架归类。原 Langfuse 兼容入口在迁移验收期间仍可使用。LlamaIndex 项目在应用使用的 Python 环境中安装采集器，然后在入口调用页面给出的一行注册代码。AutoGen 项目可以查看 SDK 安装包状态，并展开「配置与代码接入」复制按项目生成的 Trace 上报地址和应用代码。
@@ -250,7 +252,7 @@ WorkBuddy 5.11.7 macOS 版完成任务后，会将原生 Trace 写入 `~/.workbu
 
 xiaoO 0.1.0 在 Linux 上通过 Hook 采集。先从安装页下载 `xiaoo-collector.py`，放到固定目录。用 Python 3.9 或更高版本运行 `python3 /绝对路径/xiaoo-collector.py manifest > /绝对路径/xiaoo-hooks.json`。将生成的 JSON 绝对路径添加到 xiaoO 配置的 `[hooker].plugins` 列表。启动 xiaoO 前，从安装页复制 `AGENT_INSIGHT_OTLP_TRACES_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 并设置到进程环境。可用 `AGENT_INSIGHT_XIAOO_MODEL` 填写模型显示名。采集器在会话结束后发送 Trace，包含工具输入输出、模型用量和子 Agent 关系。网络失败时保留待发批次，后续会话状态事件触发补发。采集前请确认允许上报任务和工具内容。
 
-xiaoO 的 Linux 一键安装需要 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key，保留现有插件。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
+xiaoO 的 Linux 一键安装需要 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key。重装时会替换配置中识别到的旧 Agent Insight 采集器注册，并保留原安装文件和其他插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
 
 Qoder CN CLI 的一键安装在 Linux 和 macOS 合并现有 Hook 配置。Qoder Desktop 和 JetBrains 使用各自的插件包。
 
@@ -359,7 +361,9 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 在设备上设置以下配置，再从仓库根目录执行 `node --import tsx apps/client/cli/execute-evaluations.ts`。客户端使用项目已声明的 Node.js `ws` 依赖。常驻进程以设备 Bearer 建立双向 WebSocket，收到包含完整输入的命令后持久化，通过同一连接确认收件和回传结果。重连时重新声明就绪，平台补投未确认命令。
 
-注册设备的心跳、能力清单、RAS 配置和事件，以及普通实验、故障试验和 Benchmark 命令共用该连接。首次设备注册、OTLP 遥测和 Benchmark 产物文件上传使用 HTTP。管理页面通过 REST 保存和读取设备设置。设置 `DEVICE_CLIENT_PLATFORM_INVENTORY` 可上报设备能力。该变量指向 JSON 文件，例如 `[{"id":"opencode","models":["provider/model"]}]`。省略时保留注册时的清单。
+注册设备的心跳、能力清单、RAS 配置和事件，以及普通实验、故障试验和 Benchmark 命令共用该连接。首次设备注册、OTLP 遥测和 Benchmark 产物文件上传使用 HTTP。管理页面通过 REST 保存和读取设备设置。客户端启动时检测本机 Agent，并上报平台和模型。需要覆盖自动检测时，可将 `DEVICE_CLIENT_PLATFORM_INVENTORY` 指向 JSON 文件，例如 `[{"id":"opencode","models":["provider/model"]}]`。
+
+普通评测与 Benchmark 使用同一套 Agent 身份。客户端上报 Harness、实际 Agent ID 和可用模型，并定期重新探测。OpenCode 从本机目录读取可用的主 Agent，JiuwenSwarm 企业版沿用企业目录的稳定 ID。创建实验固定设备、Agent 和模型。同配置重跑与用例重试沿用该配置。旧实验只保存了 OpenCode 默认入口或企业版通用入口时，若升级后无法定位原 Agent，可通过「复用评测配置」重新选择。
 
 设备地址经过反向代理或入口网关时，请为 `/v1/projects/{projectId}/clients/{clientId}/commands` 转发 `Upgrade: websocket` 和 `Connection: upgrade`，并允许连接跨越 30 秒心跳间隔。普通 HTTP 可达时仍需单独检查 WebSocket 握手是否返回 `101`。设备到非本机地址使用 HTTPS/WSS。
 
@@ -370,7 +374,7 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 | `DEVICE_CLIENT_STATE_DIRECTORY` | 设备独占的持久目录，权限为 `0700`。设备重启后使用同一目录。客户端通过 macOS 的 `lockf` 或 Linux 的 `flock` 锁定目录。 |
 | `DEVICE_OPENCODE_BINARY` | 本机 OpenCode v2 的绝对路径。设备须安装与平台版本匹配的 OpenCode 采集器。 |
 | `DEVICE_OPENCODE_WORKING_DIRECTORY` | 用例工作目录的绝对路径。缺省使用评测进程的启动目录。 |
-| `DEVICE_OPENCODE_CONFIG`、`DEVICE_OPENCODE_MODEL`、`DEVICE_OPENCODE_AGENT` | 可选的配置文件绝对路径、`提供方/模型` 和 Agent 名称。实验选定的模型优先。省略其余配置时使用本机 OpenCode 的默认设置。 |
+| `DEVICE_OPENCODE_CONFIG`、`DEVICE_OPENCODE_MODEL`、`DEVICE_OPENCODE_AGENT` | 可选的配置文件绝对路径、`提供方/模型` 和 Agent 名称。实验选定的 Agent 和模型优先。旧版默认执行入口使用此处配置或本机默认设置。 |
 
 页面创建实验，选择「执行后评分」和「设备 OpenCode」，保存并启动。设备持久保存命令后确认收件，在本地工作目录创建 OpenCode 会话并使用本机配置和权限。设备通过同一任务回执提交采集到的 OTLP Trace，平台索引后评分。结果中的「查看 Trace」打开同一次执行中的主 Agent、子 Agent、模型或工具节点以及用例输出。设备会记录已经开始的命令。设备进程中断且没有保存结果时，回传中断状态，避免自动重复调用工具。平台取消实验时会停止平台侧评分，设备上的运行由本地超时或进程停止结束。没有评分时，可用报告里的错误码与定位编号查询日志。[设备 REST 契约](../../../../apps/server/rest-interfaces/device-execution.openapi.json)
 
@@ -413,6 +417,8 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 批量评测可执行固定版本评测集的选定用例，或直接评分已有 Trace。选择自动评分会在执行后打分。手动评分和仅重评会使用已保存的输出。普通实验的设备选择能列出当前用户登记、在线且具备执行能力的 OpenCode 设备，可选择设备声明的模型。
 
+JiuwenSwarm 企业 Agent 的历史 Trace 通过企业目录中的稳定 Agent ID 或可唯一匹配的上报名称查找。专用于单个企业 Agent 的 OTLP Worker 应在 Resource 或主 Span 中上报 `gen_ai.agent.id`，其值使用客户端目录公布的 `jiuwen-ee-…`，并在 `gen_ai.agent.name` 保留业务名称。一个 Worker 服务多个 Agent 时，在每次执行的主 Span 上报对应身份。仅含通用名称 `jiuwenswarm` 的历史报文无法确定企业 Agent 归属。创建评测和追加 Case 使用同一 Agent 范围。设备离线后仍可使用该账号已保存的目录查询历史 Trace，新任务只能选在线设备。
+
 ### 运行工作台内嵌评测和 Agent 调试
 
 工作台的 Skill A/B 实验可选择已保存的评测集用例，或用已有 Trace 的输入重新运行。各组使用固定的 Skill 文件和已配置的 OpenCode，报告并排显示结果，可单独重新运行某组用例。
@@ -429,7 +435,7 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 重新打开有已保存对话的会话时，左栏自动显示对话。同时保存了生成和优化对话时，优先打开优化。可返回会话设置再切换，右侧仍显示该会话选择的 Skill 版本和文件。
 
-执行 `npm run observation:migrate`。平台实例共用 PostgreSQL、ClickHouse 和产物目录，关闭 `EVALUATION_WORKBENCH_MOCK`、`OPTIMIZATION_WORKSPACE_MOCK`、`DIAGNOSIS_AGENT_DEBUG_MOCK` 及 `DIAGNOSIS_DEBUG_WORKBENCH_MOCK`。
+执行 `npm run observation:migrate`。平台实例共用 PostgreSQL、ClickHouse 和产物目录，关闭 `EVALUATION_WORKBENCH_MOCK`、`OPTIMIZATION_WORKSPACE_MOCK`、`DIAGNOSIS_MOCK` 及 `DIAGNOSIS_DEBUG_WORKBENCH_MOCK`。
 
 1. 在工作台绑定已有 Skill 版本并运行静态评测。发现阻断项后可发起 AI 修复。修复使用账号当前模型或服务端配置的 OpenCode，保存所用原版本、阻断项及候选文件。刷新工作台可以重新打开仍对应本次评测的修复会话。
    静态评估区显示当前快照来源、门禁、维度分、问题和建议。点击「开始评估」后可查看本次检查包含的四项步骤。读取失败时可重试读取结果。打开某项问题可查证据与分析，阻断项可交给优化 Agent 修复。
@@ -634,3 +640,43 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 ### 重试 Skill 用例分析
 
 点击「重试」后，该用例显示「评测中」，执行区同步更新进度。若提交失败，可在原行继续重试。提交成功后，页面读取本次评测结果，指定 Skill 的用例在结果确认后启动流程对齐。
+
+### 故障诊断
+
+入口为 `/diagnosis`，任务详情地址为 `/diagnosis/runs/[runId]`。选择执行轨迹后，可以做全轨诊断，或填写以 0 开始的定点步序。链路追踪和实验通过各自入口提交到同一诊断任务服务。轨迹详情和诊断报告提供独立的 Skills 步骤核验；已完成报告在有固定 Skill 版本及归属发现时，可以生成 Skill 优化计划，经 Copilot 确认后生成候选。没有实验上下文时仍可生成计划，后续另行选择复测来源。
+
+REST 位于 `/v1/projects/{projectId}/diagnosis/`：`POST runs` 持久化受理，`GET runs?executionId=&limit=&cursor=` 按当前身份分页查询已登记分析器的统一协议任务，`GET runs/{id}` 查询状态和最近事件，`GET runs/{id}/artifacts/{key}` 读取任务绑定制品，`POST runs/{id}/stop` 持久请求停止。模式名称来自本次任务可选 catalog 制品，插件目录不单独暴露为 HTTP。精确请求、响应和错误见 [OpenAPI](../../../../apps/server/rest-interfaces/diagnosis.openapi.json)。重试提交沿用相同 `Idempotency-Key` 和正文。
+
+带 Trace 的 Case 诊断与普通轨迹诊断使用同一轨迹策略；没有可用 Trace、但包含可读文本产物的 Benchmark Case 使用产物策略。两者共用任务生命周期与报告工作台，预览和提交使用同一证据能力校验。
+
+E2 的诊断任务服务保存任务并固定 Observation 的 Span 快照；轨迹诊断扩展将快照转换为 Skill 输入，使用故障模式库、SOP 和 JavaScript 校验脚本。扩展通过注册表加载，并注入 Foundation `AgentRuntime`。运行时支持只读独立检索、取消、超时及有界工具调用。候选和排除理由逐阶段保存；最终报告仅在校验成功且任务发布后可读。任务与制品使用现有具名事务及 ArtifactStore，多个实例共享这些存储。执行方持有并续期租约，失效执行方不能发布结果。
+
+诊断脚本使用 API 进程的 Node.js 可执行文件，无需 Python 运行环境或解释器配置。内置诊断复用平台已有的 OpenCode v2 运行时：沿用 `EVALUATION_OPENCODE_BINARY`、`EVALUATION_OPENCODE_CONFIG`、`EVALUATION_OPENCODE_MODEL` 三项现有配置，不需要为诊断新增环境变量。模型请求由 OpenCode 按已有 provider 配置直接发送，不经过模型注册服务；诊断不要求 `PLATFORM_MODEL_ALLOWED_ORIGINS` 或 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。两者在其他公共模型注册功能中的原有用途不变。未配置运行时时服务仍可启动，提交需要模型的诊断会返回配置缺失错误。任务固定选定模型与 provider 的配置摘要，跨实例配置不一致会拒绝执行，需部署一致的运行时和配置。Skill 与平台契约放入系统指令，原生 researcher 子任务只获得明确授权的只读工具；查询与产物提交分开授权，最终报告仍须通过原有校验。工具 MCP 服务只使用回环临时令牌，不接收模型凭据；日志仅保留工具状态、token、结束原因等有界元数据。真实模型效果与耗时单独验收。
+
+日志由平台 `Logger`/`ErrorReporter` 处理。生产默认 `warn`。排查时先按页面 `error_id` 找到唯一错误事件，再按 `request_id` 关联本次受理及执行记录，按 `job_id` 查任务。`OBS_LOG_LEVEL=info` 显示受理、领取、阶段保存和完成；`debug` 增加工具类型及次数；`warn` 记录工具拒绝、停止及租约异常；`error` 记录任务失败。固定事件配白名单元数据，原始轨迹、模型回答、工具参数与凭据不写日志。文件轮转与保留沿用 `OBS_LOG_DIRECTORY` 和平台 LoggingPolicy。
+
+| 错误码 | 排查位置 |
+| --- | --- |
+| `DIAGNOSIS_MODEL_REQUIRED` / `TRACE_DIAGNOSIS_MODEL_CHANGED` | 当前账号的平台模型设置与本轮固定的选择 |
+| `TRACE_DIAGNOSIS_CATALOG_UNAVAILABLE` | Node.js、诊断扩展文件及脚本资源 |
+| `TRACE_DIAGNOSIS_ANALYZER_CHANGED` | 分析器版本或内容摘要；重新提交任务 |
+| `AGENT_RUNTIME_MODEL_OUTPUT_INVALID` | 模型返回的工具协议，关联同一 request_id 的运行时记录 |
+| `AGENT_RUNTIME_REPEATED_TOOL_FAILURE` | 错误原因链中的 `TRACE_DIAGNOSIS_VALIDATION_FAILED` 或工具拒绝码及阶段记录 |
+| `TRACE_DIAGNOSIS_LEASE_LOST` / `TRACE_DIAGNOSIS_LEASE_RENEW_FAILED` | 任务租约、数据库可用性、取消或其他实例接管 |
+| `TRACE_DIAGNOSIS_ARTIFACT_INVALID` | 制品引用、大小、摘要及共享制品目录 |
+
+验收命令：`npm test`、`npm run check:types`、`npm --prefix apps/web run build`；`node --import tsx --test test/ST/diagnosis/diagnosis-plugins.test.mjs` 验证真实 JavaScript 校验、共享 SQLite/制品、REST 双实例、取消、失效写回和错误定位。该专项使用可重复的协议模型与固定观测快照，不代表真实模型质量或 ClickHouse/PostgreSQL 全链路已验收。
+
+诊断列表支持重新诊断和批量删除历史。`DELETE diagnosis/runs` 接收 1～100 个 `ids`；同一关系事务锁定并校验整批权限和终态，任一活动或不可见任务使整批不删除。调用者只能清理自己的独立任务，实验关联诊断按来源保留。删除保留创建回执，原键重新提交返回 404，避免重新创建已删除任务；原始 Trace 和不可变制品保留。
+
+诊断插件契约与接入步骤见[诊断插件协议 v1](../../../../design/diagnosis/plugin-protocol.md)。
+
+轨迹诊断与产物诊断等方法共用[通用工作台](../../../../design/diagnosis/shared-workbench.md)，按数据配置展示不同阶段及报告。
+
+### 内置诊断 Skill 的目录与跨实例状态
+
+内置 Skill 位于 `extensions/diagnosis/skills/<名称>/`，由该目录的 `registry.json` 登记；平台分析器适配位于 `extensions/diagnosis/analyzers/`。诊断任务、幂等、阶段与错误快照、取消和租约写入共享存储；失败后仍可从其他实例读取已保存的进度。临时目录只服务当前计算尝试，接管后从固定证据重新分析，不承诺逐条模型工具会话续跑。多副本部署需共用 ArtifactStore 和数据库，不能使用各节点独立的本地文件目录代替共享产物存储。
+
+诊断脚本一致性检查命令：`DIAGNOSIS_PARITY_PYTHON=/path/to/python3.11+ node --test test/ST/diagnosis/diagnosis-python-parity.test.mjs`。Python 仅供参考脚本对照测试使用；测试核对参考脚本的 SHA256 基准，覆盖轨迹、模式库、信号、报告校验、阶段快照和评测。详见[诊断验证要求](../../../../design/diagnosis/README.md#验证要求)。
+
+当前故障诊断只公开已登记方案的统一协议任务。

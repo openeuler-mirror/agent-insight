@@ -1,7 +1,7 @@
 import type { LogRedactor, LogValue } from './redaction';
 
-const textFields = ['operation', 'component', 'status', 'traceId', 'batchId', 'receiptId'] as const;
-const numberFields = ['attempt', 'count', 'sizeBytes', 'durationMs', 'httpStatus'] as const;
+const textFields = ['operation', 'component', 'status', 'traceId', 'batchId', 'receiptId', 'analyzerKey', 'analyzerVersion', 'stageId'] as const;
+const numberFields = ['attempt', 'count', 'sizeBytes', 'durationMs', 'httpStatus', 'inputTokens', 'outputTokens', 'toolCount', 'requestBytes', 'reasoningTokens'] as const;
 const identifier = /^[\w.:/@-]{1,128}$/u;
 
 function field(value: object, key: string): unknown {
@@ -12,7 +12,8 @@ function describeError(error: unknown, depth: number): Record<string, LogValue> 
   if (!(error instanceof Error)) return { name: 'NonError', valueType: typeof error };
   const name = typeof error.name === 'string' && identifier.test(error.name) ? error.name : 'Error';
   const description: Record<string, LogValue> = { name };
-  const code = field(error, 'code');
+  const definition = field(error, 'definition');
+  const code = field(error, 'code') ?? (definition && typeof definition === 'object' ? field(definition, 'code') : undefined);
   if (typeof code === 'string' && identifier.test(code)) description.code = code;
   if (typeof code === 'number' && Number.isSafeInteger(code)) description.code = code;
 

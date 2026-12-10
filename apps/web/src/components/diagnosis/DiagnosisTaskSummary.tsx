@@ -19,7 +19,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { StatusBadge, type StatusKind } from '@/components/feedback/StatusBadge';
 import { useI18n } from '@/i18n/provider';
-import type { DebugResult } from '@/lib/api/agent-debug';
+import type { DebugResult } from '@/lib/api/execution-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { formatDurationMs } from '@/lib/trace-duration';
 import { DiagnosisProgressFeed } from './DiagnosisProgressFeed';
@@ -64,7 +64,7 @@ export function DiagnosisTaskSummary({ result, readError, submitting, lastSynced
   return <section className="rounded-lg border border-card-border bg-card p-4 shadow-sm" aria-label={t('diagnosis.progress.overview')}>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-semibold text-foreground">AgentDebug</h3>
+        <h3 className="text-sm font-semibold text-foreground">TraceDiagnosis</h3>
         <StatusBadge status={badgeStyles[state]} label={t('diagnosis.progress.state.' + state)} />
       </div>
       <div className="text-xs tabular-nums text-foreground-muted">
@@ -82,7 +82,7 @@ export function DiagnosisTaskSummary({ result, readError, submitting, lastSynced
       {t('diagnosis.progress.lastProgress')} <time dateTime={lastProgressAt}>{new Date(lastProgressAt).toLocaleTimeString(localeTag)}</time>
     </p>}
     {!!activity.length && <details className="mt-3 border-t border-border pt-3">
-      <summary className="cursor-pointer text-xs text-foreground-secondary">{t('diagnosis.agent-debug-panel.diagnosis-progress')} · {activity.at(-1)?.title}</summary>
+      <summary className="cursor-pointer text-xs text-foreground-secondary">{t('diagnosis.execution-diagnosis-panel.diagnosis-progress')} · {activity.at(-1)?.title}</summary>
       <div className="mt-3"><DiagnosisProgressFeed events={activity} /></div>
     </details>}
     {lastSyncedAt !== undefined && <p className="mt-2 text-xs text-foreground-muted">

@@ -40,6 +40,9 @@ export function mariaStatement(source: string): string {
     .replace(/\bbool_and\(/gi, 'MIN(')
     .replace(/AS (?:bigint|integer)\)/gi, 'AS SIGNED)')
     .replace(/AS varchar(?:\(\d+\))?\)/gi, 'AS CHAR)')
+    .replace(/CAST\(created_at AS text\)/gi, "DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s.%fZ')")
+    .replace(/AS text\)/gi, 'AS CHAR)')
+    .replace(/('(?:''|[^'])*')\s*\|\|\s*(\w+\.\w+)/g, 'CONCAT($1,$2)')
     .replace(/AS double precision\)/gi, 'AS DOUBLE)')
     .replace(/(\w+(?:\.\w+)?)(?:::jsonb?)?((?:\s*->>?\s*(?:'[\w-]+'|\d+))+)/gi, (_, col, chain) => {
       const path = [...chain.matchAll(/(->>?)\s*(?:'([\w-]+)'|(\d+))/g)];

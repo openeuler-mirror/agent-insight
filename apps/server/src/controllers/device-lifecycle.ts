@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { deviceCollectorInstallPrefix, type DeviceLifecycleService, type DevicePlatformReport } from '../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import type { DeviceManagementService } from '../../../../packages/core/foundation/device-management/device-management-service';
 import type { AccountCaptureKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
+import { isNativeEvaluationAgent } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { deviceManagementError, rasPlatform } from '../../../../packages/core/foundation/device-management/device-management-input';
 import { parseDeviceQuery } from '../http/device-query';
 import { json, readJsonBody, type ProjectRequest } from '../http/project-request';
@@ -29,11 +30,29 @@ const digest = (credential: string) => createHash('sha256').update(credential).d
 export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
   if (!Array.isArray(value) || value.length > 100) invalid();
   return value.flatMap(item => {
-    const { id, version, models } = object(item);
+    const { id, version, models, benchmarkAgents, evaluationAgents } = object(item);
     if (typeof id !== 'string') invalid();
     if (id !== 'opencode' && id !== 'openjiuwen' && id !== 'xiaoo') return [];
     if (models !== undefined && !Array.isArray(models)) invalid();
-    return [{ id, version: maybe(version), models: models?.map(model => text(model)) }];
+    if (benchmarkAgents !== undefined && (!Array.isArray(benchmarkAgents) || benchmarkAgents.length > 64)) invalid();
+    const itemPlatform = id;
+    const agents = benchmarkAgents?.map(item => {
+      const { id, models } = object(item);
+      const runtime = { platform: itemPlatform, agent: id };
+      if (!isNativeEvaluationAgent(runtime) || !Array.isArray(models) || models.length > 256) invalid();
+      return { id: runtime.agent, models: models.map(model => text(model)) };
+    });
+    if (agents && new Set(agents.map(agent => agent.id)).size !== agents.length) invalid();
+    if (evaluationAgents !== undefined && (!Array.isArray(evaluationAgents) || evaluationAgents.length > 64)) invalid();
+    const traceAgents = evaluationAgents?.map(item => {
+      const { id: agent, label, models, traceAgentName } = object(item);
+      const runtime = { platform: id, agent };
+      if (!isNativeEvaluationAgent(runtime) || !Array.isArray(models) || models.length > 256) invalid();
+      return { id: runtime.agent, label: text(label), models: models.map(model => text(model)),
+        ...(traceAgentName !== undefined && { traceAgentName: text(traceAgentName, 128) }) };
+    });
+    if (traceAgents && new Set(traceAgents.map(agent => agent.id)).size !== traceAgents.length) invalid();
+    return [{ id, version: maybe(version), models: models?.map(model => text(model)), benchmarkAgents: agents, evaluationAgents: traceAgents }];
   });
 }
 

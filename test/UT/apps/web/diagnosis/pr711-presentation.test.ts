@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildRunTraceNodes, createTraceTreeLookup, type TraceNodeItem } from '../../../../../apps/web/src/lib/diagnosis/trace-tree';
+import { buildTracePortrait, readTraceSource } from '../../../../../apps/web/src/lib/diagnosis/trace-portrait';
+import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
+
+test('frozen child-agent evidence resolves by native span before a repeated local interaction index', () => {
+  const root: TraceNodeItem = {id:'root', name:'Root', meta:'', status:'ok', step:1, kind:'llm', interactionIndex:0};
+  const child: TraceNodeItem = {id:'child', name:'Child', meta:'', status:'ok', step:2, kind:'llm', interactionIndex:1};
+  const lookup = createTraceTreeLookup([root,child], {
+    executionId:'execution-root', sourceExecutionIds:['execution-root','execution-child'],
+    source:{timestamp:'2026-12-07T00:00:00Z'}, interactions:[
+      {role:'assistant',content:'Root decision',spanId:'span-root'},
+      {role:'assistant',content:'Child decision',spanId:'span-child'},
+    ],
+  });
+  const event = {step_index:1,event_id:'event-child',agent_name:'child',input:'',belief:'',output:'',error:'',
+    meta:{source_refs:[{executionId:'execution-child',interactionIndex:0,spanId:'span-child'}]}};
+  assert.equal(lookup(event,'llm'),child);
+  assert.equal(lookup({...event,meta:{source_refs:[{executionId:'unrelated',spanId:'span-child'}]}},'llm'),undefined);
+});
+
+test('original portrait step labels interpolate through the platform translator in both languages', () => {
+  assert.equal(createTranslator('zh')('diagnosis.workbench.e0edf78d19',{value0:7}),'步骤 7');
+  assert.equal(createTranslator('en')('diagnosis.workbench.e0edf78d19',{value0:7}),'Step 7');
+});
+
+
+test('portrait LLM details retain recorded reasoning when visible output contains only a tool call', () => {
+  const nodes=buildRunTraceNodes({executionId:'execution',source:{timestamp:'2026-12-07T00:00:00Z'},
+    interactions:[{role:'assistant',content:'',reasoning_content:'Check the misspelled account before filtering.',
+      tool_calls:[{id:'call',type:'function',function:{name:'read',arguments:'{}'},state:'success',output:'Original row'}]}]},'zh');
+  const llm=nodes.find(node=>node.kind==='llm');
+  assert.match(llm?.rawOutput ?? '',/Check the misspelled account before filtering/);
+  assert.match(llm?.rawOutput ?? '',/思考/);
+});
+
+
+test('native span-only source references retain original user data without duplicating portrait counts or context', () => {
+  const bundle=JSON.parse('{"format":"agent-insight.trace-bundle","version":1,"rootExecutionId":"execution","executions":[{"execution":{"id":"execution","timestamp":"2026-12-07T00:00:00Z"},"session":{"interactions":[{"spanId":"user-span","role":"user","content":"Keep the original requirement."}]}}]}');
+  const event={step_index:0,event_id:'user-event',agent_name:'agent',event_type:'user_input',input:'Keep the original requirement.',belief:'',output:'',error:'',
+    meta:{role:'user',source_refs:[{executionId:'execution',spanId:'user-span'}]}};
+  assert.equal(readTraceSource(bundle.executions[0].session,event.meta.source_refs[0]).interaction?.content,'Keep the original requirement.');
+  const portrait=buildTracePortrait(bundle,[event],null);
+  assert.equal(portrait.userInteractions,1);
+  assert.equal(portrait.context.filter(entry=>entry.kind==='user').length,0);
+  assert.equal(readTraceSource(bundle.executions[0].session,{executionId:'execution',spanId:'missing'}).interaction,undefined);
+});

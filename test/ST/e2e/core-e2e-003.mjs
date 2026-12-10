@@ -370,6 +370,32 @@ export async function scenario003(ctx) {
   const scored = await stage('baseline-experiment', () => scoreTrace(ctx, dataset, baseline, 'baseline-' + id, baselineReference));
 
   const diagnosis = await stage('diagnosis', async () => {
+    ctx.setModelHandler(body => {
+      const calls = body.messages.flatMap(message => message.tool_calls ?? []);
+      const invoke = (name, args) => {
+        assert.ok(body.tools?.some(tool => tool.function?.name === name), 'Diagnosis must expose ' + name);
+        return toolCall(name, args, 'diagnosis-003-' + calls.length);
+      };
+      if (!calls.length) return invoke('platform_read', { path: 'trajectory.json', limit: 24000 });
+      const chunks = body.messages.filter(message => message.role === 'tool').flatMap(message => {
+        try {
+          const value = JSON.parse(typeof message.content === 'string' ? message.content : JSON.stringify(message.content));
+          return typeof value.content === 'string' && Number.isInteger(value.offset) ? [value] : [];
+        } catch { return []; }
+      }).sort((a, b) => a.offset - b.offset);
+      assert.ok(chunks.length, 'Diagnosis must read its pinned Trace');
+      const raw = chunks.map(chunk => chunk.content).join('');
+      if (raw.length < chunks[0].totalCharacters) return invoke('platform_read', { path: 'trajectory.json', offset: raw.length, limit: 24000 });
+      assert.ok(JSON.parse(raw).events.length, 'Pinned Trace must contain the native execution evidence');
+      const actions = [
+        ['platform_write', { path: 'candidates.json', content: '[]' }],
+        ['platform_publish', { phase: 'scan' }],
+        ['platform_publish', { phase: 'verify' }],
+      ];
+      const next = actions[calls.filter(call => call.function.name !== 'platform_read').length];
+      assert.ok(next, 'Diagnosis must complete through its verified publication gate');
+      return invoke(...next);
+    });
     const path = project + '/diagnosis/experiments/' + scored.id + '/cases/' + dataset.cases[0].id + '/diagnoses';
     const selection = { resultIds: [scored.result.id] };
     const preview = await request(path, post({ ...selection, preview: true }, 200));
@@ -379,9 +405,13 @@ export async function scenario003(ctx) {
     const result = await request(path, post({ ...selection, expectedInputHash: preview.inputHash }, 202, 'diagnose-' + id));
     const report = await ctx.poll(() => request(project + '/diagnosis/runs/' + result.id),
       item => item.state === 'completed', { timeoutMs: 30_000 });
-    assert.ok(report.findings.some(finding => finding.code === 'TRACE_SPAN_COUNTS'));
-    assert.equal(report.caseSnapshot.traceId, baseline.trace.traceId);
-    await page.goto(origin + '/diagnosis-runs/' + report.id);
+    assert.ok(report.protocol?.result?.report, 'Diagnosis must publish a validated protocol report');
+    assert.equal(report.analyzer.key, 'diagnosis');
+    const snapshot = report.contexts.find(context => context.schema.type === 'experiment-case' && context.schema.version === '1').value;
+    assert.equal(snapshot.traceId, baseline.trace.traceId);
+    assert.equal(snapshot.actualOutput, baseline.output);
+    assert.equal(snapshot.referenceOutput, baselineReference);
+    await page.goto(origin + '/diagnosis/runs/' + report.id);
     await page.getByText(/^(查看评测证据|View evaluation evidence)$/).click();
     await page.locator('details[open] pre').filter({ hasText: /root 认证失败 351 次/ }).waitFor();
     return report;

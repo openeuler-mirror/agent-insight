@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { DebugDraft, DebugHistoryEntry, DebugJob, DebugOutput, DebugWorkbenchService } from '../interfaces/debug-workbench-service';
 import type { NativeDebugWorkbenchOptions } from '../interfaces/internal/native-debug';
-import { debugDigest } from './agent-debug-evidence';
+import { debugDigest } from './trace-diagnosis-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
 import { createNativeDebugWorker } from './native-debug-worker';
 

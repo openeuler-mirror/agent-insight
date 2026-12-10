@@ -17,10 +17,13 @@
 import { Terminal, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 
 const frameworkLabels = new Map([
   ['langfuse-langgraph', 'Langfuse-Langgraph'],
   ['opencode', 'OpenCode'],
+  ['xiaoo', 'xiaoO'],
+  ['jiuwen', 'JiuwenSwarm'],
   ['claude', 'Claude Code'],
   ['claudecode', 'Claude Code'],
   ['hermes', 'Hermes'],
@@ -45,5 +48,5 @@ export function TraceSystemTag({ children, icon: Icon, accent }: {
 
 export function TraceFrameworkTag({ framework }: { framework?: string }) {
   const value = framework?.trim();
-  return value && <TraceSystemTag icon={Terminal}>{frameworkLabels.get(value.toLowerCase()) ?? value}</TraceSystemTag>;
+  return value && <TraceSystemTag icon={Terminal}>{frameworkLabels.get(value.toLowerCase()) ?? evaluationPublicText(value)}</TraceSystemTag>;
 }

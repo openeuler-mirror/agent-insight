@@ -4,6 +4,8 @@ import { normalizeCodexCollectorTrace, reconcileCodexCollectorSpan } from '../ad
 import { normalizeDifyOtlpAttributes } from '../adapters/dify-otlp';
 import { normalizeAcTrailOtlpAttributes } from '../adapters/actrail-otlp';
 import { declaredOtlpFramework, normalizeCollectorOtlpAttributes } from '../adapters/collector-otlp-attributes';
+import { normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
+import { normalizeJiuwenRoot, normalizeJiuwenTrajectorySpan } from '../adapters/jiuwen-otlp';
 import type { ObservationSpan, ObservationValue, TraceImportResult } from '../interfaces/trace-service';
 import { normalizedTraceBundleVersion, traceBundleFormat } from './trace-bundle';
 
@@ -103,12 +105,14 @@ export function parseOtlp(input: unknown, allowEmpty = false): ObservationSpan[]
         normalizeAcTrailOtlpAttributes(scopeName, span.traceId, attributesFromResource, values);
         const code = span.status == null ? undefined : object(span.status).code;
         if (code === 2 || code === 'STATUS_CODE_ERROR' || code === 'ERROR') values['otel.status_code'] = 'ERROR';
-        return parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, name, values);
+        return normalizeJiuwenRoot(
+          parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, name, values), attributesFromResource);
       });
     });
   });
   if (!allowEmpty && !spans.length) throw new TypeError('Packet contains no spans');
-  return normalizeCodexCollectorTrace(deduplicateSpans(spans, reconcileCodexCollectorSpan));
+  const normalized = normalizeCodexCollectorTrace(deduplicateSpans(spans, reconcileCodexCollectorSpan));
+  return normalizeLegacyBenchmarkSpans(normalized).map(normalizeJiuwenTrajectorySpan);
 }
 
 function deduplicateSpans(spans: readonly ObservationSpan[],

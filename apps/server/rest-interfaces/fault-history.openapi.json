@@ -32,6 +32,18 @@
             }
           },
           {
+            "name": "agentNames",
+            "in": "query",
+            "description": "可重复传入，匹配其中任一 Agent 名或历史别名。",
+            "schema": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 128 } }
+          },
+          {
+            "name": "agentHarnesses",
+            "in": "query",
+            "description": "可重复传入，匹配其中任一 Harness。优先取 Trace 的 framework，缺失时取 platform。空字符串仅匹配缺失 Harness 的历史记录。",
+            "schema": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 128 } }
+          },
+          {
             "name": "facet",
             "in": "query",
             "description": "值为 values 时，按当前可见范围和给定筛选返回指定字段的候选及执行次数，不应用分页参数。",

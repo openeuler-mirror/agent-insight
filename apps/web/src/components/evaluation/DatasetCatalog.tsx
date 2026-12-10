@@ -21,6 +21,7 @@ import { useRouter } from 'next/navigation';
 import { ClipboardList, Pencil, PlayCircle, Sparkles, Trash2 } from 'lucide-react';
 import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion } from '@/lib/api/evaluation';
 import { createDatasetGenerationApi, type GenerationConfig } from '@/lib/api/dataset-generation';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { errorMessage } from '@/lib/errors/api-request';
 import { getUiErrorMessage } from '@/i18n/client-message';
 import { parseDatasetCases, uploadedDatasetFields } from '@/lib/dataset-presentation';
@@ -268,7 +269,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
     setImportingJsonl(true);
     setTableActionError('');
     const fingerprint = JSON.stringify([file.name, file.size, file.lastModified]);
-    if (jsonlAttempt.current?.fingerprint !== fingerprint) jsonlAttempt.current = { fingerprint, key: crypto.randomUUID() };
+    if (jsonlAttempt.current?.fingerprint !== fingerprint) jsonlAttempt.current = { fingerprint, key: requestUuid() };
     try {
       const dataset = await api.importDataset(projectId, file, jsonlAttempt.current.key, operations.current.signal);
       jsonlAttempt.current = undefined;
@@ -654,7 +655,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
                 <div style={{ padding: '12px 16px', flex: 1, fontSize: 12.5, color: 'var(--foreground-secondary)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
                     <span style={{ color: 'var(--foreground-muted)' }}>
-                      {t('evaluation.datasetWorkspace.caseList')}: <strong style={{ color: 'var(--foreground)' }}>{item.caseCount}</strong>
+                      {t(item.datasetKind === 'benchmark' ? 'evaluation.datasetParity.benchmarkCase' : 'evaluation.datasetWorkspace.caseList')}: <strong style={{ color: 'var(--foreground)' }}>{item.caseCount}</strong>
                     </span>
                     <span style={{ color: 'var(--foreground-muted)', whiteSpace: 'nowrap' }}>{evalHint}</span>
                   </div>

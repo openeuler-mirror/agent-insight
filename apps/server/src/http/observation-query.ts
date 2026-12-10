@@ -70,6 +70,10 @@ export function parseObservedExecutionQuery(params: URLSearchParams): ObservedEx
   if (page !== undefined && (!/^[1-9]\d*$/.test(pageText!) || !Number.isSafeInteger(page * limit) || text.cursor)) {
     throw observationQueryInvalid();
   }
+  const names = params.getAll('agentNames');
+  const harnesses = params.getAll('agentHarnesses');
+  if (names.length > 8 || harnesses.length > 8 || names.some(name => !name || name.length > 128 || /[\x00-\x1f\x7f]/.test(name)) ||
+      harnesses.some(name => name.length > 128 || /[\x00-\x1f\x7f]/.test(name))) throw observationQueryInvalid();
   const ok = readOption(params.get('ok'), ['true', 'false']);
   if (Object.values(text).some(value => value === '') || [text.executionId, text.taskId, text.traceId].filter(Boolean).length > 1 ||
       (timeFrom !== undefined && timeTo !== undefined && timeFrom >= timeTo) || !Number.isInteger(limit) || limit < 1 || limit > 200) {
@@ -77,6 +81,7 @@ export function parseObservedExecutionQuery(params: URLSearchParams): ObservedEx
   }
   return {
     ...text, timeFrom, timeTo, limit, page,
+    ...(names.length && { agentNames: names }), ...(harnesses.length && { agentHarnesses: harnesses }),
     tagIds: params.get('tagIds')?.split(',').filter(Boolean),
     scope: readOption(params.get('scope'), ['main', 'subagent', 'all']),
     ownership: readOption(params.get('ownership'), ['user', 'system']),

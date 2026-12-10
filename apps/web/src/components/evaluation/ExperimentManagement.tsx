@@ -1,5 +1,6 @@
 'use client';
 
+import { requestUuid } from '@/lib/client/request-uuid';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -118,7 +119,8 @@ export function ExperimentComments({ projectId, id, scope, title, inline = false
         });
       }}>
         <textarea aria-label={title} style={commentBox} value={body} onChange={event => setBody(event.target.value)}
-          placeholder={inline ? t(resultId ? 'evaluation.caseStyle.resultCommentPlaceholder' : 'evaluation.caseStyle.caseCommentPlaceholder') : undefined}
+          placeholder={inline ? t(resultId ? 'evaluation.caseStyle.resultCommentPlaceholder' :
+            caseId ? 'evaluation.caseStyle.caseCommentPlaceholder' : 'evaluation.harborReport.experimentCommentPlaceholder') : undefined}
           maxLength={2000} disabled={operation.busy} required />
         <div className="mt-1.5 flex flex-wrap items-center gap-[9px]">
           <Button size="sm" className="h-auto rounded-md px-3 py-1 text-[11.5px] font-semibold" type="submit"
@@ -196,7 +198,7 @@ export function ExperimentManagement({ projectId, id, experiment, onChanged, tab
               let environment: PreparationReference | undefined;
               const nativeExperiment = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id);
               if (!nativeExperiment && !workbenchRuntime && experiment.plan.mode !== 'score_only') {
-                reuseRequest.current ??= crypto.randomUUID();
+                reuseRequest.current ??= requestUuid();
                 let task = await benchmark.prepareReuse(projectId, id, reuseRequest.current, signal);
                 while (task.state === 'checking' || task.state === 'preparing') {
                   setNotice(task.message);

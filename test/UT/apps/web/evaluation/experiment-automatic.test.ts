@@ -43,3 +43,19 @@ test('comparison metrics combine percentage scores with explicitly scaled and re
   assert.equal(report.byCase.get('b'), 25);
   assert.deepEqual(report.scores, { a: 76, b: 25 });
 });
+
+test('comparison group means weight scored evaluator results while verdicts compare each pair', () => {
+  const judge = { key: 'judge', version: '1' };
+  const result = (caseId: string, score: number, evaluator = judge) =>
+    ({ caseId, evaluator, score, minimum: 0, maximum: 100, status: 'scored' as const });
+  const report = experiment.comparisonScores([
+    { id: 'one', input: 'first', status: 'paired', caseA: 'a1', caseB: 'b1' },
+    { id: 'two', input: 'second', status: 'paired', caseA: 'a2', caseB: 'b2' },
+  ], [result('a1', 90), result('a1', 90, { key: 'other', version: '1' }), result('a2', 0), result('b1', 45)]);
+  assert.deepEqual(report.scores, { a: 60, b: 45 });
+  assert.deepEqual([...report.byCase], [['a1', 90], ['a2', 0], ['b1', 45]]);
+  assert.equal(experiment.comparisonPairVerdict(0, undefined), 'a');
+  assert.equal(experiment.comparisonPairVerdict(0, 0), 'tie');
+  assert.equal(experiment.comparisonPairVerdict(undefined, 0), 'b');
+  assert.equal(experiment.comparisonPairVerdict(undefined, undefined), 'pending');
+});

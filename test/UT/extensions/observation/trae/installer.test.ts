@@ -50,7 +50,7 @@ test('Trae distribution upgrades a queued snapshot account to OTLP without readi
   await once(capture, 'listening');
   const address = capture.address();
   assert.ok(address && typeof address !== 'string');
-  const host = 'http://127.0.0.1:' + address.port;
+  const host = 'http://[::ffff:7f00:1]:' + address.port;
   const endpoint = '/v1/projects/fixture/observation/otlp/v1/traces';
   const environment = { PATH: process.env.PATH, HOME: isolatedUser, TMPDIR: root,
     TRAE_SUBAGENT_STATE_FILE: join(root, 'subagents.json') };

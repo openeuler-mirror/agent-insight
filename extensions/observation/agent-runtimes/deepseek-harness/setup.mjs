@@ -3,12 +3,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import * as runtime from 'node:module';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 
 const profiles = ['headless', 'web'];
 const captureName = 'AGENT_INSIGHT_DSH_CAPTURE';
 const launcherMarker = '# Managed by the Agent Insight DeepSeek Harness installer';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+const quotedArgument = String.raw`'(?:[^'\r\n]|'\\'')*'`;
+const legacyReplayLauncher = new RegExp(String.raw`^#!/bin/sh\nexec ${quotedArgument} --import (${quotedArgument}) ${quotedArgument} "\$@"\n$`);
 
 class SetupError extends Error {}
 
@@ -97,8 +100,7 @@ function captureConfig(cli, environment) {
   const endpoint = URL.canParse(process.env.AGENT_INSIGHT_OTLP_TRACES_URL)
     ? new URL(process.env.AGENT_INSIGHT_OTLP_TRACES_URL) : undefined;
   const token = process.env.AGENT_INSIGHT_CAPTURE_TOKEN ?? process.env.AGENT_INSIGHT_API_KEY ?? '';
-  const loopback = endpoint && ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname);
-  if (!endpoint || (endpoint.protocol !== 'https:' && !(loopback && endpoint.protocol === 'http:')) ||
+  if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) ||
       endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
       endpoint.pathname !== '/v1/projects/default/observation/otlp/v1/traces' || !/^[A-Za-z0-9._-]{24,512}$/.test(token)) {
     throw new SetupError('Open the Agent Insight installation page to obtain a valid personal OTLP installer.');
@@ -124,6 +126,33 @@ function settingsFile(existing, capture) {
     for (const key of ['AGENT_INSIGHT_DSH_LIVE', 'AGENT_INSIGHT_BASE_URL', 'AGENT_INSIGHT_API_KEY']) keys.add(key);
   }
   return lines.filter(line => !keys.has(keyOf(line))).join('\n').trimEnd() + '\n' + captureName + "='" + capture + "'\n";
+}
+
+function redirectLegacyLauncher(launcher, cli, root) {
+  const home = homedir();
+  const legacy = join(home, '.local', 'bin', 'dsh-agent-insight');
+  let old;
+  try {
+    const info = lstatSync(legacy);
+    if (!info.isFile() || (process.getuid && info.uid !== process.getuid())) return;
+    old = readFileSync(legacy, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  if (!old) return;
+
+  const replay = legacyReplayLauncher.exec(old)?.[1]?.slice(1, -1).replaceAll("'\\''", "'");
+  const release = replay && dirname(replay);
+  const oldRelease = release && basename(replay) === 'replay-compat.mjs' &&
+    /^[0-9a-f]{64}$/.test(basename(release)) && dirname(release) === join(home, '.agent-insight', 'deepseek-harness');
+  const managed = old.startsWith('#!/bin/sh\n' + launcherMarker + '\n');
+  if (!managed && !oldRelease && old !== '#!/bin/sh\nexec ' + quote(cli) + ' "$@"\n') return;
+
+  const redirect = '#!/bin/sh\n' + launcherMarker + '\nexec ' + quote(launcher) + ' "$@"\n';
+  if (old === redirect) return;
+  if (!managed) writePrivate(join(root, '.legacy-launcher-' + hash(old)), old, 0o700);
+  writePrivate(legacy, redirect, 0o700);
 }
 
 function main() {
@@ -157,12 +186,12 @@ function main() {
   }
   if (fileSnapshot(configFile) !== existing) throw new SetupError('The Harness environment changed during installation. Retry the command.');
 
-  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
   const command = settings.live ? [process.execPath, '--import', join(release, 'replay-compat.mjs'), cli] : [cli];
   writePrivate(launcher, '#!/bin/sh\n' + launcherMarker + '\n' +
     'export DSH_HOME=' + quote(environment.DSH_HOME) + ' AGENT_INSIGHT_HOME=' + quote(insight) + '\n' +
     'exec ' + command.map(quote).join(' ') + ' "$@"\n', 0o700);
   writePrivate(configFile, settingsFile(existing, capture), 0o600);
+  redirectLegacyLauncher(launcher, cli, root);
   process.stdout.write('DeepSeek Harness OTLP Logs configured for headless and web. Start the desired profile with ' + launcher + '.\n');
 }
 

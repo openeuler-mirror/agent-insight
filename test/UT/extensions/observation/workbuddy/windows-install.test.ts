@@ -26,7 +26,7 @@ function write(file: string, content: string) {
   writeFileSync(file, content);
 }
 
-test('Windows WorkBuddy schedules the legacy watcher and persists a scoped OTLP retry across restarts', async t => {
+test('Windows WorkBuddy retires its old task and persists a scoped OTLP retry across reinstalls', async t => {
   const home = mkdtempSync(join(tmpdir(), 'agent-insight-workbuddy-'));
   const insight = join(home, '.agent-insight');
   const distribution = join(home, 'distribution');
@@ -53,7 +53,7 @@ test('Windows WorkBuddy schedules the legacy watcher and persists a scoped OTLP 
   await once(server, 'listening');
   const address = server.address();
   assert(address && typeof address === 'object');
-  const origin = `http://127.0.0.1:${address.port}`;
+  const origin = `http://[::ffff:7f00:1]:${address.port}`;
   const children: ChildProcess[] = [];
   t.after(async () => {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) {
@@ -93,12 +93,34 @@ test('Windows WorkBuddy schedules the legacy watcher and persists a scoped OTLP 
     env: { ...env, AGENT_INSIGHT_OTLP_TRACES_URL: 'https://unrelated.example' + projectPath } }), /endpoint/);
   assert.equal(commands.length, 0);
   const installed = await installWorkBuddy({ home, platform: 'win32', run, env });
+  await installWorkBuddy({ home, platform: 'win32', run, env });
   assert(commands.some(([command, args]) => command === 'icacls.exe' && args.includes('/inheritance:r') && args.includes('*S-1-5-21-1234-1001:(OI)(CI)F')));
-  assert.deepEqual(commands.filter(([command]) => command === 'schtasks.exe').map(([_, args]) => args[0]), ['/end', '/create', '/run']);
+  assert.deepEqual(commands.filter(([command]) => command === 'schtasks.exe').map(([_, args]) => args[0]),
+    ['/end', '/create', '/change', '/run', '/end', '/create', '/change', '/run']);
   assert(commands.filter(([command]) => command === 'schtasks.exe').every(([_, args]) => args[2] !== 'AgentInsight-WorkBuddyCollector'));
+  const lifecycle = commands.filter(([command, args]) => command === 'powershell.exe' || command === 'schtasks.exe' && ['/change', '/run'].includes(args[0]));
+  assert.deepEqual(lifecycle.map(([command, args]) => command === 'powershell.exe' ? command : args[0]),
+    ['powershell.exe', '/change', '/run', 'powershell.exe', '/change', '/run']);
+  for (const [, args] of lifecycle.filter(([command]) => command === 'powershell.exe')) {
+    const script = args.at(-1)!;
+    assert.match(script, /'AgentInsight-WorkBuddyCollector'/);
+    assert(script.includes(join(insight, 'packages/workbuddy/collector-launcher.vbs')));
+    assert(script.includes(join(insight, 'packages/workbuddy/collector.mjs')));
+    assert.match(script, /Disable-ScheduledTask/);
+    assert.match(script, /Stop-ScheduledTask/);
+    assert.match(script, /S-1-5-21-1234-1001/);
+  }
   assert.match(definitions[0], /<LogonTrigger>/);
+  assert.match(definitions[0], /<Enabled>false<\/Enabled>/);
   assert.match(definitions[0], /<RestartOnFailure>/);
   assert.match(definitions[0], /<LogonType>InteractiveToken<\/LogonType>/);
+  const failedRetirement: string[] = [];
+  await assert.rejects(installWorkBuddy({ home, platform: 'win32', env, run(command: string, args: string[]) {
+    if (command === 'powershell.exe') return { status: 1 };
+    if (command === 'schtasks.exe') failedRetirement.push(args[0]);
+    return run(command, args);
+  } }), /retire the legacy WorkBuddy collector/);
+  assert.deepEqual(failedRetirement, ['/end', '/create']);
   assert.deepEqual(JSON.parse(readFileSync(installed.configPath, 'utf8')), { endpoint: origin + projectPath, apiKey: 'capture-first' });
   assert(!JSON.stringify(commands).includes('capture-first'));
   assert(!readFileSync(installed.launcherPath, 'utf8').includes('capture-first'));

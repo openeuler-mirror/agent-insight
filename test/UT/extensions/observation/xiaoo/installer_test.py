@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import threading
 import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,9 +53,36 @@ class InstallerTest(unittest.TestCase):
             xdg = root / "config"
             config = xdg / "xiaoo" / "config.toml"
             config.parent.mkdir(parents=True)
+            legacy = root / "previous insight" / "xiaoo-trace-collector" / "plugin.json"
+            legacy.parent.mkdir(parents=True)
+            legacy_runtime = legacy.with_name("hooker_main.py")
+            legacy_manifest = json.dumps([
+                {"id": "insight_xiaoo_" + name, "hook_point": hook,
+                 "command": "exec python3 " + shlex.quote(str(legacy_runtime)) + " " + name}
+                for name, hook in (("chat_received", "*.Chat.message.received"),
+                                   ("tool_post", "*.Tool.*.post"),
+                                   ("llm_complete_post", "*.Llm.complete.post"),
+                                   ("session_state", "*.Session.lifecycle.state"))
+            ])
+            legacy.write_text(legacy_manifest)
+            legacy_runtime.write_text("# Previous managed xiaoO collector")
+            queue = legacy.parent / "queue.json"
+            queue.write_text("preserve original queues")
+            relocated = root / "other insight" / "xiaoo-trace-collector" / "plugin.json"
+            relocated.parent.mkdir(parents=True)
+            relocated_runtime = relocated.with_name("collector.py")
+            relocated_runtime.write_bytes((out / "xiaoo-collector.py").read_bytes())
+            relocated_manifest = subprocess.check_output([sys.executable, str(relocated_runtime), "manifest"], text=True)
+            relocated.write_text(relocated_manifest)
+            unrelated = root / "custom" / "xiaoo-trace-collector" / "plugin.json"
+            unrelated.parent.mkdir(parents=True)
+            unrelated.write_text('[]')
             old = ('[runtime]\r\nplugins = ["keep-runtime"] # different table\r\n'
                    '\r\n[hooker] # hooks\r\nplugins = [\r\n'
-                   '  "/keep/existing.json", # keep this comment\r\n]\r\n'
+                   '  "/keep/existing.json", # keep this comment\r\n'
+                   f'  {json.dumps(str(unrelated))},\r\n'
+                   f'  {json.dumps(str(relocated))},\r\n'
+                   f'  {json.dumps(str(legacy))}\r\n]\r\n'
                    '\r\n[other]\r\nvalue = true\r\n')
             config.write_bytes(old.encode())
             config.chmod(0o640)
@@ -67,23 +95,31 @@ class InstallerTest(unittest.TestCase):
                        "AGENT_INSIGHT_PLATFORM_URL": origin, "AGENT_INSIGHT_OTLP_TRACES_URL": origin + ROUTE,
                        "AGENT_INSIGHT_API_KEY": TOKEN, "AGENT_INSIGHT_CAPTURE_TOKEN": TOKEN}
                 try:
-                    first = subprocess.run(["bash", str(out / installer["path"])], check=True, capture_output=True, env=env)
+                    command = ["bash", str(out / installer["path"])]
+                    platform = "http://platform.example.test:3000"
+                    first = subprocess.run(command, check=True, capture_output=True, env={
+                        **env, "AGENT_INSIGHT_PLATFORM_URL": platform, "AGENT_INSIGHT_OTLP_TRACES_URL": platform + ROUTE,
+                    })
+                    settings = insight / "xiaoo-trace-collector" / "connection.json"
+                    self.assertEqual(json.loads(settings.read_text()), {"endpoint": platform + ROUTE, "token": TOKEN})
                     updated = config.read_bytes()
-                    subprocess.run(["bash", str(out / installer["path"])], check=True, capture_output=True, env=env)
+                    subprocess.run(command, check=True, capture_output=True, env=env)
                     self.assertNotIn(TOKEN.encode(), first.stdout + first.stderr)
                     self.assertNotIn(TOKEN.encode(), updated)
                     self.assertEqual(config.read_bytes(), updated)
                     self.assertEqual(config.stat().st_mode & 0o777, 0o640)
                     plugin = (insight / "xiaoo-trace-collector" / "plugin.json").resolve()
-                    settings = plugin.parent / "connection.json"
                     self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
                     self.assertNotIn(TOKEN, plugin.read_text())
                     self.assertEqual(tomllib.loads(updated.decode()), {
                         "runtime": {"plugins": ["keep-runtime"]},
-                        "hooker": {"plugins": [str(plugin), "/keep/existing.json"]},
+                        "hooker": {"plugins": [str(plugin), "/keep/existing.json", str(unrelated)]},
                         "other": {"value": True},
                     })
                     self.assertIn(b"# keep this comment\r\n", updated)
+                    self.assertEqual(legacy.read_text(), legacy_manifest)
+                    self.assertEqual(relocated.read_text(), relocated_manifest)
+                    self.assertEqual(queue.read_text(), "preserve original queues")
                     hooks = json.loads(plugin.read_text())
                     by_point = {item["hook_point"]: item["command"] for item in hooks}
                     self.assertEqual(set(by_point), {"*.Chat.message.received", "*.Llm.complete.post", "*.Tool.*.post",

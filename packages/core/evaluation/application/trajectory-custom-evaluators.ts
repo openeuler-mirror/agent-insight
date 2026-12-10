@@ -14,11 +14,12 @@ export function createTrajectoryCustomEvaluatorResolver(
   catalogue: Pick<CustomEvaluatorService, 'versions' | 'readSavedSkill'>,
   readLibrarySkill: (context: WorkspaceContext, reference: Extract<EvaluationSkillReference, { kind: 'library' }>) => Promise<string>,
 ): ResolveTrajectoryEvaluator {
-  return async (context, id) => {
+  return async (context, id, version) => {
     try {
-      const { selected, publishedVersion } = await catalogue.versions(context, id);
+      const { selected, publishedVersion } = await catalogue.versions(context, id, version);
       const evaluator = selected.evaluator;
-      if (publishedVersion !== selected.version || evaluator.status !== 'ready' || evaluator.evaluatorType !== 'LLM') {
+      if ((version === undefined ? publishedVersion !== selected.version : !publishedVersion || selected.version > publishedVersion) ||
+          evaluator.status !== 'ready' || evaluator.evaluatorType !== 'LLM') {
         throw unavailableTrajectoryEvaluator();
       }
       const { systemPrompt, userPrompt, model, skills } = evaluator.llmConfig;

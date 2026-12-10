@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -115,14 +115,51 @@ test('one Bash command installs OpenCode and configures Claude with the same Key
   assert.equal(installer.status, 200);
   const folder = mkdtempSync(join(tmpdir(), 'insight-combined-install-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  execFileSync('bash', [], { input: await installer.text(), env: {
-    ...process.env, AGENT_INSIGHT_HOME: join(folder, 'insight'),
-    OPENCODE_CONFIG_DIR: join(folder, 'opencode'), CLAUDE_CONFIG_DIR: join(folder, 'claude'),
+  const insight = join(folder, 'insight');
+  const config = join(folder, 'opencode');
+  const plugins = join(config, 'plugins');
+  const legacyPlugin = 'Witty-Skill-Insight.ts';
+  const legacySource = 'const uploader = "opencode_uploader_client.js"; export default { id: "agent-insight.trace" };';
+  const customSource = 'export default { id: "my-plugin" };';
+  mkdirSync(insight);
+  mkdirSync(plugins, { recursive: true });
+  writeFileSync(join(plugins, legacyPlugin), legacySource);
+  writeFileSync(join(plugins, 'custom.js'), customSource);
+  writeFileSync(join(insight, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(insight, '.env'), 'export AGENT_INSIGHT_OPENCODE_UPLOADER=/old/uploader.js\nUNRELATED_SETTING=preserved\n');
+  const claudeHome = join(folder, 'claude');
+  const claudeSettings = join(claudeHome, 'settings.json');
+  const claudeContextHook = { hooks: [{ type: 'command', command: 'node "/home/fixture/.agent-insight/claude_context_uploader.cjs" --enqueue' }] };
+  const wrapper = join(insight, 'claude_otel_env.sh');
+  const wrappedClaude = '_skill_insight_claude_load_env() { :; }\nclaude() { OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://old.example/api/ingest/otel/v1/logs command claude "$@"; }\n';
+  mkdirSync(claudeHome);
+  writeFileSync(claudeSettings, JSON.stringify({ hooks: { Stop: [claudeContextHook] }, env: { USER_SETTING: 'preserved' } }));
+  writeFileSync(wrapper, wrappedClaude);
+  const script = await installer.text();
+  const install = () => execFileSync('bash', [], { input: script, env: {
+    ...process.env, AGENT_INSIGHT_HOME: insight, OPENCODE_CONFIG_DIR: config, CLAUDE_CONFIG_DIR: claudeHome,
   }, stdio: ['pipe', 'pipe', 'pipe'] });
-  assert.ok(readFileSync(join(folder, 'opencode', 'plugins', 'opencode-collector.js'), 'utf8').includes('Agent Insight Mock'));
-  const claude = JSON.parse(readFileSync(join(folder, 'claude', 'settings.json'), 'utf8'));
+  install();
+  install();
+  assert.deepEqual(readdirSync(plugins).sort(), ['custom.js', 'opencode-collector.js']);
+  assert.equal(readFileSync(join(plugins, 'custom.js'), 'utf8'), customSource);
+  const backups = readdirSync(config).filter(name => name.startsWith('.agent-insight-legacy-'));
+  assert.equal(backups.length, 1);
+  assert.equal(readFileSync(join(config, backups[0], legacyPlugin), 'utf8'), legacySource);
+  assert.ok(readFileSync(join(plugins, 'opencode-collector.js'), 'utf8').includes('Agent Insight Mock'));
+  const installedEnv = readFileSync(join(insight, '.env'), 'utf8');
+  assert.match(installedEnv, /^UNRELATED_SETTING=preserved$/m);
+  assert.doesNotMatch(installedEnv, /AGENT_INSIGHT_OPENCODE_UPLOADER/);
+  assert.ok(readFileSync(join(insight, 'opencode-uploader.cjs'), 'utf8').includes('Agent Insight Mock'));
+  const claude = JSON.parse(readFileSync(claudeSettings, 'utf8'));
   assert.ok(claude.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT.endsWith('/v1/projects/mock-project/observation/otlp/v1/logs'));
   assert.equal(claude.env.OTEL_EXPORTER_OTLP_LOGS_HEADERS, 'Authorization=Bearer%20' + apiKey);
+  assert.equal(claude.env.USER_SETTING, 'preserved');
+  assert.deepEqual(claude.hooks.Stop, [claudeContextHook]);
+  const claudeBackups = readdirSync(insight).filter(name => name.startsWith('claude_otel_env.sh.legacy-'));
+  assert.equal(claudeBackups.length, 1);
+  assert.equal(readFileSync(join(insight, claudeBackups[0]), 'utf8'), wrappedClaude);
+  execFileSync('bash', ['-c', '. "$1"; ! declare -F claude', 'bash', wrapper]);
   assert.equal((await fetch(autoPath, { headers })).status, 200);
 });
 

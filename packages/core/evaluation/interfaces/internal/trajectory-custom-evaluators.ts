@@ -11,4 +11,4 @@ export interface PinnedTrajectoryEvaluator {
   skills?: readonly { readonly name: string; readonly rubric: string }[];
 }
 
-export type ResolveTrajectoryEvaluator = (context: WorkspaceContext, id: string) => Promise<PinnedTrajectoryEvaluator>;
+export type ResolveTrajectoryEvaluator = (context: WorkspaceContext, id: string, version?: string) => Promise<PinnedTrajectoryEvaluator>;

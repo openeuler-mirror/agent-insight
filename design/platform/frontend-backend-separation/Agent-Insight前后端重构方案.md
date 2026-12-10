@@ -930,6 +930,8 @@ Benchmark 在同一连接使用 `PROGRESS` 回报进度，并通过 `RESULT` 引
 
 评测模块校验归属、投递次数、唯一根、Span 标识和父子关系，随后复用观测归档与既有用例证据读回。仍可受理此前设备提交的单 Span 回执。验收覆盖真实工具及子 Agent、跨实例读回、现有回执重放以及不属于该命令或断开的 Trace。
 
+普通评测可选择上报 `evaluationAgents` 的 xiaoO 或 JiuwenSwarm 执行客户端。平台向这些客户端下发 `evaluation.execute` 版本 2。xiaoO 通过本机回环接收本次 CLI 的采集结果，再按命令 Trace 标识提交。JiuwenSwarm 在网关创建新会话并回传会话编号，企业版同时回传请求编号。平台在实验所属项目内匹配已索引的 Trace，确认唯一关联后才评分。OpenCode 使用版本 1，旧设备可以继续完成既有任务。
+
 实验按运行和用例生成稳定的命令编号及 Trace ID。设备使用独立凭据领取命令，持久保存后确认收件，再运行 OpenCode。设备保存包含起止时间和回答的根 Span，以及实际采集到的子 Agent、工具与模型 Span，再通过设备入口回传。平台核对命令编号、投递次数和 Trace 标识，受理归档后保存结果引用。评测模块等到指定回执索引完成，再从该回执的原始批次取输出评分。同一 Trace 新增的其他上报不会改变已选定的评分输入。报告从用例结果链接到 Trace 详情。
 
 设备使用本地记录恢复已确认但未回传结果的命令。重放同一结果复用原归档回执。当前部署通过配置绑定一台设备，取消实验会停止等待并阻止其评分发布。设备本地记录丢失时，平台无法自动把已确认的命令重投给另一台设备。
@@ -977,3 +979,10 @@ Claude Code、CodeAgent 和 DeepSeek Harness 在统一 Logs 入口归档事件�
 已安装的采集器若需要旧地址或旧认证头，可通过设备上的本机转发进程接入项目入口。转发进程从本机收到并校验旧采集器凭据，使用配置的项目 Bearer 凭据发送请求。平台的 REST 契约保持项目级路径。发布包生成、安装和框架运行验收跟随各采集器的交付进度。
 
 验收时用 JSON 和 Protobuf 上报 Trace、Log、Metric，从另一实例读取 Trace 并核对两库和共享归档。覆盖错误请求、无权项目和重发。
+
+
+### 实验 Agent 身份
+
+普通评测和 Benchmark 以 Harness 与实际 Agent ID 组成候选主键。设备仍按各自支持的执行模式上报模型和能力。设备实验计划持久化设备、Harness、Agent 和模型。普通设备命令在 v2 运行时选择中传递 Agent，Benchmark 作业通过已固定的设备选择传递相同身份。旧命令与既有 Case 仍可读取。
+
+已有 Trace 的筛选、自动追踪和模型对比支持 Agent 名与 Harness。xiaoO 默认 Agent 和 JiuwenSwarm 个人版沿用历史别名。企业 Agent 通过目录中明确且无冲突的 Trace 名称匹配历史。没有可确认 Harness 的历史记录单独保留。新查询参数和设备上报字段见 [评测 REST 契约](../../../apps/server/rest-interfaces/evaluation.openapi.json)、[观测执行索引契约](../../../apps/server/rest-interfaces/fault-history.openapi.json)及[设备生命周期契约](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json)。

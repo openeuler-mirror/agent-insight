@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import { createExperimentDeviceTargets } from '../../../../packages/core/evaluation/application/experiment-device-targets';
 import { evaluateExperimentCase } from '../../../../packages/core/evaluation/application/experiments';
 import { parseExperimentDraft } from '../../../../packages/core/evaluation/validation/experiment-input';
+import { createManagedExperimentMutations } from '../../../../packages/core/evaluation/application/managed-experiment-mutations';
+import type { ManagedExperimentMutationDependencies } from '../../../../packages/core/evaluation/interfaces/internal/managed-experiment-mutations';
+import { executionProjection } from '../../../../packages/core/observation/application/indexed-observation';
 
 const dataset = { id: '8c4b940d-f183-4882-8814-0d73cf6a2af8', revision: '1', digest: 'sha256:' + 'a'.repeat(64) };
 const evaluators = [{ key: 'preset-text-exact-match', version: '1.0.0' }];
@@ -20,6 +23,9 @@ test('allows exact existing Trace evidence without a dataset, and requires a dat
   const plan = { mode: 'score_only', evaluators, evidence: [{ ...selection, referenceOutput: 'Shipped' }] };
   const input = { name: 'Score Trace directly', plan };
   assert.deepEqual(parseExperimentDraft(input), input);
+  const sourceAgent = { agentName: 'jiuwen-ee-' + 'a'.repeat(32), agentHarness: 'openjiuwen', traceAgentName: 'Order Agent' };
+  const bound = { ...input, plan: { ...plan, sourceAgent } };
+  assert.deepEqual(parseExperimentDraft(bound), bound);
 
   assert.throws(() => parseExperimentDraft({ ...input, plan: { ...plan, dataset: null } }));
   assert.throws(() => parseExperimentDraft({
@@ -118,6 +124,73 @@ test('lists online OpenCode devices in the calling owner scope', async () => {
   assert.deepEqual(agents[0].targets, [{ targetKey: 'registered-device', clientId: 'mine', hostname: 'local-runner',
     platform: 'opencode', agent: 'opencode', models: [{ id: 'local/main', label: 'local/main' }],
     supportsGenericTrace: true, supportsFaultInjection: false }]);
+});
+
+test('recovers enterprise Trace mappings from the owned device directory without enabling offline execution', async () => {
+  const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'request' };
+  const active = 'jiuwen-ee-' + 'a'.repeat(32);
+  const offline = 'jiuwen-ee-' + 'b'.repeat(32);
+  const known = (id: string, traceAgentName?: string) => ({ id, label: traceAgentName ?? id, models: ['model'], traceAgentName });
+  const inventory = createExperimentDeviceTargets({
+    async listRegistered(subject) {
+      assert.deepEqual(subject, context);
+      return [
+        { id: 'offline-old', name: 'old', status: 'offline', lastSeenAt: '2026-12-01T00:00:00Z',
+          platforms: [{ id: 'openjiuwen', evaluationAgents: [known(offline, 'Old offline name')] }] },
+        { id: 'offline-recent', name: 'recent', status: 'offline', lastSeenAt: '2026-12-08T00:00:00Z',
+          platforms: [{ id: 'openjiuwen', evaluationAgents: [known(active, 'Stale online name'), known(offline, 'History name')] }] },
+        { id: 'online-one', name: 'current', status: 'online', lastSeenAt: '2026-12-03T00:00:00Z',
+          platforms: [{ id: 'openjiuwen', evaluationAgents: [known(active, 'Current name')] }] },
+      ];
+    },
+  });
+  const { agents } = await inventory(context);
+  const online = agents.find(row => row.name === active);
+  const history = agents.find(row => row.name === offline);
+  assert.equal(online?.traceAgentName, 'Current name');
+  assert.deepEqual(online?.targets.map(row => row.clientId), ['online-one']);
+  assert.equal(history?.traceAgentName, 'History name');
+  assert.equal(history?.executable, false);
+  assert.deepEqual(history?.targets, []);
+});
+
+test('checks the pinned enterprise Agent when adding a Trace to an existing experiment', async () => {
+  const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'request' };
+  const agentId = 'jiuwen-ee-' + 'a'.repeat(32);
+  const personal = 'f'.repeat(32);
+  const sourceAgent = { agentName: agentId, agentHarness: 'openjiuwen', traceAgentName: 'Orders' };
+  const append = createManagedExperimentMutations({
+    records: {
+      async read() {
+        return { revision: '1', state: 'completed', createdAt: '2026-12-09T00:00:00Z', results: [],
+          plan: { mode: 'score_only', evaluators, cases: [], evidence: [], sourceAgent } };
+      },
+      async replay() { return undefined; },
+      async append(_context, _id, _key, _digest, _revision, _state, additions) {
+        assert.equal(additions[0].frozen.traceId, selection.traceId);
+        assert.equal(additions[0].results[0].score, 100);
+        return { added: additions.length, reused: 0, evaluating: false };
+      },
+    },
+    evaluators: { get() { return { ...evaluators[0], required: ['output'],
+      async evaluate(_context, input) { return { caseId: input.caseId, evaluator: evaluators[0], status: 'scored',
+        score: input.output === input.reference ? 100 : 0, minimum: 0, maximum: 100 }; } }; } },
+    evidence: { async readOutputs() {
+      return { outputs: new Map([[selection.spanId, '42']]), input: 'What is 19 + 23?',
+        artifact: { projectId: 'project', id: 'artifact', revision: '1', digest: 'sha256:' + 'd'.repeat(64), sizeBytes: 20 } };
+    } },
+    observation: { async getTraceDetail(_context, id) {
+      return { traceId: id, revision: selection.revision, rootSpanId: selection.spanId,
+        spans: [{ traceId: id, spanId: selection.spanId, name: 'agent', startTimeUnixNano: '1000000000', endTimeUnixNano: '2000000000',
+          attributes: { 'agent_insight.framework': 'jiuwen', 'gen_ai.operation.name': 'invoke_agent',
+            'agent.name': id === personal ? 'jiuwenswarm' : agentId, output: '42' } }] };
+    } },
+    projection: executionProjection,
+  } as ManagedExperimentMutationDependencies);
+  await assert.rejects(append.append(context, 'experiment', [{ ...selection, traceId: personal, referenceOutput: '42' }], 'reject-personal'),
+    (error: { definition?: { code: string } }) => error.definition?.code === 'EXPERIMENT_CASE_TRACE_MISMATCH');
+  assert.deepEqual(await append.append(context, 'experiment', [{ ...selection, referenceOutput: '42' }], 'selected-agent'),
+    { added: 1, reused: 0, evaluating: false });
 });
 
 test('list summary publishes adjusted completed scores and identifies partial results', async () => {

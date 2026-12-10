@@ -9,6 +9,9 @@ export const traceFilterKeys = [
 ] as const;
 
 export type TraceFilters = Partial<Record<typeof traceFilterKeys[number], string>>;
+export type TraceExecutionFilters = TraceFilters & {
+  agentNames?: readonly string[]; agentHarnesses?: readonly string[];
+};
 const presetMinutes: Record<string, number> = { '30m': 30, '1h': 60, '24h': 1440, '7d': 10080 };
 export const tracePageSizes = [20, 50, 100] as const;
 export type TracePageFilters = TraceFilters & { time?: string; page?: string; size?: string };
@@ -116,7 +119,7 @@ export interface TraceListStatistics {
   toolErrorRate: number;
 }
 
-function filterParams(filters: TraceFilters, inclusiveEnd: boolean) {
+function filterParams(filters: TraceExecutionFilters, inclusiveEnd: boolean) {
   const params = new URLSearchParams();
   const { timeFrom, timeTo } = filters;
   if ((timeFrom && !Number.isFinite(Date.parse(timeFrom))) || (timeTo && !Number.isFinite(Date.parse(timeTo))) ||
@@ -130,10 +133,12 @@ function filterParams(filters: TraceFilters, inclusiveEnd: boolean) {
     if (key === 'filters') params.set(key, JSON.stringify(parseTraceClauses(value)));
     else params.set(key, key === 'timeFrom' || key === 'timeTo' ? new Date(value).toISOString() : value);
   }
+  for (const name of filters.agentNames ?? []) params.append('agentNames', name);
+  for (const harness of filters.agentHarnesses ?? []) params.append('agentHarnesses', harness);
   return params;
 }
 
-export function traceFilterParams(filters: TraceFilters) {
+export function traceFilterParams(filters: TraceExecutionFilters) {
   return filterParams(filters, false);
 }
 
@@ -168,14 +173,14 @@ export function createTraceOperations(transport: typeof fetch = fetch) {
       if (cursor) params.set('cursor', cursor);
       return executions(projectId, params, signal);
     },
-    async page(projectId: string, filters: TraceFilters, page: number, limit: number, signal?: AbortSignal, includeOutput = false) {
+    async page(projectId: string, filters: TraceExecutionFilters, page: number, limit: number, signal?: AbortSignal, includeOutput = false) {
       const params = traceFilterParams(filters);
       if (!includeOutput) params.set('fields', 'light');
       params.set('page', String(page));
       params.set('limit', String(limit));
       return executions(projectId, params, signal);
     },
-    async statistics(projectId: string, filters: TraceFilters, signal?: AbortSignal): Promise<TraceListStatistics> {
+    async statistics(projectId: string, filters: TraceExecutionFilters, signal?: AbortSignal): Promise<TraceListStatistics> {
       const query = traceFilterParams(filters);
       query.set('summary', 'statistics');
       const data = await requestJson(transport, `${observation(projectId)}/observation-data?${query}`, signal) as
@@ -226,7 +231,7 @@ export function createTraceOperations(transport: typeof fetch = fetch) {
         item = fallback.items.find(row => row.executionId === id);
       }
       if (!item) throw createUiError('tracePage.legacyTraceNotFound', 'WEB_TRACE_LEGACY_NOT_FOUND');
-      if (!item.traceId) return '/fault?' + new URLSearchParams({ executionId: item.executionId });
+      if (!item.traceId) return '/diagnosis?' + new URLSearchParams({ executionId: item.executionId });
 
       const detail = new URLSearchParams();
       const spanId = (item.isSubagent && item.spanId) || query.get('spanId') || query.get('step');

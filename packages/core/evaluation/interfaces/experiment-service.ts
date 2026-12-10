@@ -1,3 +1,4 @@
+import type { ExperimentTraceAgent } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { EvaluationAsset, EvaluationCaseContext, EvaluationValue, EvaluatorInput, EvaluatorRef, EvaluatorResult } from './evaluation-service';
@@ -48,6 +49,8 @@ export interface ExperimentDeviceTarget {
 
 export interface ExperimentDeviceAgent {
   readonly name: string;
+  readonly platform?: string;
+  readonly traceAgentName?: string;
   readonly label: string;
   readonly traces?: number;
   readonly frameworks: readonly string[];
@@ -55,8 +58,7 @@ export interface ExperimentDeviceAgent {
   readonly targets: readonly ExperimentDeviceTarget[];
 }
 
-export interface ExperimentModelComparison {
-  readonly agentName: string;
+export interface ExperimentModelComparison extends ExperimentTraceAgent {
   readonly modelA: string;
   readonly modelB: string;
 }
@@ -74,7 +76,8 @@ export interface ExperimentModelPair {
 
 export type ExperimentPlan = PlanAssets & (
   | { readonly mode: 'score_only'; readonly dataset?: EvaluationAsset; readonly evidence: readonly ScoreExperimentCase[];
-      readonly watch?: { readonly agentName: string };
+      readonly sourceAgent?: ExperimentTraceAgent;
+      readonly watch?: ExperimentTraceAgent;
       readonly comparison?: ExperimentModelComparison;
       readonly comparisonPairs?: readonly ExperimentModelPair[] }
   | (ExecutionPlanAssets & { readonly mode: 'execute_then_score' })
@@ -124,6 +127,7 @@ export interface ExperimentListSummary {
   readonly partial: boolean;
   readonly agentName?: string;
   readonly watchMode?: boolean;
+  readonly cancellationPending?: boolean;
 }
 
 export interface Experiment extends ExperimentDraft {

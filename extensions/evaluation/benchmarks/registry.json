@@ -1,1 +1,3 @@
-[]
+[
+  { "key": "harbor", "entry": "./harbor/index.ts" }
+]

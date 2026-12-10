@@ -1,3 +1,4 @@
+import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
@@ -20,7 +21,7 @@ function hasOutput(value: ObservationSpan['attributes'][string] | undefined): va
   return value != null && (typeof value !== 'string' || !!value.trim());
 }
 
-function outputSpan(trace: Pick<ObservationTraceDetail, 'spans' | 'rootSpanId'>) {
+export function outputSpan(trace: Pick<ObservationTraceDetail, 'spans' | 'rootSpanId'>) {
   const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
   if (!root || root.parentSpanId) return;
   const rootOutput = [root.attributes.finalResult, root.attributes.output, root.attributes['output.value']].find(hasOutput);
@@ -71,7 +72,8 @@ export function createExperimentWatch({ records, observation, projection, readFr
     for (const trace of page.items) {
       context.signal?.throwIfAborted();
       if (seen.has(trace.traceId) || trace.startedAt <= claim.enabledAt || trace.status !== 'success' || trace.indexing) continue;
-      if (projection.summarize(trace).find(row => !row.isSubagent)?.agentName !== plan.watch.agentName) continue;
+      const root = projection.summarize(trace).find(row => !row.isSubagent);
+      if (!root || !matchesExperimentTraceAgent(plan.watch, root.agentName, root.framework, root.platform)) continue;
       if (!outputSpan(trace)) continue;
       const frozen = await observation.freeze(context, trace.traceId, { revision: trace.revision },
         'experiment-watch:' + claim.id + ':' + trace.revision).catch(error => {

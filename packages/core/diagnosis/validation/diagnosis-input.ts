@@ -3,8 +3,8 @@ import type { CaseDiagnosisStartInput } from '../interfaces/case-diagnosis-servi
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 
-export function diagnosisError(code: string, category: ErrorCategory, safeMessage: string) {
-  return new ApplicationError({ code, category, safeMessage, retryable: false });
+export function diagnosisError(code: string, category: ErrorCategory, safeMessage: string, retryable = false) {
+  return new ApplicationError({ code, category, safeMessage, retryable });
 }
 
 function invalid(message: string) {
@@ -35,13 +35,20 @@ export function diagnosisInput(value: unknown): DiagnosisInput {
     throw invalid('Submit between 1 and 100 evidence references.');
   }
   const evidence = body.evidence.map(item => {
-    const source = fields(item, ['artifact', 'traceId']);
-    const asset = fields(source.artifact, ['id', 'revision', 'digest']);
+    const source = fields(item, ['artifact', 'traceId', 'kind', 'schema', 'role']);
+    const schema = source.schema === undefined ? undefined : fields(source.schema, ['type', 'version']);
+    if (source.role !== undefined && source.role !== 'primary' && source.role !== 'context') throw invalid('Invalid evidence role.');
+    const asset = fields(source.artifact, ['id', 'revision', 'digest', 'sizeBytes']);
+    if (asset.sizeBytes !== undefined && (typeof asset.sizeBytes !== 'number' || !Number.isSafeInteger(asset.sizeBytes) || asset.sizeBytes <= 0 || asset.sizeBytes > 64 * 1024 ** 2)) throw invalid('Invalid artifact size.');
     return {
+      ...(schema && { schema: { type: diagnosisIdentifier(schema.type, 'evidence schema'), version: diagnosisIdentifier(schema.version, 'evidence version') } }),
+      ...(source.role !== undefined && { role: source.role as 'primary' | 'context' }),
+      ...(source.kind !== undefined && { kind: diagnosisIdentifier(source.kind, 'evidence kind') }),
       artifact: {
         id: diagnosisIdentifier(asset.id, 'artifact ID'),
         revision: diagnosisIdentifier(asset.revision, 'artifact revision'),
         digest: diagnosisIdentifier(asset.digest, 'artifact digest'),
+        ...(asset.sizeBytes !== undefined && { sizeBytes: asset.sizeBytes as number }),
       },
       ...(source.traceId !== undefined && { traceId: diagnosisIdentifier(source.traceId, 'Trace ID') }),
     };

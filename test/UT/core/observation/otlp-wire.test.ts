@@ -4,6 +4,36 @@ import { gzipSync } from 'node:zlib';
 import { Writer } from 'protobufjs';
 import { parseObservedLogs, parseObservedMetrics } from '../../../../packages/core/observation/validation/observation-telemetry-input';
 import { decodeOtlpWire } from '../../../../packages/core/observation/adapters/otlp-wire';
+import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
+import { executionProjection } from '../../../../packages/core/observation/application/indexed-observation';
+
+test('keeps an explicitly reported Jiuwen enterprise identity on the main execution only', () => {
+  const enterpriseId = 'jiuwen-ee-' + 'a'.repeat(32);
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const root = {
+    traceId: 'b'.repeat(32), spanId: '1'.repeat(16), name: 'agent.agent.work.normal',
+    startTimeUnixNano: '1000000000', endTimeUnixNano: '2000000000',
+    attributes: [attr('openjiuwen.execution.subject.kind', 'main_agent'), attr('openjiuwen.trajectory.record.kind', 'agent'),
+      attr('openjiuwen.span.input', '你收到一条消息：\n' + JSON.stringify({ type: 'user input', content: 'Return exactly 42' })),
+      attr('openjiuwen.span.output', '42')],
+  };
+  const child = { ...root, spanId: '2'.repeat(16), parentSpanId: root.spanId,
+    attributes: [attr('openjiuwen.execution.subject.kind', 'subagent'), attr('openjiuwen.trajectory.record.kind', 'agent'), attr('gen_ai.agent.name', 'Researcher')] };
+  const spans = parseOtlp({ resourceSpans: [{ resource: { attributes: [
+      attr('service.name', 'jiuwenswarm'), attr('gen_ai.agent.id', enterpriseId), attr('gen_ai.agent.name', 'Order Agent'),
+    ] }, scopeSpans: [{ spans: [root, child] }] }] });
+  assert.equal(spans[0].attributes['agent.name'], enterpriseId);
+  assert.equal(spans[0].attributes['gen_ai.agent.name'], 'Order Agent');
+  assert.equal(spans[0].attributes.input, 'Return exactly 42');
+  assert.equal(spans[0].attributes.output, '42');
+  assert.equal(spans[1].attributes['gen_ai.agent.name'], 'Researcher');
+  assert.equal(spans[1].attributes['gen_ai.agent.id'], undefined);
+  const [execution] = executionProjection.summarize({ traceId: root.traceId, rootSpanId: root.spanId, spans });
+  assert.equal(execution.agentName, enterpriseId);
+  const [personal] = parseOtlp({ resourceSpans: [{ resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
+    scopeSpans: [{ spans: [root] }] }] });
+  assert.equal(personal.attributes['agent.name'], undefined);
+});
 
 test('decodes gzipped OTLP Protobuf log records with log-to-trace identifiers', () => {
   const traceId = 'a1'.repeat(16);

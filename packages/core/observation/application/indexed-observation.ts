@@ -1,3 +1,4 @@
+import { isJiuwenInternalAgentSpan } from '../adapters/jiuwen-otlp';
 import type { ObservedExecution, ObservationExecutionProjection } from '../interfaces/observation-browser-service';
 import type { ObservationSpan, ObservationTraceDetail } from '../interfaces/trace-service';
 import { traceRunStatus } from './observation';
@@ -41,11 +42,44 @@ function isTool(span: ObservationSpan) {
   return span.attributes.kind === 'tool' || operation(span) === 'execute_tool';
 }
 function isAgent(span: ObservationSpan) {
+  if (isJiuwenInternalAgentSpan(span)) return false;
   return typeof span.attributes.executionId === 'string' || span.attributes.kind === 'agent' ||
     ['invoke_agent', 'create_agent', 'execute_agent'].some(name => name === operation(span));
 }
 function agentName(span: ObservationSpan) {
   return text(span.attributes.subagentName, span.attributes.agentName, span.attributes['agent.name'], span.attributes['gen_ai.agent.name'], span.attributes['service.name']);
+}
+
+function firstUserMessage(value: unknown) {
+  let request = value;
+  if (typeof request === 'string') {
+    try { request = JSON.parse(request); } catch { return; }
+  }
+  const messages = request && typeof request === 'object' && 'messages' in request ? request.messages : request;
+  if (!Array.isArray(messages)) return;
+  for (const item of messages as unknown[]) {
+    if (!item || typeof item !== 'object' || !('content' in item)) continue;
+    const role = text('role' in item ? item.role : undefined, 'type' in item ? item.type : undefined) ?? 'user';
+    const content = text(item.content);
+    if (content && ['user', 'human'].includes(role.trim().toLowerCase())) return content;
+  }
+}
+
+function harborOpenCodeInput(root: ObservationSpan, framework: string | undefined, spans: readonly ObservationSpan[]) {
+  const a = root.attributes;
+  if (a['service.name'] !== 'harbor' || !text(a['atif.schema_version']) ||
+      (framework !== 'opencode' && text(a['gen_ai.agent.name'], a['agent.name'], a['witty.agent.name']) !== 'opencode')) return;
+  const input = text(a['input.value']);
+  if (input) return input;
+  const models = spans.filter(span => span !== root && !isAgent(span) &&
+    (isModel(span) || text(span.attributes['openinference.span.kind'])?.toUpperCase() === 'LLM'));
+  models.sort((a, b) => Number(BigInt(a.startTimeUnixNano) - BigInt(b.startTimeUnixNano)) || a.spanId.localeCompare(b.spanId));
+  for (const { attributes } of models) {
+    const prompt = firstUserMessage(attributes['input.value']) ?? firstUserMessage(attributes['gen_ai.input.messages']) ??
+      text(attributes['gen_ai.prompt']);
+    if (prompt) return prompt;
+  }
+  return 'OTel Session';
 }
 
 export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecution[] {
@@ -109,7 +143,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       framework, platform: text(a.platform, framework),
       agentName: agentName(span),
       name: span.name,
-      input: text(a.query, a.input, span.name),
+      input: text(a.query, a.input) ?? (!isSubagent ? harborOpenCodeInput(span, framework, children) : undefined) ?? text(span.name),
       output: text(a.finalResult, a.output, !isSubagent ? reportedOutput?.attributes['agent_insight.framework.output'] : undefined),
       sourceKind: text(a.sourceKind, a['agent_insight.source'], trace.sourceKind),
       traceUser: text(a.traceUser, a.user, a['enduser.id']),

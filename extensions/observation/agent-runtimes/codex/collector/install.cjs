@@ -35,7 +35,7 @@ const {
   installOtelBlock,
   serializeHooksDocument,
 } = require("./config-core.cjs");
-const { sha256, getAgentInsightHome } = require("../shared/trace-transport.cjs");
+const { collectorStateDir, inspectProcessLock, sha256, getAgentInsightHome } = require("../shared/trace-transport.cjs");
 const { installSharedModules } = require("../shared/install-modules.cjs");
 
 const COLLECTOR_FILES = [
@@ -175,14 +175,64 @@ async function installCollectorFiles(sourceDir, collectorDir) {
   );
 }
 
-async function relayReady(config) {
+async function relayStatus(config) {
+  if (!Number.isInteger(config?.relayPort) || config.relayPort < 1024 || config.relayPort > 65535 ||
+      typeof config.installSecret !== "string" || !config.installSecret) return;
   try {
     const result = await fetch("http://127.0.0.1:" + config.relayPort + "/status", {
       headers: { "x-agent-insight-relay": config.installSecret },
       redirect: "error", signal: AbortSignal.timeout(500),
     });
-    return result.ok && (await result.json()).captureScope === captureScope(config.endpoint, config.apiKey);
-  } catch { return false; }
+    if (result.ok) {
+      const status = await result.json();
+      if (status?.connected === true) return status;
+    }
+  } catch {}
+}
+
+async function relayReady(config) {
+  return (await relayStatus(config))?.captureScope === captureScope(config.endpoint, config.apiKey);
+}
+
+function runsCollectorRelay(pid, collectorDir) {
+  const result = process.platform === "win32"
+    ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "(Get-CimInstance Win32_Process -Filter 'ProcessId = " + pid + "').CommandLine"],
+    { encoding: "utf8", windowsHide: true, timeout: 5000 })
+    : spawnSync("ps", ["-ww", "-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 5000 });
+  if (result.status !== 0) return false;
+  const normalize = (value) => process.platform === "win32" ? value.replaceAll("\\", "/").toLowerCase() : value;
+  const command = normalize(result.stdout.trim());
+  const runtime = /^(?:"[^"]*\/node(?:\.exe)?"|(?:\S*\/)?node(?:\.exe)?)\s+/.exec(command);
+  if (!runtime) return false;
+  const argumentsText = command.slice(runtime[0].length);
+  const relay = normalize(path.join(collectorDir, "relay.cjs"));
+  return [relay, '"' + relay + '"'].some(argument => argumentsText === argument || argumentsText.startsWith(argument + " "));
+}
+
+async function retirePriorRelay(config, status, collectorDir, agentInsightDir) {
+  if (!Array.isArray(status.activeTurns) || status.activeTurns.length > 0) {
+    throw new Error("Wait for the existing Codex relay to finish active captures before reinstalling.");
+  }
+  const legacy = new URL(config.endpoint).pathname === "/api/ingest/otel/v1/traces";
+  if (!legacy && status.captureScope !== captureScope(config.endpoint, config.apiKey)) {
+    throw new Error("The previous Codex relay could not be identified.");
+  }
+  const scope = legacy ? config.apiKey : captureScope(config.endpoint, config.apiKey);
+  const stateDir = collectorStateDir("codex", scope, config.homeDir, agentInsightDir);
+  const state = await readJsonIfExists(path.join(stateDir, "relay-state.json"), undefined);
+  const lock = await inspectProcessLock(path.join(stateDir, "relay.lock"));
+  if (!Number.isInteger(state?.pid) || state.pid <= 1 || state.port !== config.relayPort ||
+      lock.state !== "held-local" || lock.owner?.pid !== state.pid || !runsCollectorRelay(state.pid, collectorDir)) {
+    throw new Error("The previous Codex relay could not be identified. Stop the old collector before reinstalling.");
+  }
+  try { process.kill(state.pid, "SIGTERM"); }
+  catch (error) { if (error.code !== "ESRCH") throw error; }
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (await portAvailable(config.relayPort)) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error("The previous Codex relay did not stop. Retry after it exits.");
 }
 
 async function portAvailable(port) {
@@ -279,8 +329,13 @@ async function install(options) {
     installSecret,
   });
   if (otelMutation.conflict) throw new Error("Codex OTel configuration conflict: " + otelMutation.reason);
+  const priorStatus = await relayStatus(priorConfig);
   const existingRelay = priorConfig?.endpoint === endpoint && priorConfig.apiKey === apiKey &&
-    priorConfig.relayPort === options.relayPort && await relayReady(priorConfig);
+    priorConfig.relayPort === options.relayPort && priorStatus?.captureScope === captureScope(endpoint, apiKey);
+  if (options.startRelay && !existingRelay && priorStatus &&
+      (priorConfig.relayPort === options.relayPort || await portAvailable(options.relayPort))) {
+    await retirePriorRelay(priorConfig, priorStatus, collectorDir, agentInsightDir);
+  }
   if (!existingRelay && !await portAvailable(options.relayPort)) {
     throw new Error("An existing relay or another process owns the selected port. Stop it before reinstalling Codex collection.");
   }

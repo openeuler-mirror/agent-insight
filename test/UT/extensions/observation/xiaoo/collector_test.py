@@ -89,6 +89,10 @@ class TraceCollectionTest(unittest.TestCase):
                 self.assertIsNone(collector.destination())
                 os.environ['AGENT_INSIGHT_CAPTURE_TOKEN'] = 'override-fixture-token'
                 self.assertEqual(collector.destination(), ('https://override.example/v1/traces', 'override-fixture-token'))
+                os.environ['AGENT_INSIGHT_OTLP_TRACES_URL'] = 'http://override.example:3000/v1/traces'
+                self.assertEqual(collector.destination(), ('http://override.example:3000/v1/traces', 'override-fixture-token'))
+                os.environ['AGENT_INSIGHT_OTLP_TRACES_URL'] = 'ftp://override.example/v1/traces'
+                self.assertIsNone(collector.destination())
 
 
 if __name__ == '__main__':

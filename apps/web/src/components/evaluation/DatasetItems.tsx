@@ -8,12 +8,15 @@ import { Plus, RefreshCw, Upload } from 'lucide-react';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MenuSelect } from '@/components/ui/menu-select';
 import { benchmarkColumnText, createBenchmarkClient, type FaultMode } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetVersion } from '@/lib/api/evaluation';
 import { createDatasetDraftClient, type DatasetDraftSnapshot } from '@/lib/api/dataset-drafts';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { editableDataset, newDatasetCase, uploadedDatasetFields, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
 import { useI18n } from '@/i18n/provider';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { Translate } from '@/i18n/messages';
 import { DatasetDefinitionDialog } from './DatasetDefinitionDialog';
 import { DeleteDataset } from './DatasetGeneration';
@@ -134,6 +137,41 @@ function datasetFormError(t: Translate, error: unknown) {
   return errorMessage(error);
 }
 
+function HarborTaskTable({ cases, caseId }: { cases: DatasetCase[]; caseId?: string }) {
+  const { t } = useI18n();
+  const [expandedId, setExpandedId] = useState<string>();
+
+  return <div className={styles.tableScroll}>
+    <table className={`${styles.dataTable} ${styles.harborTable}`}>
+      <thead><tr>
+        <th scope="col">{t('evaluation.datasetParity.harborTaskIdentifier')}</th>
+        <th scope="col">{t('evaluation.datasetParity.harborTaskInstruction')}</th>
+      </tr></thead>
+      <tbody>
+        {cases.length === 0 && <tr><td colSpan={2}>{t('evaluation.datasetParity.harborNoTasks')}</td></tr>}
+        {cases.map(item => {
+          const expanded = expandedId === item.id;
+          const task = item.externalCaseId || benchmarkColumnText(item, 'values.externalCaseId') || item.id;
+          const instructionId = 'instruction-' + item.id;
+          const text = item.input.trim();
+          const preview = text.length > 160 ? text.slice(0, 160) + '…' : text || '—';
+          return <tr key={item.id} id={'case-' + item.id} data-case-row={item.id}
+            className={caseId === item.id ? styles.caseHighlight : undefined}
+            onClick={() => setExpandedId(expanded ? undefined : item.id)}>
+            <td><button type="button" className={styles.taskToggle} aria-expanded={expanded} aria-controls={instructionId}
+              aria-label={t(expanded ? 'evaluation.datasetParity.harborCollapseInstruction' : 'evaluation.datasetParity.harborExpandInstruction', { task })}>
+              {task}
+            </button></td>
+            <td><div id={instructionId} className={expanded ? styles.fullInstruction : styles.cellText}>
+              {expanded ? item.input : preview}
+            </div></td>
+          </tr>;
+        })}
+      </tbody>
+    </table>
+  </div>;
+}
+
 function BenchmarkCases({ dataset }: { dataset: DatasetVersion }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
@@ -150,15 +188,15 @@ function BenchmarkCases({ dataset }: { dataset: DatasetVersion }) {
     searchPaths.some(path => benchmarkColumnText(item, path).toLowerCase().includes(needle)));
   return <section className="space-y-3">
     {benchmark && <dl className="grid gap-2 rounded-lg border border-border p-3 text-sm sm:grid-cols-3">
-      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.dataSource')}</dt><dd>{benchmark.displayName} · {benchmark.adapterKey}</dd></div>
-      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.evaluators')}</dt><dd>{presentation?.evaluator?.displayName ?? benchmark.evaluatorKey}</dd></div>
-      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.status')}</dt><dd>{benchmark.status}{benchmark.profileKey ? ' · ' + benchmark.profileKey : ''}</dd></div>
+      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.dataSource')}</dt><dd>{evaluationPublicText(benchmark.displayName)}</dd></div>
+      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.evaluators')}</dt><dd>{presentation?.evaluator?.displayName ? evaluationPublicText(presentation.evaluator.displayName) : t('evaluation.experimentForm.officialDatasetEvaluator')}</dd></div>
+      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.status')}</dt><dd>{benchmark.status}</dd></div>
     </dl>}
-    {presentation?.evaluator?.description && <p className="text-sm text-foreground-muted">{presentation.evaluator.description}</p>}
+    {presentation?.evaluator?.description && <p className="text-sm text-foreground-muted">{evaluationPublicText(presentation.evaluator.description)}</p>}
     {presentation?.referencePanel && <details className="text-sm">
-      <summary className="cursor-pointer">{presentation.referencePanel.title}</summary><p>{presentation.referencePanel.description}</p>
+      <summary className="cursor-pointer">{evaluationPublicText(presentation.referencePanel.title)}</summary><p>{evaluationPublicText(presentation.referencePanel.description)}</p>
     </details>}
-    <Input aria-label={t('evaluation.datasetWorkspace.filterCases')} placeholder={caseTable?.searchPlaceholder ?? t('evaluation.datasetWorkspace.filterCases')} value={query} onChange={event => setQuery(event.target.value)} />
+    <Input aria-label={t('evaluation.datasetWorkspace.filterCases')} placeholder={caseTable?.searchPlaceholder ? evaluationPublicText(caseTable.searchPlaceholder) : t('evaluation.datasetWorkspace.filterCases')} value={query} onChange={event => setQuery(event.target.value)} />
     {cases.length ? <div className="overflow-auto rounded-lg border border-border">
       <table className="w-full text-left text-sm">
         <thead className="bg-background-secondary text-foreground-muted"><tr>
@@ -234,7 +272,7 @@ function FaultModeGuide({ modes, cases, error, loading }: { modes: FaultMode[]; 
 export function DatasetItems({ projectId, id, revision, caseId }: {
   projectId: string; id: string; revision?: string; caseId?: string;
 }) {
-  const { t, localeTag, locale } = useI18n();
+  const { t, locale } = useI18n();
   const router = useRouter();
   const path = usePathname();
   const [head, setHead] = useState<DatasetVersion>();
@@ -323,7 +361,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
     const content = editableDataset({ ...dataset, fields, cases });
     const revision = draft?.revision ?? '0';
     const fingerprint = JSON.stringify([dataset.revision, revision, content]);
-    if (submission.current?.fingerprint !== fingerprint) submission.current = { fingerprint, key: crypto.randomUUID() };
+    if (submission.current?.fingerprint !== fingerprint) submission.current = { fingerprint, key: requestUuid() };
     const key = submission.current.key;
     void mutate(async signal => {
       if (unchanged) {
@@ -349,7 +387,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
 
   function publish() {
     if (!draft) return;
-    if (publication.current?.fingerprint !== draft.revision) publication.current = { fingerprint: draft.revision, key: crypto.randomUUID() };
+    if (publication.current?.fingerprint !== draft.revision) publication.current = { fingerprint: draft.revision, key: requestUuid() };
     const key = publication.current.key;
     void mutate(async signal => {
       const result = await drafts.publish(projectId, id, draft.revision, key, signal);
@@ -372,6 +410,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
   </>;
 
   const benchmark = dataset.datasetKind === 'benchmark';
+  const harbor = benchmark && dataset.benchmark?.adapterKey === 'harbor';
   const readOnly = !viewLatest || dataset.readOnly || benchmark;
   const content: Content = !readOnly && showDraft && draft ? draft.content : dataset;
   const staleDraft = Boolean(draft && draft.baseRevision !== dataset.revision);
@@ -383,9 +422,16 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
     ...(reliability ? [{ key: 'fault_injection_type', label: t('evaluation.datasetWorkspace.faultMode'), type: 'text' as const }] : []),
     ...content.fields.filter(field => !['input', 'reference_output', 'trajectory', 'fault_injection_type', 'turns'].includes(field.key)),
   ];
+  const latestRevision = head?.revision ?? dataset.revision;
   const versions = [];
-  for (let n = BigInt(head?.revision ?? dataset.revision); n > 0 && versions.length < 100; n--) versions.push(String(n));
-  if (!versions.includes(dataset.revision)) versions.push(dataset.revision);
+  for (let n = BigInt(latestRevision) - 1n; n > 0 && versions.length < 99; n--) versions.push(String(n));
+  if (revision && !versions.includes(revision)) versions.push(revision);
+  const versionChoices = [
+    { value: '', label: t('evaluation.datasetParity.latestVersion', { revision: latestRevision }) },
+    ...versions.map(value => ({ value, label: 'v' + value })),
+  ];
+  const updatedAt = new Date(dataset.updatedAt);
+  const updatedTime = Number.isNaN(updatedAt.valueOf()) ? '—' : updatedAt.toLocaleString('sv-SE', { hourCycle: 'h23' });
 
   function revert(caseKey: string) {
     const published = dataset!.cases.find(item => item.id === caseKey);
@@ -412,12 +458,12 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
             ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning'}`}>
             {t(dataset.caseCount ? 'evaluation.datasetParity.published' : 'evaluation.datasetParity.iterating')}
           </span>
-          <span className="ai-badge ai-badge-gr">{kindLabel(t, dataset.datasetKind)}</span>
+          <span className="ai-badge ai-badge-gr">{harbor ? t('evaluation.datasetParity.benchmarkDataset') : kindLabel(t, dataset.datasetKind)}</span>
           {readOnly && <span className={styles.readOnlyBadge}>{t('evaluation.datasetParity.readOnly')}</span>}
           {dataset.generationSource === 'trace' && <Link className="ai-btn-s" href={'/dataset/generate?' + new URLSearchParams({ datasetId: id })}>
             {t('evaluation.datasetWorkspace.generationHistory')}
           </Link>}
-          {benchmark && <Link className="ai-btn-p" href={'/experiments/new?' + new URLSearchParams({ datasetId: id, revision: dataset.revision })}>
+          {benchmark && !harbor && <Link className="ai-btn-p" href={'/experiments/new?' + new URLSearchParams({ datasetId: id, revision: dataset.revision })}>
             {t('evaluation.datasetWorkspace.createBenchmarkExperiment')}
           </Link>}
           {viewLatest && canEditMetadata(dataset) && <button className="ai-btn-s" type="button"
@@ -427,17 +473,8 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
           {!readOnly && <DeleteDataset projectId={projectId} id={id} name={dataset.name} />}
         </div>
         <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
-          <label>{t('common.version')}{' '}
-            <select className="rounded border border-border bg-card px-2 py-1"
-              value={revision ?? ''} disabled={busy} onChange={event => {
-                const params = new URLSearchParams();
-                if (event.target.value) params.set('revision', event.target.value);
-                router.push(path + (params.size ? '?' + params : ''));
-              }}>
-              <option value="">{t('evaluation.datasetParity.latestVersion', { revision: head?.revision ?? dataset.revision })}</option>
-              {versions.map(version => <option key={version} value={version}>v{version}</option>)}
-            </select>
-          </label>
+          <MenuSelect title={t('evaluation.datasetParity.datasetVersion')} value={revision ?? ''} choices={versionChoices}
+            disabled={busy} change={value => router.push(value ? path + '?' + new URLSearchParams({ revision: value }) : path)} />
           {draft && !readOnly && <>
             {staleDraft && <span role="status" className="text-warning">{t('evaluation.datasetParity.staleDraft')}</span>}
             <span className="text-foreground-muted">{t('evaluation.datasetParity.draftVersionHint', { revision: draft.baseRevision })}</span>
@@ -448,8 +485,8 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
             <button className="ai-btn-s" type="button" disabled={busy} onClick={discard}>{t('evaluation.datasetParity.discardDraft')}</button>
           </>}
         </div>
-        <p className="text-xs text-foreground-muted">{t('evaluation.datasetParity.updatedAt', { date: new Date(dataset.updatedAt).toLocaleString(localeTag) })} ·{' '}
-          {t('evaluation.datasetWorkspace.cases', { caseCount: content.cases.length })}</p>
+        <p className="text-[12px] text-foreground-muted">{t('evaluation.datasetParity.updatedAt', { date: updatedTime })} ·{' '}
+          {t('evaluation.datasetParity.itemTotal', { count: content.cases.length })}</p>
       </header>
 
       <main className="min-h-0 flex-1 overflow-auto px-[22px] py-3">
@@ -487,6 +524,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
           </div>
 
           {tab === 'fault-modes' ? <FaultModeGuide modes={faultCatalog ?? []} cases={content.cases} error={faultError} loading={!faultCatalog} /> :
+            harbor ? <HarborTaskTable cases={dataset.cases} caseId={caseId} /> :
             benchmark ? <div className="p-4"><BenchmarkCases dataset={dataset} /></div> : <>
               {showDraft && draft && !readOnly && dataset.cases.filter(item => !draft.content.cases.some(candidate => candidate.id === item.id)).map(item =>
                 <span key={item.id} className="m-2 inline-flex gap-2 rounded border border-border px-2 py-1 text-xs">

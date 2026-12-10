@@ -204,8 +204,7 @@ export function registerLiveExporter(ctx, config) {
   try { settings = JSON.parse(process.env.AGENT_INSIGHT_DSH_CAPTURE || '{}'); } catch {}
   settings ??= {};
   const endpoint = URL.canParse(settings.endpoint) ? new URL(settings.endpoint) : undefined;
-  const loopback = endpoint && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
-  if (!endpoint || (endpoint.protocol !== 'https:' && !(loopback && endpoint.protocol === 'http:')) ||
+  if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) ||
       endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
       endpoint.pathname !== '/v1/projects/default/observation/otlp/v1/logs' || !/^[A-Za-z0-9._-]{24,512}$/.test(settings.token ?? '')) {
     throw new Error('Set the Agent Insight Harness capture configuration before enabling live export');
