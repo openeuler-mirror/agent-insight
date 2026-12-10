@@ -14,7 +14,7 @@ import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
 import { ExperimentEvaluatorPicker } from './ExperimentEvaluatorPicker';
 import { useBenchmarkExperiment } from './BenchmarkExperimentForm';
 import { evaluationPublicText } from '@/lib/evaluation-public-text';
-import { experimentAgentChoices, experimentTraceFilters, matchExperimentAgent } from '@/lib/experiment-agent-choices';
+import { experimentAgentChoices, experimentTraceFilters, isOpenCodeRuntime, matchExperimentAgent } from '@/lib/experiment-agent-choices';
 import { isEnterpriseEvaluationAgent } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { DatasetExpectedAnswers, TraceExpectedAnswers } from './ExperimentExpectedAnswers';
 import { useInsightRead } from './InsightReadState';
@@ -270,8 +270,13 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     initialPlan: plan?.mode === 'benchmark' && datasetId === plan.dataset.id ? plan : undefined, onReady: onBenchmarkReady,
   });
   const serverTargets = dataset?.datasetKind === 'reliability' ? [] : (assets?.targets ?? []).filter(item => item.key !== 'device');
+  const benchmarkAdapter = dataset?.benchmark?.adapterKey ??
+    (plan?.mode === 'benchmark' && datasetId === plan.dataset.id ? plan.adapterKey : undefined);
+  const harborAgentChoices = isBenchmark && (!benchmarkAdapter || benchmarkAdapter === 'harbor');
   const agentChoices = experimentAgentChoices(agents, isBenchmark, benchmarkExperiment.targets,
-    mode === 'execute_then_score' && serverTargets.some(item => item.key === 'opencode'));
+    mode === 'execute_then_score' && serverTargets.some(item => item.key === 'opencode'), harborAgentChoices);
+  const legacyHarborAgent = harborAgentChoices && isOpenCodeRuntime(agentName, agentHarness);
+  const showSavedAgent = Boolean(agentName && !legacyHarborAgent);
   const activeAgent = matchExperimentAgent(agentChoices, agentName, agentHarness);
   const selectedHarness = activeAgent?.harness ?? agentHarness;
   const traceAgentName = activeAgent ? activeAgent.traceAgentName :
@@ -805,7 +810,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
           <div>
             <label className="block">
               <span style={wizardLabel}>{t('evaluation.experimentForm.requiredAgent')}</span>
-              <select style={wizardField} value={activeAgent?.id ?? agentName} required onChange={event => {
+              <select style={wizardField} value={activeAgent?.id ?? (showSavedAgent ? agentName : '')} required onChange={event => {
                 const chosen = agentChoices.find(item => item.id === event.target.value);
                 setAgentName(chosen?.name ?? '');
                 setAgentHarness(chosen?.harness);
@@ -818,7 +823,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
                 setAdvancedTarget(undefined);
               }}>
                 <option value="">{t('evaluation.experimentForm.chooseAgent')}</option>
-                {agentName && !activeAgent && <option value={agentName}>{evaluationPublicText(agentName)}</option>}
+                {showSavedAgent && !activeAgent && <option value={agentName}>{evaluationPublicText(agentName)}</option>}
                 {agentChoices.map(agent => <option key={agent.id} value={agent.id} disabled={agent.disabled}>
                   {evaluationPublicText(labelForAgent(agent))}{' · '}{agent.status === 'executable'
                     ? t('evaluation.experimentParity.agentTargets', { count: agent.count })
@@ -829,6 +834,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
             <p className="mt-1 text-[10px] text-foreground-muted" aria-live="polite">
               {isBenchmark && benchmarkExperiment.targetError ? evaluationPublicText(benchmarkExperiment.targetError)
                 : isBenchmark && !benchmarkExperiment.targets ? t('evaluation.benchmarkExperimentForm.loadingExecutionTargets')
+                  : legacyHarborAgent ? t('evaluation.experimentForm.chooseNamedOpenCodeAgent')
                   : activeAgent?.disabled ? t('evaluation.experimentForm.agentUnavailableForDataset')
                     : t('evaluation.experimentParity.agentHelp')}
             </p>

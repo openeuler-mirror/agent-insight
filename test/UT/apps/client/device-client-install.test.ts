@@ -79,9 +79,16 @@ test('reads the active OpenCode provider key from both credential export formats
     const providers = ['current', 'legacy', 'unconfigured', 'missing-key', 'broken-export'];
     if (process.argv[2] === '--version') console.log('2.2.0');
     else if (command === 'api' && action === 'config.get') {
-      console.log(JSON.stringify([{ type: 'document', info: { commands: { review: { agent: 'hidden', template: 'Review' } } } }]));
+      const info = { commands: { review: { agent: 'hidden', template: 'Review' } } };
+      if (fs.existsSync(__filename + '.empty-model-catalog')) info.providers = {
+        configured: { package: '@opencode/ai/providers/test',
+          settings: { baseURL: 'https://models.example.test/v1' },
+          models: { 'test-model': {}, disabled: { enabled: false } } },
+      };
+      console.log(JSON.stringify([{ type: 'document', info }]));
     } else if (command === 'api' && action === 'model.list') {
-      console.log(JSON.stringify({ data: providers.map(providerID => ({
+      const selected = fs.existsSync(__filename + '.empty-model-catalog') ? [] : providers;
+      console.log(JSON.stringify({ data: selected.map(providerID => ({
         enabled: true, providerID, id: 'test-model', package: '@opencode/ai/providers/test',
       })) }));
     } else if (command === 'api' && action === 'agent.list') {
@@ -132,8 +139,19 @@ test('reads the active OpenCode provider key from both credential export formats
   await writeFile(debugAgents, '');
   const debugOnly = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
   assert.deepEqual(debugOnly?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
-  assert.deepEqual(debugOnly?.benchmarkAgents, []);
+  assert.deepEqual(debugOnly?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: ['current/test-model'] })));
   assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  const emptyModelCatalog = binary + '.empty-model-catalog';
+  await writeFile(emptyModelCatalog, '');
+  const configuredFallback = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
+  assert.deepEqual(configuredFallback?.models, ['configured/test-model']);
+  assert.deepEqual(configuredFallback?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: ['configured/test-model'] })));
+  const configuredPlan = await resolveMountedHarborOpenCode(binary, 'plan', 'configured/test-model', signal);
+  assert.equal(configuredPlan.adapter.agent, 'plan');
+  assert.equal(configuredPlan.connection.baseURL, 'https://models.example.test/v1');
+  const unavailableModel = (await detectDevicePlatforms(binary, 'missing/test-model')).find(row => row.id === 'opencode');
+  assert.deepEqual(unavailableModel?.benchmarkAgents, []);
+  await rm(emptyModelCatalog);
   await rm(debugAgents);
   await writeFile(binary + '.agent-list-unavailable', '');
   const configuredDefault = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
@@ -606,6 +624,7 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
     }
   }
   assert.deepEqual(inventory.payload.platforms, [{ id: 'opencode', models: ['local/opencode'],
+    benchmarkAgents: ['build', 'plan'].map(id => ({ id, models: ['local/opencode'] })),
     evaluationAgents: [{ id: 'build', label: 'build', models: [] }, { id: 'plan', label: 'plan', models: [] }] },
     { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'],
       evaluationAgents: [{ id: 'xiaoo', label: 'defaultagent', models: ['local/xiaoo'] }] },

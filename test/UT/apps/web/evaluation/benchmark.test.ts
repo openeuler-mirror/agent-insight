@@ -76,6 +76,9 @@ test('keeps the same Agent identity in either selection order and scopes namesak
   assert.deepEqual(firstDataset, firstAgent);
   assert.equal(matchExperimentAgent(experimentAgentChoices(agents, true, [target]), 'build', 'xiaoo')?.disabled, true);
   assert.equal(matchExperimentAgent(experimentAgentChoices(agents, false), 'build'), undefined);
+  const legacy = { name: 'opencode', platform: 'opencode', frameworks: ['opencode'], executable: true, targets: [] };
+  const harbor = experimentAgentChoices([...agents, legacy], true, [{ ...target, agents: ['opencode', 'build', 'plan'] }], false, true);
+  assert.deepEqual(harbor.filter(item => item.harness === 'opencode').map(item => [item.name, item.count]), [['build', 1], ['plan', 1]]);
   assert.deepEqual(experimentTraceFilters({ agentName: 'xiaoo', agentHarness: 'xiaoo' }),
     { agentNames: ['xiaoo', 'defaultagent', 'xiaoO'], agentHarnesses: ['xiaoo'] });
 });

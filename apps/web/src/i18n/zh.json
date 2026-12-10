@@ -6593,6 +6593,7 @@
   "evaluation.experimentForm.agentState.unavailable": "不支持当前数据集",
   "evaluation.experimentForm.agentState.checking": "正在检查可用性",
   "evaluation.experimentForm.agentUnavailableForDataset": "所选 Agent 无法运行此数据集，请选择可执行的 Agent。",
+  "evaluation.experimentForm.chooseNamedOpenCodeAgent": "请选择可运行此数据集的 OpenCode Agent。",
   "evaluation.experimentForm.officialDatasetEvaluator": "官方评估器",
   "evaluation.experimentForm.chooseAgent": "请选择 Agent…",
   "evaluation.experimentForm.optionalDataset": "评测数据集（可选）",

@@ -4,6 +4,7 @@ import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import type { ExperimentFeedbackService } from '../interfaces/experiment-feedback-service';
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName, type HarborCaseResult, type HarborJobProgress,
   type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
+import { isOpenCodeAgentId } from '../../foundation/device-protocol/evaluation-execution';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type {
   BenchmarkArtifactAdmission, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
@@ -328,7 +329,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
   };
 
-  async function targets(context: WorkspaceContext, adapterKey: string) {
+  async function targets(context: WorkspaceContext, adapterKey: string, legacyOpenCodeSelection = false) {
     const isHarbor = adapterKey === 'harbor';
     const availableEvaluator = isHarbor ? config.harbor : config.dispatchEvaluation;
     const [registered, workers] = await Promise.all([devices.listRegistered(context),
@@ -337,15 +338,18 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const missingCapabilities = device.status !== 'online' || !workers.has(device.id) ? [isHarbor ? 'harbor-job' : 'benchmark-worker'] : [];
       const unavailableReasons = availableEvaluator ? [] : ['BENCHMARK_EVALUATOR_UNAVAILABLE'];
       const ready = missingCapabilities.length === 0 && unavailableReasons.length === 0;
-      const listedAgents = platform.benchmarkAgents ?? (platform.id === 'opencode'
-        ? platform.evaluationAgents?.map(agent => ({ id: agent.id, models: platform.models ?? [] })) : undefined);
-      // An explicit empty OpenCode benchmark catalog leaves the default harness available.
-      const reportedAgents = platform.id === 'opencode' && platform.benchmarkAgents?.length === 0 ? undefined : listedAgents;
+      const openCode = isHarbor && platform.id === 'opencode';
+      const platformModels = platform.models ?? [];
+      const listedAgents = openCode ? (platform.benchmarkAgents ??
+        platform.evaluationAgents?.map(agent => ({ id: agent.id, models: platformModels })) ?? [])
+        .filter(agent => isOpenCodeAgentId(agent.id)) : platform.benchmarkAgents;
+      const reportedAgents = openCode && legacyOpenCodeSelection
+        ? [...listedAgents ?? [], { id: 'opencode', models: platformModels }] : listedAgents;
       const agentModels = isHarbor && reportedAgents
         ? Object.fromEntries(reportedAgents.map(agent => [agent.id, agent.models])) : undefined;
       const agents = agentModels ? Object.keys(agentModels) : isHarbor && platform.id === 'openjiuwen' ? ['jiuwenswarm', 'jiuwenswarm-enterprise'] : [platform.id];
       return { clientId: device.id, name: device.name, hostname: device.hostname, platform: platform.id,
-        agents, models: platform.models ?? [], ...(agentModels && { agentModels }), ready, canPrepare: ready,
+        agents, models: platformModels, ...(agentModels && { agentModels }), ready, canPrepare: ready,
         unavailableReasons, missingCapabilities, parameterDefinitions: [] };
     }));
   }
@@ -364,7 +368,9 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   }
 
   async function selectionReady(context: WorkspaceContext, selection: BenchmarkSelection, adapterKey: string) {
-    const target = (await targets(context, adapterKey)).find(item => item.clientId === selection.clientId && item.platform === selection.platform);
+    const legacyOpenCode = selection.platform === 'opencode' && selection.agent === 'opencode';
+    const target = (await targets(context, adapterKey, legacyOpenCode)).find(item =>
+      item.clientId === selection.clientId && item.platform === selection.platform);
     if (adapterKey === 'harbor' && config.harborPreflight && !selection.model) return false;
     return !!target?.ready && target.agents.some(agent => agent === selection.agent) &&
       (!selection.model || (target.agentModels?.[selection.agent] ?? target.models).includes(selection.model));

@@ -6593,6 +6593,7 @@
   "evaluation.experimentForm.agentState.unavailable": "Unsupported for this dataset",
   "evaluation.experimentForm.agentState.checking": "Checking availability",
   "evaluation.experimentForm.agentUnavailableForDataset": "The selected Agent cannot run this dataset. Choose an available Agent.",
+  "evaluation.experimentForm.chooseNamedOpenCodeAgent": "Choose an available OpenCode Agent for this dataset.",
   "evaluation.experimentForm.officialDatasetEvaluator": "Official evaluator",
   "evaluation.experimentForm.chooseAgent": "Select an Agent…",
   "evaluation.experimentForm.optionalDataset": "Evaluation dataset (optional)",
