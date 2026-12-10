@@ -73,7 +73,7 @@ const saveOperation = statement<'write', Operation & { responseId: string }, nev
   s => [...operationValues(s), s.digest, s.responseId]);
 const createRun = statement<'write', Run & { run: StoredTrajectoryRun }, never>('write', 'trajectory.create-run',
   'INSERT INTO evaluation_trajectory_runs(project_id,workspace_id,owner_id,run_kind,run_id,metadata_json,created_at)' +
-  ' VALUES($1,$2,$3,$4,$5,$6,$7)', s => [...runValues(s), JSON.stringify(s.run), s.run.createdAt]);
+  ' VALUES($1,$2,$3,$4,$5,$6,$7)', s => [...runValues(s), JSON.stringify(s.run), s.run.createdAt], { utcParams: [7] });
 const createEntry = statement<'write', Run & TrajectoryEntry, never>('write', 'trajectory.create-result',
   'INSERT INTO evaluation_trajectory_jobs(project_id,workspace_id,owner_id,run_kind,run_id,result_id,dataset_id,case_id,task_id,execution_id,trace_id,status,result_json,input_json)' +
   ' VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',

@@ -35,7 +35,7 @@ const selectComments = statement<'read', ScopedTarget, CommentRow>('read', 'eval
 const insertComment = statement<'write', ScopedTarget & { comment: StoredComment }, never>('write', 'evaluation.add-experiment-comment',
   'INSERT INTO evaluation_experiment_comments (project_id, workspace_id, owner_id, experiment_id, target_kind, target_id, comment_id, body, author_id, created_at) ' +
     'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-  a => [...targetValues(a), a.comment.id, a.comment.body, a.comment.author, a.comment.createdAt]);
+  a => [...targetValues(a), a.comment.id, a.comment.body, a.comment.author, a.comment.createdAt], { utcParams: [10] });
 const removeComment = statement<'write', Scope & { commentId: string }, never>('write', 'evaluation.delete-experiment-comment',
   'DELETE FROM evaluation_experiment_comments WHERE ' + ownership + ' AND comment_id=$5 AND author_id=$3', deleteValues);
 const selectScores = statement<'read', Scope & { resultIds: readonly string[] }, ScoreRow>('read', 'evaluation.read-experiment-adjustments',
@@ -47,10 +47,10 @@ const scoreValues = (a: Result & { score: SavedScore }) =>
   [...resultValues(a), a.score.humanScore, a.score.humanReason, a.score.humanBy, a.score.humanAt];
 const insertScore = statement<'write', Result & { score: SavedScore }, never>('write', 'evaluation.insert-experiment-adjustment',
   'INSERT INTO evaluation_experiment_score_adjustments (project_id, workspace_id, owner_id, experiment_id, result_id, score, reason, reviewer_id, reviewed_at) ' +
-    'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', scoreValues);
+    'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', scoreValues, { utcParams: [9] });
 const updateScore = statement<'write', Result & { score: SavedScore }, never>('write', 'evaluation.update-experiment-adjustment',
   'UPDATE evaluation_experiment_score_adjustments SET score=$6, reason=$7, reviewer_id=$8, reviewed_at=$9 WHERE '
-    + ownership + ' AND result_id=$5', scoreValues);
+    + ownership + ' AND result_id=$5', scoreValues, { utcParams: [9] });
 const removeScore = statement<'write', Result, never>('write', 'evaluation.clear-experiment-adjustment',
   'DELETE FROM evaluation_experiment_score_adjustments WHERE ' + ownership + ' AND result_id=$5', resultValues);
 

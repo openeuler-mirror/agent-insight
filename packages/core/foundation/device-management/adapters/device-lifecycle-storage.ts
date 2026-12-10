@@ -26,25 +26,25 @@ const ownerValues = ({ projectId, principalId }: CallContext) => [projectId, pri
 const issue = statement<'write', Credential & { owner: string; expiresAt: string }, never>(
   'write', 'devices.issue-install-token', `INSERT INTO platform_device_install_tokens
   (project_id,token_hash,owner_id,expires_at) VALUES ($1,$2,$3,$4)`,
-  input => [...credentialValues(input), input.owner, input.expiresAt],
+  input => [...credentialValues(input), input.owner, input.expiresAt], { utcParams: [4] },
 );
 const prune = statement<'write', CallContext & { now: string }, never>(
   'write', 'devices.remove-expired-install-tokens', `DELETE FROM platform_device_install_tokens WHERE project_id=$1
-  AND owner_id=$2 AND expires_at<=$3`, input => [...ownerValues(input), input.now],
+  AND owner_id=$2 AND expires_at<=$3`, input => [...ownerValues(input), input.now], { utcParams: [3] },
 );
 const consume = statement<'write', Credential & { now: string }, { owner_id: string }>(
   'write', 'devices.consume-install-token', `DELETE FROM platform_device_install_tokens WHERE project_id=$1
-  AND token_hash=$2 AND expires_at>$3 RETURNING owner_id`, input => [...credentialValues(input), input.now],
+  AND token_hash=$2 AND expires_at>$3 RETURNING owner_id`, input => [...credentialValues(input), input.now], { utcParams: [3] },
 );
 const installOwner = statement<'read', Credential & { now: string }, { owner_id: string }>(
   'read', 'devices.install-token-owner', `SELECT owner_id FROM platform_device_install_tokens
-  WHERE project_id=$1 AND token_hash=$2 AND expires_at>$3`, input => [...credentialValues(input), input.now],
+  WHERE project_id=$1 AND token_hash=$2 AND expires_at>$3`, input => [...credentialValues(input), input.now], { utcParams: [3] },
 );
 const insert = statement<'write', Registration, never>(
   'write', 'devices.register', `INSERT INTO platform_registered_devices
   (project_id,client_id,owner_id,credential_hash,name,hostname,agent_version,platforms_json,last_seen_at)
   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, input => [input.projectId, input.clientId, input.ownerId, input.hash,
-    input.name, input.hostname ?? null, input.agentVersion ?? null, JSON.stringify(input.platforms), input.seenAt],
+    input.name, input.hostname ?? null, input.agentVersion ?? null, JSON.stringify(input.platforms), input.seenAt], { utcParams: [9] },
 );
 const columns = 'client_id,owner_id,name,hostname,agent_version,platforms_json,capability_revision,last_seen_at,disconnected';
 const byCredential = `SELECT ${columns} FROM platform_registered_devices WHERE project_id=$1 AND credential_hash=$2`;
@@ -57,17 +57,17 @@ const list = statement<'read', CallContext, DeviceRow>('read', 'devices.list-own
 const heartbeat = statement<'write', Credential & { seenAt: string; agentVersion?: string }, never>(
   'write', 'devices.heartbeat', `UPDATE platform_registered_devices
   SET last_seen_at=$3,disconnected=false,agent_version=COALESCE($4,agent_version) WHERE project_id=$1 AND credential_hash=$2`,
-  input => [...credentialValues(input), input.seenAt, input.agentVersion ?? null],
+  input => [...credentialValues(input), input.seenAt, input.agentVersion ?? null], { utcParams: [3] },
 );
 const capabilities = statement<'write', Credential & { revision: string; json: string; seenAt: string }, never>(
   'write', 'devices.capabilities', `UPDATE platform_registered_devices
   SET capability_revision=$3,platforms_json=$4,last_seen_at=$5,disconnected=false WHERE project_id=$1 AND credential_hash=$2`,
-  input => [...credentialValues(input), input.revision, input.json, input.seenAt],
+  input => [...credentialValues(input), input.revision, input.json, input.seenAt], { utcParams: [5] },
 );
 const presence = statement<'write', { projectId: string; clientId: string; connected: boolean; seenAt: string }, never>(
   'write', 'devices.connected', `UPDATE platform_registered_devices
   SET last_seen_at=CASE WHEN $3 THEN $4 ELSE last_seen_at END,disconnected=NOT $3 WHERE project_id=$1 AND client_id=$2`,
-  input => [input.projectId, input.clientId, input.connected, input.seenAt],
+  input => [input.projectId, input.clientId, input.connected, input.seenAt], { utcParams: [4] },
 );
 
 const tokenHash = (secret: string) => createHash('sha256').update(secret).digest('hex');

@@ -79,7 +79,7 @@ export function createExperimentWatchRecords(runner: TransactionRunner<Workspace
     ...owner(context, watch.id), ownerId: watch.ownerId, token: watch.token,
   });
   const isEnabled = storage.snapshot('enabled', async (session, context, id: string) =>
-    (await session.query(exists, owner(context, id)))[0]?.enabled === true);
+    Boolean((await session.query(exists, owner(context, id)))[0]?.enabled));
   return {
     claim: storage.transaction('claim', async (session, context, leaseMs: number) => {
       const token = randomUUID();

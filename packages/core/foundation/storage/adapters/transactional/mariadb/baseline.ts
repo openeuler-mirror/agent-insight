@@ -1,0 +1,62 @@
+import { createHash } from 'node:crypto';
+import type { Connection } from 'mariadb';
+import type { SchemaMigration } from '../../../schema/schema-plan';
+
+// The physical bootstrap implements the shared migrations through 065. Both digests below
+// come from the PostgreSQL reference at that revision. Later versions must bind their MariaDB implementation separately.
+const lastBaselineVersion = '065-diagnosis-execution-index.sql';
+const sourceDigest = 'bad9ee3a49767142606b14973ae43a32200c7cecc5f86a56d4d4a39fb38109e1';
+const catalogDigest = '6e8ce7c220b92c4feb9e434eb3c49c6bbd949933b3f0de3bee9f666f14fffd4b';
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+export function sharedBaseline(plan: readonly SchemaMigration[]) {
+  const end = plan.findIndex(step => step.version === lastBaselineVersion);
+  const prefix = plan.slice(0, end + 1);
+  if (end < 0 || digest(prefix.map(step => [step.version, step.checksum])) !== sourceDigest)
+    throw new Error('MariaDB bootstrap does not match the shared migration source');
+  return prefix;
+}
+
+// The history table always records the public checksum. A reviewed portable migration can
+// specify "shared" here; a MariaDB override lives under the same filename in mariadb/upgrades.
+export const claimProcedureMigration = '066-conditional-uniqueness.sql';
+const implementations: Readonly<Record<string, { shared: string; maria: string }>> = {
+  [claimProcedureMigration]: {
+    shared: '4975cecd51642f6ff04a57c464c66a46abcfb17caeb304f1cccb67601a491888',
+    maria: '4425e5b94fc15a886debfb0a96c3ec3e5cb84033a2d5bf4019f259b0cba3d7da',
+  },
+};
+
+export function mariaMigrationPlan(shared: readonly SchemaMigration[], native: readonly SchemaMigration[]) {
+  const baseline = sharedBaseline(shared);
+  const bootstrapEnd = native.findIndex(step => step.version === '006-coordination.sql');
+  if (bootstrapEnd < 0) throw new Error('Missing MariaDB physical bootstrap through 006');
+  const bootstrap = native.slice(0, bootstrapEnd + 1);
+  const overrides = new Map(native.slice(bootstrapEnd + 1).map(step => [step.version, step]));
+  const upgrades = shared.slice(baseline.length).map(step => {
+    const binding = implementations[step.version];
+    if (!binding || binding.shared !== step.checksum) {
+      throw new Error('Missing matching MariaDB migration binding for ' + step.version);
+    }
+    if (binding.maria === 'shared') return step;
+    const physical = overrides.get(step.version);
+    if (!physical || physical.checksum !== binding.maria) {
+      throw new Error('Missing or changed MariaDB migration SQL for ' + step.version);
+    }
+    return { ...step, sql: physical.sql };
+  });
+  return { baseline, bootstrap, plan: [...baseline, ...upgrades] };
+}
+
+export async function verifyMariaBaseline(con: Connection) {
+  const rows = await con.query(`SELECT c.TABLE_NAME AS tbl,c.COLUMN_NAME AS col,c.IS_NULLABLE AS nullable,IF(s.SUB_PART IS NULL,s.SEQ_IN_INDEX,-1) AS key_position
+    FROM information_schema.COLUMNS c JOIN information_schema.TABLES t
+      ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME
+    LEFT JOIN information_schema.STATISTICS s ON s.TABLE_SCHEMA=c.TABLE_SCHEMA AND s.TABLE_NAME=c.TABLE_NAME
+      AND s.COLUMN_NAME=c.COLUMN_NAME AND s.INDEX_NAME='PRIMARY'
+    WHERE c.TABLE_SCHEMA=DATABASE() AND t.TABLE_TYPE='BASE TABLE'
+    ORDER BY BINARY c.TABLE_NAME,c.ORDINAL_POSITION`);
+  if (digest(rows.map((r: {tbl: string; col: string; nullable: string; key_position: number | null}) =>
+    [r.tbl,r.col,r.nullable,Number(r.key_position)])) !== catalogDigest)
+    throw new Error('MariaDB baseline table names, ordered columns, nullability or primary keys differ from the shared schema');
+}

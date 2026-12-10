@@ -12,16 +12,16 @@ type Group = { key: string; users: string; uses: string };
 const add = statement<'write', Event, never>('write', 'usage.record', `
   INSERT INTO platform_usage_events (project_id,principal_id,event_id,feature_key,event_key,occurred_at)
   VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (project_id,principal_id,event_id) DO NOTHING`,
-  event => [event.projectId, event.principalId, event.eventId, event.featureKey, event.eventKey, event.occurredAt],
+  event => [event.projectId, event.principalId, event.eventId, event.featureKey, event.eventKey, event.occurredAt], { utcParams: [6] },
 );
 const window = 'FROM platform_usage_events WHERE project_id=$1 AND ($2::timestamptz IS NULL OR occurred_at >= $2) ' +
   'AND occurred_at <= $3 AND ($4::varchar IS NULL OR feature_key=$4)';
 const windowValues = (input: Window) => [input.projectId, input.from, input.to, input.feature ?? null];
 const totals = statement<'read', Window, Omit<Group, 'key'>>('read', 'usage.totals',
-  'SELECT COUNT(DISTINCT principal_id)::varchar AS users, COUNT(*)::varchar AS uses ' + window, windowValues);
+  'SELECT COUNT(DISTINCT principal_id)::varchar AS users, COUNT(*)::varchar AS uses ' + window, windowValues, { utcParams: [2, 3] });
 const grouped = (key: string, name: string) => statement<'read', Window, Group>('read', name,
   'SELECT ' + key + ' AS key, COUNT(DISTINCT principal_id)::varchar AS users, COUNT(*)::varchar AS uses ' +
-  window + ' GROUP BY 1 ORDER BY 1', windowValues);
+  window + ' GROUP BY 1 ORDER BY 1', windowValues, { utcParams: [2, 3] });
 const days = grouped("to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD')", 'usage.days');
 const features = grouped('feature_key', 'usage.features');
 const behaviors = grouped('event_key', 'usage.behaviors');
