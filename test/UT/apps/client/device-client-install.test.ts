@@ -66,9 +66,14 @@ test('reads the active OpenCode provider key from both credential export formats
   await writeFile(binary, `#!${process.execPath}
     const fs = require('node:fs');
     const raw = process.argv.slice(2);
-    const [, command, action, integration] = raw[0] === 'api' && raw[1] === '--standalone'
-      ? [raw[1], raw[0], ...raw.slice(2)] : raw;
+    const [command, action, integration] = raw.filter(arg => arg !== '--standalone');
     if (fs.existsSync(__filename + '.subcommand-flags') && command === 'api' && raw[0] !== 'api') process.exit(1);
+    const agents = [
+      { id: 'build', mode: 'primary', system: 'Build changes' },
+      { id: 'plan', mode: 'primary', system: 'Plan changes' },
+      { id: 'disabled', mode: 'primary', disabled: true }, { id: 'hidden', mode: 'primary', hidden: true },
+      { id: 'subagent', mode: 'subagent' },
+    ];
     const providers = ['current', 'legacy', 'unconfigured', 'missing-key', 'broken-export'];
     if (process.argv[2] === '--version') console.log('2.2.0');
     else if (command === 'api' && action === 'config.get') {
@@ -83,12 +88,10 @@ test('reads the active OpenCode provider key from both credential export formats
         console.log(JSON.stringify({ data: [] }));
         process.exit();
       }
-      console.log(JSON.stringify({ data: [
-        { id: 'build', mode: 'primary', system: 'Build changes' },
-        { id: 'plan', mode: 'primary', system: 'Plan changes' },
-        { id: 'disabled', mode: 'primary', disabled: true }, { id: 'hidden', mode: 'primary', hidden: true },
-        { id: 'subagent', mode: 'subagent' },
-      ] }));
+      console.log(JSON.stringify({ data: agents }));
+    } else if (command === 'debug' && action === 'agents' && raw.includes('--standalone')) {
+      if (!fs.existsSync(__filename + '.debug-agents')) process.exit(1);
+      console.log(JSON.stringify(agents));
     } else if (command === 'api' && action === 'provider.list') {
       if (require('node:fs').existsSync(__filename + '.offline')) process.exit(1);
       console.log(JSON.stringify({ data: providers.map(id => ({ id, integrationID: id })) }));
@@ -123,6 +126,13 @@ test('reads the active OpenCode provider key from both credential export formats
   const defaultOnly = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
   assert.ok(defaultOnly?.models?.includes('current/test-model'));
   assert.equal(defaultOnly?.evaluationAgents, undefined);
+  const debugAgents = binary + '.debug-agents';
+  await writeFile(debugAgents, '');
+  const debugOnly = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
+  assert.deepEqual(debugOnly?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
+  assert.deepEqual(debugOnly?.benchmarkAgents, []);
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  await rm(debugAgents);
   await writeFile(binary + '.agent-list-unavailable', '');
   const configuredDefault = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
   assert.deepEqual(configuredDefault?.models, ['current/test-model']);

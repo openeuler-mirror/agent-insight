@@ -331,8 +331,10 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const missingCapabilities = device.status !== 'online' || !workers.has(device.id) ? [isHarbor ? 'harbor-job' : 'benchmark-worker'] : [];
       const unavailableReasons = availableEvaluator ? [] : ['BENCHMARK_EVALUATOR_UNAVAILABLE'];
       const ready = missingCapabilities.length === 0 && unavailableReasons.length === 0;
-      const reportedAgents = platform.id === 'opencode' && platform.evaluationAgents !== undefined
-        ? platform.evaluationAgents.map(agent => ({ id: agent.id, models: platform.models ?? [] })) : platform.benchmarkAgents;
+      const listedAgents = platform.benchmarkAgents ?? (platform.id === 'opencode'
+        ? platform.evaluationAgents?.map(agent => ({ id: agent.id, models: platform.models ?? [] })) : undefined);
+      // An explicit empty OpenCode benchmark catalog leaves the default harness available.
+      const reportedAgents = platform.id === 'opencode' && platform.benchmarkAgents?.length === 0 ? undefined : listedAgents;
       const agentModels = isHarbor && reportedAgents
         ? Object.fromEntries(reportedAgents.map(agent => [agent.id, agent.models])) : undefined;
       const agents = agentModels ? Object.keys(agentModels) : isHarbor && platform.id === 'openjiuwen' ? ['jiuwenswarm', 'jiuwenswarm-enterprise'] : [platform.id];

@@ -523,11 +523,12 @@ for index, item in enumerate(config['tasks']):
     } : undefined,
   };
   const records = createBenchmarkRecords(database);
+  let benchmarkAgents;
   const benchmarkOptions = { records, artifacts, importedManifests: catalog.list,
     harborExecutionLeaseMs: 1_000,
     signingKey: 'harbor-test-only-signing-key-32-bytes', harbor: createHarborBenchmark(store, artifacts), devices: {
       async listRegistered() { return [{ id: clientId, name: 'Harbor', hostname: null, status: 'online', platforms: [{ id: 'opencode', models: ['fixture/model'],
-        evaluationAgents: [{ id: 'build', label: 'build', models: [] }] }] }]; },
+        evaluationAgents: [{ id: 'build', label: 'build', models: [] }], benchmarkAgents }] }]; },
     }, additionalEvaluation: {
       evaluators: registry,
       custom: {
@@ -802,6 +803,12 @@ else process.exitCode = 1;
   assert.equal(legacyDiagnosis.input, legacyCase.input);
   assert.equal(legacyDiagnosis.results.length, 2);
   await waitFor(async () => (await benchmark.targets(context, asset.id, asset.revision)).items[0].ready, 'Harbor capability was not registered');
+  benchmarkAgents = [];
+  const { items: [defaultTarget] } = await benchmark.targets(context, asset.id, asset.revision);
+  assert.deepEqual(defaultTarget.agents, ['opencode']);
+  assert.deepEqual(defaultTarget.models, ['fixture/model']);
+  assert.equal(defaultTarget.agentModels, undefined);
+  benchmarkAgents = undefined;
   let retriedCase;
   let sourceExperimentId;
   for (const count of [1, 2]) {

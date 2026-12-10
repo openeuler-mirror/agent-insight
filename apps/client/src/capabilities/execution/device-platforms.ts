@@ -32,7 +32,8 @@ async function queryOpenCodeData(binary: string, args: string[], signal?: AbortS
       OPENCODE_DISABLE_MODELS_FETCH: 'true', OPENCODE_DISABLE_AUTOUPDATE: '1' },
   };
   const globalFlag = ['--standalone', ...args];
-  const invocations = args[0] === 'api' ? [['api', '--standalone', ...args.slice(1)], globalFlag] : [globalFlag];
+  const invocations = args[0] === 'api' ? [['api', '--standalone', ...args.slice(1)], globalFlag]
+    : args[0] === 'debug' ? [[...args, '--standalone'], globalFlag] : [globalFlag];
   for (const invocation of invocations) {
     const output = await probeCommand(binary, invocation, options);
     signal?.throwIfAborted();
@@ -77,12 +78,16 @@ function openCodeAgent(value: unknown): value is OpenCodeAgent {
 }
 
 async function openCodeAgents(binary: string, signal?: AbortSignal, includeHidden = false) {
-  return (await queryOpenCodeData(binary, ['api', 'agent.list'], signal))?.filter(openCodeAgent)
-    .filter(agent => includeHidden || !agent.hidden);
+  const catalog = await queryOpenCodeData(binary, ['api', 'agent.list'], signal);
+  // Some standalone servers return an empty location catalog even though the CLI can run agents there.
+  const debug = catalog?.length ? undefined : await queryOpenCodeData(binary, ['debug', 'agents'], signal);
+  const fromDebug = Boolean(debug?.length);
+  const agents = (fromDebug ? debug : catalog)?.filter(openCodeAgent).filter(agent => includeHidden || !agent.hidden);
+  return { agents, fromDebug };
 }
 
 export async function resolveOpenCodeAgent(binary: string | undefined, id: string, signal: AbortSignal) {
-  const agent = binary && (await openCodeAgents(binary, signal))?.find(row => row.id === id);
+  const agent = binary && (await openCodeAgents(binary, signal)).agents?.find(row => row.id === id);
   if (!agent) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   const definition = JSON.stringify(openCodeAgentDefinition(agent));
   if (Buffer.byteLength(definition) > 32 * 1024) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
@@ -147,7 +152,7 @@ export async function resolveMountedHarborOpenCode(binary: string | undefined, a
   const unavailable = () => new Error('DEVICE_HARBOR_OPENCODE_PROFILE_UNAVAILABLE');
   if (!binary) throw unavailable();
   const cwd = await realpath(process.env.DEVICE_OPENCODE_WORKING_DIRECTORY || process.cwd());
-  const [output, agents, entries, connection] = await Promise.all([
+  const [output, { agents }, entries, connection] = await Promise.all([
     probeCommand(binary, ['--version'], { cwd, signal }),
     openCodeAgents(binary, signal, true),
     openCodeData(binary, ['api', 'config.get'], signal),
@@ -334,11 +339,12 @@ async function enterpriseJiuwenAgents(script?: string) {
 }
 
 export async function detectDevicePlatforms(openCode: string | undefined, configuredModel: string | undefined, script?: string): Promise<DevicePlatformReport> {
-  const [openCodeCatalog, agents, xiaoO, personal, enterprise] = await Promise.all([
+  const [openCodeCatalog, agentCatalog, xiaoO, personal, enterprise] = await Promise.all([
     openCode ? openCodeModels(openCode, configuredModel) : undefined,
     openCode ? openCodeAgents(openCode) : undefined,
     xiaoOPlatform(script), personalJiuwenModels(), enterpriseJiuwenAgents(script),
   ]);
+  const agents = agentCatalog?.agents;
   const models = modelNames([...personal, ...enterprise.flatMap(agent => agent.models)]);
   const jiuwenAgents = [...(personal.length ? [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: personal }] : []), ...enterprise];
   const openCodeTargets = [...new Set(agents?.map(row => row.id))].slice(0, 32)
@@ -350,6 +356,8 @@ export async function detectDevicePlatforms(openCode: string | undefined, config
     (agents || /^(?:opencode\s+)?v?2\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/i.test(configuredOpenCodeVersion ?? ''));
   const platforms: DevicePlatformReport = [
     ...(openCodeCatalog ? [{ id: 'opencode' as const, models: openCodeCatalog,
+      // The debug catalog confirms local execution. Mounted Harbor agents still need provider and profile discovery.
+      ...(agentCatalog?.fromDebug && openCodeTargets.length ? { benchmarkAgents: [] } : {}),
       ...(openCodeTargets.length || !defaultOpenCodeAvailable ? { evaluationAgents: openCodeTargets } : {}) }] : []),
     ...(xiaoO ? [xiaoO] : []),
     ...(models.length ? [{ id: 'openjiuwen' as const, models, evaluationAgents: jiuwenAgents,
@@ -369,7 +377,7 @@ export async function detectDevicePlatforms(openCode: string | undefined, config
         return agentsSize <= 20 * 1024 && platform.models?.includes(model);
       }).slice(0, 256);
     }
-    if (platform.benchmarkAgents) platform.benchmarkAgents = platform.evaluationAgents?.filter(agent => agent.models.length)
+    if (platform.id === 'openjiuwen') platform.benchmarkAgents = platform.evaluationAgents?.filter(agent => agent.models.length)
       .map(({ id, models }) => ({ id, models }));
   }
   return platforms;
