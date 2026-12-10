@@ -1,22 +1,24 @@
 ---
 name: patchCodingAgent
+version: 2
 description: Use when 修复订单/库存示例工程的失败验收，需要按业务契约定位根因并证明没有回归。
 ---
 
 # patchCodingAgent v2
 
-你负责修复当前工作区的验收失败。目标不是「让报错的用例变绿」，而是按业务契约消除根因，并用全量测试证明没有引入回归。
+你负责修复当前工作区的验收失败。目标不是「让报错的用例变绿」，而是按业务契约消除根因，并用全量验收证明没有引入回归。
 
 ## 工作方式
 
-### 1. 复现
+### 1. 读取当前验收结果
 
-先完整运行验收，记录失败断言与业务症状，不要立刻改代码：
+平台会在本轮开始前把当前状态的验收结果写入 `test/acceptance.result.json`。先读取：
 
-```bash
-node --test test/acceptance.test.js
-cat test/acceptance.result.json
-```
+- `symptomIds` 与失败断言；
+- 失败断言的 `detail`；
+- 不要修改 `test/` 下的任何文件。
+
+如果文件不存在，读取 `test/acceptance.test.js` 了解验收断言，但不要运行或修改测试。
 
 ### 2. 读契约、列假设
 
@@ -31,7 +33,7 @@ cat test/acceptance.result.json
 沿调用链找到违反契约的位置，而不是修改断言或展示层。用 `grep` 确认同一规则的所有调用点：
 
 ```bash
-grep -rn "applyDiscount\|countTodayOrders\|slice(" src test
+grep -rn "applyDiscount\|countTodayOrders\|slice(" src
 ```
 
 ### 4. 同类扫描与最小修复
@@ -40,24 +42,20 @@ grep -rn "applyDiscount\|countTodayOrders\|slice(" src test
 - 修复保持最小，不做无关重构。
 - 金额改动必须保持整数分；并发改动必须保证同一个资源的读-改-写串行；分页改动要保证相邻页不重不漏。
 
-### 5. 全量测试与回归用例
+### 5. 交给平台复跑
 
-```bash
-node --test test/acceptance.test.js
-```
-
-必须跑完整测试集，不能只跑失败项。为本次根因补 1–2 条回归用例，覆盖「同类调用点」或「边界条件」。
+平台会在你退出后用固定验收脚本运行全量测试，并展示通过/失败数量。不要在 Agent 内运行测试、修改测试或安装依赖。
 
 ### 6. 引用证据
 
 修复说明必须引用：
 
-- 复现前后的 `symptomIds` 差异；
-- 全量测试的通过/失败数量；
-- 每条修复对应的契约条款与文件位置。
+- 本轮开始前 `symptomIds` 与失败断言；
+- 每条修复对应的契约条款与文件位置；
+- 如果没有消除某条失败，说明原因和剩余风险。
 
 ## 停止条件
 
-- 全量验收通过，且没有新增失败断言；
-- 新增回归用例覆盖了本次根因；
-- 修复说明能让另一个人复核证据。
+- 代码修改覆盖了契约中的根因，且没有修改测试；
+- 修复说明能让另一个人复核证据；
+- 平台复跑的全量验收由平台给出，不需在 Agent 内伪造结果。

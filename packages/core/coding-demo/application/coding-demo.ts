@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
@@ -8,11 +8,11 @@ import type { TraceTagService } from '../../observation/interfaces/trace-service
 import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
 import { codingDemoCapability } from '../../foundation/device-protocol/coding-demo';
 import type { CodingDemoService, DemoAction, DemoView } from '../interfaces/coding-demo-service';
+import type { CodingDemoDeviceRuns } from '../interfaces/internal/coding-demo-device-runs';
 import type { CodingDemoRecords } from '../interfaces/internal/coding-demo-records';
 import { DEMO_RUN_STEPS, DEMO_SCENARIO, DEMO_SKILL_NAME,
   type DemoReadiness, type DemoRunStep, type DemoRunView, type DemoSessionView, type DemoStep } from '../interfaces/types';
 import { buildComparison } from './comparison';
-import type { CodingDemoDeviceRuns } from './device-runs';
 import { createInitialState, DemoStateError, stepStatus, transition, type DemoEvent } from './state-machine';
 
 type Dependencies = {
@@ -148,6 +148,9 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
       if (stepStatus(current.state, 'diagnose').status !== 'running') return current;
       return applyEvent(current, 'diagnose', { type: 'fail', errorCode: code });
     }));
+    if (session.state.diagnosisExecutionId && session.state.diagnosisExecutionId !== execution) {
+      return fail('DEMO_DIAGNOSIS_SUBMIT_FAILED');
+    }
     const key = session.state.diagnosisAttemptKey;
     if (key) {
       try {
@@ -331,10 +334,12 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
         // settle() has already re-submitted a persisted intent; a retry while it is running is a no-op.
         if (stepStatus(session.state, step).status === 'running') return view(context, session);
         const force = stepStatus(session.state, step).status === 'failed';
-        const attemptKey = 'coding-demo-' + id + '-' + freshId('run');
+        const executionKey = createHash('sha256').update(execution).digest('hex').slice(0, 16);
+        const attemptKey = 'coding-demo-' + id + '-' + executionKey + '-' + freshId('run');
         session = await update(current => {
           const next = applyEvent(current, step, { type: 'run' });
-          return { ...next, state: { ...next.state, diagnosisAttemptKey: attemptKey, diagnosisForce: force } };
+          return { ...next, state: { ...next.state, diagnosisAttemptKey: attemptKey, diagnosisForce: force,
+            diagnosisExecutionId: execution } };
         });
         return view(context, await settle(context, session));
       }

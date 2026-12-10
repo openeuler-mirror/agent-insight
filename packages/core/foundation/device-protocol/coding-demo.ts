@@ -4,7 +4,7 @@ export const codingDemoCapability = { type: 'coding-demo.run', version: '1' } as
 export const codingDemoSkill = 'patchCodingAgent';
 
 export const codingDemoFiles = [
-  'package.json', 'src/inventory.js', 'src/money.js', 'src/orders.js', 'src/pagination.js',
+  'README.md', 'package.json', 'src/inventory.js', 'src/money.js', 'src/orders.js', 'src/pagination.js',
   'src/stats.js', 'src/store.js', 'test/acceptance.test.js', 'test/support/harness.js',
 ] as const;
 const fileKeys = new Set<string>(codingDemoFiles);

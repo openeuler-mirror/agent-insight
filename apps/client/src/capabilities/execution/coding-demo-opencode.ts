@@ -3,11 +3,19 @@ import { randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { encodeOpenCodeRun, type OpenCodeRun } from '../../../../../extensions/observation/agent-runtimes/opencode/otlp';
+import { readOpenCodeSkillEvidence } from '../../../../../extensions/observation/agent-runtimes/opencode/skill-evidence';
 
 const run = promisify(execFile);
 type Message = OpenCodeRun['interactions'][number];
 type Part = NonNullable<Message['parts']>[number];
 type Event = { type: string; sessionID?: string; timestamp?: number; part?: Part & { messageID?: string; tokens?: Message['usage'] } };
+type ToolState = NonNullable<Part['state']> & { content?: unknown };
+
+function toolOutput(state: ToolState): string {
+  const content = state.content ?? state.output;
+  if (Array.isArray(content)) return content.filter(item => item?.type === 'text').map(item => String(item.text ?? '')).join('\n');
+  return typeof content === 'string' ? content : '';
+}
 
 export async function runCodingDemoOpenCode(input: {
   binary: string; cwd: string; configPath?: string; model?: string; prompt: string; traceId: string; signal?: AbortSignal;
@@ -41,6 +49,14 @@ export async function runCodingDemoOpenCode(input: {
     const time = event.timestamp ?? Date.now();
     const message = messages.get(messageID) ?? { role: 'assistant', messageID, agent: 'build',
       providerID, modelID: model.join('/') || undefined, timeInfo: { created: time }, parts: [] };
+    if (event.type === 'tool_use' && part.tool === 'skill' && part.state?.status === 'completed') {
+      const state = part.state as ToolState;
+      const metadata = state.metadata as { metadata?: unknown; name?: unknown; directory?: unknown; truncated?: unknown } | undefined;
+      const evidence = await readOpenCodeSkillEvidence(
+        (state.input as { id?: unknown } | undefined)?.id, toolOutput(state),
+        (metadata?.metadata ?? metadata) as { name?: unknown; directory?: unknown; truncated?: unknown } | undefined);
+      if (evidence) state.skillEvidence = evidence;
+    }
     if (event.type === 'tool_use' || event.type === 'text') message.parts?.push(part);
     if (event.type === 'text' && part.text) message.content = (message.content || '') + part.text;
     if (event.type === 'step_finish' && part.tokens) message.usage = part.tokens;

@@ -145,11 +145,26 @@ test('creating a session requires an online client that advertises the demo capa
   assert.equal(created.session?.clientId, 'device_1');
 });
 
+test('binds a new diagnosis attempt to the current round1 execution', async () => {
+  const current = session('diagnose');
+  current.state.steps.diagnose = { status: 'idle' };
+  current.runs = [run('round1', { executionId: 'execution-2', traceId: 'b'.repeat(32), status: 'succeeded' })];
+  const h = harness(current);
+  await h.service.apply(context, 'demo_1', { type: 'run', step: 'diagnose' });
+  assert.equal(h.submitCalls.length, 1);
+  assert.equal(h.submitCalls[0][1], 'execution-2');
+  const request = h.submitCalls[0][2] as { key: string; force: boolean };
+  assert.match(request.key, /^coding-demo-demo_1-[a-f0-9]{16}-run_[a-f0-9]{24}$/);
+  assert.equal(request.force, false);
+  assert.equal(h.stored().state.diagnosisExecutionId, 'execution-2');
+});
+
 test('resumes a diagnosis submission persisted before an interruption', async () => {
   const current = session('diagnose');
   current.state.steps.diagnose = { status: 'running' };
   current.state.diagnosisAttemptKey = 'coding-demo-demo_1-recovery';
   current.state.diagnosisForce = true;
+  current.state.diagnosisExecutionId = 'execution-1';
   current.runs = [run('round1', { executionId: 'execution-1', status: 'succeeded' })];
   const h = harness(current);
   await h.service.refresh(context, 'demo_1');

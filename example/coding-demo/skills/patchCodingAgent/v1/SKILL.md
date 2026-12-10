@@ -1,5 +1,6 @@
 ---
 name: patchCodingAgent
+version: 1
 description: Use when 订单/库存示例工程的验收失败，需要快速把报错的那一条修好。
 ---
 

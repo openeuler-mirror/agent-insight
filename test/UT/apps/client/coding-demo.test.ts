@@ -3,8 +3,8 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { CodingDemoSandboxUnavailable, codingDemoAcceptanceArgs,
-  createCodingDemoHandler } from '../../../../apps/client/src/handlers/coding-demo';
+import { CodingDemoSandboxUnavailable, codingDemoAcceptanceArgs, codingDemoHostSandbox,
+  createCodingDemoHandler, hostSandboxAvailable } from '../../../../apps/client/src/handlers/coding-demo';
 import { codingDemoCapability, codingDemoFiles } from '../../../../packages/core/foundation/device-protocol/coding-demo';
 
 test('Coding Demo runs the real baseline harness and rejects unexpected workspace paths', async () => {
@@ -19,12 +19,35 @@ test('Coding Demo runs the real baseline harness and rejects unexpected workspac
     payload: { projectId: 'demo-project', id: 'test-input', revision: '1', digest: 'sha256:' + '1'.repeat(64), sizeBytes: 1 },
     input: { sessionId, runId, step: 'baseline', traceId: '2'.repeat(32), files },
   };
-  const result = await handler.execute(command) as { outcome: string; acceptance?: { failedCount: number; symptomIds: string[] } };
+  const result = await handler.execute(command) as { outcome: string; acceptance?: { failedCount: number; symptomIds: string[] };
+    error?: { code: string } };
+  if (!hostSandboxAvailable()) {
+    assert.equal(result.outcome, 'failed');
+    assert.equal(result.error?.code, 'DEVICE_DEMO_SANDBOX_UNAVAILABLE');
+    return;
+  }
   assert.equal(result.outcome, 'processed');
   assert.equal(result.acceptance?.failedCount, 4);
   assert.equal(result.acceptance?.symptomIds.length, 4);
   const invalid = await handler.execute({ ...command, input: { ...command.input, files: { ...files, '../outside': 'invalid' } } }) as { outcome: string };
   assert.equal(invalid.outcome, 'failed');
+});
+
+test('host sandbox selects a platform encoder or refuses to run', () => {
+  if (process.platform === 'darwin') {
+    assert.equal(hostSandboxAvailable(), true);
+    const sandbox = codingDemoHostSandbox('/tmp/verify', process.execPath, ['--test', 'x']);
+    assert.equal(sandbox.command, '/usr/bin/sandbox-exec');
+    assert.match(sandbox.args[1], /\(deny network\*\)/);
+  } else if (process.platform === 'linux') {
+    if (hostSandboxAvailable()) {
+      assert.equal(codingDemoHostSandbox('/tmp/verify', process.execPath, ['--test']).command, 'bwrap');
+    } else {
+      assert.throws(() => codingDemoHostSandbox('/tmp/verify', process.execPath, ['--test']), CodingDemoSandboxUnavailable);
+    }
+  } else {
+    assert.throws(() => codingDemoHostSandbox('/tmp/verify', process.execPath, ['--test']), CodingDemoSandboxUnavailable);
+  }
 });
 
 test('acceptance sandbox supports Node 22.13 and refuses to run without isolation', () => {
@@ -45,10 +68,25 @@ test('acceptance sandbox supports Node 22.13 and refuses to run without isolatio
 });
 
 test('the OpenCode v2 process receives the isolated directory, no legacy flags, and EOF on stdin',
-  { skip: process.platform === 'win32' }, async () => {
+  { skip: process.platform === 'win32' }, async t => {
   const { runCodingDemoOpenCode } = await import('../../../../apps/client/src/capabilities/execution/coding-demo-opencode');
-  const { writeFile } = await import('node:fs/promises');
+  const { writeFile, rm } = await import('node:fs/promises');
   const root = await mkdtemp(join(tmpdir(), 'opencode-command-'));
+  const skillDirectory = await mkdtemp(join(tmpdir(), 'opencode-skill-'));
+  t.after(async () => {
+    await Promise.all([rm(root, { recursive: true, force: true }), rm(skillDirectory, { recursive: true, force: true })]);
+    delete process.env.CODING_DEMO_SKILL_DIR;
+    delete process.env.CODING_DEMO_SKILL_OUTPUT;
+  });
+  const body = '# patchCodingAgent v1\n\nFixture body.';
+  await writeFile(join(skillDirectory, 'SKILL.md'),
+    `---\nname: patchCodingAgent\nversion: 1\ndescription: fixture\n---\n\n${body}\n`);
+  const output = `<skill_content name="patchCodingAgent">\n# Skill: patchCodingAgent\n\n${body}\n\n`
+    + `Base directory for this skill: ${skillDirectory}\n`
+    + 'Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.\n'
+    + 'Note: file list is sampled.\n\n<skill_files>\n</skill_files>\n</skill_content>';
+  process.env.CODING_DEMO_SKILL_DIR = skillDirectory;
+  process.env.CODING_DEMO_SKILL_OUTPUT = output;
   const binary = join(root, 'opencode');
   await writeFile(binary, `#!${process.execPath}
   const args = process.argv.slice(2);
@@ -58,11 +96,25 @@ test('the OpenCode v2 process receives the isolated directory, no legacy flags, 
   const session = args[args.indexOf('--session') + 1];
   process.stdin.resume();
   process.stdin.on('end', () => {
+    if (process.env.CODING_DEMO_SKILL_DIR) {
+      console.log(JSON.stringify({type:'tool_use',sessionID:session,timestamp: Date.now(),part:{
+        type:'tool',tool:'skill',callID:'call-skill',messageID:'demo-message',
+        state:{status:'completed',input:{id:'patchCodingAgent'},output:process.env.CODING_DEMO_SKILL_OUTPUT,
+          metadata:{name:'patchCodingAgent',directory:process.env.CODING_DEMO_SKILL_DIR,truncated:false},
+          time:{start:Date.now()-10,end:Date.now()}}}}));
+    }
     console.log(JSON.stringify({type:'text',sessionID:session,timestamp: Date.now(),part:{type:'text',messageID:'demo-message',text:'Repaired'}}));
   });
   `, { mode: 0o700 });
   const result = await runCodingDemoOpenCode({ binary, cwd: root, prompt: 'repair', traceId: '3'.repeat(32), signal: AbortSignal.timeout(5000) });
   const spans = result.resourceSpans.flatMap(resource => resource.scopeSpans.flatMap(scope => scope.spans));
   assert.ok(spans.every(span => span.traceId === '3'.repeat(32)));
-  assert.equal(spans.filter(span => !span.parentSpanId).length, 1);
+  const rootSpan = spans.find(span => !span.parentSpanId);
+  assert.ok(rootSpan);
+  const attributes = Object.fromEntries(rootSpan.attributes.map(attribute => [attribute.key,
+    'stringValue' in attribute.value ? attribute.value.stringValue :
+      'intValue' in attribute.value ? attribute.value.intValue : undefined]));
+  assert.equal(attributes['skill.name'], 'patchCodingAgent');
+  assert.equal(attributes['skill.version'], '1');
+  assert.match(String(attributes['agent_insight.skill.content_sha256']), /^[a-f0-9]{64}$/);
 });

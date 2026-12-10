@@ -85,6 +85,44 @@ test('rerunning an earlier step invalidates later progress but keeps skipped ste
   assert.equal(stepStatus(rerun.state, 'compare').status, 'idle');
 });
 
+test('rerunning an earlier step clears stale diagnosis and optimization binding', () => {
+  const state: DemoState = {
+    schemaVersion: 1, currentStep: 'compare',
+    diagnosisRunId: 'old-report', diagnosisAttemptKey: 'old-key', diagnosisForce: true,
+    diagnosisExecutionId: 'execution-1', optimizedSkillVersion: 2, optimizePublishedVersion: 2,
+    steps: {
+      baseline: { status: 'done' }, round1: { status: 'done' }, diagnose: { status: 'done' },
+      optimize: { status: 'done' }, round2: { status: 'done' }, compare: { status: 'awaiting_confirmation' },
+    },
+  };
+  const rerun = transition(state, 'round1', { type: 'run' }).state;
+  assert.equal(rerun.diagnosisRunId, undefined);
+  assert.equal(rerun.diagnosisAttemptKey, undefined);
+  assert.equal(rerun.diagnosisForce, undefined);
+  assert.equal(rerun.diagnosisExecutionId, undefined);
+  assert.equal(rerun.optimizedSkillVersion, undefined);
+  assert.equal(rerun.optimizePublishedVersion, undefined);
+  assert.equal(stepStatus(rerun, 'diagnose').status, 'idle');
+  assert.equal(stepStatus(rerun, 'optimize').status, 'idle');
+});
+
+test('rerunning round2 keeps the diagnosis and published Skill', () => {
+  const state: DemoState = {
+    schemaVersion: 1, currentStep: 'compare', diagnosisRunId: 'current-report',
+    diagnosisAttemptKey: 'current-key', diagnosisExecutionId: 'execution-1',
+    optimizedSkillVersion: 2, optimizePublishedVersion: 2,
+    steps: {
+      baseline: { status: 'done' }, round1: { status: 'done' }, diagnose: { status: 'done' },
+      optimize: { status: 'done' }, round2: { status: 'done' }, compare: { status: 'awaiting_confirmation' },
+    },
+  };
+  const rerun = transition(state, 'round2', { type: 'run' }).state;
+  assert.equal(rerun.diagnosisRunId, 'current-report');
+  assert.equal(rerun.diagnosisAttemptKey, 'current-key');
+  assert.equal(rerun.diagnosisExecutionId, 'execution-1');
+  assert.equal(rerun.optimizedSkillVersion, 2);
+});
+
 test('failure records the error code and a failed run may be retried', () => {
   const running = advance(createInitialState(), 'access', { type: 'run' });
   const failed = advance(running, 'access', { type: 'fail', errorCode: 'DEMO_READINESS_FAILED' });

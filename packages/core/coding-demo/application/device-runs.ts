@@ -8,6 +8,7 @@ import type { DeviceSocketRequest, DeviceSocketState } from '../../foundation/de
 import { codingDemoInput, codingDemoAcceptance, codingDemoCapability, type CodingDemoInput } from '../../foundation/device-protocol/coding-demo';
 import type { ArtifactStore } from '../../foundation/storage/interfaces/artifacts/store';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
+import type { DemoFiles, DemoRunReceipt } from '../interfaces/internal/coding-demo-device-runs';
 import type { DemoAcceptance, DemoRunView } from '../interfaces/types';
 
 const limit = 2 * 1024 * 1024;
@@ -56,7 +57,7 @@ export function createCodingDemoDeviceRuns(
   }
 
   async function enqueue(context: WorkspaceContext, sessionId: string, clientId: string, run: DemoRunView,
-    files: CodingDemoInput['files'], skill?: string) {
+    files: DemoFiles, skill?: string) {
     const traceId = createHash('sha256').update(JSON.stringify([context.projectId, context.workspaceId, run.id])).digest('hex').slice(0, 32);
     const input = parseInput({ sessionId, runId: run.id, step: run.step, traceId, files, ...(skill && { skill }) });
     const payload = await put(context, input);
@@ -68,7 +69,7 @@ export function createCodingDemoDeviceRuns(
   return {
     enqueue,
     async ensure(context: WorkspaceContext, sessionId: string, clientId: string, run: DemoRunView,
-      files: CodingDemoInput['files'], skill?: string) {
+      files: DemoFiles, skill?: string) {
       try {
         await status(context, clientId, run.commandId ?? run.id);
         return;
@@ -79,7 +80,7 @@ export function createCodingDemoDeviceRuns(
       }
       await enqueue(context, sessionId, clientId, run, files, skill);
     },
-    async result(context: WorkspaceContext, device: string, id: string) {
+    async result(context: WorkspaceContext, device: string, id: string): Promise<DemoRunReceipt> {
       try {
         const receipt = await status(context, device, id);
         if (receipt.state === 'processed') {
@@ -89,7 +90,9 @@ export function createCodingDemoDeviceRuns(
           if (!acceptance.success) throw invalid();
           return { state: 'processed' as const, acceptance: acceptance.data, traceId: value.traceId };
         }
-        return { state: receipt.state, ...(receipt.state === 'failed' && { errorCode: receipt.error.code }) };
+        return receipt.state === 'failed'
+          ? { state: 'failed', errorCode: receipt.error.code }
+          : { state: receipt.state };
       } catch (error) {
         if (error instanceof ApplicationError && error.definition.code === 'DEVICE_COMMAND_NOT_FOUND') return { state: 'missing' as const };
         throw error;
@@ -147,4 +150,3 @@ export function createCodingDemoDeviceRuns(
     },
   };
 }
-export type CodingDemoDeviceRuns = ReturnType<typeof createCodingDemoDeviceRuns>;

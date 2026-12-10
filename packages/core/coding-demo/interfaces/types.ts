@@ -57,6 +57,7 @@ export interface DemoState {
   diagnosisRunId?: string;
   diagnosisAttemptKey?: string;
   diagnosisForce?: boolean;
+  diagnosisExecutionId?: string;
   skillWorkbenchSessionId?: string;
   optimizationRecordId?: string;
 }

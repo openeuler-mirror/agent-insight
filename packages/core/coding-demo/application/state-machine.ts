@@ -94,6 +94,18 @@ function advance(state: DemoState, from: DemoStep): boolean {
   return false;
 }
 
+function clearDiagnosis(state: DemoState): void {
+  state.diagnosisRunId = undefined;
+  state.diagnosisAttemptKey = undefined;
+  state.diagnosisForce = undefined;
+  state.diagnosisExecutionId = undefined;
+}
+
+function clearOptimization(state: DemoState): void {
+  state.optimizedSkillVersion = undefined;
+  state.optimizePublishedVersion = undefined;
+}
+
 function invalidateAfter(state: DemoState, step: DemoStep): void {
   const from = stepIndex(step);
   for (const later of DEMO_STEPS.slice(from + 1)) {
@@ -121,6 +133,9 @@ export function transition(state: DemoState, step: DemoStep, event: DemoEvent): 
       throw new DemoStateError('DEMO_STEP_OUT_OF_ORDER', '前置步骤尚未完成');
     }
     if (targetIndex < currentIndex) invalidateAfter(next, step);
+    // Re-running or invalidating diagnose/optimize must not keep the previous report or Skill.
+    if (targetIndex <= stepIndex('diagnose')) clearDiagnosis(next);
+    if (targetIndex <= stepIndex('optimize')) clearOptimization(next);
     next.currentStep = step;
     next.steps[step] = { ...current, status: 'running', startedAt: new Date().toISOString(), completedAt: undefined, errorCode: undefined, errorMessage: undefined, invalidatedBy: undefined };
     return { state: next, sessionCompleted: false };
@@ -235,6 +250,7 @@ export function parseState(raw: string | null | undefined): DemoState {
       ...(typeof parsed.diagnosisRunId === 'string' ? { diagnosisRunId: parsed.diagnosisRunId } : {}),
       ...(typeof parsed.diagnosisAttemptKey === 'string' ? { diagnosisAttemptKey: parsed.diagnosisAttemptKey } : {}),
       ...(typeof parsed.diagnosisForce === 'boolean' ? { diagnosisForce: parsed.diagnosisForce } : {}),
+      ...(typeof parsed.diagnosisExecutionId === 'string' ? { diagnosisExecutionId: parsed.diagnosisExecutionId } : {}),
       ...(typeof parsed.skillWorkbenchSessionId === 'string' ? { skillWorkbenchSessionId: parsed.skillWorkbenchSessionId } : {}),
       ...(typeof parsed.optimizationRecordId === 'string' ? { optimizationRecordId: parsed.optimizationRecordId } : {}),
     };

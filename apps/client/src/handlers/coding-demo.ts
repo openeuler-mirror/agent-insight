@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -50,6 +51,51 @@ export class CodingDemoSandboxUnavailable extends Error {
   }
 }
 
+export function hostSandboxAvailable(): boolean {
+  if (process.platform === 'darwin') return existsSync('/usr/bin/sandbox-exec');
+  if (process.platform === 'linux') return spawnSync('bwrap', ['--version'], { stdio: 'ignore' }).status === 0;
+  return false;
+}
+
+const profilePath = (value: string) => value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+
+export function codingDemoHostSandbox(verification: string, node: string, nodeArgs: readonly string[]): {
+  command: string; args: string[];
+} {
+  if (process.platform === 'darwin') {
+    if (!existsSync('/usr/bin/sandbox-exec')) throw new CodingDemoSandboxUnavailable();
+    const profile = [
+      '(version 1)',
+      '(deny default)',
+      '(allow process*)',
+      // Node's permission model enforces the read allow-list; sandbox-exec only needs
+      // to allow the runtime libraries, deny network and confine writes.
+      '(allow file-read*)',
+      `(allow file-write* (subpath "${profilePath(verification)}"))`,
+      '(allow sysctl-read)',
+      '(allow mach-lookup)',
+      '(allow ipc-posix*)',
+      '(deny network*)',
+    ].join('\n');
+    return { command: '/usr/bin/sandbox-exec', args: ['-p', profile, node, ...nodeArgs] };
+  }
+  if (process.platform === 'linux') {
+    if (!hostSandboxAvailable()) throw new CodingDemoSandboxUnavailable();
+    const nodeDir = dirname(node);
+    const covered = ['/usr', '/bin', '/lib', '/lib64', '/etc'].some(prefix =>
+      nodeDir === prefix || nodeDir.startsWith(prefix + '/'));
+    const libs = ['/lib', '/lib64'].filter(path => existsSync(path))
+      .flatMap(path => ['--ro-bind', path, path]);
+    return { command: 'bwrap', args: [
+      '--unshare-all', '--die-with-parent', '--new-session', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
+      '--ro-bind', '/usr', '/usr', '--ro-bind', '/bin', '/bin', '--ro-bind', '/etc', '/etc', ...libs,
+      ...(covered ? [] : ['--ro-bind', nodeDir, nodeDir]),
+      '--bind', verification, verification, '--chdir', verification, '--', node, ...nodeArgs,
+    ] };
+  }
+  throw new CodingDemoSandboxUnavailable();
+}
+
 export function codingDemoAcceptanceArgs(verification: string, flags: ReadonlySet<string>,
   version = process.versions.node): string[] {
   const permission = flags.has('--permission') ? '--permission'
@@ -81,7 +127,8 @@ async function acceptance(root: string, files: CodingDemoInput['files'], source:
     env.TEMP = verification;
     env.TMP = verification;
     const args = codingDemoAcceptanceArgs(verification, process.allowedNodeEnvironmentFlags);
-    await runNode(process.execPath, args, {
+    const sandbox = codingDemoHostSandbox(verification, process.execPath, args);
+    await runNode(sandbox.command, sandbox.args, {
       cwd: verification, timeout: 120_000, signal, env,
     });
   } catch (error) {
@@ -122,11 +169,17 @@ export function createCodingDemoHandler(options: { stateDirectory: string; binar
         await writeFiles(workspace, files);
         let trace: unknown;
         if (input.skill) {
+          // The agent cannot run bash, so give it the incoming acceptance result as read-only feedback.
+          const initialSource = await sourceSnapshot(workspace, input);
+          const initialAcceptance = await acceptance(root, input.files, initialSource, signal);
+          await writeFile(join(workspace, 'test', 'acceptance.result.json'), JSON.stringify(initialAcceptance, null, 2));
           await writeFiles(workspace, { ['.agents/skills/' + codingDemoSkill + '/SKILL.md']: input.skill });
           trace = await runCodingDemoOpenCode({
             binary: options.binary, cwd: workspace, model: options.model, configPath: options.configPath,
             traceId: input.traceId, signal,
-            prompt: 'Load the patchCodingAgent skill with the skill tool and follow its instructions to repair the sample order service. Use the tests as acceptance criteria. Do not change tests or install dependencies.',
+            prompt: 'Load the patchCodingAgent skill with the skill tool and follow its instructions to repair the sample order service. '
+              + 'Read README.md and test/acceptance.result.json first. The platform will run the full acceptance after you finish. '
+              + 'Do not run tests, change tests, or install dependencies.',
           });
         }
         const source = await sourceSnapshot(workspace, input);
