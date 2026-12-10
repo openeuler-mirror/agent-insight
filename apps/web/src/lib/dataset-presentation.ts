@@ -1,6 +1,7 @@
 import type { DatasetDraft, DatasetVersion } from './api/evaluation';
 import type { FaultMode } from './api/benchmark';
 import { createUiError } from '../i18n/client-message';
+import { requestUuid } from './client/request-uuid';
 
 export type DatasetCase = DatasetVersion['cases'][number];
 export type DatasetField = DatasetVersion['fields'][number];
@@ -62,7 +63,7 @@ const outputKeys = ['expected_output', 'expectedOutput', 'reference_output', 'ou
 const traceKeys = ['trajectory', 'trace', 'agent_trace', '轨迹'];
 
 export function newDatasetCase(): DatasetCase {
-  return { id: crypto.randomUUID(), input: '', expectedOutput: '', evaluationFocus: '', trajectory: '', tags: [], values: {} };
+  return { id: requestUuid(), input: '', expectedOutput: '', evaluationFocus: '', trajectory: '', tags: [], values: {} };
 }
 
 function valueText(value: unknown): string {

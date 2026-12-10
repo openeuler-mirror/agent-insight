@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Pool } from 'pg';
+import { resolve } from 'node:path';
+import { assertSchemaHistory, readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
 import { createPostgresWireRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/postgresql/session';
 
 test('PostgreSQL transaction startup checks the schema and takes the write guard in one round trip', async t => {
@@ -43,4 +45,18 @@ test('PostgreSQL transaction startup checks the schema and takes the write guard
   } finally {
     await runner.close();
   }
+});
+
+
+test('published transactional migrations retain their filename and checksum during diagnosis upgrades', () => {
+  const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/opengauss/upgrades'));
+  const published = plan.find(migration => migration.version.startsWith('030-'))!;
+  assert.equal(published.version, '030-agent-debug-native.sql');
+  assert.equal(published.checksum, '1f654064b31125198647f22ad8f1e3e6b95a2a0243e4b8b55f45468496443e08');
+  const history = plan.slice(0, plan.indexOf(published) + 1).map(({ version, checksum }) => ({ version, checksum }));
+  assert.doesNotThrow(() => assertSchemaHistory(history, plan));
+  assert.throws(() => assertSchemaHistory(history, plan.map(migration => migration === published
+    ? { ...migration, version: '030-renamed.sql' } : migration)), /migration history/);
+  assert.throws(() => assertSchemaHistory(history, plan.map(migration => migration === published
+    ? { ...migration, checksum: 'changed' } : migration)), /migration history/);
 });

@@ -4,6 +4,12 @@ import type { ReadSession } from '../../foundation/storage/interfaces/transactio
 import { traceRevision } from '../application/trace-revision';
 import type { TraceSummaryMask } from '../interfaces/internal/trace-summary-projection';
 
+export const traceSummaryProjectionPrefix = '2:';
+
+export function traceSummaryRevision(rawRevision: string) {
+  return createHash('sha256').update(traceSummaryProjectionPrefix + rawRevision).digest('hex');
+}
+
 type Scope = { projectId: string; traceIds: readonly string[]; pendingReceipt?: string };
 type Receipt = { trace_id: string; receipt_id: string; principal_id: string };
 
@@ -39,7 +45,7 @@ export function summaryVersions(receipts: readonly { trace_id: string; receipt_i
     else byDeletion.set(trace_id, [span_id]);
   }
   return [...byTrace].map(([trace_id, ids]) => ({
-    trace_id, summary_revision: traceRevision(ids, byDeletion.get(trace_id) ?? []),
+    trace_id, summary_revision: traceSummaryRevision(traceRevision(ids, byDeletion.get(trace_id) ?? [])),
   }));
 }
 

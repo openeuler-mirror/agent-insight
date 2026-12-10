@@ -27,6 +27,7 @@ export interface TraceDetail {
   rootSpanId?: string;
   revision: string;
   status: 'running' | 'success' | 'failed' | 'interrupted' | 'timed_out';
+  displayUserSpan?: ObservationSpan;
   indexing?: boolean;
   spans: ObservationSpan[];
   spanCount?: number;

@@ -1,6 +1,4 @@
 import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
-import { buildOfflineModelReply } from '../../foundation/task-model/application/offline-model';
-import type { CaptureModelService } from '../interfaces/capture-model-service';
 import { observationError } from '../validation/observation-errors';
 import { createSkillSyncManifest } from '../application/skill-sync-manifest';
 import type { OpenCodeSkillSync } from '../interfaces/collector-integration-service';
@@ -28,15 +26,6 @@ export function createOpenCodeSkillSync(catalog: Pick<SkillCatalogService, 'list
       }
       synchronized.set(key, Uint8Array.from(archive));
       return { success: true, skillId, version };
-    },
-  };
-}
-
-export function createCaptureModelMock(): CaptureModelService {
-  return {
-    async forward(context, path, input) {
-      context.signal?.throwIfAborted();
-      return buildOfflineModelReply(path, input);
     },
   };
 }

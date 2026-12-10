@@ -270,6 +270,7 @@ export interface BenchmarkCaseResult {
   canDelete?: boolean;
   canRetryEvaluation?: boolean;
   trialStarted?: boolean;
+  scoringStartedAt?: number;
   cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
   traceStatus?: 'missing_key' | 'missing_atif' | 'missing_trace' | 'conversion_failed' | 'upload_failed' | 'awaiting_jiuwen' | 'queued';

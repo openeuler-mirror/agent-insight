@@ -107,6 +107,7 @@ test('reads legacy Benchmark pages and indexed Token counts without loading all 
     const rootId = '1'.repeat(16);
     const modelId = '2'.repeat(16);
     const toolId = '3'.repeat(16);
+    const prompt = 'Inspect the first user request';
     const makeSpan = (spanId: string, name: string, parentSpanId: string | undefined, startTimeUnixNano: string, kind: string,
       fields: ObservationSpan['attributes']): ObservationSpan => ({
       traceId, spanId, name, parentSpanId, startTimeUnixNano, endTimeUnixNano: '20000000',
@@ -116,10 +117,10 @@ test('reads legacy Benchmark pages and indexed Token counts without loading all 
     });
     const saved = [
       makeSpan(rootId, framework, undefined, '0', 'agent', framework === 'opencode'
-        ? { 'atif.schema_version': 'ATIF-v1.7', 'agent.name': 'build', 'llm.token_count.total': '17' } : {}),
+        ? { 'atif.schema_version': 'ATIF-v1.7', 'agent.name': 'build', 'llm.token_count.total': '17', 'input.value': prompt } : {}),
       makeSpan(modelId, 'fixture/model', rootId, '12000000', 'llm', framework === 'opencode'
-        ? { 'llm.token_count.prompt': '12', 'llm.token_count.completion': '5' }
-        : { 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }),
+        ? { 'llm.token_count.prompt': '12', 'llm.token_count.completion': '5', 'gen_ai.prompt': 'A different model input' }
+        : { 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5', 'gen_ai.prompt': prompt }),
       makeSpan(toolId, 'read', modelId, '17000000', 'tool', { 'tool.name': 'read' }),
     ];
     const all = [...saved, ...Array.from({ length: 4997 }, (_, index) =>
@@ -136,7 +137,7 @@ test('reads legacy Benchmark pages and indexed Token counts without loading all 
         assert.equal(operation, 'observation.span-page');
         assert.equal(input.traceId, traceId);
         const start = input.after ? all.findIndex(span => span.spanId === input.after.id) + 1 : 0;
-        return { spans: all.slice(start, start + input.limit + 1),
+        return { spans: all.slice(start, start + input.limit + 1), benchmarkUserPrompt: prompt,
           anchors: start > 0 ? [saved[0]] : [], count: all.length, root: rootId, tokens: 5014 };
       },
     } as Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>;
@@ -152,8 +153,17 @@ test('reads legacy Benchmark pages and indexed Token counts without loading all 
     assert.equal(page30.spans.length, 30);
     assert.equal(page30.summaryTokens, 5014);
     assert.equal(fullReads, 1, 'only the explicit full-detail request reads all spans');
-    assert.deepEqual(detail.spans.map(span => [span.spanId, span.parentSpanId]), saved.map(span => [span.spanId, span.parentSpanId]));
-    assert.deepEqual(detail.spans.map(span => span.attributes['gen_ai.operation.name']), ['invoke_agent', 'chat', 'execute_tool']);
+    const original = detail.spans;
+    assert.equal(original.length, detail.spanCount);
+    assert.deepEqual(original.map(span => [span.spanId, span.parentSpanId]), saved.map(span => [span.spanId, span.parentSpanId]));
+    assert.deepEqual(original.map(span => span.attributes['gen_ai.operation.name']), ['invoke_agent', 'chat', 'execute_tool']);
+    const user = detail.displayUserSpan;
+    assert.ok(user);
+    assert.equal(user.attributes.content, prompt);
+    assert.equal(user.parentSpanId, rootId);
+    assert.deepEqual(first.displayUserSpan, user);
+    assert.deepEqual(page30.displayUserSpan, user);
+    assert.equal(second.displayUserSpan, undefined);
     assert.equal(second.spans.find(span => span.spanId === modelId)?.attributes['gen_ai.usage.input_tokens'], '12');
     assert.equal(last.spans.find(span => span.spanId === toolId)?.attributes['gen_ai.tool.name'], 'read');
     assert.ok(saved.every(span => span.attributes['gen_ai.operation.name'] === undefined), 'historical rows remain unchanged');
@@ -469,4 +479,26 @@ test('AcTrail native OTLP preserves framework, model usage and tool evidence acr
   assert.equal(spans[5].attributes.output, '"fixture contents"');
   assert.equal(spans[5].parentSpanId, tool);
   assert.equal(spans[0].attributes['service.name'], 'existing-monitor-profile');
+});
+
+test('projects Jiuwen delegation to the reported child subject and leaves main iterations in the same execution', () => {
+  const main = { 'openjiuwen.execution.subject.id': 'main', 'openjiuwen.execution.subject.kind': 'main_agent' };
+  const root: ObservationSpan = { traceId: 'b'.repeat(32), spanId: '1'.repeat(16), name: 'Jiuwen root', startTimeUnixNano: '1000000',
+    attributes: { ...main, 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.trace.root': true } };
+  const iteration = { ...root, spanId: '2'.repeat(16), parentSpanId: root.spanId, name: 'task_iteration.1',
+    attributes: { ...main, 'gen_ai.operation.name': 'invoke_agent', 'deepagent.task.iteration': '1' } };
+  const delegate = { ...root, spanId: '3'.repeat(16), parentSpanId: root.spanId, name: 'execute_tool subagent_spawn',
+    attributes: { ...main, 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'subagent_spawn',
+      'gen_ai.tool.call.result': '{"success":true,"data":{"subagent_id":"worker-session"}}' } };
+  const child = { ...root, spanId: '4'.repeat(16), parentSpanId: root.spanId, name: 'worker',
+    attributes: { 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'subagent',
+      'openjiuwen.execution.subject.id': 'worker', 'openjiuwen.execution.subject.session_id': 'worker-session',
+      'openjiuwen.execution.subject.parent_id': 'main', 'openjiuwen.execution.subject.display_name': 'Arithmetic Checker' } };
+  const trace = testTrace([root, iteration, delegate, child]);
+  assert.equal(indexedExecutions(trace).length, 2);
+  const graph = buildNativeCollaboration(trace, 0, 50);
+  assert.deepEqual(graph.nodes.map(node => node.spanId), [root.spanId, child.spanId]);
+  assert.equal(graph.automaticEvents.length, 1);
+  assert.equal(graph.automaticEvents[0].fromAnchor.spanId, delegate.spanId);
+  assert.equal(graph.automaticEvents[0].toSessionId, child.spanId);
 });

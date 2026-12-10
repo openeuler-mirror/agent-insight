@@ -83,6 +83,7 @@ export interface ObservationTraceSummary extends TraceSummary {
 
 export interface ObservationTraceDetail extends ObservationTraceSummary, TraceDetail {
   readonly spans: readonly ObservationSpan[];
+  readonly displayUserSpan?: ObservationSpan;
   readonly indexing?: boolean;
   readonly sourceKind?: string;
 }

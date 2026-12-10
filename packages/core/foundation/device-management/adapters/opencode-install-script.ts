@@ -26,7 +26,20 @@ const settings = previous.split(/\\r?\\n/).filter(line =>
 settings.push('AGENT_INSIGHT_PLATFORM_URL=' + ${JSON.stringify(origin)}, 'AGENT_INSIGHT_API_KEY=' + ${JSON.stringify(apiKey)});
 save(envFile, settings.join('\\n').trimStart() + '\\n', 0o600);
 save(path.join(plugins, 'opencode-collector.js'), Buffer.from(${JSON.stringify(collector.toString('base64'))}, 'base64'), 0o644);
+const pluginDirectories = process.env.OPENCODE_CONFIG_DIR ? [plugins] : [plugins, path.join(home, '.opencode', 'plugins')];
+for (const directory of new Set(pluginDirectories)) {
+  const legacy = path.join(directory, 'Witty-Skill-Insight.ts');
+  let previousCollector;
+  try { previousCollector = fs.readFileSync(legacy, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+  if (!previousCollector.includes('agent-insight.trace') || !previousCollector.includes('opencode_uploader_client.js')) continue;
+  const backup = fs.mkdtempSync(path.join(path.dirname(directory), '.agent-insight-legacy-'));
+  const archived = path.join(backup, path.basename(legacy));
+  fs.renameSync(legacy, archived);
+  process.stdout.write('Archived the legacy Agent Insight collector to ' + archived + '.\\n');
+}
 process.stdout.write('Agent Insight collector installed. Restart OpenCode to start reporting.\\n');
+process.stdout.write('If you use the OpenCode v2 background service, run "opencode service restart" after active tasks finish.\\n');
 `;
   const windows = platform === 'windows';
   const script = windows

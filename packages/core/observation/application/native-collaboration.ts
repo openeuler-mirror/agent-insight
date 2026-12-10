@@ -1,9 +1,10 @@
+import { isJiuwenInternalAgentSpan } from '../adapters/jiuwen-otlp';
 import type { CollaborationEvent, CollaborationNode, CollaborationPage } from '../interfaces/observation-relationships-service';
 import type { ObservationSpan, ObservationTraceDetail } from '../interfaces/trace-service';
 import type { RelatedLogTrace } from '../interfaces/internal/native-collaboration';
 
 type Data = Record<string, unknown>;
-type NativeCall = { name: string; targets: Set<string>; failed: boolean; span: ObservationSpan; index: number };
+type NativeCall = { name: string; targets: Set<string>; jiuwenSpawn: boolean; failed: boolean; span: ObservationSpan; index: number };
 const agentOperations = new Set(['invoke_agent', 'create_agent', 'execute_agent']);
 const nativeTools = new Set(['agent', 'task', 'spawn_agent', 'subagent', 'subagent_fork', 'sessions_spawn', 'delegate_task']);
 const failedStates = new Set(['error', 'failed', 'cancelled']);
@@ -66,14 +67,19 @@ function readCalls(span: ObservationSpan, openCode: boolean): NativeCall[] {
     const fn = record(item.function);
     const state = record(item.state);
     const name = text(item.tool, fn.name, item.name);
-    if (!name || !nativeTools.has(name.toLowerCase())) continue;
+    if (!name) continue;
+    const jiuwenSpawn = name === 'subagent_spawn' && Boolean(text(span.attributes['openjiuwen.execution.subject.id']));
+    if (!jiuwenSpawn && !nativeTools.has(name.toLowerCase())) continue;
     const result = state.output ?? item.output ?? item.result;
-    const targets = [
+    const confirmation = jiuwenSpawn ? record(decoded(result)) : undefined;
+    if (confirmation && confirmation.success !== true) continue;
+    const child = record(confirmation?.data);
+    const targets = jiuwenSpawn ? [text(child.subagent_id, child.sub_session_id)].flatMap(id => id ?? []) : [
       ...targetIds(result), ...targetIds(state.input ?? fn.arguments ?? item.arguments), ...targetIds(state.metadata),
       ...(openCode ? openCodeTargets(result) : []),
     ];
     const key = text(item.id, item.callID) ?? String(index);
-    const call = calls.get(key) ?? { name, targets: new Set<string>(), failed: false, span, index };
+    const call = calls.get(key) ?? { name, targets: new Set<string>(), jiuwenSpawn, failed: false, span, index };
     for (const target of targets) call.targets.add(target);
     call.failed ||= failedStates.has(text(state.status, item.state) ?? '');
     calls.set(key, call);
@@ -86,9 +92,9 @@ export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: 
   const spans = new Map(trace.spans.map(span => [span.spanId, span]));
   const root = spans.get(trace.rootSpanId ?? '') ?? trace.spans.find(span => !span.parentSpanId);
   const agents = new Map(trace.spans.filter(span =>
-    span === root || typeof span.attributes.executionId === 'string' ||
-    agentOperations.has(text(span.attributes['gen_ai.operation.name']) ?? '') ||
-    text(span.attributes['openinference.span.kind'])?.toUpperCase() === 'AGENT',
+    span === root || (!isJiuwenInternalAgentSpan(span) && (typeof span.attributes.executionId === 'string' ||
+      agentOperations.has(text(span.attributes['gen_ai.operation.name']) ?? '') ||
+      text(span.attributes['openinference.span.kind'])?.toUpperCase() === 'AGENT')),
   ).map(span => [span.spanId, span]));
   const llamaInstances = new Map<string, ObservationSpan>();
   for (const span of agents.values()) {
@@ -108,10 +114,11 @@ export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: 
   const aliases = new Map<string, string | null>();
   for (const span of agents.values()) {
     const { spanId, attributes } = agentNode(span);
-    nodes.set(spanId, { sessionId: spanId, name: text(attributes.subagentName, attributes.agentName, attributes['gen_ai.agent.name'],
+    nodes.set(spanId, { sessionId: spanId, name: text(attributes.subagentName, span === root ? undefined : attributes['openjiuwen.execution.subject.display_name'], attributes.agentName, attributes['gen_ai.agent.name'],
       attributes['pi.subagent.name'], attributes['hermes.agent.name'], attributes['agent.name']) ?? span.name,
       traceResolution: 'resolved', traceId: trace.traceId, spanId });
-    for (const alias of [attributes['hermes.session_id'], attributes.taskId, attributes.agentSessionId, attributes.executionId, attributes.subagentSessionId, attributes['gen_ai.conversation.id']]) {
+    for (const alias of [attributes['hermes.session_id'], attributes.taskId, attributes.agentSessionId, attributes.executionId, attributes.subagentSessionId, attributes['gen_ai.conversation.id'],
+      attributes['openjiuwen.execution.subject.session_id']]) {
       if (typeof alias !== 'string' || !alias) continue;
       aliases.set(alias, !aliases.has(alias) || aliases.get(alias) === spanId ? spanId : null);
     }
@@ -156,7 +163,14 @@ export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: 
     for (const item of readCalls(span, openCode)) {
       const [target] = item.targets;
       if (item.failed || item.targets.size !== 1 || !target) continue;
-      const to = aliases.get(target) ?? 'session:' + target;
+      const resolved = aliases.get(target);
+      if (item.jiuwenSpawn) {
+        const child = resolved ? agents.get(resolved)?.attributes : undefined;
+        const caller = attributes?.['openjiuwen.execution.subject.id'];
+        if (!caller || child?.['openjiuwen.execution.subject.kind'] !== 'subagent' ||
+            child['openjiuwen.execution.subject.parent_id'] !== caller) continue;
+      }
+      const to = resolved ?? 'session:' + target;
       if (from === to || toolEdges.get(from)?.has(to)) continue;
       if (!nodes.has(to)) nodes.set(to, { sessionId: to, name: target, traceResolution: 'unresolved' });
       toolEdges.set(from, (toolEdges.get(from) ?? new Set()).add(to));

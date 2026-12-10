@@ -12,10 +12,9 @@ import { ApplicationError } from '../../../packages/core/foundation/common/error
 import type { DevicePlatformReport } from '../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
 import { createHarborJobRunner } from '../src/capabilities/execution/harbor-job';
-import { createHarborPreparationCheck } from '../src/capabilities/execution/harbor-preparation';
 import { harborJobScript } from '../src/capabilities/execution/harbor-assets';
+import { createHarborPreparation } from '../src/capabilities/execution/harbor-preparation';
 import { detectHarborRuntime } from '../src/capabilities/execution/harbor-runtime';
-import { prepareHarborEnterprise } from '../src/capabilities/execution/harbor-enterprise';
 import { detectDevicePlatforms, resolveOpenCodeAgent } from '../src/capabilities/execution/device-platforms';
 import { findExecutable } from '../src/capabilities/execution/environment-probe';
 import { startDeviceControl } from '../src/bootstrap/device-control';
@@ -128,10 +127,8 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   if (!capabilities.length && !process.env.DEVICE_RAS_CONFIG_DIRECTORY && !platforms.length) throw new Error('DEVICE_CLIENT_CAPABILITY_REQUIRED');
   const spool = await openDeviceCommandSpool(directory, scope);
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), config.token, config.projectId, capabilities);
-  const checkHarbor = script && prepare && harbor ? createHarborPreparationCheck({
-    script, openCode: binary, model, prepare, prepareEnterprise: prepareHarborEnterprise,
-  }) : undefined;
-  if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor, checkHarbor || undefined));
+  const checkHarbor = script && prepare && harbor ? createHarborPreparation({ script, prepare, openCode: binary, openCodeModel: model }) : undefined;
+  if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor, checkHarbor));
   const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : undefined;
   const startControl = async (signal: AbortSignal) => {
     control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,

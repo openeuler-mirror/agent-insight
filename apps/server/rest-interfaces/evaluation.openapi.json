@@ -1645,6 +1645,16 @@
                   "score_only"
                 ]
               },
+              "sourceAgent": {
+                "type": "object",
+                "description": "手动选取已有 Trace 时固定的 Agent 范围，追加用例继续使用该范围。不能与监听或模型对比一起使用。",
+                "required": ["agentName"],
+                "properties": {
+                  "agentName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "agentHarness": { "type": "string", "maxLength": 128 },
+                  "traceAgentName": { "type": "string", "maxLength": 128 }
+                }
+              },
               "watch": {
                 "type": "object",
                 "description": "选择一个 Agent，可从零条 Trace 启动。仅监听当前调用者的新完成主 Trace。不能与评测集或模型对比一起使用。",

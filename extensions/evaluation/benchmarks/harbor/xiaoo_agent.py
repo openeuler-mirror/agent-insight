@@ -165,11 +165,11 @@ def stage_xiaoo_profile(local, directory, config_path, instruction="", model_con
             server["args"] = [stage_argument(arg, parent) for arg in server["args"]]
 
     hooker = config.setdefault("hooker", {})
-    collector_ids = set()
     adjacent = Path(__file__).resolve().parent / "xiaoo-trace-collector"
     collector = adjacent if adjacent.is_dir() else Path(__file__).resolve().parents[2] / "scripts/xiaoo-trace-collector"
-    for name, _, _ in json.loads((collector / "hooks.json").read_text()):
-        collector_ids.add(name)
+    collector_ids = {name for name, _, _ in json.loads((collector / "hooks.json").read_text())}
+    # The device installer registers the same events for direct OTLP upload.
+    replaced_hooks = collector_ids | {"agent_" + name for name in collector_ids}
 
     staged_plugins, user_hook_ids = [], []
     packages, home_links, runtimes = {}, {}, {}
@@ -178,7 +178,7 @@ def stage_xiaoo_profile(local, directory, config_path, instruction="", model_con
         manifest = Path(os.path.abspath(config_path.parent / Path(plugin).expanduser()))
         plugin_path = manifest.resolve(strict=True)
         entries = json.loads(plugin_path.read_text())
-        user_hooks = [entry for entry in entries if entry["id"] not in collector_ids]
+        user_hooks = [entry for entry in entries if entry["id"] not in replaced_hooks]
         if not user_hooks:
             continue
         root, alias = hook_package(manifest)
@@ -211,8 +211,8 @@ def stage_xiaoo_profile(local, directory, config_path, instruction="", model_con
         (directory / name).write_text(json.dumps(user_hooks, ensure_ascii=False))
         staged_plugins.append(f"{PROFILE_MOUNT}/{name}")
     hooker["plugins"] = staged_plugins
-    hooker["disabled"] = [item for item in hooker.get("disabled", []) if item not in collector_ids]
-    hooker["enabled"] = [item for item in hooker.get("enabled", []) if item not in collector_ids]
+    hooker["disabled"] = [item for item in hooker.get("disabled", []) if item not in replaced_hooks]
+    hooker["enabled"] = [item for item in hooker.get("enabled", []) if item not in replaced_hooks]
     if reliability:
         manifest = Path(__file__).resolve().parent / "reliability/xiaoo/plugin.json"
         bridge_ids = {hook["id"] for hook in json.loads(manifest.read_text())}

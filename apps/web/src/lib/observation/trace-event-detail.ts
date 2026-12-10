@@ -1,6 +1,6 @@
 import type { ObservationSpan } from '../api/observation';
 import { evaluationPublicText } from '../evaluation-public-text';
-import { indexTraceSpans, spanText, traceDescendants, traceDurationMs, traceSpanKind, traceSpanName, traceSpanPayload,
+import { indexTraceSpans, spanText, traceChildAgent, traceDescendants, traceDurationMs, traceSpanKind, traceSpanName, traceSpanPayload,
   traceTimelineRange, traceUsage } from './trace-detail';
 
 function record(value: unknown): Readonly<Record<string, unknown>> {
@@ -45,6 +45,10 @@ export function traceEventDetail(span: ObservationSpan) {
   const status = eventStatus(fields);
   const error = fields['tool.error'] ?? fields.toolError ?? fields.error;
   const reason = spanText(fields['exception.message'], fields['error.message'], fields['tool.error.message'], fields.errorMessage, error, record(error).message);
+  const nativeDispatch = kind === 'task' && fields['gen_ai.tool.name'] === 'subagent_spawn' &&
+    spanText(fields['openjiuwen.execution.subject.id']);
+  const nativeResult = nativeDispatch ? record(structured(fields['gen_ai.tool.call.result'])) : undefined;
+  const nativeTarget = nativeResult?.success === true ? record(nativeResult.data) : undefined;
   return {
     kind,
     status,
@@ -57,7 +61,8 @@ export function traceEventDetail(span: ObservationSpan) {
       fields.trace_output ?? interaction.trace_output ?? payload.output,
     message: kind === 'message' ? messageText(structured(payload.content ?? payload.input)) : undefined,
     callId: tool ? spanText(fields['gen_ai.tool.call.id'], fields.toolCallId, fields['qoder.tool.use_id']) : undefined,
-    childSessionId: kind === 'task' ? spanText(fields['agent.insight.tool.child.session.id'], fields['qoder.spawned_subagent.session_id']) : undefined,
+    childSessionId: kind === 'task' ? spanText(fields['agent.insight.tool.child.session.id'], fields['qoder.spawned_subagent.session_id'],
+      nativeTarget?.subagent_id, nativeTarget?.sub_session_id) : undefined,
   };
 }
 
@@ -67,19 +72,24 @@ export function traceEventTitle(span: ObservationSpan, event = traceEventDetail(
 }
 
 function childSessionId(span: ObservationSpan) {
-  return spanText(span.attributes.subagentSessionId, span.attributes['qoder.subagent.session_id']);
+  return spanText(span.attributes.subagentSessionId, span.attributes['qoder.subagent.session_id'],
+    span.attributes['openjiuwen.execution.subject.session_id']);
 }
 
 export function traceSpawnedChild(index: ReturnType<typeof indexTraceSpans>, task: ObservationSpan) {
   if (traceSpanKind(task) !== 'task') return;
   const childId = traceEventDetail(task).childSessionId;
+  const caller = task.attributes['gen_ai.tool.name'] === 'subagent_spawn'
+    ? spanText(task.attributes['openjiuwen.execution.subject.id']) : undefined;
+  const delegatesTo = (span: ObservationSpan) => !caller ||
+    (traceChildAgent(index, span.spanId) && span.attributes['openjiuwen.execution.subject.parent_id'] === caller);
   const direct = (index.children.get(task.spanId) ?? []).map(id => index.byId.get(id)!)
-    .filter(item => item.kind === 'agent');
+    .filter(item => traceChildAgent(index, item.span.spanId) && delegatesTo(item.span));
   const directMatch = childId ? direct.find(item => childSessionId(item.span) === childId) : direct[0];
   const related = childId && !directMatch ? index.items.filter(item =>
-    item.kind === 'agent' && childSessionId(item.span) === childId) : [];
+    item.kind === 'agent' && childSessionId(item.span) === childId && delegatesTo(item.span)) : [];
   const child = directMatch ?? (related.length === 1 ? related[0] : undefined);
-  if (!child) return;
+  if (!child || !traceChildAgent(index, child.span.spanId)) return;
 
   const descendants = traceDescendants(index, child.span.spanId);
   const nested = new Set<string>();

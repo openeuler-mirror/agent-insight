@@ -50,19 +50,47 @@ export OBS_LOG_DIRECTORY="$logs"
 export OBS_PORT="$api_port"
 export AGENT_INSIGHT_API_URL="http://127.0.0.1:$api_port"
 export PLATFORM_LOCAL_ACCOUNT_ORIGIN=${public_origin:-http://127.0.0.1:$web_port}
-export PLATFORM_INSTALL_ARTIFACT_DIRECTORY=$(path_at_deployment "${install_artifacts:-$data/client-installers}")
+
+api_pid=''
+web_pid=''
+temporary_release=''
+stop() {
+  for pid in "$web_pid" "$api_pid"; do
+    [[ -z "$pid" ]] || kill "$pid" 2>/dev/null || true
+  done
+  wait || true
+  if [[ -n "$temporary_release" ]]; then
+    rm -rf -- "$temporary_release"
+  fi
+}
+trap stop EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ -n "$install_artifacts" ]]; then
+  export PLATFORM_INSTALL_ARTIFACT_DIRECTORY=$(path_at_deployment "$install_artifacts")
+elif [[ -e "$repo/.git" ]] &&
+     revision=$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null) &&
+     source_changes=$(git -C "$repo" status --porcelain -- deploy/collectors apps/client extensions packages package.json package-lock.json) &&
+     [[ -z "$source_changes" ]]; then
+  export PLATFORM_INSTALL_ARTIFACT_DIRECTORY="$data/client-installers/$revision"
+else
+  temporary_release=$(mktemp -d "$data/.client-installers-XXXXXXXX")
+  export PLATFORM_INSTALL_ARTIFACT_DIRECTORY="$temporary_release/release"
+fi
 
 cd -- "$repo"
 npm ci --replace-registry-host=always --no-audit --no-fund
 npm --prefix apps/web ci --replace-registry-host=always --no-audit --no-fund
-if [[ ! -d "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY" ]]; then
+if [[ ! -f "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY/manifest.json" ]]; then
   if ! python3 -c 'import tomllib, pip' >/dev/null 2>&1; then
     printf 'Install Python 3.11 or later with pip to build client installers, or point PLATFORM_INSTALL_ARTIFACT_DIRECTORY to a release.\n' >&2
     exit 1
   fi
-  node --env-file="$env_file" deploy/collectors/build-client-install.mjs "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY"
-elif [[ -z "$install_artifacts" ]]; then
-  node deploy/collectors/build-device-client.mjs "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY"
+  if ! node --env-file="$env_file" deploy/collectors/build-client-install.mjs "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY" &&
+     [[ ! -f "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY/manifest.json" ]]; then
+    exit 1
+  fi
 fi
 (
   cd apps/web
@@ -73,17 +101,6 @@ if ! node --env-file="$env_file" --import tsx apps/server/src/bootstrap/migrate-
   exit 1
 fi
 
-api_pid=''
-web_pid=''
-stop() {
-  for pid in "$web_pid" "$api_pid"; do
-    [[ -z "$pid" ]] || kill "$pid" 2>/dev/null || true
-  done
-  wait || true
-}
-trap stop EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 node --env-file="$env_file" --import tsx apps/server/src/bootstrap/http.ts >>"$logs/server.log" 2>&1 &
 api_pid=$!
 node - "$AGENT_INSIGHT_API_URL/ready" "$api_pid" <<'JS'

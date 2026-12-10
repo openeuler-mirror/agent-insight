@@ -5,7 +5,7 @@ const channel = 'agent_insight_work';
 const queues = [
   'trace-index', 'trace-deletion', 'trace-visibility', 'ordinary-experiment', 'device-execution', 'skill-optimization',
   'evaluation-task', 'experiment-retry', 'dataset-generation', 'configuration-parse', 'recorded-batch',
-  'benchmark', 'trajectory', 'workbench', 'workbench-repair', 'agent-debug', 'case-diagnosis', 'debug-workbench',
+  'benchmark', 'trajectory', 'workbench', 'workbench-repair', 'diagnosis', 'trace-diagnosis', 'case-diagnosis', 'debug-workbench',
 ] as const;
 export type WorkQueue = typeof queues[number];
 export const workChannel = channel;

@@ -171,6 +171,7 @@ export interface BenchmarkCaseResult {
   canRetryEvaluation?: boolean;
   reliability?: { condition: string; class: string | null; repeat: number; evidence: ReliabilityEvidence | null } | null;
   trialStarted?: boolean;
+  scoringStartedAt?: number;
   cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
   traceStatus?: import('../../foundation/device-protocol/benchmark-execution').HarborTraceFailure | 'awaiting_jiuwen' | 'queued';

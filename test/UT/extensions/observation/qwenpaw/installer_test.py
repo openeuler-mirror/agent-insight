@@ -33,9 +33,13 @@ sys.modules["qwenpaw.runtime.hooks"] = hooks_module
 phases = ModuleType("qwenpaw.runtime.phases")
 phases.Phase = SimpleNamespace(PRE_EXECUTE="before", FINALLY="finally")
 sys.modules["qwenpaw.runtime.phases"] = phases
+legacy_package = ModuleType("qwenpaw_insight")
+legacy_package.__path__ = []
+sys.modules["qwenpaw_insight"] = legacy_package
 entry = importlib.util.spec_from_file_location("qwenpaw_fixture_plugin", sys.argv[1])
 backend = importlib.util.module_from_spec(entry)
 entry.loader.exec_module(backend)
+assert sys.modules["qwenpaw_insight"] is legacy_package
 registered = []
 api = SimpleNamespace(config={},
     register_startup_hook=lambda name, callback, priority: callback(),

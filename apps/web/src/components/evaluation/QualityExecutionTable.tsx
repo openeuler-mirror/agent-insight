@@ -63,7 +63,7 @@ function ScoreRow({ execution, agent }: { execution: QualityExecution; agent: st
   const tool = errors === 0 ? 'success' : errors <= 1 ? 'warning' : 'error';
   const cost = latency === null ? 'pending' : latency < 60_000 ? 'success' : latency < 120_000 ? 'warning' : 'error';
   const security = securityHit === undefined ? 'pending' : securityHit ? 'error' : 'success';
-  const href = id ? '/fault?' + new URLSearchParams({ executionId: id }) : undefined;
+  const href = id ? '/diagnosis?' + new URLSearchParams({ executionId: id }) : undefined;
   const cell = 'px-3.5 py-3 align-middle';
 
   return <tr className={'border-b border-border last:border-b-0 ' + (href ? 'cursor-pointer hover:bg-background-secondary' : '')}

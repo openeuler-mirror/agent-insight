@@ -335,7 +335,7 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     assert.equal(overview.composite.p2, null);
     assert.deepEqual(await response(first, reportPath, 200)
       .then(result => [result.problemCounts.errorEvents, result.problems[0].exampleExecutionId]), [4, evidence.records[0].id]);
-    const diagnosticPath = '/diagnosis/executions/' + encodeURIComponent(overview.problems[0].exampleExecutionId) + '/agent-debug';
+    const diagnosticPath = '/diagnosis/executions/' + encodeURIComponent(overview.problems[0].exampleExecutionId) + '/trace-diagnosis';
     const submitted = await response(first, diagnosticPath, 202,
       { method: 'POST', key: 'diagnose-top-quality-cluster', body: { force: false } });
     const completed = await waitFor(() => response(second, diagnosticPath, 200), value => value.row?.status === 'done');

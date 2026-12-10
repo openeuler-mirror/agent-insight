@@ -6,7 +6,7 @@ import type { ArtifactStore } from '../../foundation/storage';
 import { harborAdapterAgent, harborTaskSnapshot, type HarborBenchmark } from '../interfaces/harbor-benchmark';
 import { benchmarkError } from '../validation/benchmark-input';
 import { settledBenchmarkCase } from './benchmark';
-import { staleBenchmarkAttempt } from './benchmark-native-callbacks';
+import { recordHarborScoringStart, staleBenchmarkAttempt } from './benchmark-native-callbacks';
 import { harborExecutionExpires,
   type BenchmarkCaseLocator, type HarborJob, type NativeBenchmarkCase, type NativeBenchmarkExperiment, type NativeBenchmarkRecords,
 } from '../interfaces/internal/benchmark-native-records';
@@ -153,10 +153,14 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       if (input.completedTrials > received) {
         throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'The reported progress exceeds the received Harbor Trial results.');
       }
+      const expected = new Set(job.runIds);
+      const scoring = new Map(Object.entries(input.scoringStartedAtByRunId ?? {}));
+      if ([...scoring.keys()].some(id => !expected.has(id))) {
+        throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'The reported Trial does not belong to this Harbor Job.');
+      }
       const progress = job.progress ??= { startedAt: current, completedTrials: 0 };
       progress.completedTrials = Math.max(progress.completedTrials, input.completedTrials);
       if (input.startedRunIds) {
-        const expected = new Set(job.runIds);
         const started = new Set(input.startedRunIds);
         if (input.startedRunIds.length !== started.size || input.startedRunIds.some(id => !expected.has(id))) {
           throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'The reported Trial does not belong to this Harbor Job.');
@@ -172,9 +176,18 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
           const timing = row.result.timing;
           const latest = timing?.stageStartedAt ?? current;
           const reported = input.startedAtByRunId?.[runId];
-          const startedAt = Math.min(latest, Math.max(delivery.acknowledgedAt, reported ?? timing?.startedAt ?? current));
+          const startedAt = Math.min(latest, row.result.scoringStartedAt ?? latest,
+            Math.max(delivery.acknowledgedAt, reported ?? timing?.startedAt ?? current));
           if (timing) timing.startedAt = startedAt;
           else row.result.timing = { startedAt, stageStartedAt: startedAt };
+        }
+      }
+      if (scoring.size) {
+        for (const row of rows) {
+          const reported = scoring.get(row.result.execution.runId);
+          if (reported === undefined || row.harborAnchorId !== locator.id || row.superseded || row.result.runStatus === 'cancelled' ||
+              (!row.executionReceipt && row.result.runStatus !== 'running_agent')) continue;
+          recordHarborScoringStart(row, reported, current);
         }
       }
       extend(rows, anchor, current, anchor.executionDeadline!);

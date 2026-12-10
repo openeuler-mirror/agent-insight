@@ -1,0 +1,18 @@
+{
+  "command_not_found": "命令不存在",
+  "harness_reject": "提交被框架拒绝",
+  "masked_failure": "掩盖的失败",
+  "status_or_error": "报错或失败状态",
+  "timeout_killed": "超时被杀",
+  "completion_claim": "完成声明",
+  "claim_after_failure": "失败后声称",
+  "claim_without_recent_verification": "声明后无验证",
+  "missing_expected_output": "工具无输出",
+  "repeated_command": "连续重复同一命令",
+  "repeated_persistent_failure": "同一持久错误后原样重试",
+  "stale_verification": "产物修改后沿用旧验证",
+  "verification_target_mismatch": "验收对象路径不一致",
+  "cluster": "失败集群",
+  "infrastructure_hint": "基础设施异常",
+  "recovered": "失败后已恢复"
+}

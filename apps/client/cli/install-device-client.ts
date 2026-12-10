@@ -227,12 +227,19 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
   const path = process.env.PATH ?? '/usr/bin:/bin';
   const opencodeBinary = await findOpenCode(path, prior?.opencodeBinary);
   const opencodeConfig = process.env.DEVICE_OPENCODE_CONFIG || prior?.opencodeConfig;
+  const xiaooConfig = process.env.XIAOO_CONFIG || prior?.xiaooConfig;
+  const jiuwenEnterpriseConfig = process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG || prior?.jiuwenEnterpriseConfig;
   const startId = randomUUID();
   const settings: InstalledService = {
     version: 1, agentVersion: __AGENT_INSIGHT_DEVICE_VERSION__, workingDirectory, path, startId,
     stateDirectory: directory, readyFile: join(directory, 'ready-' + startId + '.json'), opencodeBinary,
     opencodeConfig: opencodeConfig ? resolve(opencodeConfig) : undefined,
     opencodeModel: options['opencode-model'] ?? process.env.DEVICE_OPENCODE_MODEL ?? prior?.opencodeModel,
+    insightHome: resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight')),
+    xdgConfigHome: resolve(process.env.XDG_CONFIG_HOME || join(homedir(), '.config')),
+    xiaooConfig: xiaooConfig ? resolve(xiaooConfig) : undefined,
+    jiuwenEnterpriseConfig: jiuwenEnterpriseConfig ? resolve(jiuwenEnterpriseConfig) : undefined,
+    jiuwenWsUrl: process.env.AGENT_INSIGHT_JIUWEN_WS_URL || prior?.jiuwenWsUrl,
   };
   if (!isInstalledService(settings)) throw new InstallError('Invalid local device service configuration.');
   const response = await download(new URL(releasePath, origin), { headers: bearer(identity.captureKey) },
@@ -241,7 +248,7 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
   await writeAtomicFile(configuration, JSON.stringify(settings) + '\n');
   await startManagedDeviceService(platform, scope, [process.execPath, worker, configuration], directory);
   await waitForDevice(settings, identity.clientId);
-  if (!opencodeBinary) process.stdout.write('OpenCode was not found. The device is online for monitoring only.\n');
+  if (!opencodeBinary) process.stdout.write('OpenCode was not found on this device.\n');
   process.stdout.write('Device connected to Agent Insight: ' + identity.clientId + '\n');
 }
 

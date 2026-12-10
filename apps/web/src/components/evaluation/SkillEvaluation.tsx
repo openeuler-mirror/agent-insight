@@ -240,7 +240,7 @@ export function SkillEvaluation({ projectId }: { projectId: string }) {
           <SkillEvaluationOverview key={JSON.stringify([skill.name, selectedVersion])} projectId={projectId} skill={skill.name}
             version={selectedVersion} onStatic={() => selectScope(skill.name, selectedVersion, true)} />
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" asChild><Link href={'/diagnosis-runs/debug?' + new URLSearchParams({
+            <Button variant="outline" size="sm" asChild><Link href={'/diagnosis/debug?' + new URLSearchParams({
               skill: skill.name, version: String(selectedVersion),
             })}>{t('evaluation.skillEvaluation.debugThisVersion')}</Link></Button>
             <Button variant="outline" size="sm" asChild><Link href="/skill-eval/batch">{t('evaluation.skillEvaluation.batchEvaluation')}</Link></Button>

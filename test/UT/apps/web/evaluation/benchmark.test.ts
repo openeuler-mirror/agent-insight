@@ -7,7 +7,7 @@ import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
 import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
 import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds, reliabilityClassConditions, reliabilityConditionLabel, reliabilitySlots } from '../../../../../apps/web/src/lib/harbor-reliability';
-import { harborCaseCanRerun, harborCaseScores, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
+import { harborCaseCanRerun, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
 const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: 'platform', agent: 'agent',
@@ -157,6 +157,34 @@ test('uses scoped report, Case and artifact requests and presents official and s
   assert.equal(harborCaseCanRerun(item, 'completed'), true);
   assert.equal(harborCaseCanRerun(item, 'running'), false);
   assert.equal(harborCaseCanRerun({ ...item, execution: { ...item.execution, submissionSource: 'imported' } }, 'completed'), false);
+  assert.deepEqual([undefined, false, true].map(started => harborCaseWaitingForStart('running_agent', started)), [true, true, false]);
+  assert.equal(harborCaseWaitingForStart('evaluated'), false);
+  const running = { ...item, runStatus: 'running_agent' as const, trialStarted: true };
+  const legacy = harborCaseProgress(running);
+  assert.equal(legacy.label, 'evaluation.harborReport.trialRunning');
+  assert.equal(harborCaseProgress({ ...running, trialStarted: false }).label, 'evaluation.harborReport.trialWaiting');
+  assert.equal(legacy.scoring, false);
+  assert.equal(legacy.steps.find(step => step.stage === 'trial')?.state, 'running');
+  assert.equal(legacy.steps.some(step => step.stage === 'score'), false);
+  const activeScoring = { ...running, scoringStartedAt: 1200 };
+  assert.equal(harborCaseProgress(activeScoring).label, 'evaluation.harborReport.scoring');
+  assert.deepEqual(harborCaseProgress(activeScoring).steps.slice(2, 5), [
+    { stage: 'trial', state: 'completed' }, { stage: 'score', state: 'running' }, { stage: 'upload', state: 'pending' },
+  ]);
+  assert.equal(harborCaseProgress({ ...activeScoring, trialStarted: false }).waiting, false);
+  for (const [runStatus, expected] of [['submitted', 'completed'], ['evaluated', 'completed'],
+    ['execution_failed', 'failed'], ['cancelled', 'cancelled']] as const) {
+    const progress = harborCaseProgress({ ...activeScoring, runStatus });
+    assert.equal(progress.scoring, false);
+    assert.equal(progress.steps.find(step => step.stage === 'score')?.state, expected);
+  }
+  for (const [locale, waiting, running] of [['zh', '等待执行', 'Agent 执行中'], ['en', 'Waiting to run', 'Agent running']] as const) {
+    const t = createTranslator(locale);
+    assert.equal(t('evaluation.harborReport.trialWaiting'), waiting);
+    assert.equal(t('evaluation.harborReport.trialRunning'), running);
+  }
+  assert.equal(createTranslator('zh')('evaluation.harborReport.scoring'), '评分中');
+  assert.equal(createTranslator('en')('evaluation.harborReport.scoring'), 'Scoring');
   assert.deepEqual(harborProgressSteps('evaluation_failed', false),
     ['completed', 'completed', 'completed', 'completed', 'completed', 'failed', 'unreached']);
   assert.deepEqual(harborProgressSteps('cancelled', false, 'running_agent'),

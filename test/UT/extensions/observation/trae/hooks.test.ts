@@ -57,13 +57,21 @@ test('Trae setup preserves custom hooks and updates its own registrations idempo
   const config = join(home, '.trae-cn', 'hooks.json');
   mkdirSync(join(home, '.trae-cn'));
   const custom = { type: 'command', command: 'echo custom' };
-  writeFileSync(config, JSON.stringify({ version: 1, customOption: true, hooks: { PreToolUse: [{ matcher: 'Read', hooks: [custom] }] } }));
+  const previousHome = join(home, 'previous Agent Insight');
+  const oldDefault = { type: 'command', command: `bash "${join(home, '.agent-insight/trae-hooks/scripts/pre-tool-use.sh')}"` };
+  const oldCustom = { type: 'command', command: `bash "${join(previousHome, 'trae-hooks/scripts/prompt-submit.sh')}"` };
+  writeFileSync(join(home, '.trae-cn', 'agent-insight-trae-directory.json'), JSON.stringify({ directory: previousHome }));
+  writeFileSync(config, JSON.stringify({ version: 1, customOption: true, hooks: {
+    PreToolUse: [{ matcher: 'Read', hooks: [custom, oldDefault] }], UserPromptSubmit: [{ hooks: [oldCustom] }],
+  } }));
   for (let i = 0; i < 2; i++) execFileSync('bash', [join(collector, 'setup.sh')], { env, stdio: 'pipe', timeout: 5000 });
   const saved = JSON.parse(readFileSync(config, 'utf8'));
   assert.equal(saved.customOption, true);
   assert.deepEqual(saved.hooks.PreToolUse[0], { matcher: 'Read', hooks: [custom] });
   assert.equal(saved.hooks.PreToolUse.length, 2);
   assert.match(saved.hooks.PreToolUse[1].hooks[0].command, /pre-tool-use\.sh/);
+  assert.equal(saved.hooks.UserPromptSubmit.length, 1);
+  assert.match(saved.hooks.UserPromptSubmit[0].hooks[0].command, /prompt-submit\.sh/);
   assert.ok(readFileSync(join(insight, 'trae-hooks', 'lib', 'capture.py'), 'utf8').length);
 });
 

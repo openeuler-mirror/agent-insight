@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { AppendExperimentCase, ManagedExperimentMutationService } from '../interfaces/experiment-management-service';
+import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import { requestError } from '../validation/evaluation-request-input';
 import { readExperimentCaseInputs } from './experiment-case-context';
 import { canScoreWithoutTraceOutput, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
@@ -30,7 +31,7 @@ function outputSpan(trace: ObservationTraceDetail) {
   return [...trace.spans].reverse().find(({ attributes }) => output(attributes) != null);
 }
 
-export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, observation }: ManagedExperimentMutationDependencies): ManagedExperimentMutationService {
+export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, observation, projection }: ManagedExperimentMutationDependencies): ManagedExperimentMutationService {
   async function version(context: WorkspaceContext, snapshot: ManagedExperimentSnapshot) {
     const { dataset } = snapshot.plan;
     if (!dataset) return undefined;
@@ -45,6 +46,12 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
     if (prior) return prior;
     const snapshot = await records.read(context, id);
     const plan = editable(snapshot);
+    const sourceAgent = plan.sourceAgent ?? plan.watch;
+    const matchesSource = (trace: ObservationTraceDetail) => {
+      if (!sourceAgent) return true;
+      const root = projection.summarize(trace).find(row => !row.isSubagent);
+      return root !== undefined && matchesExperimentTraceAgent(sourceAgent, root.agentName, root.framework, root.platform);
+    };
     const dataset = await version(context, snapshot);
     const rows = dataset?.cases ?? [];
     if (scanning && !plan.dataset) {
@@ -65,7 +72,7 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
         const page = await observation.listIndexedTraceDetails(context, { cursor, limit: 25, ownReceiptsOnly: true });
         scanned += page.items.length;
         for (const trace of page.items) {
-          if (trace.startedAt < snapshot.createdAt || trace.status !== 'success') continue;
+          if (trace.startedAt < snapshot.createdAt || trace.status !== 'success' || !matchesSource(trace)) continue;
           const matches = byQuery.get(traceQuery(trace));
           if (matches?.length !== 1 || candidates.has(matches[0])) continue;
           const span = outputSpan(trace);
@@ -101,6 +108,9 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
       const trace = await observation.getTraceDetail(context, input.traceId);
       if (trace.indexing || trace.revision !== input.revision || (row && traceQuery(trace) !== textKey(row.input))) {
         throw conflict('EXPERIMENT_CASE_TRACE_MISMATCH', 'Trace 版本或输入与评测用例不一致。');
+      }
+      if (!matchesSource(trace)) {
+        throw conflict('EXPERIMENT_CASE_TRACE_MISMATCH', '所选 Trace 与实验的 Agent 不一致。');
       }
       const saved = await evidence.readOutputs(context, input, 'managed-append:' + hash([id, key, input.traceId, input.revision]));
       const actual = saved.outputs.get(input.spanId);

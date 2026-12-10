@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createHarborJobRunner } from '../../../../apps/client/src/capabilities/execution/harbor-job';
-import { createHarborPreparationCheck } from '../../../../apps/client/src/capabilities/execution/harbor-preparation';
+import { createHarborPreparation } from '../../../../apps/client/src/capabilities/execution/harbor-preparation';
 import { parseBenchmarkDelivery, parseHarborJob } from '../../../../apps/client/src/communication/benchmark-channel';
 
 const runExec = promisify(execFile);
@@ -74,32 +74,21 @@ test('checkHarbor validates reliability version, mounted OpenCode, Reliable* sch
   let schemaShouldFail = false;
   let jiuwenPrechecked = 0;
 
-  const checkHarbor = createHarborPreparationCheck({
+  let preparations = 0;
+
+  const checkHarbor = createHarborPreparation({
     script: '/tmp/harbor/job.py',
     openCode: '/usr/bin/opencode',
-    prepare: async () => ({ binary: '/tmp/venv/bin/harbor', python: '/tmp/venv/bin/python' }),
-    detectPlatforms: async () => [
-      {
-        id: 'opencode', models: ['openai/gpt-5'],
-        evaluationAgents: [{ id: 'opencode-host.build', label: 'build' }, { id: 'opencode', label: 'opencode' }],
-      },
-      {
-        id: 'openjiuwen', models: ['jiuwen-m1'],
-        benchmarkAgents: [
-          { id: 'jiuwenswarm', models: ['jiuwen-m1'] },
-          { id: 'jiuwen-ee-0123456789abcdef0123456789abcdef', models: ['jiuwen-m1'] },
-        ],
-      },
-      { id: 'xiaoo', models: ['xiaoo-m1'] },
-    ],
+    prepare: async (_signal, validate) => {
+      await validate?.();
+      preparations++;
+      return { binary: '/tmp/venv/bin/harbor', python: '/tmp/venv/bin/python' };
+    },
     verifyAssets: async () => {},
-    resolveMountedOpenCode: async () => ({
-      connection: { apiKey: 'k', baseURL: 'https://api.example.com', config: '{}' },
-      adapter: { agent: 'build', version: '2.2.0', definition: {}, definitions: {} },
-      descriptor: { executable: '/usr/bin/opencode', agent: 'build', version: '2.2.0', profile: {} },
-    }),
-    resolveOpenCodeModel: async () => undefined,
-    resolveJiuwenModel: async () => { jiuwenPrechecked++; return undefined; },
+    checkOpenCode: async () => undefined,
+    checkXiaoO: async () => undefined,
+    resolveJiuwen: async () => { jiuwenPrechecked++; return undefined; },
+    checkEnterprise: async () => undefined,
     prepareEnterprise: async () => {},
     probe: async (file, args) => {
       calls.push({ file, args });
@@ -110,13 +99,14 @@ test('checkHarbor validates reliability version, mounted OpenCode, Reliable* sch
     },
   });
 
-  // 1. Non-mounted OpenCode rejected
+  // 1. Non-mounted OpenCode rejected without preparing Harbor runtime
   assert.deepEqual(await checkHarbor({
     kind: 'harbor-prepare', platform: 'opencode', agent: 'opencode', model: 'openai/gpt-5',
     reliability: { catalogVersion: 'sha256:v1' },
   }, AbortSignal.timeout(5000)), {
     kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_RELIABILITY_AGENT_UNSUPPORTED',
   });
+  assert.equal(preparations, 0);
 
   // 2. Catalog version mismatch rejected
   catalogVersion = 'sha256:v2';

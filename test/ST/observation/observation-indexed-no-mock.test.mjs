@@ -618,19 +618,20 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(status.error.code, 'EVALUATION_OUTCOME_CONFIG_REQUIRED');
   assert.equal((await json(first, '/data', 'PATCH', { executionId: traceId, label: 'foreign' }, 'foreign'))[0], 403);
 
-  const configPath = projectBase + '/evaluation/settings';
+  const configPath = projectBase + '/platform/model-config';
   const configuredModel = await fetch(first.origin + configPath, {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'saveModel', config: { provider: 'custom', name: 'Streaming model', model: 'fixture-model',
       protocol: 'openai-compatible', baseUrl: providerOrigin + '/v1', apiKey: 'fixture-provider-token', testTimeoutMs: 10000 } }),
   });
   assert.equal(configuredModel.status, 200, await configuredModel.clone().text());
-  const forwarded = await fetch(second.origin + base + '/model-proxy/chat/completions', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'fixture-model', stream: true, messages: [{ role: 'user', content: 'measure model' }] }),
-  });
-  assert.equal(forwarded.status, 200, await forwarded.clone().text());
-  assert.match(await forwarded.text(), /real fixture model/);
+  for (const path of ['chat/completions', 'messages']) {
+    const response = await fetch(second.origin + base + '/model-proxy/' + path, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'fixture-model', stream: true, messages: [{ role: 'user', content: 'measure model' }] }),
+    });
+    assert.equal(response.status, 404, await response.text());
+  }
 
   const outcomeResponse = await fetch(first.origin + projectBase + '/evaluation/config', {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
@@ -927,13 +928,17 @@ test('real observation search, shared tags and measured fleet data work on Postg
 
   const traceTask = 'Require a benchmark regression fixture\nInclude a "quoted" name.';
   const jiuwenMessage = source => '你收到一条消息：\n' + JSON.stringify({ source, type: 'user input', content: traceTask });
+  const personalSubject = [
+    attr('openjiuwen.execution.subject.id', 'main'), attr('openjiuwen.execution.subject.kind', 'main_agent'),
+    attr('openjiuwen.execution.subject.session_id', 'process_cli_fixture'), attr('openjiuwen.execution.subject.display_name', 'main_agent'),
+  ];
   const harborRoot = (agent, task) => span(rootSpanId, 'opencode', undefined, 20_000_000, [
     attr('agent.name', agent), attr('atif.schema_version', 'ATIF-v1.7'),
     ...(agent === 'opencode' ? [] : [attr('framework', 'opencode')]),
     ...(task ? [attr('input.value', task)] : []),
   ]);
-  const harborChat = (id, at, key, messages) => ({
-    ...span(id, 'model', rootSpanId, 10_000_000, [attr('openinference.span.kind', 'LLM'), attr(key, JSON.stringify(messages)),
+  const harborChat = (id, at, key, messages, kind = 'LLM') => ({
+    ...span(id, 'model', rootSpanId, 10_000_000, [attr('openinference.span.kind', kind), attr(key, JSON.stringify(messages)),
       attr('llm.token_count.prompt', 12), attr('llm.token_count.completion', 5)]),
     startTimeUnixNano: String(startTime + BigInt(at)),
   });
@@ -948,10 +953,25 @@ test('real observation search, shared tags and measured fleet data work on Postg
         { type: 'human', content: traceTask }] }),
     ] },
     { service: 'harbor', agent: 'plan', spans: [
-      harborRoot('plan'), harborChat(childSpanId, 1, 'gen_ai.input.messages', [{ role: 'user', content: traceTask }]),
+      harborRoot('plan'), harborChat(childSpanId, 1, 'input.value', [{ role: 'user', content: traceTask }], 'llm'),
     ] },
     { service: 'harbor', agent: 'plan', expectedInput: 'OTel Session', spans: [
       harborRoot('plan'), harborChat(childSpanId, 1, 'input.value', [{ role: 'system', content: 'Only system instructions' }]),
+    ] },
+    { service: 'harbor', agent: 'build', reportedUser: '84'.repeat(8), rootInput: traceTask, modelCount: 1, spans: [
+      harborRoot('build', traceTask),
+      harborChat(childSpanId, 1, 'input.value', [{ role: 'user', content: traceTask }]),
+      { ...span('84'.repeat(8), 'chat received', rootSpanId, 10_000_000, [attr('role', 'user'), attr('content', traceTask)]),
+        startTimeUnixNano: String(startTime + 3n) },
+    ] },
+    { service: 'harbor', agent: 'xiaoo', modelCount: 1, spans: [
+      span(rootSpanId, 'agent xiaoo', undefined, 20_000_000, [
+        attr('agent.insight.framework', 'xiaoo'), attr('witty.agent.name', 'xiaoo'), attr('gen_ai.span.kind', 'agent'),
+      ]),
+      span(childSpanId, 'initial chat', rootSpanId, 10_000_000, [
+        attr('agent.insight.framework', 'xiaoo'), attr('witty.agent.name', 'xiaoo'), attr('gen_ai.span.kind', 'llm'),
+        attr('gen_ai.prompt', traceTask), attr('gen_ai.usage.input_tokens', 12), attr('gen_ai.usage.output_tokens', 5),
+      ]),
     ] },
     { service: 'xiaoo', spans: [
       span(rootSpanId, 'agent xiaoo', undefined, 20_000_000, [attr('gen_ai.operation.name', 'invoke_agent')]),
@@ -971,10 +991,29 @@ test('real observation search, shared tags and measured fleet data work on Postg
         attr('gen_ai.operation.name', 'execute_tool'), attr('input.value', 'A tool argument'),
       ]),
     ] },
-    ...['process_cli', 'web'].map(source => ({ service: 'jiuwenswarm', spans: [
+    ...['process_cli', 'web'].map(source => ({ service: 'jiuwenswarm', personal: source === 'process_cli', spans: [
       span(rootSpanId, 'agent ' + source, undefined, 20_000_000, [
         attr('gen_ai.operation.name', 'invoke_agent'), attr('openjiuwen.span.input', jiuwenMessage(source)),
+        ...(source === 'process_cli' ? [...personalSubject, attr('openjiuwen.trajectory.record.kind', 'turn')] : []),
       ]),
+      ...(source === 'process_cli' ? [
+        span('85'.repeat(8), 'agent.order-agent.invoke', rootSpanId, 19_000_000, [
+          ...personalSubject, attr('gen_ai.agent.name', 'order-agent'), attr('gen_ai.operation.name', 'invoke_agent'),
+          attr('openjiuwen.trajectory.record.kind', 'agent'),
+        ]),
+        span('86'.repeat(8), 'agent.main_agent.task_iteration.1', '85'.repeat(8), 18_000_000, [
+          ...personalSubject, attr('gen_ai.agent.name', 'main_agent'), attr('gen_ai.operation.name', 'invoke_agent'),
+          attr('openjiuwen.trajectory.record.kind', 'agent'),
+        ]),
+        span('87'.repeat(8), 'model', '86'.repeat(8), 16_000_000, [
+          ...personalSubject, attr('openjiuwen.trajectory.record.kind', 'inference'),
+        ]),
+        span('88'.repeat(8), 'agent.main_agent.invoke', rootSpanId, 14_000_000, [
+          attr('openjiuwen.execution.subject.id', 'real-child'), attr('openjiuwen.execution.subject.kind', 'subagent'),
+          attr('openjiuwen.execution.subject.session_id', 'process_cli_fixture'), attr('gen_ai.agent.name', 'main_agent'),
+          attr('openjiuwen.trajectory.record.kind', 'agent'), attr('gen_ai.operation.name', 'invoke_agent'),
+        ]),
+      ] : []),
     ], rawInput: jiuwenMessage(source) })),
   ].map(item => ({ ...item, traceId: randomUUID().replaceAll('-', '') }));
   await assertNativeJson(first, 'traces', JSON.stringify({ resourceSpans: taskTraces.map(item => ({
@@ -997,6 +1036,24 @@ test('real observation search, shared tags and measured fleet data work on Postg
       const detail = await read(second, '/traces/' + item.traceId);
       const attributes = detail.spans.find(span => span.spanId === rootSpanId).attributes;
       assert.equal(attributes[item.rootInput ? 'input.value' : 'openjiuwen.span.input'], item.rootInput ?? item.rawInput);
+      if (item.personal) {
+        assert.equal(attributes['agent.name'], 'main_agent');
+        const wrappers = detail.spans.filter(span => ['85', '86'].some(id => span.spanId === id.repeat(8)));
+        assert.equal(wrappers.length, 2);
+        assert.ok(wrappers.every(span => span.attributes.kind === 'chain' && !span.attributes['gen_ai.operation.name']));
+        const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: item.traceId, scope: 'subagent', fields: 'light' });
+        assert.deepEqual((await read(second, storedSteps)).items.map(row => row.spanId), ['88'.repeat(8)]);
+        // A pre-upgrade summary can still contain the former main-agent wrapper.
+        compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
+          SELECT * REPLACE(concat(trace_key, ':', '${'85'.repeat(8)}') AS execution_key,
+            toNullable('${'85'.repeat(8)}') AS span_key, 'agent.order-agent.invoke' AS span_name, toUInt8(1) AS is_subagent,
+            toNullable('order-agent') AS agent_name) FROM (SELECT * FROM observation_trace_summaries FINAL
+            WHERE project_id='default' AND trace_key='${item.traceId}' AND span_key='${'88'.repeat(8)}')`);
+        const legacyRows = compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `SELECT count() FROM observation_trace_summaries FINAL
+          WHERE project_id='default' AND trace_key='${item.traceId}' AND span_key='${'85'.repeat(8)}'`);
+        assert(Number(legacyRows) > 0);
+        assert.equal((await read(second, storedSteps)).items.length, 2);
+      }
     }
   }
   const taskSearch = '/observation-data?' + new URLSearchParams({ query: 'benchmark regression fixture', scope: 'main', fields: 'light' });
@@ -1010,10 +1067,41 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.deepEqual((await read(second, taskSearch)).items, []);
   await promisify(execFile)('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
-  for (const { traceId, spans } of taskTraces.filter(item => item.service === 'harbor')) {
+  const personalTrace = taskTraces.find(item => item.personal);
+  const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: personalTrace.traceId, scope: 'subagent', fields: 'light' });
+  assert.deepEqual((await read(second, storedSteps)).items.map(row => row.spanId), ['88'.repeat(8)]);
+  const legacyRows = compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `SELECT count() FROM observation_trace_summaries FINAL
+    WHERE project_id='default' AND trace_key='${personalTrace.traceId}' AND span_key='${'85'.repeat(8)}'`);
+  assert.equal(Number(legacyRows), 0);
+  for (const { traceId, spans, reportedUser, expectedInput, modelCount } of taskTraces.filter(item => item.service === 'harbor')) {
     const page = await read(second, '/traces/' + traceId + '?spanLimit=1');
-    assert.equal(page.summaryTokens, (spans.length - 1) * 17);
+    assert.equal(page.summaryTokens, (modelCount ?? spans.length - 1) * 17);
     assert(page.nextSpanCursor, 'page size stays small after the summary rebuild');
+    const detail = await read(second, '/traces/' + traceId);
+    const complete = await read(second, '/traces/' + traceId + '?spanLimit=100');
+    const session = await read(second, '/session?executionId=' + traceId);
+    const exported = await read(second, '/traces/' + traceId + '/export');
+    const ids = detail.spans.map(span => span.spanId).sort();
+    assert.equal(ids.length, spans.length);
+    assert.equal(detail.spanCount, ids.length);
+    assert.equal(complete.spanCount, ids.length);
+    assert.equal(complete.nextSpanCursor, undefined);
+    assert.deepEqual(complete.spans.map(span => span.spanId).sort(), ids);
+    assert.deepEqual(session.traceNodes.map(node => node.id).sort(), ids);
+    assert.deepEqual(exported.spans.map(span => span.spanId).sort(), ids);
+    assert.deepEqual(detail.spans.filter(span => span.attributes.role === 'user').map(span => span.spanId), reportedUser ? [reportedUser] : []);
+    assert.deepEqual(page.displayUserSpan, detail.displayUserSpan);
+    assert.deepEqual(complete.displayUserSpan, detail.displayUserSpan);
+    if (reportedUser || expectedInput) {
+      assert.equal(detail.displayUserSpan, undefined);
+    } else {
+      const user = detail.displayUserSpan;
+      assert.equal(user.attributes.content, traceTask);
+      assert.equal(user.parentSpanId, rootSpanId);
+      assert(!ids.includes(user.spanId));
+      const focused = await read(second, '/traces/' + traceId + '?spanLimit=1&spanId=' + user.spanId);
+      assert.deepEqual(focused.displayUserSpan, user);
+    }
   }
 
   const session = 'session-events-collector';

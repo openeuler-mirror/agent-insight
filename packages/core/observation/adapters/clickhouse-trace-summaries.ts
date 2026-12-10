@@ -5,7 +5,7 @@ import { defineStatement as sql } from '../../foundation/storage/runtime/stateme
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { executionFactsSql } from './clickhouse-browser-facts';
 import type { SummaryBasis, TraceSummaryMask, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
-import { groupedSummaryViews, readSummaryInputs, summaryVersions } from './trace-summary-versions';
+import { groupedSummaryViews, readSummaryInputs, summaryVersions, traceSummaryProjectionPrefix } from './trace-summary-versions';
 
 function table(structure: string, rows: readonly object[] = []) {
   return { structure, rows };
@@ -20,6 +20,16 @@ const baseTables = {
   ras_faults: table('task_id String'),
 };
 
+function summaryTables(view: readonly { trace_id: string; receipt_id: string }[], masks: readonly TraceSummaryMask[]) {
+  const versions = summaryVersions(view, masks);
+  return {
+    ...baseTables,
+    published: table('trace_id String, receipt_id String', view.map(({ trace_id, receipt_id }) => ({ trace_id, receipt_id }))),
+    deletions: table('trace_id String, span_id String', masks),
+    summary_versions: table('trace_id String, summary_revision String', versions),
+  };
+}
+
 export function createTraceSummaryProjection(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp): TraceSummaryProjection {
   const records = registerTransactions(runner, 'workspace', 'observation.trace-summary');
   const analytics = registerAnalyticalOperations('workspace', 'observation.trace-summary');
@@ -31,17 +41,41 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
     masks: typeof input.masks) => {
     for (const view of groupedSummaryViews(input.receipts)) {
       if (!view.length) continue;
-      const versions = summaryVersions(view, masks);
+      const scope = { project: context.projectId };
+      const tables = summaryTables(view, masks);
+      const projection = executionFactsSql(true);
       await client.execute(`INSERT INTO observation_trace_summaries
-        ${executionFactsSql(true)}
+        ${projection}
         SELECT {project:String},v.summary_revision,f.root_span_id,f.* EXCEPT(root_span_id)
-        FROM facts f ALL INNER JOIN summary_versions v ON v.trace_id=f.trace_key`, { project: context.projectId },
-        undefined, {
-          ...baseTables,
-          published: table('trace_id String, receipt_id String', view.map(({ trace_id, receipt_id }) => ({ trace_id, receipt_id }))),
-          deletions: table('trace_id String, span_id String', masks),
-          summary_versions: table('trace_id String, summary_revision String', versions),
-        });
+        FROM facts f ALL INNER JOIN summary_versions v ON v.trace_id=f.trace_key`, scope, undefined, tables);
+    }
+  });
+  const candidates = analytics.query('jiuwen-subagent-page', async (context, after: string) => {
+    const rows = await client.execute(`SELECT DISTINCT trace_key FROM observation_trace_summaries
+      WHERE project_id={project:String} AND trace_key>{after:String}
+        AND is_subagent AND framework='jiuwen' AND source_kind='otlp'
+      ORDER BY trace_key LIMIT 64 FORMAT JSONEachRow`, { project: context.projectId, after });
+    return rows.trim().split('\n').filter(Boolean).map(line => (JSON.parse(line) as { trace_key: string }).trace_key);
+  });
+  const clean = analytics.remove('obsolete-jiuwen-subagents', async (context, input: Awaited<ReturnType<typeof read>>) => {
+    for (const view of groupedSummaryViews(input.receipts)) {
+      if (!view.length) continue;
+      const scope = { project: context.projectId };
+      const tables = summaryTables(view, input.masks);
+      // ReplacingMergeTree replaces existing keys but retains executions removed by a new projection.
+      const obsolete = await client.execute(`${executionFactsSql(true)}
+        SELECT concat(trace_key,'/',toString(summary_revision),'/',execution_key) AS summary_key
+        FROM observation_trace_summaries FINAL WHERE project_id={project:String} AND is_subagent
+          AND framework='jiuwen' AND source_kind='otlp'
+          AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)
+          AND (trace_key,execution_key) NOT IN (SELECT trace_key,execution_key FROM facts)
+        FORMAT JSONEachRow`, scope, undefined, tables);
+      const keys = obsolete.trim().split('\n').filter(Boolean).map(line => (JSON.parse(line) as { summary_key: string }).summary_key);
+      for (let offset = 0; offset < keys.length; offset += 100) {
+        await client.execute(`DELETE FROM observation_trace_summaries WHERE project_id={project:String}
+          AND has({keys:Array(String)},concat(trace_key,'/',toString(summary_revision),'/',execution_key))
+          SETTINGS lightweight_deletes_sync=1`, { ...scope, keys: clickhouseArray(keys.slice(offset, offset + 100)) });
+      }
     }
   });
 
@@ -62,9 +96,18 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
       let after = '';
       for (;;) {
         const rows = await page(context, after);
-        if (!rows.length) return;
+        if (!rows.length) break;
         const ids = rows.map(row => row.trace_id);
-        await prepare(context, ids);
+        const inputs = await read(context, ids);
+        await append(context, inputs, inputs.masks);
+        after = ids[ids.length - 1];
+      }
+      after = '';
+      for (;;) {
+        const ids = await candidates(context, after);
+        if (!ids.length) return;
+        await clean(context, await read(context, ids));
+        if (ids.length < 64) return;
         after = ids[ids.length - 1];
       }
     },
@@ -89,13 +132,13 @@ export function storedExecutionFacts(visibleRevisions?: string) {
     multiIf(overlay.score >= 0.8,'passed',overlay.score < 0.8,'failed',overlay.state IN ('queued','running'),'evaluating','unscored') AS score_status,
     overlay.score AS answer_score, if(overlay.score IS NULL,NULL,overlay.score>=0.8) AS answer_correct,
     if(ras.task_id != '', 'abnormal', s.anomaly) AS anomaly
-  )${visibleRevisions ? ', visibility.observed_ip AS visibility_observed_ip' : ''}
+  )${visibleRevisions ? ', visibility.observed_ip AS visibility_observed_ip, visibility.revision AS visibility_trace_revision' : ''}
   FROM (
     SELECT * FROM observation_trace_summaries FINAL WHERE project_id={project:String}
       ${visibleRevisions ? '' : 'AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)'}
   ) AS s
   ${visibleRevisions ? `ALL INNER JOIN (${visibleRevisions}) AS visibility
-    ON s.trace_key=visibility.trace_id AND toString(s.summary_revision)=visibility.revision` : ''}
+    ON s.trace_key=visibility.trace_id AND toString(s.summary_revision)=lower(hex(SHA256(concat('${traceSummaryProjectionPrefix}', visibility.revision))))` : ''}
   LEFT ANY JOIN overlays AS overlay ON s.execution_key=overlay.execution_id
   LEFT ANY JOIN ras_faults AS ras ON s.task_key=ras.task_id
 )`;

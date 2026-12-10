@@ -1,4 +1,5 @@
 import { logTimingPolicies, logTraceSource } from '../application/log-trace-timing';
+import { jiuwenProcessAgentStepSql } from './jiuwen-otlp';
 
 const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
 const attributePresent = (key: string, span = 'attributes') =>
@@ -57,7 +58,7 @@ const logDuration = `arrayFold((acc, point) -> multiIf(point.2=1,
 
 const firstPrompt = (spans: string, input: string) => `nullIf(arrayFirst(prompt -> NOT empty(trimBoth(prompt)),
   arrayMap(s -> ifNull(${input}, ''), arraySort(s -> (s.3,s.1), ${spans}))), '')`;
-const rawMessages = (key: string) => `coalesce(${attributePresent(key, 's.6')}, JSONExtractRaw(s.6, '${key}'))`;
+const rawMessages = (key: string, fields: string) => `coalesce(${attributePresent(key, fields)}, JSONExtractRaw(${fields}, '${key}'))`;
 const userMessage = (messages: string) => `arrayFirst(message -> lowerUTF8(trimBoth(coalesce(${attributePresent('role','message')},
   ${attributePresent('type','message')}, 'user'))) IN ('user','human')
   AND ${attributePresent('content','message')} IS NOT NULL,
@@ -78,9 +79,15 @@ const legacyHarborModels = `arrayFilter(s -> (${harborOtlp('s.6')}) AND
     (empty(${attribute('gen_ai.operation.name','s.6')}) AND
       (if(legacy_harbor_opencode, upperUTF8(${attribute('openinference.span.kind','s.6')})='LLM',
         ${attribute('witty.agent.name','s.6')}='xiaoo' AND lowerUTF8(${attribute('gen_ai.span.kind','s.6')})='llm')))), ${children})`;
-const firstHarborPrompt = firstPrompt(harborModelSpans, `coalesce(${attributePresent('content', userMessage(rawMessages('input.value')))},
-  ${attributePresent('content', userMessage(rawMessages('gen_ai.input.messages')))},
-  ${attributePresent('gen_ai.prompt','s.6')})`);
+export function harborModelPromptSql(fields: string, xiaoo = false) {
+  const input = attribute('input.value', fields);
+  const plain = xiaoo ? `, if(NOT startsWith(trimBoth(${input}), '[') AND NOT startsWith(trimBoth(${input}), '{'),
+    ${attributePresent('input.value', fields)}, NULL)` : '';
+  return `coalesce(${attributePresent('content', userMessage(rawMessages('input.value', fields)))},
+    ${attributePresent('content', userMessage(rawMessages('gen_ai.input.messages', fields)))},
+    ${attributePresent('gen_ai.prompt', fields)}${plain})`;
+}
+const firstHarborPrompt = firstPrompt(harborModelSpans, harborModelPromptSql('s.6'));
 const firstXiaooPrompt = firstPrompt(modelSpans, selectString('gen_ai.prompt','input.value'));
 const jiuwenMessage = `trimBoth(${attribute('openjiuwen.span.input')})`;
 const jiuwenEnvelopePrefix = "'你收到一条消息：'";
@@ -112,8 +119,15 @@ export function executionFactsSql(includeSubagents: boolean) {
         toUInt64OrZero(JSONExtractString(latest, 'startTimeUnixNano')) AS start_ns,
         toUInt64OrNull(JSONExtractString(latest, 'endTimeUnixNano')) AS end_ns,
         JSONExtractString(latest, 'name') AS span_name, JSONExtractRaw(latest, 'attributes') AS attributes,
-        JSONType(attributes,'executionId') = 'String' OR JSONExtractString(attributes, 'kind') = 'agent'
-          OR JSONExtractString(attributes, 'gen_ai.operation.name') IN ('invoke_agent','create_agent','execute_agent') AS is_agent
+        (JSONType(attributes,'executionId') = 'String' OR JSONExtractString(attributes, 'kind') = 'agent'
+          OR JSONExtractString(attributes, 'gen_ai.operation.name') IN ('invoke_agent','create_agent','execute_agent'))
+          AND NOT ${jiuwenProcessAgentStepSql('attributes', 'span_name', 'parent_key')}
+          AND NOT (
+            parent_key != '' AND NOT JSONExtractBool(attributes, 'openjiuwen.trace.root')
+            AND (JSONExtractString(attributes, 'openjiuwen.execution.subject.kind') = 'main_agent'
+              OR (JSONExtractString(attributes, 'openjiuwen.execution.subject.id') != ''
+                AND JSONHas(attributes, 'deepagent.task.iteration')))
+          ) AS is_agent
       FROM committed
     ),
     grouped AS (

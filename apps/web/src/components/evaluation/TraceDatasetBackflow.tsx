@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { createDatasetBackflowClient, traceCaseSourceKey } from '@/lib/api/dataset-backflow';
 import type { BackflowDraft, BackflowDraftBatch, BackflowField, BackflowFieldMapping, BackflowResult, BackflowTarget, TraceCaseSource } from '@/lib/api/dataset-backflow';
 import { createEvaluationClient, type DatasetSummary } from '@/lib/api/evaluation';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { errorMessage } from '@/lib/errors/api-request';
 import { createUiError } from '@/i18n/client-message';
 import { useI18n } from '@/i18n/provider';
@@ -283,7 +284,7 @@ export function TraceDatasetBackflow({ projectId, sources: requested, onClose, o
       const cases = caseValues(preview, fields);
       const mappings = fields.map(({ key, source }) => ({ key, source }));
       const fingerprint = JSON.stringify({ target, cases, mappings });
-      if (replay.current?.fingerprint !== fingerprint) replay.current = { fingerprint, key: crypto.randomUUID() };
+      if (replay.current?.fingerprint !== fingerprint) replay.current = { fingerprint, key: requestUuid() };
       const saved = await api.save(projectId, target, cases, mappings, replay.current.key, signal);
       if (!signal.aborted) {
         onSaved(saved);

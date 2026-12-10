@@ -1,3 +1,4 @@
 {
-  "agent-debug-diagnosis": "references/platform-review.md"
+  "diagnosis": "references/platform-review.md",
+  "artifact-diagnosis": "SKILL.md"
 }

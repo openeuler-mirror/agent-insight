@@ -208,10 +208,14 @@ export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: stri
   const scope = JSON.stringify([projectId, chosenKey]);
   const check = baselineCheck?.scope === scope ? baselineCheck : undefined;
   const version = check?.status === 'verified' ? check.snapshot : undefined;
-  const eligible = new Set(findings.filter(({ skill }) => skill?.digest && baselineKey(skill) === chosenKey).map(finding => finding.index));
+  const authorized = new Set(run.capabilities?.skillOptimization.eligibleFindings ?? []);
+  const eligible = new Set(findings.filter(({ skill, index }) => authorized.has(index) && skill?.digest && baselineKey(skill) === chosenKey).map(finding => finding.index));
   const selected = selectedFindings.filter(index => eligible.has(index));
   const key = 'diagnosis.runParity.';
-  const reason = !baselineDigest ? t(key + 'baselineDigestMissing')
+  const capabilityReason = run.capabilities?.skillOptimization.reason;
+  const reason = capabilityReason === 'skill-unrecorded' ? t(key + 'noRecordedSkill')
+    : capabilityReason === 'findings-unlinked' ? t(key + 'noFindingsForBaseline')
+    : !baselineDigest ? t(key + 'baselineDigestMissing')
     : check?.status === 'mismatch' ? t(key + 'baselineMismatch')
     : check?.status === 'missing-files' ? t(key + 'baselineContentsUnavailable')
     : check?.status === 'unavailable' ? check.message
@@ -268,7 +272,7 @@ export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: stri
     }
   }
 
-  return <section className="overflow-hidden rounded-lg border border-border bg-card text-sm">
+  return <section className="shrink-0 overflow-hidden rounded-lg border border-border bg-card text-sm">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
       <div>
         <h2 className="flex items-center gap-2 font-medium">

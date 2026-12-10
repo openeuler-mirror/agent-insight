@@ -1,0 +1,47 @@
+import type { DiagnosisRun } from '../api/diagnosis';
+import { errorMessage, ApiRequestError } from '../errors/api-request';
+import { traceDiagnosisWorkbench, type WorkbenchText } from './trace-workbench';
+import { diagnosisDataProfile } from './plugin-view';
+import type { ModeNames } from './presentation';
+import type { WorkbenchReport, WorkbenchSnapshot, WorkbenchStageState, WorkbenchArtifactData } from './workbench-model';
+export interface DiagnosisWorkbenchProfile {
+    artifactKeys: readonly string[];
+    modeCatalog: boolean;
+    normalize(run: DiagnosisRun | undefined, data: WorkbenchArtifactData, names: ModeNames, url: string, text: WorkbenchText, error?: string): WorkbenchSnapshot;
+}
+/** Static data adapters contain no React components or alternate page layouts. */
+const profiles: Readonly<Record<string, DiagnosisWorkbenchProfile>> = {
+    'trace-diagnosis': { artifactKeys: ['catalog', 'trajectory', 'profile', 'scan', 'review', 'output', 'validation'], modeCatalog: true, normalize: traceDiagnosisWorkbench },
+    generic: { artifactKeys: [], modeCatalog: false, normalize: genericWorkbench },
+};
+export function diagnosisWorkbenchProfile(run: DiagnosisRun | undefined): DiagnosisWorkbenchProfile {
+    const key = !run || run.diagnosisDetails ? 'trace-diagnosis' : run.protocol ? diagnosisDataProfile(run.protocol.binding.descriptor.report) : 'generic';
+    return profiles[key] ?? profiles.generic;
+}
+export function usesStructuredTraceData(run: DiagnosisRun | undefined): boolean { return diagnosisWorkbenchProfile(run).modeCatalog; }
+export function workbenchArtifactKeys(run: DiagnosisRun | undefined): readonly string[] { return diagnosisWorkbenchProfile(run).artifactKeys; }
+export function buildDiagnosisWorkbench(run: DiagnosisRun | undefined, data: WorkbenchArtifactData, names: ModeNames, url: string, text: WorkbenchText, error?: string): WorkbenchSnapshot {
+    return diagnosisWorkbenchProfile(run).normalize(run, data, names, url, text, error);
+}
+function genericWorkbench(run: DiagnosisRun | undefined, _data: WorkbenchArtifactData, _names: ModeNames, _url: string, text: WorkbenchText, error?: string): WorkbenchSnapshot {
+    const p = run!.protocol;
+    const { t } = text;
+    const state: WorkbenchStageState = ({ queued: 'queued', running: 'running', stopping: 'stopping', cancelled: 'cancelled', failed: 'failed', completed: 'completed' } as const)[run!.state];
+    const sourceStages = p?.stages.length ? p.stages : [{ id: 'analysis', title: t('diagnosis.workbench.analysis'), state, updatedAt: run!.createdAt ?? '' }];
+    const activities = (p?.events ?? []).filter(event => event.type === 'activity').map(event => ({ id: String(event.seq), stageId: event.stageId, at: Date.parse(event.at), message: event.message }));
+    const stages = sourceStages.map((stage, index) => {
+        const cancelled = run!.state === 'cancelled' && stage.state === 'skipped' && index === sourceStages.length - 1;
+        const state: WorkbenchStageState = cancelled ? 'cancelled' : stage.state === 'running' && run!.state === 'stopping' ? 'stopping' : stage.state;
+        const first = p?.events.find(event => event.stageId === stage.id);
+        return { id: stage.id, title: text.label(stage.title), panelId: 'process', state,
+            message: activities.findLast(event => event.stageId === stage.id)?.message ?? (cancelled ? t('diagnosis.workbench.a6cb355add') : undefined), startedAt: first ? Date.parse(first.at) : undefined };
+    });
+    const result = p?.result ?? (run!.state === 'completed' ? { summary: '', findings: run!.findings ?? [], report: { sections: [], payload: undefined } } : undefined);
+    const report: WorkbenchReport | undefined = result ? { title: t('diagnosis.protocol.report'), listLabel: t('diagnosis.workbench.findings'),
+        introduction: [...(result.summary ? [{ type: 'markdown' as const, title: t('diagnosis.workbench.summary'), content: result.summary }] : []), ...result.report.sections.map(section => ({ ...section, title: text.label(section.title), ...(section.type === 'markdown' && { content: text.label(section.content) }), ...(section.type === 'table' && { columns: section.columns.map(text.label) }) }))], additional: result.report.payload,
+        findings: result.findings.map((finding, index) => ({ index, name: finding.explanation.split('\n')[0] || finding.code, category: finding.code, summary: finding.explanation.includes('\n') ? [finding.explanation.slice(finding.explanation.indexOf('\n') + 1)] : [], badges: [], more: [],
+            sections: finding.evidence.length ? [{ title: t('diagnosis.workbench.evidence'), block: { kind: 'sections', sections: [{ type: 'evidence', title: '', references: [...finding.evidence] }] } }] : [] })) } : undefined;
+    const failure = run!.failure ? errorMessage(new ApiRequestError(500, run!.failure)) : error;
+    return { stages, activities, panels: [{ id: 'process', title: t('diagnosis.workbench.process'), kind: 'activity' }, report ? { id: 'report', title: t('diagnosis.protocol.report'), kind: 'findings', report } : { id: 'report', title: t('diagnosis.protocol.report'), kind: 'message', message: t(state === 'failed' ? 'diagnosis.workbench.a41631e4f6' : state === 'cancelled' ? 'diagnosis.workbench.3c74edf2bd' : 'diagnosis.workbench.awaitingReport') }],
+        ...(failure && { failure: { stageId: stages.find(stage => stage.state === 'failed')?.id ?? stages.at(-1)!.id, message: failure } }) };
+}

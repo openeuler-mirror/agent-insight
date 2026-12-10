@@ -1,34 +1,38 @@
 'use client';
+import { readCaseDiagnosisContext } from '../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
+import type { CaseDiagnosisSnapshot } from '../../../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
+import { TraceSkillsVerification } from './SkillsVerification';
+import { DiagnosisProtocolReport } from './DiagnosisProtocolReport';
 
 import { safeUUID } from '@/lib/safe-uuid';
 import Link from 'next/link';
 import { StatusBadge } from '@/components/feedback/StatusBadge';
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { createDiagnosisClient, type DiagnosisEvidence, type DiagnosisRun } from '@/lib/api/diagnosis';
 import { createCaseDiagnosisApi } from '@/lib/api/case-diagnosis';
-import { diagnosisReportHref, faultHref, readFaultFilters, readFaultSelector } from '@/lib/diagnosis-navigation';
+import { diagnosisReportHref } from '@/lib/diagnosis-navigation';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
-import type { DebugStatus } from '@/lib/api/agent-debug';
+import type { DebugStatus } from '@/lib/api/execution-diagnosis';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
-import { AgentDebugModuleEvidence, AgentDebugReportContent } from './AgentDebugReportContent';
+import { DiagnosisModuleEvidence, DiagnosisReportContent } from './DiagnosisReportContent';
 import { DiagnosisTaskSummary } from './DiagnosisTaskSummary';
 import { DiagnosisOptimizationDraft, diagnosisOptimizationHistoryAnchor } from './DiagnosisOptimizationDraft';
 import { PageContainer } from '@/components/shell/PageContainer';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
-import { ExecutionHistory } from './FaultHistory';
+import { DiagnosisArtifacts } from './DiagnosisArtifacts';
 
 const diagnosis = createDiagnosisClient();
 const caseDiagnosis = createCaseDiagnosisApi();
 const stateLabels = (translate: Translate): Record<DiagnosisRun['state'], string> => ({
-  queued: translate('diagnosis.diagnosis-run-view.waiting-for-execution'), running: translate('diagnosis.diagnosis-run-view.diagnosing'), completed: translate('diagnosis.diagnosis-run-view.completed'), failed: translate('diagnosis.diagnosis-run-view.failed'),
+  queued: translate('diagnosis.diagnosis-run-view.waiting-for-execution'), running: translate('diagnosis.diagnosis-run-view.diagnosing'), completed: translate('diagnosis.diagnosis-run-view.completed'), failed: translate('diagnosis.diagnosis-run-view.failed'), stopping: translate('diagnosis.protocol.state.stopping'), cancelled: translate('diagnosis.protocol.state.cancelled'),
 });
 
 const taskStates: Record<DiagnosisRun['state'], DebugStatus> = {
-  queued: 'pending', running: 'running', completed: 'done', failed: 'failed',
+  queued: 'pending', running: 'running', completed: 'done', failed: 'failed', stopping: 'running', cancelled: 'skipped',
 };
 
 function reportStatus(error: unknown) {
@@ -41,7 +45,7 @@ function reportUnavailable(error: unknown) {
 }
 
 function CaseSnapshot({ snapshot, evidence }: {
-  snapshot: NonNullable<DiagnosisRun['caseSnapshot']>;
+  snapshot: CaseDiagnosisSnapshot;
   evidence?: DiagnosisEvidence[];
 }) {
   const { t } = useI18n();
@@ -99,7 +103,7 @@ function EvidenceList({ items, spanId, locateSpan }: {
               href={`/trace/${encodeURIComponent(traceId)}${spanId ? `?spanId=${encodeURIComponent(spanId)}` : ''}`}
               onClick={event => {
                 if (spanId && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && locateSpan?.(traceId, spanId)) event.preventDefault();
-              }}>{spanId ? translate('diagnosis.agent-debug-panel.jump-to-span') : `Trace ${traceId}`}</Link>
+              }}>{spanId ? translate('diagnosis.execution-diagnosis-panel.jump-to-span') : `Trace ${traceId}`}</Link>
             : <span>{artifact.id}</span>}
           <span className="text-foreground-muted">{" "}{translate('diagnosis.diagnosis-run-view.evidence-version')}{" "}{artifact.revision}</span>
         </li>
@@ -144,9 +148,10 @@ function ArchivedFindings({ findings, indexed, locateSpan }: {
 }
 
 export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: string; runId: string; backHref: string }) {
-  const { t: translate } = useI18n();
+  const { t: translate, locale } = useI18n();
   const router = useRouter();
   const [run, setRun] = useState<DiagnosisRun>();
+  const caseSnapshot = run ? readCaseDiagnosisContext(run) : undefined;
   const [error, setError] = useState<unknown>();
   const [refresh, setRefresh] = useState(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<number>();
@@ -157,13 +162,13 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
   useEffect(() => () => rerunRequest.current?.abort(), []);
 
   async function rerun() {
-    if (!run?.caseSnapshot?.results.length || rerunRequest.current) return;
+    if (!caseSnapshot?.results.length || rerunRequest.current) return;
     const active = rerunRequest.current = new AbortController();
     rerunKey.current ??= safeUUID();
     setRerunning(true);
     setRerunError(undefined);
     try {
-      const started = await caseDiagnosis.rerun(projectId, run.caseSnapshot, rerunKey.current, active.signal);
+      const started = await caseDiagnosis.rerun(projectId, caseSnapshot, rerunKey.current, active.signal);
       if (!active.signal.aborted) router.push(diagnosisReportHref(started.id, backHref));
     } catch (failure) {
       if (!active.signal.aborted) {
@@ -190,7 +195,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         setRun(previous => previous?.id === response.id && !response.progress?.length && previous.progress?.length
           ? { ...response, progress: previous.progress } : response);
         setLastSyncedAt(Date.now());
-        if (response.state === 'queued' || response.state === 'running') timer = setTimeout(load, 1000);
+        if (['queued','running','stopping'].includes(response.state)) timer = setTimeout(load, 1000);
       } catch (failure) {
         if (active.signal.aborted) return;
         if (reportUnavailable(failure)) {
@@ -212,19 +217,11 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
   }, [projectId, runId, refresh]);
 
   const traceIds = new Set((run?.evidence?.map(item => item.traceId) ?? []).filter((id): id is string => Boolean(id)));
-  if (run?.caseSnapshot?.traceId) traceIds.add(run.caseSnapshot.traceId);
+  if (caseSnapshot?.traceId) traceIds.add(caseSnapshot.traceId);
   const traceId = traceIds.size === 1 ? traceIds.values().next().value : undefined;
   const archivedDebug = run?.debugReport;
   const archivedExecutionId = archivedDebug?.executionId;
-  const isTraceArchive = Boolean(archivedDebug || run?.analyzer?.key === 'indexed-agent-debug');
-  const source = useMemo(() => {
-    const target = new URL(backHref, 'https://agent-insight.invalid');
-    const filters = readFaultFilters(target.searchParams);
-    const selector = archivedExecutionId ? { executionId: archivedExecutionId }
-      : (target.pathname === '/fault' && readFaultSelector(target.searchParams)) || (traceId && { executionId: traceId });
-    return selector ? { selector, executionHref: faultHref(filters, selector) } : undefined;
-  }, [archivedExecutionId, backHref, traceId]);
-
+  const isTraceArchive = Boolean(archivedDebug || run?.analyzer?.key === 'indexed-trace-diagnosis');
   const reload = () => setRefresh(value => value + 1);
   const refreshAction = error !== undefined && <Button variant="outline" size="sm"
     onClick={reload}>{translate('diagnosis.diagnosis-run-view.re-query')}</Button>;
@@ -251,15 +248,15 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
             className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
             {translate('diagnosis.runParity.viewOptimizationHistory')}<ChevronDown className="size-4" aria-hidden />
           </a>}
-          {run.caseSnapshot && <>
+          {caseSnapshot && <>
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <Link className="break-words text-primary hover:underline"
-                href={'/experiments/' + encodeURIComponent(run.caseSnapshot.experimentId) + '/cases/' + encodeURIComponent(run.caseSnapshot.caseId)}>
-                {run.caseSnapshot.experimentName ?? translate('diagnosis.runParity.sourceExperiment')} → Case
+                href={'/experiments/' + encodeURIComponent(caseSnapshot.experimentId) + '/cases/' + encodeURIComponent(caseSnapshot.caseId)}>
+                {caseSnapshot.experimentName ?? translate('diagnosis.runParity.sourceExperiment')} → Case
               </Link>
               <span role="status">{stateLabels(translate)[run.state]}</span>
             </div>
-            <CaseSnapshot snapshot={run.caseSnapshot} evidence={run.evidence} />
+            <CaseSnapshot snapshot={caseSnapshot} evidence={run.evidence} />
           </>}
           {isTraceArchive && traceId && <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <Link className="break-words text-primary hover:underline" href={'/trace/' + encodeURIComponent(traceId)}>
@@ -267,21 +264,22 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
             </Link>
             <span>{stateLabels(translate)[run.state]}</span>
           </div>}
-          {!archivedDebug && <>
+          {!archivedDebug && !run.diagnosisDetails && <>
             <DiagnosisTaskSummary result={{ report: null, row: {
               id: run.id, status: taskStates[run.state], ranAt: run.createdAt, error: run.failure,
             } }} readError={error} lastSyncedAt={lastSyncedAt} latestStage={latestStage && {
               at: latestStage.updatedAt,
               summary: translate('diagnosis.runParity.module.' + latestStage.module) + ' · ' + stateLabels(translate)[latestStage.state],
-            }} action={error !== undefined ? refreshAction : (run.state === 'completed' || run.state === 'failed') && Boolean(run.caseSnapshot?.results.length) &&
+            }} action={error !== undefined ? refreshAction : (run.state === 'completed' || run.state === 'failed') && Boolean(caseSnapshot?.results.length) &&
               <Button type="button" variant="outline" size="sm" disabled={rerunning} onClick={() => void rerun()}>
                 {translate(rerunning ? 'diagnosis.runParity.rerunningCase' : 'diagnosis.runParity.rerunCase')}
               </Button>} />
             {rerunError !== undefined && <p role="alert" className="break-words text-error">{errorMessage(rerunError)}</p>}
-            {run.analyzer && <p className="break-all text-xs text-foreground-muted">{translate('diagnosis.diagnosis-run-view.analyzer')}{" "}{run.analyzer.key} · {run.analyzer.version}</p>}
+            {run.analyzer && <p className="break-all text-xs text-foreground-muted">{translate('diagnosis.diagnosis-run-view.analyzer')}{" "}{run.analyzer.key}</p>}
           </>}
+          {run.diagnosisDetails && <DiagnosisArtifacts projectId={projectId} run={run} reload={reload} />}
           {!!run.progress?.length && <ModuleProgress progress={run.progress} />}
-          {!run.caseSnapshot && !!run.evidence?.length && <section className="space-y-2 rounded-lg border border-border p-4">
+          {!caseSnapshot && !!run.evidence?.length && <section className="space-y-2 rounded-lg border border-border p-4">
             <h2 className="text-sm font-medium">{translate('diagnosis.diagnosis-run-view.input-source')}</h2>
             <EvidenceList items={run.evidence} />
           </section>}
@@ -290,11 +288,11 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
               row: { id: run.debugProgress?.runId ?? run.id, status: 'done', ranAt: archivedDebug.generatedAt },
               report: archivedDebug, progress: run.debugProgress,
             }} readError={error} lastSyncedAt={lastSyncedAt} action={refreshAction} />
-            <AgentDebugModuleEvidence report={archivedDebug} progress={run.debugProgress?.events ?? []}
+            <DiagnosisModuleEvidence report={archivedDebug} progress={run.debugProgress?.events ?? []}
               failed={false} readError={false} traceId={traceId} locateSpan={locateArchivedSpan} />
-            <AgentDebugReportContent report={archivedDebug} traceId={traceId} locateSpan={locateArchivedSpan} />
+            <DiagnosisReportContent report={archivedDebug} traceId={traceId} locateSpan={locateArchivedSpan} />
           </>}
-          {run.state === 'completed' && !archivedDebug && <section className="space-y-3 rounded-lg border border-border p-4">
+          {run.state === 'completed' && !archivedDebug && !run.diagnosisDetails && <section className="space-y-3 rounded-lg border border-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-medium">{translate('diagnosis.diagnosis-run-view.diagnosis-report')}</h2>
               {!!run.findings?.length && <span className="text-xs text-foreground-muted">
@@ -304,7 +302,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
             {run.report && <p className="break-all text-xs text-foreground-muted">{translate('diagnosis.diagnosis-run-view.report-id')}{" "}{run.report.id}{" "}{translate('diagnosis.diagnosis-run-view.version')}{" "}{run.report.revision}</p>}
             {isTraceArchive && <p className="text-sm text-foreground-muted">{translate('diagnosis.runParity.archivedDetailsUnavailable')}</p>}
             {run.findings?.length ? (
-              <ArchivedFindings key={run.id} findings={run.findings} indexed={run.analyzer?.key === 'indexed-agent-debug'} locateSpan={locateSpan} />
+              <ArchivedFindings key={run.id} findings={run.findings} indexed={run.analyzer?.key === 'indexed-trace-diagnosis'} locateSpan={locateSpan} />
             ) : <p className="text-sm text-foreground-muted">
               {run.findings ? translate('diagnosis.diagnosis-run-view.no-findings') : translate('diagnosis.diagnosis-run-view.the-server-did-not-return-a-report-summary')}
             </p>}
@@ -315,16 +313,18 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
     );
   }
 
-  const embedded = source && traceIds.size > 0;
-  return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-    <WorkspaceTopBar title={translate('nav.fault')} actions={!embedded && (
-      <Button size="sm" variant="outline" asChild><Link href={backHref}>{translate('common.back')}</Link></Button>
-    )} />
-    <PageContainer>
-      {embedded ? <ExecutionHistory key={source.executionHref} projectId={projectId} selector={source.selector}
-        backHref={backHref} executionHref={source.executionHref}
-        report={{ href: diagnosisReportHref(runId, backHref), traceIds, render: renderReport }} />
-        : renderReport()}
+  if (run?.protocol) return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <WorkspaceTopBar title={run.protocol.binding.descriptor.title[locale]} />
+    <PageContainer className="space-y-4 text-sm"><div><Link href={backHref} className="inline-flex items-center rounded-md border border-border bg-card px-2.5 align-top text-[11px] leading-[18px] text-foreground-secondary hover:bg-background-secondary focus-visible:outline-2 focus-visible:outline-primary">{backHref==='/diagnosis'?translate('diagnosis.workbench.12a6637c3c'):'← '+translate('common.back')}</Link></div>{caseSnapshot&&<CaseSnapshot snapshot={caseSnapshot} evidence={run.evidence}/>}<DiagnosisProtocolReport projectId={projectId} run={run} reload={reload} />
+      {run.capabilities?.skillVerification&&<TraceSkillsVerification projectId={projectId} executionId={run.capabilities.skillVerification.executionId}/>}
+      {run.state==='completed'&&<DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run}/>}
+      {error!==undefined&&<p role="alert" className="text-error">{errorMessage(error)}</p>}
     </PageContainer>
+  </main>;
+  return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <WorkspaceTopBar title={translate('nav.fault')} actions={
+      <Button size="sm" variant="outline" asChild><Link href={backHref}>{translate('common.back')}</Link></Button>
+    } />
+    <PageContainer>{renderReport()}</PageContainer>
   </main>;
 }

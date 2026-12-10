@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -311,6 +311,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   const hubSource = join(directory, 'hub-export');
   await cp(source, hubSource, { recursive: true });
   await cp(join(source, 'fixture-a'), join(hubSource, 'unlisted'), { recursive: true });
+  await utimes(join(hubSource, 'fixture-b', 'asset.bin'), 0, 0);
   const metric = 'raise RuntimeError("A dataset metric must not run for these per-Case scores")\n';
   await writeFile(join(hubSource, 'metric.py'), metric);
   const manifest = ['[dataset]\nname = "example/fixture"\nversion = "1.0"\n'];
@@ -330,11 +331,26 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   const runs = join(directory, 'runs');
   const executed = join(directory, 'executed-cases');
   const release = join(directory, 'release');
+  const holdScoring = join(directory, 'hold-scoring');
   const holdMultiCaseJob = join(directory, 'hold-multiple-trials');
   const metricsOnly = join(directory, 'metrics-only');
   const downloads = join(directory, 'downloads');
-  const catalogPath = join(directory, 'imports.json');
-  await writeFile(catalogPath, JSON.stringify([
+  const catalogPath = join(directory, 'imports.yml');
+  await writeFile(catalogPath, `# Harbor import catalogue
+---
+- id: fixture
+  name: Harbor fixture
+  hub: example/fixture@v1
+  autoImport: true
+- id: local-fixture
+  source: tasks
+  autoImport: true
+- id: on-demand
+  source: tasks
+  autoImport: false
+`);
+  const jsonCatalogPath = join(directory, 'imports.json');
+  await writeFile(jsonCatalogPath, JSON.stringify([
     { id: 'fixture', name: 'Harbor fixture', hub: 'example/fixture@v1', autoImport: true },
     { id: 'local-fixture', source: 'tasks', autoImport: true },
     { id: 'on-demand', source: 'tasks', autoImport: false },
@@ -387,6 +403,12 @@ for index, item in enumerate(config['tasks']):
     started = Path('trial-started')
     started.mkdir(exist_ok=True)
     (started / request['runId']).touch()
+    if len(config['tasks']) == 2:
+        scoring = Path('scoring-started')
+        scoring.mkdir(exist_ok=True)
+        (scoring / request['runId']).touch()
+        while index == 0 and Path(${JSON.stringify(holdScoring)}).exists():
+            time.sleep(.02)
     with Path(${JSON.stringify(executed)}).open('a') as stream:
         print(request['runId'], file=stream)
     agent = request['agent']
@@ -414,8 +436,10 @@ for index, item in enumerate(config['tasks']):
   const imports = { configPath: catalogPath, store, harborCli: cli, parseManifest: parseBenchmarkManifest };
   const importFailures = [];
   const catalog = createHarborImportCatalog(createHarborImportRecords(database), createHarborImports(imports), error => importFailures.push(error));
-  const reopened = createHarborImportCatalog(createHarborImportRecords(replica), createHarborImports(imports), error => importFailures.push(error));
+  const reopened = createHarborImportCatalog(createHarborImportRecords(replica),
+    createHarborImports({ ...imports, configPath: jsonCatalogPath }), error => importFailures.push(error));
   assert.deepEqual(await catalog.list(context), []);
+  assert.deepEqual(await catalog.catalog(context), await reopened.catalog(context));
   while ((await Promise.all([catalog.work(context), reopened.work(context)])).some(Boolean)) {}
   const [hubDataset, localDataset] = await catalog.list(context);
   assert.deepEqual([hubDataset.id, localDataset.id], ['fixture', 'local-fixture']);
@@ -795,8 +819,33 @@ else process.exitCode = 1;
     assert.deepEqual(await benchmark.create(context, draft, 'experiment-' + count), experiment);
     if (count === 1) sourceExperimentId = experiment.id;
     dropNextCaseReceipt = count === 2;
+    if (count === 2) await writeFile(holdScoring, 'hold');
     const job = await benchmark.start(context, experiment.id, 'begin');
     const readReport = async () => (await fetch(config.url + '/v1/projects/default/evaluation/benchmark/experiments/' + experiment.id)).json();
+    if (count === 2) {
+      const report = await waitFor(async () => {
+        const status = await readReport();
+        return status.cases.some(row => row.scoringStartedAt !== undefined) && status;
+      }, 'The active verifier was not reported before the score was returned');
+      const marked = report.cases.filter(row => row.scoringStartedAt !== undefined);
+      assert.equal(marked.length, 1);
+      const [scoring] = marked;
+      assert.equal(scoring.runStatus, 'running_agent');
+      assert.equal(scoring.score, null);
+      assert(scoring.scoringStartedAt >= scoring.timing.startedAt);
+      const command = commands.find(item => item.input.jobId === job.id);
+      const progress = { kind: 'harbor-job', completedTrials: 0, scoringStartedAtByRunId: { 'unrelated-run': Date.now() } };
+      await assert.rejects(benchmark.progressHarborJob(context, clientId, command.messageId, command.attempt, progress),
+        error => error.definition.code === 'HARBOR_JOB_PROGRESS_INVALID');
+      const owner = { ...context, ownerId: context.principalId };
+      await assert.rejects(realHandler.progress(owner, clientId, { messageId: command.messageId, attempt: command.attempt,
+        progress: { ...progress, scoringStartedAtByRunId: { [scoring.execution.runId]: 'invalid' } } }),
+      error => error.definition.code === 'HARBOR_JOB_PROGRESS_INVALID');
+      await benchmark.progressHarborJob(context, clientId, command.messageId, command.attempt,
+        { ...progress, scoringStartedAtByRunId: { [scoring.execution.runId]: Date.now() }, startedRunIds: [] });
+      assert.equal((await readReport()).cases.find(row => row.caseId === scoring.caseId).scoringStartedAt, scoring.scoringStartedAt);
+      await rm(holdScoring);
+    }
     const first = await waitFor(async () => {
       while (await benchmark.work('default')) {}
       const report = await readReport();
@@ -820,11 +869,18 @@ else process.exitCode = 1;
       Array.from({ length: count }, () => ['running_agent', false]), 'every Case waits for its own start confirmation after the Job is acknowledged');
     if (count === 2) {
       assert.equal(first.cases.find(row => row.outcome === 'pass').trialStarted, true);
+      assert.equal(typeof first.cases.find(row => row.outcome === 'pass').scoringStartedAt, 'number');
       assert.equal(first.cases.find(row => row.outcome !== 'pass').trialStarted, false);
       const records = createBenchmarkRecords(replica);
       const locator = await records.lookup(context.projectId, 'execution', command.messageId);
       await waitFor(async () => (await records.getCase(locator)).harborJob.progress?.completedTrials === 1,
         'the platform did not record the first Trial progress');
+      const firstCase = first.cases.find(row => row.outcome === 'pass');
+      // Recreate a receipt stored by an older client before its scoring frame arrived.
+      await records.changeCase(locator, row => { delete row.result.scoringStartedAt; });
+      await benchmark.progressHarborJob(context, clientId, command.messageId, command.attempt,
+        { kind: 'harbor-job', completedTrials: 1, scoringStartedAtByRunId: { [firstCase.execution.runId]: firstCase.scoringStartedAt } });
+      assert.equal((await readReport()).cases.find(row => row.caseId === firstCase.caseId).scoringStartedAt, firstCase.scoringStartedAt);
       assert(trialStarts.has(first.cases.find(row => row.outcome === 'pass').execution.runId));
       const replays = caseFrames.filter(frame => frame.messageId === command.messageId);
       assert.equal(replays.length, 2, 'a lost WebSocket receipt replays the Case result');
@@ -887,6 +943,9 @@ else process.exitCode = 1;
     assert.equal(evidence.headers.get('content-type'), 'application/zip');
     if (count === 2) {
       assert(stalledProgress.arrived, 'the report completed with a progress receipt still blocked');
+      const second = report.cases.find(row => row.execution.runId === command.input.runIds[1]);
+      assert.equal(typeof second.scoringStartedAt, 'number', 'the result preserves the verifier start while progress is blocked');
+      assert(second.scoringStartedAt >= second.timing.startedAt);
       const records = createBenchmarkRecords(replica);
       const locator = await records.lookup(context.projectId, 'execution', command.messageId);
       await waitFor(async () => (await records.getCase(locator)).harborJob.finish === 'succeeded',

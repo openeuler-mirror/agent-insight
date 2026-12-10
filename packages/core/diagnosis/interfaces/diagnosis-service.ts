@@ -17,7 +17,6 @@
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { CaseDiagnosisSnapshot } from './case-diagnosis-service';
 
 export interface DiagnosisAnalyzer<Input, Result> {
   readonly ref: { readonly key: string; readonly version: string };
@@ -25,9 +24,12 @@ export interface DiagnosisAnalyzer<Input, Result> {
   analyze(context: WorkspaceContext, input: Input): Promise<Result>;
 }
 
-export type DiagnosisArtifact = Pick<ArtifactRef, 'id' | 'revision' | 'digest'>;
+export type DiagnosisArtifact = Pick<ArtifactRef, 'id' | 'revision' | 'digest'> & { readonly sizeBytes?: number };
 
 export interface DiagnosisEvidence {
+  readonly kind?: string;
+  readonly schema?: import('./diagnosis-plugin-service').DiagnosisSchemaRef;
+  readonly role?: 'primary' | 'context';
   readonly artifact: DiagnosisArtifact;
   readonly traceId?: string;
 }
@@ -42,29 +44,39 @@ export interface DiagnosisInput {
   readonly analyzer?: DiagnosisAnalyzerRef;
 }
 
-export type DiagnosisModule = 'evaluation' | 'trace' | 'benchmark' | 'report';
-
-export interface DiagnosisModuleProgress {
-  readonly module: DiagnosisModule;
-  readonly state: 'running' | 'completed' | 'failed';
-  readonly updatedAt?: string;
-}
-
 export interface DiagnosisSkillBaseline {
   readonly name: string;
   readonly version: number;
   readonly digest?: string;
 }
 
+/** Correlation only; source adapters own business authorization and snapshot creation. */
+export interface DiagnosisSourceRef { readonly type: string; readonly id: string }
+export interface DiagnosisContextSnapshot {
+  readonly schema: import('./diagnosis-plugin-service').DiagnosisSchemaRef;
+  readonly value: import('./diagnosis-plugin-service').DiagnosisOptions;
+}
+
+export interface DiagnosisRunCapabilities {
+  readonly skillOptimization: {
+    readonly available: boolean;
+    readonly reason?: 'run-incomplete' | 'skill-unrecorded' | 'findings-unlinked';
+    readonly eligibleFindings: readonly number[];
+  };
+  readonly skillVerification?: { readonly executionId: string };
+}
+
 export interface DiagnosisRun {
+  readonly capabilities?: DiagnosisRunCapabilities;
+  readonly protocol?: import('./diagnosis-plugin-service').DiagnosisRunProtocol;
   readonly id: string;
   readonly createdAt?: string;
-  readonly state: 'queued' | 'running' | 'completed' | 'failed';
+  readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'stopping' | 'cancelled';
   readonly analyzer?: DiagnosisAnalyzerRef;
   readonly evidence?: readonly DiagnosisEvidence[];
   readonly report?: DiagnosisArtifact;
-  readonly caseSnapshot?: CaseDiagnosisSnapshot;
-  readonly progress?: readonly DiagnosisModuleProgress[];
+  readonly source?: DiagnosisSourceRef;
+  readonly contexts?: readonly DiagnosisContextSnapshot[];
   readonly skills?: readonly DiagnosisSkillBaseline[];
   readonly findings?: readonly {
     readonly code: string;
@@ -122,6 +134,24 @@ export interface DiagnosisRunService {
   getRun(context: WorkspaceContext, runId: string): Promise<DiagnosisRun>;
 }
 
+/** Collection scope: protocol tasks belonging to currently registered analyzers. Retired standalone history is not exposed. */
+export interface DiagnosisRunQuery {
+  executionId?: string;
+  limit?: number;
+  cursor?: string;
+}
+export interface DiagnosisRunPage { items: readonly DiagnosisRun[]; nextCursor?: string }
+export type DiagnosisTaskSubmission = Omit<import('./diagnosis-plugin-service').DiagnosisPluginSubmission,'evidence'> & {
+  evidence?: readonly DiagnosisEvidence[];
+};
+export interface DiagnosisTaskService extends DiagnosisRunService {
+  startRun(context: WorkspaceContext, input: DiagnosisTaskSubmission, key: string): Promise<{ readonly id: string }>;
+  listRuns(context: WorkspaceContext, query: DiagnosisRunQuery): Promise<DiagnosisRunPage>;
+  stopRun(context: WorkspaceContext, id: string): Promise<DiagnosisRun>;
+  deleteRuns(context: WorkspaceContext, ids: readonly string[]): Promise<{ deletedIds: readonly string[] }>;
+  getArtifact(context: WorkspaceContext, id: string, key: string): Promise<unknown>;
+}
+
 export interface DiagnosisService extends DiagnosisRunService {
   getConversation(context: WorkspaceContext, executionId: string, selection?: DiagnosisConversationSelection): Promise<DiagnosisConversation>;
   ensureSession(context: WorkspaceContext, executionId: string): Promise<DiagnosisSession>;
@@ -133,3 +163,6 @@ export interface ScopedDiagnosisService extends DiagnosisService {
   matchesRunId(runId: string): boolean;
   matchesExecutionId(executionId: string): boolean;
 }
+
+// The published platform SDK exports the module progress contract here.
+export type { DiagnosisModuleProgress } from './trace-diagnosis-run-service';

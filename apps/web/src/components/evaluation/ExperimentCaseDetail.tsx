@@ -354,9 +354,9 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
           {t('evaluation.experimentCaseDetail.thisCaseHasNoScoresYet')}</p>}
         {!nativeWorkbench && <>
           <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId}
-            selected={selectedScores} completedCount={diagnosisScores.length}
+            selected={selectedScores.map(result => ({ id: result.id, evaluator: result.evaluator, displayScore: effectiveExperimentScore(result) }))} completedCount={diagnosisScores.length}
             evidenceAvailable={traceIds.length > 0 || detail.experiment.plan.mode === 'benchmark'}
-            evidenceKey={JSON.stringify([input, expected, output, traceIds])} onBusyChange={setDiagnosisBusy} />
+            evidenceKey={JSON.stringify([input, expected, output, traceIds, selectedScores])} onBusyChange={setDiagnosisBusy} />
           <div className="mt-3.5 px-4 py-3.5" style={card}>
             <ExperimentComments projectId={projectId} id={id} scope={{ caseId }}
               title={t('evaluation.experimentManagement.caseComments')} inline />

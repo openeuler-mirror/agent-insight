@@ -39,6 +39,60 @@ function readConfig(path) {
   return readFileSync(path, 'utf8');
 }
 
+function managedSource(path, ...markers) {
+  try {
+    if (!lstatSync(path).isFile()) return;
+    const source = readFileSync(path, 'utf8');
+    if (markers.every(marker => source.includes(marker))) return source;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+function retireLegacyFile(path, source) {
+  const suffix = randomUUID();
+  const staging = path + '.' + suffix + '.tmp';
+  writeFileSync(path + '.legacy-' + suffix, source, { flag: 'wx', mode: 0o600 });
+  try {
+    writeFileSync(staging, '# Agent Insight OpenClaw telemetry is configured in the active Gateway profile.\n',
+      { flag: 'wx', mode: 0o700 });
+    renameSync(staging, path);
+  } finally {
+    rmSync(staging, { force: true });
+  }
+}
+
+function retireLegacyOpenClaw() {
+  const insight = resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'));
+  const wrapper = join(insight, 'openclaw_otel_env.sh');
+  const watcher = join(insight, 'openclaw_watcher_client.ts');
+  const previousWrapper = managedSource(wrapper, '_skill_insight_openclaw_load_env', '/api/ingest/otel/v1/logs');
+  const previousWatcher = managedSource(watcher, 'class OpenClawLogWatcher', '/api/ingest/upload');
+  if (previousWrapper) {
+    retireLegacyFile(wrapper, previousWrapper);
+    process.stdout.write('Archived the legacy OpenClaw telemetry wrapper. Open a new terminal to use the updated setup.\n');
+  }
+  if (!previousWatcher) return;
+  const processes = spawnSync('ps', ['-axww', '-o', 'uid=', '-o', 'pid=', '-o', 'command='], { encoding: 'utf8', timeout: 5000 });
+  if (processes.status !== 0) throw new SetupError('Could not inspect the old OpenClaw watcher. Stop it before restarting the Gateway.');
+  for (const name of ['start_openclaw_watcher.sh', 'stop_openclaw_watcher.sh']) {
+    const path = join(insight, name);
+    const source = managedSource(path, 'openclaw_watcher_client.ts', name.startsWith('start') ? 'tsx' : 'pkill');
+    if (source) retireLegacyFile(path, source);
+  }
+  for (const line of processes.stdout.split('\n')) {
+    const owner = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (!owner || Number(owner[1]) !== process.getuid()) continue;
+    const command = owner[3];
+    if (!/^(?:\S*\/)?(?:node(?:js)?|npx|tsx)\s/.test(command) ||
+        ![watcher, '"' + watcher + '"', "'" + watcher + "'"].some(argument => command.endsWith(' ' + argument))) continue;
+    try { process.kill(Number(owner[2]), 'SIGTERM'); }
+    catch (error) { if (error.code !== 'ESRCH') throw error; }
+  }
+  retireLegacyFile(watcher, previousWatcher);
+  process.stdout.write('Archived the old OpenClaw session watcher.\n');
+}
+
 function validate(stagedEnvironment) {
   const child = invokeOpenClaw(['config', 'validate', '--json'], stagedEnvironment);
   if (child.status === 0) return true;
@@ -160,6 +214,7 @@ try {
   }
   const path = configPath();
   configure(path, readConfig(path), address.origin + address.pathname.slice(0, -'/v1/traces'.length), key);
+  retireLegacyOpenClaw();
   process.stdout.write('OpenClaw OTLP configured. Restart the OpenClaw Gateway for this profile, then run an agent task to verify reporting.\n');
 } catch (error) {
   process.stderr.write('Agent Insight OpenClaw setup: ' + (error instanceof SetupError ? error.message :

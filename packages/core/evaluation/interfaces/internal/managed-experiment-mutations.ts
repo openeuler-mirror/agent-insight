@@ -1,5 +1,6 @@
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ObservationTraceDetail } from '../../../observation/interfaces/trace-service';
+import type { ObservationExecutionProjection } from '../../../observation/interfaces/observation-browser-service';
 import type { DatasetService } from '../dataset-service';
 import type { EvaluatorRegistry } from '../evaluation-service';
 import type { ExperimentCaseManagement } from '../experiment-management-service';
@@ -38,6 +39,7 @@ export interface ManagedExperimentMutationDependencies {
     listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: boolean }):
       Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
   };
+  projection: Pick<ObservationExecutionProjection, 'summarize'>;
   evidence: ExperimentEvidence;
   evaluators: EvaluatorRegistry;
 }

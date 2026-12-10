@@ -115,7 +115,7 @@ function runLink(run: { taskId: string; traceId?: string; executionId?: string }
   const trace = run.traceId;
   const params = run.executionId ? { executionId: run.executionId } : { taskId: run.taskId };
   return <Link className="text-primary hover:underline" href={trace ? `/trace/${encodeURIComponent(trace)}` :
-    `/fault?${new URLSearchParams(Object.entries(params))}`}>{label || run.taskId || run.executionId}</Link>;
+    `/diagnosis?${new URLSearchParams(Object.entries(params))}`}>{label || run.taskId || run.executionId}</Link>;
 }
 
 function SlowRuns({ runs }: { runs: FleetAgent['slowTraces'] }) {

@@ -5,17 +5,28 @@ import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
 import type { BenchmarkManifest } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 
 const script = fileURLToPath(new URL('./import_catalog.py', import.meta.url));
 const hubRef = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*(?:@[A-Za-z0-9][\w.:-]*)?$/;
 type ImportEntry = { id: string; name: string; autoImport: boolean } & ({ hub: string } | { source: string; benchmarkKey?: string });
 
+function readImportConfig(path: string): unknown {
+  const content = readFileSync(path, 'utf8');
+  try {
+    return JSON.parse(content);
+  } catch (error) {
+    if (!/\.ya?ml$/i.test(path)) throw error;
+  }
+  return parseYaml(content);
+}
+
 function readImports(path: string | undefined, reservedIds: readonly string[], report: (error: Error) => void): ImportEntry[] {
   if (!path) return reservedIds.some(id => id.toLowerCase() === 'swe-bench-verified') ? [] : [{
     id: 'swe-bench-verified', name: 'SWE-bench Verified', hub: 'swe-bench/swe-bench-verified', autoImport: true,
   }];
-  const input: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  const input = readImportConfig(path);
   if (!Array.isArray(input) || input.length > 100) throw new Error('Configure an array of at most 100 Harbor dataset imports.');
   const entries: ImportEntry[] = [];
   const ids = new Set(reservedIds.map(id => id.toLowerCase()));

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans, traceSpanName, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
+import { indexTraceSpans, traceChildAgent, traceSpanFailed, traceSpanName, traceTaskIteration, traceTimelinePercent, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
+import { formatDurationMs } from '../../../../../apps/web/src/lib/trace-duration';
 import { traceEventDetail, traceEventTitle, traceSpawnedChild } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
 
 const traceId = 'a'.repeat(32);
@@ -49,6 +50,12 @@ test('uses reported message text and keeps a generic chain out of tool-call meta
   assert.equal(chain.callId, undefined);
 });
 
+test('recognizes a Trae execution failure without an OTLP error status', () => {
+  assert.equal(traceSpanFailed(span('agent', { executionStatus: 'failed' })), true);
+  assert.equal(traceSpanFailed(span('agent', { execution_status: 'interrupted' })), true);
+  assert.equal(traceSpanFailed(span('agent', { executionStatus: 'completed' })), false);
+});
+
 test('follows captured task-to-child Agent edges and rejects ambiguous session links', () => {
   const task = span('task', { kind: 'task', 'agent.insight.tool.child.session.id': 'same-session' });
   const child = span('child', { kind: 'agent', subagentSessionId: 'same-session' }, task.spanId);
@@ -65,4 +72,47 @@ test('follows captured task-to-child Agent edges and rejects ambiguous session l
   assert.equal(summary?.status, 'error');
   const otherTask = span('other-task', { kind: 'task', 'agent.insight.tool.child.session.id': 'same-session' });
   assert.equal(traceSpawnedChild(index, otherTask), undefined);
+});
+
+test('keeps Jiuwen task iterations within their reporting Agent and resolves actual delegated subjects', () => {
+  const main = { 'openjiuwen.execution.subject.id': 'main', 'openjiuwen.execution.subject.kind': 'main_agent' };
+  const childSubject = { 'openjiuwen.execution.subject.id': 'researcher',
+    'openjiuwen.execution.subject.kind': 'subagent', 'openjiuwen.execution.subject.parent_id': 'main',
+    'openjiuwen.execution.subject.session_id': 'worker-session', 'openjiuwen.execution.subject.display_name': 'Arithmetic Checker' };
+  const invoke = 'gen_ai.operation.name';
+  const root = span('root', { ...main, [invoke]: 'invoke_agent', 'openjiuwen.trace.root': true });
+  const iteration = { ...span('iteration', { ...main, [invoke]: 'invoke_agent',
+    'openjiuwen.trajectory.record.kind': 'agent', 'deepagent.task.iteration': '1' }, root.spanId),
+    name: 'agent.main_agent.task_iteration.1' };
+  const nestedMain = span('inner-main', { ...main, [invoke]: 'invoke_agent' }, root.spanId);
+  const task = span('dispatch', { ...main, [invoke]: 'execute_tool', 'gen_ai.tool.name': 'subagent_spawn',
+    'gen_ai.tool.call.result': '{"success":true,"data":{"subagent_id":"worker-session"}}' }, root.spanId);
+  const child = span('child', { ...childSubject, [invoke]: 'invoke_agent' }, root.spanId);
+  const ownIteration = { ...iteration, spanId: 'child-iteration', parentSpanId: child.spanId,
+    attributes: { ...iteration.attributes, ...childSubject } };
+  const ambiguous = span('ambiguous', { ...childSubject, 'openjiuwen.execution.subject.parent_id': 'other',
+    [invoke]: 'invoke_agent' }, root.spanId);
+  const childModel = span('child-model', { ...childSubject, [invoke]: 'chat' }, child.spanId);
+  const index = indexTraceSpans([root, iteration, nestedMain, task, child, ownIteration, ambiguous, childModel], root.spanId);
+  assert.equal(index.byId.get(iteration.spanId)?.kind, 'span');
+  assert.equal(traceTaskIteration(iteration), 1);
+  assert.equal(traceTaskIteration(ownIteration), 1);
+  assert.equal(index.byId.get(nestedMain.spanId)?.kind, 'span');
+  assert.equal(index.byId.get(childModel.spanId)?.kind, 'model');
+  assert.equal(traceChildAgent(index, iteration.spanId), undefined);
+  assert.equal(traceChildAgent(index, ownIteration.spanId), undefined);
+  assert.equal(traceChildAgent(index, ambiguous.spanId), undefined);
+  assert.equal(traceChildAgent(index, child.spanId)?.spanId, child.spanId);
+  assert.equal(traceSpawnedChild(index, task)?.span.spanId, child.spanId);
+  assert.equal(traceSpanName(child), 'Arithmetic Checker');
+});
+
+test('preserves the fractional width of a recorded sub-millisecond Span', () => {
+  assert.equal(formatDurationMs(0.158254, 'en-US'), '0.158ms');
+  assert.equal(formatDurationMs(0, 'en-US'), '0ms');
+  const duration = 3_560_382_567n;
+  assert.ok(traceTimelinePercent(158_254n, duration) > 0);
+  assert.equal(traceTimelinePercent(duration, duration), 100);
+  assert.equal(traceTimelinePercent(0n, duration), 0);
+  assert.equal(traceTimelinePercent(0n, 0n), 0);
 });

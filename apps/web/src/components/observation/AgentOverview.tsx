@@ -377,7 +377,7 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
                 })}`}>{translate('nav.agentTrace')}</Link>
               </Button>
               <Button size="sm" variant={item.agentType === 'subagent' ? 'outline' : 'secondary'} className="flex-1" asChild>
-                <Link href={`/fault?${new URLSearchParams({ agent: item.name, platform: item.platform, ownership: item.agentOwnership })}`}>
+                <Link href={`/diagnosis?${new URLSearchParams({ agent: item.name, platform: item.platform, ownership: item.agentOwnership })}`}>
                   {translate(item.agentType === 'subagent' ? 'nav.details' : 'nav.diagnosis')}
                 </Link>
               </Button>

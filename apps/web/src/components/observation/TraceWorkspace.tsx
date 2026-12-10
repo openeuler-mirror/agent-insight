@@ -22,7 +22,7 @@ import { useI18n } from '@/i18n/provider';
 import { createExecutionEvidence, type ExecutionReliability } from '@/lib/api/execution-evidence';
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
-import { indexTraceSpans, spanNumber, spanText, traceDescendants, traceSpanKind, traceUsage } from '@/lib/observation/trace-detail';
+import { indexTraceSpans, spanNumber, spanText, traceChildAgent, traceDescendants, traceUsage } from '@/lib/observation/trace-detail';
 import { formatDurationMs } from '@/lib/trace-duration';
 import type { TraceRecoveryScope } from '@/lib/observation/trace-reliability';
 
@@ -198,14 +198,14 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     }
   }
 
-  const index = useMemo(() => indexTraceSpans(detail?.spans ?? [], detail?.rootSpanId), [detail]);
+  const timelineSpans = useMemo(() => detail?.displayUserSpan ? [...detail.spans, detail.displayUserSpan] : detail?.spans ?? [], [detail]);
+  const index = useMemo(() => indexTraceSpans(timelineSpans, detail?.rootSpanId), [timelineSpans, detail?.rootSpanId]);
   const traceRoot = index.byId.get(index.rootId ?? '')?.span;
-  const activeSpan = initialSpanId && index.byId.get(initialSpanId)?.span;
-  const childAgent = activeSpan && activeSpan.spanId !== index.rootId && traceSpanKind(activeSpan) === 'agent' ? activeSpan : undefined;
+  const childAgent = initialSpanId ? traceChildAgent(index, initialSpanId) : undefined;
   const fields = (childAgent ?? traceRoot)?.attributes ?? {};
   const framework = spanText(fields['agent_insight.framework'], fields['agent.framework'], fields.framework, traceRoot?.attributes['agent_insight.framework']);
   const scopedSpans = useMemo(() => childAgent ? [childAgent, ...traceDescendants(index, childAgent.spanId).map(row => row.span)]
-    : detail?.spans ?? [], [childAgent, index, detail]);
+    : timelineSpans, [childAgent, index, timelineSpans]);
   const paneIndex = useMemo(() => childAgent ? indexTraceSpans(scopedSpans, childAgent.spanId) : index, [childAgent, scopedSpans, index]);
   const usage = useMemo(() => traceUsage(scopedSpans, childAgent ?? traceRoot), [scopedSpans, childAgent, traceRoot]);
   const totalTokens = childAgent ? usage.total : detail?.summaryTokens ?? usage.total;
@@ -333,7 +333,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
                 <Link href={'/observe/collaborations?' + new URLSearchParams({ traceId })}>{translate('traceDetail.callGraph')}</Link>
               </Button>
               <Button size="sm" className={actionButton} asChild>
-                <Link href={'/fault?' + new URLSearchParams({ executionId: executionId })}>
+                <Link href={'/diagnosis?' + new URLSearchParams({ executionId: executionId })}>
                   {translate('tracePage.diagnosis')}
                 </Link>
               </Button>
@@ -371,7 +371,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
                 {translate('evaluation.traceRejudgePanel.reEvaluateResult')}
               </Button>
               <Button variant="outline" size="sm" asChild>
-                <Link href={'/diagnosis-runs/new?' + new URLSearchParams({ traceId: detail.traceId })}>{translate('observation.trace-workspace.start-diagnosis')}</Link>
+                <Link href={'/diagnosis?' + new URLSearchParams({ executionId })}>{translate('observation.trace-workspace.start-diagnosis')}</Link>
               </Button>
             </div>
           </div>} />
