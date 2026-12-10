@@ -1077,18 +1077,29 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.equal(page.summaryTokens, (modelCount ?? spans.length - 1) * 17);
     assert(page.nextSpanCursor, 'page size stays small after the summary rebuild');
     const detail = await read(second, '/traces/' + traceId);
-    const users = detail.spans.filter(span => span.attributes.role === 'user');
-    const presentUsers = page.spans.filter(span => span.attributes.role === 'user');
+    const complete = await read(second, '/traces/' + traceId + '?spanLimit=100');
+    const session = await read(second, '/session?executionId=' + traceId);
+    const exported = await read(second, '/traces/' + traceId + '/export');
+    const ids = detail.spans.map(span => span.spanId).sort();
+    assert.equal(ids.length, spans.length);
+    assert.equal(detail.spanCount, ids.length);
+    assert.equal(complete.spanCount, ids.length);
+    assert.equal(complete.nextSpanCursor, undefined);
+    assert.deepEqual(complete.spans.map(span => span.spanId).sort(), ids);
+    assert.deepEqual(session.traceNodes.map(node => node.id).sort(), ids);
+    assert.deepEqual(exported.spans.map(span => span.spanId).sort(), ids);
+    assert.deepEqual(detail.spans.filter(span => span.attributes.role === 'user').map(span => span.spanId), reportedUser ? [reportedUser] : []);
+    assert.deepEqual(page.displayUserSpan, detail.displayUserSpan);
+    assert.deepEqual(complete.displayUserSpan, detail.displayUserSpan);
     if (reportedUser || expectedInput) {
-      assert.deepEqual(presentUsers, []);
-      assert.deepEqual(users.map(span => span.spanId), reportedUser ? [reportedUser] : []);
+      assert.equal(detail.displayUserSpan, undefined);
     } else {
-      assert.equal(users.length, 1);
-      assert.equal(users[0].attributes.content, traceTask);
-      assert.equal(users[0].parentSpanId, rootSpanId);
-      assert.deepEqual(presentUsers, users);
-      const focused = await read(second, '/traces/' + traceId + '?spanLimit=1&spanId=' + users[0].spanId);
-      assert.deepEqual(focused.spans.filter(span => span.attributes.role === 'user'), users);
+      const user = detail.displayUserSpan;
+      assert.equal(user.attributes.content, traceTask);
+      assert.equal(user.parentSpanId, rootSpanId);
+      assert(!ids.includes(user.spanId));
+      const focused = await read(second, '/traces/' + traceId + '?spanLimit=1&spanId=' + user.spanId);
+      assert.deepEqual(focused.displayUserSpan, user);
     }
   }
 

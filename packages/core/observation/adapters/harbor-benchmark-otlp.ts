@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { ObservationSpan } from '../interfaces/trace-service';
 import { declaredOtlpFramework, normalizeCollectorSpanFields } from './collector-otlp-attributes';
 
@@ -53,8 +52,7 @@ export function benchmarkModelPrompt(fields: ObservationSpan['attributes'], fram
     (framework === 'xiaoo' && plain && !['[', '{'].includes(plain.trimStart()[0]) ? plain : undefined);
 }
 
-function benchmarkPromptFromSpans(root: ObservationSpan, spans: readonly ObservationSpan[], framework: BenchmarkFramework) {
-  if (spans.some(span => span.attributes.role === 'user' || span.attributes.trace_kind === 'user')) return;
+export function benchmarkPromptFromSpans(root: ObservationSpan, spans: readonly ObservationSpan[], framework: BenchmarkFramework) {
   if (framework === 'opencode') {
     const original = text(root.attributes['input.value']);
     if (original) return original;
@@ -66,22 +64,6 @@ function benchmarkPromptFromSpans(root: ObservationSpan, spans: readonly Observa
     const prompt = benchmarkModelPrompt(call.attributes, framework);
     if (prompt) return prompt;
   }
-}
-
-export function benchmarkUserSpan(spans: readonly ObservationSpan[], rootSpanId: string | undefined, indexedPrompt?: string | null) {
-  const root = spans.find(span => span.spanId === rootSpanId);
-  const framework = root && benchmarkConversationFramework(root);
-  if (!root || !framework) return;
-  const prompt = indexedPrompt === undefined ? benchmarkPromptFromSpans(root, spans, framework) : indexedPrompt;
-  if (!prompt) return;
-  return {
-    traceId: root.traceId,
-    spanId: createHash('sha256').update(`harbor-user:${root.traceId}:${root.spanId}`).digest('hex').slice(0, 16),
-    parentSpanId: root.spanId,
-    startTimeUnixNano: root.startTimeUnixNano,
-    name: 'user',
-    attributes: { kind: 'message', role: 'user', content: prompt },
-  } satisfies ObservationSpan;
 }
 
 export function needsBenchmarkTraceCompatibility(span: ObservationSpan) {
