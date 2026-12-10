@@ -104,7 +104,7 @@ const createSkill = sql<'write', SkillKey & { id: string; description: string; c
   'write', 'optimization.create-skill', `INSERT INTO optimization_skills
     (project_id, workspace_id, owner_id, name, skill_id, description, category, origin, enabled, active_version, latest_version, created_at, updated_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,1,$10,$10)`,
-  input => [...skillValues(input), input.id, input.description, input.category, input.origin, input.origin === 'uploaded', input.timestamp],
+  input => [...skillValues(input), input.id, input.description, input.category, input.origin, input.origin === 'uploaded', input.timestamp], { utcParams: [10] },
 );
 type InsertVersion = VersionKey & {
   files: SkillFiles; changeLog?: string; status: 'not_required' | 'pending'; timestamp: string;
@@ -112,17 +112,17 @@ type InsertVersion = VersionKey & {
 const insertVersion = sql<'write', InsertVersion, never>(
   'write', 'optimization.insert-skill-version', `INSERT INTO optimization_skill_versions
     (skill_id, version, content_digest, files_json, change_log, verification_status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-  input => [...versionValues(input), filesDigest(input.files), JSON.stringify(input.files), input.changeLog ?? null, input.status, input.timestamp],
+  input => [...versionValues(input), filesDigest(input.files), JSON.stringify(input.files), input.changeLog ?? null, input.status, input.timestamp], { utcParams: [7] },
 );
 const updateHead = sql<'write', { id: string; timestamp: string; active: number; latest: number; description: string; category: string }, never>(
   'write', 'optimization.update-skill-head', `UPDATE optimization_skills
     SET active_version=$2, latest_version=$3, description=$4, category=$5, updated_at=$6 WHERE skill_id=$1`,
-  input => [input.id, input.active, input.latest, input.description, input.category, input.timestamp],
+  input => [input.id, input.active, input.latest, input.description, input.category, input.timestamp], { utcParams: [6] },
 );
 const setEnabled = sql<'write', { id: string; enabled: boolean; timestamp: string }, never>(
   'write', 'optimization.set-skill-enabled',
   'UPDATE optimization_skills SET enabled=$2, updated_at=$3 WHERE skill_id=$1',
-  input => [input.id, input.enabled, input.timestamp],
+  input => [input.id, input.enabled, input.timestamp], { utcParams: [3] },
 );
 const deleteSkill = sql<'write', { id: string }, never>(
   'write', 'optimization.delete-skill', 'DELETE FROM optimization_skills WHERE skill_id=$1', input => [input.id],
@@ -133,7 +133,7 @@ const deleteVersion = sql<'write', VersionKey, never>(
 const verifyVersion = sql<'write', VersionKey & { status: ExternalVerificationResult; timestamp: string; operator: string; note?: string }, VersionRow>(
   'write', 'optimization.verify-skill-version', `UPDATE optimization_skill_versions SET verification_status=$3, verified_at=$4,
     verified_by=$5, verification_note=$6 WHERE skill_id=$1 AND version=$2 RETURNING ` + versionColumns,
-  input => [...versionValues(input), input.status, input.timestamp, input.operator, input.note?.trim() || null],
+  input => [...versionValues(input), input.status, input.timestamp, input.operator, input.note?.trim() || null], { utcParams: [4] },
 );
 const saveFlow = sql<'write', VersionKey & { flow: SkillFlow }, never>(
   'write', 'optimization.save-skill-flow', 'UPDATE optimization_skill_versions SET flow_json=$3 WHERE skill_id=$1 AND version=$2',
@@ -219,14 +219,31 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
       receipt = { name: head.name, version: row.version, isUploaded: head.enabled };
     } else {
       if (!snapshot || !args.origin) throw missing();
-      const id = randomUUID();
-      const time = timestamp();
-      await db.execute(createSkill, { ...selector, id, ...metadata(selector.name, snapshot), origin: args.origin, timestamp: time });
-      await db.execute(insertVersion, { id, version: 1, files: snapshot, status: 'not_required', timestamp: time });
-      receipt = { name: selector.name, version: 1, isUploaded: args.origin === 'uploaded' };
+      receipt = await insertInitialSkill(db, selector, snapshot, args.origin);
     }
     if (key) await db.execute(saveReceipt, { ...key, digest: fingerprint, receipt });
     return receipt;
+  });
+  const runStoreVersionedSkill = operations.transaction('store-versioned-skill', async (
+    db, _context, selector: SkillKey, input: Parameters<SkillCatalogService['storeVersionedSkill']>[2],
+  ): Promise<SkillVersionReceipt> => {
+    const [head] = await db.lockRows(lockSkill, selector, 'exclusive');
+    if (!head) {
+      if (!input.createIfMissing) throw missing();
+      return insertInitialSkill(db, selector, skillFiles({ 'SKILL.md': input.renderContent(1) }), 'uploaded');
+    }
+    const versions = await db.query(readVersions, { ids: [head.skill_id] });
+    for (const row of versions) {
+      if (!input.createIfMissing && row.change_log !== input.changeLog) continue;
+      const stored = await versionById(db, head.skill_id, row.version);
+      if (filesOf(stored)['SKILL.md'] === input.renderContent(row.version)) {
+        return { name: head.name, version: row.version, isUploaded: head.enabled };
+      }
+    }
+    const active = await versionById(db, head.skill_id, head.active_version);
+    const files = skillFiles({ ...filesOf(active), 'SKILL.md': input.renderContent(head.latest_version + 1) });
+    const { version } = await appendVersion(db, head, files, false, 'not_required', input.changeLog);
+    return { name: head.name, version, isUploaded: head.enabled };
   });
   const runResolveVersion = operations.snapshot('resolve-version', async (db, context, reference: SkillReference, version: number) => {
     const [head] = await db.query(byReference, { ...scope(context), id: reference.id });
@@ -277,6 +294,14 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
     const [row] = await db.lockRows(lockSkill, { ...scope(context), name: skillName(name) }, 'exclusive');
     if (!row) throw missing();
     return row;
+  }
+
+  async function insertInitialSkill(db: WriteSession, selector: SkillKey, files: SkillFiles, origin: Origin): Promise<SkillVersionReceipt> {
+    const id = randomUUID();
+    const time = timestamp();
+    await db.execute(createSkill, { ...selector, id, ...metadata(selector.name, files), origin, timestamp: time });
+    await db.execute(insertVersion, { id, version: 1, files, status: 'not_required', timestamp: time });
+    return { name: selector.name, version: 1, isUploaded: origin === 'uploaded' };
   }
 
   async function appendVersion(db: WriteSession, skill: SkillRow, files: SkillFiles,
@@ -462,6 +487,16 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
       saveAsset(input, name, { origin, files, activate, operationKey }),
     createVersion: (input, name, content, changeLog, operationKey) =>
       saveAsset(input, name, { content, changeLog, activate: false, operationKey }),
+    async storeVersionedSkill(input, name, versioned) {
+      const context = contextOf(input);
+      const selector = { ...scope(context), name: skillName(name) };
+      try {
+        return await runStoreVersionedSkill(context, selector, versioned);
+      } catch (error) {
+        if (!versioned.createIfMissing || !hasStorageUniqueConflict(error)) throw error;
+        return runStoreVersionedSkill(context, selector, versioned);
+      }
+    },
     activateVersion: (input, name, version) => runActivateVersion(contextOf(input), name, version),
     recordExternalVerification: (input, name, version, result, note) => runRecordVerification(contextOf(input), name, version, result, note),
     toggleSkill: (input, name, enabled) => runToggleSkill(contextOf(input), name, enabled),

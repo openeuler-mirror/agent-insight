@@ -143,6 +143,29 @@ test('refreshes Harbor on the running client when its local runtime appears and 
   }
 });
 
+test('reports advertised capabilities through the persistence hook', { timeout: 5000 }, async t => {
+  const reported: { clientId: string; capabilities: readonly { type: string; version: string }[] }[] = [];
+  const app = await fixture(t, {
+    authorize: authenticate,
+    onCapabilities: async (_context, device, capabilities) => { reported.push({ clientId: device, capabilities }); },
+    handlers: [
+      { type: command.type, version: command.version, async claim() { return null; },
+        async acknowledge() { return 'received' as const; }, async complete() { return 'processed' as const; } },
+      { type: 'coding-demo.run', version: '1', async claim() { return null; },
+        async acknowledge() { return 'received' as const; }, async complete() { return 'processed' as const; } },
+    ],
+  });
+  const socket = connect(t, app.ws, token);
+  await once(socket, 'open');
+  socket.send(JSON.stringify({ type: 'READY', capabilities: [
+    { type: command.type, version: command.version }, { type: 'coding-demo.run', version: '1' },
+  ] }));
+  for (let attempt = 0; attempt < 50 && !reported.length; attempt++) await delay(10);
+  assert.deepEqual(reported, [{ clientId, capabilities: [
+    { type: 'coding-demo.run', version: '1' }, { type: command.type, version: command.version },
+  ] }]);
+});
+
 test('device controls and command progress can share a socket with a pending command receiver', { timeout: 5000 }, async t => {
   let publish = true;
   let commandReady = false;

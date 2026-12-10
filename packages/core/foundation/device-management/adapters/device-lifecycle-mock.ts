@@ -105,6 +105,15 @@ export function createDeviceLifecycleMock(now = Date.now): DeviceLifecycleServic
       const device = authenticate(projectId, credential);
       return { clientId: device.client.id, principalId: device.user };
     },
+    async reportCommandCapabilities(context, clientId, capabilities) {
+      const owner = context.ownerId ?? context.principalId;
+      for (const device of devices.values()) {
+        if (device.projectId === context.projectId && device.client.id === clientId && device.user === owner) {
+          device.client.commands = structuredClone(capabilities);
+          note(device);
+        }
+      }
+    },
     async listRegistered(context) {
       return [...devices.values()].filter(item => item.projectId === context.projectId && item.user === context.principalId)
         .map(item => ({ ...structuredClone(item.client), status: statusOf(item, now()) }));

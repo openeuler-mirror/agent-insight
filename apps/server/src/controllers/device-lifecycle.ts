@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { deviceCollectorInstallPrefix, type DeviceLifecycleService, type DevicePlatformReport } from '../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import type { DeviceManagementService } from '../../../../packages/core/foundation/device-management/device-management-service';
-import type { AccountCaptureKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
+import type { AccountCaptureKeys, AccountScopedKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
 import { isNativeEvaluationAgent } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { deviceManagementError, rasPlatform } from '../../../../packages/core/foundation/device-management/device-management-input';
 import { parseDeviceQuery } from '../http/device-query';
@@ -58,7 +58,7 @@ export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
 
 export function createDeviceLifecycleController(
   service: DeviceLifecycleService, authorize: ProjectRequest, defaultProject: string, maxBytes: number, controlToken?: string, config?: DeviceManagementService,
-  captureKeys?: Pick<AccountCaptureKeys, 'issue'>,
+  captureKeys?: Pick<AccountCaptureKeys, 'issue'>, deviceInstallKeys?: Pick<AccountScopedKeys, 'verify'>,
 ) {
   const controlDigest = controlToken ? digest(controlToken) : undefined;
   async function installerCaptureKey(owner: string) {
@@ -68,7 +68,8 @@ export function createDeviceLifecycleController(
   }
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     if (req.method === 'POST' && url.pathname === '/v1/platform/reliability/install-tokens') {
-      const context = await authorize(req, defaultProject, requestId);
+      const installation = await deviceInstallKeys?.verify(bearer(req.headers.authorization));
+      const context = installation ? { ...installation, requestId } : await authorize(req, defaultProject, requestId);
       const { platform, installCollectors } = object(await readJsonBody(req, maxBytes, 'DEVICE_LIFECYCLE'));
       if (platform !== 'linux' && platform !== 'macos') invalid();
       if (installCollectors !== undefined && typeof installCollectors !== 'boolean') invalid();

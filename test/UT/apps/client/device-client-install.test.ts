@@ -16,11 +16,13 @@ import { detectHarborRuntime } from '../../../../apps/client/src/capabilities/ex
 import { deviceInstallOrigin } from '../../../../apps/client/src/install/device-client-files';
 
 const build = resolve('deploy/collectors/build-device-client.mjs');
+const sandboxPreload = resolve('test/support/coding-demo-sandbox-preload.cjs');
 const enrollment = 'device-install.collectors.' + 'a'.repeat(43);
 const freshEnrollment = 'device-install.collectors.' + 'd'.repeat(43);
 const wrongAccount = 'device-install.collectors.' + 'e'.repeat(43);
 const deviceCredential = 'device.' + 'b'.repeat(43);
 const captureKey = 'capture-' + 'c'.repeat(56);
+const durableInstallKey = 'aii1_fixture.' + 'g'.repeat(43);
 const marker = '"__AGENT_INSIGHT_INSTALL_ORIGIN__"';
 
 function command(executable: string, args: string[], options: Parameters<typeof spawn>[2], input?: string | Buffer) {
@@ -212,13 +214,22 @@ test('one curl body installs collectors only with a key and preserves device ide
   await mkdir(shims);
   await writeFile(join(insight, '.env'), 'KEEP_EXISTING=1\n');
   let identityAvailable = false;
+  let installTokenCount = 0;
+  let tokenServiceAvailable = true;
   const requests: Array<{ url: string; auth?: string; body: string }> = [];
   const platform = createServer(async (req, res) => {
     let body = '';
     for await (const piece of req) body += piece;
     const url = req.url!;
     requests.push({ url, auth: req.headers.authorization, body });
-    if (url.endsWith('/register')) {
+    if (url === '/v1/platform/reliability/install-tokens') {
+      if (!tokenServiceAvailable || req.headers.authorization !== 'Bearer ' + durableInstallKey) {
+        res.writeHead(503, { 'Content-Type': 'application/json' }).end('{}');
+        return;
+      }
+      const installToken = 'device-install.collectors.' + (++installTokenCount).toString().padStart(43, '0');
+      res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ installToken }));
+    } else if (url.endsWith('/register')) {
       const { installToken } = JSON.parse(body);
       if (installToken === wrongAccount) {
         res.writeHead(403, { 'Content-Type': 'application/json', 'X-Error-Code': 'DEVICE_ENROLLMENT_OWNER_MISMATCH' }).end('{}');
@@ -232,7 +243,10 @@ test('one curl body installs collectors only with a key and preserves device ide
         const [scope] = await readdir(base).catch(() => []);
         identityAvailable = !!scope && (await stat(join(base, scope, 'identity.json'))).mode % 0o1000 === 0o600;
       }
-      res.writeHead(200).end('printf "%s|%s" "${AGENT_INSIGHT_DIFY_ENDPOINT:-}" "${AGENT_INSIGHT_MCTS_REPO_DIR:-}" >> "$TEST_COLLECTOR_MARKER"');
+      res.writeHead(200).end(
+        'printf "%s|%s" "${AGENT_INSIGHT_DIFY_ENDPOINT:-}" "${AGENT_INSIGHT_MCTS_REPO_DIR:-}" >> "$TEST_COLLECTOR_MARKER"\n' +
+        'exit "${TEST_COLLECTOR_EXIT_STATUS:-0}"',
+      );
     } else if (url === '/v1/platform/install-assets/device-client') {
       res.writeHead(200).end('// fixture worker');
     } else res.writeHead(404).end();
@@ -279,6 +293,7 @@ if (['restart','bootstrap'].includes(action) || process.argv[3]==='restart') {
     if(settings.readyFile && settings.startId) fs.writeFileSync(settings.readyFile, JSON.stringify({
       clientId:ready==='wrong-device'?'another-device':'device-fixture',
       startId:ready==='stale'?'3e2e25f2-fda4-4972-bd34-69a1609d84f9':settings.startId,
+      ...(ready==='ras-unavailable'?{rasOutboxAvailable:false}:{})
     }),{mode:0o600});
   }
 }
@@ -391,6 +406,46 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(requests.filter(item => item.url.endsWith('/register')).length, 3);
   assert.equal(requests.filter(item => item.url === '/v1/platform/install-assets/device-client').every(item => item.auth === 'Bearer ' + captureKey), true);
 
+  const collectorFailed = await start(['--token', freshEnrollment], { TEST_COLLECTOR_EXIT_STATUS: '9' });
+  assert.notEqual(collectorFailed.code, 0);
+  assert.match(collectorFailed.stderr, /Collector installation failed/);
+  assert.match(collectorFailed.stdout, /Device connected to Agent Insight: device-fixture/);
+  assert.equal(await readFile(identity, 'utf8'), enrolledWithFreshToken);
+
+  const rasUnavailable = await start(['--token', freshEnrollment], { TEST_READY_MODE: 'ras-unavailable' });
+  assert.notEqual(rasUnavailable.code, 0);
+  assert.match(rasUnavailable.stderr, /RAS event outbox could not be initialized/);
+  assert.match(rasUnavailable.stdout, /Device connected to Agent Insight: device-fixture/);
+
+  const beforeRejectedEnrollment = requests.length;
+  const rejectedEnrollment = await start(['--key', captureKey, '--token', wrongAccount]);
+  assert.notEqual(rejectedEnrollment.code, 0);
+  assert.match(rejectedEnrollment.stderr, /DEVICE_ENROLLMENT_OWNER_MISMATCH/);
+  assert.match(rejectedEnrollment.stdout, /Collectors configured/);
+  assert.deepEqual(requests.slice(beforeRejectedEnrollment).map(request => request.url), [
+    '/v1/projects/default/platform/reliability/clients/register',
+    '/v1/platform/installers/standard?platform=' + platformName + '&frameworks=opencode',
+  ]);
+  assert.equal(requests.at(-1)?.auth, 'Bearer ' + captureKey);
+  assert.equal(await readFile(identity, 'utf8'), enrolledWithFreshToken);
+
+  const savedCommand = ['--install-key', durableInstallKey];
+  const stable = await start(savedCommand);
+  assert.equal(stable.code, 0, stable.stderr);
+  const stableAgain = await start(savedCommand);
+  assert.equal(stableAgain.code, 0, stableAgain.stderr);
+  assert.equal(installTokenCount, 2);
+  assert.match(stableAgain.stdout, /Device connected to Agent Insight: device-fixture/);
+  const stableRegisters = requests.filter(request => request.url.endsWith('/register')).slice(-2);
+  assert.notEqual(JSON.parse(stableRegisters[0].body).installToken, JSON.parse(stableRegisters[1].body).installToken);
+  assert(stableRegisters.every(request => JSON.parse(request.body).existingClientId === 'device-fixture'));
+  assert(!((await readFile(identity, 'utf8')).includes(durableInstallKey)));
+  tokenServiceAvailable = false;
+  const withoutEnrollment = await start(savedCommand);
+  assert.notEqual(withoutEnrollment.code, 0);
+  assert.match(withoutEnrollment.stdout, /Collectors configured/);
+  assert.equal(requests.at(-1)?.auth, 'Bearer ' + durableInstallKey);
+
   const systemdLog = join(root, 'systemd.log');
   const unit = 'agent-insight-device-' + scope + '.service';
   const fixture = `
@@ -416,7 +471,12 @@ process.exitCode=process.argv[2]==='print'?1:0;
   ]);
 });
 
-test('the standalone worker outside the repository detects platforms and Harbor before confirming readiness', { skip: unsupported }, async t => {
+for (const sandbox of ['available', 'unavailable'] as const) {
+  test('the standalone worker outside the repository detects platforms and Harbor before confirming readiness with sandbox ' + sandbox,
+    { skip: unsupported }, t => checkStandaloneReadiness(t, sandbox));
+}
+
+async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | 'unavailable') {
   const { root, directory } = await buildInto(t);
   const platform = createServer();
   const sockets = new WebSocketServer({ server: platform });
@@ -505,8 +565,8 @@ test('the standalone worker outside the repository detects platforms and Harbor 
       socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models } }));
     });
   });
-  const worker = spawn(process.execPath, [join(directory, 'device-client.cjs'), settings], {
-    cwd: root, env: { HOME: root, PATH: process.env.PATH }, stdio: 'ignore',
+  const worker = spawn(process.execPath, ['--require', sandboxPreload, join(directory, 'device-client.cjs'), settings], {
+    cwd: root, env: { HOME: root, PATH: process.env.PATH, TEST_CODING_DEMO_SANDBOX: sandbox }, stdio: 'ignore',
   });
   const finished = once(worker, 'close');
   t.after(async () => { worker.kill('SIGTERM'); await finished; });
@@ -526,6 +586,7 @@ test('the standalone worker outside the repository detects platforms and Harbor 
       assert.equal(negotiated, true, 'fall back to the legacy READY after the old server rejects the new operation');
       assert.deepEqual(frame.capabilities, [
         { type: 'evaluation.execute', version: '1' },
+        ...(sandbox === 'available' ? [{ type: 'coding-demo.run', version: '1' }] : []),
         { type: 'evaluation.execute', version: '2' },
         { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
       ]);
@@ -812,4 +873,4 @@ with TemporaryDirectory() as work:
   assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise', model: 'missing' },
     AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' });
   assert.equal(runtimePreparations, checks.length);
-});
+}

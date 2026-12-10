@@ -323,6 +323,22 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       const row = freshVersion(skill, { ...version.files, 'SKILL.md': content }, false, changeLog);
       return receipt(skill, row.summary.version);
     },
+    async storeVersionedSkill(context, name, input) {
+      const state = scope(context);
+      const skill = state.skills.get(name);
+      if (!skill) {
+        if (!input.createIfMissing) throw missing();
+        const { skill: created } = register(state, name, { 'SKILL.md': input.renderContent(1) }, true, 'uploaded');
+        return receipt(created, 1);
+      }
+      for (const [version, row] of [...skill.versions].reverse()) {
+        if ((input.createIfMissing || row.summary.changeLog === input.changeLog)
+          && row.files['SKILL.md'] === input.renderContent(version)) return receipt(skill, version);
+      }
+      const { files } = versionOf(skill, skill.activeVersion);
+      const row = freshVersion(skill, { ...files, 'SKILL.md': input.renderContent(skill.latest + 1) }, false, input.changeLog);
+      return receipt(skill, row.summary.version);
+    },
     async activateVersion(context, name, version) {
       const skill = getSkill(scope(context), name);
       const row = versionOf(skill, version);

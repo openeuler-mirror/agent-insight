@@ -58,7 +58,7 @@ const update = statement<'write', Scoped & { plan: FrozenExperimentPlan; results
 const saveCancellation = statement<'write', Scoped & { cancellationId: string; expiresAt: string }, never>('write',
   'evaluation.management-save-cancellation',
   `INSERT INTO evaluation_experiment_cancellations(project_id,workspace_id,owner_id,experiment_id,cancellation_id,expires_at)
-    VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, q => [...idArgs(q), q.cancellationId, q.expiresAt]);
+    VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, q => [...idArgs(q), q.cancellationId, q.expiresAt], { utcParams: [6] });
 const pending = statement<'read', Owner & { cursor?: string; limit: number }, {
   cancellation_id: string; experiment_id: string; requested_at: string; experiment_deleted: boolean;
 }>(

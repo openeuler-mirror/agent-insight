@@ -16,7 +16,7 @@ services:
       timeout: 4s
       retries: 45
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8
+    image: ${OBS_TEST_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.8}
     environment:
       CLICKHOUSE_SKIP_USER_SETUP: "1"
     ports:
@@ -28,9 +28,25 @@ services:
       interval: 2s
       timeout: 4s
       retries: 45
+  mariadb:
+    profiles: ["mariadb"]
+    image: mariadb:11.4
+    command: ["--sql-mode=${OBS_TEST_MARIADB_SQL_MODE:-STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION}"]
+    environment:
+      MARIADB_DATABASE: observation
+      MARIADB_USER: obs_test
+      MARIADB_PASSWORD: AcceptanceOnly9-
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    ports:
+      - "127.0.0.1:${OBS_TEST_TRANSACTION_PORT:-}:3306"
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 2s
+      timeout: 4s
+      retries: 45
   postgresql:
     profiles: ["postgresql"]
-    image: postgres:15-alpine
+    image: ${OBS_TEST_POSTGRESQL_IMAGE:-postgres:15-alpine}
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
       POSTGRES_USER: omm

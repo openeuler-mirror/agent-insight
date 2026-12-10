@@ -144,7 +144,7 @@ test('default OpenCode setup works without entering or exporting a project ID', 
 
 test('the default OpenCode command downloads the short launcher and supplies the credential to Bash', () => {
   assert.equal(integrationInstallCommands('https://platform.example', ['opencode'], 'sample-personal-key').linux,
-    "(set -o pipefail; curl -fsS 'https://platform.example/install' | bash -s -- --key 'sample-personal-key')");
+    "curl -fsS 'https://platform.example/install' | bash -s -- --key 'sample-personal-key'");
   for (const sdk of ['langchain', 'autogen']) {
     const codeOnly = integrationInstallCommands('https://platform.example', [sdk], 'sample-personal-key');
     assert.equal(codeOnly.linux, undefined);
@@ -166,27 +166,23 @@ test('ordinary agents can be combined and Python setups replace or clear the cur
     assert.deepEqual(toggleInstallFramework([python], 'opencode'), ['opencode']);
   }
   const llamaIndex = integrationInstallCommands('https://platform.example', ['llamaindex'], 'sample-personal-key');
-  assert.match(llamaIndex.linux!, /--agents 'llamaindex'\)$/);
+  assert.match(llamaIndex.linux!, /--agents 'llamaindex'$/);
   assert.match(llamaIndex.windows!, /frameworks=llamaindex/);
 });
 
-test('resident installation displays only a fresh enrollment command while keeping Windows on personal installation', () => {
+test('resident installation produces a reusable command independently of enrollment time', () => {
   const origin = 'http://192.0.2.42:4311';
   const selected = ['opencode', 'claude'];
   const sessionKey = 'sample-personal-key';
-  const installToken = 'sample-install-token';
-  const expiresAt = new Date(Date.now() + 60_000).toISOString();
-  const pending = integrationInstallCommands(origin, selected, sessionKey, { enrollment: null });
-  assert.equal(pending.linux, undefined);
-  assert.equal(pending.showWindows, true);
-  const active = integrationInstallCommands(origin, selected, sessionKey, { enrollment: { installToken, expiresAt } });
-  assert.equal(active.linux, "(set -o pipefail; curl -fsS 'http://192.0.2.42:4311/install' | bash -s -- --token 'sample-install-token' --agents 'opencode,claude')");
-  assert.doesNotMatch(active.linux!, /sample-personal-key/);
-  assert.match(active.windows!, /Authorization = 'Bearer sample-personal-key'/);
-  assert.doesNotMatch(active.windows!, /sample-install-token/);
-  assert.equal(integrationInstallCommands(origin, [], sessionKey, {
-    enrollment: { installToken, expiresAt: new Date(Date.now() - 1).toISOString() },
-  }).linux, undefined);
+  const installKey = 'sample-device-install-key';
+  const options = { deviceInstallKey: installKey };
+  const first = integrationInstallCommands(origin, selected, sessionKey, options);
+  const again = integrationInstallCommands(origin, selected, sessionKey, options);
+  assert.equal(first.linux, "curl -fsS 'http://192.0.2.42:4311/install' | bash -s -- --install-key 'sample-device-install-key' --agents 'opencode,claude'");
+  assert.equal(again.linux, first.linux);
+  assert.doesNotMatch(first.linux!, /sample-personal-key|--token/);
+  assert.match(first.windows!, /Authorization = 'Bearer sample-personal-key'/);
+  assert.doesNotMatch(first.windows!, /sample-device-install-key/);
 });
 
 test('downloads the same personal installer from advanced options while keeping device enrollment session based', async () => {
@@ -223,15 +219,15 @@ test('supports both installers, terminal selection, quoted overrides and platfor
   assert.match(initial.windows!, /\/standard\?platform=windows&frameworks=opencode/);
   assert.match(initial.windows!, /Authorization = 'Bearer sample-key'/);
   const auto = integrationInstallCommands(origin, [], key);
-  assert.match(auto.linux!, /\/install' \| bash -s -- --key 'sample-key' --select\)/);
+  assert.match(auto.linux!, /\/install' \| bash -s -- --key 'sample-key' --select$/);
   assert.match(auto.windows!, /\/auto\?platform=windows'/);
   const dify = integrationInstallCommands(origin, ['dify'], key, { difyEndpoint: "https://dify.example/a'b/v1/traces" });
   assert.equal(dify.showWindows, false);
   assert.deepEqual(dify.windowsSetupNoticeKeys, ['platform.clientInstall.difyWindowsSetup']);
-  assert.ok(dify.linux?.endsWith("--agents 'dify' --dify-endpoint 'https://dify.example/a'\\''b/v1/traces')"));
+  assert.ok(dify.linux?.endsWith("--agents 'dify' --dify-endpoint 'https://dify.example/a'\\''b/v1/traces'"));
   const mcts = integrationInstallCommands(origin, ['mcts-xgovernor'], key, { mctsRepository: "/opt/team's MCTS" });
   assert.deepEqual(mcts.windowsSetupNoticeKeys, ['platform.clientInstall.mctsWindowsSetup']);
-  assert.ok(mcts.linux?.endsWith("--agents 'mcts-xgovernor' --mcts-repo '/opt/team'\\''s MCTS')"));
+  assert.ok(mcts.linux?.endsWith("--agents 'mcts-xgovernor' --mcts-repo '/opt/team'\\''s MCTS'"));
   assert.equal(integrationInstallCommands(origin, ['mcts-xgovernor'], key).invalid, 'mcts');
   assert.equal(integrationInstallCommands(origin, ['dify'], key, { difyEndpoint: 'https://name:password@example.test/run' }).invalid, 'dify');
   const unsupported = integrationInstallCommands(origin, ['llamaindex'], key, { frameworks: { linux: ['llamaindex'], windows: [] } });

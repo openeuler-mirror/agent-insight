@@ -8,12 +8,42 @@ import { migrateSqlite } from '../../../../../packages/core/foundation/storage/a
 import { createSqliteRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 
+async function deviceSchemaPlan() {
+  const schema = await readFile(new URL('../../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/001-platform.sql',
+    import.meta.url), 'utf8');
+  const commandCapabilities = await readFile(new URL(
+    '../../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/067-coding-demo.sql',
+    import.meta.url), 'utf8');
+  return [
+    { version: '001-platform.sql', checksum: 'device-install-reuse', sql: schema },
+    { version: '067-coding-demo.sql', checksum: 'device-install-command-capabilities', sql: commandCapabilities },
+  ];
+}
+
+test('command capabilities persist across device lifecycle instances', async t => {
+  const area = await mkdtemp(join(tmpdir(), 'device-capability-storage-'));
+  const filename = join(area, 'platform.sqlite3');
+  const plan = await deviceSchemaPlan();
+  await migrateSqlite(filename, plan);
+  const first = createSqliteRunner(filename, plan);
+  const second = createSqliteRunner(filename, plan);
+  t.after(async () => { await Promise.all([first.close(), second.close()]); await rm(area, { recursive: true, force: true }); });
+  const firstLifecycle = createStoredDeviceLifecycle(first);
+  const secondLifecycle = createStoredDeviceLifecycle(second);
+  const owner = { projectId: 'default', principalId: 'one', requestId: 'test' };
+  const ticket = await firstLifecycle.issueInstallToken(owner, 'linux', { installCollectors: true });
+  const enrollment = await firstLifecycle.registerDevice('default', ticket.installToken, { hostname: 'one' }, []);
+  await secondLifecycle.reportCommandCapabilities({ ...owner, ownerId: owner.principalId },
+    enrollment.clientId, [{ type: 'coding-demo.run', version: '1' }]);
+  const listed = await firstLifecycle.listRegistered(owner);
+  assert.deepEqual(listed.find(device => device.id === enrollment.clientId)?.commands,
+    [{ type: 'coding-demo.run', version: '1' }]);
+});
+
 test('reinstall preserves the registered device, while a different owner cannot consume their token against it', async t => {
   const area = await mkdtemp(join(tmpdir(), 'device-install-storage-'));
   const filename = join(area, 'platform.sqlite3');
-  const schema = await readFile(new URL('../../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/001-platform.sql',
-    import.meta.url), 'utf8');
-  const plan = [{ version: '001-platform.sql', checksum: 'device-install-reuse', sql: schema }];
+  const plan = await deviceSchemaPlan();
   await migrateSqlite(filename, plan);
   const runner = createSqliteRunner(filename, plan);
   t.after(async () => { await runner.close(); await rm(area, { recursive: true, force: true }); });

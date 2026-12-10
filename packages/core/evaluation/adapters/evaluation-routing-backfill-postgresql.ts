@@ -27,7 +27,12 @@ const reserve = statement<'write', Lease & { digest: string; leaseMs: number }, 
       SET lease_token=excluded.lease_token,lease_until=excluded.lease_until
     WHERE current.request_digest=excluded.request_digest AND current.result_json IS NULL
       AND current.lease_until<=clock_timestamp()`,
-  input => [...leaseValues(input), input.digest, input.leaseMs]);
+  input => [...leaseValues(input), input.digest, input.leaseMs], {
+    sql: `INSERT INTO evaluation_configuration_backfills (project_id,workspace_id,owner_id,operation_key,lease_token,request_digest,lease_until) VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp()+($7::integer*interval '1 millisecond'))`,
+    onDuplicate: `UPDATE evaluation_configuration_backfills
+      SET lease_token=$5,lease_until=TIMESTAMPADD(MICROSECOND,$7*1000,CURRENT_TIMESTAMP(6))
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND operation_key=$4 AND request_digest=$6 AND result_json IS NULL AND lease_until<=CURRENT_TIMESTAMP(6)`
+  });
 const readOperation = statement<'read', Operation, { request_digest: string; result_json: string | null }>(
   'read', 'evaluation.routing-backfill.receipt',
   'SELECT request_digest,result_json FROM evaluation_configuration_backfills WHERE ' + operation, operationValues);

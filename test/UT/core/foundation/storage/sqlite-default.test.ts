@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { databaseConfig } from '../../../../../apps/server/src/bootstrap/config';
+import { readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
 import { createSqliteRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
 import { migrationTable } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/database';
 import { migrateSqlite } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
@@ -18,6 +19,14 @@ test('database configuration defaults to a persistent SQLite file and keeps exte
     { adapter: 'postgresql', connectionString: 'postgresql://db/platform' });
   assert.deepEqual(databaseConfig({ ...environment, OPENGAUSS_URL: 'postgresql://gauss/platform' }).transactional,
     { adapter: 'opengauss', connectionString: 'postgresql://gauss/platform' });
+  const maria = 'mariadb://platform:example@db/platform';
+  assert.deepEqual(databaseConfig({ ...environment, MARIADB_URL: maria }).transactional,
+    { adapter: 'mariadb', connectionString: maria });
+  for (const conflict of [{ POSTGRESQL_URL: 'postgresql://db/platform' }, { OPENGAUSS_URL: 'postgresql://gauss/platform' },
+    { OBS_TRANSACTIONAL_ADAPTER: 'sqlite' }, { OBS_DATABASE_URL: 'postgresql://db/platform' }]) {
+    assert.throws(() => databaseConfig({ ...environment, MARIADB_URL: maria, ...conflict }), /conflict/i);
+  }
+  assert.throws(() => databaseConfig({ ...environment, OBS_TRANSACTIONAL_ADAPTER: 'mariadb' }), /URL is required/);
   assert.throws(() => databaseConfig({ ...environment, POSTGRESQL_URL: 'postgresql://db/platform',
     OPENGAUSS_URL: 'postgresql://gauss/platform' }), /conflict/i);
 });
@@ -102,6 +111,29 @@ test('SQLite validates the migration history once per opened database', async t 
   const upgraded = createSqliteRunner(original, plan);
   await upgraded.close();
   assert.throws(() => createSqliteRunner(replacement, plan), incompatible);
+});
+
+test('the default SQLite plan creates the Coding Demo session table', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-coding-demo-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'platform.sqlite3');
+  const plan = readSchemaPlan(resolve(process.cwd(), 'packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
+  assert.ok(plan.some(entry => entry.sql.includes('coding_demo_sessions')));
+  await migrateSqlite(file, plan);
+  const native = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const db = new native.DatabaseSync(file);
+  try {
+    const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='coding_demo_sessions'").get() as
+      { name?: string } | undefined;
+    const index = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='coding_demo_current_session'").get() as
+      { name?: string } | undefined;
+    assert.equal(table?.name, 'coding_demo_sessions');
+    assert.equal(index?.name, 'coding_demo_current_session');
+    const columns = db.prepare("PRAGMA table_info(platform_registered_devices)").all() as { name?: string }[];
+    assert.ok(columns.some(column => column.name === 'command_capabilities_json'));
+  } finally {
+    db.close();
+  }
 });
 
 test('SQLite retries contention asynchronously and commits after the writer releases its lock', async t => {

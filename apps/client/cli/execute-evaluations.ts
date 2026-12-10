@@ -1,3 +1,4 @@
+import { codingDemoSupported, createCodingDemoHandler } from '../src/handlers/coding-demo';
 import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -77,7 +78,11 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     if (!control) throw new Error('DEVICE_CONFIGURATION_CONTROL_UNAVAILABLE');
     return control.pinOpenCodeConfig(signal);
   } : undefined);
-  const handlers = [runtime ? createEvaluationCommandHandler(runtime, config) : undefined, fault]
+  const handlers = [
+    runtime ? createEvaluationCommandHandler(runtime, config) : undefined,
+    binary && await codingDemoSupported(directory) ? createCodingDemoHandler({ stateDirectory: directory, binary, model, configPath: process.env.DEVICE_OPENCODE_CONFIG }) : undefined,
+    fault,
+  ]
     .filter(handler => handler !== undefined);
   const benchmarkBinary = process.env.DEVICE_BENCHMARK_RUNNER;
   const benchmark = benchmarkBinary ? await createBenchmarkRunner(benchmarkBinary, process.env.DEVICE_BENCHMARK_RUNNER_CONFIG) : undefined;

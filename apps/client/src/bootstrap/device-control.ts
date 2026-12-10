@@ -19,6 +19,7 @@ type Envelope = { command: { messageId: string } } & (
 type Reference = Omit<LocalRasReceipt, 'clientId'>;
 const maxBytes = 128 * 1024;
 const startIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const rasOutboxUnavailable = 'DEVICE_RAS_OUTBOX_UNAVAILABLE';
 
 export async function startDeviceControl(options: {
   channel: Pick<DeviceCommandSocket, 'request' | 'onConnected' | 'subscribe'>;
@@ -42,7 +43,10 @@ export async function startDeviceControl(options: {
   }
   const directory = resolve(options.configDirectory ?? join(stateDirectory, 'ras-config'));
   const scope = 'ras-outbox-' + createHash('sha256').update(clientId).digest('hex').slice(0, 32);
-  const spool = await openDeviceSpool<Envelope>(stateDirectory, scope, maxBytes + 1024);
+  const spool = await openDeviceSpool<Envelope>(stateDirectory, scope, maxBytes + 1024).catch(cause => {
+    onError?.(new Error(rasOutboxUnavailable, { cause }));
+    return undefined;
+  });
   let reportedPlatforms = platforms;
   let lastDiscovery = Date.now();
   const controller = new AbortController();
@@ -65,7 +69,8 @@ export async function startDeviceControl(options: {
     if (!readiness) return;
     const temporary = readiness.path + '.' + randomUUID() + '.tmp';
     try {
-      await writeFile(temporary, JSON.stringify({ clientId, startId: readiness.startId }) + '\n', { mode: 0o600, flag: 'wx' });
+      const status = { clientId, startId: readiness.startId, ...(!spool && { rasOutboxAvailable: false }) };
+      await writeFile(temporary, JSON.stringify(status) + '\n', { mode: 0o600, flag: 'wx' });
       if (generation !== current || active.aborted) return;
       renameSync(temporary, readiness.path);
       published = current;
@@ -82,6 +87,7 @@ export async function startDeviceControl(options: {
   }
 
   async function flush() {
+    if (!spool) return;
     for (const record of await spool.pending()) {
       signal.throwIfAborted();
       try {
@@ -183,6 +189,7 @@ export async function startDeviceControl(options: {
     async publishRasEvents(events: readonly NativeRasEvent[]) {
       if (unsupported) throw new Error('DEVICE_CONTROL_FORBIDDEN');
       if (!events.length || events.length > 32 || Buffer.byteLength(JSON.stringify(events)) > maxBytes) throw new Error('DEVICE_RAS_EVENTS_INVALID');
+      if (!spool) throw new Error(rasOutboxUnavailable);
       signal.throwIfAborted();
       const id = randomUUID();
       await spool.save({ command: { messageId: id }, operation: 'ras.events', payload: { events } });
@@ -190,6 +197,7 @@ export async function startDeviceControl(options: {
       return id;
     },
     async pinOpenCodeConfig(taskSignal?: AbortSignal) {
+      if (!spool) throw new Error(rasOutboxUnavailable);
       const deadline = AbortSignal.timeout(12_000);
       const allowed = AbortSignal.any([deadline, signal, ...(taskSignal ? [taskSignal] : [])]);
       let local: Awaited<ReturnType<typeof readRasConfig>> | undefined;
