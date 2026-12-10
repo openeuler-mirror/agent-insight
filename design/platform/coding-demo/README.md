@@ -9,6 +9,12 @@
 - Core 管理会话、每次运行和命令的绑定以及步骤转换，通过现有设备命令、观测、诊断和 Skill 服务完成流程。重跑保留历史 Run。设备完成后提交确定的运行编号、验收证据以及实际 Trace 标识。
 - Client 登记版本化示例能力。参数只包含平台生成的会话、运行、步骤和固定 Skill 版本。服务端在固定命令中分发示例资产与验收脚本，工作目录按会话隔离，不接收远端路径或命令字符串。
 
+## 模块边界
+
+- `packages/core/coding-demo/interfaces/internal/` 仅存放本模块内部契约：`CodingDemoRecords`（会话存储端口）和 `CodingDemoDeviceRuns`（主流程使用的下发、补发与回执读取端口）。
+- `apps/client/src/capabilities/execution/coding-demo-opencode.ts` 与 `native-opencode-evaluation.ts` 同级，归入设备执行能力。
+- 上述归属沿用[模块接口与代码评审规则](../../../docs/zh/how-to/platform/refactor-module-boundaries.md)中的 `interfaces/internal` / `capabilities/execution` 约定，并在 !762 复审中确认。
+
 ## 存储与重试
 
 会话与运行归属请求的项目和账号。持久化的运行编号用作设备命令幂等键。平台在返回受理结果前保存运行和命令关联。页面恢复以已保存的运行结果为准。无已索引 Trace 时仍可显示验收，并说明诊断尚不能启动。
