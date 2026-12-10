@@ -31,21 +31,30 @@ ARRAY_TOKEN = re.compile(
 )
 
 
-def legacy_plugin(path, hooks):
+def managed_plugin(path, hooks):
     if path.name != "plugin.json" or path.parent.name != "xiaoo-trace-collector":
         return False
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(manifest, list) or len(manifest) != len(hooks):
             return False
-        expected = {("insight_xiaoo_" + kind, hook, kind) for kind, hook in hooks.items()}
         actual = set()
         for entry in manifest:
             command = shlex.split(entry["command"])
-            if len(command) != 4 or command[:2] != ["exec", "python3"] or Path(command[2]).resolve() != path.with_name("hooker_main.py"):
+            if len(command) != 4 or command[0] != "exec":
                 return False
-            actual.add((entry["id"], entry["hook_point"], command[3]))
-        return actual == expected
+            python = Path(command[1])
+            runtime = Path(command[2]).resolve()
+            if runtime == path.with_name("hooker_main.py") and command[1] == "python3":
+                prefix = "insight_xiaoo_"
+            elif runtime == path.with_name("collector.py") and python.is_absolute() and re.fullmatch(r"python(?:3(?:\.\d+)?)?", python.name):
+                prefix = "agent_insight_xiaoo_"
+            else:
+                return False
+            if entry["id"] != prefix + command[3]:
+                return False
+            actual.add((entry["hook_point"], command[3]))
+        return actual == {(hook, kind) for kind, hook in hooks.items()}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return False
 
@@ -96,7 +105,7 @@ def add_plugin(document, plugin, hooks):
                 if selected:
                     removed.append(index)
                 selected = True
-            elif legacy_plugin(path, hooks):
+            elif managed_plugin(path, hooks):
                 removed.append(index)
         except (OSError, RuntimeError, ValueError):
             continue
