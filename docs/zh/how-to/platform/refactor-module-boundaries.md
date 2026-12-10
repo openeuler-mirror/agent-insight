@@ -248,6 +248,8 @@ Pi Agent 在 Linux 和 macOS 使用本地扩展包，需要 Node.js 22.19 或以
 
 Windows 的 WorkBuddy 安装调用计划任务持续读取 Windows 会话 Trace。
 
+安装页根据当前部署已发布的采集包生成 Windows PowerShell 命令。缺少采集包时，页面会列出受影响的框架，可取消这些选项后继续安装其余采集器。Dify 在服务部署目录接入，MCTS（xGovernor）在运行 MCTS 的主机接入。Windows 上的这两种接入使用 WSL 内的 Linux 命令。
+
 WorkBuddy 5.11.7 macOS 版完成任务后，会将原生 Trace 写入 `~/.workbuddy-ai/traces/<PID>/trace_*.jsonl`。在仓库根目录运行 `node --import tsx apps/client/cli/export-workbuddy-trace.ts --trace-file "<已结束的 JSONL 文件路径>"`，并通过 `AGENT_INSIGHT_PLATFORM_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 指定接收平台。平台使用自定义项目时，设置与部署一致的 `PROJECT_ID`。已知 WorkBuddy 会话 ID 时可加 `--session-id`。需要上报可用的会话正文和工具输入输出时加 `--include-content`。命令每次只处理指定文件。上报后可在链路追踪页按 WorkBuddy 筛选。
 
 xiaoO 0.1.0 在 Linux 上通过 Hook 采集。先从安装页下载 `xiaoo-collector.py`，放到固定目录。用 Python 3.9 或更高版本运行 `python3 /绝对路径/xiaoo-collector.py manifest > /绝对路径/xiaoo-hooks.json`。将生成的 JSON 绝对路径添加到 xiaoO 配置的 `[hooker].plugins` 列表。启动 xiaoO 前，从安装页复制 `AGENT_INSIGHT_OTLP_TRACES_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 并设置到进程环境。可用 `AGENT_INSIGHT_XIAOO_MODEL` 填写模型显示名。采集器在会话结束后发送 Trace，包含工具输入输出、模型用量和子 Agent 关系。网络失败时保留待发批次，后续会话状态事件触发补发。采集前请确认允许上报任务和工具内容。

@@ -227,8 +227,10 @@ test('supports both installers, terminal selection, quoted overrides and platfor
   assert.match(auto.windows!, /\/auto\?platform=windows'/);
   const dify = integrationInstallCommands(origin, ['dify'], key, { difyEndpoint: "https://dify.example/a'b/v1/traces" });
   assert.equal(dify.showWindows, false);
+  assert.deepEqual(dify.windowsSetupNoticeKeys, ['platform.clientInstall.difyWindowsSetup']);
   assert.ok(dify.linux?.endsWith("--agents 'dify' --dify-endpoint 'https://dify.example/a'\\''b/v1/traces')"));
   const mcts = integrationInstallCommands(origin, ['mcts-xgovernor'], key, { mctsRepository: "/opt/team's MCTS" });
+  assert.deepEqual(mcts.windowsSetupNoticeKeys, ['platform.clientInstall.mctsWindowsSetup']);
   assert.ok(mcts.linux?.endsWith("--agents 'mcts-xgovernor' --mcts-repo '/opt/team'\\''s MCTS')"));
   assert.equal(integrationInstallCommands(origin, ['mcts-xgovernor'], key).invalid, 'mcts');
   assert.equal(integrationInstallCommands(origin, ['dify'], key, { difyEndpoint: 'https://name:password@example.test/run' }).invalid, 'dify');
@@ -244,6 +246,11 @@ test('supports both installers, terminal selection, quoted overrides and platfor
   const linuxOnly = integrationInstallCommands(origin, ['xiaoo'], key, { frameworks });
   assert.equal(linuxOnly.macosAvailable, false);
   assert.match(linuxOnly.linux!, /\/install' \| bash -s -- --key 'sample-key' --agents 'xiaoo'/);
+  const mixed = integrationInstallCommands(origin, ['opencode', 'qwencode', 'qwenpaw'], key, { frameworks });
+  assert.equal(mixed.windows, undefined);
+  assert.deepEqual(mixed.windowsMissingFrameworks, ['Qwen Code', 'QwenPaw']);
+  assert.deepEqual(mixed.windowsSetupNoticeKeys, []);
+  assert.deepEqual(integrationInstallCommands(origin, ['qwencode'], key).windowsMissingFrameworks, []);
   const macOnly = integrationInstallCommands(origin, ['opencode'], key, { frameworks: { ...frameworks, linux: [] } });
   assert.equal(macOnly.linuxAvailable, false);
   assert.equal(macOnly.macosAvailable, true);

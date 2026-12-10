@@ -42,14 +42,30 @@ function windowsInstallCommand(origin: string, variant: InstallerVariant, framew
   return `$script = (Invoke-WebRequest -UseBasicParsing -Uri ${powershellQuote(url)} -Headers @{ Authorization = ${powershellQuote('Bearer ' + apiKey)} } -MaximumRedirection 0 -ErrorAction Stop).Content; if ($script -is [byte[]]) { $script = [Text.Encoding]::UTF8.GetString($script) }; & ([ScriptBlock]::Create($script))`;
 }
 
+const windowsSetupNotices = {
+  dify: 'platform.clientInstall.difyWindowsSetup',
+  'mcts-xgovernor': 'platform.clientInstall.mctsWindowsSetup',
+} as const;
+
 export function integrationInstallCommands(origin: string, selected: readonly string[], apiKey?: string, options: {
   difyEndpoint?: string;
   mctsRepository?: string;
   frameworks?: InstallationAccess['frameworks'];
   enrollment?: EnrollmentToken | null;
-} = {}): { linux?: string; windows?: string; showWindows: boolean; linuxAvailable: boolean; macosAvailable: boolean; windowsAvailable: boolean; invalid?: 'dify' | 'mcts' } {
+} = {}): {
+  linux?: string;
+  windows?: string;
+  showWindows: boolean;
+  linuxAvailable: boolean;
+  macosAvailable: boolean;
+  windowsAvailable: boolean;
+  windowsMissingFrameworks: string[];
+  windowsSetupNoticeKeys: (typeof windowsSetupNotices)[keyof typeof windowsSetupNotices][];
+  invalid?: 'dify' | 'mcts';
+} {
   if (selected.includes('langchain') || selected.includes('autogen')) {
-    return { showWindows: false, linuxAvailable: false, macosAvailable: false, windowsAvailable: false };
+    return { showWindows: false, linuxAvailable: false, macosAvailable: false, windowsAvailable: false,
+      windowsMissingFrameworks: [], windowsSetupNoticeKeys: [] };
   }
   const dify = selected.includes('dify');
   const mcts = selected.includes('mcts-xgovernor');
@@ -59,7 +75,14 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   const linuxAvailable = !frameworks || availableOn(frameworks.linux);
   const macosAvailable = availableOn(frameworks?.macos ?? []);
   const windowsAvailable = showWindows && (!frameworks || availableOn(frameworks.windows));
-  const base = { showWindows, linuxAvailable, macosAvailable, windowsAvailable };
+  const windowsSetupNoticeKeys = [
+    ...(dify ? [windowsSetupNotices.dify] : []),
+    ...(mcts ? [windowsSetupNotices['mcts-xgovernor']] : []),
+  ];
+  const windowsMissingFrameworks = frameworks ? selected
+    .filter(value => !Object.hasOwn(windowsSetupNotices, value) && !frameworks.windows.includes(value))
+    .map(value => installationFrameworkLabels[value as keyof typeof installationFrameworkLabels] ?? value) : [];
+  const base = { showWindows, linuxAvailable, macosAvailable, windowsAvailable, windowsMissingFrameworks, windowsSetupNoticeKeys };
   const endpoint = difyEndpoint.trim();
   if (dify && endpoint) {
     const address = URL.canParse(endpoint) ? new URL(endpoint) : undefined;

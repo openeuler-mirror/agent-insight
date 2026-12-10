@@ -194,6 +194,12 @@ export function ClientInstall({ projectId }: { projectId: string }) {
     && !available.macos?.includes(key) && !available.windows.includes(key)) : [];
   const pending = t(identity && 'error' in identity ? 'platform.clientInstall.commandUnavailable' : 'common.loading');
   const unavailable = t('platform.clientInstall.selectedFrameworkUnavailable');
+  const windowsUnavailable = commands.windowsMissingFrameworks.length
+    ? t('platform.clientInstall.windowsCollectorUnavailable', { frameworks: commands.windowsMissingFrameworks.join(', ') })
+    : unavailable;
+  const windowsDesktopFrameworks = (['jiuwen', 'trae'] as const)
+    .filter(framework => selected.includes(framework))
+    .map(framework => installationFrameworkLabels[framework]);
   const linuxMessage = commands.invalid === 'dify' ? t('platform.clientInstall.enterAnHttpSUrlWithoutCredentialsQuery')
     : commands.invalid === 'mcts' ? t('platform.clientInstall.enterMctsAbsolutePath')
       : commands.linuxAvailable || commands.macosAvailable ? pending : unavailable;
@@ -237,8 +243,17 @@ export function ClientInstall({ projectId }: { projectId: string }) {
             hint={t(isDify ? 'platform.clientInstall.difyCommandHint' : isMcts ? 'platform.clientInstall.mctsCommandHint' : 'platform.clientInstall.linuxCommandHint')}>
             {selected.includes('qoder') && commands.linux && <p style={langfuseNote}>{t('platform.clientInstall.qoderCliHint')}</p>}
           </CommandCard>)}
-        {commands.showWindows && <CommandCard value={commands.windows} unavailable={commands.windowsAvailable ? pending : unavailable}
-          heading="Windows (PowerShell)" hint={t(installResident ? 'platform.clientInstall.windowsCollectorsOnly' : 'platform.clientInstall.windowsCommandHint')} />}
+        {commands.showWindows && <CommandCard value={commands.windows} unavailable={commands.windowsAvailable ? pending : windowsUnavailable}
+          heading="Windows (PowerShell)" hint={t(installResident ? 'platform.clientInstall.windowsCollectorsOnly' : 'platform.clientInstall.windowsCommandHint')}>
+          {selected.includes('qoder') && commands.windows && <p style={langfuseNote}>{t('platform.clientInstall.qoderCliHint')}</p>}
+          {windowsDesktopFrameworks.length > 0 && <p style={langfuseNote}>
+            {t('platform.clientInstall.windowsDesktopRequirement', { frameworks: windowsDesktopFrameworks.join(', ') })}
+          </p>}
+        </CommandCard>}
+        {commands.windowsSetupNoticeKeys.length > 0 && <ul className="space-y-1 px-1 text-xs text-foreground-muted">
+          {commands.windowsSetupNoticeKeys.map(key => <li key={key}>{t(key)}</li>)}
+          {commands.windowsMissingFrameworks.length > 0 && <li>{windowsUnavailable}</li>}
+        </ul>}
 
         {langChainSelected && <>
           <InstallHeading icon={<Cloud size={14} />} title={t('platform.clientInstall.langChainSection')} badge="Python"
