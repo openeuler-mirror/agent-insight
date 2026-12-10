@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Pool } from 'pg';
+import type { Connection } from 'mariadb';
 import { resolve } from 'node:path';
 import { assertSchemaHistory, readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
 import { mariaMigrationPlan, sharedBaseline } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/baseline';
+import { checkMariaReadiness } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/database';
 import { openGaussMigrationSql } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql';
 import { openGaussStatement } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/statements';
 import { createPostgresWireRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/postgresql/session';
@@ -50,6 +52,24 @@ test('PostgreSQL transaction startup checks the schema and takes the write guard
   }
 });
 
+
+test('MariaDB readiness requires the claim procedure only after its migration', async t => {
+  const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/opengauss/upgrades'));
+  const baseline = sharedBaseline(plan);
+  let applied = baseline;
+  let hasProcedure = false;
+  const routineLookup = t.mock.fn(() => hasProcedure ? [{ present: 1 }] : []);
+  const connection = {
+    serverVersion: () => '11.4.0-MariaDB',
+    query: async (sql: string) => sql.includes('information_schema.ROUTINES') ? routineLookup() : applied,
+  } as Connection;
+  await checkMariaReadiness(connection, baseline);
+  assert.equal(routineLookup.mock.callCount(), 0);
+  applied = [...plan];
+  await assert.rejects(checkMariaReadiness(connection, plan), { reason: 'schema-incompatible' });
+  hasProcedure = true;
+  await checkMariaReadiness(connection, plan);
+});
 
 test('published transactional migrations retain their filename and checksum during diagnosis upgrades', () => {
   const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/opengauss/upgrades'));

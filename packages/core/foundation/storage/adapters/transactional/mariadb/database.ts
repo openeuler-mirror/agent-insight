@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createConnection, type Connection, type PoolConfig } from 'mariadb';
 import { assertSchemaHistory, type SchemaMigration } from '../../../schema/schema-plan';
-import { mariaMigrationPlan, verifyMariaBaseline } from './baseline';
+import { claimProcedureMigration, mariaMigrationPlan, verifyMariaBaseline } from './baseline';
 import { storageSchemaIncompatible } from '../../../runtime/transaction-failure';
 
 export function mariaOptions(dsn: string): PoolConfig {
@@ -97,6 +97,16 @@ export async function checkMariaSchema(con: Connection, plan: readonly SchemaMig
     assertSchemaHistory(applied, plan);
   } catch (error) {
     throw storageSchemaIncompatible(error);
+  }
+}
+
+export async function checkMariaReadiness(con: Connection, plan: readonly SchemaMigration[]) {
+  await checkMariaSchema(con, plan);
+  if (plan.some(step => step.version === claimProcedureMigration)) {
+    // A logical dump can preserve the history and triggers while omitting their procedure.
+    const rows = await con.query(`SELECT 1 FROM information_schema.ROUTINES
+      WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME='agent_insight_change_claim'`);
+    if (!rows.length) throw storageSchemaIncompatible(new Error('Missing MariaDB procedure agent_insight_change_claim'));
   }
 }
 

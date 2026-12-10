@@ -126,6 +126,8 @@ function syntheticEvaluationTrace(input, clientId, reply) {
 }
 
 test('both device command kinds share one WebSocket across replicas and reject stale and foreign receipts', { timeout: 180_000 }, async t => {
+  assert.ok(['postgresql', 'opengauss', 'mariadb', 'sqlite'].includes(engine), 'Unsupported test database: ' + engine);
+  if (engine === 'opengauss') assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
   const stack = 'device-transport-st-' + randomUUID().slice(0, 12);
   const directory = await mkdtemp(join(tmpdir(), stack + '-'));
   const artifacts = join(directory, 'artifacts');
@@ -151,9 +153,15 @@ test('both device command kinds share one WebSocket across replicas and reject s
   const admin = 'transport-owner';
   const other = 'other-transport-owner';
   const password = randomUUID();
-  Object.assign(env, { ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') } :
-    engine === 'mariadb' ? { MARIADB_URL: 'mariadb://obs_test:AcceptanceOnly9-@' + compose('port', engine, '3306').trim() + '/observation?sslmode=disable' } :
-    { POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres' }),
+  if (sqlite) {
+    env.SQLITE_PATH = join(directory, 'platform.sqlite3');
+  } else {
+    const address = compose('port', engine, engine === 'mariadb' ? '3306' : '5432').trim();
+    if (engine === 'mariadb') env.MARIADB_URL = 'mariadb://obs_test:AcceptanceOnly9-@' + address + '/observation?sslmode=disable';
+    if (engine === 'opengauss') env.OPENGAUSS_URL = 'postgresql://obs_test:AcceptanceOnly9-@' + address + '/observation';
+    if (engine === 'postgresql') env.POSTGRESQL_URL = 'postgresql://omm@' + address + '/postgres';
+  }
+  Object.assign(env, {
     CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(), OBS_ARTIFACT_DIRECTORY: artifacts,
     OBS_TOKEN: randomUUID(), OBS_HOST: '127.0.0.1', OBS_WORK_FALLBACK_MS: String(fallbackMs),
     PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ADMIN: admin, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,

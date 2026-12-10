@@ -18,6 +18,15 @@
 
 MariaDB 首次迁移使用空库。在支持 3072 字节 InnoDB 索引键的实例上，给迁移账号授予目标库的表、索引和触发器创建、升级权限及读写权限。升级至 066 前，确认迁移账号在目标库拥有 `CREATE ROUTINE` 和 `EXECUTE` 权限，供条件唯一触发器调用存储过程。连接默认验证服务端证书及主机名，自签 CA 可通过 `sslrootcert` 指定容器内可读的证书路径。仅在本机隔离测试中可显式使用 `sslmode=disable`。启用二进制日志时使用 ROW 或 MIXED 格式。源代码和镜像均通过 `npm run observation:migrate` 初始化，`/ready` 校验版本及迁移状态。MariaDB 先校验旧标识的长度和字符集，再将既有部署升级到 PostgreSQL/openGauss 的共同迁移基线。预检报告的异常值需要核实后重试。若报告公共版本缺少 MariaDB 方言登记或校验不符，使用包含匹配实现的版本重试，此类失败发生在写入迁移标记之前。恢复中断的 DDL 升级时使用升级前的备份。
 
+MariaDB 逻辑备份须同时导出存储过程和触发器。以下示例备份 `agent_insight`，并还原到另一实例上预先创建的同名空库。将主机名和账号替换为实际值，确保备份账号能读取例程定义，目标实例上已有对应的定义者账号及权限。
+
+```sh
+mariadb-dump --host=SOURCE_HOST --user=BACKUP_USER --password --single-transaction --routines --triggers agent_insight > agent_insight.sql
+mariadb --host=RESTORE_HOST --user=RESTORE_USER --password agent_insight < agent_insight.sql
+```
+
+066 的条件唯一触发器依赖存储过程 `agent_insight_change_claim`。平台事务库账号须能在当前库的 `information_schema.ROUTINES` 中看到该过程。恢复后启动 API，检查 `/ready` 再切换流量。若备份遗漏存储过程，即使迁移历史完整，就绪检查也会报告结构不兼容。使用包含例程的完整备份重新恢复后再检查。[mariadb-dump 参数说明](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump)
+
 SQLite 默认用于单机部署。新库文件和旧 `master` 的 `witty_insight.db` 使用不同的 schema，旧数据需要单独导入。切换事务库的连接配置也需要单独迁移数据。ClickHouse 继续保存 Trace、Span 和分析数据。
 
 SQLite 的迁移记录在 API 打开数据库时校验一次。升级、恢复备份或切换 `SQLITE_PATH` 前，先停止所有访问该 SQLite 文件的 API 实例和其他进程，确认旧连接已关闭。然后执行迁移或切换到目标库，重新启动 API。每个实例打开数据库后重新校验，校验失败会阻止启动。

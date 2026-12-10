@@ -19,8 +19,9 @@ export function sharedBaseline(plan: readonly SchemaMigration[]) {
 
 // The history table always records the public checksum. A reviewed portable migration can
 // specify "shared" here; a MariaDB override lives under the same filename in mariadb/upgrades.
+export const claimProcedureMigration = '066-conditional-uniqueness.sql';
 const implementations: Readonly<Record<string, { shared: string; maria: string }>> = {
-  '066-conditional-uniqueness.sql': {
+  [claimProcedureMigration]: {
     shared: '4975cecd51642f6ff04a57c464c66a46abcfb17caeb304f1cccb67601a491888',
     maria: '4425e5b94fc15a886debfb0a96c3ec3e5cb84033a2d5bf4019f259b0cba3d7da',
   },

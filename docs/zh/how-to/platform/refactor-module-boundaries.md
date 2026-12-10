@@ -138,6 +138,22 @@ Agent 概览先展示父子 Agent，再展示调用统计和 Token 消耗。系�
 - Web 会话通过项目身份接口校验凭据。部署当前按配置启用项目凭据适配器。 [项目身份 REST 契约](../../../../apps/server/rest-interfaces/access.openapi.json)
 - 设备命令按项目和设备保存。运行 `node --import tsx --test test/ST/foundation/device-commands/device-command-delivery.test.mjs` 验证并发入队、租约到期重投、收件确认与结果重放。要验证 openGauss Lite，设置 `OBS_TEST_TRANSACTIONAL=opengauss` 和 `OBS_TEST_OPENGAUSS_ARCHIVE`。测试通过独立数据库连接调用命令服务。
 
+### openGauss Lite 6.0.5 设备下发运行时问题（!770 复审）
+
+使用本地 openGauss Lite 6.0.5 安装包运行跨实例 WebSocket 验收。测试启动 openGauss 和 ClickHouse，从 openGauss 服务读取映射端口，并通过 `OPENGAUSS_URL` 连接。
+
+```sh
+OBS_TEST_TRANSACTIONAL=opengauss OBS_TEST_OPENGAUSS_ARCHIVE=/path/to/opengauss-lite.tgz \
+  node --import tsx --test test/ST/foundation/device-commands/device-command-transport.test.mjs
+```
+
+本次实测完成迁移、账号登录、设备注册和 WebSocket 建连。运行时有两个独立的兼容问题待处理。
+
+| 位置 | openGauss 返回 | 对验收的影响 |
+| --- | --- | --- |
+| 跨实例工作队列监听 | `LISTEN agent_insight_work` 返回 `0A000` | 监听连接无法订阅，设备在 8 秒内未收到另一实例发布的 `ras.config`。测试在此处超时，未执行后续命令下发、重连和回执断言。 |
+| 故障设备登记 | 合并 `foundation_fault_workers.inventory_json` 使用的 `jsonb \|\| jsonb` 返回 `42883` | 设备注册成功，但故障执行器登记失败，影响后续故障命令下发。 |
+
 ### 维护前端双语文案
 
 登录页和主导航提供中英文切换，选择在当前浏览器中保留。页面从 apps/web/src/i18n/zh.json 和 en.json 按同一个键取文案。修改已有文案时直接编辑对应词典，并保留两份词典中相同的变量名。词典随前端构建发布。页面格式化日期和数字时使用当前界面语言，业务数据和错误码沿用接口返回值。

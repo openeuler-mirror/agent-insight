@@ -7,7 +7,7 @@ import { normalizeStorageTransactionFailure } from '../../../runtime/transaction
 import type { Statement, TransactionRunner, WriteSession } from '../../../interfaces/transactional/session';
 import type { SchemaMigration } from '../../../schema/schema-plan';
 import { workNotification, isWorkQueue, type WorkQueue, type WorkListener } from '../../../runtime/work-notifications';
-import { mariaOptions, checkMariaSchema } from './database';
+import { mariaOptions, checkMariaReadiness, checkMariaSchema } from './database';
 import { mariaStatement, mariaBound } from './dialect';
 import { returningUpdate } from './returning';
 
@@ -239,7 +239,7 @@ export function createMariaRunner<C extends RequestContext>(dsn: string, schema:
       async check() {
         const con = await pool.getConnection();
         try {
-          await checkMariaSchema(con, schema);
+          await checkMariaReadiness(con, schema);
         } finally {
           await con.release();
         }

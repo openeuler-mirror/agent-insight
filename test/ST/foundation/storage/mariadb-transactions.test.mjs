@@ -16,15 +16,21 @@ const { notifyWork } = require('../../../../packages/core/foundation/storage/run
 
 function isolatedDatabase(t) {
   const project = 'maria-storage-' + randomUUID().slice(0, 12);
-  const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
-    '--profile', 'mariadb', ...args], { encoding: 'utf8', env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '' }, timeout: 80_000 }).trim();
-  t.after(() => compose('down', '-v', '--timeout', '3'));
-  compose('up', '-d', '--wait', 'mariadb');
-  return 'mariadb://obs_test:AcceptanceOnly9-@' + compose('port', 'mariadb', '3306') + '/observation?sslmode=disable';
+  const compose = (args, input) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
+    '--profile', 'mariadb', ...args], { input, encoding: 'utf8', env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '' }, timeout: 80_000 });
+  t.after(() => compose(['down', '-v', '--timeout', '3']));
+  compose(['up', '-d', '--wait', 'mariadb']);
+  const address = compose(['port', 'mariadb', '3306']).trim();
+  const client = ['exec', '-T', '-e', 'MYSQL_PWD=AcceptanceOnly9-', 'mariadb'];
+  return {
+    url: 'mariadb://obs_test:AcceptanceOnly9-@' + address + '/observation?sslmode=disable',
+    dump: (...options) => compose([...client, 'mariadb-dump', ...options, '-u', 'obs_test', 'observation']),
+    restore: sql => compose([...client, 'mariadb', '-u', 'obs_test', 'observation'], sql),
+  };
 }
 
 test('MariaDB preserves snapshots, bulk rollback, committed wakeups and the migration fence', { timeout: 100_000 }, async t => {
-  const url = isolatedDatabase(t);
+  const { url } = isolatedDatabase(t);
   const migration = { version: '001-test.sql', checksum: 'initial', sql:
     'CREATE TABLE sample (id VARCHAR(16) PRIMARY KEY, note VARCHAR(16) UNIQUE) ENGINE=InnoDB;\n' +
     'CREATE TABLE platform_setting_documents (project_id VARCHAR(128),owner_id VARCHAR(256),setting_key VARCHAR(80),payload_json LONGTEXT NOT NULL, PRIMARY KEY(project_id,owner_id,setting_key)) ENGINE=InnoDB;' };
@@ -79,7 +85,7 @@ test('MariaDB preserves snapshots, bulk rollback, committed wakeups and the migr
 
 test('MariaDB adopts the shared schema and preserves existing diagnosis jobs and Unicode RAS keys', { timeout: 100_000 }, async t => {
   const { createTraceDiagnosisRecords } = require('../../../../packages/core/diagnosis/adapters/trace-diagnosis-run-records.ts');
-  const url = isolatedDatabase(t);
+  const { url } = isolatedDatabase(t);
   const plan = readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades');
   const original = plan.slice(0, 1);
   const context = { projectId: 'p', workspaceId: 'w', principalId: 'user', requestId: 'upgrade-test' };
@@ -161,8 +167,52 @@ test('MariaDB adopts the shared schema and preserves existing diagnosis jobs and
   }
 });
 
+test('MariaDB readiness detects incomplete logical restores and a full restore can provision an administrator', { timeout: 120_000 }, async t => {
+  const { createPostgresAccountSessions } = require('../../../../packages/core/project-auth/adapters/credentials/postgres-account-sessions.ts');
+  const source = isolatedDatabase(t);
+  const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
+  await migrateMaria(source.url, shared, readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
+
+  const incomplete = isolatedDatabase(t);
+  incomplete.restore(source.dump());
+  const db = await createConnection(mariaOptions(incomplete.url));
+  try {
+    const triggers = await db.query(`SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
+      AND TRIGGER_NAME='platform_local_accounts_single_admin_insert'`);
+    assert.equal(triggers.length, 1);
+  } finally {
+    await db.end();
+  }
+  const partial = createMariaRunner(incomplete.url, shared);
+  try {
+    await assert.rejects(partial.store.check(), error => {
+      assert.equal(error.reason, 'schema-incompatible');
+      assert.match(error.cause.message, /agent_insight_change_claim/);
+      return true;
+    });
+  } finally {
+    await partial.close();
+  }
+
+  const complete = isolatedDatabase(t);
+  complete.restore(source.dump('--single-transaction', '--routines', '--triggers'));
+  const restored = createMariaRunner(complete.url, shared);
+  try {
+    await restored.store.check();
+    const settings = { projectId: 'restore-test', administrator: 'restore-admin', password: randomUUID() };
+    const accounts = createPostgresAccountSessions(restored.store.runner, settings);
+    const { state, session } = await accounts.login(settings.administrator, settings.password);
+    assert.equal(state, 'authenticated');
+    const { accounts: [admin] } = await accounts.listAccounts(session);
+    assert.equal(admin.username, settings.administrator);
+    assert.equal(admin.isAdmin, true);
+  } finally {
+    await restored.close();
+  }
+});
+
 test('MariaDB enforces all four conditional keys across connections with an older read snapshot', { timeout: 100_000 }, async t => {
-  const url = isolatedDatabase(t);
+  const { url } = isolatedDatabase(t);
   const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
   const native = readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades');
   const baseline = shared.filter(step => step.version < '066');
@@ -254,7 +304,7 @@ test('MariaDB archives a settled model call and persists device disconnect and r
   const { createPostgresTaskModelRecords } = require('../../../../packages/core/foundation/task-model/adapters/task-model-postgresql.ts');
   const { createNativeTaskModelProxy } = require('../../../../packages/core/foundation/task-model/application/native-task-model.ts');
   const { createStoredDeviceLifecycle } = require('../../../../packages/core/foundation/device-management/adapters/device-lifecycle-storage.ts');
-  const url = isolatedDatabase(t);
+  const { url } = isolatedDatabase(t);
   const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
   await migrateMaria(url, shared, readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
   const runtime = createMariaRunner(url, shared);
