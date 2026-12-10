@@ -90,7 +90,7 @@ Each REST operation lists the relevant flags and scope in its `x-mock-scope`. Ke
 | Observation and Skill sync | Use the scoped observation flags for search, relationships and ingestion. Enable `OBSERVATION_SKILL_SYNC_MOCK` with `OPTIMIZATION_WORKSPACE_MOCK` to download pinned Skill archives. Use `OBSERVATION_LANGFUSE_MOCK` and its dedicated credentials to submit OTLP JSON over HTTPS. |
 | Evaluation, diagnosis, and optimization | Use the flags for dataset generation, evaluation requests, batches, configuration, quality, and specialized evaluation. Enable `DIAGNOSIS_WORKSPACE_MOCK` for case diagnosis. Enable `OPTIMIZATION_WORKSPACE_MOCK` together with `EVALUATION_WORKBENCH_MOCK` for linked Skill operations. |
 | Account flows | Enable `PLATFORM_ACCOUNT_MOCK` with an HTTPS origin and a local fixture account. Set `PLATFORM_ACCOUNT_MOCK_EXTERNAL_MODE` to `organization` or `idaas_oauth` to follow the selected login flow. Authenticate with the configured test account. |
-| Devices and model access | Use `PLATFORM_INSTALL_DOWNLOAD_MOCK` for fixture downloads. Enable both lifecycle and management flags to verify device configuration snapshots and acknowledgements. Use `PLATFORM_TASK_MODEL_MOCK` and `OBSERVATION_MODEL_PROXY_MOCK` for offline model replies. |
+| Devices and model access | Use `PLATFORM_INSTALL_DOWNLOAD_MOCK` for fixture downloads. Enable both lifecycle and management flags to verify device configuration snapshots and acknowledgements. Use `PLATFORM_TASK_MODEL_MOCK` for offline task-model replies. |
 
 Install and worker samples print an explanation. Two VSIX packages and two manifests require distribution artifacts. PDF parsing, protobuf ingest and real provider requests require their dedicated integration tests. The [REST and Core coverage matrix](../../../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#第-2-步接口与-mock-核对) records the applicable modes.
 
@@ -446,6 +446,8 @@ Choose **Change password** from the personal menu. A regular change requires the
 
 Opening a protected page such as Experiments, Debug Workbench, or Traces while signed out or after your session expires takes you to the sign-in page. After signing in, you return to the original link with its query parameters.
 
+Read and update model registration and web search settings at `/v1/projects/{projectId}/platform/model-config`. Test provider connectivity at `/test` under the same path. Saved model configurations are scoped by project and account. Evaluation, diagnosis, and optimization use these models through their own workflows.
+
 Search the Model Registry by configuration name, model name, service URL, or provider display name. Search and provider category filters can be used together. The empty results panel can clear both filters.
 
 In Model Registry, choose a provider to see its configuration guidance and suggested models. Changing the provider in the form fills in the new provider’s default URL and model when available. Add custom request headers one row at a time. Set the API protocol and connection test timeout under **Advanced settings**. New configurations default to 60 seconds. When the provider, service address, and protocol stay the same, blank credential fields keep their saved values. Adding header rows replaces the saved headers. The edit form shows a fixed mask in the saved key field and the saved header count in the headers section. Use the checkbox next to the corresponding saved credential to clear it. Supply the credentials for the new connection when changing its settings.
@@ -500,7 +502,7 @@ Enterprise sync uses `ORG_SKILL_LIST_URL`, `ORG_SKILL_DOWNLOAD_URL` with an `{id
 
 ### Synchronize Skills and delete Traces
 
-Set `OBSERVATION_OPENCODE_SKILL_DIRECTORY` to an absolute path shared by the platform replicas. The service isolates projects and callers and updates the managed link after the entire Skill version has been written. The capture proxy selects a matching model and protocol from the caller's own model configuration.
+Set `OBSERVATION_OPENCODE_SKILL_DIRECTORY` to an absolute path shared by the platform replicas. The service isolates projects and callers and updates the managed link after the entire Skill version has been written.
 
 Deletion checks the caller's ownership of every selected Trace. Deleting a subagent keeps the other spans. Live queries hide deleted data after the transaction commits and a worker cleans up the ClickHouse projections. A raw receipt containing deleted data can no longer be downloaded. Remaining Traces in a mixed receipt can still be exported individually. Pinned historical evaluation snapshots remain available.
 

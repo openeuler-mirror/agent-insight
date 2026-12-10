@@ -11,7 +11,7 @@ export function createModelConfigurationController(
   const pricingPath = '/v1/platform/modelconfig/pricing';
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     const pricing = url.pathname === pricingPath;
-    const settings = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/settings(\/test)?$/.exec(url.pathname);
+    const settings = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/platform\/model-config(\/test)?$/.exec(url.pathname);
     const method = req.method;
     if (pricing ? method !== 'GET' && method !== 'PUT' : !settings || (method !== 'POST' && (method !== 'GET' || settings[2]))) {
       return false;

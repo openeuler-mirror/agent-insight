@@ -277,13 +277,13 @@ export async function scenario005(ctx) {
       return { traceId: interrupted.traceId, persistedAfterReload: true };
     });
     await stage('reliability-evaluation', async () => {
-      const models = await request(evaluation + '/settings', { method: 'POST', body: {
+      const models = await request(project + '/platform/model-config', { method: 'POST', body: {
         action: 'saveModel', config: { provider: 'custom', name, model: ctx.modelName, protocol: 'openai-compatible',
           baseUrl: ctx.modelOrigin + '/v1', apiKey: 'fixture-only', testTimeoutMs: 15000 },
       } });
       const configId = models.configs.find(row => row.name === name)?.id;
       assert.ok(configId);
-      await request(evaluation + '/settings', { method: 'POST', body: { action: 'activateModel', configId } });
+      await request(project + '/platform/model-config', { method: 'POST', body: { action: 'activateModel', configId } });
       const item = { id: 'repeated-reasoning', input: faultPrompt, values: { fault_injection_type: fault, submode: '2' } };
       const dataset = await request(evaluation + '/datasets', post('dataset', 201, {
         name, datasetKind: 'reliability', cases: [item],

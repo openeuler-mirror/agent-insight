@@ -17,7 +17,7 @@
     }
   ],
   "paths": {
-    "/v1/projects/{projectId}/evaluation/settings": {
+    "/v1/projects/{projectId}/platform/model-config": {
       "get": {
         "operationId": "getProjectModelSettings",
         "description": "依项目及已认证调用者读取模型注册和搜索配置摘要。返回凭据配置状态，服务端保管密钥、认证请求头和连接配置。",
@@ -167,7 +167,7 @@
         }
       }
     },
-    "/v1/projects/{projectId}/evaluation/settings/test": {
+    "/v1/projects/{projectId}/platform/model-config/test": {
       "post": {
         "operationId": "testProjectModelConnection",
         "summary": "测试已保存的模型或表单中的连接参数",

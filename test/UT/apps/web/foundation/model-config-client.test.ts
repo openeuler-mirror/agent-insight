@@ -6,7 +6,7 @@ import { createModelConfigClient } from '../../../../../apps/web/src/lib/api/mod
 test('reads project model settings without forwarding or retaining credential values', async () => {
   const config = { id: 'config-1', name: '测试模型', provider: 'custom', model: 'test', credentialConfigured: true };
   const client = createModelConfigClient(async (path, init) => {
-    assert.equal(path, '/v1/projects/p%2F1/evaluation/settings');
+    assert.equal(path, '/v1/projects/p%2F1/platform/model-config');
     assert.equal(init?.credentials, 'same-origin');
     assert.equal(new Headers(init?.headers).has('authorization'), false);
     return Response.json({
@@ -38,7 +38,7 @@ test('reads separate registry credential indicators while dropping secret materi
 
 test('shows only valid uncredentialed service URLs in the model registry', async () => {
   const client = createModelConfigClient(async path => {
-    assert.equal(path, '/v1/projects/project/evaluation/settings?view=registry');
+    assert.equal(path, '/v1/projects/project/platform/model-config?view=registry');
     const base = { name: 'Model', provider: 'custom', model: 'test', credentialConfigured: true };
     return Response.json({
       configs: [
@@ -82,7 +82,7 @@ test('writes isolated model changes, tests a stored model by reference, and pres
   await client.updateSettings('p/1', { action: 'activateModel', configId: 'saved-model' });
   await client.testModel('p/1', { configId: 'saved-model' });
   await client.updateSettings('p/1', { action: 'setSearch', provider: 'tavily' });
-  const settings = '/v1/projects/p%2F1/evaluation/settings';
+  const settings = '/v1/projects/p%2F1/platform/model-config';
   assert.deepEqual(calls, [
     { path: settings, method: 'POST', body: { action: 'activateModel', configId: 'saved-model' } },
     { path: settings + '/test', method: 'POST', body: { configId: 'saved-model' } },

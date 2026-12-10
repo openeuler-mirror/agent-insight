@@ -617,7 +617,7 @@ test('experiment execution and scores are reproducible across two platform insta
   });
 
   await t.test('evaluates real indexed trajectories, pinned reference and retry across two instances', async () => {
-    const settings = base + '/evaluation/settings';
+    const settings = base + '/platform/model-config';
     const configured = await ok(b, settings, 200, { method: 'POST', body: {
       action: 'saveModel', config: { name: 'Trajectory test provider', provider: 'custom',
         model: 'trajectory-fixture', protocol: 'openai-compatible', baseUrl: trajectoryProviderOrigin + '/v1', testTimeoutMs: 10000 },

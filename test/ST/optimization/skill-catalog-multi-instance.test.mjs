@@ -379,14 +379,14 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     const archive = await generatorRequest(b, generation + '/download/' + session.id);
     assert.ok(archive.includes(Buffer.from('Browser edits stay durable')));
     await call(a, '?name=' + publications[0].skill.name, { method: 'DELETE', expected: 204 });
-    const settingsReply = await fetch(a + '/v1/projects/default/evaluation/settings', { method: 'POST',
+    const settingsReply = await fetch(a + '/v1/projects/default/platform/model-config', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ action: 'saveModel', config: { provider: 'custom', name: 'Saved Skill model', model: 'saved-model',
         protocol: 'openai-compatible', baseUrl: env.PLATFORM_MODEL_ALLOWED_ORIGINS + '/v1', apiKey: 'fixture-direct-key', testTimeoutMs: 10000 } }),
     });
     assert.equal(settingsReply.status, 200, await settingsReply.clone().text());
     const modelConfigId = (await settingsReply.json()).configs[0].id;
-    const activation = await fetch(a + '/v1/projects/default/evaluation/settings', { method: 'POST',
+    const activation = await fetch(a + '/v1/projects/default/platform/model-config', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ action: 'activateModel', configId: modelConfigId }),
     });
