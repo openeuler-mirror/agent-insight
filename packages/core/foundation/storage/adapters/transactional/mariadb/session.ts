@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createPool, type PoolConnection } from 'mariadb';
 import type { RequestContext } from '../../../../common/context/call-context';
 import { ApplicationError } from '../../../../common/errors/runtime';
@@ -30,7 +31,8 @@ function driverError(error: unknown, table?: string) {
 }
 
 export function createMariaRunner<C extends RequestContext>(dsn: string, schema: readonly SchemaMigration[]) {
-  const pool = createPool(mariaOptions(dsn));
+  const options = mariaOptions(dsn);
+  const pool = createPool(options);
   const keys = new Map<string, string[]>();
   const listeners = new Set<WorkListener>();
   async function indexColumns(con: PoolConnection, table: string, index: string) {
@@ -53,6 +55,7 @@ export function createMariaRunner<C extends RequestContext>(dsn: string, schema:
     let failure: unknown;
     let active = true;
     const events = new Set<WorkQueue>();
+    const heldLocks = new Set<string>();
     const deferred: (() => Promise<unknown>)[] = [];
     async function query(sql: string, values: unknown[], extra: unknown[] = []) {
       const bound = mariaBound(sql, values);
@@ -80,6 +83,18 @@ export function createMariaRunner<C extends RequestContext>(dsn: string, schema:
         if (Object.is(statement, workNotification)) {
           events.add(input as WorkQueue);
           return { rows: [] as R[], affectedRows: 0 };
+        }
+        if (binding.maria?.deferredReceiptKey) {
+          const ids = binding.maria.deferredReceiptKey.map(position => values[position - 1]);
+          const name = createHash('sha256').update(JSON.stringify([options.database, statement.name, ...ids])).digest('hex');
+          const duplicate = () => Object.assign(new Error('Duplicate operation key'), { code: '23505' });
+          if (heldLocks.has(name)) throw duplicate();
+          const [row] = await con!.execute('SELECT GET_LOCK(?, 10) AS acquired', [name]);
+          if (row.acquired !== 1) throw Object.assign(new Error('Reservation timed out'), { errno: 1205 });
+          heldLocks.add(name);
+          if ((await query(sql, values)).length) throw duplicate();
+          deferred.push(() => query(mariaStatement(binding.sql), values));
+          return { rows: [] as R[], affectedRows: 1 };
         }
         const updateRows = async (sql: string, table: string) => {
           const pk = await indexColumns(con!, table, 'PRIMARY');
@@ -120,7 +135,6 @@ export function createMariaRunner<C extends RequestContext>(dsn: string, schema:
           }
           return { rows: [] as R[], affectedRows: 0 };
         }
-        if (binding.maria?.deferOriginal) deferred.push(() => query(mariaStatement(binding.sql), values));
         return Array.isArray(result)
           ? { rows: result as R[], affectedRows: result.length }
           : { rows: [] as R[], affectedRows: Number(result.affectedRows) };
@@ -160,7 +174,9 @@ export function createMariaRunner<C extends RequestContext>(dsn: string, schema:
         for (const runDeferred of deferred) await runDeferred();
         for (const queue of [...events].sort())
           await con.execute(
-            'INSERT INTO agent_insight_work_versions VALUES (?,1) ON DUPLICATE KEY UPDATE revision=revision+1',
+            `INSERT INTO platform_setting_documents (project_id,owner_id,setting_key,payload_json)
+              VALUES (':storage','work-notifications',?,'1')
+              ON DUPLICATE KEY UPDATE payload_json=CAST(payload_json AS UNSIGNED)+1`,
             [queue],
           );
       } catch (error) {
@@ -201,6 +217,14 @@ export function createMariaRunner<C extends RequestContext>(dsn: string, schema:
       throw normalized;
     } finally {
       active = false;
+      if (con && heldLocks.size) {
+        try {
+          for (const name of heldLocks) await con.execute('SELECT RELEASE_LOCK(?)', [name]);
+        } catch {
+          con.destroy();
+          con = undefined;
+        }
+      }
       await con?.release();
     }
   }
@@ -228,7 +252,8 @@ export function createMariaRunner<C extends RequestContext>(dsn: string, schema:
         async function poll() {
           try {
             const rows: { queue_name: string; revision: string }[] = await pool.query(
-              'SELECT queue_name,revision FROM agent_insight_work_versions',
+              `SELECT setting_key AS queue_name,payload_json AS revision FROM platform_setting_documents
+                WHERE project_id=':storage' AND owner_id='work-notifications'`,
             );
             for (const row of rows)
               if (!closed && isWorkQueue(row.queue_name) && versions.get(row.queue_name) !== row.revision) {

@@ -5,7 +5,8 @@ interface MariaStatement {
   sql?: string;
   /** One-based parameters bound to UTC DATETIME columns. Text fields retain their original spelling. */
   utcParams?: readonly number[];
-  deferOriginal?: boolean;
+  /** Reserve this key for the transaction and insert its receipt immediately before commit. */
+  deferredReceiptKey?: readonly number[];
   onDuplicate?: string;
 }
 interface SqlBinding {

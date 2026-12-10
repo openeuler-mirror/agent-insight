@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createConnection, type Connection, type PoolConfig } from 'mariadb';
 import { assertSchemaHistory, type SchemaMigration } from '../../../schema/schema-plan';
+import { sharedBaseline, verifyMariaBaseline } from './baseline';
 import { storageSchemaIncompatible } from '../../../runtime/transaction-failure';
 
 export function mariaOptions(dsn: string): PoolConfig {
@@ -72,7 +73,8 @@ export function mariaOptions(dsn: string): PoolConfig {
   };
 }
 
-const guard = 'agent_insight_schema_guard';
+const legacyGuard = 'agent_insight_schema_guard';
+const pendingVersion = '!migration-in-progress';
 const history = 'agent_insight_schema_migrations';
 function supportedServer(con: Connection) {
   const version = /^(?:5\.5\.5-)?(\d+)\.(\d+)\..*MariaDB/i.exec(con.serverVersion());
@@ -82,15 +84,15 @@ function supportedServer(con: Connection) {
 export async function checkMariaSchema(con: Connection, plan: readonly SchemaMigration[], lock = false) {
   if (!supportedServer(con)) throw storageSchemaIncompatible();
   let applied;
-  let guardRow;
   try {
-    [guardRow] = await con.query('SELECT pending FROM ' + guard + ' WHERE id=1' + (lock ? ' LOCK IN SHARE MODE' : ''));
+    // Writers hold the first immutable history row until commit. The migrator drains them before DDL.
+    if (lock && plan.length) await con.query('SELECT version FROM ' + history + ' WHERE version=? LOCK IN SHARE MODE', [plan[0].version]);
     applied = await con.query('SELECT version,checksum FROM ' + history + ' ORDER BY version');
   } catch (error) {
     if ((error as { errno?: number }).errno === 1146) throw storageSchemaIncompatible();
     throw error;
   }
-  if (!guardRow || guardRow.pending !== null || applied.length !== plan.length) throw storageSchemaIncompatible();
+  if (applied.length !== plan.length) throw storageSchemaIncompatible();
   try {
     assertSchemaHistory(applied, plan);
   } catch (error) {
@@ -98,7 +100,29 @@ export async function checkMariaSchema(con: Connection, plan: readonly SchemaMig
   }
 }
 
-export async function migrateMaria(dsn: string, plan: readonly SchemaMigration[]) {
+function migrationStatements(sql: string): string[] {
+  let delimiter = ';';
+  const statements: string[] = [];
+  let lines: string[] = [];
+  for (const line of sql.split(/\r?\n/)) {
+    const directive = /^DELIMITER (\S+)\s*$/.exec(line);
+    if (directive && !lines.some(part => part.trim())) {
+      delimiter = directive[1];
+      lines = [];
+      continue;
+    }
+    lines.push(line);
+    if (line.trimEnd().endsWith(delimiter)) {
+      statements.push(lines.join('\n').trim().slice(0, -delimiter.length));
+      lines = [];
+    }
+  }
+  if (lines.some(line => line.trim())) statements.push(lines.join('\n').trim());
+  return statements;
+}
+
+export async function migrateMaria(dsn: string, plan: readonly SchemaMigration[], bootstrap?: readonly SchemaMigration[]) {
+  const baseline = bootstrap && sharedBaseline(plan);
   const options = mariaOptions(dsn);
   const con = await createConnection(options);
   const key = 'agent-insight:' + createHash('sha256').update(String(options.database)).digest('hex').slice(0, 40);
@@ -114,36 +138,57 @@ export async function migrateMaria(dsn: string, plan: readonly SchemaMigration[]
     const tables = await con.query(
       'SELECT TABLE_NAME AS name FROM information_schema.tables WHERE table_schema=DATABASE()',
     );
-    if (tables.length && !tables.some((t: { name: string }) => t.name === guard))
-      throw new Error('MariaDB target must be an empty or managed database');
-    await con.query(
-      'CREATE TABLE IF NOT EXISTS ' + guard + ' (id INT PRIMARY KEY, pending VARCHAR(160)) ENGINE=InnoDB',
-    );
-    await con.query('INSERT INTO ' + guard + '(id) VALUES(1) ON DUPLICATE KEY UPDATE id=1');
-    await con.query(
-      'CREATE TABLE IF NOT EXISTS ' +
-        history +
-        ' (version VARCHAR(160) PRIMARY KEY, checksum CHAR(64) NOT NULL) ENGINE=InnoDB',
-    );
+    const names = new Set(tables.map((t: { name: string }) => t.name));
+    if (names.size && !names.has(history)) throw new Error('MariaDB target must be an empty or managed database');
+    await con.query('CREATE TABLE IF NOT EXISTS ' + history +
+      ' (version VARCHAR(160) PRIMARY KEY, checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
     const applied = await con.query('SELECT version,checksum FROM ' + history + ' ORDER BY version');
-    assertSchemaHistory(applied, plan);
-    const [row] = await con.query('SELECT pending FROM ' + guard + ' WHERE id=1');
-    if (row.pending !== null) throw new Error('Interrupted MariaDB migration: restore the verified backup');
-    for (const migration of plan.slice(applied.length)) {
-      // This committed update drains writers holding a shared guard before implicit DDL commits.
-      await con.query('UPDATE ' + guard + ' SET pending=? WHERE id=1', [migration.version]);
-      for (const sql of migration.sql
-        .trim()
-        .split(/;\s*(?:\r?\n|$)/)
-        .filter((s) => s.trim()))
-        await con.query(sql);
+    let legacy = names.has(legacyGuard);
+    if (legacy) {
+      const [row] = await con.query('SELECT pending FROM ' + legacyGuard + ' WHERE id=1');
+      if (!row || row.pending !== null) throw new Error('Interrupted MariaDB migration: restore the verified backup');
+    }
+    if (applied.some((r: { version: string }) => r.version === pendingVersion))
+      throw new Error('Interrupted MariaDB migration: restore the verified backup');
+    if (!applied.length && [...names].some(name => name !== history && name !== legacyGuard))
+      throw new Error('MariaDB target contains tables without migration history');
+    async function upgrade(target: readonly SchemaMigration[], completed: number) {
+      const pending = target.slice(completed);
+      // A previously upgraded database may only need to retire its old migration guard.
+      for (const migration of pending.length ? pending : legacy ? [undefined] : []) {
+        const statements = migrationStatements(migration?.sql ?? '');
+        await con.beginTransaction();
+        if (legacy) await con.query('UPDATE ' + legacyGuard + ' SET pending=? WHERE id=1', [migration?.version ?? pendingVersion]);
+        if (target.length) await con.query('SELECT version FROM ' + history + ' WHERE version=? FOR UPDATE', [target[0].version]);
+        // Preconditions run under the write fence, before any DDL or committed pending marker.
+        while (statements[0]?.startsWith('IF EXISTS (')) await con.query(statements.shift()!);
+        await con.query('INSERT INTO ' + history + '(version,checksum) VALUES (?,?)', [pendingVersion, 'pending']);
+        await con.commit();
+        if (legacy) {
+          await con.query('DROP TABLE ' + legacyGuard);
+          legacy = false;
+        }
+        for (const sql of statements) await con.query(sql);
+        await con.beginTransaction();
+        if (migration) await con.query('INSERT INTO ' + history + '(version,checksum) VALUES (?,?)', [migration.version, migration.checksum]);
+        await con.query('DELETE FROM ' + history + ' WHERE version=?', [pendingVersion]);
+        await con.commit();
+      }
+    }
+    if (bootstrap && baseline && (!applied.length || applied[0].version === bootstrap[0].version)) {
+      assertSchemaHistory(applied, bootstrap);
+      await upgrade(bootstrap, applied.length);
       await con.beginTransaction();
-      await con.query('INSERT INTO ' + history + '(version,checksum) VALUES(?,?)', [
-        migration.version,
-        migration.checksum,
-      ]);
-      if (migration === plan.at(-1)) await con.query('UPDATE ' + guard + ' SET pending=NULL WHERE id=1');
+      await con.query('SELECT version FROM ' + history + ' WHERE version=? FOR UPDATE', [bootstrap[0].version]);
+      await verifyMariaBaseline(con);
+      // The verified vendor bootstrap is a baseline, not a replay of historical PostgreSQL SQL.
+      await con.query('DELETE FROM ' + history);
+      await con.batch('INSERT INTO ' + history + '(version,checksum) VALUES (?,?)', baseline.map(step => [step.version, step.checksum]));
       await con.commit();
+      await upgrade(plan, baseline.length);
+    } else {
+      assertSchemaHistory(applied, plan);
+      await upgrade(plan, applied.length);
     }
   } finally {
     await con.end();

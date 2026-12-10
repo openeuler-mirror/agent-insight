@@ -44,7 +44,7 @@ function schema(provider) {
 }
 
 function database(options) {
-  if (options.mariadb) return createMariaRunner(options.mariadb, schema('mariadb')).store.runner;
+  if (options.mariadb) return createMariaRunner(options.mariadb, schema('opengauss')).store.runner;
   if (options.postgres) return createPostgresWireRunner(options.postgres, schema('opengauss'), options.openGauss ? openGaussStatement : undefined);
   return createSqliteRunner(options.sqlite, schema('sqlite'));
 }
@@ -258,7 +258,7 @@ if (process.argv[2] === 'replica') {
     const openGauss = process.env.HARBOR_TEST_OPENGAUSS_URL;
     const options = { directory, mariadb: process.env.HARBOR_TEST_MARIADB_URL, sqlite: join(directory, 'platform.sqlite'), postgres: openGauss ?? process.env.HARBOR_TEST_POSTGRESQL_URL,
       openGauss: Boolean(openGauss) };
-    if (options.mariadb) await migrateMaria(options.mariadb, schema('mariadb'));
+    if (options.mariadb) await migrateMaria(options.mariadb, schema('opengauss'), schema('mariadb'));
     else if (options.postgres) await migratePostgres(options.postgres, schema('opengauss'), async () => {}, openGauss ? openGaussMigrationSql : undefined);
     else await migrateSqlite(options.sqlite, schema('sqlite'));
     const initialTaskLimit = 64 * 1024 ** 2;

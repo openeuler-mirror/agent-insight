@@ -52,6 +52,8 @@ const listAllJobs = statement<'read', Scope & { subjectId?: string }, JobRow>('r
   s => [...scopeValues(s), s.subjectId ?? null]);
 interface DiagnosisPageQuery { analyzerKeys: readonly string[]; executionId?: string; limit: number; before?: { at: string; id: string } }
 const executionOf = "COALESCE(input_json::json->'submission'->>'executionId',input_json::json->'diagnosis'->>'executionId',input_json::json->'submission'->'evidence'->0->>'traceId',input_json::json->'diagnosis'->'evidence'->0->>'traceId')";
+const mariaMethod = "(input_json::json->'binding'->'descriptor'->'ref'->>'key' COLLATE utf8mb4_nopad_bin)";
+const mariaExecution = `(${executionOf} COLLATE utf8mb4_nopad_bin)`;
 const diagnosisPage = statement<'read', { projectId: string; workspaceId: string; ownerId: string } & DiagnosisPageQuery, JobRow>(
   'read', 'native-debug.diagnosis-page',
   "SELECT *,created_at::text AS cursor_at FROM diagnosis_native_jobs WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind='diagnosis' AND input_json::json->'binding'->'descriptor'->'ref'->>'key'=ANY($8::text[])" +
@@ -60,7 +62,7 @@ const diagnosisPage = statement<'read', { projectId: string; workspaceId: string
   q => [q.projectId,q.workspaceId,q.ownerId,q.executionId??null,q.before?.at??null,q.before?.id??null,q.limit+1,q.analyzerKeys], {
     sql: `SELECT *,DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s.%fZ') AS cursor_at FROM diagnosis_native_jobs
       WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind='diagnosis'
-        AND diagnosis_method_key=ANY($8::text[]) AND ($4 IS NULL OR diagnosis_execution_id=$4)
+        AND ${mariaMethod}=ANY($8::text[]) AND ($4 IS NULL OR ${mariaExecution}=$4)
         AND ($5 IS NULL OR (created_at,job_id)<($5,$6)) ORDER BY created_at DESC,job_id DESC LIMIT $7`,
     utcParams: [5],
   });
@@ -82,7 +84,7 @@ const activeMember = statement<'read',Member,{job_id:string}>('read','diagnosis.
   "SELECT job_id FROM diagnosis_native_jobs WHERE "+indexOwned+" AND kind='diagnosis' AND status IN ('pending','running','done')"+
   " AND input_json::json->'binding'->'descriptor'->'ref'->>'key'=$4 AND "+executionOf+'=$5 LIMIT 1',memberValues, {
     sql: `SELECT job_id FROM diagnosis_native_jobs WHERE ${indexOwned} AND kind='diagnosis' AND status IN ('pending','running','done')
-      AND diagnosis_method_key=$4 AND diagnosis_execution_id=$5 LIMIT 1`,
+      AND ${mariaMethod}=$4 AND ${mariaExecution}=$5 LIMIT 1`,
   });
 const advanceIndex = statement<'write',IndexScope,{revision:string}>('write','diagnosis.execution-index-advance',
   'UPDATE diagnosis_execution_index_heads SET revision=revision+1 WHERE '+indexOwned+' RETURNING revision::text AS revision',indexScope);

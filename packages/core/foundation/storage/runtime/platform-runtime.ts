@@ -45,7 +45,7 @@ function transactionDatabase(config: DatabaseConfig, requested?: string): Transa
 }
 
 function plans(adapter: TransactionalDatabase['adapter']) {
-  const dialect = adapter === 'postgresql' ? 'opengauss' : adapter;
+  const dialect = adapter === 'sqlite' ? 'sqlite' : 'opengauss';
   return {
     transactional: readSchemaPlan(resolve(schemaDirectory, 'transactional', dialect, 'upgrades')),
     analytical: readSchemaPlan(resolve(schemaDirectory, 'analytical/clickhouse/upgrades')),
@@ -143,7 +143,8 @@ export async function migratePlatformStorage(config: DatabaseConfig, adapters: P
     await migrateSqlite(database.filename, schema.transactional);
     await migrateAnalytics();
   } else if (database.adapter === 'mariadb') {
-    await migrateMaria(database.connectionString, schema.transactional);
+    await migrateMaria(database.connectionString, schema.transactional,
+      readSchemaPlan(resolve(schemaDirectory, 'transactional/mariadb/upgrades')));
     await migrateAnalytics();
   } else {
     await migratePostgres(database.connectionString, schema.transactional, migrateAnalytics,

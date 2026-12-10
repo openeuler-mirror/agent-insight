@@ -75,8 +75,9 @@ const reserveOperation = statement<'write', Reservation, never>(
     (project_id, workspace_id, owner_id, operation_key, request_digest, dataset_id, revision)
     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
   input => [...operationValues(input), input.requestDigest, input.id, input.revision], {
-    sql: `INSERT INTO evaluation_dataset_operation_keys(project_id,workspace_id,owner_id,operation_key) VALUES ($1,$2,$3,$4)`,
-    deferOriginal: true
+    sql: `SELECT 1 FROM evaluation_dataset_operations
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND operation_key=$4`,
+    deferredReceiptKey: [1,2,3,4]
   },
 );
 const getOperation = statement<'read', OperationKey, OperationRow>(
