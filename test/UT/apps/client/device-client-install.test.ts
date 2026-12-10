@@ -84,6 +84,8 @@ test('reads the active OpenCode provider key from both credential export formats
         configured: { package: '@opencode/ai/providers/test',
           settings: { baseURL: 'https://models.example.test/v1' },
           models: { 'test-model': {}, disabled: { enabled: false } } },
+        deepseek: { package: '@opencode/ai/providers/deepseek',
+          settings: { baseURL: 'https://deepseek.example.test/v1' }, models: { 'test-model': {} } },
       };
       console.log(JSON.stringify([{ type: 'document', info }]));
     } else if (command === 'api' && action === 'model.list') {
@@ -103,7 +105,8 @@ test('reads the active OpenCode provider key from both credential export formats
       console.log(JSON.stringify(agents));
     } else if (command === 'api' && action === 'provider.list') {
       if (require('node:fs').existsSync(__filename + '.offline')) process.exit(1);
-      console.log(JSON.stringify({ data: providers.map(id => ({ id, integrationID: id })) }));
+      const selected = fs.existsSync(__filename + '.empty-model-catalog') ? [] : providers;
+      console.log(JSON.stringify({ data: selected.map(id => ({ id, integrationID: id })) }));
     } else if (command === 'auth' && action === 'export') {
       if (integration === 'broken-export') process.exit(1);
       const data = [
@@ -144,11 +147,17 @@ test('reads the active OpenCode provider key from both credential export formats
   const emptyModelCatalog = binary + '.empty-model-catalog';
   await writeFile(emptyModelCatalog, '');
   const configuredFallback = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
-  assert.deepEqual(configuredFallback?.models, ['configured/test-model']);
-  assert.deepEqual(configuredFallback?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: ['configured/test-model'] })));
+  const fallbackModels = ['configured/test-model', 'deepseek/test-model'];
+  assert.deepEqual(configuredFallback?.models, fallbackModels);
+  assert.deepEqual(configuredFallback?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: fallbackModels })));
   const configuredPlan = await resolveMountedHarborOpenCode(binary, 'plan', 'configured/test-model', signal);
   assert.equal(configuredPlan.adapter.agent, 'plan');
   assert.equal(configuredPlan.connection.baseURL, 'https://models.example.test/v1');
+  assert.equal(configuredPlan.connection.apiKey, undefined);
+  const deepseekBuild = await resolveMountedHarborOpenCode(binary, 'build', 'deepseek/test-model', signal);
+  assert.equal(deepseekBuild.connection.apiKey, 'active-fixture-key');
+  assert.equal(deepseekBuild.connection.baseURL, 'https://deepseek.example.test/v1');
+  assert.equal((await resolveHarborOpenCodeModel(binary, 'deepseek/test-model', signal))?.apiKey, 'active-fixture-key');
   const unavailableModel = (await detectDevicePlatforms(binary, 'missing/test-model')).find(row => row.id === 'opencode');
   assert.deepEqual(unavailableModel?.benchmarkAgents, []);
   await rm(emptyModelCatalog);

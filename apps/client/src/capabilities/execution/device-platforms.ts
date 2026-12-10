@@ -153,7 +153,10 @@ function openCodeConnectionResolver(binary: string, signal?: AbortSignal) {
     if (apiKey === undefined) {
       const providers = await (providerList ??= openCodeData(binary, ['api', 'provider.list'], signal, true) as
         Promise<{ id?: string; integrationID?: string }[]>);
-      const integration = providers.find(item => item?.id === row.providerID)?.integrationID;
+      // Standalone OpenCode can return an empty catalog while auth export can still read its built-in integration.
+      const builtInIntegration = !providers.length && row.package === '@opencode/ai/providers/' + row.providerID
+        ? row.providerID : undefined;
+      const integration = providers.find(item => item?.id === row.providerID)?.integrationID ?? builtInIntegration;
       if (integration && /^[a-zA-Z0-9_.-]{1,128}$/.test(integration)) {
         if (!integrations.has(integration)) integrations.set(integration, openCodeData(binary, ['auth', 'export', integration], signal, true));
         const auth = await integrations.get(integration)! as
