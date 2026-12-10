@@ -96,9 +96,9 @@ type ExperimentExecutionPlan = { dataset: ExperimentDatasetRef; executionTarget:
 
 export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
   | ({ mode: 'score_only'; evidence: ExperimentEvidence[] } & (
-      { dataset?: ExperimentDatasetRef; watch?: never; comparison?: never; comparisonPairs?: never }
-      | { dataset?: never; watch: ExperimentTraceAgent; comparison?: never; comparisonPairs?: never }
-      | { dataset?: ExperimentDatasetRef; watch?: never; comparison: ExperimentTraceAgent & { modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
+      { dataset?: ExperimentDatasetRef; sourceAgent?: ExperimentTraceAgent; watch?: never; comparison?: never; comparisonPairs?: never }
+      | { dataset?: never; sourceAgent?: never; watch: ExperimentTraceAgent; comparison?: never; comparisonPairs?: never }
+      | { dataset?: ExperimentDatasetRef; sourceAgent?: never; watch?: never; comparison: ExperimentTraceAgent & { modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
     ))
   | (ExperimentExecutionPlan & { mode: 'execute_then_score' })
   | (ExperimentExecutionPlan & { mode: 'device_execute_then_score'; deviceSelection: DeviceSelection; agentVersion?: AgentEvaluationVersionRef })

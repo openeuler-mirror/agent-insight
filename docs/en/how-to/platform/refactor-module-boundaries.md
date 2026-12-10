@@ -292,6 +292,8 @@ The Agent selector includes main Agents with recorded traces and Agent targets r
 
 The batch workspace can execute selected cases from a pinned dataset revision or score existing Traces. Manual scoring and rescores reuse saved output. Ordinary experiments can select an eligible enrolled OpenCode device and one of its declared models. Benchmark reports support static HTML preview and original downloads. Case diagnosis uses recorded scores and artifacts, plus a pinned Trace when available.
 
+Historical JiuwenSwarm Enterprise Traces match the stable Agent ID from the device catalog or an unambiguous reported name. For a worker dedicated to one enterprise Agent, send the catalog's `jiuwen-ee-…` identifier as `gen_ai.agent.id` on the OTLP Resource or main span, and keep the display name in `gen_ai.agent.name`. A shared worker should set these attributes on the main span of each execution. A historical payload containing only the generic `jiuwenswarm` name has no attributable enterprise identity. The experiment wizard and case append use the same Agent scope. A saved directory can still match historical Traces while its device is offline. New tasks require an online device.
+
 ## Run native Workbench evaluation and diagnosis
 
 Workbench Skill A/B experiments run selected dataset cases or reuse the inputs of existing Traces. Each enabled group uses a pinned Skill version. The report shows both groups and lets you rerun a single group for a case.

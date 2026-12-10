@@ -417,6 +417,8 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 批量评测可执行固定版本评测集的选定用例，或直接评分已有 Trace。选择自动评分会在执行后打分。手动评分和仅重评会使用已保存的输出。普通实验的设备选择能列出当前用户登记、在线且具备执行能力的 OpenCode 设备，可选择设备声明的模型。
 
+JiuwenSwarm 企业 Agent 的历史 Trace 通过企业目录中的稳定 Agent ID 或可唯一匹配的上报名称查找。专用于单个企业 Agent 的 OTLP Worker 应在 Resource 或主 Span 中上报 `gen_ai.agent.id`，其值使用客户端目录公布的 `jiuwen-ee-…`，并在 `gen_ai.agent.name` 保留业务名称。一个 Worker 服务多个 Agent 时，在每次执行的主 Span 上报对应身份。仅含通用名称 `jiuwenswarm` 的历史报文无法确定企业 Agent 归属。创建评测和追加 Case 使用同一 Agent 范围。设备离线后仍可使用该账号已保存的目录查询历史 Trace，新任务只能选在线设备。
+
 ### 运行工作台内嵌评测和 Agent 调试
 
 工作台的 Skill A/B 实验可选择已保存的评测集用例，或用已有 Trace 的输入重新运行。各组使用固定的 Skill 文件和已配置的 OpenCode，报告并排显示结果，可单独重新运行某组用例。

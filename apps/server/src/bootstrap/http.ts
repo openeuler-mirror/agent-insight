@@ -779,7 +779,7 @@ const experimentRetries = createExperimentRetries({
 const experimentRetryController = createExperimentRetryController(experimentRetries, authorize);
 const managedExperimentMutations = createManagedExperimentMutations({
   records: createManagedExperimentRecords(runner), datasets, observation: service,
-  evidence: experimentEvidence, evaluators,
+  evidence: experimentEvidence, evaluators, projection: executionProjection,
 });
 const ordinaryExperimentManagement = createExperimentManagementReader({
   experiments, datasets, readTrace: service.getTraceDetail, retries: experimentRetries, readPlan: managedExperimentMutations.readPlan,

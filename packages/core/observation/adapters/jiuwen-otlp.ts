@@ -42,6 +42,33 @@ export function isJiuwenSpan(span: ObservationSpan) {
   });
 }
 
+function userInput(raw: string | undefined) {
+  const prefix = '你收到一条消息：\n';
+  if (!raw?.startsWith(prefix)) return raw;
+  try {
+    const message: unknown = JSON.parse(raw.slice(prefix.length));
+    if (message && typeof message === 'object' && 'type' in message && message.type === 'user input' &&
+        'content' in message && typeof message.content === 'string') return message.content;
+  } catch { /* A nonstandard envelope is retained as reported. */ }
+  return raw;
+}
+
+export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields): ObservationSpan {
+  const fields = span.attributes;
+  const role = fields[subjectKind];
+  if (!isJiuwenSpan(span) || (span.parentSpanId && fields['openjiuwen.trace.root'] !== true) ||
+      (role !== 'main_agent' && role !== 'team_leader')) return span;
+  const enterpriseId = [text(fields, runtimeAgent), text(resource, runtimeAgent)]
+    .find(id => id && /^jiuwen-ee-[0-9a-f]{32}$/.test(id));
+  const name = enterpriseId && (text(resource, agentName) ?? text(fields, agentName));
+  const input = fields.input == null ? userInput(text(fields, 'openjiuwen.span.input')) : undefined;
+  const output = fields.output == null ? text(fields, 'openjiuwen.span.output') : undefined;
+  if (!enterpriseId && input === undefined && output === undefined) return span;
+  return { ...span, attributes: { ...fields,
+    ...(enterpriseId && { [runtimeAgent]: enterpriseId, agentName: enterpriseId, 'agent.name': enterpriseId }),
+    ...(name && { [agentName]: name }), ...(input !== undefined && { input }), ...(output !== undefined && { output }) } };
+}
+
 export function normalizeJiuwenTrajectorySpan(span: ObservationSpan): ObservationSpan {
   const fields = span.attributes;
   const kind = text(fields, recordKind);
