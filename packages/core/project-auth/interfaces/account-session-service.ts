@@ -11,10 +11,12 @@ export interface AccountSummary {
 }
 export interface AccountProvision { username: string; initialPassword: string; adminGranted: boolean }
 
-export interface AccountCaptureKeys {
+export interface AccountScopedKeys {
   issue(principalId: string): Promise<string | undefined>;
   verify(key: string | undefined): Promise<(ProjectIdentity & { username: string }) | undefined>;
 }
+
+export type AccountCaptureKeys = AccountScopedKeys;
 
 type AccountResult<T> = T | Promise<T>;
 

@@ -239,6 +239,11 @@ function messageText(content) {
     .join("\n")
 }
 
+function isUserTranscriptRecord(record) {
+  return record?.type === "user" && record?.origin?.kind !== "hook"
+    && (typeof record?.message?.content === "string" || Boolean(messageText(record?.message?.content)))
+}
+
 function skillManifestVersion(filePath) {
   if (typeof filePath !== "string" || !/[\\/]\.(?:qoder|lingma)[\\/]skills[\\/][^\\/]+[\\/]SKILL\.md$/i.test(filePath)) {
     return undefined
@@ -611,10 +616,10 @@ export function buildQoderOtlpPayload({
     ? allSkillCommands.filter((item) => Math.abs(item.command.timestampMs - promptCapturedMs) <= 10_000)
     : allSkillCommands.slice(-1)
   const primarySkillCommand = skillCommands.at(-1)?.command
-  const allUserRecords = rootTranscript.filter((record) => record?.type === "user" && typeof record?.message?.content === "string" && record?.origin?.kind !== "hook")
+  const allUserRecords = rootTranscript.filter(isUserTranscriptRecord)
   const promptText = firstString(prompt?.event?.prompt)
-  const currentUser = [...allUserRecords].reverse().find((record) => !promptText || record.message.content === promptText)
-    || [...allUserRecords].reverse()[0]
+  const matchedUser = allUserRecords.findLast((record) => !promptText || messageText(record.message.content) === promptText)
+  const currentUser = matchedUser || allUserRecords.at(-1)
   const currentTurnStartMs = toMs(currentUser?.timestamp, toMs(prompt?.capturedAt))
   // Qoder CN Desktop can reuse one session id across several chat submissions.
   // A completed snapshot must contain only the current user turn, otherwise old
@@ -622,20 +627,20 @@ export function buildQoderOtlpPayload({
   const transcript = currentTurnStartMs
     ? allTranscript.filter((record) => toMs(record?.timestamp, currentTurnStartMs) >= currentTurnStartMs)
     : allTranscript
-  const userRecords = transcript.filter((record) => !record?.agentId && record?.type === "user" && typeof record?.message?.content === "string" && record?.origin?.kind !== "hook")
+  const lastUser = transcript.findLast((record) => !record?.agentId && isUserTranscriptRecord(record))
   // Qoder writes one transcript row per streamed content block. Rows from the
   // same model response share message.id and must be treated as one LLM turn;
   // otherwise later tool/text blocks create duplicate zero-duration spans.
   const assistantRecords = mergeAssistantRecords(transcript)
   const query = firstString(
     prompt?.event?.prompt,
-    [...userRecords].reverse()[0]?.message?.content,
+    messageText(lastUser?.message?.content),
     primarySkillCommand ? `/${primarySkillCommand.name}` : undefined,
     "Qoder session",
   )
   const rootAssistants = assistantRecords.filter((record) => !record?.agentId)
   const finalResult = firstString(stop?.event?.last_assistant_message, messageText(rootAssistants.at(-1)?.message?.content), "")
-  const startMs = toMs(prompt?.capturedAt, toMs([...userRecords].reverse()[0]?.timestamp, Date.now()))
+  const startMs = toMs(matchedUser?.timestamp, toMs(prompt?.capturedAt, toMs(lastUser?.timestamp, Date.now())))
   const endMs = toMs(stop?.capturedAt, toMs([...assistantRecords].reverse()[0]?.timestamp, startMs))
   const snapshotId = stableHex([sessionId, stop?.capturedAt, stop?.event?.parent_request_set_id, finalResult], 16)
   const traceId = stableHex(["qoder", sessionId], 32)
@@ -1223,17 +1228,19 @@ export function buildQoderOtlpPayload({
   for (const call of calls) {
     const matching = call.response_id && responseSpans.get(call.response_id)
     const uniqueResponse = responseCounts.get(call.response_id) === 1
+    const attempt = { call_id: call.call_id, status_code: call.status_code, state: call.state,
+      started_at: call.started_at, completed_at: call.completed_at, error_type: call.error_type,
+      ...(call.upstream_request_id ? { upstream_request_id: call.upstream_request_id, upstream_request_id_source: "model-response-header" } : {}) }
     if (matching?.length === 1 && uniqueResponse) {
       matching[0].attributes.push(...attributes({
         "agent_insight.inference.call_ids": [call.call_id],
+        "agent_insight.inference.attempts": [attempt],
         ...(call.upstream_request_id ? { "agent_insight.inference.upstream_request_ids": [{
           call_id: call.call_id, request_id: call.upstream_request_id, source: "model-response-header",
         }] } : {}),
       }))
     } else {
-      unassigned.push({ call_id: call.call_id, status_code: call.status_code, state: call.state,
-        started_at: call.started_at, completed_at: call.completed_at,
-        ...(call.upstream_request_id ? { upstream_request_id: call.upstream_request_id } : {}),
+      unassigned.push({ ...attempt,
         reason: call.response_id ? "ambiguous_or_missing_response" : "missing_response_id" })
     }
   }

@@ -15,6 +15,8 @@ import { createNativeBenchmark } from '../../../packages/core/evaluation/applica
 import { createFilesystemArtifactStore } from '../../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
 import { openGaussMigrationSql } from '../../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql.ts';
 import { openGaussStatement } from '../../../packages/core/foundation/storage/adapters/transactional/opengauss/statements.ts';
+import { migrateMaria } from '../../../packages/core/foundation/storage/adapters/transactional/mariadb/database.ts';
+import { createMariaRunner } from '../../../packages/core/foundation/storage/adapters/transactional/mariadb/session.ts';
 import { migratePostgres } from '../../../packages/core/foundation/storage/adapters/transactional/postgresql/maintenance.ts';
 import { createPostgresWireRunner } from '../../../packages/core/foundation/storage/adapters/transactional/postgresql/session.ts';
 import { migrateSqlite } from '../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance.ts';
@@ -37,14 +39,14 @@ const manifest = {
   })),
 };
 
-function schema(postgres) {
-  const provider = postgres ? 'opengauss' : 'sqlite';
+function schema(provider) {
   return readSchemaPlan(fileURLToPath(new URL('../../../packages/core/foundation/storage/schema/transactional/' + provider + '/upgrades/', import.meta.url)));
 }
 
 function database(options) {
-  if (options.postgres) return createPostgresWireRunner(options.postgres, schema(true), options.openGauss ? openGaussStatement : undefined);
-  return createSqliteRunner(options.sqlite, schema(false));
+  if (options.mariadb) return createMariaRunner(options.mariadb, schema('opengauss')).store.runner;
+  if (options.postgres) return createPostgresWireRunner(options.postgres, schema('opengauss'), options.openGauss ? openGaussStatement : undefined);
+  return createSqliteRunner(options.sqlite, schema('sqlite'));
 }
 
 async function runReplica(options) {
@@ -254,10 +256,11 @@ if (process.argv[2] === 'replica') {
   test('Harbor preserves completed Trials and fences expired imports and scoring across platform processes', { timeout: 30_000 }, async t => {
     const directory = await mkdtemp(join(tmpdir(), 'harbor-recovery-'));
     const openGauss = process.env.HARBOR_TEST_OPENGAUSS_URL;
-    const options = { directory, sqlite: join(directory, 'platform.sqlite'), postgres: openGauss ?? process.env.HARBOR_TEST_POSTGRESQL_URL,
+    const options = { directory, mariadb: process.env.HARBOR_TEST_MARIADB_URL, sqlite: join(directory, 'platform.sqlite'), postgres: openGauss ?? process.env.HARBOR_TEST_POSTGRESQL_URL,
       openGauss: Boolean(openGauss) };
-    if (options.postgres) await migratePostgres(options.postgres, schema(true), async () => {}, openGauss ? openGaussMigrationSql : undefined);
-    else await migrateSqlite(options.sqlite, schema(false));
+    if (options.mariadb) await migrateMaria(options.mariadb, schema('opengauss'), schema('mariadb'));
+    else if (options.postgres) await migratePostgres(options.postgres, schema('opengauss'), async () => {}, openGauss ? openGaussMigrationSql : undefined);
+    else await migrateSqlite(options.sqlite, schema('sqlite'));
     const initialTaskLimit = 64 * 1024 ** 2;
     let a = await startReplica(t, { ...options, taskMaxExtractedBytes: initialTaskLimit });
     const b = await startReplica(t, { ...options, taskMaxExtractedBytes: 16 * 1024 ** 2 });

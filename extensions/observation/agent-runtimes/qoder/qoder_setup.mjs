@@ -81,43 +81,37 @@ function readEnvFile(file) {
 }
 
 function quoteHookCommandArgument(value) {
-  const normalized = process.platform === "win32" ? String(value).replace(/\\/g, "/") : String(value)
-  return `"${normalized.replace(/(["\\$`])/g, "\\$1")}"`
+  return `"${String(value).replace(/(["\\$`])/g, "\\$1")}"`
 }
 
-/** @param {any} settings @param {{ nodePath?: string, collectorPath?: string, productHint?: string }} options */
-export function mergeQoderHooks(settings, { nodePath, collectorPath, productHint } = {}) {
+/** @param {any} settings @param {{ nodePath?: string, collectorPath?: string, productHint?: string, platform?: string, isolatedCapture?: boolean }} options */
+export function mergeQoderHooks(settings, { nodePath, collectorPath, productHint, platform = process.platform, isolatedCapture = false } = {}) {
   // Remove handlers from older installs first, including event names that a
   // newer Qoder product may no longer accept (for example StopFailure).
   const result = removeQoderHooks(settings)
   result.hooks = result.hooks && typeof result.hooks === "object" && !Array.isArray(result.hooks) ? result.hooks : {}
   const resolvedNodePath = nodePath || process.execPath
-  const hookNodePath = process.platform === "win32"
-    ? path.basename(resolvedNodePath, path.extname(resolvedNodePath))
-    : resolvedNodePath
   let command
-  if (process.platform === "win32") {
-    // Qoder CN Desktop invokes the whole command as one `cmd.exe /c` argument.
-    // In that mode cmd preserves argument quotes as literal characters, so
-    // Node resolves `"C:\path\collector.mjs"` relative to cwd. The managed
-    // runtime path is deliberately shell-safe and must remain unquoted.
+  let args
+  if (platform === "win32") {
     const windowsCollectorPath = String(collectorPath).replace(/\\/g, "/")
-    if (/[\s&()^%!]/.test(windowsCollectorPath)) {
-      throw new Error(`Qoder CN Hook runtime path must not contain cmd metacharacters: ${collectorPath}`)
+    if (/[\s&()^%!'$`;]/.test(windowsCollectorPath)) {
+      if (!isolatedCapture) throw new Error(`Qoder CN Hook runtime path must not contain shell metacharacters: ${collectorPath}`)
+      command = resolvedNodePath
+      args = ["--no-warnings", collectorPath]
+    } else {
+      // Desktop can ignore argv and pass the command string unparsed to cmd.exe.
+      const executable = path.win32.basename(resolvedNodePath, path.win32.extname(resolvedNodePath))
+      command = `${executable} --no-warnings ${windowsCollectorPath}`
     }
-    command = `${hookNodePath} --no-warnings ${windowsCollectorPath}`
   } else {
-    command = [hookNodePath, "--no-warnings", collectorPath].map(quoteHookCommandArgument).join(" ")
+    command = [resolvedNodePath, "--no-warnings", collectorPath].map(quoteHookCommandArgument).join(" ")
   }
   if (productHint === "desktop") command += " --product-hint=desktop"
   const handler = {
     type: "command",
-    // Qoder CN CLI accepts an args array, while Qoder CN Desktop currently ignores it
-    // and passes only command to `bash -c`. Keep the complete invocation in the
-    // documented command field so the same user-level hook works in both products.
-    // On Windows Qoder invokes commands through Git Bash. Using the PATH name
-    // avoids `C:\Program Files\...` being split after native argument parsing.
     command,
+    ...(args && { args }),
     name: HOOK_NAME,
     async: true,
     timeout: 15,
@@ -339,10 +333,14 @@ export function installQoderCollector(options = {}) {
   const accountHash = stableHex(isolatedCapture ? JSON.stringify([host, apiKey]) : apiKey)
   const baseSpoolDir = productSpoolDir(insightDir, accountHash, "cli")
   const spoolDir = productSpoolDir(insightDir, accountHash, product)
-  const targetSettings = settingsPath(scope, homeDir, projectDir, product, options.distribution)
+  const defaultSettings = settingsPath(scope, homeDir, projectDir, product, options.distribution)
+  const targetSettings = isolatedCapture && scope === "user" && options.configDir
+    ? path.resolve(options.configDir, "settings.json")
+    : defaultSettings
   const settings = mergeQoderHooks(readSettings(targetSettings), {
     nodePath: process.execPath,
     collectorPath,
+    isolatedCapture,
     productHint: product === "desktop" && options.distribution === "global" ? product : undefined,
   })
   if (isolatedCapture && process.platform !== "win32") retireCliWatchers(insightDir, uploaderPath)

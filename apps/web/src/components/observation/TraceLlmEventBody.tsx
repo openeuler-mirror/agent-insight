@@ -25,6 +25,7 @@ import { TRACE_DISCLOSURE_PREVIEW_CHARS, truncateForPreview } from '@/lib/observ
 import { formatDurationMs } from '@/lib/trace-duration';
 import { cn } from '@/lib/utils';
 import { TraceContentModal, TracePayload, TraceSectionTitle } from './TracePayload';
+import { TraceInferenceButton } from './TraceInferenceAnalysis';
 import { SPAN_KIND_CLASSES } from './TraceLegacyRows';
 
 const PREVIEW_CHARS = 300;
@@ -475,6 +476,9 @@ export function TraceLlmEventBody({ event }: { event: TraceModelEvent }) {
 
     return (
         <>
+            {event.inferenceCalls?.length ? <div>
+                <TraceInferenceButton source={{ scope: 'model', calls: event.inferenceCalls }} />
+            </div> : null}
             {/* Compact meta row: model + params + token counts */}
             {hasParams && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.375rem', padding: '0.375rem 0.625rem', background: 'var(--background-secondary)', border: '1px solid var(--border)', borderRadius: 6 }}>

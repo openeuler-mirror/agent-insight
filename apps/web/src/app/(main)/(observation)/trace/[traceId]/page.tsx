@@ -1,6 +1,7 @@
 import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { TraceWorkspace } from '@/components/observation/TraceWorkspace';
 import { readTracePageFilters } from '@/lib/api/trace-operations';
+import { resolveInferenceAnalysisOrigin } from '@/lib/observation/trace-inference';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,7 @@ export default async function TraceDetailPage({ params, searchParams }: {
   const supplied = new URLSearchParams(typeof returnFilters === 'string' ? returnFilters : '');
   const filters = new URLSearchParams(Object.entries(readTracePageFilters(supplied)));
   return <TraceWorkspace key={traceId} projectId={getDeploymentProjectId()} initialTraceId={traceId}
+    inferenceOrigin={resolveInferenceAnalysisOrigin(process.env.AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN)}
     returnHref={filters.size ? `/trace?${filters}` : '/trace'}
     workflowTaskId={typeof workflowTaskId === 'string' && workflowTaskId.startsWith('dify:') ? workflowTaskId : undefined}
     initialSpanId={typeof spanId === 'string' && /^[0-9a-f]{16}$/.test(spanId) ? spanId : undefined} />;

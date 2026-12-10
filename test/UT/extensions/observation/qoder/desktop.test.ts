@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { installQoderCollector } from '../../../../../extensions/observation/agent-runtimes/qoder/qoder_setup.mjs';
-import { resolveQoderLocalTokenDatabase } from '../../../../../extensions/observation/agent-runtimes/qoder/qoder_trace_collector.mjs';
+import { buildQoderOtlpPayload, resolveQoderLocalTokenDatabase } from '../../../../../extensions/observation/agent-runtimes/qoder/qoder_trace_collector.mjs';
 import { resolveTraceEndpoint, uploadPending } from '../../../../../extensions/observation/agent-runtimes/qoder/qoder_uploader_client.mjs';
 
 test('Qoder Desktop global and CN use the corresponding hook and token directories', t => {
@@ -78,4 +78,43 @@ test('Qoder sends the existing pending file with Bearer when its installed confi
   assert.equal(response.uploaded, 1);
   assert.deepEqual(sent, [pending]);
   assert.equal(readFileSync(configFile, 'utf8'), configuration);
+});
+
+test('Qoder CLI exports bound gateway attempts and keeps ambiguous service IDs at the root', () => {
+  const sessionId = 'qoder-inference-test';
+  const at = (seconds: number) => new Date(1_800_000_000_000 + seconds * 1000).toISOString();
+  const [matched, failed] = [1, 2].map(index => `00000000-0000-4000-8000-00000000000${index}`);
+  const common = { session_id: sessionId, agent: 'qoder', state: 'completed' };
+  const input = {
+    hookEvents: [{ capturedAt: at(0), event: { hook_event_name: 'UserPromptSubmit', session_id: sessionId, prompt: 'ping' } },
+      { capturedAt: at(5), event: { hook_event_name: 'Stop', session_id: sessionId } }],
+    transcriptRecords: [{ type: 'user', sessionId, timestamp: at(0), message: { content: 'ping' } },
+      { type: 'assistant', sessionId, timestamp: at(4), message: { id: 'response-1', content: [{ type: 'text', text: 'pong' }] } }],
+    inferenceCalls: [
+      { ...common, call_id: matched, response_id: 'response-1', started_at: at(1), completed_at: at(4), status_code: 200, upstream_request_id: 'model-ok' },
+      { ...common, call_id: failed, started_at: at(2), completed_at: at(3), status_code: 503, upstream_request_id: 'model-error' },
+    ],
+  };
+  const getSpans = (product: string, capturedPromptAt = at(0), userContent: string | { type: string; text: string }[] = 'ping') =>
+    buildQoderOtlpPayload({
+      ...input,
+      product,
+      hookEvents: [{ ...input.hookEvents[0], capturedAt: capturedPromptAt }, input.hookEvents[1]],
+      transcriptRecords: [{ ...input.transcriptRecords[0], message: { content: userContent } }, input.transcriptRecords[1]],
+    }).resourceSpans[0].scopeSpans[0].spans;
+  const get = (span: ReturnType<typeof getSpans>[number] | undefined, name: string) => JSON.parse(String(
+    span?.attributes.find(attr => attr.key === 'agent_insight.inference.' + name)?.value.stringValue ?? '[]',
+  ));
+  const spans = getSpans('cli');
+  const llm = spans.find(span => span.attributes.some(attr => attr.key === 'qoder.llm.message_id' && attr.value.stringValue === 'response-1'));
+  assert.deepEqual(get(llm, 'call_ids'), [matched]);
+  assert.deepEqual(get(llm, 'attempts').map((item: any) => [item.call_id, item.status_code, item.upstream_request_id]), [[matched, 200, 'model-ok']]);
+  const root = spans.find(span => !span.parentSpanId);
+  assert.deepEqual(get(root, 'unassigned_calls').map((item: any) => [item.call_id, item.status_code, item.upstream_request_id]), [[failed, 503, 'model-error']]);
+  assert.ok(getSpans('desktop').every(span => !span.attributes.some(attr => attr.key.startsWith('agent_insight.inference.'))));
+
+  const delayedHookSpans = getSpans('cli', at(4.5), [{ type: 'text', text: 'ping' }]);
+  const delayedHookLlm = delayedHookSpans.find(span => span.attributes.some(attr => attr.key === 'qoder.llm.message_id' && attr.value.stringValue === 'response-1'));
+  assert.deepEqual(get(delayedHookLlm, 'attempts'), get(llm, 'attempts'));
+  assert.equal(delayedHookSpans.find(span => !span.parentSpanId)?.startTimeUnixNano, root?.startTimeUnixNano);
 });

@@ -15,6 +15,20 @@ interface MessagePart {
     metadata?: { sessionID?: string }; time?: { start?: number; end?: number }; skillEvidence?: OpenCodeSkillEvidence;
   };
 }
+interface InferenceAttempt {
+  call_id?: string;
+  attempt_id?: string;
+  request_id?: string;
+  transport_request_id?: string;
+  upstream_request_id?: string;
+  upstream_request_id_source?: string;
+  started_at?: string;
+  completed_at?: string;
+  status_code?: number;
+  state?: string;
+  error_type?: string;
+  reason?: string;
+}
 interface Message {
   role?: string; messageID?: string; agent?: string; modelID?: string; providerID?: string;
   content?: string; subagent_session_id?: string; subagent_name?: string; status?: string; error_summary?: string;
@@ -23,6 +37,10 @@ interface Message {
   system_prompt_modelID?: string; system_prompt_providerID?: string;
   usage?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } };
   finish?: string;
+  inference_call_ids?: string[];
+  inference_attempts?: InferenceAttempt[];
+  inference_upstream_request_ids?: { call_id: string; request_id: string; source: string }[];
+  inference_unassigned_calls?: InferenceAttempt[];
   parts?: MessagePart[];
 }
 export interface OpenCodeRun {
@@ -147,6 +165,7 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
   }
 
   const inputs = new Map<string, string>();
+  const reportedCalls = new Set<string>();
   let output: string | undefined;
   for (const message of interactions) {
     const sid = message.subagent_session_id || sessionId;
@@ -183,9 +202,13 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
         ? thoughtTiming.end - thoughtTiming.start : undefined;
       const partIds = (message.parts ?? []).flatMap(part =>
         (part.type === 'text' || part.type === 'reasoning') && part.id ? [part.id] : []);
+      for (const callId of message.inference_call_ids ?? []) reportedCalls.add(callId);
       add(call, 'chat ' + (message.modelID || 'opencode'), start, end, {
         ...task, 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': message.modelID,
         'gen_ai.message.id': message.messageID,
+        'agent_insight.inference.call_ids': message.inference_call_ids?.length ? json(message.inference_call_ids) : undefined,
+        'agent_insight.inference.attempts': message.inference_attempts?.length ? json(message.inference_attempts) : undefined,
+        'agent_insight.inference.upstream_request_ids': message.inference_upstream_request_ids?.length ? json(message.inference_upstream_request_ids) : undefined,
         'agent_insight.message.part_ids': partIds.length ? json(partIds) : undefined,
         'gen_ai.provider.name': message.providerID, input: inputs.get(sid), output: message.content,
         role: 'assistant', content: message.content,
@@ -216,10 +239,23 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
     }
   }
   if (time(endedAt) && status) {
+    const unassigned = new Map<string, InferenceAttempt>();
+    for (const message of interactions) {
+      for (const attempt of message.inference_attempts ?? []) {
+        if (attempt.call_id && !reportedCalls.has(attempt.call_id)) {
+          unassigned.set(attempt.call_id, { ...attempt, reason: 'missing_llm_span' });
+        }
+      }
+      for (const call of message.inference_unassigned_calls ?? []) {
+        if (call.call_id && !reportedCalls.has(call.call_id)) unassigned.set(call.call_id, call);
+      }
+    }
+    const rootCalls = [...unassigned.values()].sort((a, b) => (a.started_at ?? '').localeCompare(b.started_at ?? ''));
     add(root, 'invoke_agent ' + (assistant?.agent || 'OpenCode'), startedAt, endedAt, {
       ...task, 'gen_ai.operation.name': 'invoke_agent', 'agent.name': assistant?.agent ?? 'OpenCode',
       'gen_ai.request.model': assistant?.modelID, input: user?.content, output, traceStatus: status,
       ...skillAttributes(skills.get(sessionId)),
+      'agent_insight.inference.unassigned_calls': rootCalls.length ? json(rootCalls) : undefined,
     }, undefined, status === 'failed' ? 'OpenCode execution failed' : undefined);
   }
   return { resourceSpans: [{

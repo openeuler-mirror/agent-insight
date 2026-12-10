@@ -25,12 +25,7 @@ const names = ['install-qoder-cn.mjs', 'qoder_setup.mjs', 'qoder_token_usage_env
 const files = Object.fromEntries(names.map(name => [name, readFileSync(new URL(name, root)).toString('base64')]));
 const license = readFileSync(new URL('../../LICENSE', import.meta.url), 'utf8').trimEnd().split(/\r?\n/)
   .map(line => '# ' + line).join('\n');
-const filename = 'qoder-cn-cli-setup.sh';
-const installer = `#!/usr/bin/env bash
-${license}
-set -eu
-node --input-type=module - <<'AGENT_INSIGHT_QODER_INSTALL'
-import { spawnSync } from 'node:child_process';
+const setup = `import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,8 +39,10 @@ try {
 } finally {
   rmSync(staging, { recursive: true, force: true });
 }
-AGENT_INSIGHT_QODER_INSTALL
-`;
+`.trimEnd();
+
+const unixInstaller = 'qoder-cn-cli-setup.sh';
+const windowsInstaller = 'qoder-cn-cli-setup.ps1';
 
 function publish(file, content) {
   const temporary = file + '.' + process.pid + '.tmp';
@@ -53,7 +50,21 @@ function publish(file, content) {
   renameSync(temporary, file);
 }
 
-publish(join(output, filename), installer);
+publish(join(output, unixInstaller), `#!/usr/bin/env bash
+${license}
+set -eu
+node --input-type=module - <<'AGENT_INSIGHT_QODER_INSTALL'
+${setup}
+AGENT_INSIGHT_QODER_INSTALL
+`);
+publish(join(output, windowsInstaller), `${license}
+$ErrorActionPreference = 'Stop'
+$node = (Get-Command node -CommandType Application).Source
+@'
+${setup}
+'@ | & $node --input-type=module -
+exit $LASTEXITCODE
+`);
 const desktop = { key: 'qoder-desktop-vsix', path: 'agent-insight-qoder.vsix' };
 buildDesktopVsix(join(output, desktop.path));
 const desktopIndex = manifest.assets.findIndex(item => item?.key === desktop.key && item.file === undefined);
@@ -66,8 +77,8 @@ if (process.env.JETBRAINS_HOME) {
   if (index < 0) manifest.assets.push(jetbrains);
   else manifest.assets[index] = jetbrains;
 }
-for (const platform of ['linux', 'macos']) {
-  const entry = { variant: 'standard', platform, frameworks: ['qoder'], path: filename };
+for (const platform of ['linux', 'macos', 'windows']) {
+  const entry = { variant: 'standard', platform, frameworks: ['qoder'], path: platform === 'windows' ? windowsInstaller : unixInstaller };
   const index = manifest.installers.findIndex(item => item?.variant === entry.variant && item.platform === platform &&
     Array.isArray(item.frameworks) && item.frameworks.length === 1 && item.frameworks[0] === 'qoder');
   if (index < 0) manifest.installers.push(entry);

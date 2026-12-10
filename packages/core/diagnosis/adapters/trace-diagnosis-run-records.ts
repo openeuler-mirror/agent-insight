@@ -52,12 +52,20 @@ const listAllJobs = statement<'read', Scope & { subjectId?: string }, JobRow>('r
   s => [...scopeValues(s), s.subjectId ?? null]);
 interface DiagnosisPageQuery { analyzerKeys: readonly string[]; executionId?: string; limit: number; before?: { at: string; id: string } }
 const executionOf = "COALESCE(input_json::json->'submission'->>'executionId',input_json::json->'diagnosis'->>'executionId',input_json::json->'submission'->'evidence'->0->>'traceId',input_json::json->'diagnosis'->'evidence'->0->>'traceId')";
+const mariaMethod = "(input_json::json->'binding'->'descriptor'->'ref'->>'key' COLLATE utf8mb4_nopad_bin)";
+const mariaExecution = `(${executionOf} COLLATE utf8mb4_nopad_bin)`;
 const diagnosisPage = statement<'read', { projectId: string; workspaceId: string; ownerId: string } & DiagnosisPageQuery, JobRow>(
   'read', 'native-debug.diagnosis-page',
   "SELECT *,created_at::text AS cursor_at FROM diagnosis_native_jobs WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind='diagnosis' AND input_json::json->'binding'->'descriptor'->'ref'->>'key'=ANY($8::text[])" +
   ' AND ($4::text IS NULL OR ' + executionOf + '=$4) AND ($5::timestamptz IS NULL OR (created_at,job_id)<($5,$6))' +
   ' ORDER BY created_at DESC,job_id DESC LIMIT $7',
-  q => [q.projectId,q.workspaceId,q.ownerId,q.executionId??null,q.before?.at??null,q.before?.id??null,q.limit+1,q.analyzerKeys]);
+  q => [q.projectId,q.workspaceId,q.ownerId,q.executionId??null,q.before?.at??null,q.before?.id??null,q.limit+1,q.analyzerKeys], {
+    sql: `SELECT *,DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s.%fZ') AS cursor_at FROM diagnosis_native_jobs
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind='diagnosis'
+        AND ${mariaMethod}=ANY($8::text[]) AND ($4 IS NULL OR ${mariaExecution}=$4)
+        AND ($5 IS NULL OR (created_at,job_id)<($5,$6)) ORDER BY created_at DESC,job_id DESC LIMIT $7`,
+    utcParams: [5],
+  });
 // The transactional index is a durable, coalescing outbox. A task mutation and its membership commit together.
 type IndexScope = Pick<Scope, 'projectId' | 'workspaceId' | 'ownerId'>;
 type Member = IndexScope & { key: string; id: string };
@@ -74,7 +82,10 @@ const currentMember = statement<'read',Member,{present:number}>('read','diagnosi
   'SELECT present FROM diagnosis_execution_index WHERE '+indexOwned+' AND method_key=$4 AND execution_id=$5',memberValues);
 const activeMember = statement<'read',Member,{job_id:string}>('read','diagnosis.execution-index-active',
   "SELECT job_id FROM diagnosis_native_jobs WHERE "+indexOwned+" AND kind='diagnosis' AND status IN ('pending','running','done')"+
-  " AND input_json::json->'binding'->'descriptor'->'ref'->>'key'=$4 AND "+executionOf+'=$5 LIMIT 1',memberValues);
+  " AND input_json::json->'binding'->'descriptor'->'ref'->>'key'=$4 AND "+executionOf+'=$5 LIMIT 1',memberValues, {
+    sql: `SELECT job_id FROM diagnosis_native_jobs WHERE ${indexOwned} AND kind='diagnosis' AND status IN ('pending','running','done')
+      AND ${mariaMethod}=$4 AND ${mariaExecution}=$5 LIMIT 1`,
+  });
 const advanceIndex = statement<'write',IndexScope,{revision:string}>('write','diagnosis.execution-index-advance',
   'UPDATE diagnosis_execution_index_heads SET revision=revision+1 WHERE '+indexOwned+' RETURNING revision::text AS revision',indexScope);
 const setMember = statement<'write',Member & {revision:string;present:number},never>('write','diagnosis.execution-index-set',
@@ -159,11 +170,16 @@ const saveDocument = statement<'write', Key & { subjectId: string; body: unknown
   'INSERT INTO diagnosis_native_documents(project_id,workspace_id,owner_id,kind,record_id,subject_id,payload_json)' +
   ' VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(project_id,workspace_id,owner_id,kind,record_id)' +
   ' DO UPDATE SET payload_json=EXCLUDED.payload_json,subject_id=EXCLUDED.subject_id WHERE $8::boolean',
-  s => [...keyed(s), s.subjectId, JSON.stringify(s.body), s.replace]);
+  s => [...keyed(s), s.subjectId, JSON.stringify(s.body), s.replace], {
+    sql: `INSERT INTO diagnosis_native_documents(project_id,workspace_id,owner_id,kind,record_id,subject_id,payload_json) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    onDuplicate: `UPDATE diagnosis_native_documents
+      SET payload_json=$7,subject_id=$6
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind=$4 AND record_id=$5 AND $8`
+  });
 const history = statement<'read', Scope & { subjectId?: string; cursor?: DocumentRow }, DocumentRow>('read', 'native-debug.history',
   'SELECT * FROM diagnosis_native_documents WHERE ' + owned + ' AND ($5::text IS NULL OR subject_id=$5)' +
   ' AND ($6::timestamptz IS NULL OR (created_at,record_id)<($6,$7)) ORDER BY created_at DESC,record_id DESC LIMIT 21',
-  s => [...scopeValues(s), s.subjectId ?? null, s.cursor?.created_at ?? null, s.cursor?.record_id ?? null]);
+  s => [...scopeValues(s), s.subjectId ?? null, s.cursor?.created_at ?? null, s.cursor?.record_id ?? null], { utcParams: [6] });
 const deleteDocument = statement<'write', Key, never>('write', 'native-debug.delete-document',
   'DELETE FROM diagnosis_native_documents WHERE ' + owned + ' AND record_id=$5', keyed);
 

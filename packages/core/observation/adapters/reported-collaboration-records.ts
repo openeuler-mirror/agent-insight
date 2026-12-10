@@ -27,7 +27,7 @@ const lock = stmt<'lock',Key,{ collaboration_id: string }>('lock','observation.c
 const exists = stmt<'read',Key,{ collaboration_id: string }>('read','observation.collaboration.exists',
   `SELECT collaboration_id FROM observation_reported_collaborations WHERE ${where}`,key);
 const create = stmt<'write',Key & { time: string },never>('write','observation.collaboration.create',
-  `INSERT INTO observation_reported_collaborations (${columns},created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$5)`,input => [...key(input),input.time]);
+  `INSERT INTO observation_reported_collaborations (${columns},created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$5)`,input => [...key(input),input.time], { utcParams: [5] });
 const touch = stmt<'write',Key & { time: string },never>('write','observation.collaboration.touch',
   `UPDATE observation_reported_collaborations SET updated_at=GREATEST(updated_at,$5) WHERE ${where}`,input => [...key(input),input.time]);
 const summaries = stmt<'read',Owner,SummaryRow>('read','observation.collaboration.list',
@@ -40,7 +40,7 @@ const findEvent = stmt<'read',Key & { eventId: string },EventRow>('read','observ
   `SELECT body_json,received_at,fingerprint FROM observation_reported_collaboration_events WHERE ${where} AND event_id=$5`,input => [...key(input),input.eventId]);
 const addEvent = stmt<'write',Key & { event: CollaborationEventInput; time: string; fingerprint: string },never>('write','observation.collaboration.add-event',
   `INSERT INTO observation_reported_collaboration_events (${columns},event_id,received_at,fingerprint,body_json)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,input => [...key(input),input.event.eventId,input.time,input.fingerprint,JSON.stringify(input.event)]);
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,input => [...key(input),input.event.eventId,input.time,input.fingerprint,JSON.stringify(input.event)], { utcParams: [6] });
 const readEvents = stmt<'read',Key & { offset: number; limit: number },EventRow>('read','observation.collaboration.read-events',
   `SELECT body_json,received_at,fingerprint FROM observation_reported_collaboration_events WHERE ${where}
     ORDER BY received_at,event_id LIMIT $5 OFFSET $6`,input => [...key(input),input.limit,input.offset]);
@@ -55,7 +55,7 @@ const readBindings = stmt<'read',Key & { sessions: readonly string[] },BindingRo
 const addBinding = stmt<'write',Key & { binding: CollaborationBindingInput; sessionKey: string; time: string; fingerprint: string },never>(
   'write','observation.collaboration.add-binding',`INSERT INTO observation_reported_collaboration_bindings
     (${columns},session_key,created_at,fingerprint,body_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-  input => [...key(input),input.sessionKey,input.time,input.fingerprint,JSON.stringify(input.binding)]);
+  input => [...key(input),input.sessionKey,input.time,input.fingerprint,JSON.stringify(input.binding)], { utcParams: [6] });
 
 const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(input, (_, value: unknown) =>
   value && typeof value === 'object' && !Array.isArray(value)

@@ -17,6 +17,7 @@ const collectors = [
   'hermes',
   'jiuwen',
   'llamaindex',
+  'llm-gateway',
   'mcts-xgovernor',
   'native-configs',
   'openclaw',

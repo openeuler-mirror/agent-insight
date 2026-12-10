@@ -6,7 +6,7 @@ import type {
   ClientInstallDownloadService, InstallDownload, PersonalInstallService,
 } from '../../../../packages/core/foundation/device-management/client-install-download-service';
 import { deviceManagementError } from '../../../../packages/core/foundation/device-management/device-management-input';
-import type { AccountCaptureKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
+import type { AccountCaptureKeys, AccountScopedKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
 import { bearerOf, json, type ProjectRequest } from '../http/project-request';
 
 function singleDownloadParameter(params: URLSearchParams, key: string) {
@@ -40,6 +40,7 @@ export function createClientInstallDownloadController(
   service: ClientInstallDownloadService, authorize: ProjectRequest, projectId: string,
   personal?: {
     keys: AccountCaptureKeys;
+    installKeys: AccountScopedKeys;
     origin: string;
     installers: PersonalInstallService;
   }, publicInstallOrigin?: string,
@@ -59,10 +60,13 @@ export function createClientInstallDownloadController(
     }
     const match = pattern.exec(url.pathname);
     if (!match || (req.method !== 'GET' && !(req.method === 'POST' && match[1] === 'installers'))) return false;
+    const key = installerIdentifier(match[2]);
     const credential = bearerOf(req);
     const capture = req.method === 'GET' && personal ? await personal.keys.verify(credential) : undefined;
-    const context = capture ? { ...capture, requestId } : await authorize(req, projectId, requestId);
-    const key = installerIdentifier(match[2]);
+    const deviceInstall = req.method === 'GET' && match[1] === 'installers' && (key === 'standard' || key === 'auto')
+      ? await personal?.installKeys.verify(credential) : undefined;
+    const identity = capture ?? deviceInstall;
+    const context = identity ? { ...identity, requestId } : await authorize(req, projectId, requestId);
     if (match[1] === 'install-assets' && key === 'goal-plus.assets') {
       throw deviceManagementError('INSTALL_ARTIFACT_NOT_AVAILABLE', 'not-found', 'The requested distribution file is unavailable.');
     }
@@ -78,12 +82,16 @@ export function createClientInstallDownloadController(
       }
       const apiKey = selection.variant !== 'ras-client' ? await personal?.keys.issue(context.principalId) : undefined;
       if (!personal || !apiKey) throw deviceManagementError('INSTALL_ACCOUNT_REQUIRED', 'forbidden', 'Sign in with an account that supports personal collection.');
-      const [account, availability] = await Promise.all([personal.keys.verify(apiKey), personal.installers.available(context)]);
-      json(res, 200, { apiKey, username: account?.username, ...availability });
+      const [account, availability, deviceInstallKey] = await Promise.all([
+        personal.keys.verify(apiKey), personal.installers.available(context), personal.installKeys.issue(context.principalId),
+      ]);
+      json(res, 200, { apiKey, deviceInstallKey, username: account?.username, ...availability });
       return true;
     }
-    if (capture && personal && credential) {
-      download(res, await personal.installers.installer(context, selection, credential));
+    if (identity && personal) {
+      const captureKey = capture ? credential : await personal.keys.issue(context.principalId);
+      if (!captureKey) throw deviceManagementError('INSTALL_ACCOUNT_REQUIRED', 'forbidden', 'Sign in with an account that supports personal collection.');
+      download(res, await personal.installers.installer(context, selection, captureKey));
       return true;
     }
     const artifact = await service.getInstaller(context, selection);

@@ -21,7 +21,13 @@ const saveScores = statement<'write', Project & { scores: Readonly<Record<string
   `INSERT INTO evaluation_external_skill_scores (project_id, skill_name, score)
     SELECT $1, item.key, item.value::double precision FROM json_each_text($2::json) item
     ON CONFLICT (project_id, skill_name) DO UPDATE SET score=EXCLUDED.score`,
-  i => [i.projectId, JSON.stringify(i.scores)]);
+  i => [i.projectId, JSON.stringify(i.scores)], {
+    sql: `INSERT INTO evaluation_external_skill_scores (project_id, skill_name, score) SELECT $1, item.k, CAST(JSON_VALUE($2,CONCAT('$.',JSON_QUOTE(item.k))) AS DOUBLE)
+
+      FROM JSON_TABLE(JSON_KEYS($2),'$[*]' COLUMNS(k VARCHAR(512) PATH '$')) item
+      ON CONFLICT (project_id, skill_name) DO UPDATE
+      SET score=EXCLUDED.score`
+  });
 const count = statement<'read', Project, { total: number }>('read', 'evaluation.external-score-count',
   'SELECT count(*)::integer AS total FROM evaluation_external_skill_scores WHERE project_id=$1', i => [i.projectId]);
 const saveReceipt = statement<'write', Operation & { digest: string; count: number }, never>('write', 'evaluation.external-score-save-receipt',

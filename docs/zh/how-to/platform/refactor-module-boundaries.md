@@ -34,7 +34,7 @@
 
 ## 基础能力的调用边界
 
-存储契约在 `packages/core/foundation/storage/interfaces/` 下按事务型（`transactional/`）、分析型（`analytical/`）、文件产物（`artifacts/`）和缓存（`cache/`）组织。`adapters/` 按同样四类放实现。操作登记和维护契约由事务型和分析型共用。装配和操作宿主放在 `runtime/`，迁移计划和 SQL 放在 `schema/`。当前事务适配器以 `postgresql` 登记，并使用 `schema/transactional/opengauss/upgrades/` 中的迁移。openGauss Lite 的验收也通过这套 PostgreSQL 协议实现连接。
+存储契约在 `packages/core/foundation/storage/interfaces/` 下按事务型（`transactional/`）、分析型（`analytical/`）、文件产物（`artifacts/`）和缓存（`cache/`）组织。`adapters/` 按同样四类放实现。操作登记和维护契约由事务型和分析型共用。装配和操作宿主放在 `runtime/`，迁移计划和 SQL 放在 `schema/`。PostgreSQL 适配器以 `postgresql` 登记，并使用 `schema/transactional/opengauss/upgrades/` 中的迁移。openGauss Lite 通过同一协议连接。MariaDB 通过原生协议适配器使用同一公共迁移计划。`schema/transactional/mariadb/upgrades/` 保存 MariaDB 基线 DDL 及后续公共版本对应的方言 SQL。适配器在迁移前核对每个新公共版本的方言登记和校验和。
 
 将存储操作登记在业务存储适配器里。启动装配时，按稳定名称绑定操作类型、可信身份范围和对应处理器。业务方法传入已验证的上下文和参数，Foundation 校验登记项及范围，再打开事务或执行分析操作。以保存评测集为例，适配器调用 `storage.transaction('evaluation.dataset.save-version', context, input)`，一次事务完成版本、版本头和幂等回执写入。[评测集保存实现](../../../../packages/core/evaluation/adapters/dataset-transactions.ts)
 
@@ -105,7 +105,7 @@ tsc -p tsconfig.contracts.json
 
 链路追踪的 IP 列显示 API 接收 OTLP Trace 时观测到的公网地址。本机上报、私网连接和未采集到地址的历史记录显示为空。通过反向代理部署时，将 `AGENT_INSIGHT_TRUSTED_PROXY_HEADER` 设为 `x-forwarded-for`、`x-real-ip` 或 `cf-connecting-ip`，并在 `AGENT_INSIGHT_TRUSTED_PROXY_ADDRESSES` 中用逗号分隔 API 信任的代理 IP。代理需将实际连接地址追加到 `x-forwarded-for` 或覆盖单地址请求头。
 
-存储由 foundation 装配。默认提供 SQLite 事务库、ClickHouse 分析库、本地或共享目录文件产物，以及进程内有界缓存。可用 `OBS_TRANSACTIONAL_ADAPTER`、`OBS_ANALYTICAL_ADAPTER`、`OBS_ARTIFACT_ADAPTER`、`OBS_CACHE_ADAPTER` 选择已注册实现，当前可选择 SQLite、PostgreSQL 或 openGauss 事务库。分析库、文件产物和缓存使用 `clickhouse`、`filesystem`、`memory`。多实例共享数据库和制品目录。缓存可在各进程独立清空。
+存储由 foundation 装配。默认提供 SQLite 事务库、ClickHouse 分析库、本地或共享目录文件产物，以及进程内有界缓存。可用 `OBS_TRANSACTIONAL_ADAPTER`、`OBS_ANALYTICAL_ADAPTER`、`OBS_ARTIFACT_ADAPTER`、`OBS_CACHE_ADAPTER` 选择已注册实现，当前可选择 SQLite、PostgreSQL、openGauss 或 MariaDB 事务库。分析库、文件产物和缓存使用 `clickhouse`、`filesystem`、`memory`。多实例共享数据库和制品目录。缓存可在各进程独立清空。
 
 ### 运行首轮观测验收
 
@@ -113,9 +113,9 @@ tsc -p tsconfig.contracts.json
 
 `node --test test/ST/observation/observation-multi-instance.test.mjs` 会通过 Docker Compose 启动隔离的 openGauss Lite（ARM64）和 ClickHouse、建立验证表，并启动两个平台进程。测试中断的是本次创建的实例与数据库。成功后可在输出的临时目录核对每个实例的日志。离线验收可用 `OBS_TEST_OPENGAUSS_ARCHIVE` 指定与测试校验值一致的 Lite 包。设置 `OBS_TEST_TRANSACTIONAL=postgresql` 可额外运行 PostgreSQL 版本。
 
-按[平台部署指南](deploy.md)运行源码或镜像启动入口。未配置 PostgreSQL 或 openGauss 地址时使用本地 SQLite，ClickHouse 必须可用。部署流程由单个进程执行 `npm run observation:migrate`。迁移建立事务表，并在需要时创建 ClickHouse 数据库和分析表。新部署自动使用 `default`，无需配置 `PROJECT_ID`。升级旧部署时，先在事务库、分析库和归档目录的副本上迁移旧范围（例如 `acceptance`）到 `default`。保持原主键关系和文件摘要，重算归档作用域与文件引用。登录并抽查旧 Trace 原始数据和实验后再切换服务地址。两个后端进程使用同一数据库和 `OBS_ARTIFACT_DIRECTORY`，共用 `OBS_TOKEN`，分别设置 `OBS_PORT` 和 `OBS_INSTANCE_ID`。用 `npm run observation:start` 启动。`GET /health` 检查进程存活。`GET /ready` 检查两库是否可用，失败时返回带定位编号的 503。SQLite 的迁移历史由 API 在打开数据库时校验，运行中的就绪检查读取 SQLite 的结构版本。SQLite 写锁繁忙时，API 在限定时间内异步重试开启事务。PostgreSQL 和 openGauss 在同一次网络往返中开启事务、获取写事务所需的迁移锁并校验迁移历史。迁移成功并通过就绪探针后再引流。生产默认输出 warn 及以上到 stdout。文件模式使用每实例独立的 `OBS_LOG_DIRECTORY`，可通过 `OBS_LOG_MAX_FILE_BYTES`、`OBS_LOG_MAX_TOTAL_BYTES`、`OBS_LOG_RETENTION_DAYS` 调整轮转。
+按[平台部署指南](deploy.md)运行源码或镜像启动入口。未配置外置事务库地址时使用本地 SQLite，ClickHouse 必须可用。部署流程由单个进程执行 `npm run observation:migrate`。迁移建立事务表，并在需要时创建 ClickHouse 数据库和分析表。新部署自动使用 `default`，无需配置 `PROJECT_ID`。升级旧部署时，先在事务库、分析库和归档目录的副本上迁移旧范围（例如 `acceptance`）到 `default`。保持原主键关系和文件摘要，重算归档作用域与文件引用。登录并抽查旧 Trace 原始数据和实验后再切换服务地址。两个后端进程使用同一数据库和 `OBS_ARTIFACT_DIRECTORY`，共用 `OBS_TOKEN`，分别设置 `OBS_PORT` 和 `OBS_INSTANCE_ID`。用 `npm run observation:start` 启动。`GET /health` 检查进程存活。`GET /ready` 检查两库是否可用，失败时返回带定位编号的 503。SQLite 的迁移历史由 API 在打开数据库时校验，运行中的就绪检查读取 SQLite 的结构版本。SQLite 写锁繁忙时，API 在限定时间内异步重试开启事务。PostgreSQL 和 openGauss 在同一次网络往返中开启事务、获取写事务所需的迁移锁并校验迁移历史。迁移成功并通过就绪探针后再引流。生产默认输出 warn 及以上到 stdout。文件模式使用每实例独立的 `OBS_LOG_DIRECTORY`，可通过 `OBS_LOG_MAX_FILE_BYTES`、`OBS_LOG_MAX_TOTAL_BYTES`、`OBS_LOG_RETENTION_DAYS` 调整轮转。
 
-Trace 索引、删除、可见摘要同步、评测任务、实验重试、数据集生成、配置解析、录制批次、诊断、Skill 工作台及设备投递在任务事务提交后发出唤醒通知。PostgreSQL 和 openGauss 由每个 API 实例通过专用连接监听，SQLite 在当前 API 进程内分发。启动和重连时会立即补查，设备发送 `READY` 时也会检查积压。事件队列的空闲扫描默认每 10 秒一次，可用 `OBS_WORK_FALLBACK_MS` 调整（100–60000 毫秒）。持续监测和基准任务的到期处理另有最长 1 秒的扫描间隔。任务、租约和回执由数据库保存，扫描可补回漏收的通知和过期的租约。
+Trace 索引、删除、可见摘要同步、评测任务、实验重试、数据集生成、配置解析、录制批次、诊断、Skill 工作台及设备投递在任务事务提交后发出唤醒通知。PostgreSQL 和 openGauss 由每个 API 实例通过专用连接监听，MariaDB 实例轮询随事务提交的队列版本，SQLite 在当前 API 进程内分发。启动和重连时会立即补查，设备发送 `READY` 时也会检查积压。事件队列的空闲扫描默认每 10 秒一次，可用 `OBS_WORK_FALLBACK_MS` 调整（100–60000 毫秒）。持续监测和基准任务的到期处理另有最长 1 秒的扫描间隔。任务、租约和回执由数据库保存，扫描可补回漏收的通知和过期的租约。
 
 链路追踪列表、筛选项和统计按当前账号从 ClickHouse 的可见摘要索引选择摘要修订。普通账号使用自己的回执范围，项目管理员使用合并范围。事务库和 ClickHouse 的同步版本一致时，查询直接使用此索引。同步未完成或版本变化时，读取回执和删除记录核对可见范围。用户修改、标签、重评和可靠性筛选沿用事务库的实时数据。升级或恢复备份后，先保持所有旧版 API 停止，再由单个部署进程运行 `npm run observation:migrate` 回填已索引的 Trace，回填成功后启动新版 API。
 
@@ -137,6 +137,22 @@ Agent 概览先展示父子 Agent，再展示调用统计和 Token 消耗。系�
 - 打开 `/quality` 查看质量监控。按 Agent、时间范围和 Skill 筛选。「质量结论」显示综合分、样本量和优先处理的问题。带执行证据的问题可以直接打开对应诊断。在「统一问题汇总」查看错误节点分布、发生次数、影响度和关联 Trace 数。点击「诊断 Top 簇」可对最高影响且带执行证据的问题发起后台诊断。在「综合分析」点击过程、成本或错误卡片可跳到对应明细。在「成本与质量趋势」切换综合、过程和成本曲线，悬停或聚焦时段可以查看样本数、异常标记和已记录的 P95 时延。点击有样本的时段可查到对应执行。「过程分析」展示各指标的优先级和适用条件，无有效样本时显示 N/A。展开「执行记录评分」查看 Trace ID、任务、评分、工具、成本与安全信号。点击行或 Trace ID 可进入该次执行的诊断。在表头清除趋势时段后回到整个报告范围。原生报表使用当前账号归属的已索引 Trace 和同一账号的轨迹评测结果。运行 `node --test test/ST/evaluation/evaluation-dataset-generation-no-mock.test.mjs` 验证双实例读回。 [质量监控 REST 契约](../../../../apps/server/rest-interfaces/evaluation-insights.openapi.json)
 - Web 会话通过项目身份接口校验凭据。部署当前按配置启用项目凭据适配器。 [项目身份 REST 契约](../../../../apps/server/rest-interfaces/access.openapi.json)
 - 设备命令按项目和设备保存。运行 `node --import tsx --test test/ST/foundation/device-commands/device-command-delivery.test.mjs` 验证并发入队、租约到期重投、收件确认与结果重放。要验证 openGauss Lite，设置 `OBS_TEST_TRANSACTIONAL=opengauss` 和 `OBS_TEST_OPENGAUSS_ARCHIVE`。测试通过独立数据库连接调用命令服务。
+
+### openGauss Lite 6.0.5 设备下发运行时问题（!770 复审）
+
+使用本地 openGauss Lite 6.0.5 安装包运行跨实例 WebSocket 验收。测试启动 openGauss 和 ClickHouse，从 openGauss 服务读取映射端口，并通过 `OPENGAUSS_URL` 连接。
+
+```sh
+OBS_TEST_TRANSACTIONAL=opengauss OBS_TEST_OPENGAUSS_ARCHIVE=/path/to/opengauss-lite.tgz \
+  node --import tsx --test test/ST/foundation/device-commands/device-command-transport.test.mjs
+```
+
+本次实测完成迁移、账号登录、设备注册和 WebSocket 建连。运行时有两个独立的兼容问题待处理。
+
+| 位置 | openGauss 返回 | 对验收的影响 |
+| --- | --- | --- |
+| 跨实例工作队列监听 | `LISTEN agent_insight_work` 返回 `0A000` | 监听连接无法订阅，设备在 8 秒内未收到另一实例发布的 `ras.config`。测试在此处超时，未执行后续命令下发、重连和回执断言。 |
+| 故障设备登记 | 合并 `foundation_fault_workers.inventory_json` 使用的 `jsonb \|\| jsonb` 返回 `42883` | 设备注册成功，但故障执行器登记失败，影响后续故障命令下发。 |
 
 ### 维护前端双语文案
 
@@ -224,7 +240,7 @@ DeepSeek Harness 详情把模型步骤和工具调用挂在主 Agent 下。模�
 
 Claude Code 的结构化补充事件使用 `eventName: agent_insight.claude.context`、`service.name: claude-code` 及 `body.kvlistValue` 中的 `sessionId` 和 `items`。即使上下文与原生日志先后到达，平台也按同一上报者和会话关联。补充事件及协作事件成功持久化后，OTLP Logs 响应包含 `X-Agent-Insight-Observation-Events-Accepted: 1`。滚动升级期间，收到不含此头的 HTTP 200 时，采集器保留待发事件。Claude Code 每个会话最多保存 512 条不同的补充项，超过上限时返回 HTTP 413。
 
-「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。单独安装采集器时使用个人上报 Key。勾选「同时安装常驻客户端」后，页面自动生成带一次性令牌的命令。脚本通过平台的 HTTP 或 HTTPS 地址注册设备、安装所选采集器，并启动用户服务。客户端收到已认证 WebSocket 的心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
+「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。选中普通 Agent 时，命令默认安装采集器和常驻客户端，同一平台、账号和框架配置下可以反复使用同一条命令。脚本以固定安装 Key 向平台申请一次性设备注册令牌。设备注册失败时，仍可用安装 Key 下载采集器安装脚本。采集器安装失败时，脚本继续尝试启动常驻服务。若 RAS 事件队列初始化失败，设备仍可上线接收普通任务，安装器会单独报告该项失败。Windows PowerShell 命令只安装采集器。客户端收到已认证 WebSocket 的心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
 
 普通 Agent 支持多选，LangChain / LangGraph、LlamaIndex 和 AutoGen 各自单独选择。选中 Python 方案后，页面只展示该框架的安装或 OTLP 接入步骤，再点一次可收起。
 
@@ -248,17 +264,29 @@ Pi Agent 在 Linux 和 macOS 使用本地扩展包，需要 Node.js 22.19 或以
 
 Windows 的 WorkBuddy 安装调用计划任务持续读取 Windows 会话 Trace。
 
+安装页根据当前部署已发布的采集包生成 Windows PowerShell 命令。缺少采集包时，页面会列出受影响的框架，可取消这些选项后继续安装其余采集器。Dify 在服务部署目录接入，MCTS（xGovernor）在运行 MCTS 的主机接入。Windows 上的这两种接入使用 WSL 内的 Linux 命令。
+
 WorkBuddy 5.11.7 macOS 版完成任务后，会将原生 Trace 写入 `~/.workbuddy-ai/traces/<PID>/trace_*.jsonl`。在仓库根目录运行 `node --import tsx apps/client/cli/export-workbuddy-trace.ts --trace-file "<已结束的 JSONL 文件路径>"`，并通过 `AGENT_INSIGHT_PLATFORM_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 指定接收平台。平台使用自定义项目时，设置与部署一致的 `PROJECT_ID`。已知 WorkBuddy 会话 ID 时可加 `--session-id`。需要上报可用的会话正文和工具输入输出时加 `--include-content`。命令每次只处理指定文件。上报后可在链路追踪页按 WorkBuddy 筛选。
 
 xiaoO 0.1.0 在 Linux 上通过 Hook 采集。先从安装页下载 `xiaoo-collector.py`，放到固定目录。用 Python 3.9 或更高版本运行 `python3 /绝对路径/xiaoo-collector.py manifest > /绝对路径/xiaoo-hooks.json`。将生成的 JSON 绝对路径添加到 xiaoO 配置的 `[hooker].plugins` 列表。启动 xiaoO 前，从安装页复制 `AGENT_INSIGHT_OTLP_TRACES_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 并设置到进程环境。可用 `AGENT_INSIGHT_XIAOO_MODEL` 填写模型显示名。采集器在会话结束后发送 Trace，包含工具输入输出、模型用量和子 Agent 关系。网络失败时保留待发批次，后续会话状态事件触发补发。采集前请确认允许上报任务和工具内容。
 
 xiaoO 的 Linux 一键安装需要 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key。重装时会替换配置中识别到的旧 Agent Insight 采集器注册，并保留原安装文件和其他插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
 
-Qoder CN CLI 的一键安装在 Linux 和 macOS 合并现有 Hook 配置。Qoder Desktop 和 JetBrains 使用各自的插件包。
+Qoder CN CLI 的一键安装在 Linux、macOS 和 Windows 合并现有 Hook 配置。Qoder Desktop 和 JetBrains 使用各自的插件包。
 
 Qoder 桌面版从安装页下载 `agent-insight-qoder.vsix`，在扩展视图选择「从 VSIX 安装」。执行「Agent Insight: Configure Qoder Desktop Collector」，把安装页的完整项目 OTLP Trace URL 填为 Host，填入项目采集凭据后重启 Qoder。扩展按桌面发行版合并 `~/.qoder/settings.json` 或 `~/.qoder-cn/settings.json`，之后工具和会话事件通过 OTLP Trace 直连平台。
 
 统一发布会生成 Qoder Desktop VSIX。发布 JetBrains 插件时，给统一构建设置 `JETBRAINS_HOME`，指向提供 JBR 和 IDE 库的安装目录。安装页随后提供 `agent-insight-qoder-jetbrains.zip`。
+
+### 启用客户端模型网关
+
+OpenCode 或 Qoder CN CLI 的采集安装会准备模型网关组件。正常使用 Agent 仍走原模型地址。需要关联推理请求时，在 Agent 项目目录中显式启用。Linux 使用 `sh ~/.agent-insight/model-proxy.sh opencode`，Windows PowerShell 5.1 或 PowerShell 7 使用 `& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" opencode`。Qoder CN CLI 使用参数 `qoder`，两个框架都启用时使用 `opencode,qoder`。自定义 `AGENT_INSIGHT_HOME` 时，从自定义目录执行。Qoder CN CLI 使用自定义配置目录时，传入同样的 `--config-dir`。
+
+命令先检查本机网关是否就绪，再备份配置并改写支持的 HTTP 模型地址。平台采集 Key 与模型认证各自沿用原配置。网关只监听回环地址，模型请求直接发往原上游。已启用的 OpenCode 可以在请求时拉起网关。Qoder CN CLI 重启机器后，先执行启用命令，再启动 CLI。重装采集组件会准备新网关版本，并保留已运行的网关和模型配置。
+
+每次实际转发生成一个 `X-Request-Id`，重试各有独立 ID。模型服务响应头返回的请求 ID 单独保留。Trace 与模型节点详情可查看和复制这些 ID，无法确定模型节点归属的请求只列在 Trace 级。部署 Web 时可设置 `AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN`，值为分析服务的 HTTP(S) 协议、主机与端口。推理分析链接使用 `/model-performance?GlobalTrackNO=<ID>`。
+
+需要恢复直连时，关闭 Agent，将启用命令打印的 `latest.jsonc` 恢复到对应的模型配置文件，再重启 Agent。`original.jsonc` 保留首次配置的原件。若最后一次启用后又修改过其他配置，恢复前应保留这些修改。备份可能含模型凭据，应保存在本机。
 
 Trae 安装脚本和 VSIX 均由发布构建提供。脚本合并全局 Hook 配置。首次使用时在 Trae 设置里启用全局 Hooks，将命令执行方式设为「本地自动运行」。新版插件通过个人 Key 向 OTLP Trace 入口上报多轮消息、工具和子 Agent。使用同一平台和个人 Key 升级时，插件继续读取待确认的本地队列。已经归档的历史 Trace 继续按原链接访问。
 

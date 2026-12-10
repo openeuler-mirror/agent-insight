@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { createStateBuilder, listJsonlFiles, mergeGraph } from './spool-records.mjs';
+import { applyInferenceGatewayRecords, createStateBuilder, listJsonlFiles, mergeGraph } from './spool-records.mjs';
 import type { OpenCodeRun } from './otlp';
 
 interface Signal {
@@ -20,7 +20,8 @@ export function openCodeSpoolFiles(directory: string): string[] {
   return listJsonlFiles(directory);
 }
 
-export async function readOpenCodeRuns(files: readonly string[], now = Date.now(), isAlive = isOpenCodeProcessAlive) {
+export async function readOpenCodeRuns(files: readonly string[], now = Date.now(), isAlive = isOpenCodeProcessAlive,
+  gatewayDirectory?: string) {
   const builder = createStateBuilder();
   const signals = new Map<string, Signal[]>();
   const failures = new Map<string, number>();
@@ -53,6 +54,7 @@ export async function readOpenCodeRuns(files: readonly string[], now = Date.now(
     }
   }
   const state = builder.finish();
+  if (gatewayDirectory) applyInferenceGatewayRecords(state, gatewayDirectory);
   const runs: OpenCodeRun[] = [];
   const parentSessions = Object.fromEntries(state.sessionParent) as Record<string, string>;
   let watching = false;

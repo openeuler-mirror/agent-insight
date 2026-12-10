@@ -1,3 +1,4 @@
+import { mariaRas } from './ras-mariadb';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { createHash, randomUUID } from 'node:crypto';
@@ -19,23 +20,39 @@ const parts = ({ projectId, workspaceId }: Scope) => [projectId, workspaceId];
 const where = 'project_id=$1 AND workspace_id=$2';
 const record = stmt<'read', EventKey, StoredRow>('read', 'observation.ras.read-delivery',
   `SELECT event_json,fingerprint FROM observation_ras_events WHERE ${where} AND task_id=$3 AND delivery_id=$4`,
-  input => [...parts(input),input.taskId,input.deliveryId]);
+  input => [...parts(input),input.taskId,input.deliveryId], {
+    sql: `SELECT event_json,fingerprint FROM observation_ras_events WHERE ${where}
+      AND task_id=${mariaRas.encode('$3')} AND delivery_id=${mariaRas.encode('$4')}`,
+  });
 const insert = stmt<'write', EventKey & { principalId: string; row: RasEvent; fingerprint: string }, never>('write', 'observation.ras.insert',
   `INSERT INTO observation_ras_events (project_id,workspace_id,task_id,delivery_id,principal_id,event_at,fingerprint,event_json)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-  input => [...parts(input),input.taskId,input.deliveryId,input.principalId,input.row.ts,input.fingerprint,JSON.stringify(input.row)]);
+  input => [...parts(input),input.taskId,input.deliveryId,input.principalId,input.row.ts,input.fingerprint,JSON.stringify(input.row)], {
+    utcParams: [6],
+    sql: `INSERT INTO observation_ras_events (project_id,workspace_id,task_id,delivery_id,principal_id,event_at,fingerprint,event_json)
+      VALUES ($1,$2,${mariaRas.encode('$3')},${mariaRas.encode('$4')},$5,$6,$7,$8)`,
+  });
 const list = stmt<'read', Query, StoredRow>('read', 'observation.ras.list',
   `SELECT event_json,fingerprint FROM observation_ras_events WHERE ${where}
     AND ($3::varchar IS NULL OR principal_id=$3) AND ($4 OR task_id=ANY($5::varchar[]))
     ORDER BY event_at DESC,task_id,delivery_id LIMIT $6`,
-  input => [...parts(input),input.owner ?? null,!input.taskIds.length,[...input.taskIds],input.limit]);
+  input => [...parts(input),input.owner ?? null,!input.taskIds.length,[...input.taskIds],input.limit], {
+    sql: `SELECT event_json,fingerprint FROM observation_ras_events WHERE ${where}
+      AND ($3 IS NULL OR principal_id=$3) AND ($4 OR ${mariaRas.tasks('$5')})
+      ORDER BY event_at DESC,${mariaRas.text('task_id')},${mariaRas.text('delivery_id')} LIMIT $6`,
+  });
 const recentTasks = stmt<'read', ReadScope & { limit: number }, { task_id: string }>('read', 'observation.ras.recent-tasks',
   `SELECT task_id FROM observation_ras_events WHERE ${where}
     AND ($3::varchar IS NULL OR principal_id=$3) GROUP BY task_id ORDER BY MAX(event_at) DESC,task_id LIMIT $4`,
-  input => [...parts(input),input.owner ?? null,input.limit]);
+  input => [...parts(input),input.owner ?? null,input.limit], {
+    sql: `SELECT ${mariaRas.text('task_id')} AS task_id FROM observation_ras_events WHERE ${where}
+      AND ($3 IS NULL OR principal_id=$3) GROUP BY observation_ras_events.task_id ORDER BY MAX(event_at) DESC,task_id LIMIT $4`,
+  });
 const remove = stmt<'write', Scope & { taskIds: readonly string[] }, never>('write', 'observation.ras.delete',
   `DELETE FROM observation_ras_events WHERE ${where} AND task_id=ANY($3::varchar[])`,
-  input => [...parts(input),[...input.taskIds]]);
+  input => [...parts(input),[...input.taskIds]], {
+    sql: `DELETE FROM observation_ras_events WHERE ${where} AND ${mariaRas.tasks('$3')}`,
+  });
 
 const fingerprint = (input: RasEventInput) => createHash('sha256').update(serializeRasEvent(input)).digest('hex');
 const rowFrom = (stored: StoredRow): RasEvent => JSON.parse(stored.event_json);

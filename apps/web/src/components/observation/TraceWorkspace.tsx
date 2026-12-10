@@ -8,6 +8,7 @@ import { TraceBackflowNotice, TraceDatasetBackflow } from '@/components/evaluati
 import { ExecutionEvidence } from './ExecutionEvidence';
 import { TraceListTagCell } from './TraceListTagCell';
 import { TraceFrameworkTag } from './TraceSystemTag';
+import { TraceInferenceButton, TraceInferenceOrigin } from './TraceInferenceAnalysis';
 import { TraceTimeline } from './TraceTimeline';
 import { SmartViewerConfigProvider } from './SmartViewer';
 import { TraceCopy, tracePayloadDialogClass } from './TraceSpanDetails';
@@ -23,6 +24,7 @@ import { createExecutionEvidence, type ExecutionReliability } from '@/lib/api/ex
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
 import { indexTraceSpans, spanNumber, spanText, traceChildAgent, traceDescendants, traceUsage } from '@/lib/observation/trace-detail';
+import { isTraceInferenceAvailable } from '@/lib/observation/trace-inference';
 import { formatDurationMs } from '@/lib/trace-duration';
 import type { TraceRecoveryScope } from '@/lib/observation/trace-reliability';
 
@@ -60,12 +62,13 @@ function useTraceReliability(projectId: string, executionId?: string, revision?:
   return { results, error: failed?.executionId === executionId ? failed?.error : undefined };
 }
 
-export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, returnHref, workflowTaskId }: {
+export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, returnHref, workflowTaskId, inferenceOrigin }: {
   projectId: string;
   initialTraceId: string;
   initialSpanId?: string;
   returnHref: string;
   workflowTaskId?: string;
+  inferenceOrigin?: string;
 }) {
   const { t: translate, localeTag } = useI18n();
   const [detail, setDetail] = useState<TraceDetail>();
@@ -273,7 +276,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     if (window.location.hash === '#trace-rejudge') history.replaceState(history.state, '', window.location.pathname + window.location.search);
   }
 
-  return <main className="min-w-0 flex-1">
+  return <TraceInferenceOrigin.Provider value={inferenceOrigin}><main className="min-w-0 flex-1">
     <WorkspaceTopBar title={translate('nav.trace')} />
     <PageContainer className="space-y-2.5">
       {backflowReceipt && <TraceBackflowNotice result={backflowReceipt} onDismiss={() => setBackflowReceipt(undefined)} />}
@@ -332,6 +335,9 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
               <Button size="sm" variant="outline" className={actionButton} asChild>
                 <Link href={'/observe/collaborations?' + new URLSearchParams({ traceId })}>{translate('traceDetail.callGraph')}</Link>
               </Button>
+              {detail && isTraceInferenceAvailable(framework, detail.spans) && <TraceInferenceButton className={actionButton}
+                source={{ scope: 'trace', spans: detail.spans, loadMore: detail.nextSpanCursor ? loadMoreSpans : undefined,
+                  loading: spanPageLoading, loadError: spanPageError === undefined ? undefined : errorMessage(spanPageError) }} />}
               <Button size="sm" className={actionButton} asChild>
                 <Link href={'/diagnosis?' + new URLSearchParams({ executionId: executionId })}>
                   {translate('tracePage.diagnosis')}
@@ -389,7 +395,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
           onClose={closeAction} onSaved={setBackflowReceipt} />}
       </section>
     </PageContainer>
-  </main>;
+  </main></TraceInferenceOrigin.Provider>;
 }
 
 function ancestorAgent(index: ReturnType<typeof indexTraceSpans>, spanId: string) {
