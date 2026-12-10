@@ -46,7 +46,8 @@ export function createHarborPreparation({ script, prepare, openCode, openCodeMod
       if (kind === 'jiuwenswarm-enterprise') await prepareHarborEnterprise(runtime.python, script, agent, signal);
       const checked = await probeCommand(runtime.python, [script, 'check-agent', kind, '--', model], { signal, timeout: 20_000,
         ...(kind === 'jiuwenswarm-enterprise' && agent !== kind && { env: { ...process.env, INSIGHT_HARBOR_ENTERPRISE_AGENT: agent } }) });
-      if (!checked) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE' };
+      if (!checked) return { kind: 'harbor-prepare', issue: kind === 'jiuwenswarm'
+        ? 'DEVICE_HARBOR_JIUWEN_RUNTIME_UNAVAILABLE' : 'DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE' };
       const schema = await probeCommand(runtime.binary, ['agent', 'schema', adapter, '--json'], {
         signal, timeout: 10_000, env: { ...process.env, PYTHONPATH: dirname(script), LITELLM_LOCAL_MODEL_COST_MAP: 'True' },
       });

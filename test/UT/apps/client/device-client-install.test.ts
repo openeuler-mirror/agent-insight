@@ -522,6 +522,7 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
   const readyFile = join(root, 'ready-' + startId + '.json');
   const binaries = join(root, 'bin');
   const probeLog = join(root, 'preflight-probes.log');
+  const jiuwenRuntimeUnavailable = join(root, 'jiuwen-runtime-unavailable');
   const insightHome = join(root, 'session-insight');
   const xdgConfigHome = join(root, 'session-config');
   const xiaooConfig = join(root, 'xiaoo config.toml');
@@ -570,6 +571,8 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
         require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, 'xiaoo-model\n');
         console.log('{"model":"local/xiaoo"}');
       }
+      else if (process.argv[3] === 'check-agent' && process.argv[4] === 'jiuwenswarm' &&
+               !require('node:fs').existsSync(${JSON.stringify(jiuwenRuntimeUnavailable)})) console.log('{"ready":true}');
       else process.exitCode = 1;
     `), { mode: 0o700 }),
   ]);
@@ -653,16 +656,59 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
   }
   const trialCheck = await command('python3', ['-B', '-c', String.raw`
 import json
+import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from benchmark import stage_dataset_trial, validate_dataset_trial
+import harness_cache
 from job_trace import stage_trace
+from job import check_agent
 
 def attr(key, text):
     return {"key": key, "value": {"stringValue": text}}
+
+with TemporaryDirectory() as work:
+    base = Path(work)
+    venv = base / "installation" / "venv"
+    binaries = venv / "bin"
+    binaries.mkdir(parents=True)
+    (venv / "pyvenv.cfg").touch()
+    python = binaries / "python"
+    python.symlink_to(sys.executable)
+    executable = binaries / "jiuwenswarm-process"
+    executable.touch(mode=0o700)
+    proc = base / "proc" / "123"
+    proc.mkdir(parents=True)
+    (proc / "exe").symlink_to(sys.executable)
+    (proc / "cwd").symlink_to(base)
+    (proc / "cmdline").write_bytes(os.fsencode(python) + b"\0" + os.fsencode(binaries / "jiuwenswarm-gateway") + b"\0")
+    (proc / "environ").write_bytes(b"JIUWENSWARM_DATA_DIR=service-data\0")
+    data = base / "service-data"
+    (data / "agent/workspace").mkdir(parents=True)
+    (data / "agent/workspace/AGENT.md").write_text("service profile")
+
+    def run(args, **kwargs):
+        if args[0] == "systemctl":
+            return SimpleNamespace(stdout="123\n")
+        if args[0] == "ss":
+            assert args[-1] == "sport = :19100"
+            return SimpleNamespace(stdout='LISTEN 0 10 127.0.0.1:19100 0.0.0.0:* users:(("gateway",pid=123,fd=7))')
+        assert args == [str(python), "-I", "-B", "-c", harness_cache.JIUWEN_PROBE]
+        return SimpleNamespace(stdout=json.dumps(["0.2.8", str(venv), "3.11"]))
+
+    with patch.object(harness_cache, "Path", side_effect=lambda value: base / "proc" if value == "/proc" else Path(value)), \
+         patch("platform.system", return_value="Linux"), patch("subprocess.run", side_effect=run), \
+         patch.dict(os.environ, {"PATH": "", "AGENT_INSIGHT_JIUWEN_WS_URL": "ws://127.0.0.1:19100/ws"}, clear=True):
+        assert check_agent("jiuwenswarm", "fixture") == {"ready": True}
+        installation = harness_cache.jiuwen_installation()
+        assert installation.prefix == venv and installation.probe_command[0] == str(python)
+        profile = base / "profile"
+        harness_cache.stage_jiuwen_profile(profile, installation)
+        assert (profile / "agent/workspace/AGENT.md").read_text() == "service profile"
 
 with TemporaryDirectory() as work:
     trial = Path(work)
@@ -844,6 +890,13 @@ with TemporaryDirectory() as work:
   assert.equal(await resolveHarborJiuwenModel('local-jiuwen', signal, { verifyCatalog: true }), undefined);
   await assert.rejects(resolveHarborJiuwenModel('ambiguous', signal, { verifyCatalog: true }), /DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE/);
   delete process.env.HARBOR_MODEL_API_KEY_NAME;
+  process.env.PATH = binaries;
+  await writeFile(jiuwenRuntimeUnavailable, '');
+  const platformsWithoutJiuwenRuntime = await detectDevicePlatforms(undefined, undefined, join(harbor, 'job.py'));
+  assert.deepEqual(platformsWithoutJiuwenRuntime.find(platform => platform.id === 'openjiuwen'),
+    { id: 'openjiuwen', models: ['local-jiuwen'], benchmarkAgents: [],
+      evaluationAgents: [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: ['local-jiuwen'] }] });
+  await rm(jiuwenRuntimeUnavailable);
 
   const enterprise = { user_id: 'user', jiuwenclaw_id: 'worker', group_id: 'group', bot_id: 'selected-bot' };
   const enterpriseAgent = 'jiuwen-ee-' + createHash('sha256').update(JSON.stringify([origin, enterprise.user_id,
@@ -865,6 +918,7 @@ with TemporaryDirectory() as work:
   const runtimeProbe = join(binaries, 'preflight-runtime');
   await writeFile(runtimeProbe, fixture(String.raw`
     const args = process.argv.slice(2);
+    if (args[2] === 'jiuwenswarm' && require('node:fs').existsSync(${JSON.stringify(jiuwenRuntimeUnavailable)})) process.exit(1);
     const name = args[0].endsWith('install-jiuwen-enterprise.py') ? 'prepare-enterprise ' + args.at(-1)
       : args[0] === 'agent' ? 'schema ' + args[2] : 'check ' + args[2];
     require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, name + '\n');
@@ -901,4 +955,7 @@ with TemporaryDirectory() as work:
   assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise', model: 'missing' },
     AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' });
   assert.equal(runtimePreparations, checks.length);
+  await writeFile(jiuwenRuntimeUnavailable, '');
+  assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm', model: 'local-jiuwen' },
+    AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_JIUWEN_RUNTIME_UNAVAILABLE' });
 }

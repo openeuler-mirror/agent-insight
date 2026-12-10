@@ -3719,6 +3719,7 @@
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_ENTERPRISE_ADMIN_REQUIRED": "An administrator must configure the enterprise tool relay on the enterprise host with the JiuwenSwarm admin bundle.",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_ENTERPRISE_PREPARATION_FAILED": "The tool relay could not be prepared for the selected enterprise Agent. Check the device logs and gateway.",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_JIUWEN_MODEL_UNAVAILABLE": "The connection settings for the selected JiuwenSwarm Personal model could not be read. Check the model in the device gateway.",
+  "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_JIUWEN_RUNTIME_UNAVAILABLE": "The execution device could not locate or validate the JiuwenSwarm Personal runtime. Check the local gateway service or container.",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE": "The Agent configuration on the device is missing or unusable.",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_ADAPTER_UNAVAILABLE": "The device could not load the evaluation adapter for the selected Agent.",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_JIUWEN_ASSETS_MISSING": "The device client package is missing JiuwenSwarm extension.py or extension.yaml.",

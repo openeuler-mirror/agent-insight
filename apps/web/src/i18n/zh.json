@@ -3719,6 +3719,7 @@
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_ENTERPRISE_ADMIN_REQUIRED": "企业版工具中继需要管理员配置。请在企业部署机使用 JiuwenSwarm 管理工具包完成配置后重试。",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_ENTERPRISE_PREPARATION_FAILED": "无法准备所选企业 Agent 的工具中继，请检查客户端日志和 Gateway 状态。",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_JIUWEN_MODEL_UNAVAILABLE": "无法读取所选 JiuwenSwarm 个人版模型的连接配置，请检查设备网关中的模型设置。",
+  "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_JIUWEN_RUNTIME_UNAVAILABLE": "执行机无法定位或验证 JiuwenSwarm 个人版运行时。请检查本机 Gateway 服务或容器。",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE": "执行机上的 Agent 配置缺失或无法使用。",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_ADAPTER_UNAVAILABLE": "执行机无法加载所选 Agent 的评测适配器。",
   "evaluation.benchmarkExperimentForm.preparationIssue.DEVICE_HARBOR_JIUWEN_ASSETS_MISSING": "执行机客户端包缺少 JiuwenSwarm 的 extension.py 或 extension.yaml。",

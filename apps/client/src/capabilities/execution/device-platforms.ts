@@ -450,13 +450,17 @@ export async function detectDevicePlatforms(openCode: string | undefined, config
     openCode ? openCodePlatform(openCode, configuredModel) : undefined,
     xiaoOPlatform(script), personalJiuwenModels(), enterpriseJiuwenAgents(script),
   ]);
+  // A device that still needs to bootstrap Python can defer the check to Harbor preparation.
+  const python = personal.length && script ? await findPython(11, process.env.DEVICE_HARBOR_PYTHON) : undefined;
+  const personalBenchmark = !python || !script || Boolean(await probeCommand(python, [script, 'check-agent', 'jiuwenswarm', '--', personal[0]], {
+    timeout: 20_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+  }));
   const models = modelNames([...personal, ...enterprise.flatMap(agent => agent.models)]);
   const jiuwenAgents = [...(personal.length ? [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: personal }] : []), ...enterprise];
   const platforms: DevicePlatformReport = [
     ...(opencode ? [opencode] : []),
     ...(xiaoO ? [xiaoO] : []),
-    ...(models.length ? [{ id: 'openjiuwen' as const, models, evaluationAgents: jiuwenAgents,
-      benchmarkAgents: jiuwenAgents.map(({ id, models }) => ({ id, models })) }] : []),
+    ...(models.length ? [{ id: 'openjiuwen' as const, models, evaluationAgents: jiuwenAgents }] : []),
   ];
   // The control channel limits each frame to 128 KiB.
   for (const platform of platforms) {
@@ -472,7 +476,8 @@ export async function detectDevicePlatforms(openCode: string | undefined, config
         return agentsSize <= 20 * 1024 && platform.models?.includes(model);
       }).slice(0, 256);
     }
-    if (platform.id === 'openjiuwen') platform.benchmarkAgents = platform.evaluationAgents?.filter(agent => agent.models.length)
+    if (platform.id === 'openjiuwen') platform.benchmarkAgents = platform.evaluationAgents
+      ?.filter(agent => agent.models.length && (agent.id !== 'jiuwenswarm' || personalBenchmark))
       .map(({ id, models }) => ({ id, models }));
   }
   return platforms;
