@@ -22,26 +22,44 @@ config=$(mktemp "$insight_dir/codeagent-otel.conf.XXXXXX")
 printf '%s\n%s\n' "${endpoint%/v1/traces}" "Authorization=Bearer%20$key" > "$config"
 mv -f "$config" "$insight_dir/codeagent-otel.conf"
 
-cat > "$insight_dir/bin/codeagent" <<'WRAPPER'
+is_native_codeagent() {
+  [ -f "$1" ] && [ -x "$1" ] && ! [ "$1" -ef "$2" ] &&
+    ! head -c 160 "$1" 2>/dev/null | LC_ALL=C grep -Fq '# Agent-Insight CodeAgent executable wrapper'
+}
+
+find_native_codeagent() {
+  local entry
+  local -a path_entries
+  IFS=: read -r -a path_entries <<< "${PATH:-}"
+  for entry in "${path_entries[@]}"; do
+    [ -n "$entry" ] || continue
+    if is_native_codeagent "$entry/codeagent" "$1"; then
+      printf '%s\n' "$entry/codeagent"
+      return 0
+    fi
+  done
+  return 1
+}
+
+wrapper="$insight_dir/bin/codeagent"
+{
+  cat <<'HEADER'
 #!/usr/bin/env bash
+# Agent-Insight CodeAgent executable wrapper
 set -eu
+HEADER
+  declare -f is_native_codeagent find_native_codeagent
+  cat <<'WRAPPER'
 
 wrapper_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-clean_path=""
-IFS=: read -r -a path_entries <<< "${PATH:-}"
-for entry in "${path_entries[@]}"; do
-  case "$entry" in "$wrapper_dir"|"$wrapper_dir/"|"") continue ;; esac
-  if [ "$entry/codeagent" -ef "${BASH_SOURCE[0]}" ]; then continue; fi
-  clean_path="${clean_path:+$clean_path:}$entry"
-done
-real_bin="$(PATH="$clean_path" type -P codeagent 2>/dev/null || true)"
+real_bin=$(find_native_codeagent "${BASH_SOURCE[0]}") || real_bin=''
 if [ -z "$real_bin" ] && [ -r "$wrapper_dir/../codeagent_real_bin" ]; then
   IFS= read -r recorded_bin < "$wrapper_dir/../codeagent_real_bin" || true
-  if [ -x "${recorded_bin:-}" ] && ! [ "$recorded_bin" -ef "${BASH_SOURCE[0]}" ]; then
+  if is_native_codeagent "${recorded_bin:-}" "${BASH_SOURCE[0]}"; then
     real_bin="$recorded_bin"
   fi
 fi
-if [ -z "$real_bin" ] || [ "$real_bin" -ef "${BASH_SOURCE[0]}" ]; then
+if [ -z "$real_bin" ]; then
   echo "Agent Insight: install CodeAgent or add its executable to PATH." >&2
   exit 127
 fi
@@ -63,17 +81,10 @@ CODEAGENT3_ENABLE_TELEMETRY=1 \
   OTEL_EXPORTER_OTLP_METRICS_HEADERS="$headers" \
   exec "$real_bin" "$@"
 WRAPPER
-chmod 0700 "$insight_dir/bin/codeagent"
+} > "$wrapper"
+chmod 0700 "$wrapper"
 
-clean_path=""
-IFS=: read -r -a path_entries <<< "${PATH:-}"
-for entry in "${path_entries[@]}"; do
-  case "$entry" in "$insight_dir/bin"|"$insight_dir/bin/"|"") continue ;; esac
-  if [ "$entry/codeagent" -ef "$insight_dir/bin/codeagent" ]; then continue; fi
-  clean_path="${clean_path:+$clean_path:}$entry"
-done
-real_bin="$(PATH="$clean_path" type -P codeagent 2>/dev/null || true)"
-if [ -n "$real_bin" ] && ! [ "$real_bin" -ef "$insight_dir/bin/codeagent" ]; then
+if real_bin=$(find_native_codeagent "$wrapper"); then
   printf '%s\n' "$real_bin" > "$insight_dir/codeagent_real_bin"
 fi
 
@@ -81,7 +92,9 @@ profile_script="$insight_dir/codeagent_otel_env.sh"
 {
   printf '_agent_insight_codeagent_bin=%q\n' "$insight_dir/bin"
   cat <<'PROFILE'
-unalias codeagent 2>/dev/null || true
+case "$(typeset -f codeagent 2>/dev/null || true)" in
+  *'_skill_insight_codeagent_load_env'*'x-witty-api-key='*) unset -f codeagent ;;
+esac
 case ":${PATH:-}:" in
   *":$_agent_insight_codeagent_bin:"*) ;;
   *) export PATH="$_agent_insight_codeagent_bin${PATH:+:$PATH}" ;;

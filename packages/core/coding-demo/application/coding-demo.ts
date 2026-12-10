@@ -2,10 +2,11 @@ import { randomBytes } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
-import type { AgentDebugService } from '../../diagnosis/interfaces/agent-debug-service';
+import type { TraceDiagnosisService } from '../../diagnosis/interfaces/execution-diagnosis-service';
 import type { ObservationBrowserService } from '../../observation/interfaces/observation-browser-service';
 import type { TraceTagService } from '../../observation/interfaces/trace-service';
 import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
+import { codingDemoCapability } from '../../foundation/device-protocol/coding-demo';
 import type { CodingDemoService, DemoAction, DemoView } from '../interfaces/coding-demo-service';
 import { DEMO_RUN_STEPS, DEMO_SCENARIO, DEMO_SKILL_NAME,
   type DemoReadiness, type DemoRunStep, type DemoRunView, type DemoSessionView, type DemoStep } from '../interfaces/types';
@@ -23,11 +24,10 @@ export interface CodingDemoRecords {
 type Dependencies = {
   records: CodingDemoRecords;
   devices: Pick<DeviceLifecycleService, 'listRegistered'>;
-  supportsDemo(clientId: string): boolean;
   runs: CodingDemoDeviceRuns;
   browser: Pick<ObservationBrowserService, 'listExecutions' | 'getTraceListStatistics' | 'deleteExecutions'>;
   tags: Pick<TraceTagService, 'listTags' | 'createTag' | 'addExecutionTags'>;
-  diagnosis: AgentDebugService;
+  diagnosis: Pick<TraceDiagnosisService, 'getDebug' | 'submitDebug' | 'importReport'>;
   skills: Pick<SkillCatalogService, 'getSkill' | 'getVersion' | 'getFile' | 'storeSkill' | 'createVersion' | 'activateVersion'>;
   modelReady(context: WorkspaceContext): Promise<boolean>;
   files: Readonly<Record<string, string>>;
@@ -71,7 +71,9 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     const clients = devices.filter(device => device.status !== 'unbound').map(device => {
       const hasOpenCode = device.platforms.some(platform => platform.id === 'opencode');
       return { clientId: device.id, hostname: device.hostname || device.name, status: device.status, lastSeenAt: device.lastSeenAt,
-        agentVersion: device.agentVersion ?? null, hasOpenCode, supportsDemo: hasOpenCode && d.supportsDemo(device.id) };
+        agentVersion: device.agentVersion ?? null, hasOpenCode, supportsDemo: hasOpenCode &&
+          (device.commands ?? []).some(command => command.type === codingDemoCapability.type
+            && command.version === codingDemoCapability.version) };
     });
     const online = clients.filter(client => client.supportsDemo && client.status === 'online');
     return { access: { ready: statistics.total > 0, traceCount: statistics.total }, model: { ready: modelReady },
@@ -144,6 +146,34 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     return session;
   }
 
+  async function resumeDiagnosis(context: WorkspaceContext, session: DemoSessionView) {
+    if (stepStatus(session.state, 'diagnose').status !== 'running' || session.state.diagnosisRunId) return session;
+    const execution = latest(session, 'round1')?.executionId;
+    if (!execution) return session;
+    const fail = async (code: string) => requireSession(await d.records.change(context, session.id, current => {
+      if (stepStatus(current.state, 'diagnose').status !== 'running') return current;
+      return applyEvent(current, 'diagnose', { type: 'fail', errorCode: code });
+    }));
+    const key = session.state.diagnosisAttemptKey;
+    if (key) {
+      try {
+        // submitDebug is idempotent for the same key and force flag, so recovery can safely retry
+        // a submission that was persisted just before the process exited.
+        await d.diagnosis.submitDebug(context, execution, { force: session.state.diagnosisForce === true, key });
+        return session;
+      } catch (error) {
+        return fail(error instanceof ApplicationError ? error.definition.code : 'DEMO_DIAGNOSIS_SUBMIT_FAILED');
+      }
+    }
+    // Sessions created before the recovery key existed can still be unstuck once the task is gone.
+    try {
+      if ((await d.diagnosis.getDebug(context, execution)).row) return session;
+    } catch (error) {
+      return fail(error instanceof ApplicationError ? error.definition.code : 'DEMO_DIAGNOSIS_SUBMIT_FAILED');
+    }
+    return fail('DEMO_DIAGNOSIS_SUBMIT_FAILED');
+  }
+
   async function refreshDiagnosis(context: WorkspaceContext, session: DemoSessionView) {
     if (stepStatus(session.state, 'diagnose').status !== 'running') return session;
     const execution = latest(session, 'round1')?.executionId;
@@ -193,7 +223,8 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
   }
 
   async function settle(context: WorkspaceContext, session: DemoSessionView) {
-    return publishOptimizedSkill(context, await refreshDiagnosis(context, await reconcile(context, session)));
+    return publishOptimizedSkill(context,
+      await refreshDiagnosis(context, await resumeDiagnosis(context, await reconcile(context, session))));
   }
 
   async function view(context: WorkspaceContext, original?: DemoSessionView): Promise<DemoView> {
@@ -227,12 +258,9 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     if (action.deleteTraces && !action.confirm) throw failure('DEMO_DELETE_CONFIRM_REQUIRED', 'Confirm deletion of Demo Traces.', 'invalid-input');
     if (session.status === 'reset') return view(context);
     if (action.deleteTraces) {
-      session = await reconcile(context, session);
+      session = await settle(context, session);
       if (stepStatus(session.state, 'diagnose').status === 'running') {
-        session = await refreshDiagnosis(context, session);
-        if (stepStatus(session.state, 'diagnose').status === 'running') {
-          throw failure('DEMO_DIAGNOSIS_ACTIVE', 'Wait for diagnosis to finish before deleting Demo Traces.');
-        }
+        throw failure('DEMO_DIAGNOSIS_ACTIVE', 'Wait for diagnosis to finish before deleting Demo Traces.');
       }
       const id = session.id;
       session = requireSession(await d.records.change(context, id, current => {
@@ -306,15 +334,15 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
       if (step === 'diagnose') {
         const execution = latest(session, 'round1')?.executionId;
         if (!execution) throw failure('DEMO_TRACE_PENDING', 'Wait for the first round Trace to finish indexing.');
+        // settle() has already re-submitted a persisted intent; a retry while it is running is a no-op.
+        if (stepStatus(session.state, step).status === 'running') return view(context, session);
         const force = stepStatus(session.state, step).status === 'failed';
-        session = await update(current => applyEvent(current, step, { type: 'run' }));
         const attemptKey = 'coding-demo-' + id + '-' + freshId('run');
-        try { await d.diagnosis.submitDebug(context, execution, { force, key: attemptKey }); }
-        catch (error) {
-          await update(current => applyEvent(current, step, { type: 'fail' }));
-          throw error;
-        }
-        return view(context, await refreshDiagnosis(context, session));
+        session = await update(current => {
+          const next = applyEvent(current, step, { type: 'run' });
+          return { ...next, state: { ...next.state, diagnosisAttemptKey: attemptKey, diagnosisForce: force } };
+        });
+        return view(context, await settle(context, session));
       }
       if (!DEMO_RUN_STEPS.some(value => value === step)) throw failure('DEMO_STEP_INVALID', 'This Demo step is confirmed in the wizard.', 'invalid-input');
       const clientId = session.clientId;

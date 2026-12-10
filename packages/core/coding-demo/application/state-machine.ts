@@ -233,6 +233,8 @@ export function parseState(raw: string | null | undefined): DemoState {
       ...(Number.isInteger(parsed.optimizedSkillVersion) ? { optimizedSkillVersion: parsed.optimizedSkillVersion } : {}),
       ...(Number.isInteger(parsed.optimizePublishedVersion) ? { optimizePublishedVersion: parsed.optimizePublishedVersion } : {}),
       ...(typeof parsed.diagnosisRunId === 'string' ? { diagnosisRunId: parsed.diagnosisRunId } : {}),
+      ...(typeof parsed.diagnosisAttemptKey === 'string' ? { diagnosisAttemptKey: parsed.diagnosisAttemptKey } : {}),
+      ...(typeof parsed.diagnosisForce === 'boolean' ? { diagnosisForce: parsed.diagnosisForce } : {}),
       ...(typeof parsed.skillWorkbenchSessionId === 'string' ? { skillWorkbenchSessionId: parsed.skillWorkbenchSessionId } : {}),
       ...(typeof parsed.optimizationRecordId === 'string' ? { optimizationRecordId: parsed.optimizationRecordId } : {}),
     };

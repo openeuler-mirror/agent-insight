@@ -47,6 +47,14 @@ test('installed MCTS xGovernor wrapper captures OTLP trace and collaboration ove
   const previousConfig = join(insight, '.env');
   const previousContents = 'AGENT_INSIGHT_API_KEY=foreign-legacy-key\n';
   writeFileSync(previousConfig, previousContents);
+  const legacyPackage = join(insight, 'collectors/mcts-xgovernor-proxy');
+  const legacyEntry = join(legacyPackage, 'run.cjs');
+  mkdirSync(legacyPackage, { recursive: true });
+  writeFileSync(legacyEntry, '// Previous installed observer');
+  const wrapper = join(home, '.local/bin/agent-insight-mcts-run');
+  mkdirSync(join(home, '.local/bin'), { recursive: true });
+  const legacyWrapper = `#!/bin/sh\n# managed-by-agent-insight-mcts-xgovernor-proxy\nexec '${process.execPath}' '${legacyEntry}' "$@"\n`;
+  writeFileSync(wrapper, legacyWrapper, { mode: 0o700 });
   const legacyState = join(insight, 'otel_data/mcts-xgovernor/old-spool');
   mkdirSync(legacyState, { recursive: true });
   writeFileSync(join(legacyState, 'trace.jsonl'), 'Keep the older scope');
@@ -78,7 +86,8 @@ test('installed MCTS xGovernor wrapper captures OTLP trace and collaboration ove
     await Promise.all([receiver, upstream].map(server => new Promise<void>(done => server.close(() => done()))));
     rmSync(home, { recursive: true, force: true });
   });
-  const [origin, upstreamOrigin] = await Promise.all([listen(receiver), listen(upstream)]);
+  const [receiverOrigin, upstreamOrigin] = await Promise.all([listen(receiver), listen(upstream)]);
+  const origin = receiverOrigin.replace('127.0.0.1', '[::ffff:7f00:1]');
   const mcts = mctsRepository(home, upstreamOrigin);
   const env = { ...process.env, HOME: home, AGENT_INSIGHT_HOME: insight, AGENT_INSIGHT_MCTS_REPO_DIR: mcts,
     AGENT_INSIGHT_PLATFORM_URL: origin,
@@ -96,14 +105,19 @@ test('installed MCTS xGovernor wrapper captures OTLP trace and collaboration ove
   await assert.rejects(run('bash', [installer], { env: { ...env, AGENT_INSIGHT_CAPTURE_TOKEN: '' } }), /credential/);
   await assert.rejects(run('bash', [installer], { env: { ...env, AGENT_INSIGHT_CAPTURE_TOKEN: 'invalid-test-key' } }), /authentication failed/);
   assert.equal(delivered.length, 1);
+  assert.equal(readFileSync(wrapper, 'utf8'), legacyWrapper);
   const installed = await run('bash', [installer], { env });
   assert.match(installed.stdout, /MCTS xGovernor observer installed/);
   const configPath = join(insight, 'collectors/mcts-xgovernor-otlp/config.json');
   assert.equal(statSync(configPath).mode & 0o777, 0o600);
   assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mctsRepoDir, mcts);
   assert.equal(readFileSync(previousConfig, 'utf8'), previousContents);
+  const updatedWrapper = readFileSync(wrapper, 'utf8');
+  assert.notEqual(updatedWrapper, legacyWrapper);
+  assert.equal(readFileSync(legacyEntry, 'utf8'), '// Previous installed observer');
+  await run('bash', [installer], { env });
+  assert.equal(readFileSync(wrapper, 'utf8'), updatedWrapper);
 
-  const wrapper = join(home, '.local/bin/agent-insight-mcts-run');
   const client = String.raw`
 if (process.env.AGENT_INSIGHT_CAPTURE_TOKEN || process.env.AGENT_INSIGHT_API_KEY) throw Error('Capture token leaked into the MCTS command');
 const base = process.env.XGOVERNOR_BASE_URL;

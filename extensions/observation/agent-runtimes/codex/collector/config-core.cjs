@@ -271,8 +271,7 @@ function uninstallOtelBlock(source, previousBlock) {
 function captureEndpoint(value) {
   let endpoint;
   try { endpoint = new URL(value); } catch {}
-  const loopback = endpoint && ["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname);
-  if (!endpoint || (endpoint.protocol !== "https:" && !(loopback && endpoint.protocol === "http:")) ||
+  if (!endpoint || !["http:", "https:"].includes(endpoint.protocol) ||
       endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
       endpoint.pathname !== "/v1/projects/default/observation/otlp/v1/traces") {
     throw new Error("Open the Agent Insight installation page for the current project telemetry endpoint.");

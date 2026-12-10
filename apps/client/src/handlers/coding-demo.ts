@@ -39,17 +39,36 @@ async function sourceSnapshot(workspace: string, input: CodingDemoInput) {
   })));
 }
 
+export const CODING_DEMO_SANDBOX_UNAVAILABLE = 'DEVICE_DEMO_SANDBOX_UNAVAILABLE';
+
+export class CodingDemoSandboxUnavailable extends Error {
+  readonly code = CODING_DEMO_SANDBOX_UNAVAILABLE;
+
+  constructor() {
+    super('Coding Demo acceptance sandbox is unavailable.');
+    this.name = 'CodingDemoSandboxUnavailable';
+  }
+}
+
+export function codingDemoAcceptanceArgs(verification: string, flags: ReadonlySet<string>): string[] {
+  const permission = flags.has('--permission') ? '--permission'
+    : flags.has('--experimental-permission') ? '--experimental-permission' : undefined;
+  // Node 22.13 still names the in-process mode --experimental-test-isolation.
+  const isolation = flags.has('--test-isolation') ? '--test-isolation=none'
+    : flags.has('--experimental-test-isolation') ? '--experimental-test-isolation=none' : undefined;
+  if (!permission || !isolation || !flags.has('--allow-fs-read') || !flags.has('--allow-fs-write')) {
+    throw new CodingDemoSandboxUnavailable();
+  }
+  return [permission, '--allow-fs-read=' + verification, '--allow-fs-write=' + verification,
+    '--test', isolation, 'test/acceptance.test.js'];
+}
+
 async function acceptance(root: string, files: CodingDemoInput['files'], source: Record<string, string>, signal?: AbortSignal) {
   // Resolve the real path so the Node permission allow-list matches the directory Node sees on macOS.
   const verification = await realpath(await mkdtemp(join(root, 'verify-')));
   await writeFiles(verification, { ...source, 'package.json': files['package.json'],
     ...Object.fromEntries(fixedTests.map(path => [path, files[path]])) });
   try {
-    const flags = process.allowedNodeEnvironmentFlags;
-    // In-process test isolation keeps the permission model effective; otherwise Node spawns a
-    // child for every test file and would require --allow-child-process.
-    const sandbox = flags.has('--permission') && flags.has('--allow-fs-read')
-      && flags.has('--allow-fs-write') && flags.has('--test-isolation');
     const env: NodeJS.ProcessEnv = { NODE_OPTIONS: '' };
     for (const name of ['PATH', 'LANG', 'LC_ALL', 'TZ', 'SystemRoot', 'WINDIR']) {
       if (process.env[name]) env[name] = process.env[name];
@@ -58,15 +77,13 @@ async function acceptance(root: string, files: CodingDemoInput['files'], source:
     env.TMPDIR = verification;
     env.TEMP = verification;
     env.TMP = verification;
-    const args = [
-      ...(sandbox ? ['--permission', '--allow-fs-read=' + verification, '--allow-fs-write=' + verification] : []),
-      '--test', ...(sandbox ? ['--test-isolation=none'] : []), 'test/acceptance.test.js',
-    ];
+    const args = codingDemoAcceptanceArgs(verification, process.allowedNodeEnvironmentFlags);
     await runNode(process.execPath, args, {
       cwd: verification, timeout: 120_000, signal, env,
     });
   } catch (error) {
     signal?.throwIfAborted();
+    if (error instanceof CodingDemoSandboxUnavailable) throw error;
     if (typeof error !== 'object' || !error || !('code' in error) || error.code !== 1) throw error;
   }
   return codingDemoAcceptance.parse(JSON.parse(await readFile(join(verification, acceptanceFile), 'utf8')));
@@ -127,7 +144,8 @@ export function createCodingDemoHandler(options: { stateDirectory: string; binar
         return { outcome: 'processed', acceptance: checked, ...(trace !== undefined ? { trace } : {}) };
       } catch (error) {
         signal?.throwIfAborted();
-        return resultError('DEVICE_DEMO_RUN_FAILED');
+        return resultError(error instanceof CodingDemoSandboxUnavailable
+          ? CODING_DEMO_SANDBOX_UNAVAILABLE : 'DEVICE_DEMO_RUN_FAILED');
       }
     },
   };

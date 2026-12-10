@@ -17,7 +17,15 @@ test('the packaged Pi Agent extension preserves native settings and exports stab
   const output = join(root, 'distribution');
   mkdirSync(profile, { recursive: true });
   mkdirSync(bin);
-  const original = { defaultModel: 'keep-model', packages: ['another-package'] };
+  const oldPackage = join(home, '.agent-insight', 'collectors', 'pi-agent');
+  const unrelatedPackage = join(home, 'my-plugins', 'collectors', 'pi-agent');
+  const oldConfig = '{"endpoint":"https://prior.example/api/ingest/otel/v1/traces","apiKey":"prior-key"}';
+  for (const packagePath of [oldPackage, unrelatedPackage]) mkdirSync(packagePath, { recursive: true });
+  writeFileSync(join(oldPackage, 'package.json'), readFileSync(resolve('extensions/observation/agent-runtimes/pi-agent/package.json')));
+  writeFileSync(join(oldPackage, 'config.json'), oldConfig);
+  writeFileSync(join(unrelatedPackage, 'package.json'), '{"name":"another-pi-agent-extension"}');
+  const previousRegistration = { source: oldPackage };
+  const original = { defaultModel: 'keep-model', packages: ['another-package', previousRegistration, unrelatedPackage] };
   const settings = join(profile, 'settings.json');
   writeFileSync(settings, JSON.stringify(original));
   writeFileSync(join(bin, 'pi'), '#!/usr/bin/env node\n' + [
@@ -80,7 +88,8 @@ test('the packaged Pi Agent extension preserves native settings and exports stab
   execFileSync('bash', [shell], { env });
   execFileSync('bash', [shell], { env });
   const installed = join(insight, 'collectors', 'pi-agent');
-  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { ...original, packages: ['another-package', installed] });
+  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { ...original, packages: ['another-package', unrelatedPackage, installed] });
+  assert.equal(readFileSync(join(oldPackage, 'config.json'), 'utf8'), oldConfig);
   assert.equal(statSync(join(installed, 'config.json')).mode & 0o777, 0o600);
   assert.doesNotMatch(readFileSync(join(installed, 'config.json'), 'utf8'), /goal.plus/i);
 

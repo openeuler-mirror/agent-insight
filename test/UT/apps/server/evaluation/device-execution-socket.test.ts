@@ -43,7 +43,7 @@ async function fixture(t: TestContext, options: Options | Legacy) {
   assert.ok(address && typeof address !== 'string');
   const http = `http://127.0.0.1:${address.port}/v1/projects/default/clients/${clientId}/commands`;
   const ws = http.replace('http:', 'ws:');
-  return { http, ws, wake: hub.wake, supports: hub.supports };
+  return { http, ws, wake: hub.wake };
 }
 
 function connect(t: TestContext, url: string, credential?: string) {
@@ -62,27 +62,27 @@ async function ready(socket: WebSocket) {
 
 const authenticate = createDeviceExecutionAuthorizer({ projectId, fixed: { clientId, token } });
 
-test('reports a capability only while a connected device advertises it', { timeout: 5000 }, async t => {
+test('reports advertised capabilities through the persistence hook', { timeout: 5000 }, async t => {
+  const reported: { clientId: string; capabilities: readonly { type: string; version: string }[] }[] = [];
   const app = await fixture(t, {
     authorize: authenticate,
-    handlers: [{
-      type: command.type, version: command.version,
-      async claim() { return null; },
-      async acknowledge() { return 'received' as const; },
-      async complete() { return 'processed' as const; },
-    }],
+    onCapabilities: async (_context, device, capabilities) => { reported.push({ clientId: device, capabilities }); },
+    handlers: [
+      { type: command.type, version: command.version, async claim() { return null; },
+        async acknowledge() { return 'received' as const; }, async complete() { return 'processed' as const; } },
+      { type: 'coding-demo.run', version: '1', async claim() { return null; },
+        async acknowledge() { return 'received' as const; }, async complete() { return 'processed' as const; } },
+    ],
   });
-  const capability = { type: command.type, version: command.version };
-  assert.equal(app.supports(clientId, capability), false);
   const socket = connect(t, app.ws, token);
   await once(socket, 'open');
-  socket.send(JSON.stringify({ type: 'READY', capabilities: [capability] }));
-  for (let attempt = 0; attempt < 50 && !app.supports(clientId, capability); attempt++) await delay(10);
-  assert.equal(app.supports(clientId, capability), true);
-  assert.equal(app.supports(clientId, { type: 'coding-demo.run', version: '1' }), false);
-  socket.close();
-  await once(socket, 'close');
-  assert.equal(app.supports(clientId, capability), false);
+  socket.send(JSON.stringify({ type: 'READY', capabilities: [
+    { type: command.type, version: command.version }, { type: 'coding-demo.run', version: '1' },
+  ] }));
+  for (let attempt = 0; attempt < 50 && !reported.length; attempt++) await delay(10);
+  assert.deepEqual(reported, [{ clientId, capabilities: [
+    { type: 'coding-demo.run', version: '1' }, { type: command.type, version: command.version },
+  ] }]);
 });
 
 test('device controls and command progress can share a socket with a pending command receiver', { timeout: 5000 }, async t => {

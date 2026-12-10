@@ -1,6 +1,13 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestResponse } from './json-request';
 
+/** Source pages normalize their score display; diagnosis consumes stable result IDs. */
+export interface CaseDiagnosisSelection {
+  id: string;
+  evaluator: { key: string };
+  displayScore?: number;
+}
+
 export interface CaseDiagnosisRun {
   id: string;
   state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
@@ -19,6 +26,7 @@ export interface CaseDiagnosisResult {
 }
 
 export interface CaseDiagnosisPreview {
+  capability: { available: boolean; missingEvidence: readonly string[]; code?: string };
   inputHash: string;
   snapshot: {
     experimentName?: string;
@@ -29,7 +37,7 @@ export interface CaseDiagnosisPreview {
     traceRevision?: string;
     interactionCount: number;
     results: CaseDiagnosisResult[];
-    artifacts?: { id: string; name: string; digest: string; evaluationId?: string }[];
+    artifacts?: { id: string; name: string; digest: string; evaluationId?: string; mediaType?: string; sizeBytes?: number }[];
   };
 }
 

@@ -1,0 +1,63 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "误读输出"
+silent_fault = "either"
+signals = ["masked_failure", "status_or_error"]
+definition = '''
+对工具输出/错误信息的解读与原文不符：失败读成成功、部分成功读成全部、
+数值/路径/字段读错、把告警当成正常。成因常为：输出模式变化、类型转换错误、截断、
+编码问题、异常分支未覆盖。
+'''
+observes = [
+    "returncode≠0 / error 非空，但节点自述当成功",
+    "输出有明确报错，下一步按\"成功\"继续",
+    "对同一输出的两次解读相互矛盾",
+    "引用数值/路径与原始输出不一致",
+    "解读与输出原文矛盾",
+    "调用报错，或失败被 success 状态掩盖（含被掩盖的失败）",
+]
+
+[diagnosis]
+method = '''
+用 `trajectory.js node` 取原始输出，与解读逐项对照找**第一个偏差点**。
+二分以"解读偏差出现在哪一半"为判据。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 产生偏差解读的那一步。
+'''
+example = '''
+工具输出末尾是 Traceback 和退出码 1，agent 却写"脚本运行成功"——
+产生该解读的节点即 origin。
+'''
+
+[diagnosis.trigger]
+desc = "定位实际进入上下文并被误读的输出。"
+example = "测试结果原文记录三项失败。"
+
+[diagnosis.direct_cause]
+desc = "定位把原文误解成另一个结论的动作，可与显现同一步。"
+example = "将三项失败解读成全部成功。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 给出偏差解读的那一步（节点自述与输出原文不符）；
+被误读的输出在同一步或上一步的工具结果里。
+'''
+example = '''
+输出写明"3 failed, 5 passed"，agent 的结论是"全部通过"。
+'''
+
+[[bounds]]
+fm = "sense.ignored"
+distinguish = "解读对但不用"
+
+[[bounds]]
+fm = "sense.hallucination"
+distinguish = "输出为空脑补"
+
+[[bounds]]
+fm = "judge.causal_error"
+distinguish = "解读对但因果链错"

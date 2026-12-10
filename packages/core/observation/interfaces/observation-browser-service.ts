@@ -57,7 +57,16 @@ export interface TraceSearchClause {
   readonly value?: string | number | boolean | string[];
 }
 
+/** Trusted server-side sets; no HTTP parameter can select or mutate them. */
+export interface ObservationExecutionSetSelection { readonly keys: readonly string[]; readonly revision: string }
+export interface ObservationExecutionSetIndex {
+  append(context: WorkspaceContext, entries: readonly { key: string; id: string; revision: string; present: boolean }[]): Promise<void>;
+}
+
 export interface ObservedExecutionQuery {
+  /** Trusted server-side selection; applied before LIMIT and aggregate counts. Not a public REST parameter. */
+  readonly excludeExecutionIds?: readonly string[];
+  readonly excludeExecutionSets?: ObservationExecutionSetSelection;
   readonly executionId?: string;
   readonly taskId?: string;
   readonly traceId?: string;
@@ -287,6 +296,7 @@ export interface FleetAgent {
 }
 
 export interface ObservationBrowserService {
+  readonly executionSets?: ObservationExecutionSetIndex;
   compareVersions(context: WorkspaceContext, query: VersionAnalysisQuery): Promise<VersionCompare>;
   listVersionTraces(context: WorkspaceContext, tagId: string, query: VersionAnalysisQuery, limit: number): Promise<VersionTraces>;
   getTraceListStatistics(context: WorkspaceContext, query: ObservedExecutionQuery, includeFilterOptions?: boolean): Promise<TraceListStatistics>;

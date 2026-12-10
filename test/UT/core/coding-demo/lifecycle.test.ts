@@ -24,12 +24,17 @@ function session(currentStep: DemoSessionView['currentStep'], runs: DemoRunView[
 function harness(initial: DemoSessionView, options: {
   ensure?: (args: unknown[]) => Promise<void>;
   result?: () => Promise<{ state: string }>;
-  supportsDemo?: boolean;
+  commands?: readonly { type: string; version: string }[];
+  diagnosis?: {
+    getDebug?: () => Promise<unknown>;
+    submitDebug?: (...args: unknown[]) => Promise<unknown>;
+  };
   change?: (current: DemoSessionView, change: (value: DemoSessionView) => DemoSessionView) => DemoSessionView;
 } = {}) {
   let stored = structuredClone(initial);
   const skillCalls: string[] = [];
   const ensureCalls: unknown[][] = [];
+  const submitCalls: unknown[][] = [];
   const service = createCodingDemoService({
     records: {
       current: async () => structuredClone(stored),
@@ -41,8 +46,8 @@ function harness(initial: DemoSessionView, options: {
       },
     },
     devices: { listRegistered: async () => [{ id: 'device_1', name: 'device', hostname: 'device', status: 'online',
-      lastSeenAt: now, platforms: [{ id: 'opencode' }] }] },
-    supportsDemo: () => options.supportsDemo ?? true,
+      lastSeenAt: now, platforms: [{ id: 'opencode' }],
+      commands: options.commands ?? [{ type: 'coding-demo.run', version: '1' }] }] },
     runs: {
       result: options.result ?? (async () => ({ state: 'received' })),
       ensure: async (...args: unknown[]) => { ensureCalls.push(args); await options.ensure?.(args); },
@@ -54,7 +59,14 @@ function harness(initial: DemoSessionView, options: {
       deleteExecutions: async () => 1,
     },
     tags: { listTags: async () => [], createTag: async () => ({ id: 'tag' }), addExecutionTags: async () => [] },
-    diagnosis: { getDebug: async () => ({}), importReport: async () => undefined, submitDebug: async () => ({}) },
+    diagnosis: {
+      getDebug: async () => options.diagnosis?.getDebug ? options.diagnosis.getDebug() : { row: { status: 'running' } },
+      submitDebug: async (...args: unknown[]) => {
+        submitCalls.push(args);
+        return options.diagnosis?.submitDebug ? options.diagnosis.submitDebug(...args) : { row: { status: 'running' } };
+      },
+      importReport: async () => undefined,
+    },
     skills: {
       getSkill: async () => ({ versions: [{ version: 1 }] }),
       getVersion: async () => ({ content: 'baseline', version: 1 }),
@@ -68,7 +80,7 @@ function harness(initial: DemoSessionView, options: {
     baselineSkill: 'baseline',
     optimizedSkill: 'optimized',
   } as Parameters<typeof createCodingDemoService>[0]);
-  return { service, stored: () => stored, ensureCalls, skillCalls };
+  return { service, stored: () => stored, ensureCalls, skillCalls, submitCalls };
 }
 
 test('re-enqueues a persisted run whose command was never enqueued after an interruption', async () => {
@@ -125,10 +137,24 @@ test('confirm publishes the optimized Skill only after the state transition comm
 });
 
 test('creating a session requires an online client that advertises the demo capability', async () => {
-  const unsupported = harness(session('access'), { supportsDemo: false });
+  const unsupported = harness(session('access'), { commands: [] });
   await assert.rejects(unsupported.service.createSession(context), code('DEMO_CLIENT_REQUIRED'));
 
-  const supported = harness(session('access'), { supportsDemo: true });
+  const supported = harness(session('access'));
   const created = await supported.service.createSession(context);
   assert.equal(created.session?.clientId, 'device_1');
+});
+
+test('resumes a diagnosis submission persisted before an interruption', async () => {
+  const current = session('diagnose');
+  current.state.steps.diagnose = { status: 'running' };
+  current.state.diagnosisAttemptKey = 'coding-demo-demo_1-recovery';
+  current.state.diagnosisForce = true;
+  current.runs = [run('round1', { executionId: 'execution-1', status: 'succeeded' })];
+  const h = harness(current);
+  await h.service.refresh(context, 'demo_1');
+  assert.equal(h.submitCalls.length, 1);
+  assert.deepEqual(h.submitCalls[0].slice(0, 3), [context, 'execution-1',
+    { force: true, key: 'coding-demo-demo_1-recovery' }]);
+  assert.equal(h.stored().state.steps.diagnose?.status, 'running');
 });

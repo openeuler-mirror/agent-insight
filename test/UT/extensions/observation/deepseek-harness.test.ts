@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,7 @@ import { createCollectorReplay } from '../../../support/observation-collector';
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const source = new URL('../../../../extensions/observation/agent-runtimes/deepseek-harness/index.js', import.meta.url);
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'fixture', requestId: 'fixture' };
-const origin = 'https://preview.example';
+const origin = 'http://192.0.2.40:3000';
 const traces = '/v1/projects/default/observation/otlp/v1/traces';
 const token = 'synthetic-harness-credential-20261202';
 
@@ -49,8 +50,14 @@ else if (args[0] === 'plugin' && args[3] === 'add') {
   const profile = join(home, '.env');
   mkdirSync(home);
   writeFileSync(profile, 'USER_SETTING=kept\nAGENT_INSIGHT_DSH_LIVE=0\nAGENT_INSIGHT_BASE_URL=https://legacy.example\nAGENT_INSIGHT_API_KEY=old-private-value\n');
+  const oldReplay = join(home, '.agent-insight', 'deepseek-harness', 'a'.repeat(64), 'replay-compat.mjs');
+  const oldBin = join(home, '.local', 'bin');
+  const oldLauncher = join(oldBin, 'dsh-agent-insight');
+  mkdirSync(oldBin, { recursive: true });
+  const legacy = `#!/bin/sh\nexec '/legacy/node' --import '${oldReplay}' '/legacy/dsh' "$@"\n`;
+  writeFileSync(oldLauncher, legacy, { mode: 0o700 });
   const run = (version: string, bytes = artifact.bytes) => spawnSync('bash', [], { input: bytes, encoding: 'utf8',
-    env: { PATH: dirname(fixture) + ':' + process.env.PATH, DSH_HOME: home, AGENT_INSIGHT_HOME: join(scratch, 'insight'),
+    env: { HOME: home, PATH: dirname(fixture) + ':' + process.env.PATH, DSH_HOME: home, AGENT_INSIGHT_HOME: join(scratch, 'insight'),
       AGENT_INSIGHT_OTLP_TRACES_URL: origin + traces, AGENT_INSIGHT_CAPTURE_TOKEN: token, FIXTURE_VERSION: version, FIXTURE_CALLS: calls } });
 
   const original = readFileSync(profile, 'utf8');
@@ -61,6 +68,7 @@ else if (args[0] === 'plugin' && args[3] === 'add') {
   assert.notEqual(invalidBundle.status, 0);
   assert.match(invalidBundle.stderr, /integrity verification/);
   assert.equal(readFileSync(profile, 'utf8'), original);
+  assert.equal(readFileSync(oldLauncher, 'utf8'), legacy);
   const result = run('0.1.0-rc.8');
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!(result.stdout + result.stderr).includes(token));
@@ -72,6 +80,20 @@ else if (args[0] === 'plugin' && args[3] === 'add') {
     endpoint: origin + traces.replace(/traces$/, 'logs'), token, live: false,
   });
   assert.equal(statSync(profile).mode & 0o777, 0o600);
+  const newLauncher = join(scratch, 'insight', 'deepseek-harness', 'bin', 'dsh-agent-insight');
+  const expectedRedirect = `#!/bin/sh\n# Managed by the Agent Insight DeepSeek Harness installer\nexec '${newLauncher}' "$@"\n`;
+  assert.equal(readFileSync(oldLauncher, 'utf8'), expectedRedirect);
+  const backup = join(scratch, 'insight', 'deepseek-harness', '.legacy-launcher-' + createHash('sha256').update(legacy).digest('hex'));
+  assert.equal(readFileSync(backup, 'utf8'), legacy);
+  assert.equal(spawnSync(oldLauncher, ['--version'], {
+    encoding: 'utf8', env: { ...process.env, FIXTURE_VERSION: '0.1.0-rc.8' },
+  }).stdout.trim(), '0.1.0-rc.8');
+  assert.equal(run('0.1.0-rc.8').status, 0);
+  assert.equal(readFileSync(oldLauncher, 'utf8'), expectedRedirect);
+  const userLauncher = '#!/bin/sh\necho user-wrapper\n';
+  writeFileSync(oldLauncher, userLauncher);
+  assert.equal(run('0.1.0-rc.8').status, 0);
+  assert.equal(readFileSync(oldLauncher, 'utf8'), userLauncher);
   const exported = await files.getAsset(context, {key:'deepseek-harness.assets',file:'cordis.patch.yml'});
   assert.match(exported.bytes.toString(), /Authorization/);
   assert.doesNotMatch(exported.bytes.toString(), /x-witty-api-key|\/api\/ingest\//);
@@ -99,7 +121,7 @@ test('Harness runtime keeps native metadata and redaction without sending raw TT
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const logs = traces.replace(/traces$/, 'logs');
-  process.env[key] = JSON.stringify({ endpoint:'http://127.0.0.1:' + address.port + logs, token, live:true });
+  process.env[key] = JSON.stringify({ endpoint:'http://[::ffff:7f00:1]:' + address.port + logs, token, live:true });
   const { apply } = await import(source.href);
   apply({
     on(name: string, callback: Function) { if (name === 'session/event') handler.event = callback; },

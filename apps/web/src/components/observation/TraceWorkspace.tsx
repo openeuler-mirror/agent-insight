@@ -333,7 +333,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
                 <Link href={'/observe/collaborations?' + new URLSearchParams({ traceId })}>{translate('traceDetail.callGraph')}</Link>
               </Button>
               <Button size="sm" className={actionButton} asChild>
-                <Link href={'/fault?' + new URLSearchParams({ executionId: executionId })}>
+                <Link href={'/diagnosis?' + new URLSearchParams({ executionId: executionId })}>
                   {translate('tracePage.diagnosis')}
                 </Link>
               </Button>
@@ -371,7 +371,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
                 {translate('evaluation.traceRejudgePanel.reEvaluateResult')}
               </Button>
               <Button variant="outline" size="sm" asChild>
-                <Link href={'/diagnosis-runs/new?' + new URLSearchParams({ traceId: detail.traceId })}>{translate('observation.trace-workspace.start-diagnosis')}</Link>
+                <Link href={'/diagnosis?' + new URLSearchParams({ executionId })}>{translate('observation.trace-workspace.start-diagnosis')}</Link>
               </Button>
             </div>
           </div>} />

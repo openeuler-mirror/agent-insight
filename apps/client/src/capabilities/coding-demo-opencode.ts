@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { encodeOpenCodeRun, type OpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
@@ -16,26 +17,24 @@ export async function runCodingDemoOpenCode(input: {
   const env: NodeJS.ProcessEnv = { ...process.env, PWD: cwd, ...(input.configPath && { OPENCODE_CONFIG: input.configPath, OPENCODE_DISABLE_MODELS_FETCH: '1' }) };
   delete env.DEVICE_CLIENT_TOKEN;
   env.OPENCODE_PERMISSION = JSON.stringify({
-    external_directory: 'deny', webfetch: 'deny', websearch: 'deny', task: 'deny',
-    bash: { '*': 'deny', 'node --test test/acceptance.test.js': 'allow' },
+    external_directory: 'deny', webfetch: 'deny', websearch: 'deny', task: 'deny', bash: 'deny',
   });
-  const args = ['run', '--pure', '--format', 'json', '--agent', 'build', '--dir', cwd, '--title', 'Coding Agent demo',
-    ...(input.model ? ['--model', input.model] : []), input.prompt];
+  // OpenCode v2 removed --pure/--dir: the spawn cwd (and PWD) already isolate the workspace.
+  const sessionId = 'ses_' + randomBytes(13).toString('hex');
+  const args = ['run', '--standalone', '--format', 'json', '--session', sessionId, '--agent', 'build',
+    '--title', 'Coding Agent demo', ...(input.model ? ['--model', input.model] : []), input.prompt];
   const child = run(input.binary, args, {
     cwd, env, timeout: 300_000, maxBuffer: 8 * 1024 * 1024, signal: input.signal,
   });
   child.child.stdin?.end();
   const { stdout } = await child;
-  let sessionId: string | undefined;
   const messages = new Map<string, Message>();
   const [providerID, ...model] = input.model?.split('/') ?? [];
   for (const line of stdout.split('\n')) {
     if (!line.startsWith('{')) continue;
     const event = JSON.parse(line) as Event;
     if (event.type === 'error') throw new Error('DEVICE_DEMO_OPENCODE_FAILED');
-    if (!event.sessionID || !event.part?.messageID) continue;
-    sessionId ??= event.sessionID;
-    if (event.sessionID !== sessionId) continue;
+    if (!event.sessionID || !event.part?.messageID || event.sessionID !== sessionId) continue;
     const { part } = event;
     const { messageID } = part;
     if (!messageID) continue;
@@ -48,7 +47,7 @@ export async function runCodingDemoOpenCode(input: {
     message.timeInfo = { created: message.timeInfo?.created, completed: time };
     messages.set(messageID, message);
   }
-  if (!sessionId || ![...messages.values()].some(message => message.content)) throw new Error('DEVICE_DEMO_OPENCODE_TRACE_MISSING');
+  if (![...messages.values()].some(message => message.content)) throw new Error('DEVICE_DEMO_OPENCODE_TRACE_MISSING');
   const trace = encodeOpenCodeRun({ sessionId, turnId: input.traceId, startedAt, endedAt: Date.now(), status: 'success',
     interactions: [{ role: 'user', content: input.prompt, timeInfo: { created: startedAt } }, ...messages.values()] });
   return { resourceSpans: trace.resourceSpans.map(resource => ({ ...resource,

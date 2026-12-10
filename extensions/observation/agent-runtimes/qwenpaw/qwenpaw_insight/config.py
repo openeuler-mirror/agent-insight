@@ -74,7 +74,7 @@ def connection(endpoint: Any, api_key: Any) -> tuple[str, str] | None:
         return None
     if not url.hostname or url.username is not None or url.password is not None or url.query or url.fragment:
         return None
-    if url.scheme != "https" and not (url.scheme == "http" and url.hostname in ("127.0.0.1", "::1", "localhost")):
+    if url.scheme not in ("http", "https"):
         return None
     if not url.path.endswith("/v1/traces"):
         return None

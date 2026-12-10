@@ -568,7 +568,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
   })
   if (lifecycle) lifecycle.emit = writer.enqueue
 
-  const uploaderPath = env.AGENT_INSIGHT_OPENCODE_UPLOADER || path.join(getExistingInsightDir(), "opencode-uploader.js")
+  const uploaderPath = path.join(getExistingInsightDir(), "opencode-uploader.cjs")
   const uploaderCooldownMs = asInt(env.AGENT_INSIGHT_OPENCODE_UPLOAD_COOLDOWN_MS, 15000)
   // 进行中会话的心跳上报间隔。之前只有 session.idle 会触发上报，一个长时间不 idle 的
   // 任务（典型是工具死循环）整个执行期间零上报，只能等 CLI 退出才第一次落库。

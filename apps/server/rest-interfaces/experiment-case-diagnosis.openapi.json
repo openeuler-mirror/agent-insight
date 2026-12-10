@@ -2,7 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Agent Insight 实验用例诊断 API",
-    "version": "0.1.0"
+    "version": "0.1.0",
+    "description": "实验来源适配读取已授权用例和评分，预览并固定上下文；能力校验、执行、取消与报告共用诊断任务服务。预览返回 capability，提交重新校验证据和输入指纹。"
   },
   "security": [
     {
@@ -326,6 +327,13 @@
                     },
                     "evaluationId": {
                       "type": "string"
+                    },
+                    "mediaType": {
+                      "type": "string"
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "required": [
@@ -343,11 +351,15 @@
               "interactionCount",
               "results"
             ]
+          },
+          "capability": {
+            "$ref": "./diagnosis.openapi.json#/components/schemas/DiagnosisCapability"
           }
         },
         "required": [
           "inputHash",
-          "snapshot"
+          "snapshot",
+          "capability"
         ]
       },
       "Result": {

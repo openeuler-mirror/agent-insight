@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { AgentDebugPanel } from '@/components/diagnosis/AgentDebugPanel';
+import { DiagnosisPanel } from '@/components/diagnosis/DiagnosisPanel';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { createExecutionEvidence } from '@/lib/api/execution-evidence';
@@ -13,7 +13,7 @@ import { TraceRasDetails } from './TraceRasDetails';
 
 const api = createExecutionEvidence();
 const traceApi = createTraceOperations();
-const tabs = (translate: Translate) => ({ session: translate('observation.execution-evidence.execution-session'), reliability: translate('observation.execution-evidence.reliability-events'), debug: translate('observation.execution-evidence.agent-debugging') });
+const tabs = (translate: Translate) => ({ session: translate('observation.execution-evidence.execution-session'), reliability: translate('observation.execution-evidence.reliability-events'), debug: translate('observation.execution-evidence.execution-diagnosis') });
 type EvidenceTab = keyof ReturnType<typeof tabs>;
 
 function useEvidence<T>(read: (signal: AbortSignal) => Promise<T>) {
@@ -60,9 +60,9 @@ function Session({ projectId, executionId }: { projectId: string; executionId: s
       {data.thread && <>
         <div className="flex flex-wrap gap-3 text-sm">
           {data.thread.previousExecutionId && <Link className="text-primary hover:underline"
-            href={`/fault?${new URLSearchParams({ executionId: data.thread.previousExecutionId })}`}>{translate('observation.execution-evidence.previous-execution')}</Link>}
+            href={`/diagnosis?${new URLSearchParams({ executionId: data.thread.previousExecutionId })}`}>{translate('observation.execution-evidence.previous-execution')}</Link>}
           {data.thread.nextExecutionId && <Link className="text-primary hover:underline"
-            href={`/fault?${new URLSearchParams({ executionId: data.thread.nextExecutionId })}`}>{translate('observation.execution-evidence.next-execution')}</Link>}
+            href={`/diagnosis?${new URLSearchParams({ executionId: data.thread.nextExecutionId })}`}>{translate('observation.execution-evidence.next-execution')}</Link>}
         </div>
         <Payloads title={translate('observation.execution-evidence.thread-event')} rows={data.thread.events} />
       </>}
@@ -93,8 +93,8 @@ function Reliability({ projectId, executionId }: { projectId: string; executionI
   </div>;
 }
 
-export function ExecutionEvidence({ projectId, executionId, traceId, hideAgentDebug }: {
-  projectId: string; executionId?: string; traceId?: string; hideAgentDebug?: boolean;
+export function ExecutionEvidence({ projectId, executionId, traceId, hideTraceDiagnosis }: {
+  projectId: string; executionId?: string; traceId?: string; hideTraceDiagnosis?: boolean;
 }) {
   const { t: translate } = useI18n();
   const [tab, setTab] = useState<EvidenceTab>();
@@ -113,12 +113,12 @@ export function ExecutionEvidence({ projectId, executionId, traceId, hideAgentDe
   const id = executionId ?? lookup;
   return <section className="space-y-3 rounded-md border border-border p-3">
     <div className="flex flex-wrap gap-2">
-      {Object.entries(tabs(translate)).filter(([key]) => !hideAgentDebug || key !== 'debug').map(([key, text]) => <Button key={key} size="sm" aria-pressed={key === tab}
+      {Object.entries(tabs(translate)).filter(([key]) => !hideTraceDiagnosis || key !== 'debug').map(([key, text]) => <Button key={key} size="sm" aria-pressed={key === tab}
         variant={key === tab ? 'default' : 'outline'} onClick={() => setTab(key === tab ? undefined : key as EvidenceTab)}>{text}</Button>)}
     </div>
     {tab && !id && <Feedback error={error} loading />}
     {id && tab === 'session' && <Session projectId={projectId} executionId={id} />}
     {id && tab === 'reliability' && <Reliability projectId={projectId} executionId={id} />}
-    {id && tab === 'debug' && !hideAgentDebug && <AgentDebugPanel key={id} projectId={projectId} executionId={id} traceId={traceId} />}
+    {id && tab === 'debug' && !hideTraceDiagnosis && <DiagnosisPanel key={id} projectId={projectId} executionId={id} traceId={traceId} />}
   </section>;
 }

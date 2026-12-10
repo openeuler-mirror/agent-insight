@@ -60,6 +60,8 @@ interface DeviceExecutionSocketOptions {
   readonly handlers: readonly DeviceSocketHandler[];
   readonly operations?: readonly DeviceSocketOperation[];
   readonly publishers?: readonly DeviceSocketPublisher[];
+  readonly onCapabilities?: (context: SocketContext, clientId: string,
+    capabilities: readonly { readonly type: string; readonly version: string }[]) => Promise<void>;
   readonly onError?: (failure: unknown, requestId: string) => void;
   readonly scanIntervalMs?: number;
   readonly heartbeatIntervalMs?: number;
@@ -161,6 +163,9 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
   }
 
   async function register(device: ConnectedDevice, capabilities: ReadonlyMap<DeviceSocketHandler, unknown>) {
+    const advertised = [...capabilities.keys()].map(handler => ({ type: handler.type, version: handler.version }))
+      .sort((left, right) => (left.type + '@' + left.version).localeCompare(right.type + '@' + right.version));
+    const previous = [...device.capabilities.keys()].map(handler => handler.type + '@' + handler.version).sort();
     const relevant = [...capabilities].filter(([handler, inventory]) => handler.register &&
       (!device.capabilities.has(handler) || JSON.stringify(device.capabilities.get(handler)) !== JSON.stringify(inventory)));
     if (relevant.length) {
@@ -169,6 +174,10 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
       for (const [handler, inventory] of relevant) await handler.register?.(context, device.clientId, inventory);
     }
     device.capabilities = capabilities;
+    if (options.onCapabilities && JSON.stringify(previous) !==
+      JSON.stringify(advertised.map(handler => handler.type + '@' + handler.version))) {
+      await options.onCapabilities(device.context, device.clientId, advertised);
+    }
   }
 
   async function runOperation(device: ConnectedDevice, context: SocketContext, frame: Record<string, unknown>) {
@@ -459,12 +468,6 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
   server.on('upgrade', upgrade);
   return {
     wake: forwarding.wake,
-    supports(clientId: string, capability: { readonly type: string; readonly version: string }): boolean {
-      const device = devices.get(clientId);
-      if (!device || !connected(device)) return false;
-      return [...device.capabilities.keys()].some(handler =>
-        handler.type === capability.type && handler.version === capability.version);
-    },
     async close() {
       shutdown.abort();
       server.off('upgrade', upgrade);

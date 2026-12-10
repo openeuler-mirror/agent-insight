@@ -26,7 +26,6 @@ function setup(receiptAvailable = true) {
       },
     },
     devices: { listRegistered: async () => [] },
-    supportsDemo: () => false,
     runs: { result: async () => {
       receiptReads++;
       return receiptAvailable ? { state: 'processed', traceId: 'demo-trace', acceptance: {

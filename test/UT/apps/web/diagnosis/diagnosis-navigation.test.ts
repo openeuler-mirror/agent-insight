@@ -1,44 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  diagnosisFormHref, diagnosisReportHref, faultHref, readFaultFilters, readFaultSelector, safeDiagnosisReturnTo,
-} from '../../../../../apps/web/src/lib/diagnosis-navigation';
-
-const origin = 'https://example.test';
-const trace = '0123456789abcdef0123456789abcdef';
-const filters = new URLSearchParams({ ownership: 'system', agent: '客服 / A', skill: 'check-order', platform: 'opencode',
-  anomaly: 'all', range: '3h', page: '3', pageSize: '50' });
-
-test('fault detail and list links round-trip filter and page state with the original execution selected', () => {
-  const state = readFaultFilters(filters);
-  const href = faultHref(state, { executionId: trace + ':selected' });
-  const url = new URL(href, origin);
-  assert.equal(url.pathname, '/fault');
-  assert.deepEqual(readFaultFilters(url.searchParams), state);
-  assert.deepEqual(readFaultSelector(url.searchParams), { executionId: trace + ':selected' });
-  const back = new URL(faultHref(state), origin);
-  assert.equal(readFaultSelector(back.searchParams), undefined);
-  assert.equal(back.searchParams.get('agent'), '客服 / A');
-  assert.equal(back.searchParams.get('page'), '3');
-  assert.equal(back.searchParams.get('pageSize'), '50');
+import { diagnosisWorkspaceHref, diagnosisReportHref, safeDiagnosisReturnTo, diagnosisSearchValue } from '../../../../../apps/web/src/lib/diagnosis-navigation';
+const trace='0123456789abcdef0123456789abcdef';
+test('all new diagnosis links use the current workspace and preserve their execution',()=>{
+ const href=new URL(diagnosisWorkspaceHref(trace,'/trace'),'https://example.test');
+ assert.equal(href.pathname,'/diagnosis');assert.equal(href.searchParams.get('executionId'),trace);
+ assert.equal(href.searchParams.get('returnTo'),'/trace');assert.equal(diagnosisWorkspaceHref(),'/diagnosis');
+ assert.equal(new URL(diagnosisReportHref('run-id','/diagnosis'),'https://example.test').searchParams.get('returnTo'),'/diagnosis');
 });
-
-test('new diagnosis and report carry a constrained return destination', () => {
-  const detail = faultHref(readFaultFilters(filters), { taskId: 'session & ID' });
-  const form = new URL(diagnosisFormHref(trace, detail), origin);
-  assert.equal(form.pathname, '/diagnosis-runs/new');
-  assert.equal(form.searchParams.get('traceId'), trace);
-  assert.equal(form.searchParams.get('returnTo'), detail);
-  assert.equal(new URL(diagnosisReportHref('run-id', detail), origin).searchParams.get('returnTo'), detail);
-  for (const unsafe of ['//example.com', '/\\example.com', '/%2fexample.com', '/v1/auth/idaas-oauth/callback', '/fault?runId=other']) {
-    assert.equal(safeDiagnosisReturnTo(unsafe, '/trace/' + trace), '/trace/' + trace);
-  }
-  assert.equal(safeDiagnosisReturnTo('/trace/' + trace + '?spanId=tool', '/fault'), '/trace/' + trace + '?spanId=tool');
+test('removed pages and report loops cannot become diagnosis return destinations',()=>{
+ for(const unsafe of ['/fault','/fault?executionId='+trace,'/diagnosis/runs/new','/diagnosis?runId=other','//example.com','/\\example.com','/%2fexample.com','/v1/auth/idaas-oauth/callback'])assert.equal(safeDiagnosisReturnTo(unsafe,'/diagnosis'),'/diagnosis');
+ assert.equal(safeDiagnosisReturnTo('/trace/'+trace+'?spanId=tool','/diagnosis'),'/trace/'+trace+'?spanId=tool');
+ assert.equal(safeDiagnosisReturnTo('/diagnosis?executionId='+trace,'/trace'),'/diagnosis?executionId='+trace);
 });
-
-test('malformed query values fall back to the original defaults and do not override execution links', () => {
-  const invalid = new URLSearchParams({ ownership: 'bogus', range: '365d', page: '0', pageSize: '999' });
-  assert.deepEqual(readFaultFilters(invalid), readFaultFilters(new URLSearchParams()));
-  assert.equal(faultHref(readFaultFilters(invalid)), '/fault');
-  assert.deepEqual(readFaultSelector(new URLSearchParams({ taskId: 'task', executionId: 'exec' })), { executionId: 'exec' });
+test('invalid or repeated query values cannot override a selected execution',()=>{
+ assert.equal(diagnosisSearchValue({executionId:['a','b']},'executionId'),undefined);
+ assert.equal(diagnosisSearchValue({executionId:'   '},'executionId'),undefined);
+ assert.equal(diagnosisSearchValue(new URLSearchParams({executionId:trace}),'executionId'),trace);
+});
+test('experiment reports return to their case while rejecting unrelated and unsafe destinations',()=>{
+ assert.equal(safeDiagnosisReturnTo('/experiments/benchmark-1','/diagnosis'),'/experiments/benchmark-1');
+ const destination='/experiments/experiment-1/cases/'+trace;
+ const href=new URL(diagnosisReportHref('run-id',destination),'https://example.test');
+ assert.equal(safeDiagnosisReturnTo(href.searchParams.get('returnTo')??undefined,'/diagnosis'),destination);
+ for(const unsafe of ['/experiments','/experiments/exp/cases','/experiments/exp/cases/%2fexample.com',
+   '/experiments/exp/cases/..','https://example.com/experiments/exp/cases/case'])
+  assert.equal(safeDiagnosisReturnTo(unsafe,'/diagnosis'),'/diagnosis');
 });

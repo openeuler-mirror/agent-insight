@@ -321,6 +321,7 @@ export async function createCoreSuite(t) {
         PLATFORM_INSTALL_ARTIFACT_DIRECTORY: release, PLATFORM_MODEL_ALLOWED_ORIGINS: model.origin,
         PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
         EVALUATION_OPENCODE_BINARY: binary, EVALUATION_OPENCODE_CONFIG: configPath, EVALUATION_OPENCODE_MODEL: 'fixture/' + fixtureModel,
+        ...(id === '004' && { EVALUATION_BENCHMARK_MOCK: '1' }),
         ...(faultDistribution && { PLATFORM_FAULT_DISTRIBUTION_DIRECTORY: faultDistribution }),
       };
       const migration = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], projectRoot, env,

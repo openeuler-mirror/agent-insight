@@ -110,8 +110,10 @@ test('the compatibility relay sends Claude context as scoped OTLP and requires e
   assert.equal(received.length, 2);
 });
 
-test('relay rejects an insecure remote destination and path-bearing origins', () => {
-  for (const origin of ['http://example.test', 'https://example.test/arbitrary', 'https://unexpected@example.test']) {
+test('relay accepts a remote HTTP origin while rejecting invalid relay destinations', () => {
+  const config = { projectId: 'test-project', projectToken, sourceToken };
+  assert.doesNotThrow(() => createCollectorRelay({ ...config, origin: 'http://192.0.2.40:3000' }));
+  for (const origin of ['ftp://example.test', 'https://example.test/arbitrary', 'https://unexpected@example.test']) {
     assert.throws(() => createCollectorRelay({ origin, projectId: 'test-project', projectToken, sourceToken }),
       /COLLECTOR_RELAY_CONFIGURATION_INVALID/);
   }

@@ -121,6 +121,8 @@ test('the default SQLite plan creates the Coding Demo session table', async t =>
       { name?: string } | undefined;
     assert.equal(table?.name, 'coding_demo_sessions');
     assert.equal(index?.name, 'coding_demo_current_session');
+    const columns = db.prepare("PRAGMA table_info(platform_registered_devices)").all() as { name?: string }[];
+    assert.ok(columns.some(column => column.name === 'command_capabilities_json'));
   } finally {
     db.close();
   }

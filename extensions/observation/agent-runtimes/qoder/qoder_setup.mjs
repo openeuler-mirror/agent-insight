@@ -15,7 +15,7 @@
  */
 
 import crypto from "node:crypto"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -203,9 +203,9 @@ function pauseSync(milliseconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 }
 
-function stopUploader(spoolDir) {
+function stopUploader(spoolDir, { isOwned = () => true, locks = ["uploader.lock", "upload-run.lock"] } = {}) {
   const pids = new Set()
-  for (const name of ["uploader.lock", "upload-run.lock"]) {
+  for (const name of locks) {
     try {
       const lock = JSON.parse(fs.readFileSync(path.join(spoolDir, name), "utf8"))
       const pid = Number(lock.pid)
@@ -213,21 +213,22 @@ function stopUploader(spoolDir) {
     } catch {}
   }
   for (const pid of pids) {
+    if (!isOwned(pid)) { pids.delete(pid); continue }
     try { process.kill(pid, "SIGTERM") } catch {}
   }
   return [...pids]
 }
 
-function waitForUploaderExit(pids, graceMs = 2_000) {
+function waitForUploaderExit(pids, isOwned = processIsAlive, graceMs = 2_000) {
   const unique = [...new Set(pids)].filter((pid) => pid !== process.pid)
   const deadline = Date.now() + graceMs
-  while (unique.some(processIsAlive) && Date.now() < deadline) pauseSync(25)
-  for (const pid of unique.filter(processIsAlive)) {
+  while (unique.some(isOwned) && Date.now() < deadline) pauseSync(25)
+  for (const pid of unique.filter(isOwned)) {
     try { process.kill(pid, "SIGKILL") } catch {}
   }
   const forcedDeadline = Date.now() + 500
-  while (unique.some(processIsAlive) && Date.now() < forcedDeadline) pauseSync(25)
-  return unique.filter((pid) => !processIsAlive(pid))
+  while (unique.some(isOwned) && Date.now() < forcedDeadline) pauseSync(25)
+  return unique.filter((pid) => !isOwned(pid))
 }
 
 function normalizeProduct(value) {
@@ -268,7 +269,7 @@ function productSpoolDir(insightDir, accountHash, product) {
   return path.join(insightDir, "otel_data", "qoder", product, accountHash)
 }
 
-function stopQoderUploaders(insightDir, product) {
+function stopQoderUploaders(insightDir, product, options) {
   const pids = []
   const roots = [
     path.join(insightDir, "otel_data", "qoder", product),
@@ -277,12 +278,24 @@ function stopQoderUploaders(insightDir, product) {
   for (const root of roots) {
     try {
       for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-        if (entry.isDirectory()) pids.push(...stopUploader(path.join(root, entry.name)))
+        if (entry.isDirectory()) pids.push(...stopUploader(path.join(root, entry.name), options))
       }
     } catch {}
   }
-  waitForUploaderExit(pids)
+  const stopped = waitForUploaderExit(pids, options?.isOwned)
+  if (options?.isOwned && stopped.length !== new Set(pids).size) throw new Error("Could not stop the previous Qoder CLI uploader.")
   return [...new Set(pids)]
+}
+
+function retireCliWatchers(insightDir, uploaderPath) {
+  stopQoderUploaders(insightDir, "cli", {
+    locks: ["uploader.lock"],
+    isOwned(pid) {
+      const processInfo = spawnSync("ps", ["-ww", "-p", String(pid), "-o", "uid=", "-o", "args="], { encoding: "utf8", timeout: 1_000 })
+      const command = processInfo.stdout?.trim().match(/^(\d+)\s+(.+)$/)
+      return processInfo.status === 0 && Number(command?.[1]) === process.getuid() && command[2].endsWith(` ${uploaderPath} --watch`)
+    },
+  })
 }
 
 function startUploader(uploaderPath, spoolDir, host, apiKey, insightDir, product) {
@@ -332,6 +345,7 @@ export function installQoderCollector(options = {}) {
     collectorPath,
     productHint: product === "desktop" && options.distribution === "global" ? product : undefined,
   })
+  if (isolatedCapture && process.platform !== "win32") retireCliWatchers(insightDir, uploaderPath)
   fs.mkdirSync(spoolDir, { recursive: true, mode: 0o700 })
   fs.copyFileSync(path.join(sourceDir, "qoder_trace_collector.mjs"), collectorPath)
   fs.copyFileSync(path.join(sourceDir, "qoder_uploader_client.mjs"), uploaderPath)

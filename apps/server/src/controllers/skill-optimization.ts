@@ -355,7 +355,7 @@ export function createSkillOptimizationController(service: SkillCatalogService |
       } },
       { method: 'POST', path: exact('/skill-opt/sessions'), async handle(context, _, req) {
         const body = await read(req);
-        return [201, { session: await optimization.openSession(context, skillName(body.skillName), positive(body.baseVersion, 'baseVersion')) }];
+        return [201, { session: await optimization.openSession(context, skillName(body.skillName), positive(body.baseVersion, 'baseVersion'), req.headers['idempotency-key'] === undefined ? undefined : operationKey(req)) }];
       } },
       { method: 'PATCH', path: exact(session), async handle(context, [id], req) {
         return [200, { session: await optimization.renameSession(context, id, text((await read(req)).title, 'title', 120)) }];

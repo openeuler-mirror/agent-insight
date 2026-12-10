@@ -17,40 +17,56 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
+from importlib import import_module
+from importlib.util import module_from_spec, spec_from_file_location
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 _PLUGIN_DIR = Path(__file__).resolve().parent
-if str(_PLUGIN_DIR) not in sys.path:
-    sys.path.insert(0, str(_PLUGIN_DIR))
+_PACKAGE_DIR = _PLUGIN_DIR / "qwenpaw_insight"
+_PACKAGE_NAME = "_agent_insight_qwenpaw_" + hashlib.sha256(str(_PLUGIN_DIR).encode()).hexdigest()[:16]
 
-from qwenpaw_insight import patches
-from qwenpaw_insight.collector import Collector
-from qwenpaw_insight.config import ensure_spool_dir, load_config
-from qwenpaw_insight.hooks import AgentInsightCleanupHook, AgentInsightRootHook
-from qwenpaw_insight.middleware import AgentInsightToolMiddleware
+if _PACKAGE_NAME not in sys.modules:
+    # Earlier installers also installed qwenpaw_insight in site-packages.
+    spec = spec_from_file_location(_PACKAGE_NAME, _PACKAGE_DIR / "__init__.py",
+                                   submodule_search_locations=[str(_PACKAGE_DIR)])
+    if spec is None or spec.loader is None:
+        raise ImportError("The Agent Insight QwenPaw collector bundle is missing.")
+    package = module_from_spec(spec)
+    sys.modules[_PACKAGE_NAME] = package
+    try:
+        spec.loader.exec_module(package)
+    except Exception:
+        for name in list(sys.modules):
+            if name == _PACKAGE_NAME or name.startswith(_PACKAGE_NAME + "."):
+                del sys.modules[name]
+        raise
 
-_collector: Collector | None = None
+runtime = sys.modules[_PACKAGE_NAME]
+hooks = import_module(_PACKAGE_NAME + ".hooks")
+middleware = import_module(_PACKAGE_NAME + ".middleware")
+_collector: runtime.Collector | None = None
 
 
 def register(api: Any) -> None:
     """QwenPaw plugin protocol: called by the plugin loader with a PluginApi."""
 
     global _collector
-    config = load_config(getattr(api, "config", None) or {})
+    config = runtime.load_config(getattr(api, "config", None) or {})
     if not config.enabled:
         return
 
-    ensure_spool_dir(config)
-    _collector = Collector(config)
+    runtime.ensure_spool_dir(config)
+    _collector = runtime.Collector(config)
 
     api.register_startup_hook("qwenpaw_start", _collector.start, priority=10)
-    api.register_runtime_hook(AgentInsightRootHook(_collector))
-    api.register_runtime_hook(AgentInsightCleanupHook(_collector))
+    api.register_runtime_hook(hooks.AgentInsightRootHook(_collector))
+    api.register_runtime_hook(hooks.AgentInsightCleanupHook(_collector))
     api.register_middleware(
-        lambda ctx, agent_config: AgentInsightToolMiddleware(_collector),
+        lambda ctx, agent_config: middleware.AgentInsightToolMiddleware(_collector),
         priority=90,
     )
     api.register_shutdown_hook("qwenpaw_flush", _collector.flush, priority=90)
@@ -59,7 +75,7 @@ def register(api: Any) -> None:
         _uninstall,
         priority=10,
     )
-    patches.install_all(_collector)
+    runtime.patches.install_all(_collector)
     # AC21: process-exit flush even when QwenPaw's own shutdown hook is missed.
     atexit.register(_collector.flush)
 
@@ -67,7 +83,7 @@ def register(api: Any) -> None:
 def _uninstall(plugin_id: str | None = None, delete_files: bool = False) -> None:
     global _collector
     config = _collector.config if _collector is not None else None
-    patches.uninstall_all()
+    runtime.patches.uninstall_all()
     if _collector is not None:
         _collector.close()
         _collector = None
@@ -82,7 +98,7 @@ def _uninstall(plugin_id: str | None = None, delete_files: bool = False) -> None
             pass
 
 
-def get_collector() -> Collector | None:
+def get_collector() -> runtime.Collector | None:
     return _collector
 
 

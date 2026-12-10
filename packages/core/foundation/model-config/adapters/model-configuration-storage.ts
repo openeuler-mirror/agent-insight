@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import type { CallContext } from '../../common/context/call-context';
 import { ApplicationError } from '../../common/errors/runtime';
 import { createCredentialCipher } from '../../settings/credential-cipher';
@@ -71,19 +71,31 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       activeConfigId: state.active, searchProvider: state.searchProvider, searchCredentialConfigured: Boolean(state.searchKey),
     };
   }
-  async function configured(context: CallContext, configId: string) {
-    const model = requireModel(await state.read(context), configId);
+  const revision = ({id,provider,model,protocol,baseUrl,key,headerValues}: SavedModel) =>
+    createHash('sha256').update(JSON.stringify({id,provider,model,protocol,baseUrl,key,headerValues})).digest('hex');
+  function revealModel(context: CallContext, model: SavedModel) {
     return {
       ...model, apiKey: cipher.reveal<string>(context, model.id + '/api-key', model.key),
       headers: cipher.reveal<Record<string, string>>(context, model.id + '/headers', model.headerValues),
     };
   }
+  async function configured(context: CallContext, configId: string) { return revealModel(context, requireModel(await state.read(context), configId)); }
   return {
-    async forwardRequest(context, configId, path, input, onComplete) {
-      return probe.forward(await configured(context, configId), path, input, context.signal, onComplete);
+    async bindModel(context, configId) {
+      const current = await state.read(context);
+      const model = requireModel(current, configId ?? current.active ?? '');
+      return { configId: model.id, revision: revision(model) };
     },
-    async completeText(context, configId, prompt) {
-      return probe.complete(await configured(context, configId), prompt, context.signal);
+    async completeBoundText(context, binding, prompt, options) {
+      const model = requireModel(await state.read(context), binding.configId);
+      if (revision(model) !== binding.revision) throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
+      return probe.complete(revealModel(context, model), prompt, context.signal, options);
+    },
+    async forwardRequest(context, configId, path, input, onComplete, forwardOptions) {
+      return probe.forward(await configured(context, configId), path, input, context.signal, onComplete, forwardOptions);
+    },
+    async completeText(context, configId, prompt, options) {
+      return probe.complete(await configured(context, configId), prompt, context.signal, options);
     },
     async search(context, query) {
       const config = await state.read(context);

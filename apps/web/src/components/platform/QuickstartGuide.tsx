@@ -41,7 +41,7 @@ const getStages = (text: Translate) => ([
   { id: 'diagnose', icon: ScanSearch, label: text('diagnose.label'), hint: text('diagnose.hint'),
     description: text('diagnose.description'), advice: text('diagnose.advice'),
     capabilities: [
-      { name: text('diagnose.fault.name'), description: text('diagnose.fault.description'), href: '/fault', icon: ScanSearch },
+      { name: text('diagnose.fault.name'), description: text('diagnose.fault.description'), href: '/diagnosis', icon: ScanSearch },
     ],
   },
   { id: 'optimize', icon: Sparkles, label: text('optimize.label'), hint: text('optimize.hint'),

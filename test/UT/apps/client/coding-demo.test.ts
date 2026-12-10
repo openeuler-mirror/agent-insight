@@ -3,7 +3,8 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createCodingDemoHandler } from '../../../../apps/client/src/handlers/coding-demo';
+import { CodingDemoSandboxUnavailable, codingDemoAcceptanceArgs,
+  createCodingDemoHandler } from '../../../../apps/client/src/handlers/coding-demo';
 import { codingDemoCapability, codingDemoFiles } from '../../../../packages/core/foundation/device-protocol/coding-demo';
 
 test('Coding Demo runs the real baseline harness and rejects unexpected workspace paths', async () => {
@@ -26,17 +27,38 @@ test('Coding Demo runs the real baseline harness and rejects unexpected workspac
   assert.equal(invalid.outcome, 'failed');
 });
 
-test('the OpenCode process receives the isolated directory and EOF on stdin', { skip: process.platform === 'win32' }, async () => {
+test('acceptance sandbox supports Node 22.13 and refuses to run without isolation', () => {
+  const flags = new Set(['--permission', '--allow-fs-read', '--allow-fs-write', '--test-isolation']);
+  assert.deepEqual(codingDemoAcceptanceArgs('/tmp/verify', flags), [
+    '--permission', '--allow-fs-read=/tmp/verify', '--allow-fs-write=/tmp/verify',
+    '--test', '--test-isolation=none', 'test/acceptance.test.js',
+  ]);
+  const node22 = new Set(['--permission', '--allow-fs-read', '--allow-fs-write', '--experimental-test-isolation']);
+  assert.deepEqual(codingDemoAcceptanceArgs('/tmp/verify', node22), [
+    '--permission', '--allow-fs-read=/tmp/verify', '--allow-fs-write=/tmp/verify',
+    '--test', '--experimental-test-isolation=none', 'test/acceptance.test.js',
+  ]);
+  assert.throws(() => codingDemoAcceptanceArgs('/tmp/verify',
+    new Set(['--permission', '--allow-fs-read', '--allow-fs-write'])), CodingDemoSandboxUnavailable);
+  assert.throws(() => codingDemoAcceptanceArgs('/tmp/verify',
+    new Set(['--allow-fs-read', '--allow-fs-write', '--test-isolation'])), CodingDemoSandboxUnavailable);
+});
+
+test('the OpenCode v2 process receives the isolated directory, no legacy flags, and EOF on stdin',
+  { skip: process.platform === 'win32' }, async () => {
   const { runCodingDemoOpenCode } = await import('../../../../apps/client/src/capabilities/coding-demo-opencode');
   const { writeFile } = await import('node:fs/promises');
   const root = await mkdtemp(join(tmpdir(), 'opencode-command-'));
   const binary = join(root, 'opencode');
   await writeFile(binary, `#!${process.execPath}
   const args = process.argv.slice(2);
-  if (args[args.indexOf('--dir') + 1] !== process.cwd() || process.env.PWD !== process.cwd()) process.exit(2);
+  if (args.includes('--pure') || args.includes('--dir') || process.env.PWD !== process.cwd()) process.exit(2);
+  if (!args.includes('--standalone') || !args.includes('--session')) process.exit(4);
+  if (JSON.parse(process.env.OPENCODE_PERMISSION).bash !== 'deny') process.exit(3);
+  const session = args[args.indexOf('--session') + 1];
   process.stdin.resume();
   process.stdin.on('end', () => {
-    console.log(JSON.stringify({type:'text',sessionID:'demo-session',timestamp: Date.now(),part:{type:'text',messageID:'demo-message',text:'Repaired'}}));
+    console.log(JSON.stringify({type:'text',sessionID:session,timestamp: Date.now(),part:{type:'text',messageID:'demo-message',text:'Repaired'}}));
   });
   `, { mode: 0o700 });
   const result = await runCodingDemoOpenCode({ binary, cwd: root, prompt: 'repair', traceId: '3'.repeat(32), signal: AbortSignal.timeout(5000) });

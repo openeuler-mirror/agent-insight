@@ -20,14 +20,14 @@ import { useState, type ReactNode } from 'react';
 import { ExpandableText } from '@/components/text/ExpandableText';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { DebugProgressEvent, DebugProgressRef, DebugStatus } from '@/lib/api/agent-debug';
+import type { DebugProgressEvent, DebugProgressRef, DebugStatus } from '@/lib/api/execution-diagnosis';
 
 export const diagnosisStatusKeys = {
-  pending: 'diagnosis.agent-debug-panel.accepted',
-  running: 'diagnosis.agent-debug-panel.running',
-  done: 'diagnosis.agent-debug-panel.completed',
-  failed: 'diagnosis.agent-debug-panel.failed',
-  skipped: 'diagnosis.agent-debug-panel.skipped',
+  pending: 'diagnosis.execution-diagnosis-panel.accepted',
+  running: 'diagnosis.execution-diagnosis-panel.running',
+  done: 'diagnosis.execution-diagnosis-panel.completed',
+  failed: 'diagnosis.execution-diagnosis-panel.failed',
+  skipped: 'diagnosis.execution-diagnosis-panel.skipped',
 } as const satisfies Record<DebugStatus, string>;
 
 const eventSources: Record<string, string> = {
