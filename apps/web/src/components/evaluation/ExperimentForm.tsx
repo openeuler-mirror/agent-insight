@@ -869,7 +869,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       : selectedRefs.length ? selectedRefs.map(ref => evaluationPublicText(ref.key)).join(' · ') : '—',
   ];
   const displayedEvaluators = isBenchmark
-    ? benchmarkExperiment.supportsAdditional && !reliabilityMode ? benchmarkExperiment.evaluatorOptions : []
+    ? (benchmarkExperiment.supportsAdditional || reliabilityMode) ? benchmarkExperiment.evaluatorOptions : []
     : step4Evaluators;
   return <form onSubmit={submit} noValidate>
     <ExperimentStepper currentStep={step} availableThrough={isBenchmark ? Math.min(visited, step) : visited}

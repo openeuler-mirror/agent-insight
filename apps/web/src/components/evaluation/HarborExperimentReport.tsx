@@ -16,7 +16,7 @@ import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import { stateNames } from './BenchmarkResultView';
 import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText, truncate } from './ExperimentReportPresentation';
-import { ReliabilityEvidenceBadge, ReliabilityPanel } from './ReliabilityPanel';
+import { ReliabilityPanel } from './ReliabilityPanel';
 import { useEvaluationMutation } from './useEvaluationMutation';
 
 const api = createBenchmarkClient();
@@ -122,6 +122,26 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
   </>;
 }
 
+function ReliabilityCaseResult({ item }: { item: BenchmarkCaseResult }) {
+  const { t } = useI18n();
+  const metrics = item.nativeMetrics;
+  const reward = metrics && typeof metrics === 'object' && !Array.isArray(metrics)
+    ? (metrics as Record<string, unknown>).reward
+    : undefined;
+  if (item.runStatus !== 'evaluated' || item.evaluation?.status !== 'completed' ||
+      typeof reward !== 'number' || !Number.isFinite(reward)) {
+    return null;
+  }
+  const correct = reward === 1;
+  const label = t(correct ? 'evaluation.reliability.resultPass' : 'evaluation.reliability.resultFail');
+  return (
+    <span role="img" aria-label={label} title={label}
+      style={{ fontSize: 16, fontWeight: 700, color: correct ? 'var(--success)' : 'var(--error)' }}>
+      {correct ? '√' : '×'}
+    </span>
+  );
+}
+
 export function HarborExperimentReport({ projectId, id, revision, results, evaluatorKey, initialCasePage, summary, onChanged }: {
   projectId: string; id: string; revision: number; results: ExperimentResult[]; evaluatorKey: string;
   initialCasePage?: ExperimentCasePage; summary: (datasetName?: string) => ReactNode; onChanged: () => void;
@@ -206,18 +226,16 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
         {t('evaluation.experimentAnalytics.focusCaseUnavailable')}
       </p>}
       {currentPage?.cases.length ? <div className="overflow-x-auto">
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: isReliability ? 1160 : 960 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 960 }}>
           <thead><tr>
             <th scope="col" style={{ ...head, width: 240 }}>{t('evaluation.harborReport.taskIdentifier')}</th>
-            {isReliability && <>
-              <th scope="col" style={{ ...head, width: 150 }}>{t('evaluation.reliability.conditionColumn')}</th>
-              <th scope="col" style={{ ...head, width: 76 }}>{t('evaluation.reliability.repeatColumn')}</th>
-            </>}
+            {isReliability && <th scope="col" style={{ ...head, width: 150 }}>{t('evaluation.reliability.perturbationColumn')}</th>}
             <th scope="col" style={head}>{t('evaluation.harborReport.taskInstruction')}</th>
             <th scope="col" style={{ ...head, width: 220 }}>{t('evaluation.experimentAnalytics.progress')}</th>
-            {isReliability && <th scope="col" style={{ ...head, width: 160 }}>{t('evaluation.reliability.evidenceColumn')}</th>}
-            {(['overallScore', 'resultScore', 'trajectoryScore'] as const).map(key =>
-              <th key={key} scope="col" style={{ ...head, width: 72 }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
+            {isReliability
+              ? <th scope="col" style={{ ...head, width: 72, textAlign: 'center' }}>{t('evaluation.reliability.resultColumn')}</th>
+              : (['overallScore', 'resultScore', 'trajectoryScore'] as const).map(key =>
+                <th key={key} scope="col" style={{ ...head, width: 72 }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
             <th scope="col" style={{ ...head, ...pinned, zIndex: 2, textAlign: 'center' }}>{t('evaluation.experimentAnalytics.actions')}</th>
           </tr></thead>
           <tbody>{currentPage.cases.map(item => {
@@ -228,7 +246,7 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
               scrollMarginBlock: 80, background: item.caseId === highlighted ? 'var(--background-secondary)' : undefined,
             }}>
               <td style={cell} className="wrap-anywhere font-mono">{item.externalCaseId ?? item.caseId}</td>
-              {isReliability && <>
+              {isReliability && (
                 <td style={cell} title={rel ? `${rel.condition}${rel.class ? ` · ${rel.class}` : ''}` : undefined}>
                   {rel ? <>
                     <span>{reliabilityConditionLabel(rel.condition, rel.repeat, t)}</span>
@@ -239,18 +257,16 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
                     )}
                   </> : '—'}
                 </td>
-                <td style={cell} className="tabular-nums">{rel ? rel.repeat : '—'}</td>
-              </>}
+              )}
               <td style={{ ...cell, maxWidth: 320 }} title={item.instruction}>{item.instruction ? truncate(item.instruction, 100) : '—'}</td>
               <td style={cell}><HarborExecutionProgress item={item} /></td>
-              {isReliability && (
-                <td style={cell}>
-                  {rel ? <ReliabilityEvidenceBadge condition={rel.condition} evidence={rel.evidence} /> : '—'}
-                </td>
-              )}
-              <td style={{ ...cell, fontWeight: 700 }}>{scoreText(scores.overall, localeTag)}</td>
-              <td style={cell}>{scoreText(scores.result, localeTag)}</td>
-              <td style={cell}>{scoreText(scores.trajectory, localeTag)}</td>
+              {isReliability ? (
+                <td style={{ ...cell, textAlign: 'center' }}><ReliabilityCaseResult item={item} /></td>
+              ) : <>
+                <td style={{ ...cell, fontWeight: 700 }}>{scoreText(scores.overall, localeTag)}</td>
+                <td style={cell}>{scoreText(scores.result, localeTag)}</td>
+                <td style={cell}>{scoreText(scores.trajectory, localeTag)}</td>
+              </>}
               <td style={{ ...cell, ...pinned }}>
                 <div className="flex items-center justify-center gap-1.5">
                   <CaseDetailsLink id={id} caseId={item.caseId} casePage={casePage}

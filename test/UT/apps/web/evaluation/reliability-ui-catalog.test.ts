@@ -101,7 +101,17 @@ test('web UI components preserve timeoutSeconds upper bound 3600 and reliability
   const report = readWeb('components/evaluation/HarborExperimentReport.tsx');
   assert.match(report, /<ReliabilityPanel summary=\{report\.reliability\} \/>/);
   assert.match(report, /item\.canDelete !== false/);
-  assert.match(report, /<ReliabilityEvidenceBadge/);
+  assert.match(report, /<ReliabilityCaseResult item=\{item\} \/>/);
+
+  const panel = readWeb('components/evaluation/ReliabilityPanel.tsx');
+  assert.doesNotMatch(panel, /ConditionTable/);
+
+  const picker = readWeb('components/evaluation/ReliabilityClassPicker.tsx');
+  assert.match(picker, /beforePerturbation/);
+  assert.match(picker, /afterPerturbation/);
+
+  const workspace = readWeb('components/evaluation/ExperimentWorkspace.tsx');
+  assert.match(workspace, /!isReliabilityExperiment/);
 
   const caseDetail = readWeb('components/evaluation/HarborExperimentCaseDetail.tsx');
   assert.match(caseDetail, /<ReliabilityEvidenceCard reliability=\{item\.reliability\} \/>/);

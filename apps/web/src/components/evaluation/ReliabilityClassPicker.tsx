@@ -15,42 +15,32 @@ import {
 
 const unescapeNewlines = (text: string) => text.replace(/\\n/g, '\n');
 
-function SubtypeExample({ name, hook }: { name: string; hook?: string }) {
+function SubtypeExample({ name }: { name: string }) {
   const { t } = useI18n();
   const example = RELIABILITY_SUBTYPE_EXAMPLES[name];
   if (!example) return null;
-  const effectiveHook = hook ?? example.hook;
   const textClass = 'block whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[11px] leading-snug line-clamp-3';
   const captionClass = 'block text-[10.5px] font-medium text-foreground-muted';
   const label = reliabilityConditionLabel(name, undefined, t);
+  const beforeText = example.before !== undefined
+    ? unescapeNewlines(example.before)
+    : t('evaluation.reliability.normalToolCallExample');
   const afterText = example.emptyOutput ? t('evaluation.reliability.emptyOutput') : unescapeNewlines(example.after);
   const amberStyle: React.CSSProperties = {
     borderLeft: '2px solid color-mix(in srgb, var(--warning) 45%, var(--border))',
     background: 'color-mix(in srgb, var(--warning) 5%, var(--background))',
   };
 
-  if (effectiveHook === 'tool.before' || example.before === undefined) {
-    return (
-      <span className="mt-2 block" aria-label={t('evaluation.reliability.subtypeExampleAria', { name: label })}>
-        <span className="block rounded-md border border-border px-2.5 py-1.5" style={amberStyle}>
-          <span className={captionClass}>{t('evaluation.reliability.toolNotExecutedAgentSaw')}</span>
-          <span className={textClass} title={afterText}>{afterText}</span>
-        </span>
-      </span>
-    );
-  }
-
-  const beforeText = unescapeNewlines(example.before);
   return (
     <span className="mt-2 block" aria-label={t('evaluation.reliability.subtypeExampleAria', { name: label })}>
       <span className="block rounded-md border border-border bg-background-secondary px-2.5 py-1.5"
         style={{ borderLeft: '2px solid var(--border-dark)' }}>
-        <span className={captionClass}>{t('evaluation.reliability.toolReturned')}</span>
+        <span className={captionClass}>{t('evaluation.reliability.beforePerturbation')}</span>
         <span className={textClass} title={beforeText}>{beforeText}</span>
       </span>
       <span aria-hidden="true" className="block py-0.5 text-center text-[11px] leading-none text-foreground-muted">↓</span>
       <span className="block rounded-md border border-border px-2.5 py-1.5" style={amberStyle}>
-        <span className={captionClass}>{t('evaluation.reliability.agentSaw')}</span>
+        <span className={captionClass}>{t('evaluation.reliability.afterPerturbation')}</span>
         <span className={textClass} title={afterText}>{afterText}</span>
       </span>
     </span>
@@ -185,7 +175,7 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
                           {subDescription && (
                             <span className="mt-0.5 block leading-relaxed text-foreground-muted">{subDescription}</span>
                           )}
-                          <SubtypeExample name={name} hook={condition?.hook} />
+                          <SubtypeExample name={name} />
                         </span>
                       </label>
                     );

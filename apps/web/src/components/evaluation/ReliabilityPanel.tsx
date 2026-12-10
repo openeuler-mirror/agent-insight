@@ -6,10 +6,8 @@ import { CircleHelp } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import type {
-  ReliabilityConditionSummary,
   ReliabilityDimensionSummary,
   ReliabilityEvidence,
-  ReliabilityExclusionReason,
   ReliabilityMetricSummary,
   ReliabilityMetricValue,
   ReliabilitySummary,
@@ -17,7 +15,6 @@ import type {
 import {
   RELIABILITY_CLASS_KEYS,
   RELIABILITY_CONSISTENCY_FORMULA,
-  RELIABILITY_EXCLUSION_ORDER,
   RELIABILITY_ROBUSTNESS_FORMULA,
   reliabilityClassDescription,
   reliabilityClassLabel,
@@ -408,88 +405,9 @@ function MetricTable({ dimension, summary }: { dimension: ReliabilityDimensionSu
   );
 }
 
-function AnsweredCount({ correct, total }: { correct: number; total: number }) {
-  const { t } = useI18n();
-  if (total === 0) return <span style={muted}>—</span>;
-  if (total === 1) {
-    return correct
-      ? <span style={{ color: 'var(--success)' }}>{t('evaluation.reliability.answeredCorrectSingle')}</span>
-      : <span style={{ color: 'var(--error)' }}>{t('evaluation.reliability.answeredIncorrectSingle')}</span>;
-  }
-  return <span>{t('evaluation.reliability.answeredCorrectMultiple', { correct, total })}</span>;
-}
-
-function ConditionRow({ row }: { row: ReliabilityConditionSummary }) {
-  const { t, locale } = useI18n();
-  const reasons = RELIABILITY_EXCLUSION_ORDER.filter(key => row.excluded[key] > 0);
-  const separator = t('evaluation.shared.listSeparator');
-  const impactText = row.ratio !== null
-    ? (row.ratio >= 1
-      ? t('evaluation.reliability.impact.none')
-      : row.ratio <= 0
-        ? t('evaluation.reliability.impact.failed')
-        : t('evaluation.reliability.impact.partial', { ratio: pct(row.ratio) }))
-    : row.counted === 0
-      ? (reasons.length === 1 && reasons[0] === 'pending'
-        ? reliabilityExclusionLabel('pending', t)
-        : t('evaluation.reliability.abnormalRunReason', {
-          reasons: reasons
-            .filter(key => key !== 'pending')
-            .map(key => reliabilityExclusionLabel(key, t))
-            .join(separator) || t('evaluation.reliability.noResults'),
-        }))
-      : translateServerReliabilityReason(row.reason, locale, t);
-
-  return (
-    <tr title={`${row.name}${row.class ? ' · ' + reliabilityClassLabel(row.class, t) : ''}`}>
-      <td style={cell}>
-        {reliabilityConditionLabel(row.name, undefined, t)}
-        {row.class && <span style={{ display: 'block', fontSize: 11, ...muted }}>{reliabilityClassLabel(row.class, t)}</span>}
-      </td>
-      <td style={cell}><AnsweredCount correct={row.countedCorrect} total={row.counted} /></td>
-      <td style={{ ...cell, ...secondary }}>{impactText}</td>
-    </tr>
-  );
-}
-
-function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
-  const { t } = useI18n();
-  const baselineRuns = summary.accuracy.baselineRuns ?? [];
-  const baselineCorrect = baselineRuns.reduce((sum, run) => sum + run.correct, 0);
-  const baselineTotal = baselineRuns.reduce((sum, run) => sum + run.total, 0);
-  if (!summary.conditions.length) return null;
-
-  return (
-    <div className="space-y-2 border-t border-border pt-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-xs font-semibold text-foreground-secondary">{t('evaluation.reliability.perSubtypeResults')}</h4>
-        {baselineTotal > 0 && (
-          <span className="text-xs text-foreground-muted">
-            {t('evaluation.reliability.baselineSummary', { correct: baselineCorrect, total: baselineTotal })}
-          </span>
-        )}
-      </div>
-      <div className="overflow-x-auto">
-        <table aria-label={t('evaluation.reliability.conditionTableAria')} style={table}>
-          <thead>
-            <tr>
-              <th style={nameHead}>{t('evaluation.reliability.subtypeColumn')}</th>
-              <th style={scoreHead}>{t('evaluation.reliability.perturbedResultColumn')}</th>
-              <th style={head}>{t('evaluation.reliability.baselineComparisonColumn')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
 /**
  * Harbor reliability evaluation summary panel with segmented dimension bar,
- * consistency metrics, and robustness class + per-subtype comparison tables.
+ * consistency metrics, and robustness class summary table.
  */
 export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary: ReliabilitySummary; initialView?: string }) {
   const { t, locale } = useI18n();
@@ -620,7 +538,6 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
               <div className="overflow-x-auto">
                 <MetricTable dimension={dimension} summary={summary} />
               </div>
-              {dimension.key === 'robustness' && <ConditionTable summary={summary} />}
             </>
           )))}
         </div>

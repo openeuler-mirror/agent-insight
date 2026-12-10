@@ -41,6 +41,8 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
   const formatScore = (value?: number | null) => value?.toLocaleString(localeTag, { maximumFractionDigits: 2 });
   const score = formatScore(adjustment?.humanScore ?? item.score);
   const archive = harborVerifierArchive(item);
+  const reliabilityArtifacts = item.evidenceArtifacts.filter(artifact =>
+    (artifact.kind === 'reliability' || artifact.kind === 'agent') && artifact.artifactId !== archive?.artifactId);
 
   return <div className="overflow-hidden rounded-[9px] border border-border">
         <div className="flex flex-wrap items-center gap-[7px] border-b border-border px-[13px] py-[11px]">
@@ -66,8 +68,17 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
           {typeof adjustment?.humanScore === 'number' && <p className="text-xs text-foreground-muted">
             {t('evaluation.caseStyle.adjustedFrom', { score: formatScore(item.score) ?? '—' })}
           </p>}
-          {archive && <ul><BenchmarkArtifactItem projectId={projectId} artifact={archive}
-            evaluationId={item.evaluation?.evaluationId} downloadOnly={t('evaluation.harborReport.downloadEvidence')} /></ul>}
+          {item.reliability && <ReliabilityEvidenceCard reliability={item.reliability} />}
+          {(archive || reliabilityArtifacts.length > 0) && (
+            <ul className="divide-y divide-border">
+              {archive && <BenchmarkArtifactItem projectId={projectId} artifact={archive}
+                evaluationId={item.evaluation?.evaluationId} downloadOnly={t('evaluation.harborReport.downloadEvidence')} />}
+              {reliabilityArtifacts.map(artifact => (
+                <BenchmarkArtifactItem key={artifact.artifactId} projectId={projectId} artifact={artifact}
+                  evaluationId={item.evaluation?.evaluationId} />
+              ))}
+            </ul>
+          )}
         </div>
   </div>;
 }
@@ -126,9 +137,6 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
       score: item.score, minimum: 0, maximum: 100, traceId: traceId ?? undefined } : undefined;
   const diagnosis = useCaseDiagnosisSelection(official ? [official, ...additional] : additional, diagnosisBusy);
   const officialChecked = official ? diagnosis.selection.ids.includes(official.id) : false;
-  const reliabilityAndAgentArtifacts = item?.evidenceArtifacts.filter(
-    artifact => artifact.kind === 'reliability' || artifact.kind === 'agent',
-  ) ?? [];
   const refresh = () => { setScoring(undefined); setRevision(value => value + 1); };
 
   function rerun() {
@@ -178,28 +186,6 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
         label={stateNames(t)[item.runStatus]} />}
       <CaseEvidence input={item.instruction ?? ''} referenceContract={{ title: t('evaluation.harborReport.referenceContract'),
         value: t('evaluation.harborReport.referenceDescription') }} />
-      {(item.reliability || reliabilityAndAgentArtifacts.length > 0) && (
-        <section aria-label={t('evaluation.reliability.evidenceTitle')} className="mb-3.5 space-y-3 rounded-[10px] border border-border bg-card px-4 py-3.5">
-          {item.reliability && <ReliabilityEvidenceCard reliability={item.reliability} />}
-          {reliabilityAndAgentArtifacts.length > 0 && (
-            <div className={item.reliability ? 'border-t border-border pt-2.5' : undefined}>
-              <h3 className="mb-1 text-xs font-semibold text-foreground-secondary">
-                {t('evaluation.reliability.evidenceArtifactsTitle')}
-              </h3>
-              <ul className="divide-y divide-border">
-                {reliabilityAndAgentArtifacts.map(artifact => (
-                  <BenchmarkArtifactItem
-                    key={artifact.artifactId}
-                    projectId={projectId}
-                    artifact={artifact}
-                    evaluationId={item.evaluation?.evaluationId}
-                  />
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
       <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.resultEvaluation')}
         rows={additional.filter(result => !trajectory(result))} descriptors={descriptors ?? []} trajectory={false}
         traceId={traceId ?? undefined} onChanged={refresh} diagnosis={diagnosis.selection} allowRetry={!historical}
