@@ -69,6 +69,12 @@ export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields)
     ...(name && { [agentName]: name }), ...(input !== undefined && { input }), ...(output !== undefined && { output }) } };
 }
 
+export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
+  const fields = span.attributes;
+  return !!span.parentSpanId && fields['openjiuwen.trace.root'] !== true &&
+    (fields[subjectKind] === 'main_agent' || Boolean(text(fields, subjectId) && fields['deepagent.task.iteration'] != null));
+}
+
 export function normalizeJiuwenTrajectorySpan(span: ObservationSpan): ObservationSpan {
   const fields = span.attributes;
   const kind = text(fields, recordKind);
@@ -86,6 +92,7 @@ export function normalizeJiuwenTrajectorySpan(span: ObservationSpan): Observatio
 }
 
 function isAgent(span: ObservationSpan) {
+  if (isJiuwenInternalAgentSpan(span)) return false;
   const fields = span.attributes;
   const kind = text(fields, recordKind);
   return kind ? kind === 'agent' : fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');

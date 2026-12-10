@@ -138,7 +138,7 @@ When an Agent Insight collector sends OTLP with `agent.insight.framework`, obser
 
 JiuwenSwarm team Trace details group model and tool calls by execution subject. Experts that share a session ID remain in separate branches, and same-name child Agents appear under their own expert. A link to a call opens its branch in the Trace.
 
-In the Trace tree, an Agent's timeline bar runs from the earliest start to the latest end across that Agent and its loaded descendant spans. It updates as additional pages load.
+In the Trace tree, an Agent's timeline bar runs from the earliest start to the latest end across that Agent and its loaded descendant spans. It updates as additional pages load. Short spans with a positive duration retain a visible bar, and sub-millisecond durations show decimal places. JiuwenSwarm displays task iterations as steps within the same Agent and links child Agents using reported execution subjects and delegation details.
 
 For sessions reconstructed from CodeAgent, Claude Code, and DeepSeek Harness native logs, the Trace list, details, and duration filters share one active duration. It sums each observed round from the user input through its last recorded execution result, excluding idle time between rounds. The timeline preserves the original event timestamps. Claude Code uses durations reported by native completion events. CodeAgent pairs model and tool requests with their results. The call tree places events with reliable ownership under their child Agent.
 

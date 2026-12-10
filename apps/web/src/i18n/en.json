@@ -3490,6 +3490,8 @@
   "observation.trace-timeline.filter-kind": "Step type",
   "observation.trace-timeline.all-kinds": "All types",
   "observation.trace-timeline.kind-agent": "Agent",
+  "observation.trace-timeline.kind-iteration": "Iteration",
+  "observation.trace-timeline.task-iteration": "Task iteration {{number}}",
   "observation.trace-timeline.kind-message": "Message",
   "observation.trace-timeline.kind-model": "Model",
   "observation.trace-timeline.kind-tool": "Tool",

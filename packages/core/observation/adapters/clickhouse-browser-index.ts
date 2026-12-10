@@ -177,7 +177,7 @@ type Fact = {
   fault_severity: string | null; fault_recovered: 0|1|boolean|null;
   page_value?: string | number;
 };
-type ProjectedFact = Fact & { summary_revision: string; visibility_observed_ip: string | null };
+type ProjectedFact = Fact & { visibility_trace_revision: string; visibility_observed_ip: string | null };
 
 function indexedRow(row: Fact, revision: string): ObservedExecution {
   return {
@@ -381,7 +381,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       ${page ? 'LIMIT ' + (page.limit + 1) : ''}${page?.offset ? ' OFFSET {pageOffset:UInt64}' : ''}`;
     const projected = await executeProjected<ProjectedFact>(context, query, sql, parameters);
     if (projected) return projected.map(row => ({
-      value: row.page_value!, row: { ...indexedRow(row,row.summary_revision), observedIp: row.visibility_observed_ip ?? undefined },
+      value: row.page_value!, row: { ...indexedRow(row,row.visibility_trace_revision), observedIp: row.visibility_observed_ip ?? undefined },
     }));
     const candidates = await findCandidates(readRows, context, query, page);
     let scope = await requestScope(context, query, candidates?.traceIds);

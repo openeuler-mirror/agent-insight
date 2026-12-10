@@ -5,8 +5,8 @@ import { AlertTriangle, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDow
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { defaultTraceBranches, indexTraceSpans, spanPayloadText, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
-  traceSpanFailed, traceSpanIsUserMessage, traceSpanName, traceSpanPayload, traceTimelineRange, traceUsage } from '@/lib/observation/trace-detail';
+import { defaultTraceBranches, indexTraceSpans, spanPayloadText, traceChildAgent, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
+  traceSpanFailed, traceSpanIsUserMessage, traceSpanName, traceSpanPayload, traceTaskIteration, traceTimelinePercent, traceTimelineRange, traceUsage } from '@/lib/observation/trace-detail';
 import { traceSpawnedChild } from '@/lib/observation/trace-event-detail';
 import { traceAgentContextKind } from '@/lib/observation/trace-agent-detail';
 import { formatDurationMs } from '@/lib/trace-duration';
@@ -226,7 +226,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
   }), [query, matchPosition, allExpanded, branchState, kinds, minDuration, minTokens, slowOnly, errorsOnly]);
   const revealLoadedRows = useCallback(() => setLimit(previous => Math.max(previous, rows.length)), [rows.length]);
 
-  const percent = (value: bigint) => index.duration > 0n ? Number(value * 10000n / index.duration) / 100 : 0;
+  const percent = (value: bigint) => traceTimelinePercent(value, index.duration);
 
   useLayoutEffect(() => {
     if (!selected || selected.span.spanId !== reveal.current || selectedIndex < 0) return;
@@ -404,7 +404,10 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
           {rows.slice(0, renderLimit).map(row => {
             const item = index.byId.get(row.id)!;
             const nested = parentIds.has(row.id);
-            const name = summaries.get(row.id) ?? traceSpanName(item.span) ?? t('observation.trace-workspace.untitled-span');
+            const iteration = traceTaskIteration(item.span);
+            const name = iteration === undefined
+              ? summaries.get(row.id) ?? traceSpanName(item.span) ?? t('observation.trace-workspace.untitled-span')
+              : t('observation.trace-timeline.task-iteration', { number: iteration });
             const range = traceTimelineRange(index, item);
             const spanDuration = traceDisplayDurationMs(index, item, traceLatencyMs);
             const durationText = formatDurationMs(spanDuration, localeTag);
@@ -446,7 +449,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
                 {failed && <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-xs text-error"><AlertTriangle className="size-3" aria-hidden />{t('tracePage.statusFailed')}</span>}
                 <span className={cn('ml-1.5 min-w-0 flex-1 truncate text-foreground',
                   agent ? row.depth === 0 ? 'text-sm font-semibold' : 'text-sm font-medium' : 'text-xs font-normal')}>{name}</span>
-                {agent && row.depth > 0 && <Link href={spanHref(row.id)} className="shrink-0 rounded-sm border border-primary bg-primary-subtle px-1.5 text-[10px] font-semibold text-primary"
+                {agent && row.depth > 0 && traceChildAgent(index, row.id) && <Link href={spanHref(row.id)} className="shrink-0 rounded-sm border border-primary bg-primary-subtle px-1.5 text-[10px] font-semibold text-primary"
                   onClick={event => event.stopPropagation()}>Trace</Link>}
               </div>
               <GanttBar left={percent(range.start - index.first)} width={percent((range.end ?? range.start) - range.start)} faint={item.kind === 'task'}
