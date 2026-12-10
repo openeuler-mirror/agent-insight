@@ -12,6 +12,7 @@ import { MenuSelect } from '@/components/ui/menu-select';
 import { benchmarkColumnText, createBenchmarkClient, type FaultMode } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetVersion } from '@/lib/api/evaluation';
 import { createDatasetDraftClient, type DatasetDraftSnapshot } from '@/lib/api/dataset-drafts';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { editableDataset, newDatasetCase, uploadedDatasetFields, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
 import { useI18n } from '@/i18n/provider';
@@ -360,7 +361,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
     const content = editableDataset({ ...dataset, fields, cases });
     const revision = draft?.revision ?? '0';
     const fingerprint = JSON.stringify([dataset.revision, revision, content]);
-    if (submission.current?.fingerprint !== fingerprint) submission.current = { fingerprint, key: crypto.randomUUID() };
+    if (submission.current?.fingerprint !== fingerprint) submission.current = { fingerprint, key: requestUuid() };
     const key = submission.current.key;
     void mutate(async signal => {
       if (unchanged) {
@@ -386,7 +387,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
 
   function publish() {
     if (!draft) return;
-    if (publication.current?.fingerprint !== draft.revision) publication.current = { fingerprint: draft.revision, key: crypto.randomUUID() };
+    if (publication.current?.fingerprint !== draft.revision) publication.current = { fingerprint: draft.revision, key: requestUuid() };
     const key = publication.current.key;
     void mutate(async signal => {
       const result = await drafts.publish(projectId, id, draft.revision, key, signal);

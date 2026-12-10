@@ -3,6 +3,7 @@
 import { Plus } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { readRequiredTools, type RequiredTool } from '@/lib/dataset-tool-expectations';
 import { DatasetRequiredTools } from './DatasetRequiredTools';
 
@@ -14,7 +15,7 @@ export interface ConversationTurn {
 }
 
 export function newConversationTurn(input = '', expectedOutput = ''): ConversationTurn {
-  return { id: crypto.randomUUID(), input, expectedOutput, expectation: { outputMatch: 'contains' } };
+  return { id: requestUuid(), input, expectedOutput, expectation: { outputMatch: 'contains' } };
 }
 
 function stringValue(value: unknown) { return typeof value === 'string' ? value : ''; }
