@@ -22,7 +22,7 @@ const addSession = statement<'write', Scope & { draft: SessionDraft }, never>('w
   `INSERT INTO platform_task_model_sessions(project_id,workspace_id,owner_id,task_id,session_json,expires_at)
      VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour') ON CONFLICT DO NOTHING`,
   input => [...values(input), JSON.stringify(input.draft)]);
-const callCount = statement<'read', Scope, { count: number; active: number }>('read', 'task-model.calls.count',
+const callCount = statement<'read', Scope, { count: number | string; active: number | string }>('read', 'task-model.calls.count',
   'SELECT count(*)::integer AS count, count(*) FILTER (WHERE ended_at IS NULL AND lease_until>clock_timestamp())::integer AS active ' +
   'FROM platform_task_model_calls WHERE ' + owns, values, {
     sql: `SELECT count(*)::integer AS count, COUNT(IF(ended_at IS NULL AND lease_until>CURRENT_TIMESTAMP(6),1,NULL)) AS active
@@ -76,7 +76,7 @@ export function createPostgresTaskModelRecords(runner: TransactionRunner<Workspa
     if (path !== configuration.protocol) {
       throw taskModelError('TASK_MODEL_PROTOCOL_MISMATCH', 'invalid-input', 'The task model uses a different provider protocol.');
     }
-    const [usage] = await db.query(callCount, scope);
+    const usage = await callUsage(db, scope);
     if (usage.count >= 32) throw taskModelError('TASK_MODEL_LIMIT', 'capacity', 'This task reached its model call limit.');
     if (usage.active >= 2) throw busy();
     const id = randomUUID();
@@ -94,8 +94,8 @@ export function createPostgresTaskModelRecords(runner: TransactionRunner<Workspa
     if (row.result_json) return JSON.parse(row.result_json) as TaskModelCompleted;
     let sealed = row.sealed_at;
     if (!sealed) {
-      const [usage] = await db.query(callCount, scope);
-      if (usage.active) throw busy();
+      const usage = await callUsage(db, scope);
+      if (usage.active > 0) throw busy();
       await db.execute(expireCalls, scope);
       const [updated] = (await db.execute(seal, scope)).rows;
       sealed = updated.sealed_at;
@@ -113,6 +113,11 @@ export function createPostgresTaskModelRecords(runner: TransactionRunner<Workspa
     await db.execute(save, { ...scope, result });
     return result;
   });
+
+  async function callUsage(db: WriteSession, scope: Scope) {
+    const [row] = await db.query(callCount, scope);
+    return { count: Number(row.count), active: Number(row.active) };
+  }
 
   async function locked(db: WriteSession, scope: Scope) {
     const [stored] = await db.lockRows(lockSession, scope, 'exclusive');

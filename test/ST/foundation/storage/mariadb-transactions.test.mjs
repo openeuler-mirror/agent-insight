@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 require('tsx/cjs');
 const { createConnection } = require('mariadb');
 const { readSchemaPlan } = require('../../../../packages/core/foundation/storage/schema/schema-plan.ts');
-const { migrateMaria, mariaOptions } = require('../../../../packages/core/foundation/storage/adapters/transactional/mariadb/database.ts');
+const { migrateMaria, migrateMariaNative, mariaOptions } = require('../../../../packages/core/foundation/storage/adapters/transactional/mariadb/database.ts');
 const { createMariaRunner } = require('../../../../packages/core/foundation/storage/adapters/transactional/mariadb/session.ts');
 const { defineStatement } = require('../../../../packages/core/foundation/storage/runtime/statements.ts');
 const { notifyWork } = require('../../../../packages/core/foundation/storage/runtime/work-notifications.ts');
@@ -29,7 +29,7 @@ test('MariaDB preserves snapshots, bulk rollback, committed wakeups and the migr
     'CREATE TABLE sample (id VARCHAR(16) PRIMARY KEY, note VARCHAR(16) UNIQUE) ENGINE=InnoDB;\n' +
     'CREATE TABLE platform_setting_documents (project_id VARCHAR(128),owner_id VARCHAR(256),setting_key VARCHAR(80),payload_json LONGTEXT NOT NULL, PRIMARY KEY(project_id,owner_id,setting_key)) ENGINE=InnoDB;' };
   const plan = [migration];
-  await Promise.all([migrateMaria(url, plan), migrateMaria(url, plan)]);
+  await Promise.all([migrateMariaNative(url, plan), migrateMariaNative(url, plan)]);
   const a = createMariaRunner(url, plan);
   const b = createMariaRunner(url, plan);
   const events = [];
@@ -63,13 +63,13 @@ test('MariaDB preserves snapshots, bulk rollback, committed wakeups and the migr
     });
     await assert.rejects(b.store.runner.transaction(context, session => session.execute(reserve, ['new', 'different'])),
       { code: 'STORAGE_WRITE_CONFLICT' });
-    await assert.rejects(migrateMaria(url, [{ ...migration, checksum: 'changed' }]), /history/);
+    await assert.rejects(migrateMariaNative(url, [{ ...migration, checksum: 'changed' }]), /history/);
     const broken = [...plan, { version: '002-broken.sql', checksum: 'broken',
       sql: 'CREATE TABLE partial_migration (id INT);\nALTER TABLE missing_table ADD COLUMN extra INT;' }];
-    await assert.rejects(migrateMaria(url, broken));
+    await assert.rejects(migrateMariaNative(url, broken));
     await assert.rejects(b.store.check(), { reason: 'schema-incompatible' });
     await assert.rejects(a.store.runner.transaction(context, session => session.execute(insert, 'unsafe')), { reason: 'schema-incompatible' });
-    await assert.rejects(migrateMaria(url, broken), /Interrupted/);
+    await assert.rejects(migrateMariaNative(url, broken), /Interrupted/);
   } finally {
     await subscription.close();
     await Promise.all([a.close(), b.close()]);
@@ -83,7 +83,7 @@ test('MariaDB adopts the shared schema and preserves existing diagnosis jobs and
   const plan = readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades');
   const original = plan.slice(0, 1);
   const context = { projectId: 'p', workspaceId: 'w', principalId: 'user', requestId: 'upgrade-test' };
-  await migrateMaria(url, original);
+  await migrateMariaNative(url, original);
   const prior = createMariaRunner(url, original);
   const insert = defineStatement('write', 'test.legacy-diagnosis-job', `INSERT INTO diagnosis_native_jobs
     (project_id,workspace_id,owner_id,kind,job_id,subject_id,fingerprint,status,input_json,request_id,created_at)
@@ -95,7 +95,7 @@ test('MariaDB adopts the shared schema and preserves existing diagnosis jobs and
   } finally {
     await prior.close();
   }
-  await migrateMaria(url, plan.slice(0, 3));
+  await migrateMariaNative(url, plan.slice(0, 3));
   const old = await createConnection(mariaOptions(url));
   t.after(() => old.end());
   const task = '任'.repeat(509) + '🟢A';
@@ -143,12 +143,19 @@ test('MariaDB adopts the shared schema and preserves existing diagnosis jobs and
     await records.deleteDiagnosisRuns(context, [{ id: first.id, kind: 'diagnosis' }]);
     const changes = await records.executionIndexBatch(context, 10);
     assert.deepEqual(changes.entries.map(row => [row.id,row.present]), [['b',false]]);
-    const sql = 'CREATE TABLE schema_probe (id INTEGER PRIMARY KEY);';
+    const sql = "CREATE UNIQUE INDEX schema_probe ON diagnosis_native_jobs(job_id) WHERE status='done';";
     const checksum = createHash('sha256').update(sql).digest('hex');
-    const nextPlan = [...shared, { version: '066-test.sql', checksum, sql }];
-    await migrateMaria(url, nextPlan, plan);
-    await assert.rejects(upgraded.store.check(), { reason: 'schema-incompatible' });
-    assert.equal((await old.query("SELECT checksum FROM agent_insight_schema_migrations WHERE version='066-test.sql'"))[0].checksum, checksum);
+    const nextPlan = [...shared, { version: '999-test.sql', checksum, sql }];
+    await assert.rejects(migrateMaria(url, nextPlan, plan), /Missing matching MariaDB migration binding.*999/);
+    const version = '066-conditional-uniqueness.sql';
+    await assert.rejects(migrateMaria(url, shared, plan.filter(step => step.version !== version)),
+      /Missing or changed MariaDB migration SQL.*066/);
+    await assert.rejects(migrateMaria(url, shared, plan.map(step => step.version === version ? { ...step, checksum: 'modified' } : step)),
+      /Missing or changed MariaDB migration SQL.*066/);
+    const history = await old.query('SELECT version,checksum FROM agent_insight_schema_migrations ORDER BY version');
+    assert.deepEqual(Array.from(history, row => [row.version, row.checksum]), shared.map(row => [row.version, row.checksum]));
+    await upgraded.store.check();
+    await upgraded.store.runner.transaction(context, db => db.execute(insert, 'after-preflight'));
   } finally {
     await upgraded.close();
   }
@@ -157,7 +164,9 @@ test('MariaDB adopts the shared schema and preserves existing diagnosis jobs and
 test('MariaDB enforces all four conditional keys across connections with an older read snapshot', { timeout: 100_000 }, async t => {
   const url = isolatedDatabase(t);
   const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
-  await migrateMaria(url, shared, readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
+  const native = readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades');
+  const baseline = shared.filter(step => step.version < '066');
+  await migrateMaria(url, baseline, native);
   const a = await createConnection(mariaOptions(url));
   const b = await createConnection(mariaOptions(url));
   try {
@@ -180,7 +189,21 @@ test('MariaDB enforces all four conditional keys across connections with an olde
         insert: `INSERT INTO evaluation_task_jobs(project_id,workspace_id,owner_id,job_id,operation_key,state,job_kind,serial_key,scope_key,request_digest,input_json,view_json)
           VALUES ('p','w','o',?,?,?,'job','serial','scope','digest','{}','{}')` },
     ];
+    // A missing later implementation must also prevent a valid, earlier pending step from running.
+    const unbound = { version: '999-test.sql', checksum: 'unbound', sql: 'SELECT 1;' };
+    await assert.rejects(migrateMaria(url, [...shared, unbound], native), /Missing matching MariaDB migration binding.*999/);
+    assert.deepEqual(Array.from(await a.query('SELECT version FROM agent_insight_schema_migrations ORDER BY version'), r => r.version),
+      baseline.map(r => r.version));
+    // Upgrade populated 065 history and verify that existing active rows own their claims.
+    for (const c of cases) await a.query(c.insert, ['old', 'old', c.active]);
+    await migrateMaria(url, shared, native);
+    await migrateMaria(url, shared, native);
     for (const c of cases) {
+      await assert.rejects(a.query(c.insert, ['blocked','blocked',c.active]), { errno: 1062 });
+      await a.query(c.insert.replace('INSERT INTO', 'INSERT IGNORE INTO'), ['ignored','ignored',c.active])
+        .catch(error => assert.equal(error.errno, 1062));
+      assert.equal((await a.query('SELECT ' + c.id + ' FROM ' + c.table + ' WHERE ' + c.id + '=?', ['ignored'])).length, 0);
+      await a.query('DELETE FROM ' + c.table + ' WHERE ' + c.id + '=?', ['old']);
       await b.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       await b.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
       await a.beginTransaction();
@@ -195,8 +218,87 @@ test('MariaDB enforces all four conditional keys across connections with an olde
       await assert.rejects(b.query(change, [c.active,'two']), { errno: 1062 });
       await a.query(change, [c.inactive,'one']);
       await b.query(change, [c.active,'two']);
+      await b.query(change, [c.inactive,'two']);
+      // B owns the completed row. A must finish its new insert without acquiring B's row.
+      await b.beginTransaction();
+      const scope = c.table === 'platform_local_accounts' ? 'project_id=?' : 'project_id=? AND workspace_id=? AND owner_id=?';
+      const key = c.table === 'platform_local_accounts' ? ['p','three'] : ['p','w','o','three'];
+      await b.query('SELECT ' + c.id + ' FROM ' + c.table + ' WHERE ' + scope + ' AND ' + c.id + '=? FOR UPDATE', key);
+      await a.query('SET SESSION innodb_lock_wait_timeout=3');
+      await a.beginTransaction();
+      await a.query(c.insert, ['four','four',c.active]);
+      const conflict = assert.rejects(b.query('UPDATE ' + c.table + ' SET ' + c.field + '=? WHERE ' + scope + ' AND ' + c.id + '=?',
+        [c.active,...key]), { errno: 1062 });
+      await a.commit();
+      await conflict;
+      await b.rollback();
+      await a.beginTransaction();
+      await a.query(change, [c.inactive,'four']);
+      await a.rollback();
+      await assert.rejects(b.query(change, [c.active,'three']), { errno: 1062 });
     }
+    // Moving an active serial task releases its old scope; moving back into an occupied scope rolls back.
+    await a.query("UPDATE evaluation_task_jobs SET serial_key='next' WHERE job_id='four'");
+    await a.query(cases[3].insert, ['other','other','queued']);
+    await assert.rejects(a.query("UPDATE evaluation_task_jobs SET serial_key='serial' WHERE job_id='four'"), { errno: 1062 });
+    assert.equal((await a.query("SELECT serial_key FROM evaluation_task_jobs WHERE job_id='four'"))[0].serial_key, 'next');
+    await a.query("DELETE FROM evaluation_configurations WHERE configuration_id='config'");
+    await a.query("INSERT INTO evaluation_configurations(project_id,workspace_id,owner_id,configuration_id,position,config_json) VALUES ('p','w','o','config',1,'{}')");
+    await a.query(cases[1].insert, ['recreated','recreated','pending']);
   } finally {
     await Promise.all([a.end(), b.end()]);
   }
+});
+
+test('MariaDB archives a settled model call and persists device disconnect and reconnect', { timeout: 100_000 }, async t => {
+  const { createPostgresTaskModelRecords } = require('../../../../packages/core/foundation/task-model/adapters/task-model-postgresql.ts');
+  const { createNativeTaskModelProxy } = require('../../../../packages/core/foundation/task-model/application/native-task-model.ts');
+  const { createStoredDeviceLifecycle } = require('../../../../packages/core/foundation/device-management/adapters/device-lifecycle-storage.ts');
+  const url = isolatedDatabase(t);
+  const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
+  await migrateMaria(url, shared, readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
+  const runtime = createMariaRunner(url, shared);
+  t.after(() => runtime.close());
+  const context = { projectId: 'p', workspaceId: 'w', principalId: 'owner', requestId: 'regression' };
+  const records = createPostgresTaskModelRecords(runtime.store.runner);
+  const captures = [];
+  const proxy = createNativeTaskModelProxy({ records, authorizeTask: async () => ({ ownerId: 'owner' }),
+    models: {
+      readSettings: async () => ({ activeConfigId: 'model1', configs: [{ id: 'model1', model: 'example' }] }),
+      async forwardRequest(_ctx, _config, _path, _request, onComplete) {
+        await assert.rejects(proxy.complete(context, 'task1'), error => error.definition?.code === 'TASK_MODEL_CALL_IN_PROGRESS');
+        await onComplete({ text: 'done', inputTokens: 2, outputTokens: 1, totalTokens: 3 });
+        return { kind: 'json', body: { text: 'done' }, totalTokens: 3 };
+      },
+    },
+    archive: async (_ctx, content) => {
+      captures.push(JSON.parse(Buffer.from(content).toString()));
+      return { state: 'accepted', receiptId: 'receipt' };
+    },
+  });
+  await proxy.start(context, 'task1', { query: 'hello' });
+  await proxy.forward(context, 'task1', 'v1/chat/completions', {
+    payload: { messages: [{ role: 'user', content: 'hello' }] }, inputTokens: 2, stream: false, includeUsage: true,
+  });
+  const result = await proxy.complete(context, 'task1');
+  assert.equal(result.upload_result.archived, true);
+  assert.equal(result.upload_result.modelCalls, 1);
+  assert.equal(result.summary.tokens, 3);
+  assert.deepEqual(await proxy.complete(context, 'task1'), result);
+  assert.equal(captures.length, 1);
+  assert.deepEqual(captures[0].resourceSpans[0].scopeSpans[0].spans.map(span => span.name), ['Task model capture', 'model.request']);
+
+  let time = Date.parse('2026-02-01T23:59:59.123Z');
+  const devices = createStoredDeviceLifecycle(runtime.store.runner, () => time);
+  const { installToken } = await devices.issueInstallToken(context, 'linux');
+  const { clientId } = await devices.registerDevice(context.projectId, installToken, { name: 'test device' }, {});
+  time += 1000;
+  await devices.updatePresence(context.projectId, clientId, false);
+  const [offline] = await devices.listRegistered(context);
+  assert.equal(offline.status, 'offline');
+  assert.equal(offline.lastSeenAt, '2026-02-01T23:59:59.123Z');
+  await devices.updatePresence(context.projectId, clientId, true);
+  const [online] = await devices.listRegistered(context);
+  assert.equal(online.status, 'online');
+  assert.equal(online.lastSeenAt, '2026-02-02T00:00:00.123Z');
 });

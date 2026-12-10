@@ -34,7 +34,7 @@
 
 ## 基础能力的调用边界
 
-存储契约在 `packages/core/foundation/storage/interfaces/` 下按事务型（`transactional/`）、分析型（`analytical/`）、文件产物（`artifacts/`）和缓存（`cache/`）组织。`adapters/` 按同样四类放实现。操作登记和维护契约由事务型和分析型共用。装配和操作宿主放在 `runtime/`，迁移计划和 SQL 放在 `schema/`。PostgreSQL 适配器以 `postgresql` 登记，并使用 `schema/transactional/opengauss/upgrades/` 中的迁移。openGauss Lite 通过同一协议连接。MariaDB 通过原生协议适配器使用同一公共迁移计划。`schema/transactional/mariadb/upgrades/` 保存 MariaDB 建立或升级至公共基线所需的物理 DDL。
+存储契约在 `packages/core/foundation/storage/interfaces/` 下按事务型（`transactional/`）、分析型（`analytical/`）、文件产物（`artifacts/`）和缓存（`cache/`）组织。`adapters/` 按同样四类放实现。操作登记和维护契约由事务型和分析型共用。装配和操作宿主放在 `runtime/`，迁移计划和 SQL 放在 `schema/`。PostgreSQL 适配器以 `postgresql` 登记，并使用 `schema/transactional/opengauss/upgrades/` 中的迁移。openGauss Lite 通过同一协议连接。MariaDB 通过原生协议适配器使用同一公共迁移计划。`schema/transactional/mariadb/upgrades/` 保存 MariaDB 基线 DDL 及后续公共版本对应的方言 SQL。适配器在迁移前核对每个新公共版本的方言登记和校验和。
 
 将存储操作登记在业务存储适配器里。启动装配时，按稳定名称绑定操作类型、可信身份范围和对应处理器。业务方法传入已验证的上下文和参数，Foundation 校验登记项及范围，再打开事务或执行分析操作。以保存评测集为例，适配器调用 `storage.transaction('evaluation.dataset.save-version', context, input)`，一次事务完成版本、版本头和幂等回执写入。[评测集保存实现](../../../../packages/core/evaluation/adapters/dataset-transactions.ts)
 

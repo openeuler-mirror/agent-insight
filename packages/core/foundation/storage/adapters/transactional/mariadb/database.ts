@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createConnection, type Connection, type PoolConfig } from 'mariadb';
 import { assertSchemaHistory, type SchemaMigration } from '../../../schema/schema-plan';
-import { sharedBaseline, verifyMariaBaseline } from './baseline';
+import { mariaMigrationPlan, verifyMariaBaseline } from './baseline';
 import { storageSchemaIncompatible } from '../../../runtime/transaction-failure';
 
 export function mariaOptions(dsn: string): PoolConfig {
@@ -121,8 +121,22 @@ function migrationStatements(sql: string): string[] {
   return statements;
 }
 
-export async function migrateMaria(dsn: string, plan: readonly SchemaMigration[], bootstrap?: readonly SchemaMigration[]) {
-  const baseline = bootstrap && sharedBaseline(plan);
+export async function migrateMaria(dsn: string, shared: readonly SchemaMigration[], native: readonly SchemaMigration[]) {
+  // Resolve the entire plan before creating the history table or setting a write fence.
+  const { plan, bootstrap, baseline } = mariaMigrationPlan(shared, native);
+  await applyMariaPlan(dsn, plan, { bootstrap, baseline });
+}
+
+// For standalone, already-native schemas (including pre-adoption MariaDB databases).
+export function migrateMariaNative(dsn: string, native: readonly SchemaMigration[]) {
+  return applyMariaPlan(dsn, native);
+}
+
+async function applyMariaPlan(dsn: string, plan: readonly SchemaMigration[], adoption?: {
+  bootstrap: readonly SchemaMigration[];
+  baseline: readonly SchemaMigration[];
+}) {
+  const { bootstrap, baseline } = adoption ?? {};
   const options = mariaOptions(dsn);
   const con = await createConnection(options);
   const key = 'agent-insight:' + createHash('sha256').update(String(options.database)).digest('hex').slice(0, 40);

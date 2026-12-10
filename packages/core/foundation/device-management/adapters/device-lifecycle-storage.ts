@@ -67,7 +67,7 @@ const capabilities = statement<'write', Credential & { revision: string; json: s
 const presence = statement<'write', { projectId: string; clientId: string; connected: boolean; seenAt: string }, never>(
   'write', 'devices.connected', `UPDATE platform_registered_devices
   SET last_seen_at=CASE WHEN $3 THEN $4 ELSE last_seen_at END,disconnected=NOT $3 WHERE project_id=$1 AND client_id=$2`,
-  input => [input.projectId, input.clientId, input.connected, input.seenAt],
+  input => [input.projectId, input.clientId, input.connected, input.seenAt], { utcParams: [4] },
 );
 
 const tokenHash = (secret: string) => createHash('sha256').update(secret).digest('hex');

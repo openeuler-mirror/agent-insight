@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Pool } from 'pg';
 import { resolve } from 'node:path';
 import { assertSchemaHistory, readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
-import { sharedBaseline } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/baseline';
+import { mariaMigrationPlan, sharedBaseline } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/baseline';
 import { openGaussMigrationSql } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql';
 import { openGaussStatement } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/statements';
 import { createPostgresWireRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/postgresql/session';
@@ -64,6 +64,15 @@ test('published transactional migrations retain their filename and checksum duri
   assert.deepEqual(sharedBaseline([...plan, { version: '999-test.sql', checksum: 'next', sql: '' }]), baseline);
   assert.throws(() => sharedBaseline(baseline.slice(0, -1)), /shared migration source/);
   assert.throws(() => sharedBaseline(plan.map(step => step === published ? { ...step, checksum: 'changed' } : step)), /shared migration source/);
+  const native = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
+  const firstUpgrade = plan[baseline.length];
+  const physical = native.find(step => step.version === firstUpgrade.version)!;
+  const resolved = mariaMigrationPlan(plan, native);
+  assert.equal(resolved.bootstrap.at(-1)?.version, '006-coordination.sql');
+  assert.deepEqual(resolved.plan[baseline.length], { ...firstUpgrade, sql: physical.sql });
+  assert.notEqual(physical.checksum, firstUpgrade.checksum);
+  assert.throws(() => mariaMigrationPlan(plan.map(step => step === firstUpgrade ? { ...step, checksum: 'changed' } : step), native),
+    /Missing matching MariaDB migration binding/);
   assert.equal(published.version, '030-agent-debug-native.sql');
   assert.equal(published.checksum, '1f654064b31125198647f22ad8f1e3e6b95a2a0243e4b8b55f45468496443e08');
   const history = plan.slice(0, plan.indexOf(published) + 1).map(({ version, checksum }) => ({ version, checksum }));
