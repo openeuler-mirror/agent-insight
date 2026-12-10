@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { codingDemoAcceptance, codingDemoCapability, codingDemoInput, codingDemoSkill,
   type CodingDemoInput } from '../../../../packages/core/foundation/device-protocol/coding-demo';
 import type { DeviceCommandHandler } from '../bootstrap/device-command-worker';
-import { runCodingDemoOpenCode } from '../capabilities/coding-demo-opencode';
+import { runCodingDemoOpenCode } from '../capabilities/execution/coding-demo-opencode';
 
 const runNode = promisify(execFile);
 const acceptanceFile = join('test', 'acceptance.result.json');

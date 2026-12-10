@@ -8,18 +8,12 @@ import type { TraceTagService } from '../../observation/interfaces/trace-service
 import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
 import { codingDemoCapability } from '../../foundation/device-protocol/coding-demo';
 import type { CodingDemoService, DemoAction, DemoView } from '../interfaces/coding-demo-service';
+import type { CodingDemoRecords } from '../interfaces/internal/coding-demo-records';
 import { DEMO_RUN_STEPS, DEMO_SCENARIO, DEMO_SKILL_NAME,
   type DemoReadiness, type DemoRunStep, type DemoRunView, type DemoSessionView, type DemoStep } from '../interfaces/types';
 import { buildComparison } from './comparison';
 import type { CodingDemoDeviceRuns } from './device-runs';
 import { createInitialState, DemoStateError, stepStatus, transition, type DemoEvent } from './state-machine';
-
-export interface CodingDemoRecords {
-  current(context: WorkspaceContext): Promise<DemoSessionView | undefined>;
-  get(context: WorkspaceContext, id: string): Promise<DemoSessionView | undefined>;
-  create(context: WorkspaceContext, session: DemoSessionView): Promise<DemoSessionView>;
-  change(context: WorkspaceContext, id: string, change: (current: DemoSessionView) => DemoSessionView): Promise<DemoSessionView | undefined>;
-}
 
 type Dependencies = {
   records: CodingDemoRecords;

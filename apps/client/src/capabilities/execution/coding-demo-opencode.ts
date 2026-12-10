@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { encodeOpenCodeRun, type OpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
+import { encodeOpenCodeRun, type OpenCodeRun } from '../../../../../extensions/observation/agent-runtimes/opencode/otlp';
 
 const run = promisify(execFile);
 type Message = OpenCodeRun['interactions'][number];

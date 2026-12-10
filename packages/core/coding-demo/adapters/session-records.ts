@@ -2,7 +2,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { CodingDemoRecords } from '../application/coding-demo';
+import type { CodingDemoRecords } from '../interfaces/internal/coding-demo-records';
 import type { DemoSessionView } from '../interfaces/types';
 
 type Key = { project: string; workspace: string; owner: string; id: string };

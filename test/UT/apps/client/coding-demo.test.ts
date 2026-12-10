@@ -46,7 +46,7 @@ test('acceptance sandbox supports Node 22.13 and refuses to run without isolatio
 
 test('the OpenCode v2 process receives the isolated directory, no legacy flags, and EOF on stdin',
   { skip: process.platform === 'win32' }, async () => {
-  const { runCodingDemoOpenCode } = await import('../../../../apps/client/src/capabilities/coding-demo-opencode');
+  const { runCodingDemoOpenCode } = await import('../../../../apps/client/src/capabilities/execution/coding-demo-opencode');
   const { writeFile } = await import('node:fs/promises');
   const root = await mkdtemp(join(tmpdir(), 'opencode-command-'));
   const binary = join(root, 'opencode');
