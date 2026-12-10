@@ -25,7 +25,7 @@ mariadb-dump --host=SOURCE_HOST --user=BACKUP_USER --password --single-transacti
 mariadb --host=RESTORE_HOST --user=RESTORE_USER --password agent_insight < agent_insight.sql
 ```
 
-066 的条件唯一触发器依赖存储过程 `agent_insight_change_claim`。平台事务库账号须能在当前库的 `information_schema.ROUTINES` 中看到该过程。恢复后启动 API，检查 `/ready` 再切换流量。若备份遗漏存储过程，即使迁移历史完整，就绪检查也会报告结构不兼容。使用包含例程的完整备份重新恢复后再检查。[mariadb-dump 参数说明](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump)
+066 的条件唯一约束依赖存储过程 `agent_insight_change_claim` 和 13 个触发器。平台事务库账号须能在当前库的 `information_schema.ROUTINES` 和 `information_schema.TRIGGERS` 中看到这些对象。恢复后启动 API，确认 `/ready` 通过再切换流量。遗漏存储过程或任一必需触发器时，就绪检查会报告结构不兼容。此时使用同时包含例程和触发器的完整备份重新恢复，再检查就绪状态。[mariadb-dump 参数说明](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump)
 
 SQLite 默认用于单机部署。新库文件和旧 `master` 的 `witty_insight.db` 使用不同的 schema，旧数据需要单独导入。切换事务库的连接配置也需要单独迁移数据。ClickHouse 继续保存 Trace、Span 和分析数据。
 

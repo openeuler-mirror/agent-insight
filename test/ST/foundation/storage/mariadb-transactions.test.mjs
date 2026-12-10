@@ -167,31 +167,40 @@ test('MariaDB adopts the shared schema and preserves existing diagnosis jobs and
   }
 });
 
-test('MariaDB readiness detects incomplete logical restores and a full restore can provision an administrator', { timeout: 120_000 }, async t => {
+test('MariaDB readiness detects incomplete logical restores and a full restore enforces conditional uniqueness', { timeout: 120_000 }, async t => {
   const { createPostgresAccountSessions } = require('../../../../packages/core/project-auth/adapters/credentials/postgres-account-sessions.ts');
   const source = isolatedDatabase(t);
   const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
   await migrateMaria(source.url, shared, readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
 
-  const incomplete = isolatedDatabase(t);
-  incomplete.restore(source.dump());
-  const db = await createConnection(mariaOptions(incomplete.url));
-  try {
-    const triggers = await db.query(`SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
-      AND TRIGGER_NAME='platform_local_accounts_single_admin_insert'`);
-    assert.equal(triggers.length, 1);
-  } finally {
-    await db.end();
-  }
-  const partial = createMariaRunner(incomplete.url, shared);
-  try {
-    await assert.rejects(partial.store.check(), error => {
-      assert.equal(error.reason, 'schema-incompatible');
-      assert.match(error.cause.message, /agent_insight_change_claim/);
-      return true;
-    });
-  } finally {
-    await partial.close();
+  for (const { options, retainedObject, missingObject } of [
+    {
+      options: [],
+      retainedObject: `SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
+        AND TRIGGER_NAME='platform_local_accounts_single_admin_insert'`,
+      missingObject: /agent_insight_change_claim/,
+    },
+    {
+      options: ['--routines', '--skip-triggers'],
+      retainedObject: `SELECT 1 FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()
+        AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME='agent_insight_change_claim'`,
+      missingObject: /evaluation_configuration_parses_active_insert/,
+    },
+  ]) {
+    const incomplete = isolatedDatabase(t);
+    incomplete.restore(source.dump(...options));
+    const db = await createConnection(mariaOptions(incomplete.url));
+    const partial = createMariaRunner(incomplete.url, shared);
+    try {
+      assert.equal((await db.query(retainedObject)).length, 1);
+      await assert.rejects(partial.store.check(), error => {
+        assert.equal(error.reason, 'schema-incompatible');
+        assert.match(error.cause.message, missingObject);
+        return true;
+      });
+    } finally {
+      await Promise.all([db.end(), partial.close()]);
+    }
   }
 
   const complete = isolatedDatabase(t);
@@ -208,6 +217,23 @@ test('MariaDB readiness detects incomplete logical restores and a full restore c
     assert.equal(admin.isAdmin, true);
   } finally {
     await restored.close();
+  }
+
+  const db = await createConnection(mariaOptions(complete.url));
+  try {
+    await db.query("INSERT INTO evaluation_configuration_owners(project_id,workspace_id,owner_id) VALUES ('p','w','o')");
+    await db.query(`INSERT INTO evaluation_configurations(project_id,workspace_id,owner_id,configuration_id,position,config_json)
+      VALUES ('p','w','o','config',1,'{}')`);
+    const enqueue = key => db.query(`INSERT INTO evaluation_configuration_parses
+      (project_id,workspace_id,owner_id,configuration_id,operation_key,request_id,status)
+      VALUES ('p','w','o','config',?,?,'pending')`, [key, key]);
+    await enqueue('first');
+    await assert.rejects(enqueue('second'), { errno: 1062, sqlMessage: /evaluation_configuration_parses_active/ });
+    const active = await db.query(`SELECT operation_key FROM evaluation_configuration_parses
+      WHERE project_id='p' AND workspace_id='w' AND owner_id='o' AND configuration_id='config' AND status IN ('pending','running')`);
+    assert.deepEqual(Array.from(active, row => row.operation_key), ['first']);
+  } finally {
+    await db.end();
   }
 });
 

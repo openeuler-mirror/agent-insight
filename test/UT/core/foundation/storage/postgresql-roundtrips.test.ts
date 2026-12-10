@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import type { Connection } from 'mariadb';
 import { resolve } from 'node:path';
 import { assertSchemaHistory, readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
-import { mariaMigrationPlan, sharedBaseline } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/baseline';
+import { claimProcedureMigration, mariaMigrationPlan, sharedBaseline } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/baseline';
 import { checkMariaReadiness } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/database';
 import { openGaussMigrationSql } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql';
 import { openGaussStatement } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/statements';
@@ -53,22 +53,38 @@ test('PostgreSQL transaction startup checks the schema and takes the write guard
 });
 
 
-test('MariaDB readiness requires the claim procedure only after its migration', async t => {
+test('MariaDB readiness requires the procedure and every claim trigger only after their migration', async t => {
   const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/opengauss/upgrades'));
   const baseline = sharedBaseline(plan);
+  const native = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/mariadb/upgrades'));
+  const ddl = native.find(step => step.version === claimProcedureMigration)!.sql;
+  const triggers = Array.from(ddl.matchAll(/CREATE TRIGGER (\w+) AFTER (INSERT|UPDATE|DELETE) ON (\w+)/g),
+    ([, name, event, tableName]) => ({ name, event, tableName }));
+  assert.equal(triggers.length, 13);
   let applied = baseline;
   let hasProcedure = false;
+  let present = triggers;
   const routineLookup = t.mock.fn(() => hasProcedure ? [{ present: 1 }] : []);
+  const triggerLookup = t.mock.fn(() => present);
   const connection = {
     serverVersion: () => '11.4.0-MariaDB',
-    query: async (sql: string) => sql.includes('information_schema.ROUTINES') ? routineLookup() : applied,
+    async query(sql: string) {
+      if (sql.includes('information_schema.ROUTINES')) return routineLookup();
+      if (sql.includes('information_schema.TRIGGERS')) return triggerLookup();
+      return applied;
+    },
   } as Connection;
   await checkMariaReadiness(connection, baseline);
   assert.equal(routineLookup.mock.callCount(), 0);
+  assert.equal(triggerLookup.mock.callCount(), 0);
   applied = [...plan];
   await assert.rejects(checkMariaReadiness(connection, plan), { reason: 'schema-incompatible' });
   hasProcedure = true;
   await checkMariaReadiness(connection, plan);
+  for (const missing of triggers) {
+    present = triggers.map(trigger => trigger === missing ? { ...trigger, name: 'unrelated_trigger' } : trigger);
+    await assert.rejects(checkMariaReadiness(connection, plan), { reason: 'schema-incompatible' }, missing.name);
+  }
 });
 
 test('published transactional migrations retain their filename and checksum during diagnosis upgrades', () => {

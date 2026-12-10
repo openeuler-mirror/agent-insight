@@ -100,14 +100,30 @@ export async function checkMariaSchema(con: Connection, plan: readonly SchemaMig
   }
 }
 
+const claimTriggers = [
+  ['platform_local_accounts', 'platform_local_accounts_single_admin'],
+  ['evaluation_configuration_parses', 'evaluation_configuration_parses_active'],
+  ['evaluation_experiment_retries', 'evaluation_experiment_retry_active'],
+  ['evaluation_task_jobs', 'evaluation_task_jobs_serial_active'],
+].flatMap(([tableName, prefix]) => ['INSERT', 'UPDATE', 'DELETE'].map(event => ({
+  name: prefix + '_' + event.toLowerCase(), tableName, event,
+}))).concat({
+  name: 'evaluation_configuration_parses_parent_delete', tableName: 'evaluation_configurations', event: 'DELETE',
+});
+
 export async function checkMariaReadiness(con: Connection, plan: readonly SchemaMigration[]) {
   await checkMariaSchema(con, plan);
-  if (plan.some(step => step.version === claimProcedureMigration)) {
-    // A logical dump can preserve the history and triggers while omitting their procedure.
-    const rows = await con.query(`SELECT 1 FROM information_schema.ROUTINES
-      WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME='agent_insight_change_claim'`);
-    if (!rows.length) throw storageSchemaIncompatible(new Error('Missing MariaDB procedure agent_insight_change_claim'));
-  }
+  if (!plan.some(step => step.version === claimProcedureMigration)) return;
+  const rows = await con.query(`SELECT 1 FROM information_schema.ROUTINES
+    WHERE ROUTINE_SCHEMA=BINARY DATABASE() AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME='agent_insight_change_claim'`);
+  if (!rows.length) throw storageSchemaIncompatible(new Error('Missing MariaDB procedure agent_insight_change_claim'));
+
+  const triggers = await con.query<{ name: string; tableName: string; event: string }[]>(`
+    SELECT TRIGGER_NAME AS name, EVENT_OBJECT_TABLE AS tableName, EVENT_MANIPULATION AS event
+    FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=BINARY DATABASE() AND ACTION_TIMING='AFTER'`);
+  const missing = claimTriggers.filter(expected => !triggers.some(actual =>
+    actual.name === expected.name && actual.tableName === expected.tableName && actual.event === expected.event));
+  if (missing.length) throw storageSchemaIncompatible(new Error('Missing MariaDB triggers: ' + missing.map(t => t.name).join(', ')));
 }
 
 function migrationStatements(sql: string): string[] {
