@@ -219,14 +219,31 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
       receipt = { name: head.name, version: row.version, isUploaded: head.enabled };
     } else {
       if (!snapshot || !args.origin) throw missing();
-      const id = randomUUID();
-      const time = timestamp();
-      await db.execute(createSkill, { ...selector, id, ...metadata(selector.name, snapshot), origin: args.origin, timestamp: time });
-      await db.execute(insertVersion, { id, version: 1, files: snapshot, status: 'not_required', timestamp: time });
-      receipt = { name: selector.name, version: 1, isUploaded: args.origin === 'uploaded' };
+      receipt = await insertInitialSkill(db, selector, snapshot, args.origin);
     }
     if (key) await db.execute(saveReceipt, { ...key, digest: fingerprint, receipt });
     return receipt;
+  });
+  const runStoreVersionedSkill = operations.transaction('store-versioned-skill', async (
+    db, _context, selector: SkillKey, input: Parameters<SkillCatalogService['storeVersionedSkill']>[2],
+  ): Promise<SkillVersionReceipt> => {
+    const [head] = await db.lockRows(lockSkill, selector, 'exclusive');
+    if (!head) {
+      if (!input.createIfMissing) throw missing();
+      return insertInitialSkill(db, selector, skillFiles({ 'SKILL.md': input.renderContent(1) }), 'uploaded');
+    }
+    const versions = await db.query(readVersions, { ids: [head.skill_id] });
+    for (const row of versions) {
+      if (!input.createIfMissing && row.change_log !== input.changeLog) continue;
+      const stored = await versionById(db, head.skill_id, row.version);
+      if (filesOf(stored)['SKILL.md'] === input.renderContent(row.version)) {
+        return { name: head.name, version: row.version, isUploaded: head.enabled };
+      }
+    }
+    const active = await versionById(db, head.skill_id, head.active_version);
+    const files = skillFiles({ ...filesOf(active), 'SKILL.md': input.renderContent(head.latest_version + 1) });
+    const { version } = await appendVersion(db, head, files, false, 'not_required', input.changeLog);
+    return { name: head.name, version, isUploaded: head.enabled };
   });
   const runResolveVersion = operations.snapshot('resolve-version', async (db, context, reference: SkillReference, version: number) => {
     const [head] = await db.query(byReference, { ...scope(context), id: reference.id });
@@ -277,6 +294,14 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
     const [row] = await db.lockRows(lockSkill, { ...scope(context), name: skillName(name) }, 'exclusive');
     if (!row) throw missing();
     return row;
+  }
+
+  async function insertInitialSkill(db: WriteSession, selector: SkillKey, files: SkillFiles, origin: Origin): Promise<SkillVersionReceipt> {
+    const id = randomUUID();
+    const time = timestamp();
+    await db.execute(createSkill, { ...selector, id, ...metadata(selector.name, files), origin, timestamp: time });
+    await db.execute(insertVersion, { id, version: 1, files, status: 'not_required', timestamp: time });
+    return { name: selector.name, version: 1, isUploaded: origin === 'uploaded' };
   }
 
   async function appendVersion(db: WriteSession, skill: SkillRow, files: SkillFiles,
@@ -462,6 +487,16 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
       saveAsset(input, name, { origin, files, activate, operationKey }),
     createVersion: (input, name, content, changeLog, operationKey) =>
       saveAsset(input, name, { content, changeLog, activate: false, operationKey }),
+    async storeVersionedSkill(input, name, versioned) {
+      const context = contextOf(input);
+      const selector = { ...scope(context), name: skillName(name) };
+      try {
+        return await runStoreVersionedSkill(context, selector, versioned);
+      } catch (error) {
+        if (!versioned.createIfMissing || !hasStorageUniqueConflict(error)) throw error;
+        return runStoreVersionedSkill(context, selector, versioned);
+      }
+    },
     activateVersion: (input, name, version) => runActivateVersion(contextOf(input), name, version),
     recordExternalVerification: (input, name, version, result, note) => runRecordVerification(contextOf(input), name, version, result, note),
     toggleSkill: (input, name, enabled) => runToggleSkill(contextOf(input), name, enabled),

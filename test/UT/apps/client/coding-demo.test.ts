@@ -23,9 +23,9 @@ test('Coding Demo runs the real baseline harness and rejects unexpected workspac
   };
   const result = await handler.execute(command) as { outcome: string; acceptance?: { failedCount: number; symptomIds: string[] };
     error?: { code: string } };
-  if (!hostSandboxAvailable()) {
+  if (!await codingDemoSupported(stateDirectory)) {
     assert.equal(result.outcome, 'failed');
-    assert.equal(result.error?.code, 'DEVICE_DEMO_SANDBOX_UNAVAILABLE');
+    if (!hostSandboxAvailable()) assert.equal(result.error?.code, 'DEVICE_DEMO_SANDBOX_UNAVAILABLE');
     return;
   }
   assert.equal(result.outcome, 'processed');
@@ -52,13 +52,10 @@ test('host sandbox selects a platform encoder or refuses to run', () => {
   }
 });
 
-test('a device advertises the demo capability only when the acceptance sandbox is available', () => {
-  assert.equal(codingDemoSupported(), hostSandboxAvailable());
-});
-
-test('macOS host sandbox denies reads outside the verification directory', { skip: process.platform !== 'darwin' }, async () => {
+test('macOS host sandbox denies reads outside the verification directory', { skip: process.platform !== 'darwin' }, async t => {
   const run = promisify(execFile);
   const root = await mkdtemp(join(tmpdir(), 'coding-demo-sandbox-'));
+  if (!await codingDemoSupported(root)) return t.skip('Node cannot start inside the macOS acceptance sandbox');
   await mkdir(join(root, 'verify'));
   const verification = await realpath(join(root, 'verify'));
   await writeFile(join(verification, 'inside.txt'), 'inside');

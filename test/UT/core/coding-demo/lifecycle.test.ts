@@ -71,8 +71,11 @@ function harness(initial: DemoSessionView, options: {
       getSkill: async () => ({ versions: [{ version: 1 }] }),
       getVersion: async () => ({ content: 'baseline', version: 1 }),
       getFile: async () => ({ content: 'skill-v1' }),
-      storeSkill: async () => ({ version: 1 }),
-      createVersion: async () => { skillCalls.push('create'); return { version: 2 }; },
+      storeVersionedSkill: async (_context, _name, input) => {
+        if (input.createIfMissing) return { version: 1 };
+        skillCalls.push('create');
+        return { version: 2 };
+      },
       activateVersion: async () => { skillCalls.push('activate'); return { version: 2 }; },
     },
     modelReady: async () => true,

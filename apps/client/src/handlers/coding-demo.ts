@@ -1,7 +1,7 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { codingDemoAcceptance, codingDemoCapability, codingDemoInput, codingDemoSkill,
@@ -57,12 +57,24 @@ export function hostSandboxAvailable(): boolean {
   return false;
 }
 
-// A device only advertises coding-demo.run when this client can actually establish the
-// acceptance sandbox, so the wizard never offers a device that fails at the baseline step.
-export function codingDemoSupported(): boolean {
+export async function codingDemoSupported(stateDirectory: string): Promise<boolean> {
   if (!hostSandboxAvailable()) return false;
-  try { codingDemoAcceptanceArgs(process.cwd(), process.allowedNodeEnvironmentFlags); return true; }
-  catch { return false; }
+  let probe: string | undefined;
+  try {
+    const root = resolve(stateDirectory, 'coding-demo');
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    probe = await mkdtemp(join(root, 'probe-'));
+    const verification = await realpath(probe);
+    await writeFiles(verification, {
+      'test/acceptance.test.js': "require('node:assert/strict').ok(process.permission);",
+    });
+    await runAcceptanceProcess(verification, 5_000);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (probe) await rm(probe, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 const profilePath = (value: string) => value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
@@ -130,25 +142,29 @@ export function codingDemoAcceptanceArgs(verification: string, flags: ReadonlySe
     '--test', isolation, 'test/acceptance.test.js'];
 }
 
+async function runAcceptanceProcess(verification: string, timeout: number, signal?: AbortSignal) {
+  const env: NodeJS.ProcessEnv = { NODE_OPTIONS: '' };
+  for (const name of ['PATH', 'LANG', 'LC_ALL', 'TZ', 'SystemRoot', 'WINDIR']) {
+    if (process.env[name]) env[name] = process.env[name];
+  }
+  env.HOME = verification;
+  env.TMPDIR = verification;
+  env.TEMP = verification;
+  env.TMP = verification;
+  const args = codingDemoAcceptanceArgs(verification, process.allowedNodeEnvironmentFlags);
+  const sandbox = codingDemoHostSandbox(verification, process.execPath, args);
+  await runNode(sandbox.command, sandbox.args, {
+    cwd: verification, timeout, signal, env,
+  });
+}
+
 async function acceptance(root: string, files: CodingDemoInput['files'], source: Record<string, string>, signal?: AbortSignal) {
   // Resolve the real path so the Node permission allow-list matches the directory Node sees on macOS.
   const verification = await realpath(await mkdtemp(join(root, 'verify-')));
   await writeFiles(verification, { ...source, 'package.json': files['package.json'],
     ...Object.fromEntries(fixedTests.map(path => [path, files[path]])) });
   try {
-    const env: NodeJS.ProcessEnv = { NODE_OPTIONS: '' };
-    for (const name of ['PATH', 'LANG', 'LC_ALL', 'TZ', 'SystemRoot', 'WINDIR']) {
-      if (process.env[name]) env[name] = process.env[name];
-    }
-    env.HOME = verification;
-    env.TMPDIR = verification;
-    env.TEMP = verification;
-    env.TMP = verification;
-    const args = codingDemoAcceptanceArgs(verification, process.allowedNodeEnvironmentFlags);
-    const sandbox = codingDemoHostSandbox(verification, process.execPath, args);
-    await runNode(sandbox.command, sandbox.args, {
-      cwd: verification, timeout: 120_000, signal, env,
-    });
+    await runAcceptanceProcess(verification, 120_000, signal);
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof CodingDemoSandboxUnavailable) throw error;

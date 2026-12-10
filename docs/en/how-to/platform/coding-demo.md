@@ -1,6 +1,6 @@
 # Run the Coding Agent demo
 
-Open the demo from Quickstart or at `/demo/coding`. Connect a device with OpenCode, collect a trace, and select an analysis model in the model registry. Use a current device client that supports `coding-demo.run`. Acceptance runs inside a host-level sandbox: macOS uses `sandbox-exec` and Linux uses `bwrap`. When the host sandbox or the Node permission model is unavailable, the client does not advertise `coding-demo.run`, so that device is not offered in the wizard.
+Open the demo from Quickstart or at `/demo/coding`. Connect a device with OpenCode, collect a trace, and select an analysis model in the model registry. Use a current device client that supports `coding-demo.run`. Acceptance runs inside a host-level sandbox: macOS uses `sandbox-exec` and Linux uses `bwrap`. At startup, the client runs a small acceptance test with its current Node executable inside the sandbox. The wizard offers devices that pass this check. If a Homebrew Node installation on macOS fails to load its libraries inside the sandbox, switch to an official Node.js build, for example through nvm, and restart the client.
 
 1. Select a device, create a session, and run the environment checks.
 2. Reproduce the sample order service's stock, amount, date, and pagination failures.

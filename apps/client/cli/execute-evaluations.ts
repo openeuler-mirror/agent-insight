@@ -80,7 +80,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   } : undefined);
   const handlers = [
     runtime ? createEvaluationCommandHandler(runtime, config) : undefined,
-    binary && codingDemoSupported() ? createCodingDemoHandler({ stateDirectory: directory, binary, model, configPath: process.env.DEVICE_OPENCODE_CONFIG }) : undefined,
+    binary && await codingDemoSupported(directory) ? createCodingDemoHandler({ stateDirectory: directory, binary, model, configPath: process.env.DEVICE_OPENCODE_CONFIG }) : undefined,
     fault,
   ]
     .filter(handler => handler !== undefined);

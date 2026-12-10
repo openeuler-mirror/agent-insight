@@ -1,21 +1,35 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
 import { createCodingDemoService } from '../../../../packages/core/coding-demo/application/coding-demo';
+import { createSkillCatalogRecords } from '../../../../packages/core/optimization/adapters/skill-catalog-records';
+import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
+import { migrateSqlite } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
+import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
 import type { DemoSessionView } from '../../../../packages/core/coding-demo/interfaces/types';
 
 const now = '2026-12-10T00:00:00.000Z';
-const context = { principalId: 'alice', projectId: 'p', workspaceId: 'w', requestId: 'skill-version-test' };
+const context = { principalId: 'alice', projectId: 'p', workspaceId: 'p', requestId: 'skill-version-test' };
 const skill = (version: number, body: string) =>
   `---\nname: patchCodingAgent\nversion: ${version}\ndescription: fixture\n---\n\n${body}\n`;
 const baseline = skill(1, 'baseline body');
 const optimized = skill(2, 'optimized body');
 
-function harness() {
-  const versions = new Map<number, { content: string; changeLog?: string }>([
-    [1, { content: skill(1, 'unrelated existing body') }],
-  ]);
+async function harness(t: TestContext) {
+  const directory = await mkdtemp(join(tmpdir(), 'coding-demo-skill-test-'));
+  const database = join(directory, 'test.sqlite3');
+  const plan = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
+  await migrateSqlite(database, plan);
+  const runner = createSqliteRunner(database, plan);
+  t.after(async () => {
+    await runner.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const skills = createSkillCatalogRecords(runner, context.projectId);
+  await skills.storeSkill(context, 'patchCodingAgent', { 'SKILL.md': skill(1, 'unrelated existing body') }, true);
   let session: DemoSessionView | undefined;
-  let created = 0;
   const service = createCodingDemoService({
     records: {
       current: async () => session && structuredClone(session),
@@ -34,49 +48,29 @@ function harness() {
     tags: { listTags: async () => [], createTag: async () => ({ id: 'tag' }), addExecutionTags: async () => [] },
     diagnosis: { getDebug: async () => ({ row: { status: 'running' } }), submitDebug: async () => ({ row: { status: 'running' } }),
       importReport: async () => undefined },
-    skills: {
-      getSkill: async () => ({ versions: [...versions.keys()].sort((a, b) => b - a)
-        .map(version => ({ version, createdAt: now, ...(versions.get(version)!.changeLog && { changeLog: versions.get(version)!.changeLog }) })) }),
-      getVersion: async (_context, _name, version, includeFiles) => {
-        const content = versions.get(version)!.content;
-        return { name: 'patchCodingAgent', version, activeVersion: 1, content, files: ['SKILL.md'], skill: { id: 's', revision: '1', digest: 'sha256:' },
-          ...(includeFiles && { fileContents: { 'SKILL.md': content } }) };
-      },
-      getFile: async (_context, _name, version) => ({ isText: true, content: versions.get(version)!.content, size: 1, truncated: false }),
-      storeSkill: async (_context, _name, files, _activate, _origin, _key) => {
-        versions.set(1, { content: files['SKILL.md'] });
-        return { name: 'patchCodingAgent', version: 1, isUploaded: true };
-      },
-      createVersion: async (_context, _name, content, changeLog) => {
-        created++;
-        const version = Math.max(...versions.keys()) + 1;
-        versions.set(version, { content, changeLog });
-        return { name: 'patchCodingAgent', version, isUploaded: true };
-      },
-      activateVersion: async (_context, _name, version) => ({ name: 'patchCodingAgent', version, isUploaded: true }),
-    },
+    skills,
     modelReady: async () => true,
     files: {},
     baselineSkill: baseline,
     optimizedSkill: optimized,
   } as Parameters<typeof createCodingDemoService>[0]);
-  return { service, versions, created: () => created, set: (value: DemoSessionView) => { session = value; } };
+  return { service, skills, set: (value: DemoSessionView) => { session = value; } };
 }
 
-test('stores and dispatches the baseline Skill with the platform-assigned version', async () => {
-  const h = harness();
-  const created = await h.service.createSession(context);
-  assert.equal(created.session?.state.initialSkillVersion, 2);
-  assert.match(h.versions.get(2)!.content, /^---\n[\s\S]*\nversion: 2\n[\s\S]*\n---\n/);
-  assert.equal(h.created(), 1);
-  // A second session reuses the stored baseline instead of appending another version.
-  const second = await h.service.createSession(context);
-  assert.equal(second.session?.state.initialSkillVersion, 2);
-  assert.equal(h.created(), 1);
+test('stores a single baseline with the catalog version after a historical version was deleted', async t => {
+  const h = await harness(t);
+  const skillName = 'patchCodingAgent';
+  await h.skills.createVersion(context, skillName, skill(2, 'deleted body'));
+  await h.skills.deleteVersion(context, skillName, 2);
+  const [one, two] = await Promise.all([h.service.createSession(context), h.service.createSession(context)]);
+  assert.equal(one.session?.state.initialSkillVersion, 3);
+  assert.equal(two.session?.state.initialSkillVersion, 3);
+  assert.equal((await h.skills.getVersion(context, skillName, 3, false)).content, skill(3, 'baseline body'));
+  assert.deepEqual((await h.skills.getSkill(context, skillName)).versions.map(row => row.version), [3, 1]);
 });
 
-test('publishes the optimized Skill under the version recorded in the session', async () => {
-  const h = harness();
+test('publishes the optimized Skill under the version recorded in the session', async t => {
+  const h = await harness(t);
   h.set({ id: 'demo_1', scenario: 'coding', status: 'active', clientId: 'device_1', currentStep: 'optimize',
     state: { schemaVersion: 1, currentStep: 'optimize', initialSkillVersion: 1,
       steps: { access: { status: 'done' }, model: { status: 'done' }, baseline: { status: 'done' },
@@ -84,5 +78,5 @@ test('publishes the optimized Skill under the version recorded in the session', 
     baseline: null, skillName: 'patchCodingAgent', createdAt: now, updatedAt: now, runs: [] });
   const view = await h.service.apply(context, 'demo_1', { type: 'confirm', step: 'optimize' });
   assert.equal(view.session?.state.optimizedSkillVersion, 2);
-  assert.match(h.versions.get(2)!.content, /^---\n[\s\S]*\nversion: 2\n[\s\S]*\n---\n/);
+  assert.equal((await h.skills.getVersion(context, 'patchCodingAgent', 2, false)).content, optimized);
 });
