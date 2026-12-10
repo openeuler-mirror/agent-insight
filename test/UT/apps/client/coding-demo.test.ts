@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { CodingDemoSandboxUnavailable, codingDemoAcceptanceArgs, codingDemoHostSandbox,
+import { promisify } from 'node:util';
+import { CodingDemoSandboxUnavailable, codingDemoAcceptanceArgs, codingDemoHostSandbox, codingDemoSupported,
   createCodingDemoHandler, hostSandboxAvailable } from '../../../../apps/client/src/handlers/coding-demo';
 import { codingDemoCapability, codingDemoFiles } from '../../../../packages/core/foundation/device-protocol/coding-demo';
 
@@ -50,8 +52,27 @@ test('host sandbox selects a platform encoder or refuses to run', () => {
   }
 });
 
-test('acceptance sandbox supports Node 22.13 and refuses to run without isolation', () => {
-  const flags = new Set(['--permission', '--allow-fs-read', '--allow-fs-write', '--test-isolation']);
+test('a device advertises the demo capability only when the acceptance sandbox is available', () => {
+  assert.equal(codingDemoSupported(), hostSandboxAvailable());
+});
+
+test('macOS host sandbox denies reads outside the verification directory', { skip: process.platform !== 'darwin' }, async () => {
+  const run = promisify(execFile);
+  const root = await mkdtemp(join(tmpdir(), 'coding-demo-sandbox-'));
+  await mkdir(join(root, 'verify'));
+  const verification = await realpath(join(root, 'verify'));
+  await writeFile(join(verification, 'inside.txt'), 'inside');
+  const outside = join(root, 'outside.txt');
+  await writeFile(outside, 'outside');
+  const inside = codingDemoHostSandbox(verification, process.execPath,
+    ['-e', `process.stdout.write(require('fs').readFileSync(${JSON.stringify(join(verification, 'inside.txt'))}, 'utf8'))`]);
+  assert.equal((await run(inside.command, inside.args, { cwd: verification })).stdout, 'inside');
+  const denied = codingDemoHostSandbox(verification, process.execPath,
+    ['-e', `require('fs').readFileSync(${JSON.stringify(outside)}, 'utf8')`]);
+  await assert.rejects(run(denied.command, denied.args, { cwd: verification }));
+});
+
+test('acceptance sandbox supports Node 22.13 and refuses to run without isolation', () => {  const flags = new Set(['--permission', '--allow-fs-read', '--allow-fs-write', '--test-isolation']);
   assert.deepEqual(codingDemoAcceptanceArgs('/tmp/verify', flags, '24.22.3'), [
     '--permission', '--allow-fs-read=/tmp/verify', '--allow-fs-write=/tmp/verify',
     '--test', '--test-isolation=none', 'test/acceptance.test.js',

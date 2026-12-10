@@ -1,6 +1,6 @@
 # 运行 Coding Agent 实战示例
 
-在「快速开始」选择「打开示例」。也可访问 `/demo/coding`。先接入有 OpenCode 的设备、采集首条 Trace 并在「模型注册」选择分析模型。设备需使用支持 `coding-demo.run` 的当前客户端版本。
+在「快速开始」选择「打开示例」。也可访问 `/demo/coding`。先接入有 OpenCode 的设备、采集首条 Trace 并在「模型注册」选择分析模型。设备需使用支持 `coding-demo.run` 的当前客户端版本。验收在宿主级沙箱中运行：macOS 依赖 `sandbox-exec`，Linux 依赖 `bwrap`；宿主沙箱或 Node 权限模型不可用时，客户端不会登记 `coding-demo.run`，该设备也不会出现在可选列表中。
 
 1. 选择设备并创建会话，运行接入和模型检查。
 2. 执行「复现问题」。初始工程的验收会复现库存、金额、日期和分页问题。

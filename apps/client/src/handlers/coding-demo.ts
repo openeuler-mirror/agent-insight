@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -57,6 +57,14 @@ export function hostSandboxAvailable(): boolean {
   return false;
 }
 
+// A device only advertises coding-demo.run when this client can actually establish the
+// acceptance sandbox, so the wizard never offers a device that fails at the baseline step.
+export function codingDemoSupported(): boolean {
+  if (!hostSandboxAvailable()) return false;
+  try { codingDemoAcceptanceArgs(process.cwd(), process.allowedNodeEnvironmentFlags); return true; }
+  catch { return false; }
+}
+
 const profilePath = (value: string) => value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 
 export function codingDemoHostSandbox(verification: string, node: string, nodeArgs: readonly string[]): {
@@ -64,13 +72,23 @@ export function codingDemoHostSandbox(verification: string, node: string, nodeAr
 } {
   if (process.platform === 'darwin') {
     if (!existsSync('/usr/bin/sandbox-exec')) throw new CodingDemoSandboxUnavailable();
+    const runtime = existsSync(node) ? realpathSync(node) : node;
     const profile = [
       '(version 1)',
       '(deny default)',
       '(allow process*)',
-      // Node's permission model enforces the read allow-list; sandbox-exec only needs
-      // to allow the runtime libraries, deny network and confine writes.
-      '(allow file-read*)',
+      '(allow file-map-executable)',
+      '(allow file-read-xattr)',
+      '(allow file-read-metadata)',
+      // The host layer restricts reads to the runtime, the verification directory and the root
+      // directory entry itself; Node's permission model is not a security boundary for
+      // untrusted code, so the allow-list must not fall back to a global file read.
+      '(allow file-read-data',
+      '  (literal "/")',
+      `  (subpath "${profilePath(verification)}")`,
+      `  (literal "${profilePath(runtime)}")`,
+      `  (literal "${profilePath(node)}")`,
+      '  (subpath "/System") (subpath "/usr") (subpath "/Library") (subpath "/private/etc") (subpath "/dev"))',
       `(allow file-write* (subpath "${profilePath(verification)}"))`,
       '(allow sysctl-read)',
       '(allow mach-lookup)',

@@ -1,4 +1,4 @@
-import { createCodingDemoHandler } from '../src/handlers/coding-demo';
+import { codingDemoSupported, createCodingDemoHandler } from '../src/handlers/coding-demo';
 import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
@@ -82,7 +82,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   } : undefined);
   const handlers = [
     runtime ? createEvaluationCommandHandler(runtime, config) : undefined,
-    binary ? createCodingDemoHandler({ stateDirectory: directory, binary, model, configPath: process.env.DEVICE_OPENCODE_CONFIG }) : undefined,
+    binary && codingDemoSupported() ? createCodingDemoHandler({ stateDirectory: directory, binary, model, configPath: process.env.DEVICE_OPENCODE_CONFIG }) : undefined,
     fault,
   ]
     .filter(handler => handler !== undefined);

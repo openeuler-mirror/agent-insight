@@ -77,10 +77,11 @@ function harness(initial: DemoSessionView, options: {
     },
     modelReady: async () => true,
     files,
-    baselineSkill: 'baseline',
-    optimizedSkill: 'optimized',
+    baselineSkill: '---\nname: patchCodingAgent\nversion: 1\ndescription: baseline\n---\n\nbaseline\n',
+    optimizedSkill: '---\nname: patchCodingAgent\nversion: 2\ndescription: optimized\n---\n\noptimized\n',
   } as Parameters<typeof createCodingDemoService>[0]);
-  return { service, stored: () => stored, ensureCalls, skillCalls, submitCalls };
+  return { service, stored: () => stored, set: (value: DemoSessionView) => { stored = value; },
+    ensureCalls, skillCalls, submitCalls };
 }
 
 test('re-enqueues a persisted run whose command was never enqueued after an interruption', async () => {
@@ -172,4 +173,30 @@ test('resumes a diagnosis submission persisted before an interruption', async ()
   assert.deepEqual(h.submitCalls[0].slice(0, 3), [context, 'execution-1',
     { force: true, key: 'coding-demo-demo_1-recovery' }]);
   assert.equal(h.stored().state.steps.diagnose?.status, 'running');
+});
+
+test('ignores a late diagnosis receipt for a superseded round1 execution', async () => {
+  const current = session('diagnose');
+  current.state.steps.diagnose = { status: 'running' };
+  current.state.diagnosisAttemptKey = 'coding-demo-demo_1-old';
+  current.state.diagnosisExecutionId = 'execution-1';
+  current.runs = [run('round1', { executionId: 'execution-1', status: 'succeeded' })];
+  let release: (value: unknown) => void = () => undefined;
+  const gate = new Promise(resolve => { release = resolve; });
+  const h = harness(current, { diagnosis: { getDebug: () => gate } });
+  const pending = h.service.refresh(context, 'demo_1');
+  await new Promise(resolve => setImmediate(resolve));
+  // A rerun starts a new attempt while the old refresh is waiting for the report.
+  const newer = structuredClone(h.stored());
+  newer.state = { ...newer.state, diagnosisAttemptKey: 'coding-demo-demo_1-new', diagnosisExecutionId: 'execution-2' };
+  newer.runs = [run('round1', { executionId: 'execution-2', status: 'succeeded' })];
+  h.set(newer);
+  release({ row: { status: 'completed' },
+    report: { generatedAt: now, findings: [{ id: 'finding', severity: 'high', summary: 'old report' }] } });
+  await pending;
+  const saved = h.stored();
+  assert.equal(saved.state.steps.diagnose?.status, 'running');
+  assert.equal(saved.state.diagnosisAttemptKey, 'coding-demo-demo_1-new');
+  assert.equal(saved.state.diagnosisExecutionId, 'execution-2');
+  assert.equal(saved.state.diagnosisRunId, undefined);
 });

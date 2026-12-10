@@ -140,18 +140,26 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     return session;
   }
 
+  // A late request may still carry the state of a superseded diagnosis attempt. It must only
+  // touch the session when the attempt key and execution it started with are still current.
+  function currentAttempt(current: DemoSessionView, attempt: { key?: string; executionId?: string }, execution: string) {
+    return stepStatus(current.state, 'diagnose').status === 'running'
+      && current.state.diagnosisAttemptKey === attempt.key
+      && current.state.diagnosisExecutionId === attempt.executionId
+      && latest(current, 'round1')?.executionId === execution;
+  }
+
   async function resumeDiagnosis(context: WorkspaceContext, session: DemoSessionView) {
     if (stepStatus(session.state, 'diagnose').status !== 'running' || session.state.diagnosisRunId) return session;
     const execution = latest(session, 'round1')?.executionId;
     if (!execution) return session;
-    const fail = async (code: string) => requireSession(await d.records.change(context, session.id, current => {
-      if (stepStatus(current.state, 'diagnose').status !== 'running') return current;
-      return applyEvent(current, 'diagnose', { type: 'fail', errorCode: code });
-    }));
+    const attempt = { key: session.state.diagnosisAttemptKey, executionId: session.state.diagnosisExecutionId };
+    const fail = async (code: string) => requireSession(await d.records.change(context, session.id, current =>
+      currentAttempt(current, attempt, execution) ? applyEvent(current, 'diagnose', { type: 'fail', errorCode: code }) : current));
     if (session.state.diagnosisExecutionId && session.state.diagnosisExecutionId !== execution) {
       return fail('DEMO_DIAGNOSIS_SUBMIT_FAILED');
     }
-    const key = session.state.diagnosisAttemptKey;
+    const key = attempt.key;
     if (key) {
       try {
         // submitDebug is idempotent for the same key and force flag, so recovery can safely retry
@@ -175,15 +183,52 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     if (stepStatus(session.state, 'diagnose').status !== 'running') return session;
     const execution = latest(session, 'round1')?.executionId;
     if (!execution) return session;
+    // Capture the attempt this read belongs to before the asynchronous diagnosis lookup.
+    const attempt = { key: session.state.diagnosisAttemptKey, executionId: session.state.diagnosisExecutionId };
     const result = await d.diagnosis.getDebug(context, execution);
     if (!result.report && result.row?.status !== 'failed' && result.row?.status !== 'skipped') return session;
     const imported = result.report?.findings.length ? await d.diagnosis.importReport(context, execution, result.report.generatedAt) : undefined;
     return requireSession(await d.records.change(context, session.id, current => {
-      if (stepStatus(current.state, 'diagnose').status !== 'running') return current;
+      // A rerun may have started a new attempt while this request was waiting for the report.
+      if (!currentAttempt(current, attempt, execution)) return current;
       const next = applyEvent(current, 'diagnose', result.row?.status === 'failed'
         ? { type: 'fail', errorCode: result.row.error?.code } : { type: 'complete' });
       return imported ? { ...next, state: { ...next.state, diagnosisRunId: imported.runId } } : next;
     }));
+  }
+
+  // The front matter is the version identity that OpenCode reports back in the Trace. Dispatch,
+  // evidence collection and diagnosis all resolve the Skill by that number, so the stored content
+  // must carry the platform-assigned version instead of the version embedded in the source file.
+  function withSkillVersion(content: string, version: number): string {
+    const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(content);
+    if (!frontMatter) throw failure('DEMO_SKILL_INVALID', 'The Demo Skill has no version front matter.', 'invalid-input');
+    const lines = frontMatter[1].split(/\r?\n/);
+    const positions = lines.flatMap((line, index) => /^version[ \t]*:/.test(line) ? [index] : []);
+    if (positions.length !== 1) throw failure('DEMO_SKILL_INVALID', 'The Demo Skill needs one version field.', 'invalid-input');
+    lines[positions[0]] = 'version: ' + version;
+    return '---\n' + lines.join('\n') + '\n---\n' + content.slice(frontMatter[0].length);
+  }
+
+  // Reuse an existing version when the catalog already holds the same content under the same
+  // change-log marker, so a retried publish or a second Demo session does not append duplicates.
+  async function storeSkillVersion(context: WorkspaceContext, content: string, changeLog: string) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const skill = await d.skills.getSkill(context, DEMO_SKILL_NAME);
+      for (const summary of skill.versions) {
+        if (summary.changeLog !== changeLog) continue;
+        const source = await d.skills.getVersion(context, DEMO_SKILL_NAME, summary.version, false).catch((error: unknown) => {
+          if (missing(error)) return undefined;
+          throw error;
+        });
+        if (source?.content === withSkillVersion(content, summary.version)) return summary.version;
+      }
+      const next = Math.max(0, ...skill.versions.map(summary => summary.version)) + 1;
+      const created = await d.skills.createVersion(context, DEMO_SKILL_NAME, withSkillVersion(content, next), changeLog);
+      if (created.version === next) return created.version;
+      // Another writer appended the predicted version first; retry with the current catalog head.
+    }
+    throw failure('DEMO_SKILL_VERSION_CONFLICT', 'The Demo Skill changed while publishing a version.');
   }
 
   async function ensureSkill(context: WorkspaceContext) {
@@ -191,16 +236,19 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
     try { current = await d.skills.getSkill(context, DEMO_SKILL_NAME); }
     catch (error) {
       if (!missing(error)) throw error;
-      return (await d.skills.storeSkill(context, DEMO_SKILL_NAME, { 'SKILL.md': d.baselineSkill }, true, 'uploaded',
-        'coding-demo-seed')).version;
+      const seeded = await d.skills.storeSkill(context, DEMO_SKILL_NAME,
+        { 'SKILL.md': withSkillVersion(d.baselineSkill, 1) }, true, 'uploaded', 'coding-demo-seed');
+      if (seeded.version === 1) return 1;
     }
-    const initial = current.versions.find(version => version.version === 1);
-    if (initial) {
-      const source = await d.skills.getVersion(context, DEMO_SKILL_NAME, initial.version, false);
-      if (source.content === d.baselineSkill) return source.version;
+    const skill = current ?? await d.skills.getSkill(context, DEMO_SKILL_NAME);
+    for (const summary of skill.versions) {
+      const source = await d.skills.getVersion(context, DEMO_SKILL_NAME, summary.version, false).catch((error: unknown) => {
+        if (missing(error)) return undefined;
+        throw error;
+      });
+      if (source?.content === withSkillVersion(d.baselineSkill, summary.version)) return summary.version;
     }
-    return (await d.skills.createVersion(context, DEMO_SKILL_NAME, d.baselineSkill, 'Coding Agent Demo baseline',
-      'coding-demo-baseline')).version;
+    return storeSkillVersion(context, d.baselineSkill, 'Coding Agent Demo baseline');
   }
 
   // The confirm transition is the mutual exclusion point: whichever of confirm/skip wins the
@@ -208,8 +256,7 @@ export function createCodingDemoService(d: Dependencies): CodingDemoService {
   // crash in between is retried on the next read instead of activating a Skill for a skipped step.
   async function publishOptimizedSkill(context: WorkspaceContext, session: DemoSessionView) {
     if (stepStatus(session.state, 'optimize').status !== 'done' || session.state.optimizedSkillVersion !== undefined) return session;
-    const version = (await d.skills.createVersion(context, DEMO_SKILL_NAME, d.optimizedSkill, 'Coding Agent Demo',
-      'coding-demo-optimize-' + session.id)).version;
+    const version = await storeSkillVersion(context, d.optimizedSkill, 'coding-demo-optimize-' + session.id);
     await d.skills.activateVersion(context, DEMO_SKILL_NAME, version);
     return requireSession(await d.records.change(context, session.id, current => {
       if (current.status !== 'active' || stepStatus(current.state, 'optimize').status !== 'done'
