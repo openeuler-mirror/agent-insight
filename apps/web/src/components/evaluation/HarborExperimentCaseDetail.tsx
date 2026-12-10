@@ -57,6 +57,7 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
           </div>
         </div>
         <div className="grid gap-3 px-3 py-3 empty:hidden">
+          {item.agentIssue && <p className="text-sm text-foreground-secondary">{t('evaluation.harborReport.agentIssue.' + item.agentIssue)}</p>}
           {metrics.length > 0 && <dl className="grid gap-1 text-sm">
             {metrics.map(metric => <div key={metric.key} className="flex flex-wrap items-baseline gap-x-2">
               <dt className="text-foreground-secondary">{metric.label}</dt><dd className="font-semibold">{metric.text}</dd>

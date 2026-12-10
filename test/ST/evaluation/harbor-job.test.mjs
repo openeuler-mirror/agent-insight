@@ -70,13 +70,14 @@ test('SWE-bench Verified mirrors apply to old full snapshots when a Job selects 
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: ['manual-dataset'] }).map(entry => entry.id), [defaultImport.id]);
   const python = promisify(execFile);
   const { stdout } = await python('python3', ['-B', '-c', `
-import argparse, json, os, sys
+import argparse, json, os, sys, tomllib
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, 'extensions/evaluation/benchmarks/harbor')
 from benchmark import (VERIFIED_BENCHMARK, mirror_settings, prepare_swe_base, trial_mirror_arguments,
                        verified_task_ids, write_json, xiaoo_host_model_env)
-from job import create_manifest
+from job import create_manifest, dataset_execution_budget, agent_timeout_summary
+from benchmark import declared_agent_timeouts, task_config_with_timeout_fallback
 from swe_raw.sitecustomize import install
 
 root = Path(sys.argv[1])
@@ -90,6 +91,35 @@ with patch.dict(os.environ, {'XIAOO_CONFIG': str(config), **connection}, clear=T
     assert xiaoo_host_model_env('local/test', mounted_store=True)['INSIGHT_HARBOR_MODEL_API_KEY'] == ''
 store = root / 'store'
 source = root / 'tasks'
+# Steps inherit their Task limit unless a step declares one.
+steps = {"agent": {"timeout_sec": 28800}, "steps": [{"name": "first"}, {"name": "second", "agent": {"timeout_sec": 120}}]}
+limits = declared_agent_timeouts(steps)
+assert [item["seconds"] for item in limits] == [28800, 120]
+assert agent_timeout_summary([limits])["mixedAgentTimeouts"]
+assert agent_timeout_summary([[{"seconds": None}], [{"seconds": 120}]])["mixedAgentTimeouts"]
+assert agent_timeout_summary([[{"seconds": None}]]) == {"uniformAgentTimeoutSeconds": 600, "mixedAgentTimeouts": False}
+assert agent_timeout_summary([[{"seconds": 28800}, {"seconds": 28800}], [{"seconds": 28800}]])["uniformAgentTimeoutSeconds"] == 28800
+assert agent_timeout_summary([[{"seconds": None}], [{"seconds": 600}]]) == {"uniformAgentTimeoutSeconds": 600, "mixedAgentTimeouts": False}
+version = "a" * 64
+snapshot = store / "datasets" / version / "stepped"
+snapshot.mkdir(parents=True)
+(snapshot / "task.toml").write_text('[agent]\\ntimeout_sec = 28800\\n[[steps]]\\nname = "first"\\n[[steps]]\\nname = "second"\\n[steps.agent]\\ntimeout_sec = 120\\n')
+budget_plan = {"datasetVersion": version, "taskIds": ["stepped"]}
+assert dataset_execution_budget(store, budget_plan)["timeoutSeconds"] == 600 + 1200 + 28800 + 120 + 2 * 600 + 120
+assert dataset_execution_budget(store, {**budget_plan, "agentTimeoutSeconds": 86400})["timeoutSeconds"] == 600 + 1200 + 2 * (86400 + 600) + 120
+assert task_config_with_timeout_fallback(snapshot) is None
+task_file = snapshot / "task.toml"
+partial = task_file.read_text().split("[[steps]]", 1)[1]
+task_file.write_text("[[steps]]" + partial)
+executed_config = tomllib.loads(task_config_with_timeout_fallback(snapshot))
+assert [limit["seconds"] for limit in declared_agent_timeouts(executed_config)] == [600, 120]
+assert "agent" not in tomllib.loads(task_file.read_text())
+assert dataset_execution_budget(store, budget_plan)["timeoutSeconds"] == 600 + 1200 + 600 + 120 + 2 * 600 + 120
+# Existing agent settings and mixed-type TOML metadata survive the device-only edit.
+task_file.write_text('artifacts = ["log", {source = "service", target = "/out"}]\\n[agent]\\nuser = "worker"\\n' + task_file.read_text())
+expected = tomllib.loads(task_file.read_text())
+expected["agent"]["timeout_sec"] = 600
+assert tomllib.loads(task_config_with_timeout_fallback(snapshot)) == expected
 ids = sorted(verified_task_ids())
 assert len(ids) == 500
 for index, task_id in enumerate(ids):
@@ -376,6 +406,11 @@ assert json.loads(os.environ["INSIGHT_HARBOR_OPENCODE"])["definition"]["system"]
 descriptor = json.loads(Path(os.environ["DEVICE_HARBOR_OPENCODE_CONFIG"]).read_text())
 assert descriptor["profile"]["settings"]["commands"]["check"]["template"] == "Check the repository"
 config = json.loads(Path(sys.argv[sys.argv.index('-c') + 1]).read_text())
+plan = json.loads(Path(sys.argv[sys.argv.index('-c') + 1]).with_name('local-plan.json').read_text())
+if 'agentTimeoutOverrideSeconds' in plan:
+    assert config['agents'][0]['override_timeout_sec'] == plan['agentTimeoutOverrideSeconds']
+else:
+    assert 'override_timeout_sec' not in config['agents'][0]
 assert config["agents"][0]["import_path"] == "opencode_v2:OpenCodeMounted"
 with Path(${JSON.stringify(runs)}).open('a') as stream:
     stream.write(str(len(config['tasks'])) + '\\n')
@@ -388,7 +423,10 @@ for index, item in enumerate(config['tasks']):
         time.sleep(.02)
     task = Path(item['path'])
     request = json.loads((task.parent / 'request.json').read_text())
-    task_name = tomllib.loads((task / 'task.toml').read_text()).get('task', {}).get('name', task.name)
+    task_config = tomllib.loads((task / 'task.toml').read_text())
+    task_name = task_config.get('task', {}).get('name', task.name)
+    if 'agentTimeoutOverrideSeconds' not in plan:
+        assert task_config['agent']['timeout_sec'] == (120 if request['taskId'].endswith('/fixture-a') else 600)
     assert not (task / 'metric.py').exists()
     if request['taskId'].endswith('/fixture-b'):
         with (task / 'asset.bin').open('rb') as asset:
@@ -418,6 +456,9 @@ for index, item in enumerate(config['tasks']):
         'config': {'agent': {'import_path': 'opencode_v2:OpenCodeMounted', 'model_name': request['model'],
                              'kwargs': {'native_agent': 'build'}}},
         'verifier_result': {'rewards': {'quality': 0.8} if Path(${JSON.stringify(metricsOnly)}).exists() else {'reward': 0 if index else 1}}}}
+    if index:
+        packet['agentIssue'] = 'tool_timeout'
+        packet['evidence']['reward.txt'] = 'MA=='
     temp = ready / 'next'
     temp.write_text(json.dumps(packet))
     run = request['runId']
@@ -442,6 +483,8 @@ for index, item in enumerate(config['tasks']):
   assert.deepEqual(await catalog.catalog(context), await reopened.catalog(context));
   while ((await Promise.all([catalog.work(context), reopened.work(context)])).some(Boolean)) {}
   const [hubDataset, localDataset] = await catalog.list(context);
+  assert.equal(hubDataset.uniformAgentTimeoutSeconds, null);
+  assert.equal(localDataset.uniformAgentTimeoutSeconds, 600);
   assert.deepEqual([hubDataset.id, localDataset.id], ['fixture', 'local-fixture']);
   assert.deepEqual(hubDataset.cases.map(item => item.externalCaseId), ['example/fixture-b', 'example/fixture-a']);
   assert.deepEqual(localDataset.cases.map(item => item.externalCaseId), ['fixture-a', 'fixture-b']);
@@ -486,6 +529,10 @@ for index, item in enumerate(config['tasks']):
   });
   const artifacts = createFilesystemArtifactStore(join(directory, 'artifacts'));
   const cappedHarbor = createHarborBenchmark(store, artifacts, 'python3', 8 * 1024 ** 2);
+  assert.deepEqual(await cappedHarbor.readDatasetAgentTimeout(localDataset.cases.map(row => row.evaluationPayload)),
+    { uniformAgentTimeoutSeconds: 600, mixedAgentTimeouts: false });
+  assert.deepEqual(await cappedHarbor.readDatasetAgentTimeout(hubDataset.cases.map(row => row.evaluationPayload)),
+    { uniformAgentTimeoutSeconds: null, mixedAgentTimeouts: true });
   await assert.rejects(cappedHarbor.bundle(context, [{ ...hubDataset.cases[0].evaluationPayload,
     runId: 'capped-task', agent: 'opencode-v2', model: 'fixture/model' }], { concurrency: 1, timeoutSeconds: 2 }),
   error => {
@@ -562,6 +609,13 @@ for index, item in enumerate(config['tasks']):
     }, reporter: error => {
       if (error.message !== 'Fixture evaluator failure') t.diagnostic(String(error));
     } };
+  const oldManifest = { ...localDataset };
+  oldManifest.uniformAgentTimeoutSeconds = null;
+  oldManifest.mixedAgentTimeouts = false;
+  const oldService = createNativeBenchmark({ ...benchmarkOptions, manifest: oldManifest });
+  const oldAsset = await oldService.dataset(context);
+  assert.equal(oldAsset.benchmark.uniformAgentTimeoutSeconds, 600);
+  assert.equal(oldManifest.uniformAgentTimeoutSeconds, null);
   const benchmark = createNativeBenchmark(benchmarkOptions);
   const withPreparation = createNativeBenchmark({ ...benchmarkOptions, harborPreflight: true });
   const api = createBenchmarkController(benchmark, async () => context, undefined, benchmark);
@@ -734,6 +788,9 @@ else process.exitCode = 1;
   }
   const local = await (await fetch(lists + '/local-fixture?revision=1')).json();
   assert.equal(local.id, 'local-fixture');
+  assert.equal(local.benchmark.uniformAgentTimeoutSeconds, 600);
+  assert.equal(asset.benchmark.uniformAgentTimeoutSeconds, undefined);
+  assert.equal(asset.benchmark.mixedAgentTimeouts, true);
   const datasetCatalogUrl = config.url + '/v1/projects/default/evaluation/benchmark/dataset-catalog';
   const { items: catalogItems } = await (await fetch(datasetCatalogUrl)).json();
   assert.equal(catalogItems.find(item => item.id === 'on-demand').state, 'ready');
@@ -812,7 +869,7 @@ else process.exitCode = 1;
   let retriedCase;
   let sourceExperimentId;
   for (const count of [1, 2]) {
-    const selection = { clientId, platform: 'opencode', agent: 'build', model: 'fixture/model', timeoutSeconds: 2,
+    const selection = { clientId, platform: 'opencode', agent: 'build', model: 'fixture/model', ...(count === 1 && { timeoutSeconds: 2 }),
       concurrency: 2, caseIds: asset.cases.slice(0, count).map(row => row.id) };
     const prep = await benchmark.prepare(context, { ...selection, requestId: 'prep-' + count, datasetId: asset.id, mode: 'trigger' });
     assert.equal(prep.state, 'ready');
@@ -928,6 +985,10 @@ else process.exitCode = 1;
     assert.equal(report.metrics.primary.value, 1 / count);
     assert.equal(report.outcomes.pass, 1);
     assert.equal(report.outcomes.fail, count - 1);
+    for (const item of report.cases.filter(item => item.outcome === 'fail')) {
+      assert.equal(item.score, 0);
+      assert.equal(item.agentIssue, 'tool_timeout');
+    }
     for (const item of report.cases) {
       assert.equal(item.execution.traceId, traces.get('harbor-trace-' + item.execution.runId));
       assert.equal(item.instruction, asset.cases.find(row => row.id === item.caseId).input);

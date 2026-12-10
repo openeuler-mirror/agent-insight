@@ -2316,7 +2316,8 @@
           "timeoutSeconds": {
             "type": "integer",
             "minimum": 30,
-            "maximum": 3600
+            "maximum": 86400,
+            "description": "Harbor 省略该字段时沿用 Task 时限。其他 Benchmark 必填且上限为 3600 秒。"
           },
           "concurrency": {
             "type": "integer",
@@ -2357,6 +2358,10 @@
             }
           }
         },
+        "anyOf": [
+          { "properties": { "adapterKey": { "enum": ["harbor"] } } },
+          { "required": ["timeoutSeconds"], "properties": { "timeoutSeconds": { "type": "integer", "maximum": 3600 } } }
+        ],
         "required": [
           "mode",
           "dataset",
@@ -2367,7 +2372,6 @@
           "platform",
           "agent",
           "model",
-          "timeoutSeconds",
           "concurrency"
         ],
         "additionalProperties": false,
@@ -2416,7 +2420,8 @@
           "timeoutSeconds": {
             "type": "integer",
             "minimum": 30,
-            "maximum": 3600
+            "maximum": 86400,
+            "description": "Harbor 省略该字段时沿用 Task 时限。其他 Benchmark 必填且上限为 3600 秒。"
           },
           "concurrency": {
             "type": "integer",
@@ -2454,7 +2459,6 @@
           "agent",
           "caseIds",
           "mode",
-          "timeoutSeconds",
           "concurrency"
         ],
         "additionalProperties": false,
@@ -3227,6 +3231,16 @@
           "status": {
             "type": "string"
           },
+          "mixedAgentTimeouts": {
+            "type": "boolean",
+            "description": "数据集的任务或步骤在应用 600 秒兜底后具有不同的 Agent 执行时限。"
+          },
+          "uniformAgentTimeoutSeconds": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Harbor 数据集所有 Task 和步骤的有效 Agent 时限相同时返回，单位为秒。任务和步骤均未声明时按 600 秒计算。"
+          },
           "supportsAdditionalEvaluators": {
             "type": "boolean",
             "description": "该 Benchmark 是否允许在官方评估器之外选用其他评估器。未返回时表示不支持。"
@@ -3420,6 +3434,11 @@
           "scoringStartedAt": {
             "type": "integer",
             "description": "Device verifier start in Unix milliseconds, bounded by Trial start (or acknowledgement) and the server receipt time. Optional for older devices and Trials without a verifier start report."
+          },
+          "agentIssue": {
+            "type": "string",
+            "enum": ["tool_timeout", "interrupted"],
+            "description": "Agent interruption recorded alongside a verified score."
           },
           "timing": {
             "type": "object",

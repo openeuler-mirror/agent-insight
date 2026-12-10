@@ -9,13 +9,14 @@ import re
 import shutil
 import sys
 import tempfile
+import tomllib
 import zipfile
 
 from benchmark import (
-    JOB_BUNDLE_LIMIT, VERIFIED_BENCHMARK, HarborBundleLimit,
+    DEFAULT_AGENT_TIMEOUT_SECONDS, JOB_BUNDLE_LIMIT, VERIFIED_BENCHMARK, HarborBundleLimit,
     dataset_execution_budget, dataset_task_specs, dispatch_job_bundle, import_dataset, jiuwen_installation,
     is_verified_snapshot, read_json, run_dataset_job, task_extraction_limit, validate_dataset_trial, verified_task_ids, write_json,
-    task_directory, tree_digest, xiaoo_config_path, xiaoo_host_model_env,
+    declared_agent_timeouts, task_directory, tree_digest, xiaoo_config_path, xiaoo_host_model_env,
 )
 
 
@@ -29,11 +30,11 @@ def build_bundle(store, output, plan):
              else case for case in cases]
     plan = {**plan, "cases": cases}
     versions = {case["datasetVersion"] for case in cases}
-    budget = max(dataset_execution_budget(store, {
+    budgets = [dataset_execution_budget(store, {
         "datasetVersion": version,
-        "agentTimeoutSeconds": plan["agentTimeoutOverrideSeconds"],
+        "agentTimeoutSeconds": plan.get("agentTimeoutOverrideSeconds"),
         "taskIds": [case["taskId"] for case in cases if case["datasetVersion"] == version],
-    })["timeoutSeconds"] for version in versions)
+    })["timeoutSeconds"] for version in versions]
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
         tasks = Path(staging) / "task-bundles.zip"
         with tasks.open("wb") as stream:
@@ -44,7 +45,8 @@ def build_bundle(store, output, plan):
         size = output.stat().st_size
         if size > JOB_BUNDLE_LIMIT:
             raise HarborBundleLimit("HARBOR_JOB_BUNDLE_TOO_LARGE", cases[-1]["taskId"], size, JOB_BUNDLE_LIMIT)
-    return {"timeoutSeconds": 60 + budget * ((len(cases) + plan["executionConcurrency"] - 1) // plan["executionConcurrency"])}
+    waves = (len(cases) + plan["executionConcurrency"] - 1) // plan["executionConcurrency"]
+    return {"timeoutSeconds": 60 + max(budgets) * waves}
 
 
 def execute_bundle(archive_path, work, harbor_cli, cache):
@@ -77,6 +79,29 @@ def execute_bundle(archive_path, work, harbor_cli, cache):
     return run_dataset_job(path, harbor_cli)
 
 
+def agent_timeout_summary(task_limits):
+    seen = set()
+    for limits in task_limits:
+        seen.update(DEFAULT_AGENT_TIMEOUT_SECONDS if limit["seconds"] is None else limit["seconds"] for limit in limits)
+        if len(seen) > 1:
+            return {"uniformAgentTimeoutSeconds": None, "mixedAgentTimeouts": True}
+    return {"uniformAgentTimeoutSeconds": next(iter(seen), None), "mixedAgentTimeouts": False}
+
+
+def frozen_agent_timeout(store, tasks):
+    def limits(task):
+        version = task["datasetVersion"]
+        if not re.fullmatch(r"[0-9a-f]{64}", version):
+            raise ValueError("Invalid Harbor dataset version")
+        root = store / "datasets" / version
+        config = root / task_directory(task["taskId"]) / "task.toml"
+        if root.is_symlink() or config.parent.is_symlink() or config.is_symlink():
+            raise ValueError("Invalid linked Harbor Task")
+        return declared_agent_timeouts(tomllib.loads(config.read_text(encoding="utf-8")))
+
+    return agent_timeout_summary(limits(task) for task in tasks)
+
+
 def create_manifest(args):
     imported = import_dataset(args.source, args.store)
     cases = dataset_task_specs(args.store, imported)
@@ -93,6 +118,7 @@ def create_manifest(args):
     manifest = {
         "id": args.id, "name": args.name, "adapterKey": "harbor", "evaluatorKey": "harbor",
         "revision": args.revision, "createdAt": args.created_at, "requiredArtifacts": ["harbor-trial.json"],
+        **agent_timeout_summary(case["agentTimeouts"] for case in cases),
         "cases": [],
     }
     for i, case in enumerate(cases, 1):
@@ -173,6 +199,8 @@ def main():
     importer.add_argument("--created-at", required=True)
     importer.add_argument("--hub")
     importer.add_argument("--benchmark-key", choices=[VERIFIED_BENCHMARK])
+    timeout = commands.add_parser("dataset-agent-timeout")
+    timeout.add_argument("store", type=Path)
     legacy = commands.add_parser("legacy-snapshots")
     legacy.add_argument("store", type=Path)
     check = commands.add_parser("check-agent")
@@ -198,6 +226,8 @@ def main():
                         archive.write(file, file.name)
         except (OSError, ValueError, TypeError, KeyError):
             result = {"failure": {"code": "HARBOR_RESULT_INVALID", "message": "The Harbor Trial could not be verified."}}
+    elif args.command == "dataset-agent-timeout":
+        result = frozen_agent_timeout(args.store, json.load(sys.stdin))
     elif args.command == "legacy-snapshots":
         result = legacy_snapshots(args.store, json.load(sys.stdin))
     elif args.command == "check-agent":

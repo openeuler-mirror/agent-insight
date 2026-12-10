@@ -981,7 +981,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
             [t('evaluation.experimentParity.hostAndModel'), evaluationPublicText([benchmarkExperiment.target?.hostname ||
               benchmarkExperiment.target?.name, benchmarkExperiment.model].filter(Boolean).join(' / ') || '—')] as [string, string],
             [t('evaluation.benchmarkExperimentForm.concurrency'), String(benchmarkExperiment.concurrency)] as [string, string],
-            [t('evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds'), String(benchmarkExperiment.timeoutSeconds)] as [string, string],
+            [benchmarkExperiment.timeoutLabel, benchmarkExperiment.timeoutDisplay] as [string, string],
           ] : []),
           ...(!isBenchmark && mode === 'execute_then_score' ? [[t('evaluation.experimentForm.executionTarget'), advancedTarget?.targetKey ?? (target || '—')] as [string, string]] : []),
           ...(mode === 'execute_then_score' && advancedTarget ? [[t('evaluation.experimentParity.hostAndModel'),

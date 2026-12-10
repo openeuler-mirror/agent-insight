@@ -291,7 +291,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
         </>}
         {harbor && <>
           <span><span className="text-foreground-muted">{t('evaluation.harborReport.concurrency')} </span>{harbor.concurrency}</span>
-          <span className="text-foreground-muted">{t('evaluation.harborReport.runLimit', { seconds: harbor.timeoutSeconds })}</span>
+          <span className="text-foreground-muted">{harbor.timeoutSeconds === undefined ? t('evaluation.harborReport.taskTimeouts')
+            : t('evaluation.harborReport.runLimit', { seconds: harbor.timeoutSeconds })}</span>
         </>}
         {caseCount !== undefined && <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.case')} </span>{caseCount}</span>}
         <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.evaluators')} </span>{count}</span>

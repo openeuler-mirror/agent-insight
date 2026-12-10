@@ -5,7 +5,7 @@ import { requestUuid } from '@/lib/client/request-uuid';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient } from '@/lib/api/benchmark';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride } from '@/lib/api/benchmark';
 import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
 import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
 import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
@@ -72,8 +72,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const [runtimeKey, setRuntimeKey] = useState('');
   const [values, setValues] = useState<BenchmarkAgentOptions['values']>({});
   const [runtimeJson, setRuntimeJson] = useState('{}');
-  const [timeoutOverride, setTimeoutSeconds] = useState(initialPlan?.timeoutSeconds);
-  const timeoutSeconds = timeoutOverride ?? (dataset?.benchmark?.adapterKey === 'harbor' ? 600 : 900);
+  const [timeoutInput, setTimeoutInput] = useState(initialPlan?.timeoutSeconds?.toString());
   const [concurrency, setConcurrency] = useState(initialPlan?.concurrency ?? 1);
   const [customOptions, setCustomOptions] = useState<(EvaluatorRef & { name: string })[]>();
   const [customError, setCustomError] = useState('');
@@ -145,6 +144,14 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const runtime = runtimes.find(item => item.runtimeKey === runtimeKey) ?? runtimes[0];
   const benchmark = dataset?.benchmark;
   const isHarbor = benchmark?.adapterKey === 'harbor';
+  const commonTimeout = benchmark?.uniformAgentTimeoutSeconds;
+  const timeoutSeconds = isHarbor
+    ? harborTimeoutOverride(timeoutInput ?? '', commonTimeout)
+    : Number(timeoutInput ?? 900);
+  const mixedTimeouts = commonTimeout === undefined && benchmark?.mixedAgentTimeouts === true;
+  const timeoutPlaceholder = mixedTimeouts ? t('evaluation.benchmarkExperimentForm.default') : commonTimeout?.toString();
+  const timeoutLabel = t(isHarbor ? 'evaluation.benchmarkExperimentForm.agentTimeoutSeconds' : 'evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds');
+  const timeoutDisplay = timeoutSeconds?.toString() ?? timeoutPlaceholder ?? '—';
   const supportsAdditional = benchmark?.supportsAdditionalEvaluators;
   useEffect(() => {
     if (step !== 4 || !supportsAdditional) return;
@@ -245,7 +252,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     setModel('');
     setCustomOptions(undefined);
     setCustomError('');
-    setTimeoutSeconds(undefined);
+    setTimeoutInput(undefined);
     setConcurrency(1);
     configure();
   }
@@ -279,7 +286,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     }
     return {
       caseIds: dataset.cases.filter(item => caseIds.has(item.id)).map(item => item.id),
-      clientId: target.clientId, platform: target.platform, agent, model, timeoutSeconds, concurrency, agentOptions,
+      clientId: target.clientId, platform: target.platform, agent, model, ...(timeoutSeconds !== undefined && { timeoutSeconds }), concurrency, agentOptions,
       executionProfileDigest: target.executionProfile?.definitionDigest,
     };
   }
@@ -362,10 +369,17 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
       required value={concurrency} onChange={event => {
         setConcurrency(Number(event.target.value)); resetPreparation();
       }} /></label>
-    <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds')}<Input type="number" min={30} max={3600}
-      required value={timeoutSeconds} onChange={event => {
-        setTimeoutSeconds(Number(event.target.value)); resetPreparation();
-      }} /></label>
+    <div className="space-y-1">
+      <label className="block space-y-1 text-sm">{timeoutLabel}<Input type={isHarbor ? 'text' : 'number'} inputMode="numeric" min={30} max={isHarbor ? 86400 : 3600}
+        required={!isHarbor} placeholder={isHarbor ? timeoutPlaceholder : undefined}
+        className={isHarbor && commonTimeout !== undefined ? 'placeholder:text-foreground' : undefined}
+        aria-describedby={isHarbor ? 'harbor-timeout-hint' : undefined} value={timeoutInput ?? (isHarbor ? '' : 900)}
+        onChange={event => {
+          setTimeoutInput(event.target.value); resetPreparation();
+        }} /></label>
+      {isHarbor && <p id="harbor-timeout-hint" className="text-xs text-foreground-muted">{t(mixedTimeouts
+        ? 'evaluation.benchmarkExperimentForm.agentTimeoutHint' : 'evaluation.benchmarkExperimentForm.agentTimeoutRange')}</p>}
+    </div>
   </>;
   const executionFields = <>
     {benchmark?.presentation?.execution?.notice &&
@@ -436,7 +450,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     targets, targetError, official: benchmark && { key: benchmark.evaluatorKey, version: '1', required: [],
       name: evaluationPublicText(officialName),
       description: benchmark.presentation?.evaluator?.description && evaluationPublicText(benchmark.presentation.evaluator.description) },
-    evaluatorOptions, customOptions, customError, supportsAdditional, target, model, concurrency, timeoutSeconds,
+    evaluatorOptions, customOptions, customError, supportsAdditional, target, model, concurrency, timeoutLabel, timeoutDisplay,
     validExecution, checking: checking || busy, executionFields, preparationStatus, error, setError,
     resetPreparation, resetDataset, continueAfterPreparation, makePlan,
   };

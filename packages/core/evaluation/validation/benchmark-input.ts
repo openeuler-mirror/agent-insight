@@ -62,13 +62,16 @@ function selection(input: Record<string, unknown>, preparation: boolean): Benchm
   }
   const caseIds = input.caseIds.map(id => benchmarkString(id, 'caseIds'));
   if (new Set(caseIds).size !== caseIds.length) throw invalid('caseIds');
+  const allowsTaskTimeout = preparation ? input.mode === 'generate' : input.adapterKey === 'harbor';
   return {
     caseIds,
     clientId: benchmarkString(input.clientId, 'clientId'),
     platform: matches(input.platform, 'platform', /^[a-z][a-z0-9-]{0,63}$/),
     agent: benchmarkString(input.agent, 'agent'),
     model: benchmarkString(preparation ? input.model ?? '' : input.model, 'model', 256, true),
-    timeoutSeconds: benchmarkInteger(input.timeoutSeconds, 'timeoutSeconds', 30, 3600),
+    ...(input.timeoutSeconds === undefined && allowsTaskTimeout ? {} : {
+      timeoutSeconds: benchmarkInteger(input.timeoutSeconds, 'timeoutSeconds', 30, allowsTaskTimeout ? 86_400 : 3600),
+    }),
     concurrency: benchmarkInteger(input.concurrency, 'concurrency', 1, 1024),
     agentOptions: agentOptions(input.agentOptions),
   };

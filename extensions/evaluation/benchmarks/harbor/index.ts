@@ -48,6 +48,17 @@ export function createHarborBenchmark(
   }
 
   return {
+    async readDatasetAgentTimeout(cases) {
+      const result = await run(['dataset-agent-timeout', store], cases.map(({ taskId, datasetVersion }) => ({ taskId, datasetVersion })));
+      if (result && typeof result === 'object' && 'uniformAgentTimeoutSeconds' in result && 'mixedAgentTimeouts' in result) {
+        const { uniformAgentTimeoutSeconds, mixedAgentTimeouts } = result;
+        if (typeof mixedAgentTimeouts === 'boolean' && (uniformAgentTimeoutSeconds === null ||
+            typeof uniformAgentTimeoutSeconds === 'number' && Number.isFinite(uniformAgentTimeoutSeconds) && uniformAgentTimeoutSeconds > 0)) {
+          return { uniformAgentTimeoutSeconds, mixedAgentTimeouts };
+        }
+      }
+      throw benchmarkError('HARBOR_SNAPSHOT_INVALID', 'invalid-content', 'Invalid timeout in the Harbor Task snapshot.');
+    },
     async bundle(context, cases, settings) {
       const work = await mkdtemp(join(tmpdir(), 'insight-harbor-bundle-'));
       try {
@@ -80,7 +91,7 @@ export function createHarborBenchmark(
         const path = join(work, 'trial.json');
         await pipeline(await artifacts.read(context, result), createWriteStream(path, { mode: 0o600 }), { signal: context.signal });
         const checked = await run(['verify', path, work, '--store', store], trial, context.signal) as
-          { runId?: string; rewards?: Record<string, number>; failure?: { code: string; message: string } };
+          { runId?: string; agentIssue?: 'tool_timeout' | 'interrupted'; rewards?: Record<string, number>; failure?: { code: string; message: string } };
         const verifier = join(work, 'verifier.zip');
         const included = await stat(verifier).then(item => item.isFile(), error => {
           if (error.code === 'ENOENT') return false;
@@ -91,7 +102,7 @@ export function createHarborBenchmark(
         if (checked.runId !== trial.runId || !checked.rewards || !Object.values(checked.rewards).every(Number.isFinite)) {
           return { failure: { code: 'HARBOR_RESULT_INVALID', message: 'The Harbor Trial could not be verified.' } };
         }
-        return { rewards: checked.rewards, evidence };
+        return { rewards: checked.rewards, agentIssue: checked.agentIssue, evidence };
       } finally {
         await rm(work, { recursive: true, force: true });
       }

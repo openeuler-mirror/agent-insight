@@ -13,6 +13,8 @@ export interface BenchmarkDefinition {
   displayName: string;
   status: string;
   supportsAdditionalEvaluators?: boolean;
+  uniformAgentTimeoutSeconds?: number;
+  mixedAgentTimeouts?: boolean;
 }
 
 export interface BenchmarkDataset extends Omit<DatasetVersion, 'datasetKind' | 'cases'> {
@@ -34,7 +36,7 @@ export interface BenchmarkSelection {
   platform: string;
   agent: string;
   model: string;
-  timeoutSeconds: number;
+  timeoutSeconds?: number;
   concurrency: number;
   caseIds: string[];
   agentOptions?: BenchmarkAgentOptions;
@@ -165,6 +167,7 @@ export interface BenchmarkCaseResult {
   canRetryEvaluation?: boolean;
   trialStarted?: boolean;
   scoringStartedAt?: number;
+  agentIssue?: 'tool_timeout' | 'interrupted';
   cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
   traceStatus?: import('../../foundation/device-protocol/benchmark-execution').HarborTraceFailure | 'awaiting_jiuwen' | 'queued';
@@ -372,6 +375,8 @@ export interface BenchmarkEvaluationDispatch {
 }
 
 export interface BenchmarkManifest {
+  uniformAgentTimeoutSeconds?: number | null;
+  mixedAgentTimeouts?: boolean;
   id: string;
   name: string;
   revision: string;

@@ -86,7 +86,12 @@ async def sandbox_tool(environment, request):
         cwd = args.get("workdir") or None
         if cwd is not None and not isinstance(cwd, str):
             return error("Invalid command working directory")
-        result = await environment.exec(command, cwd=cwd, timeout_sec=timeout)
+        try:
+            result = await environment.exec(command, cwd=cwd, timeout_sec=timeout)
+        except (asyncio.TimeoutError, RuntimeError) as exc:
+            if isinstance(exc, RuntimeError) and str(exc) != f"Command timed out after {timeout} seconds":
+                raise
+            return error(f"The command timed out after {timeout} seconds. Try a narrower command.")
         content = ((result.stdout or "") + (result.stderr or ""))[:RAW_LIMIT]
         return {"success": result.return_code == 0, "data": {"content": content, "exit_code": result.return_code},
                 "error": content or f"Command exited with code {result.return_code}" if result.return_code else None}

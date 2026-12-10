@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client/benchmark-artifact-preview';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
 import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
@@ -13,6 +13,20 @@ const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: '
   model: 'model', timeoutSeconds: 600, concurrency: 1, executionProfileDigest: 'sha256:profile' };
 
 test('preserves selected cases, canonical dataset identity, and execution settings', () => {
+  for (const [input, common, expected] of [
+    ['', 28_800, undefined], ['28800', 28_800, undefined], ['', undefined, undefined],
+    ['600', undefined, 600], ['86400', 28_800, 86_400],
+  ] as const) {
+    const timeoutSeconds = harborTimeoutOverride(input, common);
+    assert.equal(timeoutSeconds, expected);
+    assert.equal(buildBenchmarkPlan(dataset, 'harbor', 'harbor', { ...selection, timeoutSeconds }).timeoutSeconds, expected);
+  }
+  for (const value of ['29', '86401', '5.2', 'abc']) {
+    assert.throws(() => buildBenchmarkPlan(dataset, 'harbor', 'harbor', { ...selection, timeoutSeconds: harborTimeoutOverride(value) }));
+  }
+  for (const timeoutSeconds of [undefined, 3601]) {
+    assert.throws(() => buildBenchmarkPlan(dataset, 'sample-benchmark', 'official-evaluator', { ...selection, timeoutSeconds }));
+  }
   const fullDataset = { ...dataset, cases: [{ id: 'case-1', expectedOutput: 'hidden' }] };
   const plan = buildBenchmarkPlan(fullDataset, 'sample-benchmark', 'official-evaluator', selection, {
     taskId: 'prepared', contextDigest: 'sha256:context',
@@ -162,28 +176,21 @@ test('uses scoped report, Case and artifact requests and presents official and s
   const legacy = harborCaseProgress(running);
   assert.equal(legacy.label, 'evaluation.harborReport.trialRunning');
   assert.equal(harborCaseProgress({ ...running, trialStarted: false }).label, 'evaluation.harborReport.trialWaiting');
-  assert.equal(legacy.scoring, false);
   assert.equal(legacy.steps.find(step => step.stage === 'trial')?.state, 'running');
-  assert.equal(legacy.steps.some(step => step.stage === 'score'), false);
   const activeScoring = { ...running, scoringStartedAt: 1200 };
-  assert.equal(harborCaseProgress(activeScoring).label, 'evaluation.harborReport.scoring');
-  assert.deepEqual(harborCaseProgress(activeScoring).steps.slice(2, 5), [
-    { stage: 'trial', state: 'completed' }, { stage: 'score', state: 'running' }, { stage: 'upload', state: 'pending' },
-  ]);
-  assert.equal(harborCaseProgress({ ...activeScoring, trialStarted: false }).waiting, false);
+  assert.deepEqual(harborCaseProgress(activeScoring), legacy);
+  assert.deepEqual(harborCaseProgress({ ...activeScoring, trialStarted: false }), legacy);
   for (const [runStatus, expected] of [['submitted', 'completed'], ['evaluated', 'completed'],
     ['execution_failed', 'failed'], ['cancelled', 'cancelled']] as const) {
     const progress = harborCaseProgress({ ...activeScoring, runStatus });
-    assert.equal(progress.scoring, false);
-    assert.equal(progress.steps.find(step => step.stage === 'score')?.state, expected);
+    assert.equal(progress.steps.length, 7);
+    assert.equal(progress.steps.find(step => step.stage === 'trial')?.state, expected);
   }
-  for (const [locale, waiting, running] of [['zh', '等待执行', 'Agent 执行中'], ['en', 'Waiting to run', 'Agent running']] as const) {
+  for (const [locale, waiting, running] of [['zh', '等待执行', '作答与评分中'], ['en', 'Waiting to run', 'Answering and scoring']] as const) {
     const t = createTranslator(locale);
     assert.equal(t('evaluation.harborReport.trialWaiting'), waiting);
     assert.equal(t('evaluation.harborReport.trialRunning'), running);
   }
-  assert.equal(createTranslator('zh')('evaluation.harborReport.scoring'), '评分中');
-  assert.equal(createTranslator('en')('evaluation.harborReport.scoring'), 'Scoring');
   assert.deepEqual(harborProgressSteps('evaluation_failed', false),
     ['completed', 'completed', 'completed', 'completed', 'completed', 'failed', 'unreached']);
   assert.deepEqual(harborProgressSteps('cancelled', false, 'running_agent'),

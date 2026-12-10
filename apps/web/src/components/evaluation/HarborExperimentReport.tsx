@@ -59,7 +59,7 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
   const title = useId();
   const failed = harborCaseFailed(item.runStatus);
   const complete = item.runStatus === 'evaluated';
-  const { label, waiting, trackedScoring, steps } = harborCaseProgress(item);
+  const { label, waiting, steps } = harborCaseProgress(item);
   const active = !failed && !complete && !waiting && item.runStatus !== 'pending' && item.runStatus !== 'cancelled';
   const Icon = failed ? CircleAlert : complete ? Check : active ? LoaderCircle : item.runStatus === 'cancelled' ? Minus : Circle;
   const status = complete ? t('evaluation.experimentWorkspace.completed') :
@@ -98,12 +98,12 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
       <ol className="mt-3 divide-y divide-border border-t border-border">
         {steps.map(({ stage, state }) => {
           const Step = state === 'completed' ? Check : state === 'running' ? LoaderCircle : state === 'failed' ? CircleAlert : Circle;
-          const stageStartedAt = stage === 'score' ? item.scoringStartedAt : timing?.stageStartedAt;
+          const stageStartedAt = timing?.stageStartedAt;
           return <li key={stage} className="flex items-start gap-3 py-3 text-sm">
             <Step aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${state === 'completed' ? 'text-success' :
               state === 'failed' ? 'text-error' : state === 'running' ? 'motion-safe:animate-spin' : 'text-foreground-muted'}`} />
             <div className="min-w-0 flex-1">
-              <div className="flex justify-between gap-3"><span>{t('evaluation.harborReport.stage.' + (stage === 'trial' && trackedScoring ? 'answer' : stage))}</span>
+              <div className="flex justify-between gap-3"><span>{t('evaluation.harborReport.stage.' + stage)}</span>
                 <span className="text-xs text-foreground-muted">{t('evaluation.harborReport.step.' + state)}</span></div>
               {stage === 'trial' && state !== 'skipped' && state !== 'unreached' && (item.execution.traceId
                 ? <Link href={'/trace/' + encodeURIComponent(item.execution.traceId)} target="_blank" rel="noopener noreferrer"

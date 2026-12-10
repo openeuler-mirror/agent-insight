@@ -2,6 +2,8 @@
 
 选择一题或多题都创建一个 Harbor Job。平台保存冻结的 Task 摘要、设备、Agent、模型、并发及超时，每道题拥有独立的 Case Run。设备每个 Job 调用一次 Harbor，Trial 完成后按该题的 Run ID 独立上传和回传。评分可以在其余 Trial 执行期间完成。
 
+导入时逐题汇总 Agent 时限，多步骤任务优先使用步骤声明，其次继承任务声明；两处均未声明时，该步骤使用 600 秒。全数据集时限相同则通过 `benchmark.uniformAgentTimeoutSeconds` 提供这个数值；已知任务或步骤时限存在差异时，输入框显示“默认”并说明按各任务时限执行。所有任务都未声明时限时显示 600 秒；部分缺少声明时按补齐后的实际时限判断是否一致。确认页使用相同的显示规则。历史版本缺少汇总字段时，从原有冻结快照读取并按数据集摘要缓存结果。Harbor 准备请求和实验计划的 `timeoutSeconds` 可省略，留空或填入相同值时沿用各题配置。手动覆盖接受 30 至 86400 秒的整数。Job 根据选中题目的作答、构建和验证时限估算总预算。600 秒兜底仅写入设备已校验的执行副本。
+
 ## 接口
 
 - OpenCode 和 xiaoO 的 OTLP 资源使用 `agent.insight.framework` 声明实际框架。`service.name` 继续标识执行器。观测模块在入库和读取历史详情时归一化 Span 类型与证据字段，保留 Trace ID、Span ID 和现有 Case 关联。
@@ -56,7 +58,7 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 
 设备可在 Job 进度消息的 `startedRunIds` 同批附上 `startedAtByRunId`，记录每个 Trial 启动标记的 Unix 毫秒时间。服务端按 Run ID 合并重复上报，旧客户端仍按消息接收时间计时。
 
-设备在 Harbor 触发 Verifier 启动事件时记录 Case Run 的评分开始时间，通过 `PROGRESS` 的可选字段 `scoringStartedAtByRunId` 和 Case `RESULT` 的 `runFacts.harborScoringStartedAt` 上报。评分进度上报失败时，启动和完成进度可以继续发送，Case 结果仍携带评分时间。平台只更新当前执行尝试下的 Case Run，保留第一次确认的时间并在报告返回 `scoringStartedAt`。报告和单题详情据此区分客户端作答与评分。旧客户端未上报评分时间时仍显示合并步骤。评分结果和 Trace 继续独立回传。
+设备在 Harbor 触发 Verifier 启动事件时记录 Case Run 的评分开始时间，通过 `PROGRESS` 的可选字段 `scoringStartedAtByRunId` 和 Case `RESULT` 的 `runFacts.harborScoringStartedAt` 上报。评分进度上报失败时，启动和完成进度可以继续发送，Case 结果仍携带评分时间。平台只更新当前执行尝试下的 Case Run，保留第一次确认的时间并在报告返回 `scoringStartedAt`。报告和单题详情统一显示「作答与评分中」。设备接单后显示「等待执行」，收到该题启动或评分开始的确认后进入合并步骤。评分结果和 Trace 继续独立回传。
 
 带 `dataset.toml` 的导出按清单顺序和 `组织/题名` 生成 Case。Harbor 摘要用于核对导出的 Task 文件，平台快照摘要覆盖已选题、原始 `dataset.toml` 和 `[[files]]` 声明的题集级文件。题集级文件保存在快照的 `.harbor` 目录。设备仍按所选 Case 接收各自的 Task 目录，使用逐题 Verifier 和现有平台汇总规则。
 
@@ -71,3 +73,5 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 本地题包通过任务元数据声明 SWE-bench Verified 子集时，所有任务必须使用同一标记，并且规范化后的任务 ID 唯一且属于官方集合。数据集 Case 通过 `values.harborAgentTimeouts` 提供题目声明的时限。新实验保存设备上报的 Agent 展示名，取消 Case 时保存最后已知的执行状态。缺少这两项快照的历史记录按已有信息展示。
 
 Harbor 的有限数值 reward 在 0 至 1 之间时折算为百分制。仅两个端点产生通过或未通过结论。客户端在写入待上传目录前清理敏感 Trace 属性，按本次运行重建 xiaoO 会话与 span 关系，并校验 JiuwenSwarm 个人版的遥测来源。企业版使用设备上报的 Agent 身份关联 session 和 request。
+
+企业版 Agent 的单条 bash 超时按工具错误回传，重复调用编号复用工具回执。在作答阶段发生异常、运行时允许采用评分且评估器随后完成时，设备可在 Trial 包附带脱敏的 `agentIssue`（`tool_timeout` 或 `interrupted`）。服务端核对评分文件与结果一致后将诊断随 Case 返回，正式分数按原规则计入汇总。

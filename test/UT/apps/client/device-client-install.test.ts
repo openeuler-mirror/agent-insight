@@ -563,7 +563,10 @@ test('the standalone worker outside the repository detects platforms and Harbor 
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from benchmark import stage_dataset_trial
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from benchmark import stage_dataset_trial, validate_dataset_trial
 from job_trace import stage_trace
 
 def attr(key, text):
@@ -582,6 +585,64 @@ with TemporaryDirectory() as work:
         stage_dataset_trial({"runId": "run"}, trial, trial / "ready")
         packet = json.loads((trial / "ready/run.json").read_text())
         assert packet["errorCode"] == code and "fixture-private" not in packet["error"]
+
+    # The standalone adapter's sandbox and journal can run without installing the agent SDK.
+    with patch.dict("sys.modules", {"harbor.agents.base": SimpleNamespace(BaseAgent=object),
+                                    "harbor.agents.options": SimpleNamespace(AgentOptions=object)}):
+        from jiuwen_enterprise_agent import Journal, sandbox_tool
+    async def run_tools():
+        env = SimpleNamespace(exec=AsyncMock(side_effect=[
+            RuntimeError("Command timed out after 45 seconds"),
+            SimpleNamespace(stdout="ok", stderr="", return_code=0),
+            RuntimeError("Sandbox disconnected"),
+        ]))
+        journal = Journal(trial / "journal.sqlite")
+        op = {"call": "first", "tool": "bash", "args": {"command": "pytest tests", "timeout": 2500}}
+        async def execute(request):
+            return await sandbox_tool(env, request)
+        reply = await journal.run(op, execute)
+        assert reply["success"] is False and "45 seconds" in reply["error"]
+        assert await journal.run(op, execute) == reply
+        env.exec.assert_awaited_once_with("pytest tests", cwd=None, timeout_sec=45)
+        assert (await journal.run({**op, "call": "second"}, execute))["success"]
+        try:
+            await journal.run({**op, "call": "third"}, execute)
+        except RuntimeError as exc:
+            assert str(exc) == "Sandbox disconnected"
+        else:
+            raise AssertionError("Unexpected sandbox errors must propagate")
+        journal.db.close()
+    asyncio.run(run_tools())
+
+    case = {"runId": "run", "taskId": "fixture", "agent": "demo", "model": "model"}
+    times = ["2026-12-09T23:53:%02d+08:00" % i for i in range(6)]
+    problem = {"exception_type": "RuntimeError", "exception_message": "Command timed out after 45 seconds",
+               "policy": {"should_grade": True, "has_valid_reward": True}, "occurred_at": times[2]}
+    result = {"id": "trial", "task_name": "fixture", "finished_at": times[5],
+              "config": {"agent": {"name": "demo", "model_name": "model"}}, "exception_info": problem,
+              "agent_execution": {"started_at": times[0], "finished_at": times[1]},
+              "verifier": {"started_at": times[3], "finished_at": times[4]}, "verifier_result": {"rewards": {"reward": 0}}}
+    (trial / "verifier").mkdir()
+    reward_file = trial / "verifier/reward.txt"
+    reward_file.write_text("0")
+    def stage_result():
+        (trial / "result.json").write_text(json.dumps(result))
+        stage_dataset_trial(case, trial, trial / "ready")
+        return trial / "ready/run.json"
+    with TemporaryDirectory() as workspace:
+        outcome = validate_dataset_trial(stage_result(), case, Path(workspace))
+        assert outcome["agentIssue"] == "tool_timeout" and outcome["rewards"] == {"reward": 0}
+    reward_file.write_text("1")
+    with TemporaryDirectory() as workspace:
+        try:
+            validate_dataset_trial(stage_result(), case, Path(workspace))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Mismatched scoring evidence must not produce a grade")
+    for change in [{"occurred_at": times[4]}, {"policy": {"should_grade": True, "has_valid_reward": False}}]:
+        result["exception_info"] = {**problem, **change}
+        assert "errorCode" in json.loads(stage_result().read_text())
 
     root = {"traceId": "a" * 32, "spanId": "b" * 16, "attributes": [
         attr("http.request.header.cookie", "fixture-private"), attr("session.id", "fixture-session"),
