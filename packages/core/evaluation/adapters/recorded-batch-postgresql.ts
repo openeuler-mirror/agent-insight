@@ -69,7 +69,7 @@ const lockBatch = statement<'lock', Batch, StoredTask>('lock', 'evaluation.lock-
 const createBatch = statement<'write', Batch & { task: EvaluationBatchTask; key: string; digest: string; rows: readonly SavedBatchRow[] }, never>('write', 'evaluation.create-recorded-batch',
   'INSERT INTO evaluation_recorded_batches (project_id,workspace_id,owner_id,batch_id,name,created_at,config_json,rows_json,create_key,create_digest)' +
   ' VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-  s => [...batchValues(s), s.task.taskName, s.task.createdAt, JSON.stringify(s.task.config), JSON.stringify(s.rows), s.key, s.digest]);
+  s => [...batchValues(s), s.task.taskName, s.task.createdAt, JSON.stringify(s.task.config), JSON.stringify(s.rows), s.key, s.digest], { utcParams: [6] });
 const findCreated = statement<'read', Key, StoredTask & { create_digest: string }>('read', 'evaluation.read-recorded-batch-create',
   "SELECT batch_id, name, created_at, config_json, '[]' AS rows_json, create_digest FROM evaluation_recorded_batches WHERE " + owned + ' AND create_key=$4',
   s => [...ownerValues(s), s.key]);

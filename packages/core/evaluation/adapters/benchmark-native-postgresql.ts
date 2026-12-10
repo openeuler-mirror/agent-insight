@@ -76,6 +76,20 @@ const baseline = statement<'read', Owned & { experiment: BenchmarkExperiment }, 
     const { id, plan } = c.experiment;
     return [...values(c), id, JSON.stringify(plan.dataset), plan.adapterKey, plan.evaluatorKey,
       plan.caseIds.length, JSON.stringify(plan.caseIds), settledBenchmarkStates];
+  }, {
+    sql: `WITH current_experiment AS ( SELECT created_at AS cutoff
+      FROM benchmark_native_experiments
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND experiment_id=$4 ), comparable AS ( SELECT experiment_id, record_json::jsonb->'experiment' AS experiment, created_at
+      FROM benchmark_native_experiments
+      CROSS JOIN current_experiment
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND (created_at<cutoff OR (created_at=cutoff AND experiment_id<=$4)) AND record_json::jsonb->>'runId' IS NOT NULL AND COALESCE(record_json::jsonb->>'cancelled', 'false')<>'true' AND JSON_VALUE(record_json,'$.deletedAt') IS NULL AND JSON_EQUALS(JSON_EXTRACT(record_json,'$.experiment.plan.dataset'),$5) AND record_json::jsonb->'experiment'->'plan'->>'adapterKey'=$6 AND record_json::jsonb->'experiment'->'plan'->>'evaluatorKey'=$7 AND jsonb_array_length(record_json::jsonb->'experiment'->'plan'->'caseIds')=$8 AND JSON_CONTAINS(JSON_EXTRACT(record_json,'$.experiment.plan.caseIds'),$9)
+      ORDER BY created_at DESC, experiment_id DESC LIMIT 200 ), aggregates AS ( SELECT e.experiment_id, AVG(IF(c.state='evaluated',CAST(JSON_VALUE(c.record_json,'$.result.score') AS DOUBLE),NULL)) AS value, COUNT(IF(c.state='evaluated',JSON_VALUE(c.record_json,'$.result.score'),NULL))::int AS scored_cases, COUNT(*)::int AS total_cases
+      FROM comparable e JOIN benchmark_native_cases c ON e.experiment_id=c.experiment_id
+      WHERE c.project_id=$1 AND c.workspace_id=$2 AND c.owner_id=$3 AND JSON_VALUE(c.record_json,'$.superseded') IS NULL
+      GROUP BY e.experiment_id HAVING COUNT(*)=$8 AND COUNT(IF(c.state=ANY($10::varchar[]),1,NULL))=$8 ) SELECT e.experiment::text AS experiment_json, a.*
+      FROM comparable e JOIN aggregates a ON e.experiment_id=a.experiment_id
+      WHERE a.value IS NOT NULL
+      ORDER BY e.created_at DESC, e.experiment_id DESC LIMIT 50`
   },
 );
 const findByKey = statement<'read', Select, TextRow & { create_digest: string }>('read', 'benchmark.experiment-receipt',
@@ -83,7 +97,7 @@ const findByKey = statement<'read', Select, TextRow & { create_digest: string }>
 const addExperiment = statement<'write', Select & { key: string; hash: string; row: NativeBenchmarkExperiment }, never>('write',
   'benchmark.experiment-create', `INSERT INTO ${experimentTable} (project_id,workspace_id,owner_id,experiment_id,create_key,create_digest,record_json,created_at)
   VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (project_id,workspace_id,owner_id,create_key) DO NOTHING`,
-  c => [...selected(c), c.key, c.hash, JSON.stringify(c.row), c.row.experiment.createdAt]);
+  c => [...selected(c), c.key, c.hash, JSON.stringify(c.row), c.row.experiment.createdAt], { utcParams: [8] });
 const saveExperiment = statement<'write', Select & { row: NativeBenchmarkExperiment }, never>('write', 'benchmark.experiment-save',
   `UPDATE ${experimentTable} SET record_json=$5 WHERE ${exp}`, c => [...selected(c), JSON.stringify(c.row)]);
 const readPreparation = statement<'read', Select, TextRow>('read', 'benchmark.prepare-read',
@@ -116,7 +130,7 @@ const lockCase = statement<'lock', Select, TextRow>('lock', 'benchmark.case-lock
 const addCase = statement<'write', CaseWrite, never>('write', 'benchmark.case-create',
   `INSERT INTO ${caseTable} (project_id,workspace_id,owner_id,run_id,experiment_id,client_id,state,available_at,record_json)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-  c => [...selected(c), c.experimentId, c.clientId, c.row.result.runStatus, new Date(c.row.availableAt), JSON.stringify(c.row)]);
+  c => [...selected(c), c.experimentId, c.clientId, c.row.result.runStatus, new Date(c.row.availableAt), JSON.stringify(c.row)], { utcParams: [8] });
 const saveCase = statement<'write', Select & { row: NativeBenchmarkCase }, never>('write', 'benchmark.case-save',
   `UPDATE ${caseTable} SET state=$5,available_at=$6,evaluation_id=$7,record_json=$8,harbor_resume_at=$9 WHERE ${owner} AND run_id=$4`,
   c => {
@@ -124,7 +138,7 @@ const saveCase = statement<'write', Select & { row: NativeBenchmarkCase }, never
     const resumeAt = job && !job.finish ? job.recovery?.expiresAt ?? c.row.deviceDelivery?.leaseExpiresAt ?? c.row.executionDeadline : undefined;
     return [...selected(c), c.row.result.runStatus, new Date(c.row.availableAt), c.row.result.evaluation?.evaluationId ?? null,
       JSON.stringify(c.row), resumeAt === undefined ? null : new Date(resumeAt)];
-  });
+  }, { utcParams: [6, 9] });
 const byRun = statement<'read', { projectId: string; id: string }, LocatedRow>('read', 'benchmark.run-locate',
   locate + ' AND run_id=$2', c => [c.projectId, c.id]);
 const byEvaluation = statement<'read', { projectId: string; id: string }, LocatedRow>('read', 'benchmark.evaluation-locate',
@@ -134,7 +148,7 @@ const selectDevice = `SELECT c.run_id,c.experiment_id,c.workspace_id,c.owner_id,
 const clientScope = 'c.project_id=$1 AND c.workspace_id=$2 AND c.owner_id=$3 AND c.client_id=$4';
 const sameClient = 'a.project_id=c.project_id AND a.workspace_id=c.workspace_id AND a.owner_id=c.owner_id AND a.client_id=c.client_id';
 const delivery = (alias: string) => `(${alias}record_json::jsonb->'deviceDelivery')`;
-const acknowledged = (alias: string) => `(${delivery(alias)}->>'acknowledgedAt')`;
+const acknowledged = (alias: string) => `(${alias}record_json::jsonb->'deviceDelivery'->>'acknowledgedAt')`;
 const harborAnchor = "(c.record_json::jsonb->>'harborAnchorId')";
 const harborLeader = "(c.record_json::jsonb->'harborJob')";
 function socketCandidate(at: string, parallel: string) {
@@ -147,13 +161,13 @@ function socketCandidate(at: string, parallel: string) {
 const forSocket = statement<'read', Owned & { clientId: string; at: number; harbor: boolean; parallel: boolean }, LocatedRow>('read', 'benchmark.socket-find',
   `${selectDevice} WHERE ${clientScope} AND ${socketCandidate('$5', '$7')}
     AND (CASE WHEN $6 THEN ${harborLeader} IS NOT NULL ELSE ${harborAnchor} IS NULL END)
-    ORDER BY (c.state='pending'),c.created_at,c.run_id LIMIT 1`, c => [...values(c), c.clientId, new Date(c.at), c.harbor, c.parallel]);
+    ORDER BY (c.state='pending'),c.created_at,c.run_id LIMIT 1`, c => [...values(c), c.clientId, new Date(c.at), c.harbor, c.parallel], { utcParams: [5] });
 const socketClients = statement<'read', Pick<Owned, 'projectId' | 'workspaceId'> &
   { clientIds: readonly string[]; at: number; harbor: boolean; parallel: boolean }, { client_id: string }>('read', 'benchmark.socket-ready-clients',
   `SELECT DISTINCT c.client_id FROM ${caseTable} c WHERE c.project_id=$1 AND c.workspace_id=$2 AND c.client_id=ANY($3::varchar[])
     AND ${socketCandidate('$4', '$6')}
     AND (CASE WHEN $5 THEN ${harborLeader} IS NOT NULL ELSE ${harborAnchor} IS NULL END)
-    ORDER BY c.client_id`, c => [c.projectId, c.workspaceId, c.clientIds, new Date(c.at), c.harbor, c.parallel]);
+    ORDER BY c.client_id`, c => [c.projectId, c.workspaceId, c.clientIds, new Date(c.at), c.harbor, c.parallel], { utcParams: [4] });
 const poll = statement<'write', Owned & { clientId: string; harbor?: boolean; preparation?: boolean }, never>('write', 'benchmark.device-poll',
   `INSERT INTO benchmark_native_devices (project_id,workspace_id,owner_id,client_id,polled_at,harbor_jobs,harbor_preparation)
     VALUES ($1,$2,$3,$4,clock_timestamp(),COALESCE($5::boolean,false),COALESCE($6::boolean,false))
@@ -163,7 +177,14 @@ const poll = statement<'write', Owned & { clientId: string; harbor?: boolean; pr
     WHERE benchmark_native_devices.polled_at < clock_timestamp() - interval '15 seconds'
       OR ($5 IS NOT NULL AND benchmark_native_devices.harbor_jobs<>excluded.harbor_jobs)
       OR ($6 IS NOT NULL AND benchmark_native_devices.harbor_preparation<>excluded.harbor_preparation)`,
-  c => [...values(c), c.clientId, c.harbor ?? null, c.preparation ?? null]);
+  c => [...values(c), c.clientId, c.harbor ?? null, c.preparation ?? null], {
+    sql: `INSERT INTO benchmark_native_devices (project_id,workspace_id,owner_id,client_id,polled_at,harbor_jobs,harbor_preparation)
+      VALUES ($1,$2,$3,$4,CURRENT_TIMESTAMP(6),COALESCE($5,false),COALESCE($6,false))`,
+    onDuplicate: `UPDATE benchmark_native_devices SET polled_at=CURRENT_TIMESTAMP(6),
+      harbor_jobs=COALESCE($5,harbor_jobs),harbor_preparation=COALESCE($6,harbor_preparation)
+      WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND client_id=$4
+        AND (polled_at<CURRENT_TIMESTAMP(6)-INTERVAL 15 SECOND OR harbor_jobs<>$5 OR harbor_preparation<>$6)`
+  });
 const activeDevices = statement<'read', Owned & { harbor: boolean; preparation: boolean }, { client_id: string }>('read', 'benchmark.active-devices',
   `SELECT client_id FROM benchmark_native_devices WHERE ${owner} AND polled_at > clock_timestamp() - interval '90 seconds'
      AND (NOT $4 OR harbor_jobs) AND (NOT $5 OR harbor_preparation)`, c => [...values(c), c.harbor, c.preparation]);

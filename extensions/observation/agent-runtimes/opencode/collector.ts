@@ -18,10 +18,28 @@ import fs from "node:fs"
 import path from "node:path"
 import os from "node:os"
 import crypto from "node:crypto"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { openCodeExportSettings } from "./export-settings"
 import { readOpenCodeSkillEvidence } from "./skill-evidence"
+
+export async function loadInferenceProxy(insightDir: string) {
+  const locator = path.join(insightDir, "inference_runtime.mjs")
+  try {
+    fs.lstatSync(locator)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error
+    try {
+      fs.lstatSync(path.join(insightDir, "inference-runtime.json"))
+    } catch (manifestError) {
+      if ((manifestError as NodeJS.ErrnoException)?.code !== "ENOENT") throw manifestError
+      return import(pathToFileURL(path.join(insightDir, "inference-runtime", "inference_proxy.mjs")).href)
+    }
+    throw new Error("Inference runtime locator is missing; reinstall the inference runtime")
+  }
+  const { resolveInferenceRuntime } = await import(pathToFileURL(locator).href)
+  return import(pathToFileURL(resolveInferenceRuntime(insightDir).entryPath).href)
+}
 
 function getPreferredInsightDir() {
   if (process.env.AGENT_INSIGHT_DATA_DIR) throw new Error("AGENT_INSIGHT_DATA_DIR is no longer supported; rename it to AGENT_INSIGHT_HOME and unset AGENT_INSIGHT_DATA_DIR.")
@@ -358,6 +376,20 @@ export function formatUploaderRuntimeForLog(runtime: UploaderRuntime | null): {
   }
 }
 
+export function windowsUploaderLaunch(runtime: UploaderRuntime, entry: string, log: string) {
+  const runtimeArgs = runtime.argsPrefix[0] === "run" ? " run" : ""
+  return {
+    args: ["/d", "/s", "/v:on", "/c",
+      'start "" /b "!AI_OPENCODE_UPLOAD_RUNTIME!"' + runtimeArgs +
+      ' "!AI_OPENCODE_UPLOAD_ENTRY!" >> "!AI_OPENCODE_UPLOAD_LOG!" 2>&1'],
+    env: {
+      AI_OPENCODE_UPLOAD_RUNTIME: runtime.cmd,
+      AI_OPENCODE_UPLOAD_ENTRY: entry,
+      AI_OPENCODE_UPLOAD_LOG: log,
+    },
+  }
+}
+
 const UPSTREAM_REQUEST_HEADER = "x-agent-insight-upstream-request-id"
 
 function boundedRequestId(value: unknown): string | undefined {
@@ -377,6 +409,11 @@ function upstreamRequestIdFromHeaders(headers: any): string | undefined {
     if (headers?.get?.("x-agent-insight-call-id") != null) return undefined
     return boundedRequestId(headers?.get?.("x-request-id"))
   } catch { return undefined }
+}
+
+function gatewayCallIdFromHeaders(headers: Headers): string | undefined {
+  const id = headers.get('x-agent-insight-call-id')
+  return id && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ? id : undefined
 }
 
 export function createInferenceCorrelation(context: any, record: (event: any) => void, transport: any = globalThis, options: any = {}) {
@@ -429,10 +466,10 @@ export function createInferenceCorrelation(context: any, record: (event: any) =>
           return (async () => {
             try {
               const response = await invoke([args[0], { ...args[1], headers }]) as Response
-              const callId = response.headers.get("x-request-id") ?? response.headers.get("x-agent-insight-call-id")
+              const callId = gatewayCallIdFromHeaders(response.headers)
               const upstreamRequestId = upstreamRequestIdFromHeaders(response.headers)
               binding.emit(binding.sessionID, "llm.attempt", { ...payload, status_code: response.status,
-                ...(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(callId || "") ? { call_id: callId } : {}),
+                ...(callId ? { call_id: callId } : {}),
                 ...(upstreamRequestId ? { upstream_request_id: upstreamRequestId, upstream_request_id_source: "model-response-header" } : {}),
               })
               return response
@@ -638,35 +675,47 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
       try {
         fs.mkdirSync(logDir, { recursive: true })
       } catch {}
-      let logFd: number = -1
+      appendLogLine(uploaderLogPath,
+        `kickUploader sessionID=${sessionID || "(none)"} runtime=${runtime.cmd}`)
+      const uploaderEnv = {
+        ...process.env,
+        AGENT_INSIGHT_HOME: getExistingInsightDir(),
+        AGENT_INSIGHT_PLATFORM_URL: exportSettings.endpoint.origin,
+        PROJECT_ID: exportSettings.project,
+        AGENT_INSIGHT_CAPTURE_TOKEN: exportSettings.token,
+        ...(env.AGENT_INSIGHT_API_KEY && { AGENT_INSIGHT_API_KEY: env.AGENT_INSIGHT_API_KEY }),
+        AGENT_INSIGHT_OPENCODE_EXPORT_WATCH: "1",
+        ...(env.AGENT_INSIGHT_OPENCODE_POLL_MS && { AGENT_INSIGHT_OPENCODE_POLL_MS: env.AGENT_INSIGHT_OPENCODE_POLL_MS }),
+      }
+      if (process.platform === "win32") {
+        // Wait for the Windows console to launch the uploader before the short-lived Agent exits.
+        const systemRoot = process.env.SystemRoot
+        if (!systemRoot) throw new Error("Windows SystemRoot is unavailable")
+        const launch = windowsUploaderLaunch(runtime, uploaderPath, uploaderLogPath)
+        const result = spawnSync(path.join(systemRoot, "System32", "cmd.exe"), launch.args, {
+          env: { ...uploaderEnv, ...launch.env }, stdio: "ignore", timeout: 4000,
+          windowsHide: true, windowsVerbatimArguments: true,
+        })
+        if (result.error) throw result.error
+        if (result.status !== 0) throw new Error(`Windows uploader launcher exited with status ${result.status}`)
+        appendLogLine(pluginLogPath, `kickUploader.spawned reason=${reason} sessionID=${sessionID || "(none)"}`)
+        return
+      }
+      let logFd = -1
       try {
-        logFd = fs.openSync(uploaderLogPath, "a")
-        const header = `\n[${nowIso()}] kickUploader sessionID=${sessionID || "(none)"} runtime=${runtime.cmd}\n`
-        try { fs.writeSync(logFd, header) } catch {}
-      } catch {}
-
-      const stdio: import("child_process").StdioOptions = logFd >= 0 ? ["ignore", logFd, logFd] : "ignore"
-      const child = spawn(runtime.cmd, [...runtime.argsPrefix, uploaderPath], {
-        detached: true,
-        stdio,
-        windowsHide: true,
-        env: {
-          ...process.env,
-          AGENT_INSIGHT_HOME: getExistingInsightDir(),
-          AGENT_INSIGHT_PLATFORM_URL: exportSettings.endpoint.origin,
-          PROJECT_ID: exportSettings.project,
-          AGENT_INSIGHT_CAPTURE_TOKEN: exportSettings.token,
-          AGENT_INSIGHT_OPENCODE_EXPORT_WATCH: "1",
-          ...(env.AGENT_INSIGHT_OPENCODE_POLL_MS && { AGENT_INSIGHT_OPENCODE_POLL_MS: env.AGENT_INSIGHT_OPENCODE_POLL_MS }),
-        },
-      })
-      child.unref()
-      appendLogLine(
-        pluginLogPath,
-        `kickUploader.spawned reason=${reason} sessionID=${sessionID || "(none)"} childPid=${child.pid || "(unknown)"}`,
-      )
-      // The fd is dup'd to the child by spawn(); safe to close here.
-      if (logFd >= 0) { try { fs.closeSync(logFd) } catch {} }
+        try { logFd = fs.openSync(uploaderLogPath, "a") } catch {}
+        const stdio: import("child_process").StdioOptions = logFd >= 0 ? ["ignore", logFd, logFd] : "ignore"
+        const child = spawn(runtime.cmd, [...runtime.argsPrefix, uploaderPath], {
+          detached: true, stdio, windowsHide: true, env: uploaderEnv,
+        })
+        child.unref()
+        appendLogLine(
+          pluginLogPath,
+          `kickUploader.spawned reason=${reason} sessionID=${sessionID || "(none)"} childPid=${child.pid || "(unknown)"}`,
+        )
+      } finally {
+        if (logFd >= 0) { try { fs.closeSync(logFd) } catch {} }
+      }
     } catch (error) {
       appendLogLine(
         pluginLogPath,
@@ -831,7 +880,6 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
   return {
     config: async (cfg: any) => {
       const insightDir = getExistingInsightDir()
-      const proxyRuntime = path.join(insightDir, "inference-runtime", "inference_proxy.mjs")
       try {
         let installation: { enabled?: boolean, explicitEnabled?: boolean, agents?: string[] } | undefined
         try {
@@ -851,7 +899,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
             }
           }
           if (managedEndpoints.size) inference.setBlocked(true)
-          const { prepareOpenCodeConfig, prepareOpenCodeRequest } = await import(pathToFileURL(proxyRuntime).href)
+          const { prepareOpenCodeConfig, prepareOpenCodeRequest } = await loadInferenceProxy(insightDir)
           const options = { insightDir, cwd: context.directory || process.cwd() }
           await prepareOpenCodeConfig(cfg, options)
           prepareManagedRequest = (url: string) => prepareOpenCodeRequest(url, options)
@@ -1189,10 +1237,10 @@ export function createOpenCodeV2Adapter(context: any, record: (value: any) => vo
       if (!request || request.sessionID !== input.sessionID) return
       const attempt = request.attempts.get(headers.get('x-agent-insight-attempt-id'))
       if (!attempt) return
-      const callId = input.response.headers.get('x-request-id') ?? input.response.headers.get('x-agent-insight-call-id')
+      const callId = gatewayCallIdFromHeaders(input.response.headers)
       const upstreamRequestId = upstreamRequestIdFromHeaders(input.response.headers)
       Object.assign(attempt, { status_code: input.response.status,
-        ...(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(callId || '') ? { call_id: callId } : {}),
+        ...(callId ? { call_id: callId } : {}),
         ...(upstreamRequestId ? { upstream_request_id: upstreamRequestId, upstream_request_id_source: 'model-response-header' } : {}) })
       publish(request, attempt)
     },
@@ -1240,7 +1288,7 @@ export async function setupOpenCodeV2(context: any) {
     try { installation = JSON.parse(fs.readFileSync(path.join(insightDir, 'inference-proxy/installation.json'), 'utf8')) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') report(error) }
     if ((installation?.explicitEnabled ?? installation?.enabled) && installation?.agents?.includes('opencode')) {
-      proxyApi = await import(pathToFileURL(path.join(insightDir, 'inference-runtime/inference_proxy.mjs')).href)
+      proxyApi = await loadInferenceProxy(insightDir)
       await context.provider.transform(async (editor: any) => {
         managedProviders.clear()
         for (const item of editor.list()) {

@@ -71,10 +71,17 @@ const reserveAttempt = stmt<'write', string, LoginWindow>('write', 'access.local
       attempts=CASE WHEN previous.window_start=excluded.window_start THEN previous.attempts+1 ELSE 1 END
     WHERE previous.window_start<excluded.window_start OR
       (previous.window_start=excluded.window_start AND previous.attempts<20)
-    RETURNING window_start,attempts`, projectId => [projectId]);
+    RETURNING window_start,attempts`, projectId => [projectId], {
+    sql: `INSERT INTO platform_local_login_limits(project_id,window_start,attempts) VALUES ($1,DATE_FORMAT(CURRENT_TIMESTAMP, '%Y-%m-%d %H:%i:00'),1)
+      RETURNING window_start,attempts`,
+    onDuplicate: `UPDATE platform_local_login_limits
+      SET attempts=IF(window_start=DATE_FORMAT(CURRENT_TIMESTAMP, '%Y-%m-%d %H:%i:00'),attempts+1,1),window_start=DATE_FORMAT(CURRENT_TIMESTAMP, '%Y-%m-%d %H:%i:00')
+      WHERE project_id=$1 AND (window_start<DATE_FORMAT(CURRENT_TIMESTAMP, '%Y-%m-%d %H:%i:00') OR (window_start=DATE_FORMAT(CURRENT_TIMESTAMP, '%Y-%m-%d %H:%i:00') AND attempts<20))
+      RETURNING window_start,attempts`
+  });
 const refundAttempt = stmt<'write', { projectId: string; window: Date }, never>('write', 'access.local-login.refund',
   `UPDATE platform_local_login_limits SET attempts=attempts-1
-    WHERE project_id=$1 AND window_start=$2 AND attempts>0`, input => [input.projectId, input.window]);
+    WHERE project_id=$1 AND window_start=$2 AND attempts>0`, input => [input.projectId, input.window], { utcParams: [2] });
 
 export const accountLocalSessionPrefix = 'account-local.';
 const tokenPattern = /^account-local\.[A-Za-z0-9_-]{43}$/;

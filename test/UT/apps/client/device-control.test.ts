@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -20,7 +20,7 @@ test('publishes readiness only after the live connection confirms the requested 
   const inventory: { revision: string; accept(value: unknown): void }[] = [];
   let online: ((signal?: AbortSignal) => void) | undefined;
   let refresh = false;
-  const control = await startDeviceControl({ stateDirectory, clientId, readiness: { path, startId },
+  const options: Parameters<typeof startDeviceControl>[0] = { stateDirectory, clientId, readiness: { path, startId },
     platforms: [{ id: 'xiaoo' }], async discoverPlatforms() {
       return [{ id: 'opencode', evaluationAgents: [{ id: 'plan', label: 'plan', models: [] }] }];
     }, onError: error => errors.push(error), channel: {
@@ -32,7 +32,8 @@ test('publishes readiness only after the live connection confirms the requested 
         return new Promise(accept => inventory.push({ revision: (payload as { revision: string }).revision, accept }));
       },
     },
-  });
+  };
+  const control = await startDeviceControl(options);
   t.after(control.close);
   async function wait(predicate: () => boolean, name: string) {
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -68,6 +69,19 @@ test('publishes readiness only after the live connection confirms the requested 
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { clientId, startId });
   reconnected.abort();
   assert.equal(existsSync(path), false);
+  control.close();
+
+  const rasSpoolScope = 'ras-outbox-' + createHash('sha256').update(clientId).digest('hex').slice(0, 32);
+  await chmod(join(stateDirectory, rasSpoolScope), 0o755);
+  const degraded = await startDeviceControl(options);
+  t.after(degraded.close);
+  assert.match(String(errors.at(-1)), /DEVICE_RAS_OUTBOX_UNAVAILABLE/);
+  online?.();
+  await wait(() => inventory.length === 4, 'capability request with an unavailable RAS outbox');
+  inventory[3].accept({ acceptedRevision: inventory[3].revision });
+  await wait(() => existsSync(path), 'ready marker with an unavailable RAS outbox');
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { clientId, startId, rasOutboxAvailable: false });
+  await assert.rejects(degraded.pinOpenCodeConfig(), /DEVICE_RAS_OUTBOX_UNAVAILABLE/);
 });
 
 test('device control ignores invalid snapshots, pins exact loaded bytes and replays durable events on reconnect', async t => {

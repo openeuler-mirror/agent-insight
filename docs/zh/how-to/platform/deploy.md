@@ -11,9 +11,21 @@
 | SQLite | `SQLITE_PATH` | 留空时在部署数据目录创建 `platform.sqlite3` |
 | PostgreSQL | `POSTGRESQL_URL` | 填现有目标库的连接串，例如 `postgresql://platform@example.invalid:5432/agent_insight` |
 | openGauss | `OPENGAUSS_URL` | 填兼容 PostgreSQL 协议的目标库连接串，例如 `postgresql://platform@example.invalid:5432/agent_insight` |
+| MariaDB 11.4+ | `MARIADB_URL` | 使用已创建的独立库，例如 `mariadb://platform:example@example.invalid:3306/agent_insight?sslmode=verify-full` |
 | ClickHouse | `CLICKHOUSE_URL`，以及 `CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` | 源码启动时空地址使用 `http://127.0.0.1:8123`。镜像启动脚本在地址为空时使用配套 ClickHouse 容器 |
 
-使用外置事务库时，先创建目标库并给平台账号授予执行建表和升级所需的权限。PostgreSQL 和 openGauss 的连接串只能选一个。连接错误会终止初始化。已有部署还可使用 `OBS_DATABASE_URL` 和原有 `OBS_CLICKHOUSE_*` 配置。
+使用外置事务库时，先创建目标库并给平台账号授予执行建表和升级所需的权限。PostgreSQL、openGauss 和 MariaDB 的连接串只能选一个。连接错误会终止初始化。已有部署还可使用 `OBS_DATABASE_URL` 和原有 `OBS_CLICKHOUSE_*` 配置。
+
+MariaDB 首次迁移使用空库。在支持 3072 字节 InnoDB 索引键的实例上，给迁移账号授予目标库的表、索引和触发器创建、升级权限及读写权限。升级至 066 前，确认迁移账号在目标库拥有 `CREATE ROUTINE` 和 `EXECUTE` 权限，供条件唯一触发器调用存储过程。连接默认验证服务端证书及主机名，自签 CA 可通过 `sslrootcert` 指定容器内可读的证书路径。仅在本机隔离测试中可显式使用 `sslmode=disable`。启用二进制日志时使用 ROW 或 MIXED 格式。源代码和镜像均通过 `npm run observation:migrate` 初始化，`/ready` 校验版本及迁移状态。MariaDB 先校验旧标识的长度和字符集，再将既有部署升级到 PostgreSQL/openGauss 的共同迁移基线。预检报告的异常值需要核实后重试。若报告公共版本缺少 MariaDB 方言登记或校验不符，使用包含匹配实现的版本重试，此类失败发生在写入迁移标记之前。恢复中断的 DDL 升级时使用升级前的备份。
+
+MariaDB 逻辑备份须同时导出存储过程和触发器。以下示例备份 `agent_insight`，并还原到另一实例上预先创建的同名空库。将主机名和账号替换为实际值，确保备份账号能读取例程定义，目标实例上已有对应的定义者账号及权限。
+
+```sh
+mariadb-dump --host=SOURCE_HOST --user=BACKUP_USER --password --single-transaction --routines --triggers agent_insight > agent_insight.sql
+mariadb --host=RESTORE_HOST --user=RESTORE_USER --password agent_insight < agent_insight.sql
+```
+
+066 的条件唯一约束依赖存储过程 `agent_insight_change_claim` 和 13 个触发器。平台事务库账号须能在当前库的 `information_schema.ROUTINES` 和 `information_schema.TRIGGERS` 中看到这些对象。恢复后启动 API，确认 `/ready` 通过再切换流量。遗漏存储过程或任一必需触发器时，就绪检查会报告结构不兼容。此时使用同时包含例程和触发器的完整备份重新恢复，再检查就绪状态。[mariadb-dump 参数说明](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump)
 
 SQLite 默认用于单机部署。新库文件和旧 `master` 的 `witty_insight.db` 使用不同的 schema，旧数据需要单独导入。切换事务库的连接配置也需要单独迁移数据。ClickHouse 继续保存 Trace、Span 和分析数据。
 
@@ -73,7 +85,7 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 普通 Agent 框架可以多选。选择 LangChain / LangGraph、LlamaIndex 或 AutoGen 时，页面会清空其他选择，只展示该框架的接入步骤。LangChain / LangGraph 提供 OTLP 环境变量和应用代码，LlamaIndex 提供一键安装和应用注册代码，AutoGen 提供 Python SDK 安装命令和应用配置。再点一次该选项即可收起。
 
-需要接受实验任务时勾选「同时安装常驻客户端」，页面会自动生成带一次性令牌的 curl 命令。在目标设备上执行该命令。常驻客户端用已有的 OpenCode 可执行文件及用户配置运行任务。Linux 需要可用的 systemd 用户服务管理器。通过 SSH 安装时，脚本可连接当前用户已运行的 systemd 用户服务管理器。macOS 使用 LaunchAgent。安装程序将设备身份保存在 Agent Insight 客户端目录，使用经平台确认的 WebSocket 启动回执判断设备是否上线。重装时复用同一账号的设备身份。独立部署、DNS 或代理配置发生变化时，请确认脚本发布地址与控制台的公开地址一致。
+在 Linux 或 macOS 接入普通 Agent 时，安装命令默认安装采集器和常驻客户端，相同的平台、账号和框架配置可反复使用同一条命令。在目标设备上执行时，脚本会自动向平台申请设备注册令牌。采集、常驻服务和 RAS 事件队列的失败分别报告，已成功完成的步骤保留。常驻客户端用已有的 OpenCode 可执行文件及用户配置运行任务。Linux 需要可用的 systemd 用户服务管理器。通过 SSH 安装时，脚本可连接当前用户已运行的 systemd 用户服务管理器。macOS 使用 LaunchAgent。安装程序将设备身份保存在 Agent Insight 客户端目录，使用经平台确认的 WebSocket 启动回执判断设备是否上线。重装时复用同一账号的设备身份。独立部署、DNS 或代理配置发生变化时，请确认脚本发布地址与控制台的公开地址一致。
 
 源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。常驻客户端主机需要 Node.js 20.3 或以上版本。设备通过平台公开的 HTTP 或 HTTPS 地址注册，分别使用 `ws://` 或 `wss://` 连接。使用入口代理时，需要转发设备 WebSocket。
 

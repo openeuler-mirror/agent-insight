@@ -19,6 +19,14 @@ test('database configuration defaults to a persistent SQLite file and keeps exte
     { adapter: 'postgresql', connectionString: 'postgresql://db/platform' });
   assert.deepEqual(databaseConfig({ ...environment, OPENGAUSS_URL: 'postgresql://gauss/platform' }).transactional,
     { adapter: 'opengauss', connectionString: 'postgresql://gauss/platform' });
+  const maria = 'mariadb://platform:example@db/platform';
+  assert.deepEqual(databaseConfig({ ...environment, MARIADB_URL: maria }).transactional,
+    { adapter: 'mariadb', connectionString: maria });
+  for (const conflict of [{ POSTGRESQL_URL: 'postgresql://db/platform' }, { OPENGAUSS_URL: 'postgresql://gauss/platform' },
+    { OBS_TRANSACTIONAL_ADAPTER: 'sqlite' }, { OBS_DATABASE_URL: 'postgresql://db/platform' }]) {
+    assert.throws(() => databaseConfig({ ...environment, MARIADB_URL: maria, ...conflict }), /conflict/i);
+  }
+  assert.throws(() => databaseConfig({ ...environment, OBS_TRANSACTIONAL_ADAPTER: 'mariadb' }), /URL is required/);
   assert.throws(() => databaseConfig({ ...environment, POSTGRESQL_URL: 'postgresql://db/platform',
     OPENGAUSS_URL: 'postgresql://gauss/platform' }), /conflict/i);
 });

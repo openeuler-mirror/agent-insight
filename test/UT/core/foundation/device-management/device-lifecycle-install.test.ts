@@ -12,11 +12,11 @@ async function deviceSchemaPlan() {
   const schema = await readFile(new URL('../../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/001-platform.sql',
     import.meta.url), 'utf8');
   const commandCapabilities = await readFile(new URL(
-    '../../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/066-coding-demo.sql',
+    '../../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/067-coding-demo.sql',
     import.meta.url), 'utf8');
   return [
     { version: '001-platform.sql', checksum: 'device-install-reuse', sql: schema },
-    { version: '066-coding-demo.sql', checksum: 'device-install-command-capabilities', sql: commandCapabilities },
+    { version: '067-coding-demo.sql', checksum: 'device-install-command-capabilities', sql: commandCapabilities },
   ];
 }
 

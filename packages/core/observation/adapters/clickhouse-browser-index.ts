@@ -1,3 +1,4 @@
+import { mariaRas } from './ras-mariadb';
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { clickhouseArray, type ClickHouseExternalTable, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
@@ -59,12 +60,19 @@ const candidateScope = scopeStatements(true);
 const faults = statement<'read', { projectId: string; workspaceId: string; owner?: string }, { task_id: string }>('read', 'observation.browser.faults',
   `SELECT DISTINCT task_id FROM observation_ras_events WHERE (project_id,workspace_id)=($1,$2)
     AND ($3::varchar IS NULL OR principal_id=$3) AND event_json::json->>'type'='anomaly'`,
-  query => [query.projectId, query.workspaceId, query.owner ?? null]);
+  query => [query.projectId, query.workspaceId, query.owner ?? null], {
+    sql: `SELECT DISTINCT ${mariaRas.text('task_id')} AS task_id FROM observation_ras_events WHERE (project_id,workspace_id)=($1,$2)
+      AND ($3 IS NULL OR principal_id=$3) AND event_json::json->>'type'='anomaly'`,
+  });
 const faultEvents = statement<'read', { projectId: string; workspaceId: string; owner?: string; taskIds: readonly string[] },
   { event_json: string }>('read', 'observation.browser.fault-events',
   `SELECT event_json FROM observation_ras_events WHERE (project_id,workspace_id)=($1,$2)
     AND ($3::varchar IS NULL OR principal_id=$3) AND task_id=ANY($4::varchar[])
-    ORDER BY event_at DESC,task_id,delivery_id LIMIT 20001`, query => [query.projectId, query.workspaceId, query.owner ?? null, query.taskIds]);
+    ORDER BY event_at DESC,task_id,delivery_id LIMIT 20001`, query => [query.projectId, query.workspaceId, query.owner ?? null, query.taskIds], {
+      sql: `SELECT event_json FROM observation_ras_events WHERE (project_id,workspace_id)=($1,$2)
+        AND ($3 IS NULL OR principal_id=$3) AND ${mariaRas.tasks('$4')}
+        ORDER BY event_at DESC,${mariaRas.text('task_id')},${mariaRas.text('delivery_id')} LIMIT 20001`,
+    });
 const table = (structure: string, rows: readonly object[]): ClickHouseExternalTable => ({ structure, rows });
 
 const clauseColumns: Record<string, readonly [string,'text' | 'number' | 'array' | 'boolean' | 'date']> = {

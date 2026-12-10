@@ -1,5 +1,6 @@
 import type { ObservationSpan } from '../api/observation';
 import { spanNumber, spanPayloadText, spanText, traceSpanKind, traceSpanName, traceSpanPayload, traceSpanUsage } from './trace-detail';
+import { modelInferenceCalls, type TraceInferenceCall } from './trace-inference';
 
 export interface TraceModelToolCall {
   id?: string;
@@ -38,6 +39,7 @@ export interface TraceModelEvent {
   currentInput: TraceModelMessage[];
   output?: TraceModelMessage;
   compacted?: { raw: string; count: number };
+  inferenceCalls?: TraceInferenceCall[];
 }
 
 function unpack(value: unknown): unknown {
@@ -297,6 +299,7 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
   const compact = object(fields.compactedHistory ?? interaction.compactedHistory);
   const count = spanNumber(compact.count);
   const compactedRaw = spanText(compact.raw);
+  const inferenceCalls = modelInferenceCalls(span);
   return {
     model: model ?? spanText(interaction.model, request.model),
     provider: provider ?? spanText(interaction.provider, interaction.providerID),
@@ -318,5 +321,6 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
       ? { ...data, reasoningTokens: reasoning, reasoningDurationMs, toolCalls: calls,
         toolsFirst: data.toolsFirst ?? (toolsPrecedeReply ? true : undefined) } : undefined,
     ...(compactedRaw && count ? { compacted: { raw: compactedRaw, count } } : {}),
+    ...(inferenceCalls.length > 0 && { inferenceCalls }),
   };
 }

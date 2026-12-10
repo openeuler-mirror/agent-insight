@@ -17,11 +17,13 @@ import { DeviceServiceManagerError, startManagedDeviceService } from '../src/ins
 declare const __AGENT_INSIGHT_DEVICE_VERSION__: string;
 const installOrigin = "__AGENT_INSIGHT_INSTALL_ORIGIN__";
 const registrationPath = '/v1/projects/default/platform/reliability/clients/register';
+const installTokensPath = '/v1/platform/reliability/install-tokens';
 const releasePath = '/v1/platform/install-assets/device-client';
 const installTokenPattern = /^device-install(?:-mock)?\.(?:collectors\.)?[A-Za-z0-9_-]{43}$/;
+const installKeyPattern = /^aii1_[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{43}$/;
 const supportedFrameworks = new Set<string>(installerFrameworks);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-const usage = 'Usage: bash -s -- (--token <enrollment-token> | --key <capture-key>) [--agents opencode,... | --select] [--dify-endpoint URL] [--mcts-repo DIR] [--work-dir DIR] [--opencode-model MODEL]';
+const usage = 'Usage: bash -s -- (--install-key <install-key> | --token <enrollment-token> | --key <capture-key>) [--agents opencode,... | --select] [--dify-endpoint URL] [--mcts-repo DIR] [--work-dir DIR] [--opencode-model MODEL]';
 
 class InstallError extends Error {}
 
@@ -29,13 +31,15 @@ function input(args: string[]) {
   let values;
   try {
     ({ values } = parseArgs({ args, strict: true, options: {
-      token: { type: 'string' }, key: { type: 'string' }, agents: { type: 'string' }, select: { type: 'boolean' },
+      'install-key': { type: 'string' }, token: { type: 'string' }, key: { type: 'string' }, agents: { type: 'string' }, select: { type: 'boolean' },
       'dify-endpoint': { type: 'string' }, 'mcts-repo': { type: 'string' }, 'work-dir': { type: 'string' },
       'opencode-model': { type: 'string' }, help: { type: 'boolean', short: 'h' },
     } }));
   } catch { throw new InstallError(usage); }
   if (values.help) return;
-  if ((Boolean(values.token) === Boolean(values.key)) || (values.token !== undefined && !installTokenPattern.test(values.token)) ||
+  const installKey = values['install-key'];
+  if ((!installKey && !values.token && !values.key) || (installKey !== undefined && (!installKeyPattern.test(installKey) || values.token !== undefined)) ||
+      (values.token !== undefined && !installTokenPattern.test(values.token)) ||
       (values.key !== undefined && !tokenPattern.test(values.key)) || (values.select && values.agents !== undefined)) {
     throw new InstallError(usage);
   }
@@ -46,7 +50,7 @@ function input(args: string[]) {
   for (const name of ['dify-endpoint', 'mcts-repo', 'work-dir', 'opencode-model'] as const) {
     if (values[name] !== undefined && !safeText(values[name])) throw new InstallError('Invalid value for --' + name + '.');
   }
-  return { ...values, frameworks };
+  return { ...values, installKey, frameworks };
 }
 
 async function download(url: URL, options: RequestInit, failure: string) {
@@ -86,6 +90,19 @@ async function bytes(response: Response, maximum: number) {
 }
 
 const bearer = (token: string) => ({ Authorization: 'Bearer ' + token });
+
+async function requestInstallToken(origin: string, platform: 'linux' | 'macos', installKey: string) {
+  const response = await download(new URL(installTokensPath, origin), {
+    method: 'POST',
+    headers: { ...bearer(installKey), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ platform, installCollectors: true }),
+  }, 'Could not authorize device registration. Check the platform account and installation key');
+  const result = JSON.parse((await bytes(response, 128 * 1024)).toString('utf8')) as { installToken?: string } | null;
+  if (typeof result?.installToken !== 'string' || !installTokenPattern.test(result.installToken)) {
+    throw new InstallError('The platform returned an invalid device registration token.');
+  }
+  return result.installToken;
+}
 
 async function installCollectors(origin: string, platform: 'linux' | 'macos', key: string, options: NonNullable<ReturnType<typeof input>>) {
   const url = new URL('/v1/platform/installers/' + (options.select ? 'auto' : 'standard'), origin);
@@ -129,7 +146,7 @@ async function enroll(origin: string, token: string, prior?: InstalledIdentity):
       installCollectors: true, ...(prior && { existingClientId: prior.clientId }),
     }),
   }, prior ? 'Could not re-enroll the existing device. Use an active installation token from the account that registered it'
-    : 'Device registration failed. Request a new installation token in the platform');
+    : 'Device registration failed. Copy a new install command from the platform');
   let identity: unknown;
   try {
     const value = JSON.parse((await bytes(response, 128 * 1024)).toString('utf8'));
@@ -168,8 +185,10 @@ async function waitForDevice(settings: InstalledService, clientId: string) {
   const timeout = Number.isInteger(readyTimeout) && readyTimeout >= 250 && readyTimeout <= 120_000 ? readyTimeout : 45_000;
   const until = Date.now() + timeout;
   while (Date.now() < until) {
-    const marker = await readPrivateJson(settings.readyFile).catch(() => undefined) as { clientId?: string; startId?: string } | undefined;
-    if (marker?.clientId === clientId && marker.startId === settings.startId) return;
+    const marker = await readPrivateJson(settings.readyFile).catch(() => undefined) as {
+      clientId?: string; startId?: string; rasOutboxAvailable?: boolean;
+    } | undefined;
+    if (marker?.clientId === clientId && marker.startId === settings.startId) return marker;
     await delay(100);
   }
   throw new InstallError('The device did not confirm its WebSocket connection. Check the service logs and platform access, then retry the installation.');
@@ -190,11 +209,25 @@ async function main() {
   if (!origin) throw new InstallError('Download the installer from the platform installation page and use its configured HTTP or HTTPS origin.');
   const platform = process.platform === 'linux' ? 'linux' : process.platform === 'darwin' ? 'macos' : undefined;
   if (!platform) throw new InstallError('This installer supports Linux and macOS.');
-  if (options.key) {
-    await installCollectors(origin, platform, options.key, options);
-    process.stdout.write('Collectors configured.\n');
-    return;
+  let collectorsAttempted = false;
+  const configureCollectors = async (key: string) => {
+    collectorsAttempted = true;
+    try {
+      await installCollectors(origin, platform, key, options);
+      process.stdout.write('Collectors configured.\n');
+    } catch (error) {
+      reportFailure(error);
+    }
+  };
+  if (options.installKey || options.token) {
+    await installEnrolledDevice(origin, platform, options, configureCollectors).catch(reportFailure);
   }
+  const collectorAuthorization = options.key ?? options.installKey;
+  if (!collectorsAttempted && collectorAuthorization) await configureCollectors(collectorAuthorization);
+}
+
+async function installEnrolledDevice(origin: string, platform: 'linux' | 'macos',
+  options: NonNullable<ReturnType<typeof input>>, configureCollectors: (key: string) => Promise<void>) {
   const scope = sha256(origin).slice(0, 24);
   const directory = resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'), 'device-client', scope);
   await ensureStateDirectory(directory);
@@ -206,9 +239,10 @@ async function main() {
   try {
     const identityPath = join(directory, 'identity.json');
     const prior = await readIdentity(identityPath, origin);
-    const identity = await enroll(origin, options.token!, prior);
+    const token = options.installKey ? await requestInstallToken(origin, platform, options.installKey) : options.token!;
+    const identity = await enroll(origin, token, prior);
     if (identity !== prior) await writeAtomicFile(identityPath, JSON.stringify(identity) + '\n');
-    await installCollectors(origin, platform, identity.captureKey, options);
+    await configureCollectors(identity.captureKey);
     await installService(origin, platform, scope, directory, identity, options);
   } finally {
     await lock.release();
@@ -247,14 +281,19 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
   await writeAtomicFile(worker, await bytes(response, 8 * 1024 ** 2));
   await writeAtomicFile(configuration, JSON.stringify(settings) + '\n');
   await startManagedDeviceService(platform, scope, [process.execPath, worker, configuration], directory);
-  await waitForDevice(settings, identity.clientId);
+  const status = await waitForDevice(settings, identity.clientId);
   if (!opencodeBinary) process.stdout.write('OpenCode was not found on this device.\n');
   process.stdout.write('Device connected to Agent Insight: ' + identity.clientId + '\n');
+  if (status.rasOutboxAvailable === false) {
+    reportFailure(new InstallError('RAS event outbox could not be initialized. Check its permissions and restart the device service.'));
+  }
 }
 
-void main().catch(error => {
+function reportFailure(error: unknown) {
   const message = error instanceof InstallError || error instanceof DeviceServiceManagerError
     ? error.message : 'Could not safely complete the installation. Check local permissions and retry.';
   process.stderr.write('Agent Insight setup: ' + message + '\n');
   process.exitCode = 1;
-});
+}
+
+void main().catch(reportFailure);

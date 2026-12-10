@@ -61,6 +61,8 @@ services:
 
   web:
     image: ${AGENT_INSIGHT_WEB_IMAGE:-agent-insight-web:local}
+    environment:
+      AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN: ${AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN:-}
     # Share the API loopback so the built Web rewrite also works for local HTTP.
     network_mode: service:api
     depends_on:

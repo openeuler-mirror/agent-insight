@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { createOpenCodeV2Adapter } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
+import { createOpenCodeV2Adapter, loadInferenceProxy, windowsUploaderLaunch } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
 import { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 import { traceRunStatus } from '../../../../packages/core/observation/application/observation';
 import { openCodeExportSettings } from '../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 import { createOpenCodeExportQueue } from '../../../../extensions/observation/agent-runtimes/opencode/uploader';
 import { readOpenCodeRuns } from '../../../../extensions/observation/agent-runtimes/opencode/spool';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { replayCollectorTrace } from '../../../support/observation-collector';
@@ -32,6 +32,17 @@ const run = {
     },
   ],
 };
+
+test('OpenCode launches the Windows uploader through a short-lived console without interpolating paths', () => {
+  const runtime = String.raw`C:\My Tools (100%)!\bun.exe`;
+  const uploader = String.raw`C:\My Profile & Data\opencode-uploader.cjs`;
+  const log = String.raw`C:\My Profile & Data\logs\opencode_uploader.log`;
+  const launch = windowsUploaderLaunch({ cmd: runtime, argsPrefix: ['run'] }, uploader, log);
+  assert.deepEqual(launch.args, ['/d', '/s', '/v:on', '/c',
+    'start "" /b "!AI_OPENCODE_UPLOAD_RUNTIME!" run "!AI_OPENCODE_UPLOAD_ENTRY!" >> "!AI_OPENCODE_UPLOAD_LOG!" 2>&1']);
+  assert.deepEqual(launch.env, { AI_OPENCODE_UPLOAD_RUNTIME: runtime, AI_OPENCODE_UPLOAD_ENTRY: uploader,
+    AI_OPENCODE_UPLOAD_LOG: log });
+});
 
 test('OpenCode records the exact explicitly versioned Skill returned by a successful native load', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'opencode-skill-evidence-'));
@@ -358,4 +369,75 @@ test('OpenCode spool retains prompt order and only deduplicates within the same 
     [['Repeated prompt', start + 1], ['Only in turn one', start + 3]],
     [['Repeated prompt', start + 11], ['Only in turn two', start + 12]],
   ]);
+});
+
+test('OpenCode preserves gateway attempts and leaves ambiguous calls at the Trace root', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'opencode-inference-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'runs.jsonl');
+  const sessionID = 'ses_request';
+  const sessionKey = createHash('sha256').update(sessionID).digest('hex');
+  const journal = join(folder, sessionKey);
+  await mkdir(journal);
+  const turnOne = 'turn-one';
+  const turnTwo = 'turn-two';
+  const mid = 'response';
+  const incomplete = 'incomplete-response';
+  const requestIdFor = (message: string) => 'oc_' + createHash('sha256').update(JSON.stringify([sessionID, message])).digest('hex').slice(0, 32);
+  const requestId = requestIdFor(mid);
+  const iso = (at: number) => new Date(start + at).toISOString();
+  const message = (role: string, id: string, at: number) => ({
+    t: start + at, kind: 'event', sessionID,
+    payload: { type: 'message.updated', event: { properties: {
+      info: { id, sessionID, role,
+        time: { created: start + at, ...(id === mid && { completed: start + at + 8 }) } },
+    } } },
+  });
+  const terminal = (at: number) => ({ t: start + at, kind: 'execution.terminal', sessionID, payload: { status: 'success' } });
+  const records = [
+    message('user', turnOne, 0), message('assistant', mid, 1),
+    { t: start + 3, kind: 'llm.attempt', sessionID, payload: { messageID: mid, request_id: requestId,
+      transport_request_id: 'v2-transport', attempt_id: 'attempt-two' } },
+    message('assistant', incomplete, 7), terminal(12), message('user', turnTwo, 20), terminal(26),
+  ];
+  const [first, second, unassigned, unfinished] = [1, 2, 3, 4].map(index => `00000000-0000-4000-8000-00000000000${index}`);
+  const common = { version: 1, agent: 'opencode', session_id: sessionID, state: 'completed' };
+  const calls = [
+    { ...common, call_id: first, message_id: mid, request_id: requestId, attempt_id: 'attempt-one',
+      started_at: iso(1), completed_at: iso(2), status_code: 503, upstream_request_id: 'service-503' },
+    { ...common, call_id: second, request_id: 'v2-transport', attempt_id: 'attempt-two',
+      started_at: iso(3), completed_at: iso(4), status_code: 200, upstream_request_id: 'service-200' },
+    { ...common, call_id: unassigned, request_id: 'missing-anchor', attempt_id: 'attempt-unknown',
+      started_at: iso(5), completed_at: iso(6), status_code: 502, upstream_request_id: 'service-unassigned' },
+    { ...common, call_id: unfinished, message_id: incomplete, request_id: requestIdFor(incomplete), attempt_id: 'attempt-incomplete',
+      started_at: iso(7), completed_at: iso(8), state: 'cancelled', upstream_request_id: 'service-incomplete' },
+  ];
+  await Promise.all([
+    writeFile(file, records.map(record => JSON.stringify(record)).join('\n') + '\n'),
+    ...calls.map(call => writeFile(join(journal, call.call_id + '.json'), JSON.stringify(call))),
+  ]);
+  const { runs } = await readOpenCodeRuns([file], start + 1000, () => false, folder);
+  const [one, two] = runs.map(item => parseOtlp(encodeOpenCodeRun(item)));
+  const model = one.find(span => span.attributes['gen_ai.message.id'] === mid)!;
+  const root = one.find(span => !span.parentSpanId)!;
+  const attribute = (span: typeof model, key: string) => JSON.parse(String(span.attributes['agent_insight.inference.' + key] ?? '[]'));
+  assert.deepEqual(attribute(model, 'call_ids'), [first, second]);
+  assert.deepEqual(attribute(model, 'upstream_request_ids').map((item: any) => item.request_id), ['service-503', 'service-200']);
+  assert.deepEqual(attribute(model, 'attempts').map((item: any) => [item.call_id, item.status_code, item.completed_at]),
+    [[first, 503, iso(2)], [second, 200, iso(4)]]);
+  assert.deepEqual(attribute(root, 'unassigned_calls').map((item: any) => [item.call_id, item.upstream_request_id]),
+    [[unassigned, 'service-unassigned'], [unfinished, 'service-incomplete']]);
+  assert.deepEqual(attribute(two.find(span => !span.parentSpanId)!, 'unassigned_calls'), []);
+});
+
+test('OpenCode loads the published gateway release through the stable locator', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'opencode-gateway-locator-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const entry = join(folder, 'test-release.mjs');
+  await Promise.all([
+    writeFile(entry, 'export const testReleaseId = "published";\n'),
+    writeFile(join(folder, 'inference_runtime.mjs'), `export const resolveInferenceRuntime = () => ({ entryPath: ${JSON.stringify(entry)} });\n`),
+  ]);
+  const runtime = await loadInferenceProxy(folder);
+  assert.equal(runtime.testReleaseId, 'published');
 });

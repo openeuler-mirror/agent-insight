@@ -21,6 +21,7 @@ const freshEnrollment = 'device-install.collectors.' + 'd'.repeat(43);
 const wrongAccount = 'device-install.collectors.' + 'e'.repeat(43);
 const deviceCredential = 'device.' + 'b'.repeat(43);
 const captureKey = 'capture-' + 'c'.repeat(56);
+const durableInstallKey = 'aii1_fixture.' + 'g'.repeat(43);
 const marker = '"__AGENT_INSIGHT_INSTALL_ORIGIN__"';
 
 function command(executable: string, args: string[], options: Parameters<typeof spawn>[2], input?: string | Buffer) {
@@ -202,13 +203,22 @@ test('one curl body installs collectors only with a key and preserves device ide
   await mkdir(shims);
   await writeFile(join(insight, '.env'), 'KEEP_EXISTING=1\n');
   let identityAvailable = false;
+  let installTokenCount = 0;
+  let tokenServiceAvailable = true;
   const requests: Array<{ url: string; auth?: string; body: string }> = [];
   const platform = createServer(async (req, res) => {
     let body = '';
     for await (const piece of req) body += piece;
     const url = req.url!;
     requests.push({ url, auth: req.headers.authorization, body });
-    if (url.endsWith('/register')) {
+    if (url === '/v1/platform/reliability/install-tokens') {
+      if (!tokenServiceAvailable || req.headers.authorization !== 'Bearer ' + durableInstallKey) {
+        res.writeHead(503, { 'Content-Type': 'application/json' }).end('{}');
+        return;
+      }
+      const installToken = 'device-install.collectors.' + (++installTokenCount).toString().padStart(43, '0');
+      res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ installToken }));
+    } else if (url.endsWith('/register')) {
       const { installToken } = JSON.parse(body);
       if (installToken === wrongAccount) {
         res.writeHead(403, { 'Content-Type': 'application/json', 'X-Error-Code': 'DEVICE_ENROLLMENT_OWNER_MISMATCH' }).end('{}');
@@ -222,7 +232,10 @@ test('one curl body installs collectors only with a key and preserves device ide
         const [scope] = await readdir(base).catch(() => []);
         identityAvailable = !!scope && (await stat(join(base, scope, 'identity.json'))).mode % 0o1000 === 0o600;
       }
-      res.writeHead(200).end('printf "%s|%s" "${AGENT_INSIGHT_DIFY_ENDPOINT:-}" "${AGENT_INSIGHT_MCTS_REPO_DIR:-}" >> "$TEST_COLLECTOR_MARKER"');
+      res.writeHead(200).end(
+        'printf "%s|%s" "${AGENT_INSIGHT_DIFY_ENDPOINT:-}" "${AGENT_INSIGHT_MCTS_REPO_DIR:-}" >> "$TEST_COLLECTOR_MARKER"\n' +
+        'exit "${TEST_COLLECTOR_EXIT_STATUS:-0}"',
+      );
     } else if (url === '/v1/platform/install-assets/device-client') {
       res.writeHead(200).end('// fixture worker');
     } else res.writeHead(404).end();
@@ -269,6 +282,7 @@ if (['restart','bootstrap'].includes(action) || process.argv[3]==='restart') {
     if(settings.readyFile && settings.startId) fs.writeFileSync(settings.readyFile, JSON.stringify({
       clientId:ready==='wrong-device'?'another-device':'device-fixture',
       startId:ready==='stale'?'3e2e25f2-fda4-4972-bd34-69a1609d84f9':settings.startId,
+      ...(ready==='ras-unavailable'?{rasOutboxAvailable:false}:{})
     }),{mode:0o600});
   }
 }
@@ -377,6 +391,46 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.doesNotMatch(managerFailed.stdout, /Device connected/);
   assert.equal(requests.filter(item => item.url.endsWith('/register')).length, 3);
   assert.equal(requests.filter(item => item.url === '/v1/platform/install-assets/device-client').every(item => item.auth === 'Bearer ' + captureKey), true);
+
+  const collectorFailed = await start(['--token', freshEnrollment], { TEST_COLLECTOR_EXIT_STATUS: '9' });
+  assert.notEqual(collectorFailed.code, 0);
+  assert.match(collectorFailed.stderr, /Collector installation failed/);
+  assert.match(collectorFailed.stdout, /Device connected to Agent Insight: device-fixture/);
+  assert.equal(await readFile(identity, 'utf8'), enrolledWithFreshToken);
+
+  const rasUnavailable = await start(['--token', freshEnrollment], { TEST_READY_MODE: 'ras-unavailable' });
+  assert.notEqual(rasUnavailable.code, 0);
+  assert.match(rasUnavailable.stderr, /RAS event outbox could not be initialized/);
+  assert.match(rasUnavailable.stdout, /Device connected to Agent Insight: device-fixture/);
+
+  const beforeRejectedEnrollment = requests.length;
+  const rejectedEnrollment = await start(['--key', captureKey, '--token', wrongAccount]);
+  assert.notEqual(rejectedEnrollment.code, 0);
+  assert.match(rejectedEnrollment.stderr, /DEVICE_ENROLLMENT_OWNER_MISMATCH/);
+  assert.match(rejectedEnrollment.stdout, /Collectors configured/);
+  assert.deepEqual(requests.slice(beforeRejectedEnrollment).map(request => request.url), [
+    '/v1/projects/default/platform/reliability/clients/register',
+    '/v1/platform/installers/standard?platform=' + platformName + '&frameworks=opencode',
+  ]);
+  assert.equal(requests.at(-1)?.auth, 'Bearer ' + captureKey);
+  assert.equal(await readFile(identity, 'utf8'), enrolledWithFreshToken);
+
+  const savedCommand = ['--install-key', durableInstallKey];
+  const stable = await start(savedCommand);
+  assert.equal(stable.code, 0, stable.stderr);
+  const stableAgain = await start(savedCommand);
+  assert.equal(stableAgain.code, 0, stableAgain.stderr);
+  assert.equal(installTokenCount, 2);
+  assert.match(stableAgain.stdout, /Device connected to Agent Insight: device-fixture/);
+  const stableRegisters = requests.filter(request => request.url.endsWith('/register')).slice(-2);
+  assert.notEqual(JSON.parse(stableRegisters[0].body).installToken, JSON.parse(stableRegisters[1].body).installToken);
+  assert(stableRegisters.every(request => JSON.parse(request.body).existingClientId === 'device-fixture'));
+  assert(!((await readFile(identity, 'utf8')).includes(durableInstallKey)));
+  tokenServiceAvailable = false;
+  const withoutEnrollment = await start(savedCommand);
+  assert.notEqual(withoutEnrollment.code, 0);
+  assert.match(withoutEnrollment.stdout, /Collectors configured/);
+  assert.equal(requests.at(-1)?.auth, 'Bearer ' + durableInstallKey);
 
   const systemdLog = join(root, 'systemd.log');
   const unit = 'agent-insight-device-' + scope + '.service';
