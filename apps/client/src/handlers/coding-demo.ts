@@ -50,12 +50,15 @@ export class CodingDemoSandboxUnavailable extends Error {
   }
 }
 
-export function codingDemoAcceptanceArgs(verification: string, flags: ReadonlySet<string>): string[] {
+export function codingDemoAcceptanceArgs(verification: string, flags: ReadonlySet<string>,
+  version = process.versions.node): string[] {
   const permission = flags.has('--permission') ? '--permission'
     : flags.has('--experimental-permission') ? '--experimental-permission' : undefined;
-  // Node 22.13 still names the in-process mode --experimental-test-isolation.
+  // Node 22.13 accepts --experimental-test-isolation on the CLI but does not list it in
+  // allowedNodeEnvironmentFlags, so choose the pre-rename flag from the runtime version.
+  const [major, minor] = version.split('.').map(Number);
   const isolation = flags.has('--test-isolation') ? '--test-isolation=none'
-    : flags.has('--experimental-test-isolation') ? '--experimental-test-isolation=none' : undefined;
+    : major > 22 || (major === 22 && minor >= 8) ? '--experimental-test-isolation=none' : undefined;
   if (!permission || !isolation || !flags.has('--allow-fs-read') || !flags.has('--allow-fs-write')) {
     throw new CodingDemoSandboxUnavailable();
   }

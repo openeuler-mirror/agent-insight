@@ -29,19 +29,19 @@ test('Coding Demo runs the real baseline harness and rejects unexpected workspac
 
 test('acceptance sandbox supports Node 22.13 and refuses to run without isolation', () => {
   const flags = new Set(['--permission', '--allow-fs-read', '--allow-fs-write', '--test-isolation']);
-  assert.deepEqual(codingDemoAcceptanceArgs('/tmp/verify', flags), [
+  assert.deepEqual(codingDemoAcceptanceArgs('/tmp/verify', flags, '24.22.3'), [
     '--permission', '--allow-fs-read=/tmp/verify', '--allow-fs-write=/tmp/verify',
     '--test', '--test-isolation=none', 'test/acceptance.test.js',
   ]);
-  const node22 = new Set(['--permission', '--allow-fs-read', '--allow-fs-write', '--experimental-test-isolation']);
-  assert.deepEqual(codingDemoAcceptanceArgs('/tmp/verify', node22), [
+  const node22 = new Set(['--permission', '--allow-fs-read', '--allow-fs-write']);
+  assert.deepEqual(codingDemoAcceptanceArgs('/tmp/verify', node22, '22.13.0'), [
     '--permission', '--allow-fs-read=/tmp/verify', '--allow-fs-write=/tmp/verify',
     '--test', '--experimental-test-isolation=none', 'test/acceptance.test.js',
   ]);
   assert.throws(() => codingDemoAcceptanceArgs('/tmp/verify',
-    new Set(['--permission', '--allow-fs-read', '--allow-fs-write'])), CodingDemoSandboxUnavailable);
+    new Set(['--permission', '--allow-fs-read', '--allow-fs-write']), '20.0.0'), CodingDemoSandboxUnavailable);
   assert.throws(() => codingDemoAcceptanceArgs('/tmp/verify',
-    new Set(['--allow-fs-read', '--allow-fs-write', '--test-isolation'])), CodingDemoSandboxUnavailable);
+    new Set(['--allow-fs-read', '--allow-fs-write', '--test-isolation']), '24.22.3'), CodingDemoSandboxUnavailable);
 });
 
 test('the OpenCode v2 process receives the isolated directory, no legacy flags, and EOF on stdin',
