@@ -181,7 +181,7 @@ Trace 内容仍由观测存储提供。标签、人工分、评论和引导进�
 | 评测和诊断 | `EVALUATION_DATASET_GENERATION_MOCK`、`EVALUATION_REQUESTS_MOCK`、`EVALUATION_BATCH_MOCK`、`EVALUATION_CONFIGURATION_MOCK`、`EVALUATION_QUALITY_INSIGHT_MOCK`、`EVALUATION_SPECIALIZED_MOCK`。调试工作台开启 `DIAGNOSIS_DEBUG_WORKBENCH_MOCK`，用例诊断沿用 `DIAGNOSIS_WORKSPACE_MOCK`。 |
 | 优化 | `OPTIMIZATION_WORKSPACE_MOCK` 覆盖 Skill 目录、版本、生成和候选。与 `EVALUATION_WORKBENCH_MOCK` 一起开启可联动工作台。Skill 生成使用 `PLATFORM_AGENT_RUNTIME_MOCK` 验证示例交互。 |
 | 账号与登录 | `PLATFORM_ACCOUNT_MOCK=1`，配置 HTTPS 的 `PLATFORM_ACCOUNT_MOCK_ORIGIN`，以及本地测试账号 `PLATFORM_ACCOUNT_MOCK_ADMIN` 和密码 `PLATFORM_ACCOUNT_MOCK_ADMIN_PASSWORD`。将 `PLATFORM_ACCOUNT_MOCK_EXTERNAL_MODE` 设置为 `organization` 或 `idaas_oauth` 可验证对应浏览器跳转；使用已配置测试账号完成授权。未设置时为独立账号登录。 |
-| 设备及模型外部接口 | `PLATFORM_INSTALL_DOWNLOAD_MOCK` 提供可下载样例，`PLATFORM_DEVICE_LIFECYCLE_MOCK` 和 `PLATFORM_DEVICE_MANAGEMENT_MOCK` 一起开启可验证配置快照和回执。任务代理使用 `PLATFORM_TASK_MODEL_MOCK`，采集模型代理使用 `OBSERVATION_MODEL_PROXY_MOCK`。 |
+| 设备及模型外部接口 | `PLATFORM_INSTALL_DOWNLOAD_MOCK` 提供可下载样例，`PLATFORM_DEVICE_LIFECYCLE_MOCK` 和 `PLATFORM_DEVICE_MANAGEMENT_MOCK` 一起开启可验证配置快照和回执。任务模型代理使用 `PLATFORM_TASK_MODEL_MOCK` 验证离线响应。 |
 
 安装器样例和 Worker 安装脚本只输出说明，适合验证下载及附件格式。两个 VSIX 包和两个清单依赖交付产物。模拟模型结果保存在对应进程内，普通实验和 Trace 存储继续走真实链路。[REST 与 Core 覆盖表](../../../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#第-2-步接口与-mock-核对)
 
@@ -544,6 +544,8 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 独立账号用户可以在个人菜单中选择「修改密码」。普通改密需输入当前密码，首次使用激活密码时只需输入并确认新密码。提交失败时，表单内显示错误，已输入的内容留在当前页面供更正。
 
+模型注册和联网搜索配置通过 `/v1/projects/{projectId}/platform/model-config` 读取和更新，连通性测试走同一路径下的 `/test`。现有模型配置继续以项目和账号为范围保存，评测、诊断和优化按各自的业务流程调用已配置的模型。
+
 模型注册列表支持按配置名称、模型名称、服务地址和供应商显示名搜索，可与供应商分类同时使用。没有匹配结果时，可一键清除搜索和分类筛选。
 
 在模型注册中选择供应商，查看其专用配置提示和模型建议。在表单中切换供应商时，会填入所选供应商提供的默认地址和模型。可逐行添加自定义请求头。在「高级设置」中选择接口协议及连接测试超时，新建配置默认 60 秒。编辑时，在供应商、服务地址和协议保持一致的情况下，凭据留空会沿用已保存的值。输入新的请求头会替换原有的请求头，编辑表单内在 Key 输入框显示固定掩码，并在请求头区显示已保存的数量。对应字段有配置时，可使用其复选框清除。修改连接参数时，填写新连接需要的凭据。
@@ -580,7 +582,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 ### 同步 Skill 与删除 Trace
 
-将 `OBSERVATION_OPENCODE_SKILL_DIRECTORY` 指向绝对路径。副本用同一挂载并按项目和调用者隔离。同步在完整版本写入后原子切换指针。采集模型代理从当前调用者的模型配置匹配模型名和协议。
+将 `OBSERVATION_OPENCODE_SKILL_DIRECTORY` 指向绝对路径。副本用同一挂载并按项目和调用者隔离。同步在完整版本写入后原子切换指针。
 
 删除执行前，服务核对所选 Trace 的所有上报身份。删除子 Agent 保留其他 Span。删除提交后，实时查询隐藏目标，后台清理 ClickHouse 投影。包含已删数据的原始回执停止下载，混合批次中保留 Trace 仍可单独导出。已固定的历史评测快照继续可用。
 

@@ -146,7 +146,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   }
 
   const evalPath = '/evaluation';
-  const configured = await request(first, evalPath + '/settings', 200, post({ action: 'saveModel', config: {
+  const configured = await request(first, '/platform/model-config', 200, post({ action: 'saveModel', config: {
     provider: 'custom', name: 'Local model fixture', protocol: 'openai-compatible', model: 'model-fixture',
     apiKey: 'fixture-only', baseUrl: origin + '/v1', testTimeoutMs: 10_000,
   } }));

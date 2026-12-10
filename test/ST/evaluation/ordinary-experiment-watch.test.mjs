@@ -173,7 +173,7 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
     const otherBearer = decodeURIComponent(cookie.split(';', 1)[0].split('=')[1]);
     const identity = (await request(b, base + '/access/identity', { bearer: otherBearer })).result;
     assert.equal(identity.principalId, 'account:' + administrator);
-    const configured = (await request(b, base + '/evaluation/settings', { method: 'POST', body: {
+    const configured = (await request(b, base + '/platform/model-config', { method: 'POST', body: {
       action: 'saveModel', config: { name: 'Ordinary watch judge', provider: 'custom', model: 'ordinary-watch-judge',
         protocol: 'openai-compatible', baseUrl: judge.origin + '/v1', testTimeoutMs: 10000 },
     } })).result;

@@ -88,7 +88,7 @@ function parseSettings(response: Partial<ModelSettings>, registry = false): Mode
 }
 
 export function createModelConfigClient(transport: typeof fetch = fetch) {
-  const settingsPath = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/evaluation/settings`;
+  const settingsPath = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/platform/model-config`;
 
   async function request<T>(path: string, signal?: AbortSignal, method?: 'POST' | 'PUT', payload?: object): Promise<T> {
     let response: Response;

@@ -22,12 +22,14 @@ test('parallel independent searches receive separate read-only histories', async
   assert.equal(searches,2);assert.deepEqual(seen,[true,true]);
 });
 test('an uncooperative model is bounded by cancellation and by the runtime deadline', async t => {
-  // Simulate a live request so Node 22 can deliver the runtime's unref'ed deadline.
-  const stalled = new Promise<never>((_, reject) => {
-    const timer = setTimeout(() => reject(new Error('Model request outlived the runtime deadline')), 5000);
-    t.after(() => clearTimeout(timer));
+  // The pending request keeps Node alive so AbortSignal.timeout() can deliver the deadline.
+  const runtime = createToolAgentRuntime({
+    logger, instanceId: 'test',
+    complete: () => new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Model request outlived the runtime deadline')), 5_000);
+      t.after(() => clearTimeout(timer));
+    }),
   });
-  const runtime = createToolAgentRuntime({ logger, instanceId: 'test', complete: () => stalled });
   const input={agentKey:runtime.key,prompt:'Wait.',tools:[{name:'verify',description:'verify',async invoke(){return {output:'done',completed:true};}}]};
   await assert.rejects(runtime.run(context,{...input,timeoutMs:30}),code('AGENT_RUNTIME_TIMEOUT'));
   const controller=new AbortController();const waiting=runtime.run({...context,signal:controller.signal},input);controller.abort();

@@ -618,19 +618,20 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(status.error.code, 'EVALUATION_OUTCOME_CONFIG_REQUIRED');
   assert.equal((await json(first, '/data', 'PATCH', { executionId: traceId, label: 'foreign' }, 'foreign'))[0], 403);
 
-  const configPath = projectBase + '/evaluation/settings';
+  const configPath = projectBase + '/platform/model-config';
   const configuredModel = await fetch(first.origin + configPath, {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'saveModel', config: { provider: 'custom', name: 'Streaming model', model: 'fixture-model',
       protocol: 'openai-compatible', baseUrl: providerOrigin + '/v1', apiKey: 'fixture-provider-token', testTimeoutMs: 10000 } }),
   });
   assert.equal(configuredModel.status, 200, await configuredModel.clone().text());
-  const forwarded = await fetch(second.origin + base + '/model-proxy/chat/completions', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'fixture-model', stream: true, messages: [{ role: 'user', content: 'measure model' }] }),
-  });
-  assert.equal(forwarded.status, 200, await forwarded.clone().text());
-  assert.match(await forwarded.text(), /real fixture model/);
+  for (const path of ['chat/completions', 'messages']) {
+    const response = await fetch(second.origin + base + '/model-proxy/' + path, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'fixture-model', stream: true, messages: [{ role: 'user', content: 'measure model' }] }),
+    });
+    assert.equal(response.status, 404, await response.text());
+  }
 
   const outcomeResponse = await fetch(first.origin + projectBase + '/evaluation/config', {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',

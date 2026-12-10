@@ -137,8 +137,12 @@ test('native platform settings and fault catalog are available without Mock', { 
   });
   assert.deepEqual(await request(second, path + '/' + dataset.id + '?revision=1', 200), dataset);
 
-  const settings='/v1/projects/' + projectId + '/evaluation/settings';
+  const settings='/v1/projects/' + projectId + '/platform/model-config';
   assert.deepEqual((await request(first, settings, 200)).configs, []);
+  const retiredSettings = '/v1/projects/' + projectId + '/evaluation/settings';
+  await request(first, retiredSettings, 404);
+  await request(first, retiredSettings, 404, { method: 'POST', body: {} });
+  await request(first, retiredSettings + '/test', 404, { method: 'POST', body: {} });
   const draft = { provider: 'custom', model: 'example-model', protocol: 'openai-compatible',
     baseUrl: providerOrigin + '/v1', testTimeoutMs: 10_000 };
   const probe = await request(first, settings+'/test', 200, { method: 'POST', body: { config: draft } });

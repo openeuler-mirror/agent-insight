@@ -253,10 +253,12 @@ test('local accounts and evaluation configuration persist across platform instan
     const path = '/v1/projects/' + projectId + '/evaluation';
     const post = (index, route, cookie, key, body) => request(index, path + route, { method: 'POST', cookie, key, body });
     assert.equal((await post(0, '/config/backfill-routing', user, 'denied-key', { allUsers: true })).status, 403);
-    const saved = await post(0, '/settings', admin, undefined, { action: 'saveModel', config: {
-      name: 'Routing acceptance model', provider: 'custom', model: 'routing-model', protocol: 'openai-compatible',
-      baseUrl: modelOrigin + '/v1', testTimeoutMs: 10_000,
-    } });
+    const saved = await request(0, '/v1/projects/' + projectId + '/platform/model-config', {
+      method: 'POST', cookie: admin, body: { action: 'saveModel', config: {
+        name: 'Routing acceptance model', provider: 'custom', model: 'routing-model', protocol: 'openai-compatible',
+        baseUrl: modelOrigin + '/v1', testTimeoutMs: 10_000,
+      } },
+    });
     assert.equal(saved.status, 200);
     const [created, broken] = await Promise.all([
       post(0, '/config/create', user, 'create-routing', { datasetType: 'routing', query: 'Where is my order?', skill: 'orders' }),

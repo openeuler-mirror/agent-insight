@@ -278,7 +278,7 @@ test('native Diagnosis runs against indexed Trace evidence and owns persisted jo
   assert.equal((await call(second, execution + '/analyze-match')).hasUpdate, false);
   assert.equal((await call(second, execution + '/analyze-match', 200, { method: 'POST', body: { mode: 'dynamic' } })).interactionCount, 2);
 
-  await call(first, base + '/evaluation/settings', 200, { method: 'POST', body: {
+  await call(first, base + '/platform/model-config', 200, { method: 'POST', body: {
     action: 'saveModel', config: { name: 'Diagnosis local protocol', provider: 'custom',
       model: 'trace-diagnosis-fixture', protocol: 'openai-compatible', baseUrl: providerOrigin + '/v1', testTimeoutMs: 10000 },
   } });
