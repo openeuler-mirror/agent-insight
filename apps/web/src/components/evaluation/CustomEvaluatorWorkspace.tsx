@@ -14,6 +14,7 @@ import {
 } from '@/lib/api/custom-evaluators';
 import type { OptimizationSkill } from '@/lib/api/optimization';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { useI18n } from '@/i18n/provider';
 import { EVALUATORS_PER_PAGE, EvaluatorPagination } from './EvaluatorPagination';
 import promptStyles from './EvaluatorPrompt.module.css';
@@ -459,7 +460,7 @@ export function CustomEvaluatorCatalog({ projectId, onCreateModeChange }: {
     list.current?.scrollTo({ top: 0 });
   }
   function create() {
-    setDraft({ id: 'custom-' + crypto.randomUUID(), name: '', description: '', category: 'res', status: 'draft',
+    setDraft({ id: 'custom-' + requestUuid(), name: '', description: '', category: 'res', status: 'draft',
       evaluatorType: 'LLM', llmConfig: { systemPrompt: '' } });
     onCreateModeChange?.(true);
   }
