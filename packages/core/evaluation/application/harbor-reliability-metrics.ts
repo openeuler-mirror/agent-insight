@@ -58,8 +58,10 @@ function repeatedNormal(context: MetricContext, qualifies: (record: SlotRecord) 
   return [...groupByTask(context.normal.filter(qualifies)).values()].filter(runs => runs.length >= 2);
 }
 
-const comparableTrajectory = (record: SlotRecord) => Array.isArray(record.evidence?.tools) &&
-  (record.evidence.complete === true || record.evidence.answerTimedOut === true);
+const completedOrTimedOut = (record: SlotRecord) =>
+  record.evidence?.complete === true || record.evidence?.answerTimedOut === true;
+
+const comparableTrajectory = (record: SlotRecord) => Array.isArray(record.evidence?.tools) && completedOrTimedOut(record);
 
 function pairwiseTrajectory(context: MetricContext, distance: (a: string[], b: string[]) => number) {
   const trajectories = repeatedNormal(context, comparableTrajectory);
@@ -124,7 +126,10 @@ const CONSISTENCY_METRICS: MetricDefinition[] = [
       detail: '先算每道题，再取平均。作答耗时越接近，得分越高。',
     },
     compute(context) {
-      const timed = repeatedNormal(context, record => record.evidence?.agentSeconds != null);
+      const timed = repeatedNormal(context, record => {
+        const seconds = record.evidence?.agentSeconds;
+        return completedOrTimedOut(record) && typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0;
+      });
       return timed.length
         ? metricResult(mean(timed.map(runs => {
           const times = runs.map(run => run.evidence!.agentSeconds!);

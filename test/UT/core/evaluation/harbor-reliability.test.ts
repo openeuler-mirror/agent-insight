@@ -280,7 +280,7 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
   return { service, preparations, bundledTrials, verifiedTrials, records, artifacts, experiments, casesByExp };
 }
 
-test('reliabilitySummary matches Python fixture expectations across all scenarios', () => {
+test('reliabilitySummary matches fixture expectations across all scenarios', () => {
   const fixtures = JSON.parse(
     readFileSync(new URL('../../../support/reliability-metrics.fixture.json', import.meta.url), 'utf8'),
   ) as FixtureCase[];
@@ -582,6 +582,28 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
   }
   assert.equal(qualityReport.reliability!.robustness.FAULT.value, null);
   assert.ok(qualityReport.reliability!.conditions.every(row => row.tasks === 0));
+
+  for (const item of normalRuns) {
+    const locator = (await records.lookup(context.projectId, 'execution', item.execution.runId))!;
+    await records.changeCase(locator, row => {
+      Object.assign(row.result, { runStatus: 'evaluation_failed', evaluation: null, nativeMetrics: null, outcome: null });
+      assert.ok(row.reliabilityEvidence);
+      Object.assign(row.reliabilityEvidence, { tools: null, complete: false, answerTimedOut: false, agentSeconds: 3 });
+    });
+  }
+  const earlyFailureReport = await service.report(context, created.id, {});
+  assert.equal(earlyFailureReport.reliability!.consistency.RES.value, null);
+  assert.equal(earlyFailureReport.reliability!.reliability.value, null);
+
+  for (const item of normalRuns) {
+    const locator = (await records.lookup(context.projectId, 'execution', item.execution.runId))!;
+    await records.changeCase(locator, row => {
+      assert.ok(row.reliabilityEvidence);
+      row.reliabilityEvidence.answerTimedOut = true;
+    });
+  }
+  const timedOutReport = await service.report(context, created.id, {});
+  assert.equal(timedOutReport.reliability!.consistency.RES.value, 1);
 
   // Filtering by condition & class
   const faultOnly = await service.report(context, created.id, { class: 'FAULT' });
