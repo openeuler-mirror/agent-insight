@@ -6,5 +6,9 @@ export interface IntegrationAccount {
 }
 
 export interface IntegrationAccountService {
-  resolve(username: string): Promise<IntegrationAccount>;
+  /**
+   * Resolves the account for an external username, creating a passwordless account when it does not exist.
+   * This is not a read-only lookup: callers that must not create accounts should use the session-based account APIs.
+   */
+  resolveOrCreate(username: string): Promise<IntegrationAccount>;
 }

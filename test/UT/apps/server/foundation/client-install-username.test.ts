@@ -8,6 +8,7 @@ import { ApplicationError, httpStatusForError } from '../../../../../packages/co
 import { createClientInstallDownloadMock } from '../../../../../packages/core/foundation/device-management/adapters/client-install-download-mock';
 import { createPersonalInstallers } from '../../../../../packages/core/foundation/device-management/adapters/personal-installers';
 import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
+import { createInstallationAccountService } from '../../../../../packages/core/project-auth/application/installation-account';
 import type { IntegrationAccount } from '../../../../../packages/core/project-auth/interfaces/integration-account-service';
 
 const prefix = '/v1/platform';
@@ -16,7 +17,7 @@ const platformOrigin = 'https://platform.example';
 
 function accountFixture() {
   const accounts = new Map<string, IntegrationAccount>();
-  const resolve = async (rawUsername: string): Promise<IntegrationAccount> => {
+  const resolveOrCreate = async (rawUsername: string): Promise<IntegrationAccount> => {
     const username = rawUsername.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9._+@-]{0,127}$/.test(username)) {
       throw new ApplicationError({
@@ -33,7 +34,7 @@ function accountFixture() {
     const account = [...accounts.values()].find(item => item.principalId === principalId);
     return account ? { username: account.username, revision: 1 } : undefined;
   };
-  return { accounts, resolve, lookup };
+  return { accounts, resolveOrCreate, lookup };
 }
 
 async function setup(t: TestContext, personal = true) {
@@ -52,7 +53,7 @@ async function setup(t: TestContext, personal = true) {
   const controller = createClientInstallDownloadController(distribution, authorize, 'mock-project', personal ? {
     keys: captureKeys, installKeys, origin: platformOrigin,
     installers: createPersonalInstallers(distribution, platformOrigin),
-    accounts: { resolve: fixture.resolve },
+    installation: createInstallationAccountService({ resolveOrCreate: fixture.resolveOrCreate }, captureKeys),
   } : undefined, platformOrigin);
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://local');
@@ -132,7 +133,7 @@ test('a bearer credential takes precedence over the username parameter', async t
 });
 
 test('username installation rejects unsupported installers and malformed usernames', async t => {
-  const { origin } = await setup(t);
+  const { origin, fixture } = await setup(t);
   const unsupported = await fetch(origin + prefix + '/installers/ras-client?platform=linux&frameworks=opencode&username=zhangsan');
   assert.equal(unsupported.status, 400);
   assert.equal((await unsupported.json()).code, 'INSTALL_ACCOUNT_VARIANT_UNSUPPORTED');
@@ -142,4 +143,13 @@ test('username installation rejects unsupported installers and malformed usernam
   const platforms = await fetch(origin + prefix + '/installers/standard?frameworks=opencode&username=zhangsan');
   assert.equal(platforms.status, 400);
   assert.equal((await platforms.json()).code, 'INSTALLER_UNSUPPORTED');
+  assert.equal(fixture.accounts.size, 0);
+});
+
+test('only a GET download accepts a username, the POST authorization still needs a session', async t => {
+  const { origin, fixture } = await setup(t);
+  const response = await fetch(origin + prefix + '/installers/standard?platform=linux&frameworks=opencode&username=zhangsan',
+    { method: 'POST' });
+  assert.equal(response.status, 401);
+  assert.equal(fixture.accounts.size, 0);
 });

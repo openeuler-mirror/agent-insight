@@ -305,7 +305,7 @@ export function createPostgresAccountSessions(runner: TransactionRunner<Workspac
     membership: createPostgresProjectMembership(runner, projectId, ensureAccount),
     captureAccount: principalId => runCaptureAccount(operationContext(), principalId),
     integration: {
-      async resolve(rawUsername) {
+      async resolveOrCreate(rawUsername) {
         await ensureAccount();
         const username = normalizeUsername(rawUsername);
         if (!username) throw error('ACCOUNT_USERNAME_INVALID', 'invalid-input', 'Invalid account username.');

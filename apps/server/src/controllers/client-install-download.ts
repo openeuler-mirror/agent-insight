@@ -7,7 +7,7 @@ import type {
 } from '../../../../packages/core/foundation/device-management/client-install-download-service';
 import { deviceManagementError } from '../../../../packages/core/foundation/device-management/device-management-input';
 import type { AccountCaptureKeys, AccountScopedKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
-import type { IntegrationAccountService } from '../../../../packages/core/project-auth/interfaces/integration-account-service';
+import type { InstallationAccountService } from '../../../../packages/core/project-auth/interfaces/installation-account-service';
 import { bearerOf, json, type ProjectRequest } from '../http/project-request';
 
 function singleDownloadParameter(params: URLSearchParams, key: string) {
@@ -44,29 +44,20 @@ export function createClientInstallDownloadController(
     installKeys: AccountScopedKeys;
     origin: string;
     installers: PersonalInstallService;
-    accounts?: IntegrationAccountService;
+    installation?: InstallationAccountService;
   }, publicInstallOrigin?: string,
 ) {
   const pattern = /^\/v1\/platform\/(installers|install-assets)\/([^/]+)$/;
   async function integrationInstaller(username: string, variant: string, parameters: URLSearchParams, requestId: string) {
-    if (!personal?.accounts) {
+    if (!personal?.installation) {
       throw deviceManagementError('INSTALL_ACCOUNT_UNAVAILABLE', 'unavailable', 'Username installation needs standalone account mode.');
     }
-    const account = await personal.accounts.resolve(username);
-    if (account.admin) {
-      throw deviceManagementError('INSTALL_ACCOUNT_FORBIDDEN', 'conflict', 'Administrator accounts cannot be used for username installation.');
-    }
-    if (account.disabled) {
-      throw deviceManagementError('INSTALL_ACCOUNT_DISABLED', 'forbidden', 'The account is disabled.');
-    }
-    const captureKey = await personal.keys.issue(account.principalId);
-    if (!captureKey) {
-      throw deviceManagementError('INSTALL_ACCOUNT_UNAVAILABLE', 'unavailable', 'The account cannot issue a capture key.');
-    }
+    const selection = parseInstallerSelection(
+      variant, singleDownloadParameter(parameters, 'platform'), singleDownloadParameter(parameters, 'frameworks'),
+    );
+    const account = await personal.installation.authorize(username);
     return personal.installers.installer(
-      { projectId, principalId: account.principalId, requestId },
-      parseInstallerSelection(variant, singleDownloadParameter(parameters, 'platform'), singleDownloadParameter(parameters, 'frameworks')),
-      captureKey,
+      { projectId, principalId: account.principalId, requestId }, selection, account.captureKey,
     );
   }
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
@@ -86,7 +77,7 @@ export function createClientInstallDownloadController(
     const key = installerIdentifier(match[2]);
     const credential = bearerOf(req);
     const username = match[1] === 'installers' ? singleDownloadParameter(url.searchParams, 'username') : undefined;
-    if (username !== undefined && !credential) {
+    if (req.method === 'GET' && !credential && username !== undefined) {
       if (key !== 'standard' && key !== 'auto') {
         throw deviceManagementError('INSTALL_ACCOUNT_VARIANT_UNSUPPORTED', 'invalid-input', 'Username installation supports the standard and auto installers.');
       }
