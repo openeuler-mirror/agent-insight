@@ -80,3 +80,14 @@ Harbor 的有限数值 reward 在 0 至 1 之间时折算为百分制。仅两�
 - **创建校验与冻结**：创建实验时 `plan.reliability` 接收 `{ classes, conditions? }`，仅允许 Harbor 数据集及受支持目标（挂载 OpenCode `opencode-host.*`、`xiaoo`、`jiuwenswarm` 与 `openjiuwen` 企业版 Agent，否则 `RELIABILITY_AGENT_UNSUPPORTED`），禁止同时选择追加评估器（`RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED`），按目录校验大类与小类（`RELIABILITY_CLASS_INVALID` / `RELIABILITY_CONDITION_INVALID`），校验总槽位数不超过 `EVALUATION_RELIABILITY_MAX_SLOTS`（默认 2000，`RELIABILITY_SLOTS_EXCEEDED`），并通过 `task-budgets` 校验 `timeoutSeconds` 达到所选任务各步骤声明的最大 Agent 作答时间（最多 3600 秒）；环境准备、评分和清理时间由 Job 单独计算（`RELIABILITY_TIMEOUT_TOO_SHORT`，单次运行上限仍保持 `3600` 秒）。
 - **槽位展开、派单与证据**：启动和复测时为每道题按 `normal` 重复 `1..baselineRepeats` 及各所选小类展开槽位（`datasetCaseId:condition:repeat`），同一道题的槽位相邻排列；`HarborJobInput` 携带 `reliability: true`，每个 `HarborTrial` 携带 `{ condition, perturbTools, maxInjections, repeat, catalogVersion }`。官方校验通过 `verify` 接收 `reliabilityEvidence` 并归档 `reliability.zip`（`kind: 'reliability'`）与 `agent.zip`（`kind: 'agent'`）。
 - **报告、筛选、重跑与限制**：`listExperiments` 和报告 `progress.total` 使用展开后的总槽位数；`GET /v1/projects/{projectId}/evaluation/benchmark/experiments/{experimentId}` 支持 `condition` 和 `class` 筛选（非冻结配置项返回 400 `CASE_CONDITION_FILTER_INVALID`），并在读取时计算 `ReliabilitySummary` 返回于 `reliability`。支持单槽位重跑和整场实验复用，禁止删除单个槽位（`409 HARBOR_RELIABILITY_CASE_DELETE_UNSUPPORTED`），可靠性实验不计入普通基线趋势。
+
+## 可靠性实现归属与评审核对
+
+| 路径 | 负责内容 | 核对结果 |
+| --- | --- | --- |
+| `extensions/evaluation/benchmarks/harbor/reliability/` | 扰动目录、Trial 规则、Hook 服务和验证器证据 | 属于 Harbor 执行与产物校验。Core 使用公开评测契约汇总数据。 |
+| `extensions/observation/agent-runtimes/` | 各 Agent 框架的追踪与运行时接点 | 框架内的 Hook 和 Rail 由对应扩展维护。设备客户端负责发现能力、预检与派发。 |
+| `test/UT/extensions/evaluation/harbor/` | Harbor Python 打包、回执、框架适配与 Hook 回归 | 就近扩展现有用例。依赖 Harbor SDK 的用例由 0.27.0 环境执行，需真实 OpenCode v2 的用例用 `INSIGHT_TEST_OPENCODE_V2` 指向测试二进制。PR 门禁运行该目录。 |
+| `test/support/reliability-metrics.fixture.json` | 多条件可靠性统计的共享样例 | 夹具归入测试支持目录，Core UT 校验统计结果。 |
+
+可靠性环境检查由平台发出设备预检，成功回执带 `harbor-reliability/v1` 和实际通过检查的目录版本。旧设备回执只适用于普通 Harbor。平台验证 Trial 回执时检查总评分有效性与逐步骤异常策略，保留原始验证器证据。报告按明确的对错判定计算二元指标。
