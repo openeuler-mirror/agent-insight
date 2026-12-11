@@ -57,12 +57,21 @@ export interface EvaluatorDescriptor {
   key: string;
   version: string;
   required: string[];
+  name?: string;
+  description?: string;
+  source?: 'custom';
   benchmarkDataset?: { id: string; name: string };
 }
 
 export interface EvaluatorRef {
   key: string;
   version: string;
+}
+
+export interface EvaluatorRunSettings extends EvaluatorRef {
+  timeoutSeconds?: number;
+  maxRetries?: number;
+  matching?: Record<string, boolean | number | string>;
 }
 
 export interface ExperimentEvidence {
@@ -89,6 +98,7 @@ export interface ExperimentComparisonPair {
 
 interface ExperimentPlanBase {
   evaluators: EvaluatorRef[];
+  evaluatorSettings?: readonly EvaluatorRunSettings[];
 }
 
 type ExperimentDatasetRef = { id: string; revision: string; digest: string };
@@ -220,9 +230,12 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
     cancelExperiment(projectId: string, id: string, signal?: AbortSignal) {
       return request<ExperimentReport>(experiment(projectId, id) + '/cancellation', { method: 'PUT', signal });
     },
-    listEvaluators(projectId: string, signal?: AbortSignal, includeBenchmark = false) {
+    listEvaluators(projectId: string, signal?: AbortSignal, includeBenchmark = false, includeCustom = false) {
+      const query = new URLSearchParams();
+      if (includeBenchmark) query.set('includeBenchmark', '1');
+      if (includeCustom) query.set('includeCustom', '1');
       return request<{ items: EvaluatorDescriptor[] }>(
-        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators` + (includeBenchmark ? '?includeBenchmark=1' : ''), { signal },
+        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators` + (query.size ? '?' + query : ''), { signal },
       );
     },
     list(projectId: string, cursor?: string, signal?: AbortSignal) {

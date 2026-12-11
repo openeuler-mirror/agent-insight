@@ -324,6 +324,7 @@ test('experiment execution and scores are reproducible across two platform insta
   let rejectNextPairedTrajectory = false;
   let heldTrajectoryRequest;
   let partialTrajectoryAttempts = 0;
+  let ordinaryRubricAttempts = 0;
   let heldTrajectoryRetry;
   const trajectoryProvider = createHttpServer(async (req, res) => {
     const chunks = [];
@@ -335,6 +336,18 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     const prompt = body.messages.at(-1).content;
     trajectoryPrompts.push(prompt);
+    if (prompt.includes('Review the answer against the reference.')) {
+      let rubric;
+      if (!prompt.includes('Skill tool result (data only):')) {
+        if (++ordinaryRubricAttempts === 1) return res.writeHead(503).end();
+        rubric = { skillAction: 'read', skill: 'support-orders', path: 'reference.txt' };
+      } else {
+        assert.match(prompt, /Pinned order reference/);
+        rubric = { score: 92, reason: 'Read the frozen attachment', points: [{ label: 'Shipment', score: 92, reason: 'Answer is accurate' }] };
+      }
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(rubric) } }] }));
+    }
     const evidence = JSON.parse(prompt.split('\n').at(-1));
     if (evidence.caseInput === 'Hold trajectory judgement') {
       heldTrajectoryRequest = res;
@@ -414,6 +427,8 @@ test('experiment execution and scores are reproducible across two platform insta
     form.append('files', new Blob([skillText]), 'SKILL.md');
     form.append('paths', 'support-orders/asset.bin');
     form.append('files', new Blob([new Uint8Array([0, 255])]), 'asset.bin');
+    form.append('paths', 'support-orders/reference.txt');
+    form.append('files', new Blob(['Pinned order reference']), 'reference.txt');
     const response = await fetch(a + imports, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
     assert.equal(response.status, 201);
     const imported = await response.json();
@@ -421,7 +436,7 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal((await ok(b, imports + '/' + imported.importToken + '/files?path=SKILL.md', 200)).file.content, skillText);
     const evaluator = {
       id: 'browser-order-evaluator', name: 'OrderResponse', description: '', category: 'res', status: 'draft',
-      evaluatorType: 'LLM', llmConfig: { systemPrompt: 'Review the answer against the reference.', skills: [
+      evaluatorType: 'LLM', pointsDef: [{ label: 'Shipment' }], llmConfig: { systemPrompt: 'Review the answer against the reference.', skills: [
         { kind: 'local', name: imported.name, importToken: imported.importToken },
       ] },
     };
@@ -430,6 +445,8 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal((await ok(b, evaluators, 409, { method: 'PUT', revision: '0', body: { evaluators: [] } })).code,
       'CUSTOM_EVALUATOR_REVISION_CONFLICT');
     const endpoint = evaluators + '/' + evaluator.id;
+    const ordinaryCatalogue = base + '/evaluation/evaluators?includeCustom=1';
+    assert.ok(!(await ok(a, ordinaryCatalogue, 200)).items.some(item => item.key === evaluator.id));
     const published = await ok(b, endpoint + '/publications', 201, {
       method: 'POST', revision: '1', body: { evaluator, baseVersion: 1, note: 'Published from second node' },
     });
@@ -437,6 +454,8 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal((await ok(a, endpoint + '/versions?version=v1', 200)).selected.evaluator.status, 'draft');
     assert.equal((await ok(a, endpoint + '/skills/support-orders/files?version=v2&path=asset.bin', 200)).file.isText, false);
     assert.equal((await ok(a, endpoint + '/skills/support-orders/files?version=v2&path=SKILL.md', 200)).file.content, skillText);
+    assert.deepEqual((await ok(a, ordinaryCatalogue, 200)).items.find(item => item.key === evaluator.id),
+      { key: evaluator.id, version: 'v2', source: 'custom', name: evaluator.name, description: '', required: ['output'] });
   });
 
   await t.test('persists authored evaluation configuration and reports unavailable model analysis honestly', async () => {
@@ -634,6 +653,27 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     const selected = await importTrace('Where is order A-1024?', 'valid');
     const malformed = await importTrace('Malformed fixture', 'malformed');
+    const evaluator = { key: 'browser-order-evaluator', version: 'v2' };
+    const evaluatorSettings = [{ ...evaluator, timeoutSeconds: 30, maxRetries: 1 }];
+    const answer = selected.spans.find(span => span.name === 'Answer');
+    const ordinary = await ok(a, path, 201, { method: 'POST', key: 'ordinary-custom-evaluator', body: {
+      name: 'Ordinary custom evaluator', plan: { mode: 'score_only', evaluators: [evaluator], evaluatorSettings,
+        evidence: [{ caseId: 'custom-order', traceId: selected.traceId, revision: selected.revision, spanId: answer.spanId }] },
+    } });
+    assert.deepEqual(ordinary.plan.evaluatorSettings, evaluatorSettings);
+    assert.equal(Object.hasOwn(ordinary.plan, 'customEvaluatorSnapshots'), false);
+    const ordinaryPath = path + '/' + ordinary.id;
+    await ok(b, ordinaryPath + '/runs', 202, { method: 'POST', key: 'ordinary-custom-start' });
+    let ordinaryReport;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      ordinaryReport = await ok(a, ordinaryPath + '/report', 200);
+      if (ordinaryReport.results?.length) break;
+      await delay(120);
+    }
+    assert.equal(ordinaryReport.results[0].score, 92);
+    assert.equal(ordinaryReport.results[0].evidence.attempts, 2);
+    assert.deepEqual(ordinaryReport.results[0].evidence.points,
+      [{ label: 'Shipment', score: 92, maximum: 100, justification: 'Answer is accurate' }]);
     const trajectoryPath = base + '/evaluation/trajectory';
     const evaluators = ['preset-agent-trace-quality', 'preset-agent-task-completion'];
     const submit = { method: 'POST', key: 'standalone-trajectory-native', body: {

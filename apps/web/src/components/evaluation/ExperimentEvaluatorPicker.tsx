@@ -21,7 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
-import type { EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
+import type { EvaluatorDescriptor, EvaluatorRef, EvaluatorRunSettings } from '@/lib/api/evaluation';
 import {
   conflictsWithSelectedCompletion, evaluatorSelectionIssue, maximumExperimentEvaluators,
   requiresExperimentToolCatalog, sameEvaluator, selectedEvaluatorIssue, type ExperimentEvaluatorContext, type ExperimentEvaluatorIssue,
@@ -34,6 +34,70 @@ import { presetMetadata } from './PresetEvaluatorPresentation';
 const sources = ['all', 'preset', 'custom', 'benchmark'] as const;
 type Source = typeof sources[number];
 const pageSize = 12;
+const settingsCopy = 'evaluation.evaluatorRunSettings.';
+const textMatchers = new Set(['preset-text-exact-match', 'preset-text-entity-f1', 'preset-similarity-text']);
+
+export function ExperimentEvaluatorSettings({ selected, evaluators, value, onChange }: {
+  selected: readonly EvaluatorRef[];
+  evaluators: readonly EvaluatorDescriptor[];
+  value: readonly EvaluatorRunSettings[];
+  onChange: (settings: EvaluatorRunSettings[]) => void;
+}) {
+  const { t } = useI18n();
+  const labels = evaluatorLabels(t);
+  const cards = selected.flatMap(reference => evaluators.filter(item => sameEvaluator(item, reference)));
+  if (!cards.length) return null;
+  return <details className="rounded-lg border border-border p-3">
+    <summary className="cursor-pointer text-sm font-semibold">{t(settingsCopy + 'title')}</summary>
+    <p className="mt-2 text-xs text-foreground-muted">{t(settingsCopy + 'description')}</p>
+    {cards.map(card => {
+      const settings = value.find(item => sameEvaluator(item, card));
+      const update = (change: Partial<EvaluatorRunSettings>) => onChange([
+        ...value.filter(item => !sameEvaluator(item, card)), { key: card.key, version: card.version, ...settings, ...change },
+      ]);
+      const matching = settings?.matching ?? {};
+      const match = (key: string, option: boolean | string | number) => update({ matching: { ...matching, [key]: option } });
+      const similarity = card.key === 'preset-similarity-text';
+      const entity = card.key === 'preset-text-entity-f1';
+      const settingName = card.name ?? labels[card.key]?.name ?? card.key;
+      const numeric = (key: 'timeoutSeconds' | 'maxRetries', minimum: number, maximum: number) =>
+        <label className="grid gap-1 text-xs">{t(settingsCopy + key)}
+          <Input type="number" min={minimum} max={maximum} step={1} placeholder={t(settingsCopy + 'default')}
+            value={settings?.[key] ?? ''} onChange={event => update({ [key]: event.target.value === '' ? undefined : Number(event.target.value) })} />
+        </label>;
+      return <fieldset key={card.key + '@' + card.version} className="mt-3 space-y-2 rounded-md border border-border p-2.5">
+        <legend className="px-1 text-xs font-semibold">{settingName}</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {numeric('timeoutSeconds', 30, 3600)}
+          {numeric('maxRetries', 0, 3)}
+        </div>
+        {textMatchers.has(card.key) && <div className="flex flex-wrap items-center gap-3 text-xs">
+          {!similarity && ['caseSensitive', 'whitespaceNormalization', 'widthNormalization', ...(!entity ? ['punctuationInsensitive'] : [])].map(key =>
+            <label key={key} className="flex items-center gap-1.5"><input type="checkbox"
+              checked={Boolean(matching[key] ?? (key === 'caseSensitive'))} onChange={event => match(key, event.target.checked)} />
+              {t(settingsCopy + key)}
+            </label>)}
+          {!similarity && <label>{t(settingsCopy + (entity ? 'matchMode' : 'multiCandidateScoring'))}
+            <select className="ml-1 rounded border border-border bg-background p-1"
+              value={String(entity ? matching.matchMode ?? 'exact' : matching.multiCandidateScoring ?? 'any')}
+              onChange={event => match(entity ? 'matchMode' : 'multiCandidateScoring', event.target.value)}>
+              {(entity ? ['exact', 'fuzzy', 'substring'] : ['any', 'fraction']).map(mode =>
+                <option key={mode} value={mode}>{t(settingsCopy + mode)}</option>)}
+            </select>
+          </label>}
+          {(similarity || matching.matchMode === 'fuzzy') && <label className="flex items-center gap-1">
+            {t(settingsCopy + (similarity ? 'threshold' : 'fuzzyThreshold'))}
+            <Input type="number" min={0} max={100} step={1} className="w-20"
+              value={Number(similarity ? matching.threshold ?? 80 : matching.fuzzyThreshold ?? 1)}
+              onChange={event => match(similarity ? 'threshold' : 'fuzzyThreshold', Number(event.target.value))} />
+          </label>}
+        </div>}
+        {settings && <Button type="button" variant="outline" size="sm"
+          onClick={() => onChange(value.filter(item => !sameEvaluator(item, card)))}>{t(settingsCopy + 'reset')}</Button>}
+      </fieldset>;
+    })}
+  </details>;
+}
 
 function evaluatorSource(key: string): Exclude<Source, 'all'> {
   return key.startsWith('custom:') || key.startsWith('custom-') ? 'custom' : 'preset';
@@ -58,9 +122,11 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
   const [page, setPage] = useState(1);
   const labels = evaluatorLabels(t);
   const isOfficial = (reference: EvaluatorRef) => Boolean(official && sameEvaluator(reference, official));
-  const sourceOf = (reference: EvaluatorRef) => isOfficial(reference) ? 'benchmark' : names?.has(reference.key) ? 'custom' : evaluatorSource(reference.key);
+  const descriptorOf = (reference: EvaluatorRef) => evaluators.find(item => sameEvaluator(item, reference));
+  const sourceOf = (reference: EvaluatorRef) => isOfficial(reference) ? 'benchmark'
+    : descriptorOf(reference)?.source ?? (names?.has(reference.key) ? 'custom' : evaluatorSource(reference.key));
   const nameOf = (reference: EvaluatorRef) => evaluationPublicText(official && isOfficial(reference)
-    ? official.name : names?.get(reference.key) ?? labels[reference.key]?.name ?? reference.key);
+    ? official.name : names?.get(reference.key) ?? descriptorOf(reference)?.name ?? labels[reference.key]?.name ?? reference.key);
   const search = query.trim().toLocaleLowerCase();
   const unavailable = selected.filter(reference => !evaluators.some(item => sameEvaluator(item, reference)));
   const cards: { card: EvaluatorDescriptor; issue?: ExperimentEvaluatorIssue }[] = [
@@ -71,7 +137,7 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
   const filtered = cards.filter(({ card }) => {
     const copy = labels[card.key];
     return (source === 'all' || source === sourceOf(card)) &&
-      [card.key, nameOf(card), isOfficial(card) ? official?.description : copy?.description].some(text => text?.toLocaleLowerCase().includes(search));
+      [card.key, nameOf(card), isOfficial(card) ? official?.description : card.description ?? copy?.description].some(text => text?.toLocaleLowerCase().includes(search));
   });
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -163,7 +229,7 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
             </span>
           </span>
           <span className="mt-[5px] line-clamp-2 min-h-[33px] text-[11px] leading-normal text-foreground-muted">
-            {fixed ? official?.description ?? reason : labels[card.key]?.description ?? name}
+            {fixed ? official?.description ?? reason : card.description || labels[card.key]?.description || name}
           </span>
           <span className="mt-2 flex flex-wrap gap-[5px]">
             {tags.map(tag => <span key={tag} className="rounded-md bg-background-secondary px-2 py-0.5 text-[10.5px] font-semibold text-foreground-secondary">{tag}</span>)}

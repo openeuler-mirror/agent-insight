@@ -29,7 +29,7 @@ import { isNativeWorkbenchExperiment, type WorkbenchExperiment } from '@/lib/api
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
 import { comparisonPairVerdict, comparisonScores } from '@/lib/experiment-automatic';
-import { averageExperimentScore as average, effectiveExperimentScore, experimentScoreValues } from '@/lib/experiment-score';
+import { averageExperimentScore as average, effectiveExperimentScore, experimentScoreValues, isTrajectoryExperimentScore } from '@/lib/experiment-score';
 import { canAppendExperimentCases } from '@/lib/experiment-append-cases';
 import { AddExperimentCasesDialog } from './AddExperimentCasesDialog';
 import { InsightReadState, useInsightRead } from './InsightReadState';
@@ -515,8 +515,7 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
   const hasNextPage = cursor || !data?.casePage ? Boolean(data?.nextCursor) : lastPage !== undefined && currentPage < lastPage;
   const state = job?.state ?? experiment.state;
   const published = state === 'completed';
-  const isTrajectory = (row: ExperimentResult) => descriptors.find(item =>
-    item.key === row.evaluator.key && item.version === row.evaluator.version)?.required.includes('trajectory') ?? false;
+  const isTrajectory = (row: ExperimentResult) => isTrajectoryExperimentScore(row, descriptors);
   const cases = data?.cases ?? [];
   const pairs = experiment.plan.mode === 'score_only' ? experiment.plan.comparisonPairs ?? [] : [];
   const comparisonReport = comparison && <ComparisonReport projectId={projectId} id={experiment.id} modelA={comparison.modelA} modelB={comparison.modelB}

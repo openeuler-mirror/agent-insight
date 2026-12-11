@@ -11,7 +11,7 @@ import { ExperimentTraceSelection, type ExperimentTraceChoice } from './Experime
 import { ExperimentExecutionCases } from './ExperimentExecutionCases';
 import { createEvaluationRequests, mergeExperimentAgents, type DeviceSelection, type ExperimentAgent } from '@/lib/api/evaluation-requests';
 import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
-import { ExperimentEvaluatorPicker } from './ExperimentEvaluatorPicker';
+import { ExperimentEvaluatorPicker, ExperimentEvaluatorSettings } from './ExperimentEvaluatorPicker';
 import { useBenchmarkExperiment } from './BenchmarkExperimentForm';
 import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { experimentAgentChoices, experimentTraceFilters, isOpenCodeRuntime, matchExperimentAgent } from '@/lib/experiment-agent-choices';
@@ -26,7 +26,7 @@ import {
   createAgentEvaluationVersionApi, type AgentEvaluationVersion, type AgentEvaluationVersionRef,
 } from '@/lib/api/agent-evaluation-versions';
 import type {
-  DatasetSummary, DatasetVersion, EvaluatorDescriptor, EvaluatorRef,
+  DatasetSummary, DatasetVersion, EvaluatorDescriptor, EvaluatorRef, EvaluatorRunSettings,
   ExecutionTarget, Experiment, ExperimentDraft, ExperimentEvidence, ExperimentPlan,
 } from '@/lib/api/evaluation';
 import { createObservationClient } from '@/lib/api/observation';
@@ -219,6 +219,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const modelOptionsId = useId();
   const [modelOptions, setModelOptions] = useState<{ agentName: string; models: readonly string[] }>();
   const [refs, setRefs] = useState<EvaluatorRef[]>(plan?.mode === 'benchmark' ? plan.additionalEvaluators ?? [] : plan?.evaluators ?? []);
+  const [evaluatorSettings, setEvaluatorSettings] = useState<readonly EvaluatorRunSettings[]>(plan && plan.mode !== 'benchmark' ? plan.evaluatorSettings ?? [] : []);
   const [target, setTarget] = useState(plan?.mode === 'execute_then_score' ? plan.executionTarget : '');
   const [advancedTarget, setAdvancedTarget] = useState<{ targetKey: string; selection: DeviceSelection } | undefined>(initialDevice);
   const [versionChoice, setVersionChoice] = useState<{ scope: string; reference: AgentEvaluationVersionRef | null } | undefined>(
@@ -307,6 +308,13 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const step4Evaluators = assets ? [...assets.evaluators, ...eligibleEvaluators.filter(candidate =>
     !assets.evaluators.some(item => item.key === candidate.key && item.version === candidate.version))] : [];
   const step4Issue = selectedEvaluatorIssue(step4Evaluators, selectedRefs, step4Context);
+  const activeSettings = mode === 'watch' ? [] : evaluatorSettings.filter(setting =>
+    selectedRefs.some(ref => ref.key === setting.key && ref.version === setting.version) &&
+    (setting.timeoutSeconds !== undefined || setting.maxRetries !== undefined || setting.matching));
+  const invalidSettings = activeSettings.some(({ timeoutSeconds, maxRetries, matching }) =>
+    (timeoutSeconds !== undefined && (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 30 || timeoutSeconds > 3600)) ||
+    (maxRetries !== undefined && (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 3)) ||
+    Object.values(matching ?? {}).some(value => typeof value === 'number' && (!Number.isInteger(value) || value < 0 || value > 100)));
   const observedModels = modelOptions?.agentName === modelScope ? modelOptions.models : [];
 
   function setSelectedExecutionCaseIds(next: ReadonlySet<string> | ((previous: ReadonlySet<string>) => ReadonlySet<string>)) {
@@ -321,7 +329,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     const active = new AbortController();
     Promise.all([
       api.list(projectId, undefined, active.signal),
-      api.listEvaluators(projectId, active.signal),
+      api.listEvaluators(projectId, active.signal, false, true),
       api.listExecutionTargets(projectId, active.signal),
     ]).then(([datasets, evaluators, targets]) => {
       if (!active.signal.aborted) setAssets({
@@ -654,7 +662,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     } else {
       return;
     }
-    await saveExperiment({ name: experimentName, plan: nextPlan });
+    await saveExperiment({ name: experimentName, plan: activeSettings.length ? { ...nextPlan, evaluatorSettings: activeSettings } : nextPlan });
   }
 
   async function saveExperiment(draft: ExperimentDraft) {
@@ -999,6 +1007,11 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
           ...(mode === 'execute_then_score' && selectedAgentVersion ? [[t('evaluation.agentVersions.version'),
             'v' + selectedAgentVersion.revision] as [string, string]] : []),
         ]} />}
+      {step === 4 && !isBenchmark && mode !== 'watch' && <ExperimentEvaluatorSettings selected={selectedRefs}
+        evaluators={step4Evaluators} value={evaluatorSettings} onChange={setEvaluatorSettings} />}
+      {step === 4 && !isBenchmark && invalidSettings && <p role="alert" className="text-xs text-error">
+        {t('evaluation.evaluatorRunSettings.invalid')}
+      </p>}
       {step === 4 && isBenchmark && benchmarkExperiment.supportsAdditional && !benchmarkExperiment.customOptions &&
         <p role="status" className="text-xs text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingCustomEvaluators')}</p>}
       {step === 4 && isBenchmark && benchmarkExperiment.customError &&
@@ -1025,7 +1038,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
             }) + ' →'}
         </Button> : <Button key="submit" type="submit" size="sm"
           className="h-[30px] rounded-lg px-3.5 text-xs font-semibold shadow-none" disabled={saving || selectingTraces > 0 ||
-          (isBenchmark ? !benchmarkExperiment.validExecution : (mode === 'execute_then_score' && !dataset) || Boolean(step4Issue) || !selectedRefs.length)}>
+          (isBenchmark ? !benchmarkExperiment.validExecution : (mode === 'execute_then_score' && !dataset) || Boolean(step4Issue) || invalidSettings || !selectedRefs.length)}>
           {saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWizard.startExperiment')}
         </Button>}
       </div>

@@ -3,14 +3,15 @@ import { datasetError } from '../../../../packages/core/evaluation/validation/da
 import type { DatasetDraft, DatasetDraftService, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 import type { BenchmarkDataset, BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import type { HarborImportCatalogue } from '../../../../packages/core/evaluation/interfaces/harbor-import';
-import type { EvaluatorRegistry } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
+import type { EvaluatorDescriptor, EvaluatorRegistry } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
+import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { parseDatasetJsonl } from '../../../../packages/core/evaluation/validation/dataset-jsonl';
 import { json, readJsonPayload, readPayload } from '../http/project-request';
 import type { ProjectRequest } from '../http/project-request';
 
-function writeKey(req: IncomingMessage): string {
 const datasetDraftEnvelopeBytes = 1024;
 
+function writeKey(req: IncomingMessage): string {
   const value = req.headers['idempotency-key'];
   if (typeof value === 'string') return value;
   throw datasetError('DATASET_INVALID_OPERATION_KEY', 'invalid-input', '请求须提供有效的 Idempotency-Key。');
@@ -54,6 +55,7 @@ export function createEvaluationController(service: DatasetService, config: {
   authorize: ProjectRequest;
   maxDatasetBytes: number;
   evaluators: EvaluatorRegistry;
+  listCustomEvaluators?(context: WorkspaceContext): Promise<readonly EvaluatorDescriptor[]>;
   benchmark?: BenchmarkService;
   harborCatalog?: HarborImportCatalogue;
   drafts?: DatasetDraftService;
@@ -100,8 +102,9 @@ export function createEvaluationController(service: DatasetService, config: {
     if (resource === 'evaluators') {
       if (req.method === 'GET' && !id) {
         const builtin = config.evaluators.list();
+        const custom = url.searchParams.get('includeCustom') === '1' ? await config.listCustomEvaluators?.(context) ?? [] : [];
         const benchmarks = url.searchParams.get('includeBenchmark') === '1' ? await config.benchmark?.listDatasets?.(context) ?? [] : [];
-        return json(res, 200, { items: [...builtin, ...benchmarks.filter(item => item.benchmark.status === 'ready').map(item => ({
+        return json(res, 200, { items: [...builtin, ...custom, ...benchmarks.filter(item => item.benchmark.status === 'ready').map(item => ({
           key: 'benchmark:' + item.id, version: item.revision, required: [],
           benchmarkDataset: { id: item.id, name: item.name },
         }))] });

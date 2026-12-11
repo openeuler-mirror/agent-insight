@@ -99,13 +99,22 @@ export function createCustomEvaluatorCatalogue(records: EvaluatorCatalogueRecord
     return { ...evaluator, llmConfig: { ...evaluator.llmConfig, skills } };
   }
 
-  async function readFiles(context: WorkspaceContext, asset: AssetRecord | undefined, path?: string) {
+  async function readFiles(context: WorkspaceContext, asset: AssetRecord | undefined) {
     if (!asset) throw notFound();
     const parts: Buffer[] = [];
     for await (const part of await artifacts.read(context, asset.artifact)) parts.push(Buffer.from(part));
     const bytes = Buffer.concat(parts);
     if (createHash('sha256').update(bytes).digest('hex') !== asset.digest) throw new Error('Evaluator Skill asset digest mismatch');
-    return fileView(JSON.parse(bytes.toString('utf8')) as SkillFile[], path);
+    return JSON.parse(bytes.toString('utf8')) as SkillFile[];
+  }
+
+  async function savedSkillAsset(ctx: WorkspaceContext, id: string, name: string, version?: string) {
+    const state = await records.read(ctx);
+    const { selected } = detail(new Map(state.entries).get(id), state.revision, version);
+    const evaluator = selected.evaluator;
+    const reference = evaluator.evaluatorType === 'LLM' && evaluator.llmConfig.skills?.find(skill => skill.name === name);
+    return reference && reference.kind === 'snapshot' ? records.asset(ctx, 'digest', reference.snapshotHash)
+      : reference && reference.kind === 'local' ? records.asset(ctx, 'token', reference.importToken) : undefined;
   }
 
   function summary(entries: readonly [string, EvaluatorVersions][], revision: string) {
@@ -124,17 +133,16 @@ export function createCustomEvaluatorCatalogue(records: EvaluatorCatalogueRecord
     },
     async readStagedSkill(context, token, path) {
       const ctx = scope(context);
-      return readFiles(ctx, await records.asset(ctx, 'token', token), path);
+      return fileView(await readFiles(ctx, await records.asset(ctx, 'token', token)), path);
     },
     async readSavedSkill(context, id, name, version, path) {
       const ctx = scope(context);
-      const state = await records.read(ctx);
-      const { selected } = detail(new Map(state.entries).get(id), state.revision, version);
-      const evaluator = selected.evaluator;
-      const reference = evaluator.evaluatorType === 'LLM' && evaluator.llmConfig.skills?.find(skill => skill.name === name);
-      const asset = reference && reference.kind === 'snapshot' ? await records.asset(ctx, 'digest', reference.snapshotHash)
-        : reference && reference.kind === 'local' ? await records.asset(ctx, 'token', reference.importToken) : undefined;
-      return readFiles(ctx, asset, path);
+      return fileView(await readFiles(ctx, await savedSkillAsset(ctx, id, name, version)), path);
+    },
+    async readExecutionSkill(context, id, name, version) {
+      const ctx = scope(context);
+      return (await readFiles(ctx, await savedSkillAsset(ctx, id, name, version)))
+        .map(file => ({ path: file.path, bytes: Buffer.from(file.bytes, 'base64') }));
     },
     async list(context) {
       const state = await records.read(scope(context));

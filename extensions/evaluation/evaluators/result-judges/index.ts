@@ -18,12 +18,12 @@ import { TEXT_CONCISENESS_PRESET_ID, runTextConcisenessPreset } from './text-con
 import { TEXT_FORMAT_PRESET_ID, runTextFormatPreset } from './text-format-preset-evaluator';
 import { TEXT_LANGUAGE_CONSISTENCY_PRESET_ID, runTextLanguageConsistencyPreset } from './text-language-consistency-preset-evaluator';
 
-type RunJudge = (judge: PresetJudge, evidence: ResultJudgeContext) => Promise<EvaluatorOutput>;
+type RunJudge = (judge: PresetJudge, evidence: ResultJudgeContext, matching?: unknown) => Promise<EvaluatorOutput>;
 type JudgeDefinition = { key: string; run: RunJudge };
 
 function family<Key extends string>(keys: readonly Key[],
-  run: (key: Key, judge: PresetJudge, evidence: ResultJudgeContext) => Promise<EvaluatorOutput>): JudgeDefinition[] {
-  return keys.map(key => ({ key, run: (judge, evidence) => run(key, judge, evidence) }));
+  run: (key: Key, judge: PresetJudge, evidence: ResultJudgeContext, matching?: unknown) => Promise<EvaluatorOutput>): JudgeDefinition[] {
+  return keys.map(key => ({ key, run: (judge, evidence, matching) => run(key, judge, evidence, matching) }));
 }
 
 const definitions: readonly JudgeDefinition[] = [
@@ -65,7 +65,7 @@ export function createResultJudgeEvaluators(judge: BuiltinEvaluatorJudge, search
           interactions: traceReaders.has(key) ? await readPinnedSpans(context, input, reader) : [],
           searchEvidence: search === undefined ? undefined
             : (question, answer) => gatherWebSearchEvidence(context, search, question, answer),
-        });
+        }, input.matching);
         return asEvaluatorResult(evaluator, input.caseId, evaluated);
       },
     };

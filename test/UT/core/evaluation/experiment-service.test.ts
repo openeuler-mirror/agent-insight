@@ -6,6 +6,7 @@ import { parseExperimentDraft } from '../../../../packages/core/evaluation/valid
 import { createManagedExperimentMutations } from '../../../../packages/core/evaluation/application/managed-experiment-mutations';
 import type { ManagedExperimentMutationDependencies } from '../../../../packages/core/evaluation/interfaces/internal/managed-experiment-mutations';
 import { executionProjection } from '../../../../packages/core/observation/application/indexed-observation';
+import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 
 const dataset = { id: '8c4b940d-f183-4882-8814-0d73cf6a2af8', revision: '1', digest: 'sha256:' + 'a'.repeat(64) };
 const evaluators = [{ key: 'preset-text-exact-match', version: '1.0.0' }];
@@ -17,6 +18,13 @@ test('requires exact Trace snapshots and rejects ambiguous duplicate case mappin
   assert.throws(() => parseExperimentDraft({ ...input, plan: { ...input.plan, evidence: [selection, selection] } }),
     error => (error as { definition?: { code: string } }).definition?.code === 'EXPERIMENT_INVALID_PLAN');
   assert.throws(() => parseExperimentDraft({ ...input, plan: { ...input.plan, evidence: [{ ...selection, revision: '' }] } }));
+  const setting = { ...evaluators[0], timeoutSeconds: 30, maxRetries: 1, matching: { caseSensitive: false } };
+  const configured = { ...input, plan: { ...input.plan, evaluatorSettings: [setting] } };
+  assert.deepEqual(parseExperimentDraft(configured), configured);
+  for (const evaluatorSettings of [[{ ...setting, timeoutSeconds: 29 }], [{ ...setting, version: 'missing' }],
+    [{ ...setting, matching: { fuzzyThreshold: 60 } }], [setting, setting]]) {
+    assert.throws(() => parseExperimentDraft({ ...input, plan: { ...input.plan, evaluatorSettings } }));
+  }
 });
 
 test('allows exact existing Trace evidence without a dataset, and requires a dataset for Agent execution', () => {
@@ -53,19 +61,26 @@ test('binds imported Tool and Skill context to a specific dataset revision and c
     evidence: [{ ...selection, contextSource: { ...contextSource, dataset: { ...dataset, digest: 'latest' } } }] } }));
 });
 
-test('passes the frozen Tool and Skill catalog to the selected evaluator', async () => {
+test('passes the frozen Tool and Skill catalog and matching settings on each evaluator attempt', async () => {
   const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'request' };
   const caseContext = { availableTools: [{ name: 'lookup' }], availableSkills: [{ name: 'orders' }] };
+  let attempts = 0;
+  const matching = { caseSensitive: false };
   const results = await evaluateExperimentCase(context, 'run', {
     id: 'case', input: 'Check the order', output: 'Shipped', reference: 'Shipped', caseContext,
   }, [{
     key: 'test-scorer', version: '1', required: ['output'],
-    async evaluate(_context, input) {
+    async evaluate(attemptContext, input) {
       assert.deepEqual(input.caseContext, caseContext);
+      assert.deepEqual(input.matching, matching);
+      assert.ok(attemptContext.signal && !attemptContext.signal.aborted);
+      if (++attempts === 1) throw new ApplicationError({ code: 'TEST_EVALUATOR_UNAVAILABLE', category: 'unavailable',
+        safeMessage: 'Temporary fixture failure', retryable: true });
       return { caseId: input.caseId, evaluator: { key: 'test-scorer', version: '1' }, status: 'scored', score: 100, minimum: 0, maximum: 100 };
     },
-  }]);
+  }], undefined, undefined, undefined, undefined, [{ key: 'test-scorer', version: '1', maxRetries: 1, matching }]);
   assert.equal(results[0].score, 100);
+  assert.equal(results[0].evidence?.attempts, 2);
 });
 
 test('preserves a selected device and model in a validated experiment plan', () => {

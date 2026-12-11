@@ -2,20 +2,29 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { useI18n } from '@/i18n/provider';
-import { scoringPoints } from '@/lib/evaluation-scoring-evidence';
+import { scoringPoints, supplementaryScoringEvidence } from '@/lib/evaluation-scoring-evidence';
 
 const statuses = { covered: 'text-success', partial: 'text-warning', missing: 'text-error' };
 
 function displayEvidence(value: unknown) {
   if (typeof value === 'string') return value;
   if (Array.isArray(value) && value.every(item => typeof item === 'string')) return value.join('\n');
-  if (value && typeof value === 'object' && 'md' in value && typeof value.md === 'string') return value.md;
+  if (value && typeof value === 'object' && 'json' in value) return JSON.stringify(value.json, null, 2);
   return value === undefined || value === null ? '' : JSON.stringify(value, null, 2);
 }
 
-export function ScoringEvidence({ evidence, traceId, collapsiblePoints = false }: {
+function EvidenceMarkdown({ children }: { children: string }) {
+  return <div className="ai-artifact-markdown min-w-0 wrap-anywhere">
+    <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{children}</ReactMarkdown>
+  </div>;
+}
+
+export function ScoringEvidence({ evidence, visibleSummary, traceId, collapsiblePoints = false }: {
   evidence?: Record<string, unknown>;
+  visibleSummary?: string;
   traceId?: string;
   collapsiblePoints?: boolean;
 }) {
@@ -23,6 +32,9 @@ export function ScoringEvidence({ evidence, traceId, collapsiblePoints = false }
   const [pointsExpanded, setPointsExpanded] = useState(false);
   if (!evidence) return null;
   const points = scoringPoints(evidence);
+  const { markdown, data, retryAttempts } = supplementaryScoringEvidence(evidence, visibleSummary);
+  const hasSupplement = markdown.length > 0 || data !== undefined;
+  if (!points.length && !hasSupplement && !retryAttempts) return null;
   const number = (value: number) => value.toLocaleString(localeTag, { maximumFractionDigits: 2 });
   const title = t('evaluation.experimentCaseDetail.scoringEvidence');
   const unmet = points.filter(point => point.status === 'missing' || point.status === 'partial' ||
@@ -40,14 +52,15 @@ export function ScoringEvidence({ evidence, traceId, collapsiblePoints = false }
         aria-label={t('evaluation.scoringPoints.title')}>
         <thead className="bg-background-secondary text-foreground-muted"><tr>
           <th scope="col" className={collapsiblePoints ? 'w-[180px] px-2.5 py-[7px] text-[11px]' : 'p-2'}>{t('evaluation.scoringPoints.item')}</th>
-          <th scope="col" className={collapsiblePoints ? 'w-[52px] px-2.5 py-[7px] text-[11px]' : 'p-2'}>{t('evaluation.scoringPoints.score')}</th>
+          <th scope="col" className={collapsiblePoints ? 'w-[110px] px-2.5 py-[7px] text-[11px]' : 'p-2'}>{t('evaluation.scoringPoints.score')}</th>
           <th scope="col" className={collapsiblePoints ? 'px-2.5 py-[7px] text-[11px]' : 'p-2'}>{t('evaluation.scoringPoints.explanation')}</th>
         </tr></thead>
         <tbody>{points.map((point, index) => {
-          const explanation = displayEvidence(point.evidence);
+          const pointMarkdown = point.evidence && typeof point.evidence === 'object' && 'md' in point.evidence &&
+            typeof point.evidence.md === 'string' ? point.evidence.md.trim() : undefined;
+          const explanation = pointMarkdown ?? displayEvidence(point.evidence);
           return <tr className="border-t border-border align-top" key={index}>
-            <th scope="row" style={collapsiblePoints ? { overflowWrap: 'anywhere' } : undefined}
-              className="max-w-64 whitespace-pre-wrap break-words p-2 font-medium">
+            <th scope="row" className="max-w-64 bg-transparent! p-2 text-xs! font-medium! text-foreground! whitespace-pre-wrap! wrap-anywhere normal-case! tracking-normal!">
               {point.labelKey ? t('evaluation.scoringPoints.' + point.labelKey) : point.label || t('evaluation.scoringPoints.empty')}
               <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
                 {point.status && <span className={collapsiblePoints ? `rounded-lg bg-background-secondary px-[7px] py-px text-[10.5px] ${statuses[point.status]}`
@@ -55,16 +68,17 @@ export function ScoringEvidence({ evidence, traceId, collapsiblePoints = false }
                 {point.skillAttributable && <span className="text-primary">{t('evaluation.scoringPoints.skillAttributable')}</span>}
               </div>
             </th>
-            <td className="whitespace-nowrap p-2 tabular-nums">
+            <td className="p-2 tabular-nums">
               {point.score === undefined ? '—' : number(point.score)}
               {point.maximum !== undefined && ' / ' + number(point.maximum)}
               {point.deduction !== undefined && <p className="text-error">{t('evaluation.scoringPoints.deduction', { score: number(point.deduction) })}</p>}
             </td>
-            <td className="min-w-40 space-y-1 p-2 break-words">
+            <td className="min-w-40 space-y-1 p-2 wrap-anywhere">
               {point.justification && <p className="whitespace-pre-wrap">{point.justification}</p>}
               {explanation && <details open={!point.justification && explanation.length < 350}>
                 <summary className="cursor-pointer text-foreground-muted">{title}</summary>
-                <pre className="mt-1 max-h-64 max-w-prose overflow-auto whitespace-pre-wrap break-all">{explanation}</pre>
+                {pointMarkdown ? <EvidenceMarkdown>{pointMarkdown}</EvidenceMarkdown> :
+                  <pre className="mt-1 max-h-64 max-w-prose overflow-auto whitespace-pre-wrap break-all">{explanation}</pre>}
               </details>}
               {point.suggestion && <p className="whitespace-pre-wrap">
                 <strong>{t('evaluation.scoringPoints.suggestion')}</strong>{' · '}{point.suggestion}
@@ -82,9 +96,15 @@ export function ScoringEvidence({ evidence, traceId, collapsiblePoints = false }
         })}</tbody>
       </table>
     </div>}
-    <details className="text-xs">
+    {hasSupplement && <details className="text-xs">
       <summary className="cursor-pointer text-foreground-muted">{title}</summary>
-      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(evidence, null, 2)}</pre>
-    </details>
+      <div className="mt-2 space-y-2">
+        {markdown.map(section => <EvidenceMarkdown key={section}>{section}</EvidenceMarkdown>)}
+        {data !== undefined && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(data, null, 2)}</pre>}
+      </div>
+    </details>}
+    {retryAttempts && <p className="text-xs text-foreground-muted">
+      {t('evaluation.caseStyle.evaluationAttempts', { count: retryAttempts })}
+    </p>}
   </div>;
 }

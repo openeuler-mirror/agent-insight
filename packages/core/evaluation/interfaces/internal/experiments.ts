@@ -8,6 +8,7 @@ import type { CaseTraceSelection, ExperimentExecutor, ExperimentService } from '
 import type { ExperimentRecords } from './experiment-records';
 import type { ExperimentComparisonTraceReader } from './experiment-model-comparison';
 import type { ScoreExperimentWatchCase } from './experiment-watch';
+import type { CustomExperimentEvaluators } from './trajectory-custom-evaluators';
 
 export interface ExperimentEvidence {
   readOutputs(context: WorkspaceContext, trace: Pick<CaseTraceSelection, 'traceId' | 'revision'>, key: string):
@@ -22,6 +23,7 @@ export interface ExperimentServiceDependencies {
   records: ExperimentRecords;
   datasets: DatasetService;
   evaluators: EvaluatorRegistry;
+  customEvaluators?: CustomExperimentEvaluators;
   evidence: ExperimentEvidence;
   comparisonTraces?: ExperimentComparisonTraceReader;
   scoreWatchCase?: ScoreExperimentWatchCase;

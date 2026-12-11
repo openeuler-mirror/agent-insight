@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { scoringPoints } from '../../../../../apps/web/src/lib/evaluation-scoring-evidence';
+import { scoringPoints, scoringSummary, supplementaryScoringEvidence } from '../../../../../apps/web/src/lib/evaluation-scoring-evidence';
 
 test('scoring details retain explicit deductions without calculating missing ones', () => {
   const points = scoringPoints({ points: [
@@ -34,4 +34,26 @@ test('ROUGE percentages and Entity F1 numerics use the scales emitted by their g
   deepEqual(entities.map(({ labelKey, score, evidence }) => [labelKey, score, evidence]), [
     ['precision', 85, ['extra']], ['recall', 50, ['missing']], ['f1', 62.96, undefined],
   ]);
+});
+
+test('card evidence omits repeated summaries, displayed points, and evaluator metadata', () => {
+  const evidence = {
+    summary: 'The script passed.', reason: 'The script\n passed.', evaluatorName: 'Shipping', evaluatorCategory: 'res',
+    verdict: 'pass', attempts: 1, points: [{ label: 'Attachment and script', score: 100, justification: 'Read the rules.' }],
+  };
+  deepEqual(supplementaryScoringEvidence(evidence, scoringSummary(evidence)), {
+    markdown: [], data: undefined, retryAttempts: undefined,
+  });
+  equal(scoringPoints(evidence)[0].justification, 'Read the rules.');
+  deepEqual(supplementaryScoringEvidence(evidence).markdown, ['The script\n passed.']);
+});
+
+test('card evidence retains longer explanations, structured evidence, and retries', () => {
+  const evidence = { md: 'Passed checks.\n\n**Trace:** verified the recorded answer.', json: { anchor: 'span-1' }, attempts: 2 };
+  equal(scoringSummary(evidence), 'Passed checks.');
+  deepEqual(supplementaryScoringEvidence(evidence, scoringSummary(evidence)), {
+    markdown: [evidence.md], data: { anchor: 'span-1' }, retryAttempts: 2,
+  });
+  const longReason = { reason: 'a'.repeat(250) };
+  deepEqual(supplementaryScoringEvidence(longReason, scoringSummary(longReason)).markdown, [longReason.reason]);
 });

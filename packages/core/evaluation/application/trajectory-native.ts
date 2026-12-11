@@ -154,6 +154,7 @@ export function createNativeTrajectory(options: {
   datasets: Pick<DatasetService, 'get'>;
   judge: TrajectoryJudge;
   customEvaluator?: ResolveTrajectoryEvaluator;
+  customEvaluatorSkillTool?: Parameters<typeof judgeCustomTrajectory>[4];
   reporter?: ErrorReporter;
   leaseMs?: number;
 }) {
@@ -432,7 +433,7 @@ export function createNativeTrajectory(options: {
       let completedCustom = 0;
       for (const evaluator of claim.definition.customEvaluators ?? []) {
         try {
-          customEvaluations.push(await judgeCustomTrajectory(ctx, evaluator, evidence, judge));
+          customEvaluations.push(await judgeCustomTrajectory(ctx, evaluator, evidence, judge, options.customEvaluatorSkillTool));
           completedCustom += 1;
         } catch (error) {
           if (signal.aborted) throw error;

@@ -2,6 +2,7 @@ import type { AppError } from '../../foundation/common/errors/app-error';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ExperimentDraft, ScoreExperimentCase } from '../interfaces/experiment-service';
+import type { EvaluatorRunSettings } from '../interfaces/evaluation-service';
 
 export const maxExperimentCases = 100;
 const evaluatorLimit = 3;
@@ -58,15 +59,54 @@ function executionCaseIds(value: unknown) {
   return { caseIds };
 }
 
+function evaluatorSettings(value: unknown, selected: ReadonlySet<string>): EvaluatorRunSettings[] | undefined {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > selected.size) throw invalidExperimentPlan();
+  const seen = new Set<string>();
+  return value.map(item => {
+    const setting = object(item);
+    const key = match(setting.key, evaluatorPart);
+    const version = match(setting.version, evaluatorPart);
+    const id = key + '@' + version;
+    if (!selected.has(id) || seen.has(id) ||
+      Object.keys(setting).some(field => !['key', 'version', 'timeoutSeconds', 'maxRetries', 'matching'].includes(field))) throw invalidExperimentPlan();
+    seen.add(id);
+    const integer = (input: unknown, minimum: number, maximum: number) => {
+      if (input === undefined) return;
+      if (typeof input !== 'number' || !Number.isInteger(input) || input < minimum || input > maximum) throw invalidExperimentPlan();
+      return input;
+    };
+    const timeoutSeconds = integer(setting.timeoutSeconds, 30, 3600);
+    const maxRetries = integer(setting.maxRetries, 0, 3);
+    const matching = setting.matching === undefined ? undefined : evaluatorMatching(key, object(setting.matching));
+    if (timeoutSeconds === undefined && maxRetries === undefined && !matching) throw invalidExperimentPlan();
+    return { key, version, ...(timeoutSeconds !== undefined && { timeoutSeconds }),
+      ...(maxRetries !== undefined && { maxRetries }), ...(matching && { matching }) };
+  });
+}
+
+function evaluatorMatching(key: string, fields: Record<string, unknown>): NonNullable<EvaluatorRunSettings['matching']> {
+  const common = ['caseSensitive', 'whitespaceNormalization', 'widthNormalization'];
+  const options = key === 'preset-text-exact-match' ? [...common, 'punctuationInsensitive', 'multiCandidateScoring']
+    : key === 'preset-text-entity-f1' ? [...common, 'matchMode', 'fuzzyThreshold']
+    : key === 'preset-similarity-text' ? ['threshold'] : [];
+  if (!Object.keys(fields).length || Object.entries(fields).some(([name, value]) => {
+    if (!options.includes(name)) return true;
+    if (name === 'multiCandidateScoring') return value !== 'any' && value !== 'fraction';
+    if (name === 'matchMode') return value !== 'exact' && value !== 'fuzzy' && value !== 'substring';
+    if (name === 'threshold' || name === 'fuzzyThreshold') return typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100;
+    return typeof value !== 'boolean';
+  })) throw invalidExperimentPlan();
+  return fields as NonNullable<EvaluatorRunSettings['matching']>;
+}
+
 export function parseExperimentDraft(value: unknown): ExperimentDraft {
   const body = object(value);
   const name = experimentName(body.name);
   const plan = object(body.plan);
   if (plan.agentVersion !== undefined && plan.mode !== 'device_execute_then_score') throw invalidExperimentPlan();
   if (plan.mode !== 'score_only' && (plan.watch !== undefined || plan.comparison !== undefined)) throw invalidExperimentPlan();
-  const assets = {
-    evaluators: [] as { key: string; version: string }[],
-  };
+  const evaluators: { key: string; version: string }[] = [];
   if (!Array.isArray(plan.evaluators) || !plan.evaluators.length || plan.evaluators.length > evaluatorLimit) throw invalidExperimentPlan();
   const selected = new Set<string>();
   for (const item of plan.evaluators) {
@@ -76,8 +116,11 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     const id = `${key}@${version}`;
     if (selected.has(id)) throw invalidExperimentPlan();
     selected.add(id);
-    assets.evaluators.push({ key, version });
+    evaluators.push({ key, version });
   }
+  const settings = evaluatorSettings(plan.evaluatorSettings, selected);
+  if (plan.watch !== undefined && settings?.length) throw invalidExperimentPlan();
+  const assets = { evaluators, ...(settings?.length && { evaluatorSettings: settings }) };
   if (plan.mode === 'execute_then_score') {
     return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode,
       executionTarget: match(plan.executionTarget, evaluatorPart), ...executionCaseIds(plan.caseIds) } };

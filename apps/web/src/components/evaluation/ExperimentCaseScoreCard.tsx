@@ -9,6 +9,7 @@ import { createExperimentManagementApi, type ExperimentManagedResult } from '@/l
 import { isNativeWorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { automatedExperimentScore, effectiveExperimentScore } from '@/lib/experiment-score';
 import { evaluatorLabels } from './EvaluatorCatalog';
+import { scoringSummary } from '@/lib/evaluation-scoring-evidence';
 import { ExperimentComments } from './ExperimentManagement';
 import { ScoringEvidence } from './ScoringEvidence';
 import { useEvaluationMutation } from './useEvaluationMutation';
@@ -140,12 +141,13 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
   const { key, version } = result.evaluator;
   const score = effectiveExperimentScore(result);
   const adjusted = typeof result.humanScore === 'number' && result.status === 'scored';
-  const rawSummary = result.evidence?.summary ?? result.evidence?.md;
-  const summary = typeof rawSummary === 'string' ? rawSummary.trim().split(/\n\s*\n/u, 1)[0]?.slice(0, 200) : undefined;
-  const label = evaluatorLabels(t)[key]?.name ?? key;
+  const summary = result.status === 'scored' ? scoringSummary(result.evidence) : undefined;
+  const customName = typeof result.evidence?.evaluatorName === 'string' ? result.evidence.evaluatorName : undefined;
+  const custom = descriptor?.source === 'custom' || Boolean(customName) || key.startsWith('custom-');
+  const label = evaluatorLabels(t)[key]?.name ?? descriptor?.name ?? customName ?? key;
   const number = (value: number | undefined) => value?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—';
   const labelType = key.startsWith('preset-') ? t('evaluation.experimentParity.source.preset') :
-    key.startsWith('custom-') ? t('evaluation.experimentParity.source.custom') : undefined;
+    custom ? t('evaluation.experimentParity.source.custom') : undefined;
   return <li className={`min-w-0 overflow-hidden rounded-[9px] border px-[13px] py-[11px] ${diagnosis?.checked
     ? 'border-primary shadow-[inset_3px_0_0_var(--primary)]' : 'border-border'}`}>
     <div className="flex items-start gap-[7px]">
@@ -177,9 +179,10 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
       {t('evaluation.experimentCaseDetail.unscored', { reason: result.reason })}
     </p>}
     {expanded && <div className="mt-[9px]">
-      <ScoringEvidence evidence={result.evidence} traceId={result.traceId ?? traceId} collapsiblePoints />
+      <ScoringEvidence evidence={result.evidence} visibleSummary={result.status === 'scored' ? summary : result.reason}
+        traceId={result.traceId ?? traceId} collapsiblePoints />
       <Link href={'/metrics/evaluators/' + encodeURIComponent(key) + '?' + new URLSearchParams({
-        version, ...(key.startsWith('custom-') && { custom: '1' }),
+        version, ...(custom && { custom: '1' }),
       })} className="mt-2 inline-block text-[11px] text-primary hover:underline">{label} · {version}</Link>
       {result.id && <>
         <ScoreAdjuster projectId={projectId} id={id} resultId={result.id} result={result} onChanged={onChanged} allowRetry={allowRetry} />

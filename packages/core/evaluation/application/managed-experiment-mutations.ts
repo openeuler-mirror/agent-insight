@@ -31,7 +31,7 @@ function outputSpan(trace: ObservationTraceDetail) {
   return [...trace.spans].reverse().find(({ attributes }) => output(attributes) != null);
 }
 
-export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, observation, projection }: ManagedExperimentMutationDependencies): ManagedExperimentMutationService {
+export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, customEvaluators, observation, projection }: ManagedExperimentMutationDependencies): ManagedExperimentMutationService {
   async function version(context: WorkspaceContext, snapshot: ManagedExperimentSnapshot) {
     const { dataset } = snapshot.plan;
     if (!dataset) return undefined;
@@ -90,7 +90,7 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
     }
     const byCase = new Map(rows.map(item => [item.id, item]));
     const additions: Addition[] = [];
-    const scorers = getExperimentEvaluators(evaluators, plan.evaluators, Boolean(evidence.readTrajectory));
+    const scorers = getExperimentEvaluators(evaluators, plan.evaluators, Boolean(evidence.readTrajectory), plan.customEvaluatorSnapshots, customEvaluators);
     const allowMissingOutput = canScoreWithoutTraceOutput(scorers);
     for (const input of candidates.values()) {
       const old = existing.get(input.caseId);
@@ -117,11 +117,13 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
       if (actual == null && (!allowMissingOutput || !saved.outputs.has(input.spanId))) {
         throw conflict('EXPERIMENT_TRACE_OUTPUT_MISSING', '所选 Span 没有可评分的输出。');
       }
-      const frozen = { id: input.caseId, input: row?.input ?? (saved.inputForSpan ? saved.inputForSpan(input.spanId) : saved.input) ?? '', output: actual ?? null, reference: input.referenceOutput ?? row?.expectedOutput ?? '',
+      const frozen = { id: input.caseId, input: row?.input ?? (saved.inputForSpan ? saved.inputForSpan(input.spanId) : saved.input) ?? '', datasetInput: row?.input,
+        output: actual ?? null, reference: input.referenceOutput ?? row?.expectedOutput ?? '',
         traceId: trace.traceId, artifact: saved.artifact, ...readExperimentCaseInputs(row, dataset?.targetSkill) };
       const { caseId, traceId, revision, spanId, referenceOutput } = input;
       additions.push({ selection: { caseId, traceId, revision, spanId, ...(referenceOutput !== undefined && { referenceOutput }) }, frozen,
-        results: snapshot.state === 'draft' ? [] : await evaluateExperimentCase(context, id, frozen, scorers, undefined, undefined, evidence.readTrajectory) });
+        results: snapshot.state === 'draft' ? [] : await evaluateExperimentCase(context, id, frozen, scorers, undefined, undefined,
+          evidence.readTrajectory, undefined, plan.evaluatorSettings) });
     }
     if (plan.cases.length + additions.length > 100 ||
         Buffer.byteLength(JSON.stringify([...plan.cases, ...additions.map(entry => entry.frozen)])) > 4 * 1024 * 1024) {

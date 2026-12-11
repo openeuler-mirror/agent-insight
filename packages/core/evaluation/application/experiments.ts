@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { DatasetVersion } from '../interfaces/dataset-service';
-import type { Evaluator, EvaluatorRef, EvaluatorRegistry, EvaluationValue } from '../interfaces/evaluation-service';
+import type { Evaluator, EvaluatorInput, EvaluatorRef, EvaluatorRegistry, EvaluatorRunSettings, EvaluationEvidenceReader, EvaluationValue } from '../interfaces/evaluation-service';
 import type {
   CaseResult, ExperimentCase, ExperimentDeviceSelection, ExperimentDraft, ExperimentExecutor,
   ExperimentService, FrozenExperimentPlan, ScoreExperimentCase,
@@ -12,6 +14,8 @@ import { readExperimentCaseContext, readExperimentCaseInputs } from './experimen
 import { findModelComparison } from './experiment-model-comparison';
 import { validateExperimentWatchEvaluators } from './experiment-watch';
 import type { ExperimentTrajectoryReader, ExperimentServiceDependencies } from '../interfaces/internal/experiments';
+import type { CustomExperimentEvaluators } from '../interfaces/internal/trajectory-custom-evaluators';
+import { pinnedCustomEvaluator } from './experiment-custom-evaluators';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const missing = () => experimentError('EXPERIMENT_NOT_FOUND', 'not-found', '未找到该实验。');
@@ -31,9 +35,11 @@ const noTrajectory = {
   },
 };
 
-export function getExperimentEvaluators(evaluators: EvaluatorRegistry, refs: readonly EvaluatorRef[], allowTrajectory = false) {
+export function getExperimentEvaluators(evaluators: EvaluatorRegistry, refs: readonly EvaluatorRef[], allowTrajectory = false,
+  snapshots?: FrozenExperimentPlan['customEvaluatorSnapshots'], custom?: CustomExperimentEvaluators) {
   return refs.map(ref => {
-    const evaluator = evaluators.get(ref);
+    const pinned = snapshots?.find(item => item.id === ref.key && item.version === ref.version);
+    const evaluator = pinned && custom ? pinnedCustomEvaluator(pinned, custom) : evaluators.get(ref);
     if (!evaluator || (!allowTrajectory && evaluator.required.includes('trajectory'))) {
       throw experimentError('EXPERIMENT_EVALUATOR_UNAVAILABLE', 'invalid-input', '指定的评估器版本未注册或不适用于此运行。');
     }
@@ -45,9 +51,41 @@ export function canScoreWithoutTraceOutput(scorers: readonly Evaluator[]) {
   return scorers.length > 0 && scorers.every(scorer => scorer.required.includes('trajectory') && !scorer.required.includes('output'));
 }
 
+async function evaluateWithSettings(context: WorkspaceContext, evaluator: Evaluator, input: EvaluatorInput,
+  reader: EvaluationEvidenceReader, settings?: EvaluatorRunSettings) {
+  if (!settings) return evaluator.evaluate(context, input, reader);
+  const maxRetries = settings.maxRetries ?? 0;
+  for (let attempt = 0; ; attempt++) {
+    context.signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout((settings.timeoutSeconds ?? 120) * 1_000);
+    const signal = context.signal ? AbortSignal.any([context.signal, timeout]) : timeout;
+    let rejectAbort: (reason: unknown) => void;
+    const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+    const onAbort = () => rejectAbort(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const result = await Promise.race([aborted,
+        evaluator.evaluate({ ...context, signal }, { ...input, matching: settings.matching }, reader)]);
+      signal.throwIfAborted();
+      return { ...result, evidence: { ...result.evidence, attempts: attempt + 1 } };
+    } catch (error) {
+      context.signal?.throwIfAborted();
+      if (attempt >= maxRetries || !(timeout.aborted || error instanceof ApplicationError && error.definition.retryable)) {
+        return { caseId: input.caseId, evaluator: { key: evaluator.key, version: evaluator.version }, status: 'unscored' as const,
+          reason: timeout.aborted ? 'EXPERIMENT_EVALUATOR_TIMEOUT'
+            : error instanceof ApplicationError ? error.definition.code : 'EXPERIMENT_EVALUATOR_FAILED',
+          evidence: { attempts: attempt + 1, ...(evaluator.source === 'custom' && { evaluatorName: evaluator.name }) } };
+      }
+      await delay(250 * 2 ** attempt, undefined, { signal: context.signal });
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 export async function evaluateExperimentCase(context: WorkspaceContext, runId: string, item: ExperimentCase,
   scorers: readonly Evaluator[], runtime?: ExperimentExecutor, deviceSelection?: ExperimentDeviceSelection,
-  readTrajectory?: ExperimentTrajectoryReader, evidenceOwner?: string): Promise<CaseResult[]> {
+  readTrajectory?: ExperimentTrajectoryReader, evidenceOwner?: string, settings?: readonly EvaluatorRunSettings[]): Promise<CaseResult[]> {
   context.signal?.throwIfAborted();
   let output: EvaluationValue | undefined = item.output;
   let traceId = item.traceId;
@@ -70,15 +108,18 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
       continue;
     }
     const { caseContext, conversation, skillTrigger, faultInjectionType } = item;
-    const result = await evaluator.evaluate(scoringContext, { caseId: item.id, taskInput: item.input, output, reference: item.reference,
-      caseContext, conversation, skillTrigger, faultInjectionType, trajectory: frozen?.trajectory }, frozen?.reader ?? noTrajectory);
+    const configured = settings?.find(setting => setting.key === evaluator.key && setting.version === evaluator.version)
+      ?? (evaluator.source === 'custom' ? { key: evaluator.key, version: evaluator.version } : undefined);
+    const result = await evaluateWithSettings(scoringContext, evaluator, { caseId: item.id, taskInput: item.input, datasetInput: item.datasetInput,
+      output, reference: item.reference, caseContext, conversation, skillTrigger, faultInjectionType, trajectory: frozen?.trajectory },
+    frozen?.reader ?? noTrajectory, configured);
     results.push({ ...result, traceId });
   }
   return results;
 }
 
 export function createExperimentService({
-  records, datasets, evaluators, evidence, runtimes, agentVersions, comparisonTraces, listDeviceExecutionTargets = async () => ({ agents: [] }),
+  records, datasets, evaluators, customEvaluators, evidence, runtimes, agentVersions, comparisonTraces, listDeviceExecutionTargets = async () => ({ agents: [] }),
   scoreWatchCase, reporter, instanceId, leaseMs,
 }: ExperimentServiceDependencies):
   ExperimentService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
@@ -97,15 +138,26 @@ export function createExperimentService({
       throw experimentError('EXPERIMENT_DATASET_CHANGED', 'conflict', '评测集摘要与指定版本不一致。');
     }
     let allowMissingOutput = false;
+    const customEvaluatorSnapshots = [];
     if (plan.mode === 'score_only' && plan.watch) validateExperimentWatchEvaluators(plan.evaluators);
     else {
       if (plan.evaluators.some(ref => ref.key === 'preset-agent-task-completion') &&
           plan.evaluators.some(ref => ref.key === 'preset-task-completion-no-ref')) {
         throw experimentError('EXPERIMENT_EVALUATORS_CONFLICT', 'invalid-input', '请选择一种任务完成度评估器。');
       }
-      const scorers = getExperimentEvaluators(evaluators, plan.evaluators, plan.mode !== 'execute_then_score' && Boolean(evidence.readTrajectory));
+      for (const ref of plan.evaluators) {
+        if (evaluators.get(ref) || !customEvaluators) continue;
+        try {
+          customEvaluatorSnapshots.push(await customEvaluators.resolve(context, ref.key, ref.version));
+        } catch (error) {
+          if (!(error instanceof ApplicationError) || error.definition.code !== 'TRAJECTORY_EVALUATOR_UNAVAILABLE') throw error;
+        }
+      }
+      const scorers = getExperimentEvaluators(evaluators, plan.evaluators, plan.mode !== 'execute_then_score' && Boolean(evidence.readTrajectory),
+        customEvaluatorSnapshots, customEvaluators);
       allowMissingOutput = plan.mode === 'score_only' && !plan.comparison && canScoreWithoutTraceOutput(scorers);
     }
+    const pinned = customEvaluatorSnapshots.length ? { customEvaluatorSnapshots } : {};
     if (plan.mode !== 'score_only') {
       if (!dataset) throw invalidExperimentPlan();
       const selected = plan.caseIds && new Set(plan.caseIds);
@@ -133,9 +185,9 @@ export function createExperimentService({
         throw invalidExperimentPlan();
       }
       return {
-        ...plan, runtimeVersion: provider.version,
+        ...plan, ...pinned, runtimeVersion: provider.version,
         cases: cases.map(item => ({
-          id: item.id, input: item.input, reference: item.expectedOutput, ...readExperimentCaseInputs(item, dataset.targetSkill),
+          id: item.id, input: item.input, datasetInput: item.input, reference: item.expectedOutput, ...readExperimentCaseInputs(item, dataset.targetSkill),
         })),
       };
     }
@@ -180,7 +232,7 @@ export function createExperimentService({
             throw experimentError('EXPERIMENT_CONTEXT_SOURCE_CHANGED', 'conflict', '工具与 Skill 目录与指定的评测集版本不一致。');
           }
         }
-        const pinned = { id: caseId, input: item?.input ?? (snapshot.inputForSpan ? snapshot.inputForSpan(spanId) : snapshot.input) ?? '', reference: referenceOutput ?? item?.expectedOutput ?? '', output: output ?? null,
+        const pinned = { id: caseId, input: item?.input ?? (snapshot.inputForSpan ? snapshot.inputForSpan(spanId) : snapshot.input) ?? '', datasetInput: item?.input, reference: referenceOutput ?? item?.expectedOutput ?? '', output: output ?? null,
           artifact: snapshot.artifact, traceId, ...caseInputs, ...(caseContext && { caseContext }) };
         storedBytes += Buffer.byteLength(JSON.stringify(pinned));
         if (storedBytes > 4 * 1024 ** 2) {
@@ -190,7 +242,7 @@ export function createExperimentService({
       }
     }
     return {
-      ...plan, evidence: selections, ...(pairing && { comparisonPairs: pairing.pairs }),
+      ...plan, ...pinned, evidence: selections, ...(pairing && { comparisonPairs: pairing.pairs }),
       cases: selections.map(({ caseId }) => pinnedCases.get(caseId)!),
     };
   }
@@ -200,13 +252,14 @@ export function createExperimentService({
     if (watch && !scoreWatchCase) {
       throw experimentError('EXPERIMENT_WATCH_UNAVAILABLE', 'unavailable', '持续评估当前不可用。');
     }
-    const scorers = watch ? [] : getExperimentEvaluators(evaluators, plan.evaluators, Boolean(evidence.readTrajectory));
+    const scorers = watch ? [] : getExperimentEvaluators(evaluators, plan.evaluators, Boolean(evidence.readTrajectory),
+      plan.customEvaluatorSnapshots, customEvaluators);
     const provider = plan.mode !== 'score_only' ? getRuntime(plan.executionTarget, plan.runtimeVersion) : undefined;
     const selection = plan.mode === 'device_execute_then_score' ? plan.deviceSelection : undefined;
     for (let index = completedCases; index < plan.cases.length; index++) {
       const item = plan.cases[index];
       const results = watch && scoreWatchCase ? await scoreWatchCase({ ...context, principalId: ownerId }, plan.evaluators, item) :
-        await evaluateExperimentCase(context, jobId, item, scorers, provider, selection, evidence.readTrajectory, ownerId);
+        await evaluateExperimentCase(context, jobId, item, scorers, provider, selection, evidence.readTrajectory, ownerId, plan.evaluatorSettings);
       context.signal?.throwIfAborted();
       if (!await records.checkpointCase(context, jobId, leaseToken, index, results)) return false;
     }

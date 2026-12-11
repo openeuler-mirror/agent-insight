@@ -77,6 +77,7 @@ export interface CustomEvaluatorService {
   }>;
   readStagedSkill(context: CallContext, token: string, path?: string): Promise<EvaluatorSkillFiles>;
   readSavedSkill(context: CallContext, evaluatorId: string, name: string, version?: string, path?: string): Promise<EvaluatorSkillFiles>;
+  readExecutionSkill?(context: CallContext, evaluatorId: string, name: string, version: string): Promise<readonly EvaluatorSkillUpload[]>;
   list(context: CallContext): Promise<CustomEvaluatorCollection>;
   replace(context: CallContext, evaluators: readonly CustomEvaluator[], expectedRevision: string): Promise<CustomEvaluatorCollection>;
   versions(context: CallContext, id: string, version?: string): Promise<CustomEvaluatorVersionView>;

@@ -1449,7 +1449,22 @@
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": true
+              "additionalProperties": true,
+              "properties": {
+                "points": {
+                  "type": "array",
+                  "description": "各评分点的百分制评分及评分理由。",
+                  "items": {
+                    "type": "object",
+                    "required": ["label", "score", "reason"],
+                    "properties": {
+                      "label": { "type": "string" },
+                      "score": { "type": "number", "minimum": 0, "maximum": 100 },
+                      "reason": { "type": "string" }
+                    }
+                  }
+                }
+              }
             }
           },
           "rawAnalysis": {

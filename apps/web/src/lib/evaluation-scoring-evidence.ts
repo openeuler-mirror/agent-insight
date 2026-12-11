@@ -28,6 +28,34 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.flatMap(item => text(item) ?? []) : [];
 }
 
+const compactWhitespace = (value: string) => value.replace(/\s+/gu, ' ').trim();
+
+export function scoringSummary(evidence: Record<string, unknown> | undefined): string | undefined {
+  const value = text(evidence?.summary) ?? text(evidence?.md) ?? text(evidence?.reason);
+  if (!value) return;
+  const firstParagraph = compactWhitespace(value.trim().split(/\n\s*\n/u, 1)[0]);
+  return firstParagraph.length > 200 ? firstParagraph.slice(0, 199) + '…' : firstParagraph;
+}
+
+export function supplementaryScoringEvidence(evidence: Record<string, unknown>, visibleSummary?: string) {
+  const { summary, reason, md, points, evaluatorName, evaluatorCategory, verdict, attempts, json, ...structured } = evidence;
+  const seen = new Set([compactWhitespace(visibleSummary ?? '')]);
+  const markdown = [md, reason, summary].flatMap(value => {
+    const content = text(value);
+    if (!content) return [];
+    const key = compactWhitespace(content);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [content];
+  });
+  const hasStructured = Object.keys(structured).length > 0;
+  return {
+    markdown,
+    data: json == null ? (hasStructured ? structured : undefined) : (hasStructured ? { json, ...structured } : json),
+    retryAttempts: typeof attempts === 'number' && Number.isSafeInteger(attempts) && attempts > 1 ? attempts : undefined,
+  };
+}
+
 function recordedPoints(entries: unknown[]): ScoringPoint[] {
   return entries.flatMap(entry => {
     const row = object(entry);
