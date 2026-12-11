@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import type { ExperimentFeedbackService } from '../interfaces/experiment-feedback-service';
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName, type HarborCaseResult, type HarborJobProgress,
-  type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
+  harborReliabilityProtocol, type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type {
   BenchmarkArtifactAdmission, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
@@ -23,7 +23,8 @@ import {
   type FrozenReliabilityConfig, type ReliabilitySelection, type ReliabilitySlot,
 } from '../interfaces/harbor-benchmark';
 import { createHarborAdditionalWorker, unavailableHarborResult, unsupportedHarborEvaluator } from './harbor-additional-evaluation';
-import { freezeReliabilityConfig, supportsHarborReliability, validateReliabilityCatalog } from './harbor-reliability-catalog';
+import { freezeReliabilityConfig, supportsHarborReliability } from './harbor-reliability-catalog';
+import { validateReliabilityCatalog } from '../validation/harbor-reliability-catalog';
 import { reliabilitySummary, type SlotRecord } from './harbor-reliability-metrics';
 import { reliabilitySlots, slotCaseId } from './harbor-reliability-slots';
 
@@ -407,11 +408,12 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     }));
   }
 
+  /** Bind reliability preparations to the protocol that the execution device must attest. */
   function selectionDigest(targetAsset: EvaluationAsset, selection: Omit<BenchmarkSelection, 'reliability'> & { reliability?: ReliabilitySelection | FrozenReliabilityConfig }) {
     const { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency, agentOptions, reliability } = selection;
     return benchmarkFingerprint([targetAsset, { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency,
       ...(agentOptions && Object.keys(agentOptions.values).length && { agentOptions }),
-      ...(reliability && { reliability }) }]);
+      ...(reliability && { reliability, harborReliabilityProtocol }) }]);
   }
 
   function validateCases(selected: BenchmarkSelection, source: BenchmarkManifest) {
@@ -778,17 +780,21 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       });
       const slotRecords: SlotRecord[] = frozen ? rows.flatMap(row => {
         if (!row.reliability) return [];
-        const accepted = row.result.runStatus === 'evaluated' && row.result.evaluation?.status === 'completed';
+        const evaluated = row.result.runStatus === 'evaluated' && row.result.evaluation?.status === 'completed';
         const reward = row.result.primaryMetric?.key === 'reward' ? row.result.primaryMetric.value
           : (row.result.nativeMetrics && typeof row.result.nativeMetrics === 'object' && !Array.isArray(row.result.nativeMetrics)
             ? (row.result.nativeMetrics as Record<string, unknown>).reward : undefined);
+        const { outcome } = row.result;
+        const correct = !evaluated ? null
+          : reward === 0 || reward === 1 ? reward === 1
+          : outcome === 'pass' || outcome === 'fail' ? outcome === 'pass' : null;
         return [{
           datasetCaseId: row.datasetCaseId ?? row.result.caseId,
           condition: row.reliability.condition,
           repeat: row.reliability.repeat,
-          accepted,
+          accepted: correct !== null,
           finished: settledBenchmarkCase(row.result),
-          correct: accepted ? reward === 1 : null,
+          correct,
           evidence: row.reliabilityEvidence ?? null,
         }];
       }) : [];
@@ -871,10 +877,15 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         if (!harbor || harbor.clientId !== clientId || harbor.attempt !== attempt || !harbor.acknowledged) throw staleBenchmarkAttempt();
         if (preparation.state !== 'checking' || current >= harbor.expiresAt) return 'processed' as const;
         if ((harbor.offeredUntil ?? 0) <= current) throw staleBenchmarkAttempt();
-        if (result.issue) {
+        const expected = harbor.input.reliability;
+        const issue = result.issue ?? (expected && (result.reliability?.protocol !== harborReliabilityProtocol
+          ? 'DEVICE_HARBOR_RELIABILITY_PROTOCOL_UNSUPPORTED'
+          : result.reliability.catalogVersion !== expected.catalogVersion
+            ? 'DEVICE_HARBOR_RELIABILITY_VERSION_MISMATCH' : undefined));
+        if (issue) {
           preparation.state = 'needs_action';
           preparation.message = 'The execution device could not prepare the selected Harbor environment.';
-          preparation.issues = [{ code: result.issue, message: 'Check the selected Agent, model, Docker, and Harbor installation on the device.' }];
+          preparation.issues = [{ code: issue, message: 'Check the selected Agent, model, Docker, and Harbor installation on the device.' }];
         } else {
           preparation.state = 'ready';
           preparation.message = 'The selected Harbor environment is ready.';

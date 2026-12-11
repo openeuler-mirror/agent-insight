@@ -1,3 +1,4 @@
+import type { HarborPreparationResult } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -281,7 +282,7 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
 
 test('reliabilitySummary matches Python fixture expectations across all scenarios', () => {
   const fixtures = JSON.parse(
-    readFileSync(new URL('./reliability-metrics.fixture.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../../support/reliability-metrics.fixture.json', import.meta.url), 'utf8'),
   ) as FixtureCase[];
   assert.equal(fixtures.length, 4);
 
@@ -418,20 +419,31 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
     caseIds: ['harbor-1', 'harbor-2'],
   };
 
-  async function readyPrep(reqId: string, sel: typeof baseSelection & { reliability: { classes: string[]; conditions?: string[] } }) {
+  async function readyPrep(reqId: string, sel: typeof baseSelection & { reliability?: { classes: string[]; conditions?: string[] } },
+    deviceResult: HarborPreparationResult = { kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion: catalog.version } }, expected = 'ready') {
     const prep = await service.prepare(context, {
       requestId: reqId, datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest,
       mode: 'trigger', ...sel,
     }) as BenchmarkEnvironment;
     assert.equal(prep.state, 'checking');
     const saved = preparations.get(prep.taskId)!;
-    assert.deepEqual(saved.harbor?.input.reliability, { catalogVersion: catalog.version });
+    assert.deepEqual(saved.harbor?.input.reliability, sel.reliability ? { catalogVersion: catalog.version } : undefined);
     saved.harbor!.acknowledged = true;
     saved.harbor!.attempt = 1;
     saved.harbor!.offeredUntil = Date.now() + 60_000;
-    await service.completeHarborPreparation(context, 'dev-1', prep.taskId, 1, { kind: 'harbor-prepare' });
+    await service.completeHarborPreparation(context, 'dev-1', prep.taskId, 1, deviceResult);
+    assert.equal(saved.preparation.state, expected);
     return { taskId: prep.taskId, contextDigest: prep.contextDigest };
   }
+
+  const legacy = { kind: 'harbor-prepare' } as const;
+  const legacyReliability = await readyPrep('req-legacy-rel', { ...baseSelection, reliability: { classes: ['FAULT'] } },
+    legacy, 'needs_action');
+  assert.equal(preparations.get(legacyReliability.taskId)?.preparation.issues[0]?.code, 'DEVICE_HARBOR_RELIABILITY_PROTOCOL_UNSUPPORTED');
+  await readyPrep('req-legacy-ordinary', baseSelection, legacy);
+  const mismatched = await readyPrep('req-mismatched-rel', { ...baseSelection, reliability: { classes: ['FAULT'] } },
+    { kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion: 'other' } }, 'needs_action');
+  assert.equal(preparations.get(mismatched.taskId)?.preparation.issues[0]?.code, 'DEVICE_HARBOR_RELIABILITY_VERSION_MISMATCH');
 
   // 1. Additional evaluators forbidden
   const badExtraEnv = await readyPrep('req-extra-eval', { ...baseSelection, reliability: { classes: ['FAULT'] } });
@@ -549,6 +561,21 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
   assert.ok(fullReport.cases[0].evidenceArtifacts.some(a => a.kind === 'reliability' && a.name === 'reliability.zip'));
   assert.ok(fullReport.cases[0].evidenceArtifacts.some(a => a.kind === 'agent' && a.name === 'agent.zip'));
 
+  // Completed non-binary results keep the metric, but do not enter any binary denominator.
+  const normalRuns = fullReport.cases.filter(item => item.reliability?.condition === 'normal');
+  for (const item of normalRuns) {
+    const locator = (await records.lookup(context.projectId, 'execution', item.execution.runId))!;
+    await records.changeCase(locator, row => {
+      Object.assign(row.result, { nativeMetrics: { quality: 0.8 }, outcome: 'unknown', score: null, primaryMetric: null });
+    });
+  }
+  const qualityReport = await service.report(context, created.id, {});
+  assert.deepEqual(qualityReport.cases[0].nativeMetrics, { quality: 0.8 });
+  assert.deepEqual(qualityReport.reliability!.accuracy.runs.normal, { correct: 0, total: 0 });
+  assert.equal(qualityReport.reliability!.consistency.OUTC.value, null);
+  assert.equal(qualityReport.reliability!.robustness.FAULT.value, null);
+  assert.ok(qualityReport.reliability!.conditions.every(row => row.tasks === 0));
+
   // Filtering by condition & class
   const faultOnly = await service.report(context, created.id, { class: 'FAULT' });
   assert.equal(faultOnly.pagination.total, 4);
@@ -589,7 +616,7 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
   savedCopyPrep.harbor!.acknowledged = true;
   savedCopyPrep.harbor!.attempt = 1;
   savedCopyPrep.harbor!.offeredUntil = Date.now() + 60_000;
-  await service.completeHarborPreparation(context, 'dev-1', copyPrep.taskId, 1, { kind: 'harbor-prepare' });
+  await service.completeHarborPreparation(context, 'dev-1', copyPrep.taskId, 1, { kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion: catalog.version } });
   const copied = await service.copy(context, created.id, { taskId: copyPrep.taskId, contextDigest: copyPrep.contextDigest }, 'copy-rel-1');
   const copiedReport = await service.report(context, copied.id, {});
   assert.equal(copiedReport.progress.total, 8);

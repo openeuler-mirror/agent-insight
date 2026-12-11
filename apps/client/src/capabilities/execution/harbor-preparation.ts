@@ -1,5 +1,5 @@
 import { dirname } from 'node:path';
-import type { HarborPreparationInput, HarborPreparationResult } from '../../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import { harborReliabilityProtocol, type HarborPreparationInput, type HarborPreparationResult } from '../../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { isEnterpriseEvaluationAgent } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import {
   checkHarborEnterpriseSelection, checkHarborOpenCodeSelection, checkHarborXiaoOSelection, resolveHarborJiuwenModel,
@@ -117,7 +117,10 @@ export function createHarborPreparation({
       const schema = await probe(runtime.binary, ['agent', 'schema', adapter, '--json'], {
         signal, timeout: 10_000, env: { ...process.env, PYTHONPATH: dirname(script), LITELLM_LOCAL_MODEL_COST_MAP: 'True' },
       });
-      return { kind: 'harbor-prepare', ...(!schema && { issue: 'DEVICE_HARBOR_ADAPTER_UNAVAILABLE' }) };
+      if (!schema) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_ADAPTER_UNAVAILABLE' };
+      return { kind: 'harbor-prepare', ...(reliability && {
+        reliability: { protocol: harborReliabilityProtocol, catalogVersion: reliability.catalogVersion },
+      }) };
     } catch (error) {
       signal.throwIfAborted();
       const code = error instanceof Error ? error.message : '';

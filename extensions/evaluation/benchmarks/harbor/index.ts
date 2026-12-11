@@ -10,7 +10,7 @@ import { maximumHarborJobBundleBytes } from '../../../../packages/core/foundatio
 import type {
   HarborBenchmark, ReliabilityCatalog, ReliabilityEvidence,
 } from '../../../../packages/core/evaluation/interfaces/harbor-benchmark';
-import { validateReliabilityCatalog } from '../../../../packages/core/evaluation/application/harbor-reliability-catalog';
+import { validateReliabilityCatalog } from '../../../../packages/core/evaluation/validation/harbor-reliability-catalog';
 import { benchmarkError } from '../../../../packages/core/evaluation/validation/benchmark-input';
 
 const script = fileURLToPath(new URL('./job.py', import.meta.url));
@@ -65,7 +65,7 @@ export function createHarborBenchmark(
       const result = await run(['task-budgets', store],
         cases.map(({ datasetVersion, taskId }) => ({ datasetVersion, taskId })), context.signal) as
         { requiredTimeoutSeconds?: unknown };
-      if (typeof result?.requiredTimeoutSeconds !== 'number' || !Number.isFinite(result.requiredTimeoutSeconds) || result.requiredTimeoutSeconds <= 0) {
+      if (typeof result?.requiredTimeoutSeconds !== 'number' || !Number.isFinite(result.requiredTimeoutSeconds) || result.requiredTimeoutSeconds < 0) {
         throw benchmarkError('HARBOR_PROCESS_FAILED', 'unavailable', 'The Harbor task budget helper returned an invalid response.', true);
       }
       return { requiredTimeoutSeconds: result.requiredTimeoutSeconds };

@@ -1312,7 +1312,8 @@ test('Harbor reliability experiments expand slots, bundle deduplicated tasks, ve
   for (const id of ['task-a', 'task-b']) {
     const task = join(source, id);
     await mkdir(task, { recursive: true });
-    await writeFile(join(task, 'task.toml'), 'version = "1.0"\n[agent]\ntimeout_sec = 3000\n[verifier]\ntimeout_sec = 3000\n');
+    const agentTimeout = id === 'task-a' ? '[agent]\ntimeout_sec = 3000\n' : '';
+    await writeFile(join(task, 'task.toml'), 'version = "1.0"\n' + agentTimeout + '[verifier]\ntimeout_sec = 3000\n');
     await writeFile(join(task, 'instruction.md'), 'Solve ' + id);
   }
   const store = join(directory, 'store');
@@ -1394,7 +1395,9 @@ test('Harbor reliability experiments expand slots, bundle deduplicated tasks, ve
     assert.equal(cmd.input.kind, 'harbor-prepare');
     assert.deepEqual(cmd.input.reliability, { catalogVersion: relCatalog.version });
     await benchmark.deviceSocket.acknowledge(context, clientId, cmd.messageId, { attempt: cmd.attempt, receivedDigest: cmd.payload.digest });
-    await benchmark.completeHarborPreparation(context, clientId, cmd.messageId, cmd.attempt, { kind: 'harbor-prepare' });
+    await benchmark.completeHarborPreparation(context, clientId, cmd.messageId, cmd.attempt, {
+      kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion: relCatalog.version },
+    });
     return { taskId: prep.taskId, contextDigest: prep.contextDigest };
   }
 
@@ -1411,6 +1414,21 @@ test('Harbor reliability experiments expand slots, bundle deduplicated tasks, ve
       environment: shortEnv,
     },
   }, 'rel-short-k'), error => error.definition?.code === 'RELIABILITY_TIMEOUT_TOO_SHORT');
+
+  const noTimeout = dataset.cases.find(item => item.externalCaseId === 'task-b') ?? dataset.cases[1];
+  const manual = { ...selection, caseIds: [noTimeout.id], timeoutSeconds: 600 };
+  const manualEnv = await completePrep({
+    ...manual, requestId: 'rel-prep-manual',
+    datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest, mode: 'trigger',
+  });
+  const manualExperiment = await benchmark.create(context, {
+    name: 'Manual answer budget',
+    plan: {
+      ...manual, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest }, environment: manualEnv,
+    },
+  }, 'rel-manual-k');
+  assert.equal(manualExperiment.plan.timeoutSeconds, 600);
 
   const validEnv = await completePrep({
     ...selection, requestId: 'rel-prep-valid',

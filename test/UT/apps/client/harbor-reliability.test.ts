@@ -123,7 +123,9 @@ test('checkHarbor validates reliability version, mounted OpenCode, Reliable* sch
   assert.deepEqual(await checkHarbor({
     kind: 'harbor-prepare', platform: 'opencode', agent: 'opencode-host.build', model: 'openai/gpt-5',
     reliability: { catalogVersion: 'sha256:v1' },
-  }, AbortSignal.timeout(5000)), { kind: 'harbor-prepare' });
+  }, AbortSignal.timeout(5000)), {
+    kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion },
+  });
   assert.ok(calls.some(c => c.args.join(' ') === 'agent schema reliability.agents:ReliableOpenCodeMounted --json'));
 
   // 4. JiuwenSwarm sandbox model connectivity precheck + ReliableJiuwenSwarm schema
@@ -131,7 +133,9 @@ test('checkHarbor validates reliability version, mounted OpenCode, Reliable* sch
   assert.deepEqual(await checkHarbor({
     kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm', model: 'jiuwen-m1',
     reliability: { catalogVersion: 'sha256:v1' },
-  }, AbortSignal.timeout(5000)), { kind: 'harbor-prepare' });
+  }, AbortSignal.timeout(5000)), {
+    kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion },
+  });
   assert.equal(jiuwenPrechecked, 1);
   assert.ok(calls.some(c => c.args.join(' ') === 'agent schema reliability.agents:ReliableJiuwenSwarm --json'));
 
@@ -140,7 +144,9 @@ test('checkHarbor validates reliability version, mounted OpenCode, Reliable* sch
   assert.deepEqual(await checkHarbor({
     kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwen-ee-0123456789abcdef0123456789abcdef', model: 'jiuwen-m1',
     reliability: { catalogVersion: 'sha256:v1' },
-  }, AbortSignal.timeout(5000)), { kind: 'harbor-prepare' });
+  }, AbortSignal.timeout(5000)), {
+    kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion },
+  });
   const enterpriseCheck = calls.find(c => c.args[1] === 'check-agent');
   assert.ok(enterpriseCheck);
   assert.ok(enterpriseCheck.args.includes('--reliability'));

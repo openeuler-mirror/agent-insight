@@ -66,9 +66,12 @@ export interface HarborPreparationInput {
   reliability?: { catalogVersion: string };
 }
 
+export const harborReliabilityProtocol = 'harbor-reliability/v1';
+
 export interface HarborPreparationResult {
   kind: 'harbor-prepare';
   issue?: string;
+  reliability?: { protocol: string; catalogVersion: string };
 }
 
 export interface HarborCaseResult<Completion> {

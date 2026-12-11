@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -264,7 +265,7 @@ class ReliabilityCommandTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         task = self.root / "input" / "task-a"
         (task / "tests").mkdir(parents=True)
         (task / "tests/test.sh").write_text("private verification")
@@ -510,6 +511,8 @@ class DatasetJobReliabilityTest(unittest.TestCase):
 
     def test_dedup_bundle_uses_hardlinks_and_preserves_per_slot_requests(self):
         cases = self.make_cases()
+        instruction = benchmark.task_path(self.store, self.version, "task-a") / "instruction.md"
+        os.utime(instruction, (0, 0))
         bundle_zip = self.root / "bundle.zip"
         harbor_job.build_bundle(self.store, bundle_zip, {
             "source": "snapshot",
@@ -667,7 +670,7 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         packet_file = ready / f"{normal_case['runId']}.json"
         packet = benchmark.read_json(packet_file)
         self.assertEqual(packet["result"]["exception_info"], {
-            "exception_type": "AgentTimeoutError", "policy": {"has_valid_reward": True},
+            "exception_type": "AgentTimeoutError", "policy": {"has_valid_reward": True, "should_grade": True},
         })
         self.assertTrue(packet["reliabilityEvidence"]["answerTimedOut"])
         self.assertIn("hooks.jsonl", packet["reliabilityFiles"])
@@ -682,6 +685,46 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         self.assertTrue((evidence_dir / "reliability" / "hooks.jsonl").is_file())
         self.assertTrue((evidence_dir / "reliability" / "summary.json").is_file())
         self.assertNotIn("secret-token-123456", (evidence_dir / "agent" / "opencode-server.log").read_text())
+
+        # A partial aggregate cannot become a score if a step lost its valid reward.
+        invalid_step = {
+            "agent_execution": {"finished_at": "2026-12-09T00:00:10Z"},
+            "exception_info": {"exception_type": "ModelConnectionError", "policy": {"has_valid_reward": False}},
+        }
+        partial = {**packet["result"], "exception_info": None, "reward_valid": False,
+                   "agent_execution": None, "step_results": [
+                       {"agent_execution": {"finished_at": "2026-12-09T00:00:05Z"}},
+                       invalid_step,
+                   ]}
+        (trial / "result.json").write_text(json.dumps(partial), encoding="utf-8")
+        partial_ready = self.root / "partial-ready"
+        benchmark.stage_dataset_trial(normal_case, trial, partial_ready)
+        partial_file = partial_ready / packet_file.name
+        staged_partial = benchmark.read_json(partial_file)
+        self.assertFalse(staged_partial["result"]["reward_valid"])
+        self.assertEqual(staged_partial["result"]["step_results"][1]["exception_info"], invalid_step["exception_info"])
+        self.assertEqual(staged_partial["result"]["verifier_result"]["rewards"], {"reward": 0})
+
+        partial_evidence = self.root / "partial-evidence"
+        partial_evidence.mkdir()
+        invalid_reward = benchmark.validate_dataset_trial(partial_file, normal_case, partial_evidence, store=self.store)
+        self.assertNotIn("rewards", invalid_reward)
+        self.assertEqual(invalid_reward["failure"]["code"], "HARBOR_RESULT_INVALID")
+
+        # The top-level flag cannot override a step policy, and an explicit invalid
+        # aggregate must also be rejected when no step has an exception.
+        for index, result in enumerate([
+            {**staged_partial["result"], "reward_valid": True},
+            {**staged_partial["result"], "step_results": staged_partial["result"]["step_results"][:1]},
+        ]):
+            with self.subTest(result=result):
+                path = self.root / f"invalid-reward-{index}.json"
+                evidence = self.root / f"invalid-reward-{index}"
+                evidence.mkdir()
+                benchmark.write_json(path, {**staged_partial, "result": result})
+                rejected = benchmark.validate_dataset_trial(path, normal_case, evidence, store=self.store)
+                self.assertNotIn("rewards", rejected)
+                self.assertEqual(rejected["failure"]["code"], "HARBOR_RESULT_INVALID")
 
         # A matching pair of summaries must still agree with the archived hook stream.
         inconsistent = {**packet, "reliabilityFiles": {**packet["reliabilityFiles"], "hooks.jsonl": ""}}
@@ -726,6 +769,17 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             text=True, capture_output=True, check=True,
         )
         self.assertEqual(json.loads(budgets.stdout), {"requiredTimeoutSeconds": 420})
+
+        task_a = self.root / "input" / "task-a"
+        task_b = self.root / "input" / "task-b"
+        shutil.copytree(task_a, task_b)
+        for task in (task_a, task_b):
+            (task / "task.toml").write_text("[verifier]\ntimeout_sec = 300\n")
+        version = benchmark.import_dataset(task_a.parent, self.store)["datasetVersion"]
+        requests = [{"datasetVersion": version, "taskId": name} for name in ("task-a", "task-b", "task-a")]
+        with patch.object(benchmark, "tree_digest", wraps=benchmark.tree_digest) as digest:
+            self.assertEqual(benchmark.task_budgets(self.store, requests), {"requiredTimeoutSeconds": 0})
+            digest.assert_called_once_with(self.store / "datasets" / version)
 
         mismatch = subprocess.run(
             [sys.executable, str(HARBOR_DIR / "job.py"), "check-agent", "opencode", "--reliability",

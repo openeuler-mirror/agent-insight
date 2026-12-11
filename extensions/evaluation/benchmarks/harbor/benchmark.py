@@ -375,6 +375,7 @@ def task_budgets(store, cases):
     if not isinstance(cases, list) or not cases:
         raise ValueError("At least one Harbor task is required")
     seen = set()
+    verified_versions = set()
     required = 0.0
     for item in cases:
         if not isinstance(item, dict):
@@ -384,7 +385,14 @@ def task_budgets(store, cases):
         if (version, name) in seen:
             continue
         seen.add((version, name))
-        config = tomllib.loads((task_path(store, version, name) / "task.toml").read_text(encoding="utf-8"))
+        root = store / "datasets" / version
+        if version not in verified_versions:
+            if not re.fullmatch(r"[0-9a-f]{64}", version):
+                raise ValueError("Invalid dataset version")
+            if tree_digest(root) != version:
+                raise ValueError("Dataset contents differ from imported version")
+            verified_versions.add(version)
+        config = tomllib.loads((root / task_directory(name) / "task.toml").read_text(encoding="utf-8"))
         for entry in declared_agent_timeouts(config):
             if entry["seconds"] is not None:
                 required = max(required, entry["seconds"])
@@ -432,6 +440,36 @@ def watchdog_graded_failure(result, evidence_dir):
                 and isinstance(payload.get("stopped"), list) and pid in payload["stopped"]):
             return True
     return False
+
+
+def reward_policy_exception(result):
+    """Return the first step exception that invalidates the aggregate Harbor reward."""
+    for step in result.get("step_results") or []:
+        problem = step.get("exception_info")
+        if problem is not None and (problem.get("policy") or {}).get("has_valid_reward") is not True:
+            return problem
+    return None
+
+
+def invalid_reward(result, evidence_dir, *, allow_watchdog=False):
+    """Check Harbor 0.27 reward validity, preserving the verified watchdog exception."""
+    if reward_policy_exception(result) is not None:
+        return True
+    if result.get("exception_info") is not None and not graded_failure(result):
+        return not (allow_watchdog and watchdog_graded_failure(result, evidence_dir))
+    return result.get("reward_valid") is False
+
+
+def receipt_exception(problem):
+    """Keep only the exception policy needed to revalidate a staged Trial."""
+    if problem is None:
+        return None
+    policy = problem.get("policy") or {}
+    return {
+        "exception_type": problem.get("exception_type"),
+        "policy": {key: policy[key] for key in ("has_valid_reward", "should_grade", "should_retry")
+                   if key in policy},
+    }
 
 
 def completed_result(trial, accept_graded_failures=False, *, evidence_directory="agent"):
@@ -1076,6 +1114,8 @@ def verify_trial_submission(request, client_run):
                 raise ValueError("xiaoO 挂载回执与 Trial 不一致")
     rewards = trial_rewards(result)
     failure = verified_scoring_failure(request, archive, rewards)
+    if not failure and invalid_reward(result, archive / "reliability", allow_watchdog=reliable):
+        failure = {"code": "HARBOR_RESULT_INVALID", "message": "The Harbor Trial did not produce a valid reward."}
     return receipt, rewards, failure
 
 
@@ -1232,7 +1272,8 @@ def dispatch_job_bundle(store, cases, output, task_limit):
                     raise ValueError("Task contents differ from frozen snapshot")
                 seen_tasks[task_key] = case["publicHash"]
                 with archive.open(f"tasks/{task_key}.zip", "w") as member:
-                    with zipfile.ZipFile(member, "w", compression=zipfile.ZIP_DEFLATED) as packed:
+                    with zipfile.ZipFile(member, "w", compression=zipfile.ZIP_DEFLATED,
+                                         strict_timestamps=False) as packed:
                         packed.write(task, directory)
                         for path in sorted(paths):
                             packed.write(path, f"{directory}/{path.relative_to(task).as_posix()}")
@@ -1648,7 +1689,11 @@ def stage_dataset_trial(case, trial, ready):
             **{key: result[key] for key in ("id", "task_name", "finished_at")},
             **({"trial_name": result["trial_name"]} if result.get("trial_name") else {}),
             "agent_execution": {"finished_at": (result.get("agent_execution") or {}).get("finished_at")},
-            "step_results": [{"agent_execution": {"finished_at": (step.get("agent_execution") or {}).get("finished_at")}} for step in steps],
+            "step_results": [{
+                "agent_execution": {"finished_at": (step.get("agent_execution") or {}).get("finished_at")},
+                **({"exception_info": receipt_exception(step["exception_info"])} if step.get("exception_info") is not None else {}),
+            } for step in steps],
+            **({"reward_valid": result["reward_valid"]} if "reward_valid" in result else {}),
             "config": {"agent": {
                 **{key: config.get(key) for key in ("name", "import_path", "model_name")},
                 "kwargs": {key: value for key, value in config.get("kwargs", {}).items() if key in allowed_kwargs},
@@ -1656,12 +1701,8 @@ def stage_dataset_trial(case, trial, ready):
             "agent_info": {key: info.get(key) for key in ("name", "version")},
             "verifier_result": {"rewards": rewards},
         }
-        if reliability is not None and result.get("exception_info"):
-            problem = result["exception_info"]
-            packet["result"]["exception_info"] = {
-                "exception_type": problem.get("exception_type"),
-                "policy": {"has_valid_reward": (problem.get("policy") or {}).get("has_valid_reward")},
-            }
+        if result.get("exception_info") is not None:
+            packet["result"]["exception_info"] = receipt_exception(result["exception_info"])
         if case["agent"] == JIUWEN_ENTERPRISE_AGENT:
             reference_file = trial / "agent" / "enterprise-session.json"
             if not reference_file.is_symlink() and reference_file.is_file() and reference_file.stat().st_size <= 1024:
@@ -1807,6 +1848,8 @@ def validate_dataset_trial(file, request, evidence_dir, *, store=None):
             raise ValueError("Reliability summary differs from the recorded hook events")
     rewards = (result.get("verifier_result") or {}).get("rewards")
     failure = verified_scoring_failure(request, evidence_dir, rewards if isinstance(rewards, dict) else {}, store=store)
+    if not failure and invalid_reward(result, evidence_dir / "reliability", allow_watchdog=reliability is not None):
+        failure = {"code": "HARBOR_RESULT_INVALID", "message": "The Harbor Trial did not produce a valid reward."}
     return {
         "runId": request["runId"],
         "trialId": trial_id,
