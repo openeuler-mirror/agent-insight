@@ -25,10 +25,14 @@ const accountWhere = 'project_id=$1 AND username=$2';
 const accountParams = ({ projectId, username }: AccountKey) => [projectId, username];
 const lookup = stmt<'read', AccountKey, AccountRow>('read', 'access.local-account.lookup',
   'SELECT ' + accountFields + ' FROM platform_local_accounts WHERE ' + accountWhere, accountParams);
+// Username integration accounts stay passwordless until an administrator resets a password, and still need capture keys.
 const captureAccount = stmt<'read', { projectId: string; principalId: string }, Pick<AccountRow, 'username' | 'revision'>>(
   'read', 'access.local-account.capture', `SELECT username,revision FROM platform_local_accounts
-    WHERE project_id=$1 AND principal_id=$2 AND NOT disabled AND NOT needs_password_setup`,
+    WHERE project_id=$1 AND principal_id=$2 AND NOT disabled`,
   input => [input.projectId, input.principalId]);
+const integrationAccount = stmt<'read', AccountKey, Pick<AccountRow, 'username' | 'principal_id' | 'is_admin' | 'disabled'>>(
+  'read', 'access.local-account.integration', `SELECT username,principal_id,is_admin,disabled
+    FROM platform_local_accounts WHERE ${accountWhere}`, accountParams);
 const lock = stmt<'lock', AccountKey, AccountRow>('lock', 'access.local-account.lock',
   'SELECT ' + accountFields + ' FROM platform_local_accounts WHERE ' + accountWhere, accountParams);
 const list = stmt<'read', string, Omit<AccountRow, keyof PasswordVerifier>>('read', 'access.local-account.list',
@@ -145,6 +149,16 @@ export function createPostgresAccountSessions(runner: TransactionRunner<Workspac
   const runAuthenticate = operations.snapshot('authenticate', (db, _context, session: string) => authorized(db, session));
   const runCaptureAccount = operations.snapshot('capture-account', async (db, _context, principalId: string) =>
     (await db.query(captureAccount, { projectId, principalId }))[0]);
+  const runIntegrationLookup = operations.snapshot('integration-account-lookup', (db, _context, key: AccountKey) =>
+    db.query(integrationAccount, key));
+  const runResolveIntegration = operations.transaction('resolve-integration-account', async (
+    db, _context, key: AccountKey, passwordFields: PasswordVerifier,
+  ) => {
+    await db.execute(insert, { ...key, ...passwordFields, admin: false });
+    const [account] = await db.query(integrationAccount, key);
+    if (!account) throw missingAccount();
+    return account;
+  });
   const runLogin = operations.transaction('reserve-login-attempt', async db => {
     const [reserved] = (await db.execute(reserveAttempt, projectId)).rows;
     if (reserved?.attempts === 1) await db.execute(expireSessions, projectId);
@@ -290,6 +304,17 @@ export function createPostgresAccountSessions(runner: TransactionRunner<Workspac
   return {
     membership: createPostgresProjectMembership(runner, projectId, ensureAccount),
     captureAccount: principalId => runCaptureAccount(operationContext(), principalId),
+    integration: {
+      async resolve(rawUsername) {
+        await ensureAccount();
+        const username = normalizeUsername(rawUsername);
+        if (!username) throw error('ACCOUNT_USERNAME_INVALID', 'invalid-input', 'Invalid account username.');
+        const key = { projectId, username };
+        const row = (await runIntegrationLookup(operationContext(), key))[0]
+          ?? await runResolveIntegration(operationContext(), key, (await prepare(username)).password);
+        return { username: row.username, principalId: row.principal_id, admin: row.is_admin, disabled: row.disabled };
+      },
+    },
     async authenticate(session, requestedProject) {
       await ensureAccount();
       const account = await runAuthenticate(operationContext(), session);

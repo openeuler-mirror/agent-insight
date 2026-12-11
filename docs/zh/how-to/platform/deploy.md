@@ -89,6 +89,8 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。常驻客户端主机需要 Node.js 20.3 或以上版本。设备通过平台公开的 HTTP 或 HTTPS 地址注册，分别使用 `ws://` 或 `wss://` 连接。使用入口代理时，需要转发设备 WebSocket。
 
+外部系统（如 ucode）可以只传用户名下发安装命令：`GET /v1/platform/installers/standard?platform=linux&frameworks=opencode&username=<用户名>` 直接返回安装脚本，`auto` 安装器在终端里选择框架。用户名不存在时自动建号（无密码，仅用于上报），账号被禁用返回 403，管理员账号返回 409，非独立账号模式返回 503。[设计与安全边界](../../../../design/platform/ucode-integration/design-username-setup.md)该入口不校验调用方，知道用户名即可取得该账号的采集 Key，不要放在浏览器会预取或安全扫描的位置；新账号登录 Web 端前需管理员重置密码。
+
 ## 数据库依赖怎么交付
 
 单机镜像安装可以随 Compose 提供必要的数据库服务，一键启动后各自使用持久卷。已有数据库的部署由用户填写连接信息，安装脚本负责验证和迁移。源码安装提供 ClickHouse 安装和连接指导，平台脚本检查数据库是否可用。Langfuse 也提供配套数据库的 Compose 环境，并支持连接用户自有的 ClickHouse。[Langfuse Compose](https://langfuse.com/self-hosting/deployment/docker-compose) · [使用自有 ClickHouse](https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse)

@@ -16,3 +16,4 @@
 | 设备产物上传 | [统一 HTTP 入口与业务关联](platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#设备产物上传) |
 | Harbor Benchmark | [Job、Case 与现有协议的兼容接入](evaluation/harbor-job.md) |
 | 客户端一键安装 | [安装入口、设备身份与上线确认](platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#客户端一键安装) |
+| ucode 用户名直连安装 | [接口、账号解析与安全边界](platform/ucode-integration/design-username-setup.md) |
