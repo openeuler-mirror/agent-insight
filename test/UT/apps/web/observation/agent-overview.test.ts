@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAgentOverviewApi } from '../../../../../apps/web/src/lib/api/agent-overview';
+import { agentOverviewPath, createAgentOverviewApi, readAgentOverviewFilters, unfilteredAgentOverview } from '../../../../../apps/web/src/lib/api/agent-overview';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
 
 test('Agent overview uses project-scoped routes, cursor, filters and session credentials', async () => {
@@ -15,6 +15,16 @@ test('Agent overview uses project-scoped routes, cursor, filters and session cre
   });
 
   assert.equal((await api.list('abc', { platform: 'Open Code', from: '2026-11-28T00:00:00.000Z', cursor: 'offset+marker' })).nextCursor, 'next');
+
+  const cleared = new URL(agentOverviewPath(unfilteredAgentOverview), 'http://test');
+  assert.equal(cleared.pathname, '/agents');
+  assert.deepEqual(readAgentOverviewFilters(Object.fromEntries(cleared.searchParams)), {
+    platform: 'all', time: 'all', agentType: 'all', ownership: 'all', sort: 'lastExecutedDesc', from: '', to: '',
+  });
+  assert.equal(readAgentOverviewFilters({ executionTime: 'all' }).time, 'all');
+  assert.equal(readAgentOverviewFilters({}).time, '1h');
+  assert.equal(cleared.searchParams.has('exactStartAt'), false);
+  assert.equal(cleared.searchParams.has('exactEndAt'), false);
 });
 
 test('Agent deletion preserves the backend error details', async () => {

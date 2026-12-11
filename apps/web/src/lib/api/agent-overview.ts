@@ -22,6 +22,58 @@ export interface AgentQuery {
   cursor?: string;
 }
 
+const timeRanges = ['all', '1h', '24h', '7d', 'exact'] as const;
+export type AgentOverviewTimeRange = typeof timeRanges[number];
+
+export type AgentOverviewFilters = {
+  platform: string;
+  time: AgentOverviewTimeRange;
+  agentType: string;
+  ownership: string;
+  sort: NonNullable<AgentQuery['sort']>;
+  from: string;
+  to: string;
+};
+const defaultAgentOverview: AgentOverviewFilters = {
+  platform: 'opencode', time: '1h', agentType: 'main', ownership: 'user', sort: 'lastExecutedDesc', from: '', to: '',
+};
+
+export const unfilteredAgentOverview: AgentOverviewFilters = {
+  ...defaultAgentOverview, platform: 'all', time: 'all', agentType: 'all', ownership: 'all',
+};
+
+export function readAgentOverviewFilters(search: Record<string, string | string[] | undefined>): AgentOverviewFilters {
+  const str = (key: string) => typeof search[key] === 'string' ? search[key] : undefined;
+  const time = str('executionTime');
+  const agentType = str('agentLayer');
+  const owner = str('ownership');
+  const sort = str('sortBy');
+  return {
+    ...defaultAgentOverview,
+    platform: str('platform') ?? defaultAgentOverview.platform,
+    time: timeRanges.find(option => option === time) ?? defaultAgentOverview.time,
+    agentType: agentType === 'all' || agentType === 'subagent' ? agentType : defaultAgentOverview.agentType,
+    ownership: owner === 'all' || owner === 'system' ? owner : defaultAgentOverview.ownership,
+    sort: sort === 'nameAsc' || sort === 'platformAsc' || sort === 'lastExecutedAsc' ? sort : defaultAgentOverview.sort,
+    from: Number.isFinite(Date.parse(str('exactStartAt') ?? '')) ? str('exactStartAt')! : '',
+    to: Number.isFinite(Date.parse(str('exactEndAt') ?? '')) ? str('exactEndAt')! : '',
+  };
+}
+
+export function agentOverviewPath(selected: AgentOverviewFilters) {
+  const params = new URLSearchParams();
+  if (selected.platform !== defaultAgentOverview.platform) params.set('platform', selected.platform);
+  if (selected.time !== defaultAgentOverview.time) params.set('executionTime', selected.time);
+  if (selected.agentType !== defaultAgentOverview.agentType) params.set('agentLayer', selected.agentType);
+  if (selected.ownership !== defaultAgentOverview.ownership) params.set('ownership', selected.ownership);
+  if (selected.sort !== defaultAgentOverview.sort) params.set('sortBy', selected.sort);
+  if (selected.time === 'exact') {
+    if (selected.from) params.set('exactStartAt', selected.from);
+    if (selected.to) params.set('exactEndAt', selected.to);
+  }
+  return params.size ? '/agents?' + params : '/agents';
+}
+
 interface AgentPage {
   items: AgentSummary[];
   nextCursor?: string;
