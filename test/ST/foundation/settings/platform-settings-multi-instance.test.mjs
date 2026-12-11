@@ -88,7 +88,6 @@ test('native platform settings and fault catalog are available without Mock', { 
   await new Promise(resolve => modelProvider.listen(0, '127.0.0.1', resolve));
   t.after(() => { modelProvider.closeAllConnections(); return new Promise(resolve => modelProvider.close(resolve)); });
   const providerOrigin = 'http://127.0.0.1:' + modelProvider.address().port;
-  env.PLATFORM_MODEL_ALLOWED_ORIGINS = providerOrigin;
   env.PLATFORM_SETTINGS_ENCRYPTION_KEY = Buffer.alloc(32, 99).toString('base64');
   if (process.env.PLATFORM_TEST_PDFTOTEXT) env.PLATFORM_PDFTOTEXT_BINARY = process.env.PLATFORM_TEST_PDFTOTEXT;
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
@@ -161,10 +160,12 @@ test('native platform settings and fault catalog are available without Mock', { 
   await request(restarted, settings+'/test', 200, { method: 'POST', body: { configId: modelId } });
   assert.equal(modelRequests.at(-1).auth, 'Bearer provider-test-token');
   assert.equal(modelRequests.at(-1).custom, 'provider-test-header');
-  const [blocked] = await Promise.all([request(first, settings+'/test', 403, { method: 'POST', body: {
-    configId: modelId, config: { ...draft, baseUrl: 'http://127.0.0.1:9/' },
-  } })]);
-  assert.equal(blocked.code, 'MODEL_CONNECTION_ORIGIN_DENIED');
+  const callCount = modelRequests.length;
+  const invalid = await request(first, settings+'/test', 400, { method: 'POST', body: {
+    configId: modelId, config: { ...draft, baseUrl: providerOrigin + '/v1?invalid=query' },
+  } });
+  assert.equal(invalid.code, 'MODEL_CONFIGURATION_INVALID');
+  assert.equal(modelRequests.length, callCount);
   const stored = compose('exec', '-T', 'postgresql', 'psql', '-U', 'omm', '-d', 'postgres',
     '-At', '-c', "select payload_json from platform_setting_documents where setting_key='model-settings'");
   assert.ok(stored.includes('Durable connection'));

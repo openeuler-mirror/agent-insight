@@ -16,6 +16,8 @@ function workspaceKey(context: WorkspaceContext): string {
 }
 
 async function syncDirectory(path: string): Promise<void> {
+  // Windows cannot fsync a directory handle; rename durability is left to the filesystem there.
+  if (process.platform === 'win32') return;
   const handle = await open(path, 'r');
   try {
     await handle.sync();

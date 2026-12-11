@@ -5,7 +5,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { DeviceCommandDeliveryService, DeviceCommandService } from '../../foundation/device-commands/device-command-service';
 import type { Ack } from '../../foundation/device-protocol';
-import { deviceEvaluationKind, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion,
+import { deviceEvaluationKind, isDeviceSkillExecution, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace } from '../../foundation/device-protocol/evaluation-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
@@ -31,6 +31,7 @@ function isSpanId(value: unknown): value is string {
 
 function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: string) {
   let root: Record<string, unknown> | undefined;
+  const skillCalls: Record<string, unknown>[] = [];
   const spanIds = new Set<string>();
   const children = new Map<string, string[]>();
   for (const resource of list(record(value).resourceSpans)) {
@@ -41,6 +42,7 @@ function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: s
         if (span.traceId !== expected.traceId || !isSpanId(spanId) ||
           spanIds.has(spanId) || spanIds.size >= maximumDeviceEvaluationTraceSpans) throw invalid();
         spanIds.add(spanId);
+        if (expected.skillExecution && span.name === 'skill') skillCalls.push(span);
         if (spanId === expected.spanId) {
           if (parentSpanId != null && parentSpanId !== '') throw invalid();
           root = span;
@@ -53,7 +55,7 @@ function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: s
       }
     }
   }
-  if (!root || !Array.isArray(root.attributes) || root.attributes.length > 16) throw invalid();
+  if (!root || !Array.isArray(root.attributes) || root.attributes.length > (expected.skillExecution ? 24 : 16)) throw invalid();
 
   // With unique Span IDs and one parent per child, a cycle cannot be reachable from the root.
   const pending = [expected.spanId];
@@ -73,6 +75,22 @@ function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: s
   if (stringValue('evaluation.run_id') !== expected.runId || stringValue('evaluation.case_id') !== expected.caseId ||
     stringValue('device.id') !== clientId ||
     (expected.model !== undefined && stringValue('gen_ai.request.model') !== expected.model)) throw invalid();
+  if (expected.skillExecution) {
+    const snapshot = expected.skillExecution.skill;
+    const loaded = skillCalls.filter(span => Array.isArray(span.attributes) && span.attributes.some(
+      field => field?.key === 'tool.status' && field.value?.stringValue === 'completed'));
+    const digest = snapshot && createHash('sha256').update(snapshot.files['SKILL.md']).digest('hex');
+    const verified = snapshot && loaded.length > 0 && loaded.every(span => {
+      const fields = new Map((span.attributes as unknown[]).map(field => {
+        const { key, value } = record(field);
+        return [key, record(value)];
+      }));
+      return fields.get('skill.name')?.stringValue === snapshot.name &&
+        fields.get('skill.version')?.intValue === String(snapshot.version) &&
+        fields.get('agent_insight.skill.content_sha256')?.stringValue === digest;
+    });
+    if (snapshot ? !verified : loaded.length > 0) throw invalid();
+  }
   const output = stringValue('output');
   const start = root.startTimeUnixNano;
   const end = root.endTimeUnixNano;
@@ -86,7 +104,7 @@ interface Options {
   artifacts: ArtifactStore;
   commands: DeviceCommandService & DeviceCommandDeliveryService;
   observation: Pick<ObservationService, 'acceptOtlp' | 'getReceipt' | 'getRaw'>;
-  validateTarget?: (context: WorkspaceContext, runId: string, selection: ExperimentDeviceSelection) => Promise<boolean>;
+  validateTarget?: (context: WorkspaceContext, runId: string, selection: ExperimentDeviceSelection, requireSkillSnapshot: boolean) => Promise<boolean>;
   traceOwner?: (context: WorkspaceContext, runId: string) => Promise<string | undefined>;
   resolveNativeTrace?: (context: WorkspaceContext, reference: NativeEvaluationTrace, enterprise: boolean) => Promise<{ traceId: string; text: string } | undefined>;
 }
@@ -117,7 +135,7 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
   }
 
   function checkKind(command: { type: string; version: string }) {
-    if (command.type !== deviceEvaluationKind || (command.version !== '1' && command.version !== nativeDeviceEvaluationVersion)) {
+    if (command.type !== deviceEvaluationKind || (command.version !== '1' && command.version !== nativeDeviceEvaluationVersion && command.version !== skillDeviceEvaluationVersion)) {
       throw experimentError('DEVICE_COMMAND_KIND_UNSUPPORTED', 'unsupported-operation', '当前设备入口只处理实验执行命令。');
     }
   }
@@ -126,13 +144,14 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
     key: clientId ? 'device' : 'registered-device',
     version: '1.0.0',
     requiresDeviceSelection: !clientId,
-    async executeCase(context, { runId, caseId, prompt, timeoutMs, deviceSelection }) {
+    async executeCase(context, { runId, caseId, prompt, timeoutMs, deviceSelection, skillExecution }) {
       const target = clientId ?? deviceSelection?.clientId;
       const selectedAgent = deviceSelection && { platform: deviceSelection.platform, agent: deviceSelection.agent };
       const native = !clientId && isNativeEvaluationAgent(selectedAgent) ? selectedAgent : undefined;
+      if (skillExecution && (native?.platform !== 'opencode' || !isDeviceSkillExecution(skillExecution))) throw invalid();
       if (!target || deviceSelection && (deviceSelection.clientId !== target ||
           (!native && !(deviceSelection.platform === 'opencode' && deviceSelection.agent === 'opencode')) ||
-          validateTarget && !await validateTarget(context, runId, deviceSelection))) {
+          validateTarget && !await validateTarget(context, runId, deviceSelection, Boolean(skillExecution)))) {
         throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备或 Agent 当前不可用于实验执行。');
       }
       const messageId = createHash('sha256').update(JSON.stringify([context.projectId, runId, caseId])).digest('hex');
@@ -140,10 +159,10 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
       const spanId = messageId.slice(32, 48);
       const model = deviceSelection?.model;
       const input: DeviceEvaluationInput = { runId, caseId, prompt, timeoutMs, traceId, spanId, ...(model && { model }),
-        ...(native && { runtime: native }) };
+        ...(native && { runtime: native }), ...(skillExecution && { skillExecution }) };
       const payload = await put(context, input);
       await commands.enqueue(context, target, { messageId, correlationId: runId, payload, type: deviceEvaluationKind,
-        version: native ? nativeDeviceEvaluationVersion : '1' }, messageId);
+        version: skillExecution ? skillDeviceEvaluationVersion : native ? nativeDeviceEvaluationVersion : '1' }, messageId);
 
       const deadline = performance.now() + timeoutMs + 150_000;
       while (performance.now() < deadline) {

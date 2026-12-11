@@ -1,6 +1,6 @@
 # 部署 Agent Insight
 
-平台支持源码安装和镜像安装。两种方式共用仓库根目录的 `.env.example`。启动脚本读取部署目录下的 `.env`，首次启动时从模板生成配置和随机管理员初始密码。部署目录默认取命令执行目录，也可以作为脚本的第一个参数传入。
+平台支持源码安装和镜像安装。两种方式共用仓库根目录的 `.env.example`。启动脚本读取部署目录下的 `.env`，首次启动时生成随机管理员初始密码及模型凭据加密密钥。部署目录默认取命令执行目录，也可以作为脚本的第一个参数传入。
 
 **事务库默认是 SQLite。分析库必须有 ClickHouse。** SQLite 文件随平台运行，放在持久数据目录。ClickHouse 可以使用已有服务，也可以在镜像安装时由 Compose 启动。
 
@@ -89,13 +89,17 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。常驻客户端主机需要 Node.js 20.3 或以上版本。设备通过平台公开的 HTTP 或 HTTPS 地址注册，分别使用 `ws://` 或 `wss://` 连接。使用入口代理时，需要转发设备 WebSocket。
 
+用户名免登录安装默认关闭。仅在受控内网需要 ucode 等系统接入时，在平台的部署环境文件中设置 `PLATFORM_USERNAME_INSTALL_ENABLED=true`，保持 `PLATFORM_LOCAL_ACCOUNT=1` 并重启 API。启用后，能访问该入口的调用方可凭用户名获取个人采集 Key。详见[客户端安装与接入](client-install.md#3-用户名直连安装ucode)。
+
 ## 数据库依赖怎么交付
 
 单机镜像安装可以随 Compose 提供必要的数据库服务，一键启动后各自使用持久卷。已有数据库的部署由用户填写连接信息，安装脚本负责验证和迁移。源码安装提供 ClickHouse 安装和连接指导，平台脚本检查数据库是否可用。Langfuse 也提供配套数据库的 Compose 环境，并支持连接用户自有的 ClickHouse。[Langfuse Compose](https://langfuse.com/self-hosting/deployment/docker-compose) · [使用自有 ClickHouse](https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse)
 
 ## 自定义模型服务
 
-自定义模型地址需在 `PLATFORM_MODEL_ALLOWED_ORIGINS` 中按来源（协议、主机、端口，不含路径）放行。保存密钥前配置稳定的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。修改部署配置后重启 API。
+在「模型注册」填写自定义服务的 HTTP 或 HTTPS 地址、协议和模型名称，连接测试通过后即可保存。服务地址需要能从 API 服务所在的网络访问。源码和镜像启动脚本会在 `.env` 中补齐缺失或为空的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`，后续部署沿用同一密钥。备份和迁移数据库时应同时保留该密钥。共用事务数据库的多个实例应事先配置同一个密钥。
+
+直接使用 Docker Compose 时，先运行 `bash scripts/prepare-deployment-env.sh .env image` 初始化准备传给 Compose 的环境文件。已有部署使用自己的环境文件路径。
 
 模型请求沿用平台通用协议，不根据模型名称指定推理等级，也不按网关地址注入专用参数。可配置推理等级留待独立功能接入；当前不主动发送推理等级字段，是否思考取决于上游模型的默认行为。
 

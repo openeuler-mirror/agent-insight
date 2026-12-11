@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/execution/native-opencode-evaluation';
-import { nativeDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
@@ -17,7 +17,7 @@ import { harborJobScript } from '../src/capabilities/execution/harbor-assets';
 import { createHarborPreparation } from '../src/capabilities/execution/harbor-preparation';
 import { detectHarborRuntime } from '../src/capabilities/execution/harbor-runtime';
 import { detectDevicePlatforms, resolveOpenCodeAgent } from '../src/capabilities/execution/device-platforms';
-import { findExecutable } from '../src/capabilities/execution/environment-probe';
+import { findExecutable, probeCommand } from '../src/capabilities/execution/environment-probe';
 import { startDeviceControl } from '../src/bootstrap/device-control';
 import { createDeviceCommandWorker, openDeviceCommandSpool, pollDeviceCommands } from '../src/bootstrap/device-command-worker';
 import { DeviceRequestError } from '../src/communication/device-request';
@@ -106,6 +106,12 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     return discovered;
   }
   const platforms = await discoverPlatforms();
+  if (runtime && binary && !inventory && platforms.some(item => item.id === 'opencode')) {
+    const version = await probeCommand(binary, ['--version']);
+    if (/^(?:opencode\s+)?v?2\./i.test(version ?? '')) {
+      handlers.push(createEvaluationCommandHandler(runtime, config, skillDeviceEvaluationVersion));
+    }
+  }
   if (runtime || xiaoO || script) handlers.push(createEvaluationCommandHandler({
     async execute(input, signal) {
       if (input.runtime?.platform === 'openjiuwen') return jiuwen.execute(input, signal);

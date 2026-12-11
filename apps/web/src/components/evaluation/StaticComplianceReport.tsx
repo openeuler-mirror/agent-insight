@@ -100,16 +100,18 @@ export function StaticComplianceReport({ summary, evaluation }: { summary: Stati
   const { t } = useI18n();
   const scores = evaluation?.scores.scores ?? summary.l2Scores?.scores;
   const comments = evaluation?.scores.comments ?? summary.l2Scores?.comments;
+  const maximum = evaluation?.scores.maximum ?? summary.l2Scores?.maximum ?? 100;
+  const asPercentage = (score: number) => 100 * score / maximum;
   const issues = evaluation?.issues ?? [];
   const groups = staticCriteria.map(criterion => {
     const score = scores?.[criterion.key];
-    return { ...criterion, score: typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : undefined,
+    return { ...criterion, score: typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= maximum ? score : undefined,
       issues: issues.filter(issue => issue.dimension === criterion.key) };
   });
   const scored = groups.flatMap(group => group.score === undefined ? [] : [{ ...group, score: group.score }]);
-  const contribution = (score: number) => Math.round(score / scored.length);
-  const total = scored.length ? scored.reduce((sum, group) => sum + contribution(group.score), 0) : null;
-  const weak = scored.filter(group => group.score < 100).sort((left, right) => left.score - right.score);
+  const contribution = (score: number) => asPercentage(score) / scored.length;
+  const total = scored.length ? Math.round(scored.reduce((sum, group) => sum + contribution(group.score), 0)) : null;
+  const weak = scored.filter(group => group.score < maximum).sort((left, right) => left.score - right.score);
   const otherScores = Object.entries(scores ?? {}).filter(([key]) => !staticCriteria.some(criterion => criterion.key === key));
   const other = issues.filter(issue => !staticCriteria.some(criterion => criterion.key === issue.dimension));
 
@@ -128,7 +130,7 @@ export function StaticComplianceReport({ summary, evaluation }: { summary: Stati
       <div className="flex min-h-24 w-full min-w-0 max-w-[500px] items-center justify-center justify-self-center px-4 text-sm text-foreground-muted md:min-h-[400px]">
         {scored.length >= 3 || otherScores.length > 0 ? <dl className="w-full space-y-1">
           {scored.map(group => <div className="flex justify-between gap-3" key={group.key}>
-            <dt>{t(copy + group.key + 'Title')}</dt><dd>{group.score}%</dd>
+            <dt>{t(copy + group.key + 'Title')}</dt><dd>{group.score} / {maximum}</dd>
           </div>)}
           {otherScores.map(([key, score]) => <div className="flex justify-between gap-3" key={key}>
             <dt className="min-w-0 break-words">{key}</dt><dd>{score}</dd>
@@ -148,8 +150,8 @@ export function StaticComplianceReport({ summary, evaluation }: { summary: Stati
           <h4 className="text-xs font-medium text-foreground-secondary">{t(copy + 'weakDimensions')}</h4>
           <ul className="mt-1 space-y-1 text-xs">
             {weak.map(item => <li key={item.key} className="flex flex-wrap items-center gap-2">
-              <span className={scoreTone(item.score)}>{t(copy + item.key + 'Title')}</span>
-              <strong className="tabular-nums">{item.score}%</strong>
+              <span className={scoreTone(asPercentage(item.score))}>{t(copy + item.key + 'Title')}</span>
+              <strong className="tabular-nums">{item.score} / {maximum}</strong>
               {item.issues.length > 0 && <span className="text-foreground-muted">· {t(copy + 'issueCount', { count: item.issues.length })}</span>}
             </li>)}
           </ul>
@@ -165,10 +167,11 @@ export function StaticComplianceReport({ summary, evaluation }: { summary: Stati
         <p className="text-xs text-foreground-muted">{t(copy + 'findingsHelp')}</p>
       </header>
       {groups.map(group => <StandardRow key={group.key} title={t(copy + group.key + 'Title')}
-        description={t(copy + group.key + 'Description')} issues={group.issues} score={group.score}
-        contribution={group.score === undefined ? undefined : contribution(group.score)} />)}
+        description={t(copy + group.key + 'Description')} issues={group.issues}
+        score={group.score === undefined ? undefined : asPercentage(group.score)}
+        contribution={group.score === undefined ? undefined : Number(contribution(group.score).toFixed(1))} />)}
       {other.length > 0 && <StandardRow title={t(copy + 'otherFindings')} issues={other} />}
-    </section> : <p className="rounded-lg border border-border bg-card p-6 text-center text-sm text-foreground-muted">
+    </section> : evaluation.status !== 'failed' && <p className="rounded-lg border border-border bg-card p-6 text-center text-sm text-foreground-muted">
       {t(copy + 'noFindings')}
     </p>)}
   </section>;

@@ -251,7 +251,8 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           }
           return { spans, anchors, jiuwenStructure, logStructure, benchmarkUserPrompt, count: Number(summary?.count ?? spans.length), root: summary?.root,
             tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
-            latencyMs: summary && logTimingPolicy(summary.framework, summary.source_kind) ? summary.latency_ms : undefined,
+            latencyMs: summary && (summary.framework === 'opencode' || logTimingPolicy(summary.framework, summary.source_kind))
+              ? summary.latency_ms : undefined,
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };
         },
       },

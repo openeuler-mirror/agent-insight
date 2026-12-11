@@ -318,7 +318,7 @@ export async function createCoreSuite(t) {
         CLICKHOUSE_URL: analyticalUrl, SQLITE_PATH: join(root, 'platform.sqlite3'),
         PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ADMIN: username, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
         PLATFORM_LOCAL_ACCOUNT_ORIGIN: origin,
-        PLATFORM_INSTALL_ARTIFACT_DIRECTORY: release, PLATFORM_MODEL_ALLOWED_ORIGINS: model.origin,
+        PLATFORM_INSTALL_ARTIFACT_DIRECTORY: release,
         PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
         EVALUATION_OPENCODE_BINARY: binary, EVALUATION_OPENCODE_CONFIG: configPath, EVALUATION_OPENCODE_MODEL: 'fixture/' + fixtureModel,
         ...(id === '004' && { EVALUATION_BENCHMARK_MOCK: '1' }),

@@ -2,7 +2,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
 import type { ExperimentDeviceTarget, ExperimentService } from '../interfaces/experiment-service';
 import { experimentAgentKey } from '../interfaces/experiment-agent-identity';
-import { isEnterpriseEvaluationAgent, isNativeEvaluationAgent } from '../../foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, skillDeviceEvaluationVersion } from '../../foundation/device-protocol/evaluation-execution';
 
 export function createExperimentDeviceTargets(
   devices: Pick<DeviceLifecycleService, 'listRegistered'>,
@@ -37,11 +37,14 @@ export function createExperimentDeviceTargets(
           add('opencode', 'OpenCode', { ...base, agent: 'opencode', supportsGenericTrace: true,
             models: models((platform.models ?? []).filter(model => /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/.test(model))) }, online);
         }
-        for (const agent of platform.evaluationAgents ?? []) {
+        const supportsSkillSnapshot = platform.id === 'opencode' && device.commands?.some(command =>
+          command.type === deviceEvaluationKind && command.version === skillDeviceEvaluationVersion);
+        const agents = platform.evaluationAgents ?? (supportsSkillSnapshot ? [{ id: 'build', label: 'build', models: [] }] : []);
+        for (const agent of agents) {
           if (!isNativeEvaluationAgent({ platform: platform.id, agent: agent.id })) continue;
           if (!online && (platform.id !== 'openjiuwen' || !isEnterpriseEvaluationAgent(agent.id))) continue;
-          add(agent.id, agent.label, { ...base, agent: agent.id, supportsGenericTrace: true,
-            models: models(platform.id === 'opencode' ? platform.models ?? [] : agent.models) }, online, agent.traceAgentName);
+          add(agent.id, agent.label, { ...base, agent: agent.id, supportsGenericTrace: true, ...(supportsSkillSnapshot && { supportsSkillSnapshot }),
+            models: models(platform.id === 'opencode' ? platform.models ?? [] : agent.models) }, online, 'traceAgentName' in agent ? agent.traceAgentName : undefined);
         }
       }
     }

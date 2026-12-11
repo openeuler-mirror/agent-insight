@@ -554,7 +554,7 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 - **模型注册的检测结果。** master `ModelConfigManager.tsx:706–716,1017–1022` 分别显示普通失败、超时和取消。新版在模型适配器保留实际超时原因，经现有错误响应传递给列表卡、健康检查和保存表单。拒绝访问或上游返回无效响应继续显示连接失败。
 
 - **Skill 管理中心的概览和内容。** 固定 master `SkillCatalogV2.tsx:1328–1430,2508–2616` 对应新版管理抽屉。浏览器使用隔离 REST 检查已选版本在同页切到内容、分析和优化固定当前版本、实际打开新标签并保留原抽屉、嵌套目录、原始 Markdown、UTF-8 字节数、超大文件提示和下载 ZIP 解包。
-- **Skill 工作台的静态评测。** 固定 master `StaticEvaluationPanel.tsx:93–189` 对应新版 [WorkbenchStaticQuality.tsx](../../../apps/web/src/components/skill-workbench/WorkbenchStaticQuality.tsx)。正式版本和 v0 草稿均在 Chrome 触发真实静态评测并读回，覆盖空态、请求等待、阻断、无问题、建议和证据，以本机模型夹具生成修复候选并刷新复核历史。新版原生规则返回结构、安全两项百分制，旧六维模型评分尚未迁移。
+- **Skill 工作台的静态评测。** 固定 master `StaticEvaluationPanel.tsx:93–189` 对应新版 [WorkbenchStaticQuality.tsx](../../../apps/web/src/components/skill-workbench/WorkbenchStaticQuality.tsx)。正式版本和 v0 草稿均在 Chrome 触发真实静态评测并读回，覆盖空态、请求等待、阻断、无问题、建议和证据，以本机模型夹具生成修复候选并刷新复核历史。该次验收只覆盖规则结果，六维评分见后续迁移记录。
 - **连接超时复验。** 实际连接 10 秒后超时，三处界面显示对应状态及错误码，另一快速模型仍成功。模拟上游 HTTP 401 显示普通连接失败。停止延迟后同一配置重查通过。后端单测另覆盖响应已发头部、读取正文时到达时限。
 
 - **诊断报告的维度证据。** 固定 master `AgentDebugCard.tsx:581–674` 对应新版 [AgentDebugPanel.tsx](../../../apps/web/src/components/diagnosis/AgentDebugPanel.tsx) 的可展开模块卡。双实例隔离环境归档含真实工具失败的 System 报告，由第二实例读回。同一节点的两份不同分析理由同时保留，Chrome 点击唯一的证据链接在当前页高亮真实 Trace 节点。没有独立分析结果的 Memory 维度有明确说明。
@@ -1350,7 +1350,7 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-04 · 工作台静态评估和实验用例高亮
 
-- M23 对照固定 master 的 `StaticEvaluationPanel.tsx:73–155`。[工作台静态评估](../../../apps/web/src/components/skill-workbench/WorkbenchStaticQuality.tsx)恢复原版状态文案、单个评估按钮、阻断项修复提示和四项编号检查。读取失败时显示重试。异步运行等待下一次读取时保留当前结果和检查。新版继续显示现存结构、安全的百分制及证据折叠。旧版六维模型评分差异仍见 M23。
+- M23 对照固定 master 的 `StaticEvaluationPanel.tsx:73–155`。[工作台静态评估](../../../apps/web/src/components/skill-workbench/WorkbenchStaticQuality.tsx)恢复原版状态文案、单个评估按钮、阻断项修复提示和四项编号检查。读取失败时显示重试。异步运行等待下一次读取时保留当前结果和检查。该次验收只覆盖结构、安全百分制及证据折叠。
 - M10–M11 对照 `ExperimentDetail.tsx:448–459,724–726`。[实验报告](../../../apps/web/src/components/evaluation/ExperimentReportAnalytics.tsx)定位用例时只滚动一次并高亮 2.5 秒，自动刷新保留阅读位置。失效用例保留一条提示。双版 Chrome 复现新版反复滚动、永久高亮，并验证修复后的中英文、自动刷新和缺失用例。上一批的数字页码、旧游标和回跳同批复验。
 - Chrome 在隔离 PostgreSQL、ClickHouse 环境实际扫描正式版本和上传草稿，覆盖未运行、等待、阻断、通过、证据及真实修复回读，修复模型使用本机夹具。双实例系统测试核对复测、发布和权限，修正了旧测试替换已失效项目名导致没有真正访问外部项目的问题。生产构建及类型检查通过，570 项单测通过，1 项打包用例跳过，60 条路由一致。43953 已更新为 `rUBS1C7iLpPNffXFxpzkD`，Chrome 用已有实验确认从用例返回后正确定位且高亮消失。
 
@@ -1570,3 +1570,9 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 - 订单示例的同一诊断已有两条候选。重开报告时浏览器只有生成入口，候选编号原先只在生成后的当前页面状态中保存。Skill Copilot 的工作台会话列表为空，当前候选生成直接保存最终草案及复测结果。
 - 诊断报告按选定的 Skill 执行版本显示同一诊断已保存的候选，沿用候选报告直达链接。候选列表在查询和限量前按诊断编号限定来源，保留当前账号和版本范围。普通工作台列表仍使用它的现有入口。诊断到工作台审阅计划及实际执行过程见 M29–M30 的待评审方案。
 - 原示例在 49927 读到两条既有草案。点击已复测的草案定位到同一候选，返回诊断再刷新仍能查看，复测为 0 → 100 分。浏览器使用隔离示例的既有数据。双实例系统测试复验诊断来源过滤、未知来源为空及实际 OpenCode 复测，模型使用本地固定响应。生产 Web 构建、接口类型检查和 578 项单测通过，1 项打包用例跳过。
+
+### M23 · 六维静态质量评估
+
+- [评测模块](../../../packages/core/evaluation/application/workbench-static-review.ts)恢复 master 的规则与模型结合检查。目的、结构、指令和一致性同组检查，工程健壮性和安全分别读取附属文件。各组取采样中位数，分批结果取最低分，规则命中限制对应维度的最高分。
+- 工作台正式版本和草稿沿用原评估接口。完整评估按六项五分制显示问题证据、原因和建议。未启用注册模型时，新版保留两项百分制，并标记为仅规则检查。已启用模型但评估失败时保存错误编号，可从同一入口重新评估。草稿报告按会话保存，正式版本的评估历史只读对应的正式快照。
+- 从六维评估发起的 AI 修复将候选按原模型配置复测。记录保存于原有评估和修复数据，不涉及数据库结构变更。

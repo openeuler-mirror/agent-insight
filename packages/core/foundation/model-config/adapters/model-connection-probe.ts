@@ -25,19 +25,15 @@ function modelDeadline(timeoutMs: number, caller?: AbortSignal) {
   };
 }
 
-export function createModelConnectionProbe(allowedOrigins: readonly string[] = [], transport: typeof fetch = fetch) {
-  const allowed = new Set([...Object.values(builtInUrls).map(value => new URL(value).origin), ...allowedOrigins.map(value => {
-    const url = new URL(value);
-    if (url.origin !== value || !['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid PLATFORM_MODEL_ALLOWED_ORIGINS');
-    return url.origin;
-  })]);
+export function createModelConnectionProbe(transport: typeof fetch = fetch) {
   function target(config: ModelConnection) {
     const fallback = Object.hasOwn(builtInUrls, config.provider) ? builtInUrls[config.provider] : undefined;
     const base = config.baseUrl ?? fallback;
     if (!base || !URL.canParse(base)) throw modelConfigError('MODEL_CONFIGURATION_TARGET_REQUIRED', 'invalid-input', 'A model service URL is required.');
     const url = new URL(base);
-    if (!allowed.has(url.origin) || url.username || url.password || url.search || url.hash) {
-      throw modelConfigError('MODEL_CONNECTION_ORIGIN_DENIED', 'forbidden', 'This model service address is outside the configured origins.');
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw modelConfigError('MODEL_CONFIGURATION_INVALID', 'invalid-input',
+        'Enter an HTTP or HTTPS model service URL without credentials, query parameters or a fragment.');
     }
     const endpoint = config.protocol === 'anthropic' ? '/messages' : '/chat/completions';
     const prefix = url.pathname.replace(/\/+$/, '');

@@ -8,6 +8,7 @@
 - Core 业务模块的公开服务和扩展契约放在 `interfaces/` 根层，内部存储和协作契约放在 `interfaces/internal/`，显式声明操作、输入和结果。`application/` 实现业务流程，`adapters/` 实现存储和外部接入。业务流程使用对应契约，适配器工厂的返回类型仅供实现内部推导。
 - 新增文件前核对所属模块、职责和现有目录，优先放入已定义的目录。代码评审核对每个新增文件的归属。
 - 需要在仓库结构中新增目录时（含子目录），在创建前说明拟用路径、职责以及现有目录为何不适用，经人工评审通过后再创建。目录方案可随需求设计一起评审。
+- 新增或调整部署配置时，独立的环境变量登记到根目录的 `.env.example`，结构化 YAML 示例按用途放到 `deploy/config-examples/`。开发和评审遵守[新增部署配置的归属](docs/zh/how-to/platform/refactor-module-boundaries.md#新增部署配置的归属)。
 - Agent 框架专用的采集与格式转换归 `extensions/observation/agent-runtimes/<框架>/`，本机导出命令归 `apps/client/cli/`。设备任务的执行编排归 `apps/client/src/capabilities/execution/`。
 - 历史实现通过 Git 历史查阅。功能的调用、实现和测试归入当前模块。运行与构建只使用当前目录结构。
 - 新 API 和数据模型的设计登记在 [design/](design/README.md)。开发或部署方式发生变化时同步更新 [docs/](docs/README.md)。有多种合理的跨模块方案时，先对齐职责边界。

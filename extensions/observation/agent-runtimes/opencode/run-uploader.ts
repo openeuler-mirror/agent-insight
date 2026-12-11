@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
+import { watch as watchDirectory } from 'node:fs';
 import { mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as wait } from 'node:timers/promises';
-import { openCodeExportSettings } from './export-settings';
-import { encodeOpenCodeRun } from './otlp';
+import { openCodeExportSettings, openCodeUploadWakeFile } from './export-settings';
+import { encodeOpenCodeRun, encodeOpenCodeSession, type OpenCodeRun } from './otlp';
 import { isOpenCodeProcessAlive, openCodeSpoolFiles, readOpenCodeRuns } from './spool';
 import { createOpenCodeExportQueue, traceDelivery } from './uploader';
 
@@ -44,7 +44,9 @@ async function main() {
   const interval = Number(process.env.AGENT_INSIGHT_OPENCODE_POLL_MS) || 2000;
   const watch = process.env.AGENT_INSIGHT_OPENCODE_EXPORT_WATCH === '1';
   let stopping = false;
-  const stop = () => { stopping = true; };
+  let notified = false;
+  let wake: (() => void) | undefined;
+  const stop = () => { stopping = true; wake?.(); };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   let fingerprint = '';
@@ -54,8 +56,22 @@ async function main() {
   let lastActivity = Date.now();
   let retryAt = 0;
   let delay = 1000;
+  let watcher: ReturnType<typeof watchDirectory> | undefined;
+  if (watch) {
+    try {
+      watcher = watchDirectory(settings.directory, { persistent: false }, (_event, filename) => {
+        if (filename && filename !== openCodeUploadWakeFile) return;
+        notified = true;
+        wake?.();
+      });
+      watcher.on('error', () => watcher?.close());
+    } catch {
+      // Periodic scans also cover file systems without watch support.
+    }
+  }
   try {
     do {
+      notified = false;
       try {
         const files = openCodeSpoolFiles(settings.spool).sort();
         const timestamps = await Promise.all(files.map(async file => { const info = await stat(file); return [file, info.size, info.mtimeMs]; }));
@@ -69,8 +85,19 @@ async function main() {
           processes = state.processes;
           watching = state.watching;
           settleAt = state.settleAt;
+          const bySession = new Map<string, OpenCodeRun[]>();
+          const payloads = [];
           for (const run of state.runs) {
-            const payload = encodeOpenCodeRun(run);
+            if (!state.sessionTraces.has(run.sessionId)) {
+              payloads.push(encodeOpenCodeRun(run));
+              continue;
+            }
+            const turns = bySession.get(run.sessionId) ?? [];
+            turns.push(run);
+            bySession.set(run.sessionId, turns);
+          }
+          for (const turns of bySession.values()) payloads.push(encodeOpenCodeSession(turns));
+          for (const payload of payloads) {
             for (const resource of payload.resourceSpans) for (const scope of resource.scopeSpans) {
               for (let i = 0; i < scope.spans.length; i += 128) {
                 await queue.enqueue({ resourceSpans: [{ ...resource,
@@ -91,9 +118,18 @@ async function main() {
         fingerprint = '';
       }
       if (!watch || stopping || !watching && !retryAt && Date.now() - lastActivity >= 60_000) break;
-      await wait(Math.max(250, interval));
+      if (!notified) await new Promise<void>(resolve => {
+        const waitMs = Math.max(0, Math.min(Math.max(250, interval), settleAt - Date.now()));
+        const timer = setTimeout(() => wake?.(), waitMs);
+        wake = () => {
+          clearTimeout(timer);
+          wake = undefined;
+          resolve();
+        };
+      });
     } while (!stopping);
   } finally {
+    watcher?.close();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     await release();

@@ -33,6 +33,12 @@ export interface WorkbenchTask {
   readonly updatedAt: string;
 }
 
+export interface WorkbenchStaticScores {
+  readonly scores?: Record<string, number>;
+  readonly comments?: Record<string, string>;
+  readonly maximum?: 5 | 100;
+}
+
 export interface WorkbenchStaticOverview {
   readonly skillName: string;
   readonly version: number;
@@ -43,7 +49,10 @@ export interface WorkbenchStaticOverview {
     status: string;
     ranAt: string;
     durationMs: number | null;
-    scores: { scores?: Record<string, number>; comments?: Record<string, string> };
+    errorCode?: string;
+    errorMessage?: string;
+    errorId?: string;
+    scores: WorkbenchStaticScores;
     issues: readonly WorkbenchStaticIssue[];
   };
 }
@@ -137,6 +146,8 @@ export interface WorkbenchExperimentCatalog {
     key: string;
     version: string;
     platform: string;
+    hostname?: string;
+    agent?: string;
     supportsSkillSnapshot: boolean;
     supportsTriggerRouting: boolean;
     models: readonly string[];

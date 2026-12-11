@@ -20,7 +20,7 @@ import os from "node:os"
 import crypto from "node:crypto"
 import { spawn, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
-import { openCodeExportSettings } from "./export-settings"
+import { openCodeExportSettings, openCodeUploadWakeFile } from "./export-settings"
 import { readOpenCodeSkillEvidence } from "./skill-evidence"
 
 export async function loadInferenceProxy(insightDir: string) {
@@ -657,6 +657,8 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
         return
       }
       const now = Date.now()
+      try { fs.writeFileSync(path.join(exportSettings.directory, openCodeUploadWakeFile), String(now), { mode: 0o600 }) }
+      catch {}
       const prev = lastUploadKickBySession.get(sessionID || "") || 0
       const sinceLast = prev > 0 ? now - prev : -1
       if (!force && sinceLast >= 0 && sinceLast < uploaderCooldownMs) {
@@ -802,7 +804,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
   writer.enqueue({
     t: nowIso(),
     kind: "plugin.start",
-    payload: { outFile, cwd: process.cwd(), pid: process.pid, node: process.version, platform: process.platform, arch: process.arch },
+    payload: { outFile, cwd: process.cwd(), pid: process.pid, node: process.version, platform: process.platform, arch: process.arch, sessionTrace: true },
   })
 
   const recordSession = (sessionID: any): void => {
@@ -1083,8 +1085,8 @@ export function createOpenCodeV2Adapter(context: any, record: (value: any) => vo
       if (fingerprints.get(key) === fingerprint) continue
       fingerprints.set(key, fingerprint)
       if (fingerprints.size > 4096) fingerprints.delete(fingerprints.keys().next().value!)
-      await message(sessionID, { ...value, role: value.type, agent: value.agent, modelID: value.model?.id, providerID: value.model?.providerID })
       if (value.type === 'user') await part(sessionID, value.id, { id: `${value.id}:text`, type: 'text', text: value.text || '', time: value.time })
+      await message(sessionID, { ...value, role: value.type, agent: value.agent, modelID: value.model?.id, providerID: value.model?.providerID })
       const ordinals: Record<string, number> = {}
       for (const content of value.content || []) {
         const i = ordinals[content.type] || 0
