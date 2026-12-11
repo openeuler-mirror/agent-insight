@@ -32,7 +32,7 @@ export interface WorkbenchStaticEvaluation {
     errorMessage?: string;
     errorCode?: string;
     errorId?: string;
-    scores: { scores?: Record<string, number>; comments?: Record<string, string> };
+    scores: { scores?: Record<string, number>; comments?: Record<string, string>; maximum?: 5 | 100 };
     issues: {
       id: string;
       severity: string;
@@ -87,6 +87,8 @@ export interface WorkbenchExperimentCatalog {
     key: string;
     version: string;
     platform: string;
+    hostname?: string;
+    agent?: string;
     supportsSkillSnapshot: boolean;
     supportsTriggerRouting: boolean;
     models: string[];

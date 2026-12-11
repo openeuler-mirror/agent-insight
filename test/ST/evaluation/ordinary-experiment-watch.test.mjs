@@ -145,7 +145,6 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
       OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '2000', OBS_LOG_DIRECTORY: '',
       PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ORIGIN: accountOrigin,
       PLATFORM_LOCAL_ACCOUNT_ADMIN: administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
-      PLATFORM_MODEL_ALLOWED_ORIGINS: judge.origin,
     };
     execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], {
       cwd: root, env, timeout: 30_000,

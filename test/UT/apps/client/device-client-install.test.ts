@@ -617,6 +617,7 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
       assert.deepEqual(frame.capabilities, [
         { type: 'evaluation.execute', version: '1' },
         ...(sandbox === 'available' ? [{ type: 'coding-demo.run', version: '1' }] : []),
+        { type: 'evaluation.execute', version: '3' },
         { type: 'evaluation.execute', version: '2' },
         { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
       ]);

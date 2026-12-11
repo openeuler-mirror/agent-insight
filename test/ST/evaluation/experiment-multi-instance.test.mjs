@@ -371,7 +371,6 @@ test('experiment execution and scores are reproducible across two platform insta
   await new Promise(resolve => trajectoryProvider.listen(0, '127.0.0.1', resolve));
   t.after(() => { trajectoryProvider.closeAllConnections(); return new Promise(resolve => trajectoryProvider.close(resolve)); });
   const trajectoryProviderOrigin = 'http://127.0.0.1:' + trajectoryProvider.address().port;
-  env.PLATFORM_MODEL_ALLOWED_ORIGINS = trajectoryProviderOrigin;
   env.EVALUATION_TRAJECTORY_MOCK = '0';
   env.EVALUATION_EXPERIMENT_TRAJECTORY_MOCK = '0';
 

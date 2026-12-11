@@ -142,7 +142,7 @@ test('local accounts and evaluation configuration persist across platform instan
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, OBS_TOKEN: operatorToken, OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '1000',
     OBS_ARTIFACT_DIRECTORY: artifactDirectory, PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ORIGIN: testOrigin,
-    PLATFORM_MODEL_ALLOWED_ORIGINS: modelOrigin, PLATFORM_LOCAL_ACCOUNT_ADMIN: settings.administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: settings.password,
+    PLATFORM_LOCAL_ACCOUNT_ADMIN: settings.administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: settings.password,
   });
   execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'],
     { cwd: root, env, timeout: 30_000 });

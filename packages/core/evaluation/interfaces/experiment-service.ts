@@ -1,3 +1,4 @@
+import type { DeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
 import type { ExperimentTraceAgent } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
@@ -46,6 +47,7 @@ export interface ExperimentDeviceTarget {
   readonly hostname?: string | null;
   readonly models: readonly { readonly id: string; readonly label: string }[];
   readonly supportsGenericTrace: boolean;
+  readonly supportsSkillSnapshot?: boolean;
   readonly supportsFaultInjection: boolean;
 }
 
@@ -122,6 +124,7 @@ export interface ExperimentExecutor {
     readonly prompt: string;
     readonly timeoutMs: number;
     readonly deviceSelection?: ExperimentDeviceSelection;
+    readonly skillExecution?: DeviceSkillExecution;
   }): Promise<AgentRuntimeOutput>;
 }
 
@@ -154,6 +157,12 @@ export interface ExperimentBaselinePoint {
   readonly isCurrent: boolean;
 }
 
+export interface SkillExperimentComparison {
+  readonly versionA: number | null;
+  readonly versionB: number | null;
+  readonly casePairs: readonly { readonly caseA?: string; readonly caseB?: string }[];
+}
+
 export interface ExperimentReport {
   readonly experiment: Experiment;
   readonly job?: {
@@ -166,6 +175,7 @@ export interface ExperimentReport {
   };
   readonly results: readonly (CaseResult & { readonly humanScore?: number })[];
   readonly baselineTrend?: readonly ExperimentBaselinePoint[];
+  readonly skillComparison?: SkillExperimentComparison;
 }
 
 export interface ExperimentListQuery {
