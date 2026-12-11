@@ -76,6 +76,7 @@ test('dataset versions, retries and scope stay consistent across two platform in
   const database = engine === 'sqlite' ? undefined : compose('port', engine, engine === 'mariadb' ? '3306' : '5432').trim();
   const analytical = compose('port', 'clickhouse', '8123').trim();
   const token = randomUUID();
+  const maxDatasetBytes = 5 * 1024 ** 2;
   const env = {
     ...process.env,
     POSTGRESQL_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : '',
@@ -86,6 +87,7 @@ test('dataset versions, retries and scope stay consistent across two platform in
     OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
     PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
     EVALUATION_BENCHMARK_MOCK: '1',
+    EVALUATION_MAX_DATASET_BYTES: String(maxDatasetBytes),
     OBS_ARTIFACT_DIRECTORY: join(temporary, 'artifacts'),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000, stdio: 'inherit' });
@@ -149,7 +151,8 @@ test('dataset versions, retries and scope stay consistent across two platform in
   assert.equal((await request(a, route, { authorized: false }))[0], 401);
   const draftPath = route + '/draft';
   assert.deepEqual(await request(a, draftPath), [200, { draft: null }]);
-  const draftDocument = { ...updated, cases: [...doc.cases, { id: 'work', input: 'Draft case' }] };
+  const draftTrajectory = 't'.repeat(4 * 1024 ** 2);
+  const draftDocument = { ...updated, cases: [...doc.cases, { id: 'work', input: 'Draft case', trajectory: draftTrajectory }] };
   const savedDraft = await request(a, draftPath, { method: 'PUT', revision: '0', key: 'test-draft-1',
     body: { baseRevision: '2', content: draftDocument } });
   assert.equal(savedDraft[0], 200);
@@ -162,6 +165,7 @@ test('dataset versions, retries and scope stay consistent across two platform in
   assert.equal(publishedDraft[0], 200);
   assert.equal(publishedDraft[1].revision, '3');
   assert.equal(publishedDraft[1].cases[1].input, 'Draft case');
+  assert.equal(publishedDraft[1].cases[1].trajectory, draftTrajectory);
   assert.deepEqual(await request(a, draftPath), [200, { draft: null }]);
   assert.deepEqual(await request(a, draftPath + '/publish', { method: 'POST', revision: savedDraft[1].draft.revision, key: 'publish-draft' }), publishedDraft);
   assert.equal((await request(a, draftPath.replace('/projects/default/', '/projects/foreign/')))[0], 403);
@@ -182,6 +186,43 @@ test('dataset versions, retries and scope stay consistent across two platform in
   assert.deepEqual(await request(b, route + '?revision=1'), [200, created]);
   assert.deepEqual(await request(b, path, { method: 'POST', key: 'create', body: doc }), firstPair[0]);
   assert.equal((await request(b, route, { method: 'PATCH', key: 'after-delete', revision: '2', body: updated }))[0], 404);
+
+  const [importTraceStatus, importedTrace] = await request(a, '/v1/projects/default/observation/traces/imports', {
+    method: 'POST', body: { format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: 'backflow-root',
+      executions: [{ execution: { id: 'backflow-root', query: 'Order status?', timestamp: '2026-11-27T00:00:01Z' },
+        session: { interactions: [{ role: 'assistant', name: 'Answer', content: 'Shipped' }] } }],
+    },
+  });
+  assert.equal(importTraceStatus, 201);
+  const [previewStatus, preview] = await request(a, path + '/trace-drafts', {
+    method: 'POST', body: { traceId: importedTrace.rootExecutionId },
+  });
+  assert.equal(previewStatus, 200);
+  const trajectory = Array.from({ length: 21 }, (_, step) => ({ step, output: 'x'.repeat(110_000) }));
+  const fields = [{ key: 'trajectory', label: 'Trace', type: 'json' }];
+  const backflow = {
+    target: { mode: 'new', name: 'Large Trace', fields },
+    fieldMappings: [{ key: 'trajectory', source: 'trace' }],
+    cases: [{ source: preview.source, values: { trajectory } }],
+  };
+  const [backflowStatus, backflowResult] = await request(a, path + '/backflow', { method: 'POST', key: 'large-backflow', body: backflow });
+  assert.equal(backflowStatus, 200);
+  const largeRoute = path + '/' + backflowResult.datasetId;
+  const [largeDatasetStatus, largeDataset] = await request(b, largeRoute);
+  assert.equal(largeDatasetStatus, 200);
+  assert.ok(Buffer.byteLength(JSON.stringify(largeDataset)) > 4 * 1024 ** 2);
+  const [largeEditStatus, largeEdit] = await request(b, largeRoute, {
+    method: 'PATCH', key: 'edit-large', revision: backflowResult.revision,
+    body: { name: 'Updated large Trace', fields, cases: largeDataset.cases },
+  });
+  assert.equal(largeEditStatus, 200);
+  assert.equal(largeEdit.cases[0].trajectory, JSON.stringify(trajectory));
+  const [oversizeStatus, oversizeError] = await request(a, largeRoute, {
+    method: 'PATCH', key: 'edit-too-large', revision: '2',
+    body: { ...updated, cases: [{ input: ' oversized ', trajectory: 'x'.repeat(maxDatasetBytes) }] },
+  });
+  assert.equal(oversizeStatus, 413);
+  assert.equal(oversizeError.code, 'DATASET_PAYLOAD_TOO_LARGE');
 
   const ndjson = [
     { type: 'dataset', schemaVersion: 1, name: 'Conversation dataset' },

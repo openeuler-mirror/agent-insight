@@ -162,6 +162,7 @@ import { createErrorReporter, httpStatusForError } from '../../../../packages/co
 import { createLogger } from '../../../../packages/core/foundation/common/logging/runtime';
 import { createReadinessController } from '../controllers/readiness';
 import { createDatasetTransactions } from '../../../../packages/core/evaluation/adapters/dataset-transactions';
+import { defaultMaxDatasetBytes } from '../../../../packages/core/evaluation/validation/dataset-input';
 import { createBenchmarkMock } from '../../../../packages/core/evaluation/adapters/benchmark-mock';
 import { createBenchmarkEvaluatorDispatch } from '../../../../packages/core/evaluation/adapters/benchmark-evaluator-http';
 import { createTrajectoryRecords } from '../../../../packages/core/evaluation/adapters/trajectory-postgresql';
@@ -345,13 +346,16 @@ const builtinFaultModes = createBuiltinFaultModes();
 const faultModeController = createFaultModeController(builtinFaultModes, authorize);
 const baseDatasets = createDatasetService(createDatasetTransactions(runner, projectId), {
   async listFaultModes(context) {
+const maxDatasetBytes = positiveInt('EVALUATION_MAX_DATASET_BYTES', defaultMaxDatasetBytes, 1024, defaultMaxDatasetBytes);
     return (await (benchmark ? benchmark.faultModes(context) : builtinFaultModes.list(context))).items;
+  maxDocumentBytes: maxDatasetBytes,
   },
 });
 const nativeDatasetGeneration = createNativeDatasetGeneration({
   datasets: baseDatasets, listTraceDetails: service.listIndexedTraceDetails, records: createDatasetGenerationRecords(runner), reporter, leaseMs,
 });
 const datasetGeneration = process.env.EVALUATION_DATASET_GENERATION_MOCK === '1'
+  maxDatasetBytes,
   ? createDatasetGenerationMock({ datasets: baseDatasets, listTraces: service.listTraces, readTrace: service.getTraceDetail, reporter })
   : nativeDatasetGeneration;
 const datasets = datasetGeneration.datasets;
@@ -767,9 +771,10 @@ const evaluationJobs = createEvaluationJobs({
   },
 });
 const evaluationRequestsMockEnabled = process.env.EVALUATION_REQUESTS_MOCK === '1';
-const traceBackflow = createTraceBackflow(service.getTraceDetail, datasets, createTraceBackflowPostgresql(runner), indexedExecutionTrace);
+const traceBackflow = createTraceBackflow(service.getTraceDetail, datasets, createTraceBackflowPostgresql(runner), indexedExecutionTrace,
+  maxDatasetBytes);
 const evaluationRequests = evaluationRequestsMockEnabled
-  ? createEvaluationRequestMock({ readTrace: service.getTraceDetail, datasets, selectExecutionTrace: indexedExecutionTrace }) : {
+  ? createEvaluationRequestMock({ readTrace: service.getTraceDetail, datasets, selectExecutionTrace: indexedExecutionTrace, maxDatasetBytes }) : {
     ...evaluationJobs.service,
     ...traceBackflow,
     importScores: externalScores.importScores,
@@ -1124,7 +1129,7 @@ const evaluationController = createEvaluationController(datasets, {
   drafts: baseDatasets,
   authorize,
   evaluators,
-  maxBodyBytes: maxEvaluationBodyBytes,
+  maxDatasetBytes,
   benchmark,
   harborCatalog: harborImports,
 });

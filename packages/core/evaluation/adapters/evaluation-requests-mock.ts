@@ -31,6 +31,7 @@ interface Dependencies {
   readonly readTrace: (context: WorkspaceContext, id: string) => Promise<ObservationTraceDetail>;
   readonly datasets: DatasetService;
   readonly selectExecutionTrace?: SelectBackflowExecutionTrace;
+  readonly maxDatasetBytes?: number;
   readonly now?: () => number;
 }
 
@@ -44,7 +45,7 @@ function resultPage<T>(items: readonly T[], page: EvaluationPageQuery) {
     ...(offset + page.limit < items.length && { nextCursor: String(offset + page.limit) }) };
 }
 
-export function createEvaluationRequestMock({ readTrace, datasets, selectExecutionTrace, now = Date.now }: Dependencies): EvaluationRequestService {
+export function createEvaluationRequestMock({ readTrace, datasets, selectExecutionTrace, maxDatasetBytes, now = Date.now }: Dependencies): EvaluationRequestService {
   const owners = new Map<string, Owner>();
   function owner(context: CallContext) {
     const key = JSON.stringify([context.projectId, context.principalId]);
@@ -84,7 +85,7 @@ export function createEvaluationRequestMock({ readTrace, datasets, selectExecuti
     return trace;
   }
 
-  const backflow = createTraceBackflow(readTrace, datasets, undefined, selectExecutionTrace);
+  const backflow = createTraceBackflow(readTrace, datasets, undefined, selectExecutionTrace, maxDatasetBytes);
 
   function readJob(context: CallContext, id: string) {
     const job = owner(context).jobs.get(id);

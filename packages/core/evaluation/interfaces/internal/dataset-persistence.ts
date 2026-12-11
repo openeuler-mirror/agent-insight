@@ -25,5 +25,6 @@ export interface DatasetPersistence {
 }
 
 export interface DatasetServiceOptions {
+  maxDocumentBytes?: number;
   listFaultModes?(context: WorkspaceContext): Promise<readonly BenchmarkFaultMode[] | undefined>;
 }

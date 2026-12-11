@@ -214,6 +214,16 @@
               }
             }
           },
+          "413": {
+            "description": "请求体超过 64 MiB，或写入后的评测集超过文档大小限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "422": {
             "description": "数据校验失败",
             "content": {
