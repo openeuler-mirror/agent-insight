@@ -613,7 +613,6 @@ const faultInjectionController = createFaultInjectionController(faultLifecycle, 
 const storedModelConfiguration = process.env.PLATFORM_MODEL_CONFIG_MOCK !== '1' ? createStoredModelConfiguration(runner, {
   canWritePrices: context => projectAdmin(context.principalId),
   encryptionKey: process.env.PLATFORM_SETTINGS_ENCRYPTION_KEY,
-  allowedOrigins: process.env.PLATFORM_MODEL_ALLOWED_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean),
 }) : undefined;
 const modelConfiguration = storedModelConfiguration ?? createModelConfigurationMock(context => projectAdmin(context.principalId));
 const taskModelProxy = storedModelConfiguration && createNativeTaskModelProxy({

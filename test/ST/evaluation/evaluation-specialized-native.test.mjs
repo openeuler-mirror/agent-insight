@@ -126,7 +126,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
     PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: dir,
-    PLATFORM_MODEL_ALLOWED_ORIGINS: origin, PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+    PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
   const [first, second] = await Promise.all([start(t, env), start(t, env)]);

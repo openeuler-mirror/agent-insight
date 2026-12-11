@@ -115,7 +115,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
     OBSERVATION_LANGFUSE_PUBLIC_KEY: project + '-collector',
     OBSERVATION_LANGFUSE_SECRET_KEY: randomUUID() + randomUUID(),
     OBSERVATION_OPENCODE_SKILL_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-opencode-sync-st-')),
-    PLATFORM_MODEL_ALLOWED_ORIGINS: providerOrigin, PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+    PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-observation-indexed-st-')),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });

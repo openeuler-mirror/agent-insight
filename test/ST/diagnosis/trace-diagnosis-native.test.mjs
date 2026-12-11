@@ -185,7 +185,7 @@ test('native Diagnosis runs against indexed Trace evidence and owns persisted jo
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
     PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: artifactDirectory,
-    PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'), PLATFORM_MODEL_ALLOWED_ORIGINS: providerOrigin,
+    PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   };
   const runtimeBinary = process.env.EXPERIMENT_TEST_OPENCODE_BINARY;
   if (runtimeBinary) {

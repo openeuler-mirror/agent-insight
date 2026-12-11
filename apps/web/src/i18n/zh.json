@@ -1508,7 +1508,6 @@
   "web.errors.workbenchRunOptions.workbenchEvaluatorAttempt": "评估超时应为 30～3600 秒，重试次数应为 0～3。",
   "web.errors.workbenchRunOptions.workbenchEvaluatorOption": "{{label}}的配置值无效。",
   "web.errors.workbenchRunOptions.workbenchRuntimeOptions": "运行参数必须是包含必填字段的 JSON 对象。",
-  "web.errors.platform.modelServiceNotConfigured": "平台尚未开放这个模型服务地址。",
   "web.errors.platform.modelServiceReplyInvalid": "配置的模型未返回有效响应。",
   "web.errors.platform.modelCredentialStorageUnavailable": "模型凭据存储暂不可用。",
   "web.errors.platform.installArtifactUnavailable": "当前发布版本未提供所选安装文件。",

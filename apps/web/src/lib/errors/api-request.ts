@@ -144,7 +144,6 @@ const serviceErrorLabels: Record<string, string> = {
   OPTIMIZATION_FLOW_STEPS_NOT_FOUND: 'web.errors.skillLibrary.workflowStepsNotFound',
   MODEL_COMPLETION_TIMEOUT: 'web.errors.platform.MODEL_COMPLETION_TIMEOUT',
   MODEL_COMPLETION_TRUNCATED: 'web.errors.platform.MODEL_COMPLETION_TRUNCATED',
-  MODEL_CONNECTION_ORIGIN_DENIED: 'web.errors.platform.modelServiceNotConfigured',
   MODEL_CONNECTION_FAILED: 'web.errors.platform.modelServiceReplyInvalid',
   MODEL_CREDENTIAL_STORAGE_UNAVAILABLE: 'web.errors.platform.modelCredentialStorageUnavailable',
   INSTALL_ARTIFACT_NOT_AVAILABLE: 'web.errors.platform.installArtifactUnavailable',

@@ -95,7 +95,7 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 ## 自定义模型服务
 
-自定义模型地址需在 `PLATFORM_MODEL_ALLOWED_ORIGINS` 中按来源（协议、主机、端口，不含路径）放行。保存密钥前配置稳定的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。修改部署配置后重启 API。
+在「模型注册」填写自定义服务的 HTTP 或 HTTPS 地址、协议和模型名称，连接测试通过后即可保存。服务地址需要能从 API 服务所在的网络访问。保存密钥或自定义请求头时，所有平台实例使用同一个稳定的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。
 
 模型请求沿用平台通用协议，不根据模型名称指定推理等级，也不按网关地址注入专用参数。可配置推理等级留待独立功能接入；当前不主动发送推理等级字段，是否思考取决于上游模型的默认行为。
 

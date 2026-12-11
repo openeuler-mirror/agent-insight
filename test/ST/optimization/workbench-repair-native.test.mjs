@@ -102,7 +102,6 @@ test('native workbench repairs a blocked Skill with a configured model and retes
     OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1',
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'native-workbench-st-')),
     PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
-    PLATFORM_MODEL_ALLOWED_ORIGINS: providerOrigin,
   });
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
   const [a, b] = await Promise.all([start(t, env), start(t, env)]);

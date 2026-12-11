@@ -19,7 +19,7 @@ test('model forwarding relays SSE incrementally and captures actual usage while 
       release = () => { controller.enqueue(Buffer.from(second)); controller.close(); };
     },
   });
-  const probe = createModelConnectionProbe(['https://supplier.test'], async (url, init) => {
+  const probe = createModelConnectionProbe(async (url, init) => {
     assert.equal(String(url), 'https://supplier.test/v1/chat/completions');
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer server-owned-key');
     assert.equal(JSON.parse(String(init?.body)).model, 'trusted-model');
@@ -48,7 +48,7 @@ test('Anthropic forwarding preserves system input, provider usage and configured
   const native = { ...config, protocol: 'anthropic' as const };
   let calls = 0;
   let captured;
-  const probe = createModelConnectionProbe(['https://supplier.test'], async (url, init) => {
+  const probe = createModelConnectionProbe(async (url, init) => {
     assert.equal(String(url), 'https://supplier.test/v1/messages');
     calls++;
     const headers = new Headers(init?.headers);
@@ -69,7 +69,7 @@ test('Anthropic forwarding preserves system input, provider usage and configured
 });
 
 test('model connection probes distinguish their deadline after headers from an invalid provider reply', async () => {
-  const stalled = createModelConnectionProbe(['https://supplier.test'], async (_url, init) => new Response(
+  const stalled = createModelConnectionProbe(async (_url, init) => new Response(
     new ReadableStream({
       start(controller) {
         init?.signal?.addEventListener('abort', () => {
@@ -83,7 +83,7 @@ test('model connection probes distinguish their deadline after headers from an i
       error => error instanceof ApplicationError && error.definition.code === 'MODEL_CONNECTION_TIMEOUT'),
     delay(50),
   ]);
-  const invalid = createModelConnectionProbe(['https://supplier.test'], async () => new Response(null, { status: 401 }));
+  const invalid = createModelConnectionProbe(async () => new Response(null, { status: 401 }));
   await assert.rejects(invalid.test(config), error => error instanceof ApplicationError && error.definition.code === 'MODEL_CONNECTION_FAILED');
 });
 
@@ -93,7 +93,7 @@ test('a model deadline survives garbage collection when the caller supplies a ca
     const { setTimeout: delay } = require('node:timers/promises');
     const { createModelConnectionProbe } = require('./packages/core/foundation/model-config/adapters/model-connection-probe.ts');
     let requestSignal;
-    const probe = createModelConnectionProbe(['https://fixture.test'], (_url, { signal }) => {
+    const probe = createModelConnectionProbe((_url, { signal }) => {
       requestSignal = signal;
       return new Promise((_resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
@@ -117,7 +117,7 @@ test('a model deadline survives garbage collection when the caller supplies a ca
 
 test('connection-test limits do not truncate business generation', async () => {
   const requests: Record<string, unknown>[] = [];
-  const probe = createModelConnectionProbe(['https://supplier.test'], async (_url, init) => {
+  const probe = createModelConnectionProbe(async (_url, init) => {
     await delay(15);
     assert.equal(init?.signal?.aborted, false);
     requests.push(JSON.parse(String(init?.body)));
@@ -135,19 +135,19 @@ test('connection-test limits do not truncate business generation', async () => {
 });
 
 test('generation errors distinguish upstream rejection from token truncation without exposing provider bodies', async () => {
-  const truncated = createModelConnectionProbe(['https://supplier.test'], async () => Response.json({
+  const truncated = createModelConnectionProbe(async () => Response.json({
     choices: [{ finish_reason: 'length', message: { content: 'partial' } }],
   }));
   await assert.rejects(truncated.complete(config, 'Generate.'), error =>
     error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED');
-  const denied = createModelConnectionProbe(['https://supplier.test'], async () => new Response('private upstream details', { status: 503 }));
+  const denied = createModelConnectionProbe(async () => new Response('private upstream details', { status: 503 }));
   await assert.rejects(denied.complete(config, 'Generate.'), error => error instanceof ApplicationError &&
     error.definition.code === 'MODEL_UPSTREAM_HTTP_ERROR' && /503/.test(error.message) && !error.message.includes('private'));
 });
 
 test('ordinary model calls do not infer reasoning or inject gateway fields, and explicit forwarded fields remain intact', async () => {
   const bodies: Record<string, unknown>[] = [];
-  const probe = createModelConnectionProbe(['https://supplier.test','https://direct.test'], async (_url, init) => {
+  const probe = createModelConnectionProbe(async (_url, init) => {
     bodies.push(JSON.parse(String(init?.body)));
     return Response.json({choices:[{finish_reason:'stop',message:{content:'{"ok":true}'}}]});
   });
@@ -165,7 +165,7 @@ test('ordinary model calls do not infer reasoning or inject gateway fields, and 
 
 test('native agent forwarding opts into bounded generation limits without changing public proxy defaults',async()=>{
  const requests:Record<string,unknown>[]=[];
- const probe=createModelConnectionProbe(['https://supplier.test'],async(_url,init)=>{
+ const probe=createModelConnectionProbe(async(_url,init)=>{
   requests.push(JSON.parse(String(init?.body)));
   return Response.json({choices:[{finish_reason:'stop',message:{content:'Done'}}]});
  });
@@ -177,7 +177,7 @@ test('native agent forwarding opts into bounded generation limits without changi
 });
 
 test('native streaming model deadlines retain the generation timeout code',async()=>{
- const probe=createModelConnectionProbe(['https://supplier.test'],async(_url,init)=>{
+ const probe=createModelConnectionProbe(async(_url,init)=>{
   return new Response(new ReadableStream<Uint8Array>({start(controller){
    init!.signal!.addEventListener('abort',()=>controller.error(init!.signal!.reason),{once:true});
   }}),{headers:{'content-type':'text/event-stream'}});

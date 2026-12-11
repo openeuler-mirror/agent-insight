@@ -1508,7 +1508,6 @@
   "web.errors.workbenchRunOptions.workbenchEvaluatorAttempt": "The evaluation timeout must be 30–3600 seconds and retry attempts must be 0–3.",
   "web.errors.workbenchRunOptions.workbenchEvaluatorOption": "The value for {{label}} is invalid.",
   "web.errors.workbenchRunOptions.workbenchRuntimeOptions": "Runtime parameters must be a JSON object with all required fields.",
-  "web.errors.platform.modelServiceNotConfigured": "This model service address is outside the configured origins.",
   "web.errors.platform.modelServiceReplyInvalid": "The configured model did not return a valid response.",
   "web.errors.platform.modelCredentialStorageUnavailable": "Model credential storage is unavailable.",
   "web.errors.platform.installArtifactUnavailable": "The requested distribution file is unavailable.",

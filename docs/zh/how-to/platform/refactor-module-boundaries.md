@@ -348,7 +348,7 @@ Goal Plus 专用观测页、安装选项和快照接口已下线。已有 Goal P
 
 在隔离数据库上运行 `npm run observation:migrate`。保持全部 Mock 开关关闭，用项目令牌登录。可验证引导进度、设备登记、用量、模型配置和旧版故障模式目录的真实读写。
 
-- 保存模型密钥或自定义请求头时，在所有平台实例上配置相同的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。值是 32 字节随机密钥的标准 Base64 编码。模型连接测试使用内置服务地址或 `PLATFORM_MODEL_ALLOWED_ORIGINS` 指定的逗号分隔地址来源。
+- 保存模型密钥或自定义请求头时，在所有平台实例上配置相同的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。值是 32 字节随机密钥的标准 Base64 编码。模型连接测试使用注册时填写的 HTTP 或 HTTPS 地址。内置服务可使用默认地址。
 - 联合安装按所选框架组合。发布时运行 `node deploy/collectors/build-client-install.mjs <产物目录>`，在同一清单中登记安装脚本、采集器和插件包。构建完成后将平台指向新产物目录。构建需要仓库的 Node.js 依赖及 Python 3。Claude Code 使用原生 OTLP Logs 配置，Dify 在 Compose 部署目录运行脚本。安装页按实际分发文件显示可用系统，客户端自动使用 `default`。
 - 客户端下载从 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 读取实际发布文件。目录中的 `manifest.json` 版本为 1。`installers` 登记 `variant`、`platform`、`frameworks`、`path`，`assets` 登记 `key`、可选 `file` 和 `path`。路径相对发布目录。缺失产物返回明确的错误码。
 - 文档接口接收 UTF-8。使用 `PLATFORM_PDFTOTEXT_BINARY` 指定已安装的 PDF 文本提取程序绝对路径后，也可解析含文本的 PDF。
@@ -510,7 +510,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 ### Skill 生成的部署与验收
 
-关闭 `OPTIMIZATION_WORKSPACE_MOCK` 后，Skill 生成会话、设置、对话和文件跨实例保存。每次生成使用当前用户所选模型或生效的个人模型。没有个人模型时使用服务端配置的 OpenCode。个人模型使用模型配置的加密凭据和允许的请求来源。通用和运维场景使用不同生成要求。可在生成指令里指定脚本或参考文件。生成完成后，`SKILL.md` 及本轮新增或更新的文件一起保存到工作区，可编辑、随 Skill 一起下载或发布。模型要求原样复制已上传的文件时，工作区保留原始字节。模型仅返回 Markdown 时，仍可更新 `SKILL.md`。在文件编辑区选中文字并点击「引用选中行」，即可把文件路径、行号和原文摘录加入下一条消息。支持 UTF-8 文本附件，提交给模型的附件摘录总长有上限。多实例部署应使用同一个共享产物存储读取附件。
+关闭 `OPTIMIZATION_WORKSPACE_MOCK` 后，Skill 生成会话、设置、对话和文件跨实例保存。每次生成使用当前用户所选模型或生效的个人模型。没有个人模型时使用服务端配置的 OpenCode。个人模型使用注册时填写的服务地址和加密保存的凭据。通用和运维场景使用不同生成要求。可在生成指令里指定脚本或参考文件。生成完成后，`SKILL.md` 及本轮新增或更新的文件一起保存到工作区，可编辑、随 Skill 一起下载或发布。模型要求原样复制已上传的文件时，工作区保留原始字节。模型仅返回 Markdown 时，仍可更新 `SKILL.md`。在文件编辑区选中文字并点击「引用选中行」，即可把文件路径、行号和原文摘录加入下一条消息。支持 UTF-8 文本附件，提交给模型的附件摘录总长有上限。多实例部署应使用同一个共享产物存储读取附件。
 
 在独立的「Skill 生成」页面，从顶栏「新建对话」或「历史对话」进入会话。历史菜单显示每次对话的最近更新时间，可以打开或删除指定对话。点击对话标题可改名。生成文件后自动打开预览，也可在顶栏关闭或重新打开。拖动分隔条可调整聊天区、文件列表和输入框的尺寸，设置保存在当前浏览器。
 
@@ -681,7 +681,7 @@ REST 位于 `/v1/projects/{projectId}/diagnosis/`：`POST runs` 持久化受理�
 
 E2 的诊断任务服务保存任务并固定 Observation 的 Span 快照；轨迹诊断扩展将快照转换为 Skill 输入，使用故障模式库、SOP 和 JavaScript 校验脚本。扩展通过注册表加载，并注入 Foundation `AgentRuntime`。运行时支持只读独立检索、取消、超时及有界工具调用。候选和排除理由逐阶段保存；最终报告仅在校验成功且任务发布后可读。任务与制品使用现有具名事务及 ArtifactStore，多个实例共享这些存储。执行方持有并续期租约，失效执行方不能发布结果。
 
-诊断脚本使用 API 进程的 Node.js 可执行文件，无需 Python 运行环境或解释器配置。内置诊断复用平台已有的 OpenCode v2 运行时：沿用 `EVALUATION_OPENCODE_BINARY`、`EVALUATION_OPENCODE_CONFIG`、`EVALUATION_OPENCODE_MODEL` 三项现有配置，不需要为诊断新增环境变量。模型请求由 OpenCode 按已有 provider 配置直接发送，不经过模型注册服务；诊断不要求 `PLATFORM_MODEL_ALLOWED_ORIGINS` 或 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。两者在其他公共模型注册功能中的原有用途不变。未配置运行时时服务仍可启动，提交需要模型的诊断会返回配置缺失错误。任务固定选定模型与 provider 的配置摘要，跨实例配置不一致会拒绝执行，需部署一致的运行时和配置。Skill 与平台契约放入系统指令，原生 researcher 子任务只获得明确授权的只读工具；查询与产物提交分开授权，最终报告仍须通过原有校验。工具 MCP 服务只使用回环临时令牌，不接收模型凭据；日志仅保留工具状态、token、结束原因等有界元数据。真实模型效果与耗时单独验收。
+诊断脚本使用 API 进程的 Node.js 可执行文件，无需 Python 运行环境或解释器配置。内置诊断复用平台已有的 OpenCode v2 运行时：沿用 `EVALUATION_OPENCODE_BINARY`、`EVALUATION_OPENCODE_CONFIG`、`EVALUATION_OPENCODE_MODEL` 三项现有配置，不需要为诊断新增环境变量。模型请求由 OpenCode 按已有 provider 配置直接发送，不经过模型注册服务；诊断不要求 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。模型注册仍使用该密钥保存凭据。未配置运行时时服务仍可启动，提交需要模型的诊断会返回配置缺失错误。任务固定选定模型与 provider 的配置摘要，跨实例配置不一致会拒绝执行，需部署一致的运行时和配置。Skill 与平台契约放入系统指令，原生 researcher 子任务只获得明确授权的只读工具；查询与产物提交分开授权，最终报告仍须通过原有校验。工具 MCP 服务只使用回环临时令牌，不接收模型凭据；日志仅保留工具状态、token、结束原因等有界元数据。真实模型效果与耗时单独验收。
 
 日志由平台 `Logger`/`ErrorReporter` 处理。生产默认 `warn`。排查时先按页面 `error_id` 找到唯一错误事件，再按 `request_id` 关联本次受理及执行记录，按 `job_id` 查任务。`OBS_LOG_LEVEL=info` 显示受理、领取、阶段保存和完成；`debug` 增加工具类型及次数；`warn` 记录工具拒绝、停止及租约异常；`error` 记录任务失败。固定事件配白名单元数据，原始轨迹、模型回答、工具参数与凭据不写日志。文件轮转与保留沿用 `OBS_LOG_DIRECTORY` 和平台 LoggingPolicy。
 

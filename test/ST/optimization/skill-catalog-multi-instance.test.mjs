@@ -87,6 +87,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-skills-st-')),
   };
   const providerRequests = [];
+  let providerOrigin;
   let enterpriseArchive;
   let heldComparison;
   let heldOptimization;
@@ -175,9 +176,9 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
       models: { test: { name: 'Fixture', limit: { context: 8192, output: 512 } } },
     } } }), { mode: 0o600 });
     env.PLATFORM_SETTINGS_ENCRYPTION_KEY = randomBytes(32).toString('base64');
-    env.PLATFORM_MODEL_ALLOWED_ORIGINS = 'http://127.0.0.1:' + provider.address().port;
-    env.ORG_SKILL_LIST_URL = env.PLATFORM_MODEL_ALLOWED_ORIGINS + '/enterprise/list';
-    env.ORG_SKILL_DOWNLOAD_URL = env.PLATFORM_MODEL_ALLOWED_ORIGINS + '/enterprise/download/{id}';
+    providerOrigin = 'http://127.0.0.1:' + provider.address().port;
+    env.ORG_SKILL_LIST_URL = providerOrigin + '/enterprise/list';
+    env.ORG_SKILL_DOWNLOAD_URL = providerOrigin + '/enterprise/download/{id}';
     env.ORG_SKILL_TOKEN = 'enterprise-fixture';
     env.PLATFORM_MODEL_CONFIG_MOCK = '0';
     env.EVALUATION_OPENCODE_BINARY = process.env.EXPERIMENT_TEST_OPENCODE_BINARY;
@@ -382,7 +383,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     const settingsReply = await fetch(a + '/v1/projects/default/platform/model-config', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ action: 'saveModel', config: { provider: 'custom', name: 'Saved Skill model', model: 'saved-model',
-        protocol: 'openai-compatible', baseUrl: env.PLATFORM_MODEL_ALLOWED_ORIGINS + '/v1', apiKey: 'fixture-direct-key', testTimeoutMs: 10000 } }),
+        protocol: 'openai-compatible', baseUrl: providerOrigin + '/v1', apiKey: 'fixture-direct-key', testTimeoutMs: 10000 } }),
     });
     assert.equal(settingsReply.status, 200, await settingsReply.clone().text());
     const modelConfigId = (await settingsReply.json()).configs[0].id;
