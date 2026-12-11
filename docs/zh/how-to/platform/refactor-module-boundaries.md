@@ -257,7 +257,7 @@ Claude Code 的结构化补充事件使用 `eventName: agent_insight.claude.cont
 
 普通 Agent 支持多选，LangChain / LangGraph、LlamaIndex 和 AutoGen 各自单独选择。选中 Python 方案后，页面只展示该框架的安装或 OTLP 接入步骤，再点一次可收起。
 
-OpenCode 由本地采集器记录事件，上传程序将事件转换为 OTLP Trace。每轮一个 Trace，同一会话的各轮共享会话 ID。开始后先发开始事件和已结束的子 Span，结束后补发最终根 Span。子 Agent 挂在发起它的 `task` 调用下。工具详情显示 OpenCode 上报的调用状态。断网时批次保留在本地，上线后用同一个幂等键重发。
+OpenCode 采集器把同一会话的多轮对话上报到同一条 Trace。收到用户输入后会上报运行状态，模型和工具完成后补齐各自的 Span，最后更新本轮结果。链路耗时累计各轮实际执行时间，轮间等待下一次输入的时间保留在时间轴里。子 Agent 挂在发起它的 `task` 调用下。工具详情显示 OpenCode 上报的调用状态。断网时批次保留在本地，上线后用同一个幂等键重发。历史已上报的按轮 Trace 可继续查看。
 
 采集器使用安装时配置的平台地址。服务器 IP 可以通过 HTTP 接收 OTLP，也可以使用 HTTPS。覆盖安装 OpenCode 会更新采集插件和上传程序，并把使用同一插件标识的旧版 `Witty-Skill-Insight.ts` 备份到 OpenCode 配置目录下。使用 OpenCode v2 后台服务时，可在任务结束后执行 `opencode service restart` 重新加载采集器。
 

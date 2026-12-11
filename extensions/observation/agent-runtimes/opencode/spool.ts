@@ -26,18 +26,24 @@ export async function readOpenCodeRuns(files: readonly string[], now = Date.now(
   const signals = new Map<string, Signal[]>();
   const failures = new Map<string, number>();
   const activity = new Map<string, { time: number; pid?: number }>();
+  const sessionTraces = new Set<string>();
   for (const file of files) {
     let pid: number | undefined;
+    let sessionTrace = false;
     const stream = createReadStream(file, { encoding: 'utf8' });
     const lines = createInterface({ input: stream, crlfDelay: Infinity });
     for await (const line of lines) {
       let record;
       try { record = JSON.parse(line); } catch { continue; }
       if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
-      if (record.kind === 'plugin.start' && Number.isSafeInteger(record.payload?.pid) && record.payload.pid > 0) pid = record.payload.pid;
+      if (record.kind === 'plugin.start') {
+        if (Number.isSafeInteger(record.payload?.pid) && record.payload.pid > 0) pid = record.payload.pid;
+        sessionTrace = record.payload?.sessionTrace === true;
+      }
       const sid = record.sessionID;
       const at = timestamp(record.t);
       if (typeof sid === 'string' && Number.isSafeInteger(at)) {
+        if (sessionTrace) sessionTraces.add(sid);
         const previous = activity.get(sid);
         if (!previous || at >= previous.time) activity.set(sid, { time: at, pid });
         const kind = record.payload?.type;
@@ -94,5 +100,5 @@ export async function readOpenCodeRuns(files: readonly string[], now = Date.now(
         ...(endedAt !== undefined && now >= endedAt + 500 && { endedAt, status }) });
     }
   }
-  return { runs, watching, settleAt, processes: new Set([...activity.values()].map(value => value.pid).filter((pid): pid is number => pid !== undefined)) };
+  return { runs, sessionTraces, watching, settleAt, processes: new Set([...activity.values()].map(value => value.pid).filter((pid): pid is number => pid !== undefined)) };
 }
