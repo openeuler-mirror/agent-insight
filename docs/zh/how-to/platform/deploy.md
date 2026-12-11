@@ -89,7 +89,7 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。常驻客户端主机需要 Node.js 20.3 或以上版本。设备通过平台公开的 HTTP 或 HTTPS 地址注册，分别使用 `ws://` 或 `wss://` 连接。使用入口代理时，需要转发设备 WebSocket。
 
-外部系统（如 ucode）可以只传用户名下发安装命令：`GET /v1/platform/installers/standard?platform=linux&frameworks=opencode&username=<用户名>` 直接返回安装脚本，`auto` 安装器在终端里选择框架。用户名不存在时自动建号（无密码，仅用于上报），账号被禁用返回 403，管理员账号返回 409，非独立账号模式返回 503。[设计与安全边界](../../../../design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#客户端一键安装)该入口不校验调用方，知道用户名即可取得该账号的采集 Key，不要放在浏览器会预取或安全扫描的位置；新账号登录 Web 端前需管理员重置密码。
+用户名免登录安装默认关闭。仅在受控内网需要 ucode 等系统接入时，在平台的部署环境文件中设置 `PLATFORM_USERNAME_INSTALL_ENABLED=true`，保持 `PLATFORM_LOCAL_ACCOUNT=1` 并重启 API。启用后，能访问该入口的调用方可凭用户名获取个人采集 Key。详见[客户端安装与接入](client-install.md#3-用户名直连安装ucode)。
 
 ## 数据库依赖怎么交付
 

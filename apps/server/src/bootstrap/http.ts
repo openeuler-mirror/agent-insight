@@ -555,7 +555,8 @@ const installDownloadController = createClientInstallDownloadController(
   authorize, projectId,
   captureKeys && deviceInstallKeys && accountOrigin ? { keys: captureKeys, installKeys: deviceInstallKeys, origin: accountOrigin.origin,
     installers: createPersonalInstallers(installDistribution, accountOrigin.origin),
-    installation: localAccount ? createInstallationAccountService(localAccount.integration, captureKeys) : undefined,
+    installation: localAccount && process.env.PLATFORM_USERNAME_INSTALL_ENABLED === 'true'
+      ? createInstallationAccountService(localAccount.integration, captureKeys) : undefined,
   } : undefined,
   accountOrigin?.origin,
 );

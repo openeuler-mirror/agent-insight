@@ -5,7 +5,7 @@
 ## 1. 前提
 
 - 平台已启动：本分支 API 在 `4310`，Web 在 `4311`（Web 把 `/v1` 反代到 API）。
-- 独立账号模式已开启（`PLATFORM_LOCAL_ACCOUNT=1`），否则用户名直连安装返回 503。
+- 网页账号安装使用部署已配置的登录方式。用户名直连安装要求独立账号模式（`PLATFORM_LOCAL_ACCOUNT=1`），并需显式开启下文的部署开关。
 - 已配置客户端安装产物目录 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY`，目录里要有发布产物和 `manifest.json`。未配置时页面提示「平台尚未配置客户端发布产物」。
 
 ## 2. 网页登录安装
@@ -28,7 +28,7 @@
 
 ## 3. 用户名直连安装（ucode）
 
-不要求调用方登录，只传用户名，平台按用户名取账号并下发带采集 Key 的安装脚本。
+用户名直连安装默认关闭。仅在受控内网使用时，在平台部署目录的 `.env` 中设置 `PLATFORM_USERNAME_INSTALL_ENABLED=true`，然后重启 API。镜像安装使用 Compose 指定的环境文件。启用后，能访问该入口的调用方可凭用户名获取该账号的采集 Key。
 
 Linux / macOS：
 
@@ -70,7 +70,7 @@ Windows 下 `~` 对应 `%USERPROFILE%`。
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | 页面提示「平台尚未配置客户端发布产物」 | 未设置 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 或目录缺 `manifest.json` | 构建并挂载发布产物后重启 API |
-| 用户名直连返回 503 `INSTALL_ACCOUNT_UNAVAILABLE` | 非独立账号模式，或账号无法签发采集 Key | 确认 `PLATFORM_LOCAL_ACCOUNT=1` |
+| 用户名直连返回 503 `INSTALL_ACCOUNT_UNAVAILABLE` | 直连安装未开启、非独立账号模式，或账号无法签发采集 Key | 确认部署适合开启，再检查 `PLATFORM_USERNAME_INSTALL_ENABLED=true` 和 `PLATFORM_LOCAL_ACCOUNT=1` |
 | 用户名直连返回 409 `INSTALL_ACCOUNT_FORBIDDEN` | 用了管理员账号 | 换普通用户名 |
 | 用户名直连返回 403 `INSTALL_ACCOUNT_DISABLED` | 账号被禁用 | 先启用账号 |
 | 返回 400 `INSTALL_ACCOUNT_VARIANT_UNSUPPORTED` | 用了 `standard`/`auto` 之外的安装器 | 改用 `standard` 或 `auto` |

@@ -41,7 +41,7 @@
       "get": {
         "operationId": "downloadClientInstaller",
         "summary": "下载指定操作系统及框架的客户端安装脚本",
-        "description": "独立账号可使用个人上报 Key 下载组合安装器。固定安装 Key 可下载 standard 或 auto 采集器脚本，脚本内使用当前账号的个人上报 Key。无登录会话时可用查询参数 username 换取该账号的采集安装脚本。",
+        "description": "独立账号可使用个人上报 Key 下载组合安装器。固定安装 Key 可下载 standard 或 auto 采集器脚本，脚本内使用当前账号的个人上报 Key。独立账号模式可通过 PLATFORM_USERNAME_INSTALL_ENABLED=true 启用用户名免登录下载，默认关闭。",
         "security": [
           {
             "ProjectSession": []
@@ -115,7 +115,7 @@
               "minLength": 1,
               "maxLength": 128
             },
-            "description": "无登录会话时的免登录下载。仅 standard 和 auto 支持。用户名不存在时创建无密码账号并签发该账号的采集 Key。管理员账号返回 409，禁用账号返回 403，非独立账号模式返回 503。同时带 Bearer 时忽略此参数。"
+            "description": "用户名免登录下载。仅启用该功能的独立账号模式及 standard、auto 安装器支持。用户名不存在时创建无密码账号并签发该账号的采集 Key。管理员账号返回 409，禁用账号返回 403。携带 Bearer 时按其凭据处理。"
           }
         ],
         "responses": {
@@ -177,7 +177,7 @@
             }
           },
           "503": {
-            "description": "非独立账号模式或账号无法签发采集 Key（INSTALL_ACCOUNT_UNAVAILABLE）。",
+            "description": "用户名免登录安装未开启、未使用独立账号模式，或账号无法签发采集 Key（INSTALL_ACCOUNT_UNAVAILABLE）。",
             "content": {
               "application/json": {
                 "schema": {

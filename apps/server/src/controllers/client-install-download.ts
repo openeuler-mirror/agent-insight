@@ -50,7 +50,7 @@ export function createClientInstallDownloadController(
   const pattern = /^\/v1\/platform\/(installers|install-assets)\/([^/]+)$/;
   async function integrationInstaller(username: string, variant: string, parameters: URLSearchParams, requestId: string) {
     if (!personal?.installation) {
-      throw deviceManagementError('INSTALL_ACCOUNT_UNAVAILABLE', 'unavailable', 'Username installation needs standalone account mode.');
+      throw deviceManagementError('INSTALL_ACCOUNT_UNAVAILABLE', 'unavailable', 'Username installation is disabled or standalone account mode is unavailable.');
     }
     const selection = parseInstallerSelection(
       variant, singleDownloadParameter(parameters, 'platform'), singleDownloadParameter(parameters, 'frameworks'),
