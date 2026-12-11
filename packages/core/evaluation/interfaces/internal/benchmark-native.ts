@@ -15,6 +15,7 @@ export interface NativeBenchmarkConfig {
   artifacts: ArtifactStore;
   manifest?: BenchmarkManifest;
   importedManifests?: (context: WorkspaceContext, datasetId?: string) => Promise<readonly BenchmarkManifest[]>;
+  importedDatasetDescription?: (datasetId: string) => string | undefined;
   signingKey: string;
   devices: Pick<DeviceLifecycleService, 'listRegistered'>;
   dispatchEvaluation?: (task: BenchmarkEvaluationDispatch, signal?: AbortSignal) => Promise<void>;

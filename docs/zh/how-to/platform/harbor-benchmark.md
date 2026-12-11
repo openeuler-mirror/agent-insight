@@ -14,18 +14,17 @@ python3 extensions/evaluation/benchmarks/harbor/job.py manifest /path/tasks /pat
 
 已有 Harbor Job 部署先更新执行设备的常驻客户端，再更新平台打包服务。平台的 `EVALUATION_HARBOR_TASK_MAX_EXTRACTED_MIB` 默认是 64，支持 1 至 256 的整数。该值限制单题包解包后的大小，包含派发元数据。单题另有 10,000 个归档条目上限。整 Job 压缩包最多 1 GiB，解包后最多 4 GiB。旧的 `dispatch-bundle`、`prepare-answer`、`answer-bundle` 和 `receive-bundle` 已退役，实验入口统一使用 Harbor Job。
 
-## 自动导入题集
+## 自动导入评测集
 
-启用 Harbor 存储和 Benchmark 签名配置后，平台默认从 Hub 导入 SWE-bench Verified。手工 Benchmark 清单可以并存，若已占用同一题集 ID，则优先使用手工清单。通过 `EVALUATION_HARBOR_IMPORTS` 指定配置文件可以覆盖默认目录。配置的顶层是题集条目的列表，支持 JSON 和 `.yaml`、`.yml` 文件。每个条目使用一个稳定的 `id`，指定 `hub` 或 `source`。`autoImport: true` 随服务启动导入，`false` 在用户第一次从实验向导选中时导入。本地 `source` 的相对路径以配置文件所在目录为准，`~` 和 `~/…` 指向服务进程用户的主目录。单个条目格式有误时，服务报告其在清单中的序号并继续处理其余题集。若已发布题集因共享存储缺少快照变为不可用，恢复原版本的快照目录即可。
+启用评测集存储和 Benchmark 签名配置后，平台默认导入 SWE-bench Verified。如需配置其他评测集，将仓库中的 [五个评测集示例](../../../../deploy/config-examples/benchmark-datasets.example.yaml) 复制为部署目录下的 `config/benchmark-datasets.yaml`。源码和镜像启动脚本都会读取这份清单，启动和升级时保留用户文件。镜像启动脚本将部署目录下的 `config` 只读挂载给 API，容器读取 `/config/benchmark-datasets.yaml`。
+
+平台优先读取 `EVALUATION_HARBOR_IMPORTS` 显式指定的清单，然后查找部署目录的默认清单。两处均未配置时使用内置清单。源码启动时，显式相对路径以部署目录为准。镜像启动时，显式路径应指向容器内可读的文件。清单无法读取或解析时，启动失败并报告路径和原因。自定义清单覆盖内置清单，示例已包含 SWE-bench Verified。手工 Benchmark 清单可并存，同一题集 ID 由手工清单优先使用。
+
+配置的顶层是评测集条目列表，支持 JSON、`.yaml` 和 `.yml`。每个条目使用稳定的 `id`，指定 `hub` 或 `source`。`autoImport: true` 随服务启动导入，`false` 在用户第一次从实验向导选中时导入。可选的 `description` 最多 200 个字符，填写后在评测集卡片展示介绍，卡片显示前 120 个字符。修改介绍后重启 API 生效，已发布版本继续复用。单个条目格式有误时，服务报告其序号并继续处理其余条目。
+
+本地 `source` 的相对路径以清单文件所在目录为准，`~` 和 `~/…` 指向 API 进程用户的主目录。使用默认清单时，可将本地 Task 目录放在 `config` 下，以便两种部署读取同一个相对路径。配置其他位置时，镜像部署需提供对应挂载。若已发布题集因共享存储缺少快照变为不可用，恢复原版本的快照目录即可。
 
 容器部署内置 Harbor CLI。源码部署优先使用 `EVALUATION_HARBOR_CLI` 指定的程序或 PATH 上支持导出的 Harbor。缺失时使用 uv 或 Python 3.12 在 Harbor 存储目录准备并缓存平台 CLI。本地目录导入只需要平台 Python。
-
-```yaml
-- id: swe-bench-verified
-  name: SWE-bench Verified
-  hub: swe-bench/swe-bench-verified
-  autoImport: true
-```
 
 平台启动后在后台导入。实例共用导入租约、下次重试时间和发布清单。下载并校验成功后，题集出现在现有评测集列表。相同来源和 ID 在重启后复用已冻结的版本，旧版共享目录中已有的清单校验后也会登记入库。变更来源时配置新 ID。手工清单可以和自动导入条目同时使用，ID 需要独立。
 

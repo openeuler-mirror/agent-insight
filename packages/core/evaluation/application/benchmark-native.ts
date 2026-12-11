@@ -72,11 +72,11 @@ function keyValue(key: string) {
   return key;
 }
 
-function publicDataset(manifest: BenchmarkManifest): BenchmarkDataset {
+function publicDataset(manifest: BenchmarkManifest, description = ''): BenchmarkDataset {
   const uniform = manifest.uniformAgentTimeoutSeconds;
   return {
     id: manifest.id, revision: manifest.revision, digest: benchmarkFingerprint(manifest), datasetKind: 'benchmark',
-    name: manifest.name, readOnly: true, description: '', targetAgent: '', targetSkill: '', tags: [], fields: [],
+    name: manifest.name, readOnly: true, description, targetAgent: '', targetSkill: '', tags: [], fields: [],
     caseCount: manifest.cases.length, createdAt: manifest.createdAt, updatedAt: manifest.createdAt,
     benchmark: { adapterKey: manifest.adapterKey, evaluatorKey: manifest.evaluatorKey, displayName: manifest.name, status: 'ready',
       ...(manifest.adapterKey === 'harbor' && uniform && { uniformAgentTimeoutSeconds: uniform }),
@@ -199,7 +199,8 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
 
   function configuredDataset(manifest: BenchmarkManifest) {
     validateHarborManifest(manifest);
-    const dataset = publicDataset(manifest);
+    const description = manifest === config.manifest ? undefined : config.importedDatasetDescription?.(manifest.id);
+    const dataset = publicDataset(manifest, description);
     if (!(manifest.adapterKey === 'harbor' ? config.harbor : config.dispatchEvaluation)) dataset.benchmark.status = 'evaluator_unavailable';
     const evaluation = config.additionalEvaluation;
     if (manifest.adapterKey === 'harbor' && evaluation && (evaluation.custom ||

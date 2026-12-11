@@ -696,6 +696,7 @@ const nativeBenchmark = !benchmarkMockEnabled && (benchmarkManifest || harborImp
     manifest: benchmarkManifest,
     harborPreflight: true,
     importedManifests: harborImports?.list,
+    importedDatasetDescription: harborImports?.description,
     harbor: process.env.EVALUATION_HARBOR_STORE
       ? createHarborBenchmark(process.env.EVALUATION_HARBOR_STORE, artifacts, process.env.EVALUATION_HARBOR_PYTHON,
         positiveInt('EVALUATION_HARBOR_TASK_MAX_EXTRACTED_MIB', 64, 1, 256) * 1024 ** 2)

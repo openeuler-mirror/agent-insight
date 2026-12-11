@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createHarborBenchmark, readLegacyHarborSnapshots } from '../../../extensions/evaluation/benchmarks/harbor/index.ts';
 import { createHarborImports } from '../../../extensions/evaluation/benchmarks/harbor/import-catalog.ts';
@@ -68,6 +69,13 @@ test('SWE-bench Verified mirrors apply to old full snapshots when a Job selects 
   assert.equal(defaultImport.autoImport, true);
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: [defaultImport.id] }), []);
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: ['manual-dataset'] }).map(entry => entry.id), [defaultImport.id]);
+  const sample = createHarborImports({ ...imports,
+    configPath: fileURLToPath(new URL('../../../deploy/config-examples/benchmark-datasets.example.yaml', import.meta.url)),
+  });
+  assert.deepEqual(sample.map(entry => entry.id),
+    ['swe-bench-verified', 'terminal-bench', 'swe-bench-pro', 'livecodebench', 'aider-polyglot']);
+  assert(sample.every(entry => entry.autoImport && entry.description));
+  assert.equal(sample[0].digest, defaultImport.digest);
   const python = promisify(execFile);
   const { stdout } = await python('python3', ['-B', '-c', `
 import argparse, json, os, sys, tomllib
@@ -284,9 +292,16 @@ test('Harbor dataset manifests reject incomplete or inconsistent exports', async
   const files = { 'task.toml': '[task]\nname = "example/question"\n', 'instruction.md': 'question' };
   await mkdir(task, { recursive: true });
   for (const [path, text] of Object.entries(files)) await writeFile(join(task, path), text);
+  const unreadableConfig = join(directory, 'broken.yaml');
+  const readBroken = () => createHarborImports({ configPath: unreadableConfig, store, parseManifest: parseBenchmarkManifest });
+  assert.throws(readBroken, error => error.message.includes(unreadableConfig) && error.cause?.code === 'ENOENT');
+  await writeFile(unreadableConfig, '- id: [\n');
+  assert.throws(readBroken, error => error.message.includes(unreadableConfig) && error.cause?.name === 'YAMLParseError');
   await writeFile(configPath, JSON.stringify([
     { autoImport: false }, { id: 'fixture', hub: 'bad hub', autoImport: true },
     { id: 'fixture', source, autoImport: true }, { id: 'fixture', source, autoImport: false },
+    { id: 'invalid-description', source, description: false, autoImport: true },
+    { id: 'long-description', source, description: 'a'.repeat(201), autoImport: true },
     { id: 'manual', source: '~/datasets', autoImport: false },
   ]));
   const failures = [];
@@ -294,9 +309,11 @@ test('Harbor dataset manifests reject incomplete or inconsistent exports', async
   assert.equal(entry.id, 'fixture');
   assert.equal(manual.autoImport, false);
   assert.equal(manual.digest, sha256(JSON.stringify(['manual', ['source', join(homedir(), 'datasets')]])));
-  assert.equal(failures.length, 2);
+  assert.equal(failures.length, 4);
   assert.match(failures[0], /entry 2/);
   assert.match(failures[1], /entry 4/);
+  assert.match(failures[2], /entry 5.*description/);
+  assert.match(failures[3], /entry 6.*description/);
   for (const invalid of ['precision = -1', 'format = "unknown"', 'format = "boolean"\ntrueValue = 1\nfalseValue = 1']) {
     await writeFile(join(task, 'task.toml'), files['task.toml'] + '[metadata.insight.metrics.quality]\nlabel = "Quality"\n' + invalid);
     await assert.rejects(entry.load(new AbortController().signal), failure => /invalid metadata.insight.metrics/.test(failure.cause?.message));
@@ -381,7 +398,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
 `);
   const jsonCatalogPath = join(directory, 'imports.json');
   await writeFile(jsonCatalogPath, JSON.stringify([
-    { id: 'fixture', name: 'Harbor fixture', hub: 'example/fixture@v1', autoImport: true },
+    { id: 'fixture', name: 'Harbor fixture', description: '  评测终端调试能力。  ', hub: 'example/fixture@v1', autoImport: true },
     { id: 'local-fixture', source: 'tasks', autoImport: true },
     { id: 'on-demand', source: 'tasks', autoImport: false },
   ]));
@@ -571,7 +588,7 @@ for index, item in enumerate(config['tasks']):
   };
   const records = createBenchmarkRecords(database);
   let benchmarkAgents;
-  const benchmarkOptions = { records, artifacts, importedManifests: catalog.list,
+  const benchmarkOptions = { records, artifacts, importedManifests: catalog.list, importedDatasetDescription: catalog.description,
     harborExecutionLeaseMs: 1_000,
     signingKey: 'harbor-test-only-signing-key-32-bytes', harbor: createHarborBenchmark(store, artifacts), devices: {
       async listRegistered() { return [{ id: clientId, name: 'Harbor', hostname: null, status: 'online', platforms: [{ id: 'opencode', models: ['fixture/model'],
@@ -777,6 +794,14 @@ else process.exitCode = 1;
   })().catch(error => { if (!stop.signal.aborted) throw error; });
   workerDone.catch(() => undefined);
   const asset = await benchmark.dataset(context);
+  assert.equal(asset.description, '');
+  const restarted = createNativeBenchmark({
+    ...benchmarkOptions, importedManifests: reopened.list, importedDatasetDescription: reopened.description,
+  });
+  assert.deepEqual(await restarted.dataset(context, asset.revision, asset.id), { ...asset, description: '评测终端调试能力。' });
+  assert.equal((await restarted.listDatasets(context)).find(item => item.id === asset.id).description, '评测终端调试能力。');
+  assert.equal(await reopened.work(context), false);
+  assert.equal(await readFile(downloads, 'utf8'), 'fixture\n');
   assert.equal(asset.benchmark.supportsAdditionalEvaluators, true);
   assert.deepEqual(asset.cases.find(row => row.externalCaseId === 'example/fixture-a').values.harborAgentTimeouts, [{ seconds: 120 }]);
   const lists = config.url + '/v1/projects/default/evaluation/datasets';
