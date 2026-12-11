@@ -66,12 +66,28 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   const fixed = '---\nname: order-helper\ndescription: Summarize known order status and say when records are unavailable.\n---\n# Order Helper\nUse this Skill to report status. If a record is missing, report that status is unavailable.\n';
   let modelDraft = { summary: 'Add missing description', files: { 'SKILL.md': fixed } };
   const requests = [];
+  const staticRequests = [];
   const provider = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    requests.push({ url: req.url, authorization: req.headers.authorization, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const prompt = body.messages.at(-1).content;
+    const dimensions = /^Dimensions: ([a-z, ]+)$/m.exec(prompt)?.[1].split(', ');
+    let content = modelDraft;
+    if (dimensions) {
+      staticRequests.push(prompt);
+      const isFixed = JSON.parse(prompt.split('\n').at(-1)).skill === fixed;
+      content = { detailed_evaluation: dimensions.map(dimension => ({
+        dimension, score: dimension === 'purpose' && !isFixed ? 2 : 5, justification: 'Review the order status trigger.',
+        issues: dimension === 'purpose' && !isFixed ? [{ path: 'SKILL.md', severity: 'high',
+          summary: 'Missing concrete triggering criteria', evidence: 'The description does not specify the required order input.',
+          suggestedFix: 'Specify what the reader needs to identify an order.' }] : [],
+      })) };
+    } else {
+      requests.push({ url: req.url, authorization: req.headers.authorization, body });
+    }
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(modelDraft) } }] }));
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(content) } }] }));
   });
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
   t.after(() => { provider.closeAllConnections(); return new Promise(resolve => provider.close(resolve)); });
@@ -131,6 +147,10 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal(initial.overview.gate.state, 'blocked');
   const storedGate = await api(b, staticPath);
   assert.equal(storedGate.evaluation.id, initial.overview.evaluation.id);
+  assert.equal(storedGate.evaluation.scores.maximum, 5);
+  assert.equal(storedGate.evaluation.scores.scores.structure, 2);
+  const modelFinding = storedGate.evaluation.issues.find(issue => issue.source === 'model');
+  assert.equal(modelFinding?.dimension, 'purpose');
   assert.ok(storedGate.evaluation.issues.some(issue => issue.id.includes('frontmatter-missing-description')));
 
   const repair = { method: 'POST', key: 'repair-frozen-base', payload: {
@@ -161,11 +181,13 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal((await api(b, workspace + '/optimization')).optimization.id, accepted.optSessionId);
   const repaired = (await api(b, base + '/optimization/skill-opt/sessions/' + accepted.optSessionId)).session;
   assert.equal(repaired.iterations.at(-1).files['references/orders.md'], inputFiles['references/orders.md']);
+  assert.ok(!repaired.iterations.at(-1).resolvedIssueIds.includes(modelFinding.id));
   const candidatePath = allCandidates + '/' + candidate.id;
   const retested = await api(b, candidatePath + '/retest', 200, { method: 'POST', payload: {} });
   assert.equal(retested.passed, true);
   assert.ok(retested.sourceScore < retested.candidateScore);
   assert.equal(retested.candidateScore, 100);
+  assert.equal(staticRequests.length, 18);
   assert.equal((await api(a, list)).records[0].status, 'retest_passed');
   const publish = { method: 'POST', payload: { confirmed: true, verificationMode: 'external', activate: false } };
   const [saved, same] = await Promise.all([api(a, candidatePath + '/publish', 200, publish), api(b, candidatePath + '/publish', 200, publish)]);

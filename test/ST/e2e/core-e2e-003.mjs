@@ -333,11 +333,34 @@ export async function scenario003(ctx) {
   const baselineFiles = generated.files;
   const baselineVersion = await stage('static-assessment-and-baseline', async () => {
     const staticPath = evaluation + '/skill-workbench/skills/' + name + '/versions/';
-    const assessed = await request(staticPath + '0/evaluations',
-      post({ formalAsset: false, sessionId: generated.id }, 200, 'draft-assessment-' + id));
+    let reviewedScript = false;
+    ctx.setModelHandler(body => {
+      const prompt = body.messages.at(-1).content;
+      const dimensions = /^Dimensions: ([a-z, ]+)$/m.exec(prompt)?.[1].split(', ');
+      assert.ok(dimensions?.length);
+      if (dimensions.includes('robustness')) {
+        const bundle = JSON.parse(prompt.split('\n').at(-1));
+        assert.ok(bundle.files.some(file => file.path === scriptPath && file.content === script));
+        reviewedScript = true;
+      }
+      return { content: JSON.stringify({ detailed_evaluation: dimensions.map(dimension => ({
+        dimension, score: 5, justification: 'The Skill documents a reproducible offline procedure.', issues: [],
+      })) }) };
+    });
+    await page.getByRole('navigation', { name: /工作台视图|Workbench view/i })
+      .getByRole('button', { name: /^Skill (评估|evaluation)$/i }).click();
+    const assessment = expectResponse(page, '/versions/0/evaluations');
+    await page.getByRole('button', { name: /^(开始评估|Start evaluation)$/i }).click();
+    const response = await assessment;
+    assert.ok(response.ok(), await response.text());
+    const assessed = await response.json();
     assert.ok(assessed.overview.evaluation.id);
     assert.equal(assessed.overview.evaluation.status, 'completed');
     assert.equal(assessed.overview.gate.state, 'passed', JSON.stringify(assessed.overview.evaluation.issues));
+    const scoreCards = page.locator('[data-static-score-dimension]');
+    await scoreCards.nth(5).waitFor();
+    assert.equal(await scoreCards.count(), 6);
+    assert.match(await scoreCards.first().textContent(), /\/ 5/);
     const published = await request(workbench + '/' + generated.id + '/publish', post({ confirmed: true }, 200));
     const version = published.skill?.version ?? published.version?.version ?? published.version;
     assert.equal(version, 1);
@@ -345,6 +368,8 @@ export async function scenario003(ctx) {
       post({ formalAsset: true }, 200, 'baseline-assessment-' + id));
     assert.ok(formal.overview.evaluation.id);
     assert.equal(formal.overview.gate.state, 'passed', JSON.stringify(formal.overview.evaluation.issues));
+    assert.deepEqual(formal.overview.evaluation.scores.scores, assessed.overview.evaluation.scores.scores);
+    assert.ok(reviewedScript);
     await ctx.evidence('static-assessment', { draftId: assessed.overview.evaluation.id, baselineId: formal.overview.evaluation.id });
     const read = await request(optimization + '/skills/' + name + '/versions/' + version + '?includeFiles=true');
     assert.deepEqual(read.fileContents, baselineFiles);

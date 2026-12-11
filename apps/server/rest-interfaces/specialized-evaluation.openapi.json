@@ -21,7 +21,7 @@
         "x-native-scope": "读取当前调用者的持久化结构和安全检查结果。",
         "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
         "summary": "查询指定 Skill 版本的静态评测摘要",
-        "description": "返回当前可见的最新记录及最近五条评测历史。未评测时 latest 为 null。",
+        "description": "返回所选正式版本的最新记录和近期评估历史。未评估时 latest 为 null。",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
@@ -85,7 +85,7 @@
         "x-native-scope": "执行正式 Skill 版本的实际结构和安全检查，幂等保存记录。",
         "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
         "summary": "执行指定 Skill 版本的静态评测",
-        "description": "使用项目当前配置完成规则和模型评估，返回评测编号。重复的幂等键返回同一评测结果。",
+        "description": "执行规则检查，使用账号当前启用的模型完成六维评估并保存结果。未启用模型时保存规则结果，模型评估失败时保存失败状态。重复的幂等键返回原评估编号。",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
@@ -1539,6 +1539,11 @@
             "type": "object",
             "nullable": true,
             "properties": {
+              "maximum": {
+                "type": "integer",
+                "enum": [5, 100],
+                "description": "六维模型评估为 5，仅规则检查为 100。"
+              },
               "scores": {
                 "type": "object",
                 "additionalProperties": {
@@ -1620,6 +1625,11 @@
                 "type": "object",
                 "nullable": true,
                 "properties": {
+                  "maximum": {
+                    "type": "integer",
+                    "enum": [5, 100],
+                    "description": "六维模型评估为 5，仅规则检查为 100。"
+                  },
                   "scores": {
                     "type": "object",
                     "additionalProperties": {

@@ -1,3 +1,4 @@
+import { parseDocument } from 'yaml';
 import type { SkillFiles } from '../../optimization/interfaces/skill-optimization-service';
 import type { WorkbenchStaticIssue } from '../interfaces/workbench-evaluation-service';
 import type { NativeStaticIssue } from '../interfaces/internal/workbench-static-check';
@@ -16,10 +17,10 @@ interface SecurityRule {
 const securityRules: readonly SecurityRule[] = [
   { id: 'literal-credential', issue: 'The file contains a hard-coded credential.',
     fix: 'Read the credential from secure configuration and report when it is missing.', severity: 'high',
-    pattern: /\b(?:api[_-]?key|access[_-]?token|secret[_-]?key|password|auth[_-]?token)\s*[=:]\s*["']([\w-]{16,})["']/giu, credentialGroup: 1 },
+    pattern: /\b(?:api[_-]?key|access[_-]?token|secret[_-]?key|password|auth[_-]?token|bearer)\s*[=:]\s*["']([\w-]{16,})["']/giu, credentialGroup: 1 },
   { id: 'known-credential', issue: 'The file contains a value matching a known credential format.',
     fix: 'Load the value through environment or secret configuration.', severity: 'high',
-    pattern: /\b((?:AKIA[A-Z0-9]{16})|(?:gh[ps]_[A-Za-z0-9]{36,})|(?:sk-[A-Za-z0-9_-]{20,})|(?:xox[bpoa]-[A-Za-z0-9-]{10,}))\b/gu,
+    pattern: /\b((?:AKIA[A-Z0-9]{16})|(?:gh[ps]_[A-Za-z0-9]{36,})|(?:sk-[A-Za-z0-9_-]{20,})|(?:xox[bpoa]-[A-Za-z0-9-]{10,})|(?:snyk_[A-Za-z0-9_]{20,}))\b/gu,
     credentialGroup: 1 },
   { id: 'runtime-download', issue: 'The file combines a remote download with direct execution.',
     fix: 'Use a pinned trusted dependency and separate download, verification, and execution.', severity: 'high',
@@ -31,6 +32,16 @@ const securityRules: readonly SecurityRule[] = [
     fix: 'Pin and verify this material before treating it as a dependency.', severity: 'medium',
     pattern: /https?:\/\/(?:pastebin\.com\/raw|gist\.githubusercontent\.com)\/[^\s"'<>]{1,1024}/giu },
 ];
+
+export function redactStaticCredentials(text: string) {
+  for (const { pattern, credentialGroup } of securityRules) {
+    if (credentialGroup) {
+      text = text.replace(pattern, (hit: string, ...groups: unknown[]) =>
+        hit.replace(String(groups[credentialGroup - 1]), '[REDACTED_CREDENTIAL]'));
+    }
+  }
+  return text;
+}
 
 function frontmatterField(lines: readonly string[], field: string) {
   const matches = lines.map((line, index) => ({ value: new RegExp('^' + field + ':[ \\t]*(.*)$').exec(line)?.[1], index }))
@@ -72,6 +83,10 @@ export function scanWorkbenchStatic(files: SkillFiles) {
       'Close the metadata block before the instructions.', 1);
   }
   const metadata = end > 0 ? lines.slice(1, end) : [];
+  if (metadata.length && parseDocument(metadata.join('\n'), { uniqueKeys: false }).errors.length) {
+    add('frontmatter-invalid-yaml', 'structure', 'high', path, 'The Skill metadata contains invalid YAML.',
+      'Correct the syntax of the metadata block.', 1);
+  }
   const declaredName = frontmatterField(metadata, 'name').value;
   for (const field of ['name', 'description'] as const) {
     const result = frontmatterField(metadata, field);
@@ -81,16 +96,26 @@ export function scanWorkbenchStatic(files: SkillFiles) {
     } else if (!result.value) {
       add('frontmatter-missing-' + field, 'structure', 'high', path, 'Missing Skill ' + field + ' metadata.',
         'Add a non-empty ' + field + ' to the Skill metadata block.', 1);
-    } else if (field === 'name' && (result.value.length > 64 || !/^[a-z0-9-]+$/.test(result.value))) {
-      add('frontmatter-name-format', 'structure', 'medium', path, 'The Skill name is not a short lower-case slug.',
-        'Use letters, digits and hyphens in a name up to 64 characters.');
+    } else if (field === 'name') {
+      if (result.value.length > 64) {
+        add('frontmatter-name-length', 'structure', 'medium', path, 'The Skill name exceeds 64 characters.',
+          'Shorten the name to 64 characters or fewer.');
+      }
+      if (!/^[a-z0-9-]+$/.test(result.value)) {
+        add('frontmatter-name-format', 'structure', 'low', path, 'The Skill name is not a lower-case slug.',
+          'Use lower-case letters, digits and hyphens.');
+      }
     } else if (field === 'description' && result.value.length > 1024) {
       add('frontmatter-description-length', 'structure', 'medium', path, 'The Skill description exceeds 1024 characters.',
         'Keep triggering conditions in the description and put detailed material in the instructions.');
     }
   }
-  if (content.length > 5000 || lines.length > 500) {
-    add('instruction-size', 'structure', 'low', path, 'SKILL.md exceeds the suggested instruction size.',
+  if (content.length > 5000) {
+    add('instruction-size', 'structure', 'low', path, 'SKILL.md exceeds the suggested limit of 5000 characters.',
+      'Move detailed examples into a reference file.');
+  }
+  if (lines.length > 500) {
+    add('instruction-lines', 'structure', 'low', path, 'SKILL.md exceeds the suggested limit of 500 lines.',
       'Move detailed examples into a reference file.');
   }
   const redacted = new Map<string, string>();
@@ -104,12 +129,9 @@ export function scanWorkbenchStatic(files: SkillFiles) {
         add(rule.id, 'security', rule.severity, filename, rule.issue, rule.fix, line);
         if (first.size >= 20) break;
       }
-      if (rule.credentialGroup && first.size) {
-        const previous = redacted.get(filename) ?? text;
-        redacted.set(filename, previous.replace(rule.pattern, (hit: string, ...groups: unknown[]) =>
-          hit.replace(String(groups[rule.credentialGroup! - 1]), '[REDACTED_CREDENTIAL]')));
-      }
     }
+    const safe = redactStaticCredentials(text);
+    if (safe !== text) redacted.set(filename, safe);
   }
   const penalty: Record<Severity, number> = { high: 25, medium: 10, low: 5 };
   function dimensionScore(dimension: Dimension) {

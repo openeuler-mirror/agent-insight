@@ -10,6 +10,7 @@ export interface StaticRecord {
   asset: WorkbenchAsset;
   createdAt: string;
   contentHash: string;
+  modelRevision?: string;
   overview: WorkbenchStaticOverview;
   issues: NativeStaticIssue[];
 }
@@ -26,6 +27,7 @@ export interface RepairRecord {
   updatedAt: string;
   issues: NativeStaticIssue[];
   sourceScores: { structure: number; security: number };
+  sourceModel?: { revision: string; scores: Record<string, number> };
   baselineFiles: SkillFiles;
   candidate?: { files: SkillFiles; summary: string; resolvedIssueIds: string[] };
   retest?: WorkbenchRepairRetest;
@@ -45,6 +47,8 @@ export interface WorkbenchQualityQuery {
 export interface WorkbenchQualityRecords {
   get(context: WorkspaceContext, id: string): Promise<WorkbenchQualityEntry>;
   list(context: WorkspaceContext, query: WorkbenchQualityQuery): Promise<WorkbenchQualityEntry[]>;
+  findOperation(context: WorkspaceContext, kind: WorkbenchQualityEntry['kind'], key: string, digest: string):
+    Promise<WorkbenchQualityEntry | undefined>;
   save(context: WorkspaceContext, entry: WorkbenchQualityEntry, key: string, digest: string):
     Promise<{ record: WorkbenchQualityEntry; reused: boolean }>;
   change(context: WorkspaceContext, id: string, transform: (prior: RepairRecord) => RepairRecord): Promise<RepairRecord>;

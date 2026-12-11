@@ -101,6 +101,8 @@ const serviceErrorLabels: Record<string, string> = {
   FAULT_STATE_CONFLICT: 'web.errors.migration.FAULT_STATE_CONFLICT',
   FAULT_WORKER_RUN_FAILED: 'web.errors.migration.FAULT_WORKER_RUN_FAILED',
   SKILL_EVALUATION_MODEL_REQUIRED: 'web.errors.migration.SKILL_EVALUATION_MODEL_REQUIRED',
+  WORKBENCH_STATIC_MODEL_INCOMPLETE: 'evaluation.skillStatic.modelIncomplete',
+  WORKBENCH_STATIC_MODEL_FAILED: 'evaluation.skillStatic.modelFailed',
   SKILL_EVALUATION_MODEL_OUTPUT_INVALID: 'web.errors.migration.SKILL_EVALUATION_MODEL_OUTPUT_INVALID',
   SKILL_EVALUATION_INPUT_TOO_LARGE: 'web.errors.migration.SKILL_EVALUATION_INPUT_TOO_LARGE',
   SKILL_EVALUATION_NOT_FOUND: 'web.errors.migration.SKILL_EVALUATION_NOT_FOUND',

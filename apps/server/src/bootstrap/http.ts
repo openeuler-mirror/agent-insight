@@ -956,6 +956,18 @@ const nativeWorkbench = workbenchMockEnabled ? undefined : createNativeWorkbench
 const workbenchQuality = nativeWorkbench && createNativeWorkbenchQuality({
   records: createWorkbenchQualityRecords(runner), leaseMs,
   getSession: nativeWorkbench.service.getSession, getSkillVersion: nativeWorkbench.service.getSkillVersion,
+  async staticReviewModel(context) {
+    const configuration = storedModelConfiguration;
+    if (!configuration) return;
+    const { activeConfigId } = await configuration.readSettings(context);
+    if (!activeConfigId) return;
+    const binding = await configuration.bindModel(context, activeConfigId);
+    return {
+      revision: binding.revision,
+      complete: (scope, prompt) => configuration.completeBoundText(scope, binding, prompt,
+        { json: true, maxOutputTokens: 4096, timeoutMs: 120_000 }),
+    };
+  },
   async complete(context, prompt) {
     const output = await completeWorkspaceText(context, prompt);
     if (output) return output.text;

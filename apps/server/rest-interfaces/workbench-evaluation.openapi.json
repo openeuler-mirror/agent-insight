@@ -91,7 +91,7 @@
         "operationId": "runWorkbenchStaticEvaluation",
         "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
         "summary": "启动或重新运行工作台静态评测",
-        "description": "formalAsset=false 时必须提供 sessionId。force=true 重新评测仍匹配当前版本或草稿的内容；结果只对实际评测的内容适用。",
+        "description": "formalAsset=false 时必须提供 sessionId。结果只对实际评测的正式版本或草稿快照适用。启用注册模型后返回六维评分及问题证据。仅规则检查时返回结构和安全两项。模型评估失败时可读取失败记录并重新评估。",
         "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/versions/[version]/evaluations",
         "parameters": [
           {
@@ -468,6 +468,11 @@
               "scores": {
                 "type": "object",
                 "properties": {
+                  "maximum": {
+                    "type": "integer",
+                    "enum": [5, 100],
+                    "description": "六维模型评估为 5，仅规则检查为 100。旧记录可能省略该字段。"
+                  },
                   "scores": {
                     "type": "object",
                     "additionalProperties": {
