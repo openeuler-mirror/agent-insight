@@ -318,6 +318,7 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
     {!embedded && (plan.dataset || count > 0) && assetVersions(datasetName)}
     {job?.errorId && <p role="alert" className="break-words text-error">{t('evaluation.experimentWorkspace.experimentFailedErrorId', { value1: job.errorCode ?? 'EXPERIMENT_FAILED', errorId: job.errorId })}</p>}
   </div>;
+  const isReliabilityExperiment = experiment.plan.mode === 'benchmark' && Boolean(experiment.plan.reliability);
   return layout(<>
       {!embedded && <PendingExperimentCancellations projectId={projectId} revision={refresh} />}
       {!embedded && sameConfig.notice && <p role="status" className="mb-3 text-sm text-foreground-muted">{sameConfig.notice}</p>}
@@ -345,7 +346,7 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
             preset: embedded.preset, traceSource: embedded.traceSource, configuration: configuration(), skillComparison: embedded.skillComparison,
           }} />}
       {embedded?.executionDetails}
-      {!embedded && !comparison &&
+      {!embedded && !comparison && !isReliabilityExperiment &&
         <div className="mt-3.5 rounded-[10px] border border-border bg-card px-4 py-3.5">
           <ExperimentComments projectId={projectId} id={id} scope={{}} inline title={t('evaluation.harborReport.experimentComments')} />
         </div>}

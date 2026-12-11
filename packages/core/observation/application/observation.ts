@@ -83,8 +83,13 @@ function summarize(traceId: string, spans: readonly ObservationSpan[], revision:
   const partialOpenCode = !root && framework === 'opencode';
   const visible = root ?? (partialOpenCode ? spans.find(span => span.name === 'execution.started') : undefined) ?? first;
   const status = frameworkCompletion(spans, root) ? 'success' : partialOpenCode ? 'running' : traceRunStatus(visible);
-  const latencyMs = complete ? logTraceLatencyMs(spans, visible) :
-    logTimingPolicy(visible?.attributes['agent_insight.framework'], visible?.attributes['agent_insight.source']) ? null : undefined;
+  const reportedDuration = root?.attributes['agent_insight.active_duration_ms'];
+  const activeDuration = typeof reportedDuration === 'string' && /^\d+(?:\.\d+)?$/.test(reportedDuration)
+    ? Number(reportedDuration) : reportedDuration;
+  const latencyMs = typeof activeDuration === 'number' && Number.isFinite(activeDuration) && activeDuration >= 0
+    ? activeDuration
+    : complete ? logTraceLatencyMs(spans, visible)
+      : logTimingPolicy(visible?.attributes['agent_insight.framework'], visible?.attributes['agent_insight.source']) ? null : undefined;
   return { id: traceId, traceId, timestamp, startedAt: timestamp, revision, spanCount: spans.length,
     name: visible?.name ?? traceId, status, rootSpanId: visible?.spanId, ...(latencyMs !== undefined && { latencyMs }) };
 }

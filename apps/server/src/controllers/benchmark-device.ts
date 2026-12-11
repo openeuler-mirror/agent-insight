@@ -111,7 +111,17 @@ export function createBenchmarkDeviceHandler(nativeBenchmark: {
         if (issue !== undefined && (typeof issue !== 'string' || !/^DEVICE_HARBOR_[A-Z0-9_]{1,64}$/.test(issue))) {
           throw benchmarkError('HARBOR_PREPARATION_RESULT_INVALID', 'invalid-input', 'Invalid Harbor preparation result.');
         }
-        return nativeBenchmark.completeHarborPreparation(owner, clientId, messageId, attempt, { kind: 'harbor-prepare', issue });
+        const reliability = 'reliability' in result ? result.reliability : undefined;
+        const preparation: HarborPreparationResult = { kind: 'harbor-prepare', issue };
+        if (reliability !== undefined) {
+          if (!reliability || typeof reliability !== 'object' ||
+            !('protocol' in reliability) || typeof reliability.protocol !== 'string' || reliability.protocol.length > 128 ||
+            !('catalogVersion' in reliability) || typeof reliability.catalogVersion !== 'string' || reliability.catalogVersion.length > 128) {
+            throw benchmarkError('HARBOR_PREPARATION_RESULT_INVALID', 'invalid-input', 'Invalid Harbor preparation result.');
+          }
+          preparation.reliability = { protocol: reliability.protocol, catalogVersion: reliability.catalogVersion };
+        }
+        return nativeBenchmark.completeHarborPreparation(owner, clientId, messageId, attempt, preparation);
       }
       const caseResult = parseHarborCaseResult(result);
       if (caseResult) {

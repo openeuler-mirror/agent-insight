@@ -589,6 +589,67 @@
         "x-implementation-status": "implemented"
       }
     },
+    "/v1/projects/{projectId}/evaluation/benchmark/reliability/catalog": {
+      "get": {
+        "operationId": "getBenchmarkReliabilityCatalog",
+        "summary": "读取 Harbor 可靠性评测扰动大类、小类与默认配置目录",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReliabilityCatalog"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "可靠性扰动目录不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
     "/v1/projects/{projectId}/evaluation/benchmark/experiments/{experimentId}": {
       "get": {
         "operationId": "getBenchmarkExperimentReport",
@@ -677,6 +738,26 @@
           },
           {
             "name": "caseId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "class",
             "in": "query",
             "required": false,
             "schema": {
@@ -2327,6 +2408,9 @@
           "agentOptions": {
             "$ref": "#/components/schemas/BenchmarkAgentOptions"
           },
+          "reliability": {
+            "$ref": "#/components/schemas/ReliabilitySelection"
+          },
           "executionProfileDigest": {
             "type": "string",
             "pattern": "^sha256:[0-9a-f]{64}$"
@@ -2356,6 +2440,16 @@
                 }
               }
             }
+          },
+          "reliability": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReliabilitySelection"
+              },
+              {
+                "$ref": "#/components/schemas/FrozenReliabilityConfig"
+              }
+            ]
           }
         },
         "anyOf": [
@@ -2449,6 +2543,9 @@
           },
           "agentOptions": {
             "$ref": "#/components/schemas/BenchmarkAgentOptions"
+          },
+          "reliability": {
+            "$ref": "#/components/schemas/ReliabilitySelection"
           }
         },
         "required": [
@@ -3418,6 +3515,11 @@
             "minLength": 1,
             "maxLength": 256
           },
+          "datasetCaseId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
           "externalCaseId": {
             "type": "string",
             "nullable": true
@@ -3458,8 +3560,26 @@
           "canRerun": {
             "type": "boolean"
           },
+          "canDelete": {
+            "type": "boolean"
+          },
           "canRetryEvaluation": {
             "type": "boolean"
+          },
+          "reliability": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "condition": { "type": "string" },
+              "class": { "type": "string", "nullable": true },
+              "repeat": { "type": "integer", "minimum": 1 },
+              "evidence": {
+                "nullable": true,
+                "allOf": [{ "$ref": "#/components/schemas/ReliabilityEvidence" }]
+              }
+            },
+            "required": ["condition", "class", "repeat", "evidence"],
+            "additionalProperties": false
           },
           "metricDefinitions": {
             "type": "object",
@@ -3791,6 +3911,10 @@
             "items": {
               "$ref": "#/components/schemas/BenchmarkCaseResult"
             }
+          },
+          "reliability": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/ReliabilitySummary" }]
           },
           "pagination": {
             "type": "object",
@@ -4431,6 +4555,176 @@
           "skipped",
           "inventory"
         ],
+        "additionalProperties": false
+      },
+      "ReliabilityCatalog": {
+        "type": "object",
+        "properties": {
+          "version": { "type": "string" },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": { "type": "string" },
+                "label": { "type": "string" },
+                "defaults": { "type": "array", "items": { "type": "string" } }
+              },
+              "required": ["key", "label", "defaults"],
+              "additionalProperties": false
+            }
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "class": { "type": "string" },
+                "hook": { "type": "string" },
+                "summary": { "type": "string" }
+              },
+              "required": ["name", "class", "hook", "summary"],
+              "additionalProperties": false
+            }
+          },
+          "defaults": {
+            "type": "object",
+            "properties": {
+              "baselineRepeats": { "type": "integer", "minimum": 1 },
+              "perturbedRepeats": { "type": "integer", "minimum": 1 },
+              "perturbTools": { "type": "array", "items": { "type": "string" } },
+              "maxInjections": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["baselineRepeats", "perturbedRepeats", "perturbTools", "maxInjections"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["version", "classes", "conditions", "defaults"],
+        "additionalProperties": false
+      },
+      "ReliabilitySelection": {
+        "type": "object",
+        "properties": {
+          "classes": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+          "conditions": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        },
+        "required": ["classes"],
+        "additionalProperties": false
+      },
+      "FrozenReliabilityConfig": {
+        "type": "object",
+        "properties": {
+          "catalogVersion": { "type": "string" },
+          "classes": { "type": "array", "items": { "type": "string" } },
+          "conditions": { "type": "object", "additionalProperties": { "type": "string" } },
+          "baselineRepeats": { "type": "integer", "minimum": 1 },
+          "perturbedRepeats": { "type": "integer", "minimum": 1 },
+          "perturbTools": { "type": "array", "items": { "type": "string" } },
+          "maxInjections": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["catalogVersion", "classes", "conditions", "baselineRepeats", "perturbedRepeats", "perturbTools", "maxInjections"],
+        "additionalProperties": false
+      },
+      "ReliabilityEvidence": {
+        "type": "object",
+        "properties": {
+          "contract": { "type": "string" },
+          "condition": { "type": "string" },
+          "strict": { "type": "boolean" },
+          "decided": { "type": "integer" },
+          "applied": { "type": "integer" },
+          "modelFeedbackConfirmed": { "type": "integer" },
+          "providerErrors": { "type": "integer" },
+          "failedChecks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "check": { "type": "string" },
+                "detail": { "type": "string" }
+              },
+              "required": ["check", "detail"],
+              "additionalProperties": false
+            }
+          },
+          "tools": { "type": "array", "items": { "type": "string" }, "nullable": true },
+          "complete": { "type": "boolean" },
+          "answerTimedOut": { "type": "boolean" },
+          "agentSeconds": { "type": "number", "nullable": true }
+        },
+        "required": ["contract", "condition", "strict", "decided", "applied", "modelFeedbackConfirmed", "providerErrors", "failedChecks", "tools", "complete", "agentSeconds"],
+        "additionalProperties": false
+      },
+      "ReliabilityMetricValue": {
+        "type": "object",
+        "properties": {
+          "value": { "type": "number", "nullable": true },
+          "observed": { "type": "integer" },
+          "required": { "type": "integer" },
+          "reason": { "type": "string", "nullable": true }
+        },
+        "required": ["value", "observed", "required", "reason"],
+        "additionalProperties": false
+      },
+      "ReliabilityRunCounts": {
+        "type": "object",
+        "properties": {
+          "correct": { "type": "integer", "minimum": 0 },
+          "total": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["correct", "total"],
+        "additionalProperties": false
+      },
+      "ReliabilitySummary": {
+        "type": "object",
+        "properties": {
+          "config": { "$ref": "#/components/schemas/FrozenReliabilityConfig" },
+          "accuracy": { "type": "object", "additionalProperties": true },
+          "dimensions": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+          "reliability": {
+            "type": "object",
+            "properties": {
+              "value": { "type": "number", "nullable": true },
+              "usedDimensions": { "type": "array", "items": { "type": "string" } },
+              "partial": { "type": "boolean" }
+            },
+            "required": ["value", "usedDimensions", "partial"],
+            "additionalProperties": false
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Each perturbation includes the number of comparable tasks and, when available, comparableRuns with raw correct and total counts for baseline and perturbed runs on those tasks.",
+              "properties": {
+                "tasks": { "type": "integer", "minimum": 0 },
+                "comparableRuns": {
+                  "type": "object",
+                  "properties": {
+                    "baseline": { "$ref": "#/components/schemas/ReliabilityRunCounts" },
+                    "perturbed": { "$ref": "#/components/schemas/ReliabilityRunCounts" }
+                  },
+                  "required": ["baseline", "perturbed"],
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "consistency": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/ReliabilityMetricValue" } },
+          "robustness": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/ReliabilityMetricValue" } },
+          "diagnostics": {
+            "type": "object",
+            "properties": {
+              "pairwiseAgreement": { "$ref": "#/components/schemas/ReliabilityMetricValue" },
+              "allRepeatsCorrect": { "$ref": "#/components/schemas/ReliabilityMetricValue" }
+            },
+            "required": ["pairwiseAgreement", "allRepeatsCorrect"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["config", "accuracy", "dimensions", "reliability", "conditions", "consistency", "robustness", "diagnostics"],
         "additionalProperties": false
       }
     }

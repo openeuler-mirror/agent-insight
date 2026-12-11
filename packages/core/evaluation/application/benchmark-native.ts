@@ -3,13 +3,13 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import type { ExperimentFeedbackService } from '../interfaces/experiment-feedback-service';
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName, type HarborCaseResult, type HarborJobProgress,
-  type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
+  harborReliabilityProtocol, type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
 import { isOpenCodeAgentId } from '../../foundation/device-protocol/evaluation-execution';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type {
   BenchmarkArtifactAdmission, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
   BenchmarkDraft, BenchmarkEnvironment, BenchmarkExecutionCompletion,
-  BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
+  BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkPlan, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
 } from '../interfaces/benchmark-service';
 import { benchmarkError, benchmarkInteger } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase, stableBenchmarkJson } from './benchmark';
@@ -19,8 +19,15 @@ import type { BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperime
 import type { NativeBenchmarkConfig } from '../interfaces/internal/benchmark-native';
 import { createHarborJobs } from './harbor-native-jobs';
 import { createHarborFeedback, harborAdditionalResultId } from './harbor-feedback';
-import { harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
+import {
+  harborTaskSnapshot, harborTrialArtifactName,
+  type FrozenReliabilityConfig, type ReliabilitySelection, type ReliabilitySlot,
+} from '../interfaces/harbor-benchmark';
 import { createHarborAdditionalWorker, unavailableHarborResult, unsupportedHarborEvaluator } from './harbor-additional-evaluation';
+import { freezeReliabilityConfig, supportsHarborReliability } from './harbor-reliability-catalog';
+import { validateReliabilityCatalog } from '../validation/harbor-reliability-catalog';
+import { reliabilitySummary, type SlotRecord } from './harbor-reliability-metrics';
+import { reliabilitySlots, slotCaseId } from './harbor-reliability-slots';
 
 const experimentPrefix = 'benchmark-native-';
 function requireLegacyEvaluatorSnapshots(record: NativeBenchmarkExperiment, refs = record.experiment.plan.additionalEvaluators) {
@@ -140,16 +147,63 @@ function cancelExperiment(record: NativeBenchmarkExperiment, rows: readonly Nati
   }
 }
 
+function isFrozenReliability(value: ReliabilitySelection | FrozenReliabilityConfig | undefined): value is FrozenReliabilityConfig {
+  return Boolean(value && 'catalogVersion' in value && typeof value.catalogVersion === 'string');
+}
+
+function expectedSlotCount(plan: BenchmarkPlan): number {
+  if (isFrozenReliability(plan.reliability)) {
+    return plan.caseIds.length * reliabilitySlots(plan.reliability, Object.keys(plan.reliability.conditions)).length;
+  }
+  return plan.caseIds.length;
+}
+
+function sortReliabilityRows(record: NativeBenchmarkExperiment, rows: NativeBenchmarkCase[]): NativeBenchmarkCase[] {
+  const frozen = isFrozenReliability(record.experiment.plan.reliability) ? record.experiment.plan.reliability : undefined;
+  if (!frozen) return rows;
+  const caseOrder = new Map(record.manifest.cases.map((item, index) => [item.id, index]));
+  const slots = reliabilitySlots(frozen, Object.keys(frozen.conditions));
+  const slotOrder = new Map(slots.map((slot, index) => [`${slot.condition}:${slot.repeat}`, index]));
+  return [...rows].sort((left, right) => {
+    const caseDiff = (caseOrder.get(left.datasetCaseId ?? left.result.caseId) ?? Number.MAX_SAFE_INTEGER)
+      - (caseOrder.get(right.datasetCaseId ?? right.result.caseId) ?? Number.MAX_SAFE_INTEGER);
+    if (caseDiff !== 0) return caseDiff;
+    const leftSlot = left.reliability ? slotOrder.get(`${left.reliability.condition}:${left.reliability.repeat}`) : undefined;
+    const rightSlot = right.reliability ? slotOrder.get(`${right.reliability.condition}:${right.reliability.repeat}`) : undefined;
+    return (leftSlot ?? Number.MAX_SAFE_INTEGER) - (rightSlot ?? Number.MAX_SAFE_INTEGER);
+  });
+}
+
 function runRows(record: NativeBenchmarkExperiment): NativeBenchmarkCase[] {
   const ids = new Set(record.experiment.plan.caseIds);
-  return record.manifest.cases.filter(item => ids.has(item.id)).map(item => ({
-    result: {
-      caseId: item.id, externalCaseId: item.externalCaseId, runStatus: 'pending', outcome: null, score: null,
-      summary: null, primaryMetric: null, nativeMetrics: null, execution: { runId: 'br-' + randomUUID(), submissionSource: null, traceId: null },
-      submissions: [], evaluation: null, evidenceArtifacts: [], failure: null,
-    },
-    executionArtifacts: [], evaluationArtifacts: [], availableAt: Date.now(),
-  }));
+  const frozen = isFrozenReliability(record.experiment.plan.reliability) ? record.experiment.plan.reliability : undefined;
+  const slots = frozen ? reliabilitySlots(frozen, Object.keys(frozen.conditions)) : undefined;
+  return record.manifest.cases.filter(item => ids.has(item.id)).flatMap(item => {
+    const build = (caseId: string, datasetCaseId?: string, slot?: ReliabilitySlot): NativeBenchmarkCase => ({
+      result: {
+        caseId,
+        ...(datasetCaseId && { datasetCaseId }),
+        externalCaseId: item.externalCaseId,
+        runStatus: 'pending', outcome: null, score: null,
+        summary: null, primaryMetric: null, nativeMetrics: null,
+        execution: { runId: 'br-' + randomUUID(), submissionSource: null, traceId: null },
+        submissions: [], evaluation: null, evidenceArtifacts: [], failure: null,
+      },
+      ...(datasetCaseId && { datasetCaseId }),
+      ...(slot && frozen && {
+        reliability: {
+          condition: slot.condition,
+          perturbTools: frozen.perturbTools,
+          maxInjections: frozen.maxInjections,
+          repeat: slot.repeat,
+          catalogVersion: frozen.catalogVersion,
+        },
+      }),
+      executionArtifacts: [], evaluationArtifacts: [], availableAt: Date.now(),
+    });
+    if (!slots) return [build(item.id)];
+    return slots.map(slot => build(slotCaseId(item.id, slot.condition, slot.repeat), item.id, slot));
+  });
 }
 
 
@@ -218,9 +272,21 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   const harborJobs = createHarborJobs(records, config.artifacts, config.harbor, callbacks.harborToken, now, deviceLeaseMs,
     executionLeaseMs, runRows);
 
+  async function loadCatalog(signal?: AbortSignal) {
+    if (!config.harbor?.reliabilityCatalog) {
+      throw benchmarkError('RELIABILITY_CATALOG_UNAVAILABLE', 'unavailable', 'Harbor reliability catalog is unavailable.', true);
+    }
+    try {
+      return validateReliabilityCatalog(await config.harbor.reliabilityCatalog(signal));
+    } catch (error) {
+      if (error instanceof ApplicationError) throw error;
+      throw benchmarkError('RELIABILITY_CATALOG_UNAVAILABLE', 'unavailable', 'Unable to load the reliability perturbation catalog.', true);
+    }
+  }
+
   function executionJob(record: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator, row: NativeBenchmarkCase): BenchmarkDeviceJob {
     const { plan } = record.experiment;
-    const source = record.manifest.cases.find(candidate => candidate.id === row.result.caseId)!;
+    const source = record.manifest.cases.find(candidate => candidate.id === (row.datasetCaseId ?? row.result.caseId))!;
     return { runId: locator.id, caseId: source.id, externalCaseId: source.externalCaseId,
       adapterKey: plan.adapterKey, agent: plan.agent, model: plan.model, timeoutSeconds: benchmarkInteger(plan.timeoutSeconds, 'timeoutSeconds', 1, 3600), input: source.input,
       payload: source.executionPayload, callbackToken: callbacks.token(locator.context.projectId, 'execution', locator.id) };
@@ -355,10 +421,12 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     }));
   }
 
-  function selectionDigest(targetAsset: EvaluationAsset, selection: BenchmarkSelection) {
-    const { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency, agentOptions } = selection;
+  /** Bind reliability preparations to the protocol that the execution device must attest. */
+  function selectionDigest(targetAsset: EvaluationAsset, selection: Omit<BenchmarkSelection, 'reliability'> & { reliability?: ReliabilitySelection | FrozenReliabilityConfig }) {
+    const { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency, agentOptions, reliability } = selection;
     return benchmarkFingerprint([targetAsset, { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency,
-      ...(agentOptions && Object.keys(agentOptions.values).length && { agentOptions }) }]);
+      ...(agentOptions && Object.keys(agentOptions.values).length && { agentOptions }),
+      ...(reliability && { reliability, harborReliabilityProtocol }) }]);
   }
 
   function validateCases(selected: BenchmarkSelection, source: BenchmarkManifest) {
@@ -390,7 +458,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   async function recordView(context: WorkspaceContext, id: string) {
     const record = await readExperiment(context, id);
     const allRows = record.runId ? await records.listCases(context, id) : [];
-    return { record, allRows, rows: allRows.filter(row => !row.superseded) };
+    return { record, allRows, rows: sortReliabilityRows(record, allRows.filter(row => !row.superseded)) };
   }
 
   function overview(record: NativeBenchmarkExperiment, rows: NativeBenchmarkCase[], allRows = rows): BenchmarkExperimentOverview {
@@ -477,11 +545,14 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       if (prior) requireLegacyEvaluatorSnapshots(prior);
       const manifest = source ? prior?.manifest : await resolveManifest(context, input.datasetId);
       if (!manifest) return { state: 'skipped' };
-      const selection = prior?.experiment.plan ?? input as BenchmarkSelection;
+      const selection: BenchmarkPlan | BenchmarkSelection = prior?.experiment.plan ?? input as BenchmarkSelection;
       const targetAsset = prior?.experiment.plan.dataset ?? assetFor(manifest);
       if (!source && (input.datasetRevision && input.datasetRevision !== targetAsset.revision ||
         input.datasetDigest && input.datasetDigest !== targetAsset.digest)) throw changed();
       validateCases(selection, manifest);
+      if (selection.reliability && manifest.adapterKey !== 'harbor') {
+        throw benchmarkError('RELIABILITY_AGENT_UNSUPPORTED', 'invalid-input', 'Reliability evaluation only supports Harbor Benchmark datasets.');
+      }
       const contextDigest = selectionDigest(targetAsset, selection);
       const taskId = 'bp-' + benchmarkFingerprint([context.projectId, context.workspaceId, context.principalId, input.requestId]).slice(7);
       let preparation: BenchmarkEnvironment = { taskId, contextDigest, state: 'ready',
@@ -491,9 +562,15 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
           issues: [{ code: 'BENCHMARK_ENVIRONMENT_NOT_READY', message: 'Start the registered Benchmark worker and configure its evaluator.' }] };
       }
       if (preparation.state === 'ready' && manifest.adapterKey === 'harbor' && config.harborPreflight && records.changeHarborPreparation) {
+        const reliability = selection.reliability ? {
+          catalogVersion: isFrozenReliability(selection.reliability)
+            ? selection.reliability.catalogVersion
+            : (await loadCatalog(context.signal)).version,
+        } : undefined;
         return records.createPreparation(context, { ...preparation, state: 'checking', message: 'Checking the selected execution device.' },
           benchmarkFingerprint(input), { clientId: selection.clientId, expiresAt: now() + 12 * 60_000,
-            input: { kind: 'harbor-prepare', platform: selection.platform, agent: selection.agent, model: selection.model } });
+            input: { kind: 'harbor-prepare', platform: selection.platform, agent: selection.agent, model: selection.model,
+              ...(reliability && { reliability }) } });
       }
       return records.createPreparation(context, preparation, benchmarkFingerprint(input));
     },
@@ -516,7 +593,42 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       if (preparation.state !== 'ready' || preparation.contextDigest !== plan.environment.contextDigest ||
         preparation.contextDigest !== selectionDigest(asset, plan)) throw changed();
       const row = draftRecord(draft, manifest);
-      if (manifest.adapterKey === 'harbor' && plan.timeoutSeconds === manifest.uniformAgentTimeoutSeconds) delete row.experiment.plan.timeoutSeconds;
+      if (manifest.adapterKey === 'harbor' && !plan.reliability && plan.timeoutSeconds === manifest.uniformAgentTimeoutSeconds) delete row.experiment.plan.timeoutSeconds;
+      if (plan.reliability !== undefined) {
+        if (plan.additionalEvaluators?.length) {
+          throw benchmarkError('RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED', 'invalid-input',
+            'Reliability evaluations do not support additional evaluators.');
+        }
+        if (manifest.adapterKey !== 'harbor' || !supportsHarborReliability(plan.platform, plan.agent)) {
+          throw benchmarkError('RELIABILITY_AGENT_UNSUPPORTED', 'invalid-input',
+            'Reliability evaluation supports mounted OpenCode, xiaoO, and JiuwenSwarm.');
+        }
+        const catalog = await loadCatalog(context.signal);
+        const frozen = isFrozenReliability(plan.reliability)
+          ? plan.reliability
+          : freezeReliabilityConfig(catalog, plan.reliability.classes, plan.reliability.conditions);
+        const slots = reliabilitySlots(frozen, Object.keys(frozen.conditions));
+        const maxSlots = config.reliabilityMaxSlots ?? 2000;
+        const totalSlots = plan.caseIds.length * slots.length;
+        if (totalSlots > maxSlots) {
+          throw benchmarkError('RELIABILITY_SLOTS_EXCEEDED', 'invalid-input',
+            `Reliability evaluation would generate ${totalSlots} runs, exceeding the limit of ${maxSlots}.`);
+        }
+        if (config.harbor?.taskBudgets) {
+          const selected = manifest.cases.filter(item => plan.caseIds.includes(item.id));
+          const snapshots = selected.map(item => {
+            const snapshot = harborTaskSnapshot(item.evaluationPayload);
+            if (!snapshot) throw benchmarkError('HARBOR_SNAPSHOT_INVALID', 'invalid-content', 'The Harbor Task snapshot is invalid.');
+            return snapshot;
+          });
+          const { requiredTimeoutSeconds } = await config.harbor.taskBudgets(context, snapshots);
+          if (plan.timeoutSeconds !== undefined && plan.timeoutSeconds < requiredTimeoutSeconds) {
+            throw benchmarkError('RELIABILITY_TIMEOUT_TOO_SHORT', 'invalid-input',
+              `Reliability evaluation requires timeoutSeconds >= ${requiredTimeoutSeconds} for the selected tasks.`);
+          }
+        }
+        row.experiment.plan.reliability = frozen;
+      }
       if (manifest.adapterKey === 'harbor') {
         const device = (await devices.listRegistered(context)).find(device => device.id === plan.clientId);
         const platform = device?.platforms.find(platform => platform.id === plan.platform);
@@ -561,7 +673,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         const scores = results.map(result => result.status === 'scored' && result.maximum > result.minimum
           ? { status: 'scored' as const, score: result.humanScore ?? (result.score - result.minimum) * 100 / (result.maximum - result.minimum) }
           : { status: 'unscored' as const });
-        const listSummary = summarizeExperimentList(state, plan.caseIds.length, scores);
+        const listSummary = summarizeExperimentList(state, plan.reliability ? expectedSlotCount(plan) : plan.caseIds.length, scores);
         return { ...record.experiment, state, listSummary: { ...listSummary, agentName: plan.agent, cancellationPending: report.cancellationPending } };
       }));
     },
@@ -587,7 +699,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     async overview(context, id, options) {
       const { record, rows, allRows } = await recordView(context, id);
       const report = overview(record, rows, allRows);
-      if (!options?.includeBaseline || report.job?.state !== 'completed' || !report.results.length) return report;
+      if (!options?.includeBaseline || report.job?.state !== 'completed' || !report.results.length || record.experiment.plan.reliability) return report;
       const baselineTrend = await records.baseline(context, record.experiment);
       return { ...report, ...(baselineTrend.length > 0 && { baselineTrend }) };
     },
@@ -642,6 +754,12 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
     async report(context, id, filter) {
       const { record, rows, allRows } = await recordView(context, id);
+      const frozen = isFrozenReliability(record.experiment.plan.reliability) ? record.experiment.plan.reliability : null;
+      if ((filter.condition || filter.class) && (!frozen
+        || (filter.condition && filter.condition !== 'normal' && !(filter.condition in frozen.conditions))
+        || (filter.class && !frozen.classes.includes(filter.class)))) {
+        throw benchmarkError('CASE_CONDITION_FILTER_INVALID', 'invalid-input', 'The requested condition or class filter does not belong to this experiment.');
+      }
       const items = rows.map(row => {
         const { outcome, primaryMetric, score } = row.result;
         // Earlier native Harbor verifications synthesized a warning for partial credit.
@@ -658,29 +776,66 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         ? [item.primaryMetric.value] : []);
       const rewardSum = rewards.reduce((total, value) => total + value, 0);
       for (const item of items) if (settledBenchmarkCase(item)) outcomes[item.outcome ?? 'unknown']++;
-      const total = record.experiment.plan.caseIds.length;
+      const total = frozen ? expectedSlotCount(record.experiment.plan) : record.experiment.plan.caseIds.length;
       const coverageRate = total ? Math.round((complete / total) * 100 * 100) / 100 : 0;
-      const matches = items.filter(item => (!filter.status || filter.status === item.runStatus) &&
-        (!filter.verdict || filter.verdict === (item.outcome ?? 'unknown')) && (!filter.caseId || filter.caseId === item.caseId));
+      const conditionClass = (condition: string | undefined) =>
+        !condition || condition === 'normal' ? null : (frozen?.conditions[condition] ?? null);
+      const matches = items.filter(item =>
+        (!filter.status || filter.status === item.runStatus) &&
+        (!filter.verdict || filter.verdict === (item.outcome ?? 'unknown')) &&
+        (!filter.caseId || filter.caseId === item.caseId) &&
+        (!filter.condition || filter.condition === item.row.reliability?.condition) &&
+        (!filter.class || filter.class === conditionClass(item.row.reliability?.condition)));
       const page = filter.page ?? 1, pageSize = filter.pageSize ?? 50;
       const harborCases = record.manifest.adapterKey === 'harbor'
         ? new Map(record.manifest.cases.map(item => [item.id, item])) : undefined;
       const cases = matches.slice((page - 1) * pageSize, page * pageSize).map(({ row, ...item }) => {
         if (!harborCases) return item;
-        const source = harborCases.get(item.caseId);
+        const source = harborCases.get(row.datasetCaseId ?? item.caseId);
         const payload = source?.evaluationPayload;
         const metricDefinitions = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.metricDefinitions : undefined;
         const ready = !record.cancelled && retryReady(row, allRows);
         const traceStatus = item.execution.traceId ? undefined : row.enterpriseTrace
           ? row.additionalEvaluation?.state === 'pending' ? 'awaiting_jiuwen' as const : 'missing_trace' as const
           : item.traceStatus;
-        return { ...item, instruction: source?.input, ...(metricDefinitions && { metricDefinitions }),
+        const reliability = frozen && row.reliability ? {
+          condition: row.reliability.condition,
+          class: conditionClass(row.reliability.condition),
+          repeat: row.reliability.repeat,
+          evidence: row.reliabilityEvidence ?? null,
+        } : null;
+        return { ...item,
+          ...(row.datasetCaseId && { datasetCaseId: row.datasetCaseId }),
+          instruction: source?.input,
+          ...(metricDefinitions && { metricDefinitions }),
           traceStatus,
+          canDelete: !frozen,
+          reliability,
           canRerun: ready && item.execution.submissionSource !== 'imported',
           canRetryEvaluation: ready && Boolean(row.harborAnchorId && item.evaluation) &&
             ['evaluated', 'evaluation_failed'].includes(item.runStatus) &&
             row.executionArtifacts.some(file => file.ref && file.descriptor.name === harborTrialArtifactName) };
       });
+      const slotRecords: SlotRecord[] = frozen ? rows.flatMap(row => {
+        if (!row.reliability) return [];
+        const evaluated = row.result.runStatus === 'evaluated' && row.result.evaluation?.status === 'completed';
+        const reward = row.result.primaryMetric?.key === 'reward' ? row.result.primaryMetric.value
+          : (row.result.nativeMetrics && typeof row.result.nativeMetrics === 'object' && !Array.isArray(row.result.nativeMetrics)
+            ? (row.result.nativeMetrics as Record<string, unknown>).reward : undefined);
+        const { outcome } = row.result;
+        const correct = !evaluated ? null
+          : reward === 0 || reward === 1 ? reward === 1
+          : outcome === 'pass' || outcome === 'fail' ? outcome === 'pass' : null;
+        return [{
+          datasetCaseId: row.datasetCaseId ?? row.result.caseId,
+          condition: row.reliability.condition,
+          repeat: row.reliability.repeat,
+          accepted: correct !== null,
+          finished: settledBenchmarkCase(row.result),
+          correct,
+          evidence: row.reliabilityEvidence ?? null,
+        }];
+      }) : [];
       const result: BenchmarkReport = { experimentId: id, status: status(record, rows), outcomes,
         benchmark: { key: record.manifest.adapterKey, displayName: record.manifest.name, evaluatorKey: record.manifest.evaluatorKey },
         progress: { total, completed: complete, pending: total - complete, coverageRate },
@@ -689,10 +844,12 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
           scored.length ? { key: 'benchmark.score', value: sum / scored.length,
           numerator: sum, denominator: scored.length } : null,
         averageScore: { value: scored.length ? sum / scored.length : null, count: scored.length } },
+        reliability: frozen ? reliabilitySummary(frozen, slotRecords) : null,
         cases, pagination: { page, pageSize, total: matches.length } };
       return result;
     },
     artifact: (context, artifactId, evaluationId) => callbacks.userArtifact(context, artifactId, evaluationId),
+    reliabilityCatalog: context => loadCatalog(context.signal),
     faultModes: config.faultModes ?? (async () => {
       throw benchmarkError('BENCHMARK_FAULT_CATALOG_UNAVAILABLE', 'unavailable', 'Fault mode catalogue is unavailable.');
     }),
@@ -705,7 +862,10 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     feedback: createHarborFeedback(records, async (context, id) => {
       const { record, rows } = await recordView(context, id);
       if (record.experiment.plan.adapterKey !== 'harbor') throw missing();
-      return { cases: record.experiment.plan.caseIds.map(id => ({ id })),
+      const caseIds = record.experiment.plan.reliability
+        ? rows.map(row => row.result.caseId)
+        : record.experiment.plan.caseIds;
+      return { cases: caseIds.map(id => ({ id })),
         results: overview(record, rows).results.flatMap(result => result.id ? [{ ...result, id: result.id }] : []) };
     }),
     deviceSocket,
@@ -755,10 +915,15 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         if (!harbor || harbor.clientId !== clientId || harbor.attempt !== attempt || !harbor.acknowledged) throw staleBenchmarkAttempt();
         if (preparation.state !== 'checking' || current >= harbor.expiresAt) return 'processed' as const;
         if ((harbor.offeredUntil ?? 0) <= current) throw staleBenchmarkAttempt();
-        if (result.issue) {
+        const expected = harbor.input.reliability;
+        const issue = result.issue ?? (expected && (result.reliability?.protocol !== harborReliabilityProtocol
+          ? 'DEVICE_HARBOR_RELIABILITY_PROTOCOL_UNSUPPORTED'
+          : result.reliability.catalogVersion !== expected.catalogVersion
+            ? 'DEVICE_HARBOR_RELIABILITY_VERSION_MISMATCH' : undefined));
+        if (issue) {
           preparation.state = 'needs_action';
           preparation.message = 'The execution device could not prepare the selected Harbor environment.';
-          preparation.issues = [{ code: result.issue, message: 'Check the selected Agent, model, Docker, and Harbor installation on the device.' }];
+          preparation.issues = [{ code: issue, message: 'Check the selected Agent, model, Docker, and Harbor installation on the device.' }];
         } else {
           preparation.state = 'ready';
           preparation.message = 'The selected Harbor environment is ready.';
@@ -771,7 +936,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const operation = benchmarkFingerprint([caseId, keyValue(key)]);
       const record = await readExperiment(context, id);
       const invalid = () => benchmarkError('HARBOR_CASE_RETRY_INVALID', 'conflict', 'The Harbor Case cannot be run again in its current state.');
-      if (!record.experiment.plan.caseIds.includes(caseId)) throw invalid();
+      if (!record.experiment.plan.reliability && !record.experiment.plan.caseIds.includes(caseId)) throw invalid();
       const rows = await records.listCases(context, id);
       const prior = rows.find(row => row.retryKey === operation);
       if (prior?.harborJob) return { id: prior.harborJob.id, state: 'queued' as const };
@@ -837,6 +1002,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         row.result.primaryMetric = null;
         row.result.nativeMetrics = null;
         row.result.evidenceArtifacts = [];
+        row.reliabilityEvidence = undefined;
         row.evaluationReceipt = undefined;
         row.evaluationDeadline = undefined;
         row.dispatchAttempts = undefined;

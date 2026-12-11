@@ -107,13 +107,14 @@ function issueText(t: Translate, issue: ExperimentEvaluatorIssue) {
   return t('evaluation.experimentParity.gate.' + issue.code, { missing: issue.missing ?? 0, total: issue.total ?? 0 });
 }
 
-export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, onChange }: {
+export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, reliabilityLocked, onChange }: {
   evaluators: readonly EvaluatorDescriptor[];
   selected: readonly EvaluatorRef[];
   summary: readonly [string, string][];
   context?: ExperimentEvaluatorContext;
   official?: EvaluatorDescriptor & { name: string; description?: string };
   names?: ReadonlyMap<string, string>;
+  reliabilityLocked?: boolean;
   onChange: (refs: EvaluatorRef[]) => void;
 }) {
   const { t } = useI18n();
@@ -151,7 +152,9 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
 
   return <section>
     <h2 className="mb-1 text-sm font-extrabold">{t('evaluation.experimentWizard.evaluators')}</h2>
-    <p className="mb-3 text-xs text-foreground-muted">{t('evaluation.experimentParity.evaluatorHelp')}</p>
+    <p className="mb-3 text-xs text-foreground-muted">
+      {t(reliabilityLocked ? 'evaluation.reliability.officialEvaluatorOnly' : 'evaluation.experimentParity.evaluatorHelp')}
+    </p>
     <dl className="mb-3.5 grid gap-px overflow-hidden rounded-[10px] border border-border bg-border"
       style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}>
       {summary.map(([label, value]) => <div key={label} className="bg-background-secondary px-3 py-2.5">
@@ -192,17 +195,19 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
     <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))' }}>
       {visible.map(({ card, issue }) => {
         const fixed = isOfficial(card);
-        const checked = fixed || selected.some(ref => sameEvaluator(ref, card));
+        const checked = fixed || (!reliabilityLocked && selected.some(ref => sameEvaluator(ref, card)));
         const name = nameOf(card);
         const metadata = card.version === '1.0.0' ? presetMetadata(card.key) : undefined;
         const trajectory = metadata ? metadata.target === 'trajectory' : card.required.includes('trajectory');
         const incompatible = context && conflictsWithSelectedCompletion(card.key, selected);
-        const reason = fixed ? t('evaluation.experimentParity.officialEvaluatorFixed') : issue ? issueText(t, issue)
+        const reason = fixed ? t('evaluation.experimentParity.officialEvaluatorFixed')
+          : reliabilityLocked ? t('evaluation.reliability.officialEvaluatorOnlyShort')
+          : issue ? issueText(t, issue)
           : incompatible ? issueText(t, { code: 'conflictingCompletion' })
           : !checked && selected.length >= (context ? maximumExperimentEvaluators : 100)
             ? issueText(t, { code: 'selectionLimit', total: context ? maximumExperimentEvaluators : 100 })
           : undefined;
-        const disabled = fixed || !checked && Boolean(reason);
+        const disabled = fixed || Boolean(reliabilityLocked) || !checked && Boolean(reason);
         const tags = [
           t('evaluation.experimentParity.source.' + sourceOf(card)),
           ...(metadata ? [t(metadata.type === 'llm' ? 'evaluation.evaluatorLibrary.judge' : 'evaluation.presetParity.code')] : []),

@@ -6,6 +6,7 @@ import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evalua
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
 import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
+import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds, reliabilityClassConditions, reliabilityConditionLabel, reliabilitySlots } from '../../../../../apps/web/src/lib/harbor-reliability';
 import { harborCaseCanRerun, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
@@ -216,4 +217,71 @@ test('ordinary experiments can select server OpenCode without enrolled devices',
   assert.deepEqual(choices.map(({ name, status, disabled }) => ({ name, status, disabled })),
     [{ name: 'opencode', status: 'server', disabled: false }]);
   assert.deepEqual(experimentAgentChoices([], true, undefined, true), []);
+});
+
+test('supports reliability plans, catalog, report filters, and target filtering for the 4 reliability agents', async () => {
+  const reliability = { classes: ['FAULT'], conditions: ['tool-timeout'] };
+  const relSelection = { ...selection, reliability };
+  const plan = buildBenchmarkPlan(dataset, 'harbor', 'harbor', relSelection);
+  assert.deepEqual(plan.reliability, reliability);
+  assert.equal(sameBenchmarkPreparation(selection, relSelection), false);
+  assert.equal(sameBenchmarkPreparation(relSelection, { ...selection, reliability: { classes: ['FAULT', 'STRUCT'], conditions: ['tool-timeout'] } }), false);
+
+  const calls: Array<{ url: string; method?: string; body?: BodyInit | null }> = [];
+  const client = createBenchmarkClient(async (url, init) => {
+    calls.push({ url: String(url), method: init?.method, body: init?.body });
+    return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+  });
+  await client.reliabilityCatalog('team one');
+  await client.prepare('team one', dataset, relSelection, 'req-rel');
+  await client.report('team one', 'bexp_1', { page: 1, pageSize: 10, condition: 'tool-timeout', class: 'FAULT' });
+  assert.equal(calls[0].url, '/v1/projects/team%20one/evaluation/benchmark/reliability/catalog');
+  assert.equal(JSON.parse(String(calls[1].body)).reliability.classes[0], 'FAULT');
+  assert.equal(calls[2].url, '/v1/projects/team%20one/evaluation/benchmark/experiments/bexp_1?page=1&pageSize=10&condition=tool-timeout&class=FAULT');
+
+  assert.equal(isReliabilitySupportedAgent('opencode', 'build'), true);
+  assert.equal(isReliabilitySupportedAgent('opencode', 'opencode'), false);
+  assert.equal(isReliabilitySupportedAgent('xiaoo', 'xiaoo'), true);
+  assert.equal(isReliabilitySupportedAgent('xiaoo', 'defaultagent'), true);
+  assert.equal(isReliabilitySupportedAgent('openjiuwen', 'jiuwenswarm'), true);
+  assert.equal(isReliabilitySupportedAgent('jiuwenswarm', 'main_agent'), true);
+  assert.equal(isReliabilitySupportedAgent('openjiuwen', 'jiuwenswarm-enterprise'), true);
+  assert.equal(isReliabilitySupportedAgent('openjiuwen', 'jiuwen-ee-' + 'a'.repeat(32)), true);
+  assert.equal(isReliabilitySupportedAgent('pi-mcts', 'mcts-coordinator'), false);
+
+  const targets: BenchmarkTarget[] = [
+    { clientId: 'c1', name: 'c1', hostname: null, platform: 'opencode', agents: ['opencode', 'build'], models: ['m'], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] },
+    { clientId: 'c2', name: 'c2', hostname: null, platform: 'xiaoo', agents: ['defaultagent', 'other'], models: ['m'], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] },
+    { clientId: 'c3', name: 'c3', hostname: null, platform: 'openjiuwen', agents: ['main_agent', 'jiuwenswarm-enterprise'], models: ['m'], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] },
+  ];
+  const relChoices = experimentAgentChoices([], true, targets, false, true, true);
+  assert.deepEqual(relChoices.map(item => [item.harness, item.name]), [
+    ['opencode', 'build'],
+    ['openjiuwen', 'jiuwenswarm'],
+    ['openjiuwen', 'jiuwenswarm-enterprise'],
+    ['xiaoo', 'xiaoo'],
+  ]);
+
+  assert.deepEqual(
+    reliabilityClassConditions([{ name: 'unavailable', class: 'FAULT' }, { name: 'tool-timeout', class: 'FAULT' }], { key: 'FAULT', defaults: ['tool-timeout'] }),
+    ['tool-timeout', 'unavailable'],
+  );
+  assert.deepEqual(
+    reliabilitySlots({ baselineRepeats: 2, perturbedRepeats: 1 }, ['tool-timeout']),
+    [{ condition: 'normal', repeat: 1 }, { condition: 'normal', repeat: 2 }, { condition: 'tool-timeout', repeat: 1 }],
+  );
+  const zh = createTranslator('zh');
+  assert.equal(reliabilityConditionLabel('normal', 1, zh), '基准运行');
+  assert.equal(reliabilityConditionLabel('normal', 2, zh), '基准复测');
+  assert.equal(reliabilityConditionLabel('tool-timeout', 1, zh), '工具超时');
+
+  assert.equal(recommendedMinTimeoutSeconds([{ id: '1' }], new Set(['1'])), undefined);
+  assert.equal(recommendedMinTimeoutSeconds([
+    { id: '1', values: { harborAgentTimeouts: [{ seconds: 900 }] } },
+    { id: '2', values: { harborAgentTimeouts: [{ step: 's1', seconds: 4200 }] } },
+  ], new Set(['1'])), 900);
+  assert.equal(recommendedMinTimeoutSeconds([
+    { id: '1', values: { harborAgentTimeouts: [{ seconds: 900 }] } },
+    { id: '2', values: { harborAgentTimeouts: [{ step: 's1', seconds: 4200 }] } },
+  ], new Set(['1', '2'])), 3600);
 });

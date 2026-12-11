@@ -11,18 +11,21 @@ import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-p
 import { averageExperimentScore } from '@/lib/experiment-score';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { harborCaseCanRerun, harborCaseFailed, harborCaseProgress, harborCaseScores, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/harbor-report';
+import { reliabilityClassLabel, reliabilityConditionLabel } from '@/lib/harbor-reliability';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import { stateNames } from './BenchmarkResultView';
 import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText, truncate } from './ExperimentReportPresentation';
+import { ReliabilityPanel } from './ReliabilityPanel';
 import { useEvaluationMutation } from './useEvaluationMutation';
 
 const api = createBenchmarkClient();
 const evaluation = createEvaluationClient();
 const management = createExperimentManagementApi();
 
-export function useHarborReport(projectId: string, id: string, page: number, pageSize: number, revision: number, caseId?: string) {
-  const [report, setReport] = useState<BenchmarkReport>();
+export function useHarborReport(projectId: string, id: string, page: number, pageSize: number, revision: number,
+  caseId?: string, condition?: string, perturbationClass?: string) {
+  const [loaded, setLoaded] = useState<{ report: BenchmarkReport; condition?: string; perturbationClass?: string }>();
   const [error, setError] = useState<unknown>();
   useEffect(() => {
     const request = new AbortController();
@@ -31,9 +34,9 @@ export function useHarborReport(projectId: string, id: string, page: number, pag
     setError(undefined);
     async function load() {
       try {
-        const data = await api.report(projectId, id, { page, pageSize, caseId }, request.signal);
+        const data = await api.report(projectId, id, { page, pageSize, caseId, condition, class: perturbationClass }, request.signal);
         if (request.signal.aborted) return;
-        setReport(data);
+        setLoaded({ report: data, condition, perturbationClass });
         setError(undefined);
         const running = harborReportIsActive(data.status);
         polling = running || Boolean(data.traceLinksPending);
@@ -48,8 +51,9 @@ export function useHarborReport(projectId: string, id: string, page: number, pag
     }
     void load();
     return () => { request.abort(); clearTimeout(timer); };
-  }, [projectId, id, page, pageSize, revision, caseId]);
-  return { report, error };
+  }, [projectId, id, page, pageSize, revision, caseId, condition, perturbationClass]);
+  const filterMatches = loaded?.condition === condition && loaded?.perturbationClass === perturbationClass;
+  return { report: loaded?.report, filterMatches, error };
 }
 
 function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
@@ -120,6 +124,28 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
   </>;
 }
 
+function ReliabilityCaseResult({ item }: { item: BenchmarkCaseResult }) {
+  const { t } = useI18n();
+  const metrics = item.nativeMetrics;
+  const reward = metrics && typeof metrics === 'object' && !Array.isArray(metrics)
+    ? (metrics as Record<string, unknown>).reward
+    : undefined;
+  if (item.runStatus !== 'evaluated' || item.evaluation?.status !== 'completed') return null;
+  const binaryReward = item.primaryMetric?.key === 'reward' ? item.primaryMetric.value : reward;
+  const correct = binaryReward === 0 || binaryReward === 1 ? binaryReward === 1
+    : item.outcome === 'pass' || item.outcome === 'fail' ? item.outcome === 'pass' : null;
+  if (correct === null) return <span className="text-xs text-foreground-muted">
+    {t('evaluation.reliability.notComparable')}
+  </span>;
+  const label = t(correct ? 'evaluation.reliability.resultPass' : 'evaluation.reliability.resultFail');
+  return (
+    <span role="img" aria-label={label} title={label}
+      style={{ fontSize: 16, fontWeight: 700, color: correct ? 'var(--success)' : 'var(--error)' }}>
+      {correct ? '√' : '×'}
+    </span>
+  );
+}
+
 export function HarborExperimentReport({ projectId, id, revision, results, evaluatorKey, initialCasePage, summary, onChanged }: {
   projectId: string; id: string; revision: number; results: ExperimentResult[]; evaluatorKey: string;
   initialCasePage?: ExperimentCasePage; summary: (datasetName?: string) => ReactNode; onChanged: () => void;
@@ -134,8 +160,11 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
   const [descriptors, setDescriptors] = useState<readonly EvaluatorDescriptor[]>([]);
   const focusedRow = useRef<HTMLTableRowElement>(null);
   const operation = useEvaluationMutation();
-  const { report, error } = useHarborReport(projectId, id, page, limit, revision);
-  const currentPage = report?.pagination.page === page && report.pagination.pageSize === limit ? report : undefined;
+  const [perturbation, setPerturbation] = useState('');
+  const condition = perturbation.startsWith('condition:') ? perturbation.slice('condition:'.length) : undefined;
+  const perturbationClass = perturbation.startsWith('class:') ? perturbation.slice('class:'.length) : undefined;
+  const { report, filterMatches, error } = useHarborReport(projectId, id, page, limit, revision, undefined, condition, perturbationClass);
+  const currentPage = filterMatches && report?.pagination.page === page && report.pagination.pageSize === limit ? report : undefined;
   const lastPage = currentPage && Math.max(1, Math.ceil(currentPage.pagination.total / limit));
   const focusVisible = currentPage?.cases.some(item => item.caseId === focus) ?? false;
   const focusShown = useRef<string | undefined>(undefined);
@@ -183,15 +212,32 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
     });
   }
   const casePage = casePageParams({ page, limit, cursors: [] }).toString();
-  const experimentScore = report?.status === 'completed'
+  const isReliability = Boolean(report?.reliability);
+  const experimentScore = !isReliability && report?.status === 'completed'
     ? averageExperimentScore(results) ?? report.metrics.averageScore.value ?? undefined : undefined;
 
   return <div className="space-y-3.5">
     {summary(report?.benchmark.displayName)}
-    <ExperimentOverallScore total={report?.progress.total} score={experimentScore} />
+    {report?.reliability
+      ? <ReliabilityPanel summary={report.reliability} />
+      : <ExperimentOverallScore total={report?.progress.total} score={experimentScore} />}
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
+        {report?.reliability && <label className="ml-auto flex items-center gap-2 text-xs">
+          {t('evaluation.reliability.filterLabel')}
+          <select className="max-w-full rounded-md border border-border bg-card px-2 py-1.5" value={perturbation}
+            onChange={event => { setPerturbation(event.target.value); show(1); }}>
+            <option value="">{t('evaluation.reliability.filterAll')}</option>
+            <option value="condition:normal">{reliabilityConditionLabel('normal', undefined, t)}</option>
+            {report.reliability.config.classes.map(name => (
+              <option key={name} value={'class:' + name}>{reliabilityClassLabel(name, t)}</option>
+            ))}
+            {report.reliability.conditions.map(({ name }) => (
+              <option key={name} value={'condition:' + name}>{reliabilityConditionLabel(name, undefined, t)}</option>
+            ))}
+          </select>
+        </label>}
         {report?.traceLinksPending && <p role="status" className="text-xs text-foreground-muted">{t('evaluation.benchmarkResultView.linkingTraces')}</p>}
       </div>
       {error !== undefined && <p role="alert" className="break-words p-4 text-xs text-error">{evaluationPublicText(errorMessage(error))}</p>}
@@ -204,29 +250,49 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
         <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 960 }}>
           <thead><tr>
             <th scope="col" style={{ ...head, width: 240 }}>{t('evaluation.harborReport.taskIdentifier')}</th>
+            {isReliability && <th scope="col" style={{ ...head, width: 150 }}>{t('evaluation.reliability.perturbationColumn')}</th>}
             <th scope="col" style={head}>{t('evaluation.harborReport.taskInstruction')}</th>
             <th scope="col" style={{ ...head, width: 220 }}>{t('evaluation.experimentAnalytics.progress')}</th>
-            {(['overallScore', 'resultScore', 'trajectoryScore'] as const).map(key =>
-              <th key={key} scope="col" style={{ ...head, width: 72 }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
+            {isReliability
+              ? <th scope="col" style={{ ...head, width: 72, textAlign: 'center' }}>{t('evaluation.reliability.resultColumn')}</th>
+              : (['overallScore', 'resultScore', 'trajectoryScore'] as const).map(key =>
+                <th key={key} scope="col" style={{ ...head, width: 72 }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
             <th scope="col" style={{ ...head, ...pinned, zIndex: 2, textAlign: 'center' }}>{t('evaluation.experimentAnalytics.actions')}</th>
           </tr></thead>
           <tbody>{currentPage.cases.map(item => {
             const scores = harborCaseScores(item, results, evaluatorKey, descriptors);
             const active = item.runStatus !== 'evaluated' && item.runStatus !== 'cancelled' && !harborCaseFailed(item.runStatus);
+            const rel = item.reliability;
             return <tr key={item.caseId} ref={item.caseId === focus ? focusedRow : undefined} style={{
               scrollMarginBlock: 80, background: item.caseId === highlighted ? 'var(--background-secondary)' : undefined,
             }}>
               <td style={cell} className="wrap-anywhere font-mono">{item.externalCaseId ?? item.caseId}</td>
+              {isReliability && (
+                <td style={cell} title={rel ? `${rel.condition}${rel.class ? ` · ${rel.class}` : ''}` : undefined}>
+                  {rel ? <>
+                    <span>{reliabilityConditionLabel(rel.condition, rel.repeat, t)}</span>
+                    {rel.class && (
+                      <span className="block text-[11px] text-foreground-muted">
+                        {reliabilityClassLabel(rel.class, t)}
+                      </span>
+                    )}
+                  </> : '—'}
+                </td>
+              )}
               <td style={{ ...cell, maxWidth: 320 }} title={item.instruction}>{item.instruction ? truncate(item.instruction, 100) : '—'}</td>
               <td style={cell}><HarborExecutionProgress item={item} /></td>
-              <td style={{ ...cell, fontWeight: 700 }}>{scoreText(scores.overall, localeTag)}</td>
-              <td style={cell}>{scoreText(scores.result, localeTag)}</td>
-              <td style={cell}>{scoreText(scores.trajectory, localeTag)}</td>
+              {isReliability ? (
+                <td style={{ ...cell, textAlign: 'center' }}><ReliabilityCaseResult item={item} /></td>
+              ) : <>
+                <td style={{ ...cell, fontWeight: 700 }}>{scoreText(scores.overall, localeTag)}</td>
+                <td style={cell}>{scoreText(scores.result, localeTag)}</td>
+                <td style={cell}>{scoreText(scores.trajectory, localeTag)}</td>
+              </>}
               <td style={{ ...cell, ...pinned }}>
                 <div className="flex items-center justify-center gap-1.5">
                   <CaseDetailsLink id={id} caseId={item.caseId} casePage={casePage}
                     style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)' }} />
-                  {isNativeBenchmarkExperiment(id) && <button type="button" style={action} className="text-foreground-muted hover:text-foreground disabled:opacity-50"
+                  {isNativeBenchmarkExperiment(id) && item.canDelete !== false && !isReliability && <button type="button" style={action} className="text-foreground-muted hover:text-foreground disabled:opacity-50"
                     disabled={operation.busy} onClick={() => removeCase(item.caseId, active)}>
                     {t(active ? 'evaluation.experimentList.stopAndDelete' : 'common.delete')}
                   </button>}

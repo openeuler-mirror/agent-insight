@@ -1402,3 +1402,302 @@ else process.exitCode = 1;
     await Promise.all([dispatch, parallelWorker.waitForIdle()]);
   }
 });
+
+test('Harbor reliability experiments expand slots, bundle deduplicated tasks, verify reliability/agent archives, filter, retry single slot, and reject delete', { timeout: 45_000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'harbor-reliability-ST-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, 'tasks');
+  for (const id of ['task-a', 'task-b']) {
+    const task = join(source, id);
+    await mkdir(task, { recursive: true });
+    const agentTimeout = id === 'task-a' ? '[agent]\ntimeout_sec = 3000\n' : '';
+    await writeFile(join(task, 'task.toml'), 'version = "1.0"\n' + agentTimeout + '[verifier]\ntimeout_sec = 3000\n');
+    await writeFile(join(task, 'instruction.md'), 'Solve ' + id);
+  }
+  const store = join(directory, 'store');
+  const catalogPath = join(directory, 'imports.json');
+  await writeFile(catalogPath, JSON.stringify([{ id: 'rel-local', source: 'tasks', autoImport: true }]));
+  const context = { workspaceId: 'default', projectId: 'default', principalId: 'owner', requestId: 'harbor-reliability-st' };
+  const sqlite = join(directory, 'sqlite.db');
+  const migrations = readSchemaPlan(decodeURIComponent(new URL('../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/', import.meta.url).pathname));
+  await migrateSqlite(sqlite, migrations);
+  const database = createSqliteRunner(sqlite, migrations);
+  t.after(() => database.close());
+
+  const importCatalog = createHarborImportCatalog(
+    createHarborImportRecords(database),
+    createHarborImports({ configPath: catalogPath, store, parseManifest: parseBenchmarkManifest }),
+    error => { throw error; },
+  );
+  while (await importCatalog.work(context)) {}
+  const artifacts = createFilesystemArtifactStore(join(directory, 'artifacts'));
+  const harbor = createHarborBenchmark(store, artifacts, 'python3');
+  const relCatalog = await harbor.reliabilityCatalog();
+  assert.ok(relCatalog.classes.some(c => c.key === 'FAULT'));
+
+  const records = createBenchmarkRecords(database);
+  const clientId = 'rel-device';
+  const benchmark = createNativeBenchmark({
+    records,
+    artifacts,
+    importedManifests: importCatalog.list,
+    signingKey: 'harbor-reliability-test-signing-key-32b',
+    harbor,
+    harborPreflight: true,
+    devices: {
+      async listRegistered() {
+        return [{
+          id: clientId, name: 'Rel Device', hostname: 'host', status: 'online',
+          platforms: [{ id: 'opencode', models: ['fixture/model'], evaluationAgents: [{ id: 'build', label: 'build', models: [] }] }],
+        }];
+      },
+    },
+  });
+
+  const api = createBenchmarkController(benchmark, async () => context, undefined, benchmark);
+  const experimentApi = createExperimentController({}, async () => context,
+    createExperimentCatalog({ list: async () => [] }, benchmark, createExperimentListIndex(database, true)), benchmark);
+  const upload = createArtifactUploadController(artifacts, benchmarkArtifactAdmissions(benchmark.artifactUpload), 4 * 1024 ** 2);
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      if (await api(req, res, url, context.requestId) ||
+          await experimentApi(req, res, url, context.requestId) ||
+          await upload(req, res, url, context.requestId)) return;
+      res.writeHead(404).end();
+    } catch (error) {
+      res.writeHead(error.definition ? httpStatusForError(error.definition.category) : 500, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ code: error.definition?.code ?? 'TEST_ERROR' }));
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1/projects/default/evaluation';
+
+  const catRes = await fetch(baseUrl + '/benchmark/reliability/catalog');
+  assert.equal(catRes.status, 200);
+  assert.equal((await catRes.json()).version, relCatalog.version);
+
+  await benchmark.deviceSocket.register(context, clientId, true, true);
+  const dataset = await benchmark.dataset(context);
+  const selection = {
+    clientId, platform: 'opencode', agent: 'build', model: 'fixture/model',
+    timeoutSeconds: 3000, concurrency: 2, caseIds: dataset.cases.map(c => c.id),
+    reliability: { classes: ['FAULT'], conditions: ['tool-timeout'] },
+  };
+
+  async function completePrep(input) {
+    const prep = await benchmark.prepare(context, input);
+    assert.equal(prep.state, 'checking');
+    const cmd = await benchmark.deviceSocket.claim(context, clientId, true, true, 'harbor');
+    assert.equal(cmd.input.kind, 'harbor-prepare');
+    assert.deepEqual(cmd.input.reliability, { catalogVersion: relCatalog.version });
+    await benchmark.deviceSocket.acknowledge(context, clientId, cmd.messageId, { attempt: cmd.attempt, receivedDigest: cmd.payload.digest });
+    await benchmark.completeHarborPreparation(context, clientId, cmd.messageId, cmd.attempt, {
+      kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion: relCatalog.version },
+    });
+    return { taskId: prep.taskId, contextDigest: prep.contextDigest };
+  }
+
+  // An answer budget below the SWE task declaration is rejected; verification is budgeted separately.
+  const shortEnv = await completePrep({
+    ...selection, timeoutSeconds: 2999, requestId: 'rel-prep-short',
+    datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest, mode: 'trigger',
+  });
+  await assert.rejects(() => benchmark.create(context, {
+    name: 'Short timeout rel',
+    plan: {
+      ...selection, timeoutSeconds: 2999, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+      environment: shortEnv,
+    },
+  }, 'rel-short-k'), error => error.definition?.code === 'RELIABILITY_TIMEOUT_TOO_SHORT');
+
+  const noTimeout = dataset.cases.find(item => item.externalCaseId === 'task-b') ?? dataset.cases[1];
+  const manual = { ...selection, caseIds: [noTimeout.id], timeoutSeconds: 600 };
+  const manualEnv = await completePrep({
+    ...manual, requestId: 'rel-prep-manual',
+    datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest, mode: 'trigger',
+  });
+  const manualExperiment = await benchmark.create(context, {
+    name: 'Manual answer budget',
+    plan: {
+      ...manual, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest }, environment: manualEnv,
+    },
+  }, 'rel-manual-k');
+  assert.equal(manualExperiment.plan.timeoutSeconds, 600);
+
+  const validEnv = await completePrep({
+    ...selection, requestId: 'rel-prep-valid',
+    datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest, mode: 'trigger',
+  });
+  const created = await benchmark.create(context, {
+    name: 'Harbor Reliability ST',
+    plan: {
+      ...selection, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+      environment: validEnv,
+    },
+  }, 'rel-create-k');
+  assert.equal((await benchmark.listExperiments(context, [created.id]))[0].listSummary?.caseCount, 6);
+
+  await benchmark.start(context, created.id, 'rel-start-k');
+  const jobCmd = await benchmark.deviceSocket.claim(context, clientId, true, false, 'harbor');
+  assert.equal(jobCmd.input.kind, 'harbor-job');
+  assert.equal(jobCmd.input.reliability, true);
+  assert.equal(jobCmd.input.runIds.length, 6);
+  await benchmark.deviceSocket.acknowledge(context, clientId, jobCmd.messageId, { attempt: jobCmd.attempt, receivedDigest: jobCmd.payload.digest });
+
+  const bundleRes = await fetch(
+    baseUrl + '/benchmark/artifacts/' + jobCmd.messageId + '/content?view=harbor-job-tasks',
+    { headers: { Authorization: 'Bearer ' + jobCmd.input.callbackToken } },
+  );
+  assert.equal(bundleRes.status, 200);
+  const bundleZip = join(directory, 'job.zip');
+  await writeFile(bundleZip, Buffer.from(await bundleRes.arrayBuffer()));
+  const { stdout: planJson } = await promisify(execFile)('python3', ['-B', '-c', `
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    plan = json.loads(zf.read('plan.json'))
+print(json.dumps({'bundleLayout': plan.get('bundleLayout'), 'cases': plan['cases']}))
+`, bundleZip]);
+  const bundlePlan = JSON.parse(planJson);
+  assert.equal(bundlePlan.bundleLayout, 'dedup');
+  assert.equal(bundlePlan.cases.length, 6);
+  assert.ok(bundlePlan.cases.every(c => c.reliability && c.reliability.catalogVersion === relCatalog.version));
+
+  for (const trialReq of bundlePlan.cases) {
+    const cond = trialReq.reliability.condition;
+    const reward = cond === 'tool-timeout' && trialReq.taskId === 'task-b' ? 0 : 1;
+    const evidence = {
+      contract: 'agent-hook/v1',
+      condition: cond,
+      strict: true,
+      decided: cond === 'normal' ? 0 : 1,
+      applied: cond === 'normal' ? 0 : 1,
+      modelFeedbackConfirmed: cond === 'normal' ? 0 : 1,
+      providerErrors: 0,
+      failedChecks: [],
+      tools: ['shell'],
+      complete: true,
+      agentSeconds: 15,
+    };
+    const message = 'Tool timed out';
+    const feedback = sha256(message);
+    const identity = { tool: 'shell', call_id: 'call-1' };
+    const applied = { intervention_id: 'decision-1', feedback_sha256: feedback };
+    const rules = cond === 'normal' ? [] : [{ method: cond, targets: [], probability: 1, max_injections: 1, seed: 0 }];
+    const summaryJson = { ...evidence, rules };
+    const events = [
+      { hook: 'bridge.ready', payload: { pid: 100 } },
+      { hook: 'tool.before', ...identity },
+      ...(cond === 'normal' ? [] : [
+        { hook: 'intervention.decided', ...identity, decision: { method: cond, action: 'error', message, intervention_id: 'decision-1' } },
+        { hook: 'host.applied', ...identity, payload: applied },
+        { hook: 'model.feedback', ...identity, payload: { feedback_sha256: feedback } },
+      ]),
+    ];
+    const hooksLine = events.map((event, index) => JSON.stringify({ ...event, contract: 'agent-hook/v1',
+      run_id: 'trial-' + trialReq.runId, sequence: index + 1 })).join('\n') + '\n';
+    const packet = {
+      runId: trialReq.runId,
+      result: {
+        id: 'trial-' + trialReq.runId,
+        task_name: trialReq.taskId,
+        finished_at: '2026-12-01T00:01:00Z',
+        agent_execution: { finished_at: '2026-12-01T00:00:50Z' },
+        agent_info: { name: 'reliable-opencode-mounted', version: '2.2.0' },
+        config: {
+          agent: {
+            import_path: 'reliability.agents:ReliableOpenCodeMounted',
+            model_name: trialReq.model,
+            kwargs: { native_agent: 'build', reliability_condition: cond },
+          },
+        },
+        verifier_result: { rewards: { reward } },
+      },
+      evidence: { 'test-stdout.txt': Buffer.from('ok').toString('base64') },
+      reliabilityEvidence: evidence,
+      reliabilityFiles: {
+        'hooks.jsonl': Buffer.from(hooksLine).toString('base64'),
+        'summary.json': Buffer.from(JSON.stringify(summaryJson)).toString('base64'),
+      },
+      agentFiles: {
+        'opencode.txt': Buffer.from('{"type":"text"}\n').toString('base64'),
+        'opencode-server.log': Buffer.from('server started\n').toString('base64'),
+      },
+    };
+    const bytes = Buffer.from(JSON.stringify(packet));
+    const digest = 'sha256:' + sha256(bytes);
+    const upRes = await fetch(baseUrl.replace(/\/evaluation$/, '/artifacts'), {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + jobCmd.input.callbackToken,
+        'Content-Type': 'application/json',
+        'X-Artifact-Purpose': 'benchmark.execution',
+        'X-Artifact-Resource': trialReq.runId,
+        'X-Artifact-Name': 'harbor-trial.json',
+        'X-Artifact-Sha256': digest,
+      },
+      body: bytes,
+    });
+    assert.equal(upRes.status, 201);
+    const receipt = await upRes.json();
+    await benchmark.completeHarborCase(context, clientId, jobCmd.messageId, jobCmd.attempt, {
+      kind: 'harbor-case',
+      runId: trialReq.runId,
+      completion: {
+        kind: 'execution', status: 'succeeded',
+        artifacts: [{ artifactId: receipt.artifactId, name: 'harbor-trial.json', sha256: receipt.sha256 }],
+        runFacts: {}, cleanup: {},
+      },
+    });
+  }
+  await benchmark.completeHarborJob(context, clientId, jobCmd.messageId, jobCmd.attempt, { kind: 'harbor-job', status: 'succeeded' });
+  while (await benchmark.work('default')) {}
+
+  const reportRes = await fetch(baseUrl + '/benchmark/experiments/' + created.id);
+  assert.equal(reportRes.status, 200);
+  const report = await reportRes.json();
+  assert.equal(report.status, 'completed');
+  assert.equal(report.progress.total, 6);
+  assert.equal(report.cases.length, 6);
+  assert.ok(report.reliability);
+  assert.equal(report.reliability.consistency.OUTC.value, 1);
+  assert.equal(report.reliability.robustness.FAULT.value, 0.5);
+  assert.equal(report.cases[0].canDelete, false);
+  const relZip = report.cases[0].evidenceArtifacts.find(a => a.kind === 'reliability' && a.name === 'reliability.zip');
+  const agentZip = report.cases[0].evidenceArtifacts.find(a => a.kind === 'agent' && a.name === 'agent.zip');
+  assert.ok(relZip && agentZip);
+  const relDownload = await fetch(baseUrl + '/benchmark/evaluations/' + report.cases[0].evaluation.evaluationId + '/artifacts/' + relZip.artifactId + '/content');
+  assert.equal(relDownload.status, 200);
+  const agentDownload = await fetch(baseUrl + '/benchmark/evaluations/' + report.cases[0].evaluation.evaluationId + '/artifacts/' + agentZip.artifactId + '/content');
+  assert.equal(agentDownload.status, 200);
+
+  const filteredRes = await fetch(baseUrl + '/benchmark/experiments/' + created.id + '?condition=tool-timeout&class=FAULT');
+  assert.equal(filteredRes.status, 200);
+  assert.equal((await filteredRes.json()).pagination.total, 2);
+  const badFilterRes = await fetch(baseUrl + '/benchmark/experiments/' + created.id + '?condition=bogus');
+  assert.equal(badFilterRes.status, 400);
+  assert.equal((await badFilterRes.json()).code, 'CASE_CONDITION_FILTER_INVALID');
+
+  const slot = report.cases.find(c => c.reliability.condition === 'tool-timeout');
+  const delRes = await fetch(baseUrl + '/experiments/' + created.id + '/cases/' + encodeURIComponent(slot.caseId), { method: 'DELETE' });
+  assert.equal(delRes.status, 409);
+  assert.equal((await delRes.json()).code, 'HARBOR_RELIABILITY_CASE_DELETE_UNSUPPORTED');
+
+  const retryRes = await fetch(baseUrl + '/experiments/' + created.id + '/cases/' + encodeURIComponent(slot.caseId) + '/retry', {
+    method: 'POST', headers: { 'Idempotency-Key': 'rel-slot-retry' },
+  });
+  assert.equal(retryRes.status, 202);
+  const retryCmd = await benchmark.deviceSocket.claim(context, clientId, true, false, 'harbor');
+  assert.equal(retryCmd.input.runIds.length, 1);
+  assert.equal(retryCmd.input.reliability, true);
+  await benchmark.deviceSocket.acknowledge(context, clientId, retryCmd.messageId, { attempt: retryCmd.attempt, receivedDigest: retryCmd.payload.digest });
+  await benchmark.completeHarborJob(context, clientId, retryCmd.messageId, retryCmd.attempt, { kind: 'harbor-job', status: 'succeeded' });
+
+  const copyEnv = await completePrep({ requestId: 'rel-prep-copy', sourceExperimentId: created.id });
+  const copied = await benchmark.copy(context, created.id, copyEnv, 'rel-copy-k');
+  assert.equal((await benchmark.report(context, copied.id, {})).progress.total, 6);
+});

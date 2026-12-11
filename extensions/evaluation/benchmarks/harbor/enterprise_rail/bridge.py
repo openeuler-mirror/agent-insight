@@ -18,8 +18,12 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 TOOLS = frozenset(("read_file", "write_file", "edit_file", "bash", "grep", "glob"))
 FAILURE = "HARBOR_BRIDGE_UNAVAILABLE"
 RELAY_VERSION = 3
+RELIABILITY_VERSION = 1
+RELIABILITY_HOOKS = frozenset(("tool.before", "tool.after", "host.applied", "model.feedback", "provider.error"))
+HOOK_PREFIX = "insight-hook-"
 PREFLIGHT_CALL = "insight-preflight"
 MAX_MESSAGE = 1024 * 1024
+OPERATION_WAIT_SECONDS = 55
 
 
 def identifier(value):
@@ -70,7 +74,9 @@ class Binding:
     expires: float
     probe: str | None
     cwd: str
+    reliability: bool
     operations: dict = field(default_factory=dict)
+    hook_count: int = 0
 
 
 class Relay:
@@ -85,12 +91,12 @@ class Relay:
         self.bindings = {}
 
     def dispatch(self, action, token, data):
-        from_rail = action in ("preflight", "invoke")
+        from_rail = action in ("preflight", "invoke", "hook")
         expected = self.rail_token if from_rail else self.client_token
         if not compare_digest(token, expected):
             return 403, {"error": "Invalid relay credential"}
         if action == "ready":
-            return 200, {"version": RELAY_VERSION}
+            return 200, {"version": RELAY_VERSION, "reliabilityVersion": RELIABILITY_VERSION}
         session = identifier(data["session"])
         with self.change:
             for sid, binding in list(self.bindings.items()):
@@ -105,13 +111,16 @@ class Relay:
                 probe = data["probe"]
                 if not isinstance(probe, str) or not re.fullmatch(r"/tmp/insight-harbor-[0-9a-f]{32}", probe):
                     raise ValueError("Invalid Harbor probe path")
+                reliability = data.get("reliability", False)
+                if type(reliability) is not bool:
+                    raise ValueError("Invalid Harbor reliability flag")
                 marker = session_marker(self.root, session)
                 try:
                     marker.touch(mode=0o600, exist_ok=False)
                 except FileExistsError:
                     return 409, {"error": "Session has already been used for Harbor"}
                 lease = token_urlsafe(32)
-                self.bindings[session] = Binding(trial, lease, monotonic() + 3600, probe, cwd)
+                self.bindings[session] = Binding(trial, lease, monotonic() + 3600, probe, cwd, reliability)
                 return 200, {"lease": lease}
             if binding is None:
                 return 410, {"error": FAILURE}
@@ -122,8 +131,14 @@ class Relay:
                 self.change.notify_all()
                 return 200, {}
             if action == "preflight":
+                # An ordinary Rail must never run an unperturbed reliability Trial.
+                if binding.reliability and data.get("reliabilityVersion") != RELIABILITY_VERSION:
+                    return 409, {"error": FAILURE}
+                verified = {"verified": True, "cwd": binding.cwd}
+                if binding.reliability:
+                    verified["reliability"] = True
                 if binding.probe is None:
-                    return 200, {"verified": True, "cwd": binding.cwd}
+                    return 200, verified
                 op = binding.operations.get(PREFLIGHT_CALL)
                 if op is None:
                     op = binding.operations[PREFLIGHT_CALL] = Operation({
@@ -134,7 +149,7 @@ class Relay:
                 self.change.wait_for(lambda: self.bindings.get(session) is not binding or op.reply is not None,
                                      timeout=25)
                 if self.bindings.get(session) is binding and binding.probe is None:
-                    return 200, {"verified": True, "cwd": binding.cwd}
+                    return 200, verified
                 return 409, {"error": FAILURE}
             if action == "poll":
                 self.change.wait_for(lambda: self.bindings.get(session) is not binding or
@@ -156,21 +171,42 @@ class Relay:
                     binding.probe = None
                 self.change.notify_all()
                 return 200, {}
-            if action != "invoke" or data["tool"] not in TOOLS or not isinstance(data["args"], dict):
-                return 400, {"error": "Unsupported Harbor tool"}
             if binding.probe is not None or call == PREFLIGHT_CALL:
                 return 409, {"error": FAILURE}
-            request = {"session": session, "trial": binding.trial, "call": call,
-                       "tool": data["tool"], "args": data["args"]}
+            request = {"session": session, "trial": binding.trial, "call": call}
+            is_hook = action == "hook"
+            if is_hook:
+                if not binding.reliability or not re.fullmatch(HOOK_PREFIX + r"[a-f0-9]{32}", call):
+                    return 409, {"error": FAILURE}
+                event = data["event"]
+                if (not isinstance(event, dict) or event.get("hook") not in RELIABILITY_HOOKS
+                        or not isinstance(event.get("payload"), dict)):
+                    raise ValueError("Invalid reliability hook event")
+                if event["hook"] != "provider.error":
+                    if event.get("tool") not in TOOLS:
+                        raise ValueError("Invalid reliability hook tool")
+                    identifier(event.get("call_id"))
+                request["event"] = event
+                limit = 3072
+            elif action == "invoke" and data.get("tool") in TOOLS and isinstance(data.get("args"), dict):
+                if binding.reliability and call.startswith(HOOK_PREFIX):
+                    return 409, {"error": FAILURE}
+                request.update(tool=data["tool"], args=data["args"])
+                limit = 512
+            else:
+                return 400, {"error": "Unsupported Harbor operation"}
             if op is not None and op.request != request:
-                return 409, {"error": "Tool call ID reused with different arguments"}
+                return 409, {"error": "Operation ID reused with different arguments"}
             if op is None:
-                if len(binding.operations) >= 512:
-                    return 429, {"error": "Trial tool call limit reached"}
+                count = binding.hook_count if is_hook else len(binding.operations) - binding.hook_count
+                if count >= limit:
+                    return 429, {"error": "Trial operation limit reached"}
                 op = binding.operations[call] = Operation(request)
+                if is_hook:
+                    binding.hook_count += 1
                 self.change.notify_all()
             self.change.wait_for(lambda: self.bindings.get(session) is not binding or op.reply is not None,
-                                 timeout=55)
+                                 timeout=OPERATION_WAIT_SECONDS)
             if op.reply is not None and self.bindings.get(session) is binding:
                 return 200, op.reply
             return 504, {"error": FAILURE}

@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride } from '@/lib/api/benchmark';
-import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
+import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask, ReliabilitySelection } from '@/lib/api/benchmark';
+import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds } from '@/lib/harbor-reliability';
 import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
 import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
@@ -44,7 +45,7 @@ function RuntimeParameter({ definition, value, onChange }: {
   </label>;
 }
 
-export function useBenchmarkExperiment({ projectId, dataset, evaluators, initialPlan, agent, agentHarness, caseIds, step, onReady }: {
+export function useBenchmarkExperiment({ projectId, dataset, evaluators, initialPlan, agent, agentHarness, caseIds, step, reliability, onReady }: {
   projectId: string;
   dataset?: DatasetVersion;
   evaluators: EvaluatorDescriptor[];
@@ -53,6 +54,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   agentHarness?: string;
   caseIds: ReadonlySet<string>;
   step: number;
+  reliability?: ReliabilitySelection;
   onReady: () => void;
 }) {
   const { t } = useI18n();
@@ -67,7 +69,8 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const configuredAgent = useRef('');
   const identity = experimentAgentKey(agentHarness, agent);
   const supportsAgent = useCallback((item?: BenchmarkTarget) => !!item?.agents.includes(agent) &&
-    (agentHarness === undefined || experimentHarness(item.platform) === experimentHarness(agentHarness)), [agent, agentHarness]);
+    (agentHarness === undefined || experimentHarness(item.platform) === experimentHarness(agentHarness)) &&
+    (!reliability || isReliabilitySupportedAgent(item.platform, agent)), [agent, agentHarness, reliability]);
   const [model, setModel] = useState('');
   const [runtimeKey, setRuntimeKey] = useState('');
   const [values, setValues] = useState<BenchmarkAgentOptions['values']>({});
@@ -144,15 +147,17 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const runtime = runtimes.find(item => item.runtimeKey === runtimeKey) ?? runtimes[0];
   const benchmark = dataset?.benchmark;
   const isHarbor = benchmark?.adapterKey === 'harbor';
+  const usesTaskTimeout = isHarbor && !reliability;
   const commonTimeout = benchmark?.uniformAgentTimeoutSeconds;
-  const timeoutSeconds = isHarbor
+  const timeoutSeconds = usesTaskTimeout
     ? harborTimeoutOverride(timeoutInput ?? '', commonTimeout)
     : Number(timeoutInput ?? 900);
   const mixedTimeouts = commonTimeout === undefined && benchmark?.mixedAgentTimeouts === true;
   const timeoutPlaceholder = mixedTimeouts ? t('evaluation.benchmarkExperimentForm.default') : commonTimeout?.toString();
-  const timeoutLabel = t(isHarbor ? 'evaluation.benchmarkExperimentForm.agentTimeoutSeconds' : 'evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds');
+  const timeoutLabel = t(usesTaskTimeout ? 'evaluation.benchmarkExperimentForm.agentTimeoutSeconds' : 'evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds');
   const timeoutDisplay = timeoutSeconds?.toString() ?? timeoutPlaceholder ?? '—';
-  const supportsAdditional = benchmark?.supportsAdditionalEvaluators;
+  const supportsAdditional = !reliability && benchmark?.supportsAdditionalEvaluators;
+  const recommendedMinTimeout = isHarbor ? recommendedMinTimeoutSeconds(dataset?.cases ?? [], caseIds) : undefined;
   useEffect(() => {
     if (step !== 4 || !supportsAdditional) return;
     const active = new AbortController();
@@ -225,7 +230,8 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   }, [targets, agent, identity, isHarbor, configure]);
 
   useEffect(() => {
-    if (!dataset || !targets || (configuredAgent.current === identity && pinnedTarget)) return;
+    const pinnedValid = !pinnedTarget || !target || supportsAgent(target);
+    if (!dataset || !targets || (configuredAgent.current === identity && pinnedTarget && pinnedValid)) return;
     if (initialPlan?.agent === agent && configuredAgent.current !== identity &&
         (!agentHarness || experimentHarness(initialPlan.platform) === experimentHarness(agentHarness))) {
       const original = targets.findIndex(item => item.clientId === initialPlan.clientId && item.platform === initialPlan.platform);
@@ -288,6 +294,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
       caseIds: dataset.cases.filter(item => caseIds.has(item.id)).map(item => item.id),
       clientId: target.clientId, platform: target.platform, agent, model, ...(timeoutSeconds !== undefined && { timeoutSeconds }), concurrency, agentOptions,
       executionProfileDigest: target.executionProfile?.definitionDigest,
+      ...(reliability && { reliability }),
     };
   }
 
@@ -341,7 +348,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
     const environment = benchmarkPreparationReference(preparation, selected);
     if (!environment) throw createUiError('evaluation.benchmarkExperimentForm.prepareTheEnvironmentForTheSelected', 'WEB_BENCHMARK_ENVIRONMENT');
     const plan = buildBenchmarkPlan(dataset, benchmark.adapterKey, benchmark.evaluatorKey, selected, environment);
-    return { ...plan, ...(additionalEvaluators.length && { additionalEvaluators }) };
+    return { ...plan, ...(!reliability && additionalEvaluators.length && { additionalEvaluators }) };
   }
 
   const officialName = benchmark?.presentation?.evaluator?.displayName ?? (isHarbor
@@ -370,15 +377,20 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
         setConcurrency(Number(event.target.value)); resetPreparation();
       }} /></label>
     <div className="space-y-1">
-      <label className="block space-y-1 text-sm">{timeoutLabel}<Input type={isHarbor ? 'text' : 'number'} inputMode="numeric" min={30} max={isHarbor ? 86400 : 3600}
-        required={!isHarbor} placeholder={isHarbor ? timeoutPlaceholder : undefined}
-        className={isHarbor && commonTimeout !== undefined ? 'placeholder:text-foreground' : undefined}
-        aria-describedby={isHarbor ? 'harbor-timeout-hint' : undefined} value={timeoutInput ?? (isHarbor ? '' : 900)}
+      <label className="block space-y-1 text-sm">{timeoutLabel}<Input type={usesTaskTimeout ? 'text' : 'number'} inputMode="numeric" min={30} max={usesTaskTimeout ? 86400 : 3600}
+        required={!usesTaskTimeout} placeholder={usesTaskTimeout ? timeoutPlaceholder : undefined}
+        className={usesTaskTimeout && commonTimeout !== undefined ? 'placeholder:text-foreground' : undefined}
+        aria-describedby={usesTaskTimeout ? 'harbor-timeout-hint' : undefined} value={timeoutInput ?? (usesTaskTimeout ? '' : 900)}
         onChange={event => {
           setTimeoutInput(event.target.value); resetPreparation();
         }} /></label>
-      {isHarbor && <p id="harbor-timeout-hint" className="text-xs text-foreground-muted">{t(mixedTimeouts
+      {usesTaskTimeout && <p id="harbor-timeout-hint" className="text-xs text-foreground-muted">{t(mixedTimeouts
         ? 'evaluation.benchmarkExperimentForm.agentTimeoutHint' : 'evaluation.benchmarkExperimentForm.agentTimeoutRange')}</p>}
+      {recommendedMinTimeout !== undefined && (
+        <small className="block text-xs text-foreground-muted">
+          {t('evaluation.benchmarkExperimentForm.recommendedMinTimeout', { seconds: recommendedMinTimeout })}
+        </small>
+      )}
     </div>
   </>;
   const executionFields = <>

@@ -360,7 +360,8 @@ for (const [name, explicitInventory, runsEvaluations, sandbox] of [
     });
     const ready = once(sockets, 'fixture-ready', { signal: AbortSignal.timeout(6_000) });
     const child = spawn(process.execPath, ['--require', sandboxPreload, '--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
-      env: { HOME: root, PATH: '/usr/bin:/bin', AGENT_INSIGHT_JIUWEN_WS_URL: 'disabled', TEST_CODING_DEMO_SANDBOX: sandbox,
+      // Limit capability discovery to the binaries configured by this fixture.
+      env: { HOME: root, PATH: root, AGENT_INSIGHT_JIUWEN_WS_URL: 'disabled', TEST_CODING_DEMO_SANDBOX: sandbox,
         DEVICE_CLIENT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, DEVICE_CLIENT_ID: 'test-device',
         DEVICE_CLIENT_TOKEN: 'test-device-control-only-token', DEVICE_CLIENT_STATE_DIRECTORY: root, DEVICE_RAS_CONFIG_DIRECTORY: join(root, 'ras'),
         DEVICE_CLIENT_START_ID: startId, DEVICE_CLIENT_READY_FILE: readyPath, DEVICE_CLIENT_AGENT_VERSION: '0.0.0',

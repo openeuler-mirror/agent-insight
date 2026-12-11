@@ -14,9 +14,12 @@ from urllib.error import HTTPError
 
 from harbor.agents.base import BaseAgent
 from harbor.agents.options import AgentOptions
+from pydantic import Field
 
-from enterprise_rail.bridge import FAILURE, RELAY_VERSION, TOOLS, post, workspace_directory
+from enterprise_rail.bridge import FAILURE, RELAY_VERSION, RELIABILITY_VERSION, TOOLS, post, workspace_directory
 from enterprise_rail.client_config import configuration
+from reliability import DEFAULT_FEEDBACK_LIMIT
+from reliability.hook.runtime import HookRuntime
 
 AGENT = "jiuwenswarm-enterprise"
 RAW_LIMIT = 64 * 1024
@@ -166,6 +169,8 @@ class JiuwenEnterprise(BaseAgent):
         ready = await self.request("ready", {})
         if ready.get("version") != RELAY_VERSION:
             raise ValueError("Enterprise Harbor relay version is incompatible")
+        if isinstance(self.options, ReliableJiuwenEnterpriseOptions) and ready.get("reliabilityVersion") != RELIABILITY_VERSION:
+            raise ValueError("Enterprise Harbor relay must be upgraded for reliability evaluation")
 
     async def request(self, action, data, retry=False):
         for attempt in range(2 if retry else 1):
@@ -189,6 +194,14 @@ class JiuwenEnterprise(BaseAgent):
         cwd = workspace_directory((directory.stdout or "").removesuffix("\n"))
         trial = str(self.context_id)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
+        options = getattr(self, "options", None)
+        hooks = None
+        if isinstance(options, ReliableJiuwenEnterpriseOptions):
+            def record(event):
+                with (self.logs_dir / "hooks.jsonl").open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+            hooks = HookRuntime(self.logs_dir.parent.name, options.reliability_rules, record, DEFAULT_FEEDBACK_LIMIT)
         journal = Journal(self.logs_dir / "enterprise-tool-receipts.sqlite3")
         node = await asyncio.create_subprocess_exec(
             "node", str(Path(__file__).with_name("jiuwen_enterprise_ws.cjs")),
@@ -212,15 +225,25 @@ class JiuwenEnterprise(BaseAgent):
                 raise RuntimeError("Enterprise Agent connection closed")
             return json.loads(line)
 
+        async def execute_operation(operation):
+            """Dispatch a Rail hook or a real sandbox tool exactly once through the Trial journal."""
+            if "event" not in operation:
+                return await sandbox_tool(environment, operation)
+            if hooks is None:
+                raise RuntimeError("Unexpected reliability event on an ordinary Benchmark Trial")
+            return hooks.dispatch(operation["event"])
+
         async def do_round():
             nonlocal verified
             await send({"content": instruction})
             final = asyncio.create_task(receive())
             deadline = monotonic() + 25
+            preflight_error = ("Enterprise Harbor reliability preflight was not verified"
+                               if hooks is not None else "Enterprise Harbor Rail did not confirm preflight")
             try:
                 while not final.done():
                     if not verified and monotonic() >= deadline:
-                        raise RuntimeError("Enterprise Harbor Rail did not confirm preflight")
+                        raise RuntimeError(preflight_error)
                     operation = (await self.request("poll", binding, retry=True))["operation"]
                     if operation is None:
                         continue
@@ -235,17 +258,21 @@ class JiuwenEnterprise(BaseAgent):
                         cleanup = await environment.exec(f'unlink {probe_path}', timeout_sec=8)
                         if cleanup.return_code:
                             raise RuntimeError("Could not remove Harbor binding verification file")
+                        if hooks is not None:
+                            hooks.dispatch({"hook": "bridge.ready", "payload": {
+                                "host": AGENT, "pid": os.getpid(), "scope": "enterprise_rail",
+                            }})
                         reply = {"success": True}
                     else:
                         if not verified:
                             raise RuntimeError("Enterprise Harbor binding verification failed before dispatch")
-                        reply = await journal.run(operation, lambda op: sandbox_tool(environment, op))
+                        reply = await journal.run(operation, execute_operation)
                     await self.request("complete", {**binding, "call": operation["call"], "result": reply}, retry=True)
                     if operation.get("probe"):
                         verified = True
                 output = await final
                 if not verified:
-                    raise RuntimeError("Enterprise Harbor Rail did not confirm preflight")
+                    raise RuntimeError(preflight_error)
                 final_text = output.get("final", "")
                 if final_text.strip() in (FAILURE, "HARBOR_TOOL_UNAVAILABLE"):
                     raise RuntimeError(final_text.strip())
@@ -268,7 +295,9 @@ class JiuwenEnterprise(BaseAgent):
                     "rail_unavailable": "Enterprise Benchmark Rail is not enabled",
                 }
                 raise RuntimeError(reasons.get(hello.get("reason"), "Unable to create an authorized enterprise Agent session"))
-            lease = (await self.request("bind", {"session": session, "trial": trial, "probe": probe_path, "cwd": cwd}))["lease"]
+            lease = (await self.request("bind", {
+                "session": session, "trial": trial, "probe": probe_path, "cwd": cwd, "reliability": hooks is not None,
+            }))["lease"]
             binding = {"session": session, "lease": lease}
             probe = await environment.exec(f'umask 077 && printf %s {challenge} > {probe_path}', timeout_sec=8)
             if probe.return_code:
@@ -301,3 +330,20 @@ class JiuwenEnterprise(BaseAgent):
                     node.terminate()
                     await node.wait()
                 journal.db.close()
+
+
+class ReliableJiuwenEnterpriseOptions(AgentOptions):
+    """Frozen perturbation rules for a single enterprise Trial."""
+
+    reliability_condition: str
+    reliability_rules: list[dict] = Field(default_factory=list)
+
+
+class ReliableJiuwenEnterprise(JiuwenEnterprise):
+    """Use the same enterprise sandbox and Trace identity with Trial-scoped perturbations."""
+
+    options_model = ReliableJiuwenEnterpriseOptions
+
+    @staticmethod
+    def name():
+        return "reliable-jiuwenswarm-enterprise"

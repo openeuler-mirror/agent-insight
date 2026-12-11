@@ -15,6 +15,7 @@ import { CaseEvidence, ExecutionFailureNotice, ExperimentCaseDetail, experimentC
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
 import type { DiagnosableCaseScore } from './ExperimentCaseScoreCard';
 import { useHarborReport } from './HarborExperimentReport';
+import { ReliabilityEvidenceCard } from './ReliabilityPanel';
 import { truncate } from './ExperimentReportPresentation';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { ExperimentComments } from './ExperimentManagement';
@@ -40,6 +41,8 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
   const formatScore = (value?: number | null) => value?.toLocaleString(localeTag, { maximumFractionDigits: 2 });
   const score = formatScore(adjustment?.humanScore ?? item.score);
   const archive = harborVerifierArchive(item);
+  const reliabilityArtifacts = item.evidenceArtifacts.filter(artifact =>
+    (artifact.kind === 'reliability' || artifact.kind === 'agent') && artifact.artifactId !== archive?.artifactId);
 
   return <div className="overflow-hidden rounded-[9px] border border-border">
         <div className="flex flex-wrap items-center gap-[7px] border-b border-border px-[13px] py-[11px]">
@@ -66,8 +69,17 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
           {typeof adjustment?.humanScore === 'number' && <p className="text-xs text-foreground-muted">
             {t('evaluation.caseStyle.adjustedFrom', { score: formatScore(item.score) ?? '—' })}
           </p>}
-          {archive && <ul><BenchmarkArtifactItem projectId={projectId} artifact={archive}
-            evaluationId={item.evaluation?.evaluationId} downloadOnly={t('evaluation.harborReport.downloadEvidence')} /></ul>}
+          {item.reliability && <ReliabilityEvidenceCard reliability={item.reliability} />}
+          {(archive || reliabilityArtifacts.length > 0) && (
+            <ul className="divide-y divide-border">
+              {archive && <BenchmarkArtifactItem projectId={projectId} artifact={archive}
+                evaluationId={item.evaluation?.evaluationId} downloadOnly={t('evaluation.harborReport.downloadEvidence')} />}
+              {reliabilityArtifacts.map(artifact => (
+                <BenchmarkArtifactItem key={artifact.artifactId} projectId={projectId} artifact={artifact}
+                  evaluationId={item.evaluation?.evaluationId} />
+              ))}
+            </ul>
+          )}
         </div>
   </div>;
 }
