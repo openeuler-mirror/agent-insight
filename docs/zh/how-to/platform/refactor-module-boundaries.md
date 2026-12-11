@@ -348,7 +348,7 @@ Goal Plus 专用观测页、安装选项和快照接口已下线。已有 Goal P
 
 在隔离数据库上运行 `npm run observation:migrate`。保持全部 Mock 开关关闭，用项目令牌登录。可验证引导进度、设备登记、用量、模型配置和旧版故障模式目录的真实读写。
 
-- 保存模型密钥或自定义请求头时，在所有平台实例上配置相同的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。值是 32 字节随机密钥的标准 Base64 编码。模型连接测试使用注册时填写的 HTTP 或 HTTPS 地址。内置服务可使用默认地址。
+- 源码和镜像启动脚本在部署环境文件中生成缺失的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`，升级时复用已有值。值是 32 字节随机密钥的标准 Base64 编码。共用事务数据库的多个实例须使用同一密钥，以读取已保存的模型密钥或自定义请求头。模型连接测试使用注册时填写的 HTTP 或 HTTPS 地址。内置服务可使用默认地址。
 - 联合安装按所选框架组合。发布时运行 `node deploy/collectors/build-client-install.mjs <产物目录>`，在同一清单中登记安装脚本、采集器和插件包。构建完成后将平台指向新产物目录。构建需要仓库的 Node.js 依赖及 Python 3。Claude Code 使用原生 OTLP Logs 配置，Dify 在 Compose 部署目录运行脚本。安装页按实际分发文件显示可用系统，客户端自动使用 `default`。
 - 客户端下载从 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 读取实际发布文件。目录中的 `manifest.json` 版本为 1。`installers` 登记 `variant`、`platform`、`frameworks`、`path`，`assets` 登记 `key`、可选 `file` 和 `path`。路径相对发布目录。缺失产物返回明确的错误码。
 - 文档接口接收 UTF-8。使用 `PLATFORM_PDFTOTEXT_BINARY` 指定已安装的 PDF 文本提取程序绝对路径后，也可解析含文本的 PDF。
