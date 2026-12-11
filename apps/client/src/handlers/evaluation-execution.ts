@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
-  deviceEvaluationKind, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion,
+  deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
@@ -19,8 +19,10 @@ interface EvaluationRuntime {
 function validateEvaluationCommand(value: DeviceSocketCommand, version: string): DeviceEvaluationCommand {
   const command = value as DeviceEvaluationCommand;
   const input = command?.input;
+  const skill = version === skillDeviceEvaluationVersion;
   if (!input || command.type !== deviceEvaluationKind || command.version !== version ||
-      (version === nativeDeviceEvaluationVersion ? !isNativeEvaluationAgent(input.runtime) : input.runtime !== undefined) ||
+      (version === nativeDeviceEvaluationVersion || skill ? !isNativeEvaluationAgent(input.runtime) : input.runtime !== undefined) ||
+      (skill ? input.runtime?.platform !== 'opencode' || !isDeviceSkillExecution(input.skillExecution) : input.skillExecution !== undefined) ||
       typeof input.runId !== 'string' || !idPattern.test(input.runId) || command.correlationId !== input.runId ||
       typeof input.caseId !== 'string' || !input.caseId || input.caseId.length > 128 ||
       typeof input.traceId !== 'string' || !/^[a-f0-9]{32}$/.test(input.traceId) || /^0+$/.test(input.traceId) ||

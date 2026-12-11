@@ -2190,6 +2190,25 @@
               }
             }
           },
+          "skillComparison": {
+            "type": "object",
+            "description": "Skill A/B 实验的版本与完整用例配对。版本为 null 表示该组不加载 Skill。",
+            "required": ["versionA", "versionB", "casePairs"],
+            "properties": {
+              "versionA": { "type": "integer", "nullable": true },
+              "versionB": { "type": "integer", "nullable": true },
+              "casePairs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "caseA": { "type": "string" },
+                    "caseB": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
           "baselineTrend": {
             "type": "array",
             "description": "按时间从早到晚，最多 50 个点。普通实验对照模式、评测集版本、用例、参考答案配置、上下文来源和评估器版本。Benchmark 对照数据集摘要、适配器、官方评估器和用例集。",

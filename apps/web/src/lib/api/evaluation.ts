@@ -1,3 +1,4 @@
+import type { SkillExperimentComparison } from '../../../../../packages/core/evaluation/interfaces/experiment-service';
 import type { ExperimentTraceAgent } from '../experiment-agent-choices';
 import { createUiError } from '../../i18n/client-message';
 import { ApiRequestError } from '../errors/api-request';
@@ -160,6 +161,7 @@ export interface ExperimentReport {
   job?: ExperimentJob;
   results: ExperimentResult[];
   baselineTrend?: ExperimentBaselinePoint[];
+  skillComparison?: SkillExperimentComparison;
 }
 
 export interface ExecutionTarget {

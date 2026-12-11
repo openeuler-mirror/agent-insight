@@ -1,7 +1,7 @@
 import { isOpenCodeAgentId } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { access, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { WebSocket } from 'ws';
 import type { DevicePlatformReport } from '../../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { findExecutable, findPython, probeCommand } from './environment-probe';
@@ -24,12 +24,13 @@ function modelNames(names: unknown[]) {
 const selectionUnavailable = 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE';
 const harborModelOverridden = () => Boolean(process.env.HARBOR_MODEL_API_KEY_NAME || process.env.INSIGHT_HARBOR_MODEL_CONFIG);
 
-async function queryOpenCodeData(binary: string, args: string[], signal?: AbortSignal): Promise<unknown[] | undefined> {
+async function queryOpenCodeData(binary: string, args: string[], signal?: AbortSignal, isolated?: { cwd: string; env: NodeJS.ProcessEnv }): Promise<unknown[] | undefined> {
   const options = {
     cwd: process.env.DEVICE_OPENCODE_WORKING_DIRECTORY,
     maxBuffer: 8 * 1024 * 1024, timeout: 15_000, signal,
     env: { ...process.env, OPENCODE_CONFIG: process.env.DEVICE_OPENCODE_CONFIG ?? process.env.OPENCODE_CONFIG,
       OPENCODE_DISABLE_MODELS_FETCH: 'true', OPENCODE_DISABLE_AUTOUPDATE: '1' },
+    ...isolated,
   };
   const globalFlag = ['--standalone', ...args];
   const invocations = args[0] === 'api' ? [['api', '--standalone', ...args.slice(1)], globalFlag] : [globalFlag];
@@ -140,6 +141,39 @@ function mergeOpenCodeSettings(config: OpenCodeSettings, source: OpenCodeSetting
     const existing = config[name];
     return [name, openCodeObject(existing) && openCodeObject(value) ? mergeOpenCodeSettings(existing, value) : value];
   })) };
+}
+
+export async function readOpenCodeSkillProfile(binary: string, agent: string, signal?: AbortSignal) {
+  const [entries, agents] = await Promise.all([
+    openCodeData(binary, ['api', 'config.get'], signal),
+    openCodeAgents(binary, signal),
+  ]);
+  const definition = agents?.find(item => item.id === agent);
+  if ((!definition && agent !== 'build' && agent !== 'plan') || !entries.length) return;
+  const directories: string[] = [];
+  let config: OpenCodeSettings = {};
+  for (const entry of entries) {
+    if (openCodeObject(entry) && entry.type === 'directory' && typeof entry.path === 'string') directories.push(entry.path);
+    if (openCodeObject(entry) && entry.type === 'document' && openCodeObject(entry.info)) {
+      config = mergeOpenCodeSettings(config, entry.info);
+      if (typeof entry.path === 'string') directories.push(dirname(entry.path));
+    }
+  }
+  const collectors = [...new Set(directories)].map(directory => join(directory, 'plugins', 'opencode-collector.js'));
+  const installed = await Promise.all(collectors.map(file => access(file).then(() => file, () => undefined)));
+  const collector = installed.find(file => !!file);
+  if (!collector || maskedOpenCodeConfiguration(config.providers)) return;
+  return { collector, providers: config.providers, model: config.model, agent: definition && openCodeAgentDefinition(definition) };
+}
+
+export async function checkOpenCodeSkillIsolation(binary: string, root: string, cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+  const entries = await queryOpenCodeData(binary, ['api', 'config.get'], signal, { cwd, env });
+  const within = (path: unknown) => typeof path === 'string' && isAbsolute(path) &&
+    (path === root || !isAbsolute(relative(root, path)) && !/^\.\.(?:[\\/]|$)/.test(relative(root, path)));
+  return Boolean(entries?.length && entries.every(entry => openCodeObject(entry) &&
+    (entry.type === 'document' || entry.type === 'directory') &&
+    (entry.path === undefined || within(entry.path)) && (!openCodeObject(entry.info) ||
+      entry.info.skills === undefined || Array.isArray(entry.info.skills) && entry.info.skills.every(within))));
 }
 
 export async function resolveMountedHarborOpenCode(binary: string | undefined, agent: string, model: string, signal: AbortSignal,

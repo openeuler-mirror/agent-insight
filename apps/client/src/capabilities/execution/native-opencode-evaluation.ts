@@ -6,6 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { encodeOpenCodeRun } from '../../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import { openCodeSpoolFiles, readOpenCodeRuns } from '../../../../../extensions/observation/agent-runtimes/opencode/spool';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
+import { prepareOpenCodeSkillWorkspace } from './opencode-skill-workspace';
 import type { DeviceEvaluationInput } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const maximumSpoolBytes = 64 * 1024 * 1024;
@@ -80,7 +81,9 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
         const env: NodeJS.ProcessEnv = { ...process.env, PWD: options.cwd, AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL: spool,
           ...(options.configPath && { OPENCODE_CONFIG: options.configPath }) };
         delete env.DEVICE_CLIENT_TOKEN;
-        await runOpenCode(options, args, input.prompt, env, input.timeoutMs, signal);
+        const isolated = input.skillExecution && agent
+          ? await prepareOpenCodeSkillWorkspace(options.binary, spool, agent, input.skillExecution, env, signal) : undefined;
+        await runOpenCode(isolated ? { ...options, cwd: isolated.cwd } : options, args, input.prompt, isolated?.env ?? env, input.timeoutMs, signal);
         signal?.throwIfAborted();
         const files = openCodeSpoolFiles(spool);
         let bytes = 0;
@@ -96,6 +99,7 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
         signal?.throwIfAborted();
         const run = runs.find(item => item.sessionId === sessionId && item.status === 'success' && item.endedAt);
         if (!run) throw missingTrace();
+        await isolated?.verify(run);
         const trace = encodeOpenCodeRun(run);
         const root = trace.resourceSpans[0].scopeSpans[0].spans.find(span => !span.parentSpanId);
         if (input.runtime?.platform === 'opencode') {

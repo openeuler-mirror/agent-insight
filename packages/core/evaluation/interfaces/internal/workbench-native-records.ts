@@ -2,7 +2,7 @@ import type { WorkspaceContext } from '../../../foundation/common/context/call-c
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
 import type { ReadSession, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
 import type { EvaluationAsset, EvaluationValue, EvaluatorRef, EvaluatorResult } from '../evaluation-service';
-import type { CaseTraceSelection } from '../experiment-service';
+import type { CaseTraceSelection, ExperimentDeviceSelection } from '../experiment-service';
 import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchSession } from '../workbench-evaluation-service';
 
 export interface WorkbenchCaseTemplate {
@@ -15,6 +15,7 @@ export interface NativeWorkbenchCase extends WorkbenchCaseTemplate {
   templateId: string;
   comparisonSide?: 'a' | 'b';
   comparisonVersion?: number;
+  executionAttempt?: string;
   selection?: CaseTraceSelection;
   artifact?: ArtifactRef;
   output?: EvaluationValue;
@@ -38,7 +39,7 @@ export interface NativeWorkbenchExperiment {
   deleted?: boolean;
   watch?: { since: string; cursor: string; dueAt: string };
   trigger?: { configId: string; description: string; timeoutMs: number };
-  runtime?: { key: string; version: string; timeoutMs: number } & (
+  runtime?: { key: string; version: string; timeoutMs: number; deviceSelection?: ExperimentDeviceSelection } & (
     { files: Readonly<Record<string, string>> } |
     { comparisonFiles: Partial<Record<'a' | 'b', Readonly<Record<string, string>>>> }
   );

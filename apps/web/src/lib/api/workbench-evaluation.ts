@@ -87,6 +87,8 @@ export interface WorkbenchExperimentCatalog {
     key: string;
     version: string;
     platform: string;
+    hostname?: string;
+    agent?: string;
     supportsSkillSnapshot: boolean;
     supportsTriggerRouting: boolean;
     models: string[];

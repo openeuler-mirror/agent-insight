@@ -250,7 +250,7 @@ import { createHarborBenchmark } from '../../../../extensions/evaluation/benchma
 import { createHarborImports } from '../../../../extensions/evaluation/benchmarks/harbor/import-catalog';
 import { createWorkTrigger } from '../http/work-trigger';
 import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import { deviceEvaluationKind, nativeDeviceEvaluationVersion } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
 import { createObservedIpResolver } from '../http/observation-observed-ip';
 import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
@@ -490,11 +490,13 @@ const listExperimentTargets = createExperimentDeviceTargets(deviceLifecycle, fix
 });
 const registeredDevice = createDeviceEvaluation({ artifacts, commands: registeredCommands, observation: service,
   traceOwner: deviceTraceOwner,
-  async validateTarget(context, runId, selection) {
+  async validateTarget(context, runId, selection, requireSkillSnapshot) {
     const owner = await deviceTraceOwner(context, runId);
+    if (requireSkillSnapshot && !owner) return false;
     const { agents } = await listExperimentTargets({ ...context, principalId: owner ?? context.principalId });
     return agents.some(entry => entry.targets.some(target => target.clientId === selection.clientId &&
       target.platform === selection.platform && target.agent === selection.agent && target.supportsGenericTrace &&
+      (!requireSkillSnapshot || target.supportsSkillSnapshot) &&
       (!selection.model || target.models.some(model => model.id === selection.model))));
   },
   async resolveNativeTrace(context, reference, enterprise) {
@@ -950,6 +952,18 @@ async function completeWorkspaceText(context: WorkspaceContext, prompt: string, 
 const nativeWorkbench = workbenchMockEnabled ? undefined : createNativeWorkbench({
   records: nativeWorkbenchRecords, catalog: nativeSkillCatalog, datasets, evaluators,
   observation: service, evidence: createExperimentEvidence(service, artifacts), reporter, runtime,
+  device: {
+    async targets(context) {
+      const { agents } = await listExperimentTargets(context);
+      return agents.flatMap(entry => entry.targets.filter(target => target.supportsSkillSnapshot).map(target => ({
+        key: target.clientId + ':' + target.agent, version: skillDeviceEvaluationVersion, platform: target.platform,
+        hostname: target.hostname || target.clientId, agent: target.agent, models: target.models.map(model => model.id),
+        supportsSkillSnapshot: true, supportsTriggerRouting: false, maxTimeoutSeconds: 300, maxConcurrency: 1,
+        selection: { clientId: target.clientId, platform: target.platform, agent: target.agent },
+      })));
+    },
+    execute: (context, input) => registeredDevice.executor.executeCase({ ...context, principalId: 'evaluation-worker' }, input),
+  },
   triggerActivity: createSkillTriggerModel(storedModelConfiguration),
 });
 const workbenchQuality = nativeWorkbench && createNativeWorkbenchQuality({
@@ -1364,7 +1378,9 @@ const server = createServer((req, res) => {
 });
 const workFallbackMs = positiveInt('OBS_WORK_FALLBACK_MS', 10_000, 100, 60_000);
 const ordinaryDeviceCapability = { type: deviceEvaluationKind, version: '1' };
-const deviceHandlers: DeviceSocketHandler[] = [ordinaryDeviceCapability, { type: deviceEvaluationKind, version: nativeDeviceEvaluationVersion }].map(capability => ({
+const deviceHandlers: DeviceSocketHandler[] = [ordinaryDeviceCapability,
+  ...[nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion].map(version => ({ type: deviceEvaluationKind, version })),
+].map(capability => ({
   ...capability,
   readyClients: (context, candidates) => registeredCommandRecords.readyClients(
     context, candidates.map(({ clientId }) => clientId), capability),

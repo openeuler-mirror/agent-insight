@@ -9,6 +9,7 @@ const owner = defineStatement<'read', { projectId: string; workspaceId: string; 
   SELECT owner_id FROM evaluation_experiments WHERE project_id=$1 AND workspace_id=$2 AND job_id=$3
   UNION SELECT owner_id FROM evaluation_experiment_retries WHERE project_id=$1 AND workspace_id=$2 AND retry_id=$3
   UNION SELECT owner_id FROM evaluation_task_jobs WHERE project_id=$1 AND workspace_id=$2 AND job_id=$3
+  UNION SELECT owner_id FROM evaluation_workbench_experiments WHERE project_id=$1 AND workspace_id=$2 AND experiment_id=$3
   UNION SELECT owner_id FROM evaluation_recorded_batch_runs WHERE project_id=$1 AND workspace_id=$2 AND run_id=$3
   `, input => [input.projectId, input.workspaceId, input.runId],
 );

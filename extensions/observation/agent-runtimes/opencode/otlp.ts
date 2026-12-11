@@ -85,7 +85,7 @@ function loadedSkill(part: MessagePart): OpenCodeSkillEvidence | undefined {
   const skill = part.state?.skillEvidence;
   return part.tool === 'skill' && part.state?.status === 'completed' && skill &&
     typeof skill.name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(skill.name) &&
-    Number.isSafeInteger(skill.version) && skill.version > 0 && /^[0-9a-f]{64}$/.test(skill.contentSha256) ? skill : undefined;
+    Number.isSafeInteger(skill.version) && skill.version >= 0 && /^[0-9a-f]{64}$/.test(skill.contentSha256) ? skill : undefined;
 }
 
 function skillAttributes(skill?: OpenCodeSkillEvidence | null): Attributes {

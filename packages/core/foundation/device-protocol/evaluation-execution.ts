@@ -3,6 +3,8 @@ import type { Envelope } from './schemas/messages';
 
 export const deviceEvaluationKind = 'evaluation.execute';
 export const nativeDeviceEvaluationVersion = '2';
+export const skillDeviceEvaluationVersion = '3';
+export const maximumSkillSnapshotBytes = 64 * 1024;
 export const maximumDeviceEvaluationResultBytes = 2 * 1024 ** 2;
 export const maximumDeviceEvaluationTraceSpans = 1024;
 
@@ -32,6 +34,36 @@ export interface NativeEvaluationTrace {
   readonly text: string;
 }
 
+export interface DeviceSkillSnapshot {
+  readonly name: string;
+  readonly version: number;
+  readonly files: Readonly<Record<string, string>>;
+}
+
+export interface DeviceSkillExecution {
+  readonly skill: DeviceSkillSnapshot | null;
+}
+
+export function isDeviceSkillExecution(value: unknown): value is DeviceSkillExecution {
+  if (!value || typeof value !== 'object') return false;
+  const skill = (value as Partial<DeviceSkillExecution>).skill;
+  if (skill === null) return true;
+  if (!skill || typeof skill.name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(skill.name) ||
+      !Number.isSafeInteger(skill.version) || skill.version < 0 || skill.version > 2147483647 ||
+      !skill.files || typeof skill.files !== 'object' || Array.isArray(skill.files) ||
+      typeof skill.files['SKILL.md'] !== 'string' || !skill.files['SKILL.md'].trim()) return false;
+  const names = new Set<string>();
+  for (const [path, content] of Object.entries(skill.files)) {
+    if (typeof content !== 'string' || path.length > 512 ||
+        path.split('/').some(part => !part || part.length > 255 || /[\\<>:"|?*\x00-\x1f]|[. ]$/.test(part) ||
+          /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part))) return false;
+    const key = path.toLowerCase();
+    if (names.has(key)) return false;
+    names.add(key);
+  }
+  return names.size <= 1000 && Buffer.byteLength(JSON.stringify(skill.files)) <= maximumSkillSnapshotBytes;
+}
+
 export interface DeviceEvaluationInput {
   readonly runId: string;
   readonly caseId: string;
@@ -39,6 +71,7 @@ export interface DeviceEvaluationInput {
   readonly timeoutMs: number;
   readonly model?: string;
   readonly runtime?: NativeEvaluationAgent;
+  readonly skillExecution?: DeviceSkillExecution;
   readonly traceId: string;
   readonly spanId: string;
 }

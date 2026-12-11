@@ -1,72 +1,89 @@
 'use client';
 
-import { useI18n } from '@/i18n/provider';
-import { useCallback, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SpanPicker } from '@/components/evaluation/ExperimentForm';
-import { InsightReadState, useInsightRead } from '@/components/evaluation/InsightReadState';
-import { useEvaluationMutation } from '@/components/evaluation/useEvaluationMutation';
-import { Button } from '@/components/ui/button';
+import { ExperimentTraceSelection } from '@/components/evaluation/ExperimentTraceSelection';
 import type { ExperimentEvidence } from '@/lib/api/evaluation';
-import { createObservationClient, type TraceSummary } from '@/lib/api/observation';
+import { createObservationClient } from '@/lib/api/observation';
 import type { WorkbenchTraceInput } from '@/lib/api/workbench-evaluation';
+import { errorMessage } from '@/lib/errors/api-request';
+import type { ExperimentTraceAgent } from '@/lib/experiment-agent-choices';
+import { experimentSpanOutput } from '@/lib/experiment-reference-import';
+import type { ExperimentTraceFilters } from '@/lib/experiment-trace-source';
 
 const observation = createObservationClient();
 
 type DatasetCase = Parameters<typeof SpanPicker>[0]['item'];
 
-export function WorkbenchTraceSetup({ projectId, cases, ab, selectedEvidence, selectedTraces, onEvidence, onTraces }: {
+export function WorkbenchTraceSetup({ projectId, agent, cases, ab, watch, selectedEvidence, selectedTraces, onEvidence, onTraces }: {
   projectId: string;
-  cases?: DatasetCase[];
+  agent: ExperimentTraceAgent;
+  cases?: readonly DatasetCase[];
   ab: boolean;
+  watch: boolean;
   selectedEvidence: ReadonlyMap<string, ExperimentEvidence>;
   selectedTraces: WorkbenchTraceInput[];
   onEvidence: (caseId: string, evidence?: ExperimentEvidence) => void;
-  onTraces: (traces: WorkbenchTraceInput[]) => void;
+  onTraces: (update: (previous: WorkbenchTraceInput[]) => WorkbenchTraceInput[]) => void;
 }) {
-  const { t } = useI18n();
-  const read = useCallback((signal: AbortSignal) => observation.list(projectId, signal), [projectId]);
-  const result = useInsightRead(read);
-  const [extra, setExtra] = useState<{ items: TraceSummary[]; nextCursor?: string }>();
-  const load = useEvaluationMutation();
-  const cursor = extra ? extra.nextCursor : result?.data?.nextCursor;
-  const traces = result?.data ? [...result.data.items, ...(extra?.items ?? [])] : undefined;
-  const traceCases: DatasetCase[] = selectedTraces.map(trace => ({
-    id: trace.traceId, input: traces?.find(item => item.traceId === trace.traceId)?.name ?? trace.traceId, expectedOutput: '', evaluationFocus: '', tags: [], trajectory: '', values: {},
-  }));
-  const evidenceCases = cases ?? traceCases;
-  return <section className="space-y-2">
-    <h4 className="text-sm font-medium">{ab ? t('skillWorkbench.workbenchTraceSetup.chooseTraceInputAndRerunBothAB') : t('skillWorkbench.workbenchTraceSetup.chooseExistingOutputToScore')}</h4>
-    <InsightReadState state={result} loading={t('skillWorkbench.workbenchTraceSetup.loadingTraces')} />
-    {traces && !cases && <ul className="max-h-56 space-y-1 overflow-auto rounded-md border border-border p-3">
-      {traces.map(trace => <li key={trace.traceId}>
-        <label className="flex gap-2 break-words text-sm">
-          <input type="checkbox" checked={selectedTraces.some(item => item.traceId === trace.traceId)} onChange={event => {
-            const checked = event.target.checked;
-            const next = checked ? [...selectedTraces, trace] : selectedTraces.filter(item => item.traceId !== trace.traceId);
-            if (!checked) onEvidence(trace.traceId);
-            onTraces(next.map(item => ({ traceId: item.traceId, revision: item.revision })));
-          }} />
-          {trace.name} · {trace.traceId}
-        </label>
-      </li>)}
-    </ul>}
-    {traces && !ab && <ul className="max-h-96 space-y-2 overflow-auto">
-      {evidenceCases.map(item => <SpanPicker key={item.id} item={item} projectId={projectId}
-        traces={cases ? traces : traces.filter(trace => trace.traceId === item.id)} initial={selectedEvidence.get(item.id)}
-        onChange={value => onEvidence(item.id, value)} />)}
-    </ul>}
-    {!ab && <ul className="space-y-1 break-words text-xs text-foreground-muted">
-      {evidenceCases.flatMap(item => {
-        const current = selectedEvidence.get(item.id);
-        return current ? [<li key={item.id}>{item.input || item.id} · {current.traceId} / {current.spanId}</li>] : [];
-      })}
-    </ul>}
-    {cursor && <Button size="sm" type="button" variant="outline" disabled={load.busy} onClick={() => void load.run(cursor,
-      async signal => {
-        const page = await observation.list(projectId, signal, cursor);
-        if (signal.aborted) return;
-        setExtra(previous => ({ items: [...(previous?.items ?? []), ...page.items], nextCursor: page.nextCursor }));
-      })}>{t('skillWorkbench.workbenchTraceSetup.loadMoreTraces')}</Button>}
-    {load.error && <p role="alert" className="text-sm text-error">{load.error}</p>}
-  </section>;
+  const [filters, setFilters] = useState<ExperimentTraceFilters>();
+  const [inputs, setInputs] = useState<ReadonlyMap<string, string>>(new Map());
+  const [busy, setBusy] = useState(0);
+  const [error, setError] = useState('');
+  const requests = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const active = requests.current;
+    return () => active.forEach(request => request.abort());
+  }, []);
+
+  async function select(traceId: string, input?: string, batchSignal?: AbortSignal): Promise<boolean> {
+    if (selectedTraces.some(trace => trace.traceId === traceId)) {
+      onTraces(previous => previous.filter(trace => trace.traceId !== traceId));
+      onEvidence(traceId);
+      return true;
+    }
+    if (requests.current.has(traceId)) return false;
+    const request = new AbortController();
+    const signal = batchSignal ? AbortSignal.any([request.signal, batchSignal]) : request.signal;
+    requests.current.set(traceId, request);
+    setBusy(requests.current.size);
+    setError('');
+    try {
+      const detail = await observation.detail(projectId, traceId, signal);
+      if (signal.aborted || detail.indexing) return false;
+      const root = detail.spans.find(span => span.spanId === detail.rootSpanId);
+      const output = root && experimentSpanOutput(root) != null ? root : detail.spans.findLast(
+        span => span.attributes.role === 'assistant' && experimentSpanOutput(span) != null);
+      if (!ab && !output) return false;
+      onTraces(previous => previous.some(trace => trace.traceId === traceId) ? previous : [...previous, { traceId, revision: detail.revision }]);
+      setInputs(previous => new Map(previous).set(traceId, input || String(root?.attributes.input ?? '')));
+      if (!ab && output) onEvidence(traceId, { caseId: traceId, traceId, revision: detail.revision, spanId: output.spanId });
+      return true;
+    } catch (failure) {
+      if (!signal.aborted) setError(errorMessage(failure));
+      return false;
+    } finally {
+      requests.current.delete(traceId);
+      if (!request.signal.aborted) setBusy(requests.current.size);
+    }
+  }
+
+  return <>
+    <ExperimentTraceSelection projectId={projectId} agentName={agent.agentName} agentHarness={agent.agentHarness}
+      traceAgentName={agent.traceAgentName} watch={watch} filters={filters} onFiltersChange={setFilters}
+      selectedInputs={inputs} selectedIds={new Set(selectedTraces.map(trace => trace.traceId))}
+      pending={requests.current} pendingCount={busy} onToggle={select}
+      onClear={() => {
+        requests.current.forEach(request => request.abort());
+        requests.current.clear();
+        setBusy(0);
+        for (const trace of selectedTraces) onEvidence(trace.traceId);
+        onTraces(() => []);
+      }}
+      renderBindings={cases && !ab ? choices => <ul className="space-y-2 px-3 pb-3">
+        {cases.map(item => <SpanPicker key={item.id} item={item} projectId={projectId} traces={choices}
+          initial={selectedEvidence.get(item.id)} onChange={value => onEvidence(item.id, value)} />)}
+      </ul> : undefined} />
+    {error && <p role="alert" className="text-xs text-error">{error}</p>}
+  </>;
 }
