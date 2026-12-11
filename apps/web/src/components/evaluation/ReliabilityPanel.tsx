@@ -333,6 +333,26 @@ function DetailHead({ label, value, children, helpTitle }: {
   );
 }
 
+function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
+  const { t, locale } = useI18n();
+  const fields = ['baselineCorrect', 'perturbedCorrect', 'comparableTasks', 'retention'] as const;
+  const count = (runs?: { correct: number; total: number }) => runs ? `${runs.correct}/${runs.total}` : '—';
+  return <table aria-label={t('evaluation.reliability.conditionDetails')} style={table}>
+    <caption className="py-2 text-left text-sm font-semibold">{t('evaluation.reliability.conditionDetails')}</caption>
+    <thead><tr>
+      <th scope="col" style={nameHead}>{t('evaluation.reliability.perturbationColumn')}</th>
+      {fields.map(field => <th key={field} scope="col" style={head}>{t('evaluation.reliability.' + field)}</th>)}
+    </tr></thead>
+    <tbody>{summary.conditions.map(row => <tr key={row.name}>
+      <th scope="row" style={cell}>{reliabilityConditionLabel(row.name, undefined, t)}</th>
+      <td style={cell}>{count(row.comparableRuns?.baseline)}</td>
+      <td style={cell}>{count(row.comparableRuns?.perturbed)}</td>
+      <td style={cell}>{row.tasks}</td>
+      <td style={cell} title={translateServerReliabilityReason(row.reason, locale, t) ?? undefined}>{pct(row.ratio)}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
 function MetricTable({ dimension, summary }: { dimension: ReliabilityDimensionSummary; summary: ReliabilitySummary }) {
   const { t, locale } = useI18n();
   const robustness = dimension.key === 'robustness';
@@ -537,6 +557,7 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
               </DetailHead>
               <div className="overflow-x-auto">
                 <MetricTable dimension={dimension} summary={summary} />
+                {dimension.key === 'robustness' && summary.conditions.length > 0 && <ConditionTable summary={summary} />}
               </div>
             </>
           )))}
@@ -558,7 +579,7 @@ export function ReliabilityEvidenceBadge({ condition, evidence }: {
   }
   const reason = condition !== 'normal' && !evidence.applied
     ? reliabilityExclusionLabel('not_applied', t)
-    : evidence.failedChecks[0]?.check || t('evaluation.reliability.incompleteEvidence');
+    : t(evidence.failedChecks.length ? 'evaluation.reliability.hookCheckFailed' : 'evaluation.reliability.incompleteEvidence');
   return (
     <span style={{ color: 'var(--warning, var(--error))' }} title={evidence.failedChecks.map(item => item.check).join('\n')}>
       {t('evaluation.reliability.unqualifiedWithReason', { reason })}

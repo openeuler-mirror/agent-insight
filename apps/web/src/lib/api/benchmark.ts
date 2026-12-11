@@ -179,6 +179,10 @@ export interface ReliabilityConditionSummary {
   countedCorrect: number;
   excluded: Record<ReliabilityExclusionReason, number>;
   tasks: number;
+  comparableRuns?: {
+    baseline: { correct: number; total: number };
+    perturbed: { correct: number; total: number };
+  };
   baseline: number | null;
   perturbed: number | null;
   ratio: number | null;

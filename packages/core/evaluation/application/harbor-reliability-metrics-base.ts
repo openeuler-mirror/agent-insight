@@ -128,12 +128,20 @@ export function conditionSummary(
   const accepted = runs.filter(record => record.accepted);
   const strict = groupByTask(runs.filter(record => exclusion(record) === null));
   const tasks = [...strict.keys()].filter(task => normal.has(task));
+  const counts = (records: SlotRecord[]) => ({
+    correct: records.filter(record => record.correct === true).length, total: records.length,
+  });
   const out: ReliabilityConditionSummary = {
     name, class: klass, slots: runs.length, accepted: accepted.length,
     accuracy: accepted.length ? mean(accepted.map(isCorrect)) : null,
     counted: [...strict.values()].reduce((sum, items) => sum + items.length, 0),
     countedCorrect: [...strict.values()].reduce((sum, items) => sum + items.filter(record => isCorrect(record) === 1).length, 0),
-    excluded, tasks: tasks.length, baseline: null, perturbed: null, ratio: null, reason: null,
+    excluded, tasks: tasks.length,
+    comparableRuns: {
+      baseline: counts(tasks.flatMap(task => normal.get(task)!)),
+      perturbed: counts(tasks.flatMap(task => strict.get(task)!)),
+    },
+    baseline: null, perturbed: null, ratio: null, reason: null,
   };
   if (!tasks.length) return { ...out, reason: '没有一道题同时有可用的正常运行和扰动运行，无法对比' };
   const baseline = mean(tasks.map(task => mean(normal.get(task)!.map(isCorrect))));

@@ -4648,6 +4648,15 @@
         "required": ["value", "observed", "required", "reason"],
         "additionalProperties": false
       },
+      "ReliabilityRunCounts": {
+        "type": "object",
+        "properties": {
+          "correct": { "type": "integer", "minimum": 0 },
+          "total": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["correct", "total"],
+        "additionalProperties": false
+      },
       "ReliabilitySummary": {
         "type": "object",
         "properties": {
@@ -4664,7 +4673,26 @@
             "required": ["value", "usedDimensions", "partial"],
             "additionalProperties": false
           },
-          "conditions": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Each perturbation includes the number of comparable tasks and, when available, comparableRuns with raw correct and total counts for baseline and perturbed runs on those tasks.",
+              "properties": {
+                "tasks": { "type": "integer", "minimum": 0 },
+                "comparableRuns": {
+                  "type": "object",
+                  "properties": {
+                    "baseline": { "$ref": "#/components/schemas/ReliabilityRunCounts" },
+                    "perturbed": { "$ref": "#/components/schemas/ReliabilityRunCounts" }
+                  },
+                  "required": ["baseline", "perturbed"],
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": true
+            }
+          },
           "consistency": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/ReliabilityMetricValue" } },
           "robustness": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/ReliabilityMetricValue" } },
           "diagnostics": {
