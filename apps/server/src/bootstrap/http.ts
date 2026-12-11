@@ -163,6 +163,7 @@ import { createErrorReporter, httpStatusForError } from '../../../../packages/co
 import { createLogger } from '../../../../packages/core/foundation/common/logging/runtime';
 import { createReadinessController } from '../controllers/readiness';
 import { createDatasetTransactions } from '../../../../packages/core/evaluation/adapters/dataset-transactions';
+import { defaultMaxDatasetBytes } from '../../../../packages/core/evaluation/validation/dataset-input';
 import { createBenchmarkMock } from '../../../../packages/core/evaluation/adapters/benchmark-mock';
 import { createBenchmarkEvaluatorDispatch } from '../../../../packages/core/evaluation/adapters/benchmark-evaluator-http';
 import { createTrajectoryRecords } from '../../../../packages/core/evaluation/adapters/trajectory-postgresql';
@@ -200,6 +201,8 @@ import { createExperimentEvidence, readTraceSnapshotSpans } from '../../../../pa
 import { createEvaluationJobs, nativeEvaluationJobPrefix } from '../../../../packages/core/evaluation/application/evaluation-jobs';
 import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
 import { createExperimentService } from '../../../../packages/core/evaluation/application/experiments';
+import { listPublishedExperimentEvaluators } from '../../../../packages/core/evaluation/application/experiment-custom-evaluators';
+import { createEvaluatorSkillTool } from '../../../../packages/core/evaluation/adapters/evaluator-skill-runtime';
 import { createExperimentRetries } from '../../../../packages/core/evaluation/application/experiment-retries';
 import { createExperimentRetryRecords } from '../../../../packages/core/evaluation/adapters/experiment-retry-postgresql';
 import { createExperimentRetryController } from '../controllers/experiment-retries';
@@ -344,13 +347,16 @@ const membership = localAccount?.membership ?? (process.env.PLATFORM_PROJECT_MEM
 const accessController = createAccessController(access, authorize, membership);
 const builtinFaultModes = createBuiltinFaultModes();
 const faultModeController = createFaultModeController(builtinFaultModes, authorize);
+const maxDatasetBytes = positiveInt('EVALUATION_MAX_DATASET_BYTES', defaultMaxDatasetBytes, 1024, defaultMaxDatasetBytes);
 const baseDatasets = createDatasetService(createDatasetTransactions(runner, projectId), {
+  maxDocumentBytes: maxDatasetBytes,
   async listFaultModes(context) {
     return (await (benchmark ? benchmark.faultModes(context) : builtinFaultModes.list(context))).items;
   },
 });
 const nativeDatasetGeneration = createNativeDatasetGeneration({
   datasets: baseDatasets, listTraceDetails: service.listIndexedTraceDetails, records: createDatasetGenerationRecords(runner), reporter, leaseMs,
+  maxDatasetBytes,
 });
 const datasetGeneration = process.env.EVALUATION_DATASET_GENERATION_MOCK === '1'
   ? createDatasetGenerationMock({ datasets: baseDatasets, listTraces: service.listTraces, readTrace: service.getTraceDetail, reporter })
@@ -529,8 +535,15 @@ const experimentWatch = createExperimentWatch({
   },
 });
 const experimentEvidence = createExperimentEvidence(service, artifacts);
+const evaluatorSkillTool = createEvaluatorSkillTool(artifacts);
+const customExperimentEvaluators = {
+  resolve: (...args: Parameters<typeof resolveCustomTrajectoryEvaluator>) => resolveCustomTrajectoryEvaluator(...args),
+  judge: judgeTrajectory,
+  skillTool: evaluatorSkillTool,
+};
 const experiments = createExperimentService({
   records: createExperimentRecords(runner, projectId), datasets, evaluators,
+  customEvaluators: customExperimentEvaluators,
   evidence: experimentEvidence, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
   agentVersions: agentEvaluationVersions,
   scoreWatchCase: experimentWatch.scoreFrozenCase,
@@ -659,6 +672,14 @@ const customEvaluatorController = createCustomEvaluatorController(customEvaluato
 const resolveCustomTrajectoryEvaluator = createTrajectoryCustomEvaluatorResolver(customEvaluator, async (context, reference) => {
   if (reference.sourceOwner && reference.sourceOwner !== context.principalId) throw unavailableTrajectoryEvaluator();
   return (await nativeSkillCatalog.getVersion(context, reference.name, reference.version, false)).content;
+}, async (context, id, version, reference) => {
+  const files = reference.kind === 'library'
+    ? Object.entries((await nativeSkillCatalog.getVersion(context, reference.name, reference.version, true)).fileContents ?? {})
+      .map(([path, text]) => ({ path, bytes: Buffer.from(text) }))
+    : await customEvaluator.readExecutionSkill?.(context, id, reference.name, version);
+  if (!files?.length) return;
+  const bundle = Buffer.from(JSON.stringify(files.map(file => ({ path: file.path, bytes: Buffer.from(file.bytes).toString('base64') }))));
+  return artifacts.put(context, (async function* () { yield bundle; })());
 });
 const agentEvaluationVersionsController = createAgentEvaluationVersionsController(agentEvaluationVersions, authorize);
 const benchmarkMockEnabled = process.env.EVALUATION_BENCHMARK_MOCK === '1';
@@ -701,6 +722,7 @@ const nativeBenchmark = !benchmarkMockEnabled && (benchmarkManifest || harborImp
     harborPreflight: true,
     reliabilityMaxSlots: positiveInt('EVALUATION_RELIABILITY_MAX_SLOTS', 2000, 1, 100_000),
     importedManifests: harborImports?.list,
+    importedDatasetDescription: harborImports?.description,
     harbor: process.env.EVALUATION_HARBOR_STORE
       ? createHarborBenchmark(process.env.EVALUATION_HARBOR_STORE, artifacts, process.env.EVALUATION_HARBOR_PYTHON,
         positiveInt('EVALUATION_HARBOR_TASK_MAX_EXTRACTED_MIB', 64, 1, 256) * 1024 ** 2)
@@ -710,7 +732,7 @@ const nativeBenchmark = !benchmarkMockEnabled && (benchmarkManifest || harborImp
       async resolveEnterpriseTrace(context, { sessionId, requestId }) {
         return resolveJiuwenTrace(context, { sessionId, requestId }, true);
       },
-      custom: { resolve: resolveCustomTrajectoryEvaluator, judge: judgeTrajectory },
+      custom: customExperimentEvaluators,
       async freezeTrace(context, traceId, key) {
         try {
           const trace = await service.getTraceDetail(context, traceId);
@@ -740,7 +762,7 @@ const nativeTrajectory = createNativeTrajectory({
   executionProjection,
   records: createTrajectoryRecords(runner), observation: service, datasets, reporter, leaseMs,
   resolveTasks: (context, ids) => indexedBrowser.findUniqueByTaskIds(context, ids),
-  customEvaluator: resolveCustomTrajectoryEvaluator, judge: judgeTrajectory,
+  customEvaluator: resolveCustomTrajectoryEvaluator, judge: judgeTrajectory, customEvaluatorSkillTool: evaluatorSkillTool,
 });
 const trajectory = mockStandaloneTrajectory ? createTrajectoryEvaluationMock() : nativeTrajectory.standalone;
 const trajectoryController = createTrajectoryEvaluationController(trajectory, authorize, maxEvaluationBodyBytes);
@@ -771,9 +793,10 @@ const evaluationJobs = createEvaluationJobs({
   },
 });
 const evaluationRequestsMockEnabled = process.env.EVALUATION_REQUESTS_MOCK === '1';
-const traceBackflow = createTraceBackflow(service.getTraceDetail, datasets, createTraceBackflowPostgresql(runner), indexedExecutionTrace);
+const traceBackflow = createTraceBackflow(service.getTraceDetail, datasets, createTraceBackflowPostgresql(runner), indexedExecutionTrace,
+  maxDatasetBytes);
 const evaluationRequests = evaluationRequestsMockEnabled
-  ? createEvaluationRequestMock({ readTrace: service.getTraceDetail, datasets, selectExecutionTrace: indexedExecutionTrace }) : {
+  ? createEvaluationRequestMock({ readTrace: service.getTraceDetail, datasets, selectExecutionTrace: indexedExecutionTrace, maxDatasetBytes }) : {
     ...evaluationJobs.service,
     ...traceBackflow,
     importScores: externalScores.importScores,
@@ -785,12 +808,13 @@ const evaluationRecordController = createEvaluationRecordController(createEvalua
 const traceBackflowController = createTraceBackflowController(traceBackflow, authorize, maxEvaluationBodyBytes);
 const experimentRetries = createExperimentRetries({
   records: createExperimentRetryRecords(runner), evaluators, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
+  customEvaluators: customExperimentEvaluators,
   scoreWatchCase: experimentWatch.scoreFrozenCase, readTrajectory: experimentEvidence.readTrajectory,
 });
 const experimentRetryController = createExperimentRetryController(experimentRetries, authorize);
 const managedExperimentMutations = createManagedExperimentMutations({
   records: createManagedExperimentRecords(runner), datasets, observation: service,
-  evidence: experimentEvidence, evaluators, projection: executionProjection,
+  evidence: experimentEvidence, evaluators, customEvaluators: customExperimentEvaluators, projection: executionProjection,
 });
 const ordinaryExperimentManagement = createExperimentManagementReader({
   experiments, datasets, readTrace: service.getTraceDetail, retries: experimentRetries, readPlan: managedExperimentMutations.readPlan,
@@ -1152,7 +1176,8 @@ const evaluationController = createEvaluationController(datasets, {
   drafts: baseDatasets,
   authorize,
   evaluators,
-  maxBodyBytes: maxEvaluationBodyBytes,
+  listCustomEvaluators: context => listPublishedExperimentEvaluators(context, customEvaluator),
+  maxDatasetBytes,
   benchmark,
   harborCatalog: harborImports,
 });

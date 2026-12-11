@@ -56,7 +56,8 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       const response = await request(config, target(config), JSON.stringify({ model: config.model, ...payload }), deadline.signal);
       if (!response.ok || !response.body) {
         await response.body?.cancel();
-        throw modelConfigError('MODEL_UPSTREAM_HTTP_ERROR', 'upstream-failure', 'The model service returned HTTP ' + response.status + '.');
+        throw modelConfigError('MODEL_UPSTREAM_HTTP_ERROR', 'upstream-failure', 'The model service returned HTTP ' + response.status + '.',
+          response.status === 408 || response.status === 429 || response.status >= 500);
       }
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -154,7 +155,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       } catch (error) {
         if (signal?.aborted || error instanceof ApplicationError) throw error;
         if (error instanceof DOMException && error.name === 'TimeoutError')
-          throw modelConfigError('MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.');
+          throw modelConfigError('MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.', true);
         throw modelConfigError('MODEL_COMPLETION_FAILED', 'upstream-failure', 'The configured model did not return a complete text response.');
       }
     },

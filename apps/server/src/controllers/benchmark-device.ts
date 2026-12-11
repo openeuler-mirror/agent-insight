@@ -77,6 +77,7 @@ export function createBenchmarkDeviceHandler(nativeBenchmark: {
     independentProgress: isHarborJobProgress,
     register: (context, clientId, inventory) => benchmarkDevice.register(registeredDeviceOwner(context), clientId,
       supportsHarborJob(inventory), supportsHarborPreparation(inventory)),
+    unregister: (context, clientId) => benchmarkDevice.unregister(registeredDeviceOwner(context), clientId),
     refresh: (context, candidates) => benchmarkDevice.refresh(context, candidates.flatMap(({ clientId, context }) =>
       context.ownerId ? [{ clientId, ownerId: context.ownerId }] : [])),
     async readyClients(context, candidates, lane) {

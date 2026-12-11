@@ -6,8 +6,7 @@ import type { BenchmarkEvaluationDispatch, BenchmarkManifest, BenchmarkService }
 import type { HarborBenchmark } from '../harbor-benchmark';
 import type { EvaluationValue, EvaluatorRegistry } from '../evaluation-service';
 import type { ExperimentTrajectoryReader } from './experiments';
-import type { ResolveTrajectoryEvaluator } from './trajectory-custom-evaluators';
-import type { TrajectoryJudge } from './trajectory-judge';
+import type { CustomExperimentEvaluators } from './trajectory-custom-evaluators';
 import type { NativeBenchmarkCase, NativeBenchmarkRecords } from './benchmark-native-records';
 
 export interface NativeBenchmarkConfig {
@@ -15,6 +14,7 @@ export interface NativeBenchmarkConfig {
   artifacts: ArtifactStore;
   manifest?: BenchmarkManifest;
   importedManifests?: (context: WorkspaceContext, datasetId?: string) => Promise<readonly BenchmarkManifest[]>;
+  importedDatasetDescription?: (datasetId: string) => string | undefined;
   signingKey: string;
   devices: Pick<DeviceLifecycleService, 'listRegistered'>;
   dispatchEvaluation?: (task: BenchmarkEvaluationDispatch, signal?: AbortSignal) => Promise<void>;
@@ -36,5 +36,5 @@ export interface HarborAdditionalEvaluation {
   freezeTrace(context: WorkspaceContext, traceId: string, key: string):
     Promise<{ artifact: ArtifactRef; output?: EvaluationValue } | undefined>;
   readTrajectory?: ExperimentTrajectoryReader;
-  custom?: { resolve: ResolveTrajectoryEvaluator; judge: TrajectoryJudge };
+  custom?: CustomExperimentEvaluators;
 }

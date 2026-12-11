@@ -99,7 +99,8 @@ export function createHarborPreparation({
         signal, timeout: 20_000,
         ...(kind === 'jiuwenswarm-enterprise' && agent !== kind && { env: { ...process.env, INSIGHT_HARBOR_ENTERPRISE_AGENT: agent } }),
       });
-      if (!checked) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE' };
+      if (!checked) return { kind: 'harbor-prepare', issue: kind === 'jiuwenswarm'
+        ? 'DEVICE_HARBOR_JIUWEN_RUNTIME_UNAVAILABLE' : 'DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE' };
       try {
         const parsed = JSON.parse(checked) as { ready?: unknown; issue?: unknown };
         if (parsed.ready === false) {

@@ -258,7 +258,7 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
               {
                 id: 'opencode', models: ['openai/gpt-5'],
                 evaluationAgents: [
-                  { id: 'opencode-host.build', label: 'build' },
+                  { id: 'build', label: 'build' },
                   { id: 'opencode', label: 'opencode' },
                 ],
               },
@@ -333,7 +333,7 @@ test('slot expansion and catalog freezing preserve ordering and reject invalid s
   );
   assert.equal(slotCaseId('harbor-1', 'tool-timeout', 1), 'harbor-1:tool-timeout:1');
 
-  assert.equal(supportsHarborReliability('opencode', 'opencode-host.build'), true);
+  assert.equal(supportsHarborReliability('opencode', 'build'), true);
   assert.equal(supportsHarborReliability('opencode', 'opencode'), false);
   assert.equal(supportsHarborReliability('xiaoo', 'xiaoo'), true);
   assert.equal(supportsHarborReliability('openjiuwen', 'jiuwenswarm'), true);
@@ -373,7 +373,7 @@ test('parseBenchmarkDraft keeps timeoutSeconds <= 3600 and parses reliability se
       caseIds: ['harbor-1'],
       clientId: 'dev-1',
       platform: 'opencode',
-      agent: 'opencode-host.build',
+      agent: 'build',
       model: 'openai/gpt-5',
       timeoutSeconds: 3600,
       concurrency: 1,
@@ -392,7 +392,7 @@ test('parseBenchmarkDraft keeps timeoutSeconds <= 3600 and parses reliability se
       caseIds: ['harbor-1'],
       clientId: 'dev-1',
       platform: 'opencode',
-      agent: 'opencode-host.build',
+      agent: 'build',
       model: 'openai/gpt-5',
       timeoutSeconds: 3601,
       concurrency: 1,
@@ -412,7 +412,7 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
   const baseSelection = {
     clientId: 'dev-1',
     platform: 'opencode',
-    agent: 'opencode-host.build',
+    agent: 'build',
     model: 'openai/gpt-5',
     timeoutSeconds: 1800,
     concurrency: 2,

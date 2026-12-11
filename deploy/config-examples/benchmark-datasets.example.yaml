@@ -1,0 +1,48 @@
+# 将本文件复制到部署目录的 config/benchmark-datasets.yaml。
+#
+# 在线导入时，在 https://hub.harborframework.com/explore 找到题集并打开详情。
+# 复制详情页 Download 命令里的题集标识，填入 hub。例如命令是
+# harbor download aider/aider-polyglot，则填写 hub: aider/aider-polyglot。
+# hub 的格式为「组织/数据集」，不要填写完整网址。需要固定修订版时，
+# 在 Versions 中打开所选修订版，复制其 Download 命令里的「组织/数据集@修订号」。
+#
+# 离线导入时，先准备已解包的本地题集目录，再用 source 指向该目录。
+# 每个条目只填写 hub 或 source 中的一项。已发布的题集改用其他来源时，请使用新的 id。
+# source 的相对路径以本文件所在目录为准。下面示例对应部署目录的 config/tasks/terminal-bench。
+# 镜像部署会只读挂载默认清单所在的 config 目录。题包放在其他位置时，需要另外挂载到容器内。
+#
+# - id: terminal-bench-local
+#   name: Terminal-Bench（本地）
+#   description: "从本地题包导入的 Terminal-Bench。"
+#   source: ./tasks/terminal-bench
+#   autoImport: true
+
+- id: swe-bench-verified
+  name: SWE-bench Verified
+  description: "在真实代码仓库中修复经人工核验的 GitHub Issue，评测定位问题、修改代码和通过回归测试的能力。"
+  hub: swe-bench/swe-bench-verified
+  autoImport: true
+
+- id: terminal-bench
+  name: Terminal-Bench
+  description: "评测 Agent 使用终端完成多步操作、环境配置、代码调试与修复的能力。"
+  hub: terminal-bench/terminal-bench
+  autoImport: true
+
+- id: swe-bench-pro
+  name: SWE-bench Pro
+  description: "以复杂的真实软件工程任务评测 Agent 理解大型代码库、定位问题和完成多文件修复的能力。"
+  hub: scale-ai/swe-bench-pro
+  autoImport: true
+
+- id: livecodebench
+  name: LiveCodeBench
+  description: "通过编程竞赛题评测算法设计、代码实现和边界条件处理的能力。"
+  hub: livecodebench/livecodebench
+  autoImport: true
+
+- id: aider-polyglot
+  name: Aider Polyglot
+  description: "评测 Agent 在 C++、Go、Java、JavaScript、Python 和 Rust 中阅读、修改和验证已有代码的能力。"
+  hub: aider/aider-polyglot
+  autoImport: true

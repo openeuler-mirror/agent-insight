@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 from benchmark import mirror_settings, read_json, validate_metric_definitions
-from job import create_manifest
+from job import create_manifest, frozen_agent_timeout
 
 HUB = re.compile(r"[a-zA-Z0-9][\w.-]*/([a-zA-Z0-9][\w.-]*)(?:@[a-zA-Z0-9][\w.:-]*)?", re.ASCII)
 
@@ -97,7 +97,10 @@ def import_one(store, entry, cli):
         verify_manifest(saved["manifest"], store)
         if saved["source"] != identity:
             raise ValueError("Harbor dataset ID is already registered with another source")
-        return {"state": "ready", "manifest": saved["manifest"]}
+        manifest = saved["manifest"]
+        if manifest.get("uniformAgentTimeoutSeconds") is None:
+            manifest.update(frozen_agent_timeout(store, (case["evaluationPayload"] for case in manifest["cases"])))
+        return {"state": "ready", "manifest": manifest}
 
     with tempfile.TemporaryDirectory(prefix="insight-harbor-hub-") as work:
         if package:

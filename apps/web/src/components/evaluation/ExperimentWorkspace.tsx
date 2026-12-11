@@ -249,6 +249,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const executionTarget = harbor ?? device;
   const agentVersion = plan.mode === 'device_execute_then_score' ? plan.agentVersion : undefined;
   const labels = evaluatorLabels(t);
+  const evaluatorNames = new Map(results.flatMap(result => typeof result.evidence?.evaluatorName === 'string'
+    ? [[result.evaluator.key + '@' + result.evaluator.version, result.evidence.evaluatorName] as const] : []));
   const agent = plan.mode === 'benchmark' ? benchmarkAgentDisplayName(plan, agentCatalog, t('evaluation.experimentList.jiuwenEnterprise'))
     : plan.mode === 'device_execute_then_score'
     ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : plan.watch?.agentName ?? plan.comparison?.agentName;
@@ -262,11 +264,15 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
       '?revision=' + encodeURIComponent(plan.dataset.revision)}>
       {datasetName ?? t('evaluation.experimentWorkspace.datasets')} v{plan.dataset.revision} ↗
     </Link>}
-    {(plan.mode === 'benchmark' ? plan.additionalEvaluators ?? [] : plan.evaluators).map(evaluator =>
-      <Link key={evaluator.key + '@' + evaluator.version} className="ai-badge ai-badge-gr"
-        href={'/metrics/evaluators/' + encodeURIComponent(evaluator.key) + '?' + new URLSearchParams({ version: evaluator.version })}>
-        {labels[evaluator.key]?.name ?? evaluator.key} · v{evaluator.version} ↗
-      </Link>)}
+    {(plan.mode === 'benchmark' ? plan.additionalEvaluators ?? [] : plan.evaluators).map(({ key, version }) => {
+      const id = key + '@' + version;
+      const custom = evaluatorNames.has(id) || key.startsWith('custom-');
+      const query = new URLSearchParams({ version, ...(custom && { custom: '1' }) });
+      return <Link key={id} className="ai-badge ai-badge-gr"
+        href={'/metrics/evaluators/' + encodeURIComponent(key) + '?' + query}>
+        {labels[key]?.name ?? evaluatorNames.get(id) ?? key} · {version.startsWith('v') ? version : 'v' + version} ↗
+      </Link>;
+    })}
   </div>;
   const configuration = (datasetName?: string) => <>
     {plan.dataset && <p className="text-foreground-muted">{t('evaluation.experimentWorkspace.datasets')} <Link className="text-primary hover:underline"
@@ -291,7 +297,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
         </>}
         {harbor && <>
           <span><span className="text-foreground-muted">{t('evaluation.harborReport.concurrency')} </span>{harbor.concurrency}</span>
-          <span className="text-foreground-muted">{t('evaluation.harborReport.runLimit', { seconds: harbor.timeoutSeconds })}</span>
+          <span className="text-foreground-muted">{harbor.timeoutSeconds === undefined ? t('evaluation.harborReport.taskTimeouts')
+            : t('evaluation.harborReport.runLimit', { seconds: harbor.timeoutSeconds })}</span>
         </>}
         {caseCount !== undefined && <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.case')} </span>{caseCount}</span>}
         <span><span className="text-foreground-muted">{t('evaluation.experimentWorkspace.evaluators')} </span>{count}</span>

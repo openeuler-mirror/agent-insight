@@ -15,12 +15,23 @@ fi
 bash "$repo/scripts/prepare-deployment-env.sh" "$env_file" image
 export AGENT_INSIGHT_ENV_FILE="$env_file"
 compose=(docker compose --project-directory "$deployment" --env-file "$env_file" -f "$repo/deploy/compose/platform.yaml")
-clickhouse_mode=$("${compose[@]}" config --environment | awk '
+deployment_settings=$("${compose[@]}" config --environment | awk '
   /^(CLICKHOUSE_URL|OBS_CLICKHOUSE_URL)=.+/ { external=1 }
   /^CLICKHOUSE_USER=.+/ { user=1 }
   /^CLICKHOUSE_PASSWORD=.+/ { password=1 }
-  END { print external ? "external" : user && password ? "bundled" : "missing-credentials" }
+  /^EVALUATION_HARBOR_IMPORTS=.+/ { explicit_datasets=1 }
+  /^EVALUATION_HARBOR_STORE=.+/ { store=1 }
+  /^EVALUATION_BENCHMARK_SIGNING_KEY=.+/ { signing_key=1 }
+  END {
+    print (external ? "external" : user && password ? "bundled" : "missing-credentials"),
+      (explicit_datasets ? "explicit" : store && signing_key ? "default" : "disabled")
+  }
 ')
+read -r clickhouse_mode benchmark_datasets_mode <<< "$deployment_settings"
+default_benchmark_datasets="$deployment/config/benchmark-datasets.yaml"
+if [[ "$benchmark_datasets_mode" == default && ( -e "$default_benchmark_datasets" || -L "$default_benchmark_datasets" ) ]]; then
+  compose+=(-f "$repo/deploy/compose/benchmark-datasets.yaml")
+fi
 case "$clickhouse_mode" in
   external) ;;
   bundled) compose+=(--profile bundled-clickhouse) ;;

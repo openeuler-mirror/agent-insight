@@ -2,6 +2,8 @@
 
 选择一题或多题都创建一个 Harbor Job。平台保存冻结的 Task 摘要、设备、Agent、模型、并发及超时，每道题拥有独立的 Case Run。设备每个 Job 调用一次 Harbor，Trial 完成后按该题的 Run ID 独立上传和回传。评分可以在其余 Trial 执行期间完成。
 
+导入时逐题汇总 Agent 时限，多步骤任务优先使用步骤声明，其次继承任务声明；两处均未声明时，该步骤使用 600 秒。全数据集时限相同则通过 `benchmark.uniformAgentTimeoutSeconds` 提供这个数值；已知任务或步骤时限存在差异时，输入框显示“默认”并说明按各任务时限执行。所有任务都未声明时限时显示 600 秒；部分缺少声明时按补齐后的实际时限判断是否一致。确认页使用相同的显示规则。历史版本缺少汇总字段时，从原有冻结快照读取并按数据集摘要缓存结果。Harbor 准备请求和实验计划的 `timeoutSeconds` 可省略，留空或填入相同值时沿用各题配置。手动覆盖接受 30 至 86400 秒的整数。Job 根据选中题目的作答、构建和验证时限估算总预算。600 秒兜底仅写入设备已校验的执行副本。
+
 ## 接口
 
 - OpenCode 和 xiaoO 的 OTLP 资源使用 `agent.insight.framework` 声明实际框架。`service.name` 继续标识执行器。观测模块在入库和读取历史详情时归一化 Span 类型与证据字段，保留 Trace ID、Span ID 和现有 Case 关联。
@@ -10,7 +12,7 @@
 - 整场实验重命名、删除、评论和人工评分沿用评测 REST。删除且仍等待设备确认的 Harbor 实验出现在现有取消列表，设备确认后移除该条目。Harbor 的评论和追加评估器修正分保存在实验记录中。列表和详情使用同一批结果和生效分汇总。
 - 设备在 `READY.inventory` 声明 `harborJob: true`。平台在同一个 `benchmark.execute`、`version: '1'` 中发送 `kind: 'harbor-job'` 载荷。载荷包含 Job ID、Case Run IDs、题包摘要、大小、运行预算和回调凭据。命令编号使用首个 Case Run 的 ID，它只用来定位持久化的 Job。
 - 支持预检的客户端声明 `harborPreparation: true`。现有实验环境准备接口入队后返回 `checking`，执行端通过同一命令类型接收 `harbor-prepare` 并检查所选 Agent、模型、Docker 与 Harbor。状态和投递次数保存在同一条准备记录中。执行端回执绑定设备身份、准备编号和投递次数，前端沿用准备轮询接口。
-- 新客户端在原 WebSocket 上调用版本为 `1` 的 `device.commands.ready`。空对象查询支持情况，包含 `lane` 和 `capabilities` 时申请该通道的下一条命令。设备可同时等待 `standard` 和 `harbor`，平台在命令帧标明通道。Harbor 环境检查与 Job 走 `harbor`，标准任务仍走串行消费。旧客户端继续发送 `READY`，旧平台返回 `DEVICE_OPERATION_UNSUPPORTED` 时新客户端回退到旧协议。
+- 新客户端在原 WebSocket 上调用版本为 `1` 的 `device.commands.ready`。空对象查询支持情况，包含 `lane` 和 `capabilities` 时申请该通道的下一条命令，只发送 `capabilities` 时更新能力而不新建接单请求。客户端在设备心跳的发现周期内复查 Docker 和 Harbor，按结果更新 Benchmark 能力。能力撤销后平台清除 Benchmark 执行登记，已确认的命令仍可通过原连接回传。设备可同时等待 `standard` 和 `harbor`，平台在命令帧标明通道。Harbor 环境检查与 Job 走 `harbor`，标准任务仍走串行消费。旧客户端继续发送 `READY`，旧平台返回 `DEVICE_OPERATION_UNSUPPORTED` 时新客户端回退到旧协议。
 - 环境准备继续使用原 REST 路径。Harbor 准备记录的 `state` 为 `checking` 时，可同时返回 `phase`。设备 ACK 之前为 `queued`，收到 ACK 且租约有效时为 `checking`。
 - 设备 ACK 后，通过现有 Benchmark 产物读取路径指定 `view=harbor-job-tasks`，获取冻结题包。设备启动后用 `PROGRESS` 回报已收到平台确认的 Trial 数。每个 Trial 仍通过统一 HTTP 上传接口保存产物，设备随后以 `harbor-case` 类型的 `RESULT` 携带 Case Run ID 和产物引用。平台落库后返回 `RECEIPT`，其余 Trial 继续执行。`harbor-job` 类型的 `RESULT` 提交 Job 终态，收尾尚未收到执行结果的 Case。旧设备可继续使用现有 HTTP Case complete 回调，两种回传共用幂等回执。
 
@@ -44,6 +46,8 @@ Harbor 进程退出后，设备保留已落盘的 Trial 结果。上传遇到 50
 
 ## Hub 自动导入
 
+部署启动脚本按显式清单路径、部署目录的 `config/benchmark-datasets.yaml`、内置清单的顺序选择配置。镜像部署在使用默认文件时只读挂载部署配置目录。清单的可选 `description` 通过现有数据集描述字段返回。描述独立于来源摘要、冻结清单和发布版本。
+
 平台后台按配置从 Harbor Hub 下载题包，或读取本地 Task 目录。评测模块通过 Storage Core 按项目和题集 ID 保存来源摘要、领取编号及有效期、重试时间和发布清单。题集快照保存在共享 Harbor 目录，下载临时文件保留在执行实例。清单发布与导入完成在同一事务提交。旧版共享目录中已有的清单在校验后登记入库。已发布 ID 的来源保持固定，列表和详情均从事务库读取已发布清单，并核对共享目录中的快照是否存在。缺失时目录显示不可用，恢复同版本快照后即可重新使用。
 
 实验向导通过数据集目录接口读取已配置的目录及导入状态。按需导入只接收目录 ID，复用项目内的导入租约。目录响应提供显示名称、状态和已发布数据集编号。评估器目录按请求显示已就绪数据集的官方评估器。
@@ -56,7 +60,7 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 
 设备可在 Job 进度消息的 `startedRunIds` 同批附上 `startedAtByRunId`，记录每个 Trial 启动标记的 Unix 毫秒时间。服务端按 Run ID 合并重复上报，旧客户端仍按消息接收时间计时。
 
-设备在 Harbor 触发 Verifier 启动事件时记录 Case Run 的评分开始时间，通过 `PROGRESS` 的可选字段 `scoringStartedAtByRunId` 和 Case `RESULT` 的 `runFacts.harborScoringStartedAt` 上报。评分进度上报失败时，启动和完成进度可以继续发送，Case 结果仍携带评分时间。平台只更新当前执行尝试下的 Case Run，保留第一次确认的时间并在报告返回 `scoringStartedAt`。报告和单题详情据此区分客户端作答与评分。旧客户端未上报评分时间时仍显示合并步骤。评分结果和 Trace 继续独立回传。
+设备在 Harbor 触发 Verifier 启动事件时记录 Case Run 的评分开始时间，通过 `PROGRESS` 的可选字段 `scoringStartedAtByRunId` 和 Case `RESULT` 的 `runFacts.harborScoringStartedAt` 上报。评分进度上报失败时，启动和完成进度可以继续发送，Case 结果仍携带评分时间。平台只更新当前执行尝试下的 Case Run，保留第一次确认的时间并在报告返回 `scoringStartedAt`。报告和单题详情统一显示「作答与评分中」。设备接单后显示「等待执行」，收到该题启动或评分开始的确认后进入合并步骤。评分结果和 Trace 继续独立回传。
 
 带 `dataset.toml` 的导出按清单顺序和 `组织/题名` 生成 Case。Harbor 摘要用于核对导出的 Task 文件，平台快照摘要覆盖已选题、原始 `dataset.toml` 和 `[[files]]` 声明的题集级文件。题集级文件保存在快照的 `.harbor` 目录。设备仍按所选 Case 接收各自的 Task 目录，使用逐题 Verifier 和现有平台汇总规则。
 
@@ -66,18 +70,22 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 
 企业版设备随 Case 回传经过 Trial 校验的会话和请求编号。平台在所属账号的观测索引中匹配已完成的主 Agent Trace，再关联 Case。没有追加评估器时也可补回链接。
 
+九问企业版执行端在答题容器内用 `pwd -P` 获取工具的默认工作目录，通过 v3 工具桥绑定到本次 Trial 的九问会话。预检通过后，Rail 用该目录替换送给模型的 `directory_boundaries`，并在调用结束后恢复原提示段。题面通过原来的消息通道发送。
+
 ### 导入与运行快照
 
 本地题包通过任务元数据声明 SWE-bench Verified 子集时，所有任务必须使用同一标记，并且规范化后的任务 ID 唯一且属于官方集合。数据集 Case 通过 `values.harborAgentTimeouts` 提供题目声明的时限。新实验保存设备上报的 Agent 展示名，取消 Case 时保存最后已知的执行状态。缺少这两项快照的历史记录按已有信息展示。
 
 Harbor 的有限数值 reward 在 0 至 1 之间时折算为百分制。仅两个端点产生通过或未通过结论。客户端在写入待上传目录前清理敏感 Trace 属性，按本次运行重建 xiaoO 会话与 span 关系，并校验 JiuwenSwarm 个人版的遥测来源。企业版使用设备上报的 Agent 身份关联 session 和 request。
 
+企业版 Agent 的单条 bash 超时按工具错误回传，重复调用编号复用工具回执。在作答阶段发生异常、运行时允许采用评分且评估器随后完成时，设备可在 Trial 包附带脱敏的 `agentIssue`（`tool_timeout` 或 `interrupted`）。服务端核对评分文件与结果一致后将诊断随 Case 返回，正式分数按原规则计入汇总。
+
 ## 可靠性评测
 
 可靠性评测沿用 Benchmark 实验链路与 `HarborJob`，每个运行槽位（`数据集用例 × 条件 × 重复序号`）作为一条独立 Case 记录执行与评分。
 
 - **目录与预检**：`GET /v1/projects/{projectId}/evaluation/benchmark/reliability/catalog` 从 Harbor 扩展的 `reliability-catalog` 读取扰动大类、小类与默认重复次数。环境预检 `harbor-prepare` 可携带 `reliability.catalogVersion`，客户端校验扰动目录版本（不一致返回 `DEVICE_HARBOR_RELIABILITY_VERSION_MISMATCH`）、拒绝非挂载 OpenCode（`DEVICE_HARBOR_RELIABILITY_AGENT_UNSUPPORTED`）、检查 `Reliable*` 适配器 Schema、预检 JiuwenSwarm 沙箱模型配置，并向 `check-agent` 传入 `--reliability --catalog-version`。
-- **创建校验与冻结**：创建实验时 `plan.reliability` 接收 `{ classes, conditions? }`，仅允许 Harbor 数据集及受支持目标（挂载 OpenCode `opencode-host.*`、`xiaoo`、`jiuwenswarm` 与 `openjiuwen` 企业版 Agent，否则 `RELIABILITY_AGENT_UNSUPPORTED`），禁止同时选择追加评估器（`RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED`），按目录校验大类与小类（`RELIABILITY_CLASS_INVALID` / `RELIABILITY_CONDITION_INVALID`），校验总槽位数不超过 `EVALUATION_RELIABILITY_MAX_SLOTS`（默认 2000，`RELIABILITY_SLOTS_EXCEEDED`），并通过 `task-budgets` 校验 `timeoutSeconds` 达到所选任务各步骤声明的最大 Agent 作答时间（最多 3600 秒）；环境准备、评分和清理时间由 Job 单独计算（`RELIABILITY_TIMEOUT_TOO_SHORT`，单次运行上限仍保持 `3600` 秒）。
+- **创建校验与冻结**：创建实验时 `plan.reliability` 接收 `{ classes, conditions? }`，仅允许 Harbor 数据集及受支持目标（执行机上发现的 OpenCode Agent，如 `build`、`xiaoo`、`jiuwenswarm` 与 `openjiuwen` 企业版 Agent，否则 `RELIABILITY_AGENT_UNSUPPORTED`），禁止同时选择追加评估器（`RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED`），按目录校验大类与小类（`RELIABILITY_CLASS_INVALID` / `RELIABILITY_CONDITION_INVALID`），校验总槽位数不超过 `EVALUATION_RELIABILITY_MAX_SLOTS`（默认 2000，`RELIABILITY_SLOTS_EXCEEDED`），并通过 `task-budgets` 校验 `timeoutSeconds` 达到所选任务各步骤声明的最大 Agent 作答时间（最多 3600 秒）；环境准备、评分和清理时间由 Job 单独计算（`RELIABILITY_TIMEOUT_TOO_SHORT`，单次运行上限仍保持 `3600` 秒）。
 - **槽位展开、派单与证据**：启动和复测时为每道题按 `normal` 重复 `1..baselineRepeats` 及各所选小类展开槽位（`datasetCaseId:condition:repeat`），同一道题的槽位相邻排列；`HarborJobInput` 携带 `reliability: true`，每个 `HarborTrial` 携带 `{ condition, perturbTools, maxInjections, repeat, catalogVersion }`。官方校验通过 `verify` 接收 `reliabilityEvidence` 并归档 `reliability.zip`（`kind: 'reliability'`）与 `agent.zip`（`kind: 'agent'`）。
 - **报告、筛选、重跑与限制**：`listExperiments` 和报告 `progress.total` 使用展开后的总槽位数；`GET /v1/projects/{projectId}/evaluation/benchmark/experiments/{experimentId}` 支持 `condition` 和 `class` 筛选（非冻结配置项返回 400 `CASE_CONDITION_FILTER_INVALID`），并在读取时计算 `ReliabilitySummary` 返回于 `reliability`。支持单槽位重跑和整场实验复用，禁止删除单个槽位（`409 HARBOR_RELIABILITY_CASE_DELETE_UNSUPPORTED`），可靠性实验不计入普通基线趋势。
 

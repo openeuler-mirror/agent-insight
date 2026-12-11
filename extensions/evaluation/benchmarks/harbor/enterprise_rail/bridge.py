@@ -17,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 TOOLS = frozenset(("read_file", "write_file", "edit_file", "bash", "grep", "glob"))
 FAILURE = "HARBOR_BRIDGE_UNAVAILABLE"
-RELAY_VERSION = 2
+RELAY_VERSION = 3
 RELIABILITY_VERSION = 1
 RELIABILITY_HOOKS = frozenset(("tool.before", "tool.after", "host.applied", "model.feedback", "provider.error"))
 HOOK_PREFIX = "insight-hook-"
@@ -29,6 +29,12 @@ OPERATION_WAIT_SECONDS = 55
 def identifier(value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
         raise ValueError("Invalid session, Trial or call identifier")
+    return value
+
+
+def workspace_directory(value):
+    if not isinstance(value, str) or not value.startswith("/") or len(value) > 4096 or not value.isprintable():
+        raise ValueError("Invalid Harbor working directory")
     return value
 
 
@@ -67,6 +73,7 @@ class Binding:
     lease: str
     expires: float
     probe: str | None
+    cwd: str
     reliability: bool
     operations: dict = field(default_factory=dict)
     hook_count: int = 0
@@ -100,6 +107,7 @@ class Relay:
                 if binding or len(self.bindings) >= 64:
                     return 409, {"error": "Session conflict or relay capacity reached"}
                 trial = identifier(data["trial"])
+                cwd = workspace_directory(data.get("cwd"))
                 probe = data["probe"]
                 if not isinstance(probe, str) or not re.fullmatch(r"/tmp/insight-harbor-[0-9a-f]{32}", probe):
                     raise ValueError("Invalid Harbor probe path")
@@ -112,7 +120,7 @@ class Relay:
                 except FileExistsError:
                     return 409, {"error": "Session has already been used for Harbor"}
                 lease = token_urlsafe(32)
-                self.bindings[session] = Binding(trial, lease, monotonic() + 3600, probe, reliability)
+                self.bindings[session] = Binding(trial, lease, monotonic() + 3600, probe, cwd, reliability)
                 return 200, {"lease": lease}
             if binding is None:
                 return 410, {"error": FAILURE}
@@ -126,7 +134,9 @@ class Relay:
                 # An ordinary Rail must never run an unperturbed reliability Trial.
                 if binding.reliability and data.get("reliabilityVersion") != RELIABILITY_VERSION:
                     return 409, {"error": FAILURE}
-                verified = {"verified": True, "reliability": True} if binding.reliability else {"verified": True}
+                verified = {"verified": True, "cwd": binding.cwd}
+                if binding.reliability:
+                    verified["reliability"] = True
                 if binding.probe is None:
                     return 200, verified
                 op = binding.operations.get(PREFLIGHT_CALL)

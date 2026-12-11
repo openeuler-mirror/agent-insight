@@ -1,12 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { datasetError, maxDatasetBytes } from '../../../../packages/core/evaluation/validation/dataset-input';
+import { datasetError } from '../../../../packages/core/evaluation/validation/dataset-input';
 import type { DatasetDraft, DatasetDraftService, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 import type { BenchmarkDataset, BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import type { HarborImportCatalogue } from '../../../../packages/core/evaluation/interfaces/harbor-import';
-import type { EvaluatorRegistry } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
+import type { EvaluatorDescriptor, EvaluatorRegistry } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
+import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { parseDatasetJsonl } from '../../../../packages/core/evaluation/validation/dataset-jsonl';
 import { json, readJsonPayload, readPayload } from '../http/project-request';
 import type { ProjectRequest } from '../http/project-request';
+
+const datasetDraftEnvelopeBytes = 1024;
 
 function writeKey(req: IncomingMessage): string {
   const value = req.headers['idempotency-key'];
@@ -50,13 +53,14 @@ function datasetResponse(res: ServerResponse, status: number, version: DatasetVe
 
 export function createEvaluationController(service: DatasetService, config: {
   authorize: ProjectRequest;
-  maxBodyBytes: number;
+  maxDatasetBytes: number;
   evaluators: EvaluatorRegistry;
+  listCustomEvaluators?(context: WorkspaceContext): Promise<readonly EvaluatorDescriptor[]>;
   benchmark?: BenchmarkService;
   harborCatalog?: HarborImportCatalogue;
   drafts?: DatasetDraftService;
 }) {
-  const maxBytes = Math.min(config.maxBodyBytes, maxDatasetBytes);
+  const { maxDatasetBytes } = config;
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     const catalog = /^\/v1\/projects\/([A-Za-z0-9_-]+)\/evaluation\/benchmark\/dataset-catalog(?:\/([a-z0-9_-]{1,128})\/import)?$/.exec(url.pathname);
     if (catalog) {
@@ -78,7 +82,7 @@ export function createEvaluationController(service: DatasetService, config: {
       }
       if (!publish && req.method === 'GET') return json(res, 200, { draft: await config.drafts.getDraft(context, id) });
       if (!publish && req.method === 'PUT') {
-        const body: unknown = await readDataset(req, maxBytes);
+        const body: unknown = await readDataset(req, maxDatasetBytes + datasetDraftEnvelopeBytes);
         if (!body || typeof body !== 'object' || !('baseRevision' in body) || typeof body.baseRevision !== 'string' ||
             !('content' in body) || Object.keys(body).length !== 2) {
           throw datasetError('DATASET_DRAFT_INVALID', 'invalid-input', '请提供草稿内容与已发布版本。');
@@ -98,8 +102,9 @@ export function createEvaluationController(service: DatasetService, config: {
     if (resource === 'evaluators') {
       if (req.method === 'GET' && !id) {
         const builtin = config.evaluators.list();
+        const custom = url.searchParams.get('includeCustom') === '1' ? await config.listCustomEvaluators?.(context) ?? [] : [];
         const benchmarks = url.searchParams.get('includeBenchmark') === '1' ? await config.benchmark?.listDatasets?.(context) ?? [] : [];
-        return json(res, 200, { items: [...builtin, ...benchmarks.filter(item => item.benchmark.status === 'ready').map(item => ({
+        return json(res, 200, { items: [...builtin, ...custom, ...benchmarks.filter(item => item.benchmark.status === 'ready').map(item => ({
           key: 'benchmark:' + item.id, version: item.revision, required: [],
           benchmarkDataset: { id: item.id, name: item.name },
         }))] });
@@ -135,14 +140,14 @@ export function createEvaluationController(service: DatasetService, config: {
     }
     if (req.method === 'POST' && !id) {
       const key = writeKey(req);
-      return datasetResponse(res, 201, await service.create(context, await readDataset(req, maxBytes, true), key));
+      return datasetResponse(res, 201, await service.create(context, await readDataset(req, maxDatasetBytes, true), key));
     }
     if (req.method === 'PATCH' && id) {
       const key = writeKey(req);
       const expected = req.headers['if-match'];
       const revision = typeof expected === 'string' && /^"([1-9][0-9]*)"$/.exec(expected)?.[1];
       if (!revision) throw datasetError('DATASET_INVALID_REVISION', 'invalid-input', '请在 If-Match 中提供当前版本。');
-      const body = await readDataset(req, maxBytes);
+      const body = await readDataset(req, maxDatasetBytes);
       if (url.searchParams.get('view') === 'metadata') {
         return datasetResponse(res, 200, await service.replaceGeneratedMetadata(context, id, revision, body, key));
       }

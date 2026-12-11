@@ -16,7 +16,7 @@ from harbor.agents.base import BaseAgent
 from harbor.agents.options import AgentOptions
 from pydantic import Field
 
-from enterprise_rail.bridge import FAILURE, RELAY_VERSION, RELIABILITY_VERSION, TOOLS, post
+from enterprise_rail.bridge import FAILURE, RELAY_VERSION, RELIABILITY_VERSION, TOOLS, post, workspace_directory
 from enterprise_rail.client_config import configuration
 from reliability import DEFAULT_FEEDBACK_LIMIT
 from reliability.hook.runtime import HookRuntime
@@ -89,7 +89,12 @@ async def sandbox_tool(environment, request):
         cwd = args.get("workdir") or None
         if cwd is not None and not isinstance(cwd, str):
             return error("Invalid command working directory")
-        result = await environment.exec(command, cwd=cwd, timeout_sec=timeout)
+        try:
+            result = await environment.exec(command, cwd=cwd, timeout_sec=timeout)
+        except (asyncio.TimeoutError, RuntimeError) as exc:
+            if isinstance(exc, RuntimeError) and str(exc) != f"Command timed out after {timeout} seconds":
+                raise
+            return error(f"The command timed out after {timeout} seconds. Try a narrower command.")
         content = ((result.stdout or "") + (result.stderr or ""))[:RAW_LIMIT]
         return {"success": result.return_code == 0, "data": {"content": content, "exit_code": result.return_code},
                 "error": content or f"Command exited with code {result.return_code}" if result.return_code else None}
@@ -183,6 +188,10 @@ class JiuwenEnterprise(BaseAgent):
     async def run(self, instruction, environment, context):
         if not self.model_name or not self.context_id:
             raise ValueError("Harbor requires a model and Trial ID for the enterprise Agent")
+        directory = await environment.exec("pwd -P", timeout_sec=8)
+        if directory.return_code != 0:
+            raise RuntimeError("Could not read the Harbor working directory")
+        cwd = workspace_directory((directory.stdout or "").removesuffix("\n"))
         trial = str(self.context_id)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         options = getattr(self, "options", None)
@@ -287,7 +296,7 @@ class JiuwenEnterprise(BaseAgent):
                 }
                 raise RuntimeError(reasons.get(hello.get("reason"), "Unable to create an authorized enterprise Agent session"))
             lease = (await self.request("bind", {
-                "session": session, "trial": trial, "probe": probe_path, "reliability": hooks is not None,
+                "session": session, "trial": trial, "probe": probe_path, "cwd": cwd, "reliability": hooks is not None,
             }))["lease"]
             binding = {"session": session, "lease": lease}
             probe = await environment.exec(f'umask 077 && printf %s {challenge} > {probe_path}', timeout_sec=8)

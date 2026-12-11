@@ -51,7 +51,7 @@ const update = statement<'write', Scoped & { plan: FrozenExperimentPlan; results
   'evaluation.management-update-plan', `UPDATE evaluation_experiments SET plan_json=$5, view_plan_json=$6,
     total_cases=$7,completed_cases=$8,results_json=$9,plan_revision=plan_revision+1 WHERE ${keyed} AND deleted_at IS NULL`,
   q => {
-    const { cases, runtimeVersion: _runtime, ...view } = q.plan;
+    const { cases, runtimeVersion: _runtime, customEvaluatorSnapshots: _custom, ...view } = q.plan;
     return [...idArgs(q), JSON.stringify(q.plan), JSON.stringify(view), cases.length,
       new Set(q.results?.map(row => row.caseId)).size, q.results ? JSON.stringify(q.results) : null];
   });

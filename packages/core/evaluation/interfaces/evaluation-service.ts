@@ -29,6 +29,15 @@ export interface EvaluatorRef {
 
 export interface EvaluatorDescriptor extends EvaluatorRef {
   readonly required: readonly EvaluationEvidenceKind[];
+  readonly name?: string;
+  readonly description?: string;
+  readonly source?: 'custom';
+}
+
+export interface EvaluatorRunSettings extends EvaluatorRef {
+  readonly timeoutSeconds?: number;
+  readonly maxRetries?: number;
+  readonly matching?: Readonly<Record<string, boolean | number | string>>;
 }
 
 export interface EvaluationCapability {
@@ -45,10 +54,12 @@ export interface EvaluationCaseContext {
 export interface EvaluatorInput {
   readonly caseId: string;
   readonly taskInput?: string;
+  readonly datasetInput?: string;
   readonly output?: EvaluationValue;
   readonly reference?: EvaluationValue;
   readonly trajectory?: EvaluationEvidence;
   readonly config?: EvaluationAsset;
+  readonly matching?: EvaluatorRunSettings['matching'];
   readonly caseContext?: EvaluationCaseContext;
   readonly conversation?: EvaluationValue;
   readonly skillTrigger?: { readonly expected: boolean; readonly skillName: string };

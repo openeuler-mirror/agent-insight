@@ -786,7 +786,7 @@
             }
           },
           "benchmarkAgents": {
-            "description": "已探测的 Benchmark Agent 与可用模型。设备的作答能力由 Benchmark Worker 另行确认。",
+            "description": "已探测的 Benchmark Agent 与可用模型。OpenCode 显式上报空数组时，Benchmark 使用默认执行入口。设备的作答能力由 Benchmark Worker 另行确认。",
             "type": "array",
             "maxItems": 64,
             "items": {

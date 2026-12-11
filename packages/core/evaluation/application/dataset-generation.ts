@@ -63,7 +63,7 @@ function source(trace: ObservationTraceDetail, root: NonNullable<ReturnType<type
   return { ...ref, input: normalizeText(input), output: normalizeText(output), cells };
 }
 
-export function createNativeDatasetGeneration({ datasets, listTraceDetails, records, reporter, leaseMs, now = Date.now }: DatasetGenerationOptions):
+export function createNativeDatasetGeneration({ datasets, listTraceDetails, records, reporter, leaseMs, maxDatasetBytes, now = Date.now }: DatasetGenerationOptions):
   TraceDatasetGenerationService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   async function* available(context: WorkspaceContext, window: GenerationWindow, renew?: () => Promise<void>) {
     let cursor = '';
@@ -154,7 +154,7 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
         return { id: key, input: item.input, expectedOutput: item.output };
       }),
     };
-    const data = await prepareDatasetWrite(context, id, draft, config.requestId, {});
+    const data = await prepareDatasetWrite(context, id, draft, config.requestId, { maxDocumentBytes: maxDatasetBytes });
     return { data, summary: { ...summary, retainedTraces, duplicateCount: duplicates, candidateCount: retainedTraces,
       sampledOutCount: candidates.size - selected.length, exclusions: [...exclusions.values()].sort((a, b) => a.code.localeCompare(b.code)) } };
   }

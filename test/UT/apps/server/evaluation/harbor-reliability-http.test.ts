@@ -120,7 +120,7 @@ test('Benchmark HTTP serves reliability catalog, filters report by condition/cla
       async listRegistered() {
         return [{
           id: 'dev-1', name: 'Dev', hostname: 'h', status: 'online', registeredAt: '', lastSeenAt: '',
-          platforms: [{ id: 'opencode', models: ['openai/gpt-5'], evaluationAgents: [{ id: 'opencode-host.build', label: 'build' }] }],
+          platforms: [{ id: 'opencode', models: ['openai/gpt-5'], evaluationAgents: [{ id: 'build', label: 'build' }] }],
         }];
       },
     },
@@ -158,7 +158,7 @@ test('Benchmark HTTP serves reliability catalog, filters report by condition/cla
   assert.deepEqual(await catRes.json(), catalog);
 
   const sel = {
-    clientId: 'dev-1', platform: 'opencode', agent: 'opencode-host.build', model: 'openai/gpt-5',
+    clientId: 'dev-1', platform: 'opencode', agent: 'build', model: 'openai/gpt-5',
     timeoutSeconds: 600, concurrency: 1, caseIds: ['harbor-1'], reliability: { classes: ['FAULT'] },
   };
   const prepRes = await fetch(`${prefix}/experiments/environment-preparations`, {

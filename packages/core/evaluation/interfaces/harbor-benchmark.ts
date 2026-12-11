@@ -1,7 +1,7 @@
 import { isEnterpriseEvaluationAgent } from '../../foundation/device-protocol/evaluation-execution';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { BenchmarkManifest, BenchmarkSelection } from './benchmark-service';
+import type { BenchmarkCaseResult, BenchmarkManifest, BenchmarkSelection } from './benchmark-service';
 
 export interface HarborTaskSnapshot {
   taskId: string;
@@ -138,11 +138,12 @@ export interface HarborTrial extends HarborTaskSnapshot {
 }
 
 export interface HarborBenchmark {
+  readDatasetAgentTimeout?(cases: readonly HarborTaskSnapshot[]): Promise<{ uniformAgentTimeoutSeconds: number | null; mixedAgentTimeouts: boolean }>;
   bundle(context: WorkspaceContext, cases: readonly HarborTrial[],
     settings: Pick<BenchmarkSelection, 'concurrency' | 'timeoutSeconds'> & { taskMaxExtractedBytes?: number }):
     Promise<{ artifact: ArtifactRef; timeoutSeconds: number; taskMaxExtractedBytes?: number }>;
   verify(context: WorkspaceContext, trial: HarborTrial, result: ArtifactRef): Promise<
-    ({ rewards: Record<string, number> } | { failure: { code: string; message: string } }) & {
+    ({ rewards: Record<string, number>; agentIssue?: BenchmarkCaseResult['agentIssue'] } | { failure: { code: string; message: string } }) & {
       evidence?: ArtifactRef;
       reliabilityEvidence?: ReliabilityEvidence;
       reliabilityEvidenceArchive?: ArtifactRef;

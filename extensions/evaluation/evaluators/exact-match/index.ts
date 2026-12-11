@@ -1,6 +1,6 @@
 import type { EvaluationValue } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { asStringArray, resultMetric, toScore } from '../result-metric';
-import { gradeExactMatch } from './grader';
+import { gradeExactMatch, type ExactMatchConfig } from './grader';
 
 function candidates(reference: EvaluationValue | undefined): string | string[] | undefined {
   if (typeof reference !== 'string') return asStringArray(reference);
@@ -14,11 +14,11 @@ function candidates(reference: EvaluationValue | undefined): string | string[] |
   return reference;
 }
 
-export const exactMatch = resultMetric('preset-text-exact-match', ({ output, reference }) => {
+export const exactMatch = resultMetric('preset-text-exact-match', ({ output, reference, matching }) => {
   if (typeof output !== 'string') return { reason: '完全匹配需要文本输出。' };
   const expected = candidates(reference);
   if (expected === undefined) return { reason: '参考答案必须是文本或字符串数组。' };
-  const result = gradeExactMatch(output, expected);
+  const result = gradeExactMatch(output, expected, matching as ExactMatchConfig | undefined);
   return { score: toScore(result.score), evidence: { metric: 'Exact Match', ...result.reason } };
 });
 

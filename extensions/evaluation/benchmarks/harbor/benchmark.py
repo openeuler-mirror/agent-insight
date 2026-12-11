@@ -17,6 +17,7 @@ import sys
 import tempfile
 import tomllib
 import uuid
+from datetime import date, datetime, time as local_time
 from functools import cache, cached_property
 from urllib.parse import urlsplit
 
@@ -197,10 +198,19 @@ def dataset_manifest_tasks(source, metadata):
     return candidates
 
 
+DEFAULT_AGENT_TIMEOUT_SECONDS = 600
+
+
 def declared_agent_timeouts(config):
     def timeout(agent):
-        value = agent.get("timeout_sec") if isinstance(agent, dict) else None
-        return value if type(value) in (int, float) and math.isfinite(value) and value > 0 else None
+        if agent is None:
+            return None
+        if not isinstance(agent, dict):
+            raise ValueError("Invalid Harbor agent configuration")
+        value = agent.get("timeout_sec")
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value <= 0):
+            raise ValueError("Invalid Harbor agent timeout")
+        return value
 
     task_timeout = timeout(config.get("agent"))
     steps = config.get("steps")
@@ -210,6 +220,32 @@ def declared_agent_timeouts(config):
         {"step": step["name"], "seconds": timeout(step.get("agent")) or task_timeout}
         for step in steps if isinstance(step, dict) and isinstance(step.get("name"), str)
     ]
+
+
+def toml_inline_value(value):
+    # Emit values returned by tomllib, including mixed arrays and quoted metadata keys.
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{toml_inline_value(k)} = {toml_inline_value(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_inline_value(item) for item in value) + "]"
+    if isinstance(value, (date, local_time)):
+        return value.isoformat()
+    if isinstance(value, float):
+        return repr(value)
+    return json.dumps(value, ensure_ascii=False).replace(chr(127), r"\u007f")
+
+
+def task_config_with_timeout_fallback(task):
+    """Return a runtime-only task.toml when at least one agent phase has no limit."""
+    source = (task / "task.toml").read_text(encoding="utf-8")
+    config = tomllib.loads(source)
+    if all(limit["seconds"] is not None for limit in declared_agent_timeouts(config)):
+        return None
+    if "agent" not in config:
+        return f"{source}\n[agent]\ntimeout_sec = {DEFAULT_AGENT_TIMEOUT_SECONDS}\n"
+
+    config["agent"].setdefault("timeout_sec", DEFAULT_AGENT_TIMEOUT_SECONDS)
+    return "".join(f"{toml_inline_value(key)} = {toml_inline_value(value)}\n" for key, value in config.items())
 
 
 def validate_metric_definitions(task, definitions):
@@ -336,12 +372,14 @@ def dataset_execution_budget(store, plan):
     if not re.fullmatch(r"[0-9a-f]{64}", version):
         raise ValueError("Invalid Harbor dataset snapshot version")
     root = (store / "datasets" / version).resolve(strict=True)
-    agent_seconds = plan["agentTimeoutSeconds"]
-    if type(agent_seconds) is not int or not 1 <= agent_seconds <= 86400:
+    override = plan.get("agentTimeoutSeconds")
+    if override is not None and (type(override) is not int or not 1 <= override <= 86400):
         raise ValueError("Invalid Harbor agent timeout")
 
     def timeout(config, key, default):
         value = config.get(key, default)
+        if value is None:
+            return None
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError("Invalid Harbor phase timeout")
         return value
@@ -355,13 +393,38 @@ def dataset_execution_budget(store, plan):
         build_seconds = timeout(config.get("environment", {}), "build_timeout_sec", 600)
         verifier_seconds = timeout(config.get("verifier", {}), "timeout_sec", 600)
         steps = config.get("steps") or [{}]
-        execution_seconds = sum(
-            agent_seconds + timeout(step.get("verifier", {}), "timeout_sec", verifier_seconds)
-            for step in steps
-        )
+        task_seconds = timeout(config.get("agent", {}), "timeout_sec", DEFAULT_AGENT_TIMEOUT_SECONDS)
+        execution_seconds = 0
+        for step in steps:
+            agent_seconds = override or timeout(step.get("agent", {}), "timeout_sec", task_seconds)
+            execution_seconds += agent_seconds + timeout(step.get("verifier", {}), "timeout_sec", verifier_seconds)
         # Harbor's bundled agents may spend up to 1200s in setup. Leave a separate cleanup window.
         longest_trial = max(longest_trial, build_seconds + 1200 + execution_seconds + 120)
     return {"timeoutSeconds": math.ceil(longest_trial)}
+
+
+def graded_agent_issue(result):
+    problem = result.get("exception_info")
+    if not isinstance(problem, dict):
+        return None
+    policy = problem.get("policy")
+    if not isinstance(policy, dict) or policy.get("has_valid_reward") is not True or policy.get("should_grade") is not True:
+        return None
+    agent = result.get("agent_execution") or {}
+    verifier = result.get("verifier") or {}
+    try:
+        started, ended, occurred, grading, graded, finished = map(datetime.fromisoformat, (
+            agent.get("started_at"), agent.get("finished_at"), problem.get("occurred_at"),
+            verifier.get("started_at"), verifier.get("finished_at"), result.get("finished_at"),
+        ))
+        # The exception can be recorded just after the agent's finally block closes its timer.
+        if not (started <= ended <= grading and started <= occurred < grading <= graded <= finished):
+            return None
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if re.fullmatch(r"Command timed out after [0-9]+ seconds", str(problem.get("exception_message"))):
+        return "tool_timeout"
+    return "interrupted"
 
 
 MAX_ANSWER_TIMEOUT_SECONDS = 3600
@@ -472,11 +535,10 @@ def receipt_exception(problem):
     }
 
 
-def completed_result(trial, accept_graded_failures=False, *, evidence_directory="agent"):
+def check_completed_result(result, accept_graded_failures=False, *, evidence_dir=None):
     """Read a finished trial and apply the reliability scoring rules to agent exceptions."""
-    result = read_json(trial / "result.json")
     accepted = accept_graded_failures and (graded_failure(result)
-                                          or watchdog_graded_failure(result, trial / evidence_directory))
+                                          or (evidence_dir is not None and watchdog_graded_failure(result, evidence_dir)))
     if (result.get("exception_info") and not accepted) or not result.get("finished_at"):
         problem = result.get("exception_info") or {}
         if __package__:
@@ -485,6 +547,10 @@ def completed_result(trial, accept_graded_failures=False, *, evidence_directory=
             from trial_failure import TrialFailure
         raise TrialFailure(problem if isinstance(problem, dict) else {})
     return result
+
+
+def completed_result(trial, accept_graded_failures=False, *, evidence_directory="agent"):
+    return check_completed_result(read_json(trial / "result.json"), accept_graded_failures, evidence_dir=trial / evidence_directory)
 
 
 def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, benchmark_key=None, reliability=None, *, public_hash=None):
@@ -798,11 +864,11 @@ def agent_run_options(request, api_key_name=None, base_url=None, model_env=None,
 
 
 def harbor_agent_timeout_config(seconds):
-    config = {"agent_timeout_multiplier": 1}
+    config = {"agent_timeout_multiplier": 1, "agents": [{}]}
     if seconds is not None:
         if type(seconds) is not int or not 1 <= seconds <= 86400:
             raise ValueError("Invalid Harbor agent timeout")
-        config["agents"] = [{"override_timeout_sec": seconds}]
+        config["agents"][0]["override_timeout_sec"] = seconds
     return config
 
 
@@ -823,7 +889,14 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
         xiaoo_mounted=agent == XIAOO_AGENT and any(arg.startswith("binary_source=") for arg in harness_args),
         agent_config=config["agents"][0] if config else None, public=public,
     )
-    args = [harbor_cli, "run", "-p", str(public.resolve()), *agent_options,
+    execution_task = public
+    if agent_timeout_seconds is None:
+        fallback_config = task_config_with_timeout_fallback(public)
+        if fallback_config is not None:
+            execution_task = run / "tasks" / public.name
+            shutil.copytree(public, execution_task)
+            (execution_task / "task.toml").write_text(fallback_config, encoding="utf-8")
+    args = [harbor_cli, "run", "-p", str(execution_task.resolve()), *agent_options,
             "--jobs-dir", str(run), "--job-name", "job"]
     if config is not None:
         config_path = run / "job-config.json"
@@ -1566,7 +1639,7 @@ class HarborDatasetRuntime:
             for case in plan["cases"]
         }
         trials = job._remaining_trial_configs
-        paths = [trial.task.path for trial in trials]
+        paths = [trial.task.path.resolve(strict=True) for trial in trials]
         if len(paths) != len(cases) or set(paths) != set(cases):
             raise ValueError("Harbor Job tasks differ from frozen Case selection")
         if len({trial.trial_name for trial in trials}) != len(trials):
@@ -1676,7 +1749,12 @@ def stage_dataset_trial(case, trial, ready):
     try:
         reliability = case.get("reliability")
         condition, rules = requested_rules(reliability) if reliability is not None else (None, [])
-        result = completed_result(trial, accept_graded_failures=reliability is not None)
+        result = read_json(trial / "result.json")
+        issue = graded_agent_issue(result)
+        if issue:
+            packet["agentIssue"] = issue
+        else:
+            check_completed_result(result, accept_graded_failures=reliability is not None, evidence_dir=trial / "agent")
         rewards = (result.get("verifier_result") or {}).get("rewards")
         if isinstance(rewards, dict):
             rewards = {name: value if type(value) in (int, float) and math.isfinite(value) else None
@@ -1850,12 +1928,22 @@ def validate_dataset_trial(file, request, evidence_dir, *, store=None):
     failure = verified_scoring_failure(request, evidence_dir, rewards if isinstance(rewards, dict) else {}, store=store)
     if not failure and invalid_reward(result, evidence_dir / "reliability", allow_watchdog=reliability is not None):
         failure = {"code": "HARBOR_RESULT_INVALID", "message": "The Harbor Trial did not produce a valid reward."}
-    return {
-        "runId": request["runId"],
-        "trialId": trial_id,
-        **({"failure": failure} if failure else {"rewards": trial_rewards(result)}),
-        **({"reliabilityEvidence": rel_evidence} if rel_evidence is not None else {}),
-    }
+    checked = {"runId": request["runId"], "trialId": trial_id}
+    if rel_evidence is not None:
+        checked["reliabilityEvidence"] = rel_evidence
+    if failure:
+        return {**checked, "failure": failure}
+    rewards = trial_rewards(result)
+    if "agentIssue" in packet:
+        issue = packet["agentIssue"]
+        if issue not in ("tool_timeout", "interrupted"):
+            raise ValueError("Invalid agent diagnostic")
+        reward_file = verifier / "reward.json"
+        recorded = read_json(reward_file) if reward_file.is_file() else {"reward": float((verifier / "reward.txt").read_text())}
+        if recorded != rewards or not all(type(value) in (int, float) for value in recorded.values()):
+            raise ValueError("Verifier reward evidence differs from the Trial result")
+        checked["agentIssue"] = issue
+    return {**checked, "rewards": rewards}
 
 
 def run_dataset_job(plan_path, harbor_cli="harbor"):
@@ -1907,9 +1995,14 @@ def run_dataset_job(plan_path, harbor_cli="harbor"):
     agent_args, model_env = agent_run_options(
         request, os.environ.get("HARBOR_MODEL_API_KEY_NAME"), os.environ.get("HARBOR_MODEL_BASE_URL"), model_env, mounted,
         xiaoo_mounted=bool(plan.get("xiaooConfig")),
-        agent_config=config["agents"][0] if timeout is not None else None,
+        agent_config=config["agents"][0],
         public=tasks[0],
     )
+    if timeout is None:
+        for task in tasks:
+            fallback_config = task_config_with_timeout_fallback(task)
+            if fallback_config is not None:
+                (task / "task.toml").write_text(fallback_config, encoding="utf-8")
     config["tasks"] = [{"path": str(task)} for task in tasks]
     config_path = work / "job-config.json"
     write_json(config_path, config)

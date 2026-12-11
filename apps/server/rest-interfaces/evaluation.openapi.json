@@ -778,6 +778,12 @@
             "in": "query",
             "description": "传入 1 时同时返回已就绪数据集的官方评估器。",
             "schema": { "type": "string", "enum": ["1"] }
+          },
+          {
+            "name": "includeCustom",
+            "in": "query",
+            "description": "传入 1 时同时返回当前工作区调用者已发布的自定义 LLM 评估器。",
+            "schema": { "type": "string", "enum": ["1"] }
           }
         ],
         "responses": {
@@ -807,6 +813,9 @@
                           "version": {
                             "type": "string"
                           },
+                          "source": { "type": "string", "enum": ["custom"] },
+                          "name": { "type": "string" },
+                          "description": { "type": "string" },
                           "required": {
                             "type": "array",
                             "items": {
@@ -1586,6 +1595,37 @@
           "maxLength": 128
         }
       },
+      "ExperimentEvaluatorSettings": {
+        "type": "array",
+        "description": "按已选评估器的 key 和 version 配置。同一版本最多一项。监听模式不支持这些设置。",
+        "maxItems": 3,
+        "items": {
+          "type": "object",
+          "required": ["key", "version"],
+          "additionalProperties": false,
+          "properties": {
+            "key": { "type": "string" },
+            "version": { "type": "string" },
+            "timeoutSeconds": { "type": "integer", "minimum": 30, "maximum": 3600 },
+            "maxRetries": { "type": "integer", "minimum": 0, "maximum": 3 },
+            "matching": {
+              "type": "object",
+              "description": "精确匹配可设置大小写、空白、全半角、标点和多答案计分。实体匹配可设置大小写、空白、全半角、匹配模式和模糊阈值。文本相似度可设置相似度阈值。",
+              "additionalProperties": false,
+              "properties": {
+                "caseSensitive": { "type": "boolean" },
+                "whitespaceNormalization": { "type": "boolean" },
+                "widthNormalization": { "type": "boolean" },
+                "punctuationInsensitive": { "type": "boolean" },
+                "multiCandidateScoring": { "type": "string", "enum": ["any", "fraction"] },
+                "matchMode": { "type": "string", "enum": ["exact", "fuzzy", "substring"] },
+                "fuzzyThreshold": { "type": "integer", "minimum": 0, "maximum": 100 },
+                "threshold": { "type": "integer", "minimum": 0, "maximum": 100 }
+              }
+            }
+          }
+        }
+      },
       "ExperimentPlan": {
         "oneOf": [
           {
@@ -1619,6 +1659,7 @@
                   }
                 }
               },
+              "evaluatorSettings": { "$ref": "#/components/schemas/ExperimentEvaluatorSettings" },
               "evaluators": {
                 "type": "array",
                 "items": {
@@ -1784,6 +1825,7 @@
                   }
                 }
               },
+              "evaluatorSettings": { "$ref": "#/components/schemas/ExperimentEvaluatorSettings" },
               "evaluators": {
                 "type": "array",
                 "items": {
@@ -1853,6 +1895,7 @@
                   }
                 }
               },
+              "evaluatorSettings": { "$ref": "#/components/schemas/ExperimentEvaluatorSettings" },
               "evaluators": {
                 "type": "array",
                 "items": {

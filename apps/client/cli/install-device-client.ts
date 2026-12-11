@@ -261,6 +261,7 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
   const path = process.env.PATH ?? '/usr/bin:/bin';
   const opencodeBinary = await findOpenCode(path, prior?.opencodeBinary);
   const opencodeConfig = process.env.DEVICE_OPENCODE_CONFIG || prior?.opencodeConfig;
+  const benchmarkRuntime = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME || prior?.benchmarkRuntime;
   const xiaooConfig = process.env.XIAOO_CONFIG || prior?.xiaooConfig;
   const jiuwenEnterpriseConfig = process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG || prior?.jiuwenEnterpriseConfig;
   const startId = randomUUID();
@@ -269,6 +270,7 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
     stateDirectory: directory, readyFile: join(directory, 'ready-' + startId + '.json'), opencodeBinary,
     opencodeConfig: opencodeConfig ? resolve(opencodeConfig) : undefined,
     opencodeModel: options['opencode-model'] ?? process.env.DEVICE_OPENCODE_MODEL ?? prior?.opencodeModel,
+    benchmarkRuntime: benchmarkRuntime ? resolve(benchmarkRuntime) : undefined,
     insightHome: resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight')),
     xdgConfigHome: resolve(process.env.XDG_CONFIG_HOME || join(homedir(), '.config')),
     xiaooConfig: xiaooConfig ? resolve(xiaooConfig) : undefined,

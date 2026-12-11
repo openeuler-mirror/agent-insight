@@ -258,7 +258,7 @@ export function BatchCaseImport({ busy, error, onClose, onImport }: {
       <label className={styles.dropZone + (dragging ? ' ' + styles.dropZoneActive : '')}
         onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
         onDrop={event => { event.preventDefault(); setDragging(false); setFile(event.dataTransfer.files[0]); }}>
-        <Upload size={22} aria-hidden />
+        <span className={styles.dropZoneIcon} aria-hidden="true"><Upload size={22} /></span>
         <span className={styles.dropZoneTitle}>{file?.name ?? t('evaluation.datasetParity.dropOrUpload')}</span>
         <input type="file" className="sr-only" accept=".csv,.json,application/json,text/csv"
           onChange={event => setFile(event.currentTarget.files?.[0])} />

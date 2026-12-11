@@ -77,6 +77,7 @@ export interface TrajectoryCustomEvaluation {
   readonly evaluatorVersion?: string;
   readonly score: number | null;
   readonly reason?: string;
+  readonly points?: readonly { readonly label: string; readonly score: number; readonly reason: string }[];
   readonly errorCode?: string;
   readonly errorId?: string;
   readonly requestId?: string;

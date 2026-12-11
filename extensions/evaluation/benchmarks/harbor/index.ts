@@ -54,6 +54,17 @@ export function createHarborBenchmark(
   }
 
   return {
+    async readDatasetAgentTimeout(cases) {
+      const result = await run(['dataset-agent-timeout', store], cases.map(({ taskId, datasetVersion }) => ({ taskId, datasetVersion })));
+      if (result && typeof result === 'object' && 'uniformAgentTimeoutSeconds' in result && 'mixedAgentTimeouts' in result) {
+        const { uniformAgentTimeoutSeconds, mixedAgentTimeouts } = result;
+        if (typeof mixedAgentTimeouts === 'boolean' && (uniformAgentTimeoutSeconds === null ||
+            typeof uniformAgentTimeoutSeconds === 'number' && Number.isFinite(uniformAgentTimeoutSeconds) && uniformAgentTimeoutSeconds > 0)) {
+          return { uniformAgentTimeoutSeconds, mixedAgentTimeouts };
+        }
+      }
+      throw benchmarkError('HARBOR_SNAPSHOT_INVALID', 'invalid-content', 'Invalid timeout in the Harbor Task snapshot.');
+    },
     reliabilityCatalog(signal) {
       cachedCatalog ??= run(['reliability-catalog'], undefined, signal).then(validateReliabilityCatalog).catch(error => {
         cachedCatalog = undefined;
@@ -103,6 +114,7 @@ export function createHarborBenchmark(
         await pipeline(await artifacts.read(context, result), createWriteStream(path, { mode: 0o600 }), { signal: context.signal });
         const checked = await run(['verify', path, work, '--store', store], trial, context.signal) as {
           runId?: string;
+          agentIssue?: 'tool_timeout' | 'interrupted';
           rewards?: Record<string, number>;
           failure?: { code: string; message: string };
           reliabilityEvidence?: ReliabilityEvidence;
@@ -133,7 +145,7 @@ export function createHarborBenchmark(
             ...(agentEvidenceArchive && { agentEvidenceArchive }),
           };
         }
-        return { rewards: checked.rewards, ...archives };
+        return { rewards: checked.rewards, agentIssue: checked.agentIssue, ...archives };
       } finally {
         await rm(work, { recursive: true, force: true });
       }

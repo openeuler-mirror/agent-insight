@@ -146,7 +146,7 @@ test('pins a published custom evaluator across instances, append, and report wit
   assert.doesNotMatch(JSON.stringify(await other.standalone.listRuns(context, {})), /Pinned rubric|systemPrompt/);
 });
 
-test('custom trajectory rubric uses paired evidence and rejects out-of-range scores', async () => {
+test('custom trajectory rubric uses paired evidence, Skill files and declared scoring points', async () => {
   const evaluator = { id: 'custom', version: 'v2', name: 'Rubric',
     systemPrompt: 'Compare {{ dataset_input }} against {{reference_output}}' };
   const unmatched = await judgeCustomTrajectory(context, evaluator, evidence, async () => assert.fail('unexpected judge call'));
@@ -156,9 +156,23 @@ test('custom trajectory rubric uses paired evidence and rejects out-of-range sco
   await assert.rejects(judgeCustomTrajectory(context, evaluator, paired, async () =>
     '{"score":101,"reason":"Out of range"}'), (error: unknown) => (
     error as { definition?: { code?: string } }).definition?.code === 'TRAJECTORY_INVALID_JUDGE_RESULT');
-  const result = await judgeCustomTrajectory(context, evaluator, paired, async (_context, prompt) => {
+  const bundle = { projectId: context.projectId, id: 'frozen-skill', revision: '1', digest: 'sha256:' + 'a'.repeat(64), sizeBytes: 24 } as const;
+  const withSkill = { ...evaluator, criteria: [{ label: 'Reviewed' }], skills: [{ name: 'checks', rubric: 'Read and validate', bundle }] };
+  const actions: string[] = [];
+  const result = await judgeCustomTrajectory(context, withSkill, paired, async (_context, prompt) => {
     assert.match(prompt, /Compare Matched case against Sent/u);
-    return '{"score":85,"reason":"Checked the record"}';
+    if (!prompt.includes('Attachment marker')) return '{"skillAction":"read","skill":"checks","path":"reference.txt"}';
+    if (!prompt.includes('Script marker')) return '{"skillAction":"run","skill":"checks","path":"scripts/verify.py"}';
+    return JSON.stringify({ score: 85, reason: 'Checked the record', points: [
+      { label: 'Reviewed', score: 85, reason: 'Script confirmed the result' }, { label: 'Unconfigured', score: 100, reason: 'Ignored' },
+    ] });
+  }, async (_context, ref, operation, path, input) => {
+    assert.equal(ref, bundle);
+    assert.equal(JSON.parse(input).datasetInput, 'Matched case');
+    actions.push(operation + ' ' + path);
+    return operation === 'read' ? 'Attachment marker' : 'Script marker';
   });
   assert.equal(result.score, 0.85);
+  assert.deepEqual(actions, ['read reference.txt', 'run scripts/verify.py']);
+  assert.deepEqual(result.points, [{ label: 'Reviewed', score: 85, reason: 'Script confirmed the result' }]);
 });

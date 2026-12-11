@@ -2,7 +2,8 @@ import type { DeviceSkillExecution } from '../../foundation/device-protocol/eval
 import type { ExperimentTraceAgent } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { EvaluationAsset, EvaluationCaseContext, EvaluationValue, EvaluatorInput, EvaluatorRef, EvaluatorResult } from './evaluation-service';
+import type { EvaluationAsset, EvaluationCaseContext, EvaluationValue, EvaluatorInput, EvaluatorRef, EvaluatorResult, EvaluatorRunSettings } from './evaluation-service';
+import type { PinnedTrajectoryEvaluator } from './internal/trajectory-custom-evaluators';
 import type { AgentRuntimeOutput } from '../../foundation/agent-runtime';
 import type { BenchmarkExperiment } from './benchmark-service';
 
@@ -22,6 +23,7 @@ export interface ScoreExperimentCase extends CaseTraceSelection {
 
 interface PlanAssets {
   readonly evaluators: readonly EvaluatorRef[];
+  readonly evaluatorSettings?: readonly EvaluatorRunSettings[];
 }
 
 interface ExecutionPlanAssets {
@@ -95,6 +97,7 @@ export interface ExperimentDraft {
 export interface ExperimentCase extends Pick<EvaluatorInput, 'conversation' | 'skillTrigger' | 'faultInjectionType'> {
   readonly id: string;
   readonly input: string;
+  readonly datasetInput?: string;
   readonly reference: string;
   readonly output?: EvaluationValue;
   readonly artifact?: ArtifactRef;
@@ -105,6 +108,7 @@ export interface ExperimentCase extends Pick<EvaluatorInput, 'conversation' | 's
 export type FrozenExperimentPlan = ExperimentPlan & {
   readonly cases: readonly ExperimentCase[];
   readonly runtimeVersion?: string;
+  readonly customEvaluatorSnapshots?: readonly PinnedTrajectoryEvaluator[];
 };
 
 export type ExperimentState = 'draft' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';

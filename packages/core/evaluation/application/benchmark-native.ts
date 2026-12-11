@@ -4,13 +4,14 @@ import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import type { ExperimentFeedbackService } from '../interfaces/experiment-feedback-service';
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName, type HarborCaseResult, type HarborJobProgress,
   harborReliabilityProtocol, type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
+import { isOpenCodeAgentId } from '../../foundation/device-protocol/evaluation-execution';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type {
   BenchmarkArtifactAdmission, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
   BenchmarkDraft, BenchmarkEnvironment, BenchmarkExecutionCompletion,
   BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkPlan, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
 } from '../interfaces/benchmark-service';
-import { benchmarkError } from '../validation/benchmark-input';
+import { benchmarkError, benchmarkInteger } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase, stableBenchmarkJson } from './benchmark';
 import { summarizeExperimentList } from './experiment-list';
 import { benchmarkDeviceState, createNativeBenchmarkCallbacks, failBenchmarkExecutionTimeout, staleBenchmarkAttempt } from './benchmark-native-callbacks';
@@ -66,6 +67,8 @@ export function parseBenchmarkManifest(input: unknown): BenchmarkManifest {
     new Set(manifest.cases.map(row => row.id)).size !== manifest.cases.length ||
     new Set(manifest.cases.map(row => row.externalCaseId)).size !== manifest.cases.length ||
     Buffer.byteLength(stableBenchmarkJson(manifest)) > 8 * 1024 ** 2) throw invalid();
+  const uniform = manifest.uniformAgentTimeoutSeconds;
+  if (uniform != null && (manifest.adapterKey !== 'harbor' || !Number.isFinite(uniform) || uniform <= 0)) throw invalid();
   return structuredClone(manifest);
 }
 
@@ -76,12 +79,15 @@ function keyValue(key: string) {
   return key;
 }
 
-function publicDataset(manifest: BenchmarkManifest): BenchmarkDataset {
+function publicDataset(manifest: BenchmarkManifest, description = ''): BenchmarkDataset {
+  const uniform = manifest.uniformAgentTimeoutSeconds;
   return {
     id: manifest.id, revision: manifest.revision, digest: benchmarkFingerprint(manifest), datasetKind: 'benchmark',
-    name: manifest.name, readOnly: true, description: '', targetAgent: '', targetSkill: '', tags: [], fields: [],
+    name: manifest.name, readOnly: true, description, targetAgent: '', targetSkill: '', tags: [], fields: [],
     caseCount: manifest.cases.length, createdAt: manifest.createdAt, updatedAt: manifest.createdAt,
-    benchmark: { adapterKey: manifest.adapterKey, evaluatorKey: manifest.evaluatorKey, displayName: manifest.name, status: 'ready' },
+    benchmark: { adapterKey: manifest.adapterKey, evaluatorKey: manifest.evaluatorKey, displayName: manifest.name, status: 'ready',
+      ...(manifest.adapterKey === 'harbor' && uniform && { uniformAgentTimeoutSeconds: uniform }),
+      ...(manifest.adapterKey === 'harbor' && manifest.mixedAgentTimeouts && { mixedAgentTimeouts: true }) },
     cases: manifest.cases.map(({ id, externalCaseId, input, evaluationPayload }) => {
       const timeouts = manifest.adapterKey === 'harbor' && evaluationPayload && typeof evaluationPayload === 'object' &&
         !Array.isArray(evaluationPayload) && evaluationPayload.harborAgentTimeouts;
@@ -247,7 +253,8 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
 
   function configuredDataset(manifest: BenchmarkManifest) {
     validateHarborManifest(manifest);
-    const dataset = publicDataset(manifest);
+    const description = manifest === config.manifest ? undefined : config.importedDatasetDescription?.(manifest.id);
+    const dataset = publicDataset(manifest, description);
     if (!(manifest.adapterKey === 'harbor' ? config.harbor : config.dispatchEvaluation)) dataset.benchmark.status = 'evaluator_unavailable';
     const evaluation = config.additionalEvaluation;
     if (manifest.adapterKey === 'harbor' && evaluation && (evaluation.custom ||
@@ -281,7 +288,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     const { plan } = record.experiment;
     const source = record.manifest.cases.find(candidate => candidate.id === (row.datasetCaseId ?? row.result.caseId))!;
     return { runId: locator.id, caseId: source.id, externalCaseId: source.externalCaseId,
-      adapterKey: plan.adapterKey, agent: plan.agent, model: plan.model, timeoutSeconds: plan.timeoutSeconds, input: source.input,
+      adapterKey: plan.adapterKey, agent: plan.agent, model: plan.model, timeoutSeconds: benchmarkInteger(plan.timeoutSeconds, 'timeoutSeconds', 1, 3600), input: source.input,
       payload: source.executionPayload, callbackToken: callbacks.token(locator.context.projectId, 'execution', locator.id) };
   }
 
@@ -294,6 +301,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
 
   const deviceSocket: BenchmarkDeviceSocket = {
     register: (context, clientId, harbor, preparation) => records.recordPoll(context, clientId, harbor, preparation),
+    unregister: (context, clientId) => records.removeDevice(context, clientId),
     refresh: (context, clients) => records.refreshDevices(context, clients),
     readyClients: (context, clients, harbor, preparation, parallel) => preparation
       ? records.readyHarborPreparations?.(context, clients) ?? Promise.resolve([])
@@ -372,7 +380,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         if (sent.acknowledgedAt === undefined) {
           if (row.availableAt <= current) throw staleBenchmarkAttempt();
           sent.acknowledgedAt = current;
-          row.availableAt = row.executionDeadline = current + record.experiment.plan.timeoutSeconds * 1000 + 60_000;
+          row.availableAt = row.executionDeadline = current + benchmarkInteger(record.experiment.plan.timeoutSeconds, 'timeoutSeconds', 1, 3600) * 1000 + 60_000;
         } else if ((row.executionDeadline ?? 0) <= current) {
           failBenchmarkExecutionTimeout(row);
           return { state: 'failed' };
@@ -388,7 +396,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
   };
 
-  async function targets(context: WorkspaceContext, adapterKey: string) {
+  async function targets(context: WorkspaceContext, adapterKey: string, legacyOpenCodeSelection = false) {
     const isHarbor = adapterKey === 'harbor';
     const availableEvaluator = isHarbor ? config.harbor : config.dispatchEvaluation;
     const [registered, workers] = await Promise.all([devices.listRegistered(context),
@@ -397,13 +405,18 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const missingCapabilities = device.status !== 'online' || !workers.has(device.id) ? [isHarbor ? 'harbor-job' : 'benchmark-worker'] : [];
       const unavailableReasons = availableEvaluator ? [] : ['BENCHMARK_EVALUATOR_UNAVAILABLE'];
       const ready = missingCapabilities.length === 0 && unavailableReasons.length === 0;
-      const reportedAgents = platform.id === 'opencode' && platform.evaluationAgents !== undefined
-        ? platform.evaluationAgents.map(agent => ({ id: agent.id, models: platform.models ?? [] })) : platform.benchmarkAgents;
+      const openCode = isHarbor && platform.id === 'opencode';
+      const platformModels = platform.models ?? [];
+      const listedAgents = openCode ? (platform.benchmarkAgents ??
+        platform.evaluationAgents?.map(agent => ({ id: agent.id, models: platformModels })) ?? [])
+        .filter(agent => isOpenCodeAgentId(agent.id)) : platform.benchmarkAgents;
+      const reportedAgents = openCode && legacyOpenCodeSelection
+        ? [...listedAgents ?? [], { id: 'opencode', models: platformModels }] : listedAgents;
       const agentModels = isHarbor && reportedAgents
         ? Object.fromEntries(reportedAgents.map(agent => [agent.id, agent.models])) : undefined;
       const agents = agentModels ? Object.keys(agentModels) : isHarbor && platform.id === 'openjiuwen' ? ['jiuwenswarm', 'jiuwenswarm-enterprise'] : [platform.id];
       return { clientId: device.id, name: device.name, hostname: device.hostname, platform: platform.id,
-        agents, models: platform.models ?? [], ...(agentModels && { agentModels }), ready, canPrepare: ready,
+        agents, models: platformModels, ...(agentModels && { agentModels }), ready, canPrepare: ready,
         unavailableReasons, missingCapabilities, parameterDefinitions: [] };
     }));
   }
@@ -417,13 +430,16 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   }
 
   function validateCases(selected: BenchmarkSelection, source: BenchmarkManifest) {
+    if (source.adapterKey !== 'harbor') benchmarkInteger(selected.timeoutSeconds, 'timeoutSeconds', 1, 3600);
     const cases = new Set(source.cases.map(row => row.id));
     if (selected.caseIds.some(caseId => !cases.has(caseId)) ||
       selected.agentOptions && Object.keys(selected.agentOptions.values).length) throw changed();
   }
 
   async function selectionReady(context: WorkspaceContext, selection: BenchmarkSelection, adapterKey: string) {
-    const target = (await targets(context, adapterKey)).find(item => item.clientId === selection.clientId && item.platform === selection.platform);
+    const legacyOpenCode = selection.platform === 'opencode' && selection.agent === 'opencode';
+    const target = (await targets(context, adapterKey, legacyOpenCode)).find(item =>
+      item.clientId === selection.clientId && item.platform === selection.platform);
     if (adapterKey === 'harbor' && config.harborPreflight && !selection.model) return false;
     return !!target?.ready && target.agents.some(agent => agent === selection.agent) &&
       (!selection.model || (target.agentModels?.[selection.agent] ?? target.models).includes(selection.model));
@@ -481,12 +497,33 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       createdAt: new Date().toISOString(), state: 'draft' } };
   }
 
+  // Old publications predate the summary. Cache by frozen revision without changing its digest.
+  const historicalTimeouts = new Map<string, Promise<{ uniformAgentTimeoutSeconds: number | null; mixedAgentTimeouts: boolean } | null>>();
   const service: BenchmarkService = {
     callbacks,
     async dataset(context, revision, id) {
       const manifest = await resolveManifest(context, id, revision);
       if (!manifest) throw missing();
-      return configuredDataset(manifest);
+      const dataset = configuredDataset(manifest);
+      if (manifest.adapterKey === 'harbor' && manifest.uniformAgentTimeoutSeconds == null && config.harbor?.readDatasetAgentTimeout) {
+        let pending = historicalTimeouts.get(dataset.digest);
+        if (!pending) {
+          const snapshots = manifest.cases.map(row => harborTaskSnapshot(row.evaluationPayload)!);
+          pending = config.harbor.readDatasetAgentTimeout(snapshots).catch(error => {
+            historicalTimeouts.delete(dataset.digest);
+            config.reporter?.(error);
+            return null;
+          });
+          historicalTimeouts.set(dataset.digest, pending);
+        }
+        const summary = await pending;
+        if (summary?.mixedAgentTimeouts) dataset.benchmark.mixedAgentTimeouts = true;
+        if (summary?.uniformAgentTimeoutSeconds) {
+          delete dataset.benchmark.mixedAgentTimeouts;
+          dataset.benchmark.uniformAgentTimeoutSeconds = summary.uniformAgentTimeoutSeconds;
+        }
+      }
+      return dataset;
     },
     async listDatasets(context) {
       return (await manifests(context)).map(manifest => {
@@ -556,6 +593,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       if (preparation.state !== 'ready' || preparation.contextDigest !== plan.environment.contextDigest ||
         preparation.contextDigest !== selectionDigest(asset, plan)) throw changed();
       const row = draftRecord(draft, manifest);
+      if (manifest.adapterKey === 'harbor' && !plan.reliability && plan.timeoutSeconds === manifest.uniformAgentTimeoutSeconds) delete row.experiment.plan.timeoutSeconds;
       if (plan.reliability !== undefined) {
         if (plan.additionalEvaluators?.length) {
           throw benchmarkError('RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED', 'invalid-input',
@@ -584,7 +622,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
             return snapshot;
           });
           const { requiredTimeoutSeconds } = await config.harbor.taskBudgets(context, snapshots);
-          if (plan.timeoutSeconds < requiredTimeoutSeconds) {
+          if (plan.timeoutSeconds !== undefined && plan.timeoutSeconds < requiredTimeoutSeconds) {
             throw benchmarkError('RELIABILITY_TIMEOUT_TOO_SHORT', 'invalid-input',
               `Reliability evaluation requires timeoutSeconds >= ${requiredTimeoutSeconds} for the selected tasks.`);
           }
@@ -957,6 +995,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
           row.result.timing.finishedAt = undefined;
         }
         row.result.failure = null;
+        delete row.result.agentIssue;
         row.result.summary = null;
         row.result.outcome = null;
         row.result.score = null;

@@ -73,20 +73,34 @@ test('reads the active OpenCode provider key from both credential export formats
       fs.writeFileSync(__filename + '.settled', '');
       process.exit();
     }
-    const [, command, action, integration] = raw[0] === 'api'
-      ? ['--standalone', 'api', ...raw.slice(raw[1] === '--standalone' ? 2 : 1)] : raw;
+    const [command, action, integration] = raw.filter(arg => arg !== '--standalone');
     if (cold && command === 'api' && ['model.list', 'agent.list'].includes(action) &&
         (raw.includes('--standalone') || !fs.existsSync(__filename + '.settled'))) {
       console.log(JSON.stringify({ data: [] }));
       process.exit();
     }
     if (fs.existsSync(__filename + '.subcommand-flags') && command === 'api' && raw[0] !== 'api') process.exit(1);
+    const agents = [
+      { id: 'build', mode: 'primary', system: 'Build changes' },
+      { id: 'plan', mode: 'primary', system: 'Plan changes' },
+      { id: 'disabled', mode: 'primary', disabled: true }, { id: 'hidden', mode: 'primary', hidden: true },
+      { id: 'subagent', mode: 'subagent' },
+    ];
     const providers = ['current', 'legacy', 'unconfigured', 'missing-key', 'broken-export'];
     if (process.argv[2] === '--version') console.log('2.2.0');
     else if (command === 'api' && action === 'config.get') {
-      console.log(JSON.stringify([{ type: 'document', info: { commands: { review: { agent: 'hidden', template: 'Review' } } } }]));
+      const info = { commands: { review: { agent: 'hidden', template: 'Review' } } };
+      if (fs.existsSync(__filename + '.empty-model-catalog')) info.providers = {
+        configured: { package: '@opencode/ai/providers/test',
+          settings: { baseURL: 'https://models.example.test/v1' },
+          models: { 'test-model': {}, disabled: { enabled: false } } },
+        deepseek: { package: '@opencode/ai/providers/deepseek',
+          settings: { baseURL: 'https://deepseek.example.test/v1' }, models: { 'test-model': {} } },
+      };
+      console.log(JSON.stringify([{ type: 'document', info }]));
     } else if (command === 'api' && action === 'model.list') {
-      console.log(JSON.stringify({ data: providers.map(providerID => ({
+      const selected = fs.existsSync(__filename + '.empty-model-catalog') ? [] : providers;
+      console.log(JSON.stringify({ data: selected.map(providerID => ({
         enabled: true, providerID, id: 'test-model', package: '@opencode/ai/providers/test',
       })) }));
     } else if (command === 'api' && action === 'agent.list') {
@@ -95,15 +109,14 @@ test('reads the active OpenCode provider key from both credential export formats
         console.log(JSON.stringify({ data: [] }));
         process.exit();
       }
-      console.log(JSON.stringify({ data: [
-        { id: 'build', mode: 'primary', system: 'Build changes' },
-        { id: 'plan', mode: 'primary', system: 'Plan changes' },
-        { id: 'disabled', mode: 'primary', disabled: true }, { id: 'hidden', mode: 'primary', hidden: true },
-        { id: 'subagent', mode: 'subagent' },
-      ] }));
+      console.log(JSON.stringify({ data: agents }));
+    } else if (command === 'debug' && action === 'agents' && raw.includes('--standalone')) {
+      if (!fs.existsSync(__filename + '.debug-agents')) process.exit(1);
+      console.log(JSON.stringify(agents));
     } else if (command === 'api' && action === 'provider.list') {
       if (require('node:fs').existsSync(__filename + '.offline')) process.exit(1);
-      console.log(JSON.stringify({ data: providers.map(id => ({ id, integrationID: id })) }));
+      const selected = fs.existsSync(__filename + '.empty-model-catalog') ? [] : providers;
+      console.log(JSON.stringify({ data: selected.map(id => ({ id, integrationID: id })) }));
     } else if (command === 'auth' && action === 'export') {
       if (integration === 'broken-export') process.exit(1);
       const data = [
@@ -141,6 +154,30 @@ test('reads the active OpenCode provider key from both credential export formats
   const defaultOnly = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
   assert.ok(defaultOnly?.models?.includes('current/test-model'));
   assert.equal(defaultOnly?.evaluationAgents, undefined);
+  const debugAgents = binary + '.debug-agents';
+  await writeFile(debugAgents, '');
+  const debugOnly = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
+  assert.deepEqual(debugOnly?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
+  assert.deepEqual(debugOnly?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: ['current/test-model'] })));
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  const emptyModelCatalog = binary + '.empty-model-catalog';
+  await writeFile(emptyModelCatalog, '');
+  const configuredFallback = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
+  const fallbackModels = ['configured/test-model', 'deepseek/test-model'];
+  assert.deepEqual(configuredFallback?.models, fallbackModels);
+  assert.deepEqual(configuredFallback?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: fallbackModels })));
+  const configuredPlan = await resolveMountedHarborOpenCode(binary, 'plan', 'configured/test-model', signal);
+  assert.equal(configuredPlan.adapter.agent, 'plan');
+  assert.equal(configuredPlan.connection.baseURL, 'https://models.example.test/v1');
+  assert.equal(configuredPlan.connection.apiKey, undefined);
+  const deepseekBuild = await resolveMountedHarborOpenCode(binary, 'build', 'deepseek/test-model', signal);
+  assert.equal(deepseekBuild.connection.apiKey, 'active-fixture-key');
+  assert.equal(deepseekBuild.connection.baseURL, 'https://deepseek.example.test/v1');
+  assert.equal((await resolveHarborOpenCodeModel(binary, 'deepseek/test-model', signal))?.apiKey, 'active-fixture-key');
+  const unavailableModel = (await detectDevicePlatforms(binary, 'missing/test-model')).find(row => row.id === 'opencode');
+  assert.deepEqual(unavailableModel?.benchmarkAgents, []);
+  await rm(emptyModelCatalog);
+  await rm(debugAgents);
   await writeFile(binary + '.agent-list-unavailable', '');
   const configuredDefault = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
   assert.deepEqual(configuredDefault?.models, ['current/test-model']);
@@ -333,9 +370,10 @@ process.exitCode=process.argv[2]==='print'?1:0;
 
   const args = ['--token', enrollment, '--work-dir', root, '--opencode-model', 'fixture/test'];
   const xiaooConfig = join(root, 'xiaoo config.toml');
+  const benchmarkRuntime = join(root, 'existing Harbor');
   const jiuwenEnterpriseConfig = join(root, 'enterprise config.json');
   const jiuwenWsUrl = 'ws://127.0.0.1:19900/ws';
-  const first = await start(args, { XIAOO_CONFIG: xiaooConfig, AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG: jiuwenEnterpriseConfig,
+  const first = await start(args, { XIAOO_CONFIG: xiaooConfig, AGENT_INSIGHT_BENCHMARK_RUNTIME: benchmarkRuntime, AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG: jiuwenEnterpriseConfig,
     AGENT_INSIGHT_JIUWEN_WS_URL: jiuwenWsUrl });
   assert.equal(first.code, 0, first.stderr);
   assert.equal(identityAvailable, true);
@@ -360,6 +398,7 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(settings.insightHome, insight);
   assert.equal(settings.xdgConfigHome, env.XDG_CONFIG_HOME);
   assert.equal(settings.xiaooConfig, xiaooConfig);
+  assert.equal(settings.benchmarkRuntime, benchmarkRuntime);
   assert.equal(settings.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
   assert.equal(settings.jiuwenWsUrl, jiuwenWsUrl);
 
@@ -377,6 +416,7 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.notEqual(restarted.startId, settings.startId);
   assert.notEqual(restarted.readyFile, settings.readyFile);
   assert.equal(restarted.xiaooConfig, xiaooConfig);
+  assert.equal(restarted.benchmarkRuntime, benchmarkRuntime);
   assert.equal(restarted.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
   assert.equal(restarted.jiuwenWsUrl, jiuwenWsUrl);
   const next = await start(['--token', freshEnrollment, '--select']);
@@ -498,6 +538,7 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
   const readyFile = join(root, 'ready-' + startId + '.json');
   const binaries = join(root, 'bin');
   const probeLog = join(root, 'preflight-probes.log');
+  const jiuwenRuntimeUnavailable = join(root, 'jiuwen-runtime-unavailable');
   const insightHome = join(root, 'session-insight');
   const xdgConfigHome = join(root, 'session-config');
   const xiaooConfig = join(root, 'xiaoo config.toml');
@@ -546,6 +587,8 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
         require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, 'xiaoo-model\n');
         console.log('{"model":"local/xiaoo"}');
       }
+      else if (process.argv[3] === 'check-agent' && process.argv[4] === 'jiuwenswarm' &&
+               !require('node:fs').existsSync(${JSON.stringify(jiuwenRuntimeUnavailable)})) console.log('{"ready":true}');
       else process.exitCode = 1;
     `), { mode: 0o700 }),
   ]);
@@ -610,6 +653,7 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
     }
   }
   assert.deepEqual(inventory.payload.platforms, [{ id: 'opencode', models: ['local/opencode'],
+    benchmarkAgents: ['build', 'plan'].map(id => ({ id, models: ['local/opencode'] })),
     evaluationAgents: [{ id: 'build', label: 'build', models: [] }, { id: 'plan', label: 'plan', models: [] }] },
     { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'],
       evaluationAgents: [{ id: 'xiaoo', label: 'defaultagent', models: ['local/xiaoo'] }] },
@@ -629,13 +673,59 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
   }
   const trialCheck = await command('python3', ['-B', '-c', String.raw`
 import json
+import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
-from benchmark import stage_dataset_trial
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from benchmark import stage_dataset_trial, validate_dataset_trial
+import harness_cache
 from job_trace import stage_trace
+from job import check_agent
 
 def attr(key, text):
     return {"key": key, "value": {"stringValue": text}}
+
+with TemporaryDirectory() as work:
+    base = Path(work)
+    venv = base / "installation" / "venv"
+    binaries = venv / "bin"
+    binaries.mkdir(parents=True)
+    (venv / "pyvenv.cfg").touch()
+    python = binaries / "python"
+    python.symlink_to(sys.executable)
+    executable = binaries / "jiuwenswarm-process"
+    executable.touch(mode=0o700)
+    proc = base / "proc" / "123"
+    proc.mkdir(parents=True)
+    (proc / "exe").symlink_to(sys.executable)
+    (proc / "cwd").symlink_to(base)
+    (proc / "cmdline").write_bytes(os.fsencode(python) + b"\0" + os.fsencode(binaries / "jiuwenswarm-gateway") + b"\0")
+    (proc / "environ").write_bytes(b"JIUWENSWARM_DATA_DIR=service-data\0")
+    data = base / "service-data"
+    (data / "agent/workspace").mkdir(parents=True)
+    (data / "agent/workspace/AGENT.md").write_text("service profile")
+
+    def run(args, **kwargs):
+        if args[0] == "systemctl":
+            return SimpleNamespace(stdout="123\n")
+        if args[0] == "ss":
+            assert args[-1] == "sport = :19100"
+            return SimpleNamespace(stdout='LISTEN 0 10 127.0.0.1:19100 0.0.0.0:* users:(("gateway",pid=123,fd=7))')
+        assert args == [str(python), "-I", "-B", "-c", harness_cache.JIUWEN_PROBE]
+        return SimpleNamespace(stdout=json.dumps(["0.2.8", str(venv), "3.11"]))
+
+    with patch.object(harness_cache, "Path", side_effect=lambda value: base / "proc" if value == "/proc" else Path(value)), \
+         patch("platform.system", return_value="Linux"), patch("subprocess.run", side_effect=run), \
+         patch.dict(os.environ, {"PATH": "", "AGENT_INSIGHT_JIUWEN_WS_URL": "ws://127.0.0.1:19100/ws"}, clear=True):
+        assert check_agent("jiuwenswarm", "fixture") == {"ready": True}
+        installation = harness_cache.jiuwen_installation()
+        assert installation.prefix == venv and installation.probe_command[0] == str(python)
+        profile = base / "profile"
+        harness_cache.stage_jiuwen_profile(profile, installation)
+        assert (profile / "agent/workspace/AGENT.md").read_text() == "service profile"
 
 with TemporaryDirectory() as work:
     trial = Path(work)
@@ -650,6 +740,122 @@ with TemporaryDirectory() as work:
         stage_dataset_trial({"runId": "run"}, trial, trial / "ready")
         packet = json.loads((trial / "ready/run.json").read_text())
         assert packet["errorCode"] == code and "fixture-private" not in packet["error"]
+
+    # The standalone adapter's sandbox and journal can run without installing the agent SDK.
+    with patch.dict("sys.modules", {"harbor.agents.base": SimpleNamespace(BaseAgent=object),
+                                    "harbor.agents.options": SimpleNamespace(AgentOptions=object)}):
+        from jiuwen_enterprise_agent import Journal, sandbox_tool
+    async def run_tools():
+        env = SimpleNamespace(exec=AsyncMock(side_effect=[
+            RuntimeError("Command timed out after 45 seconds"),
+            SimpleNamespace(stdout="ok", stderr="", return_code=0),
+            RuntimeError("Sandbox disconnected"),
+        ]))
+        journal = Journal(trial / "journal.sqlite")
+        op = {"call": "first", "tool": "bash", "args": {"command": "pytest tests", "timeout": 2500}}
+        async def execute(request):
+            return await sandbox_tool(env, request)
+        reply = await journal.run(op, execute)
+        assert reply["success"] is False and "45 seconds" in reply["error"]
+        assert await journal.run(op, execute) == reply
+        env.exec.assert_awaited_once_with("pytest tests", cwd=None, timeout_sec=45)
+        assert (await journal.run({**op, "call": "second"}, execute))["success"]
+        try:
+            await journal.run({**op, "call": "third"}, execute)
+        except RuntimeError as exc:
+            assert str(exc) == "Sandbox disconnected"
+        else:
+            raise AssertionError("Unexpected sandbox errors must propagate")
+        journal.db.close()
+    asyncio.run(run_tools())
+
+    from enterprise_rail.bridge import PREFLIGHT_CALL, Relay
+    with patch.dict("sys.modules", {
+        "openjiuwen.core.foundation.llm": SimpleNamespace(ToolMessage=object),
+        "openjiuwen.core.foundation.tool.base": SimpleNamespace(Tool=object),
+        "openjiuwen.core.foundation.tool.schema": SimpleNamespace(ToolOutput=object),
+        "openjiuwen.core.runner": SimpleNamespace(Runner=object),
+        "openjiuwen.harness.prompts": SimpleNamespace(PromptSection=object),
+        "openjiuwen.harness.rails.base": SimpleNamespace(DeepAgentRail=object),
+    }):
+        from enterprise_rail.rail import InsightHarborWorkspaceRail
+
+    async def check_directory_prompt():
+        state, client_key, rail_key = trial / "relay", "c" * 32, "r" * 32
+        relay = Relay(state, client_key, rail_key)
+        rail = InsightHarborWorkspaceRail()
+        with patch("enterprise_rail.rail.settings", return_value={"url": "fixture", "state": str(state), "railToken": rail_key}):
+            rail.init(None)
+        host_section = SimpleNamespace(name="directory_boundaries", content={"en": "/host/chat-23/work"}, priority=87)
+        sections = {host_section.name: host_section, "identity": object()}
+        identity = sections["identity"]
+        builder = SimpleNamespace(get_section=sections.get, remove_section=sections.pop,
+                                  add_section=lambda section: sections.update({section.name: section}))
+        ctx = SimpleNamespace(agent=SimpleNamespace(system_prompt_builder=builder), extra={},
+                              inputs=SimpleNamespace(tools=[SimpleNamespace(name="bash"), SimpleNamespace(name="host_tool")]),
+                              request_force_finish=lambda _: (_ for _ in ()).throw(AssertionError("unexpected failure")))
+
+        async def finish_probe(binding):
+            _, polled = await asyncio.to_thread(relay.dispatch, "poll", client_key, binding)
+            assert polled["operation"]["call"] == PREFLIGHT_CALL
+            status, _ = relay.dispatch("complete", client_key, {**binding, "call": PREFLIGHT_CALL,
+                                                               "result": {"success": True}})
+            assert status == 200
+
+        with patch("enterprise_rail.rail.post", side_effect=lambda _, token, action, body, timeout: relay.dispatch(action, token, body)[1]):
+            for count, cwd in enumerate(("/testbed", "/workspace/with spaces")):
+                session = f"session-{count}"
+                ctx.session = SimpleNamespace(get_session_id=lambda: session)
+                status, receipt = relay.dispatch("bind", client_key, {"session": session, "trial": session,
+                                                 "probe": "/tmp/insight-harbor-" + "0" * 32, "cwd": cwd})
+                assert status == 200
+                binding = {"session": session, "lease": receipt["lease"]}
+                pending = asyncio.create_task(finish_probe(binding))
+                await rail.before_model_call(ctx)
+                await pending
+                prompt = sections[host_section.name]
+                assert all(cwd in text and "chat-23" not in text for text in prompt.content.values())
+                assert prompt.priority == host_section.priority and sections["identity"] is identity
+                assert [tool.name for tool in ctx.inputs.tools] == ["bash"]
+                if count:
+                    await rail.on_model_exception(ctx)
+                else:
+                    await rail.after_model_call(ctx)
+                assert sections[host_section.name] is host_section
+            ctx.session = SimpleNamespace(get_session_id=lambda: "ordinary-session")
+            await rail.before_model_call(ctx)
+            assert sections[host_section.name] is host_section
+    asyncio.run(check_directory_prompt())
+
+    case = {"runId": "run", "taskId": "fixture", "agent": "demo", "model": "model"}
+    times = ["2026-12-09T23:53:%02d+08:00" % i for i in range(6)]
+    problem = {"exception_type": "RuntimeError", "exception_message": "Command timed out after 45 seconds",
+               "policy": {"should_grade": True, "has_valid_reward": True}, "occurred_at": times[2]}
+    result = {"id": "trial", "task_name": "fixture", "finished_at": times[5],
+              "config": {"agent": {"name": "demo", "model_name": "model"}}, "exception_info": problem,
+              "agent_execution": {"started_at": times[0], "finished_at": times[1]},
+              "verifier": {"started_at": times[3], "finished_at": times[4]}, "verifier_result": {"rewards": {"reward": 0}}}
+    (trial / "verifier").mkdir()
+    reward_file = trial / "verifier/reward.txt"
+    reward_file.write_text("0")
+    def stage_result():
+        (trial / "result.json").write_text(json.dumps(result))
+        stage_dataset_trial(case, trial, trial / "ready")
+        return trial / "ready/run.json"
+    with TemporaryDirectory() as workspace:
+        outcome = validate_dataset_trial(stage_result(), case, Path(workspace))
+        assert outcome["agentIssue"] == "tool_timeout" and outcome["rewards"] == {"reward": 0}
+    reward_file.write_text("1")
+    with TemporaryDirectory() as workspace:
+        try:
+            validate_dataset_trial(stage_result(), case, Path(workspace))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Mismatched scoring evidence must not produce a grade")
+    for change in [{"occurred_at": times[4]}, {"policy": {"should_grade": True, "has_valid_reward": False}}]:
+        result["exception_info"] = {**problem, **change}
+        assert "errorCode" in json.loads(stage_result().read_text())
 
     root = {"traceId": "a" * 32, "spanId": "b" * 16, "attributes": [
         attr("http.request.header.cookie", "fixture-private"), attr("session.id", "fixture-session"),
@@ -702,6 +908,13 @@ with TemporaryDirectory() as work:
   assert.equal(await resolveHarborJiuwenModel('local-jiuwen', signal, { verifyCatalog: true }), undefined);
   await assert.rejects(resolveHarborJiuwenModel('ambiguous', signal, { verifyCatalog: true }), /DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE/);
   delete process.env.HARBOR_MODEL_API_KEY_NAME;
+  process.env.PATH = binaries;
+  await writeFile(jiuwenRuntimeUnavailable, '');
+  const platformsWithoutJiuwenRuntime = await detectDevicePlatforms(undefined, undefined, join(harbor, 'job.py'));
+  assert.deepEqual(platformsWithoutJiuwenRuntime.find(platform => platform.id === 'openjiuwen'),
+    { id: 'openjiuwen', models: ['local-jiuwen'], benchmarkAgents: [],
+      evaluationAgents: [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: ['local-jiuwen'] }] });
+  await rm(jiuwenRuntimeUnavailable);
 
   const enterprise = { user_id: 'user', jiuwenclaw_id: 'worker', group_id: 'group', bot_id: 'selected-bot' };
   const enterpriseAgent = 'jiuwen-ee-' + createHash('sha256').update(JSON.stringify([origin, enterprise.user_id,
@@ -723,6 +936,7 @@ with TemporaryDirectory() as work:
   const runtimeProbe = join(binaries, 'preflight-runtime');
   await writeFile(runtimeProbe, fixture(String.raw`
     const args = process.argv.slice(2);
+    if (args[2] === 'jiuwenswarm' && require('node:fs').existsSync(${JSON.stringify(jiuwenRuntimeUnavailable)})) process.exit(1);
     const name = args[0].endsWith('install-jiuwen-enterprise.py') ? 'prepare-enterprise ' + args.at(-1)
       : args[0] === 'agent' ? 'schema ' + args[2] : 'check ' + args[2];
     require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, name + '\n');
@@ -759,4 +973,7 @@ with TemporaryDirectory() as work:
   assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise', model: 'missing' },
     AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' });
   assert.equal(runtimePreparations, checks.length);
+  await writeFile(jiuwenRuntimeUnavailable, '');
+  assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm', model: 'local-jiuwen' },
+    AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_JIUWEN_RUNTIME_UNAVAILABLE' });
 }

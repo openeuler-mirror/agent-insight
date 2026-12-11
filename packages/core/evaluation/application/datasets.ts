@@ -5,7 +5,7 @@ import type {
   DatasetCase, DatasetDocument, DatasetDraftService, DatasetField, DatasetFieldType, DatasetService,
   DatasetValue,
 } from '../interfaces/dataset-service';
-import { datasetError, maxDatasetBytes, validateDatasetMetadata } from '../validation/dataset-input';
+import { datasetError, serializeDatasetDocument, validateDatasetMetadata } from '../validation/dataset-input';
 import { conversationTurns } from '../validation/dataset-jsonl';
 import type { DatasetServiceOptions, DatasetWrite, DatasetPersistence } from '../interfaces/internal/dataset-persistence';
 
@@ -28,10 +28,10 @@ function supportedFields(value: Record<string, unknown>, allowed: readonly strin
   if (Object.keys(value).some(key => !allowed.includes(key))) invalid(code, `${label}包含此入口尚不支持的字段。`);
 }
 
-function text(value: unknown, max: number, code: string, name: string, required = false): string {
+function text(value: unknown, max: number | undefined, code: string, name: string, required = false): string {
   if (value === undefined && !required) return '';
-  if (typeof value !== 'string' || value.includes('\0') || value.length > max || (required && !value.trim())) {
-    invalid(code, `${name} 格式错误，最多 ${max} 个字符。`);
+  if (typeof value !== 'string' || value.includes('\0') || (max !== undefined && value.length > max) || (required && !value.trim())) {
+    invalid(code, max === undefined ? `${name} 格式错误。` : `${name} 格式错误，最多 ${max} 个字符。`);
   }
   return value as string;
 }
@@ -134,7 +134,7 @@ function cases(entries: readonly unknown[], customFields: readonly DatasetField[
       id, input: turns?.[0].input ?? text(entry.input, 200_000, code, '输入', !allowsEmptyInput),
       expectedOutput,
       evaluationFocus: text(entry.evaluationFocus, 10_000, code, '评测关注点'),
-      trajectory: text(entry.trajectory, 200_000, code, '参考轨迹'),
+      trajectory: text(entry.trajectory, undefined, code, '参考轨迹'),
       tags: tags(entry.tags, code), values: turns ? { ...values, turns: turns.map(turn => ({ ...turn })) } : values,
     };
   });
@@ -156,17 +156,13 @@ async function document(context: WorkspaceContext, value: unknown, options: Data
     if (!modes) throw datasetError('DATASET_FAULT_REGISTRY_UNAVAILABLE', 'unavailable', '故障模式目录暂时不可用。');
     faultCatalog = new Map(modes.map(mode => [mode.id, mode]));
   }
-  const normalized = {
+  return {
     name: text(data.name, 100, code, '评测集名称', true).trim(),
     description: text(data.description, 2000, code, '评测集描述').trim(),
     targetAgent: text(data.targetAgent, 128, code, '目标 Agent').trim(),
     targetSkill: text(data.targetSkill, 128, code, '目标 Skill').trim(),
     tags: tags(data.tags, code), datasetKind, fields: customFields, cases: cases(entries, customFields, faultCatalog),
   };
-  if (Buffer.byteLength(JSON.stringify(normalized)) > maxDatasetBytes) {
-    throw datasetError('DATASET_PAYLOAD_TOO_LARGE', 'payload-too-large', '评测集超过大小限制。');
-  }
-  return normalized as DatasetDocument;
 }
 
 function checkId(id: string) {
@@ -184,7 +180,7 @@ export async function prepareDatasetWrite(context: WorkspaceContext, id: string,
     throw datasetError('DATASET_INVALID_OPERATION_KEY', 'invalid-input', '请求须提供有效的 Idempotency-Key。');
   }
   const normalized = await document(context, value, options);
-  const digest = 'sha256:' + createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+  const digest = 'sha256:' + createHash('sha256').update(serializeDatasetDocument(normalized, options.maxDocumentBytes)).digest('hex');
   return { id, document: normalized, digest, operationKey, timestamp: new Date().toISOString() };
 }
 

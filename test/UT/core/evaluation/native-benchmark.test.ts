@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { parseBenchmarkManifest } from '../../../../packages/core/evaluation/application/benchmark-native';
+import { createNativeBenchmark, parseBenchmarkManifest } from '../../../../packages/core/evaluation/application/benchmark-native';
+import type { NativeBenchmarkConfig } from '../../../../packages/core/evaluation/interfaces/internal/benchmark-native';
 
 const manifest = {
   id: 'benchmark-orders', name: 'Order receipts', revision: '1', createdAt: '2026-11-29T00:00:00.000Z',
@@ -16,6 +17,43 @@ test('the native Benchmark manifest validates immutable cases and prevents dupli
   assert.throws(() => parseBenchmarkManifest({ ...manifest, requiredArtifacts: ['answer with spaces.json'] }), /Invalid Benchmark manifest/);
   assert.throws(() => parseBenchmarkManifest({ ...manifest, requiredArtifacts: ['../answer.json'] }),
     /Invalid Benchmark manifest/);
+});
+
+test('Harbor exposes only reported OpenCode Agents while accepting the legacy runtime selection', async () => {
+  const context = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'targets' };
+  const model = 'local/test-model';
+  const benchmarkAgents: { id: string; models: string[] }[] = [];
+  const records: Pick<NativeBenchmarkConfig['records'], 'activeDevices' | 'createPreparation'> = {
+    async activeDevices() { return new Set(['device']); },
+    async createPreparation(_context, preparation) { return preparation; },
+  };
+  const harborManifest = { ...manifest, adapterKey: 'harbor', evaluatorKey: 'harbor', requiredArtifacts: ['harbor-trial.json'],
+    cases: manifest.cases.map(row => ({ ...row, evaluationPayload: {
+      taskId: 'fixture', datasetVersion: 'a'.repeat(64), publicHash: 'b'.repeat(64),
+    } })) };
+  const service = createNativeBenchmark({
+    manifest: harborManifest, records: records as NativeBenchmarkConfig['records'],
+    artifacts: {} as NativeBenchmarkConfig['artifacts'], signingKey: 'only-used-in-local-benchmark-tests',
+    harbor: {
+      async bundle() { throw new Error('not requested'); },
+      async verify() { throw new Error('not requested'); },
+    },
+    devices: { async listRegistered() {
+      return [{ id: 'device', name: 'OpenCode client', hostname: null, status: 'online', lastSeenAt: manifest.createdAt,
+        platforms: [{ id: 'opencode', models: [model], benchmarkAgents,
+          evaluationAgents: [{ id: 'build', label: 'build', models: [] }] }] }];
+    } },
+  });
+  assert.deepEqual((await service.targets(context, manifest.id)).items[0].agents, []);
+  benchmarkAgents.push({ id: 'build', models: [model] }, { id: 'plan', models: [model] });
+  const [target] = (await service.targets(context, manifest.id)).items;
+  assert.deepEqual(target.agents, ['build', 'plan']);
+  assert.deepEqual(target.agentModels, { build: [model], plan: [model] });
+  for (const agent of ['build', 'plan', 'opencode']) {
+    const preparation = await service.prepare(context, { mode: 'trigger', requestId: agent, datasetId: manifest.id,
+      clientId: 'device', platform: 'opencode', agent, model, caseIds: ['case-1'], concurrency: 1 });
+    assert.equal(preparation.state, 'ready');
+  }
 });
 
 test('native callback retries one reserved artifact and records missing required files without dispatching a score', async () => {

@@ -412,6 +412,9 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         row.result.runStatus = completed ? 'evaluated' : input.status === 'submission_invalid' ? 'submission_invalid' : 'evaluation_failed';
         if (row.result.timing) row.result.timing.finishedAt = at;
         row.result.outcome = completed ? outcome : null;
+        if (row.harborAnchorId && (raw.agentIssue === 'tool_timeout' || raw.agentIssue === 'interrupted')) {
+          row.result.agentIssue = raw.agentIssue;
+        }
         row.result.score = score;
         row.result.summary = summary;
         row.result.primaryMetric = completed && primary.value !== null ? primary : null;
@@ -482,7 +485,9 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
           queueHarborAdditionalEvaluation(row, plan, now);
           return;
         }
-        row.evaluationDeadline ??= now + plan.timeoutSeconds * 1000 + 90_000;
+        // Post-run artifact verification has its own deadline when the task controls agent execution.
+        const timeoutSeconds = plan.timeoutSeconds ?? 600;
+        row.evaluationDeadline ??= now + timeoutSeconds * 1000 + 90_000;
         row.dispatchTicket = dispatchTicket;
         row.dispatchAttempts = (row.dispatchAttempts ?? 0) + 1;
         row.dispatchLeaseExpiresAt = row.harborAnchorId ? Math.min(now + leaseMs, row.evaluationDeadline) : undefined;
@@ -491,7 +496,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         const source = record.manifest.cases.find(item => item.id === (row.datasetCaseId ?? row.result.caseId))!;
         return { projectId: locator.context.projectId, evaluationId: evaluation.evaluationId, executionRunId: locator.id,
           experimentId: locator.experimentId, caseId: source.id, datasetContentHash: plan.dataset.digest, adapterKey: plan.adapterKey,
-          evaluatorKey: plan.evaluatorKey, timeoutSeconds: plan.timeoutSeconds, artifacts: row.result.submissions,
+          evaluatorKey: plan.evaluatorKey, timeoutSeconds, artifacts: row.result.submissions,
           payload: source.evaluationPayload, agentModel: plan.model || plan.agent,
           callbackToken: token(locator.context.projectId, 'evaluation', evaluation.evaluationId) };
       });
@@ -523,6 +528,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
               const normalized: Record<string, DatasetValue> = {};
               if ('rewards' in result) {
                 normalized.rewards = result.rewards;
+                if (result.agentIssue) normalized.agentIssue = result.agentIssue;
                 if (typeof reward === 'number' && Number.isFinite(reward) && reward >= 0 && reward <= 1) {
                   normalized.score = reward * 100;
                   if (reward === 0 || reward === 1) normalized.verdict = reward === 1 ? 'pass' : 'fail';

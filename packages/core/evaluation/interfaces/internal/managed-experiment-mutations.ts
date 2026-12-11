@@ -6,6 +6,7 @@ import type { EvaluatorRegistry } from '../evaluation-service';
 import type { ExperimentCaseManagement } from '../experiment-management-service';
 import type { CaseResult, ExperimentCase, ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from '../experiment-service';
 import type { ExperimentEvidence } from './experiments';
+import type { CustomExperimentEvaluators } from './trajectory-custom-evaluators';
 
 export type Page = { cursor?: string; limit: number };
 
@@ -42,4 +43,5 @@ export interface ManagedExperimentMutationDependencies {
   projection: Pick<ObservationExecutionProjection, 'summarize'>;
   evidence: ExperimentEvidence;
   evaluators: EvaluatorRegistry;
+  customEvaluators?: CustomExperimentEvaluators;
 }

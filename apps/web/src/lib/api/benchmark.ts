@@ -21,6 +21,8 @@ export interface BenchmarkDataset {
   displayName: string;
   status: string;
   supportsAdditionalEvaluators?: boolean;
+  uniformAgentTimeoutSeconds?: number;
+  mixedAgentTimeouts?: boolean;
   profileKey?: string;
   presentation?: BenchmarkPresentation;
 }
@@ -211,7 +213,7 @@ export interface BenchmarkSelection {
   platform: string;
   agent: string;
   model: string;
-  timeoutSeconds: number;
+  timeoutSeconds?: number;
   concurrency: number;
   executionProfileDigest?: string;
   agentOptions?: BenchmarkAgentOptions;
@@ -275,6 +277,7 @@ export interface BenchmarkCaseResult {
   canRetryEvaluation?: boolean;
   trialStarted?: boolean;
   scoringStartedAt?: number;
+  agentIssue?: 'tool_timeout' | 'interrupted';
   cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
   traceStatus?: 'missing_key' | 'missing_atif' | 'missing_trace' | 'conversion_failed' | 'upload_failed' | 'awaiting_jiuwen' | 'queued';
@@ -335,6 +338,13 @@ export interface SkillBenchmarkResult {
   inventory: { routingCount: number; outcomeCount: number };
 }
 
+export function harborTimeoutOverride(input: string, uniformSeconds?: number): number | undefined {
+  if (input === '' || (uniformSeconds !== undefined && input === String(uniformSeconds))) return;
+  if (!/^\d+$/.test(input)) return NaN;
+  const seconds = Number(input);
+  return seconds === uniformSeconds ? undefined : seconds;
+}
+
 export function buildBenchmarkPlan(
   dataset: BenchmarkDatasetRevision,
   adapterKey: string,
@@ -349,7 +359,11 @@ export function buildBenchmarkPlan(
   if (!selection.clientId || !selection.platform || !selection.agent || !adapterKey || !evaluatorKey) {
     throw createUiError("web.errors.benchmark.benchmarkTarget", "WEB_BENCHMARK_TARGET");
   }
-  if (!Number.isInteger(selection.timeoutSeconds) || selection.timeoutSeconds < 30 || selection.timeoutSeconds > 3600 ||
+  const { timeoutSeconds } = selection;
+  const allowsTaskTimeout = adapterKey === 'harbor' && !selection.reliability;
+  const validTimeout = timeoutSeconds === undefined ? allowsTaskTimeout :
+    Number.isInteger(timeoutSeconds) && timeoutSeconds >= 30 && timeoutSeconds <= (allowsTaskTimeout ? 86_400 : 3600);
+  if (!validTimeout ||
       !Number.isInteger(selection.concurrency) || selection.concurrency < 1 || selection.concurrency > 1024) {
     throw createUiError("web.errors.benchmark.benchmarkExecutionLimits", "WEB_BENCHMARK_EXECUTION_LIMITS");
   }

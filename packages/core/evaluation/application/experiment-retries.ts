@@ -39,7 +39,7 @@ function select(id: string, target: ExperimentRetryTarget, { state, plan, result
   return { caseId: pinned.id, refs };
 }
 
-export function createExperimentRetries({ records, evaluators, runtimes, scoreWatchCase, readTrajectory, reporter, instanceId, leaseMs }: ExperimentRetryDependencies):
+export function createExperimentRetries({ records, evaluators, customEvaluators, runtimes, scoreWatchCase, readTrajectory, reporter, instanceId, leaseMs }: ExperimentRetryDependencies):
   ExperimentRetryService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   const runtimeByKey = new Map(runtimes.map(runtime => [runtime.key + '@' + runtime.version, runtime]));
   return {
@@ -53,7 +53,7 @@ export function createExperimentRetries({ records, evaluators, runtimes, scoreWa
         if (base.plan.mode === 'score_only' && base.plan.watch) {
           if (!scoreWatchCase) throw experimentError('EXPERIMENT_WATCH_UNAVAILABLE', 'unavailable', '持续评估当前不可用。');
           validateExperimentWatchEvaluators(selected.refs);
-        } else getExperimentEvaluators(evaluators, selected.refs, Boolean(readTrajectory));
+        } else getExperimentEvaluators(evaluators, selected.refs, Boolean(readTrajectory), base.plan.customEvaluatorSnapshots, customEvaluators);
         if (selected.runtimeKey && !runtimeByKey.has(selected.runtimeKey)) {
           throw experimentError('EXPERIMENT_RUNTIME_UNAVAILABLE', 'unavailable', '该实验执行端或版本当前未配置。');
         }
@@ -82,9 +82,10 @@ export function createExperimentRetries({ records, evaluators, runtimes, scoreWa
         const worker = { ...context, signal };
         const results = retry.plan.mode === 'score_only' && retry.plan.watch && scoreWatchCase
           ? await scoreWatchCase({ ...worker, principalId: retry.ownerId }, retry.refs, pinned)
-          : await evaluateExperimentCase(worker, retry.id, pinned, getExperimentEvaluators(evaluators, retry.refs, Boolean(readTrajectory)),
+          : await evaluateExperimentCase(worker, retry.id, pinned, getExperimentEvaluators(evaluators, retry.refs, Boolean(readTrajectory),
+            retry.plan.customEvaluatorSnapshots, customEvaluators),
             runtime || undefined, retry.plan.mode === 'device_execute_then_score' ? retry.plan.deviceSelection : undefined,
-            readTrajectory, retry.ownerId);
+            readTrajectory, retry.ownerId, retry.plan.evaluatorSettings);
         if (results.some((row, index) => row.caseId !== retry.caseId ||
           row.evaluator.key !== retry.refs[index].key || row.evaluator.version !== retry.refs[index].version)) {
           throw new Error('Evaluator returned an unexpected result identity');

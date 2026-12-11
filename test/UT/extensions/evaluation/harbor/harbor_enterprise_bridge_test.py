@@ -45,7 +45,7 @@ class DroppingHandler(Handler):
 class EnterpriseRailFeedbackTest(unittest.IsolatedAsyncioTestCase):
     async def test_parallel_tool_context_reports_only_the_actual_model_window(self):
         try:
-            from enterprise_rail.rail import InsightHarborPreflightRail
+            from enterprise_rail.rail import InsightHarborWorkspaceRail
             from openjiuwen.core.foundation.llm import ToolMessage
         except ModuleNotFoundError as exc:
             if exc.name == "openjiuwen":
@@ -53,11 +53,13 @@ class EnterpriseRailFeedbackTest(unittest.IsolatedAsyncioTestCase):
             raise
 
         session = SimpleNamespace(get_session_id=lambda: "session")
-        ctx = SimpleNamespace(session=session, extra={}, inputs=SimpleNamespace(tools=[], response=None, messages=[]))
-        rail = InsightHarborPreflightRail()
-        rail.config = {"url": "unused", "railToken": "unused"}
+        ctx = SimpleNamespace(agent=SimpleNamespace(system_prompt_builder=SimpleNamespace(get_section=lambda _: None,
+                                 add_section=lambda _: None)), session=session, extra={}, inputs=SimpleNamespace(tools=[], response=None, messages=[]))
+        rail = InsightHarborWorkspaceRail()
+        with patch("enterprise_rail.rail.settings", return_value={"url": "unused", "railToken": "unused"}):
+            rail.init(None)
         rail.is_evaluation = lambda ctx: True
-        with patch("enterprise_rail.rail.post", return_value={"verified": True, "reliability": True}), \
+        with patch("enterprise_rail.rail.post", return_value={"verified": True, "reliability": True, "cwd": "/app"}), \
                 patch.object(rail, "hook") as hook:
             await rail.before_model_call(ctx)
             # The SDK copies the context dictionary when launching parallel tool calls.
@@ -137,7 +139,7 @@ class EnterpriseRelayTest(unittest.TestCase):
             try:
                 with patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}):
                     binding = {"session": "web_test", "lease": post(url, client, "bind", {
-                        "session": "web_test", "trial": "trial-1", "probe": "/tmp/insight-harbor-" + "a" * 32,
+                        "session": "web_test", "trial": "trial-1", "cwd": "/app", "probe": "/tmp/insight-harbor-" + "a" * 32,
                     }, 2)["lease"]}
                     call = {"session": "web_test", "call": "tool-1", "tool": "write_file",
                             "args": {"file_path": "answer.txt", "content": "marker"}}
@@ -153,7 +155,7 @@ class EnterpriseRelayTest(unittest.TestCase):
                         })
                         self.assertFalse(pending.done())
                         post(url, client, "complete", {**binding, "call": PREFLIGHT_CALL, "result": {"success": True}}, 2)
-                        self.assertEqual(pending.result(), {"verified": True})
+                        self.assertEqual(pending.result(), {"verified": True, "cwd": "/app"})
                     DroppingHandler.drop = True
                     with ThreadPoolExecutor() as pool:
                         pending = pool.submit(post, url, rail, "invoke", call, 4)
@@ -258,6 +260,8 @@ class EnterpriseRelayTest(unittest.TestCase):
                 return result
 
             async def execute(command, timeout_sec):
+                if command == "pwd -P":
+                    return SimpleNamespace(return_code=0, stdout="/app\n")
                 if command.startswith("umask "):
                     parts = shlex.split(command)
                     probe[parts[-1]] = parts[-3]

@@ -154,12 +154,17 @@ class HarborBenchmarkTest(unittest.TestCase):
                     config = benchmark.read_json(Path(command[command.index("-c") + 1]))
                     tasks = [Path(task["path"]) for task in config["tasks"]]
                     self.assertEqual([task.name for task in tasks], [benchmark.task_directory(name) for name in names[:2]])
-                    self.assertEqual([benchmark.tree_digest(task) for task in tasks], [case["publicHash"] for case in cases])
+                    if override is None:
+                        self.assertEqual(tomllib.loads((tasks[0] / "task.toml").read_text())["agent"]["timeout_sec"],
+                                         benchmark.DEFAULT_AGENT_TIMEOUT_SECONDS)
+                        self.assertEqual(benchmark.tree_digest(tasks[1]), cases[1]["publicHash"])
+                    else:
+                        self.assertEqual([benchmark.tree_digest(task) for task in tasks], [case["publicHash"] for case in cases])
                     self.assertEqual(tomllib.loads((tasks[1] / "task.toml").read_text())["agent"]["timeout_sec"], 31)
                     self.assertEqual(config["agent_timeout_multiplier"], 1)
-                    self.assertEqual(config.get("agents"), None if override is None else [
-                        {"name": "oracle", "model_name": "demo/model", "override_timeout_sec": override}])
-                    self.assertEqual("-a" in command, override is None)
+                    self.assertEqual(config["agents"], [{"name": "oracle", "model_name": "demo/model",
+                                                         **({"override_timeout_sec": override} if override is not None else {})}])
+                    self.assertNotIn("-a", command)
                     job = work / "job"
                     job.mkdir()
                     benchmark.write_json(job / "result.json", {"stats": {"n_trials": 2}})

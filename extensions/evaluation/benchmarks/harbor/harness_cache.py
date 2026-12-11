@@ -12,8 +12,10 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 
@@ -325,19 +327,85 @@ JIUWEN_PROBE = (
 )
 
 
+@dataclass(frozen=True)
+class JiuwenInstallation:
+    version: str
+    prefix: Path
+    minor: str
+    container: str | None
+    probe_command: list[str]
+    data_dir: str | None = None
+    extension_dirs: str | None = None
+
+
+def systemd_jiuwen_gateway(host, port):
+    if platform.system() != "Linux":
+        return
+    options = {"capture_output": True, "text": True, "check": True, "timeout": 2}
+    try:
+        pid = subprocess.run(
+            ["systemctl", "show", "--property=MainPID", "--value", "jiuwenswarm-personal-gateway.service"], **options
+        ).stdout.strip()
+        if not re.fullmatch(r"[1-9][0-9]*", pid):
+            return
+        listeners = subprocess.run(["ss", "-H", "-ltnp", f"sport = :{port}"], **options).stdout
+    except (OSError, subprocess.SubprocessError):
+        return
+    # A process running as another unprivileged user must not choose an interpreter for this client.
+    proc = Path("/proc") / pid
+    loopback = {"127.0.0.1", "0.0.0.0"} if host != "::1" else set()
+    if host != "127.0.0.1":
+        loopback.update({"::1", "::"})
+    loopback.add("*")
+    local = [fields for fields in map(str.split, listeners.splitlines())
+             if len(fields) >= 4 and fields[3].rpartition(":")[0].strip("[]") in loopback]
+    try:
+        if not local or any(f'",pid={pid},fd=' not in "".join(fields[5:]) for fields in local):
+            return
+        if proc.stat().st_uid not in (0, os.geteuid()):
+            return
+        entries = [Path(os.fsdecode(arg)) for arg in (proc / "cmdline").read_bytes().split(b"\0")]
+        entry = next((path for path in entries[:3] if path.is_absolute() and path.name == "jiuwenswarm-gateway"), None)
+        if not entry or entry.parent.name != "bin" or not (entry.parent.parent / "pyvenv.cfg").is_file():
+            return
+        executable = entry.with_name("jiuwenswarm-process")
+        python = entry.with_name("python")
+        if not executable.is_file() or not os.access(executable, os.X_OK) or not python.samefile(proc / "exe"):
+            return
+        env = dict(item.split(b"=", 1) for item in (proc / "environ").read_bytes().split(b"\0") if b"=" in item)
+        home = Path(os.fsdecode(env.get(b"HOME", b"")))
+        data = os.fsdecode(env.get(b"JIUWENSWARM_DATA_DIR", b""))
+        data_dir = Path(data) if data else home / ".jiuwenswarm" if home.is_absolute() else None
+        if data_dir is not None and not data_dir.is_absolute():
+            data_dir = (proc / "cwd").resolve(strict=True) / data_dir
+    except OSError:
+        return
+    return python, str(data_dir) if data_dir is not None else None, os.fsdecode(env.get(b"EXTENSION_DIRS", b""))
+
+
 def jiuwen_installation():
-    container = os.environ.get("AGENT_INSIGHT_JIUWEN_CONTAINER")
+    container = os.environ.get("AGENT_INSIGHT_JIUWEN_CONTAINER") or None
     executable = shutil.which("jiuwenswarm-process")
-    if not executable and not container:
-        from urllib.parse import urlsplit
+    data_dir = extension_dirs = None
+    service = None
+    if not container:
         gateway = urlsplit(os.environ.get("AGENT_INSIGHT_JIUWEN_WS_URL", "ws://127.0.0.1:19000/ws"))
         if gateway.hostname in {"localhost", "127.0.0.1", "::1"}:
-            candidates = docker_output("ps", "--filter", f"publish={gateway.port or 80}", "--format", "{{.ID}}").splitlines()
-            if len(candidates) == 1:
-                container = candidates[0]
+            port = gateway.port or (443 if gateway.scheme == "wss" else 80)
+            service = systemd_jiuwen_gateway(gateway.hostname, port)
+            if not service and not executable:
+                candidates = docker_output("ps", "--filter", f"publish={port}", "--format", "{{.ID}}", timeout=2).splitlines()
+                if len(candidates) == 1:
+                    container = candidates[0]
+                elif len(candidates) > 1:
+                    raise ValueError("无法唯一确定个人版 JiuwenSwarm Gateway 容器")
     if container:
         command = ["docker", "exec", "-i", container, "sh", "-ec",
                    'p=$(command -v jiuwenswarm-process); exec "$(dirname "$p")/python" -c "$1"', "probe"]
+    elif service:
+        python, data_dir, extension_dirs = service
+        # Keep the virtualenv path even if its interpreter is a symlink to the system Python.
+        command = [str(python), "-I", "-B", "-c"]
     elif executable:
         python = Path(executable).resolve().parent / "python"
         if not python.is_file():
@@ -347,12 +415,12 @@ def jiuwen_installation():
                 raise ValueError("无法定位 jiuwenswarm-process 的 Python 解释器")
         command = [str(python), "-c"]
     else:
-        raise ValueError("执行机未找到个人版 jiuwenswarm-process 或对应的本机 Gateway 容器")
+        raise ValueError("执行机未找到个人版 jiuwenswarm-process 或对应的本机 Gateway 服务或容器")
     result = subprocess.run([*command, JIUWEN_PROBE], capture_output=True, text=True, check=True, timeout=15)
     version, prefix, minor = json.loads(result.stdout)
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+(?:[a-zA-Z0-9.+-]*)", version) or not re.fullmatch(r"3\.\d+", minor):
         raise ValueError("个人版客户端报告的版本无效")
-    return version, Path(prefix), minor, container, command
+    return JiuwenInstallation(version, Path(prefix), minor, container, command, data_dir, extension_dirs)
 
 
 def jiuwen_task_image(task):
@@ -366,7 +434,8 @@ def jiuwen_task_image(task):
 
 
 def mounted_jiuwen_arguments(cache, task, profile, image_platform, *, installation=None, shared_profile=False):
-    version, prefix, minor, container, probe_command = installation or jiuwen_installation()
+    installation = installation or jiuwen_installation()
+    version, prefix, minor = installation.version, installation.prefix, installation.minor
     target = image_platform if image_platform is not None else docker_platform(task, prepare_image=True)
     if target not in ("linux/amd64", "linux/arm64"):
         raise ValueError("个人版需要可识别的本机 Docker Linux 任务架构")
@@ -375,7 +444,7 @@ def mounted_jiuwen_arguments(cache, task, profile, image_platform, *, installati
     mounts = []
     venv = f"{JIUWEN_RUNTIME}/venv"
     source = "linux-cache"
-    if not container and (prefix / "pyvenv.cfg").is_file() and image and matching_linux_executable(prefix / "bin/python", architecture):
+    if not installation.container and (prefix / "pyvenv.cfg").is_file() and image and matching_linux_executable(prefix / "bin/python", architecture):
         discover = """import importlib.util, json, sys
 from pathlib import Path
 prefix = Path(sys.prefix)
@@ -392,7 +461,7 @@ for module in ('jiuwenswarm', 'jiuwenbox'):
             if not path.is_relative_to(prefix):
                 dependencies.append(str(path))
 print(json.dumps(dependencies))"""
-        report = subprocess.run([*probe_command, discover], capture_output=True, text=True, check=True, timeout=15)
+        report = subprocess.run([*installation.probe_command, discover], capture_output=True, text=True, check=True, timeout=15)
         paths = list(dict.fromkeys([str(prefix), *json.loads(report.stdout)]))
         volumes = [arg for path in paths for arg in ("--volume", f"{path}:{path}:ro")]
         probe = docker_output("run", "--rm", "--network=none", "--platform", target, *volumes,
@@ -407,14 +476,15 @@ print(json.dumps(dependencies))"""
         runtime = cached_jiuwen_runtime(cache.resolve(), architecture, version, minor)
         mounts.append(read_only_mount(runtime, JIUWEN_RUNTIME))
     if not shared_profile or not profile.is_dir():
-        stage_jiuwen_profile(profile, container, probe_command)
+        stage_jiuwen_profile(profile, installation)
     mounts.append(read_only_mount(profile.resolve(), "/opt/insight-jiuwen-profile"))
     return ["--mounts", json.dumps(mounts), "--ak", f"version={version}", "--ak", f"runtime_venv={venv}",
             "--ak", f"runtime_source={source}"]
 
 
-def stage_jiuwen_profile(profile, container, probe_command):
-    root = Path(os.environ.get("JIUWENSWARM_DATA_DIR", "~/.jiuwenswarm")).expanduser().resolve()
+def stage_jiuwen_profile(profile, installation):
+    container = installation.container
+    root = Path(os.environ.get("JIUWENSWARM_DATA_DIR") or installation.data_dir or "~/.jiuwenswarm").expanduser().resolve()
     if container:
         mounts = json.loads(docker_output("inspect", "--format", "{{json .Mounts}}", container))
         remote_root = docker_output("exec", container, "sh", "-c", 'echo "${JIUWENSWARM_DATA_DIR:-$HOME/.jiuwenswarm}"')
@@ -445,12 +515,12 @@ def stage_jiuwen_profile(profile, container, probe_command):
 config = yaml.safe_load(sys.stdin) or {}
 keys = ('extensions', 'hooks', 'tools', 'permissions', 'mcp', 'react')
 print(json.dumps({k: config[k] for k in keys if k in config}))"""
-        projected = subprocess.run([*probe_command, script], input=yaml_config.read_text(),
+        projected = subprocess.run([*installation.probe_command, script], input=yaml_config.read_text(),
                                    capture_output=True, text=True, check=True, timeout=10)
         settings = json.loads(projected.stdout)
         extensions = settings.setdefault("extensions", {})
         configured = extensions.get("extension_dirs", "")
-        roots = os.environ.get("EXTENSION_DIRS", "") if not configured or "${" in configured else configured
+        roots = os.environ.get("EXTENSION_DIRS", installation.extension_dirs or "") if not configured or "${" in configured else configured
         for index, path in enumerate(filter(None, roots.split(";"))):
             local = Path(path.strip()).expanduser()
             if local.resolve() == (root / "extensions").resolve():

@@ -26,7 +26,7 @@ import { createExperimentManagementApi, type ExperimentCaseFailure, type Experim
 import { isNativeWorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
-import { effectiveExperimentScore, experimentScoreValues } from '@/lib/experiment-score';
+import { effectiveExperimentScore, experimentScoreValues, isTrajectoryExperimentScore } from '@/lib/experiment-score';
 import { ExperimentComments } from './ExperimentManagement';
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
 import { ExperimentCaseScoreCard, isDiagnosableCaseScore, type CaseScore } from './ExperimentCaseScoreCard';
@@ -273,8 +273,7 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
   const jobFailure = !detail?.row?.failure && detail?.job?.state === 'failed';
   const caseFailure = detail?.row?.failure ??
     (jobFailure && detail?.job?.errorCode ? { code: detail.job.errorCode, errorId: detail.job.errorId } : undefined);
-  const isTrajectory = (result: CaseScore) => detail?.descriptors.find(item =>
-    item.key === result.evaluator.key && item.version === result.evaluator.version)?.required.includes('trajectory') ?? false;
+  const isTrajectory = (result: CaseScore) => isTrajectoryExperimentScore(result, detail?.descriptors);
   const { scores: diagnosisScores, selectedScores, selection: diagnosis } = useCaseDiagnosisSelection(detail?.results ?? [], diagnosisBusy);
 
   return (

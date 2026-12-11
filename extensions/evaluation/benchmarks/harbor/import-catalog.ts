@@ -10,7 +10,9 @@ import type { BenchmarkManifest } from '../../../../packages/core/evaluation/int
 
 const script = fileURLToPath(new URL('./import_catalog.py', import.meta.url));
 const hubRef = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*(?:@[A-Za-z0-9][\w.:-]*)?$/;
-type ImportEntry = { id: string; name: string; autoImport: boolean } & ({ hub: string } | { source: string; benchmarkKey?: string });
+type ImportEntry = { id: string; name: string; description?: string; autoImport: boolean } & (
+  { hub: string } | { source: string; benchmarkKey?: string }
+);
 
 function readImportConfig(path: string): unknown {
   const content = readFileSync(path, 'utf8');
@@ -26,19 +28,25 @@ function readImports(path: string | undefined, reservedIds: readonly string[], r
   if (!path) return reservedIds.some(id => id.toLowerCase() === 'swe-bench-verified') ? [] : [{
     id: 'swe-bench-verified', name: 'SWE-bench Verified', hub: 'swe-bench/swe-bench-verified', autoImport: true,
   }];
-  const input = readImportConfig(path);
-  if (!Array.isArray(input) || input.length > 100) throw new Error('Configure an array of at most 100 Harbor dataset imports.');
+  let input: unknown;
+  try {
+    input = readImportConfig(path);
+    if (!Array.isArray(input) || input.length > 100) throw new Error('Expected a list of at most 100 dataset entries.');
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not read Benchmark dataset list at ${path}: ${reason}`, { cause: error });
+  }
   const entries: ImportEntry[] = [];
   const ids = new Set(reservedIds.map(id => id.toLowerCase()));
   for (const [index, item] of input.entries()) {
     if (item && typeof item === 'object' && !Array.isArray(item) &&
         (item.autoImport === undefined || (item.autoImport === false && item.hub === undefined && item.source === undefined))) continue;
-    const invalid = (reason: string) => report(new Error(`Harbor dataset import entry ${index + 1}: ${reason}`));
+    const invalid = (reason: string) => report(new Error(`Benchmark dataset list entry ${index + 1} at ${path}: ${reason}`));
     if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.autoImport !== 'boolean') {
       invalid('expected an object with a boolean autoImport field.');
       continue;
     }
-    const { id, name, hub, source, benchmarkKey } = item;
+    const { id, name, description, hub, source, benchmarkKey } = item;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || ids.has(id.toLowerCase()) ||
         (name !== undefined && (typeof name !== 'string' || !name.trim() || Buffer.byteLength(name) > 200 || name.includes('\0'))) ||
         (hub === undefined) === (source === undefined) ||
@@ -46,6 +54,10 @@ function readImports(path: string | undefined, reservedIds: readonly string[], r
         (source !== undefined && (typeof source !== 'string' || !source.trim() || source.includes('\0'))) ||
         (benchmarkKey !== undefined && (source === undefined || benchmarkKey !== 'swe-bench/swe-bench-verified'))) {
       invalid('expected a unique ID and exactly one valid Hub or local source.');
+      continue;
+    }
+    if (description !== undefined && (typeof description !== 'string' || description.length > 200 || description.includes('\0'))) {
+      invalid('expected a description of at most 200 characters.');
       continue;
     }
     const label = name?.trim() ?? hub?.split('/')[1].split('@')[0] ?? id;
@@ -57,7 +69,7 @@ function readImports(path: string | undefined, reservedIds: readonly string[], r
     const local = source?.trim();
     const location = hub ? { hub } : { source: local === '~' || local.startsWith('~/')
       ? resolve(homedir(), '.' + local.slice(1)) : resolve(dirname(path), local), benchmarkKey };
-    entries.push({ id, name: label, autoImport: item.autoImport, ...location });
+    entries.push({ id, name: label, description: description?.trim(), autoImport: item.autoImport, ...location });
   }
   return entries;
 }
@@ -104,9 +116,10 @@ export function createHarborImports(options: {
     return versions.size > 0;
   }
 
-  return entries.map(entry => ({
+  return entries.map(({ description, ...entry }) => ({
     id: entry.id.toLowerCase(),
     name: entry.name,
+    description,
     hasSnapshot,
     autoImport: entry.autoImport,
     digest: createHash('sha256').update(JSON.stringify([entry.id, 'hub' in entry ? ['hub', entry.hub]

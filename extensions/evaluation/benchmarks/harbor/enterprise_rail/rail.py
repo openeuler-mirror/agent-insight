@@ -1,8 +1,11 @@
 """JiuwenSwarm custom Rail for running authorized tools in a Harbor Trial."""
 
 import asyncio
+from contextvars import ContextVar
+from copy import copy
 from hashlib import sha256
 from http.client import HTTPException
+import json
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -11,11 +14,14 @@ from openjiuwen.core.foundation.llm import ToolMessage
 from openjiuwen.core.foundation.tool.base import Tool
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 from openjiuwen.core.runner import Runner
+from openjiuwen.harness.prompts import PromptSection
 from openjiuwen.harness.rails.base import DeepAgentRail
 
 from .bridge import (
-    FAILURE, HOOK_PREFIX, OPERATION_WAIT_SECONDS, RELIABILITY_VERSION, TOOLS, post, private_json, session_marker,
+    FAILURE, HOOK_PREFIX, OPERATION_WAIT_SECONDS, RELIABILITY_VERSION, TOOLS, post, private_json, session_marker, workspace_directory,
 )
+
+DIRECTORY_SECTION = "directory_boundaries"
 
 # Hook events and tool responses use the same Trial queue and can wait behind a shell call.
 RELAY_READ_TIMEOUT = OPERATION_WAIT_SECONDS + 3
@@ -82,13 +88,14 @@ class HarborTool(Tool):
         return self.original.render_for_llm(output)
 
 
-class InsightHarborPreflightRail(DeepAgentRail):
+class InsightHarborWorkspaceRail(DeepAgentRail):
     """Insight Benchmark sandbox binding with model-free preflight."""
     priority = -1000
 
     def init(self, agent):
         self.config = settings()
         self.tools = {}
+        self.directory_prompt = ContextVar("insight_harbor_directory_prompt", default=None)
 
     def is_evaluation(self, ctx):
         return ctx.session is not None and session_marker(Path(self.config["state"]), ctx.session.get_session_id()).is_file()
@@ -117,6 +124,7 @@ class InsightHarborPreflightRail(DeepAgentRail):
         ctx.extra.setdefault(PENDING_FEEDBACK, {})[call] = (tool, digest)
 
     async def before_model_call(self, ctx):
+        self.restore_directory_prompt()
         if not self.is_evaluation(ctx):
             return
         session = ctx.session.get_session_id()
@@ -125,6 +133,7 @@ class InsightHarborPreflightRail(DeepAgentRail):
                                              "preflight", {"session": session,
                                                            "reliabilityVersion": RELIABILITY_VERSION}, 27)
             if status.get("verified") is True:
+                self.set_directory_prompt(ctx.agent.system_prompt_builder, workspace_directory(status.get("cwd")))
                 if status.get("reliability") is True:
                     ctx.extra[RELIABILITY_SESSION] = session
                     # Parallel tool callbacks receive a shallow copy of the model callback's extra.
@@ -132,9 +141,40 @@ class InsightHarborPreflightRail(DeepAgentRail):
                 if isinstance(ctx.inputs.tools, list):
                     ctx.inputs.tools = [tool for tool in ctx.inputs.tools if tool.name in TOOLS]
                 return
-        except (OSError, HTTPException, ValueError):
+        except (OSError, HTTPException, ValueError, AttributeError):
             pass
         ctx.request_force_finish({"output": FAILURE, "error": FAILURE})
+
+    def set_directory_prompt(self, builder, cwd):
+        previous = builder.get_section(DIRECTORY_SECTION)
+        section = copy(previous) if previous is not None else PromptSection(DIRECTORY_SECTION, {})
+        path = json.dumps(cwd, ensure_ascii=False).replace("`", r"\u0060")
+        section.content = {
+            "cn": (
+                "# Harbor 答题目录\n\n"
+                f"- Bash 的默认工作目录和文件工具的相对路径基准为 `{path}`。\n"
+                "- 工具在 Harbor 答题容器中运行。绝对路径应指向该容器中的文件。"
+            ),
+            "en": (
+                "# Harbor task directory\n\n"
+                f"- The default Bash working directory and base for relative file-tool paths is `{path}`.\n"
+                "- Tools run in the Harbor task container. Absolute paths refer to files in that container."
+            ),
+        }
+        builder.add_section(section)
+        self.directory_prompt.set((builder, previous, section))
+
+    def restore_directory_prompt(self):
+        saved = self.directory_prompt.get()
+        if saved is None:
+            return
+        self.directory_prompt.set(None)
+        builder, previous, section = saved
+        if builder.get_section(DIRECTORY_SECTION) is section:
+            if previous is None:
+                builder.remove_section(DIRECTORY_SECTION)
+            else:
+                builder.add_section(previous)
 
     async def before_tool_call(self, ctx):
         if not self.is_evaluation(ctx):
@@ -198,6 +238,7 @@ class InsightHarborPreflightRail(DeepAgentRail):
 
     async def after_model_call(self, ctx):
         """Check the actual provider window, after context processing can trim tool messages."""
+        self.restore_directory_prompt()
         if not self.is_reliable(ctx) or ctx.inputs.response is None:
             return
         pending = ctx.extra[PENDING_FEEDBACK]
@@ -214,10 +255,12 @@ class InsightHarborPreflightRail(DeepAgentRail):
         pending.clear()
 
     async def on_model_exception(self, ctx):
+        self.restore_directory_prompt()
         if self.is_reliable(ctx):
             await self.hook(ctx, "provider.error", payload={"name": type(ctx.exception).__name__})
 
     def uninit(self, agent):
+        self.restore_directory_prompt()
         for (_, name), (manager, wrapped) in self.tools.items():
             if manager.get(name) is wrapped.card:
                 manager.add_ability(wrapped.original.card, wrapped.original)

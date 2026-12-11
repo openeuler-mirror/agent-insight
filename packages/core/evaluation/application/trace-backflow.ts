@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { DatasetCase, DatasetField, DatasetService, DatasetValue } from '../interfaces/dataset-service';
 import type { DatasetBackflowReceipt, DatasetBackflowRequest, EvaluationRequestService, TraceBackflowSource, TraceCaseDraft } from '../interfaces/evaluation-requests-service';
-import { maxDatasetBytes } from '../validation/dataset-input';
+import { serializeDatasetDocument } from '../validation/dataset-input';
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { traceValues } from './evaluation-requests';
 import type {
@@ -40,6 +40,7 @@ export function createTraceBackflow(
   datasets: DatasetService,
   journal?: DatasetBackflowJournal,
   selectExecutionTrace?: SelectBackflowExecutionTrace,
+  maxDocumentBytes?: number,
 ): Pick<EvaluationRequestService, 'prepareTraceDraft' | 'saveBackflow'> {
   async function prepareTraceDraft(context: WorkspaceContext, source: TraceBackflowSource): Promise<TraceCaseDraft> {
     const trace = await readTrace(context, source.traceId);
@@ -102,9 +103,7 @@ export function createTraceBackflow(
       targetAgent: original?.targetAgent, targetSkill: original?.targetSkill, datasetKind: original?.datasetKind,
       tags: original?.tags, fields, cases: [...cases.values()],
     };
-    if (Buffer.byteLength(JSON.stringify(document)) > maxDatasetBytes) {
-      throw requestError('DATASET_PAYLOAD_TOO_LARGE', 'payload-too-large', '评测集超过大小限制。');
-    }
+    serializeDatasetDocument(document, maxDocumentBytes);
     if (target.mode === 'new') return { kind: 'create', document, ...changes };
     const dataset = { datasetId: target.datasetId, revision: target.revision };
     if (!changes.inserted && !changes.addedFields) return { kind: 'none', ...dataset, ...changes };

@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { useRouter } from 'next/navigation';
 import { ClipboardList, Pencil, PlayCircle, Sparkles, Trash2 } from 'lucide-react';
 import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion } from '@/lib/api/evaluation';
-import { createDatasetGenerationApi, type GenerationConfig } from '@/lib/api/dataset-generation';
+import { createDatasetGenerationApi } from '@/lib/api/dataset-generation';
 import { requestUuid } from '@/lib/client/request-uuid';
 import { errorMessage } from '@/lib/errors/api-request';
 import { getUiErrorMessage } from '@/i18n/client-message';
@@ -160,7 +160,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
   const [importingJsonl, setImportingJsonl] = useState(false);
   const jsonlAttempt = useRef<{ fingerprint: string; key: string }>(undefined);
   const [tableActionError, setTableActionError] = useState('');
-  const [traceFlow, setTraceFlow] = useState<{ initialId?: string; initialName?: string; initialConfig?: GenerationConfig } | null>(null);
+  const [showGeneration, setShowGeneration] = useState(false);
   const [deletingId, setDeletingId] = useState<string>();
   const operations = useRef(new AbortController());
 
@@ -176,7 +176,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
       let cursor: string | undefined;
       do {
         const result = await api.list(projectId, cursor, controller.signal);
-        items.push(...result.items);
+        items.push(...result.items.filter(item => item.generationStatus === undefined || item.generationStatus === 'published'));
         cursor = result.nextCursor;
       } while (cursor && !controller.signal.aborted);
       if (!controller.signal.aborted) setDatasets(items.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)));
@@ -194,13 +194,6 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
     void loadDatasets();
     return () => { request.current?.abort(); controller.abort(); };
   }, [loadDatasets]);
-  const generating = datasets.some(item => item.generationStatus === 'generating');
-  useEffect(() => {
-    if (!generating) return;
-    const timer = setInterval(() => { if (!request.current) void loadDatasets({ isRefresh: true }); }, 2000);
-    return () => clearInterval(timer);
-  }, [generating, loadDatasets]);
-
   useEffect(() => {
     if (!createMenuOpen) return;
     const outside = (event: globalThis.MouseEvent) => {
@@ -226,7 +219,6 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
   };
 
   async function openEditorForDataset(item: DatasetSummary) {
-    if (item.generationStatus === 'failed') { setTraceFlow({ initialId: item.id, initialName: item.name }); return; }
     if (!canEditMetadata(item)) return;
     setTableActionError('');
     try {
@@ -301,7 +293,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
   }
 
   const closeGeneration = useCallback(() => {
-    setTraceFlow(null);
+    setShowGeneration(false);
     void loadDatasets({ isRefresh: true });
   }, [loadDatasets]);
 
@@ -447,7 +439,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
                 </span>
                 {t('evaluation.datasetWorkspace.createDataset')}
               </button>
-              <button type="button" role="menuitem" className="ai-dataset-menu-item" onClick={() => { setCreateMenuOpen(false); setTraceFlow({}); }}>
+              <button type="button" role="menuitem" className="ai-dataset-menu-item" onClick={() => { setCreateMenuOpen(false); setShowGeneration(true); }}>
                 <span className="ai-dataset-menu-item__icon">
                   <Sparkles size={14} aria-hidden="true" />
                 </span>
@@ -535,18 +527,9 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
         <>
         <div className="grid grid-cols-1 gap-[14px] md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {pageDatasets.map(item => {
-            const published = item.generationSource === 'trace' ? item.generationStatus === 'published' : item.caseCount > 0;
-            const status = { label: t(published ? 'evaluation.datasetParity.published' : item.generationStatus === 'failed' ? 'evaluation.datasetParity.failed' :
-              item.generationStatus === 'generating' ? 'evaluation.datasetParity.generating' : 'evaluation.datasetParity.iterating'),
-              tone: published ? 'published' : 'iterating' };
-            const badgeBg =
-              status.tone === 'published'
-                ? 'var(--success-subtle)'
-                : 'var(--warning-subtle)';
-            const badgeColor = status.tone === 'published' ? 'var(--success)' : 'var(--warning)';
-            const evalHint =
-              t(published ? 'evaluation.datasetParity.pendingSync' : 'evaluation.datasetParity.pendingEvaluation');
-            const openDataset = () => { if (deletingId === item.id) return; if (item.generationSource === 'trace' && item.generationStatus !== 'published') setTraceFlow({ initialId: item.id, initialName: item.name }); else router.push(`/dataset/${encodeURIComponent(item.id)}`); };
+            const openDataset = () => {
+              if (deletingId !== item.id) router.push(`/dataset/${encodeURIComponent(item.id)}`);
+            };
             const stopActionPropagation = (event: MouseEvent<HTMLButtonElement>) => {
               event.stopPropagation();
             };
@@ -636,35 +619,14 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
                       ))}
                     </div>
                   </div>
-                  <span
-                    style={{
-                      flexShrink: 0,
-                      fontSize: 11,
-                      fontWeight: 600,
-                      padding: '4px 10px',
-                      borderRadius: 999,
-                      background: badgeBg,
-                      color: badgeColor,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {status.label}
-                  </span>
                 </div>
 
                 <div style={{ padding: '12px 16px', flex: 1, fontSize: 12.5, color: 'var(--foreground-secondary)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
                     <span style={{ color: 'var(--foreground-muted)' }}>
                       {t(item.datasetKind === 'benchmark' ? 'evaluation.datasetParity.benchmarkCase' : 'evaluation.datasetWorkspace.caseList')}: <strong style={{ color: 'var(--foreground)' }}>{item.caseCount}</strong>
                     </span>
-                    <span style={{ color: 'var(--foreground-muted)', whiteSpace: 'nowrap' }}>{evalHint}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                    <span style={{ color: 'var(--foreground-muted)' }}>
-                      {t('evaluation.datasetParity.latestPassRate')}: <strong style={{ color: 'var(--foreground)' }}>—</strong>
-                      <span style={{ fontSize: 11, marginLeft: 6, opacity: 0.85 }}>{t('evaluation.datasetParity.passRateHint')}</span>
-                    </span>
-                    <span style={{ color: 'var(--foreground-muted)', whiteSpace: 'nowrap' }}>
+                    <span style={{ color: 'var(--foreground-muted)', marginInlineStart: 'auto', whiteSpace: 'nowrap' }}>
                       {t('evaluation.datasetParity.updatedAt', { date: new Date(item.updatedAt).toLocaleDateString(localeTag) })}
                     </span>
                   </div>
@@ -701,7 +663,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
                       stopActionPropagation(event);
                       openEditorForDataset(item);
                     }}
-                    disabled={deletingId === item.id || item.generationStatus === 'generating' || !canEditMetadata(item)}
+                    disabled={deletingId === item.id || !canEditMetadata(item)}
                     title={t(canEditMetadata(item) ? 'evaluation.datasetParity.editInfo' : 'evaluation.datasetParity.readOnly')}
                   >
                     <Pencil size={14} aria-hidden />
@@ -727,7 +689,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
                     type="button"
                     className="ai-dataset-action ai-dataset-action--primary"
                     style={datasetActionPrimaryStyle}
-                    disabled={deletingId === item.id || (item.generationSource === 'trace' && (item.generationStatus !== 'published' || !item.caseCount))}
+                    disabled={deletingId === item.id || (item.generationSource === 'trace' && !item.caseCount)}
                     onClick={event => {
                       stopActionPropagation(event);
                       if (item.generationSource === 'trace' || item.datasetKind === 'trajectory' || item.datasetKind === 'reliability' || item.datasetKind === 'benchmark') {
@@ -763,7 +725,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
         </>
       )}
 
-      {traceFlow && <DatasetGeneration projectId={projectId} {...traceFlow} onClose={closeGeneration} />}
+      {showGeneration && <DatasetGeneration projectId={projectId} onClose={closeGeneration} />}
       {editor && <DatasetDefinitionDialog projectId={projectId} existing={editor.dataset} imported={editor.draft} onClose={closeEditor} onSaved={saved => {
         setEditor(null);
         if (!editor.dataset) router.push('/dataset/' + encodeURIComponent(saved.id));

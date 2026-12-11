@@ -122,6 +122,7 @@ export interface NativeBenchmarkRecords {
   changeHarborPreparation?<T>(context: WorkspaceContext, id: string, change: (record: NativePreparationRecord, at: number) => T): Promise<T>;
   lookup(projectId: string, kind: 'execution' | 'evaluation', resourceId: string, requestId?: string): Promise<BenchmarkCaseLocator | undefined>;
   recordPoll(context: WorkspaceContext, clientId: string, harbor?: boolean, preparation?: boolean): Promise<void>;
+  removeDevice(context: WorkspaceContext, clientId: string): Promise<void>;
   refreshDevices(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
   activeDevices(context: WorkspaceContext, harbor?: boolean, preparation?: boolean): Promise<Set<string>>;
   readySocketClients(context: WorkspaceContext, clientIds: readonly string[], at: number, harbor?: boolean, parallel?: boolean): Promise<readonly string[]>;

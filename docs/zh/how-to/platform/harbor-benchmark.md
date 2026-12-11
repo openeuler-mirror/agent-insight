@@ -14,18 +14,17 @@ python3 extensions/evaluation/benchmarks/harbor/job.py manifest /path/tasks /pat
 
 已有 Harbor Job 部署先更新执行设备的常驻客户端，再更新平台打包服务。平台的 `EVALUATION_HARBOR_TASK_MAX_EXTRACTED_MIB` 默认是 64，支持 1 至 256 的整数。该值限制单题包解包后的大小，包含派发元数据。单题另有 10,000 个归档条目上限。整 Job 压缩包最多 1 GiB，解包后最多 4 GiB。旧的 `dispatch-bundle`、`prepare-answer`、`answer-bundle` 和 `receive-bundle` 已退役，实验入口统一使用 Harbor Job。
 
-## 自动导入题集
+## 自动导入评测集
 
-启用 Harbor 存储和 Benchmark 签名配置后，平台默认从 Hub 导入 SWE-bench Verified。手工 Benchmark 清单可以并存，若已占用同一题集 ID，则优先使用手工清单。通过 `EVALUATION_HARBOR_IMPORTS` 指定配置文件可以覆盖默认目录。配置的顶层是题集条目的列表，支持 JSON 和 `.yaml`、`.yml` 文件。每个条目使用一个稳定的 `id`，指定 `hub` 或 `source`。`autoImport: true` 随服务启动导入，`false` 在用户第一次从实验向导选中时导入。本地 `source` 的相对路径以配置文件所在目录为准，`~` 和 `~/…` 指向服务进程用户的主目录。单个条目格式有误时，服务报告其在清单中的序号并继续处理其余题集。若已发布题集因共享存储缺少快照变为不可用，恢复原版本的快照目录即可。
+启用评测集存储和 Benchmark 签名配置后，平台默认导入 SWE-bench Verified。如需配置其他评测集，将仓库中的 [五个评测集示例](../../../../deploy/config-examples/benchmark-datasets.example.yaml) 复制为部署目录下的 `config/benchmark-datasets.yaml`。源码和镜像启动脚本都会读取这份清单，启动和升级时保留用户文件。镜像启动脚本将部署目录下的 `config` 只读挂载给 API，容器读取 `/config/benchmark-datasets.yaml`。
+
+平台优先读取 `EVALUATION_HARBOR_IMPORTS` 显式指定的清单，然后查找部署目录的默认清单。两处均未配置时使用内置清单。源码启动时，显式相对路径以部署目录为准。镜像启动时，显式路径应指向容器内可读的文件。清单无法读取或解析时，启动失败并报告路径和原因。自定义清单覆盖内置清单，示例已包含 SWE-bench Verified。手工 Benchmark 清单可并存，同一题集 ID 由手工清单优先使用。
+
+配置的顶层是评测集条目列表，支持 JSON、`.yaml` 和 `.yml`。每个条目使用稳定的 `id`，指定 `hub` 或 `source`。`autoImport: true` 随服务启动导入，`false` 在用户第一次从实验向导选中时导入。可选的 `description` 最多 200 个字符，填写后在评测集卡片展示介绍，卡片显示前 120 个字符。修改介绍后重启 API 生效，已发布版本继续复用。单个条目格式有误时，服务报告其序号并继续处理其余条目。
+
+本地 `source` 的相对路径以清单文件所在目录为准，`~` 和 `~/…` 指向 API 进程用户的主目录。使用默认清单时，可将本地 Task 目录放在 `config` 下，以便两种部署读取同一个相对路径。配置其他位置时，镜像部署需提供对应挂载。若已发布题集因共享存储缺少快照变为不可用，恢复原版本的快照目录即可。
 
 容器部署内置 Harbor CLI。源码部署优先使用 `EVALUATION_HARBOR_CLI` 指定的程序或 PATH 上支持导出的 Harbor。缺失时使用 uv 或 Python 3.12 在 Harbor 存储目录准备并缓存平台 CLI。本地目录导入只需要平台 Python。
-
-```yaml
-- id: swe-bench-verified
-  name: SWE-bench Verified
-  hub: swe-bench/swe-bench-verified
-  autoImport: true
-```
 
 平台启动后在后台导入。实例共用导入租约、下次重试时间和发布清单。下载并校验成功后，题集出现在现有评测集列表。相同来源和 ID 在重启后复用已冻结的版本，旧版共享目录中已有的清单校验后也会登记入库。变更来源时配置新 ID。手工清单可以和自动导入条目同时使用，ID 需要独立。
 
@@ -39,7 +38,7 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 ## 准备执行设备
 
-客户端启动时检查 Docker，并优先复用自己已准备的运行时、旧版运行时或 `PATH` 中兼容的 Harbor 0.27.0。点击环境检查时，执行设备验证所选 Agent 和模型，并在需要时使用 `uv` 或 Python 创建独立运行时。后续 Job 复用该运行时。首次准备时执行设备需要访问对应的软件源。可通过 `DEVICE_HARBOR_PYTHON` 指定 Python。
+执行客户端启动时检查 Docker 和 Harbor，运行中随设备心跳约每 60 秒复查。客户端按顺序检查 `AGENT_INSIGHT_BENCHMARK_RUNTIME` 指定的虚拟环境、自己的缓存、旧版缓存以及 `PATH` 中兼容的 Harbor 0.27.0。执行客户端安装时可以通过该变量复用本机已有虚拟环境，值为包含 `bin/harbor` 的环境目录。探测结果变化时，客户端在原连接上更新执行能力。点击环境检查时，执行设备验证所选 Agent 和模型，并在需要时使用 `uv` 或 Python 创建独立运行时，后续 Job 复用该运行时。首次准备时执行设备需要访问对应的软件源。可通过 `DEVICE_HARBOR_PYTHON` 指定 Python。
 
 部署新版时应用事务库迁移，并更新需要运行新实验的常驻客户端。支持环境检查的客户端重新连接后会登记该能力，实验向导据此判断能否发起检查。
 
@@ -47,7 +46,7 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 常驻客户端安装包内含对应版本的执行脚本。使用自定义脚本时，可以通过 `DEVICE_HARBOR_JOB_SCRIPT` 指向同版本的 `job.py`。非默认模型端点可按 Harbor 运行环境配置 `HARBOR_MODEL_API_KEY_NAME` 和 `HARBOR_MODEL_BASE_URL`，执行设备同时提供实际的模型环境变量。
 
-常驻客户端使用登记时取得的采集 Key。直接运行客户端程序时，可通过 `DEVICE_HARBOR_CAPTURE_KEY` 提供同项目的采集 Key。设备通过现有 OTLP Trace 入口上报，并把 Trace ID 关联到对应的 Case Run。自动创建的 Harbor 环境包含 OpenCode 的 ATIF 转换依赖 `harbor-atif2otel==0.1.1`。客户端在复用已有环境前会验证 ATIF 转换和 OTLP 编码依赖。环境缺少依赖时，客户端在环境准备阶段尝试使用兼容环境或新建独立运行时。JiuwenSwarm 企业版沿用 Worker 的遥测配置，平台按会话和请求编号关联已有 Trace。
+常驻客户端使用登记时取得的采集 Key。直接运行客户端程序时，可通过 `DEVICE_HARBOR_CAPTURE_KEY` 提供同项目的采集 Key。设备通过现有 OTLP Trace 入口上报，并把 Trace ID 关联到对应的 Case Run。自动创建的 Harbor 环境包含 OpenCode 的 ATIF 转换依赖 `harbor-atif2otel==0.1.1`。客户端在复用已有环境前会验证 ATIF 转换和 OTLP 编码依赖。环境缺少依赖时，客户端在环境准备阶段尝试使用兼容环境或新建独立运行时。JiuwenSwarm 企业版沿用 Worker 的遥测配置，平台按会话和请求编号关联已有 Trace。企业版 Harbor 会话的目录提示使用答题容器的默认工作目录。升级此集成时，执行端、企业工具桥和 Rail 需使用同一版本。
 
 平台和客户端更新后，新 Job 的 Trace 可在客户端后台补传。临时上传失败时，队列在设备本地保留，客户端重启后继续，最长重试七天。官方评测先完成，链路补回后自动重试因缺少链路证据而未计分的追加评估项。部署时先更新平台，再更新常驻客户端。
 
@@ -57,13 +56,17 @@ OpenCode 的 Harbor Trace 在「任务内容」优先显示根 Span 中的题目
 
 常驻客户端自带 SWE-bench Verified 的 SWR 基础镜像仓、GitCode Raw 规则和公共 PyPI 下载源。评分器优先从 GitCode 读取依赖文件，失败时限时回源。可通过 `DEVICE_HARBOR_MIRRORS` JSON 文件覆盖规则，在 `common` 中设置 `pypiIndexUrl`、`uvReleaseBaseUrl` 和 `pythonInstallMirror`，在 `datasets` 中按 Hub 名称设置 `dockerImageRepositories` 或 `githubRawTemplate`。`null` 关闭指定公共默认值，空数组关闭题集基础镜像仓，空字符串关闭题集 Raw 镜像。已有 `harbor-verifier.json` 的 Python 包源继续优先用于评分。
 
-选中具体 OpenCode v2 Agent 时，客户端从 OpenCode 读取模型、命令、Skills、插件、MCP 和权限，在题目沙箱挂载该 Agent 的配置和匹配版本的运行时。已登记的通用 `opencode` 入口仍可使用。xiaoO 使用本机密钥文件或当前选中配置引用的密钥变量，准备检查和实际运行读取相同来源。Harbor 在沙箱中用逐题采集 Hook 替换本机的 Insight 上报 Hook，Trace 由常驻客户端统一回传并关联 Case。
+在 Harbor 实验向导的「待执行 Agent」中，选择执行客户端上报的具名 OpenCode Agent，例如 `build` 或 `plan`。已保存默认 OpenCode 入口的旧实验可沿用原配置重跑。选中具体 OpenCode v2 Agent 时，客户端从 OpenCode 读取模型、命令、Skills、插件、MCP 和权限，在题目沙箱挂载该 Agent 的配置和匹配版本的运行时。xiaoO 使用本机密钥文件或当前选中配置引用的密钥变量，准备检查和实际运行读取相同来源。Harbor 在沙箱中用逐题采集 Hook 替换本机的 Insight 上报 Hook，Trace 由常驻客户端统一回传并关联 Case。
+
+OpenCode 的提供商目录为空时，客户端仍可按已配置的内置提供商标识从本机凭据库导出模型 Key，供 Harbor 沙箱完成认证。普通实验由本机 OpenCode 直接读取本机凭据库。
+
+JiuwenSwarm 个人版默认连接本机 `ws://127.0.0.1:19000/ws`，可用 `AGENT_INSIGHT_JIUWEN_WS_URL` 指定其他地址。在 Linux 上，客户端通过监听端口识别 `jiuwenswarm-personal-gateway.service`，从正在运行的 Gateway 定位 venv 和数据目录。执行账号需要能读取 Gateway 的进程信息。容器部署可通过 `AGENT_INSIGHT_JIUWEN_CONTAINER` 显式指定，也可以沿用本机端口匹配。已有通过 `PATH` 安装的个人版仍可使用。
 
 JiuwenSwarm 企业版使用所选 Agent 的已登记企业账号检查和准备工具中继。只有兼容的中继已就绪，客户端才通过准备检查。如果需要企业宿主机管理员操作，通过现有认证下载入口 `/v1/platform/install-assets/jiuwen-enterprise-admin` 获取管理包。在企业部署机解压后，以有管理权限的账号执行 `python3 install-jiuwen-enterprise.py <企业部署目录> --agent-id <所选 Agent ID>`。
 
 在实验向导中选择一题或多题后启动。执行设备领取一个 Job，通过 WebSocket 回报进度。每道题完成后，设备独立通过 HTTP 上传 Trial 产物，再通过 WebSocket 提交产物引用。同一常驻客户端在所有 Job 间共享 4 个 Trial 回传名额。某题临时上传失败时单独重试，其他已完成题继续回传和评分。旧 Case 被拒绝的结果保存在设备工作目录旁、以 `.rejected-trials` 结尾的私有目录中，可按运维保留策略清理。从 HTTP 回调迁移到 WebSocket 回报时，先更新平台实例。客户端每次连接时协商派单能力，连接旧平台时回退到串行领取。平台继续接收现有 HTTP 结果回调。
 
-常驻客户端确认评分程序启动后，Case 的执行进度显示「评分中」。打开进度详情可分别查看客户端作答和评分步骤。旧版客户端继续显示合并的「客户端作答与评分」步骤。
+客户端接单后，Case 显示「等待执行」。单题启动后，报告和单题详情显示「作答与评分中」，直到客户端开始上传结果。如果作答中断但评估器仍产出了可核验的分数，Case 保留该分数，并在详情中说明作答异常。有效的 0 分计入均分。
 
 平台连接切换时，同一设备可在租约内继续原 Job。如果执行租约提前到期，平台保留已收到的 Trial 结果，并将未完成的题在原设备上排队恢复一次。恢复仍使用原实验和 Job ID，每道补跑题使用新的 Case Run。超时、取消和恢复后再次中断的题可从现有报告查看。
 
