@@ -7,6 +7,7 @@ import type {
 } from '../../../../packages/core/foundation/device-management/client-install-download-service';
 import { deviceManagementError } from '../../../../packages/core/foundation/device-management/device-management-input';
 import type { AccountCaptureKeys, AccountScopedKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
+import type { InstallationAccountService } from '../../../../packages/core/project-auth/interfaces/installation-account-service';
 import { bearerOf, json, type ProjectRequest } from '../http/project-request';
 
 function singleDownloadParameter(params: URLSearchParams, key: string) {
@@ -43,9 +44,22 @@ export function createClientInstallDownloadController(
     installKeys: AccountScopedKeys;
     origin: string;
     installers: PersonalInstallService;
+    installation?: InstallationAccountService;
   }, publicInstallOrigin?: string,
 ) {
   const pattern = /^\/v1\/platform\/(installers|install-assets)\/([^/]+)$/;
+  async function integrationInstaller(username: string, variant: string, parameters: URLSearchParams, requestId: string) {
+    if (!personal?.installation) {
+      throw deviceManagementError('INSTALL_ACCOUNT_UNAVAILABLE', 'unavailable', 'Username installation needs standalone account mode.');
+    }
+    const selection = parseInstallerSelection(
+      variant, singleDownloadParameter(parameters, 'platform'), singleDownloadParameter(parameters, 'frameworks'),
+    );
+    const account = await personal.installation.authorize(username);
+    return personal.installers.installer(
+      { projectId, principalId: account.principalId, requestId }, selection, account.captureKey,
+    );
+  }
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     if (req.method === 'GET' && url.pathname === '/install') {
       if (url.search) throw deviceManagementError('INSTALL_DOWNLOAD_INVALID_QUERY', 'invalid-input', 'The installation entry point does not accept query parameters.');
@@ -62,6 +76,14 @@ export function createClientInstallDownloadController(
     if (!match || (req.method !== 'GET' && !(req.method === 'POST' && match[1] === 'installers'))) return false;
     const key = installerIdentifier(match[2]);
     const credential = bearerOf(req);
+    const username = match[1] === 'installers' ? singleDownloadParameter(url.searchParams, 'username') : undefined;
+    if (req.method === 'GET' && !credential && username !== undefined) {
+      if (key !== 'standard' && key !== 'auto') {
+        throw deviceManagementError('INSTALL_ACCOUNT_VARIANT_UNSUPPORTED', 'invalid-input', 'Username installation supports the standard and auto installers.');
+      }
+      download(res, await integrationInstaller(username, key, url.searchParams, requestId));
+      return true;
+    }
     const capture = req.method === 'GET' && personal ? await personal.keys.verify(credential) : undefined;
     const deviceInstall = req.method === 'GET' && match[1] === 'installers' && (key === 'standard' || key === 'auto')
       ? await personal?.installKeys.verify(credential) : undefined;

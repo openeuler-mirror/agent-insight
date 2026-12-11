@@ -41,7 +41,7 @@
       "get": {
         "operationId": "downloadClientInstaller",
         "summary": "下载指定操作系统及框架的客户端安装脚本",
-        "description": "独立账号可使用个人上报 Key 下载组合安装器。固定安装 Key 可下载 standard 或 auto 采集器脚本，脚本内使用当前账号的个人上报 Key。",
+        "description": "独立账号可使用个人上报 Key 下载组合安装器。固定安装 Key 可下载 standard 或 auto 采集器脚本，脚本内使用当前账号的个人上报 Key。无登录会话时可用查询参数 username 换取该账号的采集安装脚本。",
         "security": [
           {
             "ProjectSession": []
@@ -54,7 +54,8 @@
           },
           {
             "DeviceInstallBearer": []
-          }
+          },
+          {}
         ],
         "parameters": [
           {
@@ -104,6 +105,17 @@
               }
             },
             "description": "standard 至少提交一个框架。auto 可在下载后由终端选择。专用安装器忽略此参数。Windows 禁用 Dify 和 MCTS 组合。"
+          },
+          {
+            "name": "username",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "无登录会话时的免登录下载。仅 standard 和 auto 支持。用户名不存在时创建无密码账号并签发该账号的采集 Key。管理员账号返回 409，禁用账号返回 403，非独立账号模式返回 503。同时带 Bearer 时忽略此参数。"
           }
         ],
         "responses": {
@@ -130,6 +142,46 @@
                 "schema": {
                   "type": "string",
                   "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "安装器、平台、框架组合或用户名无效。包含 INSTALLER_UNSUPPORTED、INSTALLER_FRAMEWORKS_INVALID、INSTALL_ACCOUNT_VARIANT_UNSUPPORTED、ACCOUNT_USERNAME_INVALID。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "用户名对应的账号已被禁用（INSTALL_ACCOUNT_DISABLED），或当前账号不支持个人采集。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "用户名对应管理员账号，不允许免登录安装（INSTALL_ACCOUNT_FORBIDDEN）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "非独立账号模式或账号无法签发采集 Key（INSTALL_ACCOUNT_UNAVAILABLE）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
