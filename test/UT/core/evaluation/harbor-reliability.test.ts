@@ -229,7 +229,7 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
         failedChecks: [],
         tools: ['shell'],
         complete: true,
-        agentSeconds: 12,
+        agentSeconds: 3,
       };
       return {
         rewards: { reward: condition === 'empty-result' ? 0 : 1 },
@@ -572,7 +572,14 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
   const qualityReport = await service.report(context, created.id, {});
   assert.deepEqual(qualityReport.cases[0].nativeMetrics, { quality: 0.8 });
   assert.deepEqual(qualityReport.reliability!.accuracy.runs.normal, { correct: 0, total: 0 });
+  assert.deepEqual(qualityReport.reliability!.accuracy.baselineRuns, [
+    { repeat: 1, correct: 0, total: 0 },
+    { repeat: 2, correct: 0, total: 0 },
+  ]);
   assert.equal(qualityReport.reliability!.consistency.OUTC.value, null);
+  for (const metric of ['TRAJ_D', 'TRAJ_S', 'RES'] as const) {
+    assert.equal(qualityReport.reliability!.consistency[metric].value, 1, metric);
+  }
   assert.equal(qualityReport.reliability!.robustness.FAULT.value, null);
   assert.ok(qualityReport.reliability!.conditions.every(row => row.tasks === 0));
 

@@ -19,7 +19,7 @@ export type MetricContext = {
   records: SlotRecord[];
   accepted: SlotRecord[];
   normal: SlotRecord[];
-  normalByTask: Map<string, SlotRecord[]>;
+  acceptedNormalByTask: Map<string, SlotRecord[]>;
   taskCount: number;
   conditions: ReliabilityConditionSummary[];
 };

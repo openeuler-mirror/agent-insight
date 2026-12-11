@@ -80,7 +80,7 @@ const CONSISTENCY_METRICS: MetricDefinition[] = [
       detail: '先算每道题，再取平均。跑两次时，两次都对或都错得 100%，一对一错得 0%。',
     },
     compute(context) {
-      const outcome = repeatedNormal(context, () => true);
+      const outcome = repeatedAcceptedTasks(context);
       return outcome.length
         ? metricResult(mean(outcome.map(runs => (2 * mean(runs.map(isCorrect)) - 1) ** 2)), outcome.length, context.taskCount)
         : metricResult(null, 0, context.taskCount, '同一道题有效的正常运行不到两次，无法比较');
@@ -169,7 +169,7 @@ function classMetric(klass: string): MetricDefinition {
   };
 }
 
-const repeatedTasks = (context: MetricContext) => [...context.normalByTask.values()].filter(runs => runs.length >= 2);
+const repeatedAcceptedTasks = (context: MetricContext) => [...context.acceptedNormalByTask.values()].filter(runs => runs.length >= 2);
 
 const DIAGNOSTIC_METRICS: MetricDefinition[] = [
   {
@@ -177,7 +177,7 @@ const DIAGNOSTIC_METRICS: MetricDefinition[] = [
     title: '正常重复结果一致率', explain: '正常运行两两比较，对错相同的比例',
     help: '同题正常重复两两之间对错相同的比例，按题平均。',
     compute(context) {
-      const repeated = repeatedTasks(context);
+      const repeated = repeatedAcceptedTasks(context);
       return repeated.length
         ? metricResult(mean(repeated.map(runs => mean(pairs(runs).map(([a, b]) => (a.correct === b.correct ? 1 : 0))))),
           repeated.length, context.taskCount)
@@ -189,7 +189,7 @@ const DIAGNOSTIC_METRICS: MetricDefinition[] = [
     title: '正常重复全部答对', explain: '正常运行每次都答对的题目比例',
     help: '正常重复全部答对的题目比例。',
     compute(context) {
-      const repeated = repeatedTasks(context);
+      const repeated = repeatedAcceptedTasks(context);
       return repeated.length
         ? metricResult(mean(repeated.map(runs => (runs.every(run => run.correct) ? 1 : 0))), repeated.length, context.taskCount)
         : metricResult(null, 0, context.taskCount, '同一道题有效的正常运行不到两次，无法比较');
@@ -204,14 +204,14 @@ const PROVIDERS: MetricProvider[] = [
 ];
 
 function buildContext(config: FrozenReliabilityConfig, records: SlotRecord[]): MetricContext {
-  const normal = records.filter(record => record.condition === 'normal' && record.accepted);
-  const normalByTask = groupByTask(normal);
+  const normal = records.filter(record => record.condition === 'normal');
+  const acceptedNormalByTask = groupByTask(normal.filter(record => record.accepted));
   return {
-    config, records, normal, normalByTask,
+    config, records, normal, acceptedNormalByTask,
     accepted: records.filter(record => record.accepted),
-    taskCount: new Set(records.filter(record => record.condition === 'normal').map(record => record.datasetCaseId)).size,
+    taskCount: new Set(normal.map(record => record.datasetCaseId)).size,
     conditions: Object.entries(config.conditions)
-      .map(([name, klass]) => conditionSummary(name, klass, records.filter(record => record.condition === name), normalByTask)),
+      .map(([name, klass]) => conditionSummary(name, klass, records.filter(record => record.condition === name), acceptedNormalByTask)),
   };
 }
 
@@ -270,7 +270,7 @@ export function reliabilitySummary(config: FrozenReliabilityConfig, records: Slo
       })),
       baselineRuns: [...new Set(records.filter(record => record.condition === 'normal').map(record => record.repeat))].sort((a, b) => a - b)
         .map(repeat => {
-          const runs = data.normal.filter(record => record.repeat === repeat);
+          const runs = data.accepted.filter(record => record.condition === 'normal' && record.repeat === repeat);
           return { repeat, correct: runs.filter(record => isCorrect(record) === 1).length, total: runs.length };
         }),
     },
