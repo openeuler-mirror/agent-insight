@@ -116,6 +116,7 @@ import { createReportedCollaborationRecords } from '../../../../packages/core/ob
 import { createGoalPlusCollaborationProjection } from '../../../../packages/core/observation/adapters/goal-plus-records';
 import { createAccountsController } from '../controllers/accounts';
 import { createAccessService } from '../../../../packages/core/project-auth/application/project-access';
+import { createInstallationAccountService } from '../../../../packages/core/project-auth/application/installation-account';
 import { accountMockSessionPrefix, createAccountSessionMock } from '../../../../packages/core/project-auth/adapters/credentials/account-session-mock';
 import { accountLocalSessionPrefix, createPostgresAccountSessions } from '../../../../packages/core/project-auth/adapters/credentials/postgres-account-sessions';
 import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
@@ -567,6 +568,8 @@ const installDownloadController = createClientInstallDownloadController(
   authorize, projectId,
   captureKeys && deviceInstallKeys && accountOrigin ? { keys: captureKeys, installKeys: deviceInstallKeys, origin: accountOrigin.origin,
     installers: createPersonalInstallers(installDistribution, accountOrigin.origin),
+    installation: localAccount && process.env.PLATFORM_USERNAME_INSTALL_ENABLED === 'true'
+      ? createInstallationAccountService(localAccount.integration, captureKeys) : undefined,
   } : undefined,
   accountOrigin?.origin,
 );

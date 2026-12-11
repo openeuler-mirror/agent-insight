@@ -1,5 +1,6 @@
 import type { ProjectIdentity } from '../access-service';
 import type { AccountSessionService } from '../account-session-service';
+import type { IntegrationAccountService } from '../integration-account-service';
 import type { ProjectMembershipService } from '../project-membership-service';
 
 export interface CredentialVerifier {
@@ -28,4 +29,5 @@ export type CaptureAccountLookup = (principalId: string) => Promise<CaptureAccou
 export interface LocalAccountSessions extends AccountSessionService {
   membership: ProjectMembershipService;
   captureAccount: CaptureAccountLookup;
+  integration: IntegrationAccountService;
 }

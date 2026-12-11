@@ -956,6 +956,8 @@ Benchmark 在同一连接使用 `PROGRESS` 回报进度，并通过 `RESULT` 引
 
 发布流程生成共用启动脚本和常驻程序，源码与容器部署使用同一产物清单。安装器在 Linux 通过 systemd 用户服务、macOS 通过 LaunchAgent 启动进程。当前进程通过已认证的 WebSocket 获得心跳回执并保存本次启动确认后，安装器才提示设备上线。设备身份、采集凭据和服务配置分别保存，重试沿用已持久化的身份。
 
+用户名免登录安装默认关闭。仅在受控内网的独立账号模式下设置 `PLATFORM_USERNAME_INSTALL_ENABLED=true` 后，外部系统（如 ucode）可只提交用户名，通过 `GET /v1/platform/installers/{standard|auto}?platform=<平台>&frameworks=<框架>&username=<用户名>` 免登录获取安装脚本。平台先校验安装器、平台和框架组合，再按规范化用户名（去空格、转小写）查询或创建无密码账号，拒绝管理员账号（409）和被禁用账号（403），为账号签发采集 Key 后生成脚本。仅 `standard` 和 `auto` 支持。未开启开关或非独立账号模式返回 503。调用方同时携带 Bearer 时以凭据为准并忽略用户名。该入口是有副作用的 GET，未登录时会创建账号，不要放在会被浏览器预取或安全扫描的位置。旧单体 `/api/ingest/setup` 不迁移。
+
 验收包括源码和镜像分发、重复安装、跨账号拒绝、未连通时的失败结果，以及从平台通过 WebSocket 下发本机 OpenCode 任务并读回结果。
 
 ### 6.8 统一 Agent 遥测上报
