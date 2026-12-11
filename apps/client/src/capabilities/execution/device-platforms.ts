@@ -34,15 +34,25 @@ async function queryOpenCodeData(binary: string, args: string[], signal?: AbortS
   };
   const globalFlag = ['--standalone', ...args];
   const invocations = args[0] === 'api' ? [['api', '--standalone', ...args.slice(1)], globalFlag] : [globalFlag];
-  for (const invocation of invocations) {
+  async function readCatalog(invocation: string[]) {
     const output = await probeCommand(binary, invocation, options);
     signal?.throwIfAborted();
-    if (!output) continue;
+    if (!output) return;
     try {
       const response: unknown = JSON.parse(output);
       const data = response && typeof response === 'object' && 'data' in response ? response.data : response;
       if (Array.isArray(data)) return data;
     } catch { /* An unreadable catalog is unavailable. */ }
+  }
+  for (const invocation of invocations) {
+    const data = await readCatalog(invocation);
+    if (!data) continue;
+    if (data.length || options.env.OPENCODE_CONFIG || args[0] !== 'api' ||
+        (args[1] !== 'model.list' && args[1] !== 'agent.list')) return data;
+    // A fresh OpenCode server can return its catalog before plugins are ready.
+    // The models command waits for the device's default server to finish loading them.
+    if (await probeCommand(binary, ['models'], options) === undefined) return data;
+    return await readCatalog(args) ?? data;
   }
 }
 

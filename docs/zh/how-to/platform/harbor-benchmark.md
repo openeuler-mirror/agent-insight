@@ -81,3 +81,11 @@ node --import tsx tools/migrate-harbor-history.ts /path/owner-map.json --apply
 在向导最后一步可选择无需参考答案的内置评估器或已发布的自定义 LLM 评估器。创建实验时冻结自定义配置、版本和关联的 Skill 内容。设备需要配置 Trace 上报。平台等待对应 Case Run 的 Trace 索引完成，最多等待两分钟，然后为所选版本读取同一个冻结快照。报告中官方分数一栏和追加评估器结果各自更新。
 
 运行 `node --import tsx --test test/ST/evaluation/harbor-job.test.mjs test/ST/evaluation/harbor-recovery.test.mjs` 验证逐题回执、WebSocket 心跳续租和跨进程接管。接管测试默认使用临时 SQLite。也可通过 `HARBOR_TEST_POSTGRESQL_URL` 或 `HARBOR_TEST_OPENGAUSS_URL` 指定对应引擎的专用空库，该测试会执行事务库迁移。
+
+## 可靠性实验
+
+在「实验」中新建 Harbor Benchmark 实验，选好数据集、题目、设备、Agent 和模型后启用「可靠性评测」，再选择要运行的扰动小类。每道题生成重复的无扰动基线，以及所选小类的扰动运行。并行数控制同一实验内同时执行的试次。题包没有声明 Agent 时限时，使用向导填写的作答时限。
+
+执行设备需要 Docker、Harbor 0.27.0 和所选 Agent 的可用运行环境。使用与平台配套的常驻客户端。可靠性环境检查会核验客户端的可靠性协议和扰动目录版本，并检查框架适配器。支持具体的 OpenCode v2 Agent、xiaoO、JiuwenSwarm 个人版和带可靠性 Rail 的 JiuwenSwarm 企业版。设备更新后重新执行环境检查。
+
+在报告的 Case 明细按扰动大类或小类筛选运行。在鲁棒性页可查看每个小类的基准及扰动答对数、可比较题数和表现保留率。可比较题同时具备有效的二元基线和有模型反馈证据的有效扰动结果。只有明确对错判定的评分进入答对率和答案一致性。工具使用一致性、操作顺序一致性和用时一致性按各自可用的工具记录或作答用时计算。仅含其他数值指标的评分保留在 Case 中，显示为「不可比较」。有无效步骤评分的 Trial 的评分不进入统计。在 Case 详情打开可靠性证据，检查扰动是否触发、模型是否收到反馈以及 Hook 检查的原始诊断。

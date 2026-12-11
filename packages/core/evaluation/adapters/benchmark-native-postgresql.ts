@@ -52,6 +52,7 @@ const baseline = statement<'read', Owned & { experiment: BenchmarkExperiment }, 
         AND (record_json::jsonb->>'runId') IS NOT NULL
         AND COALESCE(record_json::jsonb->>'cancelled', 'false')<>'true'
         AND (record_json::jsonb->>'deletedAt') IS NULL
+        AND (record_json::jsonb->'experiment'->'plan'->'reliability') IS NULL
         AND record_json::jsonb->'experiment'->'plan'->'dataset'=$5::jsonb
         AND record_json::jsonb->'experiment'->'plan'->>'adapterKey'=$6
         AND record_json::jsonb->'experiment'->'plan'->>'evaluatorKey'=$7
@@ -283,6 +284,7 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       (await session.query(listCases, { ...context, id })).map(row => data<NativeBenchmarkCase>(row)));
   const baselineOperation = storage.snapshot('experiment-baseline',
     async (session, context, experiment: BenchmarkExperiment) => {
+      if (experiment.plan.reliability) return [];
       const rows = await session.query(baseline, { ...context, experiment });
       return rows.map(row => {
         const item = JSON.parse(row.experiment_json) as BenchmarkExperiment;

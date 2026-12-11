@@ -9,6 +9,7 @@ import type {
   BenchmarkArtifact, BenchmarkCaseResult, BenchmarkEnvironment, BenchmarkExperiment, BenchmarkManifest,
   BenchmarkNormalizedResult,
 } from '../benchmark-service';
+import type { ReliabilityEvidence } from '../harbor-benchmark';
 
 export interface NativeBenchmarkExperiment {
   experiment: BenchmarkExperiment;
@@ -33,6 +34,7 @@ export interface HarborJob {
   runIds: string[];
   timeoutSeconds: number;
   deferredTrace?: true;
+  reliability?: true;
   selection?: { agent: string; model: string; platform?: string };
   taskMaxExtractedBytes?: number;
   progress?: { startedAt: number; completedTrials: number };
@@ -45,6 +47,9 @@ export interface HarborJob {
 
 export interface NativeBenchmarkCase {
   result: BenchmarkCaseResult;
+  datasetCaseId?: string;
+  reliability?: { condition: string; perturbTools: string[]; maxInjections: number; repeat: number; catalogVersion: string };
+  reliabilityEvidence?: ReliabilityEvidence;
   executionArtifacts: SavedBenchmarkArtifact[];
   evaluationArtifacts: SavedBenchmarkArtifact[];
   executionReceipt?: { hash: string; status: 'submitted' | 'execution_failed' | 'submission_invalid'; evaluationRunId?: string };

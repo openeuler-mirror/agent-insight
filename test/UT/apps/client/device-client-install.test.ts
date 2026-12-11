@@ -68,8 +68,18 @@ test('reads the active OpenCode provider key from both credential export formats
   await writeFile(binary, `#!${process.execPath}
     const fs = require('node:fs');
     const raw = process.argv.slice(2);
-    const [, command, action, integration] = raw[0] === 'api' && raw[1] === '--standalone'
-      ? [raw[1], raw[0], ...raw.slice(2)] : raw;
+    const cold = fs.existsSync(__filename + '.cold-catalog');
+    if (cold && raw[0] === 'models') {
+      fs.writeFileSync(__filename + '.settled', '');
+      process.exit();
+    }
+    const [, command, action, integration] = raw[0] === 'api'
+      ? ['--standalone', 'api', ...raw.slice(raw[1] === '--standalone' ? 2 : 1)] : raw;
+    if (cold && command === 'api' && ['model.list', 'agent.list'].includes(action) &&
+        (raw.includes('--standalone') || !fs.existsSync(__filename + '.settled'))) {
+      console.log(JSON.stringify({ data: [] }));
+      process.exit();
+    }
     if (fs.existsSync(__filename + '.subcommand-flags') && command === 'api' && raw[0] !== 'api') process.exit(1);
     const providers = ['current', 'legacy', 'unconfigured', 'missing-key', 'broken-export'];
     if (process.argv[2] === '--version') console.log('2.2.0');
@@ -116,6 +126,12 @@ test('reads the active OpenCode provider key from both credential export formats
   const currentCli = await detectDevicePlatforms(binary, undefined);
   assert.ok(currentCli.find(row => row.id === 'opencode')?.models?.includes('current/test-model'));
   assert.deepEqual(currentCli.find(row => row.id === 'opencode')?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
+  await writeFile(binary + '.cold-catalog', '');
+  const settledCli = await detectDevicePlatforms(binary, undefined);
+  const settledOpenCode = settledCli.find(row => row.id === 'opencode');
+  assert.ok(settledOpenCode?.models?.includes('current/test-model'));
+  assert.deepEqual(settledOpenCode?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
+  await rm(binary + '.cold-catalog');
   await assert.rejects(resolveOpenCodeAgent(binary, 'hidden', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
   const mounted = await resolveMountedHarborOpenCode(binary, 'build', 'current/test-model', signal);
   assert.equal(mounted.adapter.definitions.hidden.mode, 'primary');

@@ -699,6 +699,7 @@ const nativeBenchmark = !benchmarkMockEnabled && (benchmarkManifest || harborImp
     deviceLeaseMs: positiveInt('EVALUATION_BENCHMARK_DEVICE_LEASE_MS', 30_000, 1000, 120_000),
     manifest: benchmarkManifest,
     harborPreflight: true,
+    reliabilityMaxSlots: positiveInt('EVALUATION_RELIABILITY_MAX_SLOTS', 2000, 1, 100_000),
     importedManifests: harborImports?.list,
     harbor: process.env.EVALUATION_HARBOR_STORE
       ? createHarborBenchmark(process.env.EVALUATION_HARBOR_STORE, artifacts, process.env.EVALUATION_HARBOR_PYTHON,

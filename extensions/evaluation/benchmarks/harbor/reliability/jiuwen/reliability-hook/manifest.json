@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "package_type": "plugin",
+  "id": "reliability-hook",
+  "name": "可靠性评测 hook",
+  "description": "Bridges tool calls and model requests to the reliability evaluation's agent-hook/v1 service",
+  "display_name": {"en": "Reliability hook", "zh": "可靠性评测 hook"},
+  "display_description": {
+    "en": "Forwards tool calls, tool results and outgoing model requests to the per-run reliability hook service, which may fail or rewrite them.",
+    "zh": "把工具调用、工具结果和发给模型的请求转发给本次评测的 hook 服务，由它决定是否让调用报错或改写结果，并记录证据。"
+  },
+  "category": "Engineering",
+  "source": "local",
+  "avatar": "",
+  "default_init_input": {"zh": "运行评测任务", "en": "Run the evaluation task"},
+  "tags": [{"en": "Reliability", "zh": "可靠性"}, {"en": "Evaluation", "zh": "评测"}, {"en": "Hook", "zh": "钩子"}],
+  "quick_inputs": [
+    {"zh": "运行评测任务", "en": "Run the evaluation task"},
+    {"zh": "查看评测证据", "en": "Show the evaluation evidence"},
+    {"zh": "说明 hook 作用", "en": "Explain what the hook does"}
+  ],
+  "rails": [{
+    "file": "rails/reliability_rail.py",
+    "class": "ReliabilityHookRail",
+    "display_name": {"en": "ReliabilityHookRail", "zh": "可靠性 hook Rail"},
+    "display_description": {"en": "agent-hook/v1 bridge for tool calls and model requests.", "zh": "工具调用与模型请求的 agent-hook/v1 桥接。"}
+  }]
+}

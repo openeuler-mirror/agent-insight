@@ -43,6 +43,27 @@ jobs:
           npm ci --no-audit --no-fund --prefix apps/web
           npm ci --no-audit --no-fund --prefix test/support/core-e2e
 
+      - name: Run Harbor 0.27.0 Python tests
+        shell: bash
+        env:
+          HARBOR_TEST_TEMP: ${{ runner.temp }}
+          INSIGHT_TEST_OPENCODE_V2: /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode
+          PYTHONDONTWRITEBYTECODE: '1'
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+        run: |
+          set -euo pipefail
+          harbor_env="$HARBOR_TEST_TEMP/insight-harbor-tests"
+          uv_bin="$(command -v uv || true)"
+          if [ -z "$uv_bin" ]; then
+            python3 -m venv "$HARBOR_TEST_TEMP/insight-test-uv"
+            "$HARBOR_TEST_TEMP/insight-test-uv/bin/python" -m pip install 'uv==0.9.26'
+            uv_bin="$HARBOR_TEST_TEMP/insight-test-uv/bin/uv"
+          fi
+          "$uv_bin" venv --python 3.12 "$harbor_env"
+          "$uv_bin" pip install --python "$harbor_env/bin/python" 'harbor==0.27.0'
+          test -x "$INSIGHT_TEST_OPENCODE_V2"
+          "$harbor_env/bin/python" -m unittest discover -s test/UT/extensions/evaluation/harbor -p '*_test.py'
+
       - name: Run UT, build Web, and run core E2E 001–005
         shell: bash
         env:

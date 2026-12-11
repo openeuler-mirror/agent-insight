@@ -7,7 +7,10 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import type { ArtifactStore } from '../../../../packages/core/foundation/storage';
 import { maximumHarborJobBundleBytes } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import type { HarborBenchmark } from '../../../../packages/core/evaluation/interfaces/harbor-benchmark';
+import type {
+  HarborBenchmark, ReliabilityCatalog, ReliabilityEvidence,
+} from '../../../../packages/core/evaluation/interfaces/harbor-benchmark';
+import { validateReliabilityCatalog } from '../../../../packages/core/evaluation/validation/harbor-reliability-catalog';
 import { benchmarkError } from '../../../../packages/core/evaluation/validation/benchmark-input';
 
 const script = fileURLToPath(new URL('./job.py', import.meta.url));
@@ -36,18 +39,37 @@ const bundleLimitCodes = new Set([
 export function createHarborBenchmark(
   store: string, artifacts: ArtifactStore, python = 'python3', defaultTaskMaxExtractedBytes = 64 * 1024 ** 2,
 ): HarborBenchmark {
-  function run(args: string[], input: unknown, signal?: AbortSignal): Promise<unknown> {
+  let cachedCatalog: Promise<ReliabilityCatalog> | undefined;
+
+  function run(args: string[], input?: unknown, signal?: AbortSignal): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const child = execFile(python, [script, ...args], { maxBuffer: 64 * 1024, timeout: 300_000, signal }, (error, stdout) => {
+      const child = execFile(python, [script, ...args], { maxBuffer: 256 * 1024, timeout: 300_000, signal }, (error, stdout) => {
         if (error) return reject(benchmarkError('HARBOR_PROCESS_FAILED', 'unavailable', 'The Harbor helper could not complete its operation.', true));
         try { resolve(JSON.parse(stdout)); } catch (cause) { reject(cause); }
       });
       child.stdin?.on('error', () => undefined);
-      child.stdin?.end(JSON.stringify(input));
+      if (input !== undefined) child.stdin?.end(JSON.stringify(input));
+      else child.stdin?.end();
     });
   }
 
   return {
+    reliabilityCatalog(signal) {
+      cachedCatalog ??= run(['reliability-catalog'], undefined, signal).then(validateReliabilityCatalog).catch(error => {
+        cachedCatalog = undefined;
+        throw error;
+      });
+      return cachedCatalog;
+    },
+    async taskBudgets(context, cases) {
+      const result = await run(['task-budgets', store],
+        cases.map(({ datasetVersion, taskId }) => ({ datasetVersion, taskId })), context.signal) as
+        { requiredTimeoutSeconds?: unknown };
+      if (typeof result?.requiredTimeoutSeconds !== 'number' || !Number.isFinite(result.requiredTimeoutSeconds) || result.requiredTimeoutSeconds < 0) {
+        throw benchmarkError('HARBOR_PROCESS_FAILED', 'unavailable', 'The Harbor task budget helper returned an invalid response.', true);
+      }
+      return { requiredTimeoutSeconds: result.requiredTimeoutSeconds };
+    },
     async bundle(context, cases, settings) {
       const work = await mkdtemp(join(tmpdir(), 'insight-harbor-bundle-'));
       try {
@@ -79,19 +101,39 @@ export function createHarborBenchmark(
       try {
         const path = join(work, 'trial.json');
         await pipeline(await artifacts.read(context, result), createWriteStream(path, { mode: 0o600 }), { signal: context.signal });
-        const checked = await run(['verify', path, work, '--store', store], trial, context.signal) as
-          { runId?: string; rewards?: Record<string, number>; failure?: { code: string; message: string } };
-        const verifier = join(work, 'verifier.zip');
-        const included = await stat(verifier).then(item => item.isFile(), error => {
-          if (error.code === 'ENOENT') return false;
-          throw error;
-        });
-        const evidence = included ? await artifacts.put(context, createReadStream(verifier)) : undefined;
-        if (checked.failure) return { failure: checked.failure, evidence };
-        if (checked.runId !== trial.runId || !checked.rewards || !Object.values(checked.rewards).every(Number.isFinite)) {
-          return { failure: { code: 'HARBOR_RESULT_INVALID', message: 'The Harbor Trial could not be verified.' } };
+        const checked = await run(['verify', path, work, '--store', store], trial, context.signal) as {
+          runId?: string;
+          rewards?: Record<string, number>;
+          failure?: { code: string; message: string };
+          reliabilityEvidence?: ReliabilityEvidence;
+        };
+        async function putArchive(filename: string) {
+          const archivePath = join(work, filename);
+          const present = await stat(archivePath).then(item => item.isFile(), error => {
+            if (error.code === 'ENOENT') return false;
+            throw error;
+          });
+          return present ? artifacts.put(context, createReadStream(archivePath)) : undefined;
         }
-        return { rewards: checked.rewards, evidence };
+        const [evidence, reliabilityEvidenceArchive, agentEvidenceArchive] = await Promise.all([
+          putArchive('verifier.zip'),
+          putArchive('reliability.zip'),
+          putArchive('agent.zip'),
+        ]);
+        const archives = {
+          evidence,
+          ...(reliabilityEvidenceArchive && { reliabilityEvidenceArchive }),
+          ...(agentEvidenceArchive && { agentEvidenceArchive }),
+          ...(checked.reliabilityEvidence && { reliabilityEvidence: checked.reliabilityEvidence }),
+        };
+        if (checked.failure) return { failure: checked.failure, ...archives };
+        if (checked.runId !== trial.runId || !checked.rewards || !Object.values(checked.rewards).every(Number.isFinite)) {
+          return {
+            failure: { code: 'HARBOR_RESULT_INVALID', message: 'The Harbor Trial could not be verified.' },
+            ...(agentEvidenceArchive && { agentEvidenceArchive }),
+          };
+        }
+        return { rewards: checked.rewards, ...archives };
       } finally {
         await rm(work, { recursive: true, force: true });
       }

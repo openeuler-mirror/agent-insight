@@ -5,6 +5,9 @@ import type { ArtifactUploadMetadata, ArtifactUploadReceipt, ArtifactUploadTarge
 import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
 import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
 import type { CaseResult, ExperimentBaselinePoint, ExperimentListSummary, ExperimentState } from './experiment-service';
+import type {
+  FrozenReliabilityConfig, ReliabilityCatalog, ReliabilityEvidence, ReliabilitySelection, ReliabilitySummary,
+} from './harbor-benchmark';
 import type { ExperimentManagedResult } from './experiment-feedback-service';
 
 export interface BenchmarkDefinition {
@@ -38,6 +41,7 @@ export interface BenchmarkSelection {
   concurrency: number;
   caseIds: string[];
   agentOptions?: BenchmarkAgentOptions;
+  reliability?: ReliabilitySelection | FrozenReliabilityConfig;
 }
 
 export interface PreparationReference {
@@ -159,10 +163,13 @@ export interface BenchmarkArtifactContent {
 
 export interface BenchmarkCaseResult {
   caseId: string;
+  datasetCaseId?: string;
   externalCaseId: string | null;
   instruction?: string;
   canRerun?: boolean;
+  canDelete?: boolean;
   canRetryEvaluation?: boolean;
+  reliability?: { condition: string; class: string | null; repeat: number; evidence: ReliabilityEvidence | null } | null;
   trialStarted?: boolean;
   scoringStartedAt?: number;
   cancelledFrom?: BenchmarkCaseState;
@@ -188,6 +195,8 @@ export interface BenchmarkReportFilter {
   status?: BenchmarkCaseState;
   verdict?: BenchmarkVerdict;
   caseId?: string;
+  condition?: string;
+  class?: string;
 }
 
 export interface BenchmarkReport {
@@ -201,6 +210,7 @@ export interface BenchmarkReport {
     primary: { key: string; value: number | null; numerator: number; denominator: number } | null;
     averageScore: { value: number | null; count: number };
   };
+  reliability?: ReliabilitySummary | null;
   cases: BenchmarkCaseResult[];
   pagination: { page: number; pageSize: number; total: number };
 }
@@ -238,6 +248,7 @@ export interface BenchmarkService {
   copy(context: WorkspaceContext, id: string, environment: PreparationReference | undefined, key: string): Promise<{ id: string; runId: string }>;
   report(context: WorkspaceContext, id: string, filter: BenchmarkReportFilter): Promise<BenchmarkReport>;
   artifact(context: WorkspaceContext, id: string, evaluationId?: string): Promise<BenchmarkArtifactContent>;
+  reliabilityCatalog?(context: WorkspaceContext): Promise<ReliabilityCatalog>;
   faultModes(context: WorkspaceContext, platform?: string): Promise<{ registryVersion: string; items: BenchmarkFaultMode[] }>;
   generateSkillSamples(context: WorkspaceContext, name: string, input: SkillBenchmarkGeneration): Promise<SkillBenchmarkSamples>;
 }

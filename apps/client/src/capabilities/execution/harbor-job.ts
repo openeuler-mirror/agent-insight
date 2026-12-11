@@ -361,6 +361,15 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
         try {
           runtime = await prepare(signal);
           const selection = job.selection;
+          if (job.reliability && (!selection || (selection.platform === 'opencode'
+            ? selection.agent === 'opencode'
+            : selection.platform === 'xiaoo'
+              ? selection.agent !== 'xiaoo'
+              : selection.platform === 'openjiuwen'
+                ? selection.agent !== 'jiuwenswarm' && !isEnterpriseEvaluationAgent(selection.agent)
+                : true))) {
+            throw new Error('DEVICE_HARBOR_RELIABILITY_AGENT_UNSUPPORTED');
+          }
           if (selection?.platform === 'openjiuwen' && selection.agent === 'jiuwenswarm') {
             model = await resolveHarborJiuwenModel(selection.model, signal);
           } else if (selection?.platform === 'opencode' && selection.agent !== 'opencode') {
