@@ -81,5 +81,5 @@ Windows 下 `~` 对应 `%USERPROFILE%`。
 
 ## 6. 相关文档
 
-- 用户名直连设计：[design-username-setup.md](../../../../design/platform/ucode-integration/design-username-setup.md)
+- 用户名直连设计：[客户端一键安装](../../../../design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#客户端一键安装)
 - 部署与端口说明：[deploy.md](deploy.md)
