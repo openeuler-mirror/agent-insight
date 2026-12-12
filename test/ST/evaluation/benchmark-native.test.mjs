@@ -11,6 +11,8 @@ import pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
+import { modelFixture } from '../../support/core-e2e/harness.mjs';
+import { readCaseDiagnosisContext } from '../../../packages/core/diagnosis/interfaces/case-diagnosis-context.ts';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const hash = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
@@ -198,6 +200,7 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
     POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     CLICKHOUSE_DATABASE: 'default', PROJECT_ID: project, PLATFORM_BOOTSTRAP_TOKEN: projectToken,
+    PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     API_HOST: '127.0.0.1', PLATFORM_ARTIFACT_DIRECTORY: join(suite, 'shared-artifacts'), WORKER_FALLBACK_MS: '500',
     EVALUATION_BENCHMARK_MANIFEST: manifest, EVALUATION_BENCHMARK_SIGNING_KEY: randomBytes(32).toString('base64url'),
     EVALUATION_BENCHMARK_DEVICE_LEASE_MS: '2500',
@@ -243,9 +246,11 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   await api(b, devicePath, 404);
   await api(b, devicePath, 404, { token: device.deviceCredential });
   const proxy = await reconnectingDeviceProxy(t, b, a);
+  const inventory = join(suite, 'platforms.json');
+  await writeFile(inventory, JSON.stringify([{ id: 'opencode', models: ['recorded-model'] }]));
   const worker = child(t, 'apps/client/cli/execute-evaluations.ts', { ...env, DEVICE_CLIENT_URL: proxy.origin, DEVICE_CLIENT_PROJECT_ID: project,
     DEVICE_CLIENT_ID: device.clientId, DEVICE_CLIENT_TOKEN: device.deviceCredential, DEVICE_CLIENT_STATE_DIRECTORY: join(suite, 'device-state'),
-    DEVICE_BENCHMARK_RUNNER: deviceBinary,
+    DEVICE_BENCHMARK_RUNNER: deviceBinary, DEVICE_CLIENT_PLATFORM_INVENTORY: inventory,
   });
   await waitFor('Benchmark executor becomes ready', async () => (await api(a, targetPath, 200)).items.find(item =>
     item.clientId === device.clientId && item.ready), [worker], 60);
@@ -333,28 +338,57 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   assert.equal(preview.snapshot.actualOutput, 'Delayed');
   assert.ok(preview.snapshot.artifacts.length);
   const submit = { method: 'POST', key: 'benchmark-case-diagnosis', body: { resultIds, expectedInputHash: preview.inputHash } };
+  assert.equal((await api(a, diagnosis, 503, submit)).code, 'DIAGNOSIS_MODEL_REQUIRED');
+  const provider = await modelFixture();
+  t.after(() => provider.close());
+  await api(a, projectPath + '/platform/model-config', 200, { method: 'POST', body: {
+    action: 'saveModel', config: { name: 'Artifact diagnosis', provider: 'custom', protocol: 'openai-compatible',
+      model: 'fixture-model', baseUrl: provider.origin + '/v1', testTimeoutMs: 10000 },
+  } });
+  provider.setHandler(input => {
+    if (!input.tools?.some(tool => tool.function.name === 'platform_read_context')) return 'OK';
+    const call = (name, args) => ({ content: '', tool_calls: [{ id: randomUUID(), type: 'function',
+      function: { name, arguments: JSON.stringify(args) } }] });
+    const results = input.messages.filter(message => message.role === 'tool');
+    if (!results.length) return call('platform_read_context', {});
+    const context = JSON.parse(results[0].content);
+    assert.equal(context.task.results[0].score, 0);
+    const artifactId = context.files.find(file => file.name === submissionName).id;
+    if (results.length === 1) return call('platform_read_artifact', { artifactId });
+    const file = JSON.parse(results[1].content);
+    assert.equal(file.content, 'Delayed');
+    return call('platform_submit_report', { summary: 'Delivery mismatch', limitations: ['No execution Trace'],
+      findings: [{ title: 'Incorrect status', analysis: 'Delivery status differs from the expected answer',
+        suggestions: [], references: [{ artifactId, quote: file.content }] }] });
+  });
+  const waitForDiagnosis = id => waitFor('Artifact diagnosis is visible across instances', async () => {
+    const run = await api(b, projectPath + '/diagnosis/runs/' + id, 200);
+    if (['queued', 'running'].includes(run.state)) return;
+    assert.equal(run.state, 'completed', JSON.stringify({ failure: run.failure, model: provider.evidence() }));
+    return run;
+  }, [first, second]);
   const diagnosed = await api(a, diagnosis, 202, submit);
-  assert.deepEqual(await api(b, diagnosis, 202, submit), diagnosed);
+  assert.equal((await api(b, diagnosis, 202, submit)).id, diagnosed.id);
   assert.equal((await api(b, diagnosis, 200)).runs[0].id, diagnosed.id);
-  const findings = await api(b, projectPath + '/diagnosis/runs/' + diagnosed.id, 200);
-  assert.ok(findings.findings.some(finding => finding.code === 'CASE_DIAGNOSIS_RECORDED_SCORE' && finding.explanation.endsWith(': 0.')));
-  assert.ok(findings.report.digest.startsWith('sha256:'));
-  assert.deepEqual(findings.caseSnapshot, { experimentId: job.id, caseId: 'wrong', inputHash: preview.inputHash, ...preview.snapshot });
+  const findings = await waitForDiagnosis(diagnosed.id);
+  assert.equal(findings.analyzer.key, 'artifact-diagnosis');
+  assert.ok(findings.protocol.result.findings.some(finding => finding.code === 'ARTIFACT_FINDING_1' &&
+    finding.explanation.includes(hash('Delayed')) && finding.explanation.includes('Delayed')));
+  assert.ok(findings.protocol.artifacts.report.artifact.digest.startsWith('sha256:'));
+  assert.deepEqual(readCaseDiagnosisContext(findings), { experimentId: job.id, caseId: 'wrong', inputHash: preview.inputHash, ...preview.snapshot });
   const background = await api(a, diagnosis, 202, { ...submit, key: 'benchmark-case-background', body: { ...submit.body, background: true } });
-  assert.equal(background.state, 'queued');
-  assert.deepEqual(await api(b, diagnosis, 202, { ...submit, key: 'benchmark-case-background', body: { ...submit.body, background: true } }), background);
-  const completed = await waitFor('Background diagnosis is visible across instances', async () => {
-    const run = await api(b, projectPath + '/diagnosis/runs/' + background.id, 200);
-    return run.state === 'completed' ? run : undefined;
-  }, [first, second], 40);
-  assert.deepEqual(completed.caseSnapshot, findings.caseSnapshot);
-  assert.deepEqual(completed.progress.map(step => [step.module, step.state]), [
-    ['evaluation', 'completed'], ['benchmark', 'completed'], ['report', 'completed'],
+  assert.notEqual(background.id, diagnosed.id);
+  assert.equal((await api(b, diagnosis, 202, { ...submit, key: 'benchmark-case-background', body: { ...submit.body, background: true } })).id, background.id);
+  const completed = await waitForDiagnosis(background.id);
+  assert.deepEqual(provider.evidence().errors, []);
+  assert.deepEqual(readCaseDiagnosisContext(completed), readCaseDiagnosisContext(findings));
+  assert.deepEqual(completed.protocol.stages.map(step => [step.id, step.state]), [
+    ['evidence', 'completed'], ['analysis', 'completed'],
   ]);
   const queuedRun = (await api(b, diagnosis, 200)).runs[0];
   assert.equal(queuedRun.id, background.id);
   assert.equal(completed.createdAt, queuedRun.createdAt);
-  for (const stage of completed.progress) {
+  for (const stage of completed.protocol.stages) {
     assert.ok(Number.isFinite(Date.parse(stage.updatedAt)) && Date.parse(stage.updatedAt) >= Date.parse(completed.createdAt),
       'Stage completion has a persisted timestamp');
   }
@@ -365,6 +399,9 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   const restarted = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, API_PORT: String(bPort) });
   await waitFor('Restarted platform exposes its health endpoint', () => health(b), [restarted], 80);
   assert.deepEqual(await api(b, reportPath, 200), scored);
+  await waitFor('Device reconnects to the restarted replica before copying', async () =>
+    proxy.seen.connections > 3 && (await api(b, targetPath, 200)).items.some(item =>
+      item.clientId === device.clientId && item.ready && item.models.includes(selection.model)), [restarted, worker]);
   const copied = await api(b, evaluation + '/experiments/' + job.id + '/copies', 202, {
     method: 'POST', key: 'native-benchmark-baseline-copy',
     body: { environment: { taskId: preparation.taskId, contextDigest: preparation.contextDigest } },

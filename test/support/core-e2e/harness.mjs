@@ -122,7 +122,7 @@ async function writeJson(path, value) {
   await writeFile(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
 }
 
-async function modelFixture() {
+export async function modelFixture() {
   let handler = () => ({ content: 'Core E2E connection test' });
   let requests = 0;
   const errors = [];
