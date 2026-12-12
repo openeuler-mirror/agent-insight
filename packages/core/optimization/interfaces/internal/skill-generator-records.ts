@@ -1,4 +1,4 @@
-import type { InteractiveAgentService } from '../../../foundation/agent-runtime/interactive-service';
+import type { InteractiveAgentService } from '../../../foundation/agent-runtime/interfaces/interactive-service';
 import type { CallContext, WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ErrorDefinition } from '../../../foundation/common/errors/error-code';
 import type { ModelConfigurationService, ModelGenerationService } from '../../../foundation/model-config/model-configuration-service';

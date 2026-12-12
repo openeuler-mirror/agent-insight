@@ -7,7 +7,7 @@ import type { TransactionRunner } from '../../storage/interfaces/transactional/s
 import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
 import type {
   BoundModelForwarder, ModelCallMetadata, ModelUsage, ModelConfigurationService, ModelConnection,
-  ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider,
+  ModelGenerationService, ModelRequestForwarder, RuntimeModelSource, ModelPrice, ModelSettings, SearchProvider,
 } from '../model-configuration-service';
 import { modelPricingView } from '../model-pricing-view';
 import { createTavilySearch } from './tavily';
@@ -46,7 +46,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   }): void;
   modelTransport?: typeof fetch;
   searchTransport?: typeof fetch;
-}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder & BoundModelForwarder {
+}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder & BoundModelForwarder & RuntimeModelSource {
   const state = createSettingDocument<Configuration>(runner, 'model-settings', 'principal',
     () => ({ models: [], active: null, searchProvider: 'none' }));
   const prices = createSettingDocument<ModelPrice[]>(runner, 'model-pricing', 'project', () => []);
@@ -92,6 +92,16 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
     };
   }
   return {
+    async resolveRuntimeModel(context) {
+      const current = await state.read(context);
+      if (!current.active) return undefined;
+      const saved = requireModel(current, current.active);
+      const { model, protocol, apiKey, headers } = revealModel(context, saved);
+      const endpoint = probe.target(saved);
+      const baseURL = endpoint.href.slice(0, -(protocol === 'anthropic' ? '/messages' : '/chat/completions').length);
+      return { revision: revision(saved), model, protocol, baseURL, apiKey, headers,
+        ...(saved.maxOutputTokens !== undefined && { limit: { context: 65536, output: saved.maxOutputTokens } }) };
+    },
     async bindModel(context, configId) {
       const current = await state.read(context);
       const model = requireModel(current, configId ?? current.active ?? '');

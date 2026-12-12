@@ -13,7 +13,7 @@ import type { PageRequest } from '../../../packages/core/foundation/common/share
 export type { PageRequest } from '../../../packages/core/foundation/common/shared-interfaces/pagination';
 import type { ApiError } from '../../../packages/core/foundation/common/errors/safe-error';
 export type { ApiError } from '../../../packages/core/foundation/common/errors/safe-error';
-export type { AgentRuntimeInput, AgentRuntimeOutput, AgentRuntime, AgentRuntimeProvider } from '../../../packages/core/foundation/agent-runtime';
+export type { AgentRuntimeInput, AgentRuntimeOutput, AgentRuntime, RuntimeCapabilities, WorkspaceInput, WorkspaceOutput } from '../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 export type { Ack, Envelope, HandlerResult, Messages, DeviceTransport, MessageHandler, MessageChannel } from '../../../packages/core/foundation/device-protocol';
 export type { DeviceCommandService, Delivery } from '../../../packages/core/foundation/device-commands/device-command-service';
 export type { TraceBatch, Receipt, TraceService, ObservationService, TraceTag, TraceTagDraft, TraceTagService, TraceTransferService, ObservationAdapter, ObservationProcessor } from '../../../packages/core/observation/interfaces/trace-service';

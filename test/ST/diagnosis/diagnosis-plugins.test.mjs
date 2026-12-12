@@ -87,6 +87,9 @@ test('bound model generation survives a default switch and rejects changes to bo
  const config={provider:'custom',model:'first-model',protocol:'openai-compatible',baseUrl:'https://model.test/v1',testTimeoutMs:10000,name:'First',maxOutputTokens:16384,apiKey:'first-test-secret',headers:{'x-test':'one'}};
  let settings=await models.updateSettings(context,{action:'saveModel',config});const first=settings.activeConfigId;
  const binding=await models.bindModel(context);
+ const runtimeModel=await models.resolveRuntimeModel(context);
+ assert.equal(runtimeModel.revision,binding.revision);
+ assert.equal(runtimeModel.limit.output,config.maxOutputTokens);
  settings=await models.updateSettings(context,{action:'saveModel',config:{...config,name:'Second',model:'second-model',apiKey:'second-test-secret'}});
  const second=settings.configs.find(c=>c.id!==first).id;
  await models.updateSettings(context,{action:'activateModel',configId:second});

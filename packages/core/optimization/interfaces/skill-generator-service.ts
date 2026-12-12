@@ -1,5 +1,5 @@
-import type { InteractionReply, RuntimePrompt } from '../../foundation/agent-runtime/interactive-service';
-import type { RuntimeDialogEvent } from '../../foundation/agent-runtime/interactive-service';
+import type { InteractionReply, RuntimePrompt } from '../../foundation/agent-runtime/interfaces/interactive-service';
+import type { RuntimeDialogEvent } from '../../foundation/agent-runtime/interfaces/interactive-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import type { SkillFiles } from './skill-optimization-service';
 

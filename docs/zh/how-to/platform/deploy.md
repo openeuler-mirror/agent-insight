@@ -53,17 +53,41 @@ bash scripts/start-source.sh
 
 ## 镜像安装
 
-安装机需要 Docker Engine 和 Docker Compose v2。使用对应架构的同版本 Web 镜像和 API 镜像。在仓库根目录构建两张本地镜像并启动。
+安装机需要 Docker Engine 和 Docker Compose v2。通过 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定同版本的镜像。通过 `AGENT_INSIGHT_ENV_FILE` 可以指定自定义的环境文件。
+
+### 构建平台镜像
+
+构建机需要 Docker Buildx 和基础镜像、npm、Debian、Python 依赖的下载权限。用 `docker buildx inspect --bootstrap` 核对支持的架构。按目标平台选择一条命令。
 
 ```sh
-docker build -f deploy/images/Dockerfile --target api -t agent-insight-api:local .
-docker build -f deploy/images/Dockerfile --target web -t agent-insight-web:local .
-bash scripts/start-image.sh
+bash scripts/build-images.sh amd64  # Linux x86-64
+bash scripts/build-images.sh arm64  # Linux ARM64
+bash scripts/build-images.sh all    # 依次构建以上两种架构
 ```
 
-已有发布镜像时，通过 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定镜像。离线安装可先使用 `docker load` 加载平台和 ClickHouse 镜像。通过 `AGENT_INSIGHT_ENV_FILE` 可以指定自定义的环境文件。
+脚本以所在仓库为构建上下文，按架构将 API 和 Web 镜像载入本机 Docker，核对架构并打印大小、耗时及对应启动命令。标签格式为 `<版本>-<架构>`，默认版本取 Git 短提交号，已跟踪文件有修改时追加 `-dirty`，无 Git 信息时用 `local`。可用 `--version` 指定版本。正式发布请使用干净的源码并固定版本。
 
-在异构构建机上，可以为两条构建命令同时指定 `--platform linux/amd64`（64 位 x86）或 `--platform linux/arm64`。Web 镜像只复制 Next.js 的生产运行产物和静态资源，容器继续处理动态页面及 API 转发。npm、pip 和 Next.js 编译缓存由 BuildKit 保存，可用于重复构建。
+Web 镜像交付 Next.js standalone 生产产物、静态资源和 Node.js 运行时。动态页面、登录跳转、`/install` 和 `/v1` 转发都依赖该运行时。API 镜像包含服务端代码、生产依赖、内置 Skill、Harbor 运行环境和预先生成的客户端安装包。构建缓存由 BuildKit 管理。
+
+默认按架构导出一个包含 API 和 Web 的 `.tar.gz` 压缩包，并生成 `MD5SUMS`。输出目录默认为 `dist/images-<版本>-<架构或 all>-<UTC 时间>/`，可用 `--output` 指定新目录。只在本机构建并加载时加 `--load-only`。构建机需要 gzip 和 md5sum 或 md5。安装机可直接用 `docker load -i` 导入压缩包，无需手动解压。
+
+### 离线导出和启动
+
+构建机上指定一个不存在的输出目录。将整个输出目录及同版本的 `scripts/`、`deploy/`、`.env.example` 复制到安装机，保持仓库相对路径。另行预载同架构的 `clickhouse/clickhouse-server:26.8` 或配置外置 ClickHouse。
+
+```sh
+# 构建机
+bash scripts/build-images.sh all --version v1 --output dist/images-v1
+
+# 安装机，以下示例使用 amd64，校验失败时停止
+(cd dist/images-v1 && md5sum -c MD5SUMS) &&
+docker load -i dist/images-v1/agent-insight-v1-amd64.tar.gz &&
+AGENT_INSIGHT_API_IMAGE=agent-insight-api:v1-amd64 \
+AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:v1-amd64 \
+  bash scripts/start-image.sh
+```
+
+上述镜像名只对本次启动生效。后续沿用该版本时，将两个镜像名写入所选环境文件。
 
 更新镜像后，重跑 `bash scripts/start-image.sh`，保留原有数据卷。维护时通过同一套 Compose 配置显式重启 `api` 服务，Compose 会接着重启共享网络的 Web 服务。
 
@@ -115,6 +139,26 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 ## 数据库依赖怎么交付
 
 单机镜像安装可以随 Compose 提供必要的数据库服务，一键启动后各自使用持久卷。已有数据库的部署由用户填写连接信息，安装脚本负责验证和迁移。源码安装提供 ClickHouse 安装和连接指导，平台脚本检查数据库是否可用。Langfuse 也提供配套数据库的 Compose 环境，并支持连接用户自有的 ClickHouse。[Langfuse Compose](https://langfuse.com/self-hosting/deployment/docker-compose) · [使用自有 ClickHouse](https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse)
+
+## 平台内置 OpenCode
+
+源码启动脚本用 npm 安装并检查锁定版本的 OpenCode v2，API 镜像已包含目标架构的可执行文件。两种方式都无需全局安装或编写 OpenCode 配置。离线导入镜像后无需下载 OpenCode，仍需能从 API 所在环境访问模型服务。
+
+1. 登录任务所属账号，打开「模型注册」，保存并启用一个支持流式输出的模型。使用诊断工具时，模型还须支持工具调用。
+2. 创建普通实验，选择平台 OpenCode 执行后评分，查看用例输出和评分。切换激活模型后，新任务直接生效，无需重启。
+3. 若下发到用户设备，仍需在该设备安装并配置对应 Agent。平台不会向设备分发模型注册中的凭据。
+
+每个 API 进程默认最多同时执行 2 个平台 OpenCode 任务，后续调用按顺序等待。例如两个 API 副本各用默认配置，最多同时执行 4 个任务。资源紧张时，可在部署使用的 `.env` 中设置 `AGENT_RUNTIME_MAX_CONCURRENCY=1`，然后重启源码服务或用原启动命令重新创建 API 容器。设备下发和直连模型的调用不占用这些名额。
+
+以下操作会使用平台内置运行时。
+
+- 评测中选择平台 OpenCode 的普通实验、单用例重试、独立评测任务、批量执行和灰度对比。
+- 默认的 Trace 和用例诊断、产物诊断，以及调试工作台的单次和 A/B 执行。
+- Skill 工作台按快照执行用例、从诊断生成优化草稿，以及对原版本和候选版本重新执行的行为复测。
+
+仅对已有 Trace 评分、模型连接测试和普通模型评估可直接使用已有证据或模型接口。设备下发、Benchmark 沙箱及可选的远程交互服务有各自的执行环境。
+
+未注册模型时平台仍可启动。需要模型的任务会提示缺少可用模型。多实例部署请共用事务库和设置加密密钥。如需覆盖内置运行时，请同时设置服务器上可执行文件的绝对路径 `EVALUATION_OPENCODE_BINARY`、配置文件的绝对路径 `EVALUATION_OPENCODE_CONFIG` 和模型标识 `EVALUATION_OPENCODE_MODEL`。
 
 ## 自定义模型服务
 

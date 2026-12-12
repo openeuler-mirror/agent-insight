@@ -47,7 +47,8 @@ async function start(t, env) {
       cutoff.abort();
     }
   });
-  for (let attempt = 0; attempt < 40; attempt++) {
+  const readyDeadline = Date.now() + 30_000;
+  while (Date.now() < readyDeadline) {
     if (process.exitCode !== null) break;
     try {
       if ((await fetch(origin + '/health', { signal: AbortSignal.timeout(1000) })).ok) return { origin, log: () => output };
@@ -91,7 +92,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   let enterpriseArchive;
   let heldComparison;
   let heldOptimization;
-  if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
+  {
     const provider = createHttpServer(async (request, response) => {
       if (request.method === 'GET' && request.url?.startsWith('/enterprise/')) {
         if (request.url === '/enterprise/package.zip') {
@@ -129,6 +130,48 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
       }
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const fixturePrompt = JSON.stringify(body.messages);
+      if (body.tools?.some(tool => tool.function.name === 'platform_read')) {
+        const calls = body.messages.flatMap(message => message.tool_calls ?? []);
+        const actions = [['platform_read', { path: 'trajectory.json', limit: 24000 }]];
+        if (calls.length) {
+          const read = body.messages.find(message => message.role === 'tool');
+          const trajectory = JSON.parse(JSON.parse(read.content).content);
+          const write = (path, value) => ['platform_write', { path, content: JSON.stringify(value) }];
+          const publish = phase => ['platform_publish', { phase }];
+          const event = trajectory.events.find(item => JSON.stringify(item).includes('Order status not checked'));
+          if (!event) actions.push(write('candidates.json', []), publish('scan'), publish('verify'));
+          else {
+            const { step_index, event_id } = event;
+            const candidate = { candidate_id: step_index + ':plan.req_omission', step_index, fm_id: 'plan.req_omission',
+              level: '高', note: 'Missing order check' };
+            const point = { step_index, event_id, note: 'Order status not checked' };
+            const goal = trajectory.events[0];
+            const requirement = { step_index: goal.step_index, event_id: goal.event_id, note: 'Check order status' };
+            const finding = { fm_type: candidate.fm_id, name: 'recorded Skill execution spans failed', level: '高',
+              confidence: '高', lifecycle: 'active', silent: true, summary: ['Order status not checked', 'No verification step'],
+              development: { manifestation: point, direct_cause: point, root_cause: requirement,
+                additional_points: [{ kind: 'requirement', ...requirement }] },
+              evidence: [{ event_id: goal.event_id, quote: 'Check order status', explanation: 'Order verification requested' },
+                { event_id, quote: 'Order status not checked', explanation: 'Missing order check' }],
+              fix: { actions: [{ dimension: 'skill', action: 'Verify the order reference before returning a status.' }],
+                verification: 'Only return the verified order status.' } };
+            actions.push(write('candidates.json', [candidate]), publish('scan'),
+              write('candidates.json', [{ ...candidate, confirmed: true, disposition: { status: 'reported' } }]),
+              write('output.json', [{ step_index, event_id, fm_list: [finding] }]), publish('review'), publish('verify'));
+          }
+        }
+        const next = actions[calls.length];
+        if (next) {
+          const [name, args] = next;
+          const tool_calls = [{ index: 0, id: 'diag-' + calls.length, type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+          for (const [delta, finish_reason] of [[{ role: 'assistant', tool_calls }, null], [{}, 'tool_calls']]) {
+            response.write('data: ' + JSON.stringify({ id: 'diagnosis-fixture', object: 'chat.completion.chunk', model: body.model,
+              choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+          }
+          response.end('data: [DONE]\n\n');
+          return;
+        }
+      }
       const comparing = fixturePrompt.includes('Use the following fixed Skill snapshot to answer this case.');
       if (comparing && heldComparison) {
         const release = heldComparison;
@@ -154,7 +197,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
       }
       const generated = optimizing ? 'Validated the order reference before returning its status.' : comparing
         ? (fixturePrompt.includes('Candidate sends shipped results') ? 'Shipped' : 'Delayed')
-        : fixturePrompt.includes('Return only JSON in the form')
+        : fixturePrompt.includes('Write an operator guide based on the attachment.')
         ? JSON.stringify({ files: {
           'SKILL.md': '---\nname: provider-workspace\ndescription: Provider-generated fixture\n---\n\n# Provider result\n\n1. Read the reference.\n',
           'references/operator-guide.txt': { attachment: 'reference.txt' },
@@ -170,14 +213,16 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     });
     await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
     t.after(() => { provider.closeAllConnections(); return new Promise(resolve => provider.close(resolve)); });
+    providerOrigin = 'http://127.0.0.1:' + provider.address().port;
+  }
+  if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
     const configPath = join(env.OBS_ARTIFACT_DIRECTORY, 'console-provider.json');
     await writeFile(configPath, JSON.stringify({ providers: { local: {
       package: '@opencode/ai/providers/openai-compatible',
-      settings: { baseURL: 'http://127.0.0.1:' + provider.address().port + '/v1', apiKey: 'fixture-only' },
-      models: { test: { name: 'Fixture', limit: { context: 8192, output: 512 } } },
+      settings: { baseURL: providerOrigin + '/v1', apiKey: 'fixture-only' },
+      models: { test: { name: 'Fixture', limit: { context: 96000, output: 8192 } } },
     } } }), { mode: 0o600 });
     env.PLATFORM_SETTINGS_ENCRYPTION_KEY = randomBytes(32).toString('base64');
-    providerOrigin = 'http://127.0.0.1:' + provider.address().port;
     env.ORG_SKILL_LIST_URL = providerOrigin + '/enterprise/list';
     env.ORG_SKILL_DOWNLOAD_URL = providerOrigin + '/enterprise/download/{id}';
     env.ORG_SKILL_TOKEN = 'enterprise-fixture';
@@ -445,8 +490,10 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     format: 'agent-insight.trace-bundle', version: 2, traceId,
     spans: [
       { traceId, spanId: rootSpan, name: 'Recorded failure', startTimeUnixNano,
-        endTimeUnixNano: String(BigInt(startTimeUnixNano) + 500_000n), attributes: { 'otel.status_code': 'ERROR', 'skill.name': name, 'skill.version': 'v4', 'agent.name': 'recorded-agent' } },
+        endTimeUnixNano: String(BigInt(startTimeUnixNano) + 500_000n), attributes: { kind: 'agent', requestMessages: [{ role: 'user', content: 'Check status' }], 'otel.status_code': 'ERROR', 'skill.name': name, 'skill.version': 'v4', 'agent.name': 'recorded-agent' } },
       { traceId, spanId: childSpan, parentSpanId: rootSpan, name: 'Open child', startTimeUnixNano, attributes: { kind: 'agent' } },
+      { traceId, spanId: '3'.repeat(16), parentSpanId: rootSpan, name: 'Model', startTimeUnixNano,
+        endTimeUnixNano: String(BigInt(startTimeUnixNano) + 200_000n), attributes: { kind: 'llm', output: 'Lookup failed' } },
     ],
   };
   const imported = await api(a, '/observation/traces/imports', 201, bundle);
@@ -656,11 +703,27 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     { revision: trace.revision }, 'diagnosis-evidence');
   const { id, revision, digest } = snapshot.artifact;
   const diagnosisInput = { evidence: [{ traceId: trace.traceId, artifact: { id, revision, digest } }] };
+  if (!process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
+    assert.equal((await api(a, '/diagnosis/runs', 503, diagnosisInput, 'no-registered-model')).code, 'DIAGNOSIS_MODEL_REQUIRED');
+    await api(a, '/platform/model-config', 200, { action: 'saveModel', config: { provider: 'custom',
+      name: 'Registered diagnosis', model: 'diagnosis-test', protocol: 'openai-compatible', baseUrl: providerOrigin + '/v1', testTimeoutMs: 10000 } });
+  }
+  async function completedDiagnosis(origin, id) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const row = await api(origin, '/diagnosis/runs/' + id, 200);
+      if (row.state === 'completed') return row;
+      assert.notEqual(row.state, 'failed', JSON.stringify(row.failure));
+      await delay(150);
+    }
+    assert.fail('Diagnosis failed to finish');
+  }
   const runs = await Promise.all([a, b].map(origin => api(origin, '/diagnosis/runs', 202, diagnosisInput, 'trace-analysis')));
   assert.equal(runs[0].id, runs[1].id);
-  const run = await api(restarted.origin, '/diagnosis/runs/' + runs[0].id, 200);
+  const run = await completedDiagnosis(restarted.origin, runs[0].id);
   assert.equal(run.state, 'completed');
-  assert.deepEqual(run.findings.map(finding => finding.code), ['TRACE_SPAN_COUNTS','TRACE_RECORDED_FAILURES','TRACE_UNFINISHED_SPANS']);
+  assert.deepEqual(run.findings, []);
+  assert.ok(run.protocol.artifacts.validation);
+  assert.ok(providerRequests.some(item => item.body.tools?.some(tool => tool.function.name === 'platform_read')));
   assert.match(run.report.digest, /^sha256:[0-9a-f]{64}$/);
   assert.equal((await api(b, '/diagnosis/runs', 409, { evidence: [{ ...diagnosisInput.evidence[0], artifact: {
     id, revision, digest: 'sha256:' + '1'.repeat(64),
@@ -668,30 +731,31 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   assert.equal((await api(a, '/diagnosis/runs', 404, { evidence: [{ ...diagnosisInput.evidence[0], artifact: {
     id, revision, digest: 'sha256:' + '1'.repeat(64),
   }}] }, 'forged-evidence')).code, 'TRACE_SNAPSHOT_NOT_FOUND');
-  if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
+  {
     const proposed = { diagnosisId: run.id, skill: baseVersion.skill };
-    const receipt = await optimize(a, '/candidates', 'POST', proposed, 201, 'diagnosis-proposal');
-    assert.deepEqual(await optimize(b, '/candidates', 'POST', proposed, 201, 'diagnosis-proposal'), receipt);
-    assert.ok((await optimize(b, candidatePath + '?version=2')).records.some(item => item.id === receipt.id));
+    assert.equal((await optimize(a, '/candidates', 'POST', proposed, 409, 'diagnosis-proposal')).code,
+      'OPTIMIZATION_CANDIDATE_STATE_CONFLICT');
 
     const failedSkillTrace = '91' + '2'.repeat(30);
     const importedSkillTrace = await api(a, '/observation/traces/imports', 201, { ...bundle, traceId: failedSkillTrace, spans: [
-      { ...bundle.spans[0], traceId: failedSkillTrace, attributes: { kind: 'skill', 'otel.status_code': 'ERROR',
+      { ...bundle.spans[0], traceId: failedSkillTrace, attributes: { kind: 'agent',
+        requestMessages: [{ role: 'user', content: 'Check order status' }], 'otel.status_code': 'ERROR',
         'skill.name': name, 'skill.version': 2 } },
+      { ...bundle.spans[1], traceId: failedSkillTrace, attributes: { kind: 'llm', output: 'Order status not checked' } },
     ] });
     const skillTrace = await api(b, '/observation/traces/' + importedSkillTrace.rootExecutionId, 200);
     const pinned = await api(b, '/observation/traces/' + skillTrace.traceId + '/snapshots', 201, { revision: skillTrace.revision }, 'failed-skill-input');
     const pinnedAsset = { id: pinned.artifact.id, revision: pinned.artifact.revision, digest: pinned.artifact.digest };
     const submission = await api(a, '/diagnosis/runs', 202, { evidence: [{ traceId: skillTrace.traceId, artifact: pinnedAsset }] }, 'review-failed-skill');
-    const skillDiagnosis = await api(b, '/diagnosis/runs/' + submission.id, 200);
-    const findingIndex = skillDiagnosis.findings.findIndex(finding => finding.code === 'TRACE_SKILL_EXECUTION_FAILURES');
+    const skillDiagnosis = await completedDiagnosis(b, submission.id);
+    const findingIndex = skillDiagnosis.findings.findIndex(finding => finding.code.endsWith(':plan.req_omission'));
     assert.ok(findingIndex >= 0);
     assert.deepEqual(skillDiagnosis.findings[findingIndex].skill, { name, version: 2, digest: baseVersion.skill.digest });
     const direct = { diagnosisId: skillDiagnosis.id, skill: baseVersion.skill,
       selection: { findings: [findingIndex], constraints: 'Keep the order status format.' } };
     const wrongAsset = await call(a, '/' + name + '/versions/' + applied[0].version.version);
     await optimize(a, '/candidates', 'POST', { ...direct, skill: wrongAsset.skill }, 409, 'wrong-diagnosis-base');
-    await optimize(b, '/candidates', 'POST', { ...direct, selection: { findings: [0] } }, 409, 'unsupported-diagnosis-finding');
+    await optimize(b, '/candidates', 'POST', { ...direct, selection: { findings: [skillDiagnosis.findings.length] } }, 409, 'unsupported-diagnosis-finding');
     const workbenchPath = '/skill-workbench/sessions';
     const requestsBeforeImport = providerRequests.length;
     const imported = await Promise.all([a, b].map(origin => optimize(origin, workbenchPath, 'POST', direct, 201)));

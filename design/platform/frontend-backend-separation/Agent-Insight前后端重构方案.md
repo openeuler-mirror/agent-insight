@@ -241,8 +241,9 @@ agent-insight/
 │           │   ├── ports.ts                       # 消息与设备传输契约
 │           │   └── {evaluation-execution,benchmark-execution}.ts
 │           ├── agent-runtime/               # 平台内置 Agent 运行时
-│           │   ├── {index,interactive-service,background-task-service}.ts
-│           │   ├── application/
+│           │   ├── interfaces/              # agent-runtime、interactive-service、background-task-service
+│           │   │   └── internal/             # runtime-provider、interactive-provider
+│           │   ├── application/             # 任务生命周期、并发、工作区和交互编排
 │           │   └── adapters/opencode/        # OpenCode 运行时适配
 │           ├── fault-injection/             # 故障目录、试验与结果
 │           ├── model-config/                 # 模型配置、凭据和连接校验
@@ -420,7 +421,7 @@ sequenceDiagram
 | E3 优化 | `OptimizationService`：生成候选、发起复测。 | 候选生成由优化模块内部实现；复测调用 E1。 |
 | E4 设备命令 | `DeviceCommandService`：登记待发命令、查询收件或处理状态。 | 平台实现命令服务；`DeviceTransport` 约定领取、确认、上报，设备处理函数实现 `MessageHandler.handle()`。 |
 | E5 项目与鉴权 | `AccessService`：识别调用者、检查操作权限、列出项目成员。 | `CredentialVerifier.authenticate()` 由平台的认证适配实现。 |
-| foundation 共享能力 | `AgentRuntime.run()` 供诊断、评测、优化运行平台内置 Agent；其他模块通过对应的存储接口读写业务记录、Trace、文件和缓存。 | 运行时提供方实现 `AgentRuntimeProvider`；存储实现分别遵守对应的读写约定。 |
+| foundation 共享能力 | `AgentRuntime.run()` 供诊断、评测、优化运行平台内置 Agent；其他模块通过对应的存储接口读写业务记录、Trace、文件和缓存。 | 运行时适配器实现内部 `RuntimeProvider`；存储实现分别遵守对应的读写约定。 |
 
 命名按[模块接口与评审规则](../../../docs/zh/how-to/platform/refactor-module-boundaries.md)检查。接口用大驼峰角色名（如 `TransactionalStore`），方法用小驼峰动作名（如 `importTrace`），文件用连字符分词。
 
@@ -449,10 +450,13 @@ SDK 草案中的四个方法名建议改得更明确：`report()` → `getReport
 
 | 谁负责 | 约定 |
 | --- | --- |
-| 诊断、评测、优化 | 注入 `AgentRuntime`。传系统 Agent 标识、指令、可选证据与超时；调用模块处理返回的文本和已保存的文件。 |
-| 运行时实现 | 实现 `AgentRuntimeProvider` 的 key、version 和 run。响应取消与超时，释放资源；输出可关联 Trace。 |
-| 平台宿主 | 隔离项目、调用者、工作区和凭据；composition 按配置装配。缺失实现或重复注册时启动报错。 |
-| 首期与后续 | OpenCode 复用 `engine/general-agent/runner.ts` 和进程管理。取消信号由调用方传入。先接诊断、优化自验证，再迁移直接访问 OpenCode 的评估器。Pi 是扩展示例；流式与多轮调用迁移前单独核对。 |
+| 评测、诊断、优化 | 使用 [公开运行时契约](../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime.ts)。普通任务和工具会话调用 `run()`，文件任务调用 `runWorkspace()`。用 `capabilities()` 查询工作区支持、工具协议和超时上限。只需要任务执行的调用方依赖 `AgentTaskRuntime`。 |
+| 运行时公共实现 | [application/agent-runtime.ts](../../../packages/core/foundation/agent-runtime/application/agent-runtime.ts) 实现 `AgentRuntime`。校验能力、申请并发名额、设置截止时间、解析模型、准备隔离工作区，按调用结果回收适配器资源、工作区和名额。 |
+| 具体运行时 | 实现 [内部运行时契约](../../../packages/core/foundation/agent-runtime/interfaces/internal/runtime-provider.ts) 的 `initialize`、`execute`、`cancel`、`dispose`。初始化成功的每个任务独占一个实例。适配器转换模型配置、限制工具和文件访问、管理子进程并解析输出。取消时停止执行，子进程退出后才能结束调用。初始化失败时适配器负责回收自己已分配的资源。 |
+| 启动装配 | API 进程创建一个并发控制器，传给该进程的所有平台运行时。普通任务可使用固定模型或任务所属账号的激活模型。已绑定模型的诊断使用保存的配置和版本，在取得名额后才创建本机转发会话，结束后关闭会话。 |
+| 独立交互 | 需要向用户提问或申请权限的远程会话使用 `InteractiveAgentService` 和内部 `InteractiveProvider`。交互记录使用 `DialogRecords`。设备执行继续使用设备协议。 |
+
+当前平台运行时适配器为 OpenCode。新增实现时在启动处注入符合内部契约的适配器，并用相同的生命周期测试检查并发、超时、取消和清理。业务代码不解析特定 CLI 的参数和输出。
 
 ### 4.2 各类扩展在哪里实现和登记
 

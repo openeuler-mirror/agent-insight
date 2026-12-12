@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/agent-runtime';
+import type { AgentTaskRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 import type { ArtifactDiagnosisBundle } from '../../../../packages/core/diagnosis/interfaces/artifact-diagnosis';
 import type { DiagnosisOptions, DiagnosisPlugin, DiagnosisPluginDescriptor, DiagnosisPluginResult } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
 import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
@@ -24,7 +24,7 @@ function validate(value: Readonly<Record<string, unknown>>, bundle: ArtifactDiag
   }
   return JSON.parse(JSON.stringify(value)) as Report;
 }
-export function createArtifactDiagnosisPlugin({ runtime }: { runtime: AgentRuntimeProvider }): DiagnosisPlugin {
+export function createArtifactDiagnosisPlugin({ runtime }: { runtime: AgentTaskRuntime }): DiagnosisPlugin {
   const skill = loadDiagnosisSkill('artifact-diagnosis');
   const descriptor: DiagnosisPluginDescriptor = { protocolVersion: 1, ref: { key: 'artifact-diagnosis', version: '1' },
     digest: createHash('sha256').update(skill.content).update(readFileSync(__filename)).digest('hex'),

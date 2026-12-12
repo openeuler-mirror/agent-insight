@@ -210,7 +210,7 @@ export function createEvaluationJobs({ records, datasets, configs, evaluators, r
       for (const item of input.cases) {
         worker.signal?.throwIfAborted();
         try {
-          const scored = await evaluateExperimentCase(worker, record.id, item, scorers, runtime, undefined, readTrajectory);
+          const scored = await evaluateExperimentCase(worker, record.id, item, scorers, runtime, undefined, readTrajectory, record.ownerId);
           for (const result of scored) {
             if (result.status === 'scored') results.push({ caseId: result.caseId, evaluator: result.evaluator,
               score: result.score, minimum: result.minimum, maximum: result.maximum, ...(result.evidence && { evidence: result.evidence }) });

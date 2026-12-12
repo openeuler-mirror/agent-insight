@@ -92,6 +92,7 @@ fi
 
 cd -- "$repo"
 npm ci --replace-registry-host=always --no-audit --no-fund
+node_modules/.bin/opencode --version
 npm --prefix apps/web ci --replace-registry-host=always --no-audit --no-fund
 if [[ ! -f "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY/manifest.json" ]]; then
   if ! python3 -c 'import tomllib, pip' >/dev/null 2>&1; then

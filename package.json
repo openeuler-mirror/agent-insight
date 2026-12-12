@@ -9,10 +9,12 @@
     "observation:start": "tsx apps/server/src/bootstrap/http.ts"
   },
   "dependencies": {
+    "@opencode/cli": "2.0.32",
     "mariadb": "3.5.2",
     "pdfjs-dist": "5.4.624",
     "pg": "8.22.0",
     "protobufjs": "8.8.1",
+    "tsx": "4.22.4",
     "ws": "8.21.1",
     "yaml": "2.9.1",
     "zod": "3.25.76"
@@ -21,7 +23,6 @@
     "@types/node": "20.19.43",
     "@types/pg": "8.20.0",
     "@types/ws": "8.18.1",
-    "tsx": "4.22.4",
     "typescript": "5.9.3"
   }
 }

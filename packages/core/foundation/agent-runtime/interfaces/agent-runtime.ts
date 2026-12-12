@@ -1,5 +1,5 @@
-import type { CallContext } from '../common/context/call-context';
-import type { ArtifactRef } from '../common/shared-interfaces/artifact-ref';
+import type { CallContext } from '../../common/context/call-context';
+import type { ArtifactRef } from '../../common/shared-interfaces/artifact-ref';
 
 export interface AgentRuntimeTool {
   readonly name: string;
@@ -23,7 +23,6 @@ export interface AgentRuntimeInput {
   /** False only when the caller performs its own authoritative post-run validation. */
   readonly requireToolCompletion?: boolean;
   readonly onEvent?: (event: { readonly kind: 'tool'; readonly name: string; readonly code?: string; readonly status: 'completed' | 'rejected' }) => void | Promise<void>;
-
 }
 
 export interface AgentRuntimeOutput {
@@ -33,15 +32,35 @@ export interface AgentRuntimeOutput {
   readonly sessionId?: string;
 }
 
-export interface AgentRuntime {
-  run(context: CallContext, input: AgentRuntimeInput): Promise<AgentRuntimeOutput>;
+export interface WorkspaceInput {
+  timeoutMs?: number;
+  prompt: string;
+  files: Readonly<Record<string, string>>;
+  writable: readonly string[];
+  onTool(event: { kind: 'tool'; tool: string; path?: string; status: 'completed' | 'error' }): Promise<void>;
 }
 
-export interface AgentRuntimeProvider extends AgentRuntime {
+export interface WorkspaceOutput {
+  readonly text: string;
+  readonly files: Record<string, string>;
+}
+
+export interface RuntimeCapabilities {
+  readonly workspace: boolean;
+  readonly toolProtocol?: 'native' | 'json';
+  readonly maximumTimeoutMs: number;
+  readonly maximumToolTimeoutMs?: number;
+}
+
+export interface AgentRuntime {
   readonly key: string;
   readonly version: string;
-  /** Opaque fingerprint of the configured provider snapshot; never contains credentials. */
+  /** Opaque fingerprint of a fixed model snapshot. */
   readonly modelBinding?: string;
-  readonly toolProtocol?: 'native' | 'json';
-  readonly maximumTimeoutMs?: number;
+  bindRuntimeModel?(context: CallContext): Promise<string | undefined>;
+  capabilities(): RuntimeCapabilities;
+  run(context: CallContext, input: AgentRuntimeInput): Promise<AgentRuntimeOutput>;
+  runWorkspace(context: CallContext, input: WorkspaceInput): Promise<WorkspaceOutput>;
 }
+
+export type AgentTaskRuntime = Omit<AgentRuntime, 'runWorkspace'>;

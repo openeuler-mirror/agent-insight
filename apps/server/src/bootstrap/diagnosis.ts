@@ -1,9 +1,8 @@
-import { createRegisteredDiagnosisRuntime } from './registered-diagnosis-opencode';
 import type { RegisteredModels } from '../../../../packages/core/diagnosis/interfaces/internal/registered-models';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
-import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/agent-runtime';
+import type { AgentTaskRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
 import type { Logger } from '../../../../packages/core/foundation/common/logging/logger';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
@@ -18,7 +17,7 @@ import { createDiagnosisPluginRegistry } from '../../../../extensions/diagnosis/
 
 const load = createRequire(__filename);
 const defaultPath = resolve(__dirname, '../../../../extensions/diagnosis/analyzers/registry.json');
-interface Dependencies { runtime: AgentRuntimeProvider; logger: Logger; instanceId: string }
+interface Dependencies { runtime: AgentTaskRuntime; logger: Logger; instanceId: string }
 interface PluginDependencies extends Dependencies {
   identify: ObservationExecutionProjection['identify'];
   resolveSkills?: (context: WorkspaceContext, spans: readonly ObservationSpan[]) => Promise<DiagnosisSkillBaseline[]>;
@@ -35,7 +34,7 @@ function readRegistry(path: string): RegistrySnapshot {
   return { path, entries: entries as Registration[] };
 }
 
-function loadPlugins(options: PluginDependencies, registry: RegistrySnapshot, registeredRuntime?: AgentRuntimeProvider): DiagnosisPluginRegistry {
+function loadPlugins(options: PluginDependencies, registry: RegistrySnapshot, registeredRuntime?: AgentTaskRuntime): DiagnosisPluginRegistry {
   return createDiagnosisPluginRegistry(registry.entries.map(entry => {
     const factory = load(resolve(dirname(registry.path), entry.entry))[entry.factory] as ((input: PluginDependencies) => DiagnosisPlugin) | undefined;
     if (typeof factory !== 'function') throw new Error('The diagnosis plugin factory is unavailable.');
@@ -67,24 +66,27 @@ export function selectDefaultDiagnosisAnalyzer(registry: DiagnosisPluginRegistry
 
 /** Select concrete host implementations; diagnosis execution rules remain in E2. */
 export function composeDiagnosis(options: Omit<Parameters<typeof createDiagnosisServices>[0], 'model' | 'plugins' | 'defaultAnalyzer'> & {
-  runtime?: AgentRuntimeProvider;
+  runtime?: AgentTaskRuntime;
   models?: RegisteredModels;
-  openCodeBinary?: string;
+  registeredRuntime?: AgentTaskRuntime;
   registryPath?: string;
   defaultAnalyzerKey?: string;
 }) {
+  if (Boolean(options.models) !== Boolean(options.registeredRuntime)) {
+    throw new Error('Registered diagnosis models and runtime must be configured together.');
+  }
   const { logger, instanceId } = options;
   const registry = readRegistry(options.registryPath ?? defaultPath);
   const model = createDiagnosisModel(options);
-  const runtime: AgentRuntimeProvider = options.runtime ?? {key:'unavailable',version:'1',toolProtocol:'native',
-    async run(){throw diagnosisError('DIAGNOSIS_MODEL_REQUIRED','unavailable','Configure the platform OpenCode runtime before starting diagnosis.');}};
+  const runtime: AgentTaskRuntime = options.runtime ?? {key:'unavailable',version:'1',capabilities: () => ({ workspace: false, toolProtocol: 'native', maximumTimeoutMs: 3600000 }),
+    async run(){throw diagnosisError('DIAGNOSIS_MODEL_REQUIRED','unavailable','Configure the platform Agent runtime before starting diagnosis.');}};
   const analyzerOptions = { runtime, logger, instanceId };
   const plugins = loadPlugins({
     ...analyzerOptions,
     identify: options.projection.identify,
     resolveSkills: async (context, spans) => (await Promise.all(collectDiagnosisSkills(spans)
       .map(skill => resolveDiagnosisSkill(context, skill, options.readSkillDigest)))).filter(skill => skill !== undefined),
-  }, registry, options.models && createRegisteredDiagnosisRuntime(options.models, logger, instanceId, options.openCodeBinary));
+  }, registry, options.registeredRuntime);
   const defaultAnalyzer = selectDefaultDiagnosisAnalyzer(plugins, options.defaultAnalyzerKey ?? registry.entries.find(entry => entry.default)?.key);
   return createDiagnosisServices({ ...options, model, plugins, defaultAnalyzer });
 }

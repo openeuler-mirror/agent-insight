@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ApplicationError } from '../../../common/errors/runtime';
-import type { InteractionReply, RuntimePrompt } from '../../interactive-service';
-import type { ProviderDialog } from '../dialog-records';
+import type { InteractionReply, RuntimePrompt } from '../../interfaces/interactive-service';
+import type { InteractiveProvider, ProviderDialog } from '../../interfaces/internal/interactive-provider';
 
 type Row = Record<string, unknown>;
 const object = (value: unknown): Row | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Row : undefined;
@@ -10,7 +10,7 @@ const upstream = () => new ApplicationError({ code: 'RUNTIME_INTERACTIVE_PROVIDE
   safeMessage: 'The configured interactive OpenCode provider failed.', retryable: false });
 const string = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 
-export function createOpenCodeInteractiveProvider(input: { origin: string; username?: string; password: string }, transport = fetch) {
+export function createOpenCodeInteractiveProvider(input: { origin: string; username?: string; password: string }, transport = fetch): InteractiveProvider {
   const url = new URL(input.origin);
   if (url.protocol !== 'https:' && (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname)) ||
       url.pathname !== '/' || url.username || url.password || url.search || url.hash || input.password.length < 24 ||
@@ -102,7 +102,7 @@ export function createOpenCodeInteractiveProvider(input: { origin: string; usern
   }
 
   return {
-    id,
+    key: 'opencode', id,
     async run(prompt: string, signal: AbortSignal, onDialog: (session: string, event: RuntimePrompt) => Promise<void>) {
       const opened = object(await json(await request('/session', { title: 'Agent Insight isolated interaction',
         permission: [{ permission: '*', pattern: '*', action: 'deny' }, { permission: 'question', pattern: '*', action: 'allow' },
@@ -157,5 +157,3 @@ export function createOpenCodeInteractiveProvider(input: { origin: string; usern
     },
   };
 }
-
-export type OpenCodeInteractiveProvider = ReturnType<typeof createOpenCodeInteractiveProvider>;
