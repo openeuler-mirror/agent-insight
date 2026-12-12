@@ -63,12 +63,12 @@ async function startJudge(cleanups, heldInput, retryInput) {
       assert.equal(req.url, '/v1/chat/completions');
       assert.equal(input.model, 'ordinary-watch-judge');
       const prompt = input.messages.at(-1).content;
-      const evidence = JSON.parse(prompt.split('\n').at(-1));
+      const evidence = { caseInput: prompt.match(/## 用户输入\n([^\n]*)/u)?.[1], output: prompt.match(/## 实际输出\n([^\n]*)/u)?.[1] };
       requests.push(evidence);
       res.once('close', () => closedRequests.add(evidence.caseInput));
       if (evidence.caseInput === heldInput) await held;
       const failed = evidence.caseInput === retryInput && requests.filter(item => item.caseInput === retryInput).length === 1;
-      const content = failed ? { invalid: true } : { resultEvaluationScore: 0.86, reasonText: 'Checked the archived output.' };
+      const content = failed ? { invalid: true } : { reason: 'Checked the archived output.', key_point_findings: [{ content: 'Order status', score: 0.86 }] };
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: {
         content: JSON.stringify(content),
@@ -145,7 +145,6 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
       OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '2000', OBS_LOG_DIRECTORY: '',
       PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ORIGIN: accountOrigin,
       PLATFORM_LOCAL_ACCOUNT_ADMIN: administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
-      PLATFORM_MODEL_ALLOWED_ORIGINS: judge.origin,
     };
     execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], {
       cwd: root, env, timeout: 30_000,

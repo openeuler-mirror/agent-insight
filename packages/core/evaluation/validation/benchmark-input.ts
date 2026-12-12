@@ -1,4 +1,5 @@
 import type { BenchmarkAgentOptions, BenchmarkDraft, BenchmarkPreparation, BenchmarkSelection, PreparationReference, SkillBenchmarkGeneration } from '../interfaces/benchmark-service';
+import type { ReliabilitySelection } from '../interfaces/harbor-benchmark';
 import type { DatasetValue } from '../interfaces/dataset-service';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
@@ -56,21 +57,46 @@ function agentOptions(raw: unknown): BenchmarkAgentOptions | undefined {
   };
 }
 
+function reliability(raw: unknown): ReliabilitySelection | undefined {
+  if (raw === undefined) return;
+  const value = benchmarkObject(raw, 'reliability');
+  if (Object.keys(value).some(key => key !== 'classes' && key !== 'conditions')) {
+    throw benchmarkError('RELIABILITY_CLASS_INVALID', 'invalid-input', 'Reliability selection only accepts classes and conditions.');
+  }
+  if (!Array.isArray(value.classes)) {
+    throw benchmarkError('RELIABILITY_CLASS_INVALID', 'invalid-input', 'Select at least one valid reliability perturbation class.');
+  }
+  const classes = value.classes.map(item => benchmarkString(item, 'reliability.classes'));
+  let conditions: string[] | undefined;
+  if (value.conditions !== undefined) {
+    if (!Array.isArray(value.conditions)) {
+      throw benchmarkError('RELIABILITY_CONDITION_INVALID', 'invalid-input', 'Select valid reliability perturbation conditions.');
+    }
+    conditions = value.conditions.map(item => benchmarkString(item, 'reliability.conditions'));
+  }
+  return { classes, ...(conditions !== undefined && { conditions }) };
+}
+
 function selection(input: Record<string, unknown>, preparation: boolean): BenchmarkSelection {
   if (!Array.isArray(input.caseIds) || input.caseIds.length < 1 || input.caseIds.length > (preparation ? 500 : 10000)) {
     throw invalid('caseIds');
   }
   const caseIds = input.caseIds.map(id => benchmarkString(id, 'caseIds'));
   if (new Set(caseIds).size !== caseIds.length) throw invalid('caseIds');
+  const reliabilitySelection = reliability(input.reliability);
+  const allowsTaskTimeout = !reliabilitySelection && (preparation ? input.mode === 'generate' : input.adapterKey === 'harbor');
   return {
     caseIds,
     clientId: benchmarkString(input.clientId, 'clientId'),
     platform: matches(input.platform, 'platform', /^[a-z][a-z0-9-]{0,63}$/),
     agent: benchmarkString(input.agent, 'agent'),
     model: benchmarkString(preparation ? input.model ?? '' : input.model, 'model', 256, true),
-    timeoutSeconds: benchmarkInteger(input.timeoutSeconds, 'timeoutSeconds', 30, 3600),
+    ...(input.timeoutSeconds === undefined && allowsTaskTimeout ? {} : {
+      timeoutSeconds: benchmarkInteger(input.timeoutSeconds, 'timeoutSeconds', 30, allowsTaskTimeout ? 86_400 : 3600),
+    }),
     concurrency: benchmarkInteger(input.concurrency, 'concurrency', 1, 1024),
     agentOptions: agentOptions(input.agentOptions),
+    ...(reliabilitySelection !== undefined && { reliability: reliabilitySelection }),
   };
 }
 

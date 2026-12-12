@@ -5,6 +5,9 @@ import type { ArtifactUploadMetadata, ArtifactUploadReceipt, ArtifactUploadTarge
 import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
 import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
 import type { CaseResult, ExperimentBaselinePoint, ExperimentListSummary, ExperimentState } from './experiment-service';
+import type {
+  FrozenReliabilityConfig, ReliabilityCatalog, ReliabilityEvidence, ReliabilitySelection, ReliabilitySummary,
+} from './harbor-benchmark';
 import type { ExperimentManagedResult } from './experiment-feedback-service';
 
 export interface BenchmarkDefinition {
@@ -13,6 +16,8 @@ export interface BenchmarkDefinition {
   displayName: string;
   status: string;
   supportsAdditionalEvaluators?: boolean;
+  uniformAgentTimeoutSeconds?: number;
+  mixedAgentTimeouts?: boolean;
 }
 
 export interface BenchmarkDataset extends Omit<DatasetVersion, 'datasetKind' | 'cases'> {
@@ -34,10 +39,11 @@ export interface BenchmarkSelection {
   platform: string;
   agent: string;
   model: string;
-  timeoutSeconds: number;
+  timeoutSeconds?: number;
   concurrency: number;
   caseIds: string[];
   agentOptions?: BenchmarkAgentOptions;
+  reliability?: ReliabilitySelection | FrozenReliabilityConfig;
 }
 
 export interface PreparationReference {
@@ -159,12 +165,16 @@ export interface BenchmarkArtifactContent {
 
 export interface BenchmarkCaseResult {
   caseId: string;
+  datasetCaseId?: string;
   externalCaseId: string | null;
   instruction?: string;
   canRerun?: boolean;
+  canDelete?: boolean;
   canRetryEvaluation?: boolean;
+  reliability?: { condition: string; class: string | null; repeat: number; evidence: ReliabilityEvidence | null } | null;
   trialStarted?: boolean;
   scoringStartedAt?: number;
+  agentIssue?: 'tool_timeout' | 'interrupted';
   cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
   traceStatus?: import('../../foundation/device-protocol/benchmark-execution').HarborTraceFailure | 'awaiting_jiuwen' | 'queued';
@@ -188,6 +198,8 @@ export interface BenchmarkReportFilter {
   status?: BenchmarkCaseState;
   verdict?: BenchmarkVerdict;
   caseId?: string;
+  condition?: string;
+  class?: string;
 }
 
 export interface BenchmarkReport {
@@ -201,6 +213,7 @@ export interface BenchmarkReport {
     primary: { key: string; value: number | null; numerator: number; denominator: number } | null;
     averageScore: { value: number | null; count: number };
   };
+  reliability?: ReliabilitySummary | null;
   cases: BenchmarkCaseResult[];
   pagination: { page: number; pageSize: number; total: number };
 }
@@ -238,12 +251,14 @@ export interface BenchmarkService {
   copy(context: WorkspaceContext, id: string, environment: PreparationReference | undefined, key: string): Promise<{ id: string; runId: string }>;
   report(context: WorkspaceContext, id: string, filter: BenchmarkReportFilter): Promise<BenchmarkReport>;
   artifact(context: WorkspaceContext, id: string, evaluationId?: string): Promise<BenchmarkArtifactContent>;
+  reliabilityCatalog?(context: WorkspaceContext): Promise<ReliabilityCatalog>;
   faultModes(context: WorkspaceContext, platform?: string): Promise<{ registryVersion: string; items: BenchmarkFaultMode[] }>;
   generateSkillSamples(context: WorkspaceContext, name: string, input: SkillBenchmarkGeneration): Promise<SkillBenchmarkSamples>;
 }
 
 export interface BenchmarkDeviceSocket {
   register(context: WorkspaceContext, clientId: string, harbor?: boolean, preparation?: boolean): Promise<void>;
+  unregister(context: WorkspaceContext, clientId: string): Promise<void>;
   refresh(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
   readyClients(context: WorkspaceContext, clientIds: readonly string[], harbor?: boolean, preparation?: boolean, parallel?: boolean): Promise<readonly string[]>;
   claim(context: WorkspaceContext, clientId: string, harbor?: boolean, canPrepare?: boolean, lane?: DeviceCommandLane): Promise<BenchmarkDeviceCommand | null>;
@@ -372,6 +387,8 @@ export interface BenchmarkEvaluationDispatch {
 }
 
 export interface BenchmarkManifest {
+  uniformAgentTimeoutSeconds?: number | null;
+  mixedAgentTimeouts?: boolean;
   id: string;
   name: string;
   revision: string;

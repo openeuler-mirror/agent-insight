@@ -1,12 +1,14 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type { EvaluatorRef } from './evaluation-service';
-import type { CaseResult, ExperimentState, FrozenExperimentPlan } from './experiment-service';
+import type { CaseResult, OrdinaryCaseExecution, ExperimentState, FrozenExperimentPlan } from './experiment-service';
 
 export interface ExperimentRetryState {
   readonly id: string;
   readonly state: 'queued' | 'running' | 'completed' | 'failed';
+  readonly evaluators?: readonly EvaluatorRef[];
   readonly error?: ApiError;
+  readonly progress?: OrdinaryCaseExecution;
 }
 
 export interface ExperimentRetryTarget {
@@ -38,9 +40,11 @@ export interface ClaimedExperimentRetry extends ExperimentRetrySelection {
   readonly ownerId: string;
   readonly lease: string;
   readonly plan: FrozenExperimentPlan;
+  readonly previousResults?: readonly CaseResult[];
+  readonly progress?: OrdinaryCaseExecution;
 }
 
-export type ExperimentRetryOutcome = { readonly results: readonly CaseResult[] } | { readonly error: ApiError };
+export type ExperimentRetryOutcome = { readonly results: readonly CaseResult[]; readonly progress?: OrdinaryCaseExecution } | { readonly error: ApiError };
 
 export interface ExperimentRetryRecords {
   enqueue(context: WorkspaceContext, experimentId: string, target: ExperimentRetryTarget, key: string,
@@ -48,5 +52,6 @@ export interface ExperimentRetryRecords {
   recent: ExperimentRetryService['recent'];
   claim(context: WorkspaceContext, runtimeKeys: readonly string[], leaseMs: number): Promise<ClaimedExperimentRetry | undefined>;
   renew(context: WorkspaceContext, retry: ClaimedExperimentRetry, leaseMs: number): Promise<boolean>;
+  recordCaseProgress(context: WorkspaceContext, retry: ClaimedExperimentRetry, progress: OrdinaryCaseExecution): Promise<void>;
   finish(context: WorkspaceContext, retry: ClaimedExperimentRetry, outcome: ExperimentRetryOutcome): Promise<void>;
 }

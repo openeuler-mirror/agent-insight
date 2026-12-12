@@ -28,12 +28,13 @@ import { createExperimentManagementApi, type ExperimentCaseRow, type ExperimentM
 import { isNativeWorkbenchExperiment, type WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
-import { comparisonPairVerdict, comparisonScores } from '@/lib/experiment-automatic';
-import { averageExperimentScore as average, effectiveExperimentScore, experimentScoreValues } from '@/lib/experiment-score';
+import { comparisonPairVerdict, comparisonScores, skillComparisonScores } from '@/lib/experiment-automatic';
+import { averageExperimentScore as average, effectiveExperimentScore, experimentScoreValues, isTrajectoryExperimentScore } from '@/lib/experiment-score';
 import { canAppendExperimentCases } from '@/lib/experiment-append-cases';
 import { AddExperimentCasesDialog } from './AddExperimentCasesDialog';
 import { InsightReadState, useInsightRead } from './InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
+import { OrdinaryCaseProgress } from './OrdinaryCaseProgress';
 import { ExecutionFailureNotice } from './ExperimentCaseDetail';
 import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText, truncate } from './ExperimentReportPresentation';
 
@@ -60,10 +61,7 @@ function ComparisonDrawerSide({ projectId, id, casePage, descriptors, published,
   const state = useInsightRead(read, Boolean(caseId));
   const row = state?.data?.row;
   const results = state?.data?.results ?? [];
-  const categoryRows = (trajectory: boolean) => results.filter(result => {
-    const descriptor = descriptors.find(item => item.key === result.evaluator.key && item.version === result.evaluator.version);
-    return descriptor?.required.includes('trajectory') === trajectory;
-  });
+  const categoryRows = (trajectory: boolean) => results.filter(result => isTrajectoryExperimentScore(result, descriptors) === trajectory);
   const scores = [
     { key: 'overall', label: t('evaluation.experimentAnalytics.overallScore'), value: average(results) },
     { key: 'result', label: t('evaluation.customEvaluatorWorkspace.resultEvaluation'), value: average(categoryRows(false)) },
@@ -180,8 +178,7 @@ function ComparisonReport({ modelA, modelB, pairs, results, ...context }: Compar
   const scoreColumns = ['overallScore', 'resultScore', 'trajectoryScore'] as const;
   function comparisonCell(caseId: string | undefined, traceId: string | undefined) {
     const rows = caseId ? results.filter(result => result.caseId === caseId) : [];
-    const trajectory = (row: ExperimentResult) => context.descriptors.some(descriptor => descriptor.key === row.evaluator.key &&
-      descriptor.version === row.evaluator.version && descriptor.required.includes('trajectory'));
+    const trajectory = (row: ExperimentResult) => isTrajectoryExperimentScore(row, context.descriptors);
     return <>
       <td style={cell}>
         <p className="mb-1 font-semibold">{scoreText(caseId ? metrics.byCase.get(caseId) : undefined, localeTag)}</p>
@@ -329,8 +326,8 @@ function CaseActions({ projectId, experimentId, row, casePage, retryable, onChan
   </>;
 }
 
-function OrdinaryCaseProgress({ row, results, evaluatorCount, agentRuns }: {
-  row: ExperimentCaseRow; results: readonly ExperimentResult[]; evaluatorCount: number; agentRuns: boolean;
+function WorkbenchCaseProgress({ row, results, evaluatorCount, agentRuns, groupLabel }: {
+  row: ExperimentCaseRow; results: readonly ExperimentResult[]; evaluatorCount: number; agentRuns: boolean; groupLabel?: string;
 }) {
   const { t } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -342,7 +339,8 @@ function OrdinaryCaseProgress({ row, results, evaluatorCount, agentRuns }: {
   const scored = experimentScoreValues(results).length;
   const Icon = state === 'completed' ? Check : state === 'failed' ? CircleAlert : state === 'running' ? LoaderCircle : state === 'cancelled' ? Minus : Circle;
   const status = t('evaluation.experimentWorkspace.' + (state === 'cancelled' ? 'canceled' : state));
-  const task = truncate(row.input || row.id, 80);
+  const input = truncate(row.input || row.id, 80);
+  const task = groupLabel ? groupLabel + ' · ' + input : input;
 
   return <>
     <button type="button" aria-haspopup="dialog" aria-label={t('evaluation.harborReport.openProgress', { task })}
@@ -380,7 +378,53 @@ function OrdinaryCaseProgress({ row, results, evaluatorCount, agentRuns }: {
   </>;
 }
 
-function SkillComparisonCases({ cases, results }: { cases: readonly ExperimentCaseRow[]; results: readonly ExperimentResult[] }) {
+function SkillComparisonOverall({ comparison, results, finished }: {
+  comparison: NonNullable<ExperimentReport['skillComparison']>;
+  results: readonly ExperimentResult[];
+  finished: boolean;
+}) {
+  const { t, localeTag } = useI18n();
+  const { caseCount, executionCount, comparableCaseCount, scores } = skillComparisonScores(comparison.casePairs, results);
+  const counts = [
+    { label: t('evaluation.experimentAnalytics.skillComparisonCases'), value: caseCount },
+    { label: t('evaluation.experimentAnalytics.skillComparisonExecutions'), value: executionCount },
+    { label: t('evaluation.experimentAnalytics.skillComparisonComparableCases'), value: comparableCaseCount },
+  ];
+  const groups = [
+    { label: t('evaluation.grayscaleEvaluation.aControl'), version: comparison.versionA, score: scores.a, accent: 'border-t-primary text-primary' },
+    { label: t('evaluation.grayscaleEvaluation.bTreatment'), version: comparison.versionB, score: scores.b, accent: 'border-t-success text-success' },
+  ];
+
+  return <section className={box}>
+    <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">
+      {t('evaluation.experimentAnalytics.skillComparisonOverall')}
+    </h2>
+    <div className="space-y-3 p-4">
+      <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-foreground-secondary">
+        {counts.map(({ label, value }) => <div key={label} className="flex items-baseline gap-1.5">
+          <dt>{label}</dt>
+          <dd className="font-semibold tabular-nums text-foreground">{value.toLocaleString(localeTag)}</dd>
+        </div>)}
+      </dl>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {groups.map(({ label, version, score, accent }) => <article key={label}
+          className={`rounded-xl border border-t-2 border-border bg-card p-4 ${accent}`}>
+          <h3 className="text-sm font-semibold text-foreground">{label}
+            {' · '}{version === null ? t('skillWorkbench.workbenchExperiments.withoutSkill') : `v${version}`}
+          </h3>
+          <p className="mt-2 flex items-baseline gap-2">
+            <strong className="text-lg font-semibold tabular-nums">{scoreText(finished ? score : undefined, localeTag)}</strong>
+            <span className="text-xs text-foreground-muted">{t('evaluation.experimentAnalytics.overallScore')}</span>
+          </p>
+        </article>)}
+      </div>
+    </div>
+  </section>;
+}
+
+function SkillComparisonCases({ cases, results, evaluatorCount }: {
+  cases: readonly ExperimentCaseRow[]; results: readonly ExperimentResult[]; evaluatorCount: number;
+}) {
   const { t, localeTag } = useI18n();
   const groups = new Map<string, ExperimentCaseRow[]>();
   for (const row of cases) {
@@ -396,17 +440,22 @@ function SkillComparisonCases({ cases, results }: { cases: readonly ExperimentCa
       {[...groups].map(([id, group]) => <article key={id} className="space-y-2 p-4 text-sm">
         <h3 className="break-words font-medium">{group[0].input}</h3>
         <div className="grid gap-2 sm:grid-cols-2">
-          {group.map(row => <div key={row.id} className="min-w-0 space-y-1 rounded-md border border-border bg-background-secondary p-2.5">
-            <p className="font-medium">{t(row.comparisonSide === 'a' ? 'evaluation.grayscaleEvaluation.aControl' : 'evaluation.grayscaleEvaluation.bTreatment')}
-              {row.comparisonVersion !== undefined && ` · v${row.comparisonVersion}`}</p>
-            <p className="text-xs text-foreground-muted">{t('evaluation.experimentWorkspace.' + (row.state === 'cancelled' ? 'canceled' : row.state))}</p>
-            {row.actualOutput && <p className="whitespace-pre-wrap break-words">{row.actualOutput}</p>}
-            {row.traceId && <Link className="inline-block text-xs text-primary hover:underline"
-              href={'/trace/' + encodeURIComponent(row.traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
-            {results.filter(score => score.caseId === row.id).map(score => <p key={score.evaluator.key + '@' + score.evaluator.version} className="break-words text-xs">
-              {score.evaluator.key} · {score.status === 'scored' ? `${scoreText(effectiveExperimentScore(score), localeTag)} / 100` : score.reason}
-            </p>)}
-          </div>)}
+          {group.map(row => {
+            const label = t(row.comparisonSide === 'a' ? 'evaluation.grayscaleEvaluation.aControl' : 'evaluation.grayscaleEvaluation.bTreatment');
+            const version = row.comparisonVersion === undefined
+              ? t('skillWorkbench.workbenchExperiments.withoutSkill') : `v${row.comparisonVersion}`;
+            const caseResults = results.filter(score => score.caseId === row.id);
+            return <div key={row.id} className="min-w-0 space-y-1 rounded-md border border-border bg-background-secondary p-2.5">
+              <p className="font-medium">{label} · {version}</p>
+              <WorkbenchCaseProgress row={row} results={caseResults} evaluatorCount={evaluatorCount} agentRuns groupLabel={label} />
+              {row.actualOutput && <p className="whitespace-pre-wrap break-words">{row.actualOutput}</p>}
+              {row.traceId && <Link className="inline-block text-xs text-primary hover:underline"
+                href={'/trace/' + encodeURIComponent(row.traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
+              {caseResults.map(score => <p key={score.evaluator.key + '@' + score.evaluator.version} className="break-words text-xs">
+                {score.evaluator.key} · {score.status === 'scored' ? `${scoreText(effectiveExperimentScore(score), localeTag)} / 100` : score.reason}
+              </p>)}
+            </div>;
+          })}
         </div>
       </article>)}
     </div>
@@ -424,11 +473,12 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
   const { experiment, job, results } = report;
   const comparison = experiment.plan.mode === 'score_only' ? experiment.plan.comparison : undefined;
   const nativeWorkbench = isNativeWorkbenchExperiment(experiment.id);
-  const skillComparison = workbench?.skillComparison;
+  const skillComparison = Boolean(report.skillComparison || workbench?.skillComparison);
   const workbenchTrigger = nativeWorkbench && workbench?.preset === 'trigger';
   const [descriptors, setDescriptors] = useState<EvaluatorDescriptor[]>([]);
   const appendEvaluators = report.experiment.plan.mode === 'score_only' ? report.experiment.plan.evaluators : [];
   const [data, setData] = useState<ExperimentManagement>();
+  const [caseRefresh, setCaseRefresh] = useState(0);
   const [error, setError] = useState('');
   const [append, setAppend] = useState(false);
   const [appendNotice, setAppendNotice] = useState('');
@@ -490,16 +540,19 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
           setPage(next.casePage);
           if (!embedded) replaceCasePageUrl({ cursors: [], page: next.casePage, limit, focus });
         }
-        if (next.cases.some(row => row.retry?.state === 'queued' || row.retry?.state === 'running')) {
+        if ((!nativeWorkbench && (job?.state === 'queued' || job?.state === 'running')) || next.cases.some(row => row.retry?.state === 'queued' || row.retry?.state === 'running')) {
           timer = setTimeout(() => void read(), 1000);
         }
       } catch (failure) {
-        if (!request.signal.aborted) setError(errorMessage(failure));
+        if (!request.signal.aborted) {
+          setError(errorMessage(failure));
+          timer = setTimeout(() => void read(), 3000);
+        }
       }
     }
     void read();
     return () => { request.abort(); clearTimeout(timer); };
-  }, [projectId, experiment.id, cursor, cursors, limit, page, focus, embedded, comparison, revision, job?.completedCases, job?.state]);
+  }, [projectId, experiment.id, cursor, cursors, limit, page, focus, embedded, comparison, nativeWorkbench, caseRefresh, revision, job?.completedCases, job?.state]);
 
   useEffect(() => {
     if (!data?.watchMode || job?.state === 'queued' || job?.state === 'running') return;
@@ -514,9 +567,8 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
   const lastPage = total === undefined ? undefined : Math.max(1, Math.ceil(total / limit));
   const hasNextPage = cursor || !data?.casePage ? Boolean(data?.nextCursor) : lastPage !== undefined && currentPage < lastPage;
   const state = job?.state ?? experiment.state;
-  const published = state === 'completed';
-  const isTrajectory = (row: ExperimentResult) => descriptors.find(item =>
-    item.key === row.evaluator.key && item.version === row.evaluator.version)?.required.includes('trajectory') ?? false;
+  const published = state === 'completed' || !nativeWorkbench && state === 'failed';
+  const isTrajectory = (row: ExperimentResult) => isTrajectoryExperimentScore(row, descriptors);
   const cases = data?.cases ?? [];
   const pairs = experiment.plan.mode === 'score_only' ? experiment.plan.comparisonPairs ?? [] : [];
   const comparisonReport = comparison && <ComparisonReport projectId={projectId} id={experiment.id} modelA={comparison.modelA} modelB={comparison.modelB}
@@ -566,8 +618,10 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
     </section>}
     {summary}
     {comparisonReport}
-    {skillComparison && data && <SkillComparisonCases cases={cases} results={data.results} />}
-    {!workbenchTrigger && <ExperimentOverallScore total={total} score={published ? average(results) : undefined} />}
+    {report.skillComparison && <SkillComparisonOverall comparison={report.skillComparison} results={results}
+      finished={state === 'completed' || state === 'failed' || state === 'cancelled'} />}
+    {!skillComparison && !workbenchTrigger && <ExperimentOverallScore total={total} score={published ? average(results) : undefined} />}
+    {skillComparison && data && <SkillComparisonCases cases={cases} results={data.results} evaluatorCount={experiment.plan.evaluators.length} />}
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
@@ -602,16 +656,22 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
             }}>
               <td style={{ ...cell, maxWidth: 280 }} title={row.input}>
                 {(comparison || skillComparison) && row.comparisonSide && <span className="mr-1.5 font-semibold text-primary">
-                  {t(row.comparisonSide === 'a' ? 'evaluation.experimentAutomatic.modelA' : 'evaluation.experimentAutomatic.modelB')}
-                  {skillComparison && row.comparisonVersion !== undefined && ` · v${row.comparisonVersion}`}
+                  {skillComparison
+                    ? t(row.comparisonSide === 'a' ? 'evaluation.grayscaleEvaluation.aControl' : 'evaluation.grayscaleEvaluation.bTreatment')
+                    : t(row.comparisonSide === 'a' ? 'evaluation.experimentAutomatic.modelA' : 'evaluation.experimentAutomatic.modelB')}
+                  {skillComparison && (' · ' + (row.comparisonVersion === undefined
+                    ? t('skillWorkbench.workbenchExperiments.withoutSkill') : `v${row.comparisonVersion}`))}
                 </span>}
                 {truncate(row.input || row.id, 80)}
               </td>
               <td style={{ ...cell, maxWidth: 220 }} title={row.expectedOutput}>{row.expectedOutput
                 ? truncate(row.expectedOutput, 60) : <span className="text-[11px] text-foreground-muted">{t('evaluation.experimentParity.referenceMissing')}</span>}</td>
-              <td style={{ ...cell, maxWidth: 240 }}><OrdinaryCaseProgress row={row} results={caseResults}
+              <td style={{ ...cell, maxWidth: 240 }}>{nativeWorkbench || experiment.plan.mode === 'benchmark' ? <WorkbenchCaseProgress row={row} results={caseResults}
                 evaluatorCount={experiment.plan.mode === 'benchmark' ? 1 : experiment.plan.evaluators.length}
-                agentRuns={experiment.plan.mode !== 'score_only'} /></td>
+                agentRuns={experiment.plan.mode !== 'score_only'} /> : <OrdinaryCaseProgress row={row} results={caseResults}
+                  descriptors={descriptors} evaluators={experiment.plan.evaluators} existing={experiment.plan.mode === 'score_only'}
+                  device={experiment.plan.mode === 'device_execute_then_score' || (experiment.plan.mode === 'execute_then_score' && experiment.plan.executionTarget === 'device')}
+                  refreshError={error} onRefresh={() => setCaseRefresh(value => value + 1)} />}</td>
               <td style={{ ...cell, maxWidth: 280, color: 'var(--foreground-secondary)' }} title={row.actualOutput}>
                 {row.actualOutput ? truncate(row.actualOutput, 80) : !row.traceId && '—'}
                 {row.traceId && (workbench || !row.actualOutput) &&

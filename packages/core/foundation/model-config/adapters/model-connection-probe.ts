@@ -25,19 +25,15 @@ function modelDeadline(timeoutMs: number, caller?: AbortSignal) {
   };
 }
 
-export function createModelConnectionProbe(allowedOrigins: readonly string[] = [], transport: typeof fetch = fetch) {
-  const allowed = new Set([...Object.values(builtInUrls).map(value => new URL(value).origin), ...allowedOrigins.map(value => {
-    const url = new URL(value);
-    if (url.origin !== value || !['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid PLATFORM_MODEL_ALLOWED_ORIGINS');
-    return url.origin;
-  })]);
+export function createModelConnectionProbe(transport: typeof fetch = fetch) {
   function target(config: ModelConnection) {
     const fallback = Object.hasOwn(builtInUrls, config.provider) ? builtInUrls[config.provider] : undefined;
     const base = config.baseUrl ?? fallback;
     if (!base || !URL.canParse(base)) throw modelConfigError('MODEL_CONFIGURATION_TARGET_REQUIRED', 'invalid-input', 'A model service URL is required.');
     const url = new URL(base);
-    if (!allowed.has(url.origin) || url.username || url.password || url.search || url.hash) {
-      throw modelConfigError('MODEL_CONNECTION_ORIGIN_DENIED', 'forbidden', 'This model service address is outside the configured origins.');
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw modelConfigError('MODEL_CONFIGURATION_INVALID', 'invalid-input',
+        'Enter an HTTP or HTTPS model service URL without credentials, query parameters or a fragment.');
     }
     const endpoint = config.protocol === 'anthropic' ? '/messages' : '/chat/completions';
     const prefix = url.pathname.replace(/\/+$/, '');
@@ -60,7 +56,8 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
       const response = await request(config, target(config), JSON.stringify({ model: config.model, ...payload }), deadline.signal);
       if (!response.ok || !response.body) {
         await response.body?.cancel();
-        throw modelConfigError('MODEL_UPSTREAM_HTTP_ERROR', 'upstream-failure', 'The model service returned HTTP ' + response.status + '.');
+        throw modelConfigError('MODEL_UPSTREAM_HTTP_ERROR', 'upstream-failure', 'The model service returned HTTP ' + response.status + '.',
+          response.status === 408 || response.status === 429 || response.status >= 500);
       }
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -136,14 +133,19 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
       try {
         const timeoutMs = options.timeoutMs ?? 120_000;
         const maxTokens = options.maxOutputTokens ?? 4_096;
+        const providerDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
+          options.maxOutputTokens === undefined;
         if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000 ||
             !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32_768)
           throw modelConfigError('MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
         const data = await invoke({ ...config, testTimeoutMs: timeoutMs },
-          { messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens,
+          { messages: [...(options.system && config.protocol !== 'anthropic' ? [{ role: 'system', content: options.system }] : []),
+              { role: 'user', content: prompt }], ...(!providerDefault && { max_tokens: maxTokens }),
+            ...(options.system && config.protocol === 'anthropic' && { system: options.system }),
             ...(options.json && config.protocol === 'openai-compatible' && { response_format: { type: 'json_object' } }) }, signal);
         if (data?.stop_reason === 'max_tokens' || data?.choices?.[0]?.finish_reason === 'length')
-          throw modelConfigError('MODEL_COMPLETION_TRUNCATED', 'upstream-failure', 'The model response reached the output token limit before completion.');
+          throw modelConfigError('MODEL_COMPLETION_TRUNCATED', 'upstream-failure',
+            'The model response reached the output token limit before completion.', options.useProviderDefaultOutputLimit === true);
         if (config.protocol === 'anthropic') {
           if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) throw new Error('Incomplete model content');
           const text = data.content.filter((item: { type?: string }) => item?.type === 'text')
@@ -158,7 +160,7 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
       } catch (error) {
         if (signal?.aborted || error instanceof ApplicationError) throw error;
         if (error instanceof DOMException && error.name === 'TimeoutError')
-          throw modelConfigError('MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.');
+          throw modelConfigError('MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.', true);
         throw modelConfigError('MODEL_COMPLETION_FAILED', 'upstream-failure', 'The configured model did not return a complete text response.');
       }
     },

@@ -6,6 +6,8 @@ import {
 import type { EvaluationPageQuery, EvaluationRequestService } from '../../../../packages/core/evaluation/interfaces/evaluation-requests-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
+const maxBackflowBodyBytes = 64 * 1024 ** 2;
+
 export async function readEvaluationRequest(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   const bytes = await readJsonPayload(req, maxBytes, {
     unsupportedMedia: () => requestError('EVALUATION_REQUEST_UNSUPPORTED_MEDIA', 'unsupported-media', '请提交未压缩的 JSON 数据。'),
@@ -47,7 +49,7 @@ export function createTraceBackflowController(service: Pick<EvaluationRequestSer
       json(res, 200, await service.prepareTraceDraft(context, parseTraceBackflowSource(await readEvaluationRequest(req, maxBytes))));
     } else {
       const key = evaluationOperationKey(req.headers['idempotency-key']);
-      json(res, 200, await service.saveBackflow(context, parseBackflow(await readEvaluationRequest(req, maxBytes)), key));
+      json(res, 200, await service.saveBackflow(context, parseBackflow(await readEvaluationRequest(req, maxBackflowBodyBytes)), key));
     }
     return true;
   };

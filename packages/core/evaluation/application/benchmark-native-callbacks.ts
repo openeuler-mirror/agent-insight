@@ -16,7 +16,7 @@ import type { DatasetValue } from '../interfaces/dataset-service';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase } from './benchmark';
 import type { NativeBenchmarkConfig } from '../interfaces/internal/benchmark-native';
-import { harborAdapterAgent, harborTaskSnapshot, harborTrialArtifactName } from '../interfaces/harbor-benchmark';
+import { harborAdapterAgent, harborTaskSnapshot, harborTrialArtifactName, type ReliabilityEvidence } from '../interfaces/harbor-benchmark';
 import { queueHarborAdditionalEvaluation, resumeHarborTraceEvaluation } from './harbor-additional-evaluation';
 import { harborExecutionExpires, type BenchmarkCaseLocator, type NativeBenchmarkCase, type SavedBenchmarkArtifact } from '../interfaces/internal/benchmark-native-records';
 import { runWithHarborLease } from './harbor-work-lease';
@@ -106,7 +106,12 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
   progressDevice(locator: BenchmarkCaseLocator, attempt: number, progress: BenchmarkCallbackProgress): Promise<DeviceSocketState>;
   completeDevice(locator: BenchmarkCaseLocator, attempt: number, input: BenchmarkExecutionCompletion): Promise<DeviceSocketState>;
   completeHarborCase(locator: BenchmarkCaseLocator, harborAnchorId: string, attempt: number, input: BenchmarkExecutionCompletion): Promise<void>;
-  completeEvaluation(context: BenchmarkCallbackContext & { verifiedEvidence?: ArtifactRef }, input: Parameters<BenchmarkCallbackService['completeEvaluation']>[1]):
+  completeEvaluation(context: BenchmarkCallbackContext & {
+    verifiedEvidence?: ArtifactRef;
+    reliabilityEvidence?: ReliabilityEvidence;
+    reliabilityEvidenceArchive?: ArtifactRef;
+    agentEvidenceArchive?: ArtifactRef;
+  }, input: Parameters<BenchmarkCallbackService['completeEvaluation']>[1]):
     ReturnType<BenchmarkCallbackService['completeEvaluation']>;
 } {
   const { records, artifacts } = config;
@@ -362,12 +367,24 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         if (context.dispatchTicket && row.dispatchTicket !== context.dispatchTicket) throw conflict();
         openCase(row, 'evaluation', at);
         const evidenceArtifacts = references(input.evidenceArtifactIds, row.evaluationArtifacts);
-        if ('verifiedEvidence' in context && context.verifiedEvidence) {
-          const ref = context.verifiedEvidence;
-          const descriptor = { artifactId: 'ba-' + locator.id + '-' + randomUUID(), name: 'verifier.zip',
-            mediaType: 'application/zip', sha256: ref.digest, sizeBytes: ref.sizeBytes, kind: 'verifier' };
+        const attachVerifiedArchive = (ref: ArtifactRef | undefined, name: string, kind: string) => {
+          if (!ref) return;
+          const descriptor = {
+            artifactId: 'ba-' + locator.id + '-' + randomUUID(),
+            name,
+            mediaType: 'application/zip',
+            sha256: ref.digest,
+            sizeBytes: ref.sizeBytes,
+            kind,
+          };
           row.evaluationArtifacts.push({ descriptor, ref });
           evidenceArtifacts.push(descriptor);
+        };
+        if ('verifiedEvidence' in context) attachVerifiedArchive(context.verifiedEvidence, 'verifier.zip', 'verifier');
+        if ('reliabilityEvidenceArchive' in context) attachVerifiedArchive(context.reliabilityEvidenceArchive, 'reliability.zip', 'reliability');
+        if ('agentEvidenceArchive' in context) attachVerifiedArchive(context.agentEvidenceArchive, 'agent.zip', 'agent');
+        if ('reliabilityEvidence' in context && context.reliabilityEvidence) {
+          row.reliabilityEvidence = context.reliabilityEvidence;
         }
         const raw = input.rawResult && typeof input.rawResult === 'object' && !Array.isArray(input.rawResult) ? input.rawResult : {};
         const completed = input.status === 'completed';
@@ -395,6 +412,9 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         row.result.runStatus = completed ? 'evaluated' : input.status === 'submission_invalid' ? 'submission_invalid' : 'evaluation_failed';
         if (row.result.timing) row.result.timing.finishedAt = at;
         row.result.outcome = completed ? outcome : null;
+        if (row.harborAnchorId && (raw.agentIssue === 'tool_timeout' || raw.agentIssue === 'interrupted')) {
+          row.result.agentIssue = raw.agentIssue;
+        }
         row.result.score = score;
         row.result.summary = summary;
         row.result.primaryMetric = completed && primary.value !== null ? primary : null;
@@ -465,16 +485,18 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
           queueHarborAdditionalEvaluation(row, plan, now);
           return;
         }
-        row.evaluationDeadline ??= now + plan.timeoutSeconds * 1000 + 90_000;
+        // Post-run artifact verification has its own deadline when the task controls agent execution.
+        const timeoutSeconds = plan.timeoutSeconds ?? 600;
+        row.evaluationDeadline ??= now + timeoutSeconds * 1000 + 90_000;
         row.dispatchTicket = dispatchTicket;
         row.dispatchAttempts = (row.dispatchAttempts ?? 0) + 1;
         row.dispatchLeaseExpiresAt = row.harborAnchorId ? Math.min(now + leaseMs, row.evaluationDeadline) : undefined;
         row.availableAt = row.dispatchLeaseExpiresAt ?? now + 45_000;
         if (evaluation.status === 'queued') evaluation.status = 'dispatching';
-        const source = record.manifest.cases.find(item => item.id === row.result.caseId)!;
+        const source = record.manifest.cases.find(item => item.id === (row.datasetCaseId ?? row.result.caseId))!;
         return { projectId: locator.context.projectId, evaluationId: evaluation.evaluationId, executionRunId: locator.id,
           experimentId: locator.experimentId, caseId: source.id, datasetContentHash: plan.dataset.digest, adapterKey: plan.adapterKey,
-          evaluatorKey: plan.evaluatorKey, timeoutSeconds: plan.timeoutSeconds, artifacts: row.result.submissions,
+          evaluatorKey: plan.evaluatorKey, timeoutSeconds, artifacts: row.result.submissions,
           payload: source.evaluationPayload, agentModel: plan.model || plan.agent,
           callbackToken: token(locator.context.projectId, 'evaluation', evaluation.evaluationId) };
       });
@@ -497,6 +519,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
                 ? await harbor.verify({ ...locator.context, signal: ownershipSignal }, {
                   ...snapshot, runId: locator.id, agent, model: plan.model,
                   ...(plan.platform === 'opencode' && plan.agent !== 'opencode' && { opencodeAgent: plan.agent.replace(/^opencode-host\./, '') }),
+                  ...(row.reliability && { reliability: row.reliability }),
                 }, artifact)
                 : { failure: { code: 'HARBOR_RESULT_INVALID', message: 'The Harbor Trial or frozen Task is missing.' } };
               if (ownershipSignal.aborted) return;
@@ -505,13 +528,19 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
               const normalized: Record<string, DatasetValue> = {};
               if ('rewards' in result) {
                 normalized.rewards = result.rewards;
+                if (result.agentIssue) normalized.agentIssue = result.agentIssue;
                 if (typeof reward === 'number' && Number.isFinite(reward) && reward >= 0 && reward <= 1) {
                   normalized.score = reward * 100;
                   if (reward === 0 || reward === 1) normalized.verdict = reward === 1 ? 'pass' : 'fail';
                 }
               }
-              await this.completeEvaluation({ projectId: locator.context.projectId, kind: 'evaluation', resourceId: next.evaluationId, dispatchTicket,
-                verifiedEvidence: 'evidence' in result ? result.evidence : undefined },
+              await this.completeEvaluation({
+                projectId: locator.context.projectId, kind: 'evaluation', resourceId: next.evaluationId, dispatchTicket,
+                verifiedEvidence: 'evidence' in result ? result.evidence : undefined,
+                reliabilityEvidence: 'reliabilityEvidence' in result ? result.reliabilityEvidence : undefined,
+                reliabilityEvidenceArchive: 'reliabilityEvidenceArchive' in result ? result.reliabilityEvidenceArchive : undefined,
+                agentEvidenceArchive: 'agentEvidenceArchive' in result ? result.agentEvidenceArchive : undefined,
+              },
                 { status: error ? 'failed' : 'completed', rawResult: error ? null : normalized,
                   evidenceArtifactIds: [], runtimeFacts: {}, cleanup: {}, ...(error && { error: { ...error, retryable: false } }) });
             });

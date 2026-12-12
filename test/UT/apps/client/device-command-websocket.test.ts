@@ -294,8 +294,8 @@ const sandboxPreload = resolve('test/support/coding-demo-sandbox-preload.cjs');
 for (const [name, explicitInventory, runsEvaluations, sandbox] of [
   ['a device without OpenCode reports an empty platform inventory', false, false, 'available'],
   ['a device without OpenCode waits for the configured platform inventory', true, false, 'available'],
-  ['an evaluation client sends READY before its first heartbeat with sandbox available', true, true, 'available'],
-  ['an evaluation client sends READY before its first heartbeat with sandbox unavailable', true, true, 'unavailable'],
+  ['an evaluation client registers on an older platform with sandbox available', true, true, 'available'],
+  ['an evaluation client registers on an older platform with sandbox unavailable', true, true, 'unavailable'],
   ['a device with OpenCode reports the configured model without an inventory file', false, true, 'unavailable'],
 ] as const) {
   test(name, {
@@ -319,19 +319,28 @@ for (const [name, explicitInventory, runsEvaluations, sandbox] of [
       ? [{ id: 'opencode', models: ['local/model'], ...(explicitInventory ? { version: '2.0.32' } : { evaluationAgents: [] }) }]
       : [];
     if (explicitInventory) await writeFile(inventoryPath, JSON.stringify(platforms), { mode: 0o600 });
+    const maybeReady = () => {
+      if (observed.includes('READY') && observed.includes('device.capabilities')) sockets.emit('fixture-ready');
+    };
     sockets.on('connection', (socket, request) => {
       assert.equal(request.headers.authorization, 'Bearer test-device-control-only-token');
       assert.match(request.url ?? '', /\/clients\/test-device\/commands$/);
       socket.on('message', raw => {
         const frame = JSON.parse(raw.toString());
+        if (frame.operation === 'device.commands.ready') {
+          assert.deepEqual(frame.payload, {});
+          socket.send(JSON.stringify({ type: 'RECEIPT', requestId: frame.requestId,
+            error: { status: 400, code: 'DEVICE_OPERATION_UNSUPPORTED' } }));
+          return;
+        }
         observed.push(frame.operation ?? frame.type);
-        assert.equal(existsSync(readyPath), false);
         if (frame.type === 'READY') {
           assert.deepEqual(frame.capabilities, [
             ...(runsEvaluations ? [{ type: 'evaluation.execute', version: '1' }] : []),
             ...(runsEvaluations && sandbox === 'available' ? [codingDemoCapability] : []),
             { type: 'evaluation.execute', version: '2' },
           ]);
+          maybeReady();
           return;
         }
         assert.equal(frame.type, 'REQUEST');
@@ -341,16 +350,18 @@ for (const [name, explicitInventory, runsEvaluations, sandbox] of [
             data: { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] } }));
         } else {
           assert.equal(frame.operation, 'device.capabilities');
+          assert.equal(existsSync(readyPath), false);
           assert.deepEqual(frame.payload.platforms, platforms);
           assert.match(frame.payload.revision, /^[a-f0-9]{64}$/);
           socket.send(JSON.stringify({ type: 'RECEIPT', requestId: frame.requestId, data: { acceptedRevision: frame.payload.revision } }));
-          sockets.emit('fixture-ready');
+          maybeReady();
         }
       });
     });
     const ready = once(sockets, 'fixture-ready', { signal: AbortSignal.timeout(6_000) });
     const child = spawn(process.execPath, ['--require', sandboxPreload, '--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
-      env: { HOME: root, PATH: '/usr/bin:/bin', AGENT_INSIGHT_JIUWEN_WS_URL: 'disabled', TEST_CODING_DEMO_SANDBOX: sandbox,
+      // Limit capability discovery to the binaries configured by this fixture.
+      env: { HOME: root, PATH: root, AGENT_INSIGHT_JIUWEN_WS_URL: 'disabled', TEST_CODING_DEMO_SANDBOX: sandbox,
         DEVICE_CLIENT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, DEVICE_CLIENT_ID: 'test-device',
         DEVICE_CLIENT_TOKEN: 'test-device-control-only-token', DEVICE_CLIENT_STATE_DIRECTORY: root, DEVICE_RAS_CONFIG_DIRECTORY: join(root, 'ras'),
         DEVICE_CLIENT_START_ID: startId, DEVICE_CLIENT_READY_FILE: readyPath, DEVICE_CLIENT_AGENT_VERSION: '0.0.0',
@@ -361,7 +372,8 @@ for (const [name, explicitInventory, runsEvaluations, sandbox] of [
     const closed = once(child, 'close');
     try {
       await ready;
-      assert.deepEqual(observed, ['READY', 'device.heartbeat', 'device.capabilities']);
+      assert.deepEqual(observed.filter(frame => frame !== 'READY'), ['device.heartbeat', 'device.capabilities']);
+      assert.equal(observed.filter(frame => frame === 'READY').length, 1);
       for (let attempt = 0; attempt < 30 && !existsSync(readyPath); attempt++) await delay(20);
       assert.deepEqual(JSON.parse(await readFile(readyPath, 'utf8')), { clientId: 'test-device', startId });
       assert.equal((await stat(readyPath)).mode & 0o777, 0o600);

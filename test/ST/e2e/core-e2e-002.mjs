@@ -66,7 +66,7 @@ export async function scenario002(ctx) {
   await stage('trace', async () => {
     const returned = await poll(() => request(observation + '/observation-data?' +
       new URLSearchParams({ query: marker, scope: 'all', limit: '20' })),
-    result => result.items?.some(item => item.inputText?.includes(marker) || JSON.stringify(item).includes(marker)),
+    result => result.items?.some(item => item.traceStatus === 'success' && item.input?.includes(marker)),
     { timeoutMs: 50_000 });
     assert.equal(returned.items.length, 1);
     trace = returned.items[0];
@@ -78,6 +78,56 @@ export async function scenario002(ctx) {
     assert.ok(detail.spans.some(span => /bash|shell/.test(span.name) && JSON.stringify(span).includes(firstLine)),
       'Trace lacks the actual terminal tool Span');
     return { traceId: trace.traceId, sessionId, traceUser: trace.traceUser };
+  });
+
+  await stage('continued-session', async () => {
+    const followup = marker + ' follow-up';
+    const reply = 'This is the second answer in the same conversation.';
+    const tracePath = observation + '/traces/' + trace.traceId;
+    const before = await poll(() => request(tracePath), result => result.status === 'success', { timeoutMs: 15_000 });
+    const firstRoot = before.spans.find(span => span.spanId === before.rootSpanId);
+    assert.ok(firstRoot?.endTimeUnixNano);
+    const pause = Promise.withResolvers();
+    ctx.setModelHandler(input => {
+      if (JSON.stringify(input.messages?.at(-1) ?? {}).includes(followup)) return pause.promise.then(() => ({ content: reply }));
+      return { content: 'Core E2E continued session' };
+    });
+    const run = ctx.runOpenCode(['run', '--session', sessionId, '--model', modelId, '--agent', 'build', '--format', 'json',
+      followup], { env: capture.env });
+    let running;
+    try {
+      const find = () => request(observation + '/observation-data?' + new URLSearchParams({ query: marker, scope: 'all', limit: '20' }));
+      running = await poll(find, result => result.items?.some(item => item.traceId === trace.traceId && item.traceStatus === 'running'),
+        { timeoutMs: 15_000 });
+      assert.equal(running.items.length, 1);
+      const active = await request(tracePath);
+      assert.equal(active.rootSpanId, before.rootSpanId);
+      assert.ok(active.spans.some(span => span.name === 'execution.started' && typeof span.attributes.input === 'string' && span.attributes.input.includes(followup)));
+    } finally {
+      pause.resolve();
+      const result = await run;
+      assert.equal(result.code, 0, result.stderr.slice(-1200));
+    }
+    const finished = await poll(() => request(tracePath), result => result.status === 'success' &&
+      result.spans.some(span => span.attributes.output === reply), { timeoutMs: 15_000 });
+    const root = finished.spans.find(span => span.spanId === finished.rootSpanId);
+    const second = finished.spans.find(span => span.name === 'execution.started' && typeof span.attributes.input === 'string' && span.attributes.input.includes(followup));
+    assert.ok(root?.endTimeUnixNano && second);
+    assert.equal(finished.rootSpanId, before.rootSpanId);
+    const spanIds = new Set(finished.spans.map(span => span.spanId));
+    assert.ok(finished.spans.every(span => !span.parentSpanId || spanIds.has(span.parentSpanId)),
+      'Every Span in both turns must link to a parent in the session Trace');
+    const completions = finished.spans.filter(span => span.name === 'execution.finished');
+    assert.equal(completions.length, 2);
+    assert.ok(completions.every(span => span.startTimeUnixNano === span.endTimeUnixNano),
+      'Completion markers belong at the end of each turn');
+    const elapsed = (BigInt(root.endTimeUnixNano) - BigInt(root.startTimeUnixNano)) / 1_000_000n;
+    const idle = (BigInt(second.startTimeUnixNano) - BigInt(firstRoot.endTimeUnixNano)) / 1_000_000n;
+    assert.ok(idle > 0n && Number.isFinite(finished.latencyMs));
+    assert.equal(finished.latencyMs, Number(elapsed - idle));
+    return { traceId: trace.traceId, sessionId, firstStatus: running.items[0].traceStatus, finalStatus: finished.status,
+      userTurns: finished.spans.filter(span => span.name === 'execution.started').length, elapsedMs: Number(elapsed),
+      latencyMs: finished.latencyMs, betweenTurnsMs: Number(idle) };
   });
 
   await stage('trace-ui', async () => {

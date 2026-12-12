@@ -1,24 +1,27 @@
 import { selectExperimentCasePage } from './experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
-import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
+import { isDeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
+import type { AgentRuntimeOutput, AgentRuntimeProvider } from '../../foundation/agent-runtime';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
 import type { DatasetService } from '../interfaces/dataset-service';
-import type { EvaluationAsset, EvaluatorRef, EvaluatorRegistry, EvaluatorResult } from '../interfaces/evaluation-service';
+import type { EvaluationAsset, EvaluatorDescriptor, EvaluatorRef, EvaluatorRegistry, EvaluatorResult } from '../interfaces/evaluation-service';
 import type { AppendExperimentCase } from '../interfaces/experiment-management-service';
-import type { ExperimentReport, ExperimentState } from '../interfaces/experiment-service';
+import type { ExperimentReport, ExperimentState, SkillExperimentComparison } from '../interfaces/experiment-service';
 import type { WorkbenchAsset, WorkbenchComparisonService, WorkbenchCreatedExperiment, WorkbenchExperiment, WorkbenchExperimentDraft, WorkbenchService,
   WorkbenchSession, WorkbenchTask } from '../interfaces/workbench-evaluation-service';
 import type { ExperimentEvidence } from '../interfaces/internal/experiments';
+import type { CustomExperimentEvaluators } from '../interfaces/internal/trajectory-custom-evaluators';
+import { evaluateWithSettings, getExperimentEvaluators } from './experiments';
 import { traceJobOutput } from './evaluation-jobs';
 import { workbenchCaseFieldLimit as fieldLimit, workbenchError } from '../validation/workbench-evaluation-input';
 import type {
   NativeWorkbenchCase, NativeWorkbenchExperiment, WorkbenchCaseTemplate, WorkbenchRecords,
 } from '../interfaces/internal/workbench-native-records';
-import type { ObservationReader } from '../interfaces/internal/workbench-native';
+import type { ObservationReader, WorkbenchDeviceExecution } from '../interfaces/internal/workbench-native';
 
 export const workbenchNativeIds = {
   session: 'wb-native-session-', experiment: 'wb-native-exp-', repair: 'wb-native-repair-',
@@ -79,9 +82,32 @@ function view(record: NativeWorkbenchExperiment): WorkbenchExperiment {
     caseCount: record.draft.preset === 'skill-ab' ? record.templates.length : record.cases.length, createdAt: record.createdAt };
 }
 
+function skillComparison(record: NativeWorkbenchExperiment): SkillExperimentComparison | undefined {
+  if (record.draft.preset !== 'skill-ab') return undefined;
+
+  const pairs = new Map<string, { caseA?: string; caseB?: string }>(record.templates.map(template => [template.id, {}]));
+  let versionA: number | null = null;
+  let versionB: number | null = null;
+  for (const item of record.cases) {
+    const pair = pairs.get(item.templateId);
+    if (!pair) continue;
+
+    if (item.comparisonSide === 'a') {
+      pair.caseA = item.id;
+      versionA = item.comparisonVersion ?? null;
+    }
+    if (item.comparisonSide === 'b') {
+      pair.caseB = item.id;
+      versionB = item.comparisonVersion ?? null;
+    }
+  }
+  return { versionA, versionB, casePairs: [...pairs.values()] };
+}
+
 function report(record: NativeWorkbenchExperiment): ExperimentReport {
   const state = status(record);
   const common = { dataset: record.dataset, evaluators: record.evaluators };
+  const comparison = skillComparison(record);
   return {
     experiment: { id: record.id, name: record.name, state, createdAt: record.createdAt, plan: record.runtime || record.trigger
       ? { ...common, mode: 'execute_then_score', executionTarget: record.runtime?.key ?? triggerTarget }
@@ -89,6 +115,7 @@ function report(record: NativeWorkbenchExperiment): ExperimentReport {
     ...(record.runId && state !== 'draft' && { job: { id: record.runId, state,
       completedCases: record.cases.filter(item => item.state !== 'pending').length, totalCases: record.cases.length } }),
     results: record.cases.flatMap(item => item.results.map(result => ({ ...result, traceId: item.selection?.traceId ?? item.runtimeTraceId }))),
+    ...(comparison && { skillComparison: comparison }),
   };
 }
 
@@ -122,17 +149,19 @@ export function createNativeWorkbench(options: {
   catalog: SkillCatalogService;
   datasets: DatasetService;
   evaluators: EvaluatorRegistry;
+  customEvaluators?: CustomExperimentEvaluators & { list(context: WorkspaceContext): Promise<readonly EvaluatorDescriptor[]> };
   observation: ObservationReader;
   evidence: ExperimentEvidence;
   reporter: ErrorReporter;
   runtime?: AgentRuntimeProvider;
+  device?: WorkbenchDeviceExecution;
   triggerActivity?: {
     selectConfiguration(context: WorkspaceContext, configId?: string): Promise<string>;
     detect(context: WorkspaceContext, input: { configId: string; name: string; description: string; query: string; timeoutMs: number }): Promise<boolean>;
     listConfigurations(context: WorkspaceContext): Promise<readonly string[]>;
   };
 }) {
-  const { records, catalog, datasets, evaluators, observation, evidence, reporter, runtime, triggerActivity } = options;
+  const { records, catalog, datasets, evaluators, observation, evidence, reporter, runtime, device, triggerActivity } = options;
 
   async function assetFiles(context: CallContext, asset: WorkbenchAsset) {
     if (asset.sessionId) {
@@ -147,26 +176,43 @@ export function createNativeWorkbench(options: {
     return skill.fileContents;
   }
 
-  function chooseEvaluators(input?: readonly EvaluatorRef[]) {
-    const available = evaluators.list().filter(item => !item.required.includes('trajectory'));
+  async function resultEvaluators(context: WorkspaceContext) {
+    const custom = await options.customEvaluators?.list(context) ?? [];
+    return [...evaluators.list(), ...custom].filter(item => !item.required.includes('trajectory'));
+  }
+
+  async function chooseEvaluators(context: WorkspaceContext, input?: readonly EvaluatorRef[]) {
+    const available = await resultEvaluators(context);
     const selected = input ?? available.slice(0, 1);
     if (!selected.length || selected.length > 3 || new Set(selected.map(ref => hash(ref))).size !== selected.length ||
         selected.some(ref => !available.some(item => item.key === ref.key && item.version === ref.version))) {
       throw workbenchError('WORKBENCH_EVALUATOR_UNAVAILABLE', 'Select up to three registered result evaluators.');
     }
-    return selected;
+    const snapshots = await Promise.all(selected.filter(ref => !evaluators.get(ref)).map(ref =>
+      options.customEvaluators!.resolve(context, ref.key, ref.version)));
+    return { evaluators: selected.map(({ key, version }) => ({ key, version })),
+      ...(snapshots.length && { customEvaluatorSnapshots: snapshots }) };
   }
 
-  function skillExecution(draft: Extract<WorkbenchExperimentDraft, { executionTarget: string }>) {
-    if (!runtime || draft.executionTarget !== runtime.key) throw unsupported('Configure the Workbench Skill execution runtime.');
-    if (draft.model || draft.agentOptions || (draft.executionConcurrency !== undefined && draft.executionConcurrency !== 1)) {
-      throw unsupported('This Workbench runtime uses its configured model, default options and one case at a time.');
+  async function skillExecution(context: WorkspaceContext, draft: Extract<WorkbenchExperimentDraft, { executionTarget: string }>) {
+    const target = (await device?.targets(context))?.find(item => item.key === draft.executionTarget);
+    if (!target) throw unsupported('Select an online OpenCode device that supports Skill version isolation.');
+    if (draft.model && !target.models.includes(draft.model)) throw unsupported('The selected model is unavailable on this device.');
+    if (draft.agentOptions || (draft.executionConcurrency !== undefined && draft.executionConcurrency !== 1)) {
+      throw unsupported('This Workbench device supports default Agent options and one case at a time.');
     }
     const timeoutMs = (draft.agentTimeoutSeconds ?? 120) * 1000;
-    if (runtime.maximumTimeoutMs !== undefined && timeoutMs > runtime.maximumTimeoutMs) {
+    if (timeoutMs > (target.maxTimeoutSeconds ?? 300) * 1000) {
       throw unsupported('The requested timeout exceeds the execution target limit.');
     }
-    return { key: runtime.key, version: runtime.version, timeoutMs };
+    return { key: target.key, version: target.version, timeoutMs,
+      deviceSelection: { ...target.selection, ...(draft.model && { model: draft.model }) } };
+  }
+
+  function validateSkillFiles(name: string, version: number, files: Readonly<Record<string, string>>) {
+    if (!isDeviceSkillExecution({ skill: { name, version, files } })) {
+      throw workbenchError('WORKBENCH_SKILL_INPUT_INVALID', 'The Skill version has missing, invalid or oversized files.');
+    }
   }
 
   async function freeze(context: WorkspaceContext, draft: AppendExperimentCase, template: WorkbenchCaseTemplate, id: string) {
@@ -181,7 +227,8 @@ export function createNativeWorkbench(options: {
         Buffer.byteLength(text(output)) > fieldLimit || Buffer.byteLength(template.input) > fieldLimit) {
       throw workbenchError('WORKBENCH_EVIDENCE_INVALID', 'A reference and bounded evaluation input and output are required.');
     }
-    return { ...template, id, expectedOutput, templateId: template.id, selection: { ...source, caseId: id }, output,
+    const recordedInput = (pinned.inputForSpan ? pinned.inputForSpan(source.spanId) : pinned.input) ?? '';
+    return { ...template, id, expectedOutput, recordedInput, templateId: template.id, selection: { ...source, caseId: id }, output,
       artifact: pinned.artifact, state: 'pending', results: [] } satisfies NativeWorkbenchCase;
   }
 
@@ -194,7 +241,7 @@ export function createNativeWorkbench(options: {
   async function createComparison(context: WorkspaceContext, asset: WorkbenchAsset, draft: WorkbenchExperimentDraft, key: string):
     Promise<NativeWorkbenchExperiment> {
     if (draft.preset !== 'skill-ab' || !('executionTarget' in draft)) throw unsupported('Choose a Skill comparison plan.');
-    const execution = skillExecution(draft);
+    const execution = await skillExecution(context, draft);
     const compareVersion = draft.compareVersion;
     const enabledA = draft.versionAEnabled !== false;
     const enabledB = draft.versionBEnabled !== false;
@@ -202,16 +249,15 @@ export function createNativeWorkbench(options: {
         enabledA && compareVersion === asset.version))) {
       throw workbenchError('WORKBENCH_COMPARE_VERSIONS_INVALID', '请选择至少一个组；同时启用两组时须选择不同的 Skill 版本。');
     }
-    const current = await assetFiles(context, asset);
+    const current = enabledA ? await assetFiles(context, asset) : undefined;
     const compared = enabledB && compareVersion !== undefined
-      ? compareVersion === asset.version ? current : await assetFiles(context, { name: asset.name, version: compareVersion })
+      ? await assetFiles(context, compareVersion === asset.version ? asset : { name: asset.name, version: compareVersion })
       : undefined;
-    const comparisonFiles = { ...(enabledA && { a: current }), ...(compared && { b: compared }) };
-    if (Object.values(comparisonFiles).some(files => !files['SKILL.md'] || Buffer.byteLength(JSON.stringify(files)) > 64 * 1024)) {
-      throw workbenchError('WORKBENCH_SKILL_INPUT_TOO_LARGE', 'The Skill files exceed the Workbench execution input limit.', 'payload-too-large');
-    }
+    const comparisonFiles = { ...(current && { a: current }), ...(compared && { b: compared }) };
+    if (current) validateSkillFiles(asset.name, asset.version, current);
+    if (compared) validateSkillFiles(asset.name, compareVersion!, compared);
     const name = draft.name || asset.name;
-    const refs = chooseEvaluators(draft.evaluators);
+    const selection = await chooseEvaluators(context, draft.evaluators);
     let templates: WorkbenchCaseTemplate[];
     let dataset: EvaluationAsset | undefined;
     if (draft.traceSource === 'generate') {
@@ -252,11 +298,11 @@ export function createNativeWorkbench(options: {
       dataset = { id: saved.id, revision: saved.revision, digest: saved.digest };
     }
     const sides = [
-      ...(enabledA ? [{ comparisonSide: 'a' as const, comparisonVersion: asset.version }] : []),
-      ...(compared && compareVersion !== undefined ? [{ comparisonSide: 'b' as const, comparisonVersion: compareVersion }] : []),
+      { comparisonSide: 'a' as const, comparisonVersion: enabledA ? asset.version : undefined },
+      { comparisonSide: 'b' as const, comparisonVersion: enabledB ? compareVersion : undefined },
     ];
     return {
-      id: workbenchNativeIds.experiment + randomUUID(), asset, name, draft, dataset, templates, evaluators: refs,
+      id: workbenchNativeIds.experiment + randomUUID(), asset, name, draft, dataset, templates, ...selection,
       createdAt: now(), runtime: { ...execution, comparisonFiles },
       cases: templates.flatMap(item => sides.map(side => ({
         id: item.id + ':' + side.comparisonSide, templateId: item.id, input: item.input, expectedOutput: item.expectedOutput,
@@ -285,7 +331,7 @@ export function createNativeWorkbench(options: {
     const record: NativeWorkbenchExperiment = {
       id: workbenchNativeIds.experiment + randomUUID(), name: draft.name || asset.name,
       draft, asset, dataset: { id, revision, digest }, templates,
-      evaluators: draft.preset === 'trigger' ? [triggerEvaluator] : chooseEvaluators(draft.evaluators), createdAt: now(),
+      ...(draft.preset === 'trigger' ? { evaluators: [triggerEvaluator] } : await chooseEvaluators(context, draft.evaluators)), createdAt: now(),
       cases: [],
     };
     if (draft.preset === 'trigger') {
@@ -316,10 +362,8 @@ export function createNativeWorkbench(options: {
         record.watch = { since: now(), cursor: '', dueAt: now() };
       }
     } else {
-      const execution = skillExecution(draft);
-      if (!files['SKILL.md'] || Buffer.byteLength(JSON.stringify(files)) > 64 * 1024) {
-        throw workbenchError('WORKBENCH_SKILL_INPUT_TOO_LARGE', 'The Skill files exceed the Workbench execution input limit.', 'payload-too-large');
-      }
+      const execution = await skillExecution(context, draft);
+      validateSkillFiles(asset.name, asset.version, files);
       record.runtime = { ...execution, files };
       record.cases = templates.map(item => ({ ...item, templateId: item.id, state: 'pending', results: [] }));
     }
@@ -350,47 +394,76 @@ export function createNativeWorkbench(options: {
   }
 
   async function score(context: WorkspaceContext, record: NativeWorkbenchExperiment, item: NativeWorkbenchCase): Promise<NativeWorkbenchCase> {
+    const { retryEvaluator, ...savedCase } = item;
+    const selected = retryEvaluator ? [retryEvaluator] : record.evaluators;
+    let output = item.output;
+    let runtimeTraceId = item.runtimeTraceId;
+    function finish(updated: EvaluatorResult[]): NativeWorkbenchCase {
+      const available = [...updated, ...item.results];
+      const results = retryEvaluator ? record.evaluators.flatMap(ref =>
+        available.find(row => row.evaluator.key === ref.key && row.evaluator.version === ref.version) ?? []) : updated;
+      return { ...savedCase, output, runtimeTraceId, results, state: results.some(row => row.status === 'scored') ? 'completed' : 'failed' };
+    }
     try {
       if (record.trigger) {
-        if (!triggerActivity) throw unsupported('The configured trigger execution target is unavailable.');
-        const triggered = await triggerActivity.detect(context, { ...record.trigger, name: record.asset.name, query: item.input });
-        const output = triggered ? 'trigger' : 'skip';
-        const result: EvaluatorResult = { caseId: item.id, evaluator: triggerEvaluator, status: 'scored',
-          score: output === item.expectedOutput ? 100 : 0, minimum: 0, maximum: 100 };
-        return { ...item, output, results: [result], state: 'completed' };
+        if (!retryEvaluator && !triggerActivity) throw unsupported('The configured trigger execution target is unavailable.');
+        const triggered = retryEvaluator ? item.output === 'trigger'
+          : await triggerActivity!.detect(context, { ...record.trigger, name: record.asset.name, query: item.input });
+        output = triggered ? 'trigger' : 'skip';
+        const analyzer = evaluators.get({ key: 'skill-trigger-analyzer', version: triggerEvaluator.version });
+        if (!analyzer) throw unsupported('The registered Skill trigger evaluator is unavailable.');
+        const assessed = await analyzer.evaluate(context, { caseId: item.id, skillTrigger: {
+          skillName: record.asset.name, expected: item.expectedOutput === 'trigger', decision: { triggered },
+        } }, noTrajectory);
+        const result = { ...assessed, evaluator: triggerEvaluator };
+        return { ...savedCase, output, results: [result], state: 'completed' };
       }
-      let output = item.output;
-      let runtimeTraceId = item.runtimeTraceId;
       if (record.runtime && output === undefined) {
-        if (!runtime || record.runtime.key !== runtime.key || record.runtime.version !== runtime.version) {
+        const execution = record.runtime;
+        const files = 'files' in execution ? execution.files : item.comparisonSide && execution.comparisonFiles[item.comparisonSide];
+        const skillVersion = item.comparisonSide ? item.comparisonVersion : record.asset.version;
+        if (skillVersion !== undefined && !files) {
+          throw workbenchError('WORKBENCH_SKILL_SNAPSHOT_REQUIRED', 'No Skill snapshot was pinned for this comparison group.');
+        }
+        let run: AgentRuntimeOutput;
+        if (execution.deviceSelection && device) {
+          run = await device.execute(context, { runId: record.runId!, caseId: hash([item.id, item.executionAttempt]), prompt: item.input,
+            timeoutMs: execution.timeoutMs, deviceSelection: execution.deviceSelection,
+            skillExecution: { skill: files && skillVersion !== undefined ? { name: record.asset.name, version: skillVersion, files } : null },
+          });
+        } else if (!execution.deviceSelection && runtime && execution.key === runtime.key && execution.version === runtime.version && files) {
+          run = await runtime.run(context, { agentKey: runtime.key, timeoutMs: execution.timeoutMs,
+            prompt: 'Follow the Skill files in this fixed snapshot when answering the selected case.\n' +
+              JSON.stringify({ files, input: item.input }) });
+        } else {
           throw workbenchError('WORKBENCH_RUNTIME_UNAVAILABLE', 'The pinned Workbench runtime is unavailable.', 'unavailable');
         }
-        const files = 'files' in record.runtime ? record.runtime.files :
-          item.comparisonSide && record.runtime.comparisonFiles[item.comparisonSide];
-        if (!files) throw workbenchError('WORKBENCH_SKILL_SNAPSHOT_REQUIRED', 'No Skill snapshot was pinned for this comparison group.');
-        const run = await runtime.run(context, { agentKey: runtime.key, timeoutMs: record.runtime.timeoutMs,
-          prompt: 'Follow the Skill files in this fixed snapshot when answering the selected case.\n' +
-            JSON.stringify({ files, input: item.input }) });
-        output = run.text;
-        runtimeTraceId = run.traceId;
-        if (!output || Buffer.byteLength(output) > fieldLimit) {
+        if (!run.text || Buffer.byteLength(run.text) > fieldLimit) {
           throw workbenchError('WORKBENCH_RUNTIME_OUTPUT_INVALID', 'The selected runtime did not return a bounded Agent response.');
         }
+        output = run.text;
+        runtimeTraceId = run.traceId;
       }
       const results: EvaluatorResult[] = [];
-      for (const ref of record.evaluators) {
+      const traceId = item.selection?.traceId ?? runtimeTraceId;
+      const scorers = getExperimentEvaluators(evaluators, selected, false, record.customEvaluatorSnapshots, options.customEvaluators);
+      const needsTrace = scorers.some(evaluator => evaluator.readsOptionalTrajectory);
+      const frozen = traceId && needsTrace && evidence.readTrajectory
+        ? await evidence.readTrajectory(context, traceId, item.artifact, 'workbench-score:' + hash([record.id, item.id, traceId])) : undefined;
+      for (const evaluator of scorers) {
         context.signal?.throwIfAborted();
-        const evaluator = evaluators.get(ref);
-        if (!evaluator) throw workbenchError('WORKBENCH_EVALUATOR_UNAVAILABLE', 'The pinned result evaluator is unavailable.');
-        results.push(await evaluator.evaluate(context, { caseId: item.id, output, reference: item.expectedOutput }, noTrajectory));
+        const custom = evaluator.source === 'custom';
+        results.push(await evaluateWithSettings(context, evaluator, { caseId: item.id, taskInput: custom ? item.recordedInput ?? item.input : item.input,
+          datasetInput: item.input, output, reference: item.expectedOutput, trajectory: frozen?.trajectory }, frozen?.reader ?? noTrajectory,
+        custom ? { key: evaluator.key, version: evaluator.version } : undefined));
       }
-      return { ...item, output, runtimeTraceId, results, state: results.some(result => result.status === 'scored') ? 'completed' : 'failed' };
+      return finish(results);
     } catch (error) {
       context.signal?.throwIfAborted();
       const detail = reporter.capture(error, { module: 'evaluation-workbench', requestId: context.requestId, jobId: record.id }).response;
-      const results = record.evaluators.map(evaluator => ({ caseId: item.id, evaluator, status: 'unscored' as const,
+      const results = selected.map(evaluator => ({ caseId: item.id, evaluator, status: 'unscored' as const,
         reason: detail.message + ' · ' + detail.code + (detail.error_id ? ' · ' + detail.error_id : '') }));
-      return { ...item, results, state: 'failed' };
+      return finish(results);
     }
   }
 
@@ -466,9 +539,9 @@ export function createNativeWorkbench(options: {
     getSkillVersion: (context, name, version, includeFiles) => catalog.getVersion(context, name, version, includeFiles),
     async listExperiments(context, asset, reuseFromId) {
       const ctx = workspace(context);
-      const [skill, rows, available, reuse, triggerModels] = await Promise.all([catalog.getSkill(context, asset.name),
+      const [skill, rows, available, reuse, triggerModels, deviceTargets] = await Promise.all([catalog.getSkill(context, asset.name),
         records.listExperiments(ctx, asset), datasets.list(ctx, { limit: 100 }),
-        reuseFromId ? records.getExperiment(ctx, reuseFromId) : undefined, triggerActivity?.listConfigurations(ctx) ?? []]);
+        reuseFromId ? records.getExperiment(ctx, reuseFromId) : undefined, triggerActivity?.listConfigurations(ctx) ?? [], device?.targets(ctx) ?? []]);
       if (reuse && (reuse.asset.name !== asset.name || reuse.asset.version !== asset.version)) throw conflict('The experiment uses another Skill version.');
       return {
         experiments: rows.map(view), reusableDraft: reuse?.draft, versions: skill.versions.map(item => item.version),
@@ -476,12 +549,10 @@ export function createNativeWorkbench(options: {
         datasets: available.items.filter(item => item.datasetKind === 'ideal_output')
           .map(({ id, revision, digest, name, caseCount, tags }) => ({ id, revision, digest, name, caseCount,
             eligiblePresets: tags.includes('skill-trigger') ? ['trigger'] : ['use-case', 'skill-ab'] })),
-        evaluators: [...evaluators.list().filter(item => !item.required.includes('trajectory'))
+        evaluators: [...(await resultEvaluators(ctx))
           .map(({ key, version }) => ({ key, version, eligiblePresets: ['use-case', 'skill-ab'] as const })),
           ...(triggerModels.length ? [{ ...triggerEvaluator, eligiblePresets: ['trigger'] as const }] : [])],
-        executionTargets: [...(runtime ? [{ key: runtime.key, version: runtime.version, platform: runtime.key,
-          models: [], supportsSkillSnapshot: true, supportsTriggerRouting: false, maxConcurrency: 1,
-          maxTimeoutSeconds: runtime.maximumTimeoutMs === undefined ? undefined : Math.floor(runtime.maximumTimeoutMs / 1000) }] : []),
+        executionTargets: [...deviceTargets.map(({ selection, ...target }) => target),
           ...(triggerModels.length ? [{ key: triggerTarget, version: '1', platform: 'model', models: triggerModels,
             supportsSkillSnapshot: true, supportsTriggerRouting: true }] : [])],
       };
@@ -513,7 +584,7 @@ export function createNativeWorkbench(options: {
     startExperiment(context, id, key) {
       return records.changeExperiment(workspace(context), id, op(id + ':start', key, null), record => {
         if (record.runId || record.cancelled) throw conflict('The experiment was already started.');
-        const runId = randomUUID();
+        const runId = record.runtime?.deviceSelection ? record.id : randomUUID();
         return { experiment: { ...record, runId, ...(record.watch && { watch: { ...record.watch, since: now() } }) }, result: { id: runId } };
       });
     },
@@ -530,8 +601,9 @@ export function createNativeWorkbench(options: {
       const existing = await records.operation<NativeWorkbenchExperiment>(ctx, operation);
       if (existing) return { id: existing.id, runId: existing.runId! };
       const source = await records.getExperiment(ctx, id);
-      const record = await records.createExperiment(ctx, { ...source, id: workbenchNativeIds.experiment + randomUUID(),
-        createdAt: now(), runId: randomUUID(), cancelled: false, watch: undefined,
+      const nextId = workbenchNativeIds.experiment + randomUUID();
+      const record = await records.createExperiment(ctx, { ...source, id: nextId,
+        createdAt: now(), runId: source.runtime?.deviceSelection ? nextId : randomUUID(), cancelled: false, watch: undefined,
         cases: source.cases.map(item => ({ ...item, output: source.runtime ? undefined : item.output, runtimeTraceId: undefined, results: [], state: 'pending' })),
       }, operation);
       return { id: record.id, runId: record.runId! };
@@ -584,10 +656,14 @@ export function createNativeWorkbench(options: {
     retryResult(context, id, outputId, key) {
       return records.changeExperiment(workspace(context), id, op(id + ':retry', key, outputId), record => {
         if (!record.runId || record.cancelled) throw conflict('The experiment cannot accept a score retry.');
-        const selected = record.cases.find(item => item.results.some(result => resultId(item.id, result.evaluator) === outputId));
+        const selected = record.cases.find(item => item.results.some(row => resultId(item.id, row.evaluator) === outputId));
         if (!selected) throw missing();
-        return { experiment: { ...record, cases: record.cases.map(item => item.id === selected.id
-          ? { ...item, state: 'pending', results: [] } : item) }, result: { id: outputId, state: 'queued' } };
+        if (selected.state === 'pending') throw conflict('Wait for the pending case evaluation to finish.');
+        if ((record.runtime || record.trigger) && selected.output === undefined) throw conflict('The case has no saved Agent output to rescore.');
+        const target = selected.results.find(row => resultId(selected.id, row.evaluator) === outputId)!;
+        return { experiment: { ...record, cases: record.cases.map(item => item === selected
+          ? { ...item, retryEvaluator: target.evaluator, state: 'pending', results: item.results.filter(row => row !== target) } : item) },
+        result: { id: outputId, state: 'queued' } };
       });
     },
     retryComparisonCase(context, id, caseId, key) {
@@ -598,7 +674,7 @@ export function createNativeWorkbench(options: {
         const target = record.cases.find(item => item.id === caseId && item.comparisonSide);
         if (!target) throw missing();
         return { experiment: { ...record, cases: record.cases.map(item => item.id === target.id
-          ? { ...item, output: undefined, runtimeTraceId: undefined, state: 'pending', results: [] } : item) },
+          ? { ...item, executionAttempt: randomUUID(), output: undefined, runtimeTraceId: undefined, state: 'pending', results: [] } : item) },
         result: { id: randomUUID(), state: 'queued' } };
       });
     },

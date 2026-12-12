@@ -126,13 +126,18 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
 export function storedExecutionFacts(visibleRevisions?: string) {
   return `WITH facts AS (
   SELECT s.* REPLACE (
-    coalesce(overlay.query_text,s.input_text) AS input_text,
+    coalesce(overlay.query_text,identity.input_text,s.input_text) AS input_text,
+    coalesce(identity.agent_id,s.agent_name) AS agent_name,
+    if(isNotNull(identity.agent_id),'openjiuwen',s.framework) AS framework,
+    if(isNotNull(identity.agent_id),'openjiuwen',s.platform) AS platform,
+    if(isNull(identity.agent_id),s.agents,arrayDistinct(arrayConcat([assumeNotNull(identity.agent_id)],
+      arrayFilter(name -> name != ifNull(s.agent_name,''),s.agents)))) AS agents,
     coalesce(overlay.final_result,s.output_text) AS output_text,
     coalesce(overlay.label,s.label) AS label,
     multiIf(overlay.score >= 0.8,'passed',overlay.score < 0.8,'failed',overlay.state IN ('queued','running'),'evaluating','unscored') AS score_status,
     overlay.score AS answer_score, if(overlay.score IS NULL,NULL,overlay.score>=0.8) AS answer_correct,
     if(ras.task_id != '', 'abnormal', s.anomaly) AS anomaly
-  )${visibleRevisions ? ', visibility.observed_ip AS visibility_observed_ip, visibility.revision AS visibility_trace_revision' : ''}
+  ), identity.agent_label AS agent_label${visibleRevisions ? ', visibility.observed_ip AS visibility_observed_ip, visibility.revision AS visibility_trace_revision' : ''}
   FROM (
     SELECT * FROM observation_trace_summaries FINAL WHERE project_id={project:String}
       ${visibleRevisions ? '' : 'AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)'}
@@ -140,6 +145,7 @@ export function storedExecutionFacts(visibleRevisions?: string) {
   ${visibleRevisions ? `ALL INNER JOIN (${visibleRevisions}) AS visibility
     ON s.trace_key=visibility.trace_id AND toString(s.summary_revision)=lower(hex(SHA256(concat('${traceSummaryProjectionPrefix}', visibility.revision))))` : ''}
   LEFT ANY JOIN overlays AS overlay ON s.execution_key=overlay.execution_id
+  LEFT ANY JOIN trace_execution_identity AS identity ON s.execution_key=identity.trace_id
   LEFT ANY JOIN ras_faults AS ras ON s.task_key=ras.task_id
 )`;
 }

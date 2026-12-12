@@ -10,6 +10,7 @@ import { useEvaluationMutation } from '@/components/evaluation/useEvaluationMuta
 import { Button } from '@/components/ui/button';
 import { createSkillWorkbenchClient } from '@/lib/api/skill-workbench';
 import { createWorkbenchEvaluationApi, type WorkbenchAsset, type WorkbenchStaticEvaluation } from '@/lib/api/workbench-evaluation';
+import { localizedServiceError } from '@/lib/errors/api-request';
 import { cn } from '@/lib/utils';
 
 const api = createWorkbenchEvaluationApi();
@@ -30,9 +31,9 @@ const checkingSteps = [
   'skillWorkbench.workbenchStaticQuality.checkFiles',
   'skillWorkbench.workbenchStaticQuality.checkStructure',
   'skillWorkbench.workbenchStaticQuality.checkSecurity',
+  'evaluation.skillStatic.modelReview',
   'skillWorkbench.workbenchStaticQuality.summarizeFindings',
 ];
-const staticScoreMaximum = 100;
 
 export function WorkbenchStaticQuality({ projectId, name, version, sessionId, workbenchSessionId, savedRepairTask, onChanged, toolbar }: WorkbenchAsset & {
   projectId: string;
@@ -150,7 +151,7 @@ export function WorkbenchStaticQuality({ projectId, name, version, sessionId, wo
         </Button>
         {publishAction}
       </div>
-      {overview?.gate.message && <p className="w-full break-words text-xs text-foreground-secondary">{overview.gate.message}</p>}
+      {gate !== 'failed' && overview?.gate.message && <p className="w-full break-words text-xs text-foreground-secondary">{overview.gate.message}</p>}
       {repairAction && <div data-static-quality-repair="" className="flex w-full flex-wrap items-center gap-3 rounded-md border border-error-border bg-error-subtle px-3 py-2.5">
         <div className="min-w-0 grow">
           <p className="text-xs font-medium text-error">{t('skillWorkbench.workbenchStaticQuality.repairFindingsTitle')}</p>
@@ -193,17 +194,22 @@ function GateIcon({ state }: { state: WorkbenchStaticEvaluation['gate']['state']
 function StaticQualityReport({ evaluation, passed }: { evaluation: NonNullable<WorkbenchStaticEvaluation['evaluation']>; passed: boolean }) {
   const { localeTag, t } = useI18n();
   const scores = Object.entries(evaluation.scores.scores ?? {});
+  const maximum = evaluation.scores.maximum ?? 100;
   const resultTime = new Date(evaluation.ranAt).toLocaleString(localeTag);
   return <>
     {(evaluation.status === 'failed' || evaluation.errorMessage) && <p role="alert" className="break-words text-sm text-error">
-      {evaluation.errorMessage || t('skillWorkbench.workbenchStaticQuality.evaluationFailed2')} · {evaluation.errorCode || 'WORKBENCH_STATIC_EVALUATION_FAILED'}
+      {localizedServiceError(evaluation.errorCode ?? '', evaluation.errorMessage || t('skillWorkbench.workbenchStaticQuality.evaluationFailed2'))}
+      {' · '}{evaluation.errorCode || 'WORKBENCH_STATIC_EVALUATION_FAILED'}
       {evaluation.errorId && t('skillWorkbench.skillWorkbench.errorId', { errorId: evaluation.errorId })}
+    </p>}
+    {scores.length > 0 && <p className="text-xs text-foreground-secondary">
+      {t(maximum === 5 ? 'evaluation.skillStatic.rulesAndModel' : 'evaluation.skillStatic.rulesOnly')}
     </p>}
     {scores.length > 0 ? <dl className="grid grid-cols-2 gap-3 @min-[520px]:grid-cols-3">
       {scores.map(([dimension, score]) => <div key={dimension} data-static-score-dimension={dimension} className="rounded-lg border border-border bg-card p-3">
-        <dt className="break-words text-xs text-foreground-muted">{dimension}</dt>
+        <dt className="break-words text-xs text-foreground-muted">{t('evaluation.skillStatic.' + dimension + 'Title')}</dt>
         <dd className="mt-1 text-xl font-semibold tabular-nums">
-          {formatMetric(score, '', localeTag)}<span className="ml-1 text-xs font-normal text-foreground-muted">/ {staticScoreMaximum}</span>
+          {formatMetric(score, '', localeTag)}<span className="ml-1 text-xs font-normal text-foreground-muted">/ {maximum}</span>
         </dd>
         {evaluation.scores.comments?.[dimension] && <dd className="mt-1 break-words text-xs text-foreground-muted">{evaluation.scores.comments[dimension]}</dd>}
       </div>)}

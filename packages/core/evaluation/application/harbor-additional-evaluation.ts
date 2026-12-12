@@ -1,16 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { Evaluator, EvaluatorRef, EvaluatorRegistry } from '../interfaces/evaluation-service';
-import type { ObservationSpan } from '../../observation/interfaces/trace-service';
+import type { EvaluatorRef, EvaluatorRegistry } from '../interfaces/evaluation-service';
 import type { CaseResult } from '../interfaces/experiment-service';
 import type { BenchmarkPlan } from '../interfaces/benchmark-service';
 import { evaluateExperimentCase } from './experiments';
 import type { NativeBenchmarkCase, NativeBenchmarkRecords } from '../interfaces/internal/benchmark-native-records';
-import { judgeCustomTrajectory } from './trajectory-custom-evaluators';
-import type { PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
+import { pinnedCustomEvaluator } from './experiment-custom-evaluators';
 import type { HarborAdditionalEvaluation } from '../interfaces/internal/benchmark-native';
-import { summarizeTrajectoryEvidence } from './trajectory-native';
-import type { TrajectoryJudge } from '../interfaces/internal/trajectory-judge';
 import { runWithHarborLease } from './harbor-work-lease';
 
 const traceWaitMs = 120_000;
@@ -49,26 +45,6 @@ function sameEvaluator(left: EvaluatorRef, right: EvaluatorRef) {
 
 export function unavailableHarborResult(caseId: string, evaluator: EvaluatorRef, reason: string, traceId?: string): CaseResult {
   return { caseId, evaluator, status: 'unscored', reason, ...(traceId && { traceId }) };
-}
-
-function pinnedHarborEvaluator(definition: PinnedTrajectoryEvaluator, judge: TrajectoryJudge): Evaluator {
-  const evaluator = { key: definition.id, version: definition.version };
-  return {
-    ...evaluator, required: ['trajectory'],
-    async evaluate(context, input, reader) {
-      if (!input.trajectory) return unavailableHarborResult(input.caseId, evaluator, 'BENCHMARK_ADDITIONAL_TRACE_MISSING');
-      const { items } = await reader.read(context, input.trajectory);
-      const spans = items as unknown as readonly ObservationSpan[];
-      const evidence = summarizeTrajectoryEvidence({ spans, rootSpanId: spans.find(span => !span.parentSpanId)?.spanId ?? '' });
-      const task = input.taskInput?.slice(0, 4_000);
-      const result = await judgeCustomTrajectory({ ...context, workspaceId: 'workspaceId' in context && typeof context.workspaceId === 'string'
-        ? context.workspaceId : context.projectId }, definition, { ...evidence, caseInput: task ?? evidence.caseInput, datasetInput: task }, judge);
-      return result.score === null
-        ? unavailableHarborResult(input.caseId, evaluator, result.reason ?? 'BENCHMARK_ADDITIONAL_EVALUATION_FAILED')
-        : { caseId: input.caseId, evaluator, status: 'scored', score: result.score * 100, minimum: 0, maximum: 100,
-          ...(result.reason && { evidence: { reason: result.reason } }) };
-    },
-  };
 }
 
 export function createHarborAdditionalWorker(records: NativeBenchmarkRecords, options: HarborAdditionalEvaluation | undefined,
@@ -175,13 +151,13 @@ export function createHarborAdditionalWorker(records: NativeBenchmarkRecords, op
         if (!retained) return;
       }
       const pinned = record.pinnedAdditionalEvaluators?.find(item => item.id === evaluator.key && item.version === evaluator.version);
-      const scorer = pinned && options.custom ? pinnedHarborEvaluator(pinned, options.custom.judge) : options.evaluators.get(evaluator);
+      const scorer = pinned && options.custom ? pinnedCustomEvaluator(pinned, options.custom, true) : options.evaluators.get(evaluator);
       const source = record.manifest.cases.find(item => item.id === caseId);
       let results: CaseResult[];
       try {
         results = scorer && source
           ? await evaluateExperimentCase(withTimeout(evaluationTimeoutMs), locator.id, {
-            id: caseId, input: source.input, reference: '', output: evidence.output, artifact: evidence.artifact, traceId,
+            id: caseId, input: source.input, datasetInput: source.input, reference: '', output: evidence.output, artifact: evidence.artifact, traceId,
           }, [scorer], undefined, undefined, options.readTrajectory)
           : unscored([evaluator], 'BENCHMARK_ADDITIONAL_EVALUATOR_UNAVAILABLE');
       } catch (error) {

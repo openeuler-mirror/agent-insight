@@ -22,7 +22,7 @@ export default async function EvaluatorPage({ params, searchParams }: {
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
       <main className="min-w-0 flex-1">
-        <WorkspaceTopBar title={t(isCustom ? 'web.pages.evaluatorDetail' : 'nav.evalMetrics')} />
+        <WorkspaceTopBar title={t(isCustom ? 'evaluation.customEvaluatorWorkspace.configureEvaluator' : 'nav.evalMetrics')} />
         <PageContainer>
           <Detail projectId={projectId} id={id} version={typeof version === 'string' ? version : undefined} />
         </PageContainer>

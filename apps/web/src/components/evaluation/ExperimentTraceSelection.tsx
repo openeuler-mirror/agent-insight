@@ -33,9 +33,9 @@ export function ExperimentTraceSelection({
 }: {
   projectId: string; agentName: string; agentHarness?: string; traceAgentName?: string; watch: boolean; filters?: ExperimentTraceFilters;
   onFiltersChange(value: ExperimentTraceFilters | undefined): void;
-  selectedInputs: ReadonlyMap<string, string>; selectedIds: ReadonlySet<string>; pending: ReadonlyMap<string, AbortController>;
+  selectedInputs: ReadonlyMap<string, { input?: string; taskId?: string }>; selectedIds: ReadonlySet<string>; pending: ReadonlyMap<string, AbortController>;
   pendingCount: number;
-  onToggle(traceId: string, input?: string, signal?: AbortSignal): Promise<boolean>;
+  onToggle(traceId: string, input?: string, signal?: AbortSignal, taskId?: string): Promise<boolean>;
   onClear(): void;
   renderBindings?: (traces: ExperimentTraceChoice[]) => ReactNode;
 }) {
@@ -124,7 +124,7 @@ export function ExperimentTraceSelection({
       }
       for (const item of candidates) {
         if (controller.signal.aborted) break;
-        if (!await onToggle(item.traceId, item.input, controller.signal)) rejected++;
+        if (!await onToggle(item.traceId, item.input, controller.signal, item.taskId)) rejected++;
       }
       if (!controller.signal.aborted && rejected > 0) setBatchError(t(copy + 'skippedTraces', { count: rejected }));
     } catch (failure) {
@@ -160,14 +160,17 @@ export function ExperimentTraceSelection({
           <Button type="button" className="ml-auto h-7" size="sm" variant="ghost" onClick={onClear} disabled={batch}>{t(copy + 'clearSelected')}</Button>
         </div>
         <ul className="max-h-28 divide-y divide-border overflow-auto overscroll-contain">
-          {selected.map(id => <li key={id} className="flex items-center gap-2 px-2.5 py-1 text-xs">
-            <span className="max-w-48 truncate font-mono text-foreground-muted" title={id}>{id}</span>
-            <span className="min-w-0 flex-1 truncate" title={selectedInputs.get(id)}>{selectedInputs.get(id) || '—'}</span>
+          {selected.map(id => {
+            const label = selectedInputs.get(id)?.taskId || rows.find(row => row.traceId === id)?.taskId || id;
+            const input = selectedInputs.get(id)?.input;
+            return <li key={id} className="flex items-center gap-2 px-2.5 py-1 text-xs">
+            <span className="max-w-48 truncate font-mono text-foreground-muted" title={label}>{label}</span>
+            <span className="min-w-0 flex-1 truncate" title={input}>{input || '—'}</span>
             <Button type="button" variant="ghost" className="h-7 shrink-0" size="sm" disabled={batch}
-              aria-label={t(copy + 'removeTrace', { id })} onClick={() => void onToggle(id)}>
+              aria-label={t(copy + 'removeTrace', { id: label })} onClick={() => void onToggle(id)}>
               <X className="size-3.5" aria-hidden />{t(copy + 'remove')}
             </Button>
-          </li>)}
+          </li>; })}
         </ul>
       </section>}
       {batchError && <p role="alert" className="px-3 py-1 text-xs text-error">{batchError}</p>}
@@ -192,11 +195,11 @@ export function ExperimentTraceSelection({
               const checked = selectedIds.has(item.traceId);
               const disabled = batch || pending.has(item.traceId) || (!checked && limitReached);
               return <tr key={item.traceId} className={'border-b border-border last:border-b-0 ' + (checked ? 'bg-primary-subtle' : '')}
-                onClick={renderBindings || disabled ? undefined : () => void onToggle(item.traceId, item.input)}>
+                onClick={renderBindings || disabled ? undefined : () => void onToggle(item.traceId, item.input, undefined, item.taskId)}>
                 {!renderBindings && <td className="px-3 py-2">
                   <input type="checkbox" className="accent-primary" checked={checked} disabled={disabled}
                     aria-label={t(copy + 'toggleTrace', { id: item.taskId || item.traceId })}
-                    onClick={event => event.stopPropagation()} onChange={() => void onToggle(item.traceId, item.input)} />
+                    onClick={event => event.stopPropagation()} onChange={() => void onToggle(item.traceId, item.input, undefined, item.taskId)} />
                 </td>}
                 <td className="max-w-56 truncate px-3 py-2 font-mono" title={item.taskId || item.traceId}>{item.taskId || item.traceId}</td>
                 <td className="max-w-96 truncate px-3 py-2" title={item.input}>{item.input || '—'}</td>

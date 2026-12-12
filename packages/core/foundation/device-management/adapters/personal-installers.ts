@@ -6,7 +6,7 @@ import { deviceManagementError } from '../device-management-input';
 import { opencodeInstallScript } from './opencode-install-script';
 import { difyInstallScript } from './dify-install-script';
 
-type InstallStep = { framework: string; kind: 'script' | 'claude' | 'llamaindex'; artifact?: string };
+type InstallStep = { framework: string; kind: 'script' | 'claude' | 'llamaindex' | 'unavailable'; artifact?: string };
 
 const optionalArtifactCodes = new Set(['INSTALL_ARTIFACT_NOT_AVAILABLE', 'INSTALL_DISTRIBUTION_UNAVAILABLE', 'INSTALL_ASSET_MOCK_UNAVAILABLE']);
 function autoGenWheel(manifest: Buffer | undefined) {
@@ -60,9 +60,8 @@ export function createPersonalInstallers(distribution: ClientInstallDownloadServ
       const requested = variant === 'standard' || variant === 'auto' ? selection.frameworks : [variant];
       const auto = variant === 'auto' && requested.length === 0;
       if (!frameworks.length) throw deviceManagementError('INSTALL_ARTIFACT_NOT_AVAILABLE', 'not-found', 'No collector installation assets are available.');
-      const missing = requested.filter(framework => !frameworks.some(available => available === framework));
-      if (missing.length) throw deviceManagementError('INSTALL_ARTIFACT_NOT_AVAILABLE', 'not-found', 'No installer was published for: ' + missing.join(', '));
-      const steps = await Promise.all(requested.map(async (framework): Promise<InstallStep> => {
+      async function prepare(framework: string): Promise<InstallStep | undefined> {
+        if (!frameworks.some(available => available === framework)) return;
         if (framework === 'opencode' && collector && uploader) {
           return { framework, kind: 'script', artifact: opencodeInstallScript(platform, origin, key, collector.bytes, uploader.bytes).bytes.toString('base64') };
         }
@@ -76,10 +75,14 @@ export function createPersonalInstallers(distribution: ClientInstallDownloadServ
         const script = published ?? (dedicated.has(framework)
           ? await distribution.getInstaller(context, { platform, variant: framework as InstallerSelection['variant'], frameworks: [] })
           : undefined);
-        if (!script) throw deviceManagementError('INSTALL_ARTIFACT_NOT_AVAILABLE', 'not-found', 'No installer was published for: ' + framework);
-        return { framework, kind: 'script', artifact: script.bytes.toString('base64') };
-      }));
-      const prepareGateway = requested.some(framework => gatewayFrameworks.has(framework));
+        if (script) return { framework, kind: 'script', artifact: script.bytes.toString('base64') };
+      }
+      const steps = await Promise.all(requested.map(async (framework): Promise<InstallStep> =>
+        await optionalArtifact(() => prepare(framework)) ?? { framework, kind: 'unavailable' }));
+      if (!auto && steps.every(step => step.kind === 'unavailable')) {
+        throw deviceManagementError('INSTALL_ARTIFACT_NOT_AVAILABLE', 'not-found', 'No installer was published for: ' + requested.join(', '));
+      }
+      const prepareGateway = steps.some(step => step.kind !== 'unavailable' && gatewayFrameworks.has(step.framework));
       const gateway = prepareGateway ? await asset(context, 'llm-gateway-bundle').catch(() => undefined) : undefined;
       const settings = { origin, projectId: context.projectId, key, platform, steps, available: auto ? frameworks : [],
         gateway: prepareGateway ? gateway?.bytes.toString('base64') ?? null : undefined };
@@ -196,8 +199,8 @@ function configureLlamaIndex(artifact) {
   process.stdout.write('LlamaIndex configured. Use the application registration on the installation page.\n');
 }
 
-function prepareGateway() {
-  if (install.gateway === undefined) return;
+function prepareGateway(agents) {
+  if (install.gateway === undefined || !agents.length) return;
   const components = ['inference_proxy.mjs', 'inference_config.mjs', 'inference_gateway.mjs',
     'inference_runtime.mjs', 'model-proxy.sh', 'model-proxy.ps1'];
   let staging;
@@ -227,7 +230,6 @@ function prepareGateway() {
     for (const [name, content] of files) save(path.join(staging, name), content);
     const manifest = path.join(staging, 'release.json');
     save(manifest, JSON.stringify({ version: bundle.version, release: bundle.release, components: metadata }));
-    const agents = install.steps.filter(step => ['opencode', 'qoder'].includes(step.framework)).map(step => step.framework);
     run(process.execPath, [path.join(staging, 'inference_runtime.mjs'), 'install-prepared', insight, manifest, agents.join(',')],
       { stdio: 'ignore', timeout: 45000, windowsHide: true });
     const launcher = path.resolve(insight, windows ? 'model-proxy.ps1' : 'model-proxy.sh');
@@ -268,21 +270,37 @@ async function choose() {
 async function main() {
   if (install.available.length) {
     const selection = [...new Set(await choose())];
-    if (!selection.length || selection.some(item => !install.available.includes(item))) throw new Error('Select framework names from the available list.');
+    const supported = selection.filter(item => install.available.includes(item));
+    if (!supported.length) throw new Error('Select framework names from the available list.');
+    for (const item of selection) {
+      if (install.available.includes(item)) continue;
+      process.stderr.write('Skipped unavailable framework: ' + item + '\n');
+      process.exitCode = 1;
+    }
     const download = new URL('/v1/platform/installers/standard', install.origin);
-    download.search = new URLSearchParams({ platform: install.platform, frameworks: selection.join(',') });
+    download.search = new URLSearchParams({ platform: install.platform, frameworks: supported.join(',') });
     const result = await fetch(download, { headers: { Authorization: 'Bearer ' + install.key }, redirect: 'error' });
     if (!result.ok) throw new Error('Selected installers could not be downloaded (HTTP ' + result.status + ').');
     runScript(Buffer.from(await result.arrayBuffer()));
     return;
   }
+  const failed = [];
+  const gatewayAgents = [];
   for (const step of install.steps) {
     process.stdout.write('Setting up ' + step.framework + '…\n');
-    if (step.kind === 'claude') configureClaude();
-    else if (step.kind === 'llamaindex') configureLlamaIndex(step.artifact);
-    else runScript(Buffer.from(step.artifact, 'base64'));
+    try {
+      if (step.kind === 'unavailable') throw new Error('No installer available for ' + install.platform);
+      if (step.kind === 'claude') configureClaude();
+      else if (step.kind === 'llamaindex') configureLlamaIndex(step.artifact);
+      else runScript(Buffer.from(step.artifact, 'base64'));
+      if (['opencode', 'qoder'].includes(step.framework)) gatewayAgents.push(step.framework);
+    } catch (error) {
+      failed.push(step.framework);
+      process.stderr.write('Failed to configure ' + step.framework + ': ' + error.message + '\n');
+    }
   }
-  prepareGateway();
+  prepareGateway(gatewayAgents);
+  if (failed.length) throw new Error('Failed collectors: ' + failed.join(', '));
 }
 main().catch(error => { process.stderr.write('Agent Insight setup: ' + error.message + '\n'); process.exitCode = 1; });
 `;

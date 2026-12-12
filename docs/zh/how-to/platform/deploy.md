@@ -1,6 +1,6 @@
 # 部署 Agent Insight
 
-平台支持源码安装和镜像安装。两种方式共用仓库根目录的 `.env.example`。启动脚本读取部署目录下的 `.env`，首次启动时从模板生成配置和随机管理员初始密码。部署目录默认取命令执行目录，也可以作为脚本的第一个参数传入。
+平台支持源码安装和镜像安装。两种方式共用仓库根目录的 `.env.example`。启动脚本读取部署目录下的 `.env`，首次启动时生成随机管理员初始密码及模型凭据加密密钥。部署目录默认取命令执行目录，也可以作为脚本的第一个参数传入。
 
 **事务库默认是 SQLite。分析库必须有 ClickHouse。** SQLite 文件随平台运行，放在持久数据目录。ClickHouse 可以使用已有服务，也可以在镜像安装时由 Compose 启动。
 
@@ -81,6 +81,8 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 源码启动直接加载 `extensions/<模块>/skills/` 的内置 Skill，API 镜像已包含同样的目录和资源。诊断、Skill 测试集生成、Skill 生成和优化沿用各自的模型配置。
 
+源码和镜像部署均可在 `.env` 中通过 `EVALUATION_MAX_DATASET_BYTES` 设置评测集文档上限，单位为字节，默认 `67108864`（64 MiB），可设为 `1024` 至 `67108864` 之间的整数。Trace 回流、创建评测集和保存编辑草稿共用这个上限。Trace 回流接口的请求体上限为 64 MiB。独立入口代理可将评测集写入接口的请求体上限设为 65 MiB，为草稿请求的外层 JSON 预留空间。使用外置 MariaDB 时，`max_allowed_packet` 也需要容纳整份文档对应的写入请求。
+
 ### 配置宿主机挂载目录
 
 `bash scripts/start-image.sh` 加载仓库根目录下的 `deploy/compose/platform.yaml`。镜像部署的挂载路径由该文件中的 `volumes` 决定。`.env` 中的 `PLATFORM_DATA_DIRECTORY` 用于源码启动。下面以宿主机目录 `/data/agent-insight/container-database` 为例。
@@ -109,6 +111,25 @@ docker inspect --format '{{.Name}}  {{range .Mounts}}{{.Source}} -> {{.Destinati
   agent-insight-api-1 agent-insight-migrate-1 agent-insight-clickhouse-1 agent-insight-web-1
 ```
 
+## 运行自定义评估器的 Skill 脚本
+
+镜像部署使用独立的脚本执行服务。API 通过内部 HTTP 请求发送已固定的 Skill 文件、入口路径和用例 JSON，并将脚本标准输出交回评估器。只读取 Skill 附件时由 API 直接读取文件。
+
+1. 在 Docker 主机为执行服务准备专用的 rootless Docker daemon，使用 cgroup v2 和 systemd，并确认 CPU、内存和进程数控制器已授权。脚本使用 1 vCPU、256 MiB 内存、48 个进程的上限，单次执行超时为 15 秒。
+2. 在该 daemon 下提前拉取或导入 `python:3.11-slim` 和 `node:22-alpine`。构建同版本执行服务镜像，或用 `EVALUATION_SKILL_RUNNER_IMAGE` 指定已加载的镜像。
+
+   ```sh
+   docker build -f deploy/images/Dockerfile --target skill-runner -t agent-insight-skill-runner:local .
+   ```
+
+3. 在部署目录的 `.env` 设置 `EVALUATION_SKILL_RUNNER_DOCKER_SOCKET`，例如 `/run/user/1001/docker.sock`，并设置至少 32 个字符的随机 `EVALUATION_SKILL_RUNNER_TOKEN`。运行 `bash scripts/start-image.sh`。直接使用 Compose 时，在 `platform.yaml` 后追加 `-f deploy/compose/evaluator-skill-runner.yaml`。
+
+执行服务通过独立 Compose 网络供 API 访问。它把 Skill 文件上传到 daemon 管理的临时卷，脚本容器以只读方式挂载该卷，并以非 root 用户在无网络的环境中运行。启动时会检查 Docker 类型、资源限制支持及两张解释器镜像。若单独部署执行服务，用 `EVALUATION_SKILL_RUNNER_URL` 和 `EVALUATION_SKILL_RUNNER_TOKEN` 连接，跨主机使用 HTTPS。源码启动也支持这组配置，未配置时沿用本机 Docker。 [Docker rootless 资源限制](https://docs.docker.com/engine/security/rootless/tips/#limiting-resources)
+
+## 自定义 Benchmark 评测集
+
+把 [评测集清单示例](../../../../deploy/config-examples/benchmark-datasets.example.yaml) 复制到部署目录的 `config/benchmark-datasets.yaml`，与部署目录下的 `.env` 一起保留。源码和镜像部署使用同一份清单。配置字段和路径优先级见 [自动导入评测集](harbor-benchmark.md#自动导入评测集)。
+
 ## 客户端安装
 
 登录平台后打开「客户端安装」，选中 OpenCode 等框架，在 Agent 所在机器执行页面给出的 `curl` 命令。安装程序识别本机操作系统。OpenCode 安装脚本把平台地址及个人上报 Key 写到客户端的 `~/.agent-insight/.env`。
@@ -121,13 +142,17 @@ docker inspect --format '{{.Name}}  {{range .Mounts}}{{.Source}} -> {{.Destinati
 
 源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。常驻客户端主机需要 Node.js 20.3 或以上版本。设备通过平台公开的 HTTP 或 HTTPS 地址注册，分别使用 `ws://` 或 `wss://` 连接。使用入口代理时，需要转发设备 WebSocket。
 
+用户名免登录安装默认关闭。仅在受控内网需要 ucode 等系统接入时，在平台的部署环境文件中设置 `PLATFORM_USERNAME_INSTALL_ENABLED=true`，保持 `PLATFORM_LOCAL_ACCOUNT=1` 并重启 API。启用后，能访问该入口的调用方可凭用户名获取个人采集 Key。详见[客户端安装与接入](client-install.md#3-用户名直连安装ucode)。
+
 ## 数据库依赖怎么交付
 
 单机镜像安装可以随 Compose 提供必要的数据库服务，一键启动后各自使用持久卷。已有数据库的部署由用户填写连接信息，安装脚本负责验证和迁移。源码安装提供 ClickHouse 安装和连接指导，平台脚本检查数据库是否可用。Langfuse 也提供配套数据库的 Compose 环境，并支持连接用户自有的 ClickHouse。[Langfuse Compose](https://langfuse.com/self-hosting/deployment/docker-compose) · [使用自有 ClickHouse](https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse)
 
 ## 自定义模型服务
 
-自定义模型地址需在 `PLATFORM_MODEL_ALLOWED_ORIGINS` 中按来源（协议、主机、端口，不含路径）放行。保存密钥前配置稳定的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。修改部署配置后重启 API。
+在「模型注册」填写自定义服务的 HTTP 或 HTTPS 地址、协议和模型名称，连接测试通过后即可保存。服务地址需要能从 API 服务所在的网络访问。源码和镜像启动脚本会在 `.env` 中补齐缺失或为空的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`，后续部署沿用同一密钥。备份和迁移数据库时应同时保留该密钥。共用事务数据库的多个实例应事先配置同一个密钥。
+
+直接使用 Docker Compose 时，先运行 `bash scripts/prepare-deployment-env.sh .env image` 初始化准备传给 Compose 的环境文件。已有部署使用自己的环境文件路径。
 
 模型请求沿用平台通用协议，不根据模型名称指定推理等级，也不按网关地址注入专用参数。可配置推理等级留待独立功能接入；当前不主动发送推理等级字段，是否思考取决于上游模型的默认行为。
 

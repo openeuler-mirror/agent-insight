@@ -3,9 +3,14 @@ import type { DeviceSelection, ExperimentAgent } from './api/evaluation-requests
 import { experimentAgentKey, experimentAgentName, experimentHarness,
   experimentTraceScope, type ExperimentTraceAgent } from '../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
 import { isEnterpriseEvaluationAgent } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { isReliabilitySupportedAgent } from './harbor-reliability';
 
 export { experimentAgentKey, experimentHarness };
 export type { ExperimentTraceAgent };
+
+export function isOpenCodeRuntime(agent: string, harness?: string) {
+  return experimentHarness(harness) === 'opencode' && agent === 'opencode';
+}
 
 export function experimentTraceFilters(agent: ExperimentTraceAgent) {
   if (!agent.agentName) return {};
@@ -37,16 +42,19 @@ interface AgentChoice {
   label: string;
   traceAgentName?: string;
   count: number;
+  traces?: number;
   status: 'executable' | 'server' | 'historyOnly' | 'unavailable' | 'checking';
   disabled: boolean;
 }
 
 export function experimentAgentChoices(
   agents: readonly ExperimentAgent[] | undefined, requiresDatasetExecution: boolean, targets?: readonly BenchmarkTarget[],
-  serverOpenCode = false,
+  serverOpenCode = false, harbor = false, reliabilityOnly = false,
 ): AgentChoice[] {
-  const candidates = new Map((agents ?? []).map(agent => [experimentAgentKey(experimentCandidateHarness(agent), agent.name), agent]));
-  const serverAgent = !requiresDatasetExecution && serverOpenCode ? experimentAgentKey('opencode', 'opencode') : undefined;
+  const candidates = new Map((agents ?? []).filter(agent => !harbor ||
+    !isOpenCodeRuntime(agent.name, experimentCandidateHarness(agent)))
+    .map(agent => [experimentAgentKey(experimentCandidateHarness(agent), agent.name), agent]));
+  const serverAgent = !requiresDatasetExecution && !reliabilityOnly && serverOpenCode ? experimentAgentKey('opencode', 'opencode') : undefined;
   if (serverAgent && !candidates.has(serverAgent)) {
     candidates.set(serverAgent, { name: 'opencode', label: 'OpenCode', platform: 'opencode', frameworks: ['opencode'],
       executable: true, targets: [] });
@@ -55,6 +63,8 @@ export function experimentAgentChoices(
   for (const target of targets ?? []) {
     const harness = experimentHarness(target.platform);
     for (const agent of target.agents) {
+      if (harbor && isOpenCodeRuntime(agent, harness)) continue;
+      if (reliabilityOnly && !isReliabilitySupportedAgent(target.platform, agent)) continue;
       const name = experimentAgentName(harness, agent);
       const key = experimentAgentKey(harness, name);
       const eligible = eligibleDevices.get(key) ?? { name, harness, devices: new Set<string>() };
@@ -73,9 +83,10 @@ export function experimentAgentChoices(
     const hasHistory = agent?.hasHistory ?? (agent !== undefined && !agent.executable);
     const status = count ? 'executable' : id === serverAgent ? 'server' : requiresDatasetExecution && !targets ? 'checking'
       : hasHistory ? 'historyOnly' : 'unavailable';
-    return { id, name, harness, label: agent?.label || name, traceAgentName: agent?.traceAgentName, count, status,
+    return { id, name, harness, label: agent?.label || name, traceAgentName: agent?.traceAgentName, count, traces: agent?.traces, status,
       disabled: requiresDatasetExecution ? !count : !count && !hasHistory && id !== serverAgent } satisfies AgentChoice;
-  }).sort((a, b) => a.name.localeCompare(b.name) || a.harness.localeCompare(b.harness));
+  }).filter(choice => !reliabilityOnly || isReliabilitySupportedAgent(choice.harness, choice.name))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.harness.localeCompare(b.harness));
 }
 
 export function matchExperimentAgent(choices: readonly AgentChoice[], name: string, harness?: string) {

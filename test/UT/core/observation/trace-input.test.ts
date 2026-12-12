@@ -267,13 +267,24 @@ test('new and unmarked Benchmark OTLP reports keep OpenCode and xiaoO span seman
   assert.equal(unrecognized.attributes['gen_ai.operation.name'], undefined);
 });
 
-test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in the same Trace', async () => {
+test('JiuwenSwarm OTLP keeps Agent evidence and discards separate HTTP health Traces', async () => {
   const rootId = 'a'.repeat(16);
   const userMessage = '[{"role":"user","parts":[{"type":"text","content":"Check the order"}]}]';
   const assistantMessage = '[{"role":"assistant","parts":[{"type":"text","content":"The order shipped"}]}]';
-  const { detail, executions: [execution] } = await replayCollectorTrace({ resourceSpans: [{
-    resource: { attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm' }) },
-    scopeSpans: [{ scope: { name: 'openjiuwen' }, spans: [
+  const resource = (spans: unknown[], service = 'jiuwenswarm') => ({
+    resource: { attributes: otlpTextAttributes({ 'service.name': service }) },
+    scopeSpans: [{ spans }],
+  });
+  const healthTrace = '9'.repeat(32);
+  const healthSpan = { ...span, traceId: healthTrace, parentSpanId: undefined, name: 'GET /api/v1/health',
+    attributes: otlpTextAttributes({ 'http.request.method': 'GET', 'url.path': '/api/v1/health' }) };
+  const healthSend = { ...healthSpan, spanId: '7'.repeat(16), parentSpanId: healthSpan.spanId,
+    name: 'GET /api/v1/health http send', attributes: otlpTextAttributes({ 'asgi.event.type': 'http.response.start' }) };
+  const empty = createCollectorReplay();
+  assert.equal(await empty.ingest('traces', { resourceSpans: [resource([healthSpan, healthSend])] }), undefined);
+  assert.deepEqual(await empty.read(), []);
+  assert.equal(parseOtlp({ resourceSpans: [resource([healthSpan], 'other-service')] }).length, 1);
+  const mixed = { resourceSpans: [resource([
       { ...span, spanId: rootId, parentSpanId: undefined, name: 'invoke_agent order-agent', attributes: otlpTextAttributes({
         'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'order-agent', 'session.id': 'jiuwen-order-session',
       }) },
@@ -287,9 +298,14 @@ test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in 
         attributes: otlpTextAttributes({
           'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'lookup_order', 'gen_ai.tool.call.arguments': '{"id":"A42"}',
         }) },
-    ] }],
-  }] });
-  const [agent, model, tool] = detail.spans;
+      { ...healthSpan, traceId: span.traceId, spanId: '6'.repeat(16), parentSpanId: rootId },
+      healthSpan, healthSend,
+    ])] };
+  const { detail, executions: [execution] } = await replayCollectorTrace(mixed);
+  const [agent, model, tool, agentHttp] = detail.spans;
+  assert.equal(agentHttp.spanId, '6'.repeat(16));
+  assert.equal(agentHttp.parentSpanId, rootId);
+  assert.equal(detail.spans.length, 4);
   assert.equal(detail.rootSpanId, rootId);
   assert.equal(execution.agentName, 'order-agent');
   assert.equal(execution.model, 'fixture');
@@ -311,6 +327,14 @@ test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in 
 test('JiuwenSwarm personal and enterprise trajectory wrappers do not count as Agents or model calls', async () => {
   const rootId = 'a'.repeat(16), stepId = 'b'.repeat(16), modelId = 'c'.repeat(16);
   const invokeId = '1'.repeat(16), iterationId = '2'.repeat(16);
+  const childId = '8'.repeat(16), childStep = '9'.repeat(16), childModel = '3'.repeat(16), childTool = '4'.repeat(16);
+  const delegated = [
+    { id: childId, kind: 'agent', name: 'agent.verifier.invoke', operation: 'invoke_agent', parent: rootId },
+    { id: childStep, kind: 'step', name: 'agent.verifier.react_iteration.1', operation: 'invoke_agent', parent: rootId },
+    { id: childModel, kind: 'inference', name: 'chat', operation: 'chat', parent: childStep },
+    { id: childTool, kind: 'tool', name: 'bash', operation: 'execute_tool', parent: childStep },
+  ];
+  const childIds = new Set(delegated.map(item => item.id));
   const typical = [
     { id: rootId, kind: 'agent', operation: 'invoke_agent', parent: undefined },
     { id: stepId, kind: 'step', operation: 'invoke_agent', parent: rootId },
@@ -326,27 +350,30 @@ test('JiuwenSwarm personal and enterprise trajectory wrappers do not count as Ag
       { id: invokeId, kind: 'agent', name: 'agent.main_agent.invoke', parent: rootId, operation: 'invoke_agent' },
       { id: iterationId, kind: 'agent', name: 'agent.main_agent.task_iteration.1', parent: invokeId, operation: 'invoke_agent' },
       ...typical.slice(1).map(item => ({ ...item, parent: item.parent === rootId ? iterationId : item.parent, name: item.kind })),
-    ] : typical.map(item => ({ ...item, name: item.kind }));
+    ] : [...typical.map(item => ({ ...item, name: item.kind })), ...delegated];
     const { detail, executions } = await replayCollectorTrace({ resourceSpans: [{
       resource: { attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm' }) },
       scopeSpans: [{ spans: scope.map(item => ({ ...span, spanId: item.id, parentSpanId: item.parent, name: item.name,
         attributes: otlpTextAttributes({ 'openjiuwen.trajectory.record.kind': item.kind,
           ...(item.operation && { 'gen_ai.operation.name': item.operation }),
           [sessionKey]: personal ? 'process_cli_fixture' : 'fixture-session', 'openjiuwen.request.id': 'fixture-request',
-          ...(personal && { 'openjiuwen.execution.subject.id': 'main', 'openjiuwen.execution.subject.kind': 'main_agent',
-            'openjiuwen.execution.subject.display_name': 'order-agent' }),
-          ...(item.kind === 'agent' && { 'gen_ai.agent.name': 'order-agent' }),
+          'openjiuwen.execution.subject.id': childIds.has(item.id) ? 'verifier' : 'main',
+          'openjiuwen.execution.subject.kind': childIds.has(item.id) ? 'subagent' : 'main_agent',
+          'openjiuwen.execution.subject.display_name': childIds.has(item.id) ? 'verifier' : 'order-agent',
+          ...(childIds.has(item.id) && { 'openjiuwen.execution.subject.parent_id': 'main' }),
+          ...(item.kind === 'agent' && { 'gen_ai.agent.name': childIds.has(item.id) ? 'verifier' : 'order-agent' }),
           ...(item.kind === 'inference' && { 'gen_ai.request.model': 'fixture', 'gen_ai.usage.input_tokens': '12', 'gen_ai.usage.output_tokens': '5' }),
           ...(item.kind === 'tool' && { 'gen_ai.tool.name': 'lookup_order' }),
         }) })) }],
     }] });
     const [execution] = executions;
-    assert.equal(executions.length, 1);
+    assert.equal(executions.length, personal ? 1 : 2);
     assert.equal(execution.agentName, 'order-agent');
-    assert.equal(execution.llmCalls, 1);
-    assert.equal(execution.toolCallCount, 1);
-    assert.equal(execution.tokens, 17);
-    assert.deepEqual(detail.spans.map(item => [item.spanId, item.parentSpanId]), scope.map(item => [item.id, item.parent]));
+    assert.equal(execution.llmCalls, personal ? 1 : 2);
+    assert.equal(execution.toolCallCount, personal ? 1 : 2);
+    assert.equal(execution.tokens, personal ? 17 : 34);
+    assert.deepEqual(detail.spans.map(item => [item.spanId, item.parentSpanId]),
+      scope.map(item => [item.id, item.id === childStep ? childId : item.parent]));
     assert.ok(detail.spans.every(item => item.attributes['openjiuwen.request.id'] === 'fixture-request'));
     assert.equal(detail.spans.find(item => item.spanId === stepId)?.attributes.kind, 'chain');
     if (personal) {
@@ -355,6 +382,10 @@ test('JiuwenSwarm personal and enterprise trajectory wrappers do not count as Ag
         assert.equal(attributes?.kind, 'chain');
         assert.equal(attributes?.['gen_ai.operation.name'], undefined);
       }
+    } else {
+      const [verifier] = executions.filter(row => row.spanId === childId);
+      assert.equal(verifier.llmCalls, 1);
+      assert.equal(verifier.toolCallCount, 1);
     }
   }
 });

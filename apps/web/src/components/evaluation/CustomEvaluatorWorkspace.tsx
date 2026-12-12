@@ -1,12 +1,13 @@
 'use client';
 
-import { ArrowLeft, Grid2X2, List, Plus, RefreshCw } from 'lucide-react';
+import { ArrowLeft, FileText, FolderSearch, Grid2X2, List, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useRef, useState } from 'react';
-import { PageHeader } from '@/components/shell/PageContainer';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { MenuSelect } from '@/components/ui/menu-select';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import {
   createCustomEvaluatorApi, evaluatorVariables,
@@ -14,13 +15,17 @@ import {
 } from '@/lib/api/custom-evaluators';
 import type { OptimizationSkill } from '@/lib/api/optimization';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
+import { compareCustomEvaluatorVersions } from '@/lib/custom-evaluator-version-comparison';
+import { requestUuid } from '@/lib/client/request-uuid';
 import { useI18n } from '@/i18n/provider';
 import { EVALUATORS_PER_PAGE, EvaluatorPagination } from './EvaluatorPagination';
+import { InsightReadState, useInsightRead } from './InsightReadState';
 import promptStyles from './EvaluatorPrompt.module.css';
 
 const api = createCustomEvaluatorApi();
 const optimization = createSkillLibraryClient();
 const field = 'w-full rounded-md border border-border bg-background p-2 text-sm';
+const pointField = promptStyles.pointField + ' h-8 min-w-0';
 const cardClass = 'space-y-3 rounded-md border border-border p-4 text-sm';
 const base = '/metrics/evaluators/';
 const copy = 'evaluation.customEvaluatorWorkspace.';
@@ -62,133 +67,315 @@ function EvaluatorSkills({ projectId, evaluatorId, version, skills, disabled, on
 }) {
   const { t } = useI18n();
   const request = useWrite();
+  const menuId = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const [library, setLibrary] = useState<OptimizationSkill[]>([]);
   const [cursor, setCursor] = useState<string>();
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const [selected, setSelected] = useState('');
-  const [selectedVersion, setSelectedVersion] = useState('');
-  const [preview, setPreview] = useState<{ skill: EvaluatorSkill; paths: string[]; path?: string; text?: string }>();
+  const [searchText, setSearchText] = useState('');
+  const [search, setSearch] = useState('');
+  const [replacing, setReplacing] = useState<EvaluatorSkill>();
+  const [versions, setVersions] = useState<Record<string, number>>({});
+  const [preview, setPreview] = useState<{
+    skill: EvaluatorSkill;
+    paths: string[];
+    path?: string;
+    text?: string;
+    truncated?: boolean;
+    pending?: boolean;
+    fromLibrary?: boolean;
+  }>();
   const [error, setError] = useState('');
 
-  const skillKey = (item: OptimizationSkill) => JSON.stringify([item.sourceOwner, item.name]);
-  const entry = library.find(item => skillKey(item) === selected);
-  function add(skill: EvaluatorSkill) {
-    if (skills.some(item => item.name === skill.name) || skills.length >= 8) {
-      setError(t('evaluation.customEvaluatorWorkspace.linkUpToSkillsWithDistinct') + ' · WEB_EVALUATOR_SKILL_LIMIT');
-      return false;
-    }
-    onChange([...skills, skill]);
-    return true;
+  function sourceLabel(skill: EvaluatorSkill) {
+    const libraryVersion = skill.kind === 'library' ? skill.version : skill.kind === 'snapshot' && skill.source?.kind === 'library'
+      ? skill.source.version : undefined;
+    if (libraryVersion !== undefined) return t(copy + 'librarySkillSource', { version: libraryVersion });
+    return t(copy + 'localSkillSource');
   }
 
-  async function read(skill: EvaluatorSkill, signal: AbortSignal, path?: string) {
+  async function getPreview(skill: EvaluatorSkill, signal: AbortSignal, path: string, paths?: string[]) {
     if (skill.kind === 'library') {
-      if (skill.sourceOwner === undefined && !path) {
+      if (skill.sourceOwner === undefined && !paths && path === 'SKILL.md') {
         const detail = await optimization.getVersion(projectId, skill.name, skill.version, signal);
-        if (!signal.aborted) setPreview({ skill, paths: ['SKILL.md', ...detail.files.filter(name => name !== 'SKILL.md')], path: 'SKILL.md', text: detail.content });
-        return;
+        return { path, paths: ['SKILL.md', ...detail.files.filter(name => name !== 'SKILL.md')], text: detail.content };
       }
-      const detail = !path && skill.sourceOwner !== undefined
+      const detail = !paths && skill.sourceOwner !== undefined
         ? await optimization.getSkill(projectId, skill.name, signal, { sourceOwner: skill.sourceOwner, previewVersion: skill.version })
         : undefined;
-      const file = await optimization.getFile(projectId, skill.name, skill.version, path ?? 'SKILL.md', signal, skill.sourceOwner);
-      if (!signal.aborted) {
-        const text = file.isText ? file.content : t('evaluation.customEvaluatorWorkspace.binaryFile');
-        if (detail) setPreview({ skill, paths: detail.files?.map(item => item.path) ?? [], path: 'SKILL.md', text });
-        else setPreview(previous => previous ? { ...previous, path, text } : previous);
-      }
-      return;
+      const file = await optimization.getFile(projectId, skill.name, skill.version, path, signal, skill.sourceOwner);
+      return { path, paths: paths ?? ['SKILL.md', ...(detail?.files ?? []).map(item => item.path).filter(name => name !== 'SKILL.md')],
+        text: file.isText ? file.content : t(copy + 'binaryFile'), truncated: file.isText && file.truncated };
     }
-    if (skill.kind === 'snapshot' && !evaluatorId) throw new Error(t('evaluation.customEvaluatorWorkspace.missingEvaluatorId') + ' · WEB_EVALUATOR_SKILL_SCOPE');
-    const files = skill.kind === 'local'
+    if (skill.kind === 'snapshot' && !evaluatorId) throw new Error(t(copy + 'missingEvaluatorId') + ' · WEB_EVALUATOR_SKILL_SCOPE');
+    const result = skill.kind === 'local'
       ? await api.importFiles(projectId, skill.importToken, path, signal)
       : await api.savedFiles(projectId, evaluatorId!, skill.name, version, path, signal);
-    if (signal.aborted) return;
-    setPreview({ skill, paths: files.files.map(file => file.path), path,
-      text: files.file ? files.file.isText ? files.file.content ?? '' : t('evaluation.customEvaluatorWorkspace.binaryFile') : undefined });
+    return { path, paths: result.files.map(file => file.path), truncated: result.file?.truncated,
+      text: result.file ? result.file.isText ? result.file.content ?? '' : t(copy + 'binaryFile') : undefined };
   }
 
-  function loadMore(next?: string) {
+  function showPreview(skill: EvaluatorSkill, pending = false, fromLibrary = false) {
+    setError('');
     void request.run(async signal => {
-      const response = await optimization.listSkills(projectId, signal, next);
-      if (signal.aborted) return;
-      setLibrary(previous => next ? [...previous, ...response.items] : response.items);
-      setCursor(response.nextCursor);
-      setLibraryOpen(true);
+      const file = await getPreview(skill, signal, 'SKILL.md');
+      if (!signal.aborted) {
+        setLibraryOpen(false);
+        setPreview({ skill, ...file, pending, fromLibrary });
+      }
     });
   }
 
-  return <section className={cardClass}>
-    <h3 className="font-medium">{t('evaluation.customEvaluatorWorkspace.linkSkills')}</h3>
-    <ul className="space-y-2">
-      {skills.map(skill => <li key={skill.name} className="flex flex-wrap items-center gap-2">
-        <span>{skill.name}{skill.kind === 'library' ? ` · v${skill.version}` : ''}</span>
-        <Button type="button" variant="outline" size="sm" disabled={request.busy}
-          onClick={() => void request.run(signal => read(skill, signal))}>{t('evaluation.customEvaluatorWorkspace.previewFiles')}</Button>
-        {!disabled && <Button type="button" variant="outline" size="sm" disabled={request.busy}
-          onClick={() => { onChange(skills.filter(item => item.name !== skill.name)); setPreview(undefined); }}>{t('evaluation.customEvaluatorWorkspace.remove')}</Button>}
+  function loadLibrary(query: string, next?: string) {
+    void request.run(async signal => {
+      const response = await optimization.listSkills(projectId, signal, next, { search: query });
+      if (signal.aborted) return;
+      setLibrary(previous => next ? [...previous, ...response.items] : response.items);
+      setCursor(response.nextCursor);
+    });
+  }
+
+  function openLibrary(skill?: EvaluatorSkill) {
+    menu.current?.hidePopover();
+    setError('');
+    setReplacing(skill);
+    setVersions({});
+    setLibrary([]);
+    setCursor(undefined);
+    const query = skill?.name ?? '';
+    setSearchText(query);
+    setSearch(query);
+    setLibraryOpen(true);
+    loadLibrary(query);
+  }
+
+  function updateSkills() {
+    if (!preview || disabled) return;
+    const skill = preview.skill;
+    const others = skills.filter(item => item.name !== (preview.fromLibrary ? replacing?.name : undefined));
+    if (others.length >= 8 || others.some(item => item.name === skill.name)) {
+      setError(t(copy + 'linkUpToSkillsWithDistinct') + ' · WEB_EVALUATOR_SKILL_LIMIT');
+      return;
+    }
+    onChange(preview.fromLibrary && replacing
+      ? skills.map(item => item.name === replacing.name ? skill : item)
+      : [...skills, skill]);
+    setPreview(undefined);
+    setReplacing(undefined);
+  }
+
+  function importFolder(files: File[]) {
+    if (!files.length) return;
+    const root = files[0].webkitRelativePath.split('/')[0];
+    const valid = root && files.length <= 256 && files.reduce((sum, file) => sum + file.size, 0) <= 10 * 1024 ** 2 &&
+      files.every(file => file.webkitRelativePath.startsWith(root + '/')) &&
+      files.some(file => file.webkitRelativePath === root + '/SKILL.md');
+    if (!valid) {
+      setError(t(copy + 'selectASingleFolderContainingSkill') + ' · WEB_EVALUATOR_SKILL_INPUT');
+      return;
+    }
+    setError('');
+    setReplacing(undefined);
+    void request.run(async signal => {
+      const result = await api.importSkill(projectId, files, signal);
+      if (signal.aborted) return;
+      const skill = { kind: 'local' as const, name: result.name, importToken: result.importToken };
+      const file = await getPreview(skill, signal, 'SKILL.md');
+      if (!signal.aborted) setPreview({ ...file, skill, pending: true });
+    });
+  }
+
+  const replacingOwner = replacing?.kind === 'library' ? replacing.sourceOwner
+    : replacing?.kind === 'snapshot' && replacing.source?.kind === 'library' ? replacing.source.sourceOwner : undefined;
+  const entries = replacing ? library.filter(item => item.name === replacing.name && (item.sourceOwner ?? null) === (replacingOwner ?? null)) : library;
+  const issue = error || request.error;
+  const addLabel = t(copy + 'addSkill');
+  const viewLabel = t(copy + 'viewSkillFiles');
+  const libraryTitle = replacing ? t(copy + 'changeSkillVersion') + ' · ' + replacing.name : t(copy + 'selectFromTheSkillLibrary');
+  const previewTitle = preview?.pending ? t(copy + (preview.fromLibrary && replacing ? 'confirmReplaceSkill' : 'confirmAddSkill')) : viewLabel;
+
+  return <section className="my-5 space-y-3 rounded-lg border border-border bg-background p-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h3 className="text-sm font-semibold">{t(copy + 'optionalSkills')}</h3>
+      {!disabled && <button type="button" className={'ai-btn-s inline-flex items-center gap-1 ' + actionClass}
+        popoverTarget={menuId} aria-haspopup="menu" disabled={request.busy || skills.length >= 8}
+        onClick={event => {
+          const panel = menu.current;
+          if (!panel || panel.matches(':popover-open')) return;
+          const anchor = event.currentTarget.getBoundingClientRect();
+          panel.style.right = Math.max(8, window.innerWidth - anchor.right) + 'px';
+          const opensBelow = anchor.bottom + 92 <= window.innerHeight || anchor.top < 92;
+          panel.style.top = opensBelow ? anchor.bottom + 6 + 'px' : 'auto';
+          panel.style.bottom = opensBelow ? 'auto' : window.innerHeight - anchor.top + 6 + 'px';
+        }}>
+        <Plus className="size-3.5" aria-hidden="true" />{addLabel}
+      </button>}
+    </div>
+    <p className="text-xs text-foreground-muted">{t(copy + 'skillsParticipation')}</p>
+    {!skills.length && !disabled && <p className="text-xs text-foreground-secondary">{t(copy + 'emptySkillOptions')}</p>}
+    {!!skills.length && <ul className="space-y-2">
+      {skills.map(skill => <li key={skill.name} className="flex flex-wrap items-center gap-3 rounded border border-border p-3 text-xs">
+        <span className="mr-auto min-w-0 break-words"><strong>{skill.name}</strong>
+          <span className="ml-2 text-foreground-muted">{sourceLabel(skill)}</span>
+        </span>
+        <button type="button" className={'ai-btn-s ' + actionClass} disabled={request.busy}
+          onClick={() => showPreview(skill)}>{viewLabel}</button>
+        {!disabled && (skill.kind === 'library' || (skill.kind === 'snapshot' && skill.source?.kind === 'library')) &&
+          <button type="button" className={'ai-btn-s ' + actionClass} disabled={request.busy}
+            onClick={() => openLibrary(skill)}>{t(copy + 'changeSkillVersion')}</button>}
+        {!disabled && <button type="button" className={'ai-btn-s ' + actionClass} disabled={request.busy}
+          onClick={() => { onChange(skills.filter(item => item.name !== skill.name)); setError(''); }}>{t(copy + 'remove')}</button>}
       </li>)}
-    </ul>
+    </ul>}
     {!disabled && <>
-      <Button type="button" variant="outline" size="sm" disabled={request.busy} onClick={() => loadMore()}>{t('evaluation.customEvaluatorWorkspace.selectFromTheSkillLibrary')}</Button>
-      {libraryOpen && <div className="grid gap-2 sm:grid-cols-2">
-        <label>Skill<select className={field} value={selected} onChange={event => { setSelected(event.target.value); setSelectedVersion(''); }}>
-          <option value="">{t('evaluation.customEvaluatorWorkspace.selectASkill')}</option>{library.map(item => <option key={skillKey(item)} value={skillKey(item)}>
-            {item.name}{item.sourceOwner ? ` · ${item.sourceOwner}` : ''}
-          </option>)}
-        </select></label>
-        <label>{t('common.version')}<select className={field} value={selectedVersion} onChange={event => setSelectedVersion(event.target.value)}>
-          <option value="">{t('evaluation.customEvaluatorWorkspace.selectAVersion')}</option>{entry?.versions.map(item => <option key={item.version} value={item.version}>{item.version}</option>)}
-        </select></label>
-        <Button type="button" size="sm" disabled={!entry || !selectedVersion || request.busy}
-          onClick={() => {
-            if (entry && add({ kind: 'library', name: entry.name, version: Number(selectedVersion), sourceOwner: entry.sourceOwner })) { setSelected(''); setSelectedVersion(''); }
-          }}>{t('evaluation.customEvaluatorWorkspace.linkThisVersion')}</Button>
-        {cursor && <Button type="button" variant="outline" size="sm" disabled={request.busy} onClick={() => loadMore(cursor)}>{t('evaluation.customEvaluatorWorkspace.loadMore')}</Button>}
-      </div>}
-      <label className="block">{t('evaluation.customEvaluatorWorkspace.importSkillFolder')}
-        <Input type="file" multiple {...{ webkitdirectory: '' }} disabled={request.busy} onChange={event => {
-          const files = [...(event.target.files ?? [])];
+      <div id={menuId} ref={menu} popover="auto" role="menu" aria-label={addLabel}
+        className="ai-dataset-menu fixed inset-auto m-0 w-max max-w-[90vw]"
+        onToggle={event => {
+          if (event.newState === 'open') event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
+        }}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+          buttons.find(button => button !== document.activeElement)?.focus();
+        }}>
+        <button type="button" role="menuitem" className="ai-dataset-menu-item" onClick={() => openLibrary()}>
+          <FolderSearch className="size-4" aria-hidden="true" />{t(copy + 'selectFromTheSkillLibrary')}
+        </button>
+        <button type="button" role="menuitem" className="ai-dataset-menu-item" onClick={() => {
+          menu.current?.hidePopover();
+          folderInput.current?.click();
+        }}>
+          <Upload className="size-4" aria-hidden="true" />{t(copy + 'importSkillFolderMenu')}
+        </button>
+      </div>
+      <input ref={folderInput} type="file" multiple {...{ webkitdirectory: '' }} hidden
+        aria-label={t(copy + 'importSkillFolder')} onChange={event => {
+          const files = Array.from(event.target.files ?? []);
           event.target.value = '';
-          if (!files.length) return;
-          const root = files[0].webkitRelativePath.split('/')[0];
-          const valid = root && files.length <= 256 && files.reduce((sum, file) => sum + file.size, 0) <= 10 * 1024 ** 2 &&
-            files.every(file => file.webkitRelativePath.startsWith(root + '/')) &&
-            files.some(file => file.webkitRelativePath === root + '/SKILL.md');
-          if (!valid) {
-            setError(t('evaluation.customEvaluatorWorkspace.selectASingleFolderContainingSkill') + ' · WEB_EVALUATOR_SKILL_INPUT');
-            return;
-          }
-          setError('');
-          void request.run(async signal => {
-            const result = await api.importSkill(projectId, files, signal);
-            if (!signal.aborted && add({ kind: 'local', name: result.name, importToken: result.importToken })) {
-              setPreview({ skill: { kind: 'local', name: result.name, importToken: result.importToken }, paths: result.files.map(file => file.path) });
-            }
-          });
+          importFolder(files);
         }} />
-      </label>
     </>}
-    {preview && <div className="space-y-2">
-      <label className="block">{t('evaluation.customEvaluatorWorkspace.file')}<select className={field} value={preview.path ?? ''} disabled={request.busy} onChange={event => {
-        const path = event.target.value;
-        if (path) void request.run(signal => read(preview.skill, signal, path));
-      }}>
-        <option value="">{t('evaluation.customEvaluatorWorkspace.selectFile')}</option>
-        {preview.paths.map(path => <option key={path} value={path}>{path}</option>)}
-      </select></label>
-      {preview.text !== undefined && <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-background-secondary p-2 text-xs">{preview.text}</pre>}
-    </div>}
-    {(error || request.error) && <p role="alert" className="text-error">{error || request.error}</p>}
+    {issue && !libraryOpen && !preview && <p role="alert" className="text-sm text-error">{issue}</p>}
+    {request.busy && !libraryOpen && !preview && <p role="status" className="text-xs text-foreground-muted">{t('common.loading')}</p>}
+
+    <Dialog open={libraryOpen} onOpenChange={open => { if (!request.busy) setLibraryOpen(open); }}>
+      <DialogContent className="max-w-5xl overflow-hidden p-0 open:gap-0">
+        <DialogHeader className="border-b border-border px-5 py-4 pr-12">
+          <div className="flex items-center gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary-subtle text-primary">
+              <FolderSearch className="size-4" aria-hidden="true" />
+            </span>
+            <div>
+              <DialogTitle className="text-sm">{libraryTitle}</DialogTitle>
+              <DialogDescription className="text-xs text-foreground-muted">{t(copy + 'skillVersionPinned')}</DialogDescription>
+            </div>
+          </div>
+        </DialogHeader>
+        {!replacing && <div className="flex gap-2 border-b border-border bg-background-secondary px-5 py-3">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-foreground-muted" aria-hidden="true" />
+            <Input className="pl-9" type="search" value={searchText} aria-label={t(copy + 'searchSkills')}
+              placeholder={t(copy + 'searchSkills')} onChange={event => setSearchText(event.target.value)}
+              onKeyDown={event => {
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                if (request.busy) return;
+                setSearch(searchText.trim());
+                loadLibrary(searchText.trim());
+              }} />
+          </div>
+          <Button type="button" size="sm" disabled={request.busy} onClick={() => { setSearch(searchText.trim()); loadLibrary(searchText.trim()); }}>
+            {t(copy + 'searchSkillLibrary')}
+          </Button>
+        </div>}
+        <div className="max-h-[58vh] min-h-40 overflow-y-auto p-5">
+          {issue && <p role="alert" className="mb-3 text-sm text-error">{issue}</p>}
+          {request.busy && <p role="status" className="mb-3 text-xs text-foreground-muted">{t('common.loading')}</p>}
+          {!entries.length && !request.busy && !issue && <p className="text-sm text-foreground-muted">{t(copy + 'noAvailableSkills')}</p>}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {entries.map(item => {
+              const key = JSON.stringify([item.sourceOwner ?? null, item.name]);
+              const selectedVersion = versions[key] ?? item.versions[0]?.version;
+              const skill = selectedVersion === undefined ? undefined : {
+                kind: 'library' as const, name: item.name, sourceOwner: item.sourceOwner, version: selectedVersion,
+              };
+              const duplicate = skills.some(existing => existing.name === item.name && existing.name !== replacing?.name);
+              return <article key={key} className="flex min-h-36 flex-col gap-2 rounded-lg border border-border p-3.5">
+                <div><h3 className="break-words text-sm font-semibold">{item.name}</h3>
+                  {(item.category || item.sourceOwner) && <p className="text-xs text-foreground-muted">
+                    {[item.category, item.sourceOwner].filter(Boolean).join(' · ')}
+                  </p>}
+                </div>
+                {item.description && <p className="line-clamp-2 text-xs text-foreground-secondary">{item.description}</p>}
+                <div className="mt-auto flex flex-wrap items-center gap-1.5">
+                  <select className="min-w-16 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs"
+                    aria-label={item.name + ' · ' + t('common.version')} value={selectedVersion ?? ''} disabled={!skill || request.busy}
+                    onChange={event => setVersions(previous => ({ ...previous, [key]: Number(event.target.value) }))}>
+                    {item.versions.map(itemVersion => <option key={itemVersion.version} value={itemVersion.version}>v{itemVersion.version}</option>)}
+                  </select>
+                  <button type="button" className={'ai-btn-s ' + actionClass} disabled={!skill || request.busy}
+                    onClick={() => skill && showPreview(skill, false, true)}>{viewLabel}</button>
+                  <button type="button" className={'ai-btn-p ' + actionClass} disabled={!skill || duplicate || request.busy}
+                    onClick={() => skill && showPreview(skill, true, true)}>{t(copy + (duplicate ? 'skillAlreadyAdded' : 'chooseSkill'))}</button>
+                </div>
+              </article>;
+            })}
+          </div>
+          {cursor && <button type="button" className={'ai-btn-s mt-3 ' + actionClass} disabled={request.busy} onClick={() => loadLibrary(search, cursor)}>
+            {t(copy + 'loadMore')}
+          </button>}
+        </div>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog open={Boolean(preview)} onOpenChange={open => { if (!open && !request.busy) { setPreview(undefined); setError(''); } }}>
+      {preview && <DialogContent className="max-w-5xl overflow-hidden p-0 open:gap-0">
+        <DialogHeader className="border-b border-border px-5 py-4 pr-12">
+          <DialogTitle>{previewTitle} · {preview.skill.name}</DialogTitle>
+          <DialogDescription className="text-xs">{sourceLabel(preview.skill)} · {t(copy + 'skillReadOnlyPreview', { count: preview.paths.length })}</DialogDescription>
+        </DialogHeader>
+        <div className="grid min-h-64 grid-cols-[minmax(6rem,26%)_1fr]">
+          <aside className="max-h-[54vh] overflow-auto border-r border-border bg-background-secondary p-3" aria-label={t(copy + 'skillFiles')}>
+            {preview.paths.map(path => <button type="button" key={path} aria-pressed={path === preview.path} disabled={request.busy}
+              className="mb-1 flex w-full items-start gap-1.5 break-all rounded px-2 py-1.5 text-left text-xs hover:bg-background aria-pressed:bg-primary-subtle aria-pressed:text-primary"
+              onClick={() => {
+                setError('');
+                void request.run(async signal => {
+                  const next = await getPreview(preview.skill, signal, path, preview.paths);
+                  if (!signal.aborted) setPreview({ ...preview, ...next });
+                });
+              }}><FileText className="size-3.5 shrink-0" aria-hidden="true" />{path}</button>)}
+          </aside>
+          <div className="min-w-0 max-h-[54vh] overflow-auto p-4 text-xs">
+            <p className="mb-3 break-all font-semibold">{preview.path}</p>
+            {request.busy && <p role="status" className="mb-2 text-foreground-muted">{t('common.loading')}</p>}
+            {preview.truncated && <p className="mb-2 text-foreground-muted">{t(copy + 'skillPreviewTruncated')}</p>}
+            <pre className="whitespace-pre-wrap break-words leading-6">{preview.text}</pre>
+          </div>
+        </div>
+        {issue && <p role="alert" className="px-5 py-2 text-sm text-error">{issue}</p>}
+        <DialogFooter className="border-t border-border px-5 py-3">
+          {preview.fromLibrary && <button type="button" className={'ai-btn-s mr-auto ' + actionClass} disabled={request.busy}
+            onClick={() => { setPreview(undefined); setError(''); setLibraryOpen(true); }}>{t(copy + 'backToSkillLibrary')}</button>}
+          <button type="button" className={'ai-btn-s ' + actionClass} disabled={request.busy}
+            onClick={() => { setPreview(undefined); setError(''); }}>{t('common.close')}</button>
+          {preview.pending && <button type="button" className={'ai-btn-p ' + actionClass} disabled={request.busy || disabled}
+            onClick={updateSkills}>{t(copy + (preview.fromLibrary && replacing ? 'replaceEvaluatorsSkill' : 'addSkillToEvaluator'))}</button>}
+        </DialogFooter>
+      </DialogContent>}
+    </Dialog>
   </section>;
 }
 
-function EvaluatorEditor({ projectId, initial, editing, version, readOnly = false, onCancel, onSave }: {
+function EvaluatorEditor({ projectId, initial, editing, version, firstPublication = false, readOnly = false, onCancel, onSave }: {
   projectId: string;
   initial: CustomEvaluator;
   editing: boolean;
   version?: string;
   readOnly?: boolean;
+  firstPublication?: boolean;
   onCancel?: () => void;
   onSave: (evaluator: CustomEvaluator, note: string, signal: AbortSignal) => Promise<void>;
 }) {
@@ -198,12 +385,16 @@ function EvaluatorEditor({ projectId, initial, editing, version, readOnly = fals
   const [note, setNote] = useState('');
   const [inputError, setInputError] = useState('');
   const nameHint = useId();
+  const traceNameHint = nameHint + '-trace';
   const systemPrompt = useRef<HTMLTextAreaElement>(null);
   const llm = draft.llmConfig;
   const code = draft.codeConfig;
   const points = draft.pointsDef ?? [];
-  const variables = promptVariables(llm?.systemPrompt ?? '');
+  const variables = promptVariables([llm?.systemPrompt, llm?.userPrompt].join('\n'));
   const usedVariables = evaluatorVariables.filter(name => variables.has(name));
+  const promptExample = [t(copy + 'promptPlaceholder'),
+    ...evaluatorVariables.map(name => '{{' + name + '}} · ' + t(copy + 'variable_' + name)),
+    '', t(copy + 'promptOutputHelp')].join('\n');
   const nameLength = 64;
 
   function insertVariable(name: typeof evaluatorVariables[number]) {
@@ -228,7 +419,7 @@ function EvaluatorEditor({ projectId, initial, editing, version, readOnly = fals
       return;
     }
     const prompt = llm?.systemPrompt.trim();
-    const forbidden = [...(prompt ?? '').matchAll(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g)].find(match =>
+    const forbidden = [...[prompt, llm?.userPrompt].join('\n').matchAll(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g)].find(match =>
       !evaluatorVariables.some(variable => variable === match[1]));
     if ((draft.evaluatorType === 'LLM' && !prompt) || forbidden || (draft.evaluatorType === 'Code' && !code?.sourceCode.trim())) {
       setInputError(forbidden ? t('evaluation.customEvaluatorWorkspace.variableIsNotSupported', { value1: forbidden[1] }) + ' · WEB_EVALUATOR_PROMPT' : t('evaluation.customEvaluatorWorkspace.enterAPromptOrEvaluationCode') + ' · WEB_EVALUATOR_PROMPT');
@@ -244,12 +435,22 @@ function EvaluatorEditor({ projectId, initial, editing, version, readOnly = fals
   }}>
     <fieldset disabled={readOnly || request.busy} className={editing ? 'space-y-3' : 'space-y-7'}>
       {editing ? <div className="space-y-3">
-        <label className="block">{t(copy + 'name')}<Input value={draft.name} maxLength={nameLength} required onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
-        <label className="block">{t(copy + 'description')}<Input value={draft.description} maxLength={200} onChange={event => setDraft({ ...draft, description: event.target.value })} /></label>
-        <label className="block">{t(copy + 'category')}<select className={field} value={draft.category} disabled
-          onChange={event => setDraft({ ...draft, category: event.target.value === 'traj' ? 'traj' : 'res' })}>
-          <option value="res">{t(copy + 'resultEvaluation')}</option><option value="traj">{t(copy + 'trajectoryEvaluation')}</option>
-        </select></label>
+        <h2 className="ai-section-title">{t(copy + 'configuration')}</h2>
+        <div className="grid gap-1.5">
+          <label htmlFor={nameHint + '-name'} className="text-xs font-semibold">
+            <span className="text-error" aria-hidden="true">* </span>{t(copy + 'name')}
+          </label>
+          <Input id={nameHint + '-name'} aria-describedby={nameHint + ' ' + traceNameHint} value={draft.name}
+            maxLength={nameLength} required onChange={event => setDraft({ ...draft, name: event.target.value })} />
+          <p className="text-[11px] text-foreground-muted">
+            <span id={traceNameHint}>{t(copy + 'traceNameHelp')}</span>{' '}
+            <span id={nameHint}>{t(copy + 'useLettersDigitsUnderscoresOrHyphens')}</span>
+          </p>
+        </div>
+        <label className="grid gap-1.5 text-xs font-semibold">{t(copy + 'descriptionField')}
+          <textarea className={field + ' font-normal'} rows={2} value={draft.description} maxLength={200}
+            onChange={event => setDraft({ ...draft, description: event.target.value })} />
+        </label>
       </div> : <section className="space-y-3.5">
         <h3 className="ai-section-title">{t(copy + 'basicInformation')}</h3>
         <div className="flex flex-col gap-1.5">
@@ -259,7 +460,9 @@ function EvaluatorEditor({ projectId, initial, editing, version, readOnly = fals
           <Input id={nameHint + '-name'} className="rounded-lg border-[var(--input-border)] bg-[var(--input-bg)] text-[13px]" required
             aria-describedby={nameHint} placeholder="custom_eval_agent" value={draft.name} maxLength={nameLength}
             onChange={event => setDraft({ ...draft, name: event.target.value })} />
-          <span id={nameHint} className="text-[11px] text-foreground-muted">{t(copy + 'useLettersDigitsUnderscoresOrHyphens')}</span>
+          <span id={nameHint} className="text-[11px] text-foreground-muted">
+            {t(copy + 'traceNameHelp')}{' '}{t(copy + 'useLettersDigitsUnderscoresOrHyphens')}
+          </span>
           <span className="self-end text-[11px] text-foreground-muted">{draft.name.length}/{nameLength}</span>
         </div>
         <fieldset className="space-y-1.5">
@@ -287,20 +490,21 @@ function EvaluatorEditor({ projectId, initial, editing, version, readOnly = fals
         {!editing && <h3 className="ai-section-title">{t(copy + 'configuration')}</h3>}
         <div className="flex flex-col gap-1.5">
           <label htmlFor={nameHint + '-prompt'} className="text-xs font-semibold">
-            {!editing && <><span className="text-error" aria-hidden="true">*</span>{' '}</>}
+            <span className="text-error" aria-hidden="true">* </span>
             {t(copy + (editing ? 'systemPrompt' : 'evaluationPrompt'))}
           </label>
-          <div className="flex flex-wrap gap-1.5" aria-label={t(copy + 'availablePromptVariables')}>
+          {!readOnly && <div role="group" className="flex flex-wrap gap-1.5" aria-label={t(copy + 'availablePromptVariables')}>
             {evaluatorVariables.map(name => <button type="button" key={name}
-              className={'ai-btn-s font-mono ' + actionClass} onClick={() => insertVariable(name)}>
-              {'{{' + name + '}}'}{!editing && <span className="ml-1 font-sans">{t(copy + 'variable_' + name)}</span>}
+              title={t(copy + 'insertPromptVariable', { variable: '{{' + name + '}}' })}
+              className={'ai-btn-s ' + promptStyles.variableButton + ' ' + actionClass} onClick={() => insertVariable(name)}>
+              {'{{' + name + '}}'} {' ' + t(copy + 'variable_' + name)}
             </button>)}
-          </div>
+          </div>}
           <textarea id={nameHint + '-prompt'} ref={systemPrompt}
-            className={editing ? field : 'rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] p-3 font-mono text-[13px] leading-relaxed'}
-            rows={editing ? 8 : 12} required value={llm.systemPrompt} placeholder={editing ? undefined : t(copy + 'promptPlaceholder')}
+            className={promptStyles.systemPrompt + (editing ? '' : ' ' + promptStyles.systemPromptCreate)}
+            rows={editing ? 10 : 12} required spellCheck={false} value={llm.systemPrompt} placeholder={promptExample}
             onChange={event => setDraft({ ...draft, llmConfig: { ...llm, systemPrompt: event.target.value } })} />
-          {!editing && <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-foreground-muted">
+          {!editing && <div className="flex min-h-[18px] flex-wrap items-center gap-2 text-[11px] text-foreground-muted">
             <span>{t(copy + 'usedVariables', { variables: usedVariables.map(name => '{{' + name + '}}').join(t('evaluation.shared.listSeparator')) ||
               t('evaluation.evaluatorDetail.none') })}</span>
             {variables.has('reference_output') && <span className={tagClass}>{t(copy + 'requiresReference')}</span>}
@@ -323,18 +527,21 @@ function EvaluatorEditor({ projectId, initial, editing, version, readOnly = fals
             ...draft, llmConfig: { ...llm, userPrompt: '' },
           })}>+ {t('evaluation.customEvaluatorWorkspace.addUserPrompt')}</button>}
         </div>}
-        <section className="space-y-2">
-          <h4 className="text-xs font-semibold">{t(copy + (editing ? 'scoringCriteria' : 'optionalScoringCriteria'))}</h4>
-          {points.map((point, index) => <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]" key={index}>
-            <Input aria-label={t('evaluation.customEvaluatorWorkspace.criterion', { value1: index + 1 })} value={point.label} onChange={event =>
+        <section aria-label={t(copy + 'optionalScoringCriteria')} className="flex flex-col gap-2">
+          <h4 className="text-xs font-semibold">{t(copy + 'optionalScoringCriteria')}</h4>
+          {points.map((point, index) => <div className="flex flex-wrap items-center gap-2" key={index}>
+            <input className={pointField + ' w-full sm:w-[200px] sm:shrink-0'} placeholder={t(copy + 'criterionNamePlaceholder')}
+              aria-label={t(copy + 'criterion', { value1: index + 1 })} value={point.label} onChange={event =>
               setDraft({ ...draft, pointsDef: points.map((item, row) => row === index ? { ...item, label: event.target.value } : item) })} />
-            <Input aria-label={t('evaluation.customEvaluatorWorkspace.criterionDescription', { value1: index + 1 })} value={point.note ?? ''} onChange={event =>
+            <input className={pointField + ' flex-1'} placeholder={t(copy + 'criterionDescriptionPlaceholder')}
+              aria-label={t(copy + 'criterionDescription', { value1: index + 1 })} value={point.note ?? ''} onChange={event =>
               setDraft({ ...draft, pointsDef: points.map((item, row) => row === index ? { ...item, note: event.target.value } : item) })} />
-            <Button type="button" size="sm" variant="outline" onClick={() =>
-              setDraft({ ...draft, pointsDef: points.filter((_, row) => row !== index) })}>{t('evaluation.customEvaluatorWorkspace.remove')}</Button>
+            <button type="button" className={'ai-btn-s shrink-0 ' + actionClass} aria-label={t(copy + 'removeCriterion')}
+              title={t(copy + 'removeCriterion')} style={{ color: 'var(--error)' }}
+              onClick={() => setDraft({ ...draft, pointsDef: points.filter((_, row) => row !== index) })}>×</button>
           </div>)}
-          <button type="button" className={'ai-btn-s ' + actionClass} onClick={() => setDraft({ ...draft, pointsDef: [...points, { label: '' }] })}>
-            + {t(copy + 'addCriterion')}
+          <button type="button" className={'ai-btn-s self-start ' + actionClass} onClick={() => setDraft({ ...draft, pointsDef: [...points, { label: '' }] })}>
+            ＋ {t(copy + 'addCriterion')}
           </button>
         </section>
       </section>}
@@ -364,7 +571,7 @@ function EvaluatorEditor({ projectId, initial, editing, version, readOnly = fals
       <div className={editing ? undefined : 'flex flex-wrap justify-end gap-2.5'}>
         {onCancel && <button className={'ai-btn-s ' + actionClass} type="button" onClick={onCancel} disabled={request.busy}>{t('common.cancel')}</button>}
         <button className={'ai-btn-p ' + actionClass} type="submit" disabled={request.busy}>
-          {t(copy + (editing ? 'saveAndPublishNewVersion' : 'create'))}
+          {t(copy + (editing ? firstPublication ? 'publishFirstVersion' : 'saveAndPublishNewVersion' : 'createAndPublish'))}
         </button>
       </div>
     </>}
@@ -380,7 +587,7 @@ function CustomEvaluatorCard({ item, layout, deleting, onDelete }: {
   const { t } = useI18n();
   const grid = layout === 'grid';
   const llm = item.llmConfig;
-  const variables = promptVariables(llm?.systemPrompt ?? '');
+  const variables = promptVariables([llm?.systemPrompt, llm?.userPrompt].join('\n'));
   const tags = [
     t(copy + 'customTag'),
     item.evaluatorType === 'LLM' ? 'LLM Judge' : t(copy + 'codeTag'),
@@ -431,6 +638,7 @@ export function CustomEvaluatorCatalog({ projectId, onCreateModeChange }: {
   const { t } = useI18n();
   const [collection, setCollection] = useState<Awaited<ReturnType<typeof api.list>>>();
   const [draft, setDraft] = useState<CustomEvaluator>();
+  const [createdName, setCreatedName] = useState('');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
@@ -459,7 +667,8 @@ export function CustomEvaluatorCatalog({ projectId, onCreateModeChange }: {
     list.current?.scrollTo({ top: 0 });
   }
   function create() {
-    setDraft({ id: 'custom-' + crypto.randomUUID(), name: '', description: '', category: 'res', status: 'draft',
+    setCreatedName('');
+    setDraft({ id: 'custom-' + requestUuid(), name: '', description: '', category: 'res', status: 'ready',
       evaluatorType: 'LLM', llmConfig: { systemPrompt: '' } });
     onCreateModeChange?.(true);
   }
@@ -479,7 +688,7 @@ export function CustomEvaluatorCatalog({ projectId, onCreateModeChange }: {
   const refreshLabel = t('evaluation.experimentWorkspace.refresh');
   const layoutLabel = t('evaluation.evaluatorLibrary.' + (layout === 'grid' ? 'listView' : 'gridView'));
 
-  if (draft && collection) return <section className="min-h-0 flex-1 overflow-y-auto">
+  if (draft && collection) return <section>
     <div className="max-w-[800px] py-5">
       <div className="mb-6 flex items-center gap-3">
         <button type="button" className={'ai-btn-s min-w-9 px-2.5 py-1.5 ' + actionClass} onClick={closeCreate} aria-label={t('common.back')}>
@@ -489,7 +698,13 @@ export function CustomEvaluatorCatalog({ projectId, onCreateModeChange }: {
       </div>
       <EvaluatorEditor key={draft.id} projectId={projectId} initial={draft} editing={false} onCancel={closeCreate} onSave={async (item, _, signal) => {
         const result = await api.replace(projectId, [item, ...collection.evaluators], collection.revision, signal);
-        if (!signal.aborted) { setCollection(result); closeCreate(); goToPage(1); setQuery(''); }
+        if (!signal.aborted) {
+          setCollection(result);
+          setQuery('');
+          goToPage(1);
+          setCreatedName(item.name);
+          closeCreate();
+        }
       }} />
     </div>
   </section>;
@@ -510,6 +725,9 @@ export function CustomEvaluatorCatalog({ projectId, onCreateModeChange }: {
       </div>
     </div>
     {(error || request.error) && <p role="alert" className="break-words text-sm text-error">{error || request.error}</p>}
+    {createdName && <p role="status" className="mb-3 shrink-0 break-words text-sm text-foreground-secondary">
+      {t(copy + 'firstVersionPublished', { name: createdName })}
+    </p>}
     {!collection && !error && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.customEvaluatorWorkspace.loadingCustomEvaluators')}</p>}
     <div ref={list} className="@container min-h-0 flex-1 overflow-y-auto">
       {collection && !filtered.length && <div className="space-y-3 rounded-lg border border-dashed border-border bg-background-secondary px-7 py-12 text-center">
@@ -526,6 +744,64 @@ export function CustomEvaluatorCatalog({ projectId, onCreateModeChange }: {
     </div>
     <EvaluatorPagination total={filtered.length} page={current} setPage={goToPage} className="mt-0 py-3" />
   </section>;
+}
+
+function EvaluatorVersionComparison({ projectId, id, view }: { projectId: string; id: string; view: EvaluatorVersionView }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [version, setVersion] = useState('');
+  const candidates = view.versions.filter(item => item.id !== view.selected.id);
+  const fallback = candidates.find(item => item.version < view.selected.version) ?? candidates[0];
+  const compareId = candidates.find(item => item.id === version)?.id ?? fallback?.id;
+  const load = useCallback((signal: AbortSignal) => api.readVersion(projectId, id, compareId, signal), [projectId, id, compareId]);
+  const state = useInsightRead(load, open && Boolean(compareId));
+  const differences = state?.data ? compareCustomEvaluatorVersions(state.data.selected.evaluator, view.selected.evaluator) : [];
+
+  type ComparedValue = typeof differences[number]['before'];
+  function valueText(value: ComparedValue, key: typeof differences[number]['key']) {
+    if (value === undefined) return '—';
+    if (key === 'category') return t(copy + (value === 'res' ? 'resultEvaluation' : 'trajectoryEvaluation'));
+    if (key === 'versionStatus') return t(copy + (value === 'ready' ? 'published' : 'draft'));
+    if (typeof value === 'string') return value;
+    if (key === 'scoringCriteria' && Array.isArray(value)) return value.map(item => 'note' in item && item.note
+      ? item.label + '\n' + item.note : 'label' in item ? item.label : '').join('\n\n');
+    return JSON.stringify(value, null, 2);
+  }
+
+  if (!fallback) return null;
+  return <>
+    <label className="flex w-fit items-center gap-2">
+      <input type="checkbox" checked={open} className="accent-primary" onChange={event => setOpen(event.target.checked)} />
+      {t(copy + 'compareVersions')}
+    </label>
+    {open && <section className="grid min-w-0 basis-full gap-3 rounded-md border border-border p-3" aria-label={t(copy + 'compareVersions')}>
+      <div className="w-fit">
+        <MenuSelect title={t(copy + 'compareWithVersion')} value={compareId ?? ''} change={setVersion}
+          choices={candidates.map(item => ({ value: item.id,
+            label: 'v' + item.version + (item.version === view.publishedVersion ? t(copy + 'publishedVersion') : '') }))} />
+      </div>
+      <InsightReadState state={state} loading={t(copy + 'loadingVersionDifference')} />
+      {state?.data && (differences.length ? <div className="overflow-x-auto">
+        <table aria-label={t(copy + 'versionDifference')} className="w-full min-w-[26rem] table-fixed border-collapse text-left">
+          <thead className="bg-background-secondary">
+            <tr>
+              <th scope="col" className="w-24 border border-border p-2">{t(copy + 'configurationField')}</th>
+              <th scope="col" className="border border-border p-2">{t(copy + 'comparisonVersionHeading', { version: state.data.selected.version })}</th>
+              <th scope="col" className="border border-border p-2">{t(copy + 'currentVersionHeading', { version: view.selected.version })}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {differences.map(change => <tr key={change.key}>
+              <th scope="row" className="border border-border p-2 align-top font-medium">{t(copy + change.key)}</th>
+              {[change.before, change.after].map((value, index) => <td key={index} className="border border-border p-2 align-top">
+                <div className="max-h-52 overflow-auto whitespace-pre-wrap break-words">{valueText(value, change.key)}</div>
+              </td>)}
+            </tr>)}
+          </tbody>
+        </table>
+      </div> : <p className="text-foreground-muted">{t(copy + 'versionsIdentical')}</p>)}
+    </section>}
+  </>;
 }
 
 export function CustomEvaluatorDetail({ projectId, id, version }: { projectId: string; id: string; version?: string }) {
@@ -546,9 +822,18 @@ export function CustomEvaluatorDetail({ projectId, id, version }: { projectId: s
     return () => controller.abort();
   }, [projectId, id, version]);
 
-  return <>
-    <Link href="/metrics" className="mb-3 self-start text-sm text-primary hover:underline">{t('evaluation.customEvaluatorWorkspace.backToEvaluators')}</Link>
-    <PageHeader title={view?.selected.evaluator.name ?? t('evaluation.customEvaluatorWorkspace.customEvaluators')} description={id} />
+  const versionNote = view?.versions.find(item => item.id === view.selected.id)?.note;
+  return <div className={'mx-auto w-full ' + (view?.selected.evaluator.evaluatorType === 'Code' ? 'max-w-[74rem]' : 'max-w-[43rem]')}>
+    <div className="mb-4 flex flex-wrap items-center gap-2">
+      <Link href="/metrics" className={'ai-btn-s inline-flex items-center gap-1.5 ' + actionClass}>
+        <ArrowLeft size={14} aria-hidden="true" />{t(copy + 'backToEvaluators')}
+      </Link>
+      <span aria-hidden="true" className="text-foreground-muted">/</span>
+      <h1 className="break-words text-lg font-semibold">{view?.selected.evaluator.name ?? t(copy + 'customEvaluators')}</h1>
+      {view && <span className={tagClass}>
+        {view.selected.evaluator.evaluatorType} · {t(copy + (view.selected.evaluator.category === 'traj' ? 'trajectoryEvaluation' : 'resultEvaluation'))}
+      </span>}
+    </div>
     {error !== undefined && <div role="alert" className="mb-3 space-y-2 text-sm">
       <p className="break-words text-error">{errorMessage(error)}</p>
       {error instanceof ApiRequestError && error.status === 401 &&
@@ -558,21 +843,21 @@ export function CustomEvaluatorDetail({ projectId, id, version }: { projectId: s
     </div>}
     {!view && error === undefined && <p role="status" className="text-sm">{t('evaluation.customEvaluatorWorkspace.loadingVersions')}</p>}
     {view && <>
-      <nav aria-label={t('evaluation.customEvaluatorWorkspace.evaluatorVersion')} className="mb-4 flex flex-wrap gap-2 text-sm">
-        {view.versions.map(item => <Link key={item.id} aria-current={item.id === view.selected.id ? 'page' : undefined}
-          className="text-primary hover:underline" title={item.note}
-          href={base + encodeURIComponent(id) + '?' + new URLSearchParams({ custom: '1', version: item.id })}>
-          v{item.version}{item.version === view.publishedVersion ? t('evaluation.customEvaluatorWorkspace.publishedVersion') : ''}
-        </Link>)}
-      </nav>
-      <EvaluatorEditor key={view.selected.id} projectId={projectId} editing readOnly={view.readOnly}
+      <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+        <MenuSelect title={t(copy + 'evaluatorVersion')} value={view.selected.id}
+          choices={view.versions.map(item => ({ value: item.id,
+            label: 'v' + item.version + (item.version === view.publishedVersion ? t(copy + 'publishedVersion') : '') }))}
+          change={next => router.push(base + encodeURIComponent(id) + '?' + new URLSearchParams({ custom: '1', version: next }))} />
+        {versionNote && <p className="whitespace-pre-wrap break-words text-foreground-muted">{versionNote}</p>}
+        {view.readOnly && <p className="text-foreground-muted">{t(copy + 'historicalVersionReadOnly')}</p>}
+        <EvaluatorVersionComparison projectId={projectId} id={id} view={view} />
+      </div>
+      <EvaluatorEditor key={view.selected.id + ':' + view.publishedVersion} projectId={projectId} editing
+        firstPublication={view.publishedVersion === undefined} readOnly={view.readOnly}
         initial={view.selected.evaluator} version={view.selected.id} onSave={async (item, note, signal) => {
-          const saved = await api.publish(projectId, id, item, view, note, signal);
-          if (!signal.aborted) {
-            setView(saved);
-            router.replace(base + encodeURIComponent(id) + '?custom=1');
-          }
+          await api.publish(projectId, id, item, view, note, signal);
+          if (!signal.aborted) router.replace('/metrics');
         }} />
     </>}
-  </>;
+  </div>;
 }

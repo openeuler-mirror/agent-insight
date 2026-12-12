@@ -116,7 +116,8 @@ export function buildAgents(rows: readonly ObservedExecution[], now: number): re
     const first = records[0];
     return {
       id, name: first.agentName ?? '', platform: first.platform ?? 'unknown', agentType: first.isSubagent ? 'subagent' : 'main',
-      agentOwnership: first.ownership, todayCalls: startsWithin(records, start, now + 1).length,
+      agentOwnership: first.ownership, traceCount: new Set(records.flatMap(row => row.traceId ? [row.traceId] : [])).size,
+      todayCalls: startsWithin(records, start, now + 1).length,
       lastExecutedAt: [...records].sort((left, right) => right.timestamp.localeCompare(left.timestamp))[0].timestamp,
     };
   });

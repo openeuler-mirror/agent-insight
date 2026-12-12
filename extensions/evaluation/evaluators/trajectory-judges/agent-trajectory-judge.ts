@@ -44,6 +44,7 @@ export type AgentTrajectoryJudgePromptBuilder = (
 ) => AgentTrajectoryJudgePrompt;
 
 export interface RunAgentTrajectoryJudgeInput {
+  retry?: { readonly repairPrompt?: string };
   kind: AgentTrajectoryEvaluatorKind;
   task: string;
   interactions: unknown[];
@@ -217,7 +218,8 @@ export async function runAgentTrajectoryJudge(
   } as const;
   let firstRawText = '';
   try {
-    const rawText = await judge(request);
+    const rawText = await judge(input.retry?.repairPrompt ? { ...request, user: input.retry.repairPrompt,
+      sessionTitle: request.sessionTitle + '-contract-repair' } : request);
     firstRawText = rawText;
     return buildAgentTrajectoryAssessment(
       input.kind,
@@ -238,6 +240,7 @@ export async function runAgentTrajectoryJudge(
     if (request.system.length + repairUser.length > MAX_JUDGE_PROMPT_CHARS) {
       throw new TrajectoryPromptTooLargeError();
     }
+    if (input.retry) throw Object.assign(error, { repairPrompt: repairUser });
     // 每次 canonical invocation 最多执行两次逻辑 callJudge；底层 SDK 重试/transport fallback
     // 属于传输实现细节，不在此计数。repair 一旦失败必须停止，避免外层 row 再放大调用。
     try {

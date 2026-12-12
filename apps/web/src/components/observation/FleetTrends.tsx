@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { CircleHelp } from 'lucide-react';
-import { FleetDrilldown, type FleetTab } from './FleetDrilldown';
+import { FleetDrilldown, PaginatedFleetTable, type FleetTab } from './FleetDrilldown';
 import { ObservationMetricChart, type ObservationChartSeries } from './ObservationMetricChart';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -127,29 +127,31 @@ function TrendMetrics({ trends }: { trends: TrendResponse }) {
       )}
       <FleetTrendCharts trends={trends} />
       {trends.buckets.length ? (
-        <div className="overflow-auto rounded-md border border-border">
-          <table className="w-full whitespace-nowrap text-left text-sm">
-            <thead className="bg-background-secondary text-foreground-muted">
-              <tr>
-                {[translate('observation.fleet-trends.period'), translate('observation.fleet-trends.trace-count'), translate('observation.fleet-trends.success'), translate('observation.fleet-trends.failed'), translate('observation.fleet-trends.error-rate'), translate('observation.fleet-trends.p50-latency'), translate('observation.fleet-trends.p95-latency'), translate('observation.fleet-trends.p99-latency'), 'Token', translate('observation.fleet-trends.cost')].map(label =>
-                  <th key={label} scope="col" className="p-3">{label}</th>,
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {trends.buckets.map(bucket => (
-                <tr key={bucket.ts} className="border-t border-border tabular-nums">
-                  <th scope="row" className="p-3 font-medium"><time dateTime={bucket.ts}>{bucket.label}</time></th>
-                  <td className="p-3">{number(localeTag, bucket.traces)}</td><td className="p-3">{number(localeTag, bucket.success)}</td>
-                  <td className="p-3">{number(localeTag, bucket.fail)}</td><td className="p-3">{percent(localeTag, bucket.errorRate)}</td>
-                  <td className="p-3">{seconds(translate, localeTag, bucket.latencyP50)}</td><td className="p-3">{seconds(translate, localeTag, bucket.latencyP95)}</td>
-                  <td className="p-3">{seconds(translate, localeTag, bucket.latencyP99)}</td><td className="p-3">{number(localeTag, bucket.totalTokens)}</td>
-                  <td className="p-3">{money(localeTag, bucket.cost, trends.currency)}</td>
+        <PaginatedFleetTable title={translate('observation.fleet-trends.system-trends')} rows={trends.buckets}>
+          {buckets => <div className="overflow-auto rounded-md border border-border">
+            <table className="w-full whitespace-nowrap text-left text-sm">
+              <thead className="bg-background-secondary text-foreground-muted">
+                <tr>
+                  {[translate('observation.fleet-trends.period'), translate('observation.fleet-trends.trace-count'), translate('observation.fleet-trends.success'), translate('observation.fleet-trends.failed'), translate('observation.fleet-trends.error-rate'), translate('observation.fleet-trends.p50-latency'), translate('observation.fleet-trends.p95-latency'), translate('observation.fleet-trends.p99-latency'), 'Token', translate('observation.fleet-trends.cost')].map(label =>
+                    <th key={label} scope="col" className="p-3">{label}</th>,
+                  )}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {buckets.map(bucket => (
+                  <tr key={bucket.ts} className="border-t border-border tabular-nums">
+                    <th scope="row" className="p-3 font-medium"><time dateTime={bucket.ts}>{bucket.label}</time></th>
+                    <td className="p-3">{number(localeTag, bucket.traces)}</td><td className="p-3">{number(localeTag, bucket.success)}</td>
+                    <td className="p-3">{number(localeTag, bucket.fail)}</td><td className="p-3">{percent(localeTag, bucket.errorRate)}</td>
+                    <td className="p-3">{seconds(translate, localeTag, bucket.latencyP50)}</td><td className="p-3">{seconds(translate, localeTag, bucket.latencyP95)}</td>
+                    <td className="p-3">{seconds(translate, localeTag, bucket.latencyP99)}</td><td className="p-3">{number(localeTag, bucket.totalTokens)}</td>
+                    <td className="p-3">{money(localeTag, bucket.cost, trends.currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>}
+        </PaginatedFleetTable>
       ) : <p className="text-sm text-foreground-muted">{translate('observation.fleet-trends.trends-are-not-available')}</p>}
     </>
   );

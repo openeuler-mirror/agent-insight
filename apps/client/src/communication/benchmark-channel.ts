@@ -20,6 +20,7 @@ export function parseHarborJob(input: unknown, messageId: string): HarborJobInpu
     job.timeoutSeconds < 1 || job.timeoutSeconds > 30 * 86400 ||
     typeof job.callbackToken !== 'string' || !callbackPattern.test(job.callbackToken) ||
     (job.deferredTrace !== undefined && job.deferredTrace !== true) ||
+    (job.reliability !== undefined && job.reliability !== true) ||
     (job.selection !== undefined && (!job.selection || !safeText(job.selection.agent, 128) ||
       (job.selection.platform !== undefined && !safeText(job.selection.platform, 128)) || typeof job.selection.model !== 'string' || job.selection.model.length > 256))) {
     throw new Error('DEVICE_HARBOR_JOB_INVALID');

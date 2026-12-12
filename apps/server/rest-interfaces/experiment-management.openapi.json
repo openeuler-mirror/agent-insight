@@ -868,7 +868,7 @@
           }
         ],
         "description": "使用已保存的输入、参考答案和原评估器版本重新评分。成功后仅替换指定机器评分并清理其人工调整。",
-        "x-native-scope": "普通 Trace 评分实验使用原输出和指定评估器重评。生成 Trace 的普通实验支持重跑用例。工作台实验使用原用例及评估器重评。Harbor 使用原 Trial 重评已结束的官方结果，或使用原 Trace 单独重评追加评估器。"
+        "x-native-scope": "普通实验使用已保存的作答、固定的参考答案和可用的执行 Trace 对指定评估器重评。重跑整个用例会重新执行 Agent。工作台实验使用原用例及评估器重评。Harbor 使用原 Trial 重评已结束的官方结果，或使用原 Trace 单独重评追加评估器。"
       }
     },
     "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/comments": {
@@ -1155,6 +1155,42 @@
           "results"
         ]
       },
+      "OrdinaryCaseExecution": {
+        "type": "object",
+        "required": ["phase", "startedAt", "updatedAt", "evaluators"],
+        "properties": {
+          "phase": { "type": "string", "enum": ["agent", "trace", "evaluation", "result"] },
+          "startedAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "traceId": { "type": "string" },
+          "actualOutput": { "type": "string", "description": "设备或 Agent 完成后已保存的作答文本。" },
+          "partialResults": { "type": "array", "description": "用例仍在评分时已保存的单项评分。", "items": { "$ref": "./evaluation.openapi.json#/components/schemas/ExperimentCaseResult" } },
+          "failed": { "type": "boolean" },
+          "failure": { "type": "object", "properties": { "code": { "type": "string" }, "message": { "type": "string" } } },
+          "evaluators": { "type": "array", "items": {
+            "type": "object", "required": ["key", "version", "state"],
+            "properties": {
+              "key": { "type": "string" }, "version": { "type": "string" },
+              "state": { "enum": ["pending", "running", "scored", "unscored", "failed"] }
+            }
+          } }
+        }
+      },
+      "OrdinaryCaseRetry": {
+        "type": "object",
+        "description": "同一普通实验用例最近一次重试的状态和评估器范围。",
+        "required": ["id", "state"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "state": { "enum": ["queued", "running", "completed", "failed"] },
+          "error": { "$ref": "./evaluation.openapi.json#/components/schemas/ApiError" },
+          "progress": { "$ref": "#/components/schemas/OrdinaryCaseExecution" },
+          "evaluators": { "type": "array", "items": {
+            "type": "object", "required": ["key", "version"],
+            "properties": { "key": { "type": "string" }, "version": { "type": "string" } }
+          } }
+        }
+      },
       "CaseRow": {
         "type": "object",
         "properties": {
@@ -1201,16 +1237,9 @@
           "traceId": {
             "type": "string"
           },
-          "retry": {
-            "type": "object",
-            "description": "同一普通实验用例最近一次重试的当前状态。",
-            "required": ["id", "state"],
-            "properties": {
-              "id": { "type": "string", "format": "uuid" },
-              "state": { "type": "string", "enum": ["queued", "running", "completed", "failed"] },
-              "error": { "$ref": "./evaluation.openapi.json#/components/schemas/ApiError" }
-            }
-          },
+          "progress": { "$ref": "#/components/schemas/OrdinaryCaseExecution" },
+          "notStarted": { "type": "boolean" },
+          "retry": { "$ref": "#/components/schemas/OrdinaryCaseRetry" },
           "failure": {
             "type": "object",
             "description": "该用例已保存的失败原因。部分评分仍可用时继续从对应评估器结果读取。",
@@ -1242,6 +1271,7 @@
               "id": {
                 "type": "string"
               },
+              "provisional": { "type": "boolean", "description": "已保存的单项评分。整条用例完成归档后可用于重评、修正或诊断。" },
               "humanScore": {
                 "type": "number",
                 "nullable": true,

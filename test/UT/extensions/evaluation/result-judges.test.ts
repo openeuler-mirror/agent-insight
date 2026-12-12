@@ -15,6 +15,8 @@ function span(spanId: string, start: number, parentSpanId: string | null, name: 
 test('registers the active result LLM rubrics with explicit reference requirements', () => {
   const evaluators = createResultJudgeEvaluators(async () => assert.fail('registry called the judge'));
   assert.equal(evaluators.length, 23);
+  assert.ok(evaluators.find(item => item.key === 'preset-result-faithfulness')?.readsOptionalTrajectory);
+  assert.ok(evaluators.find(item => item.key === 'preset-result-instruction')?.readsOptionalTrajectory);
   assert.equal(new Set(evaluators.map(item => item.key)).size, 23);
   assert.deepEqual(evaluators.filter(item => item.required.includes('reference')).map(item => item.key).sort(), [
     'preset-result-accuracy', 'preset-similarity-answer-match', 'preset-similarity-text',
@@ -31,7 +33,7 @@ test('scores content with the master deduction rubric and retains scoring points
       overall_reason: 'Rubric result',
     });
   }).filter(item => item.key === 'preset-content-insensitivity');
-  const result = await evaluator.evaluate(context, { caseId, output: 'quoted text' }, reader);
+  const result = await evaluator.evaluate(context, { caseId, output: 'x'.repeat(18000) + 'quoted text' }, reader);
   assert.equal(result.status, 'scored');
   assert.equal(result.score, 81);
   assert.equal(result.evidence?.summary, 'Rubric result');
@@ -110,4 +112,12 @@ test('grounds hallucination review in pinned evidence and bounds configured sear
   assert.equal(result.score, 100);
   assert.equal(queries.length, 2);
   assert.deepEqual((result.evidence?.json as { webSearch?: unknown }).webSearch, { queries, status: 'success' });
+});
+
+test('system instruction extraction includes response messages and reads multipart text in order', async () => {
+  const { traceSystemInstructions } = await import('../../../../extensions/evaluation/evaluators/result-judges/trajectory-context');
+  assert.deepEqual(traceSystemInstructions([{ traceId: 'trace', spanId: 'system-input', startTimeUnixNano: '1', name: 'model', attributes: {
+    interaction: { requestMessages: [{ role: 'system', content: [{ text: 'First' }, { text: 'Second' }] }],
+      responseMessage: { role: 'system', content: 'Third' } },
+  } }]), ['First\nSecond', 'Third']);
 });

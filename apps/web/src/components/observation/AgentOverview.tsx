@@ -6,7 +6,8 @@ import { CircleHelp, Database, Loader2, Network, RefreshCw, Trash2, Users, X } f
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createAgentOverviewApi, type AgentQuery, type AgentSummary } from '@/lib/api/agent-overview';
+import { agentOverviewPath, createAgentOverviewApi, readAgentOverviewFilters, unfilteredAgentOverview,
+  type AgentOverviewFilters, type AgentOverviewTimeRange, type AgentSummary } from '@/lib/api/agent-overview';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { AgentEvaluationVersions } from './AgentEvaluationVersions';
@@ -34,52 +35,17 @@ function relativeExecution(value: string, localeTag: string) {
 const platformOptions = ['opencode', 'openclaw', 'hermes', 'llamaindex', 'trae', 'qoder', 'qwenpaw', 'codex', 'qwencode', 'pi-agent', 'workbuddy', 'unknown'];
 const timeOptions = [['all', 'nav.filterDefaultOption'], ['1h', 'nav.last1Hour'], ['24h', 'nav.last24Hours'],
   ['7d', 'nav.last7Days'], ['exact', 'nav.exactTimeOption']] as const;
-type TimeRange = typeof timeOptions[number][0];
-type SelectedAgentFilters = { platform: string; time: TimeRange; agentType: string; ownership: string; sort: NonNullable<AgentQuery['sort']>; from: string; to: string };
-const defaults: SelectedAgentFilters = { platform: 'opencode', time: '1h', agentType: 'main', ownership: 'user', sort: 'lastExecutedDesc', from: '', to: '' };
 const hours = { '1h': 1, '24h': 24, '7d': 168 };
 
 function exactValue(date: Date) {
   return new Date(date.valueOf() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
 }
 
-function initialFilters(search: Record<string, string | string[] | undefined>): SelectedAgentFilters {
-  const str = (key: string) => typeof search[key] === 'string' ? search[key] : undefined;
-  const time = str('executionTime');
-  const agentType = str('agentLayer');
-  const owner = str('ownership');
-  const sort = str('sortBy');
-  return {
-    ...defaults,
-    platform: str('platform') ?? defaults.platform,
-    time: timeOptions.find(option => option[0] === time)?.[0] ?? defaults.time,
-    agentType: agentType === 'all' || agentType === 'subagent' ? agentType : defaults.agentType,
-    ownership: owner === 'all' || owner === 'system' ? owner : defaults.ownership,
-    sort: sort === 'nameAsc' || sort === 'platformAsc' || sort === 'lastExecutedAsc' ? sort : defaults.sort,
-    from: Number.isFinite(Date.parse(str('exactStartAt') ?? '')) ? str('exactStartAt')! : '',
-    to: Number.isFinite(Date.parse(str('exactEndAt') ?? '')) ? str('exactEndAt')! : '',
-  };
-}
-
-function agentOverviewPath(selected: SelectedAgentFilters) {
-  const params = new URLSearchParams();
-  if (selected.platform !== defaults.platform) params.set('platform', selected.platform);
-  if (selected.time !== defaults.time) params.set('executionTime', selected.time);
-  if (selected.agentType !== defaults.agentType) params.set('agentLayer', selected.agentType);
-  if (selected.ownership !== defaults.ownership) params.set('ownership', selected.ownership);
-  if (selected.sort !== defaults.sort) params.set('sortBy', selected.sort);
-  if (selected.time === 'exact') {
-    if (selected.from) params.set('exactStartAt', selected.from);
-    if (selected.to) params.set('exactEndAt', selected.to);
-  }
-  return params.size ? '/agents?' + params : '/agents';
-}
-
 export function AgentOverview({ projectId, search }: { projectId: string; search: Record<string, string | string[] | undefined> }) {
   const { t: translate, localeTag } = useI18n();
   const ownershipSelectId = useId();
   const ownershipHelpId = useId();
-  const [filters, setFilters] = useState(() => initialFilters(search));
+  const [filters, setFilters] = useState(() => readAgentOverviewFilters(search));
   const [draftRange, setDraftRange] = useState<{ from: string; to: string }>();
   const [reportedPlatforms, setReportedPlatforms] = useState<string[]>([]);
   const [cursors, setCursors] = useState<string[]>([]);
@@ -142,7 +108,7 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
     setListError(undefined);
   }
 
-  function changeFilters(change: Partial<SelectedAgentFilters>) {
+  function changeFilters(change: Partial<AgentOverviewFilters>) {
     const next = { ...filters, ...change };
     clearPage();
     setCursors([]);
@@ -174,7 +140,7 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
     }
     setInputError('');
     rangeDialog.current?.close();
-    changeFilters({ time: 'exact', from, to });
+    changeFilters({ time: from || to ? 'exact' : 'all', from, to });
   }
 
   function dismissDelete() {
@@ -228,15 +194,13 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
   const chips = [
     { key: 'platform', label: platformLabel(filters.platform), clear: { platform: 'all' }, visible: filters.platform !== 'all' },
     { key: 'time', label: formattedRange ? timeLabel + ' (' + formattedRange + ')' : timeLabel,
-      clear: { time: defaults.time, from: '', to: '' }, visible: filters.time !== defaults.time },
+      clear: { time: 'all', from: '', to: '' }, visible: filters.time !== 'all' },
     { key: 'agentType', label: translate(filters.agentType === 'main' ? 'nav.mainAgent' : 'nav.subAgent'), clear: { agentType: 'all' }, visible: filters.agentType !== 'all' },
     { key: 'ownership', label: translate(filters.ownership === 'user' ? 'nav.userAgent' : 'nav.systemAgent'), clear: { ownership: 'all' }, visible: filters.ownership !== 'all' },
-    { key: 'sort', label: translate(sortable.find(option => option[0] === filters.sort)![1]), clear: { sort: defaults.sort }, visible: true },
+    { key: 'sort', label: translate(sortable.find(option => option[0] === filters.sort)![1]),
+      clear: { sort: unfilteredAgentOverview.sort }, visible: filters.sort !== unfilteredAgentOverview.sort },
   ] as const;
-  const showReset = Object.keys(defaults).some(key => {
-    const field = key as keyof SelectedAgentFilters;
-    return filters[field] !== defaults[field];
-  });
+  const activeChips = chips.filter(chip => chip.visible);
   const platforms = [...new Set([...platformOptions, ...reportedPlatforms, filters.platform].filter(value => value !== 'all'))];
 
   return <>
@@ -261,7 +225,7 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
           </label>
           <label className={filterLabel}>{labels.time}
             <select className={selectClass} value={filters.time} onChange={event => {
-              const next = event.target.value as TimeRange;
+              const next = event.target.value as AgentOverviewTimeRange;
               if (next === 'exact') showRange();
               else changeFilters({ time: next, from: '', to: '' });
             }}>
@@ -294,18 +258,18 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
             </select>
           </div>
           <label className={filterLabel}>{labels.sort}
-            <select className={selectClass} value={filters.sort} onChange={event => changeFilters({ sort: event.target.value as SelectedAgentFilters['sort'] })}>
+            <select className={selectClass} value={filters.sort} onChange={event => changeFilters({ sort: event.target.value as AgentOverviewFilters['sort'] })}>
               {sortable.map(([key, label]) => <option key={key} value={key}>{translate(label)}</option>)}
             </select>
           </label>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        {activeChips.length > 0 && <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold text-foreground-secondary">{translate('nav.activeFiltersLabel')}</span>
-          {chips.filter(chip => chip.visible).map(({ key, label, clear }) =>
+          {activeChips.map(({ key, label, clear }) =>
             <Button key={key} variant="outline" size="sm" className="h-7 gap-1.5 rounded-full border-primary-border bg-primary-subtle text-xs font-semibold text-primary"
               onClick={() => changeFilters(clear)}>{labels[key]}: {label}<X size={12} aria-hidden /></Button>)}
-          {showReset && <Button variant="ghost" size="sm" className="ml-auto" onClick={() => changeFilters(defaults)}>{translate('nav.clearFilters')}</Button>}
-        </div>
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => changeFilters(unfilteredAgentOverview)}>{translate('nav.clearFilters')}</Button>
+        </div>}
       {listError !== undefined && <div role="alert" className="mb-3 space-y-2 rounded-md border border-border p-4">
         <p className="break-words text-sm text-error">{errorMessage(listError)}</p>
         {listError instanceof ApiRequestError && listError.status === 401 &&

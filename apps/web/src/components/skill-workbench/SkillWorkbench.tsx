@@ -34,8 +34,6 @@ const library = createSkillLibraryClient();
 const assetSelectClass = 'h-8 min-w-0 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50';
 type Result<T> = { value: T } | { error: unknown };
 type ConversationView = { mode: 'generation' | 'optimization'; id: string };
-const typeLabels = (t: Translate) => (new Map([['generation', t('nav.skillWorkspaceGenerate')], ['optimization', t('nav.optimize')], ['evaluation', t('nav.evaluate')], ['experiment', t('nav.experiments')], ['retest', t('optimization.skillCandidateRecords.retest')], ['publish', t('skillWorkbench.skillWorkbench.publish')]]));
-const taskLabels = (t: Translate) => (new Map([['pending', t('skillWorkbench.skillWorkbench.waiting')], ['running', t('tracePage.statusRunning')], ['done', t('tracePage.statusSuccess')], ['completed', t('tracePage.statusSuccess')], ['failed', t('tracePage.statusFailed')], ['cancelled', t('platform.modelConfiguration.cancelled')]]));
 const views = (t: Translate): [WorkbenchView, string][] => ([['detail', t('skillWorkbench.copilot.detail')], ['evaluation', t('skillWorkbench.copilot.evaluation')], ['experiment', t('skillWorkbench.copilot.experiment')], ['optimization', t('skillWorkbench.copilot.optimization')]]);
 
 function useWorkbenchAction() {
@@ -446,12 +444,12 @@ function WorkbenchWorkspace({ projectId, session, draftReport, diagnosisHistory,
   const repairTask = !independent && session?.optSessionId ? session.tasks.find(task =>
     task.type === 'optimization' && task.resultId === session.optSessionId) : undefined;
 
-  function browseAsset(item: { name: string; version: number }, onChosen?: () => void) {
+  function browseAsset(item: { name: string; version: number }, onChosen?: () => void, view: WorkbenchView = 'detail') {
     void viewAction.run(async signal => {
       const version = await library.getVersion(projectId, item.name, item.version, signal, true);
       if (!version.fileContents) throw new Error(t('skillWorkbench.skillWorkbench.couldNotLoadTheFilesForThisVersion'));
       if (signal.aborted) return;
-      setIndependent({ ...item, files: version.fileContents, view: 'detail' });
+      setIndependent({ ...item, files: version.fileContents, view });
       onChosen?.();
     });
   }
@@ -516,7 +514,7 @@ function WorkbenchWorkspace({ projectId, session, draftReport, diagnosisHistory,
           disabled={viewAction.pending || !listedAsset || !versions.length}
           className={assetSelectClass}
           onChange={event => {
-            if (listedAsset) browseAsset({ name: listedAsset.name, version: Number(event.target.value) });
+            if (listedAsset) browseAsset({ name: listedAsset.name, version: Number(event.target.value) }, undefined, active);
           }}>
           {asset && !versions.some(version => version.version === asset.version) &&
             <option value={asset.version}>v{asset.version}{draftValue ? ' (' + t('skillWorkbench.copilot.unpublished') + ')' : ''}</option>}
@@ -579,23 +577,6 @@ function WorkbenchWorkspace({ projectId, session, draftReport, diagnosisHistory,
         projectId={projectId} name={asset.name} version={asset.version} sessionId={registered ? undefined : workbenchSessionId}
         revision={session?.updatedAt ? Date.parse(session.updatedAt) : undefined}
         draftHistory={independent ? undefined : diagnosisHistory} requestedCandidate={independent ? undefined : requestedCandidate} workbench />}
-      {!independent && sessionAsset && session?.tasks.length ? <section
-        className={cn('space-y-2', fileAsset && 'max-h-36 shrink-0 overflow-y-auto overscroll-contain border-t border-border px-4 py-3')}>
-        <h3 className="font-medium">{t('skillWorkbench.skillWorkbench.taskProgress')}</h3>
-        <ul className="divide-y divide-border rounded-md border-border">
-          {session.tasks.map(task => (
-            <li key={task.id} className="break-words px-3 py-2 text-sm">
-              <span>{typeLabels(t).get(task.type) ?? task.type} · {taskLabels(t).get(task.status) ?? task.status}</span>
-              {task.progress?.stage && <span className="ml-2 text-foreground-muted">{task.progress.stage}</span>}
-              {task.progress?.percent !== undefined && <span className="ml-2">{task.progress.percent}%</span>}
-              {(task.errorCode || task.errorMessage || task.status === 'failed') && <p className="text-error">
-                {task.errorMessage ? `${task.errorMessage} · ` : ''}{task.errorCode ?? 'WORKBENCH_TASK_FAILED'}
-                {task.errorId ? t('skillWorkbench.skillWorkbench.errorId', { errorId: task.errorId }) : ''}
-              </p>}
-            </li>
-          ))}
-        </ul>
-      </section> : null}
     </div>
   </>;
   return renderLayout ? renderLayout(workspace, openSessionView, viewAction.pending,

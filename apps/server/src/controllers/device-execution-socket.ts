@@ -28,6 +28,7 @@ export interface DeviceSocketHandler {
   readonly version: string;
   readonly harborLane?: boolean;
   register?(context: SocketContext, clientId: string, inventory?: unknown): Promise<void>;
+  unregister?(context: SocketContext, clientId: string): Promise<void>;
   refresh?(context: WorkspaceContext, candidates: readonly Candidate[]): Promise<void>;
   readyClients?(context: WorkspaceContext, candidates: readonly Candidate[], lane?: DeviceCommandLane): Promise<readonly string[]>;
   claim(context: SocketContext, clientId: string, inventory?: unknown, lane?: DeviceCommandLane): Promise<DeviceSocketCommand | null>;
@@ -168,9 +169,11 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     const previous = [...device.capabilities.keys()].map(handler => handler.type + '@' + handler.version).sort();
     const relevant = [...capabilities].filter(([handler, inventory]) => handler.register &&
       (!device.capabilities.has(handler) || JSON.stringify(device.capabilities.get(handler)) !== JSON.stringify(inventory)));
-    if (relevant.length) {
+    const removed = [...device.capabilities.keys()].filter(handler => handler.unregister && !capabilities.has(handler));
+    if (relevant.length || removed.length) {
       const context = await authenticated(device, randomUUID());
       if (!connected(device)) return;
+      for (const handler of removed) await handler.unregister?.(context, device.clientId);
       for (const [handler, inventory] of relevant) await handler.register?.(context, device.clientId, inventory);
     }
     device.capabilities = capabilities;
@@ -187,10 +190,12 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     }
     if (operation === deviceCommandReadyOperation && version === '1') {
       if (!record(payload)) throw wireError('INVALID_DEVICE_MESSAGE', 'invalid-input');
-      if (payload.lane === undefined) return true;
-      if (payload.lane !== 'standard' && payload.lane !== 'harbor') throw wireError('INVALID_DEVICE_MESSAGE', 'invalid-input');
+      if (payload.lane === undefined && !Object.hasOwn(payload, 'capabilities')) return true;
+      if (payload.lane !== undefined && payload.lane !== 'standard' && payload.lane !== 'harbor') {
+        throw wireError('INVALID_DEVICE_MESSAGE', 'invalid-input');
+      }
       await register(device, capabilityMap(payload.capabilities));
-      device.ready.add(payload.lane);
+      if (payload.lane !== undefined) device.ready.add(payload.lane);
       forwarding.wake();
       return true;
     }
@@ -372,6 +377,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
         const target = await authenticated(device, deliveryId);
         if (!device.ready.has(lane) || !connected(device)) continue;
         for (const handler of candidates) {
+          if (!device.capabilities.has(handler)) continue;
           const command = await handler.claim(target, clientId, device.capabilities.get(handler), lane);
           if (!connected(device)) break;
           if (!command) continue;

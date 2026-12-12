@@ -39,7 +39,9 @@ export function createHarborFeedback(records: NativeBenchmarkRecords, target: (
       await records.changeExperiment(workspace(context), id, (record, rows) => {
         requireExperiment(record);
         const scope = comment.scope;
-        if (scope.kind === 'case' && !record.experiment.plan.caseIds.includes(scope.id) ||
+        if (scope.kind === 'case' && !(record.experiment.plan.reliability
+          ? rows.some(row => !row.superseded && row.result.caseId === scope.id)
+          : record.experiment.plan.caseIds.includes(scope.id)) ||
             scope.kind === 'result' && !rows.some(row => !row.superseded && (
               row.result.execution.submissionSource === 'legacy' && row.result.evaluation?.evaluationId === scope.id ||
               row.additionalEvaluation?.results.some(result => harborAdditionalResultId(row.result.execution.runId, result.evaluator) === scope.id)))) {

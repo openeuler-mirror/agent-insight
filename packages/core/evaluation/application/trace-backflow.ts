@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { DatasetCase, DatasetField, DatasetService, DatasetValue } from '../interfaces/dataset-service';
 import type { DatasetBackflowReceipt, DatasetBackflowRequest, EvaluationRequestService, TraceBackflowSource, TraceCaseDraft } from '../interfaces/evaluation-requests-service';
-import { maxDatasetBytes } from '../validation/dataset-input';
+import { serializeDatasetDocument } from '../validation/dataset-input';
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { traceValues } from './evaluation-requests';
 import type {
@@ -40,8 +40,9 @@ export function createTraceBackflow(
   datasets: DatasetService,
   journal?: DatasetBackflowJournal,
   selectExecutionTrace?: SelectBackflowExecutionTrace,
+  maxDocumentBytes?: number,
 ): Pick<EvaluationRequestService, 'prepareTraceDraft' | 'saveBackflow'> {
-  async function prepareTraceDraft(context: WorkspaceContext, source: TraceBackflowSource): Promise<TraceCaseDraft> {
+  async function prepareSource(context: WorkspaceContext, source: TraceBackflowSource): Promise<{ draft: TraceCaseDraft; taskId: string }> {
     const trace = await readTrace(context, source.traceId);
     if (source.revision !== undefined && trace.revision !== source.revision) {
       throw requestError('EVALUATION_TRACE_CHANGED', 'conflict', 'Trace 已更新，请先读取当前版本。');
@@ -62,8 +63,12 @@ export function createTraceBackflow(
       output: (selected.attributes.finalResult ?? selected.attributes.output ?? selected.attributes['output.value'] ??
         lastReply?.attributes.output ?? lastReply?.attributes['output.value'] ?? lastReply?.attributes.content ?? null) as DatasetValue,
     } : extracted;
-    return { source: { traceId: trace.traceId, revision: trace.revision, ...(selected && { spanId: selected.spanId }) }, values,
-      warnings: values.output === null ? ['TRACE_OUTPUT_MISSING'] : [] };
+    const root = selected ?? scoped.spans.find(item => item.spanId === scoped.rootSpanId);
+    const identifier = root?.attributes['task.id'] ?? root?.attributes.task_id;
+    const taskId = typeof identifier === 'string' && identifier.trim() ? identifier :
+      selected ? trace.traceId + ':' + selected.spanId : trace.traceId;
+    return { taskId, draft: { source: { traceId: trace.traceId, revision: trace.revision, ...(selected && { spanId: selected.spanId }) }, values,
+      warnings: values.output === null ? ['TRACE_OUTPUT_MISSING'] : [] } };
   }
 
   async function prepare(context: WorkspaceContext, input: DatasetBackflowRequest): Promise<DatasetBackflowPlan> {
@@ -74,11 +79,13 @@ export function createTraceBackflow(
     const mappings = new Map(input.fieldMappings.map(item => [item.key, item.source]));
     if (mappings.size !== input.fieldMappings.length || [...mappings.keys()].some(key => !byKey.has(key))) throw invalidEvaluationRequest();
     const cases = new Map<string, DatasetCase>((original?.cases ?? []).map(item => [item.id, item]));
+    const taskIds = new Set([...cases.values()].map(item => item.traceSource?.taskId));
     const caseIds: string[] = [];
     for (const row of input.cases) {
-      const draft = await prepareTraceDraft(context, row.source);
+      const { draft, taskId } = await prepareSource(context, row.source);
       const id = 'trace-' + hash(draft.source).slice(0, 32);
-      if (cases.has(id)) continue;
+      if (cases.has(id) || taskIds.has(taskId)) continue;
+      taskIds.add(taskId);
       if (Object.keys(row.values).some(key => !byKey.has(key))) throw invalidEvaluationRequest();
       const values = Object.fromEntries(fields.flatMap(field => {
         const source = mappings.get(field.key);
@@ -89,7 +96,7 @@ export function createTraceBackflow(
       }));
       const inputValue = firstMappedValue(values, input.fieldMappings, 'input');
       const outputValue = firstMappedValue(values, input.fieldMappings, 'output');
-      cases.set(id, { id, input: text(inputValue ?? draft.values.input) || draft.source.traceId,
+      cases.set(id, { id, traceSource: { taskId, ...draft.source }, input: text(inputValue ?? draft.values.input) || draft.source.traceId,
         expectedOutput: text(outputValue === undefined ? draft.values.output : outputValue),
         trajectory: text(firstMappedValue(values, input.fieldMappings, 'trace')), evaluationFocus: '', tags: [], values });
       caseIds.push(id);
@@ -102,9 +109,7 @@ export function createTraceBackflow(
       targetAgent: original?.targetAgent, targetSkill: original?.targetSkill, datasetKind: original?.datasetKind,
       tags: original?.tags, fields, cases: [...cases.values()],
     };
-    if (Buffer.byteLength(JSON.stringify(document)) > maxDatasetBytes) {
-      throw requestError('DATASET_PAYLOAD_TOO_LARGE', 'payload-too-large', '评测集超过大小限制。');
-    }
+    serializeDatasetDocument(document, maxDocumentBytes);
     if (target.mode === 'new') return { kind: 'create', document, ...changes };
     const dataset = { datasetId: target.datasetId, revision: target.revision };
     if (!changes.inserted && !changes.addedFields) return { kind: 'none', ...dataset, ...changes };
@@ -121,7 +126,7 @@ export function createTraceBackflow(
   }
 
   return {
-    prepareTraceDraft,
+    prepareTraceDraft: async (context, source) => (await prepareSource(context, source)).draft,
     async saveBackflow(context, input, key) {
       evaluationOperationKey(key);
       if (!journal) return apply(context, await prepare(context, input), key);

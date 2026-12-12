@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,12 +24,13 @@ function columnText(item: Case, path: string) {
   return path === 'input' ? value.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/\s+/g, ' ').trim() : value;
 }
 
-export function ExperimentExecutionCases({ cases, selected, reliability, faultModes, benchmark, onChange }: {
+export function ExperimentExecutionCases({ cases, selected, reliability, faultModes, benchmark, renderCaseMeta, onChange }: {
   cases: DatasetVersion['cases'];
   selected: ReadonlySet<string>;
   reliability: boolean;
   faultModes?: readonly FaultMode[];
   benchmark?: DatasetVersion['benchmark'];
+  renderCaseMeta?: (item: Case) => ReactNode;
   onChange(value: ReadonlySet<string> | ((previous: ReadonlySet<string>) => ReadonlySet<string>)): void;
 }) {
   const { t, locale, localeTag } = useI18n();
@@ -117,6 +118,7 @@ export function ExperimentExecutionCases({ cases, selected, reliability, faultMo
           <span className="block break-words text-xs font-bold">{reliability
             ? reliabilityCaseFaultLabel(item.values, faultModes, locale) || t(copy + 'unspecifiedFault')
             : truncateCasePreview(item.input, 120)}</span>
+          {renderCaseMeta?.(item)}
           {reliability && <span className="block truncate text-[11px] text-foreground-muted">{item.input || t(copy + 'noInput')}</span>}
         </span>
       </label>)}

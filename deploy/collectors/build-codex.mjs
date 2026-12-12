@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -59,19 +60,15 @@ try {
 }
 `;
 const setup = 'const payload = ' + JSON.stringify(payload) + ';\n' + runner;
-for (const platform of ['linux', 'macos', 'windows']) {
+for (const platform of ['unix', 'windows']) {
   const extension = platform === 'windows' ? 'ps1' : 'sh';
   const filename = 'agent-insight-codex-setup.' + extension;
   const wrapper = platform === 'windows'
     ? "$ErrorActionPreference = 'Stop'\n@'\n" + setup + "\n'@ | node --input-type=commonjs - @args\nexit $LASTEXITCODE\n"
     : "#!/usr/bin/env bash\nset -eu\nnode --input-type=commonjs - \"$@\" <<'AGENT_INSIGHT_CODEX'\n" + setup + "\nAGENT_INSIGHT_CODEX\n";
   writeFileSync(join(output, filename), wrapper, { mode: 0o755 });
-  const entry = { platform, variant:'standard', frameworks:['codex'], path:filename };
-  const index = manifest.installers.findIndex(item => item?.platform === platform && item.variant === entry.variant &&
-    item.frameworks?.length === 1 && item.frameworks[0] === 'codex');
-  if (index < 0) manifest.installers.push(entry);
-  else manifest.installers[index] = entry;
 }
+registerCollector(manifest, 'codex', { unix: 'agent-insight-codex-setup.sh', windows: 'agent-insight-codex-setup.ps1' });
 
 const codexAssets = {
   'install-modules.cjs': 'shared/install-modules.cjs',

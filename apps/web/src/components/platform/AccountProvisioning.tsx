@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createAccountSettingsClient, type AccountImportResult, type ActivationCredential } from '@/lib/api/account-settings';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
+import { copyTraceText } from '@/lib/trace-copy';
 
 const api = createAccountSettingsClient();
 const aliases = new Set(['username', 'account', '账号', '账号名']);
@@ -29,7 +30,7 @@ function downloadTemplate() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function Credential({ value, includeUsername }: { value: ActivationCredential; includeUsername?: boolean }) {
+function Credential({ value }: { value: ActivationCredential }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
   const [status, setStatus] = useState('');
@@ -41,7 +42,7 @@ function Credential({ value, includeUsername }: { value: ActivationCredential; i
         <Button type="button" variant="outline" size="sm" onClick={() => setRevealed(current => !current)}>{revealed ? t('platform.accountProvisioning.hideTemporaryPassword') : t('platform.accountProvisioning.showTemporaryPassword')}</Button>
         <Button type="button" variant="outline" size="sm" onClick={async () => {
           try {
-            await navigator.clipboard.writeText(includeUsername ? `${value.username}\n${value.initialPassword}` : value.initialPassword);
+            await copyTraceText(`${value.username}\n${value.initialPassword}`);
             setStatus(t('platform.accountProvisioning.copiedToClipboard'));
           } catch {
             setStatus(t('platform.accountProvisioning.couldNotCopyShowThePasswordAndCopy'));
@@ -178,7 +179,7 @@ export function AccountProvisioning({ enabled, changed, activity }: { enabled: b
         {mode === 'created' && result && <div className="space-y-3 p-5">
           <h2 id="account-provision-title" className="font-semibold">{t('accounts.createdTitle')}</h2>
           <p id="account-provision-description" className="text-sm text-foreground-muted">{t('accounts.createdDescription')}</p>
-          <ul>{result.created.map(item => <Credential key={item.username} value={item} includeUsername />)}</ul>
+          <ul>{result.created.map(item => <Credential key={item.username} value={item} />)}</ul>
           <div className="flex justify-end">
             <Button data-initial-focus type="button" onClick={dismissDialog}>{t('common.close')}</Button>
           </div>

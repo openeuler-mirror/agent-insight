@@ -85,7 +85,7 @@ function loadedSkill(part: MessagePart): OpenCodeSkillEvidence | undefined {
   const skill = part.state?.skillEvidence;
   return part.tool === 'skill' && part.state?.status === 'completed' && skill &&
     typeof skill.name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(skill.name) &&
-    Number.isSafeInteger(skill.version) && skill.version > 0 && /^[0-9a-f]{64}$/.test(skill.contentSha256) ? skill : undefined;
+    Number.isSafeInteger(skill.version) && skill.version >= 0 && /^[0-9a-f]{64}$/.test(skill.contentSha256) ? skill : undefined;
 }
 
 function skillAttributes(skill?: OpenCodeSkillEvidence | null): Attributes {
@@ -97,11 +97,12 @@ function sameSkill(left: OpenCodeSkillEvidence, right: OpenCodeSkillEvidence) {
   return left.name === right.name && left.version === right.version && left.contentSha256 === right.contentSha256;
 }
 
-export function encodeOpenCodeRun(run: OpenCodeRun) {
+function encodeTurn(run: OpenCodeRun, session?: { traceId: string; root: string }) {
   const { sessionId, turnId, startedAt, endedAt, status, interactions } = run;
-  const traceId = fingerprint(['opencode', sessionId, turnId], 32);
-  const id = (type: string, key: unknown) => fingerprint([traceId, type, key], 16);
-  const root = id('agent', sessionId);
+  const traceId = session?.traceId ?? fingerprint(['opencode', sessionId, turnId], 32);
+  const id = (type: string, key: unknown) => fingerprint(session ? [traceId, turnId, type, key] : [traceId, type, key], 16);
+  const root = session?.root ?? id('agent', sessionId);
+  const agentId = (sid: string) => sid === sessionId ? root : id('agent', sid);
   const user = interactions.find(message => message.role === 'user' && !message.subagent_session_id);
   const assistant = interactions.find(message => message.role === 'assistant' && !message.subagent_session_id);
   const spans = new Map<string, Span>();
@@ -143,7 +144,7 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
       const owner = run.parentSessions?.[sid];
       const start = interactions.find(item => item.subagent_session_id === sid && time(item.timeInfo?.created))?.timeInfo?.created;
       if (owner && time(start)) parents.set(sid, {
-        id: id('agent', owner), owner, start, end: endedAt, interrupted: true,
+        id: agentId(owner), owner, start, end: endedAt, interrupted: true,
       });
     }
   }
@@ -154,10 +155,11 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
     const path = new Set([sid]);
     while (ancestor && ancestor !== sessionId && !path.has(ancestor)) {
       path.add(ancestor);
-      ancestor = parents.get(ancestor)?.owner;
+      const link = parents.get(ancestor);
+      ancestor = link && time(link.end) ? link.owner : undefined;
     }
     if (ancestor !== sessionId) continue;
-    add(id('agent', sid), 'invoke_agent ' + (message.subagent_name || message.agent || 'subagent'), parent.start, parent.end, {
+    add(agentId(sid), 'invoke_agent ' + (message.subagent_name || message.agent || 'subagent'), parent.start, parent.end, {
       ...task, 'task.id': sid, 'gen_ai.operation.name': 'invoke_agent', 'agent.name': message.subagent_name || message.agent,
       subagentSessionId: sid, traceStatus: parent.interrupted ? 'interrupted' : undefined,
       ...skillAttributes(skills.get(sid)),
@@ -169,11 +171,11 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
   let output: string | undefined;
   for (const message of interactions) {
     const sid = message.subagent_session_id || sessionId;
-    if (sid !== sessionId && !parents.has(sid)) continue;
-    const agent = id('agent', sid);
+    const agent = agentId(sid);
+    if (sid !== sessionId && !spans.has(agent)) continue;
     if (message.role === 'system') {
       const capturedAt = message.timeInfo?.created;
-      if (!message.content || !time(capturedAt) || (sid !== sessionId && !spans.has(agent))) continue;
+      if (!message.content || !time(capturedAt)) continue;
       const system = id('system', [sid, message.content]);
       if (!spans.has(system)) add(system, 'system.prompt', capturedAt, capturedAt, {
         ...task, role: 'system', content: message.content,
@@ -235,11 +237,11 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
         role: 'tool', content: json(state.output ?? state.error), 'tool.status': state.status,
         'agent.insight.tool.child.session.id': child,
         ...skillAttributes(loadedSkill(part)),
-      }, call, failed ? json(state.error ?? undefined) || 'OpenCode tool failed' : undefined);
+      }, spans.has(call) ? call : agent, failed ? json(state.error ?? undefined) || 'OpenCode tool failed' : undefined);
     }
   }
+  const unassigned = new Map<string, InferenceAttempt>();
   if (time(endedAt) && status) {
-    const unassigned = new Map<string, InferenceAttempt>();
     for (const message of interactions) {
       for (const attempt of message.inference_attempts ?? []) {
         if (attempt.call_id && !reportedCalls.has(attempt.call_id)) {
@@ -250,16 +252,73 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
         if (call.call_id && !reportedCalls.has(call.call_id)) unassigned.set(call.call_id, call);
       }
     }
-    const rootCalls = [...unassigned.values()].sort((a, b) => (a.started_at ?? '').localeCompare(b.started_at ?? ''));
-    add(root, 'invoke_agent ' + (assistant?.agent || 'OpenCode'), startedAt, endedAt, {
-      ...task, 'gen_ai.operation.name': 'invoke_agent', 'agent.name': assistant?.agent ?? 'OpenCode',
-      'gen_ai.request.model': assistant?.modelID, input: user?.content, output, traceStatus: status,
-      ...skillAttributes(skills.get(sessionId)),
-      'agent_insight.inference.unassigned_calls': rootCalls.length ? json(rootCalls) : undefined,
-    }, undefined, status === 'failed' ? 'OpenCode execution failed' : undefined);
+    if (session) {
+      add(id('finish', turnId), 'execution.finished', endedAt, endedAt, {
+        ...task, 'gen_ai.message.id': turnId, traceStatus: status,
+        'agent_insight.active_duration_ms': Math.max(0, endedAt - startedAt),
+      }, root, status === 'failed' ? 'OpenCode execution failed' : undefined);
+    } else {
+      const rootCalls = [...unassigned.values()].sort((a, b) => (a.started_at ?? '').localeCompare(b.started_at ?? ''));
+      add(root, 'invoke_agent ' + (assistant?.agent || 'OpenCode'), startedAt, endedAt, {
+        ...task, 'gen_ai.operation.name': 'invoke_agent', 'agent.name': assistant?.agent ?? 'OpenCode',
+        'gen_ai.request.model': assistant?.modelID, input: user?.content, output, traceStatus: status,
+        ...skillAttributes(skills.get(sessionId)),
+        'agent_insight.inference.unassigned_calls': rootCalls.length ? json(rootCalls) : undefined,
+      }, undefined, status === 'failed' ? 'OpenCode execution failed' : undefined);
+    }
   }
+  return {
+    spans: [...spans.values()], task, input: user?.content, output, assistant,
+    skill: skills.get(sessionId), unassigned,
+  };
+}
+
+function packet(spans: Span[]) {
   return { resourceSpans: [{
     resource: { attributes: attributeEntries({ 'service.name': 'opencode', 'agent.insight.framework': 'opencode' }) },
-    scopeSpans: [{ scope: { name: 'agent-insight.opencode' }, spans: [...spans.values()] }],
+    scopeSpans: [{ scope: { name: 'agent-insight.opencode' }, spans }],
   }] };
+}
+
+export function encodeOpenCodeRun(run: OpenCodeRun) {
+  return packet(encodeTurn(run).spans);
+}
+
+export function encodeOpenCodeSession(runs: readonly OpenCodeRun[]) {
+  const first = runs[0];
+  const latest = runs.at(-1);
+  if (!first || !latest) throw new Error('OpenCode session requires a turn');
+  const traceId = fingerprint(['opencode', 'session', first.sessionId], 32);
+  const root = fingerprint([traceId, 'agent'], 16);
+  const turns = runs.map(run => encodeTurn(run, { traceId, root }));
+  const spans = turns.flatMap(turn => turn.spans);
+  const last = turns[turns.length - 1];
+  const activeDurationMs = runs.reduce((total, run, index) => {
+    if (run.endedAt === undefined) return total;
+    const end = Math.min(run.endedAt, runs[index + 1]?.startedAt ?? run.endedAt);
+    return total + Math.max(0, end - run.startedAt);
+  }, 0);
+  const endTimeUnixNano = spans.reduce((end, span) => {
+    const current = BigInt(span.endTimeUnixNano);
+    return current > end ? current : end;
+  }, BigInt(nanos(latest.endedAt ?? latest.startedAt))).toString();
+  const assistant = turns.reduce<typeof last.assistant>((prior, turn) => turn.assistant ?? prior, undefined);
+  const loadedSkills = turns.map(turn => turn.skill).filter(skill => skill !== undefined);
+  const firstSkill = loadedSkills[0];
+  const skill = firstSkill && loadedSkills.every(candidate => candidate && sameSkill(candidate, firstSkill)) ? firstSkill : undefined;
+  const unassigned = new Map(turns.flatMap(turn => [...turn.unassigned]));
+  const rootCalls = [...unassigned.values()].sort((a, b) => (a.started_at ?? '').localeCompare(b.started_at ?? ''));
+  const status = latest.status ?? 'running';
+  spans.push({
+    traceId, spanId: root, name: 'invoke_agent ' + (assistant?.agent || 'OpenCode'),
+    startTimeUnixNano: nanos(first.startedAt), endTimeUnixNano,
+    attributes: attributeEntries({
+      ...last.task, 'gen_ai.operation.name': 'invoke_agent', 'agent.name': assistant?.agent ?? 'OpenCode',
+      'gen_ai.request.model': assistant?.modelID, input: turns[0].input, output: last.output, traceStatus: status,
+      'agent_insight.active_duration_ms': activeDurationMs, ...skillAttributes(skill),
+      'agent_insight.inference.unassigned_calls': rootCalls.length ? json(rootCalls) : undefined,
+    }),
+    ...(status === 'failed' && { status: { code: 2, message: 'OpenCode execution failed' } }),
+  });
+  return packet(spans);
 }

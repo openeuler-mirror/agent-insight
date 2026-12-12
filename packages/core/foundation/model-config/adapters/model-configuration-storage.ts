@@ -38,7 +38,6 @@ function sameProvider(before: SavedModel | undefined, input: ModelConnection) {
 export function createStoredModelConfiguration(runner: TransactionRunner<CallContext>, options: {
   canWritePrices(context: CallContext): boolean;
   encryptionKey?: string;
-  allowedOrigins?: string[];
   modelTransport?: typeof fetch;
   searchTransport?: typeof fetch;
 }): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder {
@@ -47,7 +46,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   const prices = createSettingDocument<ModelPrice[]>(runner, 'model-pricing', 'project', () => []);
   const cipher = createCredentialCipher(options.encryptionKey, () => modelConfigError('MODEL_CREDENTIAL_STORAGE_UNAVAILABLE',
     'unavailable', 'Model credential storage is unavailable.'));
-  const probe = createModelConnectionProbe(options.allowedOrigins, options.modelTransport);
+  const probe = createModelConnectionProbe(options.modelTransport);
   const search = createTavilySearch(options.searchTransport);
   function countHeaders(context: CallContext, id: string, encrypted?: string) {
     try {

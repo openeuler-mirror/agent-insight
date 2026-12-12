@@ -5,11 +5,11 @@ import { clickhouseArray, type ClickHouseExternalTable, type ClickHouseHttp } fr
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause, ObservationExecutionSetIndex } from '../interfaces/observation-browser-service';
+import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, ReadTraceExecutionIdentity, TraceFacetColumn, TraceFilterOptions, TraceSearchClause, ObservationExecutionSetIndex } from '../interfaces/observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
 import { traceFacetLimit } from '../application/observation-browser-query';
 import type { TraceVisibilityReader } from '../interfaces/internal/trace-visibility';
-import type { TraceBrowserIndex } from '../interfaces/internal/trace-browser-index';
+import type { TraceBrowserFindQuery, TraceBrowserIndex } from '../interfaces/internal/trace-browser-index';
 import type { ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
 import { observationError, observationQueryInvalid } from '../validation/observation-errors';
 import { splitIndexedExecution } from '../application/indexed-observation';
@@ -123,7 +123,7 @@ function clauseSql(input: TraceSearchClause, param: (value: string | number | bo
   return `${column} ${operator} ${param(type === 'date' && typeof value === 'string' ? Date.parse(value) : value)}`;
 }
 
-function queryParameters(context: WorkspaceContext, request: Omit<ObservedExecutionQuery,'limit'|'cursor'> & { taskIds?: readonly string[] }) {
+function queryParameters(context: WorkspaceContext, request: TraceBrowserFindQuery) {
   const parameters: Record<string,string> = { project: context.projectId };
   let counter = 0;
   const param = (value: string | number | boolean | readonly string[]) => {
@@ -153,6 +153,7 @@ function queryParameters(context: WorkspaceContext, request: Omit<ObservedExecut
   }
   if (q.excludeExecutionIds?.length) terms.push('execution_key NOT IN (SELECT execution_id FROM excluded_executions)');
   if (q.taskIds) terms.push(`has(${param(q.taskIds)},task_key)`);
+  if (q.traceIds) terms.push('trace_key IN (SELECT trace_id FROM selected_traces)');
   if (q.timeFrom !== undefined) terms.push(`timestamp_ms >= ${param(q.timeFrom)}`);
   if (q.timeTo !== undefined) terms.push(`timestamp_ms < ${param(q.timeTo)}`);
   if (q.framework) { const framework = param(q.framework); terms.push(`(framework=${framework} OR platform=${framework})`); }
@@ -174,7 +175,7 @@ function queryParameters(context: WorkspaceContext, request: Omit<ObservedExecut
 type Fact = {
   trace_key: string; execution_key: string; span_key: string | null; timestamp_ms: string | number; task_key: string;
   span_name: string; is_subagent: 0 | 1 | boolean; span_count: string | number; framework: string | null; platform: string | null;
-  agent_name: string | null; subagent_name: string | null; subagent_type: string | null;
+  agent_name: string | null; agent_label?: string | null; subagent_name: string | null; subagent_type: string | null;
   input_text: string; output_text: string | null; trace_user: string | null; source_kind: string | null;
   ownership: ObservedExecution['ownership']; trace_status: ObservedExecution['traceStatus']; score_status: ObservedExecution['status'];
   anomaly: ObservedExecution['anomaly']; label: string | null; model_name: string | null; latency_ms: number | null;
@@ -193,6 +194,7 @@ function indexedRow(row: Fact, revision: string): ObservedExecution {
     timestamp: iso(row.timestamp_ms), taskId: row.task_key || undefined, name: row.span_name, isSubagent: !!row.is_subagent,
     spanCount: Number(row.span_count), framework: row.framework ?? undefined, platform: row.platform ?? undefined,
     sourceKind: row.source_kind ?? undefined, agentName: row.agent_name ?? undefined, subagentName: row.subagent_name ?? undefined,
+    agentLabel: row.agent_label ?? undefined,
     subagentType: row.subagent_type ?? undefined, input: row.input_text, output: row.output_text ?? undefined,
     traceUser: row.trace_user ?? undefined, ownership: row.ownership, traceStatus: row.trace_status, status: row.score_status,
     anomaly: row.anomaly, label: row.label ?? undefined, model: row.model_name ?? undefined,
@@ -221,11 +223,14 @@ function grouped<T>(values: readonly T[], id: (value: T) => string, key: (value:
   return groups;
 }
 const jsonRows = <T>(response: string): T[] => response.trim().split('\n').filter(Boolean).map(row => JSON.parse(row) as T);
-type ExecutionQuery = Omit<ObservedExecutionQuery,'limit'|'cursor'> & { taskIds?: readonly string[] };
+type ExecutionQuery = TraceBrowserFindQuery;
 type PageQuery = { limit: number; offset?: number; cursorValue?: string | number; cursorId?: string };
-type ScopeQuery = Pick<ObservedExecutionQuery,'traceId'|'executionId'|'tagIds'|'anomaly'|'excludeExecutionIds'>;
-function exclusionTables(query: ScopeQuery): Record<string, ClickHouseExternalTable> {
-  return query.excludeExecutionIds?.length ? { excluded_executions: table('execution_id String', query.excludeExecutionIds.map(execution_id => ({ execution_id }))) } : {};
+type ScopeQuery = Pick<ExecutionQuery,'traceId'|'traceIds'|'executionId'|'tagIds'|'anomaly'|'excludeExecutionIds'>;
+function selectionTables(query: ScopeQuery): Record<string, ClickHouseExternalTable> {
+  return {
+    ...(query.excludeExecutionIds?.length && { excluded_executions: table('execution_id String', query.excludeExecutionIds.map(execution_id => ({ execution_id }))) }),
+    ...(query.traceIds && { selected_traces: table('trace_id String', query.traceIds.map(trace_id => ({ trace_id }))) }),
+  };
 }
 const maxCandidateTraces = 512;
 
@@ -233,6 +238,7 @@ async function findCandidates(
   execute: <T>(sql: string, parameters: Record<string,string>) => Promise<T[]>, context: WorkspaceContext,
   query: ExecutionQuery, page?: PageQuery,
 ): Promise<{ traceIds: readonly string[]; cutoff?: readonly [number, string] } | undefined> {
+  if (query.traceIds) return { traceIds: query.traceIds };
   if (query.traceId || query.executionId) return;
   const dated = query.timeFrom !== undefined || query.timeTo !== undefined;
   const pageSize = page ? 2 * ((page.offset ?? 0) + page.limit + 1) : 0;
@@ -294,7 +300,7 @@ function readOverlays(db: ReadSession, context: WorkspaceContext, owner: string 
 }
 
 export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp,
-  readPrincipal: ResolveTraceReadPrincipal, visibility?: TraceVisibilityReader): TraceBrowserIndex {
+  readPrincipal: ResolveTraceReadPrincipal, visibility?: TraceVisibilityReader, readTraceIdentity?: ReadTraceExecutionIdentity): TraceBrowserIndex {
   const operations = registerTransactions(runner, 'workspace', 'observation.browser');
   const analytics = registerAnalyticalOperations('workspace', 'observation.browser');
   const runRequestScope = operations.snapshot('request-scope',
@@ -309,15 +315,25 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
   const runOverlays = operations.snapshot('current-overlays', readOverlays);
   const runAddFaultDetails = operations.snapshot('add-fault-details', (db, context, taskIds: string[]) => db.query(faultEvents, { ...context, owner: readPrincipal(context), taskIds }));
 
+  async function executionIdentityTable(context: WorkspaceContext, query: ScopeQuery, candidates?: readonly string[]) {
+    const traceId = query.traceId ?? (query.executionId && splitIndexedExecution(query.executionId)?.traceId);
+    const rows = await readTraceIdentity?.(context, traceId ? [traceId] : candidates ?? query.traceIds) ?? [];
+    return { trace_execution_identity: table('trace_id String, agent_id Nullable(String), agent_label Nullable(String), input_text Nullable(String)',
+      rows.map(row => ({ trace_id: row.traceId, agent_id: row.agentId, agent_label: row.agentLabel ?? null, input_text: row.input }))) };
+  }
+
   async function requestScope(context: WorkspaceContext, query: ScopeQuery = {}, traceIds?: readonly string[]) {
     const traceId = query.traceId ?? (query.executionId ? splitIndexedExecution(query.executionId)?.traceId : undefined);
     const owner = readPrincipal(context);
     try {
-      const [receipts, masks, overlays] = await runRequestScope(context, owner, traceId, query, traceIds);
+      const [[receipts, masks, overlays], identities] = await Promise.all([
+        runRequestScope(context, owner, traceId, query, traceIds), executionIdentityTable(context, query, traceIds),
+      ]);
       const tables = {
         summary_versions: table('trace_id String, summary_revision String', summaryVersions(receipts, masks)),
         ...overlays,
-        ...exclusionTables(query),
+        ...identities,
+        ...selectionTables(query),
       };
       return { tables, receipts, masks };
     } catch (cause) {
@@ -357,10 +373,12 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       const checkpoint = await visibility.current(context);
       if (!checkpoint) return;
       const owner = readPrincipal(context);
-      const overlays = await runOverlays(context, owner, query);
+      const [overlays, identities] = await Promise.all([
+        runOverlays(context, owner, query), executionIdentityTable(context, query),
+      ]);
       const rows = await readRows<T>(storedExecutionFacts(visibilityRevisionsSql(owner)) + '\n' + sql, {
         ...params, visibility_generation: checkpoint.generation, ...(owner !== undefined && { visibility_owner: owner }),
-      }, { ...overlays, ...exclusionTables(query) });
+      }, { ...overlays, ...identities, ...selectionTables(query) });
       if (await visibility.isCurrent(context, checkpoint)) return rows;
     } catch {
       context.signal?.throwIfAborted();

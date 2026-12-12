@@ -1,3 +1,4 @@
+import type { SkillExperimentComparison } from '../../../../../packages/core/evaluation/interfaces/experiment-service';
 import type { ExperimentTraceAgent } from '../experiment-agent-choices';
 import { createUiError } from '../../i18n/client-message';
 import { ApiRequestError } from '../errors/api-request';
@@ -29,6 +30,8 @@ export interface DatasetSummary {
 }
 
 export interface DatasetVersion extends DatasetSummary {
+  itemsView?: true;
+  revisions?: string[];
   fields: { key: string; label: string; type: 'text' | 'number' | 'boolean' | 'json' }[];
   cases: {
     id: string;
@@ -38,6 +41,9 @@ export interface DatasetVersion extends DatasetSummary {
     evaluationFocus: string;
     tags: string[];
     trajectory: string;
+    rootCauses?: unknown;
+    rootCauseMeta?: unknown;
+    traceSource?: { taskId: string; traceId: string; revision: string; spanId?: string };
     values: Record<string, unknown>;
   }[];
 }
@@ -57,12 +63,21 @@ export interface EvaluatorDescriptor {
   key: string;
   version: string;
   required: string[];
+  name?: string;
+  description?: string;
+  source?: 'custom';
   benchmarkDataset?: { id: string; name: string };
 }
 
 export interface EvaluatorRef {
   key: string;
   version: string;
+}
+
+export interface EvaluatorRunSettings extends EvaluatorRef {
+  timeoutSeconds?: number;
+  maxRetries?: number;
+  matching?: Record<string, boolean | number | string>;
 }
 
 export interface ExperimentEvidence {
@@ -72,6 +87,7 @@ export interface ExperimentEvidence {
   spanId: string;
   referenceOutput?: string;
   contextSource?: { dataset: { id: string; revision: string; digest: string }; caseId: string };
+  inputSource?: { dataset: { id: string; revision: string; digest: string }; caseId: string };
   comparisonSide?: 'a' | 'b';
   comparisonCaseId?: string;
 }
@@ -89,10 +105,12 @@ export interface ExperimentComparisonPair {
 
 interface ExperimentPlanBase {
   evaluators: EvaluatorRef[];
+  evaluatorSettings?: readonly EvaluatorRunSettings[];
+  readonly evaluatorDefaults?: Pick<EvaluatorRunSettings, 'timeoutSeconds' | 'maxRetries'>;
 }
 
 type ExperimentDatasetRef = { id: string; revision: string; digest: string };
-type ExperimentExecutionPlan = { dataset: ExperimentDatasetRef; executionTarget: string; caseIds?: readonly string[] };
+type ExperimentExecutionPlan = { concurrency?: number; agentTimeoutSeconds?: number; dataset: ExperimentDatasetRef; executionTarget: string; caseIds?: readonly string[] };
 
 export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
   | ({ mode: 'score_only'; evidence: ExperimentEvidence[] } & (
@@ -101,7 +119,7 @@ export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
       | { dataset?: ExperimentDatasetRef; sourceAgent?: never; watch?: never; comparison: ExperimentTraceAgent & { modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
     ))
   | (ExperimentExecutionPlan & { mode: 'execute_then_score' })
-  | (ExperimentExecutionPlan & { mode: 'device_execute_then_score'; deviceSelection: DeviceSelection; agentVersion?: AgentEvaluationVersionRef })
+  | (ExperimentExecutionPlan & { mode: 'device_execute_then_score'; deviceSelection: DeviceSelection; agentVersion?: AgentEvaluationVersionRef; agentLabel?: string })
 ));
 
 export interface ExperimentDraft {
@@ -119,6 +137,8 @@ export interface Experiment extends ExperimentDraft {
 }
 
 export interface ExperimentJob {
+  caseRetries?: Readonly<Record<string, import('../../../../../packages/core/evaluation/interfaces/experiment-retry-service').ExperimentRetryState>>;
+  caseProgress?: Readonly<Record<string, import('../../../../../packages/core/evaluation/interfaces/experiment-service').OrdinaryCaseExecution>>;
   id: string;
   state: JobState;
   completedCases: number;
@@ -132,12 +152,14 @@ interface ExperimentResultBase {
   evaluator: EvaluatorRef;
   evidence?: Record<string, unknown>;
   traceId?: string;
+  evaluationTraceId?: string;
+  actualOutput?: string;
   humanScore?: number | null;
 }
 
 export type ExperimentResult = ExperimentResultBase & (
   | { status: 'scored'; score: number; minimum: number; maximum: number }
-  | { status: 'unscored'; reason: string }
+  | { status: 'unscored'; reason: string; failureCode?: string }
 );
 
 export interface ExperimentBaselinePoint {
@@ -160,6 +182,16 @@ export interface ExperimentReport {
   job?: ExperimentJob;
   results: ExperimentResult[];
   baselineTrend?: ExperimentBaselinePoint[];
+  skillComparison?: SkillExperimentComparison;
+}
+
+export { ordinaryExecutionLimits, legacyExecutionTimeoutSeconds } from '../../../../../packages/core/evaluation/interfaces/experiment-service';
+export interface ExecutionLimits {
+  defaultConcurrency: number;
+  maxConcurrency: number;
+  defaultTimeoutSeconds: number;
+  minTimeoutSeconds: number;
+  maxTimeoutSeconds: number;
 }
 
 export interface ExecutionTarget {
@@ -195,7 +227,7 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
   const experiment = (projectId: string, id: string) => `${experiments(projectId)}/${encodeURIComponent(id)}`;
   return {
     listExecutionTargets(projectId: string, signal?: AbortSignal) {
-      return request<{ items: ExecutionTarget[] }>(
+      return request<{ items: ExecutionTarget[]; limits?: ExecutionLimits }>(
         `/v1/projects/${encodeURIComponent(projectId)}/evaluation/execution-targets`, { signal },
       );
     },
@@ -220,15 +252,22 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
     cancelExperiment(projectId: string, id: string, signal?: AbortSignal) {
       return request<ExperimentReport>(experiment(projectId, id) + '/cancellation', { method: 'PUT', signal });
     },
-    listEvaluators(projectId: string, signal?: AbortSignal, includeBenchmark = false) {
+    listEvaluators(projectId: string, signal?: AbortSignal, includeBenchmark = false, includeCustom = false) {
+      const query = new URLSearchParams();
+      if (includeBenchmark) query.set('includeBenchmark', '1');
+      if (includeCustom) query.set('includeCustom', '1');
       return request<{ items: EvaluatorDescriptor[] }>(
-        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators` + (includeBenchmark ? '?includeBenchmark=1' : ''), { signal },
+        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators` + (query.size ? '?' + query : ''), { signal },
       );
     },
-    list(projectId: string, cursor?: string, signal?: AbortSignal) {
+    list(projectId: string, cursor?: string, signal?: AbortSignal, includeGeneration = false) {
+      const query = new URLSearchParams({ ...(cursor && { cursor }), ...(includeGeneration && { includeGeneration: '1' }) });
       return request<{ items: DatasetSummary[]; nextCursor?: string }>(
-        base(projectId) + (cursor ? '?' + new URLSearchParams({ cursor }) : ''), { signal },
+        base(projectId) + (query.size ? '?' + query : ''), { signal },
       );
+    },
+    items(projectId: string, id: string, revision?: string, signal?: AbortSignal) {
+      return request<DatasetVersion>(item(projectId, id) + '?' + new URLSearchParams({ view: 'items', ...(revision && { revision }) }), { signal });
     },
     get(projectId: string, id: string, revision?: string, signal?: AbortSignal) {
       return request<DatasetVersion>(

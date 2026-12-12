@@ -22,6 +22,13 @@ export function sharedBaseline(plan: readonly SchemaMigration[]) {
 export const claimProcedureMigration = '066-conditional-uniqueness.sql';
 export const codingDemoMigration = '067-coding-demo.sql';
 const implementations: Readonly<Record<string, { shared: string; maria: string }>> = {
+  '071-custom-evaluator-skill-imports.sql': { shared: '4cc312319cd2f60630f791cb28578e19b76d286206e1634212ac01f5cf81150e', maria: 'shared' },
+  '070-dataset-version-aliases.sql': { shared: 'b2903cdab29de1f393847b862b2362d4e5e33ddb087f4280a263f62525e149a9', maria: 'shared' },
+  '069-dataset-reference-points.sql': { shared: 'f833d62b3cf254702b8a1e786d8761e33bd16723b24618dc9e8047a99ce9bce3', maria: '02bbb597bfb3c0c3a9597c574fde75aee57fa2fa1b0d33f49c5f2a68272a7454' },
+  '068-ordinary-case-progress.sql': {
+    shared: 'fcc09777d71291f6bae2d7f5c1c725edb4329270d82cbf82d21623e4ae36bba7',
+    maria: 'a91550aaa5e5edcfcc9039f056467d05db60145266721450c1247ad32adc4ea7',
+  },
   [claimProcedureMigration]: {
     shared: '4975cecd51642f6ff04a57c464c66a46abcfb17caeb304f1cccb67601a491888',
     maria: '4425e5b94fc15a886debfb0a96c3ec3e5cb84033a2d5bf4019f259b0cba3d7da',

@@ -110,7 +110,7 @@ export function createCustomEvaluatorMock(): CustomEvaluatorService {
     return state;
   }
 
-  function snapshots(state: Scope, evaluator: CustomEvaluator, replaceLocal: boolean): CustomEvaluator {
+  function snapshots(state: Scope, evaluator: CustomEvaluator): CustomEvaluator {
     if (evaluator.evaluatorType !== 'LLM' || !evaluator.llmConfig.skills) return evaluator;
     const selected: StoredSkill[] = [];
     const skills = evaluator.llmConfig.skills.map(reference => {
@@ -122,7 +122,6 @@ export function createCustomEvaluatorMock(): CustomEvaluatorService {
       }
       const file = state.stagedSkills.get(reference.importToken);
       if (!file || file.name !== reference.name) throw notFound();
-      if (!replaceLocal) return reference;
       selected.push(file);
       return { kind: 'snapshot' as const, name: file.name, snapshotHash: file.digest };
     });
@@ -169,8 +168,8 @@ export function createCustomEvaluatorMock(): CustomEvaluatorService {
           }
           members.set(evaluator.id, record);
         } else {
-          if (evaluator.status !== 'draft') throw customEvaluatorError('CUSTOM_EVALUATOR_DRAFT_REQUIRED', 'invalid-input', 'Create the evaluator as a draft first.');
-          members.set(evaluator.id, { versions: [versionOf(snapshots(state, evaluator, false), 1)] });
+          const published = { ...snapshots(state, evaluator), status: 'ready' as const };
+          members.set(evaluator.id, { publishedVersion: 1, versions: [versionOf(published, 1)] });
         }
       }
       state.members = members;
@@ -191,8 +190,11 @@ export function createCustomEvaluatorMock(): CustomEvaluatorService {
         other !== id && latest(row).evaluator.name.toLowerCase() === evaluator.name.toLowerCase())) {
         throw customEvaluatorError('CUSTOM_EVALUATOR_INVALID', 'invalid-input', 'Invalid evaluator identity or conflicting name.');
       }
-      const next = baseVersion + 1;
-      record.versions.push(versionOf({ ...snapshots(state, evaluator, true), status: 'ready' }, next, note));
+      const legacyDraft = record.publishedVersion === undefined && record.versions.length === 1 &&
+        baseVersion === 1 && latest(record).evaluator.status === 'draft';
+      const next = legacyDraft ? baseVersion : baseVersion + 1;
+      const item = versionOf({ ...snapshots(state, evaluator), status: 'ready' }, next, note);
+      record.versions = legacyDraft ? [item] : [...record.versions, item];
       record.publishedVersion = next;
       state.revision++;
       return view(state, id);

@@ -1,5 +1,5 @@
 import type { ExperimentTraceAgent } from './experiment-agent-choices';
-import type { ExperimentComparisonPair, ExperimentResult } from './api/evaluation';
+import type { ExperimentComparisonPair, ExperimentReport, ExperimentResult } from './api/evaluation';
 import { averageExperimentScore, effectiveExperimentScore } from './experiment-score';
 
 export type AutomaticExperimentMode = 'watch' | 'comparison';
@@ -21,7 +21,7 @@ export function automaticTraceSource(mode: AutomaticExperimentMode, agent: strin
   return { comparison: { agentName, ...scope, modelA, modelB } } as const;
 }
 
-export function comparisonScores(pairs: readonly ExperimentComparisonPair[], results: readonly ExperimentResult[]) {
+function caseScoreAverages(results: readonly ExperimentResult[]) {
   const totals = new Map<string, { count: number; sum: number }>();
   for (const row of results) {
     const score = effectiveExperimentScore(row);
@@ -31,7 +31,11 @@ export function comparisonScores(pairs: readonly ExperimentComparisonPair[], res
     tally.sum += score;
     totals.set(row.caseId, tally);
   }
-  const byCase = new Map([...totals].map(([id, score]) => [id, score.sum / score.count]));
+  return new Map([...totals].map(([id, score]) => [id, score.sum / score.count]));
+}
+
+export function comparisonScores(pairs: readonly ExperimentComparisonPair[], results: readonly ExperimentResult[]) {
+  const byCase = caseScoreAverages(results);
   const comparable = pairs.filter(pair => pair.status === 'paired');
   const mean = (side: 'caseA' | 'caseB') => {
     const ids = new Set(comparable.map(pair => pair[side]));
@@ -41,6 +45,36 @@ export function comparisonScores(pairs: readonly ExperimentComparisonPair[], res
     paired: comparable.length, unpaired: pairs.filter(pair => pair.status === 'unpaired').length,
     incomparable: pairs.filter(pair => pair.status === 'incomparable').length,
     scores: { a: mean('caseA'), b: mean('caseB') }, byCase,
+  };
+}
+
+export function skillComparisonScores(
+  pairs: NonNullable<ExperimentReport['skillComparison']>['casePairs'],
+  results: readonly ExperimentResult[],
+) {
+  const byCase = caseScoreAverages(results);
+  let executionCount = 0;
+  let comparableCaseCount = 0;
+  let totalA = 0;
+  let totalB = 0;
+  for (const { caseA, caseB } of pairs) {
+    executionCount += Number(caseA !== undefined) + Number(caseB !== undefined);
+    const a = caseA === undefined ? undefined : byCase.get(caseA);
+    const b = caseB === undefined ? undefined : byCase.get(caseB);
+    if (a === undefined || b === undefined) continue;
+
+    comparableCaseCount++;
+    totalA += a;
+    totalB += b;
+  }
+  return {
+    caseCount: pairs.length,
+    executionCount,
+    comparableCaseCount,
+    scores: {
+      a: comparableCaseCount ? totalA / comparableCaseCount : undefined,
+      b: comparableCaseCount ? totalB / comparableCaseCount : undefined,
+    },
   };
 }
 

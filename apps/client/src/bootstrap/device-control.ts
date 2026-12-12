@@ -28,7 +28,7 @@ export async function startDeviceControl(options: {
   configDirectory?: string;
   agentVersion?: string;
   platforms?: DevicePlatformReport;
-  discoverPlatforms?: () => Promise<DevicePlatformReport>;
+  discoverPlatforms?: (signal: AbortSignal) => Promise<DevicePlatformReport>;
   readiness?: { path: string; startId: string };
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
@@ -124,7 +124,8 @@ export async function startDeviceControl(options: {
       }
       const refresh = !!options.discoverPlatforms && (receipt.refreshCapabilities || Date.now() - lastDiscovery >= 60_000);
       if (refresh && options.discoverPlatforms) {
-        reportedPlatforms = await options.discoverPlatforms();
+        reportedPlatforms = await options.discoverPlatforms(active);
+        if (generation !== current || active.aborted) return;
         lastDiscovery = Date.now();
       }
       if ((reportedPlatforms.length || options.discoverPlatforms) && (initial || receipt.refreshCapabilities || refresh)) {

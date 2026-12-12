@@ -2,8 +2,8 @@ import { ApplicationError } from '../common/errors/runtime';
 import type { ErrorCategory } from '../common/errors/error-code';
 import type { ModelConnection, ModelPrice, ModelSettingsChange } from './model-configuration-service';
 
-export function modelConfigError(code: string, category: ErrorCategory, safeMessage: string) {
-  return new ApplicationError({ code, category, safeMessage, retryable: false });
+export function modelConfigError(code: string, category: ErrorCategory, safeMessage: string, retryable = false) {
+  return new ApplicationError({ code, category, safeMessage, retryable });
 }
 
 function invalid(): never {

@@ -30,6 +30,7 @@ const spool = process.env.AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL;
 const prompt = fs.readFileSync(0, 'utf8');
 assert.equal(process.cwd(), ${JSON.stringify(cwd)});
 assert.equal(process.env.HOME, ${JSON.stringify(process.env.HOME)});
+assert.equal(process.env.XDG_DATA_HOME, ${JSON.stringify(process.env.XDG_DATA_HOME)});
 assert.equal(process.env.OPENCODE_CONFIG, ${JSON.stringify(configPath)});
 assert.deepEqual(JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, 'utf8')).plugins, ['local-user-plugin']);
 assert.equal(process.env.DEVICE_CLIENT_TOKEN, undefined);
@@ -60,6 +61,14 @@ fs.writeFileSync(path.join(dir, 'events.jsonl'), records.map(value => JSON.strin
 }
 
 test('runs OpenCode in the configured device environment and uses the completed native Trace', async t => {
+  const originalDataHome = process.env.XDG_DATA_HOME;
+  const dataHome = await mkdtemp(join(tmpdir(), 'opencode-local-data-'));
+  process.env.XDG_DATA_HOME = dataHome;
+  t.after(async () => {
+    if (originalDataHome === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = originalDataHome;
+    await rm(dataHome, { recursive: true, force: true });
+  });
   const { runtime, execution } = await fixture(t);
   const originalToken = process.env.DEVICE_CLIENT_TOKEN;
   process.env.DEVICE_CLIENT_TOKEN = 'fixture-token';

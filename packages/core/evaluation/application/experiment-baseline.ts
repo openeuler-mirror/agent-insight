@@ -25,7 +25,7 @@ type PointResult = { caseId: string } & (
 export function experimentBaselinePoint(
   experiment: Experiment, totalCases: number, results: readonly PointResult[], currentId: string,
 ): ExperimentBaselinePoint | undefined {
-  const { overallScore } = summarizeExperimentList(experiment.state, totalCases, results, row =>
+  const { overallScore } = summarizeExperimentList(experiment.state === 'failed' ? 'partial' : experiment.state, totalCases, results, row =>
     row.status === 'scored' ? row.humanScore : undefined);
   if (overallScore === null) return undefined;
   const { plan } = experiment;

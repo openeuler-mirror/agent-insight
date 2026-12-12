@@ -3,29 +3,29 @@ import type { ObservationService } from '../../observation/interfaces/trace-serv
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { DatasetService } from '../interfaces/dataset-service';
 import type { ExperimentManagementReader } from '../interfaces/experiment-management-service';
-import type { ExperimentRetryService } from '../interfaces/experiment-retry-service';
 import type { ExperimentWatchService } from '../interfaces/experiment-watch-service';
 import type { CaseResult, ExperimentService, FrozenExperimentPlan } from '../interfaces/experiment-service';
 import { experimentError } from '../validation/experiment-input';
 import { selectExperimentCasePage } from './experiment-case-page';
+import { traceJobOutput } from './evaluation-jobs';
+import { sameExperimentEvaluator } from './experiment-case-progress';
+import { savedExecutionOutput } from './experiment-case-context';
 
 export function managedExperimentResultId(id: string, row: Pick<CaseResult, 'caseId' | 'evaluator'>) {
   return createHash('sha256').update(JSON.stringify([id, row.caseId, row.evaluator.key, row.evaluator.version])).digest('hex');
 }
 
 export function createExperimentManagementReader({
-  experiments, datasets, readTrace, retries, readPlan, watch,
+  experiments, datasets, readTrace, readPlan, watch,
 }: {
   experiments: Pick<ExperimentService, 'report'>;
   datasets: Pick<DatasetService, 'get'>;
   readTrace?: ObservationService['getTraceDetail'];
-  retries?: Pick<ExperimentRetryService, 'recent'>;
   watch?: Pick<ExperimentWatchService, 'isEnabled'>;
   readPlan?(context: Parameters<ExperimentService['report']>[0], id: string): Promise<FrozenExperimentPlan>;
 }): ExperimentManagementReader {
   return {
     async readCases(context, id, caseId, page) {
-      const retryStates = await retries?.recent(context, id);
       const { experiment, job, results } = await experiments.report(context, id);
       const { plan } = experiment;
       const pinned = await readPlan?.(context, id);
@@ -43,39 +43,61 @@ export function createExperimentManagementReader({
         (!selection || selection.has(row.id)) && (!caseId || row.id === caseId));
       if (caseId && !inScope.length) throw experimentError('EXPERIMENT_CASE_NOT_FOUND', 'not-found', '未找到该实验的用例。');
       const { rows, pagination } = selectExperimentCasePage(inScope, caseId ? undefined : page);
+      const provisionalResults: CaseResult[] = [];
       const cases = await Promise.all(rows.map(async row => {
         const statuses = results.filter(result => result.caseId === row.id);
-        const retry = retryStates?.get(row.id);
-        const state = retry?.state === 'queued' || retry?.state === 'running' ? retry.state :
-          statuses.length ? 'completed' : job?.state ?? 'queued';
+        const retry = job?.caseRetries && Object.hasOwn(job.caseRetries, row.id) ? job.caseRetries[row.id] : undefined;
+        const initial = job?.caseProgress && Object.hasOwn(job.caseProgress, row.id) ? job.caseProgress[row.id] : undefined;
+        const checkpoint = retry ? retry.progress : initial;
+        const { actualOutput: runningOutput, partialResults, ...progressFields } = checkpoint ?? {};
+        const progress = checkpoint ? progressFields as Omit<typeof checkpoint, 'actualOutput' | 'partialResults'> : undefined;
+        if (caseId && retry?.state !== 'completed') {
+          provisionalResults.push(...(partialResults ?? []).filter(result =>
+            !statuses.some(row => sameExperimentEvaluator(row.evaluator, result.evaluator))));
+        }
+        const notStarted = !retry && !progress && !statuses.length && job?.caseProgress !== undefined;
+        const failedEvaluator = statuses.find(result => result.status === 'unscored' && result.failureCode);
+        const state = retry && retry.state !== 'completed' ? retry.state : failedEvaluator || progress?.failed ? 'failed' :
+          statuses.length ? 'completed' : notStarted && job?.state === 'running' ? 'queued' : job?.state ?? 'queued';
         const selected = selection?.get(row.id);
-        const traceId = statuses.find(result => result.traceId)?.traceId ?? selected?.traceId;
+        const published = !retry || retry.state === 'completed';
+        const traceId = progress?.traceId ?? selected?.traceId ?? (published ? statuses.find(result => result.traceId)?.traceId : undefined);
         const frozen = frozenCases?.get(row.id);
-        let actualOutput = frozen?.output == null ? undefined : typeof frozen.output === 'string' ? frozen.output : JSON.stringify(frozen.output);
+        let actualOutput = caseId ? runningOutput : undefined;
+        if (actualOutput === undefined && frozen?.output != null) {
+          actualOutput = typeof frozen.output === 'string' ? frozen.output : JSON.stringify(frozen.output);
+        }
         let traceRevision = selected?.revision;
-        if (actualOutput === undefined && caseId && traceId && readTrace && state === 'completed') {
+        if (actualOutput === undefined && caseId && (state === 'completed' || failedEvaluator) && plan.mode !== 'score_only') {
+          actualOutput = savedExecutionOutput(statuses);
+        }
+        if (caseId && traceId && readTrace && (state === 'completed' || failedEvaluator) && (actualOutput === undefined || traceRevision === undefined)) {
           const trace = await readTrace(context, traceId).catch(error => {
             if (!(error instanceof ApplicationError && error.definition.category === 'not-found')) throw error;
             return undefined;
           });
           if (trace && (!selected || selected.revision === trace.revision)) {
             traceRevision = trace.revision;
-            const span = selected ? trace.spans.find(item => item.spanId === selected.spanId) :
-              [...trace.spans].reverse().find(item => item.attributes.output !== undefined ||
-                item.attributes['output.value'] !== undefined || item.attributes.role === 'assistant');
-            const output = span?.attributes.output ?? span?.attributes['output.value'] ?? span?.attributes.content;
-            actualOutput = output == null ? undefined : typeof output === 'string' ? output : JSON.stringify(output);
+            if (actualOutput === undefined) {
+              const span = selected ? trace.spans.find(item => item.spanId === selected.spanId) : undefined;
+              const output = selected ? span?.attributes.output ?? span?.attributes['output.value'] ?? span?.attributes.content
+                : traceJobOutput(trace.spans, trace.rootSpanId);
+              actualOutput = output == null ? undefined : typeof output === 'string' ? output : JSON.stringify(output);
+            }
           }
         }
-        return { id: row.id, input: row.input, expectedOutput: frozen?.reference ?? row.expectedOutput, actualOutput, traceId, traceRevision, state,
+        return { id: row.id, input: row.input, expectedOutput: frozen?.reference ?? row.expectedOutput, actualOutput, traceId, traceRevision, state, ...(progress && { progress }), ...(notStarted && { notStarted }),
+          ...(progress?.failure && { failure: progress.failure }),
+          ...(failedEvaluator?.status === 'unscored' && failedEvaluator.failureCode && {
+            failure: { code: failedEvaluator.failureCode, message: failedEvaluator.reason },
+          }),
           ...(selected?.comparisonSide && { comparisonSide: selected.comparisonSide, comparisonCaseId: selected.comparisonCaseId }),
-          ...(retry && { retry }) };
+          ...(retry && { retry: { id: retry.id, state: retry.state, evaluators: retry.evaluators, ...(retry.error && { error: retry.error }) } }) };
       }));
       const ids = new Set(cases.map(row => row.id));
-      const target = results.filter(row => ids.has(row.caseId)).map(row => ({
-        ...row,
-        id: managedExperimentResultId(id, row),
-      }));
+      const target = [...results.filter(row => ids.has(row.caseId)), ...provisionalResults.map(result => ({
+        ...result, provisional: true as const,
+      }))].map(row => ({ ...row, id: managedExperimentResultId(id, row) }));
       const managed = target.map(row => ({ ...row, humanScore: null, humanReason: null, humanBy: null, humanAt: null }));
       const watchMode = plan.mode === 'score_only' && plan.watch !== undefined && await watch?.isEnabled(context, id) === true;
       return { id, name: experiment.name, watchMode, cases, results: managed, ...pagination };

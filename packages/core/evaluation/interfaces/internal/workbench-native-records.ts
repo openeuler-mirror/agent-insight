@@ -1,8 +1,9 @@
+import type { PinnedTrajectoryEvaluator } from './trajectory-custom-evaluators';
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
 import type { ReadSession, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
 import type { EvaluationAsset, EvaluationValue, EvaluatorRef, EvaluatorResult } from '../evaluation-service';
-import type { CaseTraceSelection } from '../experiment-service';
+import type { CaseTraceSelection, ExperimentDeviceSelection } from '../experiment-service';
 import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchSession } from '../workbench-evaluation-service';
 
 export interface WorkbenchCaseTemplate {
@@ -12,14 +13,17 @@ export interface WorkbenchCaseTemplate {
 }
 
 export interface NativeWorkbenchCase extends WorkbenchCaseTemplate {
+  recordedInput?: string;
   templateId: string;
   comparisonSide?: 'a' | 'b';
   comparisonVersion?: number;
+  executionAttempt?: string;
   selection?: CaseTraceSelection;
   artifact?: ArtifactRef;
   output?: EvaluationValue;
   runtimeTraceId?: string;
   state: 'pending' | 'completed' | 'failed' | 'cancelled';
+  retryEvaluator?: EvaluatorRef;
   results: readonly EvaluatorResult[];
 }
 
@@ -31,6 +35,7 @@ export interface NativeWorkbenchExperiment {
   dataset: EvaluationAsset;
   templates: readonly WorkbenchCaseTemplate[];
   evaluators: readonly EvaluatorRef[];
+  customEvaluatorSnapshots?: readonly PinnedTrajectoryEvaluator[];
   cases: readonly NativeWorkbenchCase[];
   createdAt: string;
   runId?: string;
@@ -38,7 +43,7 @@ export interface NativeWorkbenchExperiment {
   deleted?: boolean;
   watch?: { since: string; cursor: string; dueAt: string };
   trigger?: { configId: string; description: string; timeoutMs: number };
-  runtime?: { key: string; version: string; timeoutMs: number } & (
+  runtime?: { key: string; version: string; timeoutMs: number; deviceSelection?: ExperimentDeviceSelection } & (
     { files: Readonly<Record<string, string>> } |
     { comparisonFiles: Partial<Record<'a' | 'b', Readonly<Record<string, string>>>> }
   );

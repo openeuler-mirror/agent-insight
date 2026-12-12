@@ -261,6 +261,7 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
   const path = process.env.PATH ?? '/usr/bin:/bin';
   const opencodeBinary = await findOpenCode(path, prior?.opencodeBinary);
   const opencodeConfig = process.env.DEVICE_OPENCODE_CONFIG || prior?.opencodeConfig;
+  const benchmarkRuntime = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME || prior?.benchmarkRuntime;
   const xiaooConfig = process.env.XIAOO_CONFIG || prior?.xiaooConfig;
   const jiuwenEnterpriseConfig = process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG || prior?.jiuwenEnterpriseConfig;
   const startId = randomUUID();
@@ -269,6 +270,7 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
     stateDirectory: directory, readyFile: join(directory, 'ready-' + startId + '.json'), opencodeBinary,
     opencodeConfig: opencodeConfig ? resolve(opencodeConfig) : undefined,
     opencodeModel: options['opencode-model'] ?? process.env.DEVICE_OPENCODE_MODEL ?? prior?.opencodeModel,
+    benchmarkRuntime: benchmarkRuntime ? resolve(benchmarkRuntime) : undefined,
     insightHome: resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight')),
     xdgConfigHome: resolve(process.env.XDG_CONFIG_HOME || join(homedir(), '.config')),
     xiaooConfig: xiaooConfig ? resolve(xiaooConfig) : undefined,
@@ -280,8 +282,18 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
     'Could not download the device runtime. Check that the platform provides device installation artifacts and the capture key remains valid');
   await writeAtomicFile(worker, await bytes(response, 8 * 1024 ** 2));
   await writeAtomicFile(configuration, JSON.stringify(settings) + '\n');
-  await startManagedDeviceService(platform, scope, [process.execPath, worker, configuration], directory);
-  const status = await waitForDevice(settings, identity.clientId);
+  let status;
+  try {
+    await startManagedDeviceService(platform, scope, [process.execPath, worker, configuration], directory);
+    status = await waitForDevice(settings, identity.clientId);
+  } catch (error) {
+    if (platform !== 'linux') throw error;
+    const message = error instanceof InstallError || error instanceof DeviceServiceManagerError
+      ? error.message : 'Check local permissions and retry.';
+    process.stderr.write('Agent Insight setup warning: Resident device startup could not be confirmed. ' +
+      'Trace collector setup is independent. ' + message + '\n');
+    return;
+  }
   if (!opencodeBinary) process.stdout.write('OpenCode was not found on this device.\n');
   process.stdout.write('Device connected to Agent Insight: ' + identity.clientId + '\n');
   if (status.rasOutboxAvailable === false) {

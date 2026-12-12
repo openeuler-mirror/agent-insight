@@ -16,6 +16,8 @@ import { createSpecializedEvaluationApi, type StaticEvaluation } from '@/lib/api
 import { BackgroundEvaluationTasks } from './BackgroundEvaluationTasks';
 import { InsightReadState, useInsightRead } from './InsightReadState';
 import { createWorkbenchEvaluationApi } from '@/lib/api/workbench-evaluation';
+import { localizedServiceError } from '@/lib/errors/api-request';
+import { safeUUID } from '@/lib/safe-uuid';
 import { StaticComplianceReport, staticCriteria } from './StaticComplianceReport';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
@@ -30,11 +32,12 @@ function StaticResult({ row }: { row: StaticEvaluation }) {
   const { high, medium, low } = row.severityHistogram;
   return (
     <div className="space-y-1 text-sm">
-      <p>{new Date(row.ranAt).toLocaleString(localeTag)} · {evaluationStatus(t)[row.status] ?? row.status}{row.generator && ' · ' + row.generator}</p>
+      <p>{new Date(row.ranAt).toLocaleString(localeTag)} · {evaluationStatus(t)[row.status] ?? row.status}</p>
       <p className="text-foreground-muted">{t('evaluation.skillEvaluation.issuesHighMediumLow', { issuesCount: row.issuesCount, high: high, medium: medium, low: low })}</p>
       {row.l2Scores?.scores && <dl className="mt-2 flex flex-wrap gap-4">
         {Object.entries(row.l2Scores.scores).map(([key, value]) => (
-          <div key={key}><dt className="text-foreground-muted">{key}</dt><dd>{value}</dd></div>
+          <div key={key}><dt className="text-foreground-muted">{t('evaluation.skillStatic.' + key + 'Title')}</dt>
+            <dd>{value} / {row.l2Scores?.maximum ?? 100}</dd></div>
         ))}
       </dl>}
       {row.l2Scores?.comments && <ul className="mt-2 space-y-1">
@@ -64,7 +67,7 @@ function StaticEvaluationEmpty({ running, onScan }: { running: boolean; onScan: 
           <h4 className="text-sm font-medium">{t(`evaluation.skillStatic.${key}Title`)}</h4>
           <p className="text-xs leading-relaxed text-foreground-muted">{t(`evaluation.skillStatic.${key}Description`)}</p>
           <span className="w-fit rounded bg-background px-2 py-1 text-xs text-foreground-secondary">
-            {t(covered ? 'evaluation.skillStatic.pending' : 'evaluation.skillStatic.unsupported')}
+            {t(covered ? 'evaluation.skillStatic.pending' : 'evaluation.skillStatic.modelReview')}
           </span>
         </li>)}
       </ul>
@@ -97,7 +100,7 @@ function StaticEvaluationPanel({ projectId, name, version }: { projectId: string
     setError(undefined);
     setRunning(true);
     try {
-      idempotencyKey.current ??= crypto.randomUUID();
+      idempotencyKey.current ??= safeUUID();
       await api.runStatic(projectId, name, version, idempotencyKey.current, controller.signal);
       idempotencyKey.current = undefined;
       if (!controller.signal.aborted) setRefresh(value => value + 1);
@@ -114,14 +117,15 @@ function StaticEvaluationPanel({ projectId, name, version }: { projectId: string
         <div>
           <h2 className="flex flex-wrap items-center gap-2 text-xl font-medium">
             {t('evaluation.skillEvaluation.staticComplianceEvaluation')}
-            <span className="rounded-full border border-primary-border bg-primary-subtle px-2 py-0.5 text-[11px] font-semibold text-primary">Rule-based</span>
+            {latest?.status === 'completed' && <span className="rounded-full border border-primary-border bg-primary-subtle px-2 py-0.5 text-[11px] font-semibold text-primary">
+              {t(latest.l2Scores?.maximum === 5 ? 'evaluation.skillStatic.rulesAndModel' : 'evaluation.skillStatic.rulesOnly')}
+            </span>}
           </h2>
           <p className="mt-1 text-sm text-foreground-muted">{t('evaluation.skillStatic.subtitle', { name, version })}</p>
           {latest && <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-foreground-muted">
             <time dateTime={latest.ranAt}>{new Date(latest.ranAt).toLocaleString(localeTag)}</time>
             <span>{evaluationStatus(t)[latest.status] ?? latest.status}</span>
             {typeof exactReport?.durationMs === 'number' && <span>{t('evaluation.skillStatic.duration', { seconds: (exactReport.durationMs / 1000).toFixed(2) })}</span>}
-            {latest.generator && <span>{latest.generator}</span>}
           </div>}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -143,6 +147,10 @@ function StaticEvaluationPanel({ projectId, name, version }: { projectId: string
           {latest ? <>
             <InsightReadState state={details} loading={t('evaluation.skillStatic.loadingDetails')} />
             {mismatch && <p role="alert" className="rounded-md border border-warning-border bg-warning-subtle p-3 text-sm text-warning">{t('evaluation.skillStatic.detailsMismatch')}</p>}
+            {exactReport?.errorMessage && <p role="alert" className="text-sm text-error">
+              {localizedServiceError(exactReport.errorCode ?? '', exactReport.errorMessage)}
+              {exactReport.errorCode && ' · ' + exactReport.errorCode}{exactReport.errorId && ' · ' + exactReport.errorId}
+            </p>}
             <StaticComplianceReport summary={latest} evaluation={exactReport} />
           </> : <StaticEvaluationEmpty running={running} onScan={() => void run()} />}
           {result.data.history.length > 0 && (

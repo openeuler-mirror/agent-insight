@@ -52,6 +52,7 @@ const baseline = statement<'read', Owned & { experiment: BenchmarkExperiment }, 
         AND (record_json::jsonb->>'runId') IS NOT NULL
         AND COALESCE(record_json::jsonb->>'cancelled', 'false')<>'true'
         AND (record_json::jsonb->>'deletedAt') IS NULL
+        AND (record_json::jsonb->'experiment'->'plan'->'reliability') IS NULL
         AND record_json::jsonb->'experiment'->'plan'->'dataset'=$5::jsonb
         AND record_json::jsonb->'experiment'->'plan'->>'adapterKey'=$6
         AND record_json::jsonb->'experiment'->'plan'->>'evaluatorKey'=$7
@@ -188,6 +189,8 @@ const poll = statement<'write', Owned & { clientId: string; harbor?: boolean; pr
 const activeDevices = statement<'read', Owned & { harbor: boolean; preparation: boolean }, { client_id: string }>('read', 'benchmark.active-devices',
   `SELECT client_id FROM benchmark_native_devices WHERE ${owner} AND polled_at > clock_timestamp() - interval '90 seconds'
      AND (NOT $4 OR harbor_jobs) AND (NOT $5 OR harbor_preparation)`, c => [...values(c), c.harbor, c.preparation]);
+const removeDevice = statement<'write', Owned & { clientId: string }, never>('write', 'benchmark.device-remove',
+  `DELETE FROM benchmark_native_devices WHERE ${owner} AND client_id=$4`, c => [...values(c), c.clientId]);
 const refreshDevice = statement<'write', Owned & { clientId: string }, never>('write', 'benchmark.device-refresh',
   `UPDATE benchmark_native_devices SET polled_at=clock_timestamp() WHERE ${owner} AND client_id=$4
     AND polled_at < clock_timestamp() - interval '15 seconds'`, c => [...values(c), c.clientId]);
@@ -283,6 +286,7 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       (await session.query(listCases, { ...context, id })).map(row => data<NativeBenchmarkCase>(row)));
   const baselineOperation = storage.snapshot('experiment-baseline',
     async (session, context, experiment: BenchmarkExperiment) => {
+      if (experiment.plan.reliability) return [];
       const rows = await session.query(baseline, { ...context, experiment });
       return rows.map(row => {
         const item = JSON.parse(row.experiment_json) as BenchmarkExperiment;
@@ -338,6 +342,9 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       location(context, (await session.query(kind === 'execution' ? byRun : byEvaluation, { projectId, id }))[0]));
   const recordPollOperation = storage.transaction('record-poll', async (session, context, clientId: string, harbor?: boolean, preparation?: boolean) => {
     await session.execute(poll, { ...context, clientId, harbor, preparation });
+  });
+  const removeDeviceOperation = storage.transaction('remove-device', async (session, context, clientId: string) => {
+    await session.execute(removeDevice, { ...context, clientId });
   });
   const refreshDevicesOperation = storage.transaction('refresh-devices', async (session, context,
     devices: readonly { clientId: string; ownerId: string }[],
@@ -436,6 +443,7 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       return lookupCaseOperation(context, kind, projectId, id);
     },
     recordPoll: recordPollOperation,
+    removeDevice: removeDeviceOperation,
     refreshDevices: (context, devices) => devices.length ? refreshDevicesOperation(context, devices) : Promise.resolve(),
     activeDevices: activeDevicesOperation,
     readySocketClients: (context, clients, at, harbor = false, parallel = false) => clients.length ? readySocketClients(context, clients, at, harbor, parallel) : Promise.resolve([]),

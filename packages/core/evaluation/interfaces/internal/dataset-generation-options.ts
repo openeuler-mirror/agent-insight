@@ -14,5 +14,6 @@ export interface DatasetGenerationOptions {
   records: DatasetGenerationRecords;
   reporter: ErrorReporter;
   leaseMs: number;
+  maxDatasetBytes?: number;
   now?: () => number;
 }

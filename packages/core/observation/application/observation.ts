@@ -16,7 +16,7 @@ import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenTeam } from '../adapters/jiuwen-otlp';
+import { normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
@@ -83,8 +83,13 @@ function summarize(traceId: string, spans: readonly ObservationSpan[], revision:
   const partialOpenCode = !root && framework === 'opencode';
   const visible = root ?? (partialOpenCode ? spans.find(span => span.name === 'execution.started') : undefined) ?? first;
   const status = frameworkCompletion(spans, root) ? 'success' : partialOpenCode ? 'running' : traceRunStatus(visible);
-  const latencyMs = complete ? logTraceLatencyMs(spans, visible) :
-    logTimingPolicy(visible?.attributes['agent_insight.framework'], visible?.attributes['agent_insight.source']) ? null : undefined;
+  const reportedDuration = root?.attributes['agent_insight.active_duration_ms'];
+  const activeDuration = typeof reportedDuration === 'string' && /^\d+(?:\.\d+)?$/.test(reportedDuration)
+    ? Number(reportedDuration) : reportedDuration;
+  const latencyMs = typeof activeDuration === 'number' && Number.isFinite(activeDuration) && activeDuration >= 0
+    ? activeDuration
+    : complete ? logTraceLatencyMs(spans, visible)
+      : logTimingPolicy(visible?.attributes['agent_insight.framework'], visible?.attributes['agent_insight.source']) ? null : undefined;
   return { id: traceId, traceId, timestamp, startedAt: timestamp, revision, spanCount: spans.length,
     name: visible?.name ?? traceId, status, rootSpanId: visible?.spanId, ...(latencyMs !== undefined && { latencyMs }) };
 }
@@ -109,11 +114,12 @@ function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string 
   logStructure?: readonly ObservationSpan[], focus?: string) {
   const logged = presentDeepSeekLogTrace(rows, logStructure) ?? presentConversationLogTrace(rows, logStructure, focus);
   if (logged) return logged;
-  const teamSpans = jiuwenStructure?.spans.map(normalizeJiuwenTrajectorySpan);
-  const team = projectJiuwenTeam(teamSpans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
-  if (!team) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId).map(presentJiuwenProcessRoot), added: 0 };
-  const visible = new Map(rows.map(span => [span.spanId, team.apply(span)]));
-  const context = new Map([...team.synthetic, ...(teamSpans ?? []).map(span => team.apply(span))].map(span => [span.spanId, span]));
+  const jiuwenSpans = jiuwenStructure?.spans.map(normalizeJiuwenTrajectorySpan);
+  const jiuwen = projectJiuwenAgents(jiuwenSpans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
+  if (!jiuwen) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId).map(presentJiuwenProcessRoot), added: 0 };
+  const apply = (span: ObservationSpan) => presentJiuwenProcessRoot(jiuwen.apply(span));
+  const visible = new Map(rows.map(span => [span.spanId, apply(span)]));
+  const context = new Map([...jiuwen.synthetic, ...(jiuwenSpans ?? []).map(apply)].map(span => [span.spanId, span]));
   const include = (id: string | undefined) => {
     while (id && !visible.has(id)) {
       const span = context.get(id);
@@ -122,9 +128,9 @@ function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string 
       id = span.parentSpanId;
     }
   };
-  include(team.rootSpanId);
+  include(jiuwen.rootSpanId);
   for (const span of visible.values()) include(span.parentSpanId);
-  return { rootSpanId: team.rootSpanId, spans: [...visible.values()], added: team.synthetic.length };
+  return { rootSpanId: jiuwen.rootSpanId, spans: [...visible.values()], added: jiuwen.synthetic.length };
 }
 
 function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: string) {

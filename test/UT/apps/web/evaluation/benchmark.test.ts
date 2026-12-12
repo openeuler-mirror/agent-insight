@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client/benchmark-artifact-preview';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
 import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
 import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
+import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds, reliabilityClassConditions, reliabilityConditionLabel, reliabilitySlots } from '../../../../../apps/web/src/lib/harbor-reliability';
 import { harborCaseCanRerun, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
@@ -13,6 +14,20 @@ const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: '
   model: 'model', timeoutSeconds: 600, concurrency: 1, executionProfileDigest: 'sha256:profile' };
 
 test('preserves selected cases, canonical dataset identity, and execution settings', () => {
+  for (const [input, common, expected] of [
+    ['', 28_800, undefined], ['28800', 28_800, undefined], ['', undefined, undefined],
+    ['600', undefined, 600], ['86400', 28_800, 86_400],
+  ] as const) {
+    const timeoutSeconds = harborTimeoutOverride(input, common);
+    assert.equal(timeoutSeconds, expected);
+    assert.equal(buildBenchmarkPlan(dataset, 'harbor', 'harbor', { ...selection, timeoutSeconds }).timeoutSeconds, expected);
+  }
+  for (const value of ['29', '86401', '5.2', 'abc']) {
+    assert.throws(() => buildBenchmarkPlan(dataset, 'harbor', 'harbor', { ...selection, timeoutSeconds: harborTimeoutOverride(value) }));
+  }
+  for (const timeoutSeconds of [undefined, 3601]) {
+    assert.throws(() => buildBenchmarkPlan(dataset, 'sample-benchmark', 'official-evaluator', { ...selection, timeoutSeconds }));
+  }
   const fullDataset = { ...dataset, cases: [{ id: 'case-1', expectedOutput: 'hidden' }] };
   const plan = buildBenchmarkPlan(fullDataset, 'sample-benchmark', 'official-evaluator', selection, {
     taskId: 'prepared', contextDigest: 'sha256:context',
@@ -62,6 +77,9 @@ test('keeps the same Agent identity in either selection order and scopes namesak
   assert.deepEqual(firstDataset, firstAgent);
   assert.equal(matchExperimentAgent(experimentAgentChoices(agents, true, [target]), 'build', 'xiaoo')?.disabled, true);
   assert.equal(matchExperimentAgent(experimentAgentChoices(agents, false), 'build'), undefined);
+  const legacy = { name: 'opencode', platform: 'opencode', frameworks: ['opencode'], executable: true, targets: [] };
+  const harbor = experimentAgentChoices([...agents, legacy], true, [{ ...target, agents: ['opencode', 'build', 'plan'] }], false, true);
+  assert.deepEqual(harbor.filter(item => item.harness === 'opencode').map(item => [item.name, item.count]), [['build', 1], ['plan', 1]]);
   assert.deepEqual(experimentTraceFilters({ agentName: 'xiaoo', agentHarness: 'xiaoo' }),
     { agentNames: ['xiaoo', 'defaultagent', 'xiaoO'], agentHarnesses: ['xiaoo'] });
 });
@@ -162,28 +180,21 @@ test('uses scoped report, Case and artifact requests and presents official and s
   const legacy = harborCaseProgress(running);
   assert.equal(legacy.label, 'evaluation.harborReport.trialRunning');
   assert.equal(harborCaseProgress({ ...running, trialStarted: false }).label, 'evaluation.harborReport.trialWaiting');
-  assert.equal(legacy.scoring, false);
   assert.equal(legacy.steps.find(step => step.stage === 'trial')?.state, 'running');
-  assert.equal(legacy.steps.some(step => step.stage === 'score'), false);
   const activeScoring = { ...running, scoringStartedAt: 1200 };
-  assert.equal(harborCaseProgress(activeScoring).label, 'evaluation.harborReport.scoring');
-  assert.deepEqual(harborCaseProgress(activeScoring).steps.slice(2, 5), [
-    { stage: 'trial', state: 'completed' }, { stage: 'score', state: 'running' }, { stage: 'upload', state: 'pending' },
-  ]);
-  assert.equal(harborCaseProgress({ ...activeScoring, trialStarted: false }).waiting, false);
+  assert.deepEqual(harborCaseProgress(activeScoring), legacy);
+  assert.deepEqual(harborCaseProgress({ ...activeScoring, trialStarted: false }), legacy);
   for (const [runStatus, expected] of [['submitted', 'completed'], ['evaluated', 'completed'],
     ['execution_failed', 'failed'], ['cancelled', 'cancelled']] as const) {
     const progress = harborCaseProgress({ ...activeScoring, runStatus });
-    assert.equal(progress.scoring, false);
-    assert.equal(progress.steps.find(step => step.stage === 'score')?.state, expected);
+    assert.equal(progress.steps.length, 7);
+    assert.equal(progress.steps.find(step => step.stage === 'trial')?.state, expected);
   }
-  for (const [locale, waiting, running] of [['zh', '等待执行', 'Agent 执行中'], ['en', 'Waiting to run', 'Agent running']] as const) {
+  for (const [locale, waiting, running] of [['zh', '等待执行', '作答与评分中'], ['en', 'Waiting to run', 'Answering and scoring']] as const) {
     const t = createTranslator(locale);
     assert.equal(t('evaluation.harborReport.trialWaiting'), waiting);
     assert.equal(t('evaluation.harborReport.trialRunning'), running);
   }
-  assert.equal(createTranslator('zh')('evaluation.harborReport.scoring'), '评分中');
-  assert.equal(createTranslator('en')('evaluation.harborReport.scoring'), 'Scoring');
   assert.deepEqual(harborProgressSteps('evaluation_failed', false),
     ['completed', 'completed', 'completed', 'completed', 'completed', 'failed', 'unreached']);
   assert.deepEqual(harborProgressSteps('cancelled', false, 'running_agent'),
@@ -206,4 +217,71 @@ test('ordinary experiments can select server OpenCode without enrolled devices',
   assert.deepEqual(choices.map(({ name, status, disabled }) => ({ name, status, disabled })),
     [{ name: 'opencode', status: 'server', disabled: false }]);
   assert.deepEqual(experimentAgentChoices([], true, undefined, true), []);
+});
+
+test('supports reliability plans, catalog, report filters, and target filtering for the 4 reliability agents', async () => {
+  const reliability = { classes: ['FAULT'], conditions: ['tool-timeout'] };
+  const relSelection = { ...selection, reliability };
+  const plan = buildBenchmarkPlan(dataset, 'harbor', 'harbor', relSelection);
+  assert.deepEqual(plan.reliability, reliability);
+  assert.equal(sameBenchmarkPreparation(selection, relSelection), false);
+  assert.equal(sameBenchmarkPreparation(relSelection, { ...selection, reliability: { classes: ['FAULT', 'STRUCT'], conditions: ['tool-timeout'] } }), false);
+
+  const calls: Array<{ url: string; method?: string; body?: BodyInit | null }> = [];
+  const client = createBenchmarkClient(async (url, init) => {
+    calls.push({ url: String(url), method: init?.method, body: init?.body });
+    return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+  });
+  await client.reliabilityCatalog('team one');
+  await client.prepare('team one', dataset, relSelection, 'req-rel');
+  await client.report('team one', 'bexp_1', { page: 1, pageSize: 10, condition: 'tool-timeout', class: 'FAULT' });
+  assert.equal(calls[0].url, '/v1/projects/team%20one/evaluation/benchmark/reliability/catalog');
+  assert.equal(JSON.parse(String(calls[1].body)).reliability.classes[0], 'FAULT');
+  assert.equal(calls[2].url, '/v1/projects/team%20one/evaluation/benchmark/experiments/bexp_1?page=1&pageSize=10&condition=tool-timeout&class=FAULT');
+
+  assert.equal(isReliabilitySupportedAgent('opencode', 'build'), true);
+  assert.equal(isReliabilitySupportedAgent('opencode', 'opencode'), false);
+  assert.equal(isReliabilitySupportedAgent('xiaoo', 'xiaoo'), true);
+  assert.equal(isReliabilitySupportedAgent('xiaoo', 'defaultagent'), true);
+  assert.equal(isReliabilitySupportedAgent('openjiuwen', 'jiuwenswarm'), true);
+  assert.equal(isReliabilitySupportedAgent('jiuwenswarm', 'main_agent'), true);
+  assert.equal(isReliabilitySupportedAgent('openjiuwen', 'jiuwenswarm-enterprise'), true);
+  assert.equal(isReliabilitySupportedAgent('openjiuwen', 'jiuwen-ee-' + 'a'.repeat(32)), true);
+  assert.equal(isReliabilitySupportedAgent('pi-mcts', 'mcts-coordinator'), false);
+
+  const targets: BenchmarkTarget[] = [
+    { clientId: 'c1', name: 'c1', hostname: null, platform: 'opencode', agents: ['opencode', 'build'], models: ['m'], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] },
+    { clientId: 'c2', name: 'c2', hostname: null, platform: 'xiaoo', agents: ['defaultagent', 'other'], models: ['m'], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] },
+    { clientId: 'c3', name: 'c3', hostname: null, platform: 'openjiuwen', agents: ['main_agent', 'jiuwenswarm-enterprise'], models: ['m'], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] },
+  ];
+  const relChoices = experimentAgentChoices([], true, targets, false, true, true);
+  assert.deepEqual(relChoices.map(item => [item.harness, item.name]), [
+    ['opencode', 'build'],
+    ['openjiuwen', 'jiuwenswarm'],
+    ['openjiuwen', 'jiuwenswarm-enterprise'],
+    ['xiaoo', 'xiaoo'],
+  ]);
+
+  assert.deepEqual(
+    reliabilityClassConditions([{ name: 'unavailable', class: 'FAULT' }, { name: 'tool-timeout', class: 'FAULT' }], { key: 'FAULT', defaults: ['tool-timeout'] }),
+    ['tool-timeout', 'unavailable'],
+  );
+  assert.deepEqual(
+    reliabilitySlots({ baselineRepeats: 2, perturbedRepeats: 1 }, ['tool-timeout']),
+    [{ condition: 'normal', repeat: 1 }, { condition: 'normal', repeat: 2 }, { condition: 'tool-timeout', repeat: 1 }],
+  );
+  const zh = createTranslator('zh');
+  assert.equal(reliabilityConditionLabel('normal', 1, zh), '基准运行');
+  assert.equal(reliabilityConditionLabel('normal', 2, zh), '基准复测');
+  assert.equal(reliabilityConditionLabel('tool-timeout', 1, zh), '工具超时');
+
+  assert.equal(recommendedMinTimeoutSeconds([{ id: '1' }], new Set(['1'])), undefined);
+  assert.equal(recommendedMinTimeoutSeconds([
+    { id: '1', values: { harborAgentTimeouts: [{ seconds: 900 }] } },
+    { id: '2', values: { harborAgentTimeouts: [{ step: 's1', seconds: 4200 }] } },
+  ], new Set(['1'])), 900);
+  assert.equal(recommendedMinTimeoutSeconds([
+    { id: '1', values: { harborAgentTimeouts: [{ seconds: 900 }] } },
+    { id: '2', values: { harborAgentTimeouts: [{ step: 's1', seconds: 4200 }] } },
+  ], new Set(['1', '2'])), 3600);
 });

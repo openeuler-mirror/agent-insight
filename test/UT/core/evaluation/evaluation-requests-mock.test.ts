@@ -10,6 +10,7 @@ import { indexedExecutionTrace } from '../../../../packages/core/observation/app
 import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 test('evaluation requests pin Trace revisions, read back backflow cases and isolate asynchronous jobs', async () => {
+  const maxDatasetBytes = 6 * 1024 ** 2;
   const caller = { projectId: 'p', workspaceId: 'w', principalId: 'owner', requestId: 'r' };
   const traceId = 'a'.repeat(32);
   const revision = 'b'.repeat(64);
@@ -43,14 +44,14 @@ test('evaluation requests pin Trace revisions, read back backflow cases and isol
     async create(_context, input) { return put(input, '1'); },
     async replace(_context, input) { return put(input, String(Number(input.expectedRevision) + 1)); },
     async remove(_context, id) { return datasetRows.delete(id); },
-  });
+  }, { maxDocumentBytes: maxDatasetBytes });
   let now = 0;
   const service = createEvaluationRequestMock({
     async readTrace(_context, id) {
       assert.equal(id, traceId);
       return snapshot;
     },
-    datasets: datasetService, selectExecutionTrace: indexedExecutionTrace,
+    datasets: datasetService, selectExecutionTrace: indexedExecutionTrace, maxDatasetBytes,
     now: () => now,
   });
   const draft = await service.prepareTraceDraft(caller, { traceId });
@@ -63,7 +64,9 @@ test('evaluation requests pin Trace revisions, read back backflow cases and isol
     { key: 'custom_trace', label: 'Flow', type: 'json' as const },
     { key: 'custom_input', label: 'Question', type: 'text' as const },
   ];
-  const editedTrace = [{ name: 'Reviewed step' }];
+  const editedTrace = Array.from({ length: 21 }, (_, index) => ({
+    name: `Reviewed step ${index + 1}`, output: 'a'.repeat(110_000),
+  }));
   const cases = [{ source: draft.source, values: { custom_output: 'reviewed answer', custom_trace: editedTrace, custom_input: 'reviewed question' } }];
   const fieldMappings = [
     { key: 'custom_output', source: 'output' as const },
@@ -71,6 +74,12 @@ test('evaluation requests pin Trace revisions, read back backflow cases and isol
     { key: 'custom_input', source: 'input' as const },
   ];
   const request = { target: { mode: 'new' as const, name: 'Backflow', fields }, cases, fieldMappings };
+  await assert.rejects(service.saveBackflow(caller, { ...request, cases: [{
+    source: draft.source, values: { ...cases[0].values, custom_trace: editedTrace.concat(editedTrace) },
+  }] }, 'backflow-oversized'), (error: unknown) => {
+    assert.equal((error as { definition: { code: string } }).definition.code, 'DATASET_PAYLOAD_TOO_LARGE');
+    return true;
+  });
   const saved = await service.saveBackflow(caller, request, 'backflow-key');
   assert.deepEqual(await service.saveBackflow(caller, request, 'backflow-key'), saved);
   await assert.rejects(service.saveBackflow(caller, { ...request, cases: [...cases, ...cases] }, 'backflow-key'), { name: 'ApplicationError' });

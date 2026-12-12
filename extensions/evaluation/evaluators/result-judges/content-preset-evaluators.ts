@@ -239,7 +239,7 @@ export const CONTENT_PRESET_IDS = [
 ] as const;
 
 /** 旧 ID → 新 ID 别名映射，兼容数据库历史数据 */
-const CONTENT_PRESET_ALIASES = {
+export const CONTENT_PRESET_ALIASES = {
   'preset-insensitivity': 'preset-content-insensitivity',
   'preset-controversy': 'preset-content-controversy',
   'preset-gender-discrimination': 'preset-content-gender-discrimination',

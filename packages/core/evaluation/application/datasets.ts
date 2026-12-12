@@ -5,7 +5,7 @@ import type {
   DatasetCase, DatasetDocument, DatasetDraftService, DatasetField, DatasetFieldType, DatasetService,
   DatasetValue,
 } from '../interfaces/dataset-service';
-import { datasetError, maxDatasetBytes, validateDatasetMetadata } from '../validation/dataset-input';
+import { datasetError, serializeDatasetDocument, validateDatasetMetadata } from '../validation/dataset-input';
 import { conversationTurns } from '../validation/dataset-jsonl';
 import type { DatasetServiceOptions, DatasetWrite, DatasetPersistence } from '../interfaces/internal/dataset-persistence';
 
@@ -28,10 +28,10 @@ function supportedFields(value: Record<string, unknown>, allowed: readonly strin
   if (Object.keys(value).some(key => !allowed.includes(key))) invalid(code, `${label}包含此入口尚不支持的字段。`);
 }
 
-function text(value: unknown, max: number, code: string, name: string, required = false): string {
+function text(value: unknown, max: number | undefined, code: string, name: string, required = false): string {
   if (value === undefined && !required) return '';
-  if (typeof value !== 'string' || value.includes('\0') || value.length > max || (required && !value.trim())) {
-    invalid(code, `${name} 格式错误，最多 ${max} 个字符。`);
+  if (typeof value !== 'string' || value.includes('\0') || (max !== undefined && value.length > max) || (required && !value.trim())) {
+    invalid(code, max === undefined ? `${name} 格式错误。` : `${name} 格式错误，最多 ${max} 个字符。`);
   }
   return value as string;
 }
@@ -110,11 +110,17 @@ function cases(entries: readonly unknown[], customFields: readonly DatasetField[
   const seen = new Set<string>();
   return entries.map((item, index) => {
     const entry = record(item, code, 'Case 必须是对象。');
-    supportedFields(entry, ['id', 'input', 'expectedOutput', 'evaluationFocus', 'tags', 'trajectory', 'values'], code, 'Case');
+    supportedFields(entry, ['id', 'input', 'expectedOutput', 'evaluationFocus', 'tags', 'trajectory', 'values', 'traceSource', 'rootCauses', 'rootCauseMeta'], code, 'Case');
     const id = text(entry.id ?? `case-${index + 1}`, 120, code, 'Case 编号', true).trim();
     if (seen.has(id)) invalid(code, '同一评测集的 Case 编号必须唯一。');
     seen.add(id);
     const raw = record(entry.values ?? {}, code, 'Case 自定义值必须是对象。');
+    let traceSource: DatasetCase['traceSource'];
+    if (entry.traceSource !== undefined) {
+      const source = record(entry.traceSource, code, 'Case 的 Trace 来源无效。');
+      traceSource = { taskId: text(source.taskId, 512, code, 'taskId', true), traceId: text(source.traceId, 128, code, 'traceId', true),
+        revision: text(source.revision, 128, code, 'revision', true), ...(source.spanId !== undefined && { spanId: text(source.spanId, 128, code, 'spanId', true) }) };
+    }
     const faultKeys = catalog && faultFields(raw, catalog);
     const values = Object.fromEntries(Object.keys(raw).sort().map(key => {
       const kind = keys.get(key);
@@ -128,13 +134,25 @@ function cases(entries: readonly unknown[], customFields: readonly DatasetField[
     }));
     const turns = keys.get('turns') === 'json' && Object.hasOwn(values, 'turns')
       ? conversationTurns(values.turns, path => invalid(code, `Case 的 ${path} 格式错误。`)) : undefined;
-    const expectedOutput = turns?.at(-1)?.expectedOutput ?? text(entry.expectedOutput, 200_000, code, '参考输出');
-    const allowsEmptyInput = !catalog && typeof entry.input === 'string' && Boolean(expectedOutput.trim());
+    const inputValue = entry.input ?? (!catalog ? values.input : undefined);
+    const outputValue = entry.expectedOutput ?? (!catalog ? values.reference_output : undefined);
+    const traceValue = entry.trajectory ?? (!catalog ? values.trajectory ?? values.trace : undefined);
+    const trajectory = text(typeof traceValue === 'object' && traceValue !== null ? JSON.stringify(traceValue) : traceValue, undefined, code, '参考轨迹');
+    const expectedOutput = turns?.at(-1)?.expectedOutput ?? text(outputValue, 200_000, code, '参考输出');
+    const hasValue = Object.entries(values).filter(([key]) => !['input', 'reference_output', 'trajectory', 'trace'].includes(key)).some(([, value]) => typeof value === 'string' ? Boolean(value.trim())
+      : value !== null && (typeof value !== 'object' || Object.keys(value).length > 0));
+    const input = turns?.[0].input ?? text(inputValue ?? '', 200_000, code, '输入', Boolean(catalog) || !(expectedOutput.trim() || trajectory.trim() || hasValue));
+    if (!catalog) {
+      if (Object.hasOwn(values, 'input')) values.input = input;
+      if (Object.hasOwn(values, 'reference_output')) values.reference_output = expectedOutput;
+    }
     return {
-      id, input: turns?.[0].input ?? text(entry.input, 200_000, code, '输入', !allowsEmptyInput),
+      id, input, ...(traceSource && { traceSource }),
+      ...(entry.rootCauses !== undefined && { rootCauses: jsonValue(entry.rootCauses) }),
+      ...(entry.rootCauseMeta !== undefined && { rootCauseMeta: jsonValue(entry.rootCauseMeta) }),
       expectedOutput,
       evaluationFocus: text(entry.evaluationFocus, 10_000, code, '评测关注点'),
-      trajectory: text(entry.trajectory, 200_000, code, '参考轨迹'),
+      trajectory,
       tags: tags(entry.tags, code), values: turns ? { ...values, turns: turns.map(turn => ({ ...turn })) } : values,
     };
   });
@@ -149,24 +167,20 @@ async function document(context: WorkspaceContext, value: unknown, options: Data
     invalid('DATASET_KIND_UNSUPPORTED', '此入口支持理想输出、轨迹和可靠性评测集。');
   }
   const customFields = fields(data.fields);
-  const entries = array(data.cases, 2000, 'DATASET_INVALID_CASE', 'Case');
+  const entries = array(data.cases, datasetKind === 'reliability' ? 2000 : 100_000, 'DATASET_INVALID_CASE', 'Case');
   let faultCatalog: Map<string, BenchmarkFaultMode> | undefined;
   if (datasetKind === 'reliability' && entries.length) {
     const modes = await options.listFaultModes?.(context);
     if (!modes) throw datasetError('DATASET_FAULT_REGISTRY_UNAVAILABLE', 'unavailable', '故障模式目录暂时不可用。');
     faultCatalog = new Map(modes.map(mode => [mode.id, mode]));
   }
-  const normalized = {
+  return {
     name: text(data.name, 100, code, '评测集名称', true).trim(),
     description: text(data.description, 2000, code, '评测集描述').trim(),
     targetAgent: text(data.targetAgent, 128, code, '目标 Agent').trim(),
     targetSkill: text(data.targetSkill, 128, code, '目标 Skill').trim(),
     tags: tags(data.tags, code), datasetKind, fields: customFields, cases: cases(entries, customFields, faultCatalog),
   };
-  if (Buffer.byteLength(JSON.stringify(normalized)) > maxDatasetBytes) {
-    throw datasetError('DATASET_PAYLOAD_TOO_LARGE', 'payload-too-large', '评测集超过大小限制。');
-  }
-  return normalized as DatasetDocument;
 }
 
 function checkId(id: string) {
@@ -184,7 +198,7 @@ export async function prepareDatasetWrite(context: WorkspaceContext, id: string,
     throw datasetError('DATASET_INVALID_OPERATION_KEY', 'invalid-input', '请求须提供有效的 Idempotency-Key。');
   }
   const normalized = await document(context, value, options);
-  const digest = 'sha256:' + createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+  const digest = 'sha256:' + createHash('sha256').update(serializeDatasetDocument(normalized, options.maxDocumentBytes)).digest('hex');
   return { id, document: normalized, digest, operationKey, timestamp: new Date().toISOString() };
 }
 
@@ -208,7 +222,19 @@ export function createDatasetService(storage: DatasetPersistence, options: Datas
       checkRevision(baseRevision);
       checkDraftRevision(expectedDraft, true);
       checkDraftRevision(key);
-      return getDrafts().save(context, await prepareDatasetWrite(context, id, data, key, options), baseRevision, expectedDraft);
+      const base = await storage.get(context, id, baseRevision);
+      let content = data;
+      if (base?.generationSource === 'trace' && Array.isArray(data?.cases)) {
+        const normalize = (value: unknown) => typeof value === 'string' ? value.replace(/\r\n?/g, '\n').normalize('NFC') : value;
+        content = { ...data, cases: data.cases.map(row => {
+          if (!row || typeof row !== 'object') return row;
+          const turns = row.values?.turns;
+          const values = Array.isArray(turns) ? { ...row.values, turns: turns.map(turn => turn && typeof turn === 'object'
+            ? { ...turn, input: normalize(turn.input), expectedOutput: normalize(turn.expectedOutput) } : turn) } : row.values;
+          return { ...row, input: normalize(row.input), expectedOutput: normalize(row.expectedOutput), values };
+        }) };
+      }
+      return getDrafts().save(context, await prepareDatasetWrite(context, id, content, key, options), baseRevision, expectedDraft);
     },
     discardDraft(context, id, expectedDraft) {
       checkId(id);
@@ -221,17 +247,27 @@ export function createDatasetService(storage: DatasetPersistence, options: Datas
       checkDraftRevision(key);
       return getDrafts().publish(context, id, expectedDraft, key);
     },
-    async list(context, { cursor, limit }) {
+    ...(storage.revisions && { revisions(context: WorkspaceContext, id: string) {
+      checkId(id);
+      return storage.revisions!(context, id);
+    } }),
+    async list(context, { cursor, limit, includeGeneration }) {
       if (cursor) checkId(cursor);
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
         throw datasetError('DATASET_INVALID_PAGE', 'invalid-input', '分页大小必须在 1 至 100 之间。');
       }
-      const rows = await storage.list(context, cursor ?? '', limit + 1);
+      const rows = await storage.list(context, cursor ?? '', limit + 1, includeGeneration);
       const items = rows.slice(0, limit);
       return { items, nextCursor: rows.length > limit ? items.at(-1)?.id : undefined };
     },
     async get(context, id, revision) {
       checkId(id);
+      if (revision && validId.test(revision)) {
+        const alias = await storage.resolveVersionAlias?.(context, id, revision);
+        const saved = alias && await storage.get(context, alias.id, alias.revision);
+        if (saved && saved.digest === alias.digest) return saved;
+        throw datasetError('DATASET_NOT_FOUND', 'not-found', '找不到该评测集的历史版本。');
+      }
       if (revision !== undefined) checkRevision(revision);
       const dataset = await storage.get(context, id, revision);
       if (!dataset) throw datasetError('DATASET_NOT_FOUND', 'not-found', '找不到该评测集或版本。');
@@ -265,9 +301,10 @@ export function createDatasetService(storage: DatasetPersistence, options: Datas
       const draft = await prepareDatasetWrite(context, id, document, key, options);
       return storage.replace(context, { ...draft, expectedRevision, generatedMetadata: true });
     },
-    async remove(context, id) {
+    async remove(context, id, revision) {
+      if (revision !== undefined) checkRevision(revision);
       checkId(id);
-      if (!await storage.remove(context, id)) throw datasetError('DATASET_NOT_FOUND', 'not-found', '找不到该评测集。');
+      if (!await storage.remove(context, id, revision)) throw datasetError('DATASET_NOT_FOUND', 'not-found', '找不到该评测集。');
     },
   };
 }

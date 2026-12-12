@@ -4,9 +4,13 @@ import type {
 } from '../interfaces/experiment-retry-service';
 import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../validation/experiment-input';
 import { managedExperimentResultId } from './experiment-management';
-import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
+import type { OrdinaryCaseExecution } from '../interfaces/experiment-service';
+import { trackOrdinaryCase } from './experiment-case-progress';
+import { canScoreWithoutTraceOutput, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 import { validateExperimentWatchEvaluators } from './experiment-watch';
 import type { ExperimentRetryDependencies } from '../interfaces/internal/experiment-retries';
+import { savedExecutionOutput } from './experiment-case-context';
+import { traceJobOutput } from './evaluation-jobs';
 
 function select(id: string, target: ExperimentRetryTarget, { state, plan, results }: ExperimentRetryBase) {
   if (state === 'cancelled') {
@@ -18,10 +22,6 @@ function select(id: string, target: ExperimentRetryTarget, { state, plan, result
   if (target.kind === 'result') {
     const result = results.find(row => managedExperimentResultId(id, row) === target.id);
     if (!result) throw experimentError('EXPERIMENT_RESULT_NOT_FOUND', 'not-found', '未找到该实验的评分结果。');
-    const pinned = plan.cases.find(item => item.id === result.caseId);
-    if (plan.mode !== 'score_only' || pinned?.output == null) {
-      throw experimentError('EXPERIMENT_RETRY_EVIDENCE_REQUIRED', 'conflict', '该结果没有已保存的原始输出，请重跑整个用例。');
-    }
     return { caseId: result.caseId, refs: [result.evaluator] };
   }
 
@@ -35,11 +35,10 @@ function select(id: string, target: ExperimentRetryTarget, { state, plan, result
     .map(row => JSON.stringify([row.evaluator.key, row.evaluator.version])));
   const refs = plan.evaluators.filter(ref => !scored.has(JSON.stringify([ref.key, ref.version])));
   if (!refs.length) throw experimentError('EXPERIMENT_RETRY_NO_FAILED_RESULTS', 'conflict', '该用例没有可以重试的评分。');
-  if (pinned.output == null) throw experimentError('EXPERIMENT_RETRY_EVIDENCE_REQUIRED', 'conflict', '该用例没有已保存的原始输出。');
   return { caseId: pinned.id, refs };
 }
 
-export function createExperimentRetries({ records, evaluators, runtimes, scoreWatchCase, readTrajectory, reporter, instanceId, leaseMs }: ExperimentRetryDependencies):
+export function createExperimentRetries({ records, evaluators, customEvaluators, runtimes, scoreWatchCase, readTrajectory, readTrace, reporter, instanceId, leaseMs }: ExperimentRetryDependencies):
   ExperimentRetryService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   const runtimeByKey = new Map(runtimes.map(runtime => [runtime.key + '@' + runtime.version, runtime]));
   return {
@@ -53,7 +52,22 @@ export function createExperimentRetries({ records, evaluators, runtimes, scoreWa
         if (base.plan.mode === 'score_only' && base.plan.watch) {
           if (!scoreWatchCase) throw experimentError('EXPERIMENT_WATCH_UNAVAILABLE', 'unavailable', '持续评估当前不可用。');
           validateExperimentWatchEvaluators(selected.refs);
-        } else getExperimentEvaluators(evaluators, selected.refs, Boolean(readTrajectory));
+        } else {
+          const scorers = getExperimentEvaluators(evaluators, selected.refs, Boolean(readTrajectory), base.plan.customEvaluatorSnapshots, customEvaluators);
+          if (base.plan.mode === 'score_only') {
+            const item = base.plan.cases.find(row => row.id === selected.caseId);
+            if (item?.output == null && !(item?.traceId && item.artifact && canScoreWithoutTraceOutput(scorers))) {
+              throw experimentError('EXPERIMENT_RETRY_EVIDENCE_REQUIRED', 'conflict', '该用例缺少所选评估器需要的原始输出或 Trace。');
+            }
+          } else if (target.kind === 'result') {
+            const rows = base.results.filter(result => result.caseId === selected.caseId);
+            const hasTrace = rows.some(result => result.traceId);
+            if ((savedExecutionOutput(rows) === undefined && !(hasTrace && readTrace)) ||
+                (scorers.some(scorer => scorer.required.includes('trajectory')) && !hasTrace)) {
+              throw experimentError('EXPERIMENT_RETRY_EVIDENCE_REQUIRED', 'conflict', '该结果没有已保存的原始输出或所需 Trace，请重跑整个用例。');
+            }
+          }
+        }
         if (selected.runtimeKey && !runtimeByKey.has(selected.runtimeKey)) {
           throw experimentError('EXPERIMENT_RUNTIME_UNAVAILABLE', 'unavailable', '该实验执行端或版本当前未配置。');
         }
@@ -80,16 +94,49 @@ export function createExperimentRetries({ records, evaluators, runtimes, scoreWa
         const runtime = retry.runtimeKey && runtimeByKey.get(retry.runtimeKey);
         if (retry.runtimeKey && !runtime) throw new Error('Pinned runtime is unavailable');
         const worker = { ...context, signal };
-        const results = retry.plan.mode === 'score_only' && retry.plan.watch && scoreWatchCase
-          ? await scoreWatchCase({ ...worker, principalId: retry.ownerId }, retry.refs, pinned)
-          : await evaluateExperimentCase(worker, retry.id, pinned, getExperimentEvaluators(evaluators, retry.refs, Boolean(readTrajectory)),
-            runtime || undefined, retry.plan.mode === 'device_execute_then_score' ? retry.plan.deviceSelection : undefined,
-            readTrajectory, retry.ownerId);
+        let item = pinned;
+        let preserveOutput: string | undefined;
+        if (retry.plan.mode !== 'score_only' && retry.previousResults) {
+          const rows = retry.previousResults;
+          const traceId = rows.find(row => row.traceId)?.traceId;
+          let output = savedExecutionOutput(rows);
+          if (output === undefined && traceId && readTrace) {
+            const trace = await readTrace({ ...worker, principalId: retry.ownerId }, traceId);
+            const recovered = traceJobOutput(trace.spans, trace.rootSpanId);
+            if (typeof recovered === 'string') output = recovered;
+          }
+          if (output === undefined) throw experimentError('EXPERIMENT_RETRY_EVIDENCE_REQUIRED', 'conflict', '该结果没有已保存的原始输出，请重跑整个用例。');
+          item = { ...pinned, output, traceId };
+          const holder = rows.find(row => typeof row.actualOutput === 'string');
+          if (!holder || retry.refs.some(ref => ref.key === holder.evaluator.key && ref.version === holder.evaluator.version)) preserveOutput = output;
+        }
+        let finalProgress: OrdinaryCaseExecution | undefined;
+        const results = await trackOrdinaryCase(retry.refs, Boolean(runtime),
+          async progress => {
+            const { actualOutput: _output, partialResults: _results, ...status } = progress;
+            finalProgress = status;
+            worker.signal.throwIfAborted();
+            await records.recordCaseProgress(worker, retry, progress);
+          },
+          async update => {
+            if (retry.previousResults && typeof item.output === 'string') {
+              await update({ traceId: item.traceId, actualOutput: item.output });
+            }
+            if (retry.plan.mode === 'score_only' && retry.plan.watch && scoreWatchCase) {
+              return scoreWatchCase({ ...worker, principalId: retry.ownerId }, retry.refs, pinned,
+                (evaluator, state, result) => update({ evaluator, state, result }), retry.progress?.partialResults);
+            }
+            return evaluateExperimentCase(worker, retry.id, item, getExperimentEvaluators(evaluators, retry.refs, Boolean(readTrajectory),
+              retry.plan.customEvaluatorSnapshots, customEvaluators),
+              runtime || undefined, retry.plan.mode === 'device_execute_then_score' ? retry.plan.deviceSelection : undefined,
+              readTrajectory, retry.ownerId, retry.plan, retry.plan.mode === 'score_only' ? undefined : retry.plan, update, retry.progress);
+          }, retry.progress);
         if (results.some((row, index) => row.caseId !== retry.caseId ||
           row.evaluator.key !== retry.refs[index].key || row.evaluator.version !== retry.refs[index].version)) {
           throw new Error('Evaluator returned an unexpected result identity');
         }
-        outcome = { results };
+        if (preserveOutput !== undefined && results.length) results[0] = { ...results[0], actualOutput: preserveOutput };
+        outcome = { results, progress: finalProgress };
       } catch (error) {
         if (signal.aborted) return true;
         outcome = { error: reporter.capture(error, { requestId: context.requestId, module: 'evaluation', instanceId, jobId: retry.id }).response };

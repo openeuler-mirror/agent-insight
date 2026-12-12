@@ -1,9 +1,15 @@
 import type { CallContext } from '../../foundation/common/context/call-context';
 
+export const evaluatorSkillPackageLimit = 10 * 1024 ** 2;
+
 export type EvaluationSkillReference =
   | { readonly kind: 'library'; readonly name: string; readonly version: number; readonly sourceOwner?: string | null }
   | { readonly kind: 'local'; readonly name: string; readonly importToken: string }
-  | { readonly kind: 'snapshot'; readonly name: string; readonly snapshotHash: string };
+  | { readonly kind: 'snapshot'; readonly name: string; readonly snapshotHash: string; readonly source?: EvaluatorSkillSource };
+
+export type EvaluatorSkillSource =
+  | { readonly kind: 'library'; readonly version: number; readonly sourceOwner?: string | null }
+  | { readonly kind: 'local'; readonly folder?: string };
 
 interface Definition {
   readonly id: string;
@@ -77,6 +83,7 @@ export interface CustomEvaluatorService {
   }>;
   readStagedSkill(context: CallContext, token: string, path?: string): Promise<EvaluatorSkillFiles>;
   readSavedSkill(context: CallContext, evaluatorId: string, name: string, version?: string, path?: string): Promise<EvaluatorSkillFiles>;
+  readExecutionSkill?(context: CallContext, evaluatorId: string, name: string, version: string): Promise<readonly EvaluatorSkillUpload[]>;
   list(context: CallContext): Promise<CustomEvaluatorCollection>;
   replace(context: CallContext, evaluators: readonly CustomEvaluator[], expectedRevision: string): Promise<CustomEvaluatorCollection>;
   versions(context: CallContext, id: string, version?: string): Promise<CustomEvaluatorVersionView>;

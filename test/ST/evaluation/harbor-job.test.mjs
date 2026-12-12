@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createHarborBenchmark, readLegacyHarborSnapshots } from '../../../extensions/evaluation/benchmarks/harbor/index.ts';
 import { createHarborImports } from '../../../extensions/evaluation/benchmarks/harbor/import-catalog.ts';
@@ -68,15 +69,23 @@ test('SWE-bench Verified mirrors apply to old full snapshots when a Job selects 
   assert.equal(defaultImport.autoImport, true);
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: [defaultImport.id] }), []);
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: ['manual-dataset'] }).map(entry => entry.id), [defaultImport.id]);
+  const sample = createHarborImports({ ...imports,
+    configPath: fileURLToPath(new URL('../../../deploy/config-examples/benchmark-datasets.example.yaml', import.meta.url)),
+  });
+  assert.deepEqual(sample.map(entry => entry.id),
+    ['swe-bench-verified', 'terminal-bench', 'swe-bench-pro', 'livecodebench', 'aider-polyglot']);
+  assert(sample.every(entry => entry.autoImport && entry.description));
+  assert.equal(sample[0].digest, defaultImport.digest);
   const python = promisify(execFile);
   const { stdout } = await python('python3', ['-B', '-c', `
-import argparse, json, os, sys
+import argparse, json, os, sys, tomllib
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, 'extensions/evaluation/benchmarks/harbor')
 from benchmark import (VERIFIED_BENCHMARK, mirror_settings, prepare_swe_base, trial_mirror_arguments,
                        verified_task_ids, write_json, xiaoo_host_model_env)
-from job import create_manifest
+from job import create_manifest, dataset_execution_budget, agent_timeout_summary
+from benchmark import declared_agent_timeouts, task_config_with_timeout_fallback
 from swe_raw.sitecustomize import install
 
 root = Path(sys.argv[1])
@@ -90,6 +99,35 @@ with patch.dict(os.environ, {'XIAOO_CONFIG': str(config), **connection}, clear=T
     assert xiaoo_host_model_env('local/test', mounted_store=True)['INSIGHT_HARBOR_MODEL_API_KEY'] == ''
 store = root / 'store'
 source = root / 'tasks'
+# Steps inherit their Task limit unless a step declares one.
+steps = {"agent": {"timeout_sec": 28800}, "steps": [{"name": "first"}, {"name": "second", "agent": {"timeout_sec": 120}}]}
+limits = declared_agent_timeouts(steps)
+assert [item["seconds"] for item in limits] == [28800, 120]
+assert agent_timeout_summary([limits])["mixedAgentTimeouts"]
+assert agent_timeout_summary([[{"seconds": None}], [{"seconds": 120}]])["mixedAgentTimeouts"]
+assert agent_timeout_summary([[{"seconds": None}]]) == {"uniformAgentTimeoutSeconds": 600, "mixedAgentTimeouts": False}
+assert agent_timeout_summary([[{"seconds": 28800}, {"seconds": 28800}], [{"seconds": 28800}]])["uniformAgentTimeoutSeconds"] == 28800
+assert agent_timeout_summary([[{"seconds": None}], [{"seconds": 600}]]) == {"uniformAgentTimeoutSeconds": 600, "mixedAgentTimeouts": False}
+version = "a" * 64
+snapshot = store / "datasets" / version / "stepped"
+snapshot.mkdir(parents=True)
+(snapshot / "task.toml").write_text('[agent]\\ntimeout_sec = 28800\\n[[steps]]\\nname = "first"\\n[[steps]]\\nname = "second"\\n[steps.agent]\\ntimeout_sec = 120\\n')
+budget_plan = {"datasetVersion": version, "taskIds": ["stepped"]}
+assert dataset_execution_budget(store, budget_plan)["timeoutSeconds"] == 600 + 1200 + 28800 + 120 + 2 * 600 + 120
+assert dataset_execution_budget(store, {**budget_plan, "agentTimeoutSeconds": 86400})["timeoutSeconds"] == 600 + 1200 + 2 * (86400 + 600) + 120
+assert task_config_with_timeout_fallback(snapshot) is None
+task_file = snapshot / "task.toml"
+partial = task_file.read_text().split("[[steps]]", 1)[1]
+task_file.write_text("[[steps]]" + partial)
+executed_config = tomllib.loads(task_config_with_timeout_fallback(snapshot))
+assert [limit["seconds"] for limit in declared_agent_timeouts(executed_config)] == [600, 120]
+assert "agent" not in tomllib.loads(task_file.read_text())
+assert dataset_execution_budget(store, budget_plan)["timeoutSeconds"] == 600 + 1200 + 600 + 120 + 2 * 600 + 120
+# Existing agent settings and mixed-type TOML metadata survive the device-only edit.
+task_file.write_text('artifacts = ["log", {source = "service", target = "/out"}]\\n[agent]\\nuser = "worker"\\n' + task_file.read_text())
+expected = tomllib.loads(task_file.read_text())
+expected["agent"]["timeout_sec"] = 600
+assert tomllib.loads(task_config_with_timeout_fallback(snapshot)) == expected
 ids = sorted(verified_task_ids())
 assert len(ids) == 500
 for index, task_id in enumerate(ids):
@@ -254,9 +292,16 @@ test('Harbor dataset manifests reject incomplete or inconsistent exports', async
   const files = { 'task.toml': '[task]\nname = "example/question"\n', 'instruction.md': 'question' };
   await mkdir(task, { recursive: true });
   for (const [path, text] of Object.entries(files)) await writeFile(join(task, path), text);
+  const unreadableConfig = join(directory, 'broken.yaml');
+  const readBroken = () => createHarborImports({ configPath: unreadableConfig, store, parseManifest: parseBenchmarkManifest });
+  assert.throws(readBroken, error => error.message.includes(unreadableConfig) && error.cause?.code === 'ENOENT');
+  await writeFile(unreadableConfig, '- id: [\n');
+  assert.throws(readBroken, error => error.message.includes(unreadableConfig) && error.cause?.name === 'YAMLParseError');
   await writeFile(configPath, JSON.stringify([
     { autoImport: false }, { id: 'fixture', hub: 'bad hub', autoImport: true },
     { id: 'fixture', source, autoImport: true }, { id: 'fixture', source, autoImport: false },
+    { id: 'invalid-description', source, description: false, autoImport: true },
+    { id: 'long-description', source, description: 'a'.repeat(201), autoImport: true },
     { id: 'manual', source: '~/datasets', autoImport: false },
   ]));
   const failures = [];
@@ -264,9 +309,11 @@ test('Harbor dataset manifests reject incomplete or inconsistent exports', async
   assert.equal(entry.id, 'fixture');
   assert.equal(manual.autoImport, false);
   assert.equal(manual.digest, sha256(JSON.stringify(['manual', ['source', join(homedir(), 'datasets')]])));
-  assert.equal(failures.length, 2);
+  assert.equal(failures.length, 4);
   assert.match(failures[0], /entry 2/);
   assert.match(failures[1], /entry 4/);
+  assert.match(failures[2], /entry 5.*description/);
+  assert.match(failures[3], /entry 6.*description/);
   for (const invalid of ['precision = -1', 'format = "unknown"', 'format = "boolean"\ntrueValue = 1\nfalseValue = 1']) {
     await writeFile(join(task, 'task.toml'), files['task.toml'] + '[metadata.insight.metrics.quality]\nlabel = "Quality"\n' + invalid);
     await assert.rejects(entry.load(new AbortController().signal), failure => /invalid metadata.insight.metrics/.test(failure.cause?.message));
@@ -351,7 +398,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
 `);
   const jsonCatalogPath = join(directory, 'imports.json');
   await writeFile(jsonCatalogPath, JSON.stringify([
-    { id: 'fixture', name: 'Harbor fixture', hub: 'example/fixture@v1', autoImport: true },
+    { id: 'fixture', name: 'Harbor fixture', description: '  评测终端调试能力。  ', hub: 'example/fixture@v1', autoImport: true },
     { id: 'local-fixture', source: 'tasks', autoImport: true },
     { id: 'on-demand', source: 'tasks', autoImport: false },
   ]));
@@ -376,6 +423,11 @@ assert json.loads(os.environ["INSIGHT_HARBOR_OPENCODE"])["definition"]["system"]
 descriptor = json.loads(Path(os.environ["DEVICE_HARBOR_OPENCODE_CONFIG"]).read_text())
 assert descriptor["profile"]["settings"]["commands"]["check"]["template"] == "Check the repository"
 config = json.loads(Path(sys.argv[sys.argv.index('-c') + 1]).read_text())
+plan = json.loads(Path(sys.argv[sys.argv.index('-c') + 1]).with_name('local-plan.json').read_text())
+if 'agentTimeoutOverrideSeconds' in plan:
+    assert config['agents'][0]['override_timeout_sec'] == plan['agentTimeoutOverrideSeconds']
+else:
+    assert 'override_timeout_sec' not in config['agents'][0]
 assert config["agents"][0]["import_path"] == "opencode_v2:OpenCodeMounted"
 with Path(${JSON.stringify(runs)}).open('a') as stream:
     stream.write(str(len(config['tasks'])) + '\\n')
@@ -388,7 +440,10 @@ for index, item in enumerate(config['tasks']):
         time.sleep(.02)
     task = Path(item['path'])
     request = json.loads((task.parent / 'request.json').read_text())
-    task_name = tomllib.loads((task / 'task.toml').read_text()).get('task', {}).get('name', task.name)
+    task_config = tomllib.loads((task / 'task.toml').read_text())
+    task_name = task_config.get('task', {}).get('name', task.name)
+    if 'agentTimeoutOverrideSeconds' not in plan:
+        assert task_config['agent']['timeout_sec'] == (120 if request['taskId'].endswith('/fixture-a') else 600)
     assert not (task / 'metric.py').exists()
     if request['taskId'].endswith('/fixture-b'):
         with (task / 'asset.bin').open('rb') as asset:
@@ -418,6 +473,9 @@ for index, item in enumerate(config['tasks']):
         'config': {'agent': {'import_path': 'opencode_v2:OpenCodeMounted', 'model_name': request['model'],
                              'kwargs': {'native_agent': 'build'}}},
         'verifier_result': {'rewards': {'quality': 0.8} if Path(${JSON.stringify(metricsOnly)}).exists() else {'reward': 0 if index else 1}}}}
+    if index:
+        packet['agentIssue'] = 'tool_timeout'
+        packet['evidence']['reward.txt'] = 'MA=='
     temp = ready / 'next'
     temp.write_text(json.dumps(packet))
     run = request['runId']
@@ -442,6 +500,8 @@ for index, item in enumerate(config['tasks']):
   assert.deepEqual(await catalog.catalog(context), await reopened.catalog(context));
   while ((await Promise.all([catalog.work(context), reopened.work(context)])).some(Boolean)) {}
   const [hubDataset, localDataset] = await catalog.list(context);
+  assert.equal(hubDataset.uniformAgentTimeoutSeconds, null);
+  assert.equal(localDataset.uniformAgentTimeoutSeconds, 600);
   assert.deepEqual([hubDataset.id, localDataset.id], ['fixture', 'local-fixture']);
   assert.deepEqual(hubDataset.cases.map(item => item.externalCaseId), ['example/fixture-b', 'example/fixture-a']);
   assert.deepEqual(localDataset.cases.map(item => item.externalCaseId), ['fixture-a', 'fixture-b']);
@@ -486,6 +546,10 @@ for index, item in enumerate(config['tasks']):
   });
   const artifacts = createFilesystemArtifactStore(join(directory, 'artifacts'));
   const cappedHarbor = createHarborBenchmark(store, artifacts, 'python3', 8 * 1024 ** 2);
+  assert.deepEqual(await cappedHarbor.readDatasetAgentTimeout(localDataset.cases.map(row => row.evaluationPayload)),
+    { uniformAgentTimeoutSeconds: 600, mixedAgentTimeouts: false });
+  assert.deepEqual(await cappedHarbor.readDatasetAgentTimeout(hubDataset.cases.map(row => row.evaluationPayload)),
+    { uniformAgentTimeoutSeconds: null, mixedAgentTimeouts: true });
   await assert.rejects(cappedHarbor.bundle(context, [{ ...hubDataset.cases[0].evaluationPayload,
     runId: 'capped-task', agent: 'opencode-v2', model: 'fixture/model' }], { concurrency: 1, timeoutSeconds: 2 }),
   error => {
@@ -523,11 +587,12 @@ for index, item in enumerate(config['tasks']):
     } : undefined,
   };
   const records = createBenchmarkRecords(database);
-  const benchmarkOptions = { records, artifacts, importedManifests: catalog.list,
+  let benchmarkAgents;
+  const benchmarkOptions = { records, artifacts, importedManifests: catalog.list, importedDatasetDescription: catalog.description,
     harborExecutionLeaseMs: 1_000,
     signingKey: 'harbor-test-only-signing-key-32-bytes', harbor: createHarborBenchmark(store, artifacts), devices: {
       async listRegistered() { return [{ id: clientId, name: 'Harbor', hostname: null, status: 'online', platforms: [{ id: 'opencode', models: ['fixture/model'],
-        evaluationAgents: [{ id: 'build', label: 'build', models: [] }] }] }]; },
+        evaluationAgents: [{ id: 'build', label: 'build', models: [] }], benchmarkAgents }] }]; },
     }, additionalEvaluation: {
       evaluators: registry,
       custom: {
@@ -561,6 +626,13 @@ for index, item in enumerate(config['tasks']):
     }, reporter: error => {
       if (error.message !== 'Fixture evaluator failure') t.diagnostic(String(error));
     } };
+  const oldManifest = { ...localDataset };
+  oldManifest.uniformAgentTimeoutSeconds = null;
+  oldManifest.mixedAgentTimeouts = false;
+  const oldService = createNativeBenchmark({ ...benchmarkOptions, manifest: oldManifest });
+  const oldAsset = await oldService.dataset(context);
+  assert.equal(oldAsset.benchmark.uniformAgentTimeoutSeconds, 600);
+  assert.equal(oldManifest.uniformAgentTimeoutSeconds, null);
   const benchmark = createNativeBenchmark(benchmarkOptions);
   const withPreparation = createNativeBenchmark({ ...benchmarkOptions, harborPreflight: true });
   const api = createBenchmarkController(benchmark, async () => context, undefined, benchmark);
@@ -722,6 +794,14 @@ else process.exitCode = 1;
   })().catch(error => { if (!stop.signal.aborted) throw error; });
   workerDone.catch(() => undefined);
   const asset = await benchmark.dataset(context);
+  assert.equal(asset.description, '');
+  const restarted = createNativeBenchmark({
+    ...benchmarkOptions, importedManifests: reopened.list, importedDatasetDescription: reopened.description,
+  });
+  assert.deepEqual(await restarted.dataset(context, asset.revision, asset.id), { ...asset, description: '评测终端调试能力。' });
+  assert.equal((await restarted.listDatasets(context)).find(item => item.id === asset.id).description, '评测终端调试能力。');
+  assert.equal(await reopened.work(context), false);
+  assert.equal(await readFile(downloads, 'utf8'), 'fixture\n');
   assert.equal(asset.benchmark.supportsAdditionalEvaluators, true);
   assert.deepEqual(asset.cases.find(row => row.externalCaseId === 'example/fixture-a').values.harborAgentTimeouts, [{ seconds: 120 }]);
   const lists = config.url + '/v1/projects/default/evaluation/datasets';
@@ -733,6 +813,9 @@ else process.exitCode = 1;
   }
   const local = await (await fetch(lists + '/local-fixture?revision=1')).json();
   assert.equal(local.id, 'local-fixture');
+  assert.equal(local.benchmark.uniformAgentTimeoutSeconds, 600);
+  assert.equal(asset.benchmark.uniformAgentTimeoutSeconds, undefined);
+  assert.equal(asset.benchmark.mixedAgentTimeouts, true);
   const datasetCatalogUrl = config.url + '/v1/projects/default/evaluation/benchmark/dataset-catalog';
   const { items: catalogItems } = await (await fetch(datasetCatalogUrl)).json();
   assert.equal(catalogItems.find(item => item.id === 'on-demand').state, 'ready');
@@ -802,10 +885,21 @@ else process.exitCode = 1;
   assert.equal(legacyDiagnosis.input, legacyCase.input);
   assert.equal(legacyDiagnosis.results.length, 2);
   await waitFor(async () => (await benchmark.targets(context, asset.id, asset.revision)).items[0].ready, 'Harbor capability was not registered');
+  await benchmark.deviceSocket.unregister(context, clientId);
+  const { items: [withdrawnTarget] } = await benchmark.targets(context, asset.id, asset.revision);
+  assert.equal(withdrawnTarget.ready, false);
+  assert.deepEqual(withdrawnTarget.missingCapabilities, ['harbor-job']);
+  await benchmark.deviceSocket.register(context, clientId, true);
+  benchmarkAgents = [];
+  const { items: [targetWithoutNamedAgents] } = await benchmark.targets(context, asset.id, asset.revision);
+  assert.deepEqual(targetWithoutNamedAgents.agents, []);
+  assert.deepEqual(targetWithoutNamedAgents.models, ['fixture/model']);
+  assert.deepEqual(targetWithoutNamedAgents.agentModels, {});
+  benchmarkAgents = undefined;
   let retriedCase;
   let sourceExperimentId;
   for (const count of [1, 2]) {
-    const selection = { clientId, platform: 'opencode', agent: 'build', model: 'fixture/model', timeoutSeconds: 2,
+    const selection = { clientId, platform: 'opencode', agent: 'build', model: 'fixture/model', ...(count === 1 && { timeoutSeconds: 2 }),
       concurrency: 2, caseIds: asset.cases.slice(0, count).map(row => row.id) };
     const prep = await benchmark.prepare(context, { ...selection, requestId: 'prep-' + count, datasetId: asset.id, mode: 'trigger' });
     assert.equal(prep.state, 'ready');
@@ -921,6 +1015,10 @@ else process.exitCode = 1;
     assert.equal(report.metrics.primary.value, 1 / count);
     assert.equal(report.outcomes.pass, 1);
     assert.equal(report.outcomes.fail, count - 1);
+    for (const item of report.cases.filter(item => item.outcome === 'fail')) {
+      assert.equal(item.score, 0);
+      assert.equal(item.agentIssue, 'tool_timeout');
+    }
     for (const item of report.cases) {
       assert.equal(item.execution.traceId, traces.get('harbor-trace-' + item.execution.runId));
       assert.equal(item.instruction, asset.cases.find(row => row.id === item.caseId).input);
@@ -1303,4 +1401,303 @@ else process.exitCode = 1;
     parallelChannel.close();
     await Promise.all([dispatch, parallelWorker.waitForIdle()]);
   }
+});
+
+test('Harbor reliability experiments expand slots, bundle deduplicated tasks, verify reliability/agent archives, filter, retry single slot, and reject delete', { timeout: 45_000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'harbor-reliability-ST-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, 'tasks');
+  for (const id of ['task-a', 'task-b']) {
+    const task = join(source, id);
+    await mkdir(task, { recursive: true });
+    const agentTimeout = id === 'task-a' ? '[agent]\ntimeout_sec = 3000\n' : '';
+    await writeFile(join(task, 'task.toml'), 'version = "1.0"\n' + agentTimeout + '[verifier]\ntimeout_sec = 3000\n');
+    await writeFile(join(task, 'instruction.md'), 'Solve ' + id);
+  }
+  const store = join(directory, 'store');
+  const catalogPath = join(directory, 'imports.json');
+  await writeFile(catalogPath, JSON.stringify([{ id: 'rel-local', source: 'tasks', autoImport: true }]));
+  const context = { workspaceId: 'default', projectId: 'default', principalId: 'owner', requestId: 'harbor-reliability-st' };
+  const sqlite = join(directory, 'sqlite.db');
+  const migrations = readSchemaPlan(decodeURIComponent(new URL('../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/', import.meta.url).pathname));
+  await migrateSqlite(sqlite, migrations);
+  const database = createSqliteRunner(sqlite, migrations);
+  t.after(() => database.close());
+
+  const importCatalog = createHarborImportCatalog(
+    createHarborImportRecords(database),
+    createHarborImports({ configPath: catalogPath, store, parseManifest: parseBenchmarkManifest }),
+    error => { throw error; },
+  );
+  while (await importCatalog.work(context)) {}
+  const artifacts = createFilesystemArtifactStore(join(directory, 'artifacts'));
+  const harbor = createHarborBenchmark(store, artifacts, 'python3');
+  const relCatalog = await harbor.reliabilityCatalog();
+  assert.ok(relCatalog.classes.some(c => c.key === 'FAULT'));
+
+  const records = createBenchmarkRecords(database);
+  const clientId = 'rel-device';
+  const benchmark = createNativeBenchmark({
+    records,
+    artifacts,
+    importedManifests: importCatalog.list,
+    signingKey: 'harbor-reliability-test-signing-key-32b',
+    harbor,
+    harborPreflight: true,
+    devices: {
+      async listRegistered() {
+        return [{
+          id: clientId, name: 'Rel Device', hostname: 'host', status: 'online',
+          platforms: [{ id: 'opencode', models: ['fixture/model'], evaluationAgents: [{ id: 'build', label: 'build', models: [] }] }],
+        }];
+      },
+    },
+  });
+
+  const api = createBenchmarkController(benchmark, async () => context, undefined, benchmark);
+  const experimentApi = createExperimentController({}, async () => context,
+    createExperimentCatalog({ list: async () => [] }, benchmark, createExperimentListIndex(database, true)), benchmark);
+  const upload = createArtifactUploadController(artifacts, benchmarkArtifactAdmissions(benchmark.artifactUpload), 4 * 1024 ** 2);
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      if (await api(req, res, url, context.requestId) ||
+          await experimentApi(req, res, url, context.requestId) ||
+          await upload(req, res, url, context.requestId)) return;
+      res.writeHead(404).end();
+    } catch (error) {
+      res.writeHead(error.definition ? httpStatusForError(error.definition.category) : 500, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ code: error.definition?.code ?? 'TEST_ERROR' }));
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1/projects/default/evaluation';
+
+  const catRes = await fetch(baseUrl + '/benchmark/reliability/catalog');
+  assert.equal(catRes.status, 200);
+  assert.equal((await catRes.json()).version, relCatalog.version);
+
+  await benchmark.deviceSocket.register(context, clientId, true, true);
+  const dataset = await benchmark.dataset(context);
+  const selection = {
+    clientId, platform: 'opencode', agent: 'build', model: 'fixture/model',
+    timeoutSeconds: 3000, concurrency: 2, caseIds: dataset.cases.map(c => c.id),
+    reliability: { classes: ['FAULT'], conditions: ['tool-timeout'] },
+  };
+
+  async function completePrep(input) {
+    const prep = await benchmark.prepare(context, input);
+    assert.equal(prep.state, 'checking');
+    const cmd = await benchmark.deviceSocket.claim(context, clientId, true, true, 'harbor');
+    assert.equal(cmd.input.kind, 'harbor-prepare');
+    assert.deepEqual(cmd.input.reliability, { catalogVersion: relCatalog.version });
+    await benchmark.deviceSocket.acknowledge(context, clientId, cmd.messageId, { attempt: cmd.attempt, receivedDigest: cmd.payload.digest });
+    await benchmark.completeHarborPreparation(context, clientId, cmd.messageId, cmd.attempt, {
+      kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion: relCatalog.version },
+    });
+    return { taskId: prep.taskId, contextDigest: prep.contextDigest };
+  }
+
+  // An answer budget below the SWE task declaration is rejected; verification is budgeted separately.
+  const shortEnv = await completePrep({
+    ...selection, timeoutSeconds: 2999, requestId: 'rel-prep-short',
+    datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest, mode: 'trigger',
+  });
+  await assert.rejects(() => benchmark.create(context, {
+    name: 'Short timeout rel',
+    plan: {
+      ...selection, timeoutSeconds: 2999, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+      environment: shortEnv,
+    },
+  }, 'rel-short-k'), error => error.definition?.code === 'RELIABILITY_TIMEOUT_TOO_SHORT');
+
+  const noTimeout = dataset.cases.find(item => item.externalCaseId === 'task-b') ?? dataset.cases[1];
+  const manual = { ...selection, caseIds: [noTimeout.id], timeoutSeconds: 600 };
+  const manualEnv = await completePrep({
+    ...manual, requestId: 'rel-prep-manual',
+    datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest, mode: 'trigger',
+  });
+  const manualExperiment = await benchmark.create(context, {
+    name: 'Manual answer budget',
+    plan: {
+      ...manual, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest }, environment: manualEnv,
+    },
+  }, 'rel-manual-k');
+  assert.equal(manualExperiment.plan.timeoutSeconds, 600);
+
+  const validEnv = await completePrep({
+    ...selection, requestId: 'rel-prep-valid',
+    datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest, mode: 'trigger',
+  });
+  const created = await benchmark.create(context, {
+    name: 'Harbor Reliability ST',
+    plan: {
+      ...selection, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+      environment: validEnv,
+    },
+  }, 'rel-create-k');
+  assert.equal((await benchmark.listExperiments(context, [created.id]))[0].listSummary?.caseCount, 6);
+
+  await benchmark.start(context, created.id, 'rel-start-k');
+  const jobCmd = await benchmark.deviceSocket.claim(context, clientId, true, false, 'harbor');
+  assert.equal(jobCmd.input.kind, 'harbor-job');
+  assert.equal(jobCmd.input.reliability, true);
+  assert.equal(jobCmd.input.runIds.length, 6);
+  await benchmark.deviceSocket.acknowledge(context, clientId, jobCmd.messageId, { attempt: jobCmd.attempt, receivedDigest: jobCmd.payload.digest });
+
+  const bundleRes = await fetch(
+    baseUrl + '/benchmark/artifacts/' + jobCmd.messageId + '/content?view=harbor-job-tasks',
+    { headers: { Authorization: 'Bearer ' + jobCmd.input.callbackToken } },
+  );
+  assert.equal(bundleRes.status, 200);
+  const bundleZip = join(directory, 'job.zip');
+  await writeFile(bundleZip, Buffer.from(await bundleRes.arrayBuffer()));
+  const { stdout: planJson } = await promisify(execFile)('python3', ['-B', '-c', `
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    plan = json.loads(zf.read('plan.json'))
+print(json.dumps({'bundleLayout': plan.get('bundleLayout'), 'cases': plan['cases']}))
+`, bundleZip]);
+  const bundlePlan = JSON.parse(planJson);
+  assert.equal(bundlePlan.bundleLayout, 'dedup');
+  assert.equal(bundlePlan.cases.length, 6);
+  assert.ok(bundlePlan.cases.every(c => c.reliability && c.reliability.catalogVersion === relCatalog.version));
+
+  for (const trialReq of bundlePlan.cases) {
+    const cond = trialReq.reliability.condition;
+    const reward = cond === 'tool-timeout' && trialReq.taskId === 'task-b' ? 0 : 1;
+    const evidence = {
+      contract: 'agent-hook/v1',
+      condition: cond,
+      strict: true,
+      decided: cond === 'normal' ? 0 : 1,
+      applied: cond === 'normal' ? 0 : 1,
+      modelFeedbackConfirmed: cond === 'normal' ? 0 : 1,
+      providerErrors: 0,
+      failedChecks: [],
+      tools: ['shell'],
+      complete: true,
+      agentSeconds: 15,
+    };
+    const message = 'Tool timed out';
+    const feedback = sha256(message);
+    const identity = { tool: 'shell', call_id: 'call-1' };
+    const applied = { intervention_id: 'decision-1', feedback_sha256: feedback };
+    const rules = cond === 'normal' ? [] : [{ method: cond, targets: [], probability: 1, max_injections: 1, seed: 0 }];
+    const summaryJson = { ...evidence, rules };
+    const events = [
+      { hook: 'bridge.ready', payload: { pid: 100 } },
+      { hook: 'tool.before', ...identity },
+      ...(cond === 'normal' ? [] : [
+        { hook: 'intervention.decided', ...identity, decision: { method: cond, action: 'error', message, intervention_id: 'decision-1' } },
+        { hook: 'host.applied', ...identity, payload: applied },
+        { hook: 'model.feedback', ...identity, payload: { feedback_sha256: feedback } },
+      ]),
+    ];
+    const hooksLine = events.map((event, index) => JSON.stringify({ ...event, contract: 'agent-hook/v1',
+      run_id: 'trial-' + trialReq.runId, sequence: index + 1 })).join('\n') + '\n';
+    const packet = {
+      runId: trialReq.runId,
+      result: {
+        id: 'trial-' + trialReq.runId,
+        task_name: trialReq.taskId,
+        finished_at: '2026-12-01T00:01:00Z',
+        agent_execution: { finished_at: '2026-12-01T00:00:50Z' },
+        agent_info: { name: 'reliable-opencode-mounted', version: '2.2.0' },
+        config: {
+          agent: {
+            import_path: 'reliability.agents:ReliableOpenCodeMounted',
+            model_name: trialReq.model,
+            kwargs: { native_agent: 'build', reliability_condition: cond },
+          },
+        },
+        verifier_result: { rewards: { reward } },
+      },
+      evidence: { 'test-stdout.txt': Buffer.from('ok').toString('base64') },
+      reliabilityEvidence: evidence,
+      reliabilityFiles: {
+        'hooks.jsonl': Buffer.from(hooksLine).toString('base64'),
+        'summary.json': Buffer.from(JSON.stringify(summaryJson)).toString('base64'),
+      },
+      agentFiles: {
+        'opencode.txt': Buffer.from('{"type":"text"}\n').toString('base64'),
+        'opencode-server.log': Buffer.from('server started\n').toString('base64'),
+      },
+    };
+    const bytes = Buffer.from(JSON.stringify(packet));
+    const digest = 'sha256:' + sha256(bytes);
+    const upRes = await fetch(baseUrl.replace(/\/evaluation$/, '/artifacts'), {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + jobCmd.input.callbackToken,
+        'Content-Type': 'application/json',
+        'X-Artifact-Purpose': 'benchmark.execution',
+        'X-Artifact-Resource': trialReq.runId,
+        'X-Artifact-Name': 'harbor-trial.json',
+        'X-Artifact-Sha256': digest,
+      },
+      body: bytes,
+    });
+    assert.equal(upRes.status, 201);
+    const receipt = await upRes.json();
+    await benchmark.completeHarborCase(context, clientId, jobCmd.messageId, jobCmd.attempt, {
+      kind: 'harbor-case',
+      runId: trialReq.runId,
+      completion: {
+        kind: 'execution', status: 'succeeded',
+        artifacts: [{ artifactId: receipt.artifactId, name: 'harbor-trial.json', sha256: receipt.sha256 }],
+        runFacts: {}, cleanup: {},
+      },
+    });
+  }
+  await benchmark.completeHarborJob(context, clientId, jobCmd.messageId, jobCmd.attempt, { kind: 'harbor-job', status: 'succeeded' });
+  while (await benchmark.work('default')) {}
+
+  const reportRes = await fetch(baseUrl + '/benchmark/experiments/' + created.id);
+  assert.equal(reportRes.status, 200);
+  const report = await reportRes.json();
+  assert.equal(report.status, 'completed');
+  assert.equal(report.progress.total, 6);
+  assert.equal(report.cases.length, 6);
+  assert.ok(report.reliability);
+  assert.equal(report.reliability.consistency.OUTC.value, 1);
+  assert.equal(report.reliability.robustness.FAULT.value, 0.5);
+  assert.equal(report.cases[0].canDelete, false);
+  const relZip = report.cases[0].evidenceArtifacts.find(a => a.kind === 'reliability' && a.name === 'reliability.zip');
+  const agentZip = report.cases[0].evidenceArtifacts.find(a => a.kind === 'agent' && a.name === 'agent.zip');
+  assert.ok(relZip && agentZip);
+  const relDownload = await fetch(baseUrl + '/benchmark/evaluations/' + report.cases[0].evaluation.evaluationId + '/artifacts/' + relZip.artifactId + '/content');
+  assert.equal(relDownload.status, 200);
+  const agentDownload = await fetch(baseUrl + '/benchmark/evaluations/' + report.cases[0].evaluation.evaluationId + '/artifacts/' + agentZip.artifactId + '/content');
+  assert.equal(agentDownload.status, 200);
+
+  const filteredRes = await fetch(baseUrl + '/benchmark/experiments/' + created.id + '?condition=tool-timeout&class=FAULT');
+  assert.equal(filteredRes.status, 200);
+  assert.equal((await filteredRes.json()).pagination.total, 2);
+  const badFilterRes = await fetch(baseUrl + '/benchmark/experiments/' + created.id + '?condition=bogus');
+  assert.equal(badFilterRes.status, 400);
+  assert.equal((await badFilterRes.json()).code, 'CASE_CONDITION_FILTER_INVALID');
+
+  const slot = report.cases.find(c => c.reliability.condition === 'tool-timeout');
+  const delRes = await fetch(baseUrl + '/experiments/' + created.id + '/cases/' + encodeURIComponent(slot.caseId), { method: 'DELETE' });
+  assert.equal(delRes.status, 409);
+  assert.equal((await delRes.json()).code, 'HARBOR_RELIABILITY_CASE_DELETE_UNSUPPORTED');
+
+  const retryRes = await fetch(baseUrl + '/experiments/' + created.id + '/cases/' + encodeURIComponent(slot.caseId) + '/retry', {
+    method: 'POST', headers: { 'Idempotency-Key': 'rel-slot-retry' },
+  });
+  assert.equal(retryRes.status, 202);
+  const retryCmd = await benchmark.deviceSocket.claim(context, clientId, true, false, 'harbor');
+  assert.equal(retryCmd.input.runIds.length, 1);
+  assert.equal(retryCmd.input.reliability, true);
+  await benchmark.deviceSocket.acknowledge(context, clientId, retryCmd.messageId, { attempt: retryCmd.attempt, receivedDigest: retryCmd.payload.digest });
+  await benchmark.completeHarborJob(context, clientId, retryCmd.messageId, retryCmd.attempt, { kind: 'harbor-job', status: 'succeeded' });
+
+  const copyEnv = await completePrep({ requestId: 'rel-prep-copy', sourceExperimentId: created.id });
+  const copied = await benchmark.copy(context, created.id, copyEnv, 'rel-copy-k');
+  assert.equal((await benchmark.report(context, copied.id, {})).progress.total, 6);
 });

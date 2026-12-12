@@ -156,7 +156,7 @@ test('production diagnosis composition completes Trace and experiment tasks with
   import('../../../../packages/core/diagnosis/adapters/trace-diagnosis-run-records.ts'),
   import('../../../../packages/core/observation/application/indexed-observation.ts'),
  ]);
- const envNames=['PLATFORM_MODEL_ALLOWED_ORIGINS','PLATFORM_SETTINGS_ENCRYPTION_KEY'];
+ const envNames=['PLATFORM_SETTINGS_ENCRYPTION_KEY'];
  const before=Object.fromEntries(envNames.map(name=>[name,process.env[name]]));
  for(const name of envNames)delete process.env[name];
  t.after(()=>{for(const name of envNames){if(before[name]===undefined)delete process.env[name];else process.env[name]=before[name];}});

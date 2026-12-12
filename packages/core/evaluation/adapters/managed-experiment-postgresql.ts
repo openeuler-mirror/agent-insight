@@ -16,14 +16,14 @@ type Scoped = Owner & { id: string };
 type Operation = Scoped & { key: string; fingerprint: string };
 type Result = { added: number; reused: number; evaluating: boolean };
 type Row = { plan_revision: string; created_at: Date; state: ExperimentState; plan_json: string; results_json: string | null;
-  lease_until: Date | null; pending?: boolean };
+  case_progress_json: string | null; lease_until: Date | null; pending?: boolean };
 const owner = (context: WorkspaceContext): Owner => ({ projectId: context.projectId, workspaceId: context.workspaceId, ownerId: context.principalId });
 const args = (q: Owner) => [q.projectId, q.workspaceId, q.ownerId];
 const idArgs = (q: Scoped) => [...args(q), q.id];
 const opArgs = (q: Operation) => [...args(q), q.key];
 const owned = 'project_id=$1 AND workspace_id=$2 AND owner_id=$3';
 const keyed = owned + ' AND experiment_id=$4';
-const base = 'SELECT plan_revision::varchar,created_at,state,plan_json,results_json,lease_until FROM evaluation_experiments WHERE ' + keyed;
+const base = 'SELECT plan_revision::varchar,created_at,state,plan_json,results_json,case_progress_json,lease_until FROM evaluation_experiments WHERE ' + keyed;
 const read = statement<'read', Scoped, Row>('read', 'evaluation.management-read', base + ' AND deleted_at IS NULL', idArgs);
 const lock = statement<'lock', Scoped, Row>('lock', 'evaluation.management-lock', base + ' AND deleted_at IS NULL', idArgs);
 const getOperation = statement<'read', Operation, { experiment_id: string; request_digest: string; response_json: string }>('read',
@@ -47,13 +47,13 @@ const clearComments = statement<'write', Scoped & { caseId: string; resultIds: s
   'DELETE FROM evaluation_experiment_comments WHERE ' + keyed +
   " AND (target_kind='case' AND target_id=$5 OR target_kind='result' AND target_id=ANY($6::varchar[]))",
   q => [...idArgs(q), q.caseId, q.resultIds]);
-const update = statement<'write', Scoped & { plan: FrozenExperimentPlan; results: readonly CaseResult[] | null }, never>('write',
+const update = statement<'write', Scoped & { plan: FrozenExperimentPlan; results: readonly CaseResult[] | null; progressJson: string | null }, never>('write',
   'evaluation.management-update-plan', `UPDATE evaluation_experiments SET plan_json=$5, view_plan_json=$6,
-    total_cases=$7,completed_cases=$8,results_json=$9,plan_revision=plan_revision+1 WHERE ${keyed} AND deleted_at IS NULL`,
+    total_cases=$7,completed_cases=$8,results_json=$9,case_progress_json=$10,plan_revision=plan_revision+1 WHERE ${keyed} AND deleted_at IS NULL`,
   q => {
-    const { cases, runtimeVersion: _runtime, ...view } = q.plan;
+    const { cases, runtimeVersion: _runtime, customEvaluatorSnapshots: _custom, ...view } = q.plan;
     return [...idArgs(q), JSON.stringify(q.plan), JSON.stringify(view), cases.length,
-      new Set(q.results?.map(row => row.caseId)).size, q.results ? JSON.stringify(q.results) : null];
+      new Set(q.results?.map(row => row.caseId)).size, q.results ? JSON.stringify(q.results) : null, q.progressJson];
   });
 const saveCancellation = statement<'write', Scoped & { cancellationId: string; expiresAt: string }, never>('write',
   'evaluation.management-save-cancellation',
@@ -115,7 +115,7 @@ export function createManagedExperimentRecords(runner: TransactionRunner<Workspa
         const plan = { ...snapshot.plan, cases: [...snapshot.plan.cases, ...additions.map(add => add.frozen)],
           evidence: [...snapshot.plan.evidence, ...additions.map(add => add.selection)] };
         const results = row.results_json ? [...snapshot.results, ...additions.flatMap(add => add.results)] : null;
-        await db.execute(update, { ...query, plan, results });
+        await db.execute(update, { ...query, plan, results, progressJson: row.case_progress_json });
       }
       const result = { added: additions.length, reused, evaluating: false };
       await db.execute(putOperation, { ...query, result });
@@ -157,7 +157,9 @@ export function createManagedExperimentRecords(runner: TransactionRunner<Workspa
       : { ...snapshot.plan, cases };
     const removed = snapshot.results.filter(item => item.caseId === caseId).map(item => managedExperimentResultId(id, item));
     const results = row.results_json ? snapshot.results.filter(item => item.caseId !== caseId) : null;
-    await db.execute(update, { ...query, plan, results });
+    const progress = row.case_progress_json ? JSON.parse(row.case_progress_json) as Record<string, unknown> : undefined;
+    if (progress) delete progress[caseId];
+    await db.execute(update, { ...query, plan, results, progressJson: progress ? JSON.stringify(progress) : null });
     await db.execute(clearScores, { ...query, resultIds: removed });
     await db.execute(clearComments, { ...query, caseId, resultIds: removed });
     return { deleted: true as const, experimentDeleted: false };

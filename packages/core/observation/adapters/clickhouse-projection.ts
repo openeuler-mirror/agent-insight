@@ -222,8 +222,10 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
               map(${fields}) AS attributes
               FROM (SELECT trace_id, span_id, argMax(span_json,sequence_id) AS span, JSONExtractRaw(span,'attributes') AS fields
                 ${visible} GROUP BY trace_id,span_id)
-              QUALIFY countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_leader') OVER () > 0
-                AND countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_member') OVER () > 0
+              QUALIFY (countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_leader') OVER () > 0
+                AND countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_member') OVER () > 0)
+                OR (countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='main_agent') OVER () > 0
+                AND countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='subagent') OVER () > 0)
               FORMAT JSONEachRow`, scope));
           }
           let logStructure: ObservationSpan[] | undefined;
@@ -251,7 +253,8 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           }
           return { spans, anchors, jiuwenStructure, logStructure, benchmarkUserPrompt, count: Number(summary?.count ?? spans.length), root: summary?.root,
             tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
-            latencyMs: summary && logTimingPolicy(summary.framework, summary.source_kind) ? summary.latency_ms : undefined,
+            latencyMs: summary && (summary.framework === 'opencode' || logTimingPolicy(summary.framework, summary.source_kind))
+              ? summary.latency_ms : undefined,
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };
         },
       },

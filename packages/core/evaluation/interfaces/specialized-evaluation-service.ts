@@ -5,11 +5,15 @@ import type { OwnedEvaluationStopService } from './trajectory-evaluation-service
 export interface StaticEvaluationRecord {
   readonly evaluationId: string;
   readonly ranAt: string;
-  readonly status: 'completed';
+  readonly status: 'completed' | 'failed';
   readonly issuesCount: number;
   readonly severityHistogram: { readonly high: number; readonly medium: number; readonly low: number };
   readonly generator: string;
-  readonly l2Scores: { readonly scores: Readonly<Record<string, number>> };
+  readonly l2Scores: {
+    readonly scores: Readonly<Record<string, number>>;
+    readonly comments?: Readonly<Record<string, string>>;
+    readonly maximum?: 5 | 100;
+  };
 }
 
 export interface TriggerCaseDraft {

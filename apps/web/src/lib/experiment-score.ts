@@ -1,4 +1,15 @@
-import type { ExperimentResult } from './api/evaluation';
+import type { EvaluatorDescriptor, ExperimentResult } from './api/evaluation';
+
+export function isTrajectoryEvaluator(ref: ExperimentResult['evaluator'], descriptors: readonly EvaluatorDescriptor[]) {
+  return ref.key !== 'skill-trigger-analyzer' && descriptors.some(item => item.key === ref.key &&
+    item.version === ref.version && item.required.includes('trajectory'));
+}
+
+export function isTrajectoryExperimentScore(result: ExperimentResult, descriptors: readonly EvaluatorDescriptor[] = []): boolean {
+  const category = result.evidence?.evaluatorCategory;
+  if (category === 'traj' || category === 'res') return category === 'traj';
+  return isTrajectoryEvaluator(result.evaluator, descriptors);
+}
 
 export function automatedExperimentScore({ score, minimum, maximum }: Extract<ExperimentResult, { status: 'scored' }>): number | undefined {
   const range = maximum - minimum;

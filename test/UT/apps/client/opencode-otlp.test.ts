@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createOpenCodeV2Adapter, loadInferenceProxy, windowsUploaderLaunch } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
-import { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
+import { encodeOpenCodeRun, encodeOpenCodeSession } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 import { traceRunStatus } from '../../../../packages/core/observation/application/observation';
 import { openCodeExportSettings } from '../../../../extensions/observation/agent-runtimes/opencode/export-settings';
@@ -102,7 +102,7 @@ test('OpenCode records the exact explicitly versioned Skill returned by a succes
   assert.equal(indexed(match, match).find(span => !span.parentSpanId)?.attributes['skill.version'], '7');
 });
 
-test('OpenCode uses the same trace and span identities during execution and at completion', () => {
+test('OpenCode uses the same trace and span identities during execution and at completion', async () => {
   const live = parseOtlp(encodeOpenCodeRun(run));
   const terminal = parseOtlp(encodeOpenCodeRun({ ...run, endedAt: start + 6, status: 'success' }));
   assert.equal(terminal[0].traceId, live[0].traceId);
@@ -118,6 +118,39 @@ test('OpenCode uses the same trace and span identities during execution and at c
   assert.equal(child.attributes['otel.status_code'], undefined);
   for (const span of live) assert.deepEqual(terminal.find(candidate => candidate.spanId === span.spanId), span);
   assert.notEqual(parseOtlp(encodeOpenCodeRun({ ...run, turnId: 'msg_next' }))[0].traceId, root.traceId);
+
+  const first = { ...run, endedAt: start + 6, status: 'failed' as const };
+  const next = {
+    ...run, turnId: 'msg_next', startedAt: start + 60_000,
+    interactions: [{ role: 'user', messageID: 'msg_next', content: 'Another question', timeInfo: { created: start + 60_000 } }],
+  };
+  const resumed = parseOtlp(encodeOpenCodeSession([first, next]));
+  const completed = parseOtlp(encodeOpenCodeSession([first, { ...next, endedAt: start + 60_004, status: 'success' }]));
+  const prior = parseOtlp(encodeOpenCodeSession([first]));
+  const resumedRoot = resumed.find(span => !span.parentSpanId)!;
+  const completedRoot = completed.find(span => !span.parentSpanId)!;
+  assert.equal(resumedRoot.traceId, prior[0].traceId);
+  assert.equal(resumedRoot.spanId, completedRoot.spanId);
+  assert.equal(traceRunStatus(resumedRoot), 'running');
+  assert.equal(traceRunStatus(completedRoot), 'success');
+  assert.equal(completedRoot.attributes['agent_insight.active_duration_ms'], '10');
+  const indexed = await replayCollectorTrace(encodeOpenCodeSession([first, { ...next, endedAt: start + 60_004, status: 'success' }]));
+  assert.equal(indexed.detail.latencyMs, 10);
+  assert.equal(indexed.executions.find(row => !row.isSubagent)?.latencyMs, 10);
+  assert.equal(completedRoot.startTimeUnixNano, prior.find(span => !span.parentSpanId)?.startTimeUnixNano);
+  assert.equal(completedRoot.endTimeUnixNano, String(BigInt(start + 60_004) * 1_000_000n));
+  assert.deepEqual(completed.filter(span => span.name === 'execution.started').map(span => span.attributes.input),
+    ['Check the file', 'Another question']);
+  assert.equal(new Set(completed.map(span => span.spanId)).size, completed.length);
+  assert.equal(completed.filter(span => !span.parentSpanId).length, 1);
+  assert.ok(completed.every(span => !span.parentSpanId || completed.some(parent => parent.spanId === span.parentSpanId)));
+  assert.equal(completed.find(span => span.attributes['gen_ai.message.id'] === 'msg_main')?.parentSpanId, completedRoot.spanId);
+  const completions = completed.filter(span => span.name === 'execution.finished');
+  assert.deepEqual(completions.map(traceRunStatus), ['failed', 'success']);
+  assert.equal(completions[0].startTimeUnixNano, prior.find(span => !span.parentSpanId)?.endTimeUnixNano);
+  assert.equal(completions[1].startTimeUnixNano, completedRoot.endTimeUnixNano);
+  assert.equal(completions[1].attributes['agent_insight.active_duration_ms'], '4');
+  assert.notEqual(parseOtlp(encodeOpenCodeSession([{ ...first, sessionId: 'ses_other' }]))[0].traceId, resumedRoot.traceId);
 });
 
 test('OpenCode retains errors reported by the native task on its tool and child Agent spans', async () => {
@@ -251,7 +284,7 @@ test('OpenCode spool keeps turn results distinct and infers interruption only af
   const terminal = (at: number, status: string) => ({
     t: at, kind: 'execution.terminal', sessionID, payload: { status },
   });
-  const records = [{ t: start, kind: 'plugin.start', payload: { pid: 42 } },
+  const records = [{ t: start, kind: 'plugin.start', payload: { pid: 42, sessionTrace: true } },
     message('first-turn', start + 100),
     terminal(start + 200, 'failed'),
     message('second-turn', start + 300)];
@@ -259,6 +292,7 @@ test('OpenCode spool keeps turn results distinct and infers interruption only af
   await writeFile(file, records.map(record => JSON.stringify(record)).join('\n') + '\n');
   const live = await readOpenCodeRuns([file], start + 1000, pid => pid === 42);
   assert.equal(live.watching, true);
+  assert.deepEqual([...live.sessionTraces], [sessionID]);
   assert.deepEqual(live.runs.map(run => [run.sessionId, run.turnId, run.status, run.endedAt]), [
     [sessionID, 'first-turn', 'failed', start + 200],
     [sessionID, 'second-turn', undefined, undefined],

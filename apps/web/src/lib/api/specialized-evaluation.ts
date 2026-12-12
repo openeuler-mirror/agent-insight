@@ -9,7 +9,7 @@ export interface StaticEvaluation {
   issuesCount: number;
   severityHistogram: Record<'high' | 'medium' | 'low', number>;
   generator?: string | null;
-  l2Scores?: { scores?: Record<string, number>; comments?: Record<string, string> } | null;
+  l2Scores?: { scores?: Record<string, number>; comments?: Record<string, string>; maximum?: 5 | 100 } | null;
 }
 
 export interface TriggerSetInfo {

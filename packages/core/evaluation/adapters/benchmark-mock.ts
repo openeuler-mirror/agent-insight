@@ -106,6 +106,9 @@ function selectionDigest(dataset: EvaluationAsset, selection: BenchmarkSelection
 }
 
 function checkSelection(selection: BenchmarkSelection) {
+  if (selection.timeoutSeconds === undefined || selection.timeoutSeconds > 3600) {
+    throw benchmarkError('BENCHMARK_INVALID_INPUT', 'invalid-input', 'Invalid Benchmark field: timeoutSeconds');
+  }
   const runtime = target.parameterDefinitions[0];
   const { agentOptions } = selection;
   if (selection.clientId !== target.clientId || selection.platform !== target.platform ||

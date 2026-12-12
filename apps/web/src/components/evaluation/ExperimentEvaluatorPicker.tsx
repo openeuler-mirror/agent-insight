@@ -21,9 +21,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
-import type { EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
+import type { EvaluatorDescriptor, EvaluatorRef, EvaluatorRunSettings } from '@/lib/api/evaluation';
 import {
-  conflictsWithSelectedCompletion, evaluatorSelectionIssue, maximumExperimentEvaluators,
+  conflictsWithSelectedCompletion, evaluatorSelectionIssue,
   requiresExperimentToolCatalog, sameEvaluator, selectedEvaluatorIssue, type ExperimentEvaluatorContext, type ExperimentEvaluatorIssue,
 } from '@/lib/experiment-evaluator-selection';
 import { evaluatorLabels } from './EvaluatorCatalog';
@@ -34,6 +34,103 @@ import { presetMetadata } from './PresetEvaluatorPresentation';
 const sources = ['all', 'preset', 'custom', 'benchmark'] as const;
 type Source = typeof sources[number];
 const pageSize = 12;
+const settingsCopy = 'evaluation.evaluatorRunSettings.';
+const textMatchers = new Set(['preset-text-exact-match', 'preset-text-entity-f1', 'preset-similarity-text']);
+
+export type AttemptSettings = Pick<EvaluatorRunSettings, 'timeoutSeconds' | 'maxRetries'>;
+export const supportsAttempts = (card: EvaluatorDescriptor) => card.source === 'custom' || presetMetadata(card.key)?.type === 'llm';
+
+export function selectedRunOverrides(selected: readonly EvaluatorRef[], catalog: readonly EvaluatorDescriptor[],
+  overrides: readonly EvaluatorRunSettings[]): EvaluatorRunSettings[] {
+  return selected.flatMap(ref => {
+    const card = catalog.find(item => sameEvaluator(item, ref));
+    const saved = overrides.find(item => sameEvaluator(item, ref));
+    const attempts = card && supportsAttempts(card);
+    const timeoutSeconds = attempts ? saved?.timeoutSeconds : undefined;
+    const maxRetries = attempts ? saved?.maxRetries : undefined;
+    const matching = saved?.matching;
+    return timeoutSeconds === undefined && maxRetries === undefined && !matching ? [] :
+      [{ ...ref, timeoutSeconds, maxRetries, matching }];
+  });
+}
+
+function AttemptFields({ value, onChange }: { value?: AttemptSettings; onChange: (change: AttemptSettings) => void }) {
+  const { t } = useI18n();
+  return <div className="grid gap-2 sm:grid-cols-2">
+    {(['timeoutSeconds', 'maxRetries'] as const).map(key => <label key={key} className="grid gap-1 text-xs">
+      {t(settingsCopy + key)}
+      <Input type="number" min={key === 'timeoutSeconds' ? 30 : 0} max={key === 'timeoutSeconds' ? 3600 : 3}
+        step={1} placeholder={t(settingsCopy + 'default')} value={value?.[key] ?? ''}
+        onChange={event => onChange({ [key]: event.target.value === '' ? undefined : Number(event.target.value) })} />
+    </label>)}
+  </div>;
+}
+
+export function ExperimentEvaluatorSettings({ selected, evaluators, value, onChange, uniform, onUniform }: {
+  uniform?: AttemptSettings;
+  onUniform: (uniform?: AttemptSettings) => void;
+  selected: readonly EvaluatorRef[];
+  evaluators: readonly EvaluatorDescriptor[];
+  value: readonly EvaluatorRunSettings[];
+  onChange: (settings: EvaluatorRunSettings[]) => void;
+}) {
+  const { t } = useI18n();
+  const labels = evaluatorLabels(t);
+  const cards = selected.flatMap(reference => evaluators.filter(item => sameEvaluator(item, reference)));
+  if (!cards.length) return null;
+  return <details className="rounded-lg border border-border p-3">
+    <summary className="cursor-pointer text-sm font-semibold">{t(settingsCopy + 'title')}</summary>
+    <p className="mt-2 text-xs text-foreground-muted">{t(settingsCopy + 'description')}</p>
+    {cards.some(supportsAttempts) && <fieldset className="mt-3 space-y-2 text-sm">
+      <label className="mr-4"><input type="radio" name="attempt-policy" checked={!uniform}
+        onChange={() => onUniform(undefined)} /> {t(settingsCopy + 'system')}</label>
+      <label><input type="radio" name="attempt-policy" checked={Boolean(uniform)}
+        onChange={() => onUniform({ timeoutSeconds: 600, maxRetries: 2 })} /> {t(settingsCopy + 'uniform')}</label>
+      {uniform && <AttemptFields value={uniform} onChange={change => onUniform({ ...uniform, ...change })} />}
+    </fieldset>}
+    {cards.map(card => {
+      const settings = value.find(item => sameEvaluator(item, card));
+      const update = (change: Partial<EvaluatorRunSettings>) => onChange([
+        ...value.filter(item => !sameEvaluator(item, card)), { key: card.key, version: card.version, ...settings, ...change },
+      ]);
+      const matching = settings?.matching ?? {};
+      const match = (key: string, option: boolean | string | number) => update({ matching: { ...matching, [key]: option } });
+      const similarity = card.key === 'preset-similarity-text';
+      const entity = card.key === 'preset-text-entity-f1';
+      const settingName = card.name ?? labels[card.key]?.name ?? card.key;
+      return <fieldset key={card.key + '@' + card.version} className="mt-3 space-y-2 rounded-md border border-border p-2.5">
+        <legend className="px-1 text-xs font-semibold">{settingName}</legend>
+        {supportsAttempts(card) ? <AttemptFields value={{
+          timeoutSeconds: settings?.timeoutSeconds ?? uniform?.timeoutSeconds,
+          maxRetries: settings?.maxRetries ?? uniform?.maxRetries,
+        }} onChange={update} /> : <p className="text-xs text-foreground-muted">{t(settingsCopy + 'codeOnly')}</p>}
+        {textMatchers.has(card.key) && <div className="flex flex-wrap items-center gap-3 text-xs">
+          {!similarity && ['caseSensitive', 'whitespaceNormalization', 'widthNormalization', ...(!entity ? ['punctuationInsensitive'] : [])].map(key =>
+            <label key={key} className="flex items-center gap-1.5"><input type="checkbox"
+              checked={Boolean(matching[key] ?? (key === 'caseSensitive'))} onChange={event => match(key, event.target.checked)} />
+              {t(settingsCopy + key)}
+            </label>)}
+          {!similarity && <label>{t(settingsCopy + (entity ? 'matchMode' : 'multiCandidateScoring'))}
+            <select className="ml-1 rounded border border-border bg-background p-1"
+              value={String(entity ? matching.matchMode ?? 'exact' : matching.multiCandidateScoring ?? 'any')}
+              onChange={event => match(entity ? 'matchMode' : 'multiCandidateScoring', event.target.value)}>
+              {(entity ? ['exact', 'fuzzy', 'substring'] : ['any', 'fraction']).map(mode =>
+                <option key={mode} value={mode}>{t(settingsCopy + mode)}</option>)}
+            </select>
+          </label>}
+          {(similarity || matching.matchMode === 'fuzzy') && <label className="flex items-center gap-1">
+            {t(settingsCopy + (similarity ? 'threshold' : 'fuzzyThreshold'))}
+            <Input type="number" min={0} max={100} step={1} className="w-20"
+              value={Number(similarity ? matching.threshold ?? 80 : matching.fuzzyThreshold ?? 1)}
+              onChange={event => match(similarity ? 'threshold' : 'fuzzyThreshold', Number(event.target.value))} />
+          </label>}
+        </div>}
+        {settings && <Button type="button" variant="outline" size="sm"
+          onClick={() => onChange(value.filter(item => !sameEvaluator(item, card)))}>{t(settingsCopy + (uniform && supportsAttempts(card) ? 'resetUniform' : 'reset'))}</Button>}
+      </fieldset>;
+    })}
+  </details>;
+}
 
 function evaluatorSource(key: string): Exclude<Source, 'all'> {
   return key.startsWith('custom:') || key.startsWith('custom-') ? 'custom' : 'preset';
@@ -43,13 +140,14 @@ function issueText(t: Translate, issue: ExperimentEvaluatorIssue) {
   return t('evaluation.experimentParity.gate.' + issue.code, { missing: issue.missing ?? 0, total: issue.total ?? 0 });
 }
 
-export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, onChange }: {
+export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, reliabilityLocked, onChange }: {
   evaluators: readonly EvaluatorDescriptor[];
   selected: readonly EvaluatorRef[];
   summary: readonly [string, string][];
   context?: ExperimentEvaluatorContext;
   official?: EvaluatorDescriptor & { name: string; description?: string };
   names?: ReadonlyMap<string, string>;
+  reliabilityLocked?: boolean;
   onChange: (refs: EvaluatorRef[]) => void;
 }) {
   const { t } = useI18n();
@@ -58,9 +156,11 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
   const [page, setPage] = useState(1);
   const labels = evaluatorLabels(t);
   const isOfficial = (reference: EvaluatorRef) => Boolean(official && sameEvaluator(reference, official));
-  const sourceOf = (reference: EvaluatorRef) => isOfficial(reference) ? 'benchmark' : names?.has(reference.key) ? 'custom' : evaluatorSource(reference.key);
+  const descriptorOf = (reference: EvaluatorRef) => evaluators.find(item => sameEvaluator(item, reference));
+  const sourceOf = (reference: EvaluatorRef) => isOfficial(reference) ? 'benchmark'
+    : descriptorOf(reference)?.source ?? (names?.has(reference.key) ? 'custom' : evaluatorSource(reference.key));
   const nameOf = (reference: EvaluatorRef) => evaluationPublicText(official && isOfficial(reference)
-    ? official.name : names?.get(reference.key) ?? labels[reference.key]?.name ?? reference.key);
+    ? official.name : names?.get(reference.key) ?? descriptorOf(reference)?.name ?? labels[reference.key]?.name ?? reference.key);
   const search = query.trim().toLocaleLowerCase();
   const unavailable = selected.filter(reference => !evaluators.some(item => sameEvaluator(item, reference)));
   const cards: { card: EvaluatorDescriptor; issue?: ExperimentEvaluatorIssue }[] = [
@@ -71,7 +171,7 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
   const filtered = cards.filter(({ card }) => {
     const copy = labels[card.key];
     return (source === 'all' || source === sourceOf(card)) &&
-      [card.key, nameOf(card), isOfficial(card) ? official?.description : copy?.description].some(text => text?.toLocaleLowerCase().includes(search));
+      [card.key, nameOf(card), isOfficial(card) ? official?.description : card.description ?? copy?.description].some(text => text?.toLocaleLowerCase().includes(search));
   });
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -85,7 +185,9 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
 
   return <section>
     <h2 className="mb-1 text-sm font-extrabold">{t('evaluation.experimentWizard.evaluators')}</h2>
-    <p className="mb-3 text-xs text-foreground-muted">{t('evaluation.experimentParity.evaluatorHelp')}</p>
+    <p className="mb-3 text-xs text-foreground-muted">
+      {t(reliabilityLocked ? 'evaluation.reliability.officialEvaluatorOnly' : 'evaluation.experimentParity.evaluatorHelp')}
+    </p>
     <dl className="mb-3.5 grid gap-px overflow-hidden rounded-[10px] border border-border bg-border"
       style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}>
       {summary.map(([label, value]) => <div key={label} className="bg-background-secondary px-3 py-2.5">
@@ -126,17 +228,19 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
     <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))' }}>
       {visible.map(({ card, issue }) => {
         const fixed = isOfficial(card);
-        const checked = fixed || selected.some(ref => sameEvaluator(ref, card));
+        const checked = fixed || (!reliabilityLocked && selected.some(ref => sameEvaluator(ref, card)));
         const name = nameOf(card);
         const metadata = card.version === '1.0.0' ? presetMetadata(card.key) : undefined;
         const trajectory = metadata ? metadata.target === 'trajectory' : card.required.includes('trajectory');
         const incompatible = context && conflictsWithSelectedCompletion(card.key, selected);
-        const reason = fixed ? t('evaluation.experimentParity.officialEvaluatorFixed') : issue ? issueText(t, issue)
+        const reason = fixed ? t('evaluation.experimentParity.officialEvaluatorFixed')
+          : reliabilityLocked ? t('evaluation.reliability.officialEvaluatorOnlyShort')
+          : issue ? issueText(t, issue)
           : incompatible ? issueText(t, { code: 'conflictingCompletion' })
-          : !checked && selected.length >= (context ? maximumExperimentEvaluators : 100)
-            ? issueText(t, { code: 'selectionLimit', total: context ? maximumExperimentEvaluators : 100 })
+          : !context && !checked && selected.length >= 100
+            ? issueText(t, { code: 'selectionLimit', total: 100 })
           : undefined;
-        const disabled = fixed || !checked && Boolean(reason);
+        const disabled = fixed || Boolean(reliabilityLocked) || !checked && Boolean(reason);
         const tags = [
           t('evaluation.experimentParity.source.' + sourceOf(card)),
           ...(metadata ? [t(metadata.type === 'llm' ? 'evaluation.evaluatorLibrary.judge' : 'evaluation.presetParity.code')] : []),
@@ -163,7 +267,7 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
             </span>
           </span>
           <span className="mt-[5px] line-clamp-2 min-h-[33px] text-[11px] leading-normal text-foreground-muted">
-            {fixed ? official?.description ?? reason : labels[card.key]?.description ?? name}
+            {fixed ? official?.description ?? reason : card.description || labels[card.key]?.description || name}
           </span>
           <span className="mt-2 flex flex-wrap gap-[5px]">
             {tags.map(tag => <span key={tag} className="rounded-md bg-background-secondary px-2 py-0.5 text-[10.5px] font-semibold text-foreground-secondary">{tag}</span>)}

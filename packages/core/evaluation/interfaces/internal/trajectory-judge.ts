@@ -3,6 +3,8 @@ import type { TrajectoryResult } from '../trajectory-evaluation-service';
 
 export interface TrajectoryJudgementInput {
   caseInput: string;
+  /** For paired jobs, distinguishes observed Trace input from the dataset fallback in older displays. */
+  caseInputFromTrace?: boolean;
   datasetInput?: string;
   output: string;
   expectedOutput?: string;
@@ -12,7 +14,7 @@ export interface TrajectoryJudgementInput {
   omittedSteps: number;
 }
 
-export type TrajectoryJudge = (context: WorkspaceContext, prompt: string, model?: string) => Promise<string>;
+export type TrajectoryJudge = (context: WorkspaceContext, prompt: string, model?: string, system?: string, onModel?: (model: string) => void) => Promise<string>;
 
 export type JudgeScores = Pick<TrajectoryResult, 'trajectoryScore' | 'resultEvaluationScore' | 'dimensionScores' |
   'reasonText' | 'deviationSteps' | 'rootCauseStep' | 'rawAnalysis'>;

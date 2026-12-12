@@ -8,7 +8,9 @@ import type { EvaluatorDescriptor, ExperimentResult } from '@/lib/api/evaluation
 import { createExperimentManagementApi, type ExperimentManagedResult } from '@/lib/api/experiment-management';
 import { isNativeWorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { automatedExperimentScore, effectiveExperimentScore } from '@/lib/experiment-score';
+import { evaluatorFailureMessage } from '@/lib/experiment-case-progress';
 import { evaluatorLabels } from './EvaluatorCatalog';
+import { scoringSummary } from '@/lib/evaluation-scoring-evidence';
 import { ExperimentComments } from './ExperimentManagement';
 import { ScoringEvidence } from './ScoringEvidence';
 import { useEvaluationMutation } from './useEvaluationMutation';
@@ -17,21 +19,24 @@ const api = createExperimentManagementApi();
 const action = 'rounded-md border border-border bg-background-secondary px-[11px] py-[3px] text-[11px] disabled:opacity-50';
 const field = 'rounded-md border border-input bg-card px-2 text-xs';
 
-export type CaseScore = ExperimentResult & Partial<Pick<ExperimentManagedResult, 'id' | 'humanBy' | 'humanAt' | 'humanReason'>>;
+export type CaseScore = ExperimentResult & Partial<Pick<ExperimentManagedResult, 'id' | 'humanBy' | 'humanAt' | 'humanReason' | 'provisional'>>;
 export type DiagnosableCaseScore = Extract<CaseScore, { status: 'scored' }> & { id: string };
 
 export function isDiagnosableCaseScore(result: CaseScore): result is DiagnosableCaseScore {
-  return result.status === 'scored' && Boolean(result.id);
+  return result.status === 'scored' && Boolean(result.id) && !result.provisional;
 }
 
 function TagChip({ text }: { text: string }) {
   return <span className="rounded-lg bg-background-secondary px-[7px] py-px text-[10.5px] text-foreground-muted">{text}</span>;
 }
 
-function VerdictChip({ score }: { score: number }) {
+function VerdictChip({ score, verdict }: { score?: number; verdict?: unknown }) {
   const { t } = useI18n();
-  const { label, tone } = score >= 80 ? { label: 'achieved', tone: 'bg-success-subtle text-success' } :
-    score >= 60 ? { label: 'partiallyAchieved', tone: 'bg-warning-subtle text-warning' } :
+  const outcome = verdict === 'pass' || verdict === 'warn' || verdict === 'fail' ? verdict :
+    score === undefined ? undefined : score >= 80 ? 'pass' : score >= 60 ? 'warn' : 'fail';
+  if (!outcome) return null;
+  const { label, tone } = outcome === 'pass' ? { label: 'achieved', tone: 'bg-success-subtle text-success' } :
+    outcome === 'warn' ? { label: 'partiallyAchieved', tone: 'bg-warning-subtle text-warning' } :
       { label: 'notAchieved', tone: 'bg-error-subtle text-error' };
   return <span className={`shrink-0 rounded-lg px-[9px] py-[2px] text-[11px] font-semibold ${tone}`}>
     {t('evaluation.caseStyle.' + label)}
@@ -140,12 +145,16 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
   const { key, version } = result.evaluator;
   const score = effectiveExperimentScore(result);
   const adjusted = typeof result.humanScore === 'number' && result.status === 'scored';
-  const rawSummary = result.evidence?.summary ?? result.evidence?.md;
-  const summary = typeof rawSummary === 'string' ? rawSummary.trim().split(/\n\s*\n/u, 1)[0]?.slice(0, 200) : undefined;
-  const label = evaluatorLabels(t)[key]?.name ?? key;
+  const summary = result.status === 'scored' ? scoringSummary(result.evidence) : undefined;
+  const reason = result.status === 'unscored' ? evaluatorFailureMessage(t, result.failureCode, result.reason) : undefined;
+  const reasonText = reason === 'EXPERIMENT_CUSTOM_DATASET_INPUT_MISMATCH' ? t('evaluation.experimentCaseDetail.datasetInputMismatch')
+    : reason === 'EXPERIMENT_CUSTOM_TOTAL_ABSENT' ? t('evaluation.experimentCaseDetail.noEvaluatorTotal') : reason;
+  const customName = typeof result.evidence?.evaluatorName === 'string' ? result.evidence.evaluatorName : undefined;
+  const custom = descriptor?.source === 'custom' || Boolean(customName) || key.startsWith('custom-');
+  const label = evaluatorLabels(t)[key]?.name ?? descriptor?.name ?? customName ?? key;
   const number = (value: number | undefined) => value?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—';
   const labelType = key.startsWith('preset-') ? t('evaluation.experimentParity.source.preset') :
-    key.startsWith('custom-') ? t('evaluation.experimentParity.source.custom') : undefined;
+    custom ? t('evaluation.experimentParity.source.custom') : undefined;
   return <li className={`min-w-0 overflow-hidden rounded-[9px] border px-[13px] py-[11px] ${diagnosis?.checked
     ? 'border-primary shadow-[inset_3px_0_0_var(--primary)]' : 'border-border'}`}>
     <div className="flex items-start gap-[7px]">
@@ -160,7 +169,7 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
       <TagChip text={t(trajectory ? 'evaluation.evaluatorLibrary.trajectory' : 'evaluation.evaluatorLibrary.result')} />
       {descriptor?.required.includes('reference') && <TagChip text={t('evaluation.evaluatorLibrary.reference')} />}
       <span className="flex-1" />
-      {score !== undefined && <VerdictChip score={score} />}
+      <VerdictChip score={score} verdict={adjusted ? undefined : result.evidence?.verdict} />
       {score !== undefined ? <>
         <span className={`text-xs font-bold ${adjusted ? 'text-warning' : 'text-primary'}`}>
           {t('evaluation.caseStyle.totalScore')}{' '}<strong className="text-[15px]">{number(score)}</strong>
@@ -168,20 +177,27 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
         {adjusted && result.status === 'scored' && <span className="text-[10.5px] text-foreground-muted">
           {t('evaluation.caseStyle.adjustedFrom', { score: number(automatedExperimentScore(result)) })}
         </span>}
-      </> : <span className="break-words text-[11px] text-foreground-muted">{t('evaluation.experimentCaseDiagnosis.unscored')}</span>}
+      </> : <span className="break-words text-[11px] text-foreground-muted">{t(result.status === 'unscored' && result.failureCode ? 'evaluation.ordinaryCaseProgress.state.failed' : 'evaluation.experimentCaseDiagnosis.unscored')}</span>}
       </button>
+      {result.evaluationTraceId && /^[a-f0-9]{32}$/.test(result.evaluationTraceId) &&
+        <Link href={'/trace/' + encodeURIComponent(result.evaluationTraceId)}
+          className="shrink-0 text-xs text-primary hover:underline">
+          {t('evaluation.experimentCaseDetail.viewEvaluationTrace')} ↗
+        </Link>}
     </div>
     {summary && result.status === 'scored' &&
       <p className="mt-1.5 break-words text-[12.5px] leading-[1.7]">{summary}</p>}
     {result.status === 'unscored' && <p className="mt-1.5 break-words text-xs text-foreground-secondary">
-      {t('evaluation.experimentCaseDetail.unscored', { reason: result.reason })}
+      {result.failureCode === 'SKILL_TRIGGER_ANNOTATION_REQUIRED' ? t('evaluation.experimentCaseDetail.triggerAnnotation')
+        : t('evaluation.experimentCaseDetail.unscored', { reason: reasonText ?? result.reason })}
     </p>}
     {expanded && <div className="mt-[9px]">
-      <ScoringEvidence evidence={result.evidence} traceId={result.traceId ?? traceId} collapsiblePoints />
+      <ScoringEvidence evaluatorId={result.evaluator.key} evidence={result.evidence} visibleSummary={result.status === 'scored' ? summary : result.reason}
+        traceId={result.traceId ?? traceId} collapsiblePoints />
       <Link href={'/metrics/evaluators/' + encodeURIComponent(key) + '?' + new URLSearchParams({
-        version, ...(key.startsWith('custom-') && { custom: '1' }),
+        version, ...(custom && { custom: '1' }),
       })} className="mt-2 inline-block text-[11px] text-primary hover:underline">{label} · {version}</Link>
-      {result.id && <>
+      {result.id && !result.provisional && <>
         <ScoreAdjuster projectId={projectId} id={id} resultId={result.id} result={result} onChanged={onChanged} allowRetry={allowRetry} />
         {!isNativeWorkbenchExperiment(id) && <div className="mt-[11px] border-t border-border pt-2.5">
           <ExperimentComments projectId={projectId} id={id} scope={{ resultId: result.id }}

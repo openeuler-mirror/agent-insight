@@ -4,14 +4,16 @@ import type { ObservationTraceDetail } from '../../observation/interfaces/trace-
 import type { DatasetGenerationRow } from '../interfaces/internal/dataset-generation-records';
 import type { DatasetGenerationProgress, GenerationWindow, TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../interfaces/dataset-generation-service';
 import type { DatasetDraft } from '../interfaces/dataset-service';
-import { hash, lexicalSteps, normalizeText, signatureSteps, taskType, type Candidate } from './dataset-sampling';
+import { hash, lexicalSteps, signatureSteps, taskType, type Candidate } from './dataset-sampling';
 import { PRODUCTION_POLICY, productionSampleSteps } from './dataset-sampling/production';
+import { normalizeSourceUnits } from './dataset-sampling/trace-analysis';
+import type { Event, NormalizedUnit, Exclusion } from './dataset-sampling/normalizer';
 import { prepareDatasetWrite } from './datasets';
 import { requestError } from '../validation/evaluation-request-input';
 import type { DatasetGenerationOptions } from '../interfaces/internal/dataset-generation-options';
 
 const stages = ['queued', 'read', 'dedup', 'stratify', 'sample', 'convert', 'save', 'complete', 'failed'] as const;
-const maxScanned = 5_000;
+const maxScanned = 10_000;
 const maxSourceBytes = 8 * 1024 * 1024;
 const day = 86_400_000;
 const stageCount = 7;
@@ -20,9 +22,7 @@ type Stage = DatasetGenerationProgress['stage'];
 type Source = {
   traceId: string;
   revision: string;
-} & ({ input: string; output: string; cells: string[] } | {
-  exclusion: 'EXECUTION_NOT_SUCCESSFUL' | 'CONTEXT_UNCONFIRMED' | 'MISSING_TEXT' | 'TRUNCATED';
-});
+} & ({ units: NormalizedUnit[]; exclusions: Exclusion[] } | { input: string; output: string; cells: string[] } | { exclusion: string });
 
 const text = (...values: unknown[]) => values.find((item): item is string => typeof item === 'string' && !!item.trim());
 
@@ -36,34 +36,37 @@ function identify(trace: ObservationTraceDetail) {
   return { platform, name, agentKey: hash([platform, name]).slice(0, 32), root };
 }
 
-function source(trace: ObservationTraceDetail, root: NonNullable<ReturnType<typeof identify>>['root']): Source {
+function source(trace: ObservationTraceDetail, root: NonNullable<ReturnType<typeof identify>>['root'], platform: string): Source {
   const ref = { traceId: trace.traceId, revision: trace.revision };
-  if (trace.status !== 'success') return { ...ref, exclusion: 'EXECUTION_NOT_SUCCESSFUL' };
   const attrs = root.attributes;
-  if (trace.indexing || attrs.truncated === true || attrs['agent_insight.truncated'] === true) return { ...ref, exclusion: 'TRUNCATED' };
-  const members = trace.spans.filter(span => span.parentSpanId === root.spanId);
-  const users = members.filter(span => span.attributes.role === 'user');
-  if (users.length > 1) return { ...ref, exclusion: 'CONTEXT_UNCONFIRMED' };
-  const endings = members.filter(span => typeof span.attributes['agent_insight.framework.output'] === 'string');
-  const final = endings.reduce<(typeof endings)[number] | undefined>((latest, item) =>
-    !latest || BigInt(item.startTimeUnixNano) > BigInt(latest.startTimeUnixNano) ? item : latest, undefined);
-  const input = text(attrs.input, attrs.query, attrs['input.value'], users[0]?.attributes.content);
-  const output = text(attrs.output, attrs.finalResult, attrs['output.value'], final?.attributes['agent_insight.framework.output']);
-  if (!input || !output) return { ...ref, exclusion: 'MISSING_TEXT' };
-  if (input.length > 200_000 || output.length > 200_000 || input.includes('\0') || output.includes('\0')) {
-    return { ...ref, exclusion: 'TRUNCATED' };
-  }
-  const cells = [
-    ...new Set(trace.spans.flatMap(span => {
-      const values = span.attributes;
-      return [text(values['gen_ai.tool.name'], values.toolName), text(values['gen_ai.response.model'], values.model)].filter(
-        (value): value is string => value !== undefined);
-    })),
-  ].sort().slice(0, 32);
-  return { ...ref, input: normalizeText(input), output: normalizeText(output), cells };
+  const query = text(attrs.input, attrs.query, attrs['input.value']) ?? '';
+  const result = text(attrs.output, attrs.finalResult, attrs['output.value']) ?? '';
+  const timestamp = (nanos?: string) => nanos ? new Date(Number(BigInt(nanos) / 1_000_000n)).toISOString() : undefined;
+  const members = trace.spans.filter(span => span.spanId !== root.spanId).sort((a, b) =>
+    BigInt(a.startTimeUnixNano) < BigInt(b.startTimeUnixNano) ? -1 : BigInt(a.startTimeUnixNano) > BigInt(b.startTimeUnixNano) ? 1 :
+      Number(b.attributes.role === 'user') - Number(a.attributes.role === 'user'));
+  const events: Event[] = members.map(span => {
+    const a = span.attributes;
+    const tool = text(a['gen_ai.tool.name'], a.toolName);
+    const content = text(a.content, a['agent_insight.framework.output'], a['output.value']);
+    const role = text(a.role) ?? (a['agent_insight.framework.output'] ? 'assistant' : undefined);
+    return { role, content, timestamp: timestamp(span.startTimeUnixNano), completedAt: timestamp(span.endTimeUnixNano),
+      channel: text(a.channel), finishReason: text(a['gen_ai.response.finish_reason'], a.finishReason),
+      traceId: span.traceId, spanId: span.spanId, toolNames: tool ? [tool] : undefined,
+      failed: a['tool.status'] === 'error' || a.failed === true, retry: a.retry === true, delegated: a.delegated === true,
+      subagent: Boolean(a.subagentSessionId), nonText: a.content !== undefined && typeof a.content !== 'string',
+      truncated: a.truncated === true || Boolean(content && (content.length > 200_000 || content.includes('\0'))) };
+  });
+  if (!events.some(event => event.role === 'user') && query) events.unshift({ role: 'user', content: query });
+  if (!events.some(event => event.role === 'assistant') && result) events.push({ role: 'assistant', content: result });
+  if (trace.indexing || attrs.truncated === true || attrs['agent_insight.truncated'] === true ||
+      [query, result].some(value => value.length > 200_000 || value.includes('\0'))) return { ...ref, exclusion: 'TRUNCATED' };
+  return { ...ref, ...normalizeSourceUnits({ query, finalResult: result, completed: trace.status === 'success',
+    failed: trace.status !== 'success', events, isSubagent: Boolean(attrs.subagentSessionId),
+    platform }) };
 }
 
-export function createNativeDatasetGeneration({ datasets, listTraceDetails, records, reporter, leaseMs, now = Date.now }: DatasetGenerationOptions):
+export function createNativeDatasetGeneration({ datasets, listTraceDetails, records, reporter, leaseMs, maxDatasetBytes, now = Date.now }: DatasetGenerationOptions):
   TraceDatasetGenerationService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   async function* available(context: WorkspaceContext, window: GenerationWindow, renew?: () => Promise<void>) {
     let cursor = '';
@@ -78,7 +81,7 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
         throw requestError('DATASET_GENERATION_TRACE_LIMIT', 'invalid-content', '项目归档 Trace 超出当前生成扫描上限。');
       }
       for (const trace of page.items) {
-        if (trace.startedAt < from || trace.startedAt > to) continue;
+        if (trace.startedAt < from || trace.startedAt >= to) continue;
         const identity = identify(trace);
         if (identity) yield { trace, ...identity };
       }
@@ -114,32 +117,39 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
     await checkpoint('dedup');
     for (const [index, input] of inputs.entries()) {
       if (index % 20 === 0) await checkpoint('dedup');
-      if ('exclusion' in input) {
-        const count = exclusions.get(input.exclusion) ?? { code: input.exclusion, traceCount: 0, turnCount: 0 };
-        count.traceCount++;
-        count.turnCount++;
-        exclusions.set(input.exclusion, count);
-        continue;
+      // Old leases can contain a single pre-normalized pair or exclusion.
+      const snapshot = 'units' in input ? input : 'exclusion' in input
+        ? { units: [], exclusions: [{ code: input.exclusion, turnCount: 1 }] }
+        : { units: [{ input: input.input, reference_output: input.output, cells: input.cells, knownDimensions: input.cells.length }], exclusions: [] };
+      const reasons = new Set<string>();
+      for (const { code, turnCount } of snapshot.exclusions) {
+        const count = exclusions.get(code) ?? { code, traceCount: 0, turnCount: 0 };
+        if (!reasons.has(code)) count.traceCount++;
+        reasons.add(code);
+        count.turnCount += turnCount;
+        exclusions.set(code, count);
       }
-      retainedTraces++;
-      const key = hash([input.input, input.output]);
-      const path = { key: hash([input.traceId, input.revision]), cells: input.cells, knownDimensions: input.cells.length };
-      const prior = candidates.get(key);
-      if (prior) {
-        duplicates++;
-        prior.candidate.paths.push(path);
-        continue;
+      if (snapshot.units.length) retainedTraces++;
+      for (const [turn, unit] of snapshot.units.entries()) {
+        const key = hash([unit.input, unit.reference_output]);
+        const path = { key: hash([input.traceId, input.revision, turn]), cells: unit.cells, knownDimensions: unit.knownDimensions };
+        const prior = candidates.get(key);
+        if (prior) {
+          duplicates++;
+          prior.candidate.paths.push(path);
+          continue;
+        }
+        const inputKey = hash(unit.input);
+        let features = signatures.get(inputKey);
+        if (!features) {
+          features = { signature: await compute(signatureSteps(unit.input, PRODUCTION_POLICY.seed), 'dedup'),
+            lexical: await compute(lexicalSteps(unit.input), 'dedup') };
+          signatures.set(inputKey, features);
+        }
+        candidates.set(key, { candidate: { key, inputKey, task: taskType(unit.input), ...features, paths: [path] },
+          input: unit.input, output: unit.reference_output });
+        answers.set(key, unit.reference_output);
       }
-      const inputKey = hash(input.input);
-      let features = signatures.get(inputKey);
-      if (!features) {
-        features = { signature: await compute(signatureSteps(input.input, PRODUCTION_POLICY.seed), 'dedup'),
-          lexical: await compute(lexicalSteps(input.input), 'dedup') };
-        signatures.set(inputKey, features);
-      }
-      candidates.set(key, { candidate: { key, inputKey, task: taskType(input.input), ...features, paths: [path] },
-        input: input.input, output: input.output });
-      answers.set(key, input.output);
     }
     if (!candidates.size) throw requestError('DATA_GENERATION_NO_CASES', 'invalid-content', '所选 Trace 中没有可完整配对的问答。');
 
@@ -154,8 +164,8 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
         return { id: key, input: item.input, expectedOutput: item.output };
       }),
     };
-    const data = await prepareDatasetWrite(context, id, draft, config.requestId, {});
-    return { data, summary: { ...summary, retainedTraces, duplicateCount: duplicates, candidateCount: retainedTraces,
+    const data = await prepareDatasetWrite(context, id, draft, config.requestId, { maxDocumentBytes: maxDatasetBytes });
+    return { data, summary: { ...summary, retainedTraces, duplicateCount: duplicates, candidateCount: candidates.size + duplicates,
       sampledOutCount: candidates.size - selected.length, exclusions: [...exclusions.values()].sort((a, b) => a.code.localeCompare(b.code)) } };
   }
 
@@ -200,7 +210,7 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
     },
     releaseSummary: records.releaseSummary,
     cancel: (context, id) => records.remove(context, id, true),
-    delete: (context, id) => records.remove(context, id, false),
+    delete: (context, id, revision) => records.remove(context, id, false, revision),
     readDeletion: records.readDeletion,
     async workOnce(context) {
       const claimed = await records.claim(context, leaseMs);
@@ -222,7 +232,7 @@ export function createNativeDatasetGeneration({ datasets, listTraceDetails, reco
           let bytes = 0;
           for await (const { trace, root, platform, agentKey } of available(ownerContext, config, () => checkpoint('read'))) {
             if (platform !== config.platform || agentKey !== config.agentKey) continue;
-            const input = source(trace, root);
+            const input = source(trace, root, platform);
             bytes += Buffer.byteLength(JSON.stringify(input));
             if (bytes > maxSourceBytes) throw requestError('DATASET_GENERATION_SOURCE_LIMIT', 'payload-too-large', '待处理 Trace 过多，请缩小时间范围。');
             inputs.push(input);

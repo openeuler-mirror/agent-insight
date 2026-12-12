@@ -7,6 +7,7 @@ import { runWithHarborLease } from './harbor-work-lease';
 
 export interface HarborImport extends HarborImportSource {
   name?: string;
+  description?: string;
   autoImport?: boolean;
   hasSnapshot(manifest: BenchmarkManifest): Promise<boolean>;
   load(signal: AbortSignal): Promise<BenchmarkManifest>;
@@ -35,6 +36,7 @@ export function createHarborImportCatalog(records: HarborImportRecords, entries:
   }
 
   return {
+    description: (datasetId: string) => sources.get(datasetId.toLowerCase())?.description,
     async catalog(context: WorkspaceContext): Promise<HarborCatalogItem[]> {
       if (!ids.length) return [];
       const [rows, manifests] = await Promise.all([records.states(context, ids), records.published(context, ids)]);

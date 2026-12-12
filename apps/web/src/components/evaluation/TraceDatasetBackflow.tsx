@@ -217,7 +217,10 @@ export function TraceDatasetBackflow({ projectId, sources: requested, onClose, o
     else if (mode === 'new') enter(newFields(t));
     else if (selected) void perform('loading', async signal => {
       const version = await datasets.get(projectId, selected.id, selected.revision, signal);
-      if (!signal.aborted) enter(version.fields.map(field => ({ ...field, existing: true, source: suggestedSource(field.key) })));
+      const existing = version.fields.map(field => ({ ...field, existing: true, source: suggestedSource(field.key) }));
+      const defaults = newFields(t).filter(field => (field.source !== 'trace' || version.datasetKind === 'trajectory')
+        && !existing.some(item => item.source === field.source));
+      if (!signal.aborted) enter([...defaults, ...existing]);
     });
   }
 

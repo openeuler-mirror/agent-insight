@@ -98,7 +98,8 @@ def pin_stdio_command(server, runtime_bin):
     return True
 
 
-def run(instruction, trace_path):
+def run(instruction, trace_path, reliability_bridge=None):
+    """Use the regular Process CLI or the per-Trial Gateway for the native Rail."""
     workspace = str(Path.cwd())
     runtime_bin = Path(sys.executable).parent
     with TemporaryDirectory(prefix="jiuwen-harbor-") as data_dir, HTTPServer(("127.0.0.1", 0), TraceReceiver) as server:
@@ -175,8 +176,14 @@ def run(instruction, trace_path):
                 "mcp": sorted(selected_mcp),
                 "workspace": {"cwd": workspace, "project_dir": workspace, "trusted_dirs": [workspace]},
             }
-            result = subprocess.run([str(runtime_bin / "jiuwenswarm-process"), "--run-json", "-"], input=json.dumps(request),
-                                    text=True, stdout=subprocess.PIPE, env=env)
+            if reliability_bridge:
+                request["session_id"] = "harbor-" + uuid4().hex[:12]
+                command = [sys.executable, str(reliability_bridge / "gateway_run.py"),
+                           str(trace_path.with_name("jiuwen-gateway.log"))]
+            else:
+                command = [str(runtime_bin / "jiuwenswarm-process"), "--run-json", "-"]
+            result = subprocess.run(command, input=json.dumps(request), text=True,
+                                    stdout=subprocess.PIPE, env=env)
         finally:
             server.shutdown()
             receiver.join()
@@ -187,6 +194,10 @@ def run(instruction, trace_path):
                 save_trace(server.request_body, terminal["session_id"], trace_path)
             except (ValueError, OSError) as exc:
                 print(f"JiuwenSwarm Trace could not be saved: {exc}", file=sys.stderr)
+        if (reliability_bridge and not result.returncode and terminal.get("status") == "completed"
+                and terminal.get("request_id") == request_id and terminal.get("session_id") == request["session_id"]):
+            receipt = {"sessionId": terminal["session_id"], "outcome": "succeeded"}
+            trace_path.with_name("jiuwen-reliability-completion.json").write_text(json.dumps(receipt), encoding="utf-8")
         if result.returncode or terminal.get("status") != "completed":
             error = terminal.get("error") or {}
             code = str(error.get("code", "")) if isinstance(error, dict) else ""
@@ -206,4 +217,5 @@ def run(instruction, trace_path):
 
 
 if __name__ == "__main__":
-    sys.exit(run(json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])))
+    bridge = Path(sys.argv[3]) if len(sys.argv) == 4 else None
+    sys.exit(run(json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2]), bridge))

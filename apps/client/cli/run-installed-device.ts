@@ -20,6 +20,7 @@ async function run() {
   }
   for (const [key, value] of Object.entries({
     AGENT_INSIGHT_HOME: settings.insightHome,
+    AGENT_INSIGHT_BENCHMARK_RUNTIME: settings.benchmarkRuntime,
     XDG_CONFIG_HOME: settings.xdgConfigHome,
     XIAOO_CONFIG: settings.xiaooConfig,
     AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG: settings.jiuwenEnterpriseConfig,

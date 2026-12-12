@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
@@ -243,9 +243,7 @@ with tempfile.TemporaryDirectory() as tmp:
 test('legacy collaborations round-trip through owner-scoped native records and refuse conflicting replay', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'witty-collaboration-'));
   const db = join(directory, 'platform.sqlite3');
-  const sql = await readFile(new URL('../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/001-platform.sql',
-    import.meta.url), 'utf8');
-  const plan = [{ version: '001-platform.sql', checksum: 'test', sql }];
+  const plan = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
   await migrateSqlite(db, plan);
   const runner = createSqliteRunner(db, plan);
   t.after(async () => { await runner.close(); await rm(directory, { recursive: true, force: true }); });

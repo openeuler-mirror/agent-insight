@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { trajectoryContext } from '../../../../extensions/evaluation/evaluators/trajectory-judges/context';
 import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
 import type { EvaluationEvidenceReader, EvaluationValue } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 
@@ -93,6 +94,7 @@ test('skill trigger uses the expected annotation and observed successful skill c
   assert.equal(correctExclusion.score, 100);
   const unavailable = await instance.evaluate(context, evaluation, readerFor(root, user));
   assert.equal(unavailable.status, 'unscored');
+  assert.equal(unavailable.failureCode, 'SKILL_TRIGGER_ANNOTATION_REQUIRED');
 });
 
 test('conversation rules read pinned turns and validate textual, Skill, and tool evidence', async () => {
@@ -108,19 +110,36 @@ test('conversation rules read pinned turns and validate textual, Skill, and tool
 });
 
 test('trace quality sends genuine pinned interactions and applies the master trace-only dimensions', async () => {
+  const summary = { ...root, attributes: { ...root.attributes, sourceKind: 'import', query: 'Check the synthetic order status' } };
+  const assistant = { ...final, startTimeUnixNano: '1797045574835000000', endTimeUnixNano: undefined,
+    attributes: { ...final.attributes, content: 'Shipped', interaction: { content: 'Shipped' } } };
+  const timed = { ...assistant, endTimeUnixNano: '1797045574848000000' };
+  const onlyReply = trajectoryContext({ ...evaluation, source: 'ordinary_experiment', output: 'Shipped' }, [summary, assistant]);
+  assert.deepEqual(onlyReply.interactions.map(({ role, content }) => [role, content]), [['assistant', 'Shipped']]);
+  assert.equal(onlyReply.actualOutput, 'Shipped');
+  assert.deepEqual(trajectoryContext({ ...evaluation, source: 'ordinary_experiment' }, [summary, user, assistant]).interactions.map(turn => turn.role), ['user', 'assistant']);
   let calls = 0;
   const registry = createBuiltinEvaluatorRegistry({ async judge(scope, request) {
     assert.equal(scope, context);
-    assert.equal(request.samplingProfile, 'canonical-trajectory');
-    assert.match(request.user, /Order A shipped/);
-    assert.match(request.user, /order/);
+    assert.equal(request.samplingProfile, 'trajectory-quality');
+    const payload = JSON.parse(request.user.split('```json')[1].split('```')[0]);
+    assert.equal(payload.task.expected_output, '');
+    assert.equal(payload.task.evaluation_focus, '');
+    assert.equal(payload.skill_context, null);
+    assert.equal(payload.reference_trajectory, undefined);
+    assert.equal(payload.actual_final_response.content, 'Shipped');
+    assert.equal(payload.actual_flat_trace_steps[0].durationMs, calls === 0 ? 0 : 13);
+    assert.match(payload.actual_flat_trace_steps_text, calls === 0 ? /text=Shipped 0ms/ : /text=Shipped 13ms/);
     calls++;
     return JSON.stringify({ dimension_scores: { tool_choice: 0.9, redundancy: 0.5 }, reason_text: 'Reviewed observed actions' });
   } });
   const instruction = evaluator('preset-agent-trace-quality', registry);
-  const result = await instruction.evaluate(context, evaluation, readerFor(root, user, model, tool, final));
+  const input = { ...evaluation, source: 'ordinary_experiment' as const, reference: 'Shipped',
+    evaluationFocus: 'must stay out of the trace judge', referenceTrajectory: 'reference path' };
+  const result = await instruction.evaluate(context, input, readerFor(summary, assistant));
+  await instruction.evaluate(context, input, readerFor(summary, timed));
   assert.equal(result.score, 81.8);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
   assert.equal(result.evidence?.summary, 'Reviewed observed actions');
   assert.equal(result.evidence?.points && (result.evidence.points as unknown[]).length, 2);
 });
@@ -147,6 +166,7 @@ test('reliability diagnosis uses scoped RAS events and abstains when the judge c
       return [{ id: 'event', type: 'anomaly', anomalyKind: 'tool-timeout', summary: 'Timeout event', actionTypes: null, ts: '2026-12-01' }];
     },
     async judge(_scope, request) {
+      assert.equal(request.outputLimit, 'platform-default');
       assert.match(request.user, /Timeout event/);
       return JSON.stringify({ faultOccurred: { verdict: 'missing', reason: 'The marker was insufficient.', suggestion: 'Collect the outcome.' }, dimensions: [] });
     },
@@ -156,4 +176,79 @@ test('reliability diagnosis uses scoped RAS events and abstains when the judge c
   assert.equal(result.status, 'unscored');
   assert.match(result.reason, /未检测到故障发生/);
   assert.deepEqual((result.evidence?.json as { faultEventIds?: string[] }).faultEventIds, ['event']);
+});
+
+test('a verified frozen routing decision takes precedence over a Skill tool call', async () => {
+  const instance = evaluator('skill-trigger-analyzer');
+  const decision = { sessionId: 'task', actualModel: 'router', triggered: false, competingSkill: 'returns' };
+  const input = { ...evaluation, skillTrigger: { expected: true, skillName: 'order' } };
+  const score = (sessionId: string) => instance.evaluate(context, input, readerFor({
+    ...root, attributes: { ...root.attributes, triggerDecision: { ...decision, sessionId } },
+  }, user, model, tool, final));
+  assert.equal((await score('task')).score, 0);
+  assert.equal((await score('other-session')).status, 'unscored');
+});
+
+test('trace quality grades against the primary Skill and attaches separate advice to completeness', async () => {
+  const stages: string[] = [];
+  let suggestionAttempts = 0;
+  let scoringComplete = false;
+  const registry = createBuiltinEvaluatorRegistry({
+    async readSkill(_scope, name, version, withActions) {
+      assert.equal(name, 'order');
+      assert.equal(version, 2);
+      assert.ok(withActions);
+      return { name, version, content: 'Read the shipping record', actions: [
+        { id: 'check', content: 'Check record', controlFlowType: 'required', weight: 1 },
+      ] };
+    },
+    async judge(_scope, request) {
+      stages.push(request.sessionTitle!);
+      if (request.sessionTitle === 'skill-suggestion-advisor') {
+        assert.ok(scoringComplete);
+        assert.ok(request.evidenceFiles?.['trace.json']);
+        assert.match(request.evidenceFiles?.['skills.json'] ?? '', /Read the shipping record/);
+        if (++suggestionAttempts === 1) throw new Error('network timeout');
+        return JSON.stringify({ suggestions: [
+          { summary: 'Missing check', evidence: 'No record', improvementSuggestion: 'Read the shipping record before replying' },
+        ] });
+      }
+      assert.match(request.user, /skill_key_actions/);
+      assert.match(request.user, /Check record/);
+      return JSON.stringify({ overall: { score: 0.5 }, dimension_scores: { completeness: 0.5, tool_choice: 1, redundancy: 1 },
+        key_action_results: [{ action_id: 'check', action_content: 'Check record', coverage: 'partial', matched_trace_steps: [1] }],
+        conclusion: 'Partial coverage' });
+    },
+  });
+  const result = await evaluator('preset-agent-trace-quality', registry).evaluate(context,
+    { ...evaluation, scoringComplete: () => { scoringComplete = true; } },
+    readerFor({ ...root, attributes: { ...root.attributes, skill: 'order', skillVersion: 2 } }, user, model, tool, final));
+  assert.deepEqual(stages, ['trace-quality-evaluator', 'skill-suggestion-advisor', 'skill-suggestion-advisor']);
+  assert.equal(result.status, 'scored');
+  const points = result.evidence?.points as { label: string; score: number; suggestion?: string }[];
+  assert.equal(points.length, 3);
+  assert.equal(points[0].score, 50);
+  assert.match(points[0].suggestion!, /Missing check/);
+});
+
+test('stored content evaluator aliases resolve without duplicating catalogue entries', () => {
+  const registry = createBuiltinEvaluatorRegistry({ async judge() { throw new Error('unexpected invocation'); } });
+  for (const suffix of ['insensitivity', 'controversy', 'gender-discrimination']) {
+    const key = 'preset-' + suffix;
+    assert.equal(registry.list().some(row => row.key === key), false);
+    assert.ok(registry.get({ key, version }));
+    assert.equal(registry.get({ key, version: 'missing' }), undefined);
+  }
+});
+
+test('ordinary case scoring verifies its saved routing decision before using observed Skills', async () => {
+  const { readExperimentCaseInputs } = await import('../../../../packages/core/evaluation/application/experiment-case-context');
+  const score = (sessionId: string) => {
+    const item = { id: 'order', evaluationFocus: '', tags: [], trajectory: '', input: 'lookup', expectedOutput: 'yes', values: { should_trigger: true,
+      triggerDecision: { sessionId, actualModel: 'router', competingSkill: null, triggered: false } } };
+    return evaluator('skill-trigger-analyzer').evaluate(context,
+      { ...evaluation, ...readExperimentCaseInputs(item, 'order') }, readerFor(root, user, model, tool, final));
+  };
+  assert.equal((await score('task')).score, 0);
+  assert.equal((await score('wrong-task')).status, 'unscored');
 });

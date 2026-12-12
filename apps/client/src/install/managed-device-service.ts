@@ -1,9 +1,11 @@
-import { spawnSync } from 'node:child_process';
-import { lstat, mkdir } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { lstat, mkdir, open, readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { writeAtomicFile } from './device-client-files';
+import { readPrivateJson, writeAtomicFile } from './device-client-files';
 
 type Platform = 'linux' | 'macos';
 type Invocation = [node: string, worker: string, configuration: string];
@@ -52,6 +54,68 @@ async function systemdEnvironment() {
   if (socket?.isSocket() && socket.uid === uid) return { ...process.env, XDG_RUNTIME_DIR: runtime };
 }
 
+const backgroundInstanceVariable = 'AGENT_INSIGHT_DEVICE_BACKGROUND_INSTANCE';
+
+async function isBackgroundDevice(pid: number, instance: string) {
+  try {
+    const environment = await readFile('/proc/' + pid + '/environ', 'utf8');
+    return environment.split('\0').includes(backgroundInstanceVariable + '=' + instance);
+  } catch (error) {
+    if (['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) return false;
+    throw new DeviceServiceManagerError('Could not identify the previous background device process. Check local permissions.');
+  }
+}
+
+async function stopBackgroundDevice(state: string) {
+  const record = join(state, 'background.json');
+  const previous = await readPrivateJson(record).catch(error => {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }) as { pid?: unknown; instance?: unknown } | undefined;
+  if (!previous) return;
+  const { pid, instance } = previous;
+  // The instance marker protects unrelated processes when Linux reuses a PID.
+  if (typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 1 && typeof instance === 'string' &&
+      /^[0-9a-f-]{36}$/.test(instance) && await isBackgroundDevice(pid, instance)) {
+    try { process.kill(pid, 'SIGTERM'); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    }
+    const deadline = Date.now() + 10_000;
+    while (await isBackgroundDevice(pid, instance)) {
+      if (Date.now() >= deadline) throw new DeviceServiceManagerError('The previous background device process did not stop.');
+      await delay(100);
+    }
+  }
+  await rm(record, { force: true });
+}
+
+async function startBackgroundDevice(invocation: Invocation, state: string) {
+  const [node, worker, configuration] = invocation;
+  const instance = randomUUID();
+  const logPath = join(state, 'device.log');
+  const log = await open(logPath, 'a', 0o600);
+  try {
+    const environment: NodeJS.ProcessEnv = { ...process.env, [backgroundInstanceVariable]: instance };
+    delete environment.NOTIFY_SOCKET;
+    delete environment.WATCHDOG_PID;
+    delete environment.WATCHDOG_USEC;
+    const child = spawn(node, [worker, configuration], {
+      detached: true, cwd: state, env: environment, stdio: ['ignore', log.fd, log.fd],
+    });
+    try {
+      await once(child, 'spawn');
+      await writeAtomicFile(join(state, 'background.json'), JSON.stringify({ pid: child.pid, instance }) + '\n');
+    } catch {
+      child.kill();
+      throw new DeviceServiceManagerError('Could not start the background device process. Check ' + logPath + '.');
+    } finally {
+      child.unref();
+    }
+  } finally {
+    await log.close();
+  }
+}
+
 async function waitForLaunchAgentRemoval(service: string) {
   const deadline = performance.now() + 10_000;
   let remaining = deadline - performance.now();
@@ -71,6 +135,13 @@ export async function startManagedDeviceService(platform: Platform, scope: strin
     const directory = resolve(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user');
     const path = join(directory, name);
     const env = await systemdEnvironment();
+    const preflight = spawnSync('systemctl', ['--user', 'show-environment'], { env, stdio: 'ignore', timeout: 5000, killSignal: 'SIGKILL' });
+    await stopBackgroundDevice(state);
+    if (preflight.status !== 0) {
+      process.stdout.write('systemd user service manager unavailable. Starting the device as a background process.\n');
+      await startBackgroundDevice(invocation, state);
+      return;
+    }
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await writeAtomicFile(path, renderManagedDeviceService(platform, name, invocation, state));
     manager('systemctl', ['--user', 'daemon-reload'], { env });

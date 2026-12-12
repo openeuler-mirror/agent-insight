@@ -6,6 +6,7 @@ export interface BenchmarkColumn {
   label: string;
   type: 'text' | 'code' | 'number' | 'boolean';
   truncate?: number;
+  format?: 'percentage' | 'bytes' | 'duration-ms' | 'date-time' | 'number' | 'text';
 }
 
 export interface BenchmarkPresentation {
@@ -21,6 +22,8 @@ export interface BenchmarkDataset {
   displayName: string;
   status: string;
   supportsAdditionalEvaluators?: boolean;
+  uniformAgentTimeoutSeconds?: number;
+  mixedAgentTimeouts?: boolean;
   profileKey?: string;
   presentation?: BenchmarkPresentation;
 }
@@ -84,16 +87,138 @@ export interface BenchmarkCatalogItem {
   caseCount?: number;
 }
 
+export interface ReliabilityCatalog {
+  version: string;
+  classes: Array<{ key: string; label: string; defaults: string[] }>;
+  conditions: Array<{ name: string; class: string; hook: string; summary: string }>;
+  defaults: {
+    baselineRepeats: number;
+    perturbedRepeats: number;
+    perturbTools: string[];
+    maxInjections: number;
+  };
+}
+
+export interface ReliabilitySelection {
+  classes: string[];
+  conditions?: string[];
+}
+
+export interface FrozenReliabilityConfig {
+  catalogVersion: string;
+  classes: string[];
+  conditions: Record<string, string>;
+  baselineRepeats: number;
+  perturbedRepeats: number;
+  perturbTools: string[];
+  maxInjections: number;
+}
+
+export interface ReliabilityEvidence {
+  contract: string;
+  condition: string;
+  strict: boolean;
+  decided: number;
+  applied: number;
+  modelFeedbackConfirmed: number;
+  providerErrors: number;
+  failedChecks: { check: string; detail: string }[];
+  tools: string[] | null;
+  complete: boolean;
+  answerTimedOut?: boolean;
+  agentSeconds: number | null;
+}
+
+export type ReliabilityExclusionReason =
+  | 'pending'
+  | 'not_accepted'
+  | 'hook_failed'
+  | 'not_applied'
+  | 'feedback_unconfirmed';
+
+export interface ReliabilityMetricValue {
+  value: number | null;
+  observed: number;
+  required: number;
+  reason: string | null;
+}
+
+export interface ReliabilityMetricCalculation {
+  terms: ReadonlyArray<readonly [string, string]>;
+  formula: string;
+  detail: string;
+}
+
+export interface ReliabilityMetricSummary extends ReliabilityMetricValue {
+  name: string;
+  label: string;
+  title: string;
+  explain: string;
+  help: string;
+  calculation?: ReliabilityMetricCalculation;
+  aggregate: boolean;
+  group: string | null;
+}
+
+export interface ReliabilityDimensionSummary {
+  key: string;
+  label: string;
+  symbol: string | null;
+  explain: string;
+  help: string;
+  inReliability: boolean;
+  listed: boolean;
+  score: (ReliabilityMetricValue & { name: string }) | null;
+  metrics: ReliabilityMetricSummary[];
+}
+
+export interface ReliabilityConditionSummary {
+  name: string;
+  class: string | null;
+  slots: number;
+  accepted: number;
+  accuracy: number | null;
+  counted: number;
+  countedCorrect: number;
+  excluded: Record<ReliabilityExclusionReason, number>;
+  tasks: number;
+  comparableRuns?: {
+    baseline: { correct: number; total: number };
+    perturbed: { correct: number; total: number };
+  };
+  baseline: number | null;
+  perturbed: number | null;
+  ratio: number | null;
+  reason: string | null;
+}
+
+export interface ReliabilitySummary {
+  config: FrozenReliabilityConfig;
+  accuracy: {
+    overall: number | null;
+    byCondition: Record<string, number | null>;
+    runs?: Record<string, { correct: number; total: number }>;
+    baselineRuns?: { repeat: number; correct: number; total: number }[];
+  };
+  dimensions: ReliabilityDimensionSummary[];
+  reliability: { value: number | null; usedDimensions: string[]; partial: boolean };
+  conditions: ReliabilityConditionSummary[];
+  consistency: Record<string, ReliabilityMetricValue>;
+  robustness: Record<string, ReliabilityMetricValue>;
+  diagnostics: { pairwiseAgreement: ReliabilityMetricValue; allRepeatsCorrect: ReliabilityMetricValue };
+}
+
 export interface BenchmarkSelection {
   caseIds: string[];
   clientId: string;
   platform: string;
   agent: string;
   model: string;
-  timeoutSeconds: number;
+  timeoutSeconds?: number;
   concurrency: number;
   executionProfileDigest?: string;
   agentOptions?: BenchmarkAgentOptions;
+  reliability?: ReliabilitySelection;
 }
 
 export interface BenchmarkDatasetRevision {
@@ -115,7 +240,7 @@ export interface EnvironmentTask extends PreparationReference {
   durationHint?: 'first_install_minutes' | 'minutes';
 }
 
-export interface BenchmarkPlan extends BenchmarkSelection {
+export interface BenchmarkPlan extends Omit<BenchmarkSelection, 'reliability'> {
   agentLabel?: string;
   mode: 'benchmark';
   dataset: BenchmarkDatasetRevision;
@@ -123,6 +248,7 @@ export interface BenchmarkPlan extends BenchmarkSelection {
   evaluatorKey: string;
   environment?: PreparationReference;
   additionalEvaluators?: { key: string; version: string }[];
+  reliability?: ReliabilitySelection | FrozenReliabilityConfig;
 }
 
 export interface BenchmarkArtifact {
@@ -144,12 +270,15 @@ export type BenchmarkVerdict = 'pass' | 'warn' | 'fail' | 'unknown';
 
 export interface BenchmarkCaseResult {
   caseId: string;
+  datasetCaseId?: string;
   externalCaseId: string | null;
   instruction?: string;
   canRerun?: boolean;
+  canDelete?: boolean;
   canRetryEvaluation?: boolean;
   trialStarted?: boolean;
   scoringStartedAt?: number;
+  agentIssue?: 'tool_timeout' | 'interrupted';
   cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
   traceStatus?: 'missing_key' | 'missing_atif' | 'missing_trace' | 'conversion_failed' | 'upload_failed' | 'awaiting_jiuwen' | 'queued';
@@ -166,6 +295,12 @@ export interface BenchmarkCaseResult {
   evaluation: { evaluationId: string; status: string } | null;
   evidenceArtifacts: BenchmarkArtifact[];
   failure: { code: string; message: string | null } | null;
+  reliability?: {
+    condition: string;
+    class: string | null;
+    repeat: number;
+    evidence: ReliabilityEvidence | null;
+  } | null;
 }
 
 export interface BenchmarkReport {
@@ -181,6 +316,7 @@ export interface BenchmarkReport {
   };
   cases: BenchmarkCaseResult[];
   pagination: { page: number; pageSize: number; total: number };
+  reliability?: ReliabilitySummary | null;
 }
 
 export interface FaultMode {
@@ -203,6 +339,13 @@ export interface SkillBenchmarkResult {
   inventory: { routingCount: number; outcomeCount: number };
 }
 
+export function harborTimeoutOverride(input: string, uniformSeconds?: number): number | undefined {
+  if (input === '' || (uniformSeconds !== undefined && input === String(uniformSeconds))) return;
+  if (!/^\d+$/.test(input)) return NaN;
+  const seconds = Number(input);
+  return seconds === uniformSeconds ? undefined : seconds;
+}
+
 export function buildBenchmarkPlan(
   dataset: BenchmarkDatasetRevision,
   adapterKey: string,
@@ -217,7 +360,11 @@ export function buildBenchmarkPlan(
   if (!selection.clientId || !selection.platform || !selection.agent || !adapterKey || !evaluatorKey) {
     throw createUiError("web.errors.benchmark.benchmarkTarget", "WEB_BENCHMARK_TARGET");
   }
-  if (!Number.isInteger(selection.timeoutSeconds) || selection.timeoutSeconds < 30 || selection.timeoutSeconds > 3600 ||
+  const { timeoutSeconds } = selection;
+  const allowsTaskTimeout = adapterKey === 'harbor' && !selection.reliability;
+  const validTimeout = timeoutSeconds === undefined ? allowsTaskTimeout :
+    Number.isInteger(timeoutSeconds) && timeoutSeconds >= 30 && timeoutSeconds <= (allowsTaskTimeout ? 86_400 : 3600);
+  if (!validTimeout ||
       !Number.isInteger(selection.concurrency) || selection.concurrency < 1 || selection.concurrency > 1024) {
     throw createUiError("web.errors.benchmark.benchmarkExecutionLimits", "WEB_BENCHMARK_EXECUTION_LIMITS");
   }
@@ -284,7 +431,11 @@ export function createBenchmarkClient(transport: typeof fetch = fetch) {
         clientId: selection.clientId, platform: selection.platform, agent: selection.agent, model: selection.model,
         caseIds: selection.caseIds, mode: 'generate', timeoutSeconds: selection.timeoutSeconds, concurrency: selection.concurrency,
         ...(selection.agentOptions && { agentOptions: selection.agentOptions }),
+        ...(selection.reliability && { reliability: selection.reliability }),
       }, signal);
+    },
+    reliabilityCatalog(projectId: string, signal?: AbortSignal) {
+      return read<ReliabilityCatalog>(evaluation(projectId) + '/benchmark/reliability/catalog', signal);
     },
     prepareReuse(projectId: string, sourceExperimentId: string, requestId: string, signal?: AbortSignal) {
       return post<EnvironmentTask | { state: 'skipped' }>(preparations(projectId), { sourceExperimentId, requestId }, signal);
@@ -294,11 +445,14 @@ export function createBenchmarkClient(transport: typeof fetch = fetch) {
     },
     report(projectId: string, experimentId: string, filter: {
       page: number; pageSize: number; status?: BenchmarkCaseState; verdict?: BenchmarkVerdict; caseId?: string;
+      condition?: string; class?: string;
     }, signal?: AbortSignal) {
       const query = new URLSearchParams({ page: String(filter.page), pageSize: String(filter.pageSize) });
       if (filter.status) query.set('status', filter.status);
       if (filter.verdict) query.set('verdict', filter.verdict);
       if (filter.caseId) query.set('caseId', filter.caseId);
+      if (filter.condition) query.set('condition', filter.condition);
+      if (filter.class) query.set('class', filter.class);
       return read<BenchmarkReport>(evaluation(projectId) + '/benchmark/experiments/' + identifier(experimentId) + '?' + query, signal);
     },
     artifact(projectId: string, artifactId: string, evaluationId?: string, signal?: AbortSignal) {
@@ -319,7 +473,81 @@ export function createBenchmarkClient(transport: typeof fetch = fetch) {
   };
 }
 
-export function benchmarkColumnText(item: { id: string; input: string; externalCaseId?: string; values: Record<string, unknown> }, path: string) {
+function compactNumber(value: number, precision?: number): string {
+  return new Intl.NumberFormat('zh-CN', {
+    maximumFractionDigits: precision ?? 2,
+    minimumFractionDigits: precision,
+  }).format(value);
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value)) return String(value);
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let amount = Math.abs(value);
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit += 1;
+  }
+  const signed = value < 0 ? -amount : amount;
+  return `${compactNumber(signed, unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+function formatDuration(value: number): string {
+  if (!Number.isFinite(value)) return String(value);
+  return Math.abs(value) >= 1000
+    ? `${compactNumber(value / 1000, 2)} s`
+    : `${compactNumber(value, 0)} ms`;
+}
+
+export function benchmarkPresentationText(
+  value: unknown,
+  options: {
+    format?: BenchmarkColumn['format'] | 'ratio';
+    precision?: number;
+    unit?: string;
+    trueLabel?: string;
+    falseLabel?: string;
+    total?: number;
+  } = {},
+): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'boolean') return String(value);
+  if (options.format === 'ratio' && options.total !== undefined) {
+    return `${String(value)} / ${options.total}`;
+  }
+  if (typeof value === 'number') {
+    let text: string;
+    switch (options.format) {
+      case 'percentage':
+        text = `${compactNumber(value, options.precision)}%`;
+        break;
+      case 'bytes':
+        text = formatBytes(value);
+        break;
+      case 'duration-ms':
+        text = formatDuration(value);
+        break;
+      default:
+        text = compactNumber(value, options.precision);
+    }
+    return options.unit ? `${text}${options.unit}` : text;
+  }
+  if (options.format === 'date-time') {
+    const timestamp = new Date(String(value));
+    if (!Number.isNaN(timestamp.getTime())) {
+      return timestamp.toLocaleString('zh-CN', { hour12: false });
+    }
+  }
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+export function benchmarkColumnText(item: { id: string; input: string; externalCaseId?: string; values: Record<string, unknown> }, path: string, format?: BenchmarkColumn['format']) {
   const exposed = { id: item.id, input: item.input, externalCaseId: item.externalCaseId, values: item.values };
   let value: unknown = exposed;
   for (const part of path.split('.')) {
@@ -327,5 +555,5 @@ export function benchmarkColumnText(item: { id: string; input: string; externalC
     value = (value as Record<string, unknown>)[part];
   }
   if (value == null) return '';
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return format ? benchmarkPresentationText(value, { format }) : typeof value === 'object' ? JSON.stringify(value) : String(value);
 }

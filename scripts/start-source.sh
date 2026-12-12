@@ -22,6 +22,16 @@ path_at_deployment() {
   case "$1" in /*) printf '%s' "$1";; *) printf '%s/%s' "$deployment" "$1";; esac
 }
 
+benchmark_datasets=$(read_env EVALUATION_HARBOR_IMPORTS)
+default_benchmark_datasets="$deployment/config/benchmark-datasets.yaml"
+if [[ -z "$benchmark_datasets" && ( -e "$default_benchmark_datasets" || -L "$default_benchmark_datasets" ) ]] &&
+   [[ -n "$(read_env EVALUATION_HARBOR_STORE)" && -n "$(read_env EVALUATION_BENCHMARK_SIGNING_KEY)" ]]; then
+  benchmark_datasets="$default_benchmark_datasets"
+fi
+if [[ -n "$benchmark_datasets" ]]; then
+  export EVALUATION_HARBOR_IMPORTS="$(path_at_deployment "$benchmark_datasets")"
+fi
+
 data_setting=$(read_env PLATFORM_DATA_DIRECTORY)
 log_setting=$(read_env PLATFORM_LOG_DIRECTORY)
 data=$(path_at_deployment "${data_setting:-data}")

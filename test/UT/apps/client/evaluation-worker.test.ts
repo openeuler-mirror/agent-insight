@@ -80,6 +80,39 @@ test('persists the command before acknowledgement and resumes upload without run
   await assert.rejects(readFile(dir + '/fixture/message-1.json'), { code: 'ENOENT' });
 });
 
+test('executes two opted-in ordinary commands concurrently on the same client', { timeout: 4000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'insight-parallel-device-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const commands = ['first', 'second'].map(id => {
+    const payload = { ...input, caseId: id, parallelCases: true as const };
+    const bytes = Buffer.from(JSON.stringify(payload));
+    return { ...command, messageId: id, input: payload, payload: { ...command.payload,
+      digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex'), sizeBytes: bytes.length } };
+  });
+  const bothStarted = Promise.withResolvers<void>();
+  const active = new Set<string>();
+  const uploaded: string[] = [];
+  const errors: unknown[] = [];
+  const worker = createWorker(await openDeviceCommandSpool(dir, 'fixture'), {
+    async receive() { return commands.shift()!; },
+    async ack() { return 'received'; },
+    async upload(result) { uploaded.push(result.messageId); },
+  }, async ({ messageId, attempt }) => {
+    active.add(messageId);
+    if (active.size === 2) bothStarted.resolve();
+    await bothStarted.promise;
+    active.delete(messageId);
+    return { messageId, attempt, outcome: 'processed', trace: { resourceSpans: [] } };
+  });
+  const signal = new AbortController().signal;
+  const report = (error: unknown) => { errors.push(error); return false; };
+  await worker.work(signal, 'standard', signal, report);
+  await worker.work(signal, 'standard', signal, report);
+  await worker.waitForIdle();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(uploaded.sort(), ['first', 'second']);
+});
+
 test('replays a stored result under a renewed attempt using identical Trace bytes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -166,11 +199,12 @@ test('runs the model pinned in an advanced device command', async () => {
   let selectedModel: string | undefined;
   const handle = createEvaluationHandler({
     async execute(args) {
+      assert.equal(args.timeoutMs, 3_600_000);
       selectedModel = args.model;
       return { text: 'done', trace: nativeTrace(1) };
     },
   }, { clientId: 'device-test' });
-  const result = await handle({ ...command, input: { ...input, model: 'local/selected' } });
+  const result = await handle({ ...command, input: { ...input, timeoutMs: 3_600_000, model: 'local/selected' } });
   assert.equal(result.outcome, 'processed');
   assert.equal(selectedModel, 'local/selected');
 });

@@ -142,11 +142,15 @@ test('local accounts and evaluation configuration persist across platform instan
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, OBS_TOKEN: operatorToken, OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '1000',
     OBS_ARTIFACT_DIRECTORY: artifactDirectory, PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ORIGIN: testOrigin,
-    PLATFORM_MODEL_ALLOWED_ORIGINS: modelOrigin, PLATFORM_LOCAL_ACCOUNT_ADMIN: settings.administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: settings.password,
+    PLATFORM_LOCAL_ACCOUNT_ADMIN: settings.administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: settings.password,
+    PLATFORM_INSTALL_DOWNLOAD_MOCK: '1',
   });
   execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'],
     { cwd: root, env, timeout: 30_000 });
-  const hosts = await Promise.all([launch(env, cleanups), launch(env, cleanups)]);
+  const hosts = await Promise.all([
+    launch(env, cleanups),
+    launch({ ...env, PLATFORM_USERNAME_INSTALL_ENABLED: 'false' }, cleanups),
+  ]);
   const { createPostgresWireRunner } = require('../../../packages/core/foundation/storage/adapters/transactional/postgresql/session.ts');
   const { createPostgresAccountSessions } = require('../../../packages/core/project-auth/adapters/credentials/postgres-account-sessions.ts');
   const runner = createPostgresWireRunner(url);
@@ -536,4 +540,33 @@ test('local accounts and evaluation configuration persist across platform instan
   const rows = await pool.query('SELECT encoded_digest FROM platform_local_sessions');
   assert.ok(rows.rowCount > 0);
   assert.ok(rows.rows.every(row => row.encoded_digest.length === 43 && row.encoded_digest !== token));
+
+  await t.test('username installation requires an explicit deployment opt-in', async () => {
+    const username = 'username-install-fixture';
+    const installer = '/v1/platform/installers/standard?platform=linux&frameworks=opencode';
+    const usernameInstaller = installer + '&username=' + encodeURIComponent(username);
+    const readAccount = () => pool.query(
+      'SELECT username FROM platform_local_accounts WHERE project_id = $1 AND username = $2',
+      [projectId, username],
+    );
+
+    for (const index of [0, 1]) {
+      const rejected = await fetch(hosts[index] + usernameInstaller);
+      assert.equal(rejected.status, 503);
+      assert.equal((await rejected.json()).code, 'INSTALL_ACCOUNT_UNAVAILABLE');
+      assert.equal((await readAccount()).rowCount, 0);
+
+      const signedIn = await request(index, installer, { method: 'POST', cookie: admin });
+      assert.equal(signedIn.status, 200);
+      assert.ok(signedIn.body.apiKey?.startsWith('aic1_'));
+      assert.ok(signedIn.body.deviceInstallKey?.startsWith('aii1_'));
+    }
+
+    const enabledHost = await launch({ ...env, PLATFORM_USERNAME_INSTALL_ENABLED: 'true' }, cleanups);
+    const installed = await fetch(enabledHost + usernameInstaller);
+    assert.equal(installed.status, 200);
+    assert.match(installed.headers.get('content-disposition'), /attachment/);
+    assert.ok((await installed.text()).includes('AGENT_INSIGHT_API_KEY:'));
+    assert.deepEqual((await readAccount()).rows, [{ username }]);
+  });
 });

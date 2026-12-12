@@ -76,6 +76,7 @@ export interface TraceRun {
   timestamp: string;
   platform?: string;
   agentName?: string;
+  agentLabel?: string;
   input?: string;
   output?: string;
   status: string;

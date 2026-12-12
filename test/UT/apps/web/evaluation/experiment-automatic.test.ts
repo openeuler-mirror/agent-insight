@@ -54,6 +54,15 @@ test('comparison group means weight scored evaluator results while verdicts comp
   ], [result('a1', 90), result('a1', 90, { key: 'other', version: '1' }), result('a2', 0), result('b1', 45)]);
   assert.deepEqual(report.scores, { a: 60, b: 45 });
   assert.deepEqual([...report.byCase], [['a1', 90], ['a2', 0], ['b1', 45]]);
+  assert.deepEqual(experiment.skillComparisonScores([
+    { caseA: 'a1', caseB: 'b1' },
+    { caseA: 'a2', caseB: 'b2' },
+    { caseA: 'a3', caseB: 'b3' },
+  ], [
+    result('a1', 90), result('a1', 90, { key: 'other', version: '1' }),
+    result('a2', 0), result('b1', 45), result('a3', 100), result('b3', 0),
+  ]), { caseCount: 3, executionCount: 6, comparableCaseCount: 2, scores: { a: 95, b: 22.5 } });
+
   assert.equal(experiment.comparisonPairVerdict(0, undefined), 'a');
   assert.equal(experiment.comparisonPairVerdict(0, 0), 'tie');
   assert.equal(experiment.comparisonPairVerdict(undefined, 0), 'b');

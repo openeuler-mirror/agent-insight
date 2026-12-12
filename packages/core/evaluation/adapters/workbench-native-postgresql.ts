@@ -45,8 +45,8 @@ const readExperiment = statement<'read', Key, Row>('read', 'workbench.get-experi
 const lockExperiment = statement<'lock', Key, Row>('lock', 'workbench.lock-experiment', oneExperiment, keyValues);
 const experimentList = statement<'read', Owner & { name: string; version: number }, Row>('read', 'workbench.list-experiments',
   'SELECT body_json FROM ' + experiments + ' WHERE ' + owned +
-  " AND body_json::json->'asset'->>'name'=$4 AND body_json::json->'asset'->>'version'=$5" +
-  " AND COALESCE(body_json::json->>'deleted','false')='false' ORDER BY created_at DESC,experiment_id DESC LIMIT 200",
+  " AND body_json::json->'asset'->>'name'=$4 AND CAST(body_json::json->'asset'->>'version' AS text)=$5" +
+  " AND COALESCE(CAST(body_json::json->>'deleted' AS text),'false') IN ('false','0') ORDER BY created_at DESC,experiment_id DESC LIMIT 200",
   key => [...ownedValues(key), key.name, String(key.version)]);
 const insertExperiment = statement<'write', StoredExperiment, never>('write', 'workbench.create-experiment',
   'INSERT INTO ' + experiments + '(project_id,workspace_id,owner_id,experiment_id,body_json,due_at) VALUES($1,$2,$3,$4,$5,$6)',

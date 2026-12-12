@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createDeviceEvaluation } from '../../../../packages/core/evaluation/adapters/device-execution';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
-import { deviceEvaluationKind, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'request' };
 const deviceId = 'device-1';
@@ -31,7 +31,8 @@ const child = { ...root, spanId: childId, parentSpanId: rootId, name: 'invoke_ag
 const tool = { ...child, spanId: toolId, parentSpanId: childId, name: 'tool read' };
 const scope = (...spans: unknown[]) => ({ scopeSpans: [{ spans }] });
 
-function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true) {
+function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution) {
+  const commandVersion = skillExecution ? '3' : runtime ? '2' : '1';
   const stored = new Map<string, Buffer>();
   const archived: unknown[] = [];
   let delivery: Delivery = { messageId, state: 'received' };
@@ -45,7 +46,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true) {
     return { id, projectId: context.projectId, revision: '1', digest: 'sha256:' + id, sizeBytes: bytes.length };
   };
   const commandInput = { runId: input.runId, caseId: input.caseId, prompt: input.prompt, timeoutMs: input.timeoutMs,
-    traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }) };
+    traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }), ...(skillExecution && { skillExecution }) };
   const subject = createDeviceEvaluation({
     artifacts: {
       put: (_, body) => create(body),
@@ -60,7 +61,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true) {
       async enqueue(_, target, command) {
         assert.equal(target, deviceId);
         assert.equal(command.messageId, messageId);
-        assert.equal(command.version, runtime ? '2' : '1');
+        assert.equal(command.version, commandVersion);
         assert.deepEqual(JSON.parse(stored.get(command.payload.id)!.toString()), commandInput);
         return { id: messageId };
       },
@@ -70,7 +71,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true) {
         assert.equal(target, deviceId);
         assert.equal(commandId, messageId);
         const payload = await create((async function* () { yield Buffer.from(JSON.stringify(commandInput)); })());
-        return { messageId, attempt, correlationId: input.runId, type: deviceEvaluationKind, version: runtime ? '2' : '1', payload };
+        return { messageId, attempt, correlationId: input.runId, type: deviceEvaluationKind, version: commandVersion, payload };
       },
       async acknowledge() { return { messageId, state: 'received' }; },
       async complete(_, target, commandId, result) {
@@ -102,7 +103,8 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true) {
         return raw;
       },
     },
-    async validateTarget(_, runId, picked) {
+    async validateTarget(_, runId, picked, needsSkillSnapshot) {
+      assert.equal(needsSkillSnapshot, Boolean(skillExecution));
       assert.equal(runId, input.runId);
       assert.deepEqual(picked, { ...selection, ...runtime });
       return targetAvailable;
@@ -127,8 +129,12 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true) {
     completeNative: (nativeTrace: NativeEvaluationTrace) => subject.gateway.complete(device, deviceId, {
       messageId, attempt, outcome: 'processed', nativeTrace,
     }),
+    fail: (code: string) => {
+      delivery = { messageId, state: 'failed', error: { code, message: 'internal device message', error_id: 'device-error',
+        request_id: 'device-request', retryable: false } };
+    },
     execute: () => subject.executor.executeCase(context, {
-      ...input, deviceSelection: { ...selection, ...runtime },
+      ...input, deviceSelection: { ...selection, ...runtime }, skillExecution,
     }),
     archived,
   };
@@ -163,12 +169,43 @@ test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its 
   assert.deepEqual(subject.archived, []);
 });
 
+test('preserves the Jiuwen capacity failure for an enterprise ordinary experiment', async () => {
+  const enterprise = fixture({ platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) });
+  enterprise.fail(jiuwenNoExecutionNodeCode);
+  await assert.rejects(enterprise.execute(), (error: ApplicationError) =>
+    error.definition.code === jiuwenNoExecutionNodeCode && error.message === '九问企业版暂无可用执行节点。');
+  const personal = fixture({ platform: 'openjiuwen', agent: 'jiuwenswarm' });
+  personal.fail(jiuwenNoExecutionNodeCode);
+  await assert.rejects(personal.execute(), (error: ApplicationError) =>
+    error.definition.code === 'EXPERIMENT_DEVICE_EXECUTION_FAILED');
+});
+
 test('dispatches the chosen OpenCode Agent and rejects replay when the pinned target is unavailable', async () => {
   const selected = { platform: 'opencode' as const, agent: 'build' };
   const ready = fixture(selected);
   await ready.complete({ resourceSpans: [scope(root)] });
   assert.equal((await ready.execute()).traceId, traceId);
   await assert.rejects(fixture(selected, false).execute(), /所选设备或 Agent 当前不可用于实验执行/);
+  const skill = { name: 'order-status', version: 2, files: { 'SKILL.md': 'Skill content', 'scripts/status.sh': 'echo Shipped' } };
+  const comparison = fixture(selected, true, { skill });
+  const loaded = { ...tool, name: 'skill', parentSpanId: rootId, attributes: [
+    ...attributes({ 'tool.status': 'completed', 'skill.name': skill.name,
+      'agent_insight.skill.content_sha256': createHash('sha256').update(skill.files['SKILL.md']).digest('hex') }),
+    { key: 'skill.version', value: { intValue: '2' } },
+  ] };
+  await assert.rejects(comparison.complete({ resourceSpans: [scope(root)] }), /设备提交的 Trace/);
+  const wrong = { ...loaded, attributes: loaded.attributes.map(field => field.key === 'skill.version'
+    ? { ...field, value: { intValue: '3' } } : field) };
+  await assert.rejects(comparison.complete({ resourceSpans: [scope(root, wrong)] }), /设备提交的 Trace/);
+  assert.deepEqual(comparison.archived, []);
+  await comparison.complete({ resourceSpans: [scope(root, loaded)] });
+  assert.equal((await comparison.execute()).traceId, traceId);
+
+  const control = fixture(selected, true, { skill: null });
+  await assert.rejects(control.complete({ resourceSpans: [scope(root, loaded)] }), /设备提交的 Trace/);
+  await control.complete({ resourceSpans: [scope(root)] });
+  assert.equal((await control.execute()).text, 'agent final answer');
+
 });
 
 test('rejects unrelated, disconnected, or malformed spans before archiving any bytes', async () => {

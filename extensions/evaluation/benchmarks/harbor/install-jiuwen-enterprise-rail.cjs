@@ -32,7 +32,7 @@ async function main(account, agent, source, matches) {
       persist_session: false, create_token: randomUUID() })
     if (!session_id) throw Error('Gateway did not return a session')
     const name = 'insight_harbor_rail'
-    const expected = 'InsightHarborPreflightRail'
+    const expected = 'InsightHarborWorkspaceRail'
     const ext = (method, params = {}) => rpc('extensions.' + method, { session_id, ...params })
     const inspect = async () => (await ext('list')).extensions.find(item => item.name === name)
     const toggle = async enabled => {
@@ -43,7 +43,7 @@ async function main(account, agent, source, matches) {
       }
     }
     let current = await inspect()
-    if (current && !['InsightHarborRail', expected].includes(current.class_name))
+    if (current && !['InsightHarborRail', 'InsightHarborPreflightRail', expected].includes(current.class_name))
       throw Error('Another Rail already owns ' + name)
     if (matches === 'check') {
       if (!current?.enabled || current.class_name !== expected) process.exitCode = 3

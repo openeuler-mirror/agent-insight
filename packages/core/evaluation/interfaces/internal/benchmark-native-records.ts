@@ -9,6 +9,7 @@ import type {
   BenchmarkArtifact, BenchmarkCaseResult, BenchmarkEnvironment, BenchmarkExperiment, BenchmarkManifest,
   BenchmarkNormalizedResult,
 } from '../benchmark-service';
+import type { ReliabilityEvidence } from '../harbor-benchmark';
 
 export interface NativeBenchmarkExperiment {
   experiment: BenchmarkExperiment;
@@ -33,6 +34,7 @@ export interface HarborJob {
   runIds: string[];
   timeoutSeconds: number;
   deferredTrace?: true;
+  reliability?: true;
   selection?: { agent: string; model: string; platform?: string };
   taskMaxExtractedBytes?: number;
   progress?: { startedAt: number; completedTrials: number };
@@ -45,6 +47,9 @@ export interface HarborJob {
 
 export interface NativeBenchmarkCase {
   result: BenchmarkCaseResult;
+  datasetCaseId?: string;
+  reliability?: { condition: string; perturbTools: string[]; maxInjections: number; repeat: number; catalogVersion: string };
+  reliabilityEvidence?: ReliabilityEvidence;
   executionArtifacts: SavedBenchmarkArtifact[];
   evaluationArtifacts: SavedBenchmarkArtifact[];
   executionReceipt?: { hash: string; status: 'submitted' | 'execution_failed' | 'submission_invalid'; evaluationRunId?: string };
@@ -117,6 +122,7 @@ export interface NativeBenchmarkRecords {
   changeHarborPreparation?<T>(context: WorkspaceContext, id: string, change: (record: NativePreparationRecord, at: number) => T): Promise<T>;
   lookup(projectId: string, kind: 'execution' | 'evaluation', resourceId: string, requestId?: string): Promise<BenchmarkCaseLocator | undefined>;
   recordPoll(context: WorkspaceContext, clientId: string, harbor?: boolean, preparation?: boolean): Promise<void>;
+  removeDevice(context: WorkspaceContext, clientId: string): Promise<void>;
   refreshDevices(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
   activeDevices(context: WorkspaceContext, harbor?: boolean, preparation?: boolean): Promise<Set<string>>;
   readySocketClients(context: WorkspaceContext, clientIds: readonly string[], at: number, harbor?: boolean, parallel?: boolean): Promise<readonly string[]>;

@@ -17,6 +17,7 @@ import { ApplicationError } from '../../../common/errors/runtime';
 interface OpenCodeOptions {
   readonly binary: string;
   readonly configPath: string;
+  readonly maximumTimeoutMs?: number;
   readonly model: string;
   readonly systemPrompt?: string;
   readonly logger?: Logger;
@@ -29,7 +30,7 @@ const maximumConfigBytes = 128 * 1024;
 const maximumPromptBytes = 24 * 1024;
 const maximumProcessBytes = 1024 * 1024;
 const defaultTimeoutMs = 120_000;
-const maximumTimeoutMs = 300_000;
+
 const denyAll = [{ action: '*', resource: '*', effect: 'deny' }];
 const denyExternalExtensions = ['mcp.use', 'skill.use', 'plugin.use'].map(action => ({ action, resource: '*', effect: 'deny' }));
 const maximumWorkspaceBytes = 512 * 1024;
@@ -290,6 +291,7 @@ function assistantResult(output: Buffer, tools = false) {
 }
 
 export interface OpenCodeWorkspaceInput {
+  timeoutMs?: number;
   prompt: string;
   files: Readonly<Record<string, string>>;
   writable: readonly string[];
@@ -298,7 +300,7 @@ export interface OpenCodeWorkspaceInput {
 
 function workspacePaths(input: OpenCodeWorkspaceInput) {
   const paths = [...new Set([...Object.keys(input.files), ...input.writable])];
-  if (!input.writable.length || paths.some(path => !/^[A-Za-z0-9_. /-]+$/.test(path) ||
+  if (!paths.length || paths.some(path => !/^[A-Za-z0-9_. /-]+$/.test(path) ||
     path.split('/').some(part => part === '.' || part === '..' || !part || part.startsWith('.'))) ||
     paths.some(path => paths.some(other => other.startsWith(path + '/'))) ||
     Object.values(input.files).reduce((size, file) => size + Buffer.byteLength(file), 0) > maximumWorkspaceBytes) {
@@ -312,6 +314,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
 } {
   const config = isolatedConfig(options);
   const modelBinding = 'opencode-config:' + createHash('sha256').update(JSON.stringify({model:options.model,providers:config.providers})).digest('hex');
+  const maximumTimeoutMs = options.maximumTimeoutMs ?? 300_000;
   async function execute(context: CallContext, input: AgentRuntimeInput, workspace?: OpenCodeWorkspaceInput, bridge = options.toolBridge) {
     const timeout = input.timeoutMs ?? defaultTimeoutMs;
     if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
@@ -462,7 +465,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
       return { text, sessionId, artifacts: [] };
     },
     runWorkspace(context, workspace) {
-      return execute(context, { agentKey: 'opencode', prompt: workspace.prompt }, workspace);
+      return execute(context, { agentKey: 'opencode', prompt: workspace.prompt, timeoutMs: workspace.timeoutMs }, workspace);
     },
   };
 }

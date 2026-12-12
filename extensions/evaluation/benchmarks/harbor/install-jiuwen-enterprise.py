@@ -65,7 +65,7 @@ for marker in home.glob('workspace_*/agent/workspace/extensions/insight_harbor_r
 def matches(folder):
     registry = json.loads((folder.parent / 'extensions_config.json').read_text())
     entry = registry.get(folder.name, {})
-    if entry.get('enabled') is not True or entry.get('class_name') != 'InsightHarborPreflightRail':
+    if entry.get('enabled') is not True or entry.get('class_name') != 'InsightHarborWorkspaceRail':
         return False
     return all((folder / name).is_file() and hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest
                for name, digest in json.loads(hashes).items())
@@ -232,7 +232,7 @@ def install(args, deploy, admin):
     receipt = runtime / ".bridge-digest"
     digest = (hashes["bridge.py"] + hashes["__init__.py"]).encode()
     lazy = getattr(args, "prepare_selected", False)
-    reuse = lazy and receipt.exists()
+    reuse = lazy and receipt.exists() and receipt.read_bytes() == digest
     if reuse:
         run("systemctl", "start", UNIT)
     else:
@@ -275,7 +275,7 @@ def install(args, deploy, admin):
 
         matches = worker_matches(Path(candidate.name))
         json_config(rail_path, desired)
-        if lazy:
+        if lazy and matches:
             run(*rail_command(account, agent, POD_HOME / SHARED_RAIL, "ensure"))
         else:
             with tempfile.TemporaryDirectory(prefix="insight-import-", dir=volume) as tmp:

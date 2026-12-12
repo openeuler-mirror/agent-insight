@@ -12,7 +12,7 @@ import type { EvaluatorRef } from '../interfaces/evaluation-service';
 import type {
   ClaimedExperimentRetry, ExperimentRetryBase, ExperimentRetryOutcome, ExperimentRetryRecords, ExperimentRetrySelection, ExperimentRetryState, ExperimentRetryTarget,
 } from '../interfaces/experiment-retry-service';
-import type { CaseResult, ExperimentState, FrozenExperimentPlan } from '../interfaces/experiment-service';
+import type { CaseResult, OrdinaryCaseExecution, ExperimentState, FrozenExperimentPlan } from '../interfaces/experiment-service';
 
 interface Project { projectId: string; workspaceId: string }
 interface Scope extends Project { ownerId: string }
@@ -21,6 +21,7 @@ interface Operation extends Scope { key: string }
 interface Lease extends Project { retryId: string; token: string }
 interface BaseRow { state: ExperimentState; plan_json: string; results_json: string | null }
 interface RetryRow {
+  created_at: string | Date;
   retry_id: string;
   experiment_id: string;
   owner_id: string;
@@ -31,8 +32,9 @@ interface RetryRow {
   runtime_key: string | null;
   state: ExperimentRetryState['state'];
   error_json: string | null;
+  case_progress_json: string | null;
 }
-type Enqueue = Experiment & Operation & ExperimentRetrySelection & { target: ExperimentRetryTarget; retryId: string };
+type Enqueue = Experiment & Operation & ExperimentRetrySelection & { target: ExperimentRetryTarget; retryId: string; createdAt: Date };
 
 const project = (context: WorkspaceContext) => ({ projectId: context.projectId, workspaceId: context.workspaceId });
 const owned = (context: WorkspaceContext) => ({ ...project(context), ownerId: context.principalId });
@@ -54,14 +56,39 @@ const replay = statement<'read', Operation, RetryRow>('read', 'evaluation.retry-
   'SELECT * FROM evaluation_experiment_retries WHERE ' + ownership + ' AND operation_key=$4', operationArgs);
 const findActive = statement<'read', Experiment, { retry_id: string }>('read', 'evaluation.retry-active',
   'SELECT retry_id FROM evaluation_experiment_retries WHERE ' + byExperiment + ' AND ' + active, experimentArgs);
-const latest = statement<'read', Experiment, Pick<RetryRow, 'retry_id' | 'case_id' | 'state' | 'error_json'>>(
-  'read', 'evaluation.retry-latest-per-case',
-  'SELECT DISTINCT ON (case_id) retry_id,case_id,state,error_json FROM evaluation_experiment_retries WHERE ' + byExperiment
-    + ' ORDER BY case_id, created_at DESC, retry_id DESC', experimentArgs);
+// Each retry supersedes only the evaluator slots selected for that case. A later
+// retry of a different evaluator must not make an earlier failed retry's score current.
+const retryHistory = statement<'read', Scope & { ids: string[] }, Pick<RetryRow,
+  'created_at' | 'experiment_id' | 'retry_id' | 'case_id' | 'evaluators_json' | 'state' | 'error_json' | 'case_progress_json'>>(
+  'read', 'evaluation.retry-result-visibility',
+  `SELECT created_at,experiment_id,retry_id,case_id,evaluators_json,state,error_json,case_progress_json
+    FROM evaluation_experiment_retries WHERE ${ownership} AND experiment_id=ANY($4::varchar[])
+    ORDER BY created_at DESC,retry_id DESC`, q => [...ownerArgs(q), q.ids]);
+
+export async function readRetryViews(db: ReadSession, scope: Scope, ids: string[]) {
+  const views = new Map<string, { latestCreatedAt: number; cases: Map<string, ExperimentRetryState>; published: Map<string, boolean> }>();
+  if (!ids.length) return views;
+  for (const row of await db.query(retryHistory, { ...scope, ids })) {
+    const view = views.get(row.experiment_id) ?? { latestCreatedAt: new Date(row.created_at).getTime(), cases: new Map<string, ExperimentRetryState>(), published: new Map<string, boolean>() };
+    views.set(row.experiment_id, view);
+    const refs = JSON.parse(row.evaluators_json) as EvaluatorRef[];
+    if (!view.cases.has(row.case_id)) view.cases.set(row.case_id, {
+      id: row.retry_id, state: row.state, evaluators: refs,
+      ...(row.case_progress_json && { progress: JSON.parse(row.case_progress_json) as OrdinaryCaseExecution }),
+      ...(row.error_json && { error: JSON.parse(row.error_json) as ApiError }),
+    });
+    for (const evaluator of refs) {
+      const key = resultKey({ caseId: row.case_id, evaluator });
+      if (!view.published.has(key)) view.published.set(key, row.state === 'completed');
+    }
+  }
+  return views;
+}
+
 const insert = statement<'write', Enqueue, never>('write', 'evaluation.retry-create',
   `INSERT INTO evaluation_experiment_retries(project_id,workspace_id,owner_id,experiment_id,retry_id,operation_key,
-    target_kind,target_id,case_id,evaluators_json,runtime_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-  q => [...experimentArgs(q), q.retryId, q.key, q.target.kind, q.target.id, q.caseId, JSON.stringify(q.refs), q.runtimeKey ?? null]);
+    target_kind,target_id,case_id,evaluators_json,runtime_key,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+  q => [...experimentArgs(q), q.retryId, q.key, q.target.kind, q.target.id, q.caseId, JSON.stringify(q.refs), q.runtimeKey ?? null, q.createdAt]);
 const claim = statement<'write', Project & { token: string; keys: readonly string[]; leaseMs: number }, RetryRow>('write', 'evaluation.retry-claim',
   `WITH next AS (
       SELECT retry_id FROM evaluation_experiment_retries
@@ -76,21 +103,23 @@ const claim = statement<'write', Project & { token: string; keys: readonly strin
 const renew = statement<'write', Lease & { leaseMs: number }, never>('write', 'evaluation.retry-renew',
   `UPDATE evaluation_experiment_retries SET lease_until=clock_timestamp()+($5::integer*interval '1 millisecond') WHERE ${liveLease}`,
   q => [...leaseArgs(q), q.leaseMs]);
-const complete = statement<'write', Lease & { error?: ApiError }, never>('write', 'evaluation.retry-finish',
-  `UPDATE evaluation_experiment_retries SET state=$5,error_json=$6,lease_token=NULL,lease_until=NULL WHERE ${liveLease}`,
-  q => [...leaseArgs(q), q.error ? 'failed' : 'completed', q.error ? JSON.stringify(q.error) : null]);
-const mergeResults = statement<'write', Experiment & { results: readonly CaseResult[]; completed: boolean }, never>('write', 'evaluation.retry-merge-results',
+const saveProgress = statement<'write', Lease & { json: string }, never>('write', 'evaluation.retry-case-progress',
+  `UPDATE evaluation_experiment_retries SET case_progress_json=$5 WHERE ${liveLease}`, q => [...leaseArgs(q), q.json]);
+const complete = statement<'write', Lease & { error?: ApiError; progress?: OrdinaryCaseExecution }, never>('write', 'evaluation.retry-finish',
+  `UPDATE evaluation_experiment_retries SET state=$5,error_json=$6,case_progress_json=COALESCE($7,case_progress_json),lease_token=NULL,lease_until=NULL WHERE ${liveLease}`,
+  q => [...leaseArgs(q), q.error ? 'failed' : 'completed', q.error ? JSON.stringify(q.error) : null, q.progress ? JSON.stringify(q.progress) : null]);
+const mergeResults = statement<'write', Experiment & { results: readonly CaseResult[]; completedCases: number; completed: boolean }, never>('write', 'evaluation.retry-merge-results',
   `UPDATE evaluation_experiments SET results_json=$5,completed_cases=$6,state=CASE WHEN $7::boolean THEN 'completed' ELSE state END,
    error_id=CASE WHEN $7 THEN NULL ELSE error_id END,error_code=CASE WHEN $7 THEN NULL ELSE error_code END
    WHERE ${byExperiment} AND state IN ('completed','failed')`,
-  q => [...experimentArgs(q), JSON.stringify(q.results), new Set(q.results.map(result => result.caseId)).size, q.completed]);
+  q => [...experimentArgs(q), JSON.stringify(q.results), q.completedCases, q.completed]);
 const clearAdjustments = statement<'write', Experiment & { resultIds: readonly string[] }, never>('write', 'evaluation.retry-clear-adjustments',
   'DELETE FROM evaluation_experiment_score_adjustments WHERE ' + byExperiment + ' AND result_id=ANY($5::varchar[])',
   q => [...experimentArgs(q), q.resultIds]);
 const missing = () => experimentError('EXPERIMENT_NOT_FOUND', 'not-found', '未找到该实验。');
 const busy = () => experimentError('EXPERIMENT_RETRY_IN_PROGRESS', 'conflict', '该实验已有用例或评分正在重试。');
 const incompatible = () => experimentError('EXPERIMENT_OPERATION_CONFLICT', 'conflict', '该操作编号已用于其他实验重试请求。');
-const resultKey = (r: Pick<CaseResult, 'caseId' | 'evaluator'>) => JSON.stringify([r.caseId, r.evaluator.key, r.evaluator.version]);
+export const resultKey = (r: Pick<CaseResult, 'caseId' | 'evaluator'>) => JSON.stringify([r.caseId, r.evaluator.key, r.evaluator.version]);
 
 function unpack(row: BaseRow): ExperimentRetryBase {
   return { state: row.state, plan: JSON.parse(row.plan_json) as FrozenExperimentPlan,
@@ -111,7 +140,12 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       if (prior) return prior;
       if ((await db.query(findActive, query)).length) throw busy();
       const retryId = randomUUID();
-      await db.execute(insert, { ...query, ...select(unpack(base)), retryId });
+      const snapshot = unpack(base);
+      const view = (await readRetryViews(db, query, [query.experimentId])).get(query.experimentId);
+      const results = query.target.kind === 'case' && view
+        ? snapshot.results.filter(row => view.published.get(resultKey(row)) !== false) : snapshot.results;
+      const createdAt = new Date(Math.max(Date.now(), (view?.latestCreatedAt ?? 0) + 1));
+      await db.execute(insert, { ...query, ...select({ ...snapshot, results }), retryId, createdAt });
       await notifyWork(db, 'experiment-retry');
       return { id: retryId, state: 'queued' as const };
     });
@@ -121,11 +155,11 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       query: { experimentId: string; key: string; target: ExperimentRetryTarget; ownerId: string; projectId: string; workspaceId: string; },
     ) =>
       replayReceipt(db, query));
-  const recentOperation = storage.snapshot('recent', async (db, context, experimentId: string) => new Map(
-    (await db.query(latest, { ...owned(context), experimentId })).map(row => [row.case_id, {
-      id: row.retry_id, state: row.state, ...(row.error_json && { error: JSON.parse(row.error_json) as ApiError }),
-    }]),
-  ));
+  const recentOperation = storage.snapshot('recent', async (db, context, experimentId: string) =>
+    (await readRetryViews(db, owned(context), [experimentId])).get(experimentId)?.cases ?? new Map<string, ExperimentRetryState>());
+  const progressOperation = storage.transaction('case-progress', async (db, _context, q: Lease & { json: string }) => {
+    await db.execute(saveProgress, q);
+  });
   const claimOperation = storage.transaction('claim',
     async (
       db, context,
@@ -139,7 +173,10 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       if (!base) throw missing();
       return { id: row.retry_id, lease: token, ownerId: row.owner_id, experimentId: row.experiment_id, caseId: row.case_id,
         refs: JSON.parse(row.evaluators_json) as EvaluatorRef[], plan: JSON.parse(base.plan_json) as FrozenExperimentPlan,
-        ...(row.runtime_key && { runtimeKey: row.runtime_key }) };
+        ...(row.target_kind === 'result' && { previousResults: (JSON.parse(base.results_json ?? '[]') as CaseResult[])
+          .filter(result => result.caseId === row.case_id) }),
+        ...(row.runtime_key && { runtimeKey: row.runtime_key }),
+        ...(row.case_progress_json && { progress: JSON.parse(row.case_progress_json) as OrdinaryCaseExecution }) };
     });
   const renewOperation = storage.transaction('renew',
     async (
@@ -156,14 +193,18 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
     ) => {
       const [base] = await db.lockRows(lockBase, query, 'exclusive');
       if (!base) throw missing();
-      const saved = await db.execute(complete, { ...query, ...('error' in outcome && { error: outcome.error }) });
+      const saved = await db.execute(complete, { ...query, ...('error' in outcome ? { error: outcome.error } : { progress: outcome.progress }) });
       if (!saved.affectedRows || 'error' in outcome) return;
       const experiment = unpack(base);
       const all = new Map(experiment.results.map(result => [resultKey(result), result]));
       outcome.results.forEach(result => all.set(resultKey(result), result));
-      const completed = experiment.plan.cases.every(item => experiment.plan.evaluators.every(evaluator =>
-        all.has(resultKey({ caseId: item.id, evaluator }))));
-      const changed = await db.execute(mergeResults, { ...query, results: [...all.values()], completed });
+      const visibility = (await readRetryViews(db, query, [query.experimentId])).get(query.experimentId)?.published;
+      const completedCases = experiment.plan.cases.filter(item => experiment.plan.evaluators.every(evaluator => {
+        const key = resultKey({ caseId: item.id, evaluator });
+        return all.has(key) && visibility?.get(key) !== false;
+      })).length;
+      const changed = await db.execute(mergeResults, { ...query, results: [...all.values()], completedCases,
+        completed: completedCases === experiment.plan.cases.length });
       if (changed.affectedRows !== 1) throw new Error('Experiment state changed during retry completion');
       await db.execute(clearAdjustments, { ...query, resultIds: outcome.results.map(row => managedExperimentResultId(retry.experimentId, row)) });
     });
@@ -195,6 +236,9 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
     async renew(context, retry, leaseMs) {
       const query = { ...project(context), retryId: retry.id, token: retry.lease, leaseMs };
       return renewOperation(context, query);
+    },
+    async recordCaseProgress(context, retry, progress) {
+      await progressOperation(context, { ...project(context), retryId: retry.id, token: retry.lease, json: JSON.stringify(progress) });
     },
     async finish(context, retry, outcome) {
       const query = { ...project(context), ownerId: retry.ownerId, experimentId: retry.experimentId, retryId: retry.id, token: retry.lease };

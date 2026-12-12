@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/execution/native-opencode-evaluation';
-import { nativeDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { conversationDeviceEvaluationVersion, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
@@ -15,9 +15,9 @@ import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkComma
 import { createHarborJobRunner } from '../src/capabilities/execution/harbor-job';
 import { harborJobScript } from '../src/capabilities/execution/harbor-assets';
 import { createHarborPreparation } from '../src/capabilities/execution/harbor-preparation';
-import { detectHarborRuntime } from '../src/capabilities/execution/harbor-runtime';
+import { detectHarborRuntime, type PrepareHarborRuntime } from '../src/capabilities/execution/harbor-runtime';
 import { detectDevicePlatforms, resolveOpenCodeAgent } from '../src/capabilities/execution/device-platforms';
-import { findExecutable } from '../src/capabilities/execution/environment-probe';
+import { findExecutable, probeCommand } from '../src/capabilities/execution/environment-probe';
 import { startDeviceControl } from '../src/bootstrap/device-control';
 import { createDeviceCommandWorker, openDeviceCommandSpool, pollDeviceCommands } from '../src/bootstrap/device-command-worker';
 import { DeviceRequestError } from '../src/communication/device-request';
@@ -89,10 +89,23 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   const legacyRuntime = resolve(process.env.AGENT_INSIGHT_HOME || resolve(homedir(), '.agent-insight'), 'client', 'benchmark-runtime');
   const script = process.env.DEVICE_HARBOR_JOB_SCRIPT ?? await harborJobScript(directory).catch(() => undefined);
   const inventory = process.env.DEVICE_CLIENT_PLATFORM_INVENTORY;
-  const [prepare, xiaoOBinary] = await Promise.all([
-    script && detectHarborRuntime(resolve(directory, 'benchmark-runtime'), legacyRuntime, process.env.DEVICE_HARBOR_PYTHON, script),
+  const detectHarbor = () => detectHarborRuntime(resolve(directory, 'benchmark-runtime'), legacyRuntime, process.env.DEVICE_HARBOR_PYTHON, script);
+  const [initialRuntime, xiaoOBinary] = await Promise.all([
+    script ? detectHarbor() : undefined,
     inventory ? undefined : xiaoOTraceExecutable(),
   ]);
+  let harborRuntime = initialRuntime;
+  let harborAvailable = Boolean(initialRuntime);
+  let preparing = 0;
+  const prepare: PrepareHarborRuntime = async (signal, validate) => {
+    if (!harborAvailable || !harborRuntime) throw new Error('DEVICE_HARBOR_PREPARATION_UNAVAILABLE');
+    preparing++;
+    try {
+      return await harborRuntime(signal, validate);
+    } finally {
+      preparing--;
+    }
+  };
   const xiaoO = xiaoOBinary ? createNativeXiaoOEvaluationRuntime(xiaoOBinary) : undefined;
   const jiuwen = createNativeJiuwenEvaluationRuntime(script);
   async function discoverPlatforms() {
@@ -106,6 +119,13 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     return discovered;
   }
   const platforms = await discoverPlatforms();
+  if (runtime && binary && platforms.some(item => item.id === 'opencode')) {
+    const version = await probeCommand(binary, ['--version']);
+    if (/^(?:opencode\s+)?v?2\./i.test(version ?? '')) {
+      if (!inventory) handlers.push(createEvaluationCommandHandler(runtime, config, skillDeviceEvaluationVersion));
+      handlers.push(createEvaluationCommandHandler(runtime, config, conversationDeviceEvaluationVersion));
+    }
+  }
   if (runtime || xiaoO || script) handlers.push(createEvaluationCommandHandler({
     async execute(input, signal) {
       if (input.runtime?.platform === 'openjiuwen') return jiuwen.execute(input, signal);
@@ -117,27 +137,47 @@ async function openWorker(config: { url: string; token: string; projectId: strin
       throw new Error('DEVICE_EVALUATION_RUNTIME_UNAVAILABLE');
     },
   }, config, nativeDeviceEvaluationVersion));
-  const harbor = script && prepare ? await createHarborJobRunner({
+  const harbor = script ? await createHarborJobRunner({
     prepare, script, openCode: binary, captureKey: process.env.DEVICE_HARBOR_CAPTURE_KEY, cache: resolve(directory, 'harbor-cache'),
   }, config).catch(error => {
     process.stderr.write(errorCode(error) + '\n');
     return undefined;
   }) : undefined;
   const benchmarkSpool = benchmark || harbor ? await openBenchmarkSpool(directory, benchmarkSpoolScope(config)) : undefined;
-  const capabilities = handlers.map(handler => handler.capability);
-  if (benchmark || harbor) capabilities.push({ ...benchmarkExecutionCapability, ...(harbor && { inventory: { harborJob: true, harborPreparation: true } }) });
+  const ordinaryCapabilities = handlers.map(handler => handler.capability);
+  function commandCapabilities(harborAvailable: boolean) {
+    if (harborAvailable) return [...ordinaryCapabilities,
+      { ...benchmarkExecutionCapability, inventory: { harborJob: true, harborPreparation: true } }];
+    return benchmark ? [...ordinaryCapabilities, benchmarkExecutionCapability] : ordinaryCapabilities;
+  }
+  let publishedHarbor: boolean | undefined = Boolean(harbor && harborAvailable);
+  const capabilities = commandCapabilities(publishedHarbor);
   const readyPath = process.env.DEVICE_CLIENT_READY_FILE;
   const startId = process.env.DEVICE_CLIENT_START_ID;
   if (!!readyPath !== !!startId) throw new Error('DEVICE_CLIENT_READINESS_CONFIGURATION_INVALID');
   if (!capabilities.length && !process.env.DEVICE_RAS_CONFIG_DIRECTORY && !platforms.length) throw new Error('DEVICE_CLIENT_CAPABILITY_REQUIRED');
   const spool = await openDeviceCommandSpool(directory, scope);
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), config.token, config.projectId, capabilities);
-  const checkHarbor = script && prepare && harbor ? createHarborPreparation({ script, prepare, openCode: binary, openCodeModel: model }) : undefined;
+  const checkHarbor = script && harbor ? createHarborPreparation({ script, prepare, openCode: binary, openCodeModel: model }) : undefined;
   if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor, checkHarbor));
   const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : undefined;
   const startControl = async (signal: AbortSignal) => {
     control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,
-      configDirectory: process.env.DEVICE_RAS_CONFIG_DIRECTORY, platforms, discoverPlatforms, signal,
+      configDirectory: process.env.DEVICE_RAS_CONFIG_DIRECTORY, platforms, signal,
+      async discoverPlatforms(active) {
+        if (!harbor) return discoverPlatforms();
+        const [nextRuntime, discovered] = await Promise.all([detectHarbor(), discoverPlatforms()]);
+        active.throwIfAborted();
+        // Keep the same installer while a preparation is using it, so concurrent preparations share its work.
+        if (!preparing) harborRuntime = nextRuntime;
+        harborAvailable = Boolean(nextRuntime);
+        if (harborAvailable !== publishedHarbor) {
+          publishedHarbor = undefined;
+          await channel.updateCapabilities(commandCapabilities(harborAvailable), active);
+          publishedHarbor = harborAvailable;
+        }
+        return discovered;
+      },
       agentVersion: process.env.DEVICE_CLIENT_AGENT_VERSION,
       readiness: readyPath && startId ? { path: readyPath, startId } : undefined,
       onError: error => process.stderr.write(errorCode(error) + '\n') });
@@ -194,7 +234,7 @@ async function main() {
       }
     }
     if (worker && supportsHarbor) await pollDeviceCommands(channel, worker, signal, report);
-    else await poll(() => worker?.work(signal) ?? channel.waitForDisconnect(signal));
+    else await poll(() => worker?.work(signal, undefined, signal, report) ?? channel.waitForDisconnect(signal));
     if (fatal) throw fatal;
     if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
   } finally {

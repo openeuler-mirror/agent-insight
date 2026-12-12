@@ -45,7 +45,7 @@ test('Benchmark REST uses actual shared entry points, preserves the normal handl
   const benchmarkController = createBenchmarkController(benchmark, authorize);
   const experimentController = createExperimentController(experiments, authorize, createExperimentCatalog(experiments, benchmark), benchmark);
   const evaluationController = createEvaluationController(datasets, {
-    authorize, maxBodyBytes: 1024 * 1024, evaluators: createBuiltinEvaluatorRegistry(), benchmark,
+    authorize, maxDatasetBytes: 1024 * 1024, evaluators: createBuiltinEvaluatorRegistry(), benchmark,
   });
   const caseDiagnosisController = createCaseDiagnosisController(createCaseDiagnosisMock({
     diagnosis: createDiagnosisMock({ executionId: 'fixture', now: () => now }),

@@ -70,7 +70,7 @@ export function DatasetDefinitionDialog({ projectId, existing, imported, onClose
   }
 
   const columns = [
-    { name: 'input', required: true, description: t('evaluation.datasetWorkspace.input') },
+    { name: 'input', required: kind === 'reliability', description: t('evaluation.datasetWorkspace.input') },
     { name: 'reference_output', required: false, description: t('evaluation.datasetWorkspace.referenceOutput') },
     ...(kind === 'trajectory' ? [{ name: 'trajectory', required: false, description: t('evaluation.datasetWorkspace.referenceTrajectory') }] : []),
     ...(kind === 'reliability' ? [{ name: 'fault_injection_type', required: true, description: t('evaluation.datasetWorkspace.faultMode') }] : []),
@@ -127,7 +127,7 @@ export function DatasetDefinitionDialog({ projectId, existing, imported, onClose
                   <tbody>
                     {columns.map(field => <tr key={field.name} className="border-b border-border last:border-0">
                       <td className="px-3.5 py-2"><code>{field.name}</code></td>
-                      <td className="px-3.5 py-2">String</td>
+                      <td className="px-3.5 py-2">{t(field.name === 'trajectory' ? 'evaluation.datasetParity.fieldType.json' : 'evaluation.datasetParity.fieldType.text')}</td>
                       <td className="px-3.5 py-2">{t(field.required ? 'evaluation.datasetParity.yes' : 'evaluation.datasetParity.no')}</td>
                       <td className="px-3.5 py-2">{field.description}</td>
                     </tr>)}

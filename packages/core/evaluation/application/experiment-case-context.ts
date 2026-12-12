@@ -1,5 +1,16 @@
+import { createHash } from 'node:crypto';
 import type { DatasetCase, DatasetValue } from '../interfaces/dataset-service';
 import type { EvaluationCapability, EvaluationCaseContext } from '../interfaces/evaluation-service';
+import type { CaseResult } from '../interfaces/experiment-service';
+
+export function savedExecutionOutput(results: readonly CaseResult[]): string | undefined {
+  const saved = results.find(row => typeof row.actualOutput === 'string')?.actualOutput;
+  if (saved !== undefined) return saved;
+  const legacy = results.find(row => row.status === 'scored' && row.evaluator.key === 'preset-text-exact-match' &&
+    row.evaluator.version === '1.0.0' && row.evidence?.metric === 'Exact Match');
+  const output = legacy?.evidence?.rawOutput;
+  return typeof output === 'string' ? output : undefined;
+}
 
 function unpack(value: DatasetValue | undefined): DatasetValue | undefined {
   if (typeof value !== 'string') return value;
@@ -38,15 +49,32 @@ export function readExperimentCaseContext(values: Record<string, DatasetValue>):
   return { availableTools, ...(availableSkills && { availableSkills }) };
 }
 
-export function readExperimentCaseInputs(item?: DatasetCase, targetSkill?: string) {
+export function readExperimentCaseInputs(item?: DatasetCase, targetSkill?: string, reference?: string, datasetId?: string) {
   const values = item?.values;
   if (!values) return {};
   const caseContext = readExperimentCaseContext(values);
+  const rawPoints = unpack(item.rootCauses ?? values.root_causes ?? values.rootCauses);
+  const referencePoints = Array.isArray(rawPoints) ? rawPoints.flatMap(point =>
+    typeof point === 'string' ? [point] : point && typeof point === 'object' && 'content' in point &&
+    typeof point.content === 'string' ? [point.content] : []).filter(text => text.trim()) : [];
+  const meta = unpack(item.rootCauseMeta ?? values.rootCauseMeta ?? values.root_cause_meta);
+  const answer = reference ?? item.expectedOutput;
+  const cacheMatches = meta && typeof meta === 'object' && !Array.isArray(meta) &&
+    answer === item.expectedOutput && meta.expectedOutputHash ===
+      createHash('sha256').update(answer.trim()).digest('hex').slice(0, 16);
+  const cached = cacheMatches && meta.status === 'empty' ? []
+    : cacheMatches && meta.status === 'ready' && referencePoints.length ? referencePoints : undefined;
   return {
+    ...(datasetId && answer === item.expectedOutput && { referenceDatasetId: datasetId }),
+    ...(cached && { referencePoints: cached }),
+    ...(item?.evaluationFocus && { evaluationFocus: item.evaluationFocus }),
+    ...(item?.trajectory && { referenceTrajectory: item.trajectory }),
     ...(caseContext && { caseContext }),
     ...(Array.isArray(values.turns) && { conversation: values.turns }),
     ...(typeof values.should_trigger === 'boolean' && targetSkill && {
-      skillTrigger: { expected: values.should_trigger, skillName: targetSkill },
+      skillTrigger: { expected: values.should_trigger, skillName: targetSkill,
+        ...(values.triggerDecision !== undefined && { frozenDecision: values.triggerDecision }),
+        ...(typeof values.trigger_rationale === 'string' && { reason: values.trigger_rationale }) },
     }),
     ...(typeof values.fault_injection_type === 'string' && {
       faultInjectionType: values.fault_injection_type,

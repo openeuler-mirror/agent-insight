@@ -79,7 +79,7 @@ test('bound model generation survives a default switch and rejects changes to bo
  const {createStoredModelConfiguration}=await import('../../../packages/core/foundation/model-config/adapters/model-configuration-storage.ts');
  const {runner}=await setup(t,[{descriptor:desc('fixture'),async analyze(){throw new Error('unused');}}]);
  const requests=[];
- const models=createStoredModelConfiguration(runner,{canWritePrices:()=>false,encryptionKey:Buffer.alloc(32,7).toString('base64'),allowedOrigins:['https://model.test'],
+ const models=createStoredModelConfiguration(runner,{canWritePrices:()=>false,encryptionKey:Buffer.alloc(32,7).toString('base64'),
   async modelTransport(_url,init){requests.push({body:JSON.parse(init.body),headers:new Headers(init.headers)});return Response.json({choices:[{finish_reason:'stop',message:{content:'bound'}}]});}});
  const config={provider:'custom',model:'first-model',protocol:'openai-compatible',baseUrl:'https://model.test/v1',testTimeoutMs:10000,name:'First',apiKey:'first-test-secret',headers:{'x-test':'one'}};
  let settings=await models.updateSettings(context,{action:'saveModel',config});const first=settings.activeConfigId;

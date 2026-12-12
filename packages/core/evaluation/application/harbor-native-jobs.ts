@@ -36,10 +36,16 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     const plan = record.experiment.plan;
     const sources = new Map(record.manifest.cases.map(item => [item.id, item.evaluationPayload]));
     const agent = harborAdapterAgent(plan.platform, plan.agent);
-    const cases = rows.map(({ result }) => {
-      const snapshot = harborTaskSnapshot(sources.get(result.caseId) ?? null);
+    const cases = rows.map(row => {
+      const snapshot = harborTaskSnapshot(sources.get(row.datasetCaseId ?? row.result.caseId) ?? null);
       if (!snapshot) throw benchmarkError('HARBOR_SNAPSHOT_INVALID', 'invalid-content', 'The Harbor Task snapshot is invalid.');
-      return { ...snapshot, runId: result.execution.runId, agent, model: plan.model };
+      return {
+        ...snapshot,
+        runId: row.result.execution.runId,
+        agent,
+        model: plan.model,
+        ...(row.reliability && { reliability: row.reliability }),
+      };
     });
     const runIds = cases.map(item => item.runId);
     const { artifact, timeoutSeconds, taskMaxExtractedBytes: extractionLimit } = await harbor.bundle(context, cases, {
@@ -48,6 +54,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     for (const row of rows) row.harborAnchorId = runIds[0];
     rows[0].harborJob = { id, bundle: artifact, runIds, timeoutSeconds,
       deferredTrace: true,
+      ...(plan.reliability && { reliability: true as const }),
       selection: { agent: plan.agent, model: plan.model, platform: plan.platform },
       ...(extractionLimit !== undefined && { taskMaxExtractedBytes: extractionLimit }) };
     return rows;
@@ -63,7 +70,8 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       const input: HarborJobInput = { kind: 'harbor-job', jobId: job.id, runIds: job.runIds,
         bundle: { digest: job.bundle.digest, sizeBytes: job.bundle.sizeBytes }, timeoutSeconds: job.timeoutSeconds,
         callbackToken: token(context.projectId, locator.id), ...(job.selection && { selection: job.selection }),
-        ...(job.deferredTrace && { deferredTrace: true }) };
+        ...(job.deferredTrace && { deferredTrace: true }),
+        ...((job.reliability || record.experiment.plan.reliability) && { reliability: true }) };
       const bytes = Buffer.from(JSON.stringify(input));
       const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
       if (previous && previous.digest !== digest) throw staleBenchmarkAttempt();
@@ -250,7 +258,11 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       context.signal?.throwIfAborted();
       const result = await records.changeExperiment<CaseRemoval>(context, id, (record, rows, current) => {
         const { plan } = record.experiment;
-        if (plan.adapterKey !== 'harbor' || !record.manifest.cases.some(item => item.id === caseId)) throw missing();
+        if (plan.adapterKey !== 'harbor') throw missing();
+        if (plan.reliability) {
+          throw benchmarkError('HARBOR_RELIABILITY_CASE_DELETE_UNSUPPORTED', 'conflict', 'Reliability evaluation slots cannot be deleted individually.');
+        }
+        if (!record.manifest.cases.some(item => item.id === caseId)) throw missing();
         const result = { deleted: true as const, experimentDeleted: Boolean(record.deletedAt) };
         if (!plan.caseIds.includes(caseId)) return { value: result };
 

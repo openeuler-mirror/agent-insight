@@ -45,6 +45,6 @@ export interface DatasetGenerationRecords {
   fail(context: WorkspaceContext, lease: DatasetGenerationLease,
     error: NonNullable<DatasetGenerationProgress['error']>): Promise<void>;
   releaseSummary(context: WorkspaceContext, id: string): Promise<void>;
-  remove(context: WorkspaceContext, id: string, activeOnly: boolean): Promise<DatasetGenerationDeletion>;
+  remove(context: WorkspaceContext, id: string, activeOnly: boolean, revision?: string): Promise<DatasetGenerationDeletion>;
   readDeletion(context: WorkspaceContext, id: string): Promise<DatasetGenerationDeletion>;
 }

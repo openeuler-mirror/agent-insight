@@ -184,7 +184,7 @@ export function executionFactsSql(includeSubagents: boolean) {
         coalesce(${number('cost','gen_ai.usage.cost')}, ${sumKnown(modelSpans,`coalesce(${value('cost')},${value('gen_ai.usage.cost')})`)}) AS total_cost,
         if(is_log_timing, if(log_timing.4 OR log_timing.2>0,
           toFloat64(log_timing.3 + if(log_timing.2>0, log_timing.2-log_timing.1, 0)) / 1000000, NULL),
-          coalesce(${spanDuration('current_span')}, ${numeric('latency')},
+          coalesce(${numeric('agent_insight.active_duration_ms')}, ${spanDuration('current_span')}, ${numeric('latency')},
           if(NOT is_subagent AND NOT empty(completions),
             ${elapsed('current_span.3', 'completions[1].3')},NULL))) AS latency_ms,
         if(is_log_timing,log_timing_framework,

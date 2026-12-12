@@ -309,8 +309,8 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
     return value < 1000 ? value.toLocaleString(localeTag) : (value / 1000).toLocaleString(localeTag, { maximumFractionDigits: value < 10000 ? 1 : 0 }) + 'k';
   }
 
-  return <div className="flex flex-col gap-2.5">
-    <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-background-secondary px-3.5 py-2 text-xs">
+  return <div className="flex min-h-0 shrink-0 flex-col gap-2.5 lg:flex-1">
+    <div className="flex shrink-0 flex-wrap items-center gap-3 rounded-md border border-border bg-background-secondary px-3.5 py-2 text-xs">
       <StatChip label={t('traceDetail.count.agent')} value={counts.agent} />
       <Sep />
       {statKinds.filter(value => (value !== 'chain' && value !== 'ras') || counts[value] > 0).map(value => <StatChip key={value}
@@ -327,9 +327,9 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
     {initialSpanId && !index.byId.has(initialSpanId) && <p role="alert" className="rounded-md border border-error-border bg-error-subtle p-2 text-xs text-error">
       {t('observation.trace-timeline.step-not-found')}
     </p>}
-    <div className="grid min-h-[520px] gap-3 lg:h-[calc(100vh-200px)] lg:grid-cols-[minmax(400px,62%)_minmax(0,1fr)]">
+    <div className="grid min-h-[520px] gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(400px,62%)_minmax(0,1fr)] lg:grid-rows-1">
       <section aria-label={t('observation.trace-timeline.call-tree')} className="@container/span-tree flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-card-border bg-card">
-        <div className={cn('flex flex-wrap items-center gap-2 px-2.5 py-1.5', !(showFilters || criteria) && 'border-b border-border')}>
+        <div className={cn('flex shrink-0 flex-wrap items-center gap-2 px-2.5 py-1.5', !(showFilters || criteria) && 'border-b border-border')}>
           <Button size="sm" variant="ghost" className="h-7 shrink-0 gap-1 rounded-md border border-border px-2 text-xs" aria-pressed={allExpandable}
             title={t(allExpandable ? 'traceTree.collapseAllHint' : 'traceTree.expandAllHint')}
             onClick={() => { preservePosition(); setAllExpanded(!allExpandable); setBranchState({}); setLimit(pageSize); }}>
@@ -367,7 +367,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
           <Button size="sm" variant={showFilters || criteria ? 'default' : 'outline'} className="h-7 gap-1 px-2 text-xs" aria-expanded={showFilters || criteria}
             onClick={() => setShowFilters(value => !value)}><SlidersHorizontal className="size-3" aria-hidden />{t('traceTree.filters')}{criteria && ' ●'}</Button>
         </div>
-        {(showFilters || criteria) && <div className="flex flex-wrap items-center gap-2 border-b border-border bg-background-secondary px-2.5 py-1.5">
+        {(showFilters || criteria) && <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-background-secondary px-2.5 py-1.5">
           <FilterPill multiple label={t('traceTree.filterType')} value={kinds} options={[
             { value: 'all', label: t('traceTree.filterAll') },
             ...(['user', 'model', 'tool', 'task', 'chain', 'skill', 'span', 'ras'] as const)

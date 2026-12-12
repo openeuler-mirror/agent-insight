@@ -24,7 +24,7 @@ function addHarborAssets(prefix = '') {
     if (entry.name.startsWith('.') || entry.name === '__pycache__') continue;
     const name = prefix + entry.name;
     if (entry.isDirectory()) addHarborAssets(name + '/');
-    else if (entry.isFile() && /\.(?:py|cjs|Dockerfile|lock|json)$/.test(name)) {
+    else if (entry.isFile() && (/\.(?:py|cjs|Dockerfile|lock|json)$/.test(name) || name === 'reliability/opencode/index.ts')) {
       harborAssets[name] = readFileSync(join(harborDirectory, name), 'utf8');
     }
   }

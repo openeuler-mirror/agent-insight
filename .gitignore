@@ -51,6 +51,7 @@ yarn-error.log*
 .env.local
 .env
 /config/**/*.local.yaml
+/config/benchmark-datasets.yaml
 
 # custom model config (copy from custom-models.example.json)
 custom-models.json

@@ -1,6 +1,6 @@
 import { deepEqual, equal, match, notEqual, throws } from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseDatasetCases, readConversationPreview } from '../../../../../apps/web/src/lib/dataset-presentation';
+import { datasetCaseTrajectory, datasetDetailHref, parseGeneratedDatasetCases, parseDatasetCases, readConversationPreview } from '../../../../../apps/web/src/lib/dataset-presentation';
 import { readRequiredTools } from '../../../../../apps/web/src/lib/dataset-tool-expectations';
 import { readCatalogForm, serializeCatalogForm } from '../../../../../apps/web/src/lib/tool-catalog-form';
 
@@ -53,14 +53,21 @@ test('CSV imports keep output-only cases and accept legacy localized headers', (
 
 test('dataset imports normalize legacy JSON aliases and keep structured evaluator fields', () => {
   const result = parseDatasetCases(JSON.stringify([
-    { question: 'test', output: 'expected', agent_trace: [{ action: 'read' }], available_tools: ['read'] },
+    { question: 'test', output: 'expected', agent_trace: [{ action: 'read' }], available_tools: ['read'],
+      rootCauses: ['expected'], rootCauseMeta: { digest: 'cached' } },
     { output: 'missing input' },
   ]), 'cases.json');
-  equal(result.skipped, 1);
+  equal(result.skipped, 0);
+  equal(result.cases[1].expectedOutput, 'missing input');
   equal(result.cases[0].input, 'test');
   equal(result.cases[0].expectedOutput, 'expected');
   equal(result.cases[0].trajectory, '[{"action":"read"}]');
   deepEqual(result.cases[0].values, { available_tools: ['read'] });
+  deepEqual(result.cases[0].rootCauses, ['expected']);
+  deepEqual(result.cases[0].rootCauseMeta, { digest: 'cached' });
+  const archived = { ...result.cases[0], values: { trace: [{ action: 'legacy' }] } };
+  equal(datasetCaseTrajectory(archived), '[{"action":"read"}]');
+  equal(datasetCaseTrajectory({ ...archived, trajectory: '' }), '[{"action":"legacy"}]');
 });
 
 test('collects separately entered tool arguments with their original JSON types', () => {
@@ -95,4 +102,21 @@ test('updates named catalog parameters while preserving complex schema and wrapp
   }] });
   deepEqual(serializeCatalogForm(readCatalogForm([])), []);
   equal(serializeCatalogForm(readCatalogForm(undefined)), '');
+});
+
+test('generated datasets preserve whitespace and reject a whole import with extra or missing columns', () => {
+  const { cases } = parseGeneratedDatasetCases('reference_output,input\r\n"  cafe\u0301  ","a\r\nb"');
+  equal(cases[0].expectedOutput, '  café  ');
+  equal(cases[0].input, 'a\nb');
+  throws(() => parseGeneratedDatasetCases('[{"input":"x","reference_output":"y"},{"input":"z"}]'), /WEB_DATASET_GENERATED_COLUMNS/);
+  throws(() => parseGeneratedDatasetCases('input,reference_output,extra\nx,y,z'), /WEB_DATASET_GENERATED_COLUMNS/);
+});
+
+
+test('dataset previews keep the selected version and the experiment origin on detail links', () => {
+  equal(datasetDetailHref('orders/a'), '/dataset/orders%2Fa');
+  equal(datasetDetailHref('orders/a', { revision: 'v 2', fromExperiment: true }),
+    '/dataset/orders%2Fa?revision=v+2&from=experiment');
+  equal(datasetDetailHref('orders/a', { caseId: 'case#1', fromExperiment: true }),
+    '/dataset/orders%2Fa?case=case%231&from=experiment');
 });

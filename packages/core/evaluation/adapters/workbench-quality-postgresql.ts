@@ -31,7 +31,7 @@ const insert = statement<'write', Scope & { entry: Entry }, never>('write', 'wor
   'INSERT INTO workbench_quality_records(project_id,workspace_id,owner_id,record_id,record_kind,asset_name,asset_version,session_id,content_digest,status,state_json)' +
   ' VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING',
   s => [...values(s), s.entry.id, s.entry.kind, s.entry.asset.name, s.entry.asset.version, s.entry.asset.sessionId ?? '',
-    s.entry.contentHash, s.entry.kind === 'static' ? 'completed' : s.entry.status, JSON.stringify(s.entry)]);
+    s.entry.contentHash, s.entry.kind === 'static' ? s.entry.overview.evaluation?.status ?? 'completed' : s.entry.status, JSON.stringify(s.entry)]);
 const findOperation = statement<'read', Operation, { request_digest: string; response_id: string }>('read', 'workbench.quality-operation',
   'SELECT request_digest,response_id FROM workbench_quality_operations WHERE ' + owned + ' AND operation_kind=$4 AND operation_key=$5', operationValues);
 const saveOperation = statement<'write', Operation & { responseId: string }, never>('write', 'workbench.quality-save-operation',
@@ -77,14 +77,19 @@ export function createWorkbenchQualityRecords(runner: TransactionRunner<Workspac
   const listOperation = storage.snapshot('list',
     async (db, context, query: WorkbenchQualityQuery) =>
       (await db.query(list, { ...scope(context), ...query })).map(unpack));
+  async function readReceipt(db: ReadSession, operation: Operation) {
+    const [prior] = await db.query(findOperation, operation);
+    if (!prior) return;
+    if (prior.request_digest !== operation.digest) throw keyConflict();
+    return find(db, { ...operation, id: prior.response_id });
+  }
+  const findReceiptOperation = storage.snapshot('find-operation', (db, context, kind: Entry['kind'], key: string, digest: string) =>
+    readReceipt(db, { ...scope(context), kind, key, digest }));
   const saveRecordOperation = storage.transaction('save', async (db, context, entry: Entry, key: string, digest: string) => {
     const scoped = scope(context);
     const operation = { ...scoped, kind: entry.kind, key, digest };
-    const [prior] = await db.query(findOperation, operation);
-    if (prior) {
-      if (prior.request_digest !== digest) throw keyConflict();
-      return { record: await find(db, { ...scoped, id: prior.response_id }), reused: true };
-    }
+    const prior = await readReceipt(db, operation);
+    if (prior) return { record: prior, reused: true };
     const created = await db.execute(insert, { ...scoped, entry });
     if (!(await db.execute(saveOperation, { ...operation, responseId: entry.id })).affectedRows) {
       const [record] = await db.query(findOperation, operation);
@@ -123,6 +128,7 @@ export function createWorkbenchQualityRecords(runner: TransactionRunner<Workspac
   return {
     get: getOperation,
     list: listOperation,
+    findOperation: findReceiptOperation,
     save: saveRecordOperation,
     change: changeOperation,
     claim(context: WorkspaceContext, leaseMs: number) {

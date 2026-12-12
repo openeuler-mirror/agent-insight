@@ -32,8 +32,9 @@ function evaluationView(record: StaticRecord): StaticEvaluationRecord {
   const evaluation = record.overview.evaluation!;
   const severityHistogram = { high: 0, medium: 0, low: 0 };
   record.issues.forEach(issue => severityHistogram[issue.severity]++);
-  return { evaluationId: record.id, ranAt: evaluation.ranAt, status: 'completed', generator: 'static-structure-security',
-    issuesCount: record.issues.length, severityHistogram, l2Scores: { scores: evaluation.scores.scores ?? {} } };
+  return { evaluationId: record.id, ranAt: evaluation.ranAt, status: evaluation.status === 'failed' ? 'failed' : 'completed',
+    generator: record.modelRevision ? 'static-rules-model' : 'static-structure-security',
+    issuesCount: record.issues.length, severityHistogram, l2Scores: { ...evaluation.scores, scores: evaluation.scores.scores ?? {} } };
 }
 
 function triggerItems(items: readonly TriggerCaseDraft[]): TriggerSet['items'] {
@@ -99,13 +100,13 @@ export function createSpecializedEvaluation({ readSkill, qualityRecords, runStat
   const service: SpecializedEvaluationService = {
     async readStatic(input, name, version) {
       await readSkill(input, name, version);
-      const rows = await qualityRecords.list(workspace(input), { kind: 'static', asset: { name, version }, limit: 50 });
+      const rows = await qualityRecords.list(workspace(input), { kind: 'static', asset: { name, version }, sessionId: '', limit: 50 });
       const history = rows.filter((item): item is StaticRecord => item.kind === 'static' && !!item.overview.evaluation).map(evaluationView);
       return { latest: history[0] ?? null, history };
     },
     async runStatic(input, name, version, key) {
       const result = await runStatic(input, { name, version }, true, evaluationOperationKey(key));
-      if (result.kind !== 'done' || !result.overview.evaluation) throw conflict();
+      if (result.kind === 'running' || !result.overview.evaluation) throw conflict();
       return { evaluationId: result.overview.evaluation.id };
     },
     async readTriggerSets(input, name, versionId) {

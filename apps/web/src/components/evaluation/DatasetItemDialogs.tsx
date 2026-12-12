@@ -5,8 +5,7 @@ import { Upload } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
 import { getUiErrorMessage } from '@/i18n/client-message';
 import { Input } from '@/components/ui/input';
-import { requestUuid } from '@/lib/client/request-uuid';
-import { evaluatorCatalogFieldKeyFromLabel, parseDatasetCases, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
+import { datasetCaseTrajectory, evaluatorCatalogFieldKeyFromLabel, parseDatasetCases, parseGeneratedDatasetCases, meaningfulCaseValue, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
 import type { FaultMode } from '@/lib/api/benchmark';
 import { conversationFromForm, DatasetConversationFields, newConversationTurn, type ConversationTurn } from './DatasetConversationFields';
 import { DatasetToolCatalog } from './DatasetToolCatalog';
@@ -57,8 +56,8 @@ function ItemDialog({ title, subtitle, busy, error, children, onClose, onSubmit,
   </dialog>;
 }
 
-export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onClose, onSave }: {
-  row: DatasetCase; fields: DatasetField[]; kind: 'ideal_output' | 'trajectory' | 'reliability'; modes: FaultMode[];
+export function CaseEditor({ row, fields, generated, kind, modes, editing, busy, error, onClose, onSave }: {
+  row: DatasetCase; fields: DatasetField[]; generated?: boolean; kind: 'ideal_output' | 'trajectory' | 'reliability'; modes: FaultMode[];
   editing: boolean; busy: boolean; error?: string; onClose: () => void; onSave: (row: DatasetCase) => void;
 }) {
   const { locale, t } = useI18n();
@@ -72,7 +71,7 @@ export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onC
   const [faultId, setFaultId] = useState(typeof row.values.fault_injection_type === 'string' ? row.values.fault_injection_type : '');
   const mode = modes.find(option => option.id === faultId);
   const faultFields = new Set(['fault_injection_type', 'submode', ...modes.flatMap(option => option.parameters.map(parameter => parameter.key))]);
-  const custom = fields.filter(field => kind === 'reliability' ? !faultFields.has(field.key) : field.key !== 'turns');
+  const custom = fields.filter(field => kind === 'reliability' ? !faultFields.has(field.key) : !['input', 'reference_output', 'turns', ...(kind === 'trajectory' ? ['trajectory', 'trace'] : [])].includes(field.key));
 
   function valueField(form: FormData, key: string, type: DatasetField['type'], values: DatasetCase['values']) {
     const source = String(form.get('value:' + key) ?? '').trim();
@@ -98,9 +97,35 @@ export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onC
       const conversation = conversationEnabled ? conversationFromForm(turns, form) : undefined;
       if (conversation) values.turns = conversation;
       else if (kind !== 'reliability') delete values.turns;
-      const input = conversation?.[0].input ?? String(form.get('input') ?? '').trim();
-      const expectedOutput = conversation?.at(-1)?.expectedOutput ?? String(form.get('output') ?? '');
-      if (!input.trim() && !expectedOutput.trim()) {
+      const inputText = String(form.get('input') ?? '');
+      const outputText = String(form.get('output') ?? '');
+      const input = conversation?.[0].input ?? (generated ? inputText : inputText.trim());
+      const expectedOutput = conversation?.at(-1)?.expectedOutput ?? (generated ? outputText : outputText.trim());
+      const trajectory = kind === 'trajectory' ? String(form.get('trajectory') ?? '').trim() : row.trajectory;
+      const trajectoryChanged = kind === 'trajectory' && trajectory !== datasetCaseTrajectory(row).trim();
+      if (trajectoryChanged && trajectory && (fields.find(field => field.key === 'trajectory' || field.key === 'trace')?.type ?? 'json') === 'json') {
+        try { JSON.parse(trajectory); }
+        catch {
+          setLocalError(t('evaluation.datasetParity.invalidTrajectoryJson'));
+          return;
+        }
+      }
+      if (generated && (!input.trim() || !expectedOutput.trim())) {
+        setLocalError(t('evaluation.datasetParity.generatedPairRequired'));
+        return;
+      }
+      if (kind !== 'reliability') {
+        if ('input' in values) values.input = input;
+        if ('reference_output' in values) values.reference_output = expectedOutput;
+        if (trajectoryChanged) {
+          for (const key of ['trace', 'trajectory']) {
+            if (!(key in values)) continue;
+            if (typeof values[key] === 'object' && trajectory.trim()) values[key] = JSON.parse(trajectory);
+            else values[key] = trajectory;
+          }
+        }
+      }
+      if (!input.trim() && !expectedOutput.trim() && !trajectory.trim() && !Object.values(values).some(meaningfulCaseValue)) {
         setLocalError(t('evaluation.datasetParity.caseInputOrOutput'));
         return;
       }
@@ -108,7 +133,7 @@ export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onC
         ...row,
         input,
         expectedOutput,
-        trajectory: kind === 'trajectory' ? String(form.get('trajectory') ?? '') : row.trajectory,
+        trajectory,
         values,
       });
     } catch {
@@ -144,7 +169,7 @@ export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onC
         onChange={event => setCaseText({ ...caseText, output: event.target.value })} />
     </label>
     {kind === 'trajectory' && <label className="block text-sm">{t('evaluation.datasetWorkspace.referenceTrajectory')}
-      <textarea name="trajectory" className={control + ' font-mono'} defaultValue={row.trajectory} rows={5} />
+      <textarea name="trajectory" className={control + ' font-mono'} defaultValue={datasetCaseTrajectory(row)} rows={5} />
     </label>}
     {kind === 'reliability' && <>
       <label className="block text-sm">{t('evaluation.datasetWorkspace.faultMode')} *
@@ -207,7 +232,9 @@ export function FieldEditor({ existing, busy, error, onClose, onSave }: {
         setLocalError(t('evaluation.datasetParity.catalogFieldExists', { key: catalogKey }) + ' · WEB_DATASET_FIELD_KEY');
         return;
       }
-      onSave({ key: catalogKey ?? 'field_' + requestUuid().replaceAll('-', ''), label: cleanLabel,
+      let index = 1;
+      while (existing.some(field => field.key === 'custom_field_' + index)) index++;
+      onSave({ key: catalogKey ?? 'custom_field_' + index, label: cleanLabel,
         type: catalogKey ? 'json' : type });
     }}>
     <label className="block text-sm">{t('evaluation.datasetParity.fieldName')}
@@ -224,8 +251,8 @@ export function FieldEditor({ existing, busy, error, onClose, onSave }: {
   </ItemDialog>;
 }
 
-export function BatchCaseImport({ busy, error, onClose, onImport }: {
-  busy: boolean; error?: string; onClose: () => void; onImport: (data: ReturnType<typeof parseDatasetCases>) => void;
+export function BatchCaseImport({ kind, generated, busy, error, onClose, onImport }: {
+  kind?: 'ideal_output' | 'trajectory' | 'reliability'; generated?: boolean; busy: boolean; error?: string; onClose: () => void; onImport: (data: ReturnType<typeof parseDatasetCases>) => void;
 }) {
   const { t } = useI18n();
   const [method, setMethod] = useState<'paste' | 'file'>('paste');
@@ -239,7 +266,8 @@ export function BatchCaseImport({ busy, error, onClose, onImport }: {
       const text = String(new FormData(event.currentTarget).get('text') ?? '');
       void (async () => {
         try {
-          const result = parseDatasetCases(method === 'file' && file ? await file.text() : text, method === 'file' ? file?.name : undefined);
+          const content = method === 'file' && file ? await file.text() : text;
+          const result = generated ? parseGeneratedDatasetCases(content) : parseDatasetCases(content, method === 'file' ? file?.name : undefined, kind);
           if (!result.cases.length) { setLocalError(t('evaluation.datasetParity.invalidImport') + ' · WEB_DATASET_IMPORT_EMPTY'); return; }
           onImport(result);
         } catch (failure) {
@@ -258,7 +286,7 @@ export function BatchCaseImport({ busy, error, onClose, onImport }: {
       <label className={styles.dropZone + (dragging ? ' ' + styles.dropZoneActive : '')}
         onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
         onDrop={event => { event.preventDefault(); setDragging(false); setFile(event.dataTransfer.files[0]); }}>
-        <Upload size={22} aria-hidden />
+        <span className={styles.dropZoneIcon} aria-hidden="true"><Upload size={22} /></span>
         <span className={styles.dropZoneTitle}>{file?.name ?? t('evaluation.datasetParity.dropOrUpload')}</span>
         <input type="file" className="sr-only" accept=".csv,.json,application/json,text/csv"
           onChange={event => setFile(event.currentTarget.files?.[0])} />

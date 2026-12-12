@@ -12,6 +12,8 @@ import type {
 } from '../interfaces/workbench-evaluation-service';
 import { workbenchError } from '../validation/workbench-evaluation-input';
 import { scanWorkbenchStatic } from './workbench-static-check';
+import { reviewWorkbenchStatic } from './workbench-static-review';
+import type { WorkbenchStaticReviewModel } from '../interfaces/internal/workbench-static-check';
 import type { NativeWorkbenchQualityOptions } from '../interfaces/internal/workbench-quality-native';
 
 export const nativeWorkbenchRepairPrefix = 'wb-native-repair-';
@@ -25,6 +27,15 @@ const active = (status: RepairRecord['status']) => status === 'queued' || status
 
 function average(scores: RepairRecord['sourceScores']) {
   return (scores.structure + scores.security) / 2;
+}
+
+function staticRun(record: StaticRecord, reused: boolean): WorkbenchStaticRun {
+  const evaluation = record.overview.evaluation!;
+  const failed = evaluation.status === 'failed';
+  return { kind: failed ? 'failed' : 'done', overview: record.overview, reused, task: { id: record.id + ':task',
+    type: 'evaluation', status: failed ? 'failed' : 'completed', skillName: record.asset.name, version: record.asset.version,
+    resultId: record.id, createdAt: record.createdAt, updatedAt: record.createdAt,
+    errorCode: evaluation.errorCode, errorMessage: evaluation.errorMessage, errorId: evaluation.errorId } };
 }
 
 function overviewFor(record: StaticRecord | undefined, asset: WorkbenchAsset, contentHash: string): WorkbenchStaticOverview {
@@ -93,7 +104,7 @@ function draftFrom(text: string, record: RepairRecord, declaredName: string): No
   const ruleKey = (issue: RepairRecord['issues'][number]) => JSON.stringify([issue.id.split(':')[0], issue.path]);
   const findings = new Set(draftScan.issues.map(ruleKey));
   return { files: updated, summary: label.trim(),
-    resolvedIssueIds: record.issues.filter(issue => !findings.has(ruleKey(issue))).map(issue => issue.id) };
+    resolvedIssueIds: record.issues.filter(issue => issue.source !== 'model' && !findings.has(ruleKey(issue))).map(issue => issue.id) };
 }
 
 export function createNativeWorkbenchQuality(options: NativeWorkbenchQualityOptions) {
@@ -152,23 +163,48 @@ export function createNativeWorkbenchQuality(options: NativeWorkbenchQualityOpti
       const context = qualityContext(input);
       const files = await filesFor(context, asset);
       const hash = filesDigest(files);
-      const previous = await latestScan(context, asset);
-      const reused = !force && previous?.contentHash === hash;
+      const fingerprint = digest([asset, force, hash]);
+      const receipt = await records.findOperation(context, 'static', key, fingerprint);
+      if (receipt?.kind === 'static') return staticRun(receipt, true);
       const start = Date.now();
-      const id = reused ? previous.id : 'wb-native-static-' + digest([asset, hash, force ? key : 'initial']);
-      const time = now();
       const scan = scanWorkbenchStatic(files);
+      let model: WorkbenchStaticReviewModel | undefined;
+      let review: Awaited<ReturnType<typeof reviewWorkbenchStatic>> | undefined;
+      let failure: ApiError | undefined;
+      const reportFailure = (error: unknown) => {
+        context.signal?.throwIfAborted();
+        return fromError(error instanceof ApplicationError ? error :
+          workbenchError('WORKBENCH_STATIC_MODEL_FAILED', 'The static quality model review could not finish.', 'upstream-failure'), context);
+      };
+      try { model = await options.staticReviewModel(context); } catch (error) { failure = reportFailure(error); }
+      if (!failure) {
+        const previous = force ? undefined : await latestScan(context, asset);
+        if (previous?.contentHash === hash && previous.modelRevision === model?.revision &&
+            previous.overview.evaluation?.status === 'completed' && (!model || previous.overview.evaluation.scores.maximum === 5)) {
+          const saved = await records.save(context, previous, key, fingerprint);
+          if (saved.record.kind !== 'static') throw missing();
+          return staticRun(saved.record, true);
+        }
+        if (model) {
+          try { review = await reviewWorkbenchStatic(context, model, files, scan); }
+          catch (error) { failure = reportFailure(error); }
+        }
+      }
+      const id = 'wb-native-static-' + digest([asset, hash, key]);
+      const time = now();
+      const issues = review?.issues ?? scan.issues;
+      const highIssueCount = issues.filter(item => item.severity === 'high').length;
       const overview: WorkbenchStaticOverview = { skillName: asset.name, version: asset.version, contentHash: hash,
-        gate: { state: scan.highIssueCount ? 'blocked' : 'passed', highIssueCount: scan.highIssueCount,
-          message: scan.highIssueCount ? 'Blocking findings remain in this Skill snapshot.' : 'The Skill snapshot passed the static checks.' },
-        evaluation: { id, status: 'completed', ranAt: time, durationMs: Date.now() - start, scores: { scores: scan.scores }, issues: scan.issues } };
-      const stored = await records.save(context, reused ? previous : { kind: 'static', id, asset, createdAt: time, contentHash: hash,
-        overview, issues: scan.issues }, key, digest([asset, force, hash]));
+        gate: { state: failure ? 'failed' : highIssueCount ? 'blocked' : 'passed', highIssueCount,
+          message: failure?.message ?? (highIssueCount ? 'Blocking findings remain in this Skill snapshot.' : 'The Skill snapshot passed the static checks.') },
+        evaluation: { id, status: failure ? 'failed' : 'completed', ranAt: time, durationMs: Date.now() - start,
+          ...(failure && { errorCode: failure.code, errorMessage: failure.message, errorId: failure.error_id }),
+          scores: review ? { scores: review.scores, comments: review.comments, maximum: 5 }
+            : failure ? {} : { scores: scan.scores, maximum: 100 }, issues } };
+      const stored = await records.save(context, { kind: 'static', id, asset, createdAt: time, contentHash: hash,
+        modelRevision: model?.revision, overview, issues }, key, fingerprint);
       if (stored.record.kind !== 'static') throw missing();
-      const { record } = stored;
-      return { kind: 'done', overview: record.overview, reused: reused || stored.reused, task: { id: record.id + ':task',
-        type: 'evaluation', status: 'completed', skillName: asset.name, version: asset.version, resultId: record.id,
-        createdAt: record.createdAt, updatedAt: record.createdAt } };
+      return staticRun(stored.record, stored.reused);
     },
     async repairStaticQuality(input: CallContext, sessionId: string, evaluationId: string, key: string) {
       const context = qualityContext(input);
@@ -185,9 +221,13 @@ export function createNativeWorkbenchQuality(options: NativeWorkbenchQualityOpti
       if (!scores || !Number.isFinite(scores.structure) || !Number.isFinite(scores.security)) {
         throw conflict('Run static evaluation again to create a complete source score.');
       }
+      const sourceModel = evaluation.modelRevision && evaluation.overview.evaluation?.scores.maximum === 5
+        ? { revision: evaluation.modelRevision, scores } : undefined;
+      const sourceScores = sourceModel ? scanWorkbenchStatic(session.files).scores
+        : { structure: scores.structure, security: scores.security };
       const saved = await records.save(context, { kind: 'repair', id, asset: { ...evaluation.asset, sessionId }, evaluationId,
         status: 'queued', createdAt: time, updatedAt: time, contentHash: evaluation.contentHash, issues,
-        sourceScores: { structure: scores.structure, security: scores.security }, baselineFiles: session.files },
+        sourceScores, sourceModel, baselineFiles: session.files },
       key, digest([sessionId, evaluationId, evaluation.contentHash]));
       if (saved.record.kind !== 'repair') throw missing();
       const task = repairTask(saved.record);
@@ -242,15 +282,39 @@ export function createNativeWorkbenchQuality(options: NativeWorkbenchQualityOpti
     },
     async retestRepairCandidate(input: CallContext, name: string, id: string) {
       const context = qualityContext(input);
+      const prior = await repairById(context, id, name);
+      if (prior.retest && ['retest_failed', 'retest_passed', 'publishing', 'published'].includes(prior.status)) return prior.retest;
+      if (prior.status !== 'pending_retest' || !prior.candidate) throw conflict('Wait for the repair draft before running the retest.');
+      const check = scanWorkbenchStatic(prior.candidate.files);
+      let review: Awaited<ReturnType<typeof reviewWorkbenchStatic>> | undefined;
+      if (prior.sourceModel) {
+        const model = await options.staticReviewModel(context);
+        if (!model || model.revision !== prior.sourceModel.revision) {
+          throw conflict('The model configuration changed. Start a new static evaluation before retesting a repair.');
+        }
+        review = await reviewWorkbenchStatic(context, model, prior.candidate.files, check);
+      }
       const entry = await records.change(context, id, record => {
         if (record.asset.name !== name) throw missing();
         if (record.retest && ['retest_failed', 'retest_passed', 'publishing', 'published'].includes(record.status)) return record;
         if (record.status !== 'pending_retest' || !record.candidate) throw conflict('Wait for the repair draft before running the retest.');
-        const check = scanWorkbenchStatic(record.candidate.files);
-        const passed = check.highIssueCount === 0 && check.scores.structure >= record.sourceScores.structure &&
-          check.scores.security >= record.sourceScores.security;
+        if (filesDigest(record.candidate.files) !== filesDigest(prior.candidate!.files)) throw conflict('The repair draft changed.');
+        const sourceModel = record.sourceModel;
+        const candidateScores = review?.scores;
+        const modelScore = (scores: Record<string, number>) => {
+          const values = Object.values(scores);
+          return Math.round(20 * values.reduce((total, score) => total + score, 0) / values.length);
+        };
+        const sourceScore = sourceModel ? modelScore(sourceModel.scores) : average(record.sourceScores);
+        const candidateScore = candidateScores ? modelScore(candidateScores) : average(check.scores);
+        const passed = !(review?.issues ?? check.issues).some(item => item.severity === 'high') &&
+          check.scores.structure >= record.sourceScores.structure && check.scores.security >= record.sourceScores.security &&
+          candidateScore >= sourceScore;
+        const remaining = new Set(review?.issues.map(issue => issue.id));
+        const candidate = passed && sourceModel ? { ...record.candidate,
+          resolvedIssueIds: record.issues.filter(item => !remaining.has(item.id)).map(item => item.id) } : record.candidate;
         return { ...record, status: passed ? 'retest_passed' : 'retest_failed',
-          retest: { experimentId: null, sourceScore: average(record.sourceScores), candidateScore: average(check.scores), passed }, updatedAt: now() };
+          candidate, retest: { experimentId: null, sourceScore, candidateScore, passed }, updatedAt: now() };
       });
       return entry.retest!;
     },

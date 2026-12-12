@@ -69,6 +69,8 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   const dir = await mkdtemp(join(tmpdir(), 'agent-insight-specialized-st-'));
   let generationCalls = 0;
   let detectionCalls = 0;
+  const staticCalls = [];
+  let incompleteStaticReview = false;
   const model = createHttpServer(async (req, res) => {
     try {
       const chunks = [];
@@ -83,7 +85,14 @@ test('native evaluation jobs, Skill workflows and experiment management across P
           ? { tool_calls: [{ type: 'function', function: { name: 'invoke_skill', arguments: '{}' } }] }
           : { content: 'No matching Skill.' } };
       } else {
-        if (prompt.startsWith('Design between')) {
+        if (prompt.startsWith('Evaluate the static quality of this Skill.')) {
+          const dimensions = /Dimensions: ([a-z, ]+)/.exec(prompt)?.[1].split(', ');
+          assert.ok(dimensions?.length);
+          staticCalls.push(dimensions);
+          reply = { detailed_evaluation: incompleteStaticReview ? [] : dimensions.map(dimension => ({
+            dimension, score: 5, justification: 'The Skill defines a focused workflow.', issues: [],
+          })) };
+        } else if (prompt.startsWith('Design between')) {
           generationCalls++;
           reply = { items: [
             { query: 'Ship parcel A', shouldTrigger: true, rationale: 'Uses shipping.' },
@@ -117,7 +126,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
     PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: dir,
-    PLATFORM_MODEL_ALLOWED_ORIGINS: origin, PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+    PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
   const [first, second] = await Promise.all([start(t, env), start(t, env)]);
@@ -146,11 +155,6 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   }
 
   const evalPath = '/evaluation';
-  const configured = await request(first, '/platform/model-config', 200, post({ action: 'saveModel', config: {
-    provider: 'custom', name: 'Local model fixture', protocol: 'openai-compatible', model: 'model-fixture',
-    apiKey: 'fixture-only', baseUrl: origin + '/v1', testTimeoutMs: 10_000,
-  } }));
-  assert.ok(configured.activeConfigId);
   const skillName = 'parcel-routing';
   const skillForm = new FormData();
   skillForm.append('paths', skillName + '/SKILL.md');
@@ -159,10 +163,39 @@ test('native evaluation jobs, Skill workflows and experiment management across P
 
   const skill = evalPath + '/skills/' + skillName;
   const staticPath = skill + '/versions/1';
-  const staticEval = await request(first, staticPath + '/evaluate', 200, post());
+  await request(first, staticPath + '/evaluate', 200, post());
+  const ruleOnly = await request(second, staticPath + '/evaluation-summary');
+  assert.deepEqual(ruleOnly.latest.l2Scores, { maximum: 100, scores: { structure: 100, security: 100 } });
+  assert.equal(staticCalls.length, 0);
+
+  const configured = await request(first, '/platform/model-config', 200, post({ action: 'saveModel', config: {
+    provider: 'custom', name: 'Local model fixture', protocol: 'openai-compatible', model: 'model-fixture',
+    apiKey: 'fixture-only', baseUrl: origin + '/v1', testTimeoutMs: 10_000,
+  } }));
+  assert.ok(configured.activeConfigId);
+  const reviewRequest = post(undefined, 'full-static-review');
+  const staticEval = await request(first, staticPath + '/evaluate', 200, reviewRequest);
   const summary = await request(second, staticPath + '/evaluation-summary');
   assert.equal(summary.latest.evaluationId, staticEval.evaluationId);
-  assert.ok('structure' in summary.latest.l2Scores.scores);
+  assert.deepEqual(summary.latest.l2Scores.scores, {
+    purpose: 5, structure: 5, instruction: 5, consistency: 5, robustness: 5, security: 5,
+  });
+  assert.equal(summary.latest.l2Scores.maximum, 5);
+  assert.equal(staticCalls.length, 9);
+  incompleteStaticReview = true;
+  const failed = await request(first, staticPath + '/evaluate', 200, post());
+  const failedSummary = await request(second, staticPath + '/evaluation-summary');
+  assert.equal(failedSummary.latest.evaluationId, failed.evaluationId);
+  assert.equal(failedSummary.latest.status, 'failed');
+  assert.deepEqual(failedSummary.latest.l2Scores.scores, {});
+  const workbenchStatic = evalPath + '/skill-workbench/skills/' + skillName + '/versions/1/evaluations';
+  assert.equal((await request(second, workbenchStatic)).evaluation.errorCode, 'WORKBENCH_STATIC_MODEL_INCOMPLETE');
+  const callsAfterFailure = staticCalls.length;
+  assert.deepEqual(await request(second, staticPath + '/evaluate', 200, reviewRequest), staticEval);
+  assert.equal(staticCalls.length, callsAfterFailure);
+  incompleteStaticReview = false;
+  const recovered = await request(first, staticPath + '/evaluate', 200, post());
+  assert.equal((await request(second, staticPath + '/evaluation-summary')).latest.evaluationId, recovered.evaluationId);
   const trigger = evalPath + '/skill-eval/trigger/' + skillName;
   const initial = { description: 'One example', items: [{ query: 'Ship parcel A', shouldTrigger: true }] };
   const save = post(initial, 'save-trigger-set');
