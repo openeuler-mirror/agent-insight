@@ -842,6 +842,10 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         failed = {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
         missing = {"status": "failed", "error": {"code": "NO_RESULT"}}
         self.assertEqual(result(answer, event("chat.usage_summary"), idle), {"status": "completed"})
+        self.assertEqual(result(event("chat.final", request_id="other"), idle), missing)
+        self.assertEqual(result(answer, event("runtime.error", request_id="other"), idle), {"status": "completed"})
+        self.assertEqual(result(event("chat.final", request_id="turn", error="failed"), idle), failed)
+        self.assertEqual(result(event("chat.final", error=""), idle), {"status": "completed"})
         self.assertEqual(result(answer, event("chat.error"), idle), failed)
         self.assertEqual(result({"type": "res", "id": "turn", "ok": False}), failed)
         self.assertEqual(result(answer), missing)

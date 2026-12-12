@@ -70,8 +70,13 @@ async def wait_for_turn(ws, session_id, request_id):
             return {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
         if payload.get("session_id") != session_id:
             continue
-        event = payload.get("event_type")
-        if event in ("chat.error", "runtime.error") or frame.get("event") in ("chat.error", "runtime.error"):
+        if any(value is not None and value != request_id
+               for value in (payload.get("request_id"), frame.get("request_id"))):
+            continue
+        event = payload.get("event_type") or frame.get("event")
+        if (event in ("chat.error", "runtime.error", "team.error")
+                or frame.get("event") in ("chat.error", "runtime.error")
+                or (event == "chat.final" and payload.get("error"))):
             return {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
         if event == "chat.final":
             answered = True
