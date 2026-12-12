@@ -12,8 +12,10 @@ export async function verifyHarborAgentAssets(script: string, agent: string) {
   const repoScript = typeof __AGENT_INSIGHT_HARBOR_ASSETS__ === 'undefined' &&
     script === fileURLToPath(new URL('../../../../../extensions/evaluation/benchmarks/harbor/job.py', import.meta.url));
   const location = repoScript ? fileURLToPath(new URL('../../../../../' + source + '/', import.meta.url)) : join(dirname(script), directory);
-  for (const file of files) {
-    if (await access(join(location, file)).then(() => false, () => true)) {
+  const paths = files.map(file => join(location, file));
+  if (agent === 'jiuwenswarm') paths.push(join(dirname(script), 'jiuwen-runtime.sh'), join(dirname(script), 'jiuwen-runtime.lock'));
+  for (const path of paths) {
+    if (await access(path).then(() => false, () => true)) {
       throw new Error(agent === 'xiaoo' ? 'DEVICE_HARBOR_XIAOO_ASSETS_MISSING' : 'DEVICE_HARBOR_JIUWEN_ASSETS_MISSING');
     }
   }

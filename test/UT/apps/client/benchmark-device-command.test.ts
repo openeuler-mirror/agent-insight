@@ -206,6 +206,12 @@ test('a restarted Harbor client retries a spooled Trial and preserves its diagno
   assert.equal(receipts, 1);
   assert.deepEqual(uploads, [packet, packet]);
   assert.equal(await readFile(join(workspace, runId + '.received'), 'utf8'), '');
+  await writeFile(join(workspace, 'jiuwen-runtime-failed'), '');
+  const setupFailure = await run({ kind: 'harbor-job', jobId: 'job', runIds: ['unstarted'],
+    selection: { platform: 'openjiuwen', agent: 'jiuwenswarm', model: 'fixture' },
+    timeoutSeconds: 60, bundle: { digest: 'unused', sizeBytes: 1 }, callbackToken: token }, workspace,
+  { async progress() {}, async complete() { assert.fail('no trial was started'); } });
+  assert.deepEqual(setupFailure, { kind: 'harbor-job', status: 'failed', issue: 'DEVICE_HARBOR_JIUWEN_RUNTIME_PREPARATION_FAILED' });
 });
 
 test('a rejected Harbor scoring frame does not stop later Trial start reports', async t => {

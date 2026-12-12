@@ -13,6 +13,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tarfile
 import sys
 import tempfile
 import tomllib
@@ -1490,9 +1491,13 @@ def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo
         mount_key = (agent, mount_platform, jiuwen_task_image(task))
         if mount_key in job.mounts:
             return job.mounts[mount_key], settings, image_platform
-        args = mounted_jiuwen_arguments(
-            cache, task, job.work / "jiuwen-profile", mount_platform, installation=job.jiuwen, shared_profile=True,
-        )
+        try:
+            args = mounted_jiuwen_arguments(
+                cache, task, job.work / "jiuwen-profile", mount_platform, installation=job.jiuwen, shared_profile=True,
+            )
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tarfile.TarError):
+            (job.work / "jiuwen-runtime-failed").touch(mode=0o600)
+            raise
     else:
         mount_key = (agent, mount_platform)
         if job and mount_key in job.mounts:

@@ -11,7 +11,7 @@ from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_templat
 from harbor.agents.options import InstalledAgentOptions
 from harbor.models.model_api_format import ModelApiFormat
 
-from harness_cache import JIUWEN_AGENT
+from harness_cache import JIUWEN_AGENT, JIUWEN_IMPORT_CHECK
 
 ADAPTER_DIR = "/installed-agent/jiuwenswarm"
 VERSION_CHECK = "from importlib.metadata import version; print(version('workswarm'))"
@@ -53,7 +53,7 @@ class JiuwenSwarm(BaseInstalledAgent):
 
     def get_version_command(self):
         bin_dir = shlex.quote(f"{self.options.runtime_venv}/bin")
-        check = shlex.quote("import faiss, numpy, jiuwenswarm; " + VERSION_CHECK)
+        check = shlex.quote(JIUWEN_IMPORT_CHECK + VERSION_CHECK)
         return f"test -x {bin_dir}/jiuwenswarm-process && PYTHONDONTWRITEBYTECODE=1 {bin_dir}/python -c {check}"
 
     async def install(self, environment):
