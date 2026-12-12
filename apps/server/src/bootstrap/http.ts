@@ -154,6 +154,7 @@ import { createServer } from 'node:http';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { createModelConfigurationMock } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-mock';
 import { createStoredModelConfiguration } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-storage';
+import { bindModelTextForwarder } from '../../../../packages/core/foundation/model-config/adapters/model-text-forward';
 import type { ModelCompletionOptions } from '../../../../packages/core/foundation/model-config/model-configuration-service';
 import { createQuickstartGuideMock } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-mock';
 import { createStoredQuickstartGuide } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-storage';
@@ -261,7 +262,7 @@ import { conversationDeviceEvaluationVersion, deviceEvaluationKind, nativeDevice
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
 import { createObservedIpResolver } from '../http/observation-observed-ip';
 import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
-import { forwardEvaluatorJudge } from './evaluator-judge';
+import { createEvaluatorJudge } from '../../../../packages/core/evaluation/application/evaluator-judge';
 import { createPlatformStorage } from '../../../../packages/core/foundation/storage/runtime/platform-runtime';
 import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
 import type { WorkQueue } from '../../../../packages/core/foundation/storage/runtime/work-notifications';
@@ -400,28 +401,22 @@ const readEvaluatedSkill: ReadEvaluatedSkill = async (context, name, version, wi
   }
 };
 
+const judgeEvaluator = createEvaluatorJudge({
+  async resolveModel(scope) {
+    if (!storedModelConfiguration) return;
+    const settings = await storedModelConfiguration.readSettings(scope);
+    const config = settings.configs.find(item => item.id === settings.activeConfigId);
+    return config && bindModelTextForwarder(storedModelConfiguration, config);
+  },
+  runAgent: runtime && (async (scope, prompt, timeoutMs) =>
+    (await runtime.run(scope, { agentKey: runtime.key, prompt, timeoutMs })).text),
+  runWorkspace: runtime && (async (scope, input) =>
+    (await runtime.runWorkspace(scope, { ...input, writable: [], async onTool() {} })).text),
+});
+
 const evaluators = createBuiltinEvaluatorRegistry({
   referencePointCache: createDatasetReferencePointCache(runner, workspaceContext),
-  async judge(requestContext, request) {
-    const context = workspaceContext(requestContext);
-    const timeout = request.timeoutMs && AbortSignal.timeout(request.timeoutMs);
-    const signal = timeout && context.signal ? AbortSignal.any([context.signal, timeout]) : timeout || context.signal;
-    const scoped = { ...context, signal };
-    const settings = await storedModelConfiguration?.readSettings(scoped);
-    const config = settings?.configs.find(item => item.id === settings.activeConfigId);
-    if (request.evidenceFiles && runtime) {
-      return (await runtime.runWorkspace(scoped, { prompt: request.system + '\n\n' + request.user,
-        files: request.evidenceFiles, writable: [], timeoutMs: request.timeoutMs, async onTool() {} })).text;
-    }
-    const user = request.evidenceFiles ? request.user + '\n' + JSON.stringify(request.evidenceFiles) : request.user;
-    if (config && storedModelConfiguration) {
-      return forwardEvaluatorJudge(storedModelConfiguration, scoped, config, request, user);
-    }
-    if (runtime && !request.directOnly) return (await runtime.run(scoped, { agentKey: runtime.key, prompt: request.system + '\n\n' + user,
-      timeoutMs: request.timeoutMs ?? 120_000 })).text;
-    throw new ApplicationError({ code: 'EXPERIMENT_JUDGE_MODEL_UNAVAILABLE', category: 'unavailable',
-      safeMessage: 'Configure a model before running this evaluator.', retryable: false });
-  },
+  judge: (context, request) => judgeEvaluator(workspaceContext(context), request),
   async search(requestContext, query) {
     const context = workspaceContext(requestContext);
     const settings = await storedModelConfiguration?.readSettings(context);

@@ -1,21 +1,9 @@
 import type { EvaluationValue, EvaluatorRef, EvaluatorResult } from '../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { CallContext } from '../../../packages/core/foundation/common/context/call-context';
-
-export interface BuiltinJudgeRequest {
-  readonly system: string;
-  readonly user: string;
-  readonly timeoutMs?: number;
-  readonly sessionTitle?: string;
-  readonly modelOptions?: Readonly<Record<string, unknown>>;
-  readonly directOnly?: boolean;
-  readonly evidenceFiles?: Readonly<Record<string, string>>;
-  readonly samplingProfile?: 'canonical-trajectory' | 'trajectory-quality';
-  /** Keep the platform's existing limit for the RAS evaluator. */
-  readonly outputLimit?: 'platform-default';
-}
+import type { BuiltinJudgeRequest } from '../../../packages/core/evaluation/interfaces/evaluator-judge';
+export type { BuiltinEvaluatorJudge, BuiltinJudgeRequest } from '../../../packages/core/evaluation/interfaces/evaluator-judge';
 
 export type PresetJudge = (request: BuiltinJudgeRequest) => Promise<string>;
-export type BuiltinEvaluatorJudge = (context: CallContext, request: BuiltinJudgeRequest) => Promise<string>;
 
 export type BuiltinEvaluatorSearch = (context: CallContext, query: string) =>
   Promise<readonly { title: string; url: string; content: string }[] | undefined>;

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { forwardEvaluatorJudge } from '../../../../../apps/server/src/bootstrap/evaluator-judge';
-import type { BuiltinJudgeRequest } from '../../../../../extensions/evaluation/evaluators/judge';
-import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
-import { createModelConnectionProbe } from '../../../../../packages/core/foundation/model-config/adapters/model-connection-probe';
-import type { ModelConnection, ModelRequestForwarder } from '../../../../../packages/core/foundation/model-config/model-configuration-service';
+import { createEvaluatorJudge } from '../../../../packages/core/evaluation/application/evaluator-judge';
+import { bindModelTextForwarder } from '../../../../packages/core/foundation/model-config/adapters/model-text-forward';
+import type { BuiltinJudgeRequest } from '../../../../packages/core/evaluation/interfaces/evaluator-judge';
+import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
+import { createModelConnectionProbe } from '../../../../packages/core/foundation/model-config/adapters/model-connection-probe';
+import type { ModelConnection, ModelRequestForwarder } from '../../../../packages/core/foundation/model-config/model-configuration-service';
 
 const context = { projectId: 'project', principalId: 'owner', requestId: 'test' };
 const rubric = { system: 'Review the answer.', user: 'Shipped' };
@@ -19,7 +20,8 @@ function judgeWith(upstream: typeof fetch, model: ModelConnection & { readonly i
       return probe.forward(model, path, input, scope.signal, complete, options);
     },
   };
-  return (request: BuiltinJudgeRequest) => forwardEvaluatorJudge(forwarder, context, model, request, request.user);
+  const judge = createEvaluatorJudge({ resolveModel: async () => bindModelTextForwarder(forwarder, model) });
+  return (request: BuiltinJudgeRequest) => judge(context, request);
 }
 
 test('preset judges use the provider output limit while preserving sampling settings', async () => {
@@ -69,4 +71,27 @@ test('preset judge truncation produces a retryable error before JSON parsing', a
     choices: [{ finish_reason: 'stop', message: { content: 'invalid JSON' } }],
   }));
   assert.equal(await malformed(rubric), 'invalid JSON');
+});
+
+test('evidence files use the workspace, and direct-only judging requires a model', async () => {
+  const calls: string[] = [];
+  const judge = createEvaluatorJudge({
+    async resolveModel() { return undefined; },
+    async runAgent(_scope, prompt, timeoutMs) {
+      assert.equal(prompt, 'Review the answer.\n\nShipped');
+      assert.equal(timeoutMs, 120_000);
+      calls.push('agent');
+      return 'Agent answer';
+    },
+    async runWorkspace(_scope, input) {
+      assert.deepEqual(input, { prompt: 'Review the answer.\n\nShipped', files: { 'reference.txt': 'Shipped' }, timeoutMs: 1000 });
+      calls.push('workspace');
+      return 'Workspace answer';
+    },
+  });
+  assert.equal(await judge(context, { ...rubric, evidenceFiles: { 'reference.txt': 'Shipped' }, timeoutMs: 1000 }), 'Workspace answer');
+  assert.equal(await judge(context, rubric), 'Agent answer');
+  await assert.rejects(judge(context, { ...rubric, directOnly: true }), error => error instanceof ApplicationError &&
+    error.definition.code === 'EXPERIMENT_JUDGE_MODEL_UNAVAILABLE');
+  assert.deepEqual(calls, ['workspace', 'agent']);
 });

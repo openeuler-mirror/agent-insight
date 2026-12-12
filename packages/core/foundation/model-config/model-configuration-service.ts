@@ -85,3 +85,20 @@ export interface ModelRequestForwarder {
   forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,
     onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply>;
 }
+
+export interface ModelTextRequest {
+  readonly system: string;
+  readonly user: string;
+  readonly temperature: number;
+  readonly maxOutputTokens: number;
+  readonly useProviderDefaultOutputLimit: boolean;
+  readonly seed: number;
+  readonly topP: number;
+  readonly preferNonReasoning: boolean;
+  readonly includeStreamFlag: boolean;
+}
+
+export type ModelTextForwarder = (context: CallContext, request: ModelTextRequest) => Promise<{
+  readonly text: string;
+  readonly finishReason?: string;
+}>;

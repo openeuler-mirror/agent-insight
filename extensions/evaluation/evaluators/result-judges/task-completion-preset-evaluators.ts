@@ -263,7 +263,7 @@ function computeScore(judge: TaskCompletionJudgeResult): {
     summary = `${notCovered.length} 项未满足、${partial.length} 项部分满足。`;
   }
 
-  // reason：只放一句话结论（与 summary 一致，由 isEvidenceRedundant 自动隐藏重复）。
+  // reason：只放一句话结论（与 summary 一致，Web 隐藏重复证据）。
   // 需求推断明细、逐条判定与三维度分值已在各评分点 evidence.md 里展示
   // （显式需求 / 隐含约束 / 信息充分性三张卡）。
   const reason = summary;

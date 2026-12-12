@@ -44,7 +44,8 @@ export interface ClaimedExperimentRetry extends ExperimentRetrySelection {
   readonly progress?: OrdinaryCaseExecution;
 }
 
-export type ExperimentRetryOutcome = { readonly results: readonly CaseResult[]; readonly progress?: OrdinaryCaseExecution } | { readonly error: ApiError };
+export type ExperimentRetryOutcome = { readonly progress?: OrdinaryCaseExecution } &
+  ({ readonly results: readonly CaseResult[] } | { readonly error: ApiError });
 
 export interface ExperimentRetryRecords {
   enqueue(context: WorkspaceContext, experimentId: string, target: ExperimentRetryTarget, key: string,
