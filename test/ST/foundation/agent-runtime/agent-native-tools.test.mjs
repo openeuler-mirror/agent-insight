@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { calculate } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode/calculate.ts';
+import { calculate } from '../../../../packages/core/foundation/agent-runtime/adapters/calculate.ts';
 const context={projectId:'project',principalId:'owner',requestId:'native-tools-test'};
 const logger={log(){}};
 const binary=process.env.PLATFORM_OPENCODE_BINARY;

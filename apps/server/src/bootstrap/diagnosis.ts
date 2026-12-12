@@ -1,3 +1,4 @@
+import { calculationTool } from '../../../../packages/core/foundation/agent-runtime/adapters/calculate';
 import { createToolAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/tool-agent';
 import type { RegisteredModels } from '../../../../packages/core/diagnosis/interfaces/internal/registered-models';
 import { readFileSync } from 'node:fs';
@@ -65,8 +66,9 @@ export function selectDefaultDiagnosisAnalyzer(registry: DiagnosisPluginRegistry
   return selected.ref;
 }
 
+/** Assemble the account-bound runtime with the diagnosis calculation tool. */
 export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logger: Logger, instanceId: string) {
-  return createToolAgentRuntime({ complete: registeredDiagnosisCompletion(models), logger, instanceId });
+  return createToolAgentRuntime({ complete: registeredDiagnosisCompletion(models), tools: [calculationTool], logger, instanceId });
 }
 
 /** Select concrete host implementations; diagnosis execution rules remain in E2. */

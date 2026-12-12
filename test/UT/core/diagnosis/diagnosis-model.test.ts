@@ -27,12 +27,15 @@ test('diagnosis reports an unconfigured runtime through its domain error',async(
 test('a registered model runs under its submitting account and retains its binding after an active-model switch', async () => {
   let activeConfigId: string | null = 'first';
   const revision = 'a'.repeat(64);
+  let calls = 0;
   const models: RegisteredModels = {
     async readSettings() { return { configs: [], activeConfigId, searchProvider: 'none', searchCredentialConfigured: false }; },
     async bindModel(context, id) { assert.equal(context.principalId, owner.principalId); return { configId: id!, revision }; },
-    async completeBoundText(context, binding) {
+    async completeBoundText(context, binding, prompt) {
       assert.equal(context.principalId, owner.principalId);
       assert.deepEqual(binding, { configId: 'first', revision });
+      if (++calls === 1) return '{"tool":"calculate","source":"2+2"}';
+      assert.match(prompt, /"output":"4"/);
       return '{"tool":"verify"}';
     },
   };
@@ -44,6 +47,7 @@ test('a registered model runs under its submitting account and retains its bindi
   const result = await runtime.run(owner, { agentKey: runtime.key, model: bound, prompt: 'Inspect the trace',
     tools: [{ name: 'verify', description: 'Verify the findings', async invoke() { return { output: 'ok', completed: true }; } }] });
   assert.equal(result.text, 'verified');
+  assert.equal(calls, 2);
   assert.notEqual(await model.select(owner), bound);
   activeConfigId = null;
   assert.equal(await model.select(owner), 'runtime:legacy:1');
