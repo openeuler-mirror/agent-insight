@@ -922,6 +922,14 @@ with TemporaryDirectory() as work:
     root["attributes"] = [attr("http.request.header.cookie", "fixture-private")]
     stage("jiuwenswarm", "jiuwen-trace.otlp.json")
     assert "fixture-private" not in (trial / "traces/jiuwenswarm.json").read_text()
+    resource["scopeSpans"][0]["spans"] = [child]
+    payload["resourceSpans"].insert(0, {"resource": {"attributes": [attr("service.name", "jiuwenswarm-gateway")]},
+                                       "scopeSpans": [{"spans": [root]}]})
+    stage("jiuwenswarm", "jiuwen-trace.otlp.json")
+    saved = json.loads((trial / "traces/jiuwenswarm.json").read_text())["resourceSpans"]
+    assert len(saved) == 2
+    assert saved[0]["scopeSpans"][0]["spans"][0]["spanId"] == saved[1]["scopeSpans"][0]["spans"][0]["parentSpanId"]
+
 `], { cwd: harbor });
   assert.equal(trialCheck.code, 0, trialCheck.stderr);
   const hooks = JSON.parse(await readFile(join(harbor, 'xiaoo-trace-collector/hooks.json'), 'utf8'));

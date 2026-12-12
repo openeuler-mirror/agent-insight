@@ -880,6 +880,10 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             workspace = Path(kwargs["env"]["JIUWENSWARM_DATA_DIR"]) / "config"
             observation = json.loads((workspace / "config.yaml").read_text())["observability"]
             self.assertTrue(observation["agent"]["enabled"])
+            gateway = json.loads((workspace.parent / "infra/config/config.yaml").read_text())
+            self.assertEqual(gateway["telemetry"]["traces"], {
+                "exporter": "otlp", "protocol": "http", "endpoint": kwargs["env"]["AGENT_INSIGHT_OTLP_ENDPOINT"],
+            })
             self.assertEqual(observation["exporter"], "otlp_http")
             self.assertEqual(observation["endpoint"], kwargs["env"]["AGENT_INSIGHT_OTLP_ENDPOINT"])
             self.assertEqual(kwargs["env"]["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"], observation["endpoint"])
@@ -911,6 +915,24 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             "yaml": SimpleNamespace(safe_load=lambda _: {}, safe_dump=lambda d, **kw: json.dumps(d)),
         }):
             import jiuwen_sandbox
+
+            def attr(key, value):
+                return SimpleNamespace(key=key, value=SimpleNamespace(string_value=value))
+
+            def resource(service, span):
+                return SimpleNamespace(resource=SimpleNamespace(attributes=[attr("service.name", service)]),
+                                       scope_spans=[SimpleNamespace(spans=[span])])
+
+            gateway_root = SimpleNamespace(trace_id=b"trace", parent_span_id=b"", attributes=[])
+            agent_run = SimpleNamespace(trace_id=b"trace", parent_span_id=b"gateway-span",
+                                        attributes=[attr(jiuwen_sandbox.SESSION_ATTRIBUTE, "trial")])
+            batch = SimpleNamespace(resource_spans=[
+                resource("jiuwenswarm-gateway", gateway_root), resource("jiuwenswarm", agent_run),
+            ])
+            self.assertEqual(jiuwen_sandbox.session_trace_id(batch, "trial"), b"trace")
+            self.assertIsNone(jiuwen_sandbox.session_trace_id(batch, "another-trial"))
+            gateway_root.trace_id = b"unrelated"
+            self.assertIsNone(jiuwen_sandbox.session_trace_id(batch, "trial"))
 
             with (patch.dict(os.environ, {"MODEL_NAME": "m", "API_KEY": "k", "API_BASE": "http://x",
                                           "MODEL_PROVIDER": "OpenAI", "ENDPOINT_PROFILE": "openai"}),

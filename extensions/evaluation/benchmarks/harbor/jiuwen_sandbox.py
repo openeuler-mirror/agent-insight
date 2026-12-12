@@ -51,26 +51,38 @@ class TraceReceiver(BaseHTTPRequestHandler):
         pass
 
 
-def save_trace(message, session, path):
-    """Save only native Agent spans for the completed session on the shared receiver."""
-    for index in range(len(message.resource_spans) - 1, -1, -1):
-        attributes = message.resource_spans[index].resource.attributes
-        if not any(attr.key == "service.name" and attr.value.string_value == "jiuwenswarm" for attr in attributes):
-            del message.resource_spans[index]
-    root_ids = {
-        span.trace_id for resource in message.resource_spans for scope in resource.scope_spans for span in scope.spans
-        if not span.parent_span_id and any(
-            a.key == SESSION_ATTRIBUTE and a.value.string_value == session for a in span.attributes
-        )
-    }
-    if len(root_ids) != 1:
-        return
-    root_id, = root_ids
+def session_trace_id(message, session):
+    """Match the native Agent session to its trace, whose root may belong to the Gateway."""
+    agent_ids, root_ids = set(), set()
     for resource in message.resource_spans:
+        service = next((a.value.string_value for a in resource.resource.attributes if a.key == "service.name"), "")
+        if service not in {"jiuwenswarm", "jiuwenswarm-gateway"}:
+            continue
         for scope in resource.scope_spans:
-            for index in range(len(scope.spans) - 1, -1, -1):
-                if scope.spans[index].trace_id != root_id:
-                    del scope.spans[index]
+            for span in scope.spans:
+                if not span.parent_span_id:
+                    root_ids.add(span.trace_id)
+                if service == "jiuwenswarm" and any(
+                    a.key == SESSION_ATTRIBUTE and a.value.string_value == session for a in span.attributes
+                ):
+                    agent_ids.add(span.trace_id)
+    matches = agent_ids & root_ids
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def save_trace(message, session, path):
+    """Preserve the native Gateway and Agent parentage for the completed session."""
+    trace_id = session_trace_id(message, session)
+    if not trace_id:
+        return
+    for index in range(len(message.resource_spans) - 1, -1, -1):
+        resource = message.resource_spans[index]
+        for scope in resource.scope_spans:
+            for pos in range(len(scope.spans) - 1, -1, -1):
+                if scope.spans[pos].trace_id != trace_id:
+                    del scope.spans[pos]
+        if not any(scope.spans for scope in resource.scope_spans):
+            del message.resource_spans[index]
     data = MessageToDict(message)
     # Protobuf's generic JSON formatter uses base64 for bytes; OTLP/JSON IDs use hex.
     for resource, encoded_resource in zip(message.resource_spans, data.get("resourceSpans", [])):
@@ -163,6 +175,17 @@ def run(instruction, trace_path, reliability_bridge=None):
             for mcp_server in servers:
                 pin_stdio_command(mcp_server, runtime_bin)
             path.write_text(yaml.safe_dump(config, allow_unicode=True))
+            if reliability_bridge:
+                # The Gateway gives its own YAML trace overrides precedence over OTEL environment variables.
+                gateway_path = Path(data_dir) / "infra/config/config.yaml"
+                gateway_path.parent.mkdir(parents=True, exist_ok=True)
+                gateway_config = yaml.safe_load(gateway_path.read_text()) if gateway_path.is_file() else {}
+                gateway_config = gateway_config or {}
+                gateway_config.setdefault("telemetry", {}).setdefault("traces", {}).update(
+                    exporter="otlp", protocol="http", endpoint=env["AGENT_INSIGHT_OTLP_ENDPOINT"],
+                )
+                gateway_path.write_text(yaml.safe_dump(gateway_config, allow_unicode=True))
+
 
             selected_mcp = {server["name"] for server in servers if isinstance(server.get("name"), str) and server.get("enabled", True)}
             state = Path(data_dir) / "agent/workspace/mcp/state.json"

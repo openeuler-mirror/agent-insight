@@ -127,9 +127,11 @@ def stage_trace(case, trial, directory):
                     raise ValueError("Invalid Harbor Trace ID")
                 if agent == "xiaoo":
                     trace_id = bind_xiaoo(trace, spans, run_id)
-                elif not all(any(item.get("key") == "service.name" and item["value"].get("stringValue") == "jiuwenswarm"
-                                 for item in group.get("resource", {}).get("attributes", [])) for group in trace["resourceSpans"]):
-                    raise ValueError("Unexpected JiuwenSwarm trace source")
+                else:
+                    services = {next((a["value"].get("stringValue") for a in group.get("resource", {}).get("attributes", [])
+                                      if a.get("key") == "service.name"), None) for group in trace["resourceSpans"]}
+                    if "jiuwenswarm" not in services or services - {"jiuwenswarm", "jiuwenswarm-gateway"}:
+                        raise ValueError("Unexpected JiuwenSwarm trace source")
                 target.write_text(json.dumps(trace, ensure_ascii=False), encoding="utf-8")
                 suffix = "json"
             else:
