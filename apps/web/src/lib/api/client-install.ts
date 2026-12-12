@@ -70,9 +70,10 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   }
   const dify = selected.includes('dify');
   const mcts = selected.includes('mcts-xgovernor');
-  const showWindows = !dify && !mcts;
+  const windowsSelection = selected.filter(value => !Object.hasOwn(windowsSetupNotices, value));
+  const showWindows = !selected.length || windowsSelection.length > 0;
   const { frameworks, difyEndpoint = '', mctsRepository = '', deviceInstallKey } = options;
-  const availableOn = (available: string[]) => available.length > 0 && selected.every(value => available.includes(value));
+  const availableOn = (available: string[]) => available.length > 0 && (!selected.length || selected.some(value => available.includes(value)));
   const linuxAvailable = !frameworks || availableOn(frameworks.linux);
   const macosAvailable = availableOn(frameworks?.macos ?? []);
   const windowsAvailable = showWindows && (!frameworks || availableOn(frameworks.windows));
@@ -107,7 +108,7 @@ export function integrationInstallCommands(origin: string, selected: readonly st
     ...base,
     linux: (linuxAvailable || macosAvailable) && credential
       ? `curl -fsS ${shellQuote(new URL('/install', origin).href)} | bash -s -- ${[credential, ...args].join(' ')}` : undefined,
-    windows: windowsAvailable && apiKey ? windowsInstallCommand(origin, variant, selected, apiKey) : undefined,
+    windows: windowsAvailable && apiKey ? windowsInstallCommand(origin, variant, windowsSelection, apiKey) : undefined,
   };
 }
 

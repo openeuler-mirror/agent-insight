@@ -581,6 +581,7 @@
               "user"
             ]
           },
+          "traceCount": { "type": "integer", "minimum": 0 },
           "todayCalls": {
             "type": "integer",
             "minimum": 0,

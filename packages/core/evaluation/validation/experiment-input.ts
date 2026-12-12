@@ -1,11 +1,10 @@
 import type { AppError } from '../../foundation/common/errors/app-error';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ExperimentDraft, ScoreExperimentCase } from '../interfaces/experiment-service';
+import { ordinaryExecutionLimits, type ExperimentDraft, type ScoreExperimentCase } from '../interfaces/experiment-service';
 import type { EvaluatorRunSettings } from '../interfaces/evaluation-service';
 
 export const maxExperimentCases = 100;
-const evaluatorLimit = 3;
 const traceIdPattern = /^[0-9a-f]{32}$/;
 const revisionPattern = /^[0-9a-f]{64}$/;
 const datasetRevision = /^[1-9][0-9]{0,18}$/;
@@ -59,6 +58,21 @@ function executionCaseIds(value: unknown) {
   return { caseIds };
 }
 
+function attemptInteger(value: unknown, minimum: number, maximum: number) {
+  if (value === undefined) return;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < minimum || value > maximum) throw invalidExperimentPlan();
+  return value;
+}
+
+function evaluatorDefaults(value: unknown) {
+  if (value === undefined) return;
+  const fields = object(value);
+  const timeoutSeconds = attemptInteger(fields.timeoutSeconds, 30, 3600);
+  const maxRetries = attemptInteger(fields.maxRetries, 0, 3);
+  if (Object.keys(fields).length !== 2 || timeoutSeconds === undefined || maxRetries === undefined) throw invalidExperimentPlan();
+  return { timeoutSeconds, maxRetries };
+}
+
 function evaluatorSettings(value: unknown, selected: ReadonlySet<string>): EvaluatorRunSettings[] | undefined {
   if (value === undefined) return;
   if (!Array.isArray(value) || value.length > selected.size) throw invalidExperimentPlan();
@@ -71,13 +85,8 @@ function evaluatorSettings(value: unknown, selected: ReadonlySet<string>): Evalu
     if (!selected.has(id) || seen.has(id) ||
       Object.keys(setting).some(field => !['key', 'version', 'timeoutSeconds', 'maxRetries', 'matching'].includes(field))) throw invalidExperimentPlan();
     seen.add(id);
-    const integer = (input: unknown, minimum: number, maximum: number) => {
-      if (input === undefined) return;
-      if (typeof input !== 'number' || !Number.isInteger(input) || input < minimum || input > maximum) throw invalidExperimentPlan();
-      return input;
-    };
-    const timeoutSeconds = integer(setting.timeoutSeconds, 30, 3600);
-    const maxRetries = integer(setting.maxRetries, 0, 3);
+    const timeoutSeconds = attemptInteger(setting.timeoutSeconds, 30, 3600);
+    const maxRetries = attemptInteger(setting.maxRetries, 0, 3);
     const matching = setting.matching === undefined ? undefined : evaluatorMatching(key, object(setting.matching));
     if (timeoutSeconds === undefined && maxRetries === undefined && !matching) throw invalidExperimentPlan();
     return { key, version, ...(timeoutSeconds !== undefined && { timeoutSeconds }),
@@ -107,7 +116,7 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
   if (plan.agentVersion !== undefined && plan.mode !== 'device_execute_then_score') throw invalidExperimentPlan();
   if (plan.mode !== 'score_only' && (plan.watch !== undefined || plan.comparison !== undefined)) throw invalidExperimentPlan();
   const evaluators: { key: string; version: string }[] = [];
-  if (!Array.isArray(plan.evaluators) || !plan.evaluators.length || plan.evaluators.length > evaluatorLimit) throw invalidExperimentPlan();
+  if (!Array.isArray(plan.evaluators) || !plan.evaluators.length) throw invalidExperimentPlan();
   const selected = new Set<string>();
   for (const item of plan.evaluators) {
     const evaluator = object(item);
@@ -119,11 +128,17 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     evaluators.push({ key, version });
   }
   const settings = evaluatorSettings(plan.evaluatorSettings, selected);
-  if (plan.watch !== undefined && settings?.length) throw invalidExperimentPlan();
-  const assets = { evaluators, ...(settings?.length && { evaluatorSettings: settings }) };
+  const defaults = evaluatorDefaults(plan.evaluatorDefaults);
+  if (plan.watch !== undefined && (settings?.length || defaults)) throw invalidExperimentPlan();
+  const assets = { evaluators, ...(defaults && { evaluatorDefaults: defaults }), ...(settings?.length && { evaluatorSettings: settings }) };
+  const { concurrency, agentTimeoutSeconds } = plan;
+  if ((concurrency !== undefined && (typeof concurrency !== 'number' || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > ordinaryExecutionLimits.maxConcurrency)) ||
+      (agentTimeoutSeconds !== undefined && (typeof agentTimeoutSeconds !== 'number' || !Number.isInteger(agentTimeoutSeconds) || agentTimeoutSeconds < ordinaryExecutionLimits.minTimeoutSeconds || agentTimeoutSeconds > ordinaryExecutionLimits.maxTimeoutSeconds)) ||
+      (plan.mode === 'score_only' && (concurrency !== undefined || agentTimeoutSeconds !== undefined))) throw invalidExperimentPlan();
+  const limits = { ...(concurrency !== undefined && { concurrency }), ...(agentTimeoutSeconds !== undefined && { agentTimeoutSeconds }) };
   if (plan.mode === 'execute_then_score') {
     return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode,
-      executionTarget: match(plan.executionTarget, evaluatorPart), ...executionCaseIds(plan.caseIds) } };
+      executionTarget: match(plan.executionTarget, evaluatorPart), ...limits, ...executionCaseIds(plan.caseIds) } };
   }
   if (plan.mode === 'device_execute_then_score') {
     const selected = object(plan.deviceSelection);
@@ -132,7 +147,7 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     const model = selected.model === '' || selected.model === undefined ? undefined :
       match(selected.model, selected.platform === 'openjiuwen' ? /^[^\x00-\x1f\x7f]{1,256}$/ : /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/);
     if (model && model.length > 256) throw invalidExperimentPlan();
-    return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), ...executionCaseIds(plan.caseIds), deviceSelection: {
+    return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), ...limits, ...executionCaseIds(plan.caseIds), deviceSelection: {
       clientId: match(selected.clientId, /^[A-Za-z0-9_-]{1,128}$/),
       platform: match(selected.platform, evaluatorPart), agent: match(selected.agent, evaluatorPart),
       ...(model && { model }),
@@ -168,14 +183,16 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
         (typeof referenceOutput !== 'string' || referenceOutput.length > 200_000 || referenceOutput.includes('\0'))) {
       throw invalidExperimentPlan();
     }
-    const contextSource = selection.contextSource === undefined ? undefined : object(selection.contextSource);
+    function sourceRef(value: unknown) {
+      const source = object(value);
+      return { dataset: datasetVersion(source.dataset), caseId: match(source.caseId, /^[^\u0000-\u001f]{1,128}$/) };
+    }
     return {
       caseId, traceId: match(selection.traceId, traceIdPattern), revision: match(selection.revision, revisionPattern),
       spanId: match(selection.spanId, /^[0-9a-f]{16}$/),
       ...(referenceOutput !== undefined && { referenceOutput }),
-      ...(contextSource && { contextSource: {
-        dataset: datasetVersion(contextSource.dataset), caseId: match(contextSource.caseId, /^[^\u0000-\u001f]{1,128}$/),
-      } }),
+      ...(selection.inputSource !== undefined && { inputSource: sourceRef(selection.inputSource) }),
+      ...(selection.contextSource !== undefined && { contextSource: sourceRef(selection.contextSource) }),
     };
   });
   const dataset = plan.dataset === undefined ? undefined : datasetVersion(plan.dataset);

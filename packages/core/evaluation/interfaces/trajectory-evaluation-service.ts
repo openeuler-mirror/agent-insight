@@ -1,3 +1,4 @@
+import type { EvaluatorOutput } from './evaluator-output';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import type { EvaluationAsset } from './evaluation-service';
 
@@ -75,6 +76,11 @@ export interface TrajectoryCustomEvaluation {
   readonly evaluatorId: string;
   readonly evaluatorName?: string;
   readonly evaluatorVersion?: string;
+  readonly evaluationTraceId?: string;
+  readonly model?: string;
+  readonly durationMs?: number;
+  readonly output?: EvaluatorOutput;
+  readonly executionFailed?: boolean;
   readonly score: number | null;
   readonly reason?: string;
   readonly points?: readonly { readonly label: string; readonly score: number; readonly reason: string }[];

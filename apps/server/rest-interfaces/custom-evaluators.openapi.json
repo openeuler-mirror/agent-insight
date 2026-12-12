@@ -102,7 +102,7 @@
             }
           }
         },
-        "description": "校验 If-Match 后原子保存。不允许修改已有版本的内容，内容修改走发布入口。移除保留实验引用的冻结版本。当前会话提供所有者。",
+        "description": "校验 If-Match 后原子保存。新增评估器时直接发布 v1。已有评估器的内容修改走发布入口。移除保留实验引用的冻结版本。当前会话提供所有者。",
         "parameters": [
           {
             "name": "If-Match",
@@ -253,7 +253,7 @@
             }
           }
         },
-        "description": "服务端按版本和 If-Match 校验，发布原子生成新版本并更新可选目录。实验任务既有版本保持固定。",
+        "description": "服务端校验版本和 If-Match，在一次写入中更新发布版本及可选目录。旧的未发布 v1 首次发布时保留 v1，其余发布生成下一个版本。已运行实验仍引用原版本。",
         "parameters": [
           {
             "name": "If-Match",
@@ -340,7 +340,7 @@
             }
           }
         },
-        "description": "files 与 paths 顺序一一对应，仅接收同一目录内的文件，包含根 SKILL.md，最多 10 MiB。上传标识绑定会话与项目。保存评估器后固化所选内容快照。"
+        "description": "files 与 paths 顺序一一对应，仅接收同一目录内的文件，包含根 SKILL.md，最多 10 MiB。上传标识绑定项目、工作区与用户，24 小时后过期。保存评估器后固化所选内容快照。"
       }
     },
     "/v1/projects/{projectId}/evaluation/user-evaluators/skill-imports/{importToken}/files": {
@@ -571,7 +571,7 @@
                             },
                             "version": {
                               "type": "integer",
-                              "minimum": 1
+                              "minimum": 0
                             }
                           },
                           "required": [
@@ -618,6 +618,28 @@
                             },
                             "snapshotHash": {
                               "type": "string"
+                            },
+                            "source": {
+                              "description": "快照创建时的 Skill 来源。历史快照可省略。",
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": { "type": "string", "enum": ["library"] },
+                                    "version": { "type": "integer", "minimum": 0 },
+                                    "sourceOwner": { "type": "string", "nullable": true }
+                                  },
+                                  "required": ["kind", "version"]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": { "type": "string", "enum": ["local"] },
+                                    "folder": { "type": "string" }
+                                  },
+                                  "required": ["kind"]
+                                }
+                              ]
                             }
                           },
                           "required": [

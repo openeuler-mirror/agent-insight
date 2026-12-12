@@ -5,7 +5,16 @@ import { enclosingAgent, firstText, isAgentSpan, isModelSpan, isToolSpan, toolId
 import type { InteractionPart, InteractionUsage, RawInteraction, ToolCall } from './agent-trace';
 import type { EvaluatorCaseContext } from './catalog';
 
+import type { EvaluatedSkill } from '../skill-evidence';
+
 export interface FaithfulPresetContext {
+  experimentTrace?: { taskId?: string; executionId?: string };
+  signal?: AbortSignal;
+  retry?: EvaluatorInput['retry'];
+  evaluatedSkills?: readonly EvaluatedSkill[];
+  scoringComplete?: EvaluatorInput['scoringComplete'];
+  referenceTrajectory?: string;
+  evaluationFocus?: string;
   caseInput: string;
   actualOutput: string;
   referenceOutput: string;
@@ -72,7 +81,7 @@ function session(span: ObservationSpan) {
   return firstText(span.attributes.subagentSessionId, span.attributes['task.id']) ?? span.spanId;
 }
 
-function spanInteractions(spans: readonly ObservationSpan[]): RawInteraction[] {
+function spanInteractions(spans: readonly ObservationSpan[], includeRootQuery: boolean, legacyPointTimings: boolean): RawInteraction[] {
   const root = traceRoot(spans);
   if (!root) return [];
   const spansById = new Map(spans.map(span => [span.spanId, span]));
@@ -98,7 +107,8 @@ function spanInteractions(spans: readonly ObservationSpan[]): RawInteraction[] {
     lastRootUser = content;
     interactions.push({ role: 'user', agent, content, timeInfo: timeInfo(span) });
   };
-  if (!hasRootUser) addRootUser(firstText(root.attributes.input, root.attributes['input.value'], root.attributes.query), root);
+  // Ordinary experiments compare recorded turns. A task description is not a user turn.
+  if (includeRootQuery && !hasRootUser) addRootUser(firstText(root.attributes.input, root.attributes['input.value'], root.attributes.query), root);
 
   for (const span of spans) {
     const attrs = span.attributes;
@@ -108,6 +118,10 @@ function spanInteractions(spans: readonly ObservationSpan[]): RawInteraction[] {
     const scope = owner && owner !== root ? { subagent_session_id: session(owner),
       subagent_name: firstText(owner.attributes.subagentName, owner.attributes['agent.name'], owner.attributes['gen_ai.agent.name']) } : {};
     const time = timeInfo(span);
+    // master projected imported session interactions as point events when the end was missing.
+    if (legacyPointTimings && root.attributes.sourceKind === 'import' && attrs.interaction !== undefined) {
+      time.completed ??= time.created;
+    }
     if (role === 'user' || role === 'opencode') {
       interactions.push({ ...scope, role: 'user', trace_kind: 'user', agent, content: firstText(attrs.content, attrs.input), timeInfo: time });
       continue;
@@ -134,16 +148,22 @@ function spanInteractions(spans: readonly ObservationSpan[]): RawInteraction[] {
   return interactions;
 }
 
-export function trajectoryContext(input: EvaluatorInput, spans: readonly ObservationSpan[]): FaithfulPresetContext {
+export function trajectoryContext(input: EvaluatorInput, spans: readonly ObservationSpan[], legacyPointTimings = false): FaithfulPresetContext {
   const root = traceRoot(spans);
-  const interactions = spanInteractions(spans);
+  const ordinary = input.source === 'ordinary_experiment';
+  const interactions = spanInteractions(spans, !ordinary, legacyPointTimings);
   return {
-    caseInput: input.taskInput ?? interactions.find(item => item.role === 'user')?.content ?? '',
+    ...(ordinary && { experimentTrace: {
+      taskId: firstText(root?.attributes['task.id'], root?.attributes.taskId),
+      executionId: firstText(root?.attributes.executionId) ?? root?.traceId,
+    } }),
+    scoringComplete: input.scoringComplete, retry: input.retry, caseInput: input.taskInput ?? interactions.find(item => item.role === 'user')?.content ?? '',
     actualOutput: evidenceText(input.output ?? root?.attributes.output ?? root?.attributes.finalResult),
     referenceOutput: evidenceText(input.reference),
     faultInjectionType: input.faultInjectionType ?? firstText(root?.attributes.faultInjectionType, root?.attributes['fault.type']),
     ...(input.caseContext && { evaluatorContext: { schemaVersion: 1 as const,
       availableTools: [...input.caseContext.availableTools], availableSkills: [...input.caseContext.availableSkills ?? []] } }),
+    referenceTrajectory: input.referenceTrajectory, evaluationFocus: input.evaluationFocus,
     interactions,
   };
 }

@@ -92,7 +92,7 @@ function useDatasetDeletion(projectId: string, onDone: () => void) {
   return { track, resume, deletionId, status, error };
 }
 
-export function DeleteDataset({ projectId, id, name }: { projectId: string; id: string; name: string }) {
+export function DeleteDataset({ projectId, id, name, revision }: { projectId: string; id: string; name: string; revision?: string }) {
   const { t } = useI18n();
   const router = useRouter();
   const onDone = useCallback(() => router.push('/dataset'), [router]);
@@ -103,7 +103,7 @@ export function DeleteDataset({ projectId, id, name }: { projectId: string; id: 
     <Button type="button" variant="outline" size="sm" disabled={mutation.busy || cleaning} onClick={() => {
       if (!window.confirm(t('evaluation.datasetGeneration.deleteDataset', { name: name }))) return;
       void mutation.run('delete', async signal => {
-        const result = await api.deleteDataset(projectId, id, signal);
+        const result = await api.deleteDataset(projectId, id, signal, revision);
         if (!signal.aborted) cleanup.track(result);
       });
     }}>{cleaning ? t('evaluation.datasetGeneration.cleaningUpDataset') : t('evaluation.datasetGeneration.deleteDataset2')}</Button>

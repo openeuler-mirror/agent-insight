@@ -56,7 +56,7 @@ export interface TraceDatasetGenerationService {
   progress(context: WorkspaceContext, datasetId: string): Promise<DatasetGenerationProgress>;
   releaseSummary(context: WorkspaceContext, datasetId: string): Promise<void>;
   cancel(context: WorkspaceContext, datasetId: string): Promise<DatasetDeletion | undefined>;
-  delete(context: WorkspaceContext, datasetId: string): Promise<DatasetDeletion | undefined>;
+  delete(context: WorkspaceContext, datasetId: string, revision?: string): Promise<DatasetDeletion | undefined>;
   readDeletion(context: WorkspaceContext, id: string): Promise<DatasetDeletion>;
   recognizesDataset(context: WorkspaceContext, id: string): boolean | Promise<boolean>;
 }

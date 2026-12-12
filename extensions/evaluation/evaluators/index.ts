@@ -1,42 +1,43 @@
 import { createRequire } from 'node:module';
 import { createEvaluatorRegistry } from './registry';
-import type { Evaluator } from '../../../packages/core/evaluation/interfaces/evaluation-service';
+import type { DatasetReferencePointCache, Evaluator } from '../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { BuiltinEvaluatorJudge, BuiltinEvaluatorSearch } from './judge';
+import { CONTENT_PRESET_ALIASES } from './result-judges/content-preset-evaluators';
 import manifest from './registry.json';
 import type { ReadEvaluatorFaultEvents } from './trajectory-judges';
-import { configuredTaskCompletionJudge, type TaskCompletionJudge } from './task-completion';
+import type { ReadEvaluatedSkill } from './skill-evidence';
 
 interface BuiltinEvaluatorDependencies {
   readonly judge?: BuiltinEvaluatorJudge;
-  readonly taskCompletionJudge?: TaskCompletionJudge;
+  readonly taskCompletionFallback?: BuiltinEvaluatorJudge;
+  readonly readSkill?: ReadEvaluatedSkill;
+  readonly referencePointCache?: DatasetReferencePointCache;
   readonly search?: BuiltinEvaluatorSearch;
   readonly readFaultEvents?: ReadEvaluatorFaultEvents;
 }
 
 interface EvaluatorModule {
   default?: Evaluator;
-  createEvaluators?: (judge: BuiltinEvaluatorJudge, readFaultEvents?: ReadEvaluatorFaultEvents) => readonly Evaluator[];
+  createEvaluators?: (judge: BuiltinEvaluatorJudge, readFaultEvents?: ReadEvaluatorFaultEvents, readSkill?: ReadEvaluatedSkill) => readonly Evaluator[];
   createResultJudgeEvaluators?: typeof import('./result-judges').createResultJudgeEvaluators;
-  createTaskCompletionEvaluator?: (judge: TaskCompletionJudge) => Evaluator;
+  createTaskCompletionEvaluator?: typeof import('./task-completion').createTaskCompletionEvaluator;
 }
 
 const load = createRequire(import.meta.url);
 
-export function createBuiltinEvaluatorRegistry(dependencies: BuiltinEvaluatorDependencies | TaskCompletionJudge = {}) {
-  const options = typeof dependencies === 'function' ? { taskCompletionJudge: dependencies } : dependencies;
+export function createBuiltinEvaluatorRegistry(options: BuiltinEvaluatorDependencies = {}) {
   const { judge } = options;
-  const taskCompletion = options.taskCompletionJudge ?? (judge && configuredTaskCompletionJudge(judge));
   const groups = new Map<string, readonly Evaluator[]>();
   return createEvaluatorRegistry(manifest.flatMap(({ entry, key, version, required, requiresJudge }) => {
-    if (requiresJudge && !(entry === 'task-completion' ? taskCompletion : judge)) return [];
+    if (requiresJudge && !judge) return [];
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry)) throw new Error('Invalid evaluator directory in registry');
     let evaluators = groups.get(entry);
     if (!evaluators) {
       const extension = load('./' + entry + '/index') as EvaluatorModule;
-      const individual = entry === 'task-completion' && taskCompletion
-        ? extension.createTaskCompletionEvaluator?.(taskCompletion) : extension.default;
+      const individual = entry === 'task-completion' && judge
+        ? extension.createTaskCompletionEvaluator?.(judge, options.readSkill, options.referencePointCache, options.taskCompletionFallback) : extension.default;
       evaluators = individual ? [individual] : [];
-      if (judge && extension.createEvaluators) evaluators = extension.createEvaluators(judge, options.readFaultEvents);
+      if (judge && extension.createEvaluators) evaluators = extension.createEvaluators(judge, options.readFaultEvents, options.readSkill);
       if (judge && extension.createResultJudgeEvaluators) evaluators = extension.createResultJudgeEvaluators(judge, options.search);
       groups.set(entry, evaluators);
     }
@@ -45,6 +46,6 @@ export function createBuiltinEvaluatorRegistry(dependencies: BuiltinEvaluatorDep
         evaluator.required.length !== required.length || !evaluator.required.every((kind, index) => kind === required[index])) {
       throw new Error(`Invalid builtin evaluator registration: ${entry}/${key}`);
     }
-    return evaluator;
-  }));
+    return { ...evaluator, usesModel: Boolean(requiresJudge) };
+  }), CONTENT_PRESET_ALIASES);
 }

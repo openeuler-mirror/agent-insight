@@ -1,3 +1,4 @@
+import type { PinnedTrajectoryEvaluator } from './trajectory-custom-evaluators';
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
 import type { ReadSession, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
@@ -12,6 +13,7 @@ export interface WorkbenchCaseTemplate {
 }
 
 export interface NativeWorkbenchCase extends WorkbenchCaseTemplate {
+  recordedInput?: string;
   templateId: string;
   comparisonSide?: 'a' | 'b';
   comparisonVersion?: number;
@@ -21,6 +23,7 @@ export interface NativeWorkbenchCase extends WorkbenchCaseTemplate {
   output?: EvaluationValue;
   runtimeTraceId?: string;
   state: 'pending' | 'completed' | 'failed' | 'cancelled';
+  retryEvaluator?: EvaluatorRef;
   results: readonly EvaluatorResult[];
 }
 
@@ -32,6 +35,7 @@ export interface NativeWorkbenchExperiment {
   dataset: EvaluationAsset;
   templates: readonly WorkbenchCaseTemplate[];
   evaluators: readonly EvaluatorRef[];
+  customEvaluatorSnapshots?: readonly PinnedTrajectoryEvaluator[];
   cases: readonly NativeWorkbenchCase[];
   createdAt: string;
   runId?: string;

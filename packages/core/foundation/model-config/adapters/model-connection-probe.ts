@@ -134,7 +134,9 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         config.provider === 'deepseek-official' && url.origin === builtInUrls['deepseek-official'] &&
         /^deepseek-(?:v4-(?:flash|pro)|flash)$/.test(config.model);
       const started = performance.now();
-      const maxTokens = modelOutputLimit(config, options.maxOutputTokens);
+      const providerDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
+        config.maxOutputTokens === undefined && options.maxOutputTokens === undefined;
+      const maxTokens = providerDefault ? undefined : modelOutputLimit(config, options.maxOutputTokens);
       let reported = false;
       const report = (reason?: unknown, usage?: unknown, valid = false) => {
         reported = true;
@@ -148,12 +150,14 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000)
           throw modelConfigError('MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
         const data = await invoke({ ...config, testTimeoutMs: timeoutMs },
-          { messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens,
+          { messages: [...(options.system && config.protocol !== 'anthropic' ? [{ role: 'system', content: options.system }] : []),
+              { role: 'user', content: prompt }], max_tokens: maxTokens,
+            ...(options.system && config.protocol === 'anthropic' && { system: options.system }),
             ...(direct && { thinking: { type: 'disabled' } }),
             ...(options.json && config.protocol === 'openai-compatible' && { response_format: { type: 'json_object' } }) }, signal);
         const reason = data?.stop_reason ?? data?.choices?.[0]?.finish_reason;
         if (reason !== (config.protocol === 'anthropic' ? 'end_turn' : 'stop')) report(reason, data?.usage);
-        checkModelFinish(reason, maxTokens);
+        checkModelFinish(reason, maxTokens, options.useProviderDefaultOutputLimit);
         if (config.protocol === 'anthropic') {
           if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) throw new Error('Incomplete model content');
           const text = data.content.filter((item: { type?: string }) => item?.type === 'text')

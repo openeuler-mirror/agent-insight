@@ -790,6 +790,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.equal(response.status, 200, await response.clone().text());
     assert.match(response.headers.get('Content-Type'), /^application\/json/);
     assert.deepEqual(await response.json(), {});
+    return response.headers;
   }
   await assertNativeJson(first, 'traces', nativeBody, { ...nativeHeaders, 'X-Forwarded-For': '1.1.1.1, 8.8.8.8' });
   await assertNativeJson(second, 'traces', nativeBody);
@@ -819,6 +820,40 @@ test('real observation search, shared tags and measured fleet data work on Postg
 
   const nativeRow = await read(second, '/observation-data?traceId=' + nativeTraceId);
   assert.equal(nativeRow.items[0].observedIp, '8.8.8.8');
+
+  const [probeTraceId, mixedProbeId, mixedAgentId] = Array.from({ length: 3 }, () => randomUUID().replaceAll('-', ''));
+  const nativeOptions = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+  const probe = traceId => ({ ...span(rootSpanId, 'GET /api/v1/health', undefined, 1_000_000, [
+    attr('http.request.method', 'GET'), attr('url.path', '/api/v1/health'),
+  ]), traceId, status: { code: 2 } });
+  const jiuwenPacket = spans => ({ resourceSpans: [{
+    resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
+    scopeSpans: [{ spans }],
+  }] });
+  const probeResponse = await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([probe(probeTraceId)])), nativeOptions);
+  assert.equal(probeResponse.get('X-Agent-Insight-Trace-Id'), null);
+  const mixedAgent = { ...span(rootSpanId, 'jiuwen probe regression Agent', undefined, 3_000_000, [
+    attr('gen_ai.operation.name', 'invoke_agent'), attr('gen_ai.agent.name', 'regression-agent'),
+  ]), traceId: mixedAgentId };
+  const mixedModel = { ...span(childSpanId, 'chat fixture', rootSpanId, 2_000_000, [
+    attr('gen_ai.operation.name', 'chat'), attr('gen_ai.request.model', 'fixture'),
+  ]), traceId: mixedAgentId };
+  const mixedResponse = await assertNativeJson(first, 'traces',
+    JSON.stringify(jiuwenPacket([probe(mixedProbeId), mixedAgent, mixedModel])), nativeOptions);
+  assert.equal(mixedResponse.get('X-Agent-Insight-Trace-Id'), mixedAgentId);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const [status, detail] = await json(second, '/traces/' + mixedAgentId);
+    if (status === 200 && detail.spans.length === 2) {
+      assert.equal(detail.spans.find(span => span.spanId === childSpanId)?.parentSpanId, rootSpanId);
+      break;
+    }
+    if (attempt === 49) assert.fail('The Agent Trace from the mixed export must be indexed.');
+    await delay(100);
+  }
+  for (const id of [probeTraceId, mixedProbeId]) {
+    assert.equal((await json(second, '/traces/' + id))[0], 404);
+    assert.deepEqual((await read(second, '/observation-data?traceId=' + id)).items, []);
+  }
 
   const difyTraceId = 'df'.repeat(16);
   const difySpans = [
@@ -1013,6 +1048,18 @@ test('real observation search, shared tags and measured fleet data work on Postg
           attr('openjiuwen.execution.subject.session_id', 'process_cli_fixture'), attr('gen_ai.agent.name', 'main_agent'),
           attr('openjiuwen.trajectory.record.kind', 'agent'), attr('gen_ai.operation.name', 'invoke_agent'),
         ]),
+        ...[
+          ['89', 'agent.verifier.react_iteration.1', 'step', 'invoke_agent', rootSpanId, 3_000_000, []],
+          ['8a', 'chat verifier', 'inference', 'chat', '89'.repeat(8), 4_000_000, []],
+          ['8b', 'execute_tool bash', 'tool', 'execute_tool', '89'.repeat(8), 5_000_000, [attr('gen_ai.tool.name', 'bash')]],
+        ].map(([id, name, kind, operation, parent, offset, extra]) => ({
+          ...span(id.repeat(8), name, parent, 14_000_000, [
+            attr('openjiuwen.execution.subject.id', 'real-child'), attr('openjiuwen.execution.subject.kind', 'subagent'),
+            attr('openjiuwen.execution.subject.parent_id', 'main'), attr('openjiuwen.trajectory.record.kind', kind),
+            attr('gen_ai.operation.name', operation), ...extra,
+          ]),
+          startTimeUnixNano: String(startTime + BigInt(offset)),
+        })),
       ] : []),
     ], rawInput: jiuwenMessage(source) })),
   ].map(item => ({ ...item, traceId: randomUUID().replaceAll('-', '') }));
@@ -1041,6 +1088,11 @@ test('real observation search, shared tags and measured fleet data work on Postg
         const wrappers = detail.spans.filter(span => ['85', '86'].some(id => span.spanId === id.repeat(8)));
         assert.equal(wrappers.length, 2);
         assert.ok(wrappers.every(span => span.attributes.kind === 'chain' && !span.attributes['gen_ai.operation.name']));
+        const focused = await read(second, '/traces/' + item.traceId + '?spanLimit=1&spanId=' + '8b'.repeat(8));
+        assert.equal(focused.rootSpanId, rootSpanId);
+        const parents = new Map(focused.spans.map(span => [span.spanId, span.parentSpanId]));
+        assert.equal(parents.get('8b'.repeat(8)), '89'.repeat(8));
+        assert.equal(parents.get('89'.repeat(8)), '88'.repeat(8));
         const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: item.traceId, scope: 'subagent', fields: 'light' });
         assert.deepEqual((await read(second, storedSteps)).items.map(row => row.spanId), ['88'.repeat(8)]);
         // A pre-upgrade summary can still contain the former main-agent wrapper.

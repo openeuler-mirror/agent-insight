@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createDeviceEvaluation } from '../../../../packages/core/evaluation/adapters/device-execution';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
-import { deviceEvaluationKind, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'request' };
 const deviceId = 'device-1';
@@ -129,6 +129,10 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
     completeNative: (nativeTrace: NativeEvaluationTrace) => subject.gateway.complete(device, deviceId, {
       messageId, attempt, outcome: 'processed', nativeTrace,
     }),
+    fail: (code: string) => {
+      delivery = { messageId, state: 'failed', error: { code, message: 'internal device message', error_id: 'device-error',
+        request_id: 'device-request', retryable: false } };
+    },
     execute: () => subject.executor.executeCase(context, {
       ...input, deviceSelection: { ...selection, ...runtime }, skillExecution,
     }),
@@ -163,6 +167,17 @@ test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its 
   assert.equal(executed.traceId, 'c'.repeat(32));
   assert.equal(executed.text, nativeTrace.text);
   assert.deepEqual(subject.archived, []);
+});
+
+test('preserves the Jiuwen capacity failure for an enterprise ordinary experiment', async () => {
+  const enterprise = fixture({ platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) });
+  enterprise.fail(jiuwenNoExecutionNodeCode);
+  await assert.rejects(enterprise.execute(), (error: ApplicationError) =>
+    error.definition.code === jiuwenNoExecutionNodeCode && error.message === '九问企业版暂无可用执行节点。');
+  const personal = fixture({ platform: 'openjiuwen', agent: 'jiuwenswarm' });
+  personal.fail(jiuwenNoExecutionNodeCode);
+  await assert.rejects(personal.execute(), (error: ApplicationError) =>
+    error.definition.code === 'EXPERIMENT_DEVICE_EXECUTION_FAILED');
 });
 
 test('dispatches the chosen OpenCode Agent and rejects replay when the pinned target is unavailable', async () => {

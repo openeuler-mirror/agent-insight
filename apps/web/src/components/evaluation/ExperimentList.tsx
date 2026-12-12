@@ -14,6 +14,7 @@ import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import type { ExperimentAgent } from '@/lib/api/evaluation-requests';
 import { benchmarkAgentDisplayName, isEnterpriseExperimentTarget } from '@/lib/experiment-agent-choices';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { ExperimentRenameButton } from './ExperimentRenameButton';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { useEvaluationMutation } from './useEvaluationMutation';
@@ -37,8 +38,8 @@ const statusLabels = { draft: 'draft', queued: 'queued', running: 'running', com
 function StatusChip({ experiment }: { experiment: Experiment }) {
   const { t } = useI18n();
   const { state, listSummary } = experiment;
-  const tone = state === 'failed' ? 'red' : state === 'completed' && !listSummary?.partial ? 'green' :
-    state === 'running' || listSummary?.partial || listSummary?.cancellationPending ? 'amber' : undefined;
+  const tone = listSummary?.partial || listSummary?.cancellationPending || state === 'running' ? 'amber' :
+    state === 'failed' ? 'red' : state === 'completed' ? 'green' : undefined;
   return <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, fontWeight: 500, whiteSpace: 'nowrap',
     background: tone ? `var(--tag-${tone}-bg)` : 'var(--background-secondary)',
     color: tone ? `var(--tag-${tone}-fg)` : 'var(--foreground-secondary)' }}>
@@ -57,9 +58,11 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
   const { plan, listSummary } = item;
   const id = encodeURIComponent(item.id);
   const path = '/experiments/' + id;
-  const selectionAgent = plan.mode === 'score_only' ? plan.watch?.agentName ?? plan.comparison?.agentName : undefined;
+  const selectionAgent = plan.mode === 'score_only' ? plan.watch?.agentName ?? plan.comparison?.agentName ?? plan.sourceAgent?.agentName : undefined;
   const agent = plan.mode === 'benchmark' && isEnterpriseExperimentTarget(plan)
     ? benchmarkAgentDisplayName(plan, agentCatalog, t('evaluation.experimentList.jiuwenEnterprise'))
+    : plan.mode === 'device_execute_then_score' && isEnterpriseExperimentTarget(plan.deviceSelection)
+    ? evaluationPublicText(benchmarkAgentDisplayName({ ...plan.deviceSelection, agentLabel: plan.agentLabel }, agentCatalog, t('evaluation.experimentList.jiuwenEnterprise')))
     : selectionAgent ?? listSummary?.agentName ?? (plan.mode === 'benchmark' ? plan.agent : plan.mode === 'device_execute_then_score'
     ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : undefined);
   const caseCount = listSummary?.caseCount ?? (plan.mode === 'benchmark' ? plan.caseIds.length : plan.mode === 'score_only' ? plan.evidence.length : undefined);
@@ -130,7 +133,8 @@ export function ExperimentList({ projectId }: { projectId: string }) {
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
   const agentCatalog = useExperimentAgentCatalog(projectId, items?.some(({ plan }) =>
-    plan.mode === 'benchmark' && isEnterpriseExperimentTarget(plan)) ?? false);
+    (plan.mode === 'benchmark' && isEnterpriseExperimentTarget(plan)) ||
+    (plan.mode === 'device_execute_then_score' && isEnterpriseExperimentTarget(plan.deviceSelection))) ?? false);
   useEffect(() => {
     const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;

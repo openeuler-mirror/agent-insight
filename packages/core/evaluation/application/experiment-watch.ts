@@ -1,14 +1,14 @@
 import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
+import { sameExperimentEvaluator } from './experiment-case-progress';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { EvaluatorRef } from '../interfaces/evaluation-service';
 import { experimentError } from '../validation/experiment-input';
 import type { CaseResult, ExperimentCase } from '../interfaces/experiment-service';
-import { evaluateNativeTrajectory, taskCompletion, trajectoryQuality } from './trajectory-judge';
-import type { TrajectoryJudgementInput } from '../interfaces/internal/trajectory-judge';
+import { evaluateCapturedPreset, taskCompletion, trajectoryQuality } from './trajectory-judge';
 import { summarizeTrajectoryEvidence } from './trajectory-native';
-import type { ExperimentWatchDependencies, ScoreExperimentWatchCase, ExperimentWatchClaim } from '../interfaces/internal/experiment-watch';
+import type { ExperimentWatchDependencies, ScoreExperimentWatchCase, WatchEvaluatorProgress, ExperimentWatchClaim } from '../interfaces/internal/experiment-watch';
 
 export function validateExperimentWatchEvaluators(evaluators: readonly EvaluatorRef[]) {
   if (!evaluators.length || evaluators.some(ref => ref.version !== '1.0.0' ||
@@ -36,32 +36,38 @@ export function outputSpan(trace: Pick<ObservationTraceDetail, 'spans' | 'rootSp
   }
 }
 
-export function createExperimentWatch({ records, observation, projection, readFrozenSpans, judge, reporter, leaseMs }: ExperimentWatchDependencies) {
+export function createExperimentWatch({ records, observation, projection, readFrozenSpans, evaluators, reporter, leaseMs }: ExperimentWatchDependencies) {
   async function score(context: WorkspaceContext, refs: readonly EvaluatorRef[], item: ExperimentCase,
-    source: TrajectoryJudgementInput): Promise<CaseResult[]> {
+    spans: readonly ObservationSpan[], onEvaluator?: WatchEvaluatorProgress): Promise<CaseResult[]> {
     validateExperimentWatchEvaluators(refs);
-    const output = typeof item.output === 'string' ? item.output : JSON.stringify(item.output);
-    const judgement = await evaluateNativeTrajectory(context, refs.map(ref => ref.key), {
-      ...source,
-      caseInput: item.input.slice(0, 4000) || source.caseInput,
-      output: output?.slice(0, 6000) || source.output,
-      expectedOutput: item.reference.slice(0, 6000) || undefined,
-    }, judge);
-    return refs.map(evaluator => {
-      const value = evaluator.key === trajectoryQuality ? judgement.trajectoryScore : judgement.resultEvaluationScore;
-      const base = { caseId: item.id, evaluator, traceId: item.traceId };
-      return value === undefined || value === null ? { ...base, status: 'unscored', reason: 'TRAJECTORY_SCORE_UNAVAILABLE' } :
-        { ...base, status: 'scored', score: value * 100, minimum: 0, maximum: 100, evidence: { ...judgement } };
-    });
+    const rows: CaseResult[] = [];
+    for (const ref of refs) {
+      await onEvaluator?.(ref, 'running');
+      try {
+        const result = await evaluateCapturedPreset(context, evaluators, ref.key, { caseId: item.id,
+          allowMissingReference: true, taskInput: item.input, output: item.output, reference: item.reference, referencePoints: item.referencePoints,
+          referenceTrajectory: item.referenceTrajectory, trajectory: { artifact: item.artifact!, traceId: item.traceId } }, spans);
+        rows.push({ ...result, traceId: item.traceId });
+      } catch (error) {
+        context.signal?.throwIfAborted();
+        const { response } = reporter.capture(error, { module: 'evaluation-experiment-watch', requestId: context.requestId });
+        rows.push({ caseId: item.id, evaluator: ref, traceId: item.traceId, status: 'unscored',
+          reason: response.code, evidence: { errorId: response.error_id } });
+      }
+      const result = rows[rows.length - 1];
+      await onEvaluator?.(ref, result.status, result);
+    }
+    return rows;
   }
 
-  const scoreFrozenCase: ScoreExperimentWatchCase = async (context, refs, item) => {
+  const scoreFrozenCase: ScoreExperimentWatchCase = async (context, refs, item, onEvaluator, saved = []) => {
+    const remaining = refs.filter(ref => !saved.some(result => sameExperimentEvaluator(result.evaluator, ref)));
+    if (!remaining.length) return [...saved];
     if (!item.artifact || !item.traceId) {
       throw experimentError('EXPERIMENT_TRACE_OUTPUT_MISSING', 'invalid-input', '持续评估用例缺少已固定的 Trace。');
     }
     const spans = await readFrozenSpans(context, item.artifact, item.traceId);
-    const root = spans.find(span => !span.parentSpanId);
-    return score(context, refs, item, summarizeTrajectoryEvidence({ spans, rootSpanId: root?.spanId }));
+    return [...saved, ...await score(context, remaining, item, spans, onEvaluator)];
   };
 
   async function scan(context: WorkspaceContext, claim: ExperimentWatchClaim) {
@@ -88,16 +94,8 @@ export function createExperimentWatch({ records, observation, projection, readFr
       const id = 'watch-' + trace.traceId;
       const source = summarizeTrajectoryEvidence(pinned);
       const item = { id, traceId: trace.traceId, artifact: frozen.artifact, reference: '',
-        input: source.caseInput, output: (typeof output.value === 'string' ? output.value : JSON.stringify(output.value)).slice(0, 6000) };
-      let results: readonly CaseResult[];
-      try {
-        results = await score(context, plan.evaluators, item, source);
-      } catch (error) {
-        context.signal?.throwIfAborted();
-        const { response } = reporter.capture(error, { module: 'evaluation-experiment-watch', requestId: context.requestId, jobId: claim.id });
-        results = plan.evaluators.map(evaluator => ({ caseId: id, evaluator, traceId: trace.traceId,
-          status: 'unscored', reason: response.code, evidence: { errorId: response.error_id } }));
-      }
+        input: source.caseInput, output: output.value };
+      const results = await score(context, plan.evaluators, item, spans);
       context.signal?.throwIfAborted();
       const selection = { caseId: id, traceId: trace.traceId, revision: trace.revision, spanId: output.id };
       if (!await records.add(context, claim, { selection, item, results })) return;

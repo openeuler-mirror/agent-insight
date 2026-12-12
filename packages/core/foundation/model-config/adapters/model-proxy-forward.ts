@@ -12,13 +12,17 @@ const invalid = () => modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-i
 function payloadFor(config: ModelConnection, input: TaskModelRequest, options: ModelForwardOptions = {}) {
   const limit = modelOutputLimit(config, options.maxOutputTokens);
   const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
+  const useProviderDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
+    config.maxOutputTokens === undefined && options.maxOutputTokens === undefined &&
+    !input.stream && max_tokens === undefined && max_completion_tokens === undefined;
   const chosenLimit = max_tokens ?? max_completion_tokens ?? limit;
   if (n !== undefined && n !== 1 || max_tokens !== undefined && max_completion_tokens !== undefined ||
       typeof chosenLimit !== 'number' || !Number.isSafeInteger(chosenLimit) || chosenLimit < 1 || chosenLimit > limit) throw invalid();
-  const completionLimit = max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
+  const completionLimit = useProviderDefault ? {} :
+    max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
   const body = JSON.stringify({ ...rest, ...completionLimit, model: config.model });
   if (Buffer.byteLength(body) > 256 * 1024) throw invalid();
-  return body;
+  return { body, maxOutputTokens: useProviderDefault ? undefined : chosenLimit };
 }
 
 // Keep missing fields unknown. In particular, reasoning can be a subset of output.
@@ -119,7 +123,7 @@ export async function forwardModelRequest(config: ModelConnection, path: ModelPr
   const nativePath = config.protocol === 'anthropic' ? 'v1/messages' : 'v1/chat/completions';
   if (path !== nativePath) throw modelConfigError('MODEL_PROXY_PROTOCOL_MISMATCH', 'invalid-input', 'The requested protocol does not match the configured provider.');
   const started = performance.now();
-  const body = payloadFor(config, input, options);
+  const { body, maxOutputTokens } = payloadFor(config, input, options);
   let response: Response;
   try { response = await request(body); } catch { throw failure(); }
   const mediaType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase();
@@ -132,7 +136,7 @@ export async function forwardModelRequest(config: ModelConnection, path: ModelPr
   const done = async () => {
     const reason = summary.finishReason;
     options?.onUsage?.({ ...reported, model: config.model, durationMs: Math.round(performance.now() - started),
-      maxOutputTokens: Number(input.payload.max_tokens ?? input.payload.max_completion_tokens ?? modelOutputLimit(config, options.maxOutputTokens)),
+      maxOutputTokens,
       finishReason: reason && /^[a-zA-Z0-9_.-]{1,64}$/.test(reason) ? reason : undefined,
       result: reason === 'length' || reason === 'max_tokens' ? 'truncated' : 'completed' });
     await onComplete?.(summary);

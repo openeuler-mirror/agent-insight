@@ -6,11 +6,13 @@ import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
 import type { DatasetService } from '../interfaces/dataset-service';
 import type { EvaluationBatchRow, EvaluationBatchService } from '../interfaces/evaluation-batch-service';
+import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { EvaluationValue, EvaluatorRegistry, EvaluatorResult } from '../interfaces/evaluation-service';
 import type { ExperimentExecutor } from '../interfaces/experiment-service';
 import {
   evaluationOperationKey, evaluationTraceId, invalidEvaluationRequest, requestError, requestText,
 } from '../validation/evaluation-request-input';
+import { readExperimentCaseInputs } from './experiment-case-context';
 import { traceValues } from './evaluation-requests';
 import { maxRecordedBatchText } from '../interfaces/evaluation-batch-service';
 import type {
@@ -38,6 +40,8 @@ function displayInput(input: string) {
 export function createRecordedBatch(deps: {
   records: RecordedBatchRepository;
   readTrace: ObservationService['getTraceDetail'];
+  freezeTrace: ObservationService['freeze'];
+  readFrozenSpans(context: WorkspaceContext, artifact: ArtifactRef, traceId: string): Promise<readonly import('../../observation/interfaces/trace-service').ObservationSpan[]>;
   datasets: Pick<DatasetService, 'get'>;
   runtimes: readonly ExperimentExecutor[];
   artifacts: ArtifactStore;
@@ -60,21 +64,27 @@ export function createRecordedBatch(deps: {
 
   async function evaluate(context: WorkspaceContext, job: ClaimedRecordedBatch, item: BatchWorkItem): Promise<SavedBatchRow> {
     const { source, execution } = item;
+    let savedItem = item;
     let row: EvaluationBatchRow = 'caseId' in source
       ? { id: source.caseId, input: displayInput(source.input), status: 'evaluating',
         ...(execution && { canEvaluate: true }), ...(execution?.traceId && { traceId: execution.traceId }) }
       : { id: source.traceId, traceId: source.traceId, input: source.traceId, status: 'evaluating' };
     try {
       let output: EvaluationValue;
+      let taskInput: string;
+      let capturedTrace: Awaited<ReturnType<typeof readTrace>> | undefined;
       if ('caseId' in source) {
         if (!execution) throw batchOutputRequired();
+        taskInput = source.input;
         const buffers: Uint8Array[] = [];
         for await (const part of await artifacts.read(context, execution.output)) buffers.push(part);
         output = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(buffers));
       } else {
         const trace = await readTrace(context, source.traceId);
         if (trace.revision !== source.revision) throw requestError('EVALUATION_BATCH_TRACE_CHANGED', 'conflict', 'The selected Trace revision has changed.');
+        capturedTrace = trace;
         const values = traceValues(trace);
+        taskInput = str(values.input);
         row = { ...row, input: displayInput(str(values.input)) };
         if (values.output === null) throw batchOutputRequired();
         if (str(values.output).length > maxRecordedBatchText) {
@@ -93,7 +103,26 @@ export function createRecordedBatch(deps: {
           evaluations.push({ caseId: row.id, evaluator: ref, status: 'unscored', reason: firstFailure.definition.safeMessage });
           continue;
         }
-        evaluations.push(await evaluator.evaluate(context, { caseId: row.id, output, reference: source.reference }, noTrajectory));
+        const traceId = capturedTrace?.traceId ?? execution?.traceId;
+        let artifact = savedItem.execution?.traceArtifact;
+        if (evaluator.readsOptionalTrajectory && traceId && !artifact) {
+          try {
+            const trace = capturedTrace ?? await readTrace(context, traceId);
+            if (!trace.indexing && trace.spans.length) {
+              artifact = (await deps.freezeTrace(context, traceId, { revision: trace.revision },
+                'batch-evidence:' + hash([job.batchId, row.id, traceId, trace.revision]))).artifact;
+              if (execution) savedItem = { ...item, execution: { ...execution, traceArtifact: artifact } };
+            }
+          } catch (error) {
+            if (!(error instanceof ApplicationError) || error.definition.category !== 'not-found' || capturedTrace) throw error;
+          }
+        }
+        const trajectory = evaluator.readsOptionalTrajectory && artifact && traceId ? { artifact, traceId } : undefined;
+        evaluations.push(await evaluator.evaluate(context, { caseId: row.id, taskInput, output, reference: source.reference,
+          referencePoints: 'caseId' in source ? source.referencePoints : undefined, trajectory },
+          trajectory ? { async read() {
+            return { items: (await deps.readFrozenSpans(context, trajectory.artifact, trajectory.traceId)).map(span => ({ ...span })) };
+          } } : noTrajectory));
       }
       const scores = evaluations.flatMap(result => {
         if (result.status !== 'scored') return [];
@@ -104,15 +133,15 @@ export function createRecordedBatch(deps: {
         return [(result.score - result.minimum) / (result.maximum - result.minimum) * 100];
       });
       if (scores.length) {
-        return { ...item, evaluations, row: { ...row, status: 'pass', score: Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) } };
+        return { ...savedItem, evaluations, row: { ...row, status: 'pass', score: Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) } };
       }
-      return { ...item, evaluations, row: errorRow(context, job.runId, row, firstFailure ??
+      return { ...savedItem, evaluations, row: errorRow(context, job.runId, row, firstFailure ??
         requestError('EVALUATION_BATCH_UNSCORED', 'invalid-content', 'The selected evaluator could not score the recorded evidence.')) };
     } catch (error) {
       context.signal?.throwIfAborted();
       if (!('caseId' in source) &&
           (!(error instanceof ApplicationError) || ['unavailable', 'upstream-failure'].includes(error.definition.category))) throw error;
-      return { ...item, row: errorRow(context, job.runId, row, error) };
+      return { ...savedItem, row: errorRow(context, job.runId, row, error) };
     }
   }
 
@@ -148,7 +177,8 @@ export function createRecordedBatch(deps: {
         }
         if (!dataset.cases.length) throw invalidEvaluationRequest();
         for (const item of dataset.cases) {
-          rows.push({ source: { caseId: item.id, input: item.input, reference: item.expectedOutput, runtimeVersion: runtime.version },
+          rows.push({ source: { caseId: item.id, input: item.input, reference: item.expectedOutput, runtimeVersion: runtime.version,
+            referencePoints: readExperimentCaseInputs(item).referencePoints },
             row: { id: item.id, input: displayInput(item.input), status: 'pending' } });
         }
       }

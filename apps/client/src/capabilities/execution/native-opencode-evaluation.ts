@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { encodeOpenCodeRun } from '../../../../../extensions/observation/agent-runtimes/opencode/otlp';
+import { encodeOpenCodeRun, encodeOpenCodeSession } from '../../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import { openCodeSpoolFiles, readOpenCodeRuns } from '../../../../../extensions/observation/agent-runtimes/opencode/spool';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { prepareOpenCodeSkillWorkspace } from './opencode-skill-workspace';
@@ -83,7 +83,12 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
         delete env.DEVICE_CLIENT_TOKEN;
         const isolated = input.skillExecution && agent
           ? await prepareOpenCodeSkillWorkspace(options.binary, spool, agent, input.skillExecution, env, signal) : undefined;
-        await runOpenCode(isolated ? { ...options, cwd: isolated.cwd } : options, args, input.prompt, isolated?.env ?? env, input.timeoutMs, signal);
+        const deadline = performance.now() + input.timeoutMs;
+        for (const prompt of input.conversation?.turns.map(turn => turn.input) ?? [input.prompt]) {
+          const remaining = Math.ceil(deadline - performance.now());
+          if (remaining <= 0) throw timedOut();
+          await runOpenCode(isolated ? { ...options, cwd: isolated.cwd } : options, args, prompt, isolated?.env ?? env, remaining, signal);
+        }
         signal?.throwIfAborted();
         const files = openCodeSpoolFiles(spool);
         let bytes = 0;
@@ -97,11 +102,18 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
         // The CLI has exited, so all events in this per-case spool have settled.
         const { runs } = await readOpenCodeRuns(files, Infinity);
         signal?.throwIfAborted();
-        const run = runs.find(item => item.sessionId === sessionId && item.status === 'success' && item.endedAt);
-        if (!run) throw missingTrace();
+        const session = runs.filter(item => item.sessionId === sessionId).sort((a, b) => a.startedAt - b.startedAt);
+        const run = session.at(-1);
+        if (!run || session.some(item => item.status !== 'success' || !item.endedAt)) throw missingTrace();
+        if (input.conversation && (session.length !== input.conversation.turns.length || session.some((turn, i) =>
+          turn.interactions.find(message => !message.subagent_session_id && message.role === 'user')?.content !== input.conversation!.turns[i].input ||
+          !turn.interactions.some(message => !message.subagent_session_id && message.role === 'assistant' && message.content?.trim() &&
+            !['tool_calls', 'tool_use', 'length', 'error'].includes(message.finish ?? ''))))) throw missingTrace();
         await isolated?.verify(run);
-        const trace = encodeOpenCodeRun(run);
+        const trace = input.conversation ? encodeOpenCodeSession(session) : encodeOpenCodeRun(run);
         const root = trace.resourceSpans[0].scopeSpans[0].spans.find(span => !span.parentSpanId);
+        if (input.conversation && root) root.attributes.push({ key: 'evaluation.completed_turn_ids',
+          value: { stringValue: JSON.stringify(input.conversation.turns.map(turn => turn.id)) } });
         if (input.runtime?.platform === 'opencode') {
           const identity = root?.attributes.find(attribute => attribute.key === 'agent.name')?.value;
           if (!identity || !('stringValue' in identity) || identity.stringValue !== input.runtime.agent) throw missingTrace();

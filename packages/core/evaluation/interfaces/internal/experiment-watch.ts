@@ -6,7 +6,7 @@ import type { ObservationService, ObservationSpan, ObservationTraceDetail } from
 import type { EvaluatorRef } from '../evaluation-service';
 import type { CaseResult, ExperimentCase, FrozenExperimentPlan, ScoreExperimentCase } from '../experiment-service';
 import type { ExperimentWatchService } from '../experiment-watch-service';
-import type { TrajectoryJudge } from './trajectory-judge';
+import type { EvaluatorRegistry } from '../evaluation-service';
 
 export interface ExperimentWatchClaim {
   readonly id: string;
@@ -38,11 +38,13 @@ export interface ExperimentWatchDependencies {
   };
   readonly projection: ObservationExecutionProjection;
   readonly readFrozenSpans: (context: WorkspaceContext, artifact: ArtifactRef, traceId: string) => Promise<readonly ObservationSpan[]>;
-  readonly judge: TrajectoryJudge;
+  readonly evaluators: EvaluatorRegistry;
   readonly reporter: ErrorReporter;
   readonly leaseMs: number;
 }
 
+export type WatchEvaluatorProgress = (evaluator: EvaluatorRef, state: 'running' | 'scored' | 'unscored', result?: CaseResult) => Promise<void>;
+
 export type ScoreExperimentWatchCase = (
-  context: WorkspaceContext, evaluators: readonly EvaluatorRef[], item: ExperimentCase,
+  context: WorkspaceContext, evaluators: readonly EvaluatorRef[], item: ExperimentCase, onEvaluator?: WatchEvaluatorProgress, saved?: readonly CaseResult[],
 ) => Promise<CaseResult[]>;

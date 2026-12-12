@@ -5,9 +5,10 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import WebSocket from 'ws';
+import { createConcurrentWorkTrigger } from '../../../../../apps/server/src/http/work-trigger';
 import { createDeviceExecutionAuthorizer } from '../../../../../apps/server/src/controllers/device-execution';
 import { createDeviceExecutionSocket } from '../../../../../apps/server/src/controllers/device-execution-socket';
 import { nativeDeviceEvaluationVersion, type DeviceEvaluationCommand } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
@@ -387,4 +388,86 @@ test('READY and a later queue wake trigger delivery before the fallback scan', {
   visible = true;
   app.wake();
   assert.deepEqual(await delivery, { type: 'COMMAND', command });
+});
+
+test('ordinary device experiments dispatch while another scores and refill only released slots', { timeout: 5000 }, async () => {
+  const jobs = Array.from({ length: 4 }, () => ({
+    dispatched: Promise.withResolvers<void>(), scored: Promise.withResolvers<void>(),
+  }));
+  const queue = [jobs[0]];
+  const errors: unknown[] = [];
+  let dispatched = 0;
+  const worker = createConcurrentWorkTrigger(2, async claimed => {
+    const job = queue.shift();
+    if (!job) return false;
+    claimed();
+    dispatched++;
+    job.dispatched.resolve();
+    await job.scored.promise;
+    return true;
+  }, error => errors.push(error));
+
+  try {
+    worker.wake();
+    await jobs[0].dispatched.promise;
+    await nextTurn();
+    queue.push(...jobs.slice(1));
+    worker.wake();
+    worker.wake();
+    await jobs[1].dispatched.promise;
+    await nextTurn();
+    assert.equal(dispatched, 2);
+    const failure = new Error('scoring failed');
+    jobs[1].scored.reject(failure);
+    await jobs[2].dispatched.promise;
+    assert.deepEqual(errors, [failure]);
+    let closed = false;
+    const closing = worker.close().then(() => { closed = true; });
+    jobs[2].scored.resolve();
+    worker.wake();
+    await nextTurn();
+    assert.equal(closed, false);
+    jobs[0].scored.resolve();
+    await closing;
+    assert.equal(dispatched, 3);
+  } finally {
+    for (const job of jobs) job.scored.resolve();
+    await worker.close();
+  }
+});
+
+test('a single wake drains queued experiments up to the configured limit without overlapping claims', { timeout: 5000 }, async () => {
+  for (const limit of [1, 3]) {
+    const full = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const drained = Promise.withResolvers<void>();
+    let claims = 0;
+    let peakClaims = 0;
+    let started = 0;
+    let finished = 0;
+    const worker = createConcurrentWorkTrigger(limit, async claimed => {
+      peakClaims = Math.max(peakClaims, ++claims);
+      await nextTurn();
+      claims--;
+      if (started === 5) return false;
+      started++;
+      claimed();
+      if (started === limit) full.resolve();
+      await release.promise;
+      if (++finished === 5) drained.resolve();
+      return true;
+    }, assert.fail);
+    try {
+      worker.wake();
+      await full.promise;
+      await nextTurn();
+      assert.equal(started, limit);
+      release.resolve();
+      await drained.promise;
+      assert.equal(peakClaims, 1);
+    } finally {
+      release.resolve();
+      await worker.close();
+    }
+  }
 });

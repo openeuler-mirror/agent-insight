@@ -14,7 +14,8 @@ export interface ModelConnection {
 
 export interface ModelUsage {
   model: string;
-  maxOutputTokens: number;
+  /** Omitted when the provider chooses the output limit. */
+  maxOutputTokens?: number;
   durationMs: number;
   finishReason?: string;
   inputTokens?: number;
@@ -31,6 +32,8 @@ export interface ModelCallMetadata {
   onUsage?: (usage: ModelUsage) => void;
 }
 export interface ModelCompletionOptions extends ModelCallMetadata {
+  system?: string;
+  useProviderDefaultOutputLimit?: boolean;
   timeoutMs?: number;
   maxOutputTokens?: number;
   json?: boolean;
@@ -95,7 +98,11 @@ export interface ModelGenerationService {
   search(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
 }
 
-export interface ModelForwardOptions extends ModelCallMetadata { readonly maxOutputTokens?: number; readonly timeoutMs?: number }
+export interface ModelForwardOptions extends ModelCallMetadata {
+  readonly maxOutputTokens?: number;
+  readonly timeoutMs?: number;
+  readonly useProviderDefaultOutputLimit?: boolean;
+}
 
 export interface ModelRequestForwarder {
   forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,

@@ -128,6 +128,8 @@ tsc -p tsconfig.contracts.json
 
 按[平台部署指南](deploy.md)运行源码或镜像启动入口。未配置外置事务库地址时使用本地 SQLite，ClickHouse 必须可用。部署流程由单个进程执行 `npm run observation:migrate`。迁移建立事务表，并在需要时创建 ClickHouse 数据库和分析表。新部署自动使用 `default`，无需配置 `PROJECT_ID`。升级旧部署时，先在事务库、分析库和归档目录的副本上迁移旧范围（例如 `acceptance`）到 `default`。保持原主键关系和文件摘要，重算归档作用域与文件引用。登录并抽查旧 Trace 原始数据和实验后再切换服务地址。两个后端进程使用同一数据库和 `OBS_ARTIFACT_DIRECTORY`，共用 `OBS_TOKEN`，分别设置 `OBS_PORT` 和 `OBS_INSTANCE_ID`。用 `npm run observation:start` 启动。`GET /health` 检查进程存活。`GET /ready` 检查两库是否可用，失败时返回带定位编号的 503。SQLite 的迁移历史由 API 在打开数据库时校验，运行中的就绪检查读取 SQLite 的结构版本。SQLite 写锁繁忙时，API 在限定时间内异步重试开启事务。PostgreSQL 和 openGauss 在同一次网络往返中开启事务、获取写事务所需的迁移锁并校验迁移历史。迁移成功并通过就绪探针后再引流。生产默认输出 warn 及以上到 stdout。文件模式使用每实例独立的 `OBS_LOG_DIRECTORY`，可通过 `OBS_LOG_MAX_FILE_BYTES`、`OBS_LOG_MAX_TOTAL_BYTES`、`OBS_LOG_RETENTION_DAYS` 调整轮转。
 
+每个 API 实例默认可并行运行 4 个普通实验，`EVALUATION_EXPERIMENT_CONCURRENCY` 可设为 1–32，设为 1 时串行运行。同一实例依次领取数据库租约，领取成功后即可调度下一条实验。并发数达到上限后，任一实验结束即补位。该设置不改变单个实验的用例并发数、设备容量或 Benchmark 调度。多实例部署时需按实例数考虑设备和评分模型的总负载。
+
 Trace 索引、删除、可见摘要同步、评测任务、实验重试、数据集生成、配置解析、录制批次、诊断、Skill 工作台及设备投递在任务事务提交后发出唤醒通知。PostgreSQL 和 openGauss 由每个 API 实例通过专用连接监听，MariaDB 实例轮询随事务提交的队列版本，SQLite 在当前 API 进程内分发。启动和重连时会立即补查，设备发送 `READY` 时也会检查积压。事件队列的空闲扫描默认每 10 秒一次，可用 `OBS_WORK_FALLBACK_MS` 调整（100–60000 毫秒）。持续监测和基准任务的到期处理另有最长 1 秒的扫描间隔。任务、租约和回执由数据库保存，扫描可补回漏收的通知和过期的租约。
 
 链路追踪列表、筛选项和统计按当前账号从 ClickHouse 的可见摘要索引选择摘要修订。普通账号使用自己的回执范围，项目管理员使用合并范围。事务库和 ClickHouse 的同步版本一致时，查询直接使用此索引。同步未完成或版本变化时，读取回执和删除记录核对可见范围。用户修改、标签、重评和可靠性筛选沿用事务库的实时数据。升级或恢复备份后，先保持所有旧版 API 停止，再由单个部署进程运行 `npm run observation:migrate` 回填已索引的 Trace，回填成功后启动新版 API。
@@ -230,7 +232,7 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 已有 Agent Insight 采集器发出的 OTLP 中若携带 `agent.insight.framework`，观测层会统一映射框架、会话、模型、Token、工具和输入输出字段。采集器应把目标地址指向新的项目 OTLP 地址，使用该项目的 Bearer 凭据。原始字段仍可按 Span 查看。
 
-在 JiuwenSwarm 团队 Trace 详情中，按执行主体查看模型和工具调用。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下；直接打开某个调用可定位到对应分支。
+在 JiuwenSwarm 的普通 Trace 和团队 Trace 详情中，模型和工具调用按执行主体显示在对应的 Agent 分支。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下。直接打开某个调用可定位到对应分支。只有 HTTP 健康检查 Span 的 JiuwenSwarm Trace 不会建立索引，同批上报的 Agent Trace 仍可查询。
 
 Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。有正耗时的短 Span 保留可见时间条，亚毫秒耗时显示小数。JiuwenSwarm 的任务迭代显示为同一 Agent 的步骤，子 Agent 根据上报的执行主体和委托关系关联。
 
@@ -261,9 +263,11 @@ OpenCode 采集器把同一会话的多轮对话上报到同一条 Trace。收�
 
 采集器使用安装时配置的平台地址。服务器 IP 可以通过 HTTP 接收 OTLP，也可以使用 HTTPS。覆盖安装 OpenCode 会更新采集插件和上传程序，并把使用同一插件标识的旧版 `Witty-Skill-Insight.ts` 备份到 OpenCode 配置目录下。使用 OpenCode v2 后台服务时，可在任务结束后执行 `opencode service restart` 重新加载采集器。
 
-独立账号在「客户端安装」默认勾选 OpenCode。身份校验完成后，可在「Agent 接入」另选框架并复制目标操作系统的命令。同一条命令同时支持 Linux 和 macOS 时，运行时根据系统下载对应脚本。清空选择后，安装脚本会在终端提示选择当前系统可用的框架。右栏可复制个人上报 Key，并查看所选框架的上报通道。OpenCode 安装脚本将账号的 `AGENT_INSIGHT_API_KEY` 与平台地址写入本机 `~/.agent-insight/.env`。重启 OpenCode 后会自动上报。该 Key 可用于 OTLP 和安装产物，改密或停用账号会使已有 Key 失效。
+独立账号在「客户端安装」默认勾选 OpenCode。身份校验完成后，可在「Agent 接入」另选框架并复制目标操作系统的命令。安装页会标出当前系统缺少的采集器。多选时各采集器独立安装，缺包或安装失败不会阻止后续框架。命令结束时会列出失败项并返回非零退出码，已成功安装的采集器可以继续使用。清空选择后，安装脚本会在终端提示选择当前系统可用的框架。右栏可复制个人上报 Key，并查看所选框架的上报通道。OpenCode 安装脚本将账号的 `AGENT_INSIGHT_API_KEY` 与平台地址写入本机 `~/.agent-insight/.env`。重启 OpenCode 后会自动上报。该 Key 可用于 OTLP 和安装产物，改密或停用账号会使已有 Key 失效。
 
 LangChain 或 LangGraph 项目复制接入卡中的环境变量及 Python 导出器配置。将 `config` 传给应用的 `invoke` 或 `ainvoke`。LangGraph 应用可将 `AGENT_INSIGHT_LANGCHAIN_FRAMEWORK` 设为 `langgraph`，使 Trace 按该框架归类。原 Langfuse 兼容入口在迁移验收期间仍可使用。LlamaIndex 项目在应用使用的 Python 环境中安装采集器，然后在入口调用页面给出的一行注册代码。AutoGen 项目可以查看 SDK 安装包状态，并展开「配置与代码接入」复制按项目生成的 Trace 上报地址和应用代码。
+
+采集器构建脚本通过 `deploy/collectors/register-collector.mjs` 登记安装包。用 `unix` 指定 Linux 和 macOS 共用的脚本，单平台限制单独声明，例如 AcTrail 只登记 `linux`，WorkBuddy 只登记 `windows`。常驻客户端仍按系统选择启动方式。
 
 自定义发布目录时运行 `node deploy/collectors/build-client-install.mjs <产物目录>`，再将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。产物包括一键安装入口所需的启动程序、常驻客户端和采集器。已有采集器可从客户端安装页重新生成命令，更新上报地址和个人 Key。
 
@@ -281,9 +285,9 @@ Windows 的 WorkBuddy 安装调用计划任务持续读取 Windows 会话 Trace�
 
 WorkBuddy 5.11.7 macOS 版完成任务后，会将原生 Trace 写入 `~/.workbuddy-ai/traces/<PID>/trace_*.jsonl`。在仓库根目录运行 `node --import tsx apps/client/cli/export-workbuddy-trace.ts --trace-file "<已结束的 JSONL 文件路径>"`，并通过 `AGENT_INSIGHT_PLATFORM_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 指定接收平台。平台使用自定义项目时，设置与部署一致的 `PROJECT_ID`。已知 WorkBuddy 会话 ID 时可加 `--session-id`。需要上报可用的会话正文和工具输入输出时加 `--include-content`。命令每次只处理指定文件。上报后可在链路追踪页按 WorkBuddy 筛选。
 
-xiaoO 0.1.0 在 Linux 上通过 Hook 采集。先从安装页下载 `xiaoo-collector.py`，放到固定目录。用 Python 3.9 或更高版本运行 `python3 /绝对路径/xiaoo-collector.py manifest > /绝对路径/xiaoo-hooks.json`。将生成的 JSON 绝对路径添加到 xiaoO 配置的 `[hooker].plugins` 列表。启动 xiaoO 前，从安装页复制 `AGENT_INSIGHT_OTLP_TRACES_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 并设置到进程环境。可用 `AGENT_INSIGHT_XIAOO_MODEL` 填写模型显示名。采集器在会话结束后发送 Trace，包含工具输入输出、模型用量和子 Agent 关系。网络失败时保留待发批次，后续会话状态事件触发补发。采集前请确认允许上报任务和工具内容。
+xiaoO 在 Linux 和 macOS 上通过 Hook 采集。先从安装页下载 `xiaoo-collector.py`，放到固定目录。用 Python 3.9 或更高版本运行 `python3 /绝对路径/xiaoo-collector.py manifest > /绝对路径/xiaoo-hooks.json`。将生成的 JSON 绝对路径添加到 xiaoO 配置的 `[hooker].plugins` 列表。启动 xiaoO 前，从安装页复制 `AGENT_INSIGHT_OTLP_TRACES_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 并设置到进程环境。可用 `AGENT_INSIGHT_XIAOO_MODEL` 填写模型显示名。采集器在会话结束后发送 Trace，包含工具输入输出、模型用量和子 Agent 关系。网络失败时保留待发批次，后续会话状态事件触发补发。采集前请确认允许上报任务和工具内容。
 
-xiaoO 的 Linux 一键安装需要 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key。重装时会替换配置中识别到的旧 Agent Insight 采集器注册，并保留原安装文件和其他插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
+xiaoO 在 Linux 和 macOS 上共用一键安装脚本，需要 PATH 中有 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key。重装时会替换配置中识别到的旧 Agent Insight 采集器注册，并保留原安装文件和其他插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。已有安装需重新执行安装命令并重启 xiaoO，手动安装需同时更新脚本和 Hook 清单。新会话按每次模型和工具调用前后的 Hook 计时，包含 Hook 处理开销。缺少对应开始事件时保留零时长，历史 Trace 不回填。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
 
 Qoder CN CLI 的一键安装在 Linux、macOS 和 Windows 合并现有 Hook 配置。Qoder Desktop 和 JetBrains 使用各自的插件包。
 
@@ -347,6 +351,8 @@ Agent 概览选择「按平台」时，同一平台的卡片按 Agent 名称排�
 
 仪表盘的「工具」页显示调用量、成功率和平均耗时三条趋势，并按调用次数列出前 10 个工具。成功率的分母是全部工具调用，无调用的时间桶显示空值。平均耗时和分位数只使用有时长的调用，排行表同时显示耗时覆盖率。
 
+仪表盘的系统趋势、模型、Agent、Skill 等明细表有数据时，在各表底部显示页码和总条数，并可切换每页 20、50 或 100 条。只有一页时，上一页和下一页按钮置灰。图表和汇总指标按所选时间范围计算。
+
 在「版本管理」可修改版本标签或业务标签的名称和颜色。同类型标签不能重名。确认删除后，标签及其 Trace 绑定会被删除，Trace 本身仍可在链路追踪中打开。可用顶部页签往返查看版本分析和标签管理。
 
 标签修改或删除成功后，列表会显示服务端已确认的结果。如果列表读取暂时失败，点击「重试加载标签」即可重新读取。
@@ -380,9 +386,9 @@ Goal Plus 专用观测页、安装选项和快照接口已下线。已有 Goal P
 
 预置评估器按版本在 `extensions/evaluation/evaluators/registry.json` 注册。对已有 Trace 或能产出 Trace 的设备评分时，轨迹评估器通过评测接口读取固定版本的证据。只返回文本的服务端执行目标使用结果评估器。模型评估器使用实验创建者配置的模型，未配置时使用部署提供的评测模型。逐轮规则、Skill 触发和故障检测根据实际证据评分，缺少所需证据时不计分。
 
-在「评估器」保存并发布自定义 LLM 评估器后，可在普通实验最后一步选择它。实验保存所选版本和关联 Skill 的文件快照。评分模型可读取附件、请求运行 Skill 的 `scripts/` 下的 Python、Shell 或 JavaScript 脚本，并可输出逐评分点的得分和理由。脚本通过标准输入接收用例 JSON，在评测服务所在主机的 Docker 容器内运行。容器禁用网络，Skill 目录只读，不传递模型凭据。执行 Python 或 Shell 脚本前在部署侧准备 `python:3.11-slim`，执行 JavaScript 前准备 `node:22-alpine`，运行期间不会自动拉取镜像。
+在「评估器」点击「创建并发布」会直接发布自定义 LLM 评估器 v1。普通实验进入「评估器与执行」或切回该标签页时会更新可选列表，并保留已选配置。实验保存所选版本和关联 Skill 的文件快照。评分模型可读取附件、请求运行 Skill 的 `scripts/` 下的 Python、Shell 或 JavaScript 脚本，并可输出逐评分点的得分和理由。脚本通过标准输入接收用例 JSON，运行在禁网的 Docker 容器内。Skill 目录只读，脚本环境不包含模型凭据。镜像部署需要启用[独立脚本执行服务](deploy.md#运行自定义评估器的-skill-脚本)。
 
-普通实验可按评估器配置单次超时、失败重试次数以及适用的文本匹配参数。该设置随当前实验保存，并用于逐项重评和追加用例。外部模型的限流、临时服务错误和超时可触发重试。
+普通实验的模型评估器默认单次限时 300 秒，可重试的失败最多重试 2 次。可按评估器覆盖超时、重试次数和适用的文本匹配参数。这些设置随实验保存，并用于逐项重评和追加用例。评估器重试后仍失败时，报告记录该项失败原因，用例继续运行其他评估器。预置评估器、自定义评估器（含 Skill 工具交互）、结果重评和工作台静态质量评测直连 OpenAI 兼容模型时，默认采用模型提供方的输出上限，显式设置的上限优先。Anthropic 请求按协议携带输出上限，RAS 评估器沿用平台原有上限。模型因达到输出上限而停止时，报告将其与 JSON 校验失败区分。
 
 在「评估器」的预置目录打开详情，可在同一弹窗中切换已登记版本。前置条件随所选版本的必需输入更新。目录中有说明的评估器会展示适用场景、运行方式和输出说明。
 
@@ -605,7 +611,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 「测试连接并保存」成功后，模型卡显示连接状态，右侧「健康检查」显示该模型的实际用时和测试上限。在「健康检查」选择「重新检查」可检测所有已注册模型。每项独立显示结果和检测详情，达到连接测试时限会显示「测试超时」。检查期间可取消。删除模型在确认弹窗中执行。
 
-部署独立账号时启用 `PLATFORM_LOCAL_ACCOUNT=1`，将 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为浏览器访问的 HTTP 或 HTTPS 源，例如 `http://192.0.2.40:4311`。协议、主机和端口需要与浏览器地址一致。每个实例使用相同的 `PLATFORM_LOCAL_ACCOUNT_ADMIN` 和共享数据库，通过 `PLATFORM_LOCAL_ACCOUNT_PASSWORD` 提供首次初始化密码。管理员可在账号管理列表上输入账号并按回车创建，也可打开「批量导入」，粘贴名单或读取 CSV。创建结果中的临时激活密码按需显示。选择需要重置密码或停用的账号后，在弹窗中确认。外部身份登录的部署配置见本页末尾。
+部署独立账号时启用 `PLATFORM_LOCAL_ACCOUNT=1`，将 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为浏览器访问的 HTTP 或 HTTPS 源，例如 `http://192.0.2.40:4311`。协议、主机和端口需要与浏览器地址一致。每个实例使用相同的 `PLATFORM_LOCAL_ACCOUNT_ADMIN` 和共享数据库，通过 `PLATFORM_LOCAL_ACCOUNT_PASSWORD` 提供首次初始化密码。管理员可在账号管理列表上输入账号并按回车创建，也可打开「批量导入」，粘贴名单或读取 CSV。创建结果中的临时激活密码按需显示。单个新建或批量导入成功后，点击对应账号的「复制」，可将账号名和临时激活密码一并复制。选择需要重置密码或停用的账号后，在弹窗中确认。外部身份登录的部署配置见本页末尾。
 
 从 Trace 生成评测集时，来源选项只统计成功结束且全部批次已完成索引的 Trace。生成用例还要求源 Trace 包含完整输入输出。生成失败时，选择「清理并返回配置」可清理未发布的评测集并带回本次填写的条件。手工导入的 Skill 分数可在后续框架上报的运行中读到。质量报告显示实际记录的运行指标和已保存的轨迹评分，缺少评分的执行保留为空。评测配置重新解析和路由补齐使用已配置模型，处理失败通过状态或逐条结果返回定位编号。 上传配置文档支持 UTF-8 文本和带文字层的 PDF。
 
@@ -661,6 +667,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 - 在普通 Trace 评分实验的报告中，打开「新增 Case」可跨页勾选多条 Trace，并逐条选择输出 Span 和标注预期答案。实验已绑定评测集时，选择固定版本中首轮输入相符的 Case。未固定 Agent 的实验可按 Agent 筛选。一次提交所选用例，成功后在 Case 明细旁查看结果。综合得分使用了人工修正时，分数旁会显示「人工」。补扫只读取当前调用者新上报且输入与用例唯一匹配的 Trace。删除运行中的实验会撤销写入权限，待取消列表保留到原执行租约到期。删除单条用例会移除它的评分和相关反馈。删除报告末页的最后一个用例时，页面会回到仍有用例的前一页。
 - 实验报告的页码和每页条数会保存在地址中。刷新报告，或从用例详情返回，会回到对应页。定位用例时，页面滚到用例行并短暂高亮。之后的自动刷新保留阅读位置。尾页删除后回到仍有用例的最后一页。
 - 当实验使用的预期输出与固定评测集版本不同时，在用例详情展开「查看原答案与来源」，可查看原答案并打开当时的评测集用例。由已选 Trace 输出评分的用例，从用例详情打开 Trace 时会定位到被选中的输出 Span。
+- 普通实验的用例详情会先列出选中的评估器。设备返回作答后即显示实际输出，每个评估器完成后即显示该项评分与依据。用例收齐结果后更新完成计数。实验结束后可按原有入口重评。
 - 在用例详情展开「结果评测」或「轨迹评测」中的评估器卡片，可查看证据和评分点、重评、修正得分或发表评论。在已完成评测的卡片上可勾选诊断依据，到评测卡片下方查看并启动「智能诊断」。页面底部保留用例级评论。
 - `node --test test/ST/evaluation/evaluation-specialized-native.test.mjs` 在关闭 Mock 的两个实例和隔离 PostgreSQL、ClickHouse 上验证以上接口。使用 `EXPERIMENT_TEST_OPENCODE_BINARY` 运行 `test/ST/evaluation/experiment-multi-instance.test.mjs` 可补充验证独立 Agent 执行、跨实例取消和双版本灰度执行。两项验收均使用本机模型协议服务。
 

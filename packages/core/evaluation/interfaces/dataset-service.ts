@@ -17,6 +17,9 @@ export interface DatasetCase {
   evaluationFocus: string;
   tags: string[];
   trajectory: string;
+  rootCauses?: DatasetValue;
+  rootCauseMeta?: DatasetValue;
+  traceSource?: { taskId: string; traceId: string; revision: string; spanId?: string };
   values: Record<string, DatasetValue>;
 }
 
@@ -50,6 +53,7 @@ export interface DatasetSummary extends Omit<DatasetDocument, 'fields' | 'cases'
   createdAt: string;
   updatedAt: string;
   generationSource?: 'trace';
+  generationStatus?: 'generating' | 'failed' | 'published';
   readOnly?: true;
 }
 
@@ -69,13 +73,14 @@ export interface DatasetMetadata {
 }
 
 export interface DatasetService {
-  list(context: WorkspaceContext, input: { limit: number; cursor?: string }): Promise<DatasetPage>;
+  revisions?(context: WorkspaceContext, id: string): Promise<readonly string[]>;
+  list(context: WorkspaceContext, input: { limit: number; cursor?: string; includeGeneration?: boolean }): Promise<DatasetPage>;
   get(context: WorkspaceContext, id: string, revision?: string): Promise<DatasetVersion>;
   create(context: WorkspaceContext, document: DatasetDraft, operationKey: string): Promise<DatasetVersion>;
   replace(context: WorkspaceContext, id: string, expectedRevision: string, document: DatasetDraft, operationKey: string): Promise<DatasetVersion>;
   replaceGeneratedMetadata(context: WorkspaceContext, id: string, expectedRevision: string, metadata: DatasetMetadata, key: string):
     Promise<DatasetVersion>;
-  remove(context: WorkspaceContext, id: string): Promise<void>;
+  remove(context: WorkspaceContext, id: string, revision?: string): Promise<void>;
 }
 
 export interface DatasetDraftSnapshot {

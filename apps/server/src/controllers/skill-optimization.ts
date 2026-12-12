@@ -45,9 +45,9 @@ function optionalText(value: unknown, field: string, length = 256) {
   return value === undefined || value === null || value === '' ? undefined : text(value, field, length);
 }
 
-function positive(value: unknown, field: string, limit = Number.MAX_SAFE_INTEGER) {
+function positive(value: unknown, field: string, limit = Number.MAX_SAFE_INTEGER, minimum = 1) {
   const parsed = typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value) ? Number(value) : value;
-  if (typeof parsed !== 'number' || !Number.isSafeInteger(parsed) || parsed <= 0 || parsed > limit) throw invalid(field);
+  if (typeof parsed !== 'number' || !Number.isSafeInteger(parsed) || parsed < minimum || parsed > limit) throw invalid(field);
   return parsed;
 }
 
@@ -266,7 +266,7 @@ export function createSkillOptimizationController(service: SkillCatalogService |
     { method: 'GET', path: exact('/skills/by-name'), async handle(context, _, _req, query) {
       if (query.get('sourceOwner')) throw invalid('sourceOwner');
       return [200, await service.getSkill(context, skillName(query.get('name')),
-        query.has('previewVersion') ? positive(query.get('previewVersion'), 'previewVersion') : undefined)];
+        query.has('previewVersion') ? positive(query.get('previewVersion'), 'previewVersion', Number.MAX_SAFE_INTEGER, 0) : undefined)];
     } },
     { method: 'GET', path: exact('/skills/logs'), async handle(context, _, _req, query) {
       return [200, await service.listLogs(context, skillName(query.get('skill')),
@@ -300,7 +300,7 @@ export function createSkillOptimizationController(service: SkillCatalogService |
       return [204];
     } },
     { method: 'GET', path: exact(versionRoute), async handle(context, [name, version], _req, query) {
-      return [200, await service.getVersion(context, skillName(name), positive(version, 'version'), queryFlag(query.get('includeFiles'), 'includeFiles'))];
+      return [200, await service.getVersion(context, skillName(name), positive(version, 'version', Number.MAX_SAFE_INTEGER, 0), queryFlag(query.get('includeFiles'), 'includeFiles'))];
     } },
     { method: 'DELETE', path: exact(versionRoute), async handle(context, [name, version]) {
       await service.deleteVersion(context, skillName(name), positive(version, 'version'));
@@ -308,7 +308,7 @@ export function createSkillOptimizationController(service: SkillCatalogService |
     } },
     { method: 'GET', path: exact(versionRoute + '/files/' + segment), async handle(context, [name, version, path], _req, query) {
       if (query.get('sourceOwner')) throw invalid('sourceOwner');
-      return [200, await service.getFile(context, skillName(name), positive(version, 'version'), filePath(path))];
+      return [200, await service.getFile(context, skillName(name), positive(version, 'version', Number.MAX_SAFE_INTEGER, 0), filePath(path))];
     } },
     { method: 'GET', path: exact(versionRoute + '/download'), async handle(context, [name, version]) {
       return [200, await service.downloadVersion(context, skillName(name), positive(version, 'version')), 'application/zip'];

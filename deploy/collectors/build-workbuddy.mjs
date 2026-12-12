@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -60,11 +61,7 @@ try {
 
 const filename = 'workbuddy-setup.ps1';
 publish(join(output, filename), setup);
-const installer = { variant: 'standard', platform: 'windows', frameworks: ['workbuddy'], path: filename };
-const previous = manifest.installers.findIndex(item => item?.variant === installer.variant && item.platform === installer.platform &&
-  item.frameworks?.length === 1 && item.frameworks[0] === 'workbuddy');
-if (previous < 0) manifest.installers.push(installer);
-else manifest.installers[previous] = installer;
+registerCollector(manifest, 'workbuddy', { windows: filename });
 
 mkdirSync(join(output, key), { recursive: true });
 for (const [file, bytes] of Object.entries(files)) {

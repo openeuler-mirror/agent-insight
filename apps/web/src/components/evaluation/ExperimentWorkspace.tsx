@@ -9,6 +9,7 @@ import { HarborExperimentReport } from './HarborExperimentReport';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { ExperimentRenameButton } from './ExperimentRenameButton';
+import { ScoringEvidence } from './ScoringEvidence';
 import { ExperimentCaseDetail } from './ExperimentCaseDetail';
 import { evaluatorLabels } from './EvaluatorCatalog';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -17,7 +18,7 @@ import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { createEvaluationClient } from '@/lib/api/evaluation';
 import type { Experiment, ExperimentReport, ExperimentResult } from '@/lib/api/evaluation';
-import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
+import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/errors/api-request';
 import { ExperimentForm } from './ExperimentForm';
 import { ExperimentComments } from './ExperimentManagement';
 import { useI18n } from '@/i18n/provider';
@@ -26,6 +27,7 @@ import type { ExperimentCasePage } from '@/lib/experiment-case-page';
 import type { WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
 import { experimentScoreValues } from '@/lib/experiment-score';
 import { benchmarkAgentDisplayName, isEnterpriseExperimentTarget } from '@/lib/experiment-agent-choices';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { useExperimentAgentCatalog } from './useExperimentAgentCatalog';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useSameConfigExperiment } from './useSameConfigExperiment';
@@ -86,7 +88,7 @@ function ExperimentResults({ experimentId, items, caseLinks = true }: {
                 {item.evidence && (
                   <details className="mt-1 text-xs">
                     <summary className="cursor-pointer text-foreground-muted">{t('evaluation.experimentWorkspace.scoringEvidence')}</summary>
-                    <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(item.evidence, null, 2)}</pre>
+                    <ScoringEvidence evaluatorId={item.evaluator.key} evidence={item.evidence} traceId={item.traceId} collapsiblePoints />
                   </details>
                 )}
               </td>
@@ -150,7 +152,7 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
         if (request.signal.aborted) return;
         setReadError('');
         setReport(data);
-        const running = Boolean(data.cancellationPending || data.job && active(data.job.state));
+        const running = Boolean(data.cancellationPending || data.job && (active(data.job.state) || Object.values(data.job.caseRetries ?? {}).some(retry => active(retry.state))));
         polling = running || Boolean(data.traceLinksPending);
         if (polling) timer = setTimeout(() => void load(), running ? 1000 : 5000);
       } catch (failure) {
@@ -201,7 +203,9 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const refreshButton = <Button variant="outline" size="sm" onClick={() => setRefresh(previous => previous + 1)}>{t('evaluation.experimentWorkspace.refresh')}</Button>;
   const experiment = report?.experiment;
   const benchmarkPlan = experiment?.plan.mode === 'benchmark' ? experiment.plan : undefined;
-  const agentCatalog = useExperimentAgentCatalog(projectId, !!benchmarkPlan && isEnterpriseExperimentTarget(benchmarkPlan));
+  const devicePlan = experiment?.plan.mode === 'device_execute_then_score' ? experiment.plan : undefined;
+  const catalogTarget = benchmarkPlan ?? devicePlan?.deviceSelection;
+  const agentCatalog = useExperimentAgentCatalog(projectId, !!catalogTarget && isEnterpriseExperimentTarget(catalogTarget));
   const title = experiment?.name ?? t('evaluation.experimentAnalytics.title');
   const copyOperation = useEvaluationMutation();
   const sameConfig = useSameConfigExperiment(projectId, id, copyOperation.run);
@@ -242,7 +246,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const state = job?.state ?? experiment.state;
   const scored = experimentScoreValues(results).length;
   const unscored = results.filter(result => result.status === 'unscored').length;
-  const partial = state === 'completed' && (experiment.listSummary?.partial ?? (scored > 0 && unscored > 0));
+  const partial = plan.mode !== 'benchmark' && !inWorkbench ? experiment.listSummary?.partial ?? (state === 'failed' && scored > 0)
+    : state === 'completed' && (experiment.listSummary?.partial ?? (scored > 0 && unscored > 0));
   const device = plan.mode === 'device_execute_then_score' ? plan.deviceSelection : undefined;
   const harbor = plan.mode === 'benchmark' && plan.adapterKey === 'harbor' ? plan : undefined;
   const comparison = plan.mode === 'score_only' && plan.comparison;
@@ -253,7 +258,9 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
     ? [[result.evaluator.key + '@' + result.evaluator.version, result.evidence.evaluatorName] as const] : []));
   const agent = plan.mode === 'benchmark' ? benchmarkAgentDisplayName(plan, agentCatalog, t('evaluation.experimentList.jiuwenEnterprise'))
     : plan.mode === 'device_execute_then_score'
-    ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : plan.watch?.agentName ?? plan.comparison?.agentName;
+    ? evaluationPublicText(benchmarkAgentDisplayName({ ...plan.deviceSelection, agentLabel: plan.agentLabel }, agentCatalog, t('evaluation.experimentList.jiuwenEnterprise')))
+    : plan.mode === 'execute_then_score' ? plan.executionTarget
+      : plan.watch?.agentName ?? plan.comparison?.agentName ?? plan.sourceAgent?.agentName;
   const count = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
   const caseCount = job?.totalCases ?? experiment.listSummary?.caseCount ??
     (plan.mode === 'score_only' ? plan.evidence.length : plan.caseIds?.length);
@@ -316,7 +323,9 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
       </div>}
     </div>
     {!embedded && (plan.dataset || count > 0) && assetVersions(datasetName)}
-    {job?.errorId && <p role="alert" className="break-words text-error">{t('evaluation.experimentWorkspace.experimentFailedErrorId', { value1: job.errorCode ?? 'EXPERIMENT_FAILED', errorId: job.errorId })}</p>}
+    {job?.errorId && <p role="alert" className="break-words text-error">{t('evaluation.experimentWorkspace.experimentFailedErrorId', {
+      value1: localizedServiceError(job.errorCode ?? '', job.errorCode ?? 'EXPERIMENT_FAILED'), errorId: job.errorId,
+    })}</p>}
   </div>;
   const isReliabilityExperiment = experiment.plan.mode === 'benchmark' && Boolean(experiment.plan.reliability);
   return layout(<>

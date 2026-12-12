@@ -16,21 +16,35 @@ spec.loader.exec_module(collector)
 class TraceCollectionTest(unittest.TestCase):
     def test_collects_native_tools_child_and_usage_in_one_trace(self):
         state = {}
-        def event(kind, agent, payload):
-            return collector.collect(state, kind, {'hooker': {'agent_id': agent}, **payload}, 100 + len(str(state)), 'fixture')
+        def event(kind, agent, payload, now):
+            return collector.collect(state, kind, {'hooker': {'agent_id': agent}, **payload}, now, 'fixture')
 
-        event('chat_received', 'root', {'session_id': 'session', 'message': {'blocks': [{'text': 'Find the file'}]}})
-        event('llm_complete_post', 'root', {'metadata': {'trace_id': 'native-root', 'span_id': 'first'},
-            'response': {'message': {'usage': {'prompt_tokens': 12, 'completion_tokens': 5}}}})
+        event('chat_received', 'root', {'session_id': 'session', 'message': {'blocks': [{'text': 'Find the file'}]}}, 100)
+        event('llm_complete_pre', 'root', {'metadata': {'trace_id': 'native-root', 'span_id': 'request'}}, 110)
+        reply = {'metadata': {'trace_id': 'native-root', 'span_id': 'first', 'parent_span_id': 'request'},
+                 'response': {'message': {'usage': {'prompt_tokens': 12, 'completion_tokens': 5}}}}
+        event('llm_complete_post', 'root', reply, 200)
+        event('llm_complete_post', 'root', reply, 201)
+        event('tool_pre', 'root', {'metadata': {'trace_id': 'native-root', 'span_id': 'before-spawn'},
+            'call': {'tool_name': 'spawn_subagent', 'call_id': 'spawn-1'}}, 210)
         event('tool_post', 'root', {'metadata': {'trace_id': 'native-root', 'span_id': 'spawn'},
-            'call': {'tool_name': 'spawn_subagent', 'input': {'description': 'Verifier'}},
-            'outcome': {'type': 'success', 'output': json.dumps({'agent_id': 'child'})}})
-        event('chat_received', 'child', {'session_id': 'session', 'message': {'blocks': [{'text': 'Check the file'}]}})
-        event('tool_post', 'child', {'metadata': {'trace_id': 'native-child', 'span_id': 'read'}, 'call': {'tool_name': 'file_read'},
-            'outcome': {'type': 'success', 'output': 'verified'}})
-        payload = event('session_state', '', {'session_id': 'session', 'state': 'idle', 'outcome': 'complete'})
+            'call': {'tool_name': 'spawn_subagent', 'call_id': 'spawn-1', 'input': {'description': 'Verifier'}},
+            'outcome': {'type': 'success', 'output': json.dumps({'agent_id': 'child'})}}, 220)
+        event('chat_received', 'child', {'session_id': 'session', 'message': {'blocks': [{'text': 'Check the file'}]}}, 230)
+        for call_id, start in [('a', 240), ('b', 250)]:
+            event('tool_pre', 'child', {'metadata': {'trace_id': 'native-child', 'span_id': 'pre-' + call_id},
+                'call': {'tool_name': 'file_read', 'call_id': call_id}}, start)
+        for call_id, end in [('b', 260), ('a', 280)]:
+            event('tool_post', 'child', {'metadata': {'trace_id': 'native-child', 'span_id': 'post-' + call_id,
+                'parent_span_id': 'unrelated'}, 'call': {'tool_name': 'file_read', 'call_id': call_id},
+                'outcome': {'type': 'success', 'output': 'verified'}}, end)
+        payload = event('session_state', '', {'session_id': 'session', 'state': 'idle', 'outcome': 'complete'}, 300)
         spans = payload['resourceSpans'][0]['scopeSpans'][0]['spans']
         by_name = {item['name']: item for item in spans}
+        self.assertEqual([(s['name'], s['startTimeUnixNano'], s['endTimeUnixNano']) for s in spans[2:]], [
+            ('chat fixture', '110', '200'), ('spawn_subagent', '210', '220'),
+            ('file_read', '250', '260'), ('file_read', '240', '280'),
+        ])
         self.assertEqual(len({item['traceId'] for item in spans}), 1)
         self.assertEqual(by_name['Verifier']['parentSpanId'], by_name['spawn_subagent']['spanId'])
         self.assertEqual(by_name['file_read']['parentSpanId'], by_name['Verifier']['spanId'])
@@ -57,6 +71,8 @@ class TraceCollectionTest(unittest.TestCase):
         payload = collector.collect(state, 'session_state', {'session_id': 'session', 'state': 'force_closed'}, 120, 'fixture')
         root = payload['resourceSpans'][0]['scopeSpans'][0]['spans'][0]
         self.assertEqual(root['status']['code'], 2)
+        tool = payload['resourceSpans'][0]['scopeSpans'][0]['spans'][1]
+        self.assertEqual(tool['startTimeUnixNano'], tool['endTimeUnixNano'])
 
     def test_retries_with_same_idempotency_key(self):
         with TemporaryDirectory() as scratch:

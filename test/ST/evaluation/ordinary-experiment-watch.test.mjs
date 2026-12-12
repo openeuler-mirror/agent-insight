@@ -64,12 +64,12 @@ async function startJudge(cleanups, heldInput, retryInput) {
       assert.equal(input.model, 'ordinary-watch-judge');
       assert.equal(input.max_tokens, 15_360);
       const prompt = input.messages.at(-1).content;
-      const evidence = JSON.parse(prompt.split('\n').at(-1));
+      const evidence = { caseInput: prompt.match(/## 用户输入\n([^\n]*)/u)?.[1], output: prompt.match(/## 实际输出\n([^\n]*)/u)?.[1] };
       requests.push(evidence);
       res.once('close', () => closedRequests.add(evidence.caseInput));
       if (evidence.caseInput === heldInput) await held;
       const failed = evidence.caseInput === retryInput && requests.filter(item => item.caseInput === retryInput).length === 1;
-      const content = failed ? { invalid: true } : { resultEvaluationScore: 0.86, reasonText: 'Checked the archived output.' };
+      const content = failed ? { invalid: true } : { reason: 'Checked the archived output.', key_point_findings: [{ content: 'Order status', score: 0.86 }] };
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: {
         content: JSON.stringify(content),

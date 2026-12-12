@@ -21,10 +21,11 @@ export function modelOutputLimit(model: Pick<ModelConnection, 'maxOutputTokens'>
   return requested === undefined ? registered : Math.min(registered, requested);
 }
 
-export function checkModelFinish(reason: unknown, limit: number) {
+export function checkModelFinish(reason: unknown, limit: number | undefined, retryable = false) {
   if (reason === 'length' || reason === 'max_tokens') {
     throw modelConfigError('MODEL_COMPLETION_TRUNCATED', 'upstream-failure',
-      `The model stopped before completing its response. The requested output limit was ${limit} tokens.`);
+      limit === undefined ? 'The model response reached the provider output limit before completion.' :
+        `The model stopped before completing its response. The requested output limit was ${limit} tokens.`, retryable);
   }
 }
 

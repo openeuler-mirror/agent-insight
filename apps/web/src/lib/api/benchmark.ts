@@ -6,6 +6,7 @@ export interface BenchmarkColumn {
   label: string;
   type: 'text' | 'code' | 'number' | 'boolean';
   truncate?: number;
+  format?: 'percentage' | 'bytes' | 'duration-ms' | 'date-time' | 'number' | 'text';
 }
 
 export interface BenchmarkPresentation {
@@ -472,7 +473,81 @@ export function createBenchmarkClient(transport: typeof fetch = fetch) {
   };
 }
 
-export function benchmarkColumnText(item: { id: string; input: string; externalCaseId?: string; values: Record<string, unknown> }, path: string) {
+function compactNumber(value: number, precision?: number): string {
+  return new Intl.NumberFormat('zh-CN', {
+    maximumFractionDigits: precision ?? 2,
+    minimumFractionDigits: precision,
+  }).format(value);
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value)) return String(value);
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let amount = Math.abs(value);
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit += 1;
+  }
+  const signed = value < 0 ? -amount : amount;
+  return `${compactNumber(signed, unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+function formatDuration(value: number): string {
+  if (!Number.isFinite(value)) return String(value);
+  return Math.abs(value) >= 1000
+    ? `${compactNumber(value / 1000, 2)} s`
+    : `${compactNumber(value, 0)} ms`;
+}
+
+export function benchmarkPresentationText(
+  value: unknown,
+  options: {
+    format?: BenchmarkColumn['format'] | 'ratio';
+    precision?: number;
+    unit?: string;
+    trueLabel?: string;
+    falseLabel?: string;
+    total?: number;
+  } = {},
+): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'boolean') return String(value);
+  if (options.format === 'ratio' && options.total !== undefined) {
+    return `${String(value)} / ${options.total}`;
+  }
+  if (typeof value === 'number') {
+    let text: string;
+    switch (options.format) {
+      case 'percentage':
+        text = `${compactNumber(value, options.precision)}%`;
+        break;
+      case 'bytes':
+        text = formatBytes(value);
+        break;
+      case 'duration-ms':
+        text = formatDuration(value);
+        break;
+      default:
+        text = compactNumber(value, options.precision);
+    }
+    return options.unit ? `${text}${options.unit}` : text;
+  }
+  if (options.format === 'date-time') {
+    const timestamp = new Date(String(value));
+    if (!Number.isNaN(timestamp.getTime())) {
+      return timestamp.toLocaleString('zh-CN', { hour12: false });
+    }
+  }
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+export function benchmarkColumnText(item: { id: string; input: string; externalCaseId?: string; values: Record<string, unknown> }, path: string, format?: BenchmarkColumn['format']) {
   const exposed = { id: item.id, input: item.input, externalCaseId: item.externalCaseId, values: item.values };
   let value: unknown = exposed;
   for (const part of path.split('.')) {
@@ -480,5 +555,5 @@ export function benchmarkColumnText(item: { id: string; input: string; externalC
     value = (value as Record<string, unknown>)[part];
   }
   if (value == null) return '';
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return format ? benchmarkPresentationText(value, { format }) : typeof value === 'object' ? JSON.stringify(value) : String(value);
 }

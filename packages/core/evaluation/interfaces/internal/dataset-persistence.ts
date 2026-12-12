@@ -11,11 +11,13 @@ export interface DatasetWrite {
 }
 
 export interface DatasetPersistence {
-  list(context: WorkspaceContext, cursor: string, limit: number): Promise<readonly DatasetSummary[]>;
+  resolveVersionAlias?(context: WorkspaceContext, id: string, version: string): Promise<Pick<DatasetVersion, 'id' | 'revision' | 'digest'> | undefined>;
+  revisions?(context: WorkspaceContext, id: string): Promise<readonly string[]>;
+  list(context: WorkspaceContext, cursor: string, limit: number, includeGeneration?: boolean): Promise<readonly DatasetSummary[]>;
   get(context: WorkspaceContext, id: string, revision?: string): Promise<DatasetVersion | undefined>;
   create(context: WorkspaceContext, input: DatasetWrite): Promise<DatasetVersion>;
   replace(context: WorkspaceContext, input: DatasetWrite & { expectedRevision: string; generatedMetadata?: true }): Promise<DatasetVersion>;
-  remove(context: WorkspaceContext, id: string): Promise<boolean>;
+  remove(context: WorkspaceContext, id: string, revision?: string): Promise<boolean>;
   drafts?: {
     get(context: WorkspaceContext, id: string): Promise<DatasetDraftSnapshot | null>;
     save(context: WorkspaceContext, draft: DatasetWrite, baseRevision: string, expectedDraft: string): Promise<DatasetDraftSnapshot>;

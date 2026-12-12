@@ -40,12 +40,37 @@ const insertAsset = statement<'write', Scope & AssetRecord, never>(
     ') VALUES ($1,$2,$3,$4,$5,$6,$7)',
   a => [...ownerValues(a), a.digest, a.importToken, a.name, JSON.stringify(a.artifact)]);
 
+type StagedSkill = { digest: string; folder: string; expires_at_ms: string | number };
+
+const readStaged = statement<'read', Scope & { token: string }, StagedSkill>(
+  'read', 'evaluation.read-custom-evaluator-import',
+  'SELECT digest, folder, expires_at_ms FROM evaluation_custom_evaluator_skill_imports WHERE ' + owner + ' AND import_token=$4',
+  a => [...ownerValues(a), a.token]);
+const insertStaged = statement<'write', Scope & { token: string; digest: string; folder: string; expiresAt: number }, never>(
+  'write', 'evaluation.insert-custom-evaluator-import',
+  'INSERT INTO evaluation_custom_evaluator_skill_imports (project_id, workspace_id, owner_id, import_token, digest, folder, expires_at_ms)' +
+  ' VALUES ($1,$2,$3,$4,$5,$6,$7)', a => [...ownerValues(a), a.token, a.digest, a.folder, a.expiresAt]);
+const pruneStaged = statement<'write', Scope & { now: number }, never>(
+  'write', 'evaluation.prune-custom-evaluator-imports',
+  'DELETE FROM evaluation_custom_evaluator_skill_imports WHERE ' + owner + ' AND expires_at_ms <= $4',
+  a => [...ownerValues(a), a.now]);
+
 function uniqueFailure(error: unknown) {
   return hasStorageUniqueConflict(error);
 }
 
 export function createCustomEvaluatorPostgresql(runner: TransactionRunner<WorkspaceContext>): EvaluatorCatalogueRecords {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.custom-evaluator');
+  const stagedSkill = storage.snapshot('read-import', async (session, context, token: string) => {
+    const [row] = await session.query(readStaged, { ...scope(context), token });
+    return row && { digest: row.digest, folder: row.folder, expiresAt: Number(row.expires_at_ms) };
+  });
+  const stageSkill = storage.transaction('save-import', async (session, context, token: string, digest: string, folder: string,
+    now: number, expiresAt: number) => {
+    const key = scope(context);
+    await session.execute(pruneStaged, { ...key, now });
+    await session.execute(insertStaged, { ...key, token, digest, folder, expiresAt });
+  });
   const getAssetOperation = storage.snapshot('get-asset',
     async (session, context, kind: 'token' | 'digest', selector: string) => {
       const [row] = await session.query(kind === 'token' ? getByToken : getByDigest, { ...scope(context), selector });
@@ -77,6 +102,7 @@ export function createCustomEvaluatorPostgresql(runner: TransactionRunner<Worksp
     return getAssetOperation(context, kind, selector);
   }
   return {
+    stagedSkill, stageSkill,
     asset,
     read: readCatalogueOperation,
     async compareAndSet(context, expected, entries) {

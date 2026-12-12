@@ -10,6 +10,9 @@ export interface ExperimentCaseFailure {
   errorId?: string;
 }
 
+export type { OrdinaryCaseExecution } from '../../../../../packages/core/evaluation/interfaces/experiment-service';
+import type { OrdinaryCaseExecution } from '../../../../../packages/core/evaluation/interfaces/experiment-service';
+
 export interface ExperimentCaseRow {
   id: string;
   input: string;
@@ -21,13 +24,16 @@ export interface ExperimentCaseRow {
   comparisonCaseId?: string;
   datasetCaseId?: string;
   state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  progress?: OrdinaryCaseExecution;
+  notStarted?: boolean;
   failure?: ExperimentCaseFailure;
-  retry?: { id: string; state: 'queued' | 'running' | 'completed' | 'failed'; error?: ApiError };
+  retry?: { id: string; state: 'queued' | 'running' | 'completed' | 'failed'; evaluators?: readonly EvaluatorRef[]; error?: ApiError };
 }
 
 export type ExperimentManagedResult = ExperimentResult & {
   id: string;
   evaluator: EvaluatorRef;
+  provisional?: true;
   humanScore: number | null;
   humanReason: string | null;
   humanBy: string | null;

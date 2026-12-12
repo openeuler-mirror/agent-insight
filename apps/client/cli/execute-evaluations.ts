@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/execution/native-opencode-evaluation';
-import { nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { conversationDeviceEvaluationVersion, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
@@ -119,10 +119,11 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     return discovered;
   }
   const platforms = await discoverPlatforms();
-  if (runtime && binary && !inventory && platforms.some(item => item.id === 'opencode')) {
+  if (runtime && binary && platforms.some(item => item.id === 'opencode')) {
     const version = await probeCommand(binary, ['--version']);
     if (/^(?:opencode\s+)?v?2\./i.test(version ?? '')) {
-      handlers.push(createEvaluationCommandHandler(runtime, config, skillDeviceEvaluationVersion));
+      if (!inventory) handlers.push(createEvaluationCommandHandler(runtime, config, skillDeviceEvaluationVersion));
+      handlers.push(createEvaluationCommandHandler(runtime, config, conversationDeviceEvaluationVersion));
     }
   }
   if (runtime || xiaoO || script) handlers.push(createEvaluationCommandHandler({
@@ -233,7 +234,7 @@ async function main() {
       }
     }
     if (worker && supportsHarbor) await pollDeviceCommands(channel, worker, signal, report);
-    else await poll(() => worker?.work(signal) ?? channel.waitForDisconnect(signal));
+    else await poll(() => worker?.work(signal, undefined, signal, report) ?? channel.waitForDisconnect(signal));
     if (fatal) throw fatal;
     if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
   } finally {

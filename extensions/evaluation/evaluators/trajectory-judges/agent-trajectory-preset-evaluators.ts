@@ -111,7 +111,7 @@ export async function runAgentTrajectoryPreset(
     : buildAgentProcessQualityPrompt;
   const assessment = await runAgentTrajectoryJudge({
     kind,
-    task: ctx.caseInput,
+    task: ctx.caseInput, retry: ctx.retry,
     interactions: ctx.interactions,
   }, judge, buildPrompt);
   return assessmentToEvaluatorOutput(assessment);

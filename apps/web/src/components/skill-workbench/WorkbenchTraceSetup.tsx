@@ -27,7 +27,7 @@ export function WorkbenchTraceSetup({ projectId, agent, cases, ab, watch, select
   onTraces: (update: (previous: WorkbenchTraceInput[]) => WorkbenchTraceInput[]) => void;
 }) {
   const [filters, setFilters] = useState<ExperimentTraceFilters>();
-  const [inputs, setInputs] = useState<ReadonlyMap<string, string>>(new Map());
+  const [inputs, setInputs] = useState<ReadonlyMap<string, { input?: string; taskId?: string }>>(new Map());
   const [busy, setBusy] = useState(0);
   const [error, setError] = useState('');
   const requests = useRef(new Map<string, AbortController>());
@@ -36,7 +36,7 @@ export function WorkbenchTraceSetup({ projectId, agent, cases, ab, watch, select
     return () => active.forEach(request => request.abort());
   }, []);
 
-  async function select(traceId: string, input?: string, batchSignal?: AbortSignal): Promise<boolean> {
+  async function select(traceId: string, input?: string, batchSignal?: AbortSignal, taskId?: string): Promise<boolean> {
     if (selectedTraces.some(trace => trace.traceId === traceId)) {
       onTraces(previous => previous.filter(trace => trace.traceId !== traceId));
       onEvidence(traceId);
@@ -56,7 +56,7 @@ export function WorkbenchTraceSetup({ projectId, agent, cases, ab, watch, select
         span => span.attributes.role === 'assistant' && experimentSpanOutput(span) != null);
       if (!ab && !output) return false;
       onTraces(previous => previous.some(trace => trace.traceId === traceId) ? previous : [...previous, { traceId, revision: detail.revision }]);
-      setInputs(previous => new Map(previous).set(traceId, input || String(root?.attributes.input ?? '')));
+      setInputs(previous => new Map(previous).set(traceId, { input: input || String(root?.attributes.input ?? ''), taskId }));
       if (!ab && output) onEvidence(traceId, { caseId: traceId, traceId, revision: detail.revision, spanId: output.spanId });
       return true;
     } catch (failure) {
