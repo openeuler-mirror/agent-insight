@@ -184,6 +184,9 @@ test('pins a published custom evaluator across instances, append, and report wit
     ['{"score":0.8,"reason":"ok"}', 0.8], ['{"score":80}', 0.8], ['{"overall_score":80,"reason":"ok"}', 0.8],
     ['before ```json\n{"final_score":"1"}\n``` after', 1], ['score: 1/100', 0.01],
     ['因此，应该给出[96]是合理的评分', 0.96], ['{"评分":120}', 1], ['{"rating":-5}', 0],
+    ['因此，订单中共有2件商品。评分：85/100', 0.85], ['因此，订单中共有2件商品。', null], ['评分：85/100', 0.85],
+    ['因此，应该给出[96]是合理的评分。评分：85/100', 0.85],
+    ['Score: 85. The response is correct.', 0.85], ['评分：85/100.5', null],
     ['2 observations without a score', null],
   ] as const) {
     customAnswer = answer;

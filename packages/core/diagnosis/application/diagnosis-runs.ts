@@ -30,6 +30,11 @@ export function createDiagnosisRuns(options:{
     matchesRunId:current.matchesRunId,
     startRun:(context,input,key)=>current.startRun(context,pluginSubmission(input),key),
     getRun:visibleRun,
+    async resumeRun(context,id,key){
+      await visibleRun(context,id);
+      if (!current.resumeRun) throw diagnosisError('DIAGNOSIS_RESUME_UNAVAILABLE','conflict','This diagnosis cannot be resumed.');
+      return current.resumeRun(context,id,key);
+    },
     async listRuns(context,query){
       const limit=query.limit??100;
       if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw diagnosisError('DIAGNOSIS_INVALID_INPUT','invalid-input','Use a page size from 1 to 100.');

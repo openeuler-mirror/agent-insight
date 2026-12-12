@@ -780,6 +780,8 @@ with TemporaryDirectory() as work:
     for reason, code in [
         ("Command failed (exit 1): fixture-private\nstderr: JIUWEN_PROCESS_FAILURE TOOL_EXECUTION_FAILED", "JIUWEN_PROCESS_FAILED"),
         ("Command failed (exit 1): fixture-private\nstderr: xiaoO Hook pre_tool 需要可运行的 node", "AGENT_HOOK_UNAVAILABLE"),
+        ("JIUWEN_PROCESS_FAILURE GATEWAY_COMPLETION_TIMEOUT", "GATEWAY_COMPLETION_TIMEOUT"),
+        ("JIUWEN_PROCESS_FAILURE GATEWAY_COMPLETION_MISSING", "GATEWAY_COMPLETION_MISSING"),
         ("Enterprise session has no available node", "ENTERPRISE_NODE_UNAVAILABLE"),
     ]:
         (trial / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "RuntimeError", "exception_message": reason}}))
@@ -923,6 +925,22 @@ with TemporaryDirectory() as work:
     root["attributes"] = [attr("http.request.header.cookie", "fixture-private")]
     stage("jiuwenswarm", "jiuwen-trace.otlp.json")
     assert "fixture-private" not in (trial / "traces/jiuwenswarm.json").read_text()
+    resource["scopeSpans"][0]["spans"] = [child]
+    payload["resourceSpans"].insert(0, {"resource": {"attributes": [attr("service.name", "jiuwenswarm-gateway")]},
+                                       "scopeSpans": [{"spans": [root]}]})
+    stage("jiuwenswarm", "jiuwen-trace.otlp.json")
+    saved = json.loads((trial / "traces/jiuwenswarm.json").read_text())["resourceSpans"]
+    assert len(saved) == 2
+    worker = {"resource": {"attributes": [attr("service.name", "other-worker")]}, "scopeSpans": [{"spans": [
+        {**child, "spanId": "d" * 16, "parentSpanId": child["spanId"]},
+        {**child, "spanId": "e" * 16, "parentSpanId": "f" * 16},
+    ]}]}
+    payload["resourceSpans"].append(worker)
+    stage("jiuwenswarm", "jiuwen-trace.otlp.json")
+    saved = json.loads((trial / "traces/jiuwenswarm.json").read_text())["resourceSpans"]
+    assert len(saved) == 3 and saved[2]["scopeSpans"][0]["spans"] == [worker["scopeSpans"][0]["spans"][0]]
+    assert saved[0]["scopeSpans"][0]["spans"][0]["spanId"] == saved[1]["scopeSpans"][0]["spans"][0]["parentSpanId"]
+
 `], { cwd: harbor });
   assert.equal(trialCheck.code, 0, trialCheck.stderr);
   const hooks = JSON.parse(await readFile(join(harbor, 'xiaoo-trace-collector/hooks.json'), 'utf8'));

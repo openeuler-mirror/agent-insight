@@ -8,7 +8,7 @@ import type { CaseResult, ExperimentService, FrozenExperimentPlan } from '../int
 import { experimentError } from '../validation/experiment-input';
 import { selectExperimentCasePage } from './experiment-case-page';
 import { traceJobOutput } from './evaluation-jobs';
-import { sameExperimentEvaluator } from './experiment-case-progress';
+import { isEvaluatorExecutionFailure, sameExperimentEvaluator } from './experiment-case-progress';
 import { savedExecutionOutput } from './experiment-case-context';
 
 export function managedExperimentResultId(id: string, row: Pick<CaseResult, 'caseId' | 'evaluator'>) {
@@ -56,19 +56,18 @@ export function createExperimentManagementReader({
             !statuses.some(row => sameExperimentEvaluator(row.evaluator, result.evaluator))));
         }
         const notStarted = !retry && !progress && !statuses.length && job?.caseProgress !== undefined;
-        const failedEvaluator = statuses.find(result => result.status === 'unscored' && result.failureCode);
+        const failedEvaluator = statuses.find(isEvaluatorExecutionFailure);
         const state = retry && retry.state !== 'completed' ? retry.state : failedEvaluator || progress?.failed ? 'failed' :
           statuses.length ? 'completed' : notStarted && job?.state === 'running' ? 'queued' : job?.state ?? 'queued';
         const selected = selection?.get(row.id);
-        const published = !retry || retry.state === 'completed';
-        const traceId = progress?.traceId ?? selected?.traceId ?? (published ? statuses.find(result => result.traceId)?.traceId : undefined);
+        const traceId = progress?.traceId ?? selected?.traceId ?? statuses.find(result => result.traceId)?.traceId;
         const frozen = frozenCases?.get(row.id);
         let actualOutput = caseId ? runningOutput : undefined;
         if (actualOutput === undefined && frozen?.output != null) {
           actualOutput = typeof frozen.output === 'string' ? frozen.output : JSON.stringify(frozen.output);
         }
         let traceRevision = selected?.revision;
-        if (actualOutput === undefined && caseId && (state === 'completed' || failedEvaluator) && plan.mode !== 'score_only') {
+        if (actualOutput === undefined && caseId && plan.mode !== 'score_only') {
           actualOutput = savedExecutionOutput(statuses);
         }
         if (caseId && traceId && readTrace && (state === 'completed' || failedEvaluator) && (actualOutput === undefined || traceRevision === undefined)) {
@@ -88,7 +87,7 @@ export function createExperimentManagementReader({
         }
         return { id: row.id, input: row.input, expectedOutput: frozen?.reference ?? row.expectedOutput, actualOutput, traceId, traceRevision, state, ...(progress && { progress }), ...(notStarted && { notStarted }),
           ...(progress?.failure && { failure: progress.failure }),
-          ...(failedEvaluator?.status === 'unscored' && failedEvaluator.failureCode && {
+          ...(!progress?.failure && failedEvaluator && {
             failure: { code: failedEvaluator.failureCode, message: failedEvaluator.reason },
           }),
           ...(selected?.comparisonSide && { comparisonSide: selected.comparisonSide, comparisonCaseId: selected.comparisonCaseId }),

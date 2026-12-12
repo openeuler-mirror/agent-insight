@@ -432,6 +432,9 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       }
       signal.throwIfAborted();
       if (rejected.size) throw rejected.values().next().value;
+      if (outcome === 'failed' && job.selection?.agent === 'jiuwenswarm' && await exists(join(workspace, 'jiuwen-runtime-failed'))) {
+        return { kind: 'harbor-job', status: 'failed', issue: 'DEVICE_HARBOR_JIUWEN_RUNTIME_PREPARATION_FAILED' };
+      }
       return { kind: 'harbor-job', status: pending.size === fenced.size ? outcome ?? 'succeeded' : outcome === 'failed' ? 'failed' : 'interrupted' };
     } finally {
       progressStop.abort();

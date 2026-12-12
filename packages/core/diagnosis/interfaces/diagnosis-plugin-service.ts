@@ -37,6 +37,8 @@ export interface DiagnosisPluginInput {
   executionId?: string;
   modelKey?: string;
   contexts?: readonly DiagnosisContextSnapshot[];
+  /** Validated scan artifact loaded by the host from a prior authorized run. */
+  savedScan?: DiagnosisJson[];
 }
 export type DiagnosisStageState = 'running' | 'completed' | 'failed' | 'skipped';
 export interface DiagnosisStage { id: string; title: string; state: DiagnosisStageState; updatedAt: string; details?: DiagnosisOptions }
@@ -66,6 +68,7 @@ export interface DiagnosisPluginHost {
 }
 export interface DiagnosisPlugin {
   readonly descriptor: DiagnosisPluginDescriptor;
+  readonly supportsSavedScan?: boolean;
   analyze(context: WorkspaceContext, input: DiagnosisPluginInput, host: DiagnosisPluginHost): Promise<DiagnosisPluginResult>;
 }
 export interface DiagnosisPluginRegistry {
@@ -96,6 +99,7 @@ export interface DiagnosisPluginRunService {
   getRun(context: WorkspaceContext, id: string): Promise<DiagnosisRun>;
   listRuns(context: WorkspaceContext, analyzer?: DiagnosisAnalyzerRef): Promise<readonly DiagnosisRun[]>;
   stopRun(context: WorkspaceContext, id: string): Promise<DiagnosisRun>;
+  resumeRun?(context: WorkspaceContext, id: string, key: string): Promise<{ id: string }>;
   deleteRuns(context: WorkspaceContext, ids: readonly string[]): Promise<{ deletedIds: readonly string[] }>;
   getArtifact(context: WorkspaceContext, id: string, key: string): Promise<unknown>;
 }

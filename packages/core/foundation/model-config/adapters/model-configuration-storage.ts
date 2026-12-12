@@ -5,7 +5,10 @@ import { createCredentialCipher } from '../../settings/credential-cipher';
 import { createSettingDocument } from '../../settings/adapters/setting-transactions';
 import type { TransactionRunner } from '../../storage/interfaces/transactional/session';
 import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
-import type { ModelCallMetadata, ModelUsage, ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
+import type {
+  BoundModelForwarder, ModelCallMetadata, ModelUsage, ModelConfigurationService, ModelConnection,
+  ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider,
+} from '../model-configuration-service';
 import { modelPricingView } from '../model-pricing-view';
 import { createTavilySearch } from './tavily';
 import { createModelConnectionProbe } from './model-connection-probe';
@@ -43,7 +46,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   }): void;
   modelTransport?: typeof fetch;
   searchTransport?: typeof fetch;
-}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder {
+}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder & BoundModelForwarder {
   const state = createSettingDocument<Configuration>(runner, 'model-settings', 'principal',
     () => ({ models: [], active: null, searchProvider: 'none' }));
   const prices = createSettingDocument<ModelPrice[]>(runner, 'model-pricing', 'project', () => []);
@@ -101,6 +104,14 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
         throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
       }
       return probe.complete(revealModel(context, model), prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
+    },
+    async forwardBoundRequest(context, binding, path, input, options) {
+      const model = requireModel(await state.read(context), binding.configId);
+      if (revision(model) !== binding.revision) {
+        throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
+      }
+      return probe.forward(revealModel(context, model), path, input, context.signal, undefined,
+        { ...options, onUsage: observe(context, model, options) });
     },
     async forwardRequest(context, configId, path, input, onComplete, forwardOptions) {
       const model = requireModel(await state.read(context), configId);

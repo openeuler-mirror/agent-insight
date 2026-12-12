@@ -15,25 +15,27 @@ async function cancellable<T>(work: Promise<T>, signal: AbortSignal): Promise<T>
   });
 }
 
+const maximumTimeoutMs = 60 * 60_000;
+
 export function createToolAgentRuntime(options: {
   complete(context: CallContext, prompt: string, model?: string, generation?: { readOnly: boolean; concise?: boolean }): Promise<{ text: string } | undefined>;
   logger: Logger;
   instanceId: string;
 }): AgentRuntimeProvider {
   return {
-    key: 'platform-tool-agent', version: '1', maximumTimeoutMs: 30 * 60_000,
+    key: 'platform-tool-agent', version: '1', maximumTimeoutMs,
     async run(context, input: AgentRuntimeInput) {
       if (input.agentKey !== 'platform-tool-agent' || !input.tools?.length || input.tools.some(tool => !/^[a-z_]{1,32}$/.test(tool.name)) ||
         new Set(input.tools.map(tool => tool.name)).size !== input.tools.length ||
         !input.prompt.trim() || input.inputs?.length ||
-        !Number.isSafeInteger(input.timeoutMs ?? 120_000) || (input.timeoutMs ?? 120_000) < 1 || (input.timeoutMs ?? 120_000) > 30 * 60_000)
+        !Number.isSafeInteger(input.timeoutMs ?? 120_000) || (input.timeoutMs ?? 120_000) < 1 || (input.timeoutMs ?? 120_000) > maximumTimeoutMs)
         throw failure('AGENT_RUNTIME_INPUT_INVALID');
       const signal = AbortSignal.any([...(context.signal ? [context.signal] : []), AbortSignal.timeout(input.timeoutMs ?? 120_000)]);
       const owner = { ...context, signal };
       const tools = new Map(input.tools.map(tool => [tool.name, tool]));
-      const instructions = [input.prompt,
+      const instructions = [input.system, input.prompt,
         'Tool protocol: every reply must be one tool-call JSON object with a top-level string field "tool" and its arguments at the same level. No Markdown fences. Never return artifact JSON directly: save it using the write tool.',
-        ...input.tools.map(tool => tool.name + ': ' + tool.description),
+        ...input.tools.map(tool => tool.name + ': ' + tool.description + (tool.inputSchema ? ' ' + JSON.stringify(tool.inputSchema) : '')),
         'delegate: {"tool":"delegate","task":"independent bounded search with evidence paths and scope"}. Use tasks:[...] for up to four parallel independent searches. Independent contexts have read-only tools and cannot delegate.',
         'done: {"tool":"done","answer":"concise result"}. The coordinator must complete the required verification tool before finishing.',
       ].join('\n');
@@ -90,7 +92,7 @@ export function createToolAgentRuntime(options: {
               output = tasks.length === 1 ? await drive(tasks[0], true) : await Promise.all(tasks.map(task => drive(task, true)));
             } else {
               const tool = tools.get(action.tool);
-              if (!tool) throw failure('AGENT_RUNTIME_TOOL_REJECTED');
+              if (!tool || (readOnly && !tool.readOnly)) throw failure('AGENT_RUNTIME_TOOL_REJECTED');
               const result = await cancellable(tool.invoke(owner, action, { readOnly }), signal);
               output = result.output;
               if (result.completed && !readOnly) { verified = true; return 'verified'; }

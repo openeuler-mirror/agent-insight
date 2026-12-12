@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { calculate } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode/calculate.ts';
+import { calculate } from '../../../../packages/core/foundation/agent-runtime/adapters/calculate.ts';
 const context={projectId:'project',principalId:'owner',requestId:'native-tools-test'};
 const logger={log(){}};
 const binary=process.env.PLATFORM_OPENCODE_BINARY;
@@ -146,7 +146,7 @@ test('provider snapshots pin queued bindings and never require platform model re
  await f.runtime.run(context,{...input,model:original,tools});assert.equal(f.requests.length,1);
 });
 
-test('production diagnosis composition completes Trace and experiment tasks with only the existing OpenCode configuration',{skip:!binary},async t=>{
+test('production Trace diagnosis uses native OpenCode with either a deployment configuration or a page-registered model',{skip:!binary},async t=>{
  const [{composeDiagnosis},{createSqliteRunner},{migrateSqlite},{readSchemaPlan},{createFilesystemArtifactStore},{createTraceDiagnosisRecords},{executionProjection}]=await Promise.all([
   import('../../../../apps/server/src/bootstrap/diagnosis.ts'),
   import('../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session.ts'),
@@ -186,5 +186,22 @@ test('production diagnosis composition completes Trace and experiment tasks with
   assert.equal((await services.runs.getArtifact(scope,id,'validation')).passed,true);
  }
  assert.equal(f.requests.length,4);
+ const { createStoredModelConfiguration } = await import('../../../../packages/core/foundation/model-config/adapters/model-configuration-storage.ts');
+ const models = createStoredModelConfiguration(runner, { canWritePrices: () => false, encryptionKey: Buffer.alloc(32, 1).toString('base64') });
+ const saved = await models.updateSettings(scope, { action:'saveModel', config:{
+   name:'Page registered', model:'page-model', provider:'custom', protocol:'openai-compatible', testTimeoutMs:10000,
+   baseUrl:f.config.providers.local.settings.baseURL, apiKey:'fixture-only',
+ } });
+ const registered = composeDiagnosis({runner, records:createTraceDiagnosisRecords(runner), projectId:scope.projectId,
+   observation, projection:executionProjection, artifacts, models, openCodeBinary:binary, logger, instanceId:'registered-host',
+   readSkillDigest:async()=>undefined, reportError(error){throw error;}});
+ const pageRun = await registered.runs.startRun(scope,{executionId:traceId},'registered-native');
+ await registered.workers[0].run(scope);
+ const report = await registered.runs.getRun(scope,pageRun.id);
+ assert.equal(report.state,'completed',JSON.stringify(report.failure));
+ assert.ok(report.protocol.binding.modelKey.startsWith('registry:'+saved.activeConfigId+':'));
+ assert.equal((await registered.runs.getArtifact(scope,pageRun.id,'validation')).passed,true);
+ assert.equal(f.requests.length,6);
+ assert.ok(f.requests.slice(4).every(request=>request.model==='page-model' && request.tools.length > 0));
  assert.equal((await services.runs.getRun(scope,experiment.id)).contexts[0].value.caseId,'case-1');
 });

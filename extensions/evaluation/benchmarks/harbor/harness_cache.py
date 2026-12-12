@@ -12,6 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+import uuid
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -42,7 +43,9 @@ JIUWEN_AGENT = "jiuwenswarm"
 JIUWEN_ENTERPRISE_AGENT = "jiuwenswarm-enterprise"
 JIUWEN_VERSION = "0.2.9"
 JIUWEN_RUNTIME = "/opt/insight-jiuwen-runtime"
-JIUWEN_RUNTIME_FILES = ("jiuwen-runtime.Dockerfile", "jiuwen-runtime.lock")
+JIUWEN_RUNTIME_FILES = ("jiuwen-runtime.sh", "jiuwen-runtime.lock")
+JIUWEN_UV_IMAGE = "ghcr.io/astral-sh/uv:0.12.24@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a"
+JIUWEN_BUILD_IMAGE = "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb"
 CUSTOM_AGENTS = {OPENCODE_V2_AGENT: OPENCODE_V2_IMPORT, XIAOO_AGENT: "xiaoo_agent:XiaoO",
                  JIUWEN_AGENT: "jiuwen_agent:JiuwenSwarm",
                  JIUWEN_ENTERPRISE_AGENT: "jiuwen_enterprise_agent:JiuwenEnterprise"}
@@ -183,18 +186,28 @@ def cached_binary(cache, agent, architecture, version=None):
     return binary
 
 
-def build_jiuwen_runtime(directory, architecture, definitions, version):
+def build_jiuwen_runtime(directory, architecture, definitions, version, python_version):
+    """Prepare a portable venv using the device's Docker Engine, including on hosts without uv or Buildx."""
+    inputs = directory / "inputs"
+    inputs.mkdir(mode=0o700)
     for definition in definitions:
-        if definition != directory / definition.name:
-            shutil.copyfile(definition, directory / definition.name)
+        shutil.copyfile(definition, inputs / definition.name)
+    platform_args = ["--platform", f"linux/{architecture}"]
+    container = "insight-jiuwen-" + uuid.uuid4().hex
     archive = directory / "runtime.tar"
-    result = subprocess.run([
-        "docker", "build", "--platform", f"linux/{architecture}", "--progress", "plain",
-        "--output", f"type=tar,dest={archive}",
-        "--build-arg", f"WORKSWARM_VERSION={version}", "--file", str(directory / JIUWEN_RUNTIME_FILES[0]), str(directory),
-    ], capture_output=True, text=True, timeout=360)
-    if result.returncode:
-        raise RuntimeError(f"构建 openJiuwen Linux 运行时失败：{result.stderr.strip()[-1800:]}")
+    try:
+        subprocess.run(["docker", "create", *platform_args, "--name", container, JIUWEN_UV_IMAGE, "--version"],
+                       check=True, stdout=subprocess.DEVNULL, timeout=240)
+        subprocess.run(["docker", "cp", f"{container}:/uv", str(inputs / "uv")], check=True, timeout=120)
+        (inputs / "uv").chmod(0o755)
+        with archive.open("wb") as stream:
+            subprocess.run(["docker", "run", "--rm", "--name", container + "-build", *platform_args,
+                            "--volume", f"{inputs}:/build:ro", JIUWEN_BUILD_IMAGE,
+                            "sh", "/build/jiuwen-runtime.sh", version, python_version, JIUWEN_VERSION],
+                           check=True, stdout=stream, timeout=1800)
+    finally:
+        subprocess.run(["docker", "rm", "-f", container, container + "-build"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     with tarfile.open(archive) as package:
         package.extractall(directory, filter=runtime_tar_member)
     return directory / "runtime"
@@ -213,7 +226,7 @@ def cached_jiuwen_runtime(cache, architecture, version, python_minor):
     import fcntl
 
     definitions = [Path(__file__).with_name(name) for name in JIUWEN_RUNTIME_FILES]
-    digest = hashlib.sha256()
+    digest = hashlib.sha256((JIUWEN_UV_IMAGE + JIUWEN_BUILD_IMAGE).encode())
     for definition in definitions:
         digest.update(hashlib.sha256(definition.read_bytes()).digest())
     if version == JIUWEN_VERSION:
@@ -231,18 +244,8 @@ def cached_jiuwen_runtime(cache, architecture, version, python_minor):
             return runtime
         with tempfile.TemporaryDirectory(prefix=".prepare-", dir=directory) as staging:
             build_dir = Path(staging)
-            if version != JIUWEN_VERSION or python_minor != "3.11":
-                requirement = build_dir / "requirements.in"
-                requirement.write_text(f"workswarm=={version}\n")
-                lockfile = build_dir / JIUWEN_RUNTIME_FILES[1]
-                target = {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
-                subprocess.run(["uv", "pip", "compile", "--generate-hashes", "--python-version", python_minor,
-                                "--python-platform", f"{target}-unknown-linux-gnu", "-o", str(lockfile),
-                                str(requirement)], check=True, timeout=300, stdout=subprocess.DEVNULL)
-                recipe = build_dir / JIUWEN_RUNTIME_FILES[0]
-                recipe.write_text(definitions[0].read_text().replace("3.11.14", python_minor))
-                definitions = [recipe, lockfile]
-            prepared = build_jiuwen_runtime(build_dir, architecture, definitions, version)
+            python_version = "3.11.14" if version == JIUWEN_VERSION else python_minor
+            prepared = build_jiuwen_runtime(build_dir, architecture, definitions, version, python_version)
             if not os.access(prepared / "venv/bin/jiuwenswarm-process", os.X_OK):
                 raise RuntimeError("openJiuwen 运行时缺少可执行入口 jiuwenswarm-process")
             prepared.rename(runtime)
@@ -321,6 +324,12 @@ def mounted_opencode_arguments(cache, task, local, profile, *, image_platform=No
     return ["--mounts", json.dumps(mounts), "--ak", f"version={version}", "--ak", f"binary_source={source}"]
 
 
+# Probe the installed release's actual headless entry point; native dependencies vary by version.
+JIUWEN_IMPORT_CHECK = (
+    "import numpy; from importlib.metadata import distribution; "
+    "next(ep for ep in distribution('workswarm').entry_points "
+    "if ep.group == 'console_scripts' and ep.name == 'jiuwenswarm-process').load(); "
+)
 JIUWEN_PROBE = (
     "import json, sys; from importlib.metadata import version; "
     "print(json.dumps([version('workswarm'), sys.prefix, f'{sys.version_info.major}.{sys.version_info.minor}']))"
@@ -466,7 +475,7 @@ print(json.dumps(dependencies))"""
         volumes = [arg for path in paths for arg in ("--volume", f"{path}:{path}:ro")]
         probe = docker_output("run", "--rm", "--network=none", "--platform", target, *volumes,
                               "--entrypoint", str(prefix / "bin/python"), image,
-                              "-c", "import faiss, numpy, jiuwenswarm; " + JIUWEN_PROBE, timeout=30)
+                              "-c", JIUWEN_IMPORT_CHECK + JIUWEN_PROBE, timeout=30)
         if probe and json.loads(probe)[0] == version:
             mounts.extend(read_only_mount(Path(path), path) for path in paths)
             venv, source = str(prefix), "client-installation"

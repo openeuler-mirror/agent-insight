@@ -16,7 +16,7 @@ test('parallel independent searches receive separate read-only histories', async
   }});
   const seen:boolean[]=[];
   await runtime.run(context,{agentKey:runtime.key,prompt:'Inspect evidence.',tools:[
-    {name:'inspect',description:'read evidence',async invoke(_c,_a,scope){seen.push(scope.readOnly);return {output:'saved evidence'};}},
+    {name:'inspect',readOnly:true,description:'read evidence',async invoke(_c,_a,scope){seen.push(scope.readOnly);return {output:'saved evidence'};}},
     {name:'verify',description:'verify final output',async invoke(_c,_a,scope){assert.equal(scope.readOnly,false);return {output:'verified',completed:true};}},
   ]});
   assert.equal(searches,2);assert.deepEqual(seen,[true,true]);
@@ -44,7 +44,7 @@ test('tool progress is awaited before the next model decision and receives the c
     return {text:'{"tool":"verify"}'};
   }});
   await runtime.run(context,{agentKey:runtime.key,prompt:'Inspect evidence once.',tools:[
-    {name:'inspect',description:'read evidence',async invoke(){return {output:'observed'};}},
+    {name:'inspect',readOnly:true,description:'read evidence',async invoke(){return {output:'observed'};}},
     {name:'verify',description:'verify output',async invoke(){return {output:'verified',completed:true};}},
   ],async onEvent(event){assert.equal(event.name,'inspect');await new Promise(resolve=>setTimeout(resolve,5));published=true;}});
   assert.equal(calls,2);

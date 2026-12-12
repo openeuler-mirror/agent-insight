@@ -104,7 +104,32 @@ export interface ModelForwardOptions extends ModelCallMetadata {
   readonly useProviderDefaultOutputLimit?: boolean;
 }
 
+export interface BoundModelForwarder {
+  forwardBoundRequest(context: CallContext, binding: { configId: string; revision: string }, path: ModelProtocolPath,
+    input: TaskModelRequest, options?: ModelForwardOptions): Promise<ModelProxyReply>;
+}
+
 export interface ModelRequestForwarder {
   forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,
     onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply>;
+}
+
+export interface ModelTextRequest extends ModelCallMetadata {
+  readonly system: string;
+  readonly user: string;
+  readonly temperature: number;
+  readonly maxOutputTokens: number;
+  readonly useProviderDefaultOutputLimit: boolean;
+  readonly seed: number;
+  readonly topP: number;
+  readonly preferNonReasoning: boolean;
+  readonly includeStreamFlag: boolean;
+}
+
+export interface ModelTextForwarder {
+  readonly maxOutputTokens?: number;
+  (context: CallContext, request: ModelTextRequest): Promise<{
+    readonly text: string;
+    readonly finishReason?: string;
+  }>;
 }

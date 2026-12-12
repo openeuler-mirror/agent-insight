@@ -28,6 +28,8 @@ export interface TraceDiagnosisAnalysisInput {
   spans: readonly ObservationSpan[];
   anchors: readonly number[];
   evaluation?: CaseDiagnosisSnapshot;
+  /** Initial candidates already submitted by a completed anomaly scan. */
+  savedScan?: import('./diagnosis-plugin-service').DiagnosisJson[];
   activity?(event: import('./diagnosis-report').RunActivity): Promise<void>;
   publish?(phase: TraceDiagnosisPhase, data: Partial<TraceDiagnosisAnalysisResult>): Promise<void>;
 }

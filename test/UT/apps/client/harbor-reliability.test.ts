@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createHarborJobRunner } from '../../../../apps/client/src/capabilities/execution/harbor-job';
+import { verifyHarborAgentAssets } from '../../../../apps/client/src/capabilities/execution/harbor-assets';
 import { createHarborPreparation } from '../../../../apps/client/src/capabilities/execution/harbor-preparation';
 import { parseBenchmarkDelivery, parseHarborJob } from '../../../../apps/client/src/communication/benchmark-channel';
 
@@ -181,4 +182,17 @@ test('build-device-client.mjs bundles reliability/opencode/index.ts into device-
   const bundle = await readFile(join(out, 'device-client.cjs'), 'utf8');
   assert.ok(bundle.includes('reliability/opencode/index.ts'), 'bundled device-client.cjs must include reliability/opencode/index.ts');
   assert.ok(bundle.includes('reliability/__init__.py'), 'bundled device-client.cjs must include reliability/__init__.py');
+});
+
+test('Jiuwen preflight requires the bundled runtime recipe and lock alongside the extension', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'harbor-jiuwen-assets-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'jiuwen_extension'));
+  const script = join(root, 'job.py');
+  for (const file of ['jiuwen_extension/extension.py', 'jiuwen_extension/extension.yaml', 'jiuwen-runtime.lock']) {
+    await writeFile(join(root, file), '');
+  }
+  await assert.rejects(verifyHarborAgentAssets(script, 'jiuwenswarm'), /DEVICE_HARBOR_JIUWEN_ASSETS_MISSING/);
+  await writeFile(join(root, 'jiuwen-runtime.sh'), '');
+  await verifyHarborAgentAssets(script, 'jiuwenswarm');
 });

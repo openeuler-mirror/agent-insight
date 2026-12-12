@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp,rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { test } from 'node:test';
@@ -14,12 +15,13 @@ import { createTraceDiagnosisRecords } from '../../../packages/core/diagnosis/ad
 import { createDiagnosisPluginRegistry } from '../../../extensions/diagnosis/analyzers/registry.ts';
 import { createDiagnosisPluginRuns } from '../../../packages/core/diagnosis/application/diagnosis-plugin-runs.ts';
 import { createDiagnosisRunController } from '../../../apps/server/src/controllers/diagnosis-runs.ts';
-import { ApplicationError,createErrorReporter,httpStatusForError } from '../../../packages/core/foundation/common/errors/runtime.ts';
 import { json } from '../../../apps/server/src/http/project-request.ts';
 import { createToolAgentRuntime } from '../../../packages/core/foundation/agent-runtime/adapters/tool-agent.ts';
 import { createDiagnosisPlugin as createPR711 } from '../../../extensions/diagnosis/analyzers/diagnosis/index.ts';
 import { executionProjection } from '../../../packages/core/observation/application/indexed-observation.ts';
 import { protocolModel,context,traceId,spans } from '../../support/diagnosis/pr711-model.ts';
+// Use the same CommonJS error class as the TypeScript worker for instanceof checks.
+const { ApplicationError,createErrorReporter,httpStatusForError } = createRequire(import.meta.url)('../../../packages/core/foundation/common/errors/runtime.ts');
 const logger={log(){}};const reporter=createErrorReporter(logger);
 const desc=(key,version='1')=>({protocolVersion:1,ref:{key,version},digest:(version==='1'?'a':'b').repeat(64),title:{zh:key,en:key},requiredEvidence:['trace'],optionsSchema:{type:'object',properties:{},additionalProperties:false},requiresModel:false,report:{type:key+'-report',version:'1',renderer:'generic'}});
 async function setup(t,plugins,defaultAnalyzer=plugins[0].descriptor.ref){
@@ -78,8 +80,9 @@ test('the production PR711 plugin satisfies the common protocol without an alter
 test('bound model generation survives a default switch and rejects changes to bound credentials',async t=>{
  const {createStoredModelConfiguration}=await import('../../../packages/core/foundation/model-config/adapters/model-configuration-storage.ts');
  const {runner}=await setup(t,[{descriptor:desc('fixture'),async analyze(){throw new Error('unused');}}]);
- const requests=[];
+ const requests=[],usage=[];
  const models=createStoredModelConfiguration(runner,{canWritePrices:()=>false,encryptionKey:Buffer.alloc(32,7).toString('base64'),
+  recordUsage(_context,entry){usage.push(entry);},
   async modelTransport(_url,init){requests.push({body:JSON.parse(init.body),headers:new Headers(init.headers)});return Response.json({choices:[{finish_reason:'stop',message:{content:'bound'}}]});}});
  const config={provider:'custom',model:'first-model',protocol:'openai-compatible',baseUrl:'https://model.test/v1',testTimeoutMs:10000,name:'First',maxOutputTokens:16384,apiKey:'first-test-secret',headers:{'x-test':'one'}};
  let settings=await models.updateSettings(context,{action:'saveModel',config});const first=settings.activeConfigId;
@@ -91,12 +94,25 @@ test('bound model generation survives a default switch and rejects changes to bo
  assert.equal(requests[0].body.max_tokens,16384);
  assert.equal(requests[0].body.model,'first-model');assert.equal(requests[0].headers.get('authorization'),'Bearer first-test-secret');
  assert.equal(requests[0].headers.get('x-test'),'one');
+ await assert.rejects(models.completeBoundText(context,binding,'test',{requireActive:true}),e=>e.definition?.code==='MODEL_CONFIGURATION_CHANGED');
+ const request = { payload: {messages:[{role:'user',content:'test'}]}, stream:false, inputTokens:1, includeUsage:false };
+ await models.forwardBoundRequest(context,binding,'v1/chat/completions',request,{operation:'diagnosis',taskId:'bound-run',maxOutputTokens:8192});
+ assert.equal(requests[1].body.model,'first-model');
+ assert.equal(requests[1].body.max_tokens,8192);
+ assert.equal(usage.length,2);
+ assert.equal(usage[1].operation,'diagnosis');
+ assert.equal(usage[1].taskId,'bound-run');
+ assert.equal(usage[1].modelRevision,binding.revision);
+ assert.equal(usage[1].maxOutputTokens,8192);
  const {apiKey,headers,...retained}=config;
  await models.updateSettings(context,{action:'saveModel',configId:first,config:{...retained,name:'Renamed',testTimeoutMs:20000}});
  assert.deepEqual(await models.bindModel(context,first),binding);
  await models.updateSettings(context,{action:'saveModel',configId:first,config:{...config,headers:{'x-test':'changed'}}});
  await assert.rejects(models.completeBoundText(context,binding,'test'),e=>e.definition?.code==='MODEL_CONFIGURATION_CHANGED');
- assert.equal(requests.length,1);
+ await assert.rejects(models.forwardBoundRequest(context,binding,'v1/chat/completions',request),e=>e.definition?.code==='MODEL_CONFIGURATION_CHANGED');
+ await assert.rejects(models.forwardBoundRequest({...context,principalId:'other'},binding,'v1/chat/completions',request),
+   e=>e.definition?.code==='MODEL_CONFIGURATION_NOT_FOUND');
+ assert.equal(requests.length,2);
  await assert.rejects(models.completeBoundText({...context,principalId:'other'},binding,'test'));
 });
 test('unpublished final artifacts stay private while progress artifacts remain available',async t=>{
@@ -192,11 +208,20 @@ test('generic diagnosis leases and checkpoints survive replica changes and rejec
  assert.deepEqual((await records.job(context,'diagnosis',queued.id)).result,{checkpoint:'current'});
 });
 
+// The worker unrefs its lease timer. These tests have no server keeping the process alive.
+function waitForLeaseAbort(signal) {
+ if(signal.aborted)return Promise.resolve();
+ return new Promise((resolve,reject)=>{
+  const timeout=setTimeout(()=>reject(new Error('Worker did not abort on lease renewal')),8000);
+  signal.addEventListener('abort',()=>{clearTimeout(timeout);resolve();},{once:true});
+ });
+}
+
 test('cancellation registered by another replica aborts the worker and cannot publish a late result',{timeout:10000},async t=>{
  let entered;const ready=new Promise(resolve=>entered=resolve);
  const plugin={descriptor:desc('cancel-across-replicas'),async analyze(c,_i,host){
   await host.publish({type:'stage',stageId:'inspect',title:'Inspect evidence',state:'running'});entered();
-  if(!c.signal.aborted)await new Promise(resolve=>c.signal.addEventListener('abort',resolve,{once:true}));
+  await waitForLeaseAbort(c.signal);
   return {summary:'Late result',findings:[],report:{...this.descriptor.report,sections:[]}};
  }};
  const environment=await setup(t,[plugin]);const other=await replica(t,environment,[plugin]);
@@ -213,7 +238,7 @@ test('cancellation registered by another replica aborts the worker and cannot pu
 test('an actual lost renewal with a running persisted job remains a lease warning',{timeout:10000},async t=>{
  const plugin={descriptor:desc('lost-renewal'),async analyze(c,_i,host){
   await host.publish({type:'stage',stageId:'work',title:'Work',state:'running'});
-  if(!c.signal.aborted)await new Promise(resolve=>c.signal.addEventListener('abort',resolve,{once:true}));
+  await waitForLeaseAbort(c.signal);
   return {summary:'Late',findings:[],report:{...this.descriptor.report,sections:[]}};
  }};
  const environment=await setup(t,[plugin]),logs=[];
@@ -593,7 +618,8 @@ test('execution membership migration backfills supported jobs once without readi
  const dir=await mkdtemp(join(tmpdir(),'diagnosis-index-upgrade-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const filename=join(dir,'database.sqlite3');
  const plan=readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
- await migrateSqlite(filename,plan.slice(0,-1));
+ // Seed legacy jobs before the execution index backfill, even after later migrations land.
+ await migrateSqlite(filename,plan.filter(step=>step.version<'065'));
  const db=new DatabaseSync(filename);
  const insert=db.prepare("INSERT INTO diagnosis_native_jobs(project_id,workspace_id,owner_id,kind,job_id,subject_id,fingerprint,status,input_json,request_id,result_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
  const input=JSON.stringify({binding:{descriptor:{ref:{key:'indexed',version:'1'}}},submission:{executionId:traceId}});
