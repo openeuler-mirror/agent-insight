@@ -187,7 +187,11 @@ test('pins a published custom evaluator across instances, append, and report wit
     ['因此，订单中共有2件商品。评分：85/100', 0.85], ['因此，订单中共有2件商品。', null], ['评分：85/100', 0.85],
     ['因此，应该给出[96]是合理的评分。评分：85/100', 0.85],
     ['Score: 85. The response is correct.', 0.85], ['评分：85/100.5', null],
-    ['2 observations without a score', null],
+    ['物流评分：20/100。最终评分：85/100。', 0.85], ['分项评分：20/100。总评分：85/100。', 0.85],
+    ['最终评分：1%', 0.01], ['评分：1/100', 0.01], ['评分：0.5％', 0.005],
+    ['评分：1 分（满分 100 分）', 0.01], ['评分：1星（满分5星）', null], ['评分：1/5', null],
+    ['评分：1分（满分5分）', null], ['物流评分：20/100。', null], ['评分：20。评分：85。', null],
+    ['Delivery score: 20/100. Final score: 85/100.', 0.85], ['2 observations without a score', null],
   ] as const) {
     customAnswer = answer;
     legacyEntry.row = { ...legacyEntry.row, status: 'pending' };

@@ -1,5 +1,5 @@
 import type { EvaluatorOutput } from '../interfaces/evaluator-output';
-import { normalizeEvaluatorOutput } from './evaluator-output-normalization';
+import { normalizeEvaluatorOutput } from '../validation/evaluator-output-normalization';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { CustomEvaluatorService, EvaluationSkillReference } from '../interfaces/custom-evaluator-service';
@@ -90,10 +90,19 @@ function recordedTrajectoryScore(answer: string, value: unknown) {
         points: Array.isArray(fields.points) ? fields.points as unknown[] : [] };
     }
   }
-  const explicit = answer.match(/(?:\bscore|分数|评分)\s*[:：=]\s*(\d{1,3}(?:\.\d+)?)(?!\d|\.\d)(\s*\/\s*100\b(?!\.\d))?(?!\s*\/)/i);
-  const legacy = explicit ? undefined : answer.match(/(?:^|[。！？.!?\n])\s*(?:因此[,，]\s*)?应该给出\s*(?:\[(\d{1,3}(?:\.\d+)?)\]|(\d{1,3}(?:\.\d+)?))\s*是合理的评分(?=\s*(?:$|[。！？.!?\n]))/u);
-  const score = explicit?.[1] ?? legacy?.[1] ?? legacy?.[2];
-  if (score !== undefined) return { score: recordedScoreInHundreds(Number(score), Boolean(explicit?.[2])),
+  // Prefer an explicit total. A component label such as “物流评分” is not a total.
+  const totals = [...answer.matchAll(/(?:最终(?:评分|得分|分数)|总(?:评分|得分|分数|分)|综合评分|\b(?:final|overall|total)\s+score)\s*[:：=]\s*/giu)];
+  const labels = totals.length ? totals : [...answer.matchAll(/(?:^|[\s。！？,，;；:：])(?:score|分数|评分)\s*[:：=]\s*/giu)];
+  if (labels.length === 1) {
+    const label = labels[0];
+    const tail = answer.slice(label.index + label[0].length);
+    const explicit = tail.match(/^(\d{1,3}(?:\.\d+)?)\s*(分?\s*(?:[／/]\s*100\s*分?|[（(]\s*满分\s*100\s*分?\s*[）)])|分|%|％)?[ \t]*(?=$|[。！？,，;；!?)）\n]|\.(?!\d))/u);
+    if (explicit) return { score: recordedScoreInHundreds(Number(explicit[1]), Boolean(explicit[2])),
+      reason: answer.slice(0, 2000), points: [] };
+  }
+  const legacy = labels.length ? undefined : answer.match(/(?:^|[。！？.!?\n])\s*(?:因此[,，]\s*)?应该给出\s*(?:\[(\d{1,3}(?:\.\d+)?)\]|(\d{1,3}(?:\.\d+)?))\s*是合理的评分(?=\s*(?:$|[。！？.!?\n]))/u);
+  const score = legacy?.[1] ?? legacy?.[2];
+  if (score !== undefined) return { score: recordedScoreInHundreds(Number(score)),
     reason: answer.slice(0, 2000), points: [] };
   throw trajectoryError('TRAJECTORY_INVALID_JUDGE_RESULT', 'upstream-failure', '评测模型返回的分数或证据格式无效。');
 }
