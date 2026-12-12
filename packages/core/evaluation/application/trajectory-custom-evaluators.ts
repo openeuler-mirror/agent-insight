@@ -1,4 +1,5 @@
-import { normalizeEvaluatorOutput, type EvaluatorOutput } from '../interfaces/evaluator-output';
+import type { EvaluatorOutput } from '../interfaces/evaluator-output';
+import { normalizeEvaluatorOutput } from './evaluator-output-normalization';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { CustomEvaluatorService, EvaluationSkillReference } from '../interfaces/custom-evaluator-service';

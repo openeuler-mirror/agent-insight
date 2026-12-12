@@ -5,7 +5,7 @@ import type { CustomEvaluatorService } from '../interfaces/custom-evaluator-serv
 import type { EvaluationEvidenceKind, Evaluator, EvaluatorDescriptor } from '../interfaces/evaluation-service';
 import type { CustomExperimentEvaluators, PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
 import { summarizeTrajectoryEvidence } from './trajectory-native';
-import { normalizeEvaluatorOutput } from '../interfaces/evaluator-output';
+import { normalizeEvaluatorOutput } from './evaluator-output-normalization';
 import { judgeCustomTrajectory, normalizedSkillJudgement, readJudgeObject, requestEvaluatorJudgement, skillToolInstruction } from './trajectory-custom-evaluators';
 
 function required(category: 'res' | 'traj' | undefined, systemPrompt: string, userPrompt = '') {
