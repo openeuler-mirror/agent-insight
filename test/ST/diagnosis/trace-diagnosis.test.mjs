@@ -21,7 +21,9 @@ import { executionProjection } from '../../../packages/core/observation/applicat
 import { createDiagnosisPlugin } from '../../../extensions/diagnosis/analyzers/diagnosis/index.ts';
 import { createToolAgentRuntime } from '../../../packages/core/foundation/agent-runtime/adapters/tool-agent.ts';
 import { createLogger } from '../../../packages/core/foundation/common/logging/runtime.ts';
-import { createErrorReporter, httpStatusForError } from '../../../packages/core/foundation/common/errors/runtime.ts';
+import { createRequire } from 'node:module';
+// Load the same CommonJS error class that the server's TypeScript modules throw.
+const { createErrorReporter, httpStatusForError } = createRequire(import.meta.url)('../../../packages/core/foundation/common/errors/runtime.ts');
 import { createDiagnosisRunController } from '../../../apps/server/src/controllers/diagnosis-runs.ts';
 import { createDiagnosisController } from '../../../apps/server/src/controllers/diagnosis.ts';
 import { createProjectAccess, json } from '../../../apps/server/src/http/project-request.ts';
@@ -52,7 +54,11 @@ test('PR711 diagnosis persists across REST replicas, fences leases, cancels work
       reportError:(error,owner,jobId)=>reporter.capture(error,{requestId:owner.requestId,module:'diagnosis',instanceId:'replica-'+index,jobId}).response});
   }
   const services=[service(0),service(1)];const token='fixture-diagnosis-project-token';
-  const authorize=createProjectAccess(createBootstrapAccess({projectId:'default',token,principalId:'owner'}));
+  const otherToken = 'fixture-other-account-token';
+  const accountAccess = (token, principalId) => createProjectAccess(createBootstrapAccess({projectId:'default',token,principalId}));
+  const ownerAccess = accountAccess(token, 'owner');
+  const otherAccess = accountAccess(otherToken, 'other');
+  const authorize = (req, ...args) => (req.headers.authorization === 'Bearer ' + otherToken ? otherAccess : ownerAccess)(req, ...args);
   const servers=services.map(s=>{
     const extra=createDiagnosisRunController({...s,listRuns:async(c,q)=>({items:await s.listRuns(c,q.executionId)}),startRun:(c,input,key)=>s.startRun(c,{evidence:input.evidence,executionId:input.executionId,analyzer:input.analyzer,options:input.options??{}},key)},authorize);const primary=createDiagnosisController(s,authorize);
     return createServer((req,res)=>{const requestId=context.requestId;const url=new URL(req.url,'http://platform');
@@ -108,6 +114,69 @@ test('PR711 diagnosis persists across REST replicas, fences leases, cancels work
   await service(1).workOnce(context);
   const caseReport=await services[0].getRun(context,caseRun.id);assert.equal(caseReport.state,'completed',JSON.stringify(caseReport.failure));assert.equal(readCaseDiagnosisContext(caseReport).inputHash,caseSnapshot.inputHash);
   assert.equal((await services[1].getArtifact(context,caseRun.id,'validation')).passed,true);
+  for (const outcome of ['failed', 'cancelled']) {
+    await t.test('resume a ' + outcome + ' run from its published scan across REST replicas', async () => {
+      const initial = protocolModel('finding');
+      const resumed = protocolModel('finding', true);
+      let scans = 0;
+      let resumeCalls = 0;
+      const checkpoint = Promise.withResolvers();
+      const worker = service(1, {
+        async complete(owner, prompt) {
+          const restored = prompt.includes('The platform has restored and validated the completed anomaly scan');
+          const model = restored ? resumed : initial;
+          if (restored) resumeCalls++;
+          const reply = await model.complete(owner, prompt);
+          const action = JSON.parse(reply.text);
+          if (action.script === 'diagnosis_stage.js' && action.args[0] === 'scan') scans++;
+          if (!restored && action.tool === 'delegate') {
+            checkpoint.resolve();
+            if (outcome === 'failed') throw new Error('fixture interruption after published scan');
+            return new Promise((_, reject) => owner.signal.addEventListener('abort', () => reject(owner.signal.reason), {once:true}));
+          }
+          return reply;
+        },
+      });
+      const originalId = (await (await start('checkpoint-' + outcome)).json()).id;
+      const work = worker.workOnce(context);
+      await checkpoint.promise;
+      if (outcome === 'cancelled') assert.equal((await request(0, 'runs/'+originalId+'/stop', {method:'POST'})).status, 200);
+      await work;
+      const readRun = async id => (await request(0, 'runs/'+id)).json();
+      const original = await readRun(originalId);
+      assert.equal(original.state, outcome);
+      assert.equal(original.canResumeRootCause, true);
+      assert.equal(scans, 1);
+      const originalCalls = initial.calls;
+      const resume = (replica, credential=token) => request(replica, 'runs/'+originalId+'/resume', {
+        method:'POST', headers:{'Idempotency-Key':'retry-'+outcome, Authorization:'Bearer '+credential},
+      });
+      const countRuns = async () => (await (await request(0, 'runs')).json()).items.length;
+      const before = await countRuns();
+      assert.equal((await resume(1, otherToken)).status, 404);
+      const otherRuns = await request(1, 'runs', {headers:{Authorization:'Bearer '+otherToken}});
+      assert.deepEqual((await otherRuns.json()).items, []);
+      assert.equal(await countRuns(), before);
+      const first = await resume(0);
+      assert.equal(first.status, 202);
+      const {id: resumedId} = await first.json();
+      assert.notEqual(resumedId, originalId);
+      const retry = await resume(1);
+      assert.equal(retry.status, 202);
+      assert.equal((await retry.json()).id, resumedId);
+      assert.equal(await countRuns(), before + 1);
+      await worker.workOnce(context);
+      const report = await readRun(resumedId);
+      assert.equal(report.state, 'completed', JSON.stringify(report.failure));
+      assert.equal(report.resumedFromRunId, originalId);
+      assert.deepEqual(report.evidence, original.evidence);
+      assert.equal(report.protocol.result.report.payload.summary.findingCount, 1);
+      assert.equal((await readRun(originalId)).state, outcome);
+      assert.ok(resumeCalls > 0);
+      assert.equal(initial.calls, originalCalls);
+      assert.equal(scans, 1, 'resuming must not ask the model to scan again');
+    });
+  }
   const fenced=await records[0].submit(context,'trace-diagnosis',{key:'fence',digest:'a'.repeat(64),fingerprint:'a'.repeat(64),input:{}});
   const old=await records[0].claim(context,['trace-diagnosis'],10);assert.equal(old.id,fenced.id);await delay(25);
   const current=await records[1].claim(context,['trace-diagnosis'],10000);assert.equal(current.id,fenced.id);assert.notEqual(old.leaseToken,current.leaseToken);
