@@ -270,12 +270,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
             } }} readError={error} lastSyncedAt={lastSyncedAt} latestStage={latestStage && {
               at: latestStage.updatedAt,
               summary: translate('diagnosis.runParity.module.' + latestStage.module) + ' · ' + stateLabels(translate)[latestStage.state],
-            }} action={error !== undefined ? refreshAction : run.canResumeRootCause
-              ? <Button type="button" variant="outline" size="sm" disabled={rerunning}
-                onClick={() => void runAgain((key, signal) => diagnosis.resume(projectId, run.id, key, signal))}>
-                {translate(rerunning ? 'diagnosis.runParity.resumingRootCause' : 'diagnosis.runParity.resumeRootCause')}
-              </Button>
-              : (run.state === 'completed' || run.state === 'failed') && Boolean(caseSnapshot?.results.length) &&
+            }} action={error !== undefined ? refreshAction : (run.state === 'completed' || run.state === 'failed') && Boolean(caseSnapshot?.results.length) &&
               <Button type="button" variant="outline" size="sm" disabled={rerunning} onClick={() => caseSnapshot && void runAgain((key, signal) => caseDiagnosis.rerun(projectId, caseSnapshot, key, signal))}>
                 {translate(rerunning ? 'diagnosis.runParity.rerunningCase' : 'diagnosis.runParity.rerunCase')}
               </Button>} />
@@ -321,6 +316,13 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
   if (run?.protocol) return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
     <WorkspaceTopBar title={run.protocol.binding.descriptor.title[locale]} />
     <PageContainer className="space-y-4 text-sm"><div><Link href={backHref} className="inline-flex items-center rounded-md border border-border bg-card px-2.5 align-top text-[11px] leading-[18px] text-foreground-secondary hover:bg-background-secondary focus-visible:outline-2 focus-visible:outline-primary">{backHref==='/diagnosis'?translate('diagnosis.workbench.12a6637c3c'):'← '+translate('common.back')}</Link></div>{caseSnapshot&&<CaseSnapshot snapshot={caseSnapshot} evidence={run.evidence}/>}<DiagnosisProtocolReport projectId={projectId} run={run} reload={reload} />
+      {run.canResumeRootCause && <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" variant="outline" size="sm" disabled={rerunning}
+          onClick={() => void runAgain((key, signal) => diagnosis.resume(projectId, run.id, key, signal))}>
+          {translate(rerunning ? 'diagnosis.runParity.resumingRootCause' : 'diagnosis.runParity.resumeRootCause')}
+        </Button>
+        {rerunError !== undefined && <p role="alert" className="break-words text-error">{errorMessage(rerunError)}</p>}
+      </div>}
       {run.capabilities?.skillVerification&&<TraceSkillsVerification projectId={projectId} executionId={run.capabilities.skillVerification.executionId}/>}
       {run.state==='completed'&&<DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run}/>}
       {error!==undefined&&<p role="alert" className="text-error">{errorMessage(error)}</p>}
