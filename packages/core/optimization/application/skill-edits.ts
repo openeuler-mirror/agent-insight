@@ -4,7 +4,7 @@ import type { SkillFiles } from '../interfaces/skill-optimization-service';
 import { filePath, filesDigest } from '../validation/skill-workspace-input';
 import { restoreDraftFiles } from './skill-draft-verification';
 
-type Group = { paths: string[]; targets: readonly SkillEditTarget[] };
+type Group = { paths: string[]; targets: readonly SkillEditTarget[]; allowUnchanged?: boolean };
 type Change = { path: string; start: number; end: number; text: string };
 type Recovery = NonNullable<SkillEditStep['recovery']>;
 const masked = '[REDACTED_CREDENTIAL]';
@@ -28,7 +28,8 @@ function promptFor(request: SkillEditRequest, group: Group, recovery?: Recovery)
     'Return only JSON {"summary":"brief change description","edits":[{"path":"SKILL.md","operation":"replace","oldText":"exact unique text","newText":"replacement","issueIds":["F1"]}]}.',
     'Use small independent edits against the ORIGINAL files. Never return whole files. Include exact whitespace. No ellipses, line numbers or overlapping edits.',
     'Allowed operations: replace, insert_before, insert_after (newText is only the insertion), delete (empty newText). Include enough adjacent original text for each oldText to occur exactly once.',
-    'Only cite supplied finding IDs actually addressed. If no findings use issueIds: []. Preserve unrelated behavior, safety constraints and Skill name.',
+    'Only cite supplied finding IDs actually addressed in their target file. If no findings use issueIds: []. Preserve unrelated behavior, safety constraints and Skill name.',
+    group.allowUnchanged ? 'This is one file batch. If none of these files needs changes, return a short summary and edits: [].' : '',
     repair ? 'Fix ALL listed findings. Every edit must cite finding IDs for its path. Use only supplied paths. Remove credentials, never output credential placeholders in newText.'
       : 'To add a requested new file use create_file with empty oldText. Never overwrite an existing file that way.',
     recovery === 'length' ? 'Previous output truncated. Give minimal localized edits and one short summary. Preserve all requested changes.' :
@@ -45,7 +46,8 @@ function parse(text: string, request: SkillEditRequest, group: Group) {
   let data: Record<string, unknown>;
   try { data = JSON.parse(raw); } catch { throw new InvalidEdit('format'); }
   requireEdit(data && typeof data === 'object' && typeof data.summary === 'string' && data.summary.trim() && data.summary.length <= 1024 &&
-    !data.summary.includes(masked) && !('files' in data) && Array.isArray(data.edits) && data.edits.length && data.edits.length <= 128, 'format');
+    !data.summary.includes(masked) && !('files' in data) && Array.isArray(data.edits) &&
+    (data.edits.length || group.allowUnchanged) && data.edits.length <= 128, 'format');
   const applied = new Set<string>();
   const changes: Change[] = [];
   for (const item of data.edits) {
@@ -58,7 +60,7 @@ function parse(text: string, request: SkillEditRequest, group: Group) {
     for (const id of issueIds) {
       requireEdit(typeof id === 'string' && /^F[1-9]\d*$/.test(id), 'format');
       const target = group.targets[Number(id.slice(1)) - 1];
-      requireEdit(target && (request.mode !== 'repair' || target.path === path));
+      requireEdit(target && (target.path === path || (request.mode === 'optimization' && target.path == null)));
       applied.add(target.id);
     }
     if (operation === 'create_file') {
@@ -114,7 +116,7 @@ function split(group: Group, repair: boolean, capacity: number) {
     const targets = group.targets.slice(i, i + step);
     const paths = !byFinding ? group.paths.slice(i, i + step) : repair
       ? [...new Set(targets.map(t => t.path!))] : group.paths;
-    parts.push({ paths, targets });
+    parts.push({ paths, targets, allowUnchanged: !repair && !byFinding });
   }
   return parts;
 }
@@ -151,8 +153,10 @@ export const skillEdits: SkillEditService = {
           if (reason === 'length') groups.splice(index, 1, ...split(group, repair, available));
         }
       }
-      return { ...merge(request.files, results.flatMap(result => result.changes)),
-        summary: results.map(result => result.summary).join('\n').slice(0, 1024),
+      const changed = results.filter(result => result.changes.length);
+      requireEdit(changed.length);
+      return { ...merge(request.files, changed.flatMap(result => result.changes)),
+        summary: changed.map(result => result.summary).join('\n').slice(0, 1024),
         appliedPlanItemIds: [...new Set(results.flatMap(result => [...result.applied]))] };
     } catch (error) {
       if (!(error instanceof InvalidEdit)) throw error;

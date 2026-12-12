@@ -74,6 +74,25 @@ test('manual edits can insert, delete and add files but cannot overwrite paths v
   assert.equal(result.files[path], source.replace(first.oldText, first.newText + first.oldText).replace(last.oldText, ''));
   await assert.rejects(manual('references/a.md'));
   await assert.rejects(manual('../test'));
+
+  const reference = [{ id: 'reference', path: 'references/a.md', summary: 'Change reference' }];
+  await assert.rejects(skillEdits.propose({ mode: 'optimization', files, targets: reference,
+    async complete() { return reply(first); } }), /safely/);
+  const correct = await skillEdits.propose({ mode: 'optimization', files, targets: reference,
+    async complete() { return reply({ ...first, path: reference[0].path, oldText: 'Unchanged', newText: 'Changed' }); } });
+  assert.deepEqual(correct.appliedPlanItemIds, ['reference']);
+  const recover = (changed: boolean) => skillEdits.propose({ mode: 'optimization', files, targets: [],
+    async complete(prompt, step) {
+      if (step.attempt === 1) checkModelFinish('length', 4096);
+      assert.equal(step.batches, 2);
+      assert.match(prompt, /edits: \[\]/);
+      return changed && step.batch === 1 ? reply({ ...first, issueIds: [] }) : JSON.stringify({ summary: 'No changes', edits: [] });
+    } });
+  const recovered = await recover(true);
+  assert.deepEqual(recovered.files, { ...files, [path]: source.replace(first.oldText, first.newText) });
+  assert.equal(recovered.summary, '更新设备和时间限制');
+  await assert.rejects(recover(false), /safely/);
+  await assert.rejects(skillEdits.propose({ mode: 'optimization', files, targets: [], async complete() { return reply(); } }), /safely/);
 });
 
 test('four-call budget covers all findings and never commits a partially recovered draft', async () => {

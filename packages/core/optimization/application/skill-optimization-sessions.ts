@@ -183,12 +183,25 @@ export function createSkillOptimizationSessions(options: SkillOptimizationSessio
         return iteration;
       });
     },
-    applyIteration(input, id, draftNumber) {
+    async applyIteration(input, id, draftNumber) {
       const context = contextOf(input);
+      const snapshot = await records.read(context, id);
+      if (snapshot.applied[draftNumber]) return snapshot.applied[draftNumber];
+      const saved = snapshot.iterations.find(value => value.draftNumber === draftNumber);
+      if (!saved) throw missing();
+      const original = saved.appliedPlanItemIds?.length ? (await baseOf(context, snapshot)).fileContents : undefined;
       return records.update(context, id, async (row, publish) => {
         if (row.applied[draftNumber]) return row.applied[draftNumber];
         const draft = row.iterations.find(value => value.draftNumber === draftNumber);
         if (!draft) throw missing();
+        for (const itemId of draft.appliedPlanItemIds ?? []) {
+          const item = row.plan?.items.find(candidate => candidate.id === itemId);
+          const path = item?.targetFile;
+          if (!item || item.status !== 'pending' || item.route === 'backlog' || !path ||
+              !original || !Object.hasOwn(draft.files, path) || draft.files[path] === original[path]) {
+            throw invalid('appliedPlanItemIds');
+          }
+        }
         const checks = verifyDraftFiles(draft.files, options.inspect(draft.files).highIssueCount);
         if (checks.missingReferences.length || checks.blockingFindings) {
           throw skillWorkspaceError('DRAFT_CHECK_FAILED', 'invalid-input', 'The draft has missing file references or blocking static findings.');
