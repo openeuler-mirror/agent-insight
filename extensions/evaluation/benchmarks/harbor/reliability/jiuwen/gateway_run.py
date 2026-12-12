@@ -57,13 +57,29 @@ async def converse(instruction, session_id, request_id, mcp_servers):
             raise RuntimeError("JiuwenSwarm Gateway did not acknowledge the session")
         await ws.send(json.dumps({"type": "req", "id": request_id, "method": "chat.send",
                                   "is_stream": True, "params": params}, ensure_ascii=False))
-        async for raw in ws:
-            frame = json.loads(raw)
-            payload = frame.get("payload") or {}
-            if (frame.get("type") == "res" and frame.get("ok") is False) or frame.get("event") == "chat.error":
-                return {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
-            if payload.get("event_type") == "chat.final":
+        return await wait_for_turn(ws, session_id, request_id)
+
+
+async def wait_for_turn(ws, session_id, request_id):
+    """Keep the socket open after the answer until the Gateway finishes this request."""
+    answered = False
+    async for raw in ws:
+        frame = json.loads(raw)
+        payload = frame.get("payload") or {}
+        if frame.get("type") == "res" and frame.get("id") == request_id and frame.get("ok") is False:
+            return {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
+        if payload.get("session_id") != session_id:
+            continue
+        event = payload.get("event_type")
+        if event in ("chat.error", "runtime.error") or frame.get("event") in ("chat.error", "runtime.error"):
+            return {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
+        if event == "chat.final":
+            answered = True
+        if (event == "chat.processing_status" and payload.get("request_id") == request_id
+                and payload.get("is_processing") is False and payload.get("is_complete") is True):
+            if answered:
                 return {"status": "completed"}
+            break
     return {"status": "failed", "error": {"code": "NO_RESULT"}}
 
 

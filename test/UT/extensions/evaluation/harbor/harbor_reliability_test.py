@@ -824,6 +824,33 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distinct reliability slots"):
             benchmark.run_dataset_job(plan)
 
+    def test_jiuwen_gateway_waits_for_the_request_to_finish(self):
+        from reliability.jiuwen.gateway_run import wait_for_turn
+
+        def event(kind, **fields):
+            return {"type": "event", "event": kind, "payload": {"session_id": "trial", "event_type": kind, **fields}}
+
+        def result(*frames):
+            async def incoming():
+                for frame in frames:
+                    yield json.dumps(frame)
+
+            return asyncio.run(wait_for_turn(incoming(), "trial", "turn"))
+
+        answer = event("chat.final")
+        idle = event("chat.processing_status", request_id="turn", is_processing=False, is_complete=True)
+        failed = {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
+        missing = {"status": "failed", "error": {"code": "NO_RESULT"}}
+        self.assertEqual(result(answer, event("chat.usage_summary"), idle), {"status": "completed"})
+        self.assertEqual(result(answer, event("chat.error"), idle), failed)
+        self.assertEqual(result({"type": "res", "id": "turn", "ok": False}), failed)
+        self.assertEqual(result(answer), missing)
+        self.assertEqual(result(event("chat.final", session_id="another"), idle), missing)
+        self.assertEqual(result(answer, event("chat.processing_status", request_id="other",
+                                             is_processing=False, is_complete=True)), missing)
+        self.assertEqual(result(answer, event("chat.processing_status", request_id="turn",
+                                             is_processing=True, is_complete=False)), missing)
+
     def test_jiuwen_reliability_bridge_and_completion_receipt(self):
         import jiuwen_agent
 
