@@ -14,10 +14,13 @@ function payloadFor(config: ModelConnection, input: TaskModelRequest, options: M
   const limit = options.maxOutputTokens ?? capTokens;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32768) throw invalid();
   const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
+  const useProviderDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
+    !input.stream && max_tokens === undefined && max_completion_tokens === undefined;
   const chosenLimit = max_tokens ?? max_completion_tokens ?? capTokens;
   if (n !== undefined && n !== 1 || max_tokens !== undefined && max_completion_tokens !== undefined ||
       typeof chosenLimit !== 'number' || !Number.isSafeInteger(chosenLimit) || chosenLimit < 1 || chosenLimit > limit) throw invalid();
-  const completionLimit = max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
+  const completionLimit = useProviderDefault ? {} :
+    max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
   const body = JSON.stringify({ ...rest, ...completionLimit, model: config.model });
   if (Buffer.byteLength(body) > 256 * 1024) throw invalid();
   return body;

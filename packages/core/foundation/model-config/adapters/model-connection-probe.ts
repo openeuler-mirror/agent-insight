@@ -133,14 +133,19 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       try {
         const timeoutMs = options.timeoutMs ?? 120_000;
         const maxTokens = options.maxOutputTokens ?? 4_096;
+        const providerDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
+          options.maxOutputTokens === undefined;
         if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000 ||
             !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32_768)
           throw modelConfigError('MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
         const data = await invoke({ ...config, testTimeoutMs: timeoutMs },
-          { messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens,
+          { messages: [...(options.system && config.protocol !== 'anthropic' ? [{ role: 'system', content: options.system }] : []),
+              { role: 'user', content: prompt }], ...(!providerDefault && { max_tokens: maxTokens }),
+            ...(options.system && config.protocol === 'anthropic' && { system: options.system }),
             ...(options.json && config.protocol === 'openai-compatible' && { response_format: { type: 'json_object' } }) }, signal);
         if (data?.stop_reason === 'max_tokens' || data?.choices?.[0]?.finish_reason === 'length')
-          throw modelConfigError('MODEL_COMPLETION_TRUNCATED', 'upstream-failure', 'The model response reached the output token limit before completion.');
+          throw modelConfigError('MODEL_COMPLETION_TRUNCATED', 'upstream-failure',
+            'The model response reached the output token limit before completion.', options.useProviderDefaultOutputLimit === true);
         if (config.protocol === 'anthropic') {
           if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) throw new Error('Incomplete model content');
           const text = data.content.filter((item: { type?: string }) => item?.type === 'text')
