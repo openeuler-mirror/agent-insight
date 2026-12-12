@@ -1,22 +1,19 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { CaseResult, OrdinaryCaseExecution } from '../interfaces/experiment-service';
 import type { EvaluatorRef } from '../interfaces/evaluation-service';
-
-export type CaseProgressUpdate = (change: {
-  phase?: OrdinaryCaseExecution['phase'];
-  traceId?: string;
-  actualOutput?: string;
-  result?: CaseResult;
-  evaluator?: EvaluatorRef;
-  state?: 'running' | 'scored' | 'unscored' | 'failed';
-}) => Promise<void>;
+import type { CaseProgressUpdate } from '../interfaces/internal/experiments';
 
 export function sameExperimentEvaluator(left: EvaluatorRef, right: EvaluatorRef): boolean {
   return left.key === right.key && left.version === right.version;
 }
 
+export function isEvaluatorExecutionFailure(result: CaseResult):
+  result is Extract<CaseResult, { status: 'unscored' }> & { readonly failureCode: string } {
+  return result.status === 'unscored' && Boolean(result.failureCode);
+}
+
 function evaluatorState(result: CaseResult) {
-  return result.status === 'unscored' && result.failureCode ? 'failed' : result.status;
+  return isEvaluatorExecutionFailure(result) ? 'failed' : result.status;
 }
 
 export async function trackOrdinaryCase(refs: readonly EvaluatorRef[], agentRuns: boolean,

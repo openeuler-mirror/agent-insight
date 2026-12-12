@@ -65,12 +65,12 @@ export function readJudgeObject(answer: string): Record<string, unknown> | undef
   }
 }
 
-export function normalizedSkillJudgement(raw: unknown): EvaluatorOutput & { score: number } {
+export function normalizedSkillJudgement(raw: unknown, retryable = false): EvaluatorOutput & { score: number } {
   const output = normalizeEvaluatorOutput(raw);
   if (!output.verdict || !output.summary || output.score === undefined ||
       (output.evidence && 'json' in output.evidence &&
         (output.evidence.json as { type?: string } | null)?.type === 'custom-evaluator-runtime-v1')) {
-    throw trajectoryError('TRAJECTORY_INVALID_JUDGE_RESULT', 'upstream-failure', '评估器 Skill 必须返回有效的 verdict、summary 和 score。');
+    throw trajectoryError('TRAJECTORY_INVALID_JUDGE_RESULT', 'upstream-failure', '评估器 Skill 必须返回有效的 verdict、summary 和 score。', retryable);
   }
   return { ...output, score: output.score };
 }
@@ -89,10 +89,10 @@ function recordedTrajectoryScore(answer: string, value: unknown) {
         points: Array.isArray(fields.points) ? fields.points as unknown[] : [] };
     }
   }
-  const hint = answer.match(/因此[,，][^。]*?\[?\s*(\d{1,3}(?:\.\d+)?)/)
-    ?? answer.match(/应该给出\s*\[?\s*(\d{1,3}(?:\.\d+)?)\s*\]?\s*是合理的评分/)
-    ?? answer.match(/(?:\bscore|分数|评分)\s*[:：=]\s*(\d{1,3}(?:\.\d+)?)(\s*\/\s*100\b)?/i);
-  if (hint) return { score: recordedScoreInHundreds(Number(hint[1]), Boolean(hint[2])),
+  const explicit = answer.match(/(?:\bscore|分数|评分)\s*[:：=]\s*(\d{1,3}(?:\.\d+)?)(?!\d|\.\d)(\s*\/\s*100\b(?!\.\d))?(?!\s*\/)/i);
+  const legacy = explicit ? undefined : answer.match(/(?:^|[。！？.!?\n])\s*(?:因此[,，]\s*)?应该给出\s*(?:\[(\d{1,3}(?:\.\d+)?)\]|(\d{1,3}(?:\.\d+)?))\s*是合理的评分(?=\s*(?:$|[。！？.!?\n]))/u);
+  const score = explicit?.[1] ?? legacy?.[1] ?? legacy?.[2];
+  if (score !== undefined) return { score: recordedScoreInHundreds(Number(score), Boolean(explicit?.[2])),
     reason: answer.slice(0, 2000), points: [] };
   throw trajectoryError('TRAJECTORY_INVALID_JUDGE_RESULT', 'upstream-failure', '评测模型返回的分数或证据格式无效。');
 }

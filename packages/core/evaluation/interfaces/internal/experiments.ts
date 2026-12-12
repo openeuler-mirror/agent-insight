@@ -4,8 +4,8 @@ import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/a
 import type { ObservedExecution } from '../../../observation/interfaces/observation-browser-service';
 import type { DatasetService } from '../dataset-service';
 import type { AgentEvaluationVersionService } from '../agent-evaluation-version-service';
-import type { EvaluatorRegistry, EvaluationEvidence, EvaluationEvidenceReader, EvaluationValue } from '../evaluation-service';
-import type { CaseTraceSelection, ExperimentExecutor, ExperimentService } from '../experiment-service';
+import type { EvaluatorRef, EvaluatorRegistry, EvaluationEvidence, EvaluationEvidenceReader, EvaluationValue } from '../evaluation-service';
+import type { CaseResult, CaseTraceSelection, ExperimentExecutor, ExperimentService, OrdinaryCaseExecution } from '../experiment-service';
 import type { ExperimentRecords } from './experiment-records';
 import type { ExperimentComparisonTraceReader } from './experiment-model-comparison';
 import type { ScoreExperimentWatchCase } from './experiment-watch';
@@ -19,6 +19,15 @@ export interface ExperimentEvidence {
 
 export type ExperimentTrajectoryReader = (context: WorkspaceContext, traceId: string, artifact: ArtifactRef | undefined,
   key: string) => Promise<{ trajectory: EvaluationEvidence; reader: EvaluationEvidenceReader } | undefined>;
+
+export type CaseProgressUpdate = (change: {
+  phase?: OrdinaryCaseExecution['phase'];
+  traceId?: string;
+  actualOutput?: string;
+  result?: CaseResult;
+  evaluator?: EvaluatorRef;
+  state?: 'running' | 'scored' | 'unscored' | 'failed';
+}) => Promise<void>;
 
 export interface ExperimentServiceDependencies {
   records: ExperimentRecords;

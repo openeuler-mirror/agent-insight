@@ -4,8 +4,8 @@ import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import type { TrajectoryExperimentDraft } from '../interfaces/trajectory-experiment-service';
 import type { TrajectoryDraft, TrajectoryInput, TrajectoryPair, TrajectoryWatchInput } from '../interfaces/trajectory-evaluation-service';
 
-export function trajectoryError(code: string, category: ErrorCategory, safeMessage: string) {
-  return new ApplicationError({ code, category, safeMessage, retryable: false });
+export function trajectoryError(code: string, category: ErrorCategory, safeMessage: string, retryable = false) {
+  return new ApplicationError({ code, category, safeMessage, retryable });
 }
 
 export function invalidTrajectoryInput() {

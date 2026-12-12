@@ -73,7 +73,7 @@ function invalidJudgeOutput() {
 function ordinaryJudgeOutput(answer: string, criteria: PinnedTrajectoryEvaluator['criteria'], hasSkills: boolean) {
   const raw = readJudgeObject(answer);
   if (!raw) throw invalidJudgeOutput();
-  const output = hasSkills ? normalizedSkillJudgement(raw)
+  const output = hasSkills ? normalizedSkillJudgement(raw, true)
     : normalizeEvaluatorOutput({ ...raw, summary: raw.summary ?? raw.reason,
       evidence: raw.evidence ?? (typeof raw.reason === 'string' ? raw.reason : undefined) });
   if (output.evidence && 'json' in output.evidence &&
@@ -133,9 +133,12 @@ export function pinnedCustomEvaluator(definition: PinnedTrajectoryEvaluator, run
           return { ...base, status: 'unscored', reason: 'EXPERIMENT_CUSTOM_DATASET_INPUT_MISMATCH', evidence: metadata };
         }
         const criteria = definition.criteria;
+        const hasSkills = Boolean(definition.skills?.length);
+        const fieldsInstruction = hasSkills ? 'required fields verdict (pass/warn/fail), summary and score (0–100)'
+          : 'verdict (pass/warn/fail), summary and optional score (0–100)';
         const prompt = [user, criteria?.length ? 'Score each listed criterion using its exact label: ' + JSON.stringify(criteria)
           : 'Identify 2–6 relevant scoring points when appropriate.',
-          'Return one JSON object with verdict (pass/warn/fail), summary, optional score (0–100), points [{label, score, evidence:{md}}] and overall evidence {md} or {json}.',
+          'Return one JSON object with ' + fieldsInstruction + '. Include points [{label, score, evidence:{md}}] and overall evidence {md} or {json} when available.',
           ...(definition.skills ?? []).map(skill => skill.name + ': ' + skill.rubric),
           definition.skills?.length && JSON.stringify({ caseInput: fields.input, output: fields.output }),
           definition.skills?.some(skill => skill.bundle) && skillToolInstruction].filter(Boolean).join('\n\n');
@@ -144,7 +147,7 @@ export function pinnedCustomEvaluator(definition: PinnedTrajectoryEvaluator, run
           ...('reference_output' in used && { expectedOutput: fields.reference_output }),
           trajectory: fields.trajectory, steps: trace?.steps ?? [], omittedSteps: trace?.omittedSteps ?? 0 }) : '';
         const { answer, steps } = await requestEvaluatorJudgement(workspace, definition, runtime.judge, prompt, skillInput, runtime.skillTool, system);
-        const { score, points, evidence, summary, verdict } = ordinaryJudgeOutput(answer, criteria, Boolean(definition.skills?.length));
+        const { score, points, evidence, summary, verdict } = ordinaryJudgeOutput(answer, criteria, hasSkills);
         const evaluationTraceId = await runtime.recordTrace?.(workspace, {
           evaluator: definition, agentName: definition.skills?.length ? definition.name : 'experiment-judge',
           input: fields.input, output: summary || answer, steps,

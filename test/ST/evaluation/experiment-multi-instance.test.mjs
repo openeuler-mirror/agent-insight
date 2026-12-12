@@ -356,6 +356,8 @@ test('experiment execution and scores are reproducible across two platform insta
   let heldTrajectoryRequest;
   let partialTrajectoryAttempts = 0;
   let ordinaryRubricAttempts = 0;
+  let ordinaryOutageCalls;
+  let ordinaryRubricScore = 92;
   let failRecordedSkill = false;
   let heldTrajectoryRetry;
   const trajectoryProvider = createHttpServer(async (req, res) => {
@@ -369,6 +371,10 @@ test('experiment execution and scores are reproducible across two platform insta
     const prompt = body.messages.at(-1).content;
     trajectoryPrompts.push(prompt);
     if (body.messages.find(message => message.role === 'system')?.content === 'Review the answer against the reference.') {
+      if (ordinaryOutageCalls !== undefined) {
+        ordinaryOutageCalls++;
+        return res.writeHead(503).end();
+      }
       let rubric;
       if (failRecordedSkill) {
         failRecordedSkill = false;
@@ -380,7 +386,8 @@ test('experiment execution and scores are reproducible across two platform insta
         rubric = { skillAction: 'read', skill: 'support-orders', path: 'reference.txt' };
       } else {
         assert.match(prompt, /Pinned order reference/);
-        rubric = { verdict: 'pass', summary: 'Read the frozen attachment', score: 92, reason: 'Read the frozen attachment', points: [{ label: 'Shipment', score: 92, reason: 'Answer is accurate' }] };
+        rubric = { verdict: 'pass', summary: 'Read the frozen attachment', score: ordinaryRubricScore, reason: 'Read the frozen attachment',
+          points: [{ label: 'Shipment', score: ordinaryRubricScore, reason: 'Answer is accurate' }] };
       }
       res.setHeader('Content-Type', 'application/json');
       return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(rubric) } }] }));
@@ -744,6 +751,46 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.deepEqual(ordinaryReport.results[0].evidence.points,
       [{ label: 'Shipment', score: 92, maximum: 100, justification: 'Answer is accurate' }]);
     await checkEvaluatorTrace(ordinaryReport.results[0].evaluationTraceId, 'OrderResponse');
+    const original = (await ok(a, ordinaryPath + '?caseId=custom-order', 200)).results[0];
+    const resultPath = ordinaryPath + '/results/' + original.id;
+    const adjustment = await ok(b, resultPath, 200, { method: 'PATCH', body: { humanScore: 87, humanReason: 'Reviewed before retry.' } });
+    assert.equal(adjustment.humanScore, 87);
+    ordinaryOutageCalls = 0;
+    try {
+      const accepted = await ok(a, resultPath + '/retry', 202, { method: 'POST', key: 'ordinary-custom-outage' });
+      const failed = await waitForRetry(ordinary.id, 'custom-order', accepted);
+      assert.equal(ordinaryOutageCalls, 2);
+      assert.equal(failed.cases[0].state, 'failed');
+      assert.equal(failed.cases[0].retry.state, 'failed');
+      assert.equal(failed.cases[0].retry.error.code, 'MODEL_UPSTREAM_HTTP_ERROR');
+      assert.equal(failed.cases[0].progress.evaluators[0].state, 'failed');
+      assert.equal(failed.results[0].score, 92);
+      assert.equal(failed.results[0].humanScore, 87);
+      assert.equal(failed.results[0].humanReason, adjustment.humanReason);
+      assert.equal(failed.results[0].evaluationTraceId, original.evaluationTraceId);
+      const report = await ok(a, ordinaryPath + '/report', 200);
+      assert.equal(report.job.caseRetries['custom-order'].state, 'failed');
+      assert.equal(report.results[0].score, 92);
+      assert.equal(report.results[0].humanScore, 87);
+      assert.equal(report.results[0].evaluationTraceId, original.evaluationTraceId);
+    } finally { ordinaryOutageCalls = undefined; }
+    ordinaryRubricScore = 96;
+    try {
+      const accepted = await ok(b, resultPath + '/retry', 202, { method: 'POST', key: 'ordinary-custom-recovered' });
+      const recovered = await waitForRetry(ordinary.id, 'custom-order', accepted);
+      assert.equal(recovered.cases[0].state, 'completed');
+      assert.equal(recovered.cases[0].retry.state, 'completed');
+      assert.equal(recovered.results[0].score, 96);
+      assert.equal(recovered.results[0].humanScore, null);
+      assert.equal(recovered.results[0].humanReason, null);
+      assert.notEqual(recovered.results[0].evaluationTraceId, original.evaluationTraceId);
+      const report = await ok(a, ordinaryPath + '/report', 200);
+      assert.equal(report.job.caseRetries['custom-order'].state, 'completed');
+      assert.equal(report.results[0].score, 96);
+      assert.equal(report.results[0].humanScore, undefined);
+      assert.equal(report.results[0].evaluationTraceId, recovered.results[0].evaluationTraceId);
+      await checkEvaluatorTrace(recovered.results[0].evaluationTraceId, 'OrderResponse');
+    } finally { ordinaryRubricScore = 92; }
     const trajectoryPath = base + '/evaluation/trajectory';
     const evaluators = ['preset-agent-trace-quality', 'preset-agent-task-completion'];
     const submit = { method: 'POST', key: 'standalone-trajectory-native', body: {
