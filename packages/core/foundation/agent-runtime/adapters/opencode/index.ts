@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createSocket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runNativeToolSession, type NativeToolBridge } from './native-tools';
+import { maximumToolSessionMs, runNativeToolSession, type NativeToolBridge } from './native-tools';
 import type { Logger } from '../../../common/logging/logger';
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
@@ -14,9 +14,9 @@ import type { AgentRuntimeInput, AgentRuntimeProvider } from '../..';
 import type { ErrorCategory } from '../../../common/errors/error-code';
 import { ApplicationError } from '../../../common/errors/runtime';
 
-interface OpenCodeOptions {
+type OpenCodeOptions = ({ readonly configPath: string; readonly config?: never } |
+  { readonly config: object; readonly configPath?: never }) & {
   readonly binary: string;
-  readonly configPath: string;
   readonly maximumTimeoutMs?: number;
   readonly model: string;
   readonly systemPrompt?: string;
@@ -71,9 +71,9 @@ function parseConfig(path: string): unknown {
 function isolatedConfig(options: OpenCodeOptions, snapshot?: unknown) {
   try {
     const match = /^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.:/-]+)$/.exec(options.model);
-    if (!isAbsolute(options.binary) || !isAbsolute(options.configPath) || !match) throw configurationError();
+    if (!isAbsolute(options.binary) || (options.configPath !== undefined && !isAbsolute(options.configPath)) || !match) throw configurationError();
     const [, providerId, modelId] = match;
-    const data = snapshot ?? parseConfig(options.configPath);
+    const data = snapshot ?? (options.configPath === undefined ? options.config : parseConfig(options.configPath));
     const provider = record(record(record(data)?.providers)?.[providerId]);
     const packageName = provider?.package;
     const configuredSettings = record(provider?.settings);
@@ -319,7 +319,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
     const timeout = input.timeoutMs ?? defaultTimeoutMs;
     if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
         !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > (input.systemAgent ? 512 * 1024 : maximumPromptBytes) ||
-        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > (bridge ? 30 * 60_000 : maximumTimeoutMs)) {
+        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > (bridge ? maximumToolSessionMs : maximumTimeoutMs)) {
       throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
     }
     if (context.signal?.aborted) throw cancelled();

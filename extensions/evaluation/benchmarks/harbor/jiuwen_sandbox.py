@@ -13,6 +13,8 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from uuid import uuid4
 
+from jiuwen_trace import retain_trial_spans
+
 from google.protobuf.json_format import MessageToDict
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
@@ -51,21 +53,36 @@ class TraceReceiver(BaseHTTPRequestHandler):
         pass
 
 
-def save_trace(message, session, path):
-    root_ids = {
-        span.trace_id for resource in message.resource_spans for scope in resource.scope_spans for span in scope.spans
-        if not span.parent_span_id and any(
-            a.key == SESSION_ATTRIBUTE and a.value.string_value == session for a in span.attributes
-        )
-    }
-    if len(root_ids) != 1:
-        return
-    root_id, = root_ids
+def session_trace_id(message, session):
+    """Match the native Agent session to its trace, whose root may belong to the Gateway."""
+    agent_ids, root_ids = set(), set()
     for resource in message.resource_spans:
+        service = next((a.value.string_value for a in resource.resource.attributes if a.key == "service.name"), "")
         for scope in resource.scope_spans:
-            for index in range(len(scope.spans) - 1, -1, -1):
-                if scope.spans[index].trace_id != root_id:
-                    del scope.spans[index]
+            for span in scope.spans:
+                if not span.parent_span_id:
+                    root_ids.add(span.trace_id)
+                if service == "jiuwenswarm" and any(
+                    a.key == SESSION_ATTRIBUTE and a.value.string_value == session for a in span.attributes
+                ):
+                    agent_ids.add(span.trace_id)
+    matches = agent_ids & root_ids
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def save_trace(message, session, path):
+    """Preserve the native Gateway and Agent parentage for the completed session."""
+    trace_id = session_trace_id(message, session)
+    if not trace_id:
+        return
+    for index in range(len(message.resource_spans) - 1, -1, -1):
+        resource = message.resource_spans[index]
+        for scope in resource.scope_spans:
+            for pos in range(len(scope.spans) - 1, -1, -1):
+                if scope.spans[pos].trace_id != trace_id:
+                    del scope.spans[pos]
+        if not any(scope.spans for scope in resource.scope_spans):
+            del message.resource_spans[index]
     data = MessageToDict(message)
     # Protobuf's generic JSON formatter uses base64 for bytes; OTLP/JSON IDs use hex.
     for resource, encoded_resource in zip(message.resource_spans, data.get("resourceSpans", [])):
@@ -77,6 +94,7 @@ def save_trace(message, session, path):
                     encoded["parentSpanId"] = span.parent_span_id.hex()
                 for link, encoded_link in zip(span.links, encoded.get("links", [])):
                     encoded_link.update(traceId=link.trace_id.hex(), spanId=link.span_id.hex())
+    retain_trial_spans(data, session)
     payload = json.dumps(data, ensure_ascii=False).encode()
     if len(payload) <= MAX_TRACE_BYTES:
         pending = path.with_suffix(".tmp")
@@ -116,6 +134,8 @@ def run(instruction, trace_path, reliability_bridge=None):
                 "EXTENSION_DIRS": ";".join(map(str, [Path(__file__).parent / "extensions",
                     Path(data_dir) / "extensions", *sorted(Path(data_dir).glob("extra-extensions-*"))])),
                 "OTEL_ENABLED": "true",
+                "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/protobuf",
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": f"http://127.0.0.1:{server.server_port}/v1/traces",
                 "AGENT_INSIGHT_OTLP_PROTOCOL": "http",
                 "AGENT_INSIGHT_OTLP_ENDPOINT": f"http://127.0.0.1:{server.server_port}/v1/traces",
                 "HF_HUB_OFFLINE": "1",
@@ -135,6 +155,12 @@ def run(instruction, trace_path, reliability_bridge=None):
             if settings.is_file():
                 config.update(json.loads(settings.read_text()))
             config.setdefault("extensions", {})["extension_dirs"] = env["EXTENSION_DIRS"]
+            if reliability_bridge:
+                # Gateway workers read native single-agent settings from the Trial workspace.
+                observation = config.setdefault("observability", {})
+                observation.setdefault("agent", {})["enabled"] = True
+                observation.update(exporter="otlp_http", endpoint=env["AGENT_INSIGHT_OTLP_ENDPOINT"],
+                                   service_name="jiuwenswarm", sample_rate=1.0)
             config.setdefault("models", {})["defaults"] = [{
                 "model_id": "mdl_default_primary",
                 "model_client_config": {
@@ -150,6 +176,17 @@ def run(instruction, trace_path, reliability_bridge=None):
             for mcp_server in servers:
                 pin_stdio_command(mcp_server, runtime_bin)
             path.write_text(yaml.safe_dump(config, allow_unicode=True))
+            if reliability_bridge:
+                # The Gateway gives its own YAML trace overrides precedence over OTEL environment variables.
+                gateway_path = Path(data_dir) / "infra/config/config.yaml"
+                gateway_path.parent.mkdir(parents=True, exist_ok=True)
+                gateway_config = yaml.safe_load(gateway_path.read_text()) if gateway_path.is_file() else {}
+                gateway_config = gateway_config or {}
+                gateway_config.setdefault("telemetry", {}).setdefault("traces", {}).update(
+                    exporter="otlp", protocol="http", endpoint=env["AGENT_INSIGHT_OTLP_ENDPOINT"],
+                )
+                gateway_path.write_text(yaml.safe_dump(gateway_config, allow_unicode=True))
+
 
             selected_mcp = {server["name"] for server in servers if isinstance(server.get("name"), str) and server.get("enabled", True)}
             state = Path(data_dir) / "agent/workspace/mcp/state.json"
@@ -167,7 +204,8 @@ def run(instruction, trace_path, reliability_bridge=None):
                     state.write_text(json.dumps(mcp_state, ensure_ascii=False))
             with (Path(data_dir) / "config" / ".env").open("a") as config:
                 config.write("\n")
-                for key in ("MODEL_NAME", "API_KEY", "API_BASE", "MODEL_PROVIDER", "ENDPOINT_PROFILE"):
+                # The personal Gateway launcher rebuilds child EXTENSION_DIRS from this dotenv.
+                for key in ("MODEL_NAME", "API_KEY", "API_BASE", "MODEL_PROVIDER", "ENDPOINT_PROFILE", "EXTENSION_DIRS"):
                     config.write(f"{key}={json.dumps(env[key], ensure_ascii=False)}\n")
             request_id = str(uuid4())
             request = {
@@ -189,11 +227,27 @@ def run(instruction, trace_path, reliability_bridge=None):
             receiver.join()
         records = (json.loads(line) for line in result.stdout.splitlines() if line.strip())
         terminal = next((record for record in records if record.get("type") == "result"), {})
+        received_spans = sum(len(scope.spans) for resource in server.request_body.resource_spans for scope in resource.scope_spans)
+        gateway_spans = sum(len(scope.spans) for resource in server.request_body.resource_spans
+                            if any(a.key == "service.name" and a.value.string_value == "jiuwenswarm-gateway"
+                                   for a in resource.resource.attributes) for scope in resource.scope_spans)
         if terminal.get("request_id") == request_id and terminal.get("session_id"):
+            if "answer" in terminal:
+                trace_path.with_name("jiuwen-answer.json").write_text(
+                    json.dumps({"answer": terminal["answer"], "error": terminal.get("error")}, ensure_ascii=False),
+                    encoding="utf-8",
+                )
             try:
                 save_trace(server.request_body, terminal["session_id"], trace_path)
             except (ValueError, OSError) as exc:
                 print(f"JiuwenSwarm Trace could not be saved: {exc}", file=sys.stderr)
+        try:
+            trace_path.with_name("jiuwen-trace-collector.log").write_text(
+                f"received_bytes={server.trace_bytes} received_spans={received_spans} gateway_spans={gateway_spans} saved={trace_path.is_file()}\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            print(f"JiuwenSwarm Trace collector log could not be saved: {exc}", file=sys.stderr)
         if (reliability_bridge and not result.returncode and terminal.get("status") == "completed"
                 and terminal.get("request_id") == request_id and terminal.get("session_id") == request["session_id"]):
             receipt = {"sessionId": terminal["session_id"], "outcome": "succeeded"}

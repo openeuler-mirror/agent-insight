@@ -95,6 +95,10 @@ test('bound model generation survives a default switch and rejects changes to bo
  assert.deepEqual(await models.bindModel(context,first),binding);
  await models.updateSettings(context,{action:'saveModel',configId:first,config:{...config,headers:{'x-test':'changed'}}});
  await assert.rejects(models.completeBoundText(context,binding,'test'),e=>e.definition?.code==='MODEL_CONFIGURATION_CHANGED');
+ const request = { payload: {messages:[{role:'user',content:'test'}]}, stream:false, inputTokens:1, includeUsage:false };
+ await assert.rejects(models.forwardBoundRequest(context,binding,'v1/chat/completions',request),e=>e.definition?.code==='MODEL_CONFIGURATION_CHANGED');
+ await assert.rejects(models.forwardBoundRequest({...context,principalId:'other'},binding,'v1/chat/completions',request),
+   e=>e.definition?.code==='MODEL_CONFIGURATION_NOT_FOUND');
  assert.equal(requests.length,1);
  await assert.rejects(models.completeBoundText({...context,principalId:'other'},binding,'test'));
 });

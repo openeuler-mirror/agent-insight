@@ -85,6 +85,8 @@ export interface DiagnosisRun {
     readonly skill?: DiagnosisSkillBaseline;
   }[];
   readonly failure?: ApiError;
+  readonly canResumeRootCause?: boolean;
+  readonly resumedFromRunId?: string;
 }
 
 export interface DiagnosisSession {
@@ -148,6 +150,7 @@ export interface DiagnosisTaskService extends DiagnosisRunService {
   startRun(context: WorkspaceContext, input: DiagnosisTaskSubmission, key: string): Promise<{ readonly id: string }>;
   listRuns(context: WorkspaceContext, query: DiagnosisRunQuery): Promise<DiagnosisRunPage>;
   stopRun(context: WorkspaceContext, id: string): Promise<DiagnosisRun>;
+  resumeRun?(context: WorkspaceContext, id: string, key: string): Promise<{ id: string }>;
   deleteRuns(context: WorkspaceContext, ids: readonly string[]): Promise<{ deletedIds: readonly string[] }>;
   getArtifact(context: WorkspaceContext, id: string, key: string): Promise<unknown>;
 }

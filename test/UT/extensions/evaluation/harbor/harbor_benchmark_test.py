@@ -336,10 +336,35 @@ class HarborBenchmarkTest(unittest.TestCase):
                 task.mkdir()
                 (task / "task.toml").write_text(f'[environment]\ndocker_image = "{image}"\n')
                 benchmark.prepare_task_runtime(request, task, task, work, job=job)
+            build.side_effect = RuntimeError("runtime download failed")
+            job.mounts.clear()
+            with self.assertRaisesRegex(RuntimeError, "runtime download failed"):
+                benchmark.prepare_task_runtime(request, task, task, work, job=job)
+            self.assertTrue((work / "jiuwen-runtime-failed").is_file())
         discover.assert_called_once()
-        self.assertEqual([call.args[1].name for call in build.call_args_list], ["task-0", "task-2"])
+        self.assertEqual([call.args[1].name for call in build.call_args_list], ["task-0", "task-2", "task-2"])
         self.assertTrue(all(call.args[2] == work / "jiuwen-profile" for call in build.call_args_list))
         self.assertTrue(all(call.kwargs["shared_profile"] for call in build.call_args_list))
+
+    def test_jiuwen_cold_cache_builds_with_docker_only_and_reuses_the_runtime(self):
+        def docker_command(command, **kwargs):
+            self.assertEqual(command[0], "docker")
+            if command[1] == "cp":
+                Path(command[-1]).write_bytes(b"uv")
+            elif command[1] == "run":
+                self.assertIn(harness_cache.JIUWEN_BUILD_IMAGE, command)
+                self.assertEqual(command[-3:], ["0.2.10", "3.12", harness_cache.JIUWEN_VERSION])
+                with tarfile.open(fileobj=kwargs["stdout"], mode="w") as archive:
+                    member = tarfile.TarInfo("runtime/venv/bin/jiuwenswarm-process")
+                    member.mode = 0o755
+                    archive.addfile(member)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(harness_cache.subprocess, "run", side_effect=docker_command) as invoke:
+            runtime = harness_cache.cached_jiuwen_runtime(self.root, "amd64", "0.2.10", "3.12")
+            self.assertEqual([c.args[0][1] for c in invoke.call_args_list], ["create", "cp", "run", "rm"])
+            self.assertEqual(harness_cache.cached_jiuwen_runtime(self.root, "amd64", "0.2.10", "3.12"), runtime)
+            self.assertEqual(invoke.call_count, 4)
 
     def test_verified_zero_distinguishes_dependency_timeout_from_scored_failure(self):
         version = benchmark.import_dataset(self.task, self.store)["datasetVersion"]

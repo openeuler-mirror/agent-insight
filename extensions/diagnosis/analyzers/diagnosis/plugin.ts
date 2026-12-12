@@ -18,7 +18,7 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
   const descriptor:DiagnosisPluginDescriptor={protocolVersion:1,ref:analyzer.ref,digest:digest.digest('hex'),title:{zh:'故障诊断',en:'Fault diagnosis'},requiredEvidence:['trace'],requiresModel:true,
     optionsSchema:{type:'object',properties:{anchors:{type:'array',items:{type:'integer',minimum:0},maxItems:100}},additionalProperties:false},
     report:{type:'diagnosis-report',version:'2',renderer:'trace-diagnosis'}};
-  return {descriptor,async analyze(context,input,host){
+  return {descriptor,supportsSavedScan:true,async analyze(context,input,host){
     const traces = input.evidence.filter(source => (source.kind ?? (source.traceId ? 'trace' : 'artifact')) === 'trace');
     if(traces.length!==1||!traces[0].traceId)throw new ApplicationError({code:'TRACE_DIAGNOSIS_TRACE_REQUIRED',category:'invalid-input',safeMessage:'Select exactly one Trace.',retryable:false});
     const bundle=await host.readEvidence(traces[0]) as {format:string;version:number;traceId:string;spans:ObservationSpan[]};
@@ -35,7 +35,7 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
     const catalog=await analyzer.catalog();
     await host.publish({type:'artifact',stageId:active,key:'catalog',content:json(catalog),visibility:'progress',schema:{type:'trace-diagnosis-mode-catalog',version:'1'}});
     await host.publish({type:'artifact',stageId:active,key:'source',content:json(spanBundle(bundle.traceId,spans)),visibility:'progress'});
-    const result=await analyzer.analyze(context,{traceId:bundle.traceId,spans,modelKey:input.modelKey,anchors:(input.options.anchors??[]) as number[],evaluation:readCaseDiagnosisContext(input),
+    const result=await analyzer.analyze(context,{traceId:bundle.traceId,spans,modelKey:input.modelKey,anchors:(input.options.anchors??[]) as number[],evaluation:readCaseDiagnosisContext(input),savedScan:input.savedScan,
       async activity(event){await host.publish({type:'activity',stageId:active,message:event.message,details:json(event) as DiagnosisOptions});},
       async publish(phase,data){
         for(const [key,value] of Object.entries({...data.artifacts,...(data.nodes!==undefined&&{nodes:data.nodes}),...(data.candidates!==undefined&&{candidates:data.candidates})})){

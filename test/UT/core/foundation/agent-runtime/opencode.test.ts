@@ -3,6 +3,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { createTraceDiagnosisAnalyzer } from '../../../../../extensions/diagnosis/analyzers/diagnosis';
+import { spans, traceId } from '../../../../support/diagnosis/pr711-model';
 import { createOpenCodeRuntime } from '../../../../../packages/core/foundation/agent-runtime/adapters/opencode';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 
@@ -118,4 +120,27 @@ test('configured model bindings are opaque and rejected when the provider snapsh
  const changed=createOpenCodeRuntime(options);assert.notEqual(runtime.modelBinding,changed.modelBinding);
  await assert.rejects(changed.run(context,{agentKey:'opencode',prompt:'unused',model:runtime.modelBinding}),
   error=>error instanceof ApplicationError&&error.definition.code==='AGENT_RUNTIME_MODEL_CHANGED');
+});
+
+test('diagnosis tool sessions reach the CLI at one hour and reject larger budgets', async t => {
+  const options = await fixture(t);
+  const marker = join(options.root, 'started');
+  const binary = join(options.root, 'opencode');
+  await writeFile(binary, `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started');
+process.exit(1);`, { mode: 0o700 });
+  const runtime = createOpenCodeRuntime({ ...options, binary });
+  const input = { agentKey: runtime.key, prompt: 'Review the trace', tools: [
+    { name: 'verify', description: 'Verify diagnosis', async invoke() { return { output: true }; } },
+  ] };
+  await assert.rejects(runtime.run(context, { ...input, timeoutMs: 3_600_001 }),
+    error => error instanceof ApplicationError && error.definition.code === 'AGENT_RUNTIME_INPUT_INVALID');
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+  const analyzer = createTraceDiagnosisAnalyzer({ runtime, logger: { log() {} }, instanceId: 'hour-budget' });
+  const phases: string[] = [];
+  await assert.rejects(analyzer.analyze(context, { traceId, spans, anchors: [],
+    publish: async phase => { phases.push(phase); },
+  }));
+  assert.deepEqual(phases.slice(0, 2), ['prepare', 'profile']);
+  assert.equal(await readFile(marker, 'utf8'), 'started');
 });

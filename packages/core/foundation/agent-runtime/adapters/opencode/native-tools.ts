@@ -5,7 +5,9 @@ import type { AgentRuntimeInput, AgentRuntimeOutput } from '../..';
 import type { CallContext } from '../../../common/context/call-context';
 import type { Logger } from '../../../common/logging/logger';
 import { ApplicationError } from '../../../common/errors/runtime';
-import { calculate } from './calculate';
+import { calculate, calculationTool } from '../calculate';
+
+export const maximumToolSessionMs = 60 * 60_000;
 
 export interface NativeToolBridge {
   readonly url:string; readonly token:string;
@@ -20,7 +22,7 @@ export async function runNativeToolSession(context:CallContext,input:AgentRuntim
   logger?:Logger;instanceId?:string;
 }):Promise<AgentRuntimeOutput> {
   const timeout=input.timeoutMs??120000;
-  if(!Number.isSafeInteger(timeout)||timeout<1||timeout>30*60_000||!input.tools?.length||
+  if(!Number.isSafeInteger(timeout)||timeout<1||timeout>maximumToolSessionMs||!input.tools?.length||
     new Set(input.tools.map(tool=>tool.name)).size!==input.tools.length||
     input.tools.some(tool=>!/^[a-z_]{1,32}$/.test(tool.name)||tool.name==='calculate'))
     throw failure('AGENT_RUNTIME_INPUT_INVALID','Invalid native tool execution input.');
@@ -44,8 +46,7 @@ export async function runNativeToolSession(context:CallContext,input:AgentRuntim
       if(body.method==='initialize')result={protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'platform-agent-tools',version:'1'}};
       else if(body.method==='ping')result={};
       else if(body.method==='tools/list')result={tools:[...input.tools!.map(tool=>({name:tool.name,description:tool.description,
-        inputSchema:tool.inputSchema??{type:'object',additionalProperties:true}})),{name:'calculate',description:'Bounded JavaScript numerical check; no filesystem, network, processes or host bindings.',
-        inputSchema:{type:'object',properties:{source:{type:'string',maxLength:12000}},required:['source'],additionalProperties:false}}]};
+        inputSchema:tool.inputSchema??{type:'object',additionalProperties:true}})),{name:calculationTool.name,description:calculationTool.description,inputSchema:calculationTool.inputSchema}]};
       else if(body.method==='tools/call'){
         const name=body.params?.name,args=body.params?.arguments??{};count++;
         try {

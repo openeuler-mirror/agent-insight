@@ -81,6 +81,11 @@ export interface ModelForwardOptions {
   readonly useProviderDefaultOutputLimit?: boolean;
 }
 
+export interface BoundModelForwarder {
+  forwardBoundRequest(context: CallContext, binding: { configId: string; revision: string }, path: ModelProtocolPath,
+    input: TaskModelRequest, options?: ModelForwardOptions): Promise<ModelProxyReply>;
+}
+
 export interface ModelRequestForwarder {
   forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,
     onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply>;

@@ -16,6 +16,8 @@ export interface DiagnosisRun {
   protocol?: import('../../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service').DiagnosisRunProtocol;
   diagnosisDetails?: TraceDiagnosisMetadata;
   id: string;
+  canResumeRootCause?: boolean;
+  resumedFromRunId?: string;
   createdAt?: string;
   state: 'queued' | 'running' | 'completed' | 'failed' | 'stopping' | 'cancelled';
   analyzer?: { key: string; version: string };
@@ -104,6 +106,9 @@ export function createDiagnosisClient(transport: typeof fetch = fetch) {
     },
     remove(projectId: string, ids: string[], signal?: AbortSignal) {
       return request<{ deletedIds: string[] }>(runPath(projectId), { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }), signal });
+    },
+    resume(projectId: string, id: string, key: string, signal?: AbortSignal) {
+      return post<{ id: string }>(runPath(projectId) + '/' + encodeURIComponent(id) + '/resume', {}, key, signal);
     },
     stop(projectId: string, id: string, signal?: AbortSignal) {
       return request<DiagnosisRun>(runPath(projectId) + '/' + encodeURIComponent(id) + '/stop', { method: 'POST', signal });

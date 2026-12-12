@@ -48,6 +48,8 @@ Hub 导出包或 `source` 目录根部有 `dataset.toml` 时，导入器按 `[[t
 
 常驻客户端使用登记时取得的采集 Key。直接运行客户端程序时，可通过 `DEVICE_HARBOR_CAPTURE_KEY` 提供同项目的采集 Key。设备通过现有 OTLP Trace 入口上报，并把 Trace ID 关联到对应的 Case Run。自动创建的 Harbor 环境包含 OpenCode 的 ATIF 转换依赖 `harbor-atif2otel==0.1.1`。客户端在复用已有环境前会验证 ATIF 转换和 OTLP 编码依赖。环境缺少依赖时，客户端在环境准备阶段尝试使用兼容环境或新建独立运行时。JiuwenSwarm 企业版沿用 Worker 的遥测配置，平台按会话和请求编号关联已有 Trace。企业版 Harbor 会话的目录提示使用答题容器的默认工作目录。升级此集成时，执行端、企业工具桥和 Rail 需使用同一版本。
 
+JiuwenSwarm 个人版使用设备上已配置的模型。题目镜像能运行设备上的九问时，客户端直接复用。需要兼容环境时，客户端通过 Docker 自动准备与已安装九问版本匹配的运行时并缓存，同一架构和版本的后续运行复用缓存。首次准备需要设备能拉取 Docker Hub、GHCR 镜像并下载 Python 和软件包。无需单独安装宿主机 uv 或 Docker Buildx。
+
 平台和客户端更新后，新 Job 的 Trace 可在客户端后台补传。临时上传失败时，队列在设备本地保留，客户端重启后继续，最长重试七天。官方评测先完成，链路补回后自动重试因缺少链路证据而未计分的追加评估项。部署时先更新平台，再更新常驻客户端。
 
 OpenCode 的 Harbor Trace 在「任务内容」优先显示根 Span 中的题目指令，缺少时读取最早的模型用户输入。两处都缺少输入时显示 `OTel Session`。「Agent」显示实际使用的 Agent，例如 `build` 或 `plan`。若已有 Trace 的任务内容显示为 `opencode`，可在更新服务端后运行部署流程中的观测迁移，使用已上报的 Span 重建摘要。
