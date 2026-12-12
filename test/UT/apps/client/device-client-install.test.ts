@@ -791,7 +791,8 @@ with TemporaryDirectory() as work:
 
     # The standalone adapter's sandbox and journal can run without installing the agent SDK.
     with patch.dict("sys.modules", {"harbor.agents.base": SimpleNamespace(BaseAgent=object),
-                                    "harbor.agents.options": SimpleNamespace(AgentOptions=object)}):
+                                    "harbor.agents.options": SimpleNamespace(AgentOptions=object),
+                                    "pydantic": SimpleNamespace(Field=lambda *, default_factory: default_factory())}):
         from jiuwen_enterprise_agent import Journal, sandbox_tool
     async def run_tools():
         env = SimpleNamespace(exec=AsyncMock(side_effect=[
