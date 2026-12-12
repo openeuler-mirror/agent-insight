@@ -138,7 +138,8 @@ async function actualRun(ctx, options) {
     value => value.items?.some(item => item.traceId), { timeoutMs: 90_000 },
   );
   const trace = await ctx.poll(() => ctx.request(observation + '/traces/' + rows.items[0].traceId),
-    value => value.spans?.some(span => span.attributes?.output === output.trim()), { timeoutMs: 25_000 });
+    value => !value.indexing && value.status === 'success' && value.spans?.some(span => span.name === 'execution.finished') &&
+      value.spans.some(span => span.attributes?.output === output.trim()), { timeoutMs: 25_000 });
   const proof = trace.spans.find(span => span.attributes?.output === output.trim());
   assert.ok(trace.spans.some(span => ['bash', 'shell'].includes(span.attributes?.['gen_ai.tool.name'])),
     'The uploaded OpenCode Trace must preserve the actual shell tool operation');

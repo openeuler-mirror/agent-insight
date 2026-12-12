@@ -77,6 +77,11 @@ export function createSkillOptimizationSessions(options: SkillOptimizationSessio
       const context = contextOf(input);
       const row = await records.read(context, id);
       const diagnosisRun = row.diagnosisRunId && options.readDiagnosisRun ? await options.readDiagnosisRun(context, row.diagnosisRunId) : undefined;
+      // Completion can commit between reading the session and reading the task.
+      if (diagnosisRun?.state === 'succeeded' && !row.messages.some(message => message.id === diagnosisRun.id)) {
+        const updated = await records.read(context, id);
+        if (updated.diagnosisRunId === diagnosisRun.id) return { ...visible(updated), diagnosisRun };
+      }
       return { ...visible(row), diagnosisRun };
     },
     renameSession(input, id, title) {
