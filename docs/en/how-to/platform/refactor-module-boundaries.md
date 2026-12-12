@@ -163,6 +163,8 @@ On Linux, the installer uses the current user’s systemd manager when available
 
 To upgrade an existing collector, rerun the installation command for its framework. The framework installer updates Agent Insight-managed plugins or reporting settings and replaces or archives known conflicting components. Custom settings and pending data scoped to other accounts are preserved. Reload the framework configuration or restart the process after any running task finishes.
 
+The install page lists unavailable collectors for each platform. When multiple collectors are selected, missing packages and setup errors do not stop the remaining installers. The command lists failed collectors and exits with a nonzero status if any failed. Successful installations remain usable.
+
 Select multiple Agent frameworks or a single Python setup for LangChain / LangGraph, LlamaIndex, or AutoGen. The selected Python option shows its own installation or OTLP configuration. Select it again to close the instructions.
 
 The OpenCode collector reports all turns in a session under one OTLP Trace. It reports when the user submits a prompt, adds model and tool spans as the calls complete, and updates the Trace with each turn’s result. Trace duration adds the active time across turns. The timeline still shows the gaps between prompts. A child agent appears under the `task` call that started it. Tool details show the call status reported by OpenCode. The uploader retains pending batches on disk and retries with the same idempotency key when connectivity returns. Historical per-turn Traces remain available.

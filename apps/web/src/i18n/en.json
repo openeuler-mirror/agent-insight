@@ -6188,6 +6188,7 @@
   "platform.clientInstall.linuxCommandHint": "Use Bash or Zsh on the system running the Agent",
   "platform.clientInstall.qoderCliHint": "One-click setup configures Qoder CN CLI. Desktop and JetBrains plugins use separate packages.",
   "platform.clientInstall.windowsCommandHint": "Run in Windows PowerShell",
+  "platform.clientInstall.missingCollectors": "No {{platform}} installer for {{frameworks}}. Other collectors can still be installed.",
   "platform.clientInstall.xiaooRequirement": "The xiaoO collector installer requires Python 3.11 or later. Restart xiaoO after installation.",
   "platform.clientInstall.residentCommandHint": "Installs the collectors and background client. You can reuse the same command.",
   "platform.clientInstall.windowsCollectorsOnly": "Run in Windows PowerShell to install collectors only.",

@@ -190,6 +190,15 @@ export function ClientInstall({ projectId }: { projectId: string }) {
   const linuxMessage = commands.invalid === 'dify' ? t('platform.clientInstall.enterAnHttpSUrlWithoutCredentialsQuery')
     : commands.invalid === 'mcts' ? t('platform.clientInstall.enterMctsAbsolutePath')
       : commands.linuxAvailable || commands.macosAvailable ? pending : unavailable;
+  const unixWarnings = (['linux', 'macos'] as const).flatMap(platform => {
+    const published = available?.[platform];
+    if (!published) return [];
+    const names = selected.filter(key => !published.includes(key))
+      .map(key => installationFrameworkLabels[key as keyof typeof installationFrameworkLabels]);
+    return names.length ? [t('platform.clientInstall.missingCollectors', {
+      platform: platformLabels[platform], frameworks: names.join(', '),
+    })] : [];
+  });
   const unixHeading = commands.macosAvailable ? (commands.linuxAvailable ? 'Linux / macOS / WSL' : 'macOS') : 'Linux / WSL';
 
   return <div className="mx-auto w-full max-w-[1320px] text-sm">
@@ -221,11 +230,13 @@ export function ClientInstall({ projectId }: { projectId: string }) {
           label={t('platform.clientInstall.copyInstallCommand')}
           hint={t(isDify ? 'platform.clientInstall.difyCommandHint' : isMcts ? 'platform.clientInstall.mctsCommandHint'
             : deviceInstallKey ? 'platform.clientInstall.residentCommandHint' : 'platform.clientInstall.linuxCommandHint')}>
+          {commands.linux && unixWarnings.map(message => <p key={message} style={langfuseNote}>{message}</p>)}
           {commands.linux && selected.includes('xiaoo') && <p style={langfuseNote}>{t('platform.clientInstall.xiaooRequirement')}</p>}
           {selected.includes('qoder') && commands.linux && <p style={langfuseNote}>{t('platform.clientInstall.qoderCliHint')}</p>}
         </CommandCard>}
         {commands.showWindows && <CommandCard value={commands.windows} unavailable={commands.windowsAvailable ? pending : windowsUnavailable}
           heading="Windows (PowerShell)" hint={t(deviceInstallKey ? 'platform.clientInstall.windowsCollectorsOnly' : 'platform.clientInstall.windowsCommandHint')}>
+          {commands.windows && commands.windowsMissingFrameworks.length > 0 && <p style={langfuseNote}>{windowsUnavailable}</p>}
           {selected.includes('qoder') && commands.windows && <p style={langfuseNote}>{t('platform.clientInstall.qoderCliHint')}</p>}
           {windowsDesktopFrameworks.length > 0 && <p style={langfuseNote}>
             {t('platform.clientInstall.windowsDesktopRequirement', { frameworks: windowsDesktopFrameworks.join(', ') })}
@@ -233,7 +244,7 @@ export function ClientInstall({ projectId }: { projectId: string }) {
         </CommandCard>}
         {commands.windowsSetupNoticeKeys.length > 0 && <ul className="space-y-1 px-1 text-xs text-foreground-muted">
           {commands.windowsSetupNoticeKeys.map(key => <li key={key}>{t(key)}</li>)}
-          {commands.windowsMissingFrameworks.length > 0 && <li>{windowsUnavailable}</li>}
+          {!commands.showWindows && commands.windowsMissingFrameworks.length > 0 && <li>{windowsUnavailable}</li>}
         </ul>}
 
         {langChainSelected && <>
@@ -459,7 +470,7 @@ function AdvancedInstallOptions({ origin, projectId, apiKey, selected, difyEndpo
   const needsEnrollment = variantName === 'ras-client' && os !== 'windows';
   const published = availableFrameworks?.[os] ?? (os === 'macos' ? availableFrameworks?.linux : undefined);
   const platformSupported = needsEnrollment || !published || (effectiveSelection.length
-    ? effectiveSelection.every(framework => published.includes(framework)) : published.length > 0);
+    ? effectiveSelection.some(framework => published.includes(framework)) : published.length > 0);
   const filename = 'agent-insight-' + variantName + '-setup.' + (os === 'windows' ? 'ps1' : 'sh');
   const asset: InstallAsset = installAssets[assetKey];
   const assetFilename = assetKey === 'bundle' ? 'agent-insight-' + file + '.tar.gz' : asset.filename ?? file;

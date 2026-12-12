@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -215,6 +215,22 @@ test('one Bash command installs OpenCode and configures Claude with the same Key
   assert.equal(claudeBackups.length, 1);
   assert.equal(readFileSync(join(insight, claudeBackups[0]), 'utf8'), wrappedClaude);
   execFileSync('bash', ['-c', '. "$1"; ! declare -F claude', 'bash', wrapper]);
+  const mac = origin + prefix + '/installers/standard?platform=macos&frameworks=';
+  assert.equal((await fetch(mac + 'actrail', { headers })).status, 404);
+  const partial = await fetch(mac + 'actrail,claude,opencode', { headers });
+  assert.equal(partial.status, 200);
+  const secondHome = join(folder, 'partial');
+  mkdirSync(secondHome);
+  writeFileSync(claudeSettings, 'not valid JSON');
+  const result = spawnSync('bash', [], { input: await partial.text(), encoding: 'utf8', env: {
+    ...process.env, HOME: secondHome, AGENT_INSIGHT_HOME: secondHome, OPENCODE_CONFIG_DIR: join(secondHome, 'opencode'),
+    CLAUDE_CONFIG_DIR: claudeHome,
+  } });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Failed collectors: actrail, claude/);
+  assert.ok(!result.stderr.includes(apiKey));
+  assert.equal(readFileSync(claudeSettings, 'utf8'), 'not valid JSON');
+  assert.match(readFileSync(join(secondHome, 'opencode/plugins/opencode-collector.js'), 'utf8'), /Agent Insight Mock/);
   assert.equal((await fetch(autoPath, { headers })).status, 200);
 });
 
