@@ -230,7 +230,7 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 已有 Agent Insight 采集器发出的 OTLP 中若携带 `agent.insight.framework`，观测层会统一映射框架、会话、模型、Token、工具和输入输出字段。采集器应把目标地址指向新的项目 OTLP 地址，使用该项目的 Bearer 凭据。原始字段仍可按 Span 查看。
 
-在 JiuwenSwarm 团队 Trace 详情中，按执行主体查看模型和工具调用。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下；直接打开某个调用可定位到对应分支。只有 HTTP 健康检查 Span 的 JiuwenSwarm Trace 不会建立索引，同批上报的 Agent Trace 仍可查询。
+在 JiuwenSwarm 的普通 Trace 和团队 Trace 详情中，模型和工具调用按执行主体显示在对应的 Agent 分支。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下。直接打开某个调用可定位到对应分支。只有 HTTP 健康检查 Span 的 JiuwenSwarm Trace 不会建立索引，同批上报的 Agent Trace 仍可查询。
 
 Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。有正耗时的短 Span 保留可见时间条，亚毫秒耗时显示小数。JiuwenSwarm 的任务迭代显示为同一 Agent 的步骤，子 Agent 根据上报的执行主体和委托关系关联。
 

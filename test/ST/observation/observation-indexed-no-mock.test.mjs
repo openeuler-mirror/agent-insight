@@ -1048,6 +1048,18 @@ test('real observation search, shared tags and measured fleet data work on Postg
           attr('openjiuwen.execution.subject.session_id', 'process_cli_fixture'), attr('gen_ai.agent.name', 'main_agent'),
           attr('openjiuwen.trajectory.record.kind', 'agent'), attr('gen_ai.operation.name', 'invoke_agent'),
         ]),
+        ...[
+          ['89', 'agent.verifier.react_iteration.1', 'step', 'invoke_agent', rootSpanId, 3_000_000, []],
+          ['8a', 'chat verifier', 'inference', 'chat', '89'.repeat(8), 4_000_000, []],
+          ['8b', 'execute_tool bash', 'tool', 'execute_tool', '89'.repeat(8), 5_000_000, [attr('gen_ai.tool.name', 'bash')]],
+        ].map(([id, name, kind, operation, parent, offset, extra]) => ({
+          ...span(id.repeat(8), name, parent, 14_000_000, [
+            attr('openjiuwen.execution.subject.id', 'real-child'), attr('openjiuwen.execution.subject.kind', 'subagent'),
+            attr('openjiuwen.execution.subject.parent_id', 'main'), attr('openjiuwen.trajectory.record.kind', kind),
+            attr('gen_ai.operation.name', operation), ...extra,
+          ]),
+          startTimeUnixNano: String(startTime + BigInt(offset)),
+        })),
       ] : []),
     ], rawInput: jiuwenMessage(source) })),
   ].map(item => ({ ...item, traceId: randomUUID().replaceAll('-', '') }));
@@ -1076,6 +1088,11 @@ test('real observation search, shared tags and measured fleet data work on Postg
         const wrappers = detail.spans.filter(span => ['85', '86'].some(id => span.spanId === id.repeat(8)));
         assert.equal(wrappers.length, 2);
         assert.ok(wrappers.every(span => span.attributes.kind === 'chain' && !span.attributes['gen_ai.operation.name']));
+        const focused = await read(second, '/traces/' + item.traceId + '?spanLimit=1&spanId=' + '8b'.repeat(8));
+        assert.equal(focused.rootSpanId, rootSpanId);
+        const parents = new Map(focused.spans.map(span => [span.spanId, span.parentSpanId]));
+        assert.equal(parents.get('8b'.repeat(8)), '89'.repeat(8));
+        assert.equal(parents.get('89'.repeat(8)), '88'.repeat(8));
         const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: item.traceId, scope: 'subagent', fields: 'light' });
         assert.deepEqual((await read(second, storedSteps)).items.map(row => row.spanId), ['88'.repeat(8)]);
         // A pre-upgrade summary can still contain the former main-agent wrapper.
