@@ -7,6 +7,7 @@ export function evaluationPublicText(value: string): string {
 }
 
 export function evaluationFailureMessage(code: string, fallback: string, t: Translate): string {
+  if (code === 'DEVICE_HARBOR_JIUWEN_RUNTIME_PREPARATION_FAILED') return t('evaluation.benchmarkResultView.jiuwenRuntimePreparationFailed');
   return code === 'VERIFIER_RAW_DOWNLOAD_FAILED'
     ? t('evaluation.benchmarkResultView.verifierRawDownloadFailed')
     : evaluationPublicText(fallback);

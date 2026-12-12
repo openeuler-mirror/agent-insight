@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AgentBackgroundTaskReader } from '../../../../packages/core/foundation/agent-runtime/background-task-service';
-import type { InteractiveAgentService, InteractionReply } from '../../../../packages/core/foundation/agent-runtime/interactive-service';
+import type { AgentBackgroundTaskReader } from '../../../../packages/core/foundation/agent-runtime/interfaces/background-task-service';
+import type { InteractiveAgentService, InteractionReply } from '../../../../packages/core/foundation/agent-runtime/interfaces/interactive-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 

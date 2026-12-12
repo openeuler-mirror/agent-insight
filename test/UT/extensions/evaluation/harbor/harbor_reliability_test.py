@@ -824,6 +824,80 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distinct reliability slots"):
             benchmark.run_dataset_job(plan)
 
+    def test_jiuwen_gateway_waits_for_the_request_to_finish(self):
+        from reliability.jiuwen.gateway_run import wait_for_turn
+
+        def event(kind, **fields):
+            return {"type": "event", "event": kind, "payload": {"session_id": "trial", "event_type": kind, **fields}}
+
+        def result(*frames):
+            async def incoming():
+                for frame in frames:
+                    yield json.dumps(frame)
+
+            return asyncio.run(wait_for_turn(incoming(), "trial", "turn"))
+
+        answer = event("chat.final")
+        idle = event("chat.processing_status", request_id="turn", is_processing=False, is_complete=True)
+        failed = {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
+        missing = {"status": "failed", "error": {"code": "NO_RESULT"}}
+        self.assertEqual(result(answer, event("chat.usage_summary"), idle), {"status": "completed"})
+        self.assertEqual(result(event("chat.final", request_id="other"), idle), missing)
+        self.assertEqual(result(answer, event("runtime.error", request_id="other"), idle), {"status": "completed"})
+        self.assertEqual(result(event("chat.final", request_id="turn", error="failed"), idle), failed)
+        self.assertEqual(result(event("chat.final", error=""), idle), {"status": "completed"})
+        self.assertEqual(result(answer, event("chat.error"), idle), failed)
+        self.assertEqual(result({"type": "res", "id": "turn", "ok": False}), failed)
+        no_completion = {"status": "failed", "answer": "", "error": {"code": "GATEWAY_COMPLETION_MISSING"}}
+        self.assertEqual(result(answer), no_completion)
+
+        async def long_connection():
+            yield json.dumps(event("chat.final", content="saved reply"))
+            await asyncio.Event().wait()
+
+        timed_out = asyncio.run(wait_for_turn(long_connection(), "trial", "turn", finish_timeout=0.01))
+        self.assertEqual(timed_out, {"status": "failed", "answer": "saved reply",
+                                    "error": {"code": "GATEWAY_COMPLETION_TIMEOUT"}})
+        self.assertEqual(result(event("chat.final", session_id="another"), idle), missing)
+        self.assertEqual(result(answer, event("chat.processing_status", request_id="other",
+                                             is_processing=False, is_complete=True)), no_completion)
+        self.assertEqual(result(answer, event("chat.processing_status", request_id="turn",
+                                             is_processing=True, is_complete=False)), no_completion)
+
+    def test_mixed_jiuwen_services_survive_sandbox_export_and_trial_staging(self):
+        try:
+            from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+        except ImportError:
+            self.skipTest("OTLP protobuf unavailable")
+        from contextlib import redirect_stderr
+        from jiuwen_sandbox import save_trace
+        from job_trace import stage_trace
+
+        batch = ExportTraceServiceRequest()
+        for service, span_id, parent, session in [
+            ("worker", 3, 2, None), ("worker", 4, 9, None),
+            ("jiuwenswarm", 2, 1, "trial"), ("jiuwenswarm-gateway", 1, None, None),
+        ]:
+            resource = batch.resource_spans.add()
+            resource.resource.attributes.add(key="service.name").value.string_value = service
+            span = resource.scope_spans.add().spans.add(trace_id=b"t" * 16, span_id=bytes([span_id]) * 8)
+            if parent:
+                span.parent_span_id = bytes([parent]) * 8
+            if session:
+                span.attributes.add(key="openjiuwen.execution.subject.session_id").value.string_value = session
+        trial = self.root / "mixed"
+        agent = trial / "agent"
+        agent.mkdir(parents=True)
+        log = io.StringIO()
+        with redirect_stderr(log):
+            save_trace(batch, "trial", agent / "jiuwen-trace.otlp.json")
+        self.assertIn("skipped 1 spans without a parent path", log.getvalue())
+        stage_trace({"runId": "run", "agent": "jiuwenswarm"}, trial, trial / "ready")
+        resources = json.loads((trial / "ready/run.json").read_text())["resourceSpans"]
+        spans = [s for group in resources for scope in group["scopeSpans"] for s in scope["spans"]]
+        self.assertEqual({s["spanId"] for s in spans}, {"01" * 8, "02" * 8, "03" * 8})
+        self.assertEqual(next(s for s in spans if s["spanId"] == "03" * 8)["parentSpanId"], "02" * 8)
+
     def test_jiuwen_reliability_bridge_and_completion_receipt(self):
         import jiuwen_agent
 
@@ -873,16 +947,31 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         bridge_dir = self.root / "bridge"
         bridge_dir.mkdir()
         recorded = {}
+        terminal = {"status": "completed"}
 
         def fake_run(cmd, **kwargs):
             if cmd[1:3] == ["-c", "from jiuwenswarm.common.utils import init_user_workspace; init_user_workspace(overwrite=False)"]:
                 return subprocess.CompletedProcess(cmd, 0, stdout="")
+            workspace = Path(kwargs["env"]["JIUWENSWARM_DATA_DIR"]) / "config"
+            observation = json.loads((workspace / "config.yaml").read_text())["observability"]
+            self.assertTrue(observation["agent"]["enabled"])
+            gateway = json.loads((workspace.parent / "infra/config/config.yaml").read_text())
+            self.assertEqual(gateway["telemetry"]["traces"], {
+                "exporter": "otlp", "protocol": "http", "endpoint": kwargs["env"]["AGENT_INSIGHT_OTLP_ENDPOINT"],
+            })
+            self.assertEqual(observation["exporter"], "otlp_http")
+            self.assertEqual(observation["endpoint"], kwargs["env"]["AGENT_INSIGHT_OTLP_ENDPOINT"])
+            self.assertEqual(kwargs["env"]["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"], observation["endpoint"])
+            self.assertEqual(kwargs["env"]["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"], "http/protobuf")
+            dotenv = (workspace / ".env").read_text().splitlines()
+            self.assertEqual(json.loads(next(line.split("=", 1)[1] for line in reversed(dotenv)
+                                             if line.startswith("EXTENSION_DIRS="))), kwargs["env"]["EXTENSION_DIRS"])
             recorded["cmd"] = cmd
             req = json.loads(kwargs["input"])
             recorded["req"] = req
             return subprocess.CompletedProcess(
-                cmd, 0,
-                stdout=json.dumps({"type": "result", "status": "completed",
+                cmd, int(terminal["status"] != "completed"),
+                stdout=json.dumps({"type": "result", **terminal,
                                    "request_id": req["request_id"], "session_id": req["session_id"]}) + "\n",
             )
 
@@ -898,20 +987,48 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             "opentelemetry.proto.collector.trace": fake_otel.proto.collector.trace,
             "opentelemetry.proto.collector.trace.v1": fake_otel.proto.collector.trace.v1,
             "opentelemetry.proto.collector.trace.v1.trace_service_pb2": fake_otel.proto.collector.trace.v1.trace_service_pb2,
-            "yaml": SimpleNamespace(safe_load=lambda _: {}, safe_dump=lambda d, **kw: "{}"),
+            "yaml": SimpleNamespace(safe_load=lambda _: {}, safe_dump=lambda d, **kw: json.dumps(d)),
         }):
             import jiuwen_sandbox
+
+            def attr(key, value):
+                return SimpleNamespace(key=key, value=SimpleNamespace(string_value=value))
+
+            def resource(service, span):
+                return SimpleNamespace(resource=SimpleNamespace(attributes=[attr("service.name", service)]),
+                                       scope_spans=[SimpleNamespace(spans=[span])])
+
+            gateway_root = SimpleNamespace(trace_id=b"trace", parent_span_id=b"", attributes=[])
+            agent_run = SimpleNamespace(trace_id=b"trace", parent_span_id=b"gateway-span",
+                                        attributes=[attr(jiuwen_sandbox.SESSION_ATTRIBUTE, "trial")])
+            batch = SimpleNamespace(resource_spans=[
+                resource("jiuwenswarm-gateway", gateway_root), resource("jiuwenswarm", agent_run),
+            ])
+            self.assertEqual(jiuwen_sandbox.session_trace_id(batch, "trial"), b"trace")
+            self.assertIsNone(jiuwen_sandbox.session_trace_id(batch, "another-trial"))
+            gateway_root.trace_id = b"unrelated"
+            self.assertIsNone(jiuwen_sandbox.session_trace_id(batch, "trial"))
 
             with (patch.dict(os.environ, {"MODEL_NAME": "m", "API_KEY": "k", "API_BASE": "http://x",
                                           "MODEL_PROVIDER": "OpenAI", "ENDPOINT_PROFILE": "openai"}),
                   patch.object(jiuwen_sandbox, "Path", side_effect=lambda p=".", *a: profile if p == "/opt/insight-jiuwen-profile" else orig_path(p, *a)),
                   patch.object(jiuwen_sandbox.subprocess, "run", side_effect=fake_run)):
                 rc = jiuwen_sandbox.run("solve task", trace_path, bridge_dir)
+                success_session = recorded["req"]["session_id"]
+                terminal.update(status="failed", answer="already answered", error={"code": "GATEWAY_COMPLETION_TIMEOUT"})
+                partial_trace = self.root / "partial" / trace_path.name
+                partial_trace.parent.mkdir()
+                with patch.object(jiuwen_sandbox, "save_trace") as save:
+                    self.assertEqual(jiuwen_sandbox.run("solve task", partial_trace, bridge_dir), 1)
+                    self.assertEqual(save.call_args.args[1:], (recorded["req"]["session_id"], partial_trace))
+                evidence = json.loads(partial_trace.with_name("jiuwen-answer.json").read_text())
+                self.assertEqual(evidence, {"answer": "already answered", "error": terminal["error"]})
+                self.assertFalse(partial_trace.with_name("jiuwen-reliability-completion.json").exists())
         self.assertEqual(rc, 0)
         self.assertEqual(recorded["cmd"][1], str(bridge_dir / "gateway_run.py"))
         self.assertTrue(recorded["req"]["session_id"].startswith("harbor-"))
         receipt = json.loads(trace_path.with_name("jiuwen-reliability-completion.json").read_text())
-        self.assertEqual(receipt, {"sessionId": recorded["req"]["session_id"], "outcome": "succeeded"})
+        self.assertEqual(receipt, {"sessionId": success_session, "outcome": "succeeded"})
 
 
 class ScriptedModel(BaseHTTPRequestHandler):

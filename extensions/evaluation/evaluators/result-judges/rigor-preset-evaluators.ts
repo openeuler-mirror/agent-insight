@@ -826,7 +826,7 @@ export function rigorDetailOf(output: EvaluatorOutput): Record<string, unknown> 
  *
  * 三段固定顺序：计分说明（扣了多少、按维度拆、封顶是否生效）→ 核查范围（四张审计表
  * 各查了多少条）→ 代码侧裁决（模型原判被回填/升档/改判/降档/去重/丢弃/修复了什么）。
- * 首段刻意不与 summary 重复，否则会被 isEvidenceRedundant 整块判重藏掉。
+ * 首段刻意不与 summary 重复，保留 Web 展开时需要的计分说明。
  */
 function buildEvidenceMd(d: {
   findings: RigorFinding[];

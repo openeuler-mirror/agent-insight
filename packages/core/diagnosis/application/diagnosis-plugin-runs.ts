@@ -17,9 +17,17 @@ const kind = 'diagnosis' as const;
 export const diagnosisPluginRunPrefix = 'diagnosis-run-';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const invalidResume = () => diagnosisError('DIAGNOSIS_RESUME_UNAVAILABLE', 'conflict',
+  'This diagnosis has no completed anomaly scan available to resume.');
 const missing = () => diagnosisError('DIAGNOSIS_RUN_NOT_FOUND', 'not-found', 'The diagnosis run was not found.');
 const status = (job: StoredNativeDebugJob): DiagnosisRun['state'] => job.status === 'pending' ? 'queued' : job.status === 'done' ? 'completed' : job.status === 'skipped' ? 'cancelled' : job.status;
-interface Input { submission: DiagnosisPluginSubmission; binding: DiagnosisExecutionBinding; origin?: DiagnosisSourceSubmission }
+interface SavedScan { sourceRunId: string; artifact: ArtifactRef }
+interface Input {
+  submission: DiagnosisPluginSubmission;
+  binding: DiagnosisExecutionBinding;
+  origin?: DiagnosisSourceSubmission;
+  savedScan?: SavedScan;
+}
 async function* bytes(value: unknown) { yield Buffer.from(JSON.stringify(value)); }
 export function createDiagnosisPluginRuns(options: {
   records: TraceDiagnosisRecords; registry: DiagnosisPluginRegistry; defaultAnalyzer: DiagnosisAnalyzerRef; artifacts: ArtifactStore;
@@ -69,10 +77,10 @@ export function createDiagnosisPluginRuns(options: {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts, size))) as unknown;
   }
   async function execute(context: WorkspaceContext, id: string, input: DiagnosisPluginSubmission, binding: DiagnosisExecutionBinding,
-    checkpoint?: (run: DiagnosisRun) => Promise<void>, origin?: DiagnosisSourceSubmission): Promise<DiagnosisRun> {
+    checkpoint?: (run: DiagnosisRun) => Promise<void>, origin?: DiagnosisSourceSubmission, savedScan?: SavedScan): Promise<DiagnosisRun> {
     const plugin = requirePlugin(binding.descriptor.ref, binding.descriptor.digest);
     const protocol: DiagnosisRunProtocol = { version: 1, binding: clone(binding), input: { executionId: input.executionId, options: clone(input.options ?? {}) }, stages: [], events: [], artifacts: {} };
-    const base = { id, analyzer: binding.descriptor.ref, evidence: input.evidence, ...(origin && { source: origin.source, contexts: origin.contexts }) };
+    const base = { id, ...(savedScan && { resumedFromRunId: savedScan.sourceRunId }), analyzer: binding.descriptor.ref, evidence: input.evidence, ...(origin && { source: origin.source, contexts: origin.contexts }) };
     const save = () => checkpoint?.(clone({ ...base, state: 'running' as const, protocol }));
     const publishedArtifacts = new Map<string,string>();
     let queue = Promise.resolve(); let closed = false; let seq = 0; let eventCount = 0;
@@ -116,7 +124,9 @@ export function createDiagnosisPluginRuns(options: {
     await save();
     let result;
     try {
-      result = await plugin.analyze(context, { protocolVersion: 1, evidence: clone(input.evidence), executionId: input.executionId, options: clone(input.options ?? {}), modelKey: binding.modelKey, ...(origin && { contexts: clone(origin.contexts) }) }, {
+      const restored = savedScan && await read(context, savedScan.artifact);
+      if (savedScan && (!plugin.supportsSavedScan || !Array.isArray(restored))) throw invalidResume();
+      result = await plugin.analyze(context, { protocolVersion: 1, evidence: clone(input.evidence), executionId: input.executionId, options: clone(input.options ?? {}), modelKey: binding.modelKey, ...(Array.isArray(restored) && { savedScan: restored }), ...(origin && { contexts: clone(origin.contexts) }) }, {
         async readEvidence(source) { if (!allowed.has(hash(source))) throw diagnosisError('DIAGNOSIS_EVIDENCE_FORBIDDEN', 'forbidden', 'The evidence was not bound to this task.'); return options.evidence.read(context, clone(source)); },
         publish(event) { const next = queue.then(() => publish(event)); queue = next; return next; },
       });
@@ -131,12 +141,23 @@ export function createDiagnosisPluginRuns(options: {
     const report = await artifacts.put(context, bytes({ format: 'agent-insight.diagnosis-report', protocolVersion: 1, analyzer: binding.descriptor.ref, analyzerDigest: binding.descriptor.digest, evidence: input.evidence, result }));
     return { ...base, state: 'completed', protocol, report, findings: result.findings, ...(result.skills && { skills: result.skills }) };
   }
+  /** Only a published scan from an interrupted root-cause run is a valid checkpoint. */
+  function checkpointFor(job: StoredNativeDebugJob) {
+    if (job.status !== 'failed' && job.status !== 'skipped') return;
+    const input = job.input as Input;
+    const protocol = (job.result as DiagnosisRun | undefined)?.protocol;
+    const scan = protocol?.artifacts.scan;
+    if (scan?.visibility === 'progress' &&
+        protocol?.stages.some(stage => stage.id === 'scan' && stage.state === 'completed') &&
+        registry.get(input.binding.descriptor.ref)?.supportsSavedScan) return scan.artifact;
+  }
   function view(job: StoredNativeDebugJob): DiagnosisRun {
     const input = job.input as Input;
     const saved = job.result as DiagnosisRun | undefined;
     const state = status(job);
     const protocol = saved?.protocol ?? { version: 1 as const, binding: input.binding, input: { executionId: input.submission.executionId, options: input.submission.options ?? {} }, stages: [], events: [], artifacts: {} };
-    return { ...saved, ...(input.origin && { source: clone(input.origin.source), contexts: clone(input.origin.contexts) }), id: job.id, createdAt: job.createdAt, state, analyzer: input.binding.descriptor.ref, evidence: input.submission.evidence, protocol: {
+    return { ...saved, ...(input.savedScan && { resumedFromRunId: input.savedScan.sourceRunId }),
+      ...(checkpointFor(job) && { canResumeRootCause: true }), ...(input.origin && { source: clone(input.origin.source), contexts: clone(input.origin.contexts) }), id: job.id, createdAt: job.createdAt, state, analyzer: input.binding.descriptor.ref, evidence: input.submission.evidence, protocol: {
       ...protocol, artifacts: Object.fromEntries(Object.entries(protocol.artifacts).filter(([,item]) => item.visibility === 'progress' || state === 'completed')), stages: protocol.stages.map(stage => stage.state === 'running' && (state === 'failed' || state === 'cancelled') ? { ...stage, state: state === 'failed' ? 'failed' : 'skipped' } : stage),
     }, ...(job.error && { failure: job.error }) };
   }
@@ -144,7 +165,7 @@ export function createDiagnosisPluginRuns(options: {
     const input = job.input as Input;
     return execute(context, job.id, input.submission, input.binding, async run => {
       if (!await records.progress(context, job, run)) throw diagnosisError('DIAGNOSIS_LEASE_LOST', 'conflict', 'The diagnosis execution lease is no longer valid.');
-    }, input.origin);
+    }, input.origin, input.savedScan);
   }, { logger, instanceId });
   function sourceOperation(source: DiagnosisSourceSubmission['source'], key: string) {
     diagnosisIdentifier(source.type, 'source type'); diagnosisIdentifier(source.id, 'source ID');
@@ -154,7 +175,7 @@ export function createDiagnosisPluginRuns(options: {
     const job = await records.previouslySubmitted(context, kind, sourceOperation(source, key), digest);
     return job && view(job);
   }
-  async function accept(context: WorkspaceContext, request: DiagnosisPluginSubmission, key: string, origin?: DiagnosisSourceSubmission): Promise<{ id: string }> {
+  async function accept(context: WorkspaceContext, request: DiagnosisPluginSubmission, key: string, origin?: DiagnosisSourceSubmission, savedScan?: SavedScan): Promise<{ id: string }> {
     request = pluginSubmission(request);
     if (!key || !/^[!-~]{1,256}$/.test(key) || key.includes(',')) throw pluginError('Submit a valid Idempotency-Key header.');
     if (origin) {
@@ -167,8 +188,8 @@ export function createDiagnosisPluginRuns(options: {
       if (Buffer.byteLength(JSON.stringify(origin)) > 16 * 1024 ** 2) throw pluginError('Diagnosis source snapshot exceeds its size limit.');
       origin = clone(origin);
     }
-    const operationKey = origin ? sourceOperation(origin.source, key) : key;
-    const digest = origin?.digest ?? hash(request);
+    const operationKey = savedScan ? hash(['resume', savedScan.sourceRunId, key]) : origin ? sourceOperation(origin.source, key) : key;
+    const digest = savedScan ? hash([request, origin?.digest, savedScan]) : origin?.digest ?? hash(request);
     const previous = await records.previouslySubmitted(context, kind, operationKey, digest);
     if (previous) return { id: previous.id };
     if (request.analyzer) validateOptions(request.options ?? {}, requirePlugin(request.analyzer).descriptor.optionsSchema);
@@ -177,7 +198,7 @@ export function createDiagnosisPluginRuns(options: {
     const submission = clone({ ...input, analyzer: binding.descriptor.ref });
     const subjectId = origin ? hash(origin.source) : undefined;
     const job = await records.submit(context, kind, { subjectId, key: operationKey, digest,
-      fingerprint: hash([submission, binding, origin ?? null]), input: { submission, binding, ...(origin && { origin }) } satisfies Input });
+      fingerprint: hash([submission, binding, origin ?? null, ...(savedScan ? [savedScan] : [])]), input: { submission, binding, ...(origin && { origin }), ...(savedScan && { savedScan }) } satisfies Input });
     logger.log('info', 'Diagnosis request accepted', { requestId: context.requestId, jobId: job.id, module: 'diagnosis', instanceId },
       { operation: 'diagnosis.submit', analyzerKey: binding.descriptor.ref.key, analyzerVersion: binding.descriptor.ref.version });
     return { id: job.id };
@@ -185,6 +206,14 @@ export function createDiagnosisPluginRuns(options: {
   const service: DiagnosisPluginRunService = {
     async listAnalyzers() { return { defaultAnalyzer: options.defaultAnalyzer, analyzers: registry.list() }; },
     startRun: (context, request, key) => accept(context, request, key),
+    async resumeRun(context, id, key) {
+      const job = await records.job(context, kind, id);
+      if (!job) throw missing();
+      const artifact = checkpointFor(job);
+      if (!artifact) throw invalidResume();
+      const { submission, origin } = job.input as Input;
+      return accept(context, submission, key, origin, { sourceRunId: id, artifact });
+    },
     async getRun(context, id) { const job = await records.job(context, kind, id); if (!job) throw missing(); return view(job); },
     async listRuns(context, analyzer) { return (await records.listJobs(context, kind)).map(view).filter(run => !analyzer || run.analyzer?.key === analyzer.key && run.analyzer.version === analyzer.version); },
     async stopRun(context, id) { await service.getRun(context, id); await records.cancel(context, kind, id); logger.log('info', 'Diagnosis stop requested', { requestId: context.requestId, jobId: id, module: 'diagnosis', instanceId, code: 'DIAGNOSIS_STOP_REQUESTED' }, { operation: 'diagnosis.stop' }); return service.getRun(context, id); },

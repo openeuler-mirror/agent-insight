@@ -4,7 +4,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { EvaluationAsset, EvaluationCaseContext, EvaluationValue, EvaluatorInput, EvaluatorRef, EvaluatorResult, EvaluatorRunSettings } from './evaluation-service';
 import type { PinnedTrajectoryEvaluator } from './internal/trajectory-custom-evaluators';
-import type { AgentRuntimeOutput } from '../../foundation/agent-runtime';
+import type { AgentRuntimeOutput } from '../../foundation/agent-runtime/interfaces/agent-runtime';
 import type { BenchmarkExperiment } from './benchmark-service';
 import type { ExperimentRetryState } from './experiment-retry-service';
 
@@ -139,6 +139,7 @@ export interface ExperimentExecutor {
   readonly key: string;
   readonly version: string;
   readonly requiresDeviceSelection?: boolean;
+  readonly usesOwnerModel?: boolean;
   executeCase(context: WorkspaceContext, input: {
     readonly runId: string;
     readonly caseId: string;

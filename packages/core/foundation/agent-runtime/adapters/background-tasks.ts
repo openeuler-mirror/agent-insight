@@ -1,5 +1,5 @@
 import type { SettingDocument } from '../../settings/setting-service';
-import type { AgentBackgroundTask, AgentBackgroundTaskReader } from '../background-task-service';
+import type { AgentBackgroundTask, AgentBackgroundTaskReader } from '../interfaces/background-task-service';
 
 interface TaskJournal {
   jobs: { task: AgentBackgroundTask; expiresAt: number }[];

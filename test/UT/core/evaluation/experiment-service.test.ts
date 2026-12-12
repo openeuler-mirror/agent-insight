@@ -562,7 +562,7 @@ test('concurrent ordinary cases keep successful scores and a generated retry exp
   assert.equal((await run.summary()).overallScore, 40);
 });
 
-test('trajectory-only case and result retries use frozen evidence, retain sibling scores and hide failed superseded results', async t => {
+test('trajectory-only case and result retries use frozen evidence and retain published scores after a failed result retry', async t => {
   const refs = ['first', 'second'].map(key => ({ key, version: '1' }));
   const artifact = { ...dataset, projectId: 'default', sizeBytes: 12 };
   let missing = true;
@@ -602,11 +602,12 @@ test('trajectory-only case and result retries use frozen evidence, retain siblin
   await run.retryScore(selection.caseId, refs[0]);
   await run.workRetry();
   assert.equal((await run.cases()).cases[0].state, 'failed');
+  assert.deepEqual((await run.report()).results.map(row => row.score), [100, 60]);
   failRead = false;
   await run.retryScore(selection.caseId, refs[1]);
   await run.workRetry();
-  assert.deepEqual((await run.report()).results.map(row => row.score), [60]);
-  await run.retryCase(selection.caseId);
+  assert.deepEqual((await run.report()).results.map(row => row.score), [100, 60]);
+  await run.retryScore(selection.caseId, refs[0]);
   await run.workRetry();
   assert.deepEqual((await run.report()).results.map(row => row.score), [100, 60]);
   assert.deepEqual(calls, ['first', 'second', 'second', 'second', 'first']);
@@ -621,7 +622,7 @@ test('trajectory-only case and result retries use frozen evidence, retain siblin
   await assert.rejects(text.retryScore(selection.caseId, refs[0]), /缺少所选评估器/);
 });
 
-test('ordinary custom scoring keeps master scores and evidence, and retries only the malformed judgement', async () => {
+test('ordinary custom scoring keeps master evidence and retries malformed or incomplete judge output', async () => {
   const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'custom' };
   const definition = { id: 'review', version: 'v2', name: 'Review', systemPrompt: 'Use {{input}}', userPrompt: '{{dataset_input}}\n{{output}}' };
   const row = { id: 'case', input: 'task ' + 'x'.repeat(4500), datasetInput: 'task', output: 'y'.repeat(6100) + 'end', reference: 'private reference' };
@@ -669,15 +670,45 @@ test('ordinary custom scoring keeps master scores and evidence, and retries only
   assert.equal(calls, 2);
 
   const withSkill = { ...definition, skills: [{ name: 'rubric', rubric: 'Check completeness.' }] };
+  let skillCalls = 0;
   const skillScorer = pinnedCustomEvaluator(withSkill, {
-    resolve: async () => withSkill, recordTrace, judge: async () => '{"verdict":"pass","score":90,"summary":"Reviewed with Skill"}',
+    resolve: async () => withSkill, recordTrace, judge: async (_, prompt) => {
+      assert.match(prompt, /required fields verdict \(pass\/warn\/fail\), summary and score \(0–100\)/);
+      assert.doesNotMatch(prompt, /optional score/);
+      return ++skillCalls === 1 ? '{"verdict":"pass","summary":"Missing score"}'
+        : '{"verdict":"pass","score":85,"summary":"Reviewed with Skill"}';
+    },
   });
-  const [skillResult] = await evaluateExperimentCase(context, 'run-with-skill', row, [skillScorer]);
-  assert.equal(skillResult.score, 90);
+  const [skillResult] = await evaluateExperimentCase(context, 'run-with-skill', row, [skillScorer], undefined, undefined,
+    undefined, undefined, { evaluatorSettings: [{ ...ref, maxRetries: 2 }] });
+  assert.equal(skillCalls, 2);
+  assert.equal(skillResult.score, 85);
+  assert.equal(skillResult.evidence?.attempts, 2);
   const [skillRoot, skillModelStep] = traces[1];
   assert.equal(skillResult.evaluationTraceId, skillRoot.traceId);
   assert.equal(skillRoot.attributes['agent.name'], withSkill.name);
   assert.equal(skillModelStep.attributes['agent.name'], withSkill.name);
+
+  let malformedSkillCalls = 0;
+  const malformedSkillScorer = pinnedCustomEvaluator(withSkill, {
+    resolve: async () => withSkill, judge: async () => ++malformedSkillCalls === 1 ? 'invalid'
+      : '{"verdict":"pass","score":85,"summary":"Reviewed with Skill"}',
+  });
+  const [repaired] = await evaluateExperimentCase(context, 'malformed-with-skill', row, [malformedSkillScorer], undefined,
+    undefined, undefined, undefined, { evaluatorSettings: [{ ...ref, maxRetries: 2 }] });
+  assert.equal(malformedSkillCalls, 2);
+  assert.equal(repaired.score, 85);
+
+  const plainScorer = pinnedCustomEvaluator(definition, {
+    resolve: async () => definition, judge: async (_, prompt) => {
+      assert.match(prompt, /optional score/);
+      return '{"verdict":"pass","summary":"Qualitative result"}';
+    },
+  });
+  const [qualitative] = await evaluateExperimentCase(context, 'qualitative', row, [plainScorer]);
+  assert.equal(qualitative.status, 'unscored');
+  assert.equal(qualitative.reason, 'Qualitative result');
+  assert.equal(qualitative.failureCode, undefined);
 });
 
 test('ordinary custom evaluator receives the ordered tool sequence and failures from the full pinned Trace', async () => {

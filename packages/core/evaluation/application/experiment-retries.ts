@@ -5,7 +5,7 @@ import type {
 import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../validation/experiment-input';
 import { managedExperimentResultId } from './experiment-management';
 import type { OrdinaryCaseExecution } from '../interfaces/experiment-service';
-import { trackOrdinaryCase } from './experiment-case-progress';
+import { isEvaluatorExecutionFailure, trackOrdinaryCase } from './experiment-case-progress';
 import { canScoreWithoutTraceOutput, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 import { validateExperimentWatchEvaluators } from './experiment-watch';
 import type { ExperimentRetryDependencies } from '../interfaces/internal/experiment-retries';
@@ -88,6 +88,8 @@ export function createExperimentRetries({ records, evaluators, customEvaluators,
         }).catch(() => controller.abort()).finally(() => { renewal = undefined; });
       }, Math.max(1, Math.floor(leaseMs / 3)));
       let outcome: ExperimentRetryOutcome;
+      let finalProgress: OrdinaryCaseExecution | undefined;
+      let failureProgress: OrdinaryCaseExecution | undefined;
       try {
         const pinned = retry.plan.cases.find(item => item.id === retry.caseId);
         if (!pinned) throw new Error('Retry case was removed from the saved experiment plan');
@@ -110,7 +112,6 @@ export function createExperimentRetries({ records, evaluators, customEvaluators,
           const holder = rows.find(row => typeof row.actualOutput === 'string');
           if (!holder || retry.refs.some(ref => ref.key === holder.evaluator.key && ref.version === holder.evaluator.version)) preserveOutput = output;
         }
-        let finalProgress: OrdinaryCaseExecution | undefined;
         const results = await trackOrdinaryCase(retry.refs, Boolean(runtime),
           async progress => {
             const { actualOutput: _output, partialResults: _results, ...status } = progress;
@@ -131,15 +132,22 @@ export function createExperimentRetries({ records, evaluators, customEvaluators,
               runtime || undefined, retry.plan.mode === 'device_execute_then_score' ? retry.plan.deviceSelection : undefined,
               readTrajectory, retry.ownerId, retry.plan, retry.plan.mode === 'score_only' ? undefined : retry.plan, update, retry.progress);
           }, retry.progress);
-        if (results.some((row, index) => row.caseId !== retry.caseId ||
+        if (results.length !== retry.refs.length || results.some((row, index) => row.caseId !== retry.caseId ||
           row.evaluator.key !== retry.refs[index].key || row.evaluator.version !== retry.refs[index].version)) {
           throw new Error('Evaluator returned an unexpected result identity');
+        }
+        const failure = results.find(isEvaluatorExecutionFailure);
+        if (failure) {
+          if (finalProgress) failureProgress = { ...finalProgress, phase: 'evaluation', failed: true,
+            failure: { code: failure.failureCode, message: failure.reason } };
+          throw experimentError(failure.failureCode, 'upstream-failure', failure.reason);
         }
         if (preserveOutput !== undefined && results.length) results[0] = { ...results[0], actualOutput: preserveOutput };
         outcome = { results, progress: finalProgress };
       } catch (error) {
         if (signal.aborted) return true;
-        outcome = { error: reporter.capture(error, { requestId: context.requestId, module: 'evaluation', instanceId, jobId: retry.id }).response };
+        outcome = { error: reporter.capture(error, { requestId: context.requestId, module: 'evaluation', instanceId, jobId: retry.id }).response,
+          progress: failureProgress };
       } finally {
         clearInterval(timer);
         await renewal;

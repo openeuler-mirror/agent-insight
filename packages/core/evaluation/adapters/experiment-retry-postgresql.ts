@@ -56,12 +56,12 @@ const replay = statement<'read', Operation, RetryRow>('read', 'evaluation.retry-
   'SELECT * FROM evaluation_experiment_retries WHERE ' + ownership + ' AND operation_key=$4', operationArgs);
 const findActive = statement<'read', Experiment, { retry_id: string }>('read', 'evaluation.retry-active',
   'SELECT retry_id FROM evaluation_experiment_retries WHERE ' + byExperiment + ' AND ' + active, experimentArgs);
-// Each retry supersedes only the evaluator slots selected for that case. A later
-// retry of a different evaluator must not make an earlier failed retry's score current.
+// A Case retry may supersede its saved execution. A result retry only replaces
+// its selected score when the new attempt commits successfully.
 const retryHistory = statement<'read', Scope & { ids: string[] }, Pick<RetryRow,
-  'created_at' | 'experiment_id' | 'retry_id' | 'case_id' | 'evaluators_json' | 'state' | 'error_json' | 'case_progress_json'>>(
+  'created_at' | 'experiment_id' | 'retry_id' | 'case_id' | 'target_kind' | 'evaluators_json' | 'state' | 'error_json' | 'case_progress_json'>>(
   'read', 'evaluation.retry-result-visibility',
-  `SELECT created_at,experiment_id,retry_id,case_id,evaluators_json,state,error_json,case_progress_json
+  `SELECT created_at,experiment_id,retry_id,case_id,target_kind,evaluators_json,state,error_json,case_progress_json
     FROM evaluation_experiment_retries WHERE ${ownership} AND experiment_id=ANY($4::varchar[])
     ORDER BY created_at DESC,retry_id DESC`, q => [...ownerArgs(q), q.ids]);
 
@@ -77,6 +77,7 @@ export async function readRetryViews(db: ReadSession, scope: Scope, ids: string[
       ...(row.case_progress_json && { progress: JSON.parse(row.case_progress_json) as OrdinaryCaseExecution }),
       ...(row.error_json && { error: JSON.parse(row.error_json) as ApiError }),
     });
+    if (row.target_kind === 'result' && row.state !== 'completed') continue;
     for (const evaluator of refs) {
       const key = resultKey({ caseId: row.case_id, evaluator });
       if (!view.published.has(key)) view.published.set(key, row.state === 'completed');
@@ -193,7 +194,7 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
     ) => {
       const [base] = await db.lockRows(lockBase, query, 'exclusive');
       if (!base) throw missing();
-      const saved = await db.execute(complete, { ...query, ...('error' in outcome ? { error: outcome.error } : { progress: outcome.progress }) });
+      const saved = await db.execute(complete, { ...query, progress: outcome.progress, ...('error' in outcome && { error: outcome.error }) });
       if (!saved.affectedRows || 'error' in outcome) return;
       const experiment = unpack(base);
       const all = new Map(experiment.results.map(result => [resultKey(result), result]));

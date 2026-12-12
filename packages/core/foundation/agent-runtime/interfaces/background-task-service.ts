@@ -1,4 +1,4 @@
-import type { CallContext } from '../common/context/call-context';
+import type { CallContext } from '../../common/context/call-context';
 
 export interface BackgroundTaskQuery { skill?: string; version?: number; taskType?: string }
 export type BackgroundTaskStatus = 'queued' | 'running' | 'done' | 'failed';

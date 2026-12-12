@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createArtifactDiagnosisPlugin } from '../../../../extensions/diagnosis/analyzers/artifact-diagnosis';
 import type { DiagnosisPluginHost } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
-import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/agent-runtime';
+import type { AgentTaskRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 const context = { projectId: 'p', workspaceId: 'w', principalId: 'u', requestId: 'r' };
 const source = { kind: 'artifacts', artifact: { id: 'bundle', revision: '1', digest: 'sha256:' + 'a'.repeat(64), sizeBytes: 100 } };
 const bundle = { format: 'agent-insight.diagnosis-artifacts', version: 1, task: { input: 'Deliver three records', actualOutput: 'two', referenceOutput: 'three', results: [] },
@@ -11,7 +11,7 @@ const bundle = { format: 'agent-insight.diagnosis-artifacts', version: 1, task: 
 test('artifact analysis submits only exact frozen file quotations and never invents a Trace or Skill baseline', async () => {
   const events: unknown[] = [];
   const host: DiagnosisPluginHost = { async readEvidence(ref) { assert.deepEqual(ref, source); return bundle; }, async publish(event) { events.push(event); } };
-  const runtime: AgentRuntimeProvider = { key: 'fixture', version: '1', async run(scope, input) {
+  const runtime: AgentTaskRuntime = { key: 'fixture', version: '1', capabilities: () => ({ workspace: false, maximumTimeoutMs: 180000 }), async run(scope, input) {
     assert.equal(scope.principalId, context.principalId);
     assert.equal(input.systemAgent, 'artifact-diagnosis');
     const tool = (name: string) => input.tools!.find(tool => tool.name === name)!;
@@ -39,7 +39,7 @@ test('artifact analysis submits only exact frozen file quotations and never inve
 });
 
 test('a runtime without a verified artifact report cannot publish a successful result', async () => {
-  const plugin = createArtifactDiagnosisPlugin({ runtime: { key: 'fixture', version: '1', async run() { return { text: 'Unverified answer', artifacts: [] }; } } });
+  const plugin = createArtifactDiagnosisPlugin({ runtime: { key: 'fixture', version: '1', capabilities: () => ({ workspace: false, maximumTimeoutMs: 180000 }), async run() { return { text: 'Unverified answer', artifacts: [] }; } } });
   await assert.rejects(plugin.analyze(context, { protocolVersion: 1, evidence: [source], options: {} }, { async readEvidence() { return bundle; }, async publish() {} }),
     error => (error as { definition?: { code: string } }).definition?.code === 'DIAGNOSIS_ARTIFACT_REPORT_INVALID');
 });

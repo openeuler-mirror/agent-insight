@@ -57,13 +57,54 @@ async def converse(instruction, session_id, request_id, mcp_servers):
             raise RuntimeError("JiuwenSwarm Gateway did not acknowledge the session")
         await ws.send(json.dumps({"type": "req", "id": request_id, "method": "chat.send",
                                   "is_stream": True, "params": params}, ensure_ascii=False))
-        async for raw in ws:
-            frame = json.loads(raw)
-            payload = frame.get("payload") or {}
-            if (frame.get("type") == "res" and frame.get("ok") is False) or frame.get("event") == "chat.error":
-                return {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
-            if payload.get("event_type") == "chat.final":
+        return await wait_for_turn(ws, session_id, request_id)
+
+
+async def wait_for_turn(ws, session_id, request_id, finish_timeout=30):
+    """Keep the socket open after the answer until the Gateway finishes this request."""
+    from websockets.exceptions import ConnectionClosed
+
+    loop = asyncio.get_running_loop()
+    frames = aiter(ws)
+    deadline = None
+    answer = None
+    while True:
+        try:
+            if deadline is None:
+                raw = await anext(frames)
+            else:
+                raw = await asyncio.wait_for(anext(frames), deadline - loop.time())
+        except (StopAsyncIteration, ConnectionClosed):
+            break
+        except TimeoutError:
+            if deadline is None:
+                raise
+            return {"status": "failed", "answer": answer, "error": {"code": "GATEWAY_COMPLETION_TIMEOUT"}}
+        frame = json.loads(raw)
+        payload = frame.get("payload") or {}
+        if frame.get("type") == "res" and frame.get("id") == request_id and frame.get("ok") is False:
+            return {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
+        if payload.get("session_id") != session_id:
+            continue
+        if any(value is not None and value != request_id
+               for value in (payload.get("request_id"), frame.get("request_id"))):
+            continue
+        event = payload.get("event_type") or frame.get("event")
+        if (event in ("chat.error", "runtime.error", "team.error")
+                or frame.get("event") in ("chat.error", "runtime.error")
+                or (event == "chat.final" and payload.get("error"))):
+            return {"status": "failed", "error": {"code": "GATEWAY_CHAT_FAILED"}}
+        if event == "chat.final":
+            answer = payload.get("content", "")
+            if deadline is None:
+                deadline = loop.time() + finish_timeout
+        if (event == "chat.processing_status" and payload.get("request_id") == request_id
+                and payload.get("is_processing") is False and payload.get("is_complete") is True):
+            if deadline is not None:
                 return {"status": "completed"}
+            break
+    if deadline is not None:
+        return {"status": "failed", "answer": answer, "error": {"code": "GATEWAY_COMPLETION_MISSING"}}
     return {"status": "failed", "error": {"code": "NO_RESULT"}}
 
 

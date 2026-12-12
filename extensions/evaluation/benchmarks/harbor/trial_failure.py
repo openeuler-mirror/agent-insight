@@ -81,6 +81,10 @@ def classify_trial_failure(problem):
         return "AGENT_HOOK_UNAVAILABLE", f"xiaoO Hook {hook[1]} 需要可运行的 {hook[2]}"
     personal = re.search(r"^JIUWEN_PROCESS_FAILURE ([A-Za-z0-9_.-]{1,64})(?: (auth|rate_limit|connection|timeout))?$", diagnostic, re.M)
     if personal:
+        if personal[1] == "GATEWAY_COMPLETION_TIMEOUT":
+            return personal[1], "九问个人版已返回答案，等待网关完成通知超时"
+        if personal[1] == "GATEWAY_COMPLETION_MISSING":
+            return personal[1], "九问个人版已返回答案，连接结束前未收到网关完成通知"
         detail = {"auth": "认证或权限检查失败", "rate_limit": "请求受到限流",
                   "connection": "连接远端服务失败", "timeout": "请求超时"}.get(personal[2])
         code, default = TYPED.get(kind, ("JIUWEN_PROCESS_FAILED", "运行时未完成作答"))

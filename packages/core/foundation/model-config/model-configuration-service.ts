@@ -68,6 +68,21 @@ export interface ModelConfigurationService {
   replacePricing(context: CallContext, prices: ModelPrice[]): Promise<{ ok: true; count: number }>;
 }
 
+/** Server-only resolution. Never serialize this snapshot into a job, log or HTTP response. */
+export interface RuntimeModel {
+  limit?: { context: number; output: number };
+  revision: string;
+  model: string;
+  protocol: ModelConnection['protocol'];
+  baseURL: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+}
+
+export interface RuntimeModelSource {
+  resolveRuntimeModel(context: CallContext): Promise<RuntimeModel | undefined>;
+}
+
 export interface ModelGenerationService {
   bindModel(context: CallContext, configId?: string): Promise<{ configId: string; revision: string }>;
   completeBoundText(context: CallContext, binding: { configId: string; revision: string }, prompt: string, options?: ModelCompletionOptions): Promise<string>;
@@ -81,7 +96,29 @@ export interface ModelForwardOptions {
   readonly useProviderDefaultOutputLimit?: boolean;
 }
 
+export interface BoundModelForwarder {
+  forwardBoundRequest(context: CallContext, binding: { configId: string; revision: string }, path: ModelProtocolPath,
+    input: TaskModelRequest, options?: ModelForwardOptions): Promise<ModelProxyReply>;
+}
+
 export interface ModelRequestForwarder {
   forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,
     onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply>;
 }
+
+export interface ModelTextRequest {
+  readonly system: string;
+  readonly user: string;
+  readonly temperature: number;
+  readonly maxOutputTokens: number;
+  readonly useProviderDefaultOutputLimit: boolean;
+  readonly seed: number;
+  readonly topP: number;
+  readonly preferNonReasoning: boolean;
+  readonly includeStreamFlag: boolean;
+}
+
+export type ModelTextForwarder = (context: CallContext, request: ModelTextRequest) => Promise<{
+  readonly text: string;
+  readonly finishReason?: string;
+}>;

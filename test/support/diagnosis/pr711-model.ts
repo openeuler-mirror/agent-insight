@@ -12,7 +12,7 @@ export const spans: ObservationSpan[] = [
     attributes: {kind:'llm',output:content},
   })),
 ];
-export function protocolModel(mode: 'empty' | 'finding' | 'invalid-quote' = 'finding') {
+export function protocolModel(mode: 'empty' | 'finding' | 'invalid-quote' = 'finding', resume = false) {
   let index=0;
   let actions: object[]=[];
   let delegates=0;
@@ -51,6 +51,7 @@ export function protocolModel(mode: 'empty' | 'finding' | 'invalid-quote' = 'fin
           {tool:'delegate',task:'Independent bisection root-cause search in trajectory.json for candidate 2:plan.req_omission.'},
           write('candidates.json',[{...c,confirmed:true,disposition:{status:'reported'}},early]),write('output.json',[{step_index:2,event_id:manifestation.event_id,fm_list:[finding]}]),stage('review'),stage('verify'),
         ];
+        if (resume) actions = actions.slice(2);
       }
       const action=actions.shift()??{tool:'javascript',script:'diagnosis_stage.js',args:['verify','--require-disposition']};
       return {text:JSON.stringify(action)};

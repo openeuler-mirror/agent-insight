@@ -1,39 +1,46 @@
+import { createRequire } from 'node:module';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createSocket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runNativeToolSession, type NativeToolBridge } from './native-tools';
+import { maximumToolSessionMs, runNativeToolSession, type NativeToolBridge } from './native-tools';
 import type { Logger } from '../../../common/logging/logger';
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, open, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import type { RuntimeModel } from '../../../model-config/model-configuration-service';
 import type { CallContext } from '../../../common/context/call-context';
-import type { AgentRuntimeInput, AgentRuntimeProvider } from '../..';
+import type { AgentRuntimeInput } from '../../interfaces/agent-runtime';
+import type { RuntimeEnvironment, RuntimeProvider, RuntimeWorkspace } from '../../interfaces/internal/runtime-provider';
 import type { ErrorCategory } from '../../../common/errors/error-code';
 import { ApplicationError } from '../../../common/errors/runtime';
 
-interface OpenCodeOptions {
+interface OpenCodeSettings {
   readonly binary: string;
-  readonly configPath: string;
   readonly maximumTimeoutMs?: number;
-  readonly model: string;
-  readonly systemPrompt?: string;
   readonly logger?: Logger;
   readonly instanceId?: string;
+}
+
+type OpenCodeOptions = OpenCodeSettings & ({ readonly configPath: string; readonly config?: never } |
+  { readonly config: object; readonly configPath?: never }) & {
+  readonly model: string;
+  readonly systemPrompt?: string;
   /** Trusted, per-execution native tool bridge. Never loaded from project files. */
   readonly toolBridge?: NativeToolBridge;
+}
+
+export function bundledOpenCodeBinary(): string {
+  return createRequire(import.meta.url).resolve('@opencode/cli/bin/opencode.exe');
 }
 
 const maximumConfigBytes = 128 * 1024;
 const maximumPromptBytes = 24 * 1024;
 const maximumProcessBytes = 1024 * 1024;
-const defaultTimeoutMs = 120_000;
 
 const denyAll = [{ action: '*', resource: '*', effect: 'deny' }];
 const denyExternalExtensions = ['mcp.use', 'skill.use', 'plugin.use'].map(action => ({ action, resource: '*', effect: 'deny' }));
-const maximumWorkspaceBytes = 512 * 1024;
 
 function runtimeError(code: string, category: ErrorCategory, message: string, retryable = false) {
   return new ApplicationError({ code, category, safeMessage: message, retryable });
@@ -71,9 +78,9 @@ function parseConfig(path: string): unknown {
 function isolatedConfig(options: OpenCodeOptions, snapshot?: unknown) {
   try {
     const match = /^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.:/-]+)$/.exec(options.model);
-    if (!isAbsolute(options.binary) || !isAbsolute(options.configPath) || !match) throw configurationError();
+    if (!isAbsolute(options.binary) || (options.configPath !== undefined && !isAbsolute(options.configPath)) || !match) throw configurationError();
     const [, providerId, modelId] = match;
-    const data = snapshot ?? parseConfig(options.configPath);
+    const data = snapshot ?? (options.configPath === undefined ? options.config : parseConfig(options.configPath));
     const provider = record(record(record(data)?.providers)?.[providerId]);
     const packageName = provider?.package;
     const configuredSettings = record(provider?.settings);
@@ -97,7 +104,7 @@ function isolatedConfig(options: OpenCodeOptions, snapshot?: unknown) {
       providers: {
         [providerId]: {
           package: packageName,
-          settings: { baseURL: configuredSettings.baseURL, apiKey },
+          settings: { baseURL: configuredSettings.baseURL, apiKey, ...(snapshot && configuredSettings.headers ? { headers: configuredSettings.headers } : {}) },
           models: { [modelId]: model },
         },
       },
@@ -126,6 +133,7 @@ interface ExecutionEnvironment {
   readonly deadline: number;
   readonly signal?: AbortSignal;
   readonly maximumOutputBytes?: number;
+  readonly stdoutFd?: number;
 }
 
 function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?: string, onLine?: (line: string) => Promise<void>): Promise<Buffer> {
@@ -137,7 +145,7 @@ function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?
       cwd: environment.cwd,
       env: environment.env,
       detached: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', environment.stdoutFd ?? 'pipe', 'pipe'],
     });
     const chunks: Buffer[] = [];
     let bytes = 0;
@@ -156,7 +164,7 @@ function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?
       bytes += chunk.length;
       if (bytes > (environment.maximumOutputBytes ?? maximumProcessBytes)) terminate(processFailure());
     };
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       count(chunk);
       if (failure) return;
       chunks.push(chunk);
@@ -168,8 +176,8 @@ function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?
         }
       }
     });
-    child.stderr.on('data', count);
-    child.stdin.on('error', () => terminate(processFailure()));
+    child.stderr?.on('data', count);
+    child.stdin?.on('error', () => terminate(processFailure()));
     child.on('error', () => terminate(processFailure()));
     child.on('close', async code => {
       await receipts;
@@ -185,7 +193,7 @@ function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?
     });
     environment.signal?.addEventListener('abort', abort, { once: true });
     if (environment.signal?.aborted) abort();
-    else child.stdin.end(stdin);
+    else child.stdin?.end(stdin);
   });
 }
 
@@ -235,22 +243,47 @@ async function withNativeServer<T>(environment: ExecutionEnvironment, work: (ser
   }
 }
 
-function verifyConfig(output: Buffer, configPath: string, configDirectory: string) {
+async function readConfigOutput(environment: ExecutionEnvironment, connection: string[], configDirectory: string) {
+  // OpenCode can exit before flushing a large config to a pipe. Keep only a private, unnamed file descriptor.
+  const path = join(dirname(configDirectory), 'config-output');
+  const file = await open(path, 'wx+', 0o600);
   try {
-    const entries: unknown = JSON.parse(output.toString('utf8'));
+    await unlink(path);
+    await runStandalone(['api', ...connection, 'config.get'], { ...environment, stdoutFd: file.fd });
+    const { size } = await file.stat();
+    if (size > (environment.maximumOutputBytes ?? maximumProcessBytes)) throw processFailure();
+    const output = Buffer.alloc(size);
+    const { bytesRead } = await file.read(output, 0, size, 0);
+    if (bytesRead !== size) throw isolatedFailure();
+    return output.toString('utf8').trim();
+  } finally {
+    await file.close();
+  }
+}
+
+async function verifyConfig(environment: ExecutionEnvironment, connection: string[], configPath: string, configDirectory: string) {
+  for (let attempt = 0; ; attempt++) {
+    const output = await readConfigOutput(environment, connection, configDirectory);
+    let entries: unknown;
+    try {
+      entries = JSON.parse(output);
+    } catch {
+      if (attempt < 2 && output.startsWith('[') && !output.endsWith(']')) continue;
+      throw isolatedFailure();
+    }
     if (!Array.isArray(entries) || !entries.length ||
         !entries.some(entry => entry?.type === 'document' && entry?.path === configPath) ||
         !entries.every(entry => (entry?.type === 'document' && entry?.path === configPath) ||
           (entry?.type === 'directory' && entry?.path === configDirectory))) throw isolatedFailure();
-  } catch {
-    throw isolatedFailure();
+    return;
   }
 }
 
 function assistantResult(output: Buffer, tools = false) {
   try {
     const textByMessage = new Map<string, string[]>();
-    let sawStep = false;
+    let currentMessage: string | undefined;
+    let sawFinish = false;
     let completedMessage: string | undefined;
     let completedTextMessage: string | undefined;
     let sessionId: string | undefined;
@@ -263,25 +296,27 @@ function assistantResult(output: Buffer, tools = false) {
       sessionId = event.sessionID;
       const part = record(event.part);
       if (typeof part?.messageID !== 'string' || !part.messageID) throw processFailure();
+      // OpenCode may omit step_start on the final assistant reply following a tool call.
+      if (part.messageID !== currentMessage || event.type === 'step_start') {
+        currentMessage = part.messageID;
+        sawFinish = false;
+        completedMessage = undefined;
+        completedTextMessage = undefined;
+      }
       if (event.type === 'text' && part.type === 'text' && typeof part.text === 'string') {
         const previous = textByMessage.get(part.messageID) ?? [];
         previous.push(part.text);
         textByMessage.set(part.messageID, previous);
         const time = record(part.time);
-        if (typeof time?.end === 'number' && Number.isFinite(time.end)) completedTextMessage = part.messageID;
-      }
-      if (event.type === 'step_start') {
-        sawStep = true;
-        completedMessage = undefined;
-        completedTextMessage = undefined;
+        completedTextMessage = typeof time?.end === 'number' && Number.isFinite(time.end) ? part.messageID : undefined;
       }
       if (event.type === 'step_finish') {
-        sawStep = true;
+        sawFinish = true;
         completedMessage = part.reason === 'stop' ? part.messageID : undefined;
       }
     }
     // OpenCode v2 can emit only the finalized text event on a completed run.
-    if (!sawStep || tools && !completedMessage) completedMessage = completedTextMessage;
+    if (!sawFinish) completedMessage = completedTextMessage;
     const text = completedMessage ? textByMessage.get(completedMessage)?.join('') : undefined;
     if (!text?.trim() || !sessionId) throw processFailure();
     return { text, sessionId };
@@ -290,182 +325,160 @@ function assistantResult(output: Buffer, tools = false) {
   }
 }
 
-export interface OpenCodeWorkspaceInput {
-  timeoutMs?: number;
-  prompt: string;
-  files: Readonly<Record<string, string>>;
-  writable: readonly string[];
-  onTool(event: { kind: 'tool'; tool: string; path?: string; status: 'completed' | 'error' }): Promise<void>;
+function fromRegistry(settings: OpenCodeSettings, current: RuntimeModel): OpenCodeOptions {
+  const { model, baseURL, apiKey, headers, protocol } = current;
+  return { ...settings, model: 'platform/' + model, config: { providers: { platform: {
+    package: '@opencode/ai/providers/' + protocol,
+    settings: { baseURL, apiKey, headers },
+    models: { [model]: { name: model, ...(current.limit && { limit: current.limit }) } },
+  } } } };
 }
 
-function workspacePaths(input: OpenCodeWorkspaceInput) {
-  const paths = [...new Set([...Object.keys(input.files), ...input.writable])];
-  if (!paths.length || paths.some(path => !/^[A-Za-z0-9_. /-]+$/.test(path) ||
-    path.split('/').some(part => part === '.' || part === '..' || !part || part.startsWith('.'))) ||
-    paths.some(path => paths.some(other => other.startsWith(path + '/'))) ||
-    Object.values(input.files).reduce((size, file) => size + Buffer.byteLength(file), 0) > maximumWorkspaceBytes) {
-    throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'The Skill files cannot be staged in the OpenCode workspace.');
-  }
-  return paths;
+interface OpenCodeInstance {
+  readonly context: CallContext;
+  readonly environment: RuntimeEnvironment;
+  readonly controller: AbortController;
+  readonly options: OpenCodeOptions;
+  readonly config: ReturnType<typeof isolatedConfig>;
 }
 
-export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimeProvider & {
-  runWorkspace(context: CallContext, input: OpenCodeWorkspaceInput): Promise<{ text: string; files: Record<string, string> }>;
-} {
-  const config = isolatedConfig(options);
-  const modelBinding = 'opencode-config:' + createHash('sha256').update(JSON.stringify({model:options.model,providers:config.providers})).digest('hex');
-  const maximumTimeoutMs = options.maximumTimeoutMs ?? 300_000;
-  async function execute(context: CallContext, input: AgentRuntimeInput, workspace?: OpenCodeWorkspaceInput, bridge = options.toolBridge) {
-    const timeout = input.timeoutMs ?? defaultTimeoutMs;
-    if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
-        !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > (input.systemAgent ? 512 * 1024 : maximumPromptBytes) ||
-        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > (bridge ? 30 * 60_000 : maximumTimeoutMs)) {
-      throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
+async function executeCli(instance: OpenCodeInstance, context: CallContext, input: AgentRuntimeInput,
+  workspace?: RuntimeWorkspace, bridge?: NativeToolBridge) {
+  const { config, options, environment: { root, cwd, deadline } } = instance;
+  const model = input.model ?? options.model;
+  const baseConfig = model === options.model && !input.system && !bridge ? config
+    : isolatedConfig({ ...options, model, toolBridge: bridge, systemPrompt: input.system }, config);
+  const paths = workspace?.paths ?? [];
+  const permissions = workspace ? [
+    ...denyAll,
+    ...paths.map(resource => ({ action: 'read', resource, effect: 'allow' })),
+    ...workspace.writable.map(resource => ({ action: 'edit', resource, effect: 'allow' })),
+  ] : denyAll;
+  const executionConfig = workspace ? { ...baseConfig, permissions, agents: { build: { permissions } } } : baseConfig;
+  const configDirectory = join(root, 'config');
+  const temporary = join(root, 'tmp');
+  const configPath = join(configDirectory, 'opencode.json');
+  await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
+  const environment: ExecutionEnvironment = {
+    binary: options.binary, cwd, deadline, signal: context.signal,
+    ...(bridge && {maximumOutputBytes:8 * 1024 * 1024}),
+    env: {
+      PATH: '/usr/bin:/bin',
+      HOME: root,
+      USERPROFILE: root,
+      PWD: cwd,
+      TMPDIR: temporary,
+      XDG_CONFIG_HOME: configDirectory,
+      XDG_DATA_HOME: join(root, 'data'),
+      XDG_STATE_HOME: join(root, 'state'),
+      XDG_CACHE_HOME: join(root, 'cache'),
+      OPENCODE_TEST_HOME: root,
+      OPENCODE_CONFIG: configPath,
+      OPENCODE_CONFIG_DIR: configDirectory,
+      OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
+      OPENCODE_CONFIG_PROJECT_DISABLE: 'true',
+      OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
+      OPENCODE_DISABLE_CLAUDE_CODE: 'true',
+      OPENCODE_DISABLE_MODELS_FETCH: 'true',
+      OPENCODE_DISABLE_AUTOUPDATE: 'true',
+    },
+  };
+  if (!bridge) await verifyConfig(environment, ['--standalone'], configPath, configDirectory);
+  let receiptCount = 0;
+  const onTool = (workspace || bridge) && (async (line: string) => {
+    if (!line.trim() || receiptCount >= 80) return;
+    const event = record(JSON.parse(line));
+    if (bridge && event?.type === 'step_finish') {
+      const part = record(event.part), tokens = record(part?.tokens);
+      const inputTokens = typeof tokens?.input === 'number' ? tokens.input : 0;
+      const outputTokens = typeof tokens?.output === 'number' ? tokens.output : 0;
+      const reasoningTokens = typeof tokens?.reasoning === 'number' ? tokens.reasoning : 0;
+      const reason = typeof part?.reason === 'string' ? part.reason : 'unknown';
+      options.logger?.log(reason === 'length' ? 'warn' : 'info','Agent model step completed',
+        {requestId:context.requestId,module:'agent-runtime',instanceId:options.instanceId??'opencode',...(reason==='length'&&{code:'MODEL_COMPLETION_TRUNCATED'})},
+        {operation:'agent.model.complete',inputTokens,outputTokens,reasoningTokens,status:reason});
+      await input.onEvent?.({kind:'tool',name:`model · input ${inputTokens} · output ${outputTokens} · reasoning ${reasoningTokens} · finish ${reason}`,status:'completed'});
+      return;
     }
-    if (context.signal?.aborted) throw cancelled();
-    const model = input.model ?? options.model;
-    const baseConfig = model === options.model && !input.system && !bridge ? config
-      : isolatedConfig({ ...options, model, toolBridge:bridge, systemPrompt:input.system }, bridge ? config : undefined);
-    const paths = workspace ? workspacePaths(workspace) : [];
-    const permissions = workspace ? [
-      ...denyAll,
-      ...paths.map(resource => ({ action: 'read', resource, effect: 'allow' })),
-      ...workspace.writable.map(resource => ({ action: 'edit', resource, effect: 'allow' })),
-    ] : denyAll;
-    const executionConfig = workspace ? { ...baseConfig, permissions, agents: { build: { permissions } } } : baseConfig;
-    const deadline = Date.now() + timeout;
-    const temp = await mkdtemp(join(tmpdir(), 'insight-opencode-'));
-    try {
-      const root = await realpath(temp);
-      const cwd = join(root, 'work');
-      const configDirectory = join(root, 'config');
-      const temporary = join(root, 'tmp');
-      const configPath = join(configDirectory, 'opencode.json');
-      await Promise.all([cwd, configDirectory, temporary].map(directory => mkdir(directory, { mode: 0o700 })));
-      if (workspace) {
-        for (const [path, content] of Object.entries(workspace.files)) {
-          const target = join(cwd, path);
-          await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-          await writeFile(target, content, { mode: 0o600 });
-        }
-      }
-      await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
-      const environment: ExecutionEnvironment = {
-        binary: options.binary, cwd, deadline, signal: context.signal,
-        ...(bridge && {maximumOutputBytes:8 * 1024 * 1024}),
-        env: {
-          PATH: '/usr/bin:/bin',
-          HOME: root,
-          USERPROFILE: root,
-          PWD: cwd,
-          TMPDIR: temporary,
-          XDG_CONFIG_HOME: configDirectory,
-          XDG_DATA_HOME: join(root, 'data'),
-          XDG_STATE_HOME: join(root, 'state'),
-          XDG_CACHE_HOME: join(root, 'cache'),
-          OPENCODE_TEST_HOME: root,
-          OPENCODE_CONFIG: configPath,
-          OPENCODE_CONFIG_DIR: configDirectory,
-          OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
-          OPENCODE_CONFIG_PROJECT_DISABLE: 'true',
-          OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
-          OPENCODE_DISABLE_CLAUDE_CODE: 'true',
-          OPENCODE_DISABLE_MODELS_FETCH: 'true',
-          OPENCODE_DISABLE_AUTOUPDATE: 'true',
-        },
-      };
-      if (!bridge) verifyConfig(await runStandalone(['api', '--standalone', 'config.get'], environment), configPath, configDirectory);
-      let receiptCount = 0;
-      const onTool = (workspace || bridge) && (async (line: string) => {
-        if (!line.trim() || receiptCount >= 80) return;
-        const event = record(JSON.parse(line));
-        if (bridge && event?.type === 'step_finish') {
-          const part = record(event.part), tokens = record(part?.tokens);
-          const inputTokens = typeof tokens?.input === 'number' ? tokens.input : 0;
-          const outputTokens = typeof tokens?.output === 'number' ? tokens.output : 0;
-          const reasoningTokens = typeof tokens?.reasoning === 'number' ? tokens.reasoning : 0;
-          const reason = typeof part?.reason === 'string' ? part.reason : 'unknown';
-          options.logger?.log(reason === 'length' ? 'warn' : 'info','Agent model step completed',
-            {requestId:context.requestId,module:'agent-runtime',instanceId:options.instanceId??'opencode',...(reason==='length'&&{code:'MODEL_COMPLETION_TRUNCATED'})},
-            {operation:'agent.model.complete',inputTokens,outputTokens,reasoningTokens,status:reason});
-          await input.onEvent?.({kind:'tool',name:`model · input ${inputTokens} · output ${outputTokens} · reasoning ${reasoningTokens} · finish ${reason}`,status:'completed'});
-          return;
-        }
-        if (!workspace || event?.type !== 'tool_use' && event?.type !== 'tool') return;
-        const part = record(event.part);
-        const state = record(part?.state);
-        if ((state?.status !== 'completed' && state?.status !== 'error') ||
-            typeof part?.tool !== 'string' || !/^[A-Za-z0-9_.-]{1,80}$/.test(part.tool)) return;
-        const toolInput = record(state.input);
-        const target = toolInput?.filePath ?? toolInput?.path;
-        const path = typeof target === 'string' ? relative(cwd, resolve(cwd, target)) : undefined;
-        receiptCount++;
-        await workspace.onTool({ kind: 'tool', tool: part.tool, path: path && paths.includes(path) ? path : undefined, status: state.status });
-      });
-      const run = (connection: string[]) => runStandalone([
-        'run', ...connection, '--format', 'json', '--model', model, '--agent', 'build',
-        '--title', workspace ? 'Skill optimization' : bridge ? 'Platform agent task' : 'Evaluation case',
-      ], environment, input.prompt, onTool);
-      const output = bridge ? await withNativeServer(environment, async server => {
-        const connection = ['--server', server];
-        verifyConfig(await runStandalone(['api', ...connection, 'config.get'], environment), configPath, configDirectory);
-        while (true) {
-          const catalog = JSON.parse((await runStandalone(['api', ...connection, 'mcp.list'], environment)).toString('utf8'));
-          const entry = catalog.data?.find((item: { name: string }) => item.name === 'platform');
-          if (entry?.status?.status === 'connected') break;
-          if (entry?.status?.status === 'failed' || entry?.status?.status === 'disabled' || entry?.status?.status === 'needs_auth')
-            throw runtimeError('AGENT_RUNTIME_TOOLS_UNAVAILABLE', 'unavailable', '平台工具尚未就绪。', true);
-          await delay(20, undefined, { signal: environment.signal });
-        }
-        await runStandalone(['api', ...connection, 'experimental.mcp.connect', '--param', 'server=platform'], environment);
-        // The native registry coalesces MCP discovery notifications for 100 ms.
-        // A connection acknowledgement alone does not mean its tools were materialized.
-        await delay(Math.min(150, Math.max(0, environment.deadline - Date.now())), undefined, { signal: environment.signal });
-        await runStandalone(['api', ...connection, 'agent.get', '--param', 'agentID=build'], environment);
-        options.logger?.log('info', 'Agent tools initialized', { requestId: context.requestId, module: 'agent-runtime', instanceId: options.instanceId ?? 'opencode' },
-          { operation: 'agent.tools.ready', toolCount: bridge.tools.length });
-        return run(connection);
-      }) : await run(['--standalone']);
-      const result = assistantResult(output, !!workspace || !!bridge);
-      const files: Record<string, string> = Object.create(null);
-      if (workspace) {
-        let bytes = 0;
-        for (const path of paths) {
-          const target = join(cwd, path);
-          const info = await lstat(target).catch(error => {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-            return undefined;
-          });
-          if (!info) continue;
-          bytes += info.size;
-          if (!info.isFile() || bytes > maximumWorkspaceBytes || await realpath(target) !== target) throw processFailure();
-          files[path] = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(target));
-        }
-      }
-      return { ...result, files };
-    } finally {
-      await rm(temp, { recursive: true, force: true });
+    if (!workspace || event?.type !== 'tool_use' && event?.type !== 'tool') return;
+    const part = record(event.part);
+    const state = record(part?.state);
+    if ((state?.status !== 'completed' && state?.status !== 'error') ||
+        typeof part?.tool !== 'string' || !/^[A-Za-z0-9_.-]{1,80}$/.test(part.tool)) return;
+    const toolInput = record(state.input);
+    const target = toolInput?.filePath ?? toolInput?.path;
+    const path = typeof target === 'string' ? relative(cwd, resolve(cwd, target)) : undefined;
+    receiptCount++;
+    await workspace.onTool({ kind: 'tool', tool: part.tool, path: path && paths.includes(path) ? path : undefined, status: state.status });
+  });
+  const run = (connection: string[]) => runStandalone([
+    'run', ...connection, '--format', 'json', '--model', model, '--agent', 'build',
+    '--title', workspace ? 'Skill optimization' : bridge ? 'Platform agent task' : 'Evaluation case',
+  ], environment, input.prompt, onTool);
+  const output = bridge ? await withNativeServer(environment, async server => {
+    const connection = ['--server', server];
+    await verifyConfig(environment, connection, configPath, configDirectory);
+    while (true) {
+      const catalog = JSON.parse((await runStandalone(['api', ...connection, 'mcp.list'], environment)).toString('utf8'));
+      const entry = catalog.data?.find((item: { name: string }) => item.name === 'platform');
+      if (entry?.status?.status === 'connected') break;
+      if (entry?.status?.status === 'failed' || entry?.status?.status === 'disabled' || entry?.status?.status === 'needs_auth')
+        throw runtimeError('AGENT_RUNTIME_TOOLS_UNAVAILABLE', 'unavailable', '平台工具尚未就绪。', true);
+      await delay(20, undefined, { signal: environment.signal });
     }
-  }
+    await runStandalone(['api', ...connection, 'experimental.mcp.connect', '--param', 'server=platform'], environment);
+    // The native registry coalesces MCP discovery notifications for 100 ms.
+    // A connection acknowledgement alone does not mean its tools were materialized.
+    await delay(Math.min(150, Math.max(0, environment.deadline - Date.now())), undefined, { signal: environment.signal });
+    await runStandalone(['api', ...connection, 'agent.get', '--param', 'agentID=build'], environment);
+    options.logger?.log('info', 'Agent tools initialized', { requestId: context.requestId, module: 'agent-runtime', instanceId: options.instanceId ?? 'opencode' },
+      { operation: 'agent.tools.ready', toolCount: bridge.tools.length });
+    return run(connection);
+  }) : await run(['--standalone']);
+  return assistantResult(output, !!workspace || !!bridge);
+}
+
+export function createOpenCodeProvider(settings: OpenCodeSettings | OpenCodeOptions): RuntimeProvider<OpenCodeInstance> {
+  const fixed = 'model' in settings ? { options: settings, config: isolatedConfig(settings) } : undefined;
+  const modelBinding = fixed && 'opencode-config:' + createHash('sha256')
+    .update(JSON.stringify({ model: fixed.options.model, providers: fixed.config.providers })).digest('hex');
   return {
-    key: 'opencode',
-    version: '1.0.0',
-    toolProtocol:'native',
-    modelBinding,
-    maximumTimeoutMs,
-    async run(context, input) {
-      if (input.model?.startsWith('opencode-config:')) {
-        if(input.model !== modelBinding)throw runtimeError('AGENT_RUNTIME_MODEL_CHANGED','conflict','The configured OpenCode model changed. Submit a new task.');
-        input = {...input,model:options.model};
+    key: 'opencode', version: '1.0.0', modelBinding,
+    capabilities: {
+      workspace: true, toolProtocol: 'native', maximumTimeoutMs: settings.maximumTimeoutMs ?? 300_000,
+      maximumToolTimeoutMs: maximumToolSessionMs,
+    },
+    async initialize(context, environment) {
+      const options = fixed?.options ?? (environment.model && fromRegistry(settings, environment.model));
+      if (!options || (fixed && environment.model)) throw configurationError();
+      const config = fixed?.config ?? isolatedConfig(options, options.config);
+      const controller = new AbortController();
+      await Promise.all(['config', 'tmp'].map(dir => mkdir(join(environment.root, dir), { mode: 0o700 })));
+      return { context: { ...context, signal: controller.signal }, environment, controller, config, options };
+    },
+    async execute(instance, input, workspace) {
+      const { context, options } = instance;
+      if (input.inputs?.length || Buffer.byteLength(input.prompt) > (input.systemAgent ? 512 * 1024 : maximumPromptBytes)) {
+        throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
       }
-      if(input.tools?.length)return runNativeToolSession(context,input,{
-        execute:(scope,request,bridge)=>execute(scope,request,undefined,bridge),logger:options.logger,instanceId:options.instanceId,
+      if (input.model?.startsWith('opencode-config:')) {
+        if (input.model !== modelBinding) throw runtimeError('AGENT_RUNTIME_MODEL_CHANGED', 'conflict',
+          'The configured OpenCode model changed. Submit a new task.');
+        input = { ...input, model: options.model };
+      }
+      if (input.tools?.length) return runNativeToolSession(context, input, {
+        execute: (scope, request, bridge) => executeCli(instance, scope, request, undefined, bridge),
+        logger: options.logger, instanceId: options.instanceId,
       });
-      const { text, sessionId } = await execute(context, input);
+      const { text, sessionId } = await executeCli(instance, context, input, workspace);
       return { text, sessionId, artifacts: [] };
     },
-    runWorkspace(context, workspace) {
-      return execute(context, { agentKey: 'opencode', prompt: workspace.prompt, timeoutMs: workspace.timeoutMs }, workspace);
+    cancel(instance) {
+      instance.controller.abort();
+    },
+    async dispose(instance) {
+      instance.controller.abort();
+      await rm(join(instance.environment.root, 'config'), { recursive: true, force: true });
     },
   };
 }

@@ -1,5 +1,5 @@
-import type { CallContext, WorkspaceContext } from '../common/context/call-context';
-import type { ApiError } from '../common/errors/safe-error';
+import type { CallContext, WorkspaceContext } from '../../common/context/call-context';
+import type { ApiError } from '../../common/errors/safe-error';
 
 export type RuntimePrompt =
   | { event: 'permission'; data: { requestId: string; title: string; pattern?: string[] } }

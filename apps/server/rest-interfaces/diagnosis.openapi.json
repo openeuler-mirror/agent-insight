@@ -666,6 +666,173 @@
         "description": "所有来源使用同一运行结果协议，包含来源关联、版本化上下文、阶段事件、制品引用和最终报告。"
       }
     },
+    "/v1/projects/{projectId}/diagnosis/runs/{diagnosisId}/resume": {
+      "post": {
+        "summary": "从已发布的异常分析继续根因诊断",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "diagnosisId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "已创建续接任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "平台统一错误；按 code/error_id/request_id 定位日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "DiagnosisService_resumeRun",
+        "description": "在当前账号和项目范围内读取失败或已取消任务的已发布异常分析，使用原冻结证据创建新的根因诊断任务。"
+      }
+    },
     "/v1/projects/{projectId}/diagnosis/runs/{diagnosisId}/stop": {
       "post": {
         "summary": "停止排队或运行中的诊断任务",
@@ -1264,6 +1431,8 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "canResumeRootCause": { "type": "boolean" },
+          "resumedFromRunId": { "type": "string" },
           "id": {
             "type": "string",
             "minLength": 1

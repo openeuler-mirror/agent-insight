@@ -3,10 +3,10 @@ import { ApplicationError } from '../../common/errors/runtime';
 import { registerTransactions } from '../../storage/runtime/operation-host';
 import { defineStatement as statement } from '../../storage/runtime/statements';
 import type { TransactionRunner } from '../../storage/interfaces/transactional/session';
-import type { RuntimeInteractionScope, InteractionReply, DialogScope } from '../interactive-service';
+import type { RuntimeInteractionScope, InteractionReply, DialogScope } from '../interfaces/interactive-service';
 import type { WorkspaceContext } from '../../common/context/call-context';
+import type { DialogRecords, ProviderDialog } from '../interfaces/internal/interactive-provider';
 
-export type ProviderDialog = { provider: string; session: string; request: string; kind: InteractionReply['kind'] };
 type Stored = {
   state: 'pending' | 'sending' | 'answered' | 'closed'; kind: ProviderDialog['kind']; expired: boolean; reply_key: string | null;
   reply_digest: string | null; provider: string; provider_session: string; provider_request: string;
@@ -40,7 +40,7 @@ const close = statement<'write', Omit<DialogScope, 'requestId'> & { session: str
 const error = (code: string, category: 'not-found' | 'conflict', safeMessage: string) =>
   new ApplicationError({ code, category, safeMessage, retryable: false });
 
-export function createPostgresDialogRecords(runner: TransactionRunner<WorkspaceContext>) {
+export function createPostgresDialogRecords(runner: TransactionRunner<WorkspaceContext>): DialogRecords {
   const operations = registerTransactions(runner, 'workspace', 'foundation.agent-dialog');
   const runCreate = operations.transaction('create', async (db, _context, input: DialogScope & ProviderDialog & { ttl: number; }) => {
     await db.execute(prune, input.context);
@@ -84,4 +84,3 @@ export function createPostgresDialogRecords(runner: TransactionRunner<WorkspaceC
     },
   };
 }
-export type DialogRecords = ReturnType<typeof createPostgresDialogRecords>;

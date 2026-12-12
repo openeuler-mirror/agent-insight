@@ -13,11 +13,11 @@ import type {
 import { experimentAgentName, experimentHarness, type ExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import type { ClaimedExperiment } from '../interfaces/internal/experiment-records';
 import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExperimentId, maxExperimentCases, parseExperimentDraft } from '../validation/experiment-input';
-import { sameExperimentEvaluator, trackOrdinaryCase, type CaseProgressUpdate } from './experiment-case-progress';
+import { isEvaluatorExecutionFailure, sameExperimentEvaluator, trackOrdinaryCase } from './experiment-case-progress';
 import { readExperimentCaseContext, readExperimentCaseInputs } from './experiment-case-context';
 import { findModelComparison } from './experiment-model-comparison';
 import { validateExperimentWatchEvaluators } from './experiment-watch';
-import type { ExperimentTrajectoryReader, ExperimentServiceDependencies } from '../interfaces/internal/experiments';
+import type { CaseProgressUpdate, ExperimentTrajectoryReader, ExperimentServiceDependencies } from '../interfaces/internal/experiments';
 import type { CustomExperimentEvaluators } from '../interfaces/internal/trajectory-custom-evaluators';
 import { conversationTurns } from '../validation/dataset-jsonl';
 import { pinnedCustomEvaluator } from './experiment-custom-evaluators';
@@ -124,20 +124,20 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
   execution?: { concurrency?: number; agentTimeoutSeconds?: number }, update?: CaseProgressUpdate,
   saved?: Pick<OrdinaryCaseExecution, 'actualOutput' | 'traceId' | 'partialResults'>): Promise<CaseResult[]> {
   context.signal?.throwIfAborted();
+  const scoringContext = evidenceOwner ? { ...context, principalId: evidenceOwner } : context;
   let output: EvaluationValue | undefined = saved?.actualOutput ?? item.output;
   let traceId = saved?.traceId ?? item.traceId;
   if (runtime && saved?.actualOutput === undefined) {
     const turns = item.conversation === undefined ? [] : conversationTurns(item.conversation, () => { throw invalidExperimentPlan(); });
     const conversation = turns.length > 1 ? { version: 1 as const, turns: turns.map(({ id, input }) => ({ id, input })) } : undefined;
     if (conversation && !deviceSelection) throw experimentError('MULTI_TURN_UNSUPPORTED', 'invalid-input', '所选执行目标未声明支持多轮会话。');
-    const executed = await runtime.executeCase(context, { runId, caseId: item.id, prompt: item.input, ...(conversation && { conversation }), timeoutMs: (execution?.agentTimeoutSeconds ?? legacyExecutionTimeoutSeconds) * 1000,
+    const executed = await runtime.executeCase(runtime.usesOwnerModel ? scoringContext : context, { runId, caseId: item.id, prompt: item.input, ...(conversation && { conversation }), timeoutMs: (execution?.agentTimeoutSeconds ?? legacyExecutionTimeoutSeconds) * 1000,
       ...(update && { waitingForTrace: () => update({ phase: 'trace' }) }),
       ...((execution?.concurrency ?? 1) > 1 && { parallelCases: true }), deviceSelection });
     output = executed.text;
     traceId = executed.traceId;
     await update?.({ phase: 'evaluation', traceId, actualOutput: executed.text });
   }
-  const scoringContext = evidenceOwner ? { ...context, principalId: evidenceOwner } : context;
   const results: CaseResult[] = [...(saved?.partialResults ?? [])];
   const pending = scorers.filter(evaluator => !results.some(result => sameExperimentEvaluator(result.evaluator, evaluator)));
   const needsTrajectory = pending.some(evaluator => evaluator.readsOptionalTrajectory || evaluator.required.includes('trajectory'));
@@ -165,7 +165,7 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
     frozen?.reader ?? noTrajectory, configured, policy?.evaluatorDefaults);
     const result = { ...evaluated, traceId };
     results.push(result);
-    await update?.({ evaluator, state: result.status === 'unscored' && result.failureCode ? 'failed' : result.status, result });
+    await update?.({ evaluator, state: isEvaluatorExecutionFailure(result) ? 'failed' : result.status, result });
   }
   if (runtime && typeof output === 'string' && results.length) {
     // Store the execution output once per case in the same checkpoint as its scores.
@@ -388,7 +388,7 @@ export function createExperimentService({
             : evaluateExperimentCase(context, jobId, item, scorers, provider, selection, evidence.readTrajectory, ownerId, plan, execution, update, saved),
           saved);
         context.signal?.throwIfAborted();
-        if (results.some(row => row.status === 'unscored' && row.failureCode)) hasFailedEvaluator = true;
+        if (results.some(isEvaluatorExecutionFailure)) hasFailedEvaluator = true;
         return records.checkpointCase(context, jobId, leaseToken, item.id, results);
       }));
       context.signal?.throwIfAborted();
