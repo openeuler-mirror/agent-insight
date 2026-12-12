@@ -265,6 +265,8 @@ OpenCode 采集器把同一会话的多轮对话上报到同一条 Trace。收�
 
 LangChain 或 LangGraph 项目复制接入卡中的环境变量及 Python 导出器配置。将 `config` 传给应用的 `invoke` 或 `ainvoke`。LangGraph 应用可将 `AGENT_INSIGHT_LANGCHAIN_FRAMEWORK` 设为 `langgraph`，使 Trace 按该框架归类。原 Langfuse 兼容入口在迁移验收期间仍可使用。LlamaIndex 项目在应用使用的 Python 环境中安装采集器，然后在入口调用页面给出的一行注册代码。AutoGen 项目可以查看 SDK 安装包状态，并展开「配置与代码接入」复制按项目生成的 Trace 上报地址和应用代码。
 
+采集器构建脚本通过 `deploy/collectors/register-collector.mjs` 登记安装包。用 `unix` 指定 Linux 和 macOS 共用的脚本，单平台限制单独声明，例如 AcTrail 只登记 `linux`，WorkBuddy 只登记 `windows`。常驻客户端仍按系统选择启动方式。
+
 自定义发布目录时运行 `node deploy/collectors/build-client-install.mjs <产物目录>`，再将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。产物包括一键安装入口所需的启动程序、常驻客户端和采集器。已有采集器可从客户端安装页重新生成命令，更新上报地址和个人 Key。
 
 CodeAgent 在 Linux 和 macOS 上通过 shell 包装器启用原生 OTLP Logs。安装后重开 Bash 或 Zsh，继续用 `codeagent`。Hermes 在 Linux 和 macOS 上安装原有观测插件。若脚本提示需要手动启用，执行 `hermes plugins enable agent_insight_hermes --no-allow-tool-override`，然后重启 Hermes。
@@ -281,9 +283,9 @@ Windows 的 WorkBuddy 安装调用计划任务持续读取 Windows 会话 Trace�
 
 WorkBuddy 5.11.7 macOS 版完成任务后，会将原生 Trace 写入 `~/.workbuddy-ai/traces/<PID>/trace_*.jsonl`。在仓库根目录运行 `node --import tsx apps/client/cli/export-workbuddy-trace.ts --trace-file "<已结束的 JSONL 文件路径>"`，并通过 `AGENT_INSIGHT_PLATFORM_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 指定接收平台。平台使用自定义项目时，设置与部署一致的 `PROJECT_ID`。已知 WorkBuddy 会话 ID 时可加 `--session-id`。需要上报可用的会话正文和工具输入输出时加 `--include-content`。命令每次只处理指定文件。上报后可在链路追踪页按 WorkBuddy 筛选。
 
-xiaoO 0.1.0 在 Linux 上通过 Hook 采集。先从安装页下载 `xiaoo-collector.py`，放到固定目录。用 Python 3.9 或更高版本运行 `python3 /绝对路径/xiaoo-collector.py manifest > /绝对路径/xiaoo-hooks.json`。将生成的 JSON 绝对路径添加到 xiaoO 配置的 `[hooker].plugins` 列表。启动 xiaoO 前，从安装页复制 `AGENT_INSIGHT_OTLP_TRACES_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 并设置到进程环境。可用 `AGENT_INSIGHT_XIAOO_MODEL` 填写模型显示名。采集器在会话结束后发送 Trace，包含工具输入输出、模型用量和子 Agent 关系。网络失败时保留待发批次，后续会话状态事件触发补发。采集前请确认允许上报任务和工具内容。
+xiaoO 在 Linux 和 macOS 上通过 Hook 采集。先从安装页下载 `xiaoo-collector.py`，放到固定目录。用 Python 3.9 或更高版本运行 `python3 /绝对路径/xiaoo-collector.py manifest > /绝对路径/xiaoo-hooks.json`。将生成的 JSON 绝对路径添加到 xiaoO 配置的 `[hooker].plugins` 列表。启动 xiaoO 前，从安装页复制 `AGENT_INSIGHT_OTLP_TRACES_URL` 和 `AGENT_INSIGHT_CAPTURE_TOKEN` 并设置到进程环境。可用 `AGENT_INSIGHT_XIAOO_MODEL` 填写模型显示名。采集器在会话结束后发送 Trace，包含工具输入输出、模型用量和子 Agent 关系。网络失败时保留待发批次，后续会话状态事件触发补发。采集前请确认允许上报任务和工具内容。
 
-xiaoO 的 Linux 一键安装需要 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key。重装时会替换配置中识别到的旧 Agent Insight 采集器注册，并保留原安装文件和其他插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
+xiaoO 在 Linux 和 macOS 上共用一键安装脚本，需要 PATH 中有 Python 3.11 或更高版本。脚本会注册 Hook、保存上报地址和个人 Key。重装时会替换配置中识别到的旧 Agent Insight 采集器注册，并保留原安装文件和其他插件。上报地址支持 HTTP 和 HTTPS。重启 xiaoO 后开始采集。发布脚本同时提供手动安装所需的 `xiaoo-collector.py`。
 
 Qoder CN CLI 的一键安装在 Linux、macOS 和 Windows 合并现有 Hook 配置。Qoder Desktop 和 JetBrains 使用各自的插件包。
 

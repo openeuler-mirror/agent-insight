@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -53,13 +54,7 @@ const launch = [
   '',
 ].join('\n');
 publish(join(output, filename), launch);
-for (const platform of ['linux', 'macos']) {
-  const entry = { platform, variant: 'standard', frameworks: ['pi-agent'], path: filename };
-  const index = manifest.installers.findIndex(row => row?.platform === platform && row.variant === 'standard' &&
-    row.frameworks?.length === 1 && row.frameworks[0] === 'pi-agent');
-  if (index < 0) manifest.installers.push(entry);
-  else manifest.installers[index] = entry;
-}
+registerCollector(manifest, 'pi-agent', { unix: filename });
 
 const archive = 'pi-agent-bundle.zip';
 const temporary = join(output, 'pi-agent-bundle.' + process.pid + '.zip');

@@ -221,6 +221,7 @@ export function ClientInstall({ projectId }: { projectId: string }) {
           label={t('platform.clientInstall.copyInstallCommand')}
           hint={t(isDify ? 'platform.clientInstall.difyCommandHint' : isMcts ? 'platform.clientInstall.mctsCommandHint'
             : deviceInstallKey ? 'platform.clientInstall.residentCommandHint' : 'platform.clientInstall.linuxCommandHint')}>
+          {commands.linux && selected.includes('xiaoo') && <p style={langfuseNote}>{t('platform.clientInstall.xiaooRequirement')}</p>}
           {selected.includes('qoder') && commands.linux && <p style={langfuseNote}>{t('platform.clientInstall.qoderCliHint')}</p>}
         </CommandCard>}
         {commands.showWindows && <CommandCard value={commands.windows} unavailable={commands.windowsAvailable ? pending : windowsUnavailable}

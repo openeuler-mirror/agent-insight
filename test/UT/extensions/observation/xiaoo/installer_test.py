@@ -45,7 +45,8 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(build(out), manifest)
             self.assertIn(existing_asset, manifest["assets"])
             self.assertIn({"key": "xiaoo-collector", "path": "xiaoo-collector.py"}, manifest["assets"])
-            installer, = manifest["installers"]
+            installer, mac = manifest["installers"]
+            self.assertEqual(mac, dict(installer, platform="macos"))
             self.assertEqual({key: installer[key] for key in ("variant", "platform", "frameworks")},
                              {"variant": "standard", "platform": "linux", "frameworks": ["xiaoo"]})
 
@@ -155,7 +156,7 @@ class InstallerTest(unittest.TestCase):
         with TemporaryDirectory() as scratch:
             root = Path(scratch)
             out = root / "release"
-            descriptor, = build(out)["installers"]
+            descriptor = build(out)["installers"][1]
             xdg = root / "config"
             config = xdg / "xiaoo" / "config.toml"
             config.parent.mkdir(parents=True)

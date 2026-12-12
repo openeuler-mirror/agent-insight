@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDesktopVsix } from '../../extensions/observation/agent-runtimes/qoder/desktop/build-vsix.mjs';
@@ -77,11 +78,5 @@ if (process.env.JETBRAINS_HOME) {
   if (index < 0) manifest.assets.push(jetbrains);
   else manifest.assets[index] = jetbrains;
 }
-for (const platform of ['linux', 'macos', 'windows']) {
-  const entry = { variant: 'standard', platform, frameworks: ['qoder'], path: platform === 'windows' ? windowsInstaller : unixInstaller };
-  const index = manifest.installers.findIndex(item => item?.variant === entry.variant && item.platform === platform &&
-    Array.isArray(item.frameworks) && item.frameworks.length === 1 && item.frameworks[0] === 'qoder');
-  if (index < 0) manifest.installers.push(entry);
-  else manifest.installers[index] = entry;
-}
+registerCollector(manifest, 'qoder', { unix: unixInstaller, windows: windowsInstaller });
 publish(manifestPath, JSON.stringify(manifest, null, 2) + '\n');

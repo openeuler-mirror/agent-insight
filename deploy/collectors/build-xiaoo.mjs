@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,21 +33,23 @@ const boundary = 'AGENT_INSIGHT_XIAOO_INSTALLER';
 const artifact = [
   '#!/usr/bin/env bash',
   'set -eu',
-  "exec python3 -I - <<'" + boundary + "'",
+  'for python in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do',
+  '  if "$python" -I -c "import tomllib" 2>/dev/null; then break; fi',
+  '  python=""',
+  'done',
+  '[ -n "$python" ] || { echo "The xiaoO installer requires Python 3.11 or newer on PATH." >&2; exit 1; }',
+  "exec \"$python\" -I - <<'" + boundary + "'",
   installer,
   "setup('" + collector.toString('base64') + "')",
   boundary,
   '',
 ].join('\n');
 const asset = { key: 'xiaoo-collector', path: 'xiaoo-collector.py' };
-const entry = { variant: 'standard', platform: 'linux', frameworks: ['xiaoo'], path: 'xiaoo-install-linux.sh' };
+const filename = 'xiaoo-install.sh';
 replace(asset.path, collector);
-replace(entry.path, artifact, 0o755);
+replace(filename, artifact, 0o755);
 const assetIndex = manifest.assets.findIndex(row => row?.key === asset.key && row.file === undefined);
 if (assetIndex < 0) manifest.assets.push(asset);
 else manifest.assets[assetIndex] = asset;
-const installerIndex = manifest.installers.findIndex(row => row?.variant === entry.variant && row.platform === entry.platform &&
-  Array.isArray(row.frameworks) && row.frameworks.length === 1 && row.frameworks[0] === 'xiaoo');
-if (installerIndex < 0) manifest.installers.push(entry);
-else manifest.installers[installerIndex] = entry;
+registerCollector(manifest, 'xiaoo', { unix: filename });
 replace('manifest.json', JSON.stringify(manifest, null, 2) + '\n');

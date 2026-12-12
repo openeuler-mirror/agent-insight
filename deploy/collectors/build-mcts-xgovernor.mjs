@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -84,11 +85,5 @@ try {
 }
 AGENT_INSIGHT_MCTS_INSTALL
 `);
-for (const platform of ['linux', 'macos']) {
-  const entry = { variant: 'standard', platform, frameworks: ['mcts-xgovernor'], path: installerName };
-  const index = manifest.installers.findIndex(item => item?.variant === entry.variant && item.platform === platform &&
-    item.frameworks?.length === 1 && item.frameworks[0] === 'mcts-xgovernor');
-  if (index < 0) manifest.installers.push(entry);
-  else manifest.installers[index] = entry;
-}
+registerCollector(manifest, 'mcts-xgovernor', { unix: installerName });
 publish(manifestPath, JSON.stringify(manifest, null, 2) + '\n');

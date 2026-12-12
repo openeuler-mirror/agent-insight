@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -32,14 +33,7 @@ publish(join(output, 'jiuwenswarm-setup.sh'), "#!/usr/bin/env bash\nset -eu\nnod
   + setup + 'AGENT_INSIGHT_JIUWEN\n');
 publish(join(output, 'jiuwenswarm-setup.ps1'), "$ErrorActionPreference = 'Stop'\n@'\n" + setup +
   "'@ | node --input-type=module -\nexit $LASTEXITCODE\n");
-for (const platform of ['linux', 'macos', 'windows']) {
-  const path = platform === 'windows' ? 'jiuwenswarm-setup.ps1' : 'jiuwenswarm-setup.sh';
-  const row = { platform, variant: 'standard', frameworks: ['jiuwen'], path };
-  const index = manifest.installers.findIndex(item => item?.platform === platform && item.variant === 'standard' &&
-    item.frameworks?.length === 1 && item.frameworks[0] === 'jiuwen');
-  if (index === -1) manifest.installers.push(row);
-  else manifest.installers[index] = row;
-}
+registerCollector(manifest, 'jiuwen', { unix: 'jiuwenswarm-setup.sh', windows: 'jiuwenswarm-setup.ps1' });
 publish(join(output, 'extension.py'), extension);
 const key = 'jiuwen-extension';
 const entry = { key, path: 'extension.py' };
