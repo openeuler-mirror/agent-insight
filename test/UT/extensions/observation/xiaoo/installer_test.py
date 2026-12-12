@@ -123,7 +123,8 @@ class InstallerTest(unittest.TestCase):
                     self.assertEqual(queue.read_text(), "preserve original queues")
                     hooks = json.loads(plugin.read_text())
                     by_point = {item["hook_point"]: item["command"] for item in hooks}
-                    self.assertEqual(set(by_point), {"*.Chat.message.received", "*.Llm.complete.post", "*.Tool.*.post",
+                    self.assertEqual(set(by_point), {"*.Chat.message.received", "*.Llm.complete.pre", "*.Llm.complete.post",
+                                                     "*.Tool.*.pre", "*.Tool.*.post",
                                                      "*.Session.lifecycle.state"})
                     runtime_env = {"PATH": os.environ["PATH"]}
 
@@ -136,8 +137,11 @@ class InstallerTest(unittest.TestCase):
 
                     hook("*.Chat.message.received", {"agent_id": "root", "session_id": "isolated-session",
                                                     "message": {"blocks": [{"text": "test request"}]}})
+                    self.assertEqual(hook("*.Tool.*.pre", {}), {"result": "allow"})
+                    self.assertEqual(hook("*.Llm.complete.pre", {"agent_id": "root",
+                        "metadata": {"trace_id": "native", "span_id": "request"}}), {"result": "accept"})
                     hook("*.Llm.complete.post", {"agent_id": "root",
-                                                 "metadata": {"trace_id": "native", "span_id": "reply"},
+                                                 "metadata": {"trace_id": "native", "span_id": "reply", "parent_span_id": "request"},
                                                  "response": {"message": {"text": "test response", "stop_reason": "end_turn"}}})
                     self.assertEqual(hook("*.Session.lifecycle.state", {"agent_id": "root", "session_id": "isolated-session",
                                                                        "state": "idle"}), {"result": "ack"})
@@ -147,6 +151,7 @@ class InstallerTest(unittest.TestCase):
                     self.assertTrue(headers["Idempotency-Key"])
                     spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
                     self.assertEqual([item["name"] for item in spans], ["root", "chat unknown"])
+                    self.assertLess(int(spans[1]["startTimeUnixNano"]), int(spans[1]["endTimeUnixNano"]))
                     self.assertEqual(spans[1]["parentSpanId"], spans[0]["spanId"])
                 finally:
                     receiver.shutdown()

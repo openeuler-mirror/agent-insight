@@ -36,7 +36,7 @@ def managed_plugin(path, hooks):
         return False
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(manifest, list) or len(manifest) != len(hooks):
+        if not isinstance(manifest, list):
             return False
         actual = set()
         for entry in manifest:
@@ -54,7 +54,9 @@ def managed_plugin(path, hooks):
             if entry["id"] != prefix + command[3]:
                 return False
             actual.add((entry["hook_point"], command[3]))
-        return actual == {(hook, kind) for kind, hook in hooks.items()}
+        expected = {(hook, kind) for kind, hook in hooks.items()}
+        previous = {(hook, kind) for hook, kind in expected if kind not in ("tool_pre", "llm_complete_pre")}
+        return len(actual) == len(manifest) and actual in (expected, previous)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return False
 

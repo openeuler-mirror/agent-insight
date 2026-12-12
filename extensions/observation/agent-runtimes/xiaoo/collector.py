@@ -21,7 +21,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 HOOKS = {
     "chat_received": "*.Chat.message.received",
+    "llm_complete_pre": "*.Llm.complete.pre",
     "llm_complete_post": "*.Llm.complete.post",
+    "tool_pre": "*.Tool.*.pre",
     "tool_post": "*.Tool.*.post",
     "session_state": "*.Session.lifecycle.state",
 }
@@ -132,9 +134,24 @@ def collect(sessions, kind, payload, now, model):
     session = connect_session(sessions, agent, native_trace)
     if session is None:
         return None
+    identity = digest(native_trace, native_span)[:16]
+    if identity in session["spans"]:
+        return None
+
+    # A model post references its pre span. Parallel tool hooks can have unrelated
+    # parents, so pair those by the tool call ID instead.
+    operation, phase = kind.rsplit("_", 1)
+    call_id = text(mapping(payload.get("call")).get("call_id")) if operation == "tool" else ""
+    reference = native_span if phase == "pre" else text(meta.get("parent_span_id")) or native_span
+    timing_key = digest(agent, native_trace, operation, call_id or reference)
+    starts = session.setdefault("starts", {})
+    if phase == "pre":
+        if len(starts) < MAX_EVENTS:
+            starts.setdefault(timing_key, now)
+        return None
+    started = min(starts.pop(timing_key, now), now)
     session_id = next(key for key, value in sessions.items() if value is session)
     trace_id = digest("xiaoo", session_id)[:32]
-    identity = digest(native_trace, native_span)[:16]
     item = session["agents"][agent]
     item["end"] = now
     values = {"gen_ai.conversation.id": session_id}
@@ -163,7 +180,7 @@ def collect(sessions, kind, payload, now, model):
         code = 1 if outcome.get("type") == "success" else 2
         values.update({
             "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name,
-            "gen_ai.tool.call.id": text(call.get("call_id")), "input": text(call.get("input")), "output": text(raw_output),
+            "gen_ai.tool.call.id": call_id, "input": text(call.get("input")), "output": text(raw_output),
             "tool.status": "success" if code == 1 else "error",
         })
         if name == "spawn_subagent" and code == 1:
@@ -174,9 +191,9 @@ def collect(sessions, kind, payload, now, model):
                     session["children"][child] = {"span": identity, "label": text(mapping(call.get("input")).get("description"))}
             except ValueError:
                 pass
-    if len(session["spans"]) < MAX_EVENTS or identity in session["spans"]:
-        session["spans"][identity] = span(trace_id, identity, name, now, now, values,
-                                            agent_identity(session_id, agent), code)
+    if len(session["spans"]) < MAX_EVENTS:
+        session["spans"][identity] = span(trace_id, identity, name, started, now, values,
+                                          agent_identity(session_id, agent), code)
     return None
 
 
@@ -308,7 +325,9 @@ def main():
                 record(kind, mapping(json.loads(data)), *target)
     except (OSError, ValueError, subprocess.SubprocessError):
         print("XIAOO_OTLP_COLLECTION_FAILED", file=sys.stderr)
-    print(json.dumps({"result": "ack" if kind == "session_state" else "accept"}))
+    # xiaoO denies tool calls if the pre-hook returns the post-hook response.
+    result = {"session_state": "ack", "tool_pre": "allow"}.get(kind, "accept")
+    print(json.dumps({"result": result}))
 
 
 if __name__ == "__main__":
