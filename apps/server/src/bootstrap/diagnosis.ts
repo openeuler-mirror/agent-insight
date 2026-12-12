@@ -1,3 +1,5 @@
+import { createToolAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/tool-agent';
+import type { RegisteredModels } from '../../../../packages/core/diagnosis/interfaces/internal/registered-models';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -5,7 +7,7 @@ import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/
 import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
 import type { Logger } from '../../../../packages/core/foundation/common/logging/logger';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
-import { createDiagnosisModel, createRegisteredDiagnosisRuntime, usesRegisteredDiagnosisModel } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
+import { createDiagnosisModel, registeredDiagnosisCompletion, usesRegisteredDiagnosisModel } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
 import { createDiagnosisServices } from '../../../../packages/core/diagnosis/application/diagnosis-services';
 import { collectDiagnosisSkills, resolveDiagnosisSkill } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import type { DiagnosisPlugin, DiagnosisPluginRegistry } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
@@ -63,10 +65,14 @@ export function selectDefaultDiagnosisAnalyzer(registry: DiagnosisPluginRegistry
   return selected.ref;
 }
 
+export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logger: Logger, instanceId: string) {
+  return createToolAgentRuntime({ complete: registeredDiagnosisCompletion(models), logger, instanceId });
+}
+
 /** Select concrete host implementations; diagnosis execution rules remain in E2. */
 export function composeDiagnosis(options: Omit<Parameters<typeof createDiagnosisServices>[0], 'model' | 'plugins' | 'defaultAnalyzer'> & {
   runtime?: AgentRuntimeProvider;
-  models?: Parameters<typeof createDiagnosisModel>[0]['models'];
+  models?: RegisteredModels;
   registryPath?: string;
   defaultAnalyzerKey?: string;
 }) {

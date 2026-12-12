@@ -1,11 +1,8 @@
+import type { RegisteredModels } from '../interfaces/internal/registered-models';
 import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
-import { createToolAgentRuntime } from '../../foundation/agent-runtime/adapters/tool-agent';
 import type { CallContext } from '../../foundation/common/context/call-context';
-import type { Logger } from '../../foundation/common/logging/logger';
-import type { ModelConfigurationService, ModelGenerationService } from '../../foundation/model-config/model-configuration-service';
 import { diagnosisError } from '../validation/diagnosis-input';
 
-type RegisteredModels = Pick<ModelConfigurationService, 'readSettings'> & Pick<ModelGenerationService, 'bindModel' | 'completeBoundText'>;
 const registeredPrefix = 'registry:';
 
 /** Persist the owner's selected configuration and revision when the run is submitted. */
@@ -31,16 +28,13 @@ export function usesRegisteredDiagnosisModel(key?: string) {
   return key?.startsWith(registeredPrefix) === true;
 }
 
-/** Run the diagnosis tools with the account-scoped model, checking its revision on every call. */
-export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logger: Logger, instanceId: string) {
-  return createToolAgentRuntime({
-    logger, instanceId,
-    async complete(context, prompt, key) {
-      const binding = /^registry:([^:]+):([a-f0-9]{64})$/.exec(key ?? '');
-      if (!binding) throw diagnosisError('DIAGNOSIS_MODEL_BINDING_INVALID', 'conflict', 'The registered diagnosis model binding is invalid.');
-      const text = await models.completeBoundText(context, { configId: binding[1], revision: binding[2] }, prompt,
-        { json: true, maxOutputTokens: 8192, timeoutMs: 180_000 });
-      return { text };
-    },
-  });
+/** Resolve the persisted account binding on every model call. */
+export function registeredDiagnosisCompletion(models: RegisteredModels) {
+  return async (context: CallContext, prompt: string, key?: string) => {
+    const binding = /^registry:([^:]+):([a-f0-9]{64})$/.exec(key ?? '');
+    if (!binding) throw diagnosisError('DIAGNOSIS_MODEL_BINDING_INVALID', 'conflict', 'The registered diagnosis model binding is invalid.');
+    const text = await models.completeBoundText(context, { configId: binding[1], revision: binding[2] }, prompt,
+      { json: true, maxOutputTokens: 8192, timeoutMs: 180_000 });
+    return { text };
+  };
 }

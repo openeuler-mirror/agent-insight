@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createDiagnosisModel, createRegisteredDiagnosisRuntime } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
+import { createRegisteredDiagnosisRuntime } from '../../../../apps/server/src/bootstrap/diagnosis';
+import type { RegisteredModels } from '../../../../packages/core/diagnosis/interfaces/internal/registered-models';
+import { createDiagnosisModel } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
 import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/agent-runtime';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 
@@ -25,7 +27,7 @@ test('diagnosis reports an unconfigured runtime through its domain error',async(
 test('a registered model runs under its submitting account and retains its binding after an active-model switch', async () => {
   let activeConfigId: string | null = 'first';
   const revision = 'a'.repeat(64);
-  const models: NonNullable<Parameters<typeof createDiagnosisModel>[0]['models']> = {
+  const models: RegisteredModels = {
     async readSettings() { return { configs: [], activeConfigId, searchProvider: 'none', searchCredentialConfigured: false }; },
     async bindModel(context, id) { assert.equal(context.principalId, owner.principalId); return { configId: id!, revision }; },
     async completeBoundText(context, binding) {
