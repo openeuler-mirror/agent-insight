@@ -231,6 +231,11 @@ def run(instruction, trace_path, reliability_bridge=None):
                             if any(a.key == "service.name" and a.value.string_value == "jiuwenswarm-gateway"
                                    for a in resource.resource.attributes) for scope in resource.scope_spans)
         if terminal.get("request_id") == request_id and terminal.get("session_id"):
+            if "answer" in terminal:
+                trace_path.with_name("jiuwen-answer.json").write_text(
+                    json.dumps({"answer": terminal["answer"], "error": terminal.get("error")}, ensure_ascii=False),
+                    encoding="utf-8",
+                )
             try:
                 save_trace(server.request_body, terminal["session_id"], trace_path)
             except (ValueError, OSError) as exc:

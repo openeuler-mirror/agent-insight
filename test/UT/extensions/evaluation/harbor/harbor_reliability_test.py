@@ -848,12 +848,21 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         self.assertEqual(result(event("chat.final", error=""), idle), {"status": "completed"})
         self.assertEqual(result(answer, event("chat.error"), idle), failed)
         self.assertEqual(result({"type": "res", "id": "turn", "ok": False}), failed)
-        self.assertEqual(result(answer), missing)
+        no_completion = {"status": "failed", "answer": "", "error": {"code": "GATEWAY_COMPLETION_MISSING"}}
+        self.assertEqual(result(answer), no_completion)
+
+        async def long_connection():
+            yield json.dumps(event("chat.final", content="saved reply"))
+            await asyncio.Event().wait()
+
+        timed_out = asyncio.run(wait_for_turn(long_connection(), "trial", "turn", finish_timeout=0.01))
+        self.assertEqual(timed_out, {"status": "failed", "answer": "saved reply",
+                                    "error": {"code": "GATEWAY_COMPLETION_TIMEOUT"}})
         self.assertEqual(result(event("chat.final", session_id="another"), idle), missing)
         self.assertEqual(result(answer, event("chat.processing_status", request_id="other",
-                                             is_processing=False, is_complete=True)), missing)
+                                             is_processing=False, is_complete=True)), no_completion)
         self.assertEqual(result(answer, event("chat.processing_status", request_id="turn",
-                                             is_processing=True, is_complete=False)), missing)
+                                             is_processing=True, is_complete=False)), no_completion)
 
     def test_jiuwen_reliability_bridge_and_completion_receipt(self):
         import jiuwen_agent
