@@ -18,17 +18,17 @@ import { TraceClauseEditor, TraceFacetReadState, useTraceFacetValues } from './T
 type Choice = readonly [string, string];
 const choices = (values: string[] = []): Choice[] => values.map(value => [value, value]);
 const publicChoices = (values?: string[]): Choice[] => choices(values).map(([id, label]) => [id, evaluationPublicText(label)]);
-const picker = 'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const picker = 'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-xs @min-[92rem]:gap-1.5 @min-[92rem]:px-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const maxTagFilters = 20;
 
-function TraceQuickFilter({ label, value, options, onChange }: {
-  label: string; value?: string; options: Choice[]; onChange: (value: string) => void;
+function TraceQuickFilter({ label, value, options, onChange, showDefault }: {
+  label: string; value?: string; options: Choice[]; showDefault?: boolean; onChange: (value: string) => void;
 }) {
   const selected = value ?? '';
   const current = options.find(([id]) => id === selected);
   const visibleSelection = current?.[1] ?? evaluationPublicText(selected);
   const available = current ? options : [...options, [selected, visibleSelection] as const];
-  return <Dropdown label={label} selected={visibleSelection} active={selected !== options[0]?.[0]}>
+  return <Dropdown label={label} selected={visibleSelection} showDefault={showDefault} active={selected !== options[0]?.[0]}>
     {close => available.map(([id, text]) => <button key={id} type="button" aria-pressed={id === selected}
       className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-background-secondary focus-visible:ring-2 focus-visible:ring-ring"
       onClick={() => { onChange(id); close(); }}>
@@ -38,8 +38,8 @@ function TraceQuickFilter({ label, value, options, onChange }: {
   </Dropdown>;
 }
 
-function Dropdown({ label, selected, active, children, panelClassName, onClose, onOpen }: {
-  label: string; selected: string; active?: boolean; children: (close: () => void) => ReactNode;
+function Dropdown({ label, selected, active, showDefault, children, panelClassName, onClose, onOpen }: {
+  label: string; selected: string; active?: boolean; showDefault?: boolean; children: (close: () => void) => ReactNode;
   panelClassName?: string; onClose?: () => void; onOpen?: () => void;
 }) {
   const details = useRef<HTMLDetailsElement>(null);
@@ -55,7 +55,7 @@ function Dropdown({ label, selected, active, children, panelClassName, onClose, 
     details.current?.removeAttribute('open');
     details.current?.querySelector('summary')?.focus();
   }
-  return <details ref={details} className="relative shrink-0" onKeyDown={event => { if (event.key === 'Escape') close(); }}
+  return <details ref={details} className="relative max-w-full" onKeyDown={event => { if (event.key === 'Escape') close(); }}
     onToggle={event => {
       if (!event.currentTarget.open) {
         onClose?.();
@@ -68,10 +68,11 @@ function Dropdown({ label, selected, active, children, panelClassName, onClose, 
       const offset = Math.min(0, document.documentElement.clientWidth - 8 - content.getBoundingClientRect().right);
       if (offset) content.style.transform = `translateX(${offset}px)`;
     }}>
-    <summary className={cn(picker, 'list-none [&::-webkit-details-marker]:hidden', active
+    <summary title={label + ' · ' + selected} className={cn(picker, 'max-w-full list-none [&::-webkit-details-marker]:hidden', active
       ? 'border-primary-border bg-primary-subtle text-primary' : 'border-border bg-card text-foreground hover:bg-background-secondary')}>
-      <span className={cn('font-medium', !active && 'text-foreground-muted')}>{label}</span>
-      <span className="max-w-56 truncate">{selected}</span><ChevronDown size={12} className="shrink-0 text-foreground-muted" aria-hidden />
+      <span className={cn('shrink-0 font-medium', !active && 'text-foreground-muted')}>{label}</span>
+      <span className={cn('max-w-56 truncate', !active && !showDefault && '@max-[92rem]:sr-only')}>{selected}</span>
+      <ChevronDown size={12} className="shrink-0 text-foreground-muted" aria-hidden />
     </summary>
     <div ref={panel} className={cn('absolute z-30 mt-1 max-h-[min(50vh,24rem)] min-w-40 max-w-[calc(100vw-1rem)] space-y-1 overflow-auto rounded-md border border-border bg-card p-1 shadow-sm', panelClassName)}>
       {children(close)}
@@ -356,7 +357,7 @@ export function TraceFilterBar({ projectId, filters, clauses, choices: available
 
   const all: Choice = ['', t('common.all')];
   const quick = (name: keyof TracePageFilters, label: string, values: Choice[]) =>
-    <TraceQuickFilter label={label} value={name === 'ownership' ? filters.ownership ?? 'user' : name === 'scope' && (filters.scope === 'main' || filters.scope === 'root') ? '' : filters[name]} options={values} onChange={value => onChange({ [name]: value || undefined })} />;
+    <TraceQuickFilter label={label} showDefault={name === 'scope'} value={name === 'ownership' ? filters.ownership ?? 'user' : name === 'scope' && (filters.scope === 'main' || filters.scope === 'root') ? '' : filters[name]} options={values} onChange={value => onChange({ [name]: value || undefined })} />;
   const showReset = hasTracePageFilters(filters);
   return <>
     <div ref={searchArea} className="relative mb-3" onKeyDown={event => {
@@ -416,27 +417,29 @@ export function TraceFilterBar({ projectId, filters, clauses, choices: available
         </div>}
       </div>}
     </div>
-    <div className="mb-2 flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" variant="outline" className="h-7 gap-1.5 text-xs" aria-expanded={showFilters}
-        aria-controls="trace-filters" onClick={onToggle}>
-        <SlidersHorizontal size={14} aria-hidden />{t(showFilters ? 'traceFilter.hide' : 'traceFilter.show')}
-      </Button>
-      <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
-      {quick('ownership', t('nav.filterAgentOwnership'), [['all', t('nav.allOwnership')], ['user', t('nav.userAgent')], ['system', t('nav.systemAgent')]])}
-      {quick('status', t('tracePage.filterStatus'), [all, ['running', t('tracePage.statusRunning')], ['success', t('tracePage.statusSuccess')],
-        ['failed', t('tracePage.statusFailed')], ['interrupted', t('observation.trace-search.interrupted')], ['timed_out', t('tracePage.statusTimedOut')]])}
-      {quick('anomaly', t('traceFilter.reliability'), [all, ['abnormal', t('traceFilter.abnormal')],
-        ['detecting', t('observation.trace-search.detecting')], ['normal', t('observation.trace-search.no-anomalies')]])}
-      <TraceTimePicker filters={filters} onChange={onChange} />
-      {quick('framework', t('tracePage.filterFramework'), [all, ...publicChoices(available?.frameworks)])}
-      {quick('sourceKind', t('traceFilter.productSource'), [all, ...choices(available?.sources).map(([id, text]) => [id, traceProductSourceLabel(id) ?? text] as const)])}
-      <TraceTagFilter tags={tags} tagIds={filters.tagIds} onChange={onChange} />
-      {available?.users && quick('traceUser', t('tracePage.filterUser'), [['', t('tracePage.filterUserAll')], ...choices(available.users)])}
-      {quick('agentName', t('tracePage.filterAgent'), [['', t('tracePage.filterAgentAll')], ...publicChoices(available?.agents)])}
-      {quick('scope', t('traceFilter.scope'), [['', t('traceFilter.rootOnly')], ['subagent', t('traceFilter.childOnly')], ['all', t('traceFilter.rootAndChild')]])}
-      {showReset && <Button type="button" size="sm" variant="ghost" className="h-7 gap-1 text-xs text-foreground-muted"
+    <div className="@container mb-2 flex items-start gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[92rem]:gap-2">
+        <Button type="button" size="sm" variant="outline" className="h-7 gap-1.5 text-xs" aria-expanded={showFilters}
+          aria-controls="trace-filters" onClick={onToggle}>
+          <SlidersHorizontal size={14} aria-hidden />{t(showFilters ? 'traceFilter.hide' : 'traceFilter.show')}
+        </Button>
+        <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
+        {quick('ownership', t('nav.filterAgentOwnership'), [['all', t('nav.allOwnership')], ['user', t('nav.userAgent')], ['system', t('nav.systemAgent')]])}
+        {quick('status', t('tracePage.filterStatus'), [all, ['running', t('tracePage.statusRunning')], ['success', t('tracePage.statusSuccess')],
+          ['failed', t('tracePage.statusFailed')], ['interrupted', t('observation.trace-search.interrupted')], ['timed_out', t('tracePage.statusTimedOut')]])}
+        {quick('anomaly', t('traceFilter.reliability'), [all, ['abnormal', t('traceFilter.abnormal')],
+          ['detecting', t('observation.trace-search.detecting')], ['normal', t('observation.trace-search.no-anomalies')]])}
+        <TraceTimePicker filters={filters} onChange={onChange} />
+        {quick('framework', t('tracePage.filterFramework'), [all, ...publicChoices(available?.frameworks)])}
+        {quick('sourceKind', t('traceFilter.productSource'), [all, ...choices(available?.sources).map(([id, text]) => [id, traceProductSourceLabel(id) ?? text] as const)])}
+        <TraceTagFilter tags={tags} tagIds={filters.tagIds} onChange={onChange} />
+        {available?.users && quick('traceUser', t('tracePage.filterUser'), [['', t('tracePage.filterUserAll')], ...choices(available.users)])}
+        {quick('agentName', t('tracePage.filterAgent'), [['', t('tracePage.filterAgentAll')], ...publicChoices(available?.agents)])}
+        {quick('scope', t('traceFilter.scope'), [['', t('traceFilter.rootOnly')], ['subagent', t('traceFilter.childOnly')], ['all', t('traceFilter.rootAndChild')]])}
+      </div>
+      {showReset && <Button type="button" size="sm" variant="ghost" className="h-7 shrink-0 gap-1 text-xs text-foreground-muted"
         onClick={() => { setSearch(''); closeFields(); onReset(); }}><X size={12} aria-hidden />{t('tracePage.resetFilters')}</Button>}
-      <Button type="button" size="sm" variant="ghost" className="h-7 px-2" aria-label={t('observation.trace-workspace.refresh')} onClick={onRefresh}>
+      <Button type="button" size="icon" variant="ghost" className="size-7 shrink-0" aria-label={t('observation.trace-workspace.refresh')} onClick={onRefresh}>
         <RefreshCw size={14} aria-hidden />
       </Button>
     </div>
