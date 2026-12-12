@@ -928,6 +928,14 @@ with TemporaryDirectory() as work:
     stage("jiuwenswarm", "jiuwen-trace.otlp.json")
     saved = json.loads((trial / "traces/jiuwenswarm.json").read_text())["resourceSpans"]
     assert len(saved) == 2
+    worker = {"resource": {"attributes": [attr("service.name", "other-worker")]}, "scopeSpans": [{"spans": [
+        {**child, "spanId": "d" * 16, "parentSpanId": child["spanId"]},
+        {**child, "spanId": "e" * 16, "parentSpanId": "f" * 16},
+    ]}]}
+    payload["resourceSpans"].append(worker)
+    stage("jiuwenswarm", "jiuwen-trace.otlp.json")
+    saved = json.loads((trial / "traces/jiuwenswarm.json").read_text())["resourceSpans"]
+    assert len(saved) == 3 and saved[2]["scopeSpans"][0]["spans"] == [worker["scopeSpans"][0]["spans"][0]]
     assert saved[0]["scopeSpans"][0]["spans"][0]["spanId"] == saved[1]["scopeSpans"][0]["spans"][0]["parentSpanId"]
 
 `], { cwd: harbor });

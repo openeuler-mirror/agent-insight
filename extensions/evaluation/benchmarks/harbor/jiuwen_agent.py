@@ -72,6 +72,7 @@ class JiuwenSwarm(BaseInstalledAgent):
             raise RuntimeError("Could not create the JiuwenSwarm extension directory")
         for name in EXTENSION_FILES:
             await environment.upload_file(source / name, f"{extension}/{name}")
+        await environment.upload_file(Path(__file__).with_name("jiuwen_trace.py"), f"{ADAPTER_DIR}/jiuwen_trace.py")
         await environment.upload_file(Path(__file__).with_name("jiuwen_sandbox.py"), f"{ADAPTER_DIR}/run.py")
 
     @with_prompt_template

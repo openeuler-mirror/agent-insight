@@ -128,10 +128,8 @@ def stage_trace(case, trial, directory):
                 if agent == "xiaoo":
                     trace_id = bind_xiaoo(trace, spans, run_id)
                 else:
-                    services = {next((a["value"].get("stringValue") for a in group.get("resource", {}).get("attributes", [])
-                                      if a.get("key") == "service.name"), None) for group in trace["resourceSpans"]}
-                    if "jiuwenswarm" not in services or services - {"jiuwenswarm", "jiuwenswarm-gateway"}:
-                        raise ValueError("Unexpected JiuwenSwarm trace source")
+                    from jiuwen_trace import retain_trial_spans
+                    retain_trial_spans(trace)
                 target.write_text(json.dumps(trace, ensure_ascii=False), encoding="utf-8")
                 suffix = "json"
             else:

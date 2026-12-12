@@ -13,6 +13,8 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from uuid import uuid4
 
+from jiuwen_trace import retain_trial_spans
+
 from google.protobuf.json_format import MessageToDict
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
@@ -56,8 +58,6 @@ def session_trace_id(message, session):
     agent_ids, root_ids = set(), set()
     for resource in message.resource_spans:
         service = next((a.value.string_value for a in resource.resource.attributes if a.key == "service.name"), "")
-        if service not in {"jiuwenswarm", "jiuwenswarm-gateway"}:
-            continue
         for scope in resource.scope_spans:
             for span in scope.spans:
                 if not span.parent_span_id:
@@ -94,6 +94,7 @@ def save_trace(message, session, path):
                     encoded["parentSpanId"] = span.parent_span_id.hex()
                 for link, encoded_link in zip(span.links, encoded.get("links", [])):
                     encoded_link.update(traceId=link.trace_id.hex(), spanId=link.span_id.hex())
+    retain_trial_spans(data, session)
     payload = json.dumps(data, ensure_ascii=False).encode()
     if len(payload) <= MAX_TRACE_BYTES:
         pending = path.with_suffix(".tmp")
