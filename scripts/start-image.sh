@@ -20,17 +20,21 @@ deployment_settings=$("${compose[@]}" config --environment | awk '
   /^CLICKHOUSE_USER=.+/ { user=1 }
   /^CLICKHOUSE_PASSWORD=.+/ { password=1 }
   /^EVALUATION_HARBOR_IMPORTS=.+/ { explicit_datasets=1 }
+  /^EVALUATION_SKILL_RUNNER_DOCKER_SOCKET=.+/ { skill_runner=1 }
   /^EVALUATION_HARBOR_STORE=.+/ { store=1 }
   /^EVALUATION_BENCHMARK_SIGNING_KEY=.+/ { signing_key=1 }
   END {
     print (external ? "external" : user && password ? "bundled" : "missing-credentials"),
-      (explicit_datasets ? "explicit" : store && signing_key ? "default" : "disabled")
+      (explicit_datasets ? "explicit" : store && signing_key ? "default" : "disabled"), skill_runner + 0
   }
 ')
-read -r clickhouse_mode benchmark_datasets_mode <<< "$deployment_settings"
+read -r clickhouse_mode benchmark_datasets_mode skill_runner <<< "$deployment_settings"
 default_benchmark_datasets="$deployment/config/benchmark-datasets.yaml"
 if [[ "$benchmark_datasets_mode" == default && ( -e "$default_benchmark_datasets" || -L "$default_benchmark_datasets" ) ]]; then
   compose+=(-f "$repo/deploy/compose/benchmark-datasets.yaml")
+fi
+if [[ "$skill_runner" == 1 ]]; then
+  compose+=(-f "$repo/deploy/compose/evaluator-skill-runner.yaml")
 fi
 case "$clickhouse_mode" in
   external) ;;

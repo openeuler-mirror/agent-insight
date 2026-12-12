@@ -1,4 +1,4 @@
-import { isEnterpriseEvaluationAgent } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { isEnterpriseEvaluationAgent, jiuwenNoExecutionNodeCode } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -16,10 +16,21 @@ export function personalJiuwenEndpoint() {
 }
 
 type Destination = { url: string | URL; headers?: Record<string, string> };
-type Frame = { id?: string; type?: string; ok?: boolean; event?: string; payload?: Record<string, unknown> };
+type Frame = { id?: string; type?: string; ok?: boolean; event?: string; payload?: Record<string, unknown>; code?: unknown; error?: unknown };
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
 const failed = () => new ApplicationError({ code: 'DEVICE_JIUWEN_FAILED', category: 'upstream-failure',
   safeMessage: 'JiuwenSwarm 未能完成作答。请检查客户端的模型和网关状态。', retryable: false });
+
+function sessionCreateFailure(frame: Frame, enterprise: boolean) {
+  const fields = [frame.code, frame.error, frame.payload?.code, frame.payload?.error];
+  // Some gateways return SERVICE_UNAVAILABLE and forward only the Runtime's reason.
+  const noNode = /\b(?:NO_POD_AVAILABLE|MAX_PODS_REACHED)\b|外部供给池已耗尽|Pod 冷启动中|\bscope \S+ reached max_pods=\d+\b/;
+  if (enterprise && fields.some(field => typeof field === 'string' && noNode.test(field))) {
+    return new ApplicationError({ code: jiuwenNoExecutionNodeCode, category: 'unavailable',
+      safeMessage: '九问企业版暂无可用执行节点。', retryable: false });
+  }
+  return failed();
+}
 
 function runChat(destination: Destination, input: DeviceEvaluationInput, enterprise: boolean, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -64,7 +75,8 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
         const payload = data.payload;
         if (data.type === 'res' && data.id === createId) {
           const id = payload?.session_id ?? payload?.sessionId;
-          if (!data.ok || !validId(id)) { finish(failed()); return; }
+          if (!data.ok) { finish(sessionCreateFailure(data, enterprise)); return; }
+          if (!validId(id)) { finish(failed()); return; }
           sessionId = id;
           send(requestId, 'chat.send', { session_id: id, content: input.prompt, mode: 'agent',
             ...(input.model && { model_name: input.model }) });

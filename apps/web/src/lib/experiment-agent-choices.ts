@@ -42,6 +42,7 @@ interface AgentChoice {
   label: string;
   traceAgentName?: string;
   count: number;
+  traces?: number;
   status: 'executable' | 'server' | 'historyOnly' | 'unavailable' | 'checking';
   disabled: boolean;
 }
@@ -82,7 +83,7 @@ export function experimentAgentChoices(
     const hasHistory = agent?.hasHistory ?? (agent !== undefined && !agent.executable);
     const status = count ? 'executable' : id === serverAgent ? 'server' : requiresDatasetExecution && !targets ? 'checking'
       : hasHistory ? 'historyOnly' : 'unavailable';
-    return { id, name, harness, label: agent?.label || name, traceAgentName: agent?.traceAgentName, count, status,
+    return { id, name, harness, label: agent?.label || name, traceAgentName: agent?.traceAgentName, count, traces: agent?.traces, status,
       disabled: requiresDatasetExecution ? !count : !count && !hasHistory && id !== serverAgent } satisfies AgentChoice;
   }).filter(choice => !reliabilityOnly || isReliabilitySupportedAgent(choice.harness, choice.name))
     .sort((a, b) => a.name.localeCompare(b.name) || a.harness.localeCompare(b.harness));

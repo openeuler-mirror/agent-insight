@@ -47,6 +47,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && /opt/harbor/bin/python -c 'import tomllib' && LITELLM_LOCAL_MODEL_COST_MAP=True /opt/harbor/bin/harbor --version
 ENV EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
 ENV EVALUATION_HARBOR_CLI=/opt/harbor/bin/harbor
+ENV EVALUATION_SKILL_RUNNER_REQUIRED=1
 ENV PLATFORM_INSTALL_ARTIFACT_DIRECTORY=/app/client-installers
 ENV OBS_ARTIFACT_DIRECTORY=/data/artifacts
 ENV SQLITE_PATH=/data/platform.sqlite3
@@ -54,6 +55,16 @@ RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 4310
 CMD ["node", "--import", "tsx", "apps/server/src/bootstrap/http.ts"]
+
+FROM docker:29-cli AS skill-docker-cli
+
+FROM api-deps AS skill-runner
+COPY --from=skill-docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY apps/server ./apps/server
+COPY packages ./packages
+ENV DOCKER_HOST=unix:///run/insight-skill/docker.sock
+EXPOSE 8095
+CMD ["node", "--import", "tsx", "apps/server/src/bootstrap/evaluator-skill-runner.ts"]
 
 FROM ${NODE_IMAGE} AS web-build
 WORKDIR /app

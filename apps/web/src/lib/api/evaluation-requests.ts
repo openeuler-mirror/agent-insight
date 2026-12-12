@@ -22,6 +22,7 @@ export interface ExperimentAgentTarget extends DeviceSelection {
   host?: string;
   models: { id: string; label: string }[];
   supportsGenericTrace: boolean;
+  supportsMultiTurn?: boolean;
   supportsFaultInjection?: boolean;
 }
 
@@ -70,7 +71,7 @@ export type EvaluationJobResult = { caseId: string; evaluator: { key: string; ve
   ({ score: number; minimum: number; maximum: number; evidence?: Record<string, unknown> } | { error: ApiError });
 
 export function mergeExperimentAgents(devices: readonly ExperimentAgent[],
-  history?: ReadonlyMap<string, { name: string; platform: string }>) {
+  history?: ReadonlyMap<string, { name: string; platform: string; traceCount?: number }>) {
   const candidates = new Map<string, ExperimentAgent>();
   for (const device of devices) {
     const platform = experimentCandidateHarness(device);
@@ -96,11 +97,11 @@ export function mergeExperimentAgents(devices: readonly ExperimentAgent[],
       candidates.set(id, { ...candidate, traceAgentName: undefined });
     }
   }
-  for (const [identity, { name, platform }] of history ?? []) {
+  for (const [identity, { name, platform, traceCount }] of history ?? []) {
     const id = aliases.get(identity)?.[0] ?? identity;
     const candidate = candidates.get(id);
     candidates.set(id, { name, platform, executable: false, targets: [], frameworks: platform ? [platform] : [],
-      ...candidate, hasHistory: true });
+      ...candidate, ...(traceCount !== undefined && { traces: (candidate?.hasHistory ? candidate.traces ?? 0 : 0) + traceCount }), hasHistory: true });
   }
   return [...candidates.values()].sort((a, b) => a.name.localeCompare(b.name) ||
     (a.platform ?? '').localeCompare(b.platform ?? ''));
@@ -133,18 +134,20 @@ export function createEvaluationRequests(transport: typeof fetch = fetch) {
   }
 
   async function observedAgents(projectId: string, signal?: AbortSignal) {
-    const observed = new Map<string, { name: string; platform: string }>();
+    const observed = new Map<string, { name: string; platform: string; traceCount?: number }>();
     const cursors = new Set<string>();
     const query = new URLSearchParams({ agentType: 'main', sort: 'nameAsc' });
     let cursor: string | undefined;
     do {
       if (cursor) query.set('cursor', cursor);
-      const result = page<Pick<AgentSummary, 'name' | 'platform'>>(await requestJson(transport,
+      const result = page<Pick<AgentSummary, 'name' | 'platform' | 'traceCount'>>(await requestJson(transport,
         project(projectId) + '/observation/agents?' + query, signal));
-      for (const { name, platform } of result.items) {
+      for (const { name, platform, traceCount } of result.items) {
         if (typeof name !== 'string' || !name.trim() || name.trim().toLowerCase() === 'unknown') continue;
         const harness = experimentHarness(typeof platform === 'string' ? platform : undefined);
-        observed.set(experimentAgentKey(harness, name), { name: experimentAgentName(harness, name), platform: harness });
+        const id = experimentAgentKey(harness, name);
+        observed.set(id, { name: experimentAgentName(harness, name), platform: harness,
+          ...(traceCount !== undefined && { traceCount: (observed.get(id)?.traceCount ?? 0) + traceCount }) });
       }
       cursor = result.nextCursor;
       if (cursor) {

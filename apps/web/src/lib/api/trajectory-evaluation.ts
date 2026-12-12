@@ -75,7 +75,18 @@ export interface TrajectoryResult {
     nextAction?: string;
     retryable?: boolean;
   } | null;
-  customEvaluations?: Record<string, unknown>[];
+  customEvaluations?: {
+    evaluatorId: string;
+    evaluatorName?: string;
+    evaluationTraceId?: string;
+    executionFailed?: boolean;
+    errorCode?: string;
+    score: number | null;
+    reason?: string;
+    output?: { summary?: string; verdict?: 'pass' | 'warn' | 'fail'; points?: { label: string; score?: number }[];
+      evidence?: { md: string } | { json: unknown } };
+    points?: { label: string; score: number; reason: string }[];
+  }[];
   rawAnalysis?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;

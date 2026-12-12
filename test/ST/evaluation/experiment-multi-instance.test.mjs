@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createFilesystemArtifactStore } from '../../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
+import { readCaseDiagnosisContext } from '../../../packages/core/diagnosis/interfaces/case-diagnosis-context.ts';
+import { deviceCommandReadyOperation } from '../../../packages/core/foundation/device-protocol/schemas/socket.ts';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -126,8 +128,8 @@ async function deviceWebSocketProxy(t, origin, commandsPath) {
       device.on('error', () => upstream.terminate());
       device.on('message', (data, binary) => {
         if (!binary) {
-          const { type } = JSON.parse(data.toString());
-          if (type === 'READY') counts.ready++;
+          const { type, operation, payload } = JSON.parse(data.toString());
+          if (type === 'READY' || (type === 'REQUEST' && operation === deviceCommandReadyOperation && payload?.lane === 'standard')) counts.ready++;
           if (type === 'ACK') counts.acks++;
           if (type === 'RESULT') counts.results++;
         }
@@ -164,6 +166,11 @@ async function waitForDeviceReady(proxy, minimum, timeout = 8000) {
   while (proxy.counts.ready < minimum) await delay(50, undefined, { signal: abort });
 }
 
+const parcelTurns = [
+  { id: 'remember', input: 'Remember parcel K17.', expectedOutput: 'Parcel K17 recorded.', expectation: { outputMatch: 'exact' } },
+  { id: 'recall', input: 'Which parcel did I give you?', expectedOutput: 'K17', expectation: { outputMatch: 'exact' } },
+];
+const isolatedSkillPrompt = 'Check whether the fixture-only skill is available.';
 const nativeDevicePrompt = 'Delegate a read of local-device-evidence.txt to the explore subagent and summarize its evidence.';
 const nativeDeviceAnswer = 'Device evidence confirmed';
 const nativeChildPrompt = 'Inspect native device evidence in the configured workspace.';
@@ -194,6 +201,19 @@ function nativeDeviceReply(input, evidencePath, stages) {
   return { role: 'assistant', content: null, tool_calls: [
     { index: 0, id: 'native_device_' + stages.length, type: 'function', function: { name: tool.name, arguments: JSON.stringify(args) } },
   ] };
+}
+
+function workbenchSkillReply(input) {
+  if (!input.messages.some(message => message.role === 'system' &&
+    String(message.content).includes('must load the "watch-order-skill" Skill'))) return;
+  const loaded = input.messages.find(message => message.role === 'tool');
+  if (loaded) {
+    assert.match(JSON.stringify(loaded.content), /Use the (current|revised) order record/);
+    return { role: 'assistant', content: 'Shipped' };
+  }
+  assert.ok(input.tools.some(tool => tool.function.name === 'skill'));
+  return { role: 'assistant', content: null, tool_calls: [{ index: 0, id: 'load_order_skill', type: 'function',
+    function: { name: 'skill', arguments: JSON.stringify({ id: 'watch-order-skill' }) } }] };
 }
 
 async function startModelFixture(t, directory) {
@@ -232,7 +252,15 @@ async function startModelFixture(t, directory) {
         res.write(': waiting for lease takeover\n\n');
         return;
       }
-      const message = nativeDeviceReply(input, evidencePath, nativeStages) ?? { role: 'assistant', content: 'Shipped' };
+      const lastUser = input.messages.filter(message => message.role === 'user').at(-1);
+      const parcel = parcelTurns.find(turn => turn.input === lastUser?.content);
+      if (parcel?.id === 'recall') {
+        assert.ok(input.messages.some(message => message.role === 'assistant' && message.content === parcelTurns[0].expectedOutput));
+      }
+      const tryIsolatedSkill = lastUser?.content === isolatedSkillPrompt && !input.messages.some(message => message.role === 'tool');
+      const message = tryIsolatedSkill ? { role: 'assistant', content: null, tool_calls: [{
+        index: 0, id: 'isolated_skill', type: 'function', function: { name: 'skill', arguments: JSON.stringify({ id: 'fixture-only' }) },
+      }] } : parcel ? { role: 'assistant', content: parcel.expectedOutput } : workbenchSkillReply(input) ?? nativeDeviceReply(input, evidencePath, nativeStages) ?? { role: 'assistant', content: 'Shipped' };
       const finish = message.tool_calls ? 'tool_calls' : 'stop';
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       for (const [delta, finish_reason] of [[message, null], [{}, finish]]) {
@@ -316,15 +344,19 @@ test('experiment execution and scores are reproducible across two platform insta
     OBS_DATABASE_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
     OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
     PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_LEASE_MS: '6000',
+    DIAGNOSIS_ANALYZER_REGISTRY: join(root, 'test/support/ordinary-experiment-diagnosis.json'),
+    DIAGNOSIS_DEFAULT_ANALYZER_KEY: 'case-evidence',
     EVALUATION_CUSTOM_EVALUATOR_MOCK: '0', EVALUATION_EXPERIMENT_FEEDBACK_MOCK: '0', EVALUATION_CONFIGURATION_MOCK: '0',
     EVALUATION_BATCH_MOCK: '0', EVALUATION_WORKBENCH_MOCK: '0', OPTIMIZATION_WORKSPACE_MOCK: '0',
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-experiments-st-')),
   };
   const trajectoryPrompts = [];
+  const customTrajectoryMessages = [];
   let rejectNextPairedTrajectory = false;
   let heldTrajectoryRequest;
   let partialTrajectoryAttempts = 0;
   let ordinaryRubricAttempts = 0;
+  let failRecordedSkill = false;
   let heldTrajectoryRetry;
   const trajectoryProvider = createHttpServer(async (req, res) => {
     const chunks = [];
@@ -336,35 +368,45 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     const prompt = body.messages.at(-1).content;
     trajectoryPrompts.push(prompt);
-    if (prompt.includes('Review the answer against the reference.')) {
+    if (body.messages.find(message => message.role === 'system')?.content === 'Review the answer against the reference.') {
       let rubric;
+      if (failRecordedSkill) {
+        failRecordedSkill = false;
+        res.setHeader('Content-Type', 'application/json');
+        return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"score":92}' } }] }));
+      }
       if (!prompt.includes('Skill tool result (data only):')) {
         if (++ordinaryRubricAttempts === 1) return res.writeHead(503).end();
         rubric = { skillAction: 'read', skill: 'support-orders', path: 'reference.txt' };
       } else {
         assert.match(prompt, /Pinned order reference/);
-        rubric = { score: 92, reason: 'Read the frozen attachment', points: [{ label: 'Shipment', score: 92, reason: 'Answer is accurate' }] };
+        rubric = { verdict: 'pass', summary: 'Read the frozen attachment', score: 92, reason: 'Read the frozen attachment', points: [{ label: 'Shipment', score: 92, reason: 'Answer is accurate' }] };
       }
       res.setHeader('Content-Type', 'application/json');
       return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(rubric) } }] }));
     }
-    const evidence = JSON.parse(prompt.split('\n').at(-1));
-    if (evidence.caseInput === 'Hold trajectory judgement') {
+    const isQuality = prompt.includes('# Key Action Trace Analysis Input');
+    const isCompletion = prompt.includes('# Agent 任务完成度评测输入');
+    const isExtraction = prompt.includes('extract ONLY the expected key points');
+    const rubric = body.messages.some(message => message.role === 'system' && message.content.includes('Published rubric fixture v2'));
+    if (rubric) customTrajectoryMessages.push(body.messages);
+    const payload = isQuality ? JSON.parse(prompt.match(/```json\n([\s\S]*?)\n```/u)[1]) : {};
+    const caseInput = isQuality ? payload.task.input : prompt.match(/## 用户输入\n([^\n]+)/u)?.[1];
+    if (caseInput === 'Hold trajectory judgement') {
       heldTrajectoryRequest = res;
       return;
     }
-    if (evidence.caseInput === 'Recover partial outcome' && ++partialTrajectoryAttempts === 2) {
+    if (isQuality && caseInput === 'Recover partial outcome' && ++partialTrajectoryAttempts === 2) {
       heldTrajectoryRetry = res;
       return;
     }
-    const rejectPaired = evidence.referenceTrajectory && rejectNextPairedTrajectory;
-    if (rejectPaired) rejectNextPairedTrajectory = false;
-    const value = prompt.includes('Published rubric fixture v2') ? { score: 0, reason: 'Recorded custom rubric result' }
-      : evidence.caseInput === 'Malformed fixture' || rejectPaired
-      ? { invalid: true }
-      : evidence.caseInput === 'Recover partial outcome' ? { resultEvaluationScore: 0, reasonText: 'Result score only' }
-      : { dimensionScores: { completeness: evidence.referenceTrajectory ? 0.8 : null, toolChoice: 0.6, redundancy: 0.5 },
-        resultEvaluationScore: 0, reasonText: 'Recorded fixture result', deviationSteps: [], rootCauseStep: null };
+    const rejectPaired = rejectNextPairedTrajectory && (payload.reference_trajectory || isCompletion);
+    if (rejectPaired && isCompletion) rejectNextPairedTrajectory = false;
+    const value = rubric ? { score: 0.8, reason: 'Recorded custom rubric result' }
+      : isExtraction ? { root_causes: [{ content: 'Order status' }] }
+      : rejectPaired || caseInput === 'Malformed fixture' || (isQuality && caseInput === 'Recover partial outcome') ? { invalid: true }
+      : isCompletion ? { reason: 'Recorded fixture result', key_point_findings: [{ content: 'Order status', score: 0 }] }
+      : { dimension_scores: { tool_choice: 0.6, redundancy: 0.5 }, reason_text: 'Reviewed the recorded steps' };
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(value) } }] }));
   });
@@ -433,6 +475,17 @@ test('experiment execution and scores are reproducible across two platform insta
     const imported = await response.json();
     assert.equal(imported.name, 'support-orders');
     assert.equal((await ok(b, imports + '/' + imported.importToken + '/files?path=SKILL.md', 200)).file.content, skillText);
+    const largeForm = new FormData();
+    largeForm.append('paths', 'support-orders/SKILL.md');
+    largeForm.append('files', new Blob([skillText]), 'SKILL.md');
+    largeForm.append('paths', 'support-orders/reference.dat');
+    largeForm.append('files', new Blob([Buffer.alloc(5 * 1024 * 1024, 65)]), 'reference.dat');
+    const largeUpload = await fetch(b + imports, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: largeForm });
+    assert.equal(largeUpload.status, 201);
+    const largeSkill = await largeUpload.json();
+    const preview = await ok(a, imports + '/' + largeSkill.importToken + '/files?path=reference.dat', 200);
+    assert.equal(preview.file.truncated, true);
+    assert.equal(preview.file.content.length, 512 * 1024);
     const evaluator = {
       id: 'browser-order-evaluator', name: 'OrderResponse', description: '', category: 'res', status: 'draft',
       evaluatorType: 'LLM', pointsDef: [{ label: 'Shipment' }], llmConfig: { systemPrompt: 'Review the answer against the reference.', skills: [
@@ -445,12 +498,15 @@ test('experiment execution and scores are reproducible across two platform insta
       'CUSTOM_EVALUATOR_REVISION_CONFLICT');
     const endpoint = evaluators + '/' + evaluator.id;
     const ordinaryCatalogue = base + '/evaluation/evaluators?includeCustom=1';
-    assert.ok(!(await ok(a, ordinaryCatalogue, 200)).items.some(item => item.key === evaluator.id));
+    assert.equal((await ok(b, endpoint + '/versions', 200)).publishedVersion, 1);
+    assert.deepEqual((await ok(b, ordinaryCatalogue, 200)).items.find(item => item.key === evaluator.id),
+      { key: evaluator.id, version: 'v1', source: 'custom', name: evaluator.name, description: '', required: ['output'] });
     const published = await ok(b, endpoint + '/publications', 201, {
       method: 'POST', revision: '1', body: { evaluator, baseVersion: 1, note: 'Published from second node' },
     });
     assert.equal(published.selected.evaluator.llmConfig.skills[0].kind, 'snapshot');
-    assert.equal((await ok(a, endpoint + '/versions?version=v1', 200)).selected.evaluator.status, 'draft');
+    assert.deepEqual(published.selected.evaluator.llmConfig.skills[0].source, { kind: 'local', folder: 'support-orders' });
+    assert.equal((await ok(a, endpoint + '/versions?version=v1', 200)).selected.evaluator.status, 'ready');
     assert.equal((await ok(a, endpoint + '/skills/support-orders/files?version=v2&path=asset.bin', 200)).file.isText, false);
     assert.equal((await ok(a, endpoint + '/skills/support-orders/files?version=v2&path=SKILL.md', 200)).file.content, skillText);
     assert.deepEqual((await ok(a, ordinaryCatalogue, 200)).items.find(item => item.key === evaluator.id),
@@ -635,6 +691,20 @@ test('experiment execution and scores are reproducible across two platform insta
   });
 
   await t.test('evaluates real indexed trajectories, pinned reference and retry across two instances', async () => {
+    async function checkEvaluatorTrace(traceId, expectedAgent) {
+      assert.match(traceId, /^[a-f0-9]{32}$/);
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const [status, trace] = await request(b, base + '/observation/traces/' + traceId);
+        if (status === 200) {
+          const root = trace.spans.find(span => !span.parentSpanId);
+          assert.equal(root.attributes['agent.name'], expectedAgent);
+          return;
+        }
+        assert.ok(status === 404 || (status === 409 && trace.code === 'TRACE_INDEXING'), JSON.stringify(trace));
+        await delay(120);
+      }
+      assert.fail('Evaluator Trace was not indexed');
+    }
     const settings = base + '/platform/model-config';
     const configured = await ok(b, settings, 200, { method: 'POST', body: {
       action: 'saveModel', config: { name: 'Trajectory test provider', provider: 'custom',
@@ -673,6 +743,7 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(ordinaryReport.results[0].evidence.attempts, 2);
     assert.deepEqual(ordinaryReport.results[0].evidence.points,
       [{ label: 'Shipment', score: 92, maximum: 100, justification: 'Answer is accurate' }]);
+    await checkEvaluatorTrace(ordinaryReport.results[0].evaluationTraceId, 'OrderResponse');
     const trajectoryPath = base + '/evaluation/trajectory';
     const evaluators = ['preset-agent-trace-quality', 'preset-agent-task-completion'];
     const submit = { method: 'POST', key: 'standalone-trajectory-native', body: {
@@ -692,7 +763,7 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     const standalone = await terminal(b, trajectoryPath + '/results?runId=' + accepted.evaluatorRunId, 2);
     const actual = standalone.find(row => row.traceId === selected.traceId);
-    assert.equal(actual.trajectoryScore, 0.564, JSON.stringify(actual));
+    assert.equal(actual.trajectoryScore, 0.5, JSON.stringify(actual));
     assert.equal(actual.resultEvaluationScore, 0);
     assert.equal(actual.traceAgentName, 'order-agent');
     assert.equal(actual.traceOutput, 'Shipped');
@@ -731,7 +802,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const retryPath = experiment + '/cases/' + failed.caseId + '/retry';
     assert.deepEqual(await ok(b, retryPath, 202, retry), await ok(a, retryPath, 202, retry));
     const [evaluated] = await terminal(a, resultsPath, 1);
-    assert.equal(evaluated.trajectoryScore, 0.67);
+    assert.equal(evaluated.trajectoryScore, 0.5);
     assert.equal(evaluated.resultEvaluationScore, 0);
     assert.equal(evaluated.executionId, selected.traceId);
     const byExecution = path + '/eval-results?' + new URLSearchParams({ executionId: selected.traceId, limit: '1' });
@@ -806,14 +877,14 @@ test('experiment execution and scores are reproducible across two platform insta
       'TRAJECTORY_RETRY_NOT_ALLOWED');
     heldTrajectoryRetry.setHeader('Content-Type', 'application/json');
     heldTrajectoryRetry.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
-      dimensionScores: { completeness: null, toolChoice: .6, redundancy: .5 }, resultEvaluationScore: 0,
+      dimension_scores: { tool_choice: .6, redundancy: .5 },
       reasonText: 'Both builtins returned a valid score', deviationSteps: [], rootCauseStep: null,
     }) } }] }));
     const [recovered] = await terminal(b, partialResults, 1);
     assert.equal(recovered.caseId, partial.caseId);
     assert.equal(recovered.traceId, partialTrace.traceId);
     assert.equal(recovered.resultEvaluationScore, 0);
-    assert.equal(recovered.trajectoryScore, .564);
+    assert.equal(recovered.trajectoryScore, .5);
     assert.equal(recovered.diagnostic, undefined);
     assert.equal(partialTrajectoryAttempts, 2);
     assert.equal((await ok(a, partialRetryRoute, 409, { ...partialRetry, key: 'already-recovered' })).code, 'TRAJECTORY_RETRY_NOT_ALLOWED');
@@ -839,13 +910,71 @@ test('experiment execution and scores are reproducible across two platform insta
       method: 'POST', key: 'custom-trajectory-experiment', body: customDraft,
     });
     const [customStandaloneRow] = await terminal(b, trajectoryPath + '/results?runId=' + independentCustom.evaluatorRunId, 1);
-    assert.equal(customStandaloneRow.customEvaluationScore, 0);
-    assert.deepEqual(customStandaloneRow.customEvaluations, [{ evaluatorId: rubric.id, evaluatorName: rubric.name,
-      evaluatorVersion: 'v2', score: 0, reason: 'Recorded custom rubric result' }]);
+    assert.equal(customStandaloneRow.customEvaluationScore, 0.8);
+    const [recordedJudge] = customStandaloneRow.customEvaluations;
+    assert.equal(recordedJudge.score, 0.8);
+    assert.equal(recordedJudge.reason, 'Recorded custom rubric result');
+    await checkEvaluatorTrace(recordedJudge.evaluationTraceId, rubric.name);
+    assert.equal(recordedJudge.model, 'trajectory-fixture');
+    assert.ok(recordedJudge.durationMs >= 0);
     await terminal(a, path + '/eval-results?runId=' + experimentCustom.experimentId, 1);
     const customReport = await ok(a, path + '/' + experimentCustom.experimentId + '/report', 200);
     assert.deepEqual(customReport.experiment.plan.evaluators, [{ key: rubric.id, version: 'v2' }]);
-    assert.equal(customReport.results[0].score, 0);
+    assert.equal(customReport.results[0].score, customStandaloneRow.customEvaluationScore);
+
+    const referenceMarker = 'Reference visible only to an explicitly configured evaluator';
+    const pairedDataset = await ok(a, datasetPath, 201, { method: 'POST', key: 'custom-pair-dataset', body: {
+      name: 'Paired custom trajectory checks', datasetKind: 'trajectory',
+      cases: [{ id: 'order', input: 'Where is order A-1024?', expectedOutput: referenceMarker },
+        { id: 'another-order', input: 'Where is order B-309?', expectedOutput: referenceMarker }],
+    } });
+    const pairedDraft = { ...customDraft, input: { mode: 'pairs',
+      dataset: { id: pairedDataset.id, revision: pairedDataset.revision, digest: pairedDataset.digest },
+      pairs: [{ caseId: 'order', taskId: selected.traceId }, { caseId: 'another-order', taskId: malformed.traceId }] } };
+    const beforePairs = customTrajectoryMessages.length;
+    for (const [route, resultsRoute, idKey] of [
+      [trajectoryPath + '/run', trajectoryPath + '/results', 'evaluatorRunId'],
+      [path + '/eval-traces', path + '/eval-results', 'experimentId'],
+    ]) {
+      const run = await ok(a, route, 202, { method: 'POST', key: 'custom-pair-' + idKey, body: pairedDraft });
+      const rows = await terminal(b, resultsRoute + '?runId=' + run[idKey], 2);
+      assert.equal(rows.find(row => row.traceId === selected.traceId).customEvaluationScore, 0.8);
+      const mismatch = rows.find(row => row.traceId === malformed.traceId);
+      assert.equal(mismatch.customEvaluationScore, null);
+      assert.equal(mismatch.customEvaluations[0].errorCode, 'EXPERIMENT_CUSTOM_DATASET_INPUT_MISMATCH');
+    }
+    const pairedMessages = customTrajectoryMessages.slice(beforePairs);
+    assert.equal(pairedMessages.length, 2);
+    assert.ok(pairedMessages.every(messages => !JSON.stringify(messages).includes(referenceMarker)));
+
+    const overlap = await importTrace('Replayed request: Where is order B-309? Thanks.', 'overlap');
+    const scoped = await ok(a, trajectoryPath + '/run', 202, { method: 'POST', key: 'longest-reference-scope', body: {
+      ...customDraft, input: { mode: 'traces', taskIds: [overlap.traceId], referenceDatasets: [pairedDraft.input.dataset] },
+    } });
+    const [matched] = await terminal(b, trajectoryPath + '/results?runId=' + scoped.evaluatorRunId, 1);
+    assert.equal(matched.caseId, 'another-order');
+    assert.equal(matched.customEvaluationScore, 0.8);
+
+    failRecordedSkill = true;
+    const mixed = await ok(a, path + '/eval-traces', 202, { method: 'POST', key: 'mixed-custom-trajectory', body: {
+      ...customDraft, evaluators: [rubric.id, evaluator.key],
+    } });
+    const mixedPath = path + '/' + mixed.experimentId;
+    const mixedResults = path + '/eval-results?runId=' + mixed.experimentId;
+    const [mixedFailed] = await terminal(b, mixedResults, 1);
+    assert.equal(mixedFailed.status, 'failed');
+    assert.deepEqual(mixedFailed.customEvaluations.map(item => item.score), [0.8, null]);
+    assert.equal(mixedFailed.customEvaluations[1].executionFailed, true);
+    const beforeRetry = customTrajectoryMessages.length;
+    await ok(b, mixedPath + '/cases/' + mixedFailed.caseId + '/retry', 202, { method: 'POST', key: 'retry-custom-skill' });
+    const [mixedRecovered] = await terminal(a, mixedResults, 1);
+    assert.equal(mixedRecovered.status, 'done');
+    assert.equal(customTrajectoryMessages.length, beforeRetry);
+    assert.deepEqual(mixedRecovered.customEvaluations[0], mixedFailed.customEvaluations[0]);
+    assert.equal(mixedRecovered.customEvaluations[1].score, 0.92);
+    const recoveredReport = await ok(a, mixedPath + '/report', 200);
+    assert.equal(recoveredReport.results[1].evidence.summary, 'Read the frozen attachment');
+    assert.match(recoveredReport.results[1].evaluationTraceId, /^[a-f0-9]{32}$/);
 
     const heldTrace = await importTrace('Hold trajectory judgement', 'held');
     const held = await ok(a, path + '/eval-traces', 202, { method: 'POST', key: 'native-trajectory-hold', body: {
@@ -859,7 +988,7 @@ test('experiment execution and scores are reproducible across two platform insta
     if (!heldTrajectoryRequest.destroyed) {
       heldTrajectoryRequest.setHeader('Content-Type', 'application/json');
       heldTrajectoryRequest.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
-        dimensionScores: { completeness: null, toolChoice: 1, redundancy: 1 }, resultEvaluationScore: 1,
+        dimension_scores: { tool_choice: 1, redundancy: 1 },
         reasonText: 'Late model response', deviationSteps: [], rootCauseStep: null,
       }) } }] }));
     }
@@ -879,7 +1008,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const [watched] = await terminal(b, trajectoryPath + '/results?runId=' + empty.evaluatorRunId, 1);
     assert.equal(watched.traceId, observed.traceId);
     assert.equal(watched.status, 'done');
-    assert.equal(watched.trajectoryScore, 0.564, JSON.stringify(watched));
+    assert.equal(watched.trajectoryScore, 0.5, JSON.stringify(watched));
     assert.equal((await ok(a, trajectoryPath + '/run', 200, { method: 'PATCH', body: {
       evaluatorRunId: empty.evaluatorRunId, autoWatch: false,
     } })).autoWatch, false);
@@ -910,6 +1039,41 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     assert.fail('Retry did not settle: ' + JSON.stringify(result) + first.log() + second.log());
   }
+
+  await t.test('records selected Trace Agents and restores unambiguous Agents for existing experiments', async () => {
+    async function traceSelection(agentName, caseId) {
+      const executionId = 'trace-agent-' + agentName;
+      const imported = await ok(a, base + '/observation/traces/imports', 201, { method: 'POST', body: {
+        format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: executionId,
+        executions: [{ execution: { id: executionId, agentName, framework: 'opencode', query: 'Order A-1024', timestamp: '2026-11-27T00:00:01Z' },
+          session: { interactions: [{ role: 'assistant', name: 'Answer', content: 'Shipped' }] } }],
+      } });
+      const trace = await ok(b, base + '/observation/traces/' + imported.rootExecutionId, 200);
+      const span = trace.spans.find(item => item.name === 'Answer');
+      assert.ok(span);
+      return { caseId, traceId: trace.traceId, revision: trace.revision, spanId: span.spanId, referenceOutput: 'Shipped' };
+    }
+
+    const build = await traceSelection('build', 'order');
+    const planTrace = await traceSelection('plan', 'another-order');
+    const sourceAgent = { agentName: 'build', agentHarness: 'opencode' };
+    const plan = { mode: 'score_only', evaluators: assets.evaluators, evidence: [build] };
+    async function save(id, changes) {
+      return ok(a, path, 201, { method: 'POST', key: id, body: { name: id, plan: { ...plan, ...changes } } });
+    }
+    const selected = await save('trace-agent-selected', { sourceAgent });
+    const legacy = await save('trace-agent-legacy', {});
+    const mixed = await save('trace-agent-mixed', { evidence: [build, planTrace] });
+    assert.deepEqual(selected.plan.sourceAgent, sourceAgent);
+    assert.equal(legacy.plan.sourceAgent, undefined);
+
+    const list = await ok(b, path, 200);
+    const listed = id => list.items.find(item => item.id === id)?.plan.sourceAgent;
+    assert.deepEqual(listed(selected.id), sourceAgent);
+    assert.deepEqual(listed(legacy.id), sourceAgent);
+    assert.equal(listed(mixed.id), undefined);
+    assert.deepEqual((await ok(b, path + '/' + legacy.id + '/report', 200)).experiment.plan.sourceAgent, sourceAgent);
+  });
 
   await t.test('scores the selected Trace output against the pinned dataset revision', async () => {
     const imported = await ok(a, base + '/observation/traces/imports', 201, { method: 'POST', body: {
@@ -1078,6 +1242,9 @@ test('experiment execution and scores are reproducible across two platform insta
     const commentsPath = feedbackPath + '/comments';
     const managed = await ok(a, feedbackPath, 200);
     const [managedScore] = managed.results;
+    assert.equal(managed.cases[0].progress.phase, 'result');
+    assert.equal(managed.cases[0].progress.evaluators[0].state, 'scored');
+    assert.equal(managed.cases[0].traceId, trace.traceId);
     const scorePath = feedbackPath + '/results/' + encodeURIComponent(managedScore.id);
     const diagnosisPath = base + '/diagnosis/experiments/' + saved.id + '/cases/order/diagnoses';
     const cases = await ok(a, diagnosisPath, 200);
@@ -1092,17 +1259,23 @@ test('experiment execution and scores are reproducible across two platform insta
     const diagnose = { method: 'POST', key: 'diagnose-order', body: { ...choices, expectedInputHash: preview.inputHash } };
     assert.equal((await ok(a, diagnosisPath, 409, { ...diagnose, body: { ...diagnose.body, expectedInputHash: '0'.repeat(64) } })).code,
       'CASE_DIAGNOSIS_INPUT_CHANGED');
-    const completedDiagnosis = await ok(a, diagnosisPath, 202, diagnose);
-    assert.equal(completedDiagnosis.state, 'completed');
-    assert.deepEqual(await ok(b, diagnosisPath, 202, diagnose), completedDiagnosis);
-    assert.equal((await ok(b, diagnosisPath, 200)).runs[0].id, completedDiagnosis.id);
-    const caseReport = await ok(b, base + '/diagnosis/runs/' + completedDiagnosis.id, 200);
-    assert.deepEqual(caseReport.caseSnapshot, { experimentId: saved.id, caseId: 'order', inputHash: preview.inputHash, ...preview.snapshot });
-    assert.deepEqual(caseReport.progress.map(step => [step.module, step.state]), [
-      ['evaluation', 'completed'], ['trace', 'completed'], ['report', 'completed'],
-    ]);
-    assert.ok(caseReport.findings.some(finding => finding.code === 'TRACE_SPAN_COUNTS'));
-    assert.ok(caseReport.findings.some(finding => finding.code === 'CASE_DIAGNOSIS_RECORDED_SCORE' && finding.explanation.includes('100')));
+    const accepted = await ok(a, diagnosisPath, 202, diagnose);
+    assert.equal((await ok(b, diagnosisPath, 202, diagnose)).id, accepted.id);
+    assert.equal((await ok(b, diagnosisPath, 200)).runs[0].id, accepted.id);
+    const diagnosisRunPath = base + '/diagnosis/runs/' + accepted.id;
+    const deadline = Date.now() + 15_000;
+    let caseReport = await ok(b, diagnosisRunPath, 200);
+    while (['queued', 'running'].includes(caseReport.state) && Date.now() < deadline) {
+      await delay(100);
+      caseReport = await ok(b, diagnosisRunPath, 200);
+    }
+    assert.equal(caseReport.state, 'completed', JSON.stringify(caseReport));
+    const frozenCase = readCaseDiagnosisContext(caseReport);
+    assert.deepEqual(frozenCase, { experimentId: saved.id, caseId: 'order', inputHash: preview.inputHash, ...preview.snapshot });
+    assert.deepEqual(caseReport.protocol.stages.map(step => [step.id, step.state]), [['inspect', 'completed']]);
+    const findings = caseReport.protocol.result.findings;
+    assert.ok(findings.some(finding => finding.code === 'TRACE_SPAN_COUNTS' && Number(finding.explanation) > 0));
+    assert.ok(findings.some(finding => finding.code === 'CASE_DIAGNOSIS_RECORDED_SCORE' && finding.explanation === '100'));
     assert.equal((await ok(b, diagnosisPath.replace('/projects/default/', '/projects/foreign/'), 403)).code, 'PROJECT_FORBIDDEN');
 
     const comment = await ok(a, commentsPath, 201, { method: 'POST', body: {
@@ -1117,7 +1290,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const [retained] = (await ok(b, feedbackPath, 200)).results;
     assert.equal(retained.score, 100);
     assert.equal(retained.humanScore, 87);
-    assert.deepEqual((await ok(a, base + '/diagnosis/runs/' + completedDiagnosis.id, 200)).caseSnapshot, caseReport.caseSnapshot);
+    assert.deepEqual(readCaseDiagnosisContext(await ok(a, diagnosisRunPath, 200)), frozenCase);
     assert.equal((await ok(b, path, 200)).items.find(item => item.id === saved.id).listSummary.overallScore, 93.5);
     assert.equal((await ok(b, feedbackPath + '/report', 200)).results.find(item => item.evaluator.key === managedScore.evaluator.key).humanScore, 87);
     const copy = { method: 'POST', key: 'copy-original-experiment' };
@@ -1183,26 +1356,56 @@ test('experiment execution and scores are reproducible across two platform insta
     await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'start-execute' });
     const report = await complete(saved.id);
     assert.equal(report.results[0].score, 100);
+    assert.equal(report.results[0].actualOutput, 'Shipped');
+    const caseDetails = await ok(b, path + '/' + saved.id + '?caseId=order', 200);
+    assert.equal(caseDetails.cases[0].actualOutput, 'Shipped');
+    assert.equal(caseDetails.cases[0].expectedOutput, 'Shipped');
     const generatedBaseline = await ok(a, path + '/' + saved.id + '/report?includeBaseline=true', 200);
     assert.deepEqual(generatedBaseline.baselineTrend.map(point => [point.experimentId, point.value]), [[saved.id, 100]]);
     assert.equal(runtime.requests.length, previousCalls + 1, JSON.stringify(runtime.requests.slice(previousCalls).map(call =>
       call.messages.map(message => ({ role: message.role, content: JSON.stringify(message.content).slice(0, 180) })))));
     const call = runtime.requests[previousCalls];
     assert.match(JSON.stringify(call.messages), /Where is order A-1024\?/);
-    assert.equal(call.tools?.length ?? 0, 0);
+    // OpenCode 2.2 exposes its skill loader even with an empty isolated catalog.
+    const toolNames = (call.tools ?? []).map(tool => tool.function.name);
+    assert.deepEqual(toolNames.filter(name => name !== 'skill'), []);
     const managed = await ok(a, path + '/' + saved.id, 200);
     const retryWrite = { method: 'POST', key: 'rerun-executed-case' };
-    const unwritten = path + '/' + saved.id + '/results/' + managed.results[0].id + '/retry';
-    assert.equal((await ok(a, unwritten, 409, { method: 'POST', key: 'rerun-runtime-result' })).code,
-      'EXPERIMENT_RETRY_EVIDENCE_REQUIRED');
+    const resultRetryPath = path + '/' + saved.id + '/results/' + managed.results[0].id + '/retry';
+    const resultRetry = await ok(a, resultRetryPath, 202, { method: 'POST', key: 'rerun-runtime-result' });
+    const rescored = await waitForRetry(saved.id, 'order', resultRetry);
+    assert.equal(rescored.cases[0].actualOutput, 'Shipped');
+    assert.equal(rescored.results[0].score, 100);
+    assert.equal(runtime.requests.length, previousCalls + 1, 'single-result re-evaluation reuses the saved output');
     const rerunPath = path + '/' + saved.id + '/cases/order/retry';
     const [firstRetry, secondRetry] = await Promise.all([ok(a, rerunPath, 202, retryWrite), ok(b, rerunPath, 202, retryWrite)]);
     assert.deepEqual(firstRetry, secondRetry);
     const rerun = await waitForRetry(saved.id, 'order', firstRetry);
     assert.equal(rerun.cases[0].retry.state, 'completed', JSON.stringify(rerun));
+    assert.equal(rerun.cases[0].actualOutput, 'Shipped');
     assert.equal(rerun.results[0].score, 100);
     assert.equal(rerun.results[0].id, managed.results[0].id);
     assert.equal(runtime.requests.length, previousCalls + 2);
+
+    if (toolNames.includes('skill')) {
+      const isolated = await ok(a, datasetPath, 201, { method: 'POST', key: 'isolated-skill-dataset', body: {
+        name: 'Isolated skill check', cases: [{ id: 'probe', input: isolatedSkillPrompt, expectedOutput: 'Shipped' }],
+      } });
+      const probe = await ok(a, path, 201, { method: 'POST', key: 'isolated-skill-experiment', body: {
+        name: 'Reject a tool-assisted response', plan: { ...assets, mode: 'execute_then_score', executionTarget: 'opencode',
+          dataset: { id: isolated.id, revision: isolated.revision, digest: isolated.digest } },
+      } });
+      await ok(a, path + '/' + probe.id + '/runs', 202, { method: 'POST', key: 'start-isolated-skill' });
+      let checked;
+      for (let i = 0; i < 100; i++) {
+        checked = await ok(b, path + '/' + probe.id + '/report', 200);
+        if (['completed', 'failed'].includes(checked.job?.state)) break;
+        await delay(100);
+      }
+      assert.equal(checked.job.state, 'failed', JSON.stringify(checked.job));
+      assert.equal(checked.job.errorCode, 'AGENT_RUNTIME_FAILED');
+      assert.deepEqual(checked.results, []);
+    }
   });
 
   await t.test('executes only selected cases from a pinned dataset version', { skip: !runtime }, async () => {
@@ -1225,9 +1428,10 @@ test('experiment execution and scores are reproducible across two platform insta
     const report = await complete(saved.id);
     assert.equal(report.job.completedCases, 1);
     assert.deepEqual(report.results.map(row => [row.caseId, row.score]), [['selected', 100]]);
-    const calls = runtime.requests.slice(callsBefore);
-    assert.equal(calls.length, 1);
-    assert.match(JSON.stringify(calls[0].messages), /Run the selected order request/);
+    const caseInputs = new Set(cases.cases.map(row => row.input));
+    const dispatchedInputs = runtime.requests.slice(callsBefore).flatMap(call =>
+      call.messages.filter(message => message.role === 'user' && caseInputs.has(message.content)).map(message => message.content));
+    assert.deepEqual(dispatchedInputs, ['Run the selected order request.']);
   });
 
   await t.test('resumes a local OpenCode experiment after its last completed case', { skip: !runtime }, async () => {
@@ -1255,6 +1459,8 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(running.job.state, 'running');
     assert.equal(running.job.completedCases, 1);
     assert.deepEqual(running.results.map(row => [row.caseId, row.score]), [['first', 100]]);
+    assert.equal(running.job.caseProgress.first.phase, 'result');
+    assert.equal(running.job.caseProgress.second.phase, 'agent');
 
     const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
     await store.connect();
@@ -1274,7 +1480,7 @@ test('experiment execution and scores are reproducible across two platform insta
     try {
       const records = createExperimentRecords(storage.transactional.runner, 'default');
       const worker = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'stale-checkpoint' };
-      assert.equal(await records.checkpointCase(worker, run.id, expiredLease, 1, []), false);
+      assert.equal(await records.checkpointCase(worker, run.id, expiredLease, 'unowned-case', []), false);
     } finally { await storage.close(); }
     const final = await complete(saved.id);
     assert.equal(final.job.completedCases, 2);
@@ -1638,9 +1844,87 @@ test('experiment execution and scores are reproducible across two platform insta
     const read = trace.spans.find(span => span.attributes['gen_ai.tool.name'] === 'read');
     assert.equal(byId.get(read?.parentSpanId)?.parentSpanId, subagent.spanId, 'the read tool call belongs to the subagent');
     assert.match(JSON.stringify(read.attributes), /local-device-evidence\.txt/);
+
   });
 
-  await t.test('runs Workbench recorded evaluation and scores newly indexed Watch Mode traces across instances', async () => {
+  await t.test('imports edits publishes and replays a two-turn parcel dataset through a registered device', { skip: !runtime }, async t => {
+    const installation = await ok(a, '/v1/platform/reliability/install-tokens', 201, { method: 'POST', body: { platform: 'linux' } });
+    const { clientId, deviceCredential } = await ok(a, base + '/platform/reliability/clients/register', 201, {
+      method: 'POST', authorized: false, body: { installToken: installation.installToken, client: { name: 'Conversation device' },
+        capabilities: { platforms: [{ id: 'opencode', models: ['fixture/selected'], evaluationAgents: [{ id: 'build', label: 'build', models: ['fixture/selected'] }] }] } },
+    });
+    const directory = await mkdtemp(join(tmpdir(), 'agent-insight-parcel-'));
+    const inventory = join(directory, 'platforms.json');
+    await writeFile(inventory, JSON.stringify([{ id: 'opencode', models: ['fixture/selected'], evaluationAgents: [{ id: 'build', label: 'build', models: ['fixture/selected'] }] }]));
+    const client = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
+      cwd: root, env: { ...process.env, DEVICE_CLIENT_URL: b, DEVICE_CLIENT_PROJECT_ID: 'default',
+        DEVICE_CLIENT_ID: clientId, DEVICE_CLIENT_TOKEN: deviceCredential, DEVICE_CLIENT_STATE_DIRECTORY: directory,
+        ...deviceOpenCodeEnv(runtimeBinary, runtime), DEVICE_CLIENT_PLATFORM_INVENTORY: inventory }, stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let deviceLog = '';
+    client.stderr.on('data', chunk => { deviceLog = (deviceLog + chunk).slice(-2048); });
+    const closed = new Promise(resolve => client.once('close', resolve));
+    t.after(async () => { client.kill('SIGTERM'); await closed; });
+    const { editableDataset } = await import('../../../apps/web/src/lib/dataset-presentation.ts');
+    const jsonl = [{ type: 'dataset', schemaVersion: 1, name: 'Parcel memory' },
+      { type: 'case', id: 'parcel', turns: parcelTurns.map(turn => ({ ...turn, expectedOutput: 'unpublished' })) }].map(row => JSON.stringify(row)).join('\n');
+    const imported = await fetch(a + datasetPath, { method: 'POST', headers: { Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/x-ndjson', 'Idempotency-Key': 'parcel-import' }, body: jsonl });
+    const dataset = await imported.json();
+    assert.equal(imported.status, 201, JSON.stringify(dataset));
+    const parcelPath = datasetPath + '/' + dataset.id;
+    const edited = editableDataset(dataset);
+    edited.cases[0].values.turns = parcelTurns;
+    const staged = await ok(b, parcelPath + '/draft', 200, { method: 'PUT', revision: '0', key: 'parcel-edit',
+      body: { baseRevision: dataset.revision, content: edited } });
+    const published = await ok(a, parcelPath + '/draft/publish', 200, { method: 'POST', revision: staged.draft.revision, key: 'parcel-publish' });
+    assert.deepEqual(published.cases[0].values.turns, parcelTurns);
+    assert.equal(published.cases[0].expectedOutput, 'K17');
+    assert.equal((await ok(b, parcelPath + '?revision=1', 200)).cases[0].expectedOutput, 'unpublished');
+    let multi;
+    for (let i = 0; i < 100 && !multi; i++) {
+      const targets = await ok(a, base + '/evaluation/execution-targets?view=agents', 200);
+      multi = targets.agents.flatMap(agent => agent.targets).find(target => target.clientId === clientId && target.supportsMultiTurn);
+      if (!multi) await delay(100);
+    }
+    assert.ok(multi, 'Device did not advertise session continuation. ' + deviceLog);
+    const from = new Date().toISOString();
+    const experiment = await ok(a, path, 201, { method: 'POST', key: 'parcel-experiment', body: {
+      name: 'Parcel conversation', plan: { ...assets, evaluators: [...assets.evaluators, { key: 'preset-conversation-rules', version: '1.0.0' }], dataset: { id: dataset.id, revision: published.revision, digest: published.digest },
+        mode: 'device_execute_then_score', executionTarget: multi.targetKey, deviceSelection: { clientId, platform: 'opencode', agent: multi.agent, model: 'fixture/selected' } } } });
+    await ok(a, path + '/' + experiment.id + '/runs', 202, { method: 'POST', key: 'parcel-run' });
+    const { results } = await complete(experiment.id);
+    assert.equal(results.length, 2);
+    for (const row of results) assert.equal(row.score, 100, JSON.stringify(row));
+    const [score] = results;
+    assert.equal(score.actualOutput, 'K17');
+    assert.equal(results.filter(row => row.actualOutput !== undefined).length, 1);
+    const managed = await ok(b, path + '/' + experiment.id + '?caseId=' + score.caseId, 200);
+    assert.equal(managed.cases[0].actualOutput, 'K17');
+    const replay = await ok(b, base + '/observation/traces/' + score.traceId, 200);
+    const rootSpan = replay.spans.find(span => span.spanId === replay.rootSpanId);
+    assert.equal(rootSpan.attributes.output, 'K17');
+    assert.deepEqual(JSON.parse(rootSpan.attributes['evaluation.completed_turn_ids']), parcelTurns.map(turn => turn.id));
+    const to = new Date().toISOString();
+    const options = await ok(a, datasetPath + '/generation-options?' + new URLSearchParams({ from, to, platform: 'opencode' }), 200);
+    const agent = options.agents.find(item => item.name === multi.agent);
+    assert.ok(agent, JSON.stringify(options));
+    const generation = await ok(a, datasetPath + '/trace-generation', 202, { method: 'POST', body: { platform: 'opencode',
+      name: 'Parcel turns replay', description: '', agentKey: agent.agentKey, from, to, limit: 10, requestId: '019b1111-1111-7111-8000-222222222222' } });
+    const generatedPath = datasetPath + '/' + generation.datasetId;
+    let progress;
+    for (let n = 0; n < 100; n++) {
+      progress = await ok(b, generatedPath + '/generation', 200);
+      if (progress.status !== 'generating') break;
+      await delay(100);
+    }
+    assert.equal(progress.status, 'published', JSON.stringify(progress));
+    const generated = await ok(a, generatedPath, 200);
+    assert.deepEqual(generated.cases.map(row => [row.input, row.expectedOutput]).sort(),
+      parcelTurns.map(turn => [turn.input, turn.expectedOutput]).sort());
+  });
+
+  await t.test('runs Workbench recorded evaluation and scores newly indexed Watch Mode traces across instances', async t => {
     const skill = 'watch-order-skill';
     const skillContent = '---\nname: watch-order-skill\ndescription: Read shipping status\n---\n\n## Read shipping status\n\nUse the current order record.';
     const form = new FormData();
@@ -1754,6 +2038,27 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal((await ok(a, datasetPath + '/' + dataset.id + '?revision=1', 200)).cases[0].expectedOutput, 'Shipped');
 
     if (runtime) {
+      const installation = await ok(a, '/v1/platform/reliability/install-tokens', 201, { method: 'POST', body: { platform: 'linux' } });
+      const registration = await ok(a, base + '/platform/reliability/clients/register', 201, {
+        method: 'POST', authorized: false, body: { installToken: installation.installToken, client: { name: 'Workbench Skill runner' } },
+      });
+      const worker = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
+        cwd: root, env: { ...process.env, ...deviceOpenCodeEnv(runtimeBinary, runtime), DEVICE_OPENCODE_MODEL: 'fixture/selected', DEVICE_CLIENT_URL: b,
+          DEVICE_CLIENT_PROJECT_ID: 'default', DEVICE_CLIENT_ID: registration.clientId, DEVICE_CLIENT_TOKEN: registration.deviceCredential,
+          DEVICE_CLIENT_STATE_DIRECTORY: await mkdtemp(join(tmpdir(), 'workbench-device-st-')) }, stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let workerLog = '';
+      worker.stderr.on('data', chunk => { workerLog = (workerLog + chunk).slice(-2000); });
+      const closed = once(worker, 'close');
+      t.after(async () => { worker.kill('SIGTERM'); await closed; });
+      let skillTarget;
+      for (let n = 0; n < 120 && !skillTarget; n++) {
+        const options = await ok(a, workbenchPath + '?version=' + uploaded.version, 200);
+        skillTarget = options.executionTargets.find(target => target.key === registration.clientId + ':build' &&
+          target.supportsSkillSnapshot && target.models.includes('fixture/selected'));
+        if (!skillTarget) await delay(150);
+      }
+      assert.ok(skillTarget, 'Workbench device failed to advertise Skill support. ' + workerLog);
       const comparisonContent = skillContent.replace('Use the current order record.', 'Use the revised order record.');
       const compared = await ok(a, base + '/optimization/skills/' + skill + '/versions', 201, {
         method: 'POST', body: { content: comparisonContent, changeLog: 'Alternative order status Skill' },
@@ -1763,7 +2068,7 @@ test('experiment execution and scores are reproducible across two platform insta
         name: 'Compare pinned order Skill versions', version: uploaded.version, sessionId: session.id,
         preset: 'skill-ab', traceSource: 'existing', compareVersion: compared.version,
         traces: [{ traceId: firstTrace.traceId, revision: firstTrace.revision }],
-        executionTarget: 'opencode', evaluators: assets.evaluators,
+        executionTarget: skillTarget.key, model: 'fixture/selected', evaluators: assets.evaluators,
       } });
       assert.deepEqual(comparison.selectedCaseIds, [firstTrace.traceId]);
       assert.equal(comparison.experiment.caseCount, 1);
@@ -1781,11 +2086,13 @@ test('experiment execution and scores are reproducible across two platform insta
       const comparisonCases = await ok(b, comparisonPath, 200);
       assert.deepEqual(comparisonCases.cases.map(row => [row.comparisonSide, row.comparisonVersion, row.actualOutput]),
         [['a', 1, 'Shipped'], ['b', 2, 'Shipped']]);
-      assert.deepEqual(runtime.requests.slice(workbenchCalls).map(({ messages }) =>
-        messages.at(-1).content.includes('Use the revised order record.')), [false, true]);
+      const loadedVersions = () => runtime.requests.slice(workbenchCalls).flatMap(call =>
+        call.messages.filter(message => message.role === 'tool').map(message => JSON.stringify(message.content))
+          .flatMap(content => content.match(/Use the (current|revised) order record\./)?.[1] ?? []));
+      assert.deepEqual(loadedVersions(), ['current', 'revised']);
       const generated = await ok(b, workbenchPath, 201, { method: 'POST', key: 'workbench-generate', body: {
         name: 'Generated orders', version: uploaded.version, sessionId: session.id, preset: 'use-case', traceSource: 'generate',
-        dataset: assets.dataset, evaluators: assets.evaluators, caseIds: ['order'], executionTarget: 'opencode',
+        dataset: assets.dataset, evaluators: assets.evaluators, caseIds: ['order'], executionTarget: skillTarget.key, model: 'fixture/selected',
       } });
       const generatedPath = path + '/' + generated.experiment.id;
       await ok(a, generatedPath + '/runs', 202, { method: 'POST', key: 'workbench-generate-run' });
@@ -1793,9 +2100,7 @@ test('experiment execution and scores are reproducible across two platform insta
         const score = await ok(b, generatedPath + '/report', 200);
         if (score.experiment.state === 'completed') {
           assert.equal(score.results[0].score, 100);
-          const instruction = skillContent.split('\n').at(-1);
-          assert.ok(runtime.requests.some(request => request.messages.some(message =>
-            typeof message.content === 'string' && message.content.includes(instruction))));
+          assert.deepEqual(loadedVersions(), ['current', 'revised', 'current']);
           return;
         }
         await delay(140);

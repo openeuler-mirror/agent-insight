@@ -381,6 +381,7 @@
       ],
       "delete": {
         "operationId": "deleteDataset",
+        "parameters": [{ "name": "If-Match", "in": "header", "required": false, "description": "带双引号的当前已发布版本号。版本已更新时返回 409。", "schema": { "type": "string" } }],
         "summary": "删除有权限管理的评测集",
         "responses": {
           "200": {

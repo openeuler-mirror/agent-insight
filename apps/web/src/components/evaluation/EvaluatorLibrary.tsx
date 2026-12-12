@@ -19,7 +19,7 @@ export function EvaluatorLibrary({ projectId }: { projectId: string }) {
   const showCreate = active === 'custom' && creating;
   return <>
     <WorkspaceTopBar title={t('nav.evalMetrics')} />
-    <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-[22px] pt-[18px]">
+    <div className={'mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-[22px] pt-[18px]' + (showCreate ? ' overflow-y-auto' : '')}>
       <div className="mb-2.5 flex shrink-0 flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
           <div className="mb-1.5 flex items-center gap-2">
@@ -51,7 +51,7 @@ export function EvaluatorLibrary({ projectId }: { projectId: string }) {
       </div>}
       <div role={showCreate ? undefined : 'tabpanel'} id="evaluator-panel-custom"
         aria-labelledby={showCreate ? undefined : 'evaluator-tab-custom'}
-        hidden={active !== 'custom'} className={active === 'custom' ? panelClass : undefined}>
+        hidden={active !== 'custom'} className={active === 'custom' ? showCreate ? 'shrink-0' : panelClass : undefined}>
         <CustomEvaluatorCatalog projectId={projectId} onCreateModeChange={setCreating} />
       </div>
       <div role="tabpanel" id="evaluator-panel-preset" aria-labelledby="evaluator-tab-preset"

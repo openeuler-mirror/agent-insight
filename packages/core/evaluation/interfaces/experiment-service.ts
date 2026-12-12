@@ -1,4 +1,4 @@
-import type { DeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
+import type { ExecutionConversation, DeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
 import type { ExperimentTraceAgent } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
@@ -6,6 +6,7 @@ import type { EvaluationAsset, EvaluationCaseContext, EvaluationValue, Evaluator
 import type { PinnedTrajectoryEvaluator } from './internal/trajectory-custom-evaluators';
 import type { AgentRuntimeOutput } from '../../foundation/agent-runtime';
 import type { BenchmarkExperiment } from './benchmark-service';
+import type { ExperimentRetryState } from './experiment-retry-service';
 
 export interface CaseTraceSelection {
   readonly caseId: string;
@@ -19,14 +20,25 @@ export interface ScoreExperimentCase extends CaseTraceSelection {
   readonly comparisonSide?: 'a' | 'b';
   readonly comparisonCaseId?: string;
   readonly contextSource?: { readonly dataset: EvaluationAsset; readonly caseId: string };
+  readonly inputSource?: { readonly dataset: EvaluationAsset; readonly caseId: string };
 }
 
 interface PlanAssets {
   readonly evaluators: readonly EvaluatorRef[];
   readonly evaluatorSettings?: readonly EvaluatorRunSettings[];
+  readonly evaluatorDefaults?: Pick<EvaluatorRunSettings, 'timeoutSeconds' | 'maxRetries'>;
 }
 
+export const ordinaryExecutionLimits = {
+  defaultConcurrency: 1, maxConcurrency: 100,
+  defaultTimeoutSeconds: 600, minTimeoutSeconds: 30, maxTimeoutSeconds: 3600,
+} as const;
+
+export const legacyExecutionTimeoutSeconds = 120;
+
 interface ExecutionPlanAssets {
+  readonly concurrency?: number;
+  readonly agentTimeoutSeconds?: number;
   readonly dataset: EvaluationAsset;
   readonly executionTarget: string;
   readonly caseIds?: readonly string[];
@@ -47,6 +59,7 @@ export interface ExperimentDeviceTarget {
   readonly hostname?: string | null;
   readonly models: readonly { readonly id: string; readonly label: string }[];
   readonly supportsGenericTrace: boolean;
+  readonly supportsMultiTurn?: boolean;
   readonly supportsSkillSnapshot?: boolean;
   readonly supportsFaultInjection: boolean;
 }
@@ -60,6 +73,13 @@ export interface ExperimentDeviceAgent {
   readonly frameworks: readonly string[];
   readonly executable: boolean;
   readonly targets: readonly ExperimentDeviceTarget[];
+}
+
+export interface OrdinaryExperimentTraceSource {
+  readonly traceId: string;
+  readonly agentId: string;
+  readonly agentLabel?: string;
+  readonly input: string;
 }
 
 export interface ExperimentModelComparison extends ExperimentTraceAgent {
@@ -86,7 +106,7 @@ export type ExperimentPlan = PlanAssets & (
       readonly comparisonPairs?: readonly ExperimentModelPair[] }
   | (ExecutionPlanAssets & { readonly mode: 'execute_then_score' })
   | (ExecutionPlanAssets & { readonly mode: 'device_execute_then_score';
-      readonly deviceSelection: ExperimentDeviceSelection; readonly agentVersion?: EvaluationAsset })
+      readonly deviceSelection: ExperimentDeviceSelection; readonly agentVersion?: EvaluationAsset; readonly agentLabel?: string })
 );
 
 export interface ExperimentDraft {
@@ -94,10 +114,11 @@ export interface ExperimentDraft {
   readonly plan: ExperimentPlan;
 }
 
-export interface ExperimentCase extends Pick<EvaluatorInput, 'conversation' | 'skillTrigger' | 'faultInjectionType'> {
+export interface ExperimentCase extends Pick<EvaluatorInput, 'conversation' | 'skillTrigger' | 'faultInjectionType' | 'referenceDatasetId' | 'referencePoints' | 'referenceTrajectory' | 'evaluationFocus' | 'allowMissingReference'> {
   readonly id: string;
   readonly input: string;
   readonly datasetInput?: string;
+  readonly recordedInput?: string;
   readonly reference: string;
   readonly output?: EvaluationValue;
   readonly artifact?: ArtifactRef;
@@ -112,7 +133,7 @@ export type FrozenExperimentPlan = ExperimentPlan & {
 };
 
 export type ExperimentState = 'draft' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-export type CaseResult = EvaluatorResult & { readonly traceId?: string };
+export type CaseResult = EvaluatorResult & { readonly traceId?: string; readonly actualOutput?: string };
 
 export interface ExperimentExecutor {
   readonly key: string;
@@ -123,6 +144,9 @@ export interface ExperimentExecutor {
     readonly caseId: string;
     readonly prompt: string;
     readonly timeoutMs: number;
+    readonly parallelCases?: true;
+    readonly conversation?: ExecutionConversation;
+    readonly waitingForTrace?: () => Promise<void>;
     readonly deviceSelection?: ExperimentDeviceSelection;
     readonly skillExecution?: DeviceSkillExecution;
   }): Promise<AgentRuntimeOutput>;
@@ -163,11 +187,25 @@ export interface SkillExperimentComparison {
   readonly casePairs: readonly { readonly caseA?: string; readonly caseB?: string }[];
 }
 
+export interface OrdinaryCaseExecution {
+  readonly phase: 'agent' | 'trace' | 'evaluation' | 'result';
+  readonly startedAt: string;
+  readonly updatedAt: string;
+  readonly traceId?: string;
+  readonly actualOutput?: string;
+  readonly partialResults?: readonly CaseResult[];
+  readonly failed?: boolean;
+  readonly failure?: { readonly code: string; readonly message: string };
+  readonly evaluators: readonly (EvaluatorRef & { state: 'pending' | 'running' | 'scored' | 'unscored' | 'failed' })[];
+}
+
 export interface ExperimentReport {
   readonly experiment: Experiment;
   readonly job?: {
     readonly id: string;
     readonly state: Exclude<ExperimentState, 'draft'>;
+    readonly caseRetries?: Readonly<Record<string, ExperimentRetryState>>;
+    readonly caseProgress?: Readonly<Record<string, OrdinaryCaseExecution>>;
     readonly completedCases: number;
     readonly totalCases: number;
     readonly errorId?: string;

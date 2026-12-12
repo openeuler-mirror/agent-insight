@@ -1,7 +1,8 @@
 import type { Evaluator } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { CallContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { asEvaluatorResult, type BuiltinEvaluatorJudge, type PresetJudge } from '../judge';
-import type { EvaluatorOutput } from '../preset-output';
+import type { BuiltinPresetOutput } from '../judge';
+import { readObservedSkills, type ReadEvaluatedSkill } from '../skill-evidence';
 import { firstText, readPinnedSpans, traceRoot } from '../trace-evidence';
 import { runToolSelectionPreset, TOOL_SELECTION_PRESET_ID } from './agent-tool-selection-evaluator';
 import { runToolSuccessRatePreset, TOOL_SUCCESS_RATE_PRESET_ID } from './agent-tool-success-rate-evaluator';
@@ -12,7 +13,7 @@ import { RAS_DETECTION_RECOVERY_PRESET_ID, runRasReliabilityPreset, type RasEven
 import { runTraceQualityPreset } from './trajectory-quality';
 
 type EvaluateTrajectory = (judge: PresetJudge, input: FaithfulPresetContext, caseId: string,
-  events: RasEventEvidence[]) => Promise<EvaluatorOutput>;
+  events: RasEventEvidence[]) => Promise<BuiltinPresetOutput>;
 
 export type ReadEvaluatorFaultEvents = (context: CallContext, taskId: string, traceId: string) => Promise<readonly RasEventEvidence[]>;
 
@@ -23,10 +24,11 @@ const evaluators: readonly (readonly [string, EvaluateTrajectory])[] = [
   [TOOL_UTILIZATION_PRESET_ID, runToolUtilizationPreset],
   [TOOL_SELECTION_PRESET_ID, runToolSelectionPreset],
   [TOOL_SUCCESS_RATE_PRESET_ID, runToolSuccessRatePreset],
-  [RAS_DETECTION_RECOVERY_PRESET_ID, (judge, input, _caseId, events) => runRasReliabilityPreset(judge, input, events)],
+  [RAS_DETECTION_RECOVERY_PRESET_ID, (judge, input, _caseId, events) =>
+    runRasReliabilityPreset(request => judge({ ...request, outputLimit: 'platform-default' }), input, events)],
 ];
 
-export function createEvaluators(judge: BuiltinEvaluatorJudge, readFaultEvents?: ReadEvaluatorFaultEvents): readonly Evaluator[] {
+export function createEvaluators(judge: BuiltinEvaluatorJudge, readFaultEvents?: ReadEvaluatorFaultEvents, readSkill?: ReadEvaluatedSkill): readonly Evaluator[] {
   return evaluators.map(([key, grade]) => {
     const identity = { key, version: '1.0.0' };
     return {
@@ -35,7 +37,10 @@ export function createEvaluators(judge: BuiltinEvaluatorJudge, readFaultEvents?:
       async evaluate(context, input, reader) {
         const spans = await readPinnedSpans(context, input, reader);
         if (!spans.length) return asEvaluatorResult(identity, input.caseId, { summary: '缺少可用于评分的固定 Trace。' });
-        const facts = trajectoryContext(input, spans);
+        const traceQuality = key === 'preset-agent-trace-quality';
+        const facts = trajectoryContext(key === RAS_DETECTION_RECOVERY_PRESET_ID ? { ...input, source: undefined } : input, spans, traceQuality);
+        facts.signal = context.signal;
+        if (traceQuality) facts.evaluatedSkills = input.frozenSkills ?? await readObservedSkills(context, spans, readSkill, true);
         let events: RasEventEvidence[] = [];
         if (key === RAS_DETECTION_RECOVERY_PRESET_ID) {
           const root = traceRoot(spans);

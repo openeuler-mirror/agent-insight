@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -46,13 +47,7 @@ function publish(file, data) {
 }
 
 publish(join(output, filename), installer);
-for (const platform of ['linux', 'macos']) {
-  const entry = { platform, variant: 'standard', frameworks: ['hermes'], path: filename };
-  const index = manifest.installers.findIndex(item => item?.variant === 'standard' && item.platform === platform &&
-    Array.isArray(item.frameworks) && item.frameworks.length === 1 && item.frameworks[0] === 'hermes');
-  if (index < 0) manifest.installers.push(entry);
-  else manifest.installers[index] = entry;
-}
+registerCollector(manifest, 'hermes', { unix: filename });
 for (const [key, path, bytes] of [
   ['hermes-plugin', 'hermes-plugin.py', plugin], ['hermes-plugin-manifest', 'hermes-plugin.yaml', pluginManifest],
   ['hermes-plugin-license', 'hermes-plugin-LICENSE.txt', license],

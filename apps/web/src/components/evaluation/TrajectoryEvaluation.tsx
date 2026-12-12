@@ -25,6 +25,7 @@ import { TrajectoryBatchPicker } from './TrajectoryBatchPicker';
 import { TrajectoryCaseConfiguration } from './TrajectoryCaseConfiguration';
 import { TrajectoryAnalysisSummary } from './TrajectoryAnalysisSummary';
 import { TrajectoryExecutionTable, useTrajectoryRetryFeedback } from './TrajectoryExecutionTable';
+import { ScoringEvidence } from './ScoringEvidence';
 import { TrajectoryRunForm } from './TrajectoryRunForm';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
@@ -159,7 +160,22 @@ function TrajectoryResultDetails({ projectId, backend, row, alignment, onAligned
     {data.dimensionScores && <ul className="grid gap-2 sm:grid-cols-2">
       {Object.entries(data.dimensionScores).map(([key, value]) => <li key={key}>{key} · {value}</li>)}
     </ul>}
-    {([[t('evaluation.trajectoryEvaluation.deviationSteps'), data.deviationSteps], [t('evaluation.trajectoryEvaluation.customScores'), data.customEvaluations], [t('evaluation.trajectoryEvaluation.analysisRecord'), data.rawAnalysis]] as const).map(([name, value]) =>
+    {data.customEvaluations?.length ? <details>
+      <summary className="cursor-pointer">{t('evaluation.trajectoryEvaluation.customScores')}</summary>
+      <ul className="mt-2 space-y-3">
+        {data.customEvaluations.map(item => {
+          const explanation = item.output?.summary ?? item.reason;
+          const evidence = item.output?.evidence;
+          return <li key={item.evaluatorId} className="rounded border border-border p-3">
+            <p className="font-medium">{item.evaluatorName ?? item.evaluatorId} · {score(item.score)}</p>
+            {explanation && <p className="mt-1 whitespace-pre-wrap break-words">{explanation}</p>}
+            <ScoringEvidence evaluatorId={item.evaluatorId} traceId={data.traceId ?? undefined} visibleSummary={explanation}
+              evidence={{ ...(evidence ?? {}), points: item.output?.points ?? item.points }} collapsiblePoints />
+          </li>;
+        })}
+      </ul>
+    </details> : null}
+    {([[t('evaluation.trajectoryEvaluation.deviationSteps'), data.deviationSteps], [t('evaluation.trajectoryEvaluation.analysisRecord'), data.rawAnalysis]] as const).map(([name, value]) =>
       value && (!Array.isArray(value) || value.length > 0) &&
         <details key={name}><summary className="cursor-pointer">{name}</summary>
           <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(value, null, 2)}</pre>
@@ -170,6 +186,10 @@ function TrajectoryResultDetails({ projectId, backend, row, alignment, onAligned
         href={'/trace/' + encodeURIComponent(traceId) + (spanId ? '?' + new URLSearchParams({ spanId }) : '')}>
         {t('evaluation.trajectoryEvaluation.viewTrace')}
       </Link>}
+      {data.customEvaluations?.map(item => item.evaluationTraceId && /^[a-f0-9]{32}$/.test(item.evaluationTraceId) &&
+        <Link key={item.evaluatorId} className="text-primary hover:underline" href={'/trace/' + item.evaluationTraceId}>
+          {item.evaluatorName ?? item.evaluatorId} · {t('evaluation.experimentCaseDetail.viewEvaluationTrace')}
+        </Link>)}
       {backend === 'experiment' && row.caseId && <Link className="text-primary hover:underline"
         href={'/experiments/' + encodeURIComponent(row.evaluatorRunId) + '/cases/' + encodeURIComponent(row.caseId)}>{t('evaluation.trajectoryEvaluation.viewScoresAndEvidenceByEvaluator')}</Link>}
     </div>
@@ -241,8 +261,10 @@ function ResultRow({
   const evaluatorTraces = trajectoryEvaluatorTraces(row.rawAnalysis);
   const failure = trajectoryFailure(t, row);
   const alignmentFailure = !isActive(row) && alignment && 'error' in alignment ? alignment.error : undefined;
-  const partial = bothScoresExpected && isPartialTrajectoryResult(row);
-  const alreadyEvaluated = experiment && row.status === 'done' && row.resultEvaluationScore != null && row.trajectoryScore != null;
+  const customFailed = row.customEvaluations?.some(item => item.executionFailed ??
+    Boolean(item.errorCode && !['TRAJECTORY_REFERENCE_NOT_FOUND', 'EXPERIMENT_CUSTOM_DATASET_INPUT_MISMATCH'].includes(item.errorCode)));
+  const partial = row.status === 'done' && (customFailed || (bothScoresExpected && isPartialTrajectoryResult(row)));
+  const alreadyEvaluated = experiment && row.status === 'done' && !customFailed && row.resultEvaluationScore != null && row.trajectoryScore != null;
   const canRetry = alreadyEvaluated || ((row.status === 'failed' || row.status === 'cancelled' || (experiment && partial)) &&
     (experiment ? !!row.caseId : !!row.taskId));
   const canRemove = !isActive(row) && (!experiment || !!row.caseId);

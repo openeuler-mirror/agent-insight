@@ -94,7 +94,10 @@ test('web UI components preserve timeoutSeconds upper bound 3600 and reliability
   assert.match(benchmarkApi, /timeoutSeconds <= \(allowsTaskTimeout \? 86_400 : 3600\)/);
 
   const benchmarkForm = readWeb('components/evaluation/BenchmarkExperimentForm.tsx');
-  assert.match(benchmarkForm, /min=\{30\} max=\{usesTaskTimeout \? 86400 : 3600\}/);
+  const fields = readWeb('components/evaluation/ExperimentExecutionFields.tsx');
+  assert.match(fields, /minTimeout = 30/);
+  assert.match(fields, /min=\{minTimeout\} max=\{maxTimeout\}/);
+  assert.match(benchmarkForm, /maxTimeout=\{usesTaskTimeout \? 86400 : 3600\}/);
   assert.match(benchmarkForm, /!reliability && benchmark\?\.supportsAdditionalEvaluators/);
   assert.match(benchmarkForm, /!reliability && additionalEvaluators\.length/);
 

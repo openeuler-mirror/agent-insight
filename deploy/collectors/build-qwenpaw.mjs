@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -88,11 +89,5 @@ writeArtifact(filename, setup, 0o755);
 const assetIndex = manifest.assets.findIndex(item => item?.key === asset.key && item.file === undefined);
 if (assetIndex < 0) manifest.assets.push(asset);
 else manifest.assets[assetIndex] = asset;
-for (const platform of ['linux', 'macos']) {
-  const entry = { variant: 'standard', platform, frameworks: ['qwenpaw'], path: filename };
-  const index = manifest.installers.findIndex(item => item?.variant === entry.variant && item.platform === platform &&
-    Array.isArray(item.frameworks) && item.frameworks.length === 1 && item.frameworks[0] === 'qwenpaw');
-  if (index < 0) manifest.installers.push(entry);
-  else manifest.installers[index] = entry;
-}
+registerCollector(manifest, 'qwenpaw', { unix: filename });
 writeArtifact('manifest.json', JSON.stringify(manifest, null, 2) + '\n');

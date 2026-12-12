@@ -11,6 +11,7 @@ import type {
 } from '../interfaces/internal/evaluation-task-records';
 import type { ExperimentCase } from '../interfaces/experiment-service';
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
+import { readExperimentCaseInputs } from './experiment-case-context';
 import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 import { invalid, modelResultJson } from './skill-evaluation-model';
 import type { EvaluationJobDependencies } from '../interfaces/internal/evaluation-jobs';
@@ -53,7 +54,7 @@ function jobStatus(row: EvaluationTaskRecord): EvaluationJobStatus {
     ...view, ...(row.error && { error: row.error }) };
 }
 
-export function createEvaluationJobs({ records, datasets, configs, evaluators, runtimes, readTrace, readEvidence, model, reporter }: EvaluationJobDependencies) {
+export function createEvaluationJobs({ records, datasets, configs, evaluators, runtimes, readTrace, readEvidence, readTrajectory, model, reporter }: EvaluationJobDependencies) {
   const runtimeRegistry = new Map(runtimes.map(runtime => [runtime.key + '@' + runtime.version, runtime]));
 
   async function prepare(context: WorkspaceContext, input: EvaluationJobSpec, correction?: RejudgeCorrection): Promise<{ view: Admission; task: DirectInput | RejudgeInput }> {
@@ -96,7 +97,7 @@ export function createEvaluationJobs({ records, datasets, configs, evaluators, r
       if (!runtime) throw requestError('EXPERIMENT_RUNTIME_UNAVAILABLE', 'unavailable', '实验执行端未配置。');
       runtimeKey = runtime.key + '@' + runtime.version;
       if (!dataset.cases.length || dataset.cases.length > 100) throw invalidEvaluationRequest();
-      for (const item of dataset.cases) cases.push({ id: item.id, input: item.input, reference: item.expectedOutput });
+      for (const item of dataset.cases) cases.push({ id: item.id, input: item.input, ...readExperimentCaseInputs(item, dataset.targetSkill, undefined, dataset.id), reference: item.expectedOutput });
     } else {
       if (input.evidence.length > 100) throw invalidEvaluationRequest();
       const known = new Map(dataset.cases.map(item => [item.id, item]));
@@ -108,7 +109,7 @@ export function createEvaluationJobs({ records, datasets, configs, evaluators, r
         const output = traceJobOutput(saved.spans);
         if (output === undefined) throw noEvidence();
         selectedTraces.add(saved.traceId);
-        cases.push({ id: item.id, input: item.input, reference: item.expectedOutput, output, traceId: saved.traceId });
+        cases.push({ id: item.id, input: item.input, ...readExperimentCaseInputs(item, dataset.targetSkill, undefined, dataset.id), reference: item.expectedOutput, output, traceId: saved.traceId, artifact: saved.artifact });
       }
       if (selectedTraces.size === 1) traceId = [...selectedTraces][0];
     }
@@ -209,7 +210,7 @@ export function createEvaluationJobs({ records, datasets, configs, evaluators, r
       for (const item of input.cases) {
         worker.signal?.throwIfAborted();
         try {
-          const scored = await evaluateExperimentCase(worker, record.id, item, scorers, runtime);
+          const scored = await evaluateExperimentCase(worker, record.id, item, scorers, runtime, undefined, readTrajectory);
           for (const result of scored) {
             if (result.status === 'scored') results.push({ caseId: result.caseId, evaluator: result.evaluator,
               score: result.score, minimum: result.minimum, maximum: result.maximum, ...(result.evidence && { evidence: result.evidence }) });

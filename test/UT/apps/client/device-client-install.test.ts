@@ -679,6 +679,7 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
         { type: 'evaluation.execute', version: '1' },
         ...(sandbox === 'available' ? [{ type: 'coding-demo.run', version: '1' }] : []),
         { type: 'evaluation.execute', version: '3' },
+        { type: 'evaluation.execute', version: '4' },
         { type: 'evaluation.execute', version: '2' },
         { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
       ]);
@@ -959,6 +960,7 @@ with TemporaryDirectory() as work:
       else process.env[name] = previous;
     });
   }
+  process.env.AGENT_INSIGHT_HOME = insightHome;
   process.env.AGENT_INSIGHT_JIUWEN_WS_URL = gateway;
   const connection = await resolveHarborJiuwenModel('local-jiuwen', signal);
   assert.equal(connection?.apiKey, 'fixture-model-key');
@@ -991,7 +993,6 @@ with TemporaryDirectory() as work:
   });
   await writeFile(jiuwenEnterpriseConfig, JSON.stringify({ baseUrl: origin, username: 'fixture', password: 'fixture' }), { mode: 0o600 });
   process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG = jiuwenEnterpriseConfig;
-  process.env.AGENT_INSIGHT_HOME = insightHome;
   process.env.XDG_CONFIG_HOME = xdgConfigHome;
   process.env.XIAOO_CONFIG = xiaooConfig;
   process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT = enterpriseAgent;

@@ -1,7 +1,7 @@
 [
   {"key": "preset-conversation-rules", "version": "1.0.0", "required": ["trajectory"], "entry": "conversation-rules"},
   {"key": "skill-trigger-analyzer", "version": "1.0.0", "required": ["trajectory"], "entry": "skill-trigger"},
-  {"key": "preset-agent-task-completion", "version": "1.0.0", "required": ["output"], "entry": "task-completion", "requiresJudge": true},
+  {"key": "preset-agent-task-completion", "version": "1.0.0", "required": ["output", "reference"], "entry": "task-completion", "requiresJudge": true},
   {"key": "preset-agent-trace-quality", "version": "1.0.0", "required": ["trajectory"], "entry": "trajectory-judges", "requiresJudge": true},
   {"key": "preset-agent-process-quality", "version": "1.0.0", "required": ["trajectory"], "entry": "trajectory-judges", "requiresJudge": true},
   {"key": "preset-agent-step-efficiency", "version": "1.0.0", "required": ["trajectory"], "entry": "trajectory-judges", "requiresJudge": true},

@@ -1,9 +1,15 @@
 import type { CallContext } from '../../foundation/common/context/call-context';
 
+export const evaluatorSkillPackageLimit = 10 * 1024 ** 2;
+
 export type EvaluationSkillReference =
   | { readonly kind: 'library'; readonly name: string; readonly version: number; readonly sourceOwner?: string | null }
   | { readonly kind: 'local'; readonly name: string; readonly importToken: string }
-  | { readonly kind: 'snapshot'; readonly name: string; readonly snapshotHash: string };
+  | { readonly kind: 'snapshot'; readonly name: string; readonly snapshotHash: string; readonly source?: EvaluatorSkillSource };
+
+export type EvaluatorSkillSource =
+  | { readonly kind: 'library'; readonly version: number; readonly sourceOwner?: string | null }
+  | { readonly kind: 'local'; readonly folder?: string };
 
 interface Definition {
   readonly id: string;

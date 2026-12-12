@@ -6,6 +6,7 @@ import { parseObservedLogs, parseObservedMetrics } from '../../../../packages/co
 import { decodeOtlpWire } from '../../../../packages/core/observation/adapters/otlp-wire';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 import { executionProjection } from '../../../../packages/core/observation/application/indexed-observation';
+import { normalizeJiuwenTrajectorySpan } from '../../../../packages/core/observation/adapters/jiuwen-otlp';
 
 test('keeps an explicitly reported Jiuwen enterprise identity on the main execution only', () => {
   const enterpriseId = 'jiuwen-ee-' + 'a'.repeat(32);
@@ -33,6 +34,14 @@ test('keeps an explicitly reported Jiuwen enterprise identity on the main execut
   const [personal] = parseOtlp({ resourceSpans: [{ resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
     scopeSpans: [{ spans: [root] }] }] });
   assert.equal(personal.attributes['agent.name'], undefined);
+  const [native] = parseOtlp({ resourceSpans: [{ resource: { attributes: [attr('service.name', 'jiuwenswarm-agent')] },
+    scopeSpans: [{ spans: [root] }] }] });
+  assert.equal(native.attributes.input, 'Return exactly 42');
+  assert.equal(native.attributes['agent.name'], undefined);
+  const { input: _input, output: _output, ...legacyFields } = native.attributes;
+  const legacy = normalizeJiuwenTrajectorySpan({ ...native, attributes: legacyFields });
+  assert.equal(legacy.attributes.input, 'Return exactly 42');
+  assert.equal(legacy.attributes.output, '42');
 });
 
 test('decodes gzipped OTLP Protobuf log records with log-to-trace identifiers', () => {

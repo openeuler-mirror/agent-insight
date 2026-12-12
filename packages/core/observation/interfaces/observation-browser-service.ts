@@ -8,6 +8,7 @@ import type { VersionAnalysisQuery, VersionCompare, VersionTraces } from './obse
 export type ExecutionRejudgeState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface ObservedExecution extends ExecutionArchiveEntry {
+  readonly agentLabel?: string;
   readonly spanId?: string;
   readonly framework?: string;
   readonly sourceKind?: string;
@@ -50,6 +51,13 @@ export interface ObservedExecution extends ExecutionArchiveEntry {
   readonly faultSeverity?: string;
   readonly faultRecovered?: boolean;
 }
+
+export type ReadTraceExecutionIdentity = (context: WorkspaceContext, traceIds?: readonly string[]) => Promise<readonly {
+  readonly traceId: string;
+  readonly agentId: string;
+  readonly agentLabel?: string;
+  readonly input: string;
+}[]>;
 
 export interface TraceSearchClause {
   readonly column: string;
@@ -166,6 +174,7 @@ export interface AgentSummary {
   description?: string;
   agentType: 'main' | 'subagent';
   agentOwnership: 'system' | 'user';
+  traceCount?: number;
   todayCalls: number;
   lastExecutedAt: string | null;
 }

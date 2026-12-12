@@ -3,8 +3,22 @@ import type { FaultMode } from './api/benchmark';
 import { createUiError } from '../i18n/client-message';
 import { requestUuid } from './client/request-uuid';
 
+export function datasetDetailHref(id: string, options: { revision?: string; caseId?: string; fromExperiment?: boolean } = {}): string {
+  const query = new URLSearchParams();
+  if (options.revision) query.set('revision', options.revision);
+  if (options.caseId) query.set('case', options.caseId);
+  if (options.fromExperiment) query.set('from', 'experiment');
+  const path = '/dataset/' + encodeURIComponent(id);
+  return query.size ? path + '?' + query : path;
+}
+
 export type DatasetCase = DatasetVersion['cases'][number];
 export type DatasetField = DatasetVersion['fields'][number];
+
+export function datasetCaseTrajectory(row: DatasetCase): string {
+  const value = row.trajectory || row.values.trajectory || row.values.trace;
+  return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
+}
 
 interface ConversationPreviewTurn {
   id: string;
@@ -62,6 +76,12 @@ const inputKeys = ['input', 'question', 'prompt', '用户输入', '输入', 'que
 const outputKeys = ['expected_output', 'expectedOutput', 'reference_output', 'output', 'answer', 'expected', '参考答案', '预期输出'];
 const traceKeys = ['trajectory', 'trace', 'agent_trace', '轨迹'];
 
+export function meaningfulCaseValue(value: unknown): boolean {
+  if (typeof value === 'string') return Boolean(value.trim());
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== null && value !== undefined && (typeof value !== 'object' || Object.keys(value).length > 0);
+}
+
 export function newDatasetCase(): DatasetCase {
   return { id: requestUuid(), input: '', expectedOutput: '', evaluationFocus: '', trajectory: '', tags: [], values: {} };
 }
@@ -71,23 +91,25 @@ function valueText(value: unknown): string {
   return value === undefined || value === null ? '' : JSON.stringify(value);
 }
 
-function firstText(row: Record<string, unknown>, keys: string[]): string {
+function firstText(row: Record<string, unknown>, keys: string[], structured = false): string {
   for (const key of keys) {
+    if (!structured && typeof row[key] === 'object') continue;
     const value = valueText(row[key]);
     if (value) return value;
   }
   return '';
 }
 
-function csvRows(source: string): string[][] {
+function csvRows(source: string, strict = false): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
   let closedQuote = false;
   const invalidQuote = () => createUiError('evaluation.datasetParity.csvInvalidQuote', 'WEB_DATASET_CSV_QUOTE');
+  const fieldText = () => strict ? cell : cell.trim();
   function finishRow() {
-    if (row.length || cell.trim() || closedQuote) rows.push([...row, cell.trim()]);
+    if (row.length || fieldText() || closedQuote) rows.push([...row, fieldText()]);
     row = [];
     cell = '';
     closedQuote = false;
@@ -103,18 +125,18 @@ function csvRows(source: string): string[][] {
         closedQuote = true;
       } else cell += char;
     } else if (char === ',') {
-      row.push(cell.trim());
+      row.push(fieldText());
       cell = '';
       closedQuote = false;
     } else if (char === '\n' || char === '\r') {
       finishRow();
       if (char === '\r' && source[i + 1] === '\n') i++;
     } else if (char === '"') {
-      if (cell.trim() || closedQuote) throw invalidQuote();
+      if (fieldText() || closedQuote) throw invalidQuote();
       cell = '';
       quoted = true;
     } else if (closedQuote) {
-      if (char.trim()) throw invalidQuote();
+      if (strict || char.trim()) throw invalidQuote();
     } else cell += char;
   }
   if (quoted) throw createUiError('evaluation.datasetParity.csvUnclosedQuote', 'WEB_DATASET_CSV_UNCLOSED_QUOTE');
@@ -143,7 +165,32 @@ function parseCsv(source: string): Record<string, unknown>[] {
   return (hasHeader ? rows.slice(1) : rows).map(row => ({ input: row[input], expectedOutput: row[output], trajectory: row[trace] }));
 }
 
-export function parseDatasetCases(raw: string, filename = ''): { cases: DatasetCase[]; skipped: number } {
+// Trace-generated datasets accept exactly the two columns in the master import contract.
+export function parseGeneratedDatasetCases(raw: string): { cases: DatasetCase[]; skipped: number } {
+  const content = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const invalid = () => createUiError('evaluation.datasetParity.generatedImportColumns', 'WEB_DATASET_GENERATED_COLUMNS');
+  let rows: unknown[];
+  if (/^\s*[\[{]/.test(content)) {
+    const parsed: unknown = JSON.parse(content);
+    rows = Array.isArray(parsed) ? parsed : [parsed];
+  } else {
+    const [header, ...data] = csvRows(content, true).filter(row => row.some(value => value !== ''));
+    if (header?.length !== 2 || !header.includes('input') || !header.includes('reference_output')) throw invalid();
+    rows = data.map(row => {
+      if (row.length !== 2) throw invalid();
+      return Object.fromEntries(header.map((key, index) => [key, row[index]]));
+    });
+  }
+  const cases = rows.map(row => {
+    if (!row || typeof row !== 'object' || !('input' in row) || !('reference_output' in row) || Object.keys(row).length !== 2 ||
+      typeof row.input !== 'string' || !row.input.trim() || typeof row.reference_output !== 'string' || !row.reference_output.trim()) throw invalid();
+    return { ...newDatasetCase(), input: row.input.replace(/\r\n?/g, '\n').normalize('NFC'),
+      expectedOutput: row.reference_output.replace(/\r\n?/g, '\n').normalize('NFC') };
+  });
+  return { cases, skipped: 0 };
+}
+
+export function parseDatasetCases(raw: string, filename = '', kind?: 'ideal_output' | 'trajectory' | 'reliability'): { cases: DatasetCase[]; skipped: number } {
   const source = raw.replace(/^\uFEFF/, '').trim();
   const csv = filename.toLowerCase().endsWith('.csv') || (!/\.json$/i.test(filename) && !/^[\[{]/.test(source));
   let rows: unknown[];
@@ -156,16 +203,29 @@ export function parseDatasetCases(raw: string, filename = ''): { cases: DatasetC
   const cases = rows.flatMap(candidate => {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
     const row = candidate as Record<string, unknown>;
-    const input = firstText(row, inputKeys);
-    const expectedOutput = firstText(row, outputKeys);
-    if (!input && (!csv || !expectedOutput)) return [];
     const values: Record<string, unknown> = row.values && typeof row.values === 'object' && !Array.isArray(row.values)
       ? { ...row.values as Record<string, unknown> } : {};
     for (const key of ['available_tools', 'available_skills', 'fault_injection_type', 'submode']) {
       if (Object.hasOwn(row, key)) values[key] = row[key];
     }
+    if (kind === 'reliability') {
+      const input = firstText(row, inputKeys, true);
+      const expectedOutput = firstText(row, outputKeys, true);
+      if (!input && (!csv || !expectedOutput)) return [];
+      return [{ ...newDatasetCase(), input, expectedOutput, values, trajectory: firstText(row, traceKeys, true),
+        evaluationFocus: firstText(row, ['evaluationFocus', 'evaluation_focus'], true),
+        tags: Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === 'string' && Boolean(tag.trim())) : [] }];
+    }
+    if (Object.hasOwn(row, 'turns')) values.turns = row.turns;
+    const turns = readConversationPreview(values.turns);
+    const input = turns?.[0].input ?? (firstText(row, inputKeys) || firstText(values, ['input']));
+    const expectedOutput = turns?.at(-1)?.expectedOutput ?? (firstText(row, outputKeys) || firstText(values, ['reference_output']));
+    const trajectory = kind === 'ideal_output' ? '' : firstText(row, traceKeys, true) || firstText(values, traceKeys, true);
+    if (!input && !expectedOutput && !trajectory && !Object.values(values).some(meaningfulCaseValue)) return [];
     return [{
-      ...newDatasetCase(), input, expectedOutput, trajectory: firstText(row, traceKeys),
+      ...newDatasetCase(), input, expectedOutput, trajectory,
+      ...(row.rootCauses !== undefined && { rootCauses: row.rootCauses }),
+      ...(row.rootCauseMeta !== undefined && { rootCauseMeta: row.rootCauseMeta }),
       evaluationFocus: firstText(row, ['evaluationFocus', 'evaluation_focus']),
       tags: Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === 'string' && Boolean(tag.trim())) : [],
       values,
@@ -190,7 +250,8 @@ export function editableDataset(dataset: DatasetVersion): DatasetDraft {
   return {
     name: dataset.name, description: dataset.description, targetAgent: dataset.targetAgent, targetSkill: dataset.targetSkill,
     tags: dataset.tags, datasetKind: dataset.datasetKind === 'benchmark' ? undefined : dataset.datasetKind,
-    fields: dataset.fields, cases: dataset.cases.map(({ id, input, expectedOutput, evaluationFocus, tags, trajectory, values }) =>
-      ({ id, input, expectedOutput, evaluationFocus, tags, trajectory, values })),
+    fields: dataset.fields, cases: dataset.cases.map(({ id, input, expectedOutput, evaluationFocus, tags, trajectory, values, traceSource, rootCauses, rootCauseMeta }) =>
+      ({ id, input, expectedOutput, evaluationFocus, tags, trajectory, values, ...(traceSource && { traceSource }),
+        ...(rootCauses !== undefined && { rootCauses }), ...(rootCauseMeta !== undefined && { rootCauseMeta }) })),
   };
 }

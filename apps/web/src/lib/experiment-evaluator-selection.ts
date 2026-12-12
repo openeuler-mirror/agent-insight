@@ -2,7 +2,6 @@ import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef, ExperimentEvide
 import { hasEvaluationCatalog } from './experiment-reference-import';
 
 export type ExperimentEvaluatorMode = 'score_only' | 'execute_then_score' | 'watch' | 'comparison';
-export const maximumExperimentEvaluators = 3;
 const completion = 'preset-agent-task-completion';
 const completionNoReference = 'preset-task-completion-no-ref';
 const watchEvaluators = new Set([completion, 'preset-agent-trace-quality']);
@@ -56,6 +55,15 @@ export function sameEvaluator(left: EvaluatorRef, right: EvaluatorRef) {
   return left.key === right.key && left.version === right.version;
 }
 
+export function refreshExperimentEvaluators(
+  previous: readonly EvaluatorDescriptor[], current: readonly EvaluatorDescriptor[], selected: readonly EvaluatorRef[],
+): EvaluatorDescriptor[] {
+  const available = new Set(current.map(item => item.key));
+  const selectedVersions = previous.filter(item => available.has(item.key) &&
+    selected.some(ref => sameEvaluator(item, ref)) && !current.some(ref => sameEvaluator(item, ref)));
+  return [...current, ...selectedVersions];
+}
+
 export function requiresExperimentToolCatalog(key: string) {
   return catalogEvaluators.has(key);
 }
@@ -93,7 +101,6 @@ export function evaluatorSelectionIssue(evaluator: EvaluatorDescriptor, context:
 
 export function selectedEvaluatorIssue(catalog: readonly EvaluatorDescriptor[], selected: readonly EvaluatorRef[],
   context: ExperimentEvaluatorContext): ExperimentEvaluatorIssue | undefined {
-  if (selected.length > maximumExperimentEvaluators) return { code: 'selectionLimit', total: maximumExperimentEvaluators };
   for (const reference of selected) {
     const evaluator = catalog.find(item => sameEvaluator(item, reference));
     if (!evaluator) return { code: 'versionUnavailable' };

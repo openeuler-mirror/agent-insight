@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -24,15 +25,9 @@ function publish(file, content) {
 }
 
 const runtimeSources = new URL('../../extensions/observation/agent-runtimes/', import.meta.url);
-for (const [framework, platforms] of [['codeagent', ['linux', 'macos']], ['actrail', ['linux']]]) {
+for (const framework of ['codeagent', 'actrail']) {
   const filename = framework + '-setup.sh';
   publish(join(output, filename), readFileSync(new URL(framework + '/setup.sh', runtimeSources)));
-  for (const platform of platforms) {
-    const entry = { variant: 'standard', platform, frameworks: [framework], path: filename };
-    const index = manifest.installers.findIndex(item => item?.variant === entry.variant && item.platform === platform &&
-      item.frameworks?.length === 1 && item.frameworks[0] === framework);
-    if (index < 0) manifest.installers.push(entry);
-    else manifest.installers[index] = entry;
-  }
+  registerCollector(manifest, framework, framework === 'actrail' ? { linux: filename } : { unix: filename });
 }
 publish(manifestPath, JSON.stringify(manifest, null, 2) + '\n');

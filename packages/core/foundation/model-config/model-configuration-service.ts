@@ -11,7 +11,13 @@ export interface ModelConnection {
   headers?: Record<string, string> | null;
 }
 
-export interface ModelCompletionOptions { timeoutMs?: number; maxOutputTokens?: number; json?: boolean }
+export interface ModelCompletionOptions {
+  system?: string;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  json?: boolean;
+  useProviderDefaultOutputLimit?: boolean;
+}
 
 export type SearchProvider = 'tavily' | 'none';
 export type ModelSettingsChange =
@@ -69,7 +75,11 @@ export interface ModelGenerationService {
   search(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
 }
 
-export interface ModelForwardOptions { readonly maxOutputTokens?: number; readonly timeoutMs?: number }
+export interface ModelForwardOptions {
+  readonly maxOutputTokens?: number;
+  readonly timeoutMs?: number;
+  readonly useProviderDefaultOutputLimit?: boolean;
+}
 
 export interface BoundModelForwarder {
   forwardBoundRequest(context: CallContext, binding: { configId: string; revision: string }, path: ModelProtocolPath,

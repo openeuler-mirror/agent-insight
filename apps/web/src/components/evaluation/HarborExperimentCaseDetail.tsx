@@ -1,5 +1,6 @@
 'use client';
 
+import { isTrajectoryEvaluator } from '@/lib/experiment-score';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { createEvaluationClient, type EvaluatorDescriptor, type EvaluatorRef, type ExperimentResult } from '@/lib/api/evaluation';
@@ -152,8 +153,7 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
   }
 
   const trajectory = (result: ExperimentResult) => isHarborTrajectoryScore(result, descriptors ?? []);
-  const expectsTrajectory = scoring?.evaluators.some(ref => descriptors?.some(descriptor =>
-    descriptor.key === ref.key && descriptor.version === ref.version && descriptor.required.includes('trajectory')));
+  const expectsTrajectory = scoring?.evaluators.some(ref => isTrajectoryEvaluator(ref, descriptors ?? []));
   const trajectoryPlaceholder = scoring && (descriptors || !scoring.evaluators.length)
     ? t(expectsTrajectory ? 'evaluation.harborReport.waitingForTrajectoryScores' : 'evaluation.harborReport.noTrajectoryEvaluator') : undefined;
   if (report && report.benchmark.key !== 'harbor') {

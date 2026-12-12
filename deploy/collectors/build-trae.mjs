@@ -1,3 +1,4 @@
+import { registerCollector } from './register-collector.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -91,11 +92,5 @@ try {
 const assetIndex = manifest.assets.findIndex(row => row?.key === asset.key && row.file === undefined);
 if (assetIndex < 0) manifest.assets.push(asset);
 else manifest.assets[assetIndex] = asset;
-for (const platform of ['linux', 'macos']) {
-  const row = { variant: 'standard', platform, frameworks: ['trae'], path: filename };
-  const index = manifest.installers.findIndex(item => item?.variant === row.variant && item.platform === platform &&
-    Array.isArray(item.frameworks) && item.frameworks.length === 1 && item.frameworks[0] === 'trae');
-  if (index < 0) manifest.installers.push(row);
-  else manifest.installers[index] = row;
-}
+registerCollector(manifest, 'trae', { unix: filename });
 save('manifest.json', JSON.stringify(manifest, null, 2) + '\n');

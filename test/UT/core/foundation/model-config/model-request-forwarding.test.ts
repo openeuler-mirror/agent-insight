@@ -128,10 +128,27 @@ test('connection-test limits do not truncate business generation', async () => {
   await probe.complete({ ...tinyTest, model: 'GLM-5.3-Flash' }, 'Choose one tool.', undefined,
     { maxOutputTokens: 16_384, timeoutMs: 1000, json: true });
   await probe.complete(tinyTest, 'Choose one tool.', undefined);
+  const providerDefault = { useProviderDefaultOutputLimit: true };
+  await probe.complete(tinyTest, 'Score this case.', undefined, { ...providerDefault, system: 'Rubric' });
+  await probe.complete(tinyTest, 'Score the Skill.', undefined, { ...providerDefault, json: true });
+  await probe.complete(tinyTest, 'Score this case.', undefined, { ...providerDefault, maxOutputTokens: 6000 });
+  const anthropic = createModelConnectionProbe(async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{"ok":true}' }] });
+  });
+  await anthropic.complete({ ...tinyTest, protocol: 'anthropic' }, 'Score this case.', undefined, providerDefault);
+  assert.equal(requests[0].max_tokens, 4096);
   assert.equal(requests[1].max_tokens, 16_384);
   assert.equal(requests[1].reasoning_effort, undefined);
   assert.deepEqual(requests[1].response_format, { type: 'json_object' });
   assert.equal(requests[2].reasoning_effort, undefined);
+  assert.equal(requests[2].max_tokens, 4096);
+  assert.ok(!Object.hasOwn(requests[3], 'max_tokens'));
+  assert.deepEqual(requests[3].messages, [{ role: 'system', content: 'Rubric' }, { role: 'user', content: 'Score this case.' }]);
+  assert.ok(!Object.hasOwn(requests[4], 'max_tokens'));
+  assert.deepEqual(requests[4].response_format, { type: 'json_object' });
+  assert.equal(requests[5].max_tokens, 6000);
+  assert.equal(requests[6].max_tokens, 4096);
 });
 
 test('generation errors distinguish upstream rejection from token truncation without exposing provider bodies', async () => {
@@ -139,7 +156,9 @@ test('generation errors distinguish upstream rejection from token truncation wit
     choices: [{ finish_reason: 'length', message: { content: 'partial' } }],
   }));
   await assert.rejects(truncated.complete(config, 'Generate.'), error =>
-    error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED');
+    error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED' && !error.definition.retryable);
+  await assert.rejects(truncated.complete(config, 'Score this case.', undefined, { useProviderDefaultOutputLimit: true }), error =>
+    error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED' && error.definition.retryable);
   const denied = createModelConnectionProbe(async () => new Response('private upstream details', { status: 503 }));
   await assert.rejects(denied.complete(config, 'Generate.'), error => error instanceof ApplicationError &&
     error.definition.code === 'MODEL_UPSTREAM_HTTP_ERROR' && /503/.test(error.message) && !error.message.includes('private'));
@@ -161,6 +180,17 @@ test('ordinary model calls do not infer reasoning or inject gateway fields, and 
   }));
   assert.equal(bodies.at(-1)?.reasoning_effort,'caller-value');
   assert.deepEqual(bodies.at(-1)?.allowed_openai_params,['tools']);
+  assert.equal(bodies.at(-1)?.max_tokens, 4096);
+
+  const messages = [{ role: 'system', content: 'rubric' }, { role: 'user', content: 'Shipped' }];
+  const input = { inputTokens: 10, stream: false, includeUsage: false,
+    payload: { messages, temperature: 0, top_p: 1, stream: false, seed: 42 } };
+  const providerDefault = { useProviderDefaultOutputLimit: true };
+  await probe.forward(config, 'v1/chat/completions', input, undefined, undefined, providerDefault);
+  assert.deepEqual(bodies.at(-1), { ...input.payload, model: config.model });
+  await probe.forward(config, 'v1/chat/completions', { ...input, payload: { ...input.payload, max_tokens: 128 } },
+    undefined, undefined, providerDefault);
+  assert.equal(bodies.at(-1)?.max_tokens, 128);
 });
 
 test('native agent forwarding opts into bounded generation limits without changing public proxy defaults',async()=>{
@@ -190,4 +220,21 @@ test('native streaming model deadlines retain the generation timeout code',async
  const keepAlive=setTimeout(()=>{},1000);
  try{await assert.rejects(async()=>{for await(const _ of reply.chunks){}},error=>error instanceof ApplicationError&&error.definition.code==='MODEL_COMPLETION_TIMEOUT');}
  finally{clearTimeout(keepAlive);}
+});
+
+test('sends ordinary evaluator instructions in the provider system role', async () => {
+  for (const protocol of ['openai-compatible', 'anthropic'] as const) {
+    const probe = createModelConnectionProbe(async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      const user = { role: 'user', content: 'rendered case' };
+      if (protocol === 'anthropic') {
+        assert.equal(body.system, 'rubric');
+        assert.deepEqual(body.messages, [user]);
+        return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] });
+      }
+      assert.deepEqual(body.messages, [{ role: 'system', content: 'rubric' }, user]);
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] });
+    });
+    assert.equal(await probe.complete({ ...config, protocol }, 'rendered case', undefined, { system: 'rubric' }), 'ok');
+  }
 });

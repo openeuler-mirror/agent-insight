@@ -154,6 +154,7 @@ const serviceErrorLabels: Record<string, string> = {
   AGENT_EVALUATION_VERSION_INVALID: 'evaluation.agentVersions.invalid',
   AGENT_EVALUATION_VERSION_KEY_CONFLICT: 'evaluation.agentVersions.operationConflict',
   EXPERIMENT_AGENT_VERSION_UNAVAILABLE: 'evaluation.agentVersions.unavailable',
+  DEVICE_JIUWEN_NO_NODE: 'evaluation.ordinaryCaseProgress.failure.jiuwenNoNode',
 };
 
 const harborBundleLimitLabels: Record<string, string> = {

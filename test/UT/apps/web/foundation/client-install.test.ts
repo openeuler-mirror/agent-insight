@@ -235,15 +235,20 @@ test('supports both installers, terminal selection, quoted overrides and platfor
   assert.equal(unsupported.showWindows, true);
   assert.equal(unsupported.windows, undefined);
 
-  const frameworks = { linux: ['opencode', 'xiaoo'], macos: ['opencode'], windows: ['opencode'] };
+  const frameworks = { linux: ['opencode', 'xiaoo', 'actrail'], macos: ['opencode', 'xiaoo'], windows: ['opencode'] };
+  const xiaoo = integrationInstallCommands(origin, ['xiaoo'], key, { frameworks });
+  assert.ok(xiaoo.macosAvailable && xiaoo.linuxAvailable);
+  const partial = integrationInstallCommands(origin, ['actrail', 'xiaoo'], key, { frameworks });
+  assert.ok(partial.macosAvailable && partial.linuxAvailable);
+  assert.match(partial.linux!, /--agents 'actrail,xiaoo'/);
   const portable = integrationInstallCommands(origin, ['opencode'], key, { frameworks });
   assert.equal(portable.macosAvailable, true);
   assert.equal(portable.linux, initial.linux);
-  const linuxOnly = integrationInstallCommands(origin, ['xiaoo'], key, { frameworks });
+  const linuxOnly = integrationInstallCommands(origin, ['actrail'], key, { frameworks });
   assert.equal(linuxOnly.macosAvailable, false);
-  assert.match(linuxOnly.linux!, /\/install' \| bash -s -- --key 'sample-key' --agents 'xiaoo'/);
+  assert.match(linuxOnly.linux!, /\/install' \| bash -s -- --key 'sample-key' --agents 'actrail'/);
   const mixed = integrationInstallCommands(origin, ['opencode', 'qwencode', 'qwenpaw'], key, { frameworks });
-  assert.equal(mixed.windows, undefined);
+  assert.match(mixed.windows!, /frameworks=opencode%2Cqwencode%2Cqwenpaw/);
   assert.deepEqual(mixed.windowsMissingFrameworks, ['Qwen Code', 'QwenPaw']);
   assert.deepEqual(mixed.windowsSetupNoticeKeys, []);
   assert.deepEqual(integrationInstallCommands(origin, ['qwencode'], key).windowsMissingFrameworks, []);

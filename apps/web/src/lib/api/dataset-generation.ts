@@ -76,8 +76,8 @@ export function createDatasetGenerationApi(transport: typeof fetch = fetch) {
     return body as T;
   }
 
-  async function remove(url: string, method: 'POST' | 'DELETE', signal?: AbortSignal): Promise<DatasetDeletion | undefined> {
-    const response = await requestResponse(transport, url, signal, { method });
+  async function remove(url: string, method: 'POST' | 'DELETE', signal?: AbortSignal, revision?: string): Promise<DatasetDeletion | undefined> {
+    const response = await requestResponse(transport, url, signal, { method, ...(revision && { headers: { 'If-Match': '"' + revision + '"' } }) });
     if (response.status === 204) return;
     const result: unknown = await response.json().catch(() => undefined);
     if (method === 'DELETE' && response.status === 200 && result && typeof result === 'object' && 'success' in result && result.success === true) return;
@@ -107,8 +107,8 @@ export function createDatasetGenerationApi(transport: typeof fetch = fetch) {
     cancel(projectId: string, id: string, signal?: AbortSignal) {
       return remove(generation(projectId, id) + '/cancel', 'POST', signal);
     },
-    deleteDataset(projectId: string, id: string, signal?: AbortSignal) {
-      return remove(datasetPath(projectId, id), 'DELETE', signal);
+    deleteDataset(projectId: string, id: string, signal?: AbortSignal, revision?: string) {
+      return remove(datasetPath(projectId, id), 'DELETE', signal, revision);
     },
     deletion(projectId: string, id: string, signal?: AbortSignal) {
       return read<DatasetDeletion>(path(projectId) + '/deletions/' + encodeURIComponent(id), signal);

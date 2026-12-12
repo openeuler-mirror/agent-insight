@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { Plus, RefreshCw, Upload } from 'lucide-react';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MenuSelect } from '@/components/ui/menu-select';
 import { benchmarkColumnText, createBenchmarkClient, type FaultMode } from '@/lib/api/benchmark';
@@ -14,7 +13,7 @@ import { createEvaluationClient, type DatasetVersion } from '@/lib/api/evaluatio
 import { createDatasetDraftClient, type DatasetDraftSnapshot } from '@/lib/api/dataset-drafts';
 import { requestUuid } from '@/lib/client/request-uuid';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
-import { editableDataset, newDatasetCase, uploadedDatasetFields, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
+import { datasetCaseTrajectory, datasetDetailHref, editableDataset, newDatasetCase, uploadedDatasetFields, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
 import { useI18n } from '@/i18n/provider';
 import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { Translate } from '@/i18n/messages';
@@ -172,7 +171,7 @@ function HarborTaskTable({ cases, caseId }: { cases: DatasetCase[]; caseId?: str
   </div>;
 }
 
-function BenchmarkCases({ dataset }: { dataset: DatasetVersion }) {
+function BenchmarkCases({ dataset, caseId }: { dataset: DatasetVersion; caseId?: string }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const benchmark = dataset.benchmark;
@@ -202,12 +201,12 @@ function BenchmarkCases({ dataset }: { dataset: DatasetVersion }) {
         <thead className="bg-background-secondary text-foreground-muted"><tr>
           {columns.map(column => <th key={column.path} className="p-3">{column.label}</th>)}
         </tr></thead>
-        <tbody>{cases.map(item => <tr key={item.id} className="border-t border-border">
+        <tbody>{cases.map(item => <tr key={item.id} id={'case-' + item.id} className={caseId === item.id ? styles.caseHighlight : 'border-t border-border'}>
           {columns.map(column => {
-            const value = benchmarkColumnText(item, column.path);
-            return <td key={column.path} className={'p-3 break-words whitespace-pre-wrap' + (column.type === 'code' ? ' font-mono' : '')}>
-              {column.truncate && value.length > column.truncate ? value.slice(0, column.truncate) + '…' : value || (column.path === 'externalCaseId' ? item.id : '—')}
-            </td>;
+            const value = benchmarkColumnText(item, column.path, 'format' in column ? column.format : undefined);
+            return <TooltipCell key={column.path} fullText={value}
+              shortText={column.truncate && value.length > column.truncate ? value.slice(0, column.truncate) + '…' : value || (column.path === 'externalCaseId' ? item.id : '—')}
+              tdStyle={{ padding: 12, ...(column.type === 'code' && { fontFamily: 'monospace' }) }} />;
           })}
         </tr>)}</tbody>
       </table>
@@ -220,7 +219,7 @@ type Editor = { type: 'case'; item: DatasetCase; editing: boolean } | { type: 'f
 
 function columnValue(item: DatasetCase, field: DatasetField): string {
   const value = field.key === 'input' ? item.input : field.key === 'reference_output' ? item.expectedOutput :
-    field.key === 'trajectory' ? item.trajectory : item.values[field.key];
+    field.key === 'trajectory' ? datasetCaseTrajectory(item) : item.values[field.key];
   return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
 }
 
@@ -269,12 +268,12 @@ function FaultModeGuide({ modes, cases, error, loading }: { modes: FaultMode[]; 
   </div>;
 }
 
-export function DatasetItems({ projectId, id, revision, caseId }: {
-  projectId: string; id: string; revision?: string; caseId?: string;
+export function DatasetItems({ projectId, id, revision, caseId, fromExperiment = false }: {
+  projectId: string; id: string; revision?: string; caseId?: string; fromExperiment?: boolean;
 }) {
   const { t, locale } = useI18n();
   const router = useRouter();
-  const path = usePathname();
+  const [returnBlocked, setReturnBlocked] = useState(false);
   const [head, setHead] = useState<DatasetVersion>();
   const [dataset, setDataset] = useState<DatasetVersion>();
   const [draft, setDraft] = useState<DatasetDraftSnapshot>();
@@ -301,20 +300,29 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
     setLoading(true);
     setLoadError('');
     try {
-      const current = await api.get(projectId, id, undefined, controller.signal);
-      const selected = revision && revision !== current.revision
-        ? await api.get(projectId, id, revision, controller.signal) : current;
+      // A pinned revision remains readable after the head is removed.
+      const selected = await api.items(projectId, id, revision, controller.signal);
+      if (!controller.signal.aborted && revision && (selected.id !== id || selected.revision !== revision)) {
+        router.replace(datasetDetailHref(selected.id, { revision: selected.revision, caseId, fromExperiment }));
+        return;
+      }
+
       if (controller.signal.aborted) return;
-      setHead(current);
+      setHead(selected);
       setDataset(selected);
+      setDraft(undefined);
       if (!revision && !selected.readOnly && selected.datasetKind !== 'benchmark') {
         const result = await drafts.get(projectId, id, controller.signal);
-        if (!controller.signal.aborted) setDraft(result.draft ?? undefined);
+        const base = result.draft && selected.itemsView ? await api.get(projectId, id, selected.revision, controller.signal) : selected;
+        if (!controller.signal.aborted) {
+          setDataset(base);
+          setDraft(result.draft ?? undefined);
+        }
       }
     } catch (failure) {
       if (!controller.signal.aborted) setLoadError(errorMessage(failure));
     } finally { if (!controller.signal.aborted) setLoading(false); }
-  }, [projectId, id, revision]);
+  }, [projectId, id, revision, caseId, fromExperiment, router]);
 
   useEffect(() => {
     void load();
@@ -357,19 +365,23 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
 
   function stage(fields: DatasetField[], cases: DatasetCase[]) {
     if (!dataset) return;
-    const unchanged = JSON.stringify({ fields, cases }) === JSON.stringify({ fields: dataset.fields, cases: dataset.cases });
-    const content = editableDataset({ ...dataset, fields, cases });
     const revision = draft?.revision ?? '0';
-    const fingerprint = JSON.stringify([dataset.revision, revision, content]);
+    const fingerprint = JSON.stringify([dataset.revision, revision, fields, cases]);
     if (submission.current?.fingerprint !== fingerprint) submission.current = { fingerprint, key: requestUuid() };
     const key = submission.current.key;
     void mutate(async signal => {
+      const base = dataset.itemsView ? await api.get(projectId, id, dataset.revision, signal) : dataset;
+      const original = new Set(dataset.cases);
+      const byId = new Map(base.cases.map(row => [row.id, row]));
+      const fullCases = cases.map(row => original.has(row) ? byId.get(row.id)! : row);
+      const content = editableDataset({ ...base, fields, cases: fullCases });
+      const unchanged = JSON.stringify({ fields, cases: fullCases }) === JSON.stringify({ fields: base.fields, cases: base.cases });
       if (unchanged) {
         if (draft) await drafts.discard(projectId, id, revision, signal);
         if (!signal.aborted) setDraft(undefined);
       } else {
         const result = await drafts.save(projectId, id, dataset.revision, revision, content, key, signal);
-        if (!signal.aborted) setDraft(result.draft);
+        if (!signal.aborted) { setDataset(base); setDraft(result.draft); }
       }
       if (signal.aborted) return;
       setShowDraft(true);
@@ -393,16 +405,29 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
       const result = await drafts.publish(projectId, id, draft.revision, key, signal);
       if (signal.aborted) return;
       setDraft(undefined);
-      setHead(result);
+      setHead({ ...result, revisions: [result.revision, ...(head?.revisions ?? [dataset!.revision])] });
       setDataset(result);
       setNotice(t('evaluation.datasetParity.publishedVersion', { revision: result.revision }));
     });
   }
 
+  function returnLink(className: string, prefix = '') {
+    if (!fromExperiment) return <Link href="/dataset" className={className}>{prefix}{t('common.back')}</Link>;
+    return <>
+      <button type="button" className={className} onClick={() => {
+        window.close();
+        setReturnBlocked(true);
+      }}>{prefix}{t('evaluation.experimentDataset.backToWizard')}</button>
+      {returnBlocked && <span role="status" className="text-xs text-foreground-muted">
+        {t('evaluation.experimentDataset.switchToWizardTab')}
+      </span>}
+    </>;
+  }
+
   if (!dataset) return <>
     <WorkspaceTopBar title={t('nav.dataset')} />
     <div className="px-[22px] py-4">
-      <Button variant="outline" asChild><Link href="/dataset">{t('common.back')}</Link></Button>
+      {returnLink('ai-btn-s')}
       {loadError ? <p role="alert" className="py-4 text-sm text-error">{loadError}</p> : <p role="status" className="py-4 text-sm text-foreground-muted">
         {t('evaluation.datasetWorkspace.loadingDatasets')}
       </p>}
@@ -413,6 +438,8 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
   const harbor = benchmark && dataset.benchmark?.adapterKey === 'harbor';
   const readOnly = !viewLatest || dataset.readOnly || benchmark;
   const content: Content = !readOnly && showDraft && draft ? draft.content : dataset;
+  const publishedById = new Map(dataset.cases.map(item => [item.id, item]));
+  const draftIds = new Set(draft?.content.cases.map(item => item.id));
   const staleDraft = Boolean(draft && draft.baseRevision !== dataset.revision);
   const canChange = !readOnly && !loading && !loadError && !busy && !staleDraft && (!draft || showDraft);
   const allFields: DatasetField[] = [
@@ -420,11 +447,12 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
     { key: 'reference_output', label: t('evaluation.datasetWorkspace.referenceOutput'), type: 'text' },
     ...(dataset.datasetKind === 'trajectory' ? [{ key: 'trajectory', label: t('evaluation.datasetWorkspace.referenceTrajectory'), type: 'json' as const }] : []),
     ...(reliability ? [{ key: 'fault_injection_type', label: t('evaluation.datasetWorkspace.faultMode'), type: 'text' as const }] : []),
-    ...content.fields.filter(field => !['input', 'reference_output', 'trajectory', 'fault_injection_type', 'turns'].includes(field.key)),
+    ...content.fields.filter(field => !['input', 'reference_output', 'trajectory', 'fault_injection_type', 'turns'].includes(field.key) &&
+      (dataset.datasetKind !== 'trajectory' || field.key !== 'trace')),
   ];
-  const latestRevision = head?.revision ?? dataset.revision;
-  const versions = [];
-  for (let n = BigInt(latestRevision) - 1n; n > 0 && versions.length < 99; n--) versions.push(String(n));
+  const history = head?.revisions ?? dataset.revisions ?? [head?.revision ?? dataset.revision];
+  const latestRevision = history[0] ?? dataset.revision;
+  const versions = history.filter(value => value !== latestRevision);
   if (revision && !versions.includes(revision)) versions.push(revision);
   const versionChoices = [
     { value: '', label: t('evaluation.datasetParity.latestVersion', { revision: latestRevision }) },
@@ -433,8 +461,17 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
   const updatedAt = new Date(dataset.updatedAt);
   const updatedTime = Number.isNaN(updatedAt.valueOf()) ? '—' : updatedAt.toLocaleString('sv-SE', { hourCycle: 'h23' });
 
+  function editItem(item: DatasetCase) {
+    if (!dataset?.itemsView || draft && showDraft) { setEditor({ type: 'case', item, editing: true }); return; }
+    void mutate(async signal => {
+      const base = await api.get(projectId, id, dataset.revision, signal);
+      const full = base.cases.find(row => row.id === item.id);
+      if (!signal.aborted && full) { setDataset(base); setEditor({ type: 'case', item: full, editing: true }); }
+    });
+  }
+
   function revert(caseKey: string) {
-    const published = dataset!.cases.find(item => item.id === caseKey);
+    const published = publishedById.get(caseKey);
     if (!published) {
       stage(content.fields, content.cases.filter(item => item.id !== caseKey));
     } else if (content.cases.some(item => item.id === caseKey)) {
@@ -451,7 +488,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="shrink-0 border-b border-border bg-background px-[22px] pb-2.5 pt-3.5">
         <div className="mb-2 flex flex-wrap items-center gap-2.5">
-          <Link href="/dataset" className="ai-btn-s">← {t('common.back')}</Link>
+          {returnLink('ai-btn-s', '← ')}
           <span className="text-foreground-muted">/</span>
           <h1 className="text-lg font-semibold">{dataset.name}</h1>
           <span className={`rounded-full px-2.5 py-[3px] text-[11px] font-semibold ${dataset.caseCount
@@ -467,14 +504,21 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
             {t('evaluation.datasetWorkspace.createBenchmarkExperiment')}
           </Link>}
           {viewLatest && canEditMetadata(dataset) && <button className="ai-btn-s" type="button"
-            onClick={() => setEditor({ type: 'definition' })} disabled={busy || Boolean(draft)}>
+            onClick={() => void mutate(async signal => {
+              const full = dataset.itemsView ? await api.get(projectId, id, dataset.revision, signal) : dataset;
+              if (!signal.aborted) { setDataset(full); setEditor({ type: 'definition' }); }
+            })} disabled={busy || Boolean(draft)}>
             {t('evaluation.datasetParity.editInfo')}
           </button>}
-          {!readOnly && <DeleteDataset projectId={projectId} id={id} name={dataset.name} />}
+          {!readOnly && <DeleteDataset projectId={projectId} id={id} name={dataset.name} revision={dataset.revision} />}
         </div>
         <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
           <MenuSelect title={t('evaluation.datasetParity.datasetVersion')} value={revision ?? ''} choices={versionChoices}
-            disabled={busy} change={value => router.push(value ? path + '?' + new URLSearchParams({ revision: value }) : path)} />
+            disabled={busy} change={value => {
+              const href = datasetDetailHref(id, { revision: value, fromExperiment });
+              if (fromExperiment) router.replace(href);
+              else router.push(href);
+            }} />
           {draft && !readOnly && <>
             {staleDraft && <span role="status" className="text-warning">{t('evaluation.datasetParity.staleDraft')}</span>}
             <span className="text-foreground-muted">{t('evaluation.datasetParity.draftVersionHint', { revision: draft.baseRevision })}</span>
@@ -505,7 +549,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
               </button>}
             </div>
             {tab === 'items' && <div className={styles.toolbarRight}>
-              <button type="button" className={styles.refreshGhost} disabled={!canChange} onClick={() => setEditor({ type: 'field' })}>
+              <button type="button" className={styles.refreshGhost} disabled={!canChange || Boolean(draft) || dataset.generationSource === 'trace'} onClick={() => setEditor({ type: 'field' })}>
                 <Plus size={15} aria-hidden />{t('evaluation.datasetParity.addField')}
               </button>
               <button type="button" className={styles.refreshGhost} disabled={busy || loading} onClick={() => void load()}>
@@ -525,8 +569,8 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
 
           {tab === 'fault-modes' ? <FaultModeGuide modes={faultCatalog ?? []} cases={content.cases} error={faultError} loading={!faultCatalog} /> :
             harbor ? <HarborTaskTable cases={dataset.cases} caseId={caseId} /> :
-            benchmark ? <div className="p-4"><BenchmarkCases dataset={dataset} /></div> : <>
-              {showDraft && draft && !readOnly && dataset.cases.filter(item => !draft.content.cases.some(candidate => candidate.id === item.id)).map(item =>
+            benchmark ? <div className="p-4"><BenchmarkCases dataset={dataset} caseId={caseId} /></div> : <>
+              {showDraft && draft && !readOnly && dataset.cases.filter(item => !draftIds.has(item.id)).map(item =>
                 <span key={item.id} className="m-2 inline-flex gap-2 rounded border border-border px-2 py-1 text-xs">
                   {t('evaluation.datasetParity.removedInDraft', { input: item.input.slice(0, 40) })}
                   <button type="button" className="text-primary" disabled={!canChange} onClick={() => revert(item.id)}>{t('evaluation.datasetParity.restoreCase')}</button>
@@ -539,7 +583,7 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
                   <tbody>{content.cases.length === 0 ? <tr><td colSpan={allFields.length + (reliability ? 2 : 3)} className={styles.emptyCell}>
                     {t('evaluation.datasetParity.emptyItems')}
                   </td></tr> : content.cases.map(item => {
-                    const changed = draft && JSON.stringify(item) !== JSON.stringify(dataset.cases.find(old => old.id === item.id));
+                    const changed = showDraft && !readOnly && draft && JSON.stringify(item) !== JSON.stringify(publishedById.get(item.id));
                     return <tr key={item.id} id={'case-' + item.id} className={caseId === item.id ? styles.caseHighlight : undefined}>
                       <td title={item.id}><span className={styles.idTag}>{item.id.slice(0, 10)}</span></td>
                       {!reliability && <td>{t(Array.isArray(item.values.turns) && item.values.turns.length > 1 ? 'evaluation.datasetParity.multiturn' : 'evaluation.datasetParity.singleTurn')}</td>}
@@ -559,11 +603,11 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
                             ...(field.type === 'number' ? { textAlign: 'right', fontVariantNumeric: 'tabular-nums' } : {}),
                             ...(isTrajectoryField && canChange ? { cursor: 'pointer', color: 'var(--primary)' } : {}),
                           }}
-                          onClick={isTrajectoryField && canChange ? () => setEditor({ type: 'case', item, editing: true }) : undefined} />;
+                          onClick={isTrajectoryField && canChange ? () => editItem(item) : undefined} />;
                       })}
                       <td><div className={styles.rowActions}>
                         <button type="button" className={styles.linkBtn} disabled={!canChange}
-                          onClick={() => setEditor({ type: 'case', item, editing: true })}>{t('common.edit')}</button>
+                          onClick={() => editItem(item)}>{t('common.edit')}</button>
                         <button type="button" className={styles.linkBtnDanger} disabled={!canChange} onClick={() => {
                           if (window.confirm(t('evaluation.datasetParity.confirmRemoveCase', { id: item.id }))) stage(content.fields, content.cases.filter(entry => entry.id !== item.id));
                         }}>{t('common.delete')}</button>
@@ -580,14 +624,22 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
     </div>
 
     {editor?.type === 'definition' && <DatasetDefinitionDialog projectId={projectId} existing={dataset} onClose={() => setEditor(undefined)}
-      onSaved={saved => { setHead(saved); setDataset(saved); setEditor(undefined); }} />}
+      onSaved={saved => { setHead({ ...saved, revisions: [saved.revision, ...(head?.revisions ?? [dataset.revision])] }); setDataset(saved); setEditor(undefined); }} />}
     {editor?.type === 'field' && <FieldEditor existing={allFields} busy={busy} error={error} onClose={() => setEditor(undefined)}
-      onSave={field => stage([...content.fields, field], content.cases)} />}
+      onSave={field => {
+        if (draft) return;
+        void mutate(async signal => {
+          const base = dataset.itemsView ? await api.get(projectId, id, dataset.revision, signal) : dataset;
+          const data = editableDataset({ ...base, fields: [...content.fields, field] });
+          const saved = await api.replace(projectId, id, dataset.revision, data, requestUuid(), signal);
+          if (!signal.aborted) { setDataset(saved); setHead({ ...saved, revisions: [saved.revision, ...(head?.revisions ?? [dataset.revision])] }); setEditor(undefined); }
+        });
+      }} />}
     {editor?.type === 'case' && dataset.datasetKind !== 'benchmark' &&
-      <CaseEditor key={editor.item.id} kind={dataset.datasetKind} fields={content.fields} modes={faultCatalog ?? []}
+      <CaseEditor key={editor.item.id} kind={dataset.datasetKind} generated={dataset.generationSource === 'trace'} fields={content.fields} modes={faultCatalog ?? []}
         row={editor.item} editing={editor.editing} busy={busy} error={error} onClose={() => setEditor(undefined)}
         onSave={row => stage(Array.isArray(row.values.turns) ? uploadedDatasetFields([row], content.fields) : content.fields, editor.editing ? content.cases.map(item => item.id === row.id ? row : item) : [...content.cases, row])} />}
-    {editor?.type === 'import' && <BatchCaseImport busy={busy} error={error} onClose={() => setEditor(undefined)} onImport={result => {
+    {editor?.type === 'import' && <BatchCaseImport generated={dataset.generationSource === 'trace'} kind={dataset.datasetKind === 'benchmark' ? undefined : dataset.datasetKind} busy={busy} error={error} onClose={() => setEditor(undefined)} onImport={result => {
       stage(uploadedDatasetFields(result.cases, content.fields), [...content.cases, ...result.cases]);
       if (result.skipped) setNotice(t('evaluation.datasetParity.skippedImport', { count: result.skipped }));
     }} />}

@@ -24,8 +24,8 @@ function optional(value: unknown, max?: number) {
   return value === undefined ? undefined : string(value, 0, max);
 }
 
-function positiveInteger(value: unknown) {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw invalid();
+function positiveInteger(value: unknown, minimum = 1) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) throw invalid();
   return value;
 }
 
@@ -44,10 +44,18 @@ function parseSkill(value: unknown): EvaluationSkillReference {
   const item = object(value);
   const name = string(item.name);
   switch (item.kind) {
-    case 'library': return { kind: 'library', name, version: positiveInteger(item.version),
+    case 'library': return { kind: 'library', name, version: positiveInteger(item.version, 0),
       sourceOwner: item.sourceOwner === null ? null : optional(item.sourceOwner) };
     case 'local': return { kind: 'local', name, importToken: string(item.importToken) };
-    case 'snapshot': return { kind: 'snapshot', name, snapshotHash: string(item.snapshotHash) };
+    case 'snapshot': {
+      const source = item.source === undefined ? undefined : object(item.source);
+      return { kind: 'snapshot', name, snapshotHash: string(item.snapshotHash), ...(source && { source:
+        choice(source.kind, ['library', 'local'] as const) === 'library'
+          ? { kind: 'library' as const, version: positiveInteger(source.version, 0),
+            sourceOwner: source.sourceOwner === null ? null : optional(source.sourceOwner) }
+          : { kind: 'local' as const, folder: optional(source.folder, 512) },
+      }) };
+    }
     default: throw invalid();
   }
 }
@@ -66,8 +74,13 @@ export function parseCustomEvaluator(value: unknown): CustomEvaluator {
   };
   if (input.evaluatorType === 'LLM') {
     const config = object(input.llmConfig);
-    return { ...definition, evaluatorType: 'LLM', llmConfig: { systemPrompt: string(config.systemPrompt),
-      userPrompt: optional(config.userPrompt), model: optional(config.model),
+    const systemPrompt = string(config.systemPrompt);
+    const userPrompt = optional(config.userPrompt);
+    const supported = ['input', 'dataset_input', 'output', 'reference_output', 'trajectory'];
+    for (const [, key] of [systemPrompt, userPrompt].join('\n').matchAll(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g)) {
+      if (!supported.includes(key)) throw invalid();
+    }
+    return { ...definition, evaluatorType: 'LLM', llmConfig: { systemPrompt, userPrompt, model: optional(config.model),
       skills: config.skills === undefined ? undefined : list(config.skills, parseSkill, 8) } };
   }
   if (input.evaluatorType !== 'Code') throw invalid();
