@@ -15,6 +15,7 @@ import type { WorkspaceContext } from '../../../../packages/core/foundation/comm
 import { spanBundle } from './span-bundle';
 import type { AgentRuntimeProvider, AgentRuntimeTool } from '../../../../packages/core/foundation/agent-runtime';
 
+const diagnosisTimeoutMs = 60 * 60_000;
 const execute = promisify(execFile);
 const adapterRoot = dirname(fileURLToPath(import.meta.url));
 const artifactFiles = { trajectory: 'trajectory.json', profile: 'profile.json', scan: 'scan.json', review: 'review.json', output: 'output.json', validation: 'validation.json' } as const;
@@ -85,7 +86,7 @@ export function createTraceDiagnosisAnalyzer(options: { logger: Logger; instance
     },
     async analyze(context, input) {
       const publish = input.publish ?? (async () => {});
-      const signal = AbortSignal.any([...(context.signal ? [context.signal] : []), AbortSignal.timeout(30 * 60_000)]);
+      const signal = AbortSignal.any([...(context.signal ? [context.signal] : []), AbortSignal.timeout(diagnosisTimeoutMs)]);
       const scope = { ...context, signal };
       const dir = await mkdtemp(join(tmpdir(), 'diagnosis-'));
       let phase: TraceDiagnosisPhase = 'prepare';
@@ -278,7 +279,7 @@ export function createTraceDiagnosisAnalyzer(options: { logger: Logger; instance
           ...(native&&{requireToolCompletion:false}),
           prompt:native?'Diagnose the authorized Trace in the platform workspace. Read scan-index.txt and the initial-scan SOP, then complete the required stages.':instructions,
           ...(native && {system:skill+'\nPlatform execution contract:\n'+instructions}),
-          timeoutMs: 30 * 60_000, model: input.modelKey, tools,
+          timeoutMs: diagnosisTimeoutMs, model: input.modelKey, tools,
           onEvent: event => input.activity?.({ kind: 'tool', phase: phase === 'prepare' ? 0 : phase === 'profile' ? 1 : 2,
             message: event.name + ' · ' + event.status + (event.code ? ' · ' + event.code : ''), at: Date.now() }) });
         // As in the original hosted runner, the host validates persisted artifacts

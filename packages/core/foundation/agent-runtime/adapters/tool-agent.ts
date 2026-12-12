@@ -15,18 +15,20 @@ async function cancellable<T>(work: Promise<T>, signal: AbortSignal): Promise<T>
   });
 }
 
+const maximumTimeoutMs = 60 * 60_000;
+
 export function createToolAgentRuntime(options: {
   complete(context: CallContext, prompt: string, model?: string, generation?: { readOnly: boolean; concise?: boolean }): Promise<{ text: string } | undefined>;
   logger: Logger;
   instanceId: string;
 }): AgentRuntimeProvider {
   return {
-    key: 'platform-tool-agent', version: '1', maximumTimeoutMs: 30 * 60_000,
+    key: 'platform-tool-agent', version: '1', maximumTimeoutMs,
     async run(context, input: AgentRuntimeInput) {
       if (input.agentKey !== 'platform-tool-agent' || !input.tools?.length || input.tools.some(tool => !/^[a-z_]{1,32}$/.test(tool.name)) ||
         new Set(input.tools.map(tool => tool.name)).size !== input.tools.length ||
         !input.prompt.trim() || input.inputs?.length ||
-        !Number.isSafeInteger(input.timeoutMs ?? 120_000) || (input.timeoutMs ?? 120_000) < 1 || (input.timeoutMs ?? 120_000) > 30 * 60_000)
+        !Number.isSafeInteger(input.timeoutMs ?? 120_000) || (input.timeoutMs ?? 120_000) < 1 || (input.timeoutMs ?? 120_000) > maximumTimeoutMs)
         throw failure('AGENT_RUNTIME_INPUT_INVALID');
       const signal = AbortSignal.any([...(context.signal ? [context.signal] : []), AbortSignal.timeout(input.timeoutMs ?? 120_000)]);
       const owner = { ...context, signal };

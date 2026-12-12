@@ -316,7 +316,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
     const timeout = input.timeoutMs ?? defaultTimeoutMs;
     if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
         !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > (input.systemAgent ? 512 * 1024 : maximumPromptBytes) ||
-        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > (bridge ? 30 * 60_000 : maximumTimeoutMs)) {
+        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > (bridge ? 60 * 60_000 : maximumTimeoutMs)) {
       throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
     }
     if (context.signal?.aborted) throw cancelled();
