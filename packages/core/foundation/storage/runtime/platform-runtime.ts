@@ -57,13 +57,14 @@ type TransactionConfig = { database: TransactionalDatabase; schema: readonly Sch
 function postgres({ database, schema }: TransactionConfig) {
   if (database.adapter !== 'postgresql' && database.adapter !== 'opengauss') throw new Error('Expected a PostgreSQL protocol database');
   const { connectionString } = database;
+  const local = database.adapter === 'opengauss' ? createLocalWorkNotifications() : undefined;
   const runner = createPostgresWireRunner<WorkspaceContext>(connectionString, schema,
-    database.adapter === 'opengauss' ? openGaussStatement : undefined);
+    database.adapter === 'opengauss' ? openGaussStatement : undefined, local?.publish);
   const readiness = createPostgresReadiness(connectionString, schema);
   return {
     store: {
       runner, check: readiness.check,
-      listenForWork: (listener: WorkListener) => listenForPostgresWork(connectionString, listener),
+      listenForWork: (listener: WorkListener) => listenForPostgresWork(connectionString, listener, local?.listen),
     },
     close: async () => { await Promise.all([runner.close(), readiness.close()]); },
   };

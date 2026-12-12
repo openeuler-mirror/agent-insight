@@ -8,6 +8,7 @@ import { claimProcedureMigration, codingDemoMigration, mariaMigrationPlan, share
 import { checkMariaReadiness } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/database';
 import { openGaussMigrationSql } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/migration-sql';
 import { openGaussStatement } from '../../../../../packages/core/foundation/storage/adapters/transactional/opengauss/statements';
+import { notifyWork } from '../../../../../packages/core/foundation/storage/runtime/work-notifications';
 import { createPostgresWireRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/postgresql/session';
 
 test('PostgreSQL transaction startup checks the schema and takes the write guard in one round trip', async t => {
@@ -25,7 +26,9 @@ test('PostgreSQL transaction startup checks the schema and takes the write guard
     },
   }));
   const context = { projectId: 'default', workspaceId: 'default', principalId: 'test', requestId: 'test' };
-  const runner = createPostgresWireRunner('postgresql://fixture/test', [{ version: '001-test.sql', checksum, sql: '' }]);
+  const published: string[] = [];
+  const runner = createPostgresWireRunner('postgresql://fixture/test', [{ version: '001-test.sql', checksum, sql: '' }],
+    undefined, queue => published.push(queue));
   try {
     await runner.read(context, async () => {
       assert.equal(commands.length, 1);
@@ -41,6 +44,18 @@ test('PostgreSQL transaction startup checks the schema and takes the write guard
     });
     assert.equal(commands.at(-1), 'COMMIT');
 
+    commands.length = 0;
+    await runner.transaction(context, async session => {
+      await notifyWork(session, 'trace-index');
+      await notifyWork(session, 'trace-index');
+      assert.equal(published.length, 0);
+    });
+    assert.deepEqual(published, ['trace-index']);
+    await assert.rejects(runner.transaction(context, async session => {
+      await notifyWork(session, 'trace-index');
+      throw new Error('rollback');
+    }), /rollback/);
+    assert.deepEqual(published, ['trace-index']);
     commands.length = 0;
     checksum = 'different';
     await assert.rejects(runner.transaction(context, async () => assert.fail('incompatible database accepted')),

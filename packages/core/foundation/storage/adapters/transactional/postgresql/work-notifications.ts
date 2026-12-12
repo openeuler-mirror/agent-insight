@@ -3,7 +3,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from 'pg';
 import { isWorkQueue, workChannel as channel, type WorkListener } from '../../../runtime/work-notifications';
 
-export function listenForPostgresWork(connectionString: string, listener: WorkListener) {
+type LocalSubscription = { close(): Promise<void> };
+
+export function listenForPostgresWork(connectionString: string, listener: WorkListener,
+  fallback?: (listener: WorkListener) => LocalSubscription) {
+  let local: LocalSubscription | undefined;
   const shutdown = new AbortController();
   async function listen() {
     while (!shutdown.signal.aborted) {
@@ -19,7 +23,16 @@ export function listenForPostgresWork(connectionString: string, listener: WorkLi
       try {
         await client.connect();
         signal.throwIfAborted();
-        await client.query('LISTEN ' + channel);
+        try {
+          await client.query('LISTEN ' + channel);
+        } catch (error) {
+          // openGauss Lite accepts pg_notify but rejects LISTEN as an unsupported feature.
+          if (fallback && !signal.aborted && (error as { code?: string })?.code === '0A000') {
+            local = fallback(listener);
+            return;
+          }
+          throw error;
+        }
         signal.throwIfAborted();
         listener.subscribed();
         if (!signal.aborted) await once(signal, 'abort');
@@ -38,6 +51,7 @@ export function listenForPostgresWork(connectionString: string, listener: WorkLi
     async close() {
       shutdown.abort();
       await finished;
+      await local?.close();
     },
   };
 }

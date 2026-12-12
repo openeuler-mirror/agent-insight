@@ -5,6 +5,7 @@ import { ApplicationError } from '../../../../common/errors/runtime';
 import type { ReadSession, Statement, TransactionRunner, WriteSession } from '../../../interfaces/transactional/session';
 
 import type { SchemaMigration } from '../../../schema/schema-plan';
+import { workNotification, type WorkQueue } from '../../../runtime/work-notifications';
 import { readSqlBinding } from '../../../runtime/statements';
 import { normalizeStorageTransactionFailure, storageTransactionRolledBack } from '../../../runtime/transaction-failure';
 import { beginPostgresTransaction } from './schema-guard';
@@ -13,7 +14,7 @@ export { defineStatement } from '../../../runtime/statements';
 
 type Kind = 'read' | 'lock' | 'write';
 
-function createSession(client: PoolClient, rewrite: (sql: string) => string, signal?: AbortSignal) {
+function createSession(client: PoolClient, rewrite: (sql: string) => string, signal?: AbortSignal, events?: Set<WorkQueue>) {
   let active = true;
   async function exec<P, R>(statement: Statement<Kind, P, R>, input: P, kind: Kind, suffix = '') {
     const binding = readSqlBinding(statement);
@@ -22,6 +23,7 @@ function createSession(client: PoolClient, rewrite: (sql: string) => string, sig
     const params = binding.params(input);
     try {
       const result = await client.query<QueryResultRow>(rewrite(binding.sql) + suffix, params);
+      if (events && Object.is(statement, workNotification)) events.add(input as WorkQueue);
       return { rows: result.rows as R[], affectedRows: result.rowCount ?? 0 };
     } catch (error) {
       throw normalizeStorageTransactionFailure(error, 'work', signal?.aborted);
@@ -54,6 +56,7 @@ function createSession(client: PoolClient, rewrite: (sql: string) => string, sig
 
 export function createPostgresWireRunner<C extends RequestContext>(
   connectionString: string, schema?: readonly SchemaMigration[], rewrite: (sql: string) => string = sql => sql,
+  publishLocal?: (queue: WorkQueue) => void,
 ): TransactionRunner<C> & { close(): Promise<void> } {
   const pool = new Pool({ connectionString, connectionTimeoutMillis: 2500, max: 12 });
   pool.on('error', () => {
@@ -67,7 +70,8 @@ export function createPostgresWireRunner<C extends RequestContext>(
     } catch (error) {
       throw normalizeStorageTransactionFailure(error, 'connect', context.signal?.aborted);
     }
-    const session = createSession(client, rewrite, context.signal);
+    const events = !readOnly && publishLocal ? new Set<WorkQueue>() : undefined;
+    const session = createSession(client, rewrite, context.signal, events);
     let phase: 'begin' | 'work' | 'commit' = 'begin';
     let broken = false;
     const markBroken = () => { broken = true; };
@@ -81,6 +85,7 @@ export function createPostgresWireRunner<C extends RequestContext>(
       phase = 'commit';
       const result = await client.query('COMMIT');
       if (result.command !== 'COMMIT') throw storageTransactionRolledBack();
+      if (events && publishLocal) for (const queue of events) publishLocal(queue);
       return value;
     } catch (error) {
       if (!broken) {

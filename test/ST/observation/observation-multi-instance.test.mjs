@@ -539,6 +539,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
     });
 
     await t.test('old worker cannot publish after a newer worker takes its expired lease', async () => {
+      const id = '3'.repeat(32);
       let finishInsert;
       const firstInsertHeld = new Promise(resolve => { finishInsert = resolve; });
       let acknowledge;
@@ -555,7 +556,8 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
           body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
         });
         const original = Buffer.from(await upstream.arrayBuffer());
-        if (!held && upstream.ok && /^\s*INSERT\b/i.test(query)) {
+        if (!held && upstream.ok && /^\s*INSERT INTO observation_spans\b/i.test(query) &&
+          body.includes('"trace_id":"' + id + '"')) {
           held = true;
           finishInsert();
           await release;
@@ -566,7 +568,6 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       apiB.signal('SIGSTOP');
       const delayed = await launch(t, 'stalled-a', env, dir, { CLICKHOUSE_URL: delayedAnalytics });
       try {
-        const id = '3'.repeat(32);
         const root = span(id, '1'.padStart(16, '0'));
         const children = Array.from({ length: 1000 }, (_, index) =>
           span(id, (index + 2).toString(16).padStart(16, '0'), root.spanId));
