@@ -13,7 +13,7 @@ test('model registrations and search survive rereads without exposing credential
   const service = createModelConfigurationMock(() => true);
   assert.equal((await service.testConnection(context, { config: connection })).success, true);
   const saved = await service.updateSettings(context, parseModelSettingsChange({
-    action: 'saveModel', config: { ...connection, name: 'Model' },
+    action: 'saveModel', config: { ...connection, name: 'Model', maxOutputTokens: 16384 },
   }));
   const model = saved.configs[0];
   assert.equal(saved.activeConfigId, model.id);
@@ -26,6 +26,10 @@ test('model registrations and search survive rereads without exposing credential
   await service.updateSettings(context, { action: 'saveModel', configId: model.id,
     config: { ...connection, name: 'Only headers', apiKey: null } });
   const headerOnly = (await service.readSettings(context, 'registry')).configs[0];
+  assert.equal(headerOnly.maxOutputTokens, 16384);
+  for (const maxOutputTokens of [0, 1.5, 32769]) {
+    assert.throws(() => parseModelSettingsChange({ action: 'saveModel', config: { ...connection, name: 'Model', maxOutputTokens } }));
+  }
   assert.equal(headerOnly.apiKeyConfigured, false);
   assert.equal(headerOnly.customHeaderCount, 1);
   assert.deepEqual((await service.readSettings({ ...context, projectId: 'other-project' })).configs, []);

@@ -141,10 +141,11 @@ test('an optimization model that completes after cancellation cannot append a la
     },
     inspect: () => ({ issues: [], redacted: new Map(), highIssueCount: 0 }),
     resolution: () => { throw new Error('Unexpected resolution'); },
-    async complete() {
+    async bindCompletion() { return async () => {
       entered.resolve();
       await release.promise;
-      return { text: JSON.stringify({ summary: 'Clearer output.', files: { 'SKILL.md': '# Revised\n\nReturn the order identifier.' } }) };
+      return JSON.stringify({ summary: 'Clearer output.', edits: [] });
+    };
     },
   });
   const context = { projectId: 'example', workspaceId: 'example', principalId: 'owner', requestId: 'test' };

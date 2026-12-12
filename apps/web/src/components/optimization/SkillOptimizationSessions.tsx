@@ -4,6 +4,9 @@ import { createUiError } from '@/i18n/client-message';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
+import { ArrowRight, ArrowUp, AtSign, Check, ClipboardList, Ellipsis, FileDiff, History, MessagesSquare, SquarePen } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import type { OptimizationPoint } from '@/lib/api/optimization';
 import { CheckCircle2, ChevronDown, Circle, FileSearch, Loader2, Send, Square, Upload, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { copilotTranscriptClass, CopilotMessage, CopilotPhaseLabel } from '@/components/skill-workbench/CopilotTranscript';
@@ -17,7 +20,7 @@ import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { diagnosisOptimizationSteps } from '@/lib/optimization/diagnosis-optimization-progress';
 import { DraftVerification } from './DraftVerification';
 import {
-  createSkillOptimizationSessionApi, skillOptimizationFeedbackLimit, type DiagnosisOptimizationRun, type OptimizationDraft, type OptimizationDraftVerification, type OptimizationIteration, type OptimizationPlan, type OptimizationSession, type OptimizationPlanItem, type PlanItemUpdate,
+  createSkillOptimizationSessionApi, isRepairSession, skillOptimizationFeedbackLimit, type DiagnosisOptimizationRun, type OptimizationDraft, type OptimizationDraftVerification, type OptimizationIteration, type OptimizationPlan, type OptimizationSession, type OptimizationPlanItem, type PlanItemUpdate,
 } from '@/lib/api/skill-optimization-session';
 
 const api = createSkillOptimizationSessionApi();
@@ -222,12 +225,31 @@ function DraftPreview({ draft }: { draft: OptimizationDraft }) {
   </details>;
 }
 
-export function SkillOptimizationSessions({ projectId, name, version, initialSessionId, backToWorkbench, onResolved, onDraftsChanged, onOpenDraft, onOpenCandidate, existingCandidate, embedded = false, quickActions, startRequest, onStartConsumed, generatorSessionId, workbenchHistory }: {
+type WorkspaceOptions = {
+  zoom: ReactNode;
+  readPoints(signal: AbortSignal, repairPlan?: OptimizationPlan): Promise<OptimizationPoint[]>;
+  showChat(): void;
+  showChanges(): void;
+  reviewCandidate(id: string): void;
+  render(parts: {
+    actions: ReactNode;
+    conversation: ReactNode;
+    issues: ReturnType<typeof useInsightRead<OptimizationPoint[]>> | null;
+    session?: OptimizationSession;
+    draft?: OptimizationIteration;
+    selectDraft(number: number | null): void;
+    quote?: (point: OptimizationPoint) => void;
+  }): ReactNode;
+};
+
+export function SkillOptimizationSessions({ projectId, name, version, initialSessionId, repairUpdatedAt, repairStatus, workspace, onResolved, onDraftsChanged, onOpenDraft, onOpenCandidate, existingCandidate, embedded = false, quickActions, startRequest, onStartConsumed, generatorSessionId, workbenchHistory }: {
   projectId: string;
   name: string;
   version: number;
   initialSessionId?: string;
-  backToWorkbench?: string;
+  repairUpdatedAt?: string;
+  repairStatus?: ReactNode;
+  workspace?: WorkspaceOptions;
   onResolved?: () => void;
   onDraftsChanged?: (id: string, drafts?: OptimizationIteration[], showLatest?: boolean, verification?: OptimizationDraftVerification, candidateId?: string) => void;
   onOpenDraft?: (sessionId: string, draftNumber: number, trigger: HTMLButtonElement) => void;
@@ -241,7 +263,10 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
   workbenchHistory?: ReactNode;
 }) {
   const { t } = useI18n();
-  const [selectedId, select] = useState(initialSessionId ?? '');
+  const [panel, setPanel] = useState<'plan' | 'settings' | 'history' | 'quote'>();
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const [preview, setPreview] = useState<{ session: string; number: number | null; latest?: number }>();
+  const [selectedId, setSelectedId] = useState(initialSessionId ?? '');
   const [revision, refresh] = useState(0);
   const [planRevision, refreshPlan] = useState(0);
   const [pending, setPending] = useState(false);
@@ -262,15 +287,19 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
 
+  // A v0 repair is bound to one workbench snapshot, never to a name-wide session list.
+  const snapshot = !!workspace && version === 0;
   const listed = useInsightRead(useCallback((signal: AbortSignal) => api.list(projectId, name, version, signal),
-    [projectId, name, version, revision]), !embedded);
+    [projectId, name, version, revision]), !embedded && !snapshot, JSON.stringify([projectId, name, version]));
   const id = selectedId || listed?.data?.sessions[0]?.id || '';
-  const loaded = useInsightRead(useCallback((signal: AbortSignal) => api.detail(projectId, id, signal), [projectId, id, revision]), !!id);
+  const loaded = useInsightRead(useCallback((signal: AbortSignal) => api.detail(projectId, id, signal),
+    [projectId, id, revision, repairUpdatedAt]), !!id, embedded ? undefined : id);
   const retryableRead = loaded && !loaded.data && (!(loaded.error instanceof ApiRequestError) || loaded.error.details.retryable);
   const loadedSession = loaded?.data?.session ?? (embedded && (!loaded || retryableRead) ? lastSession : undefined);
   const session = loadedSession?.skillName === name && loadedSession.baseVersion === version && loadedSession.id === id
     ? loadedSession : undefined;
   const diagnosisSource = session?.diagnosisSource;
+  const repair = !!workspace && isRepairSession(id);
   const diagnosisRun = session?.diagnosisRun;
   const diagnosisRunning = isDiagnosisRunActive(diagnosisRun);
   useEffect(() => {
@@ -308,13 +337,33 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
     const result = await api.getPlan(projectId, id, signal);
     if (!signal.aborted) setLastPlan({ scope: planScope, value: result.plan });
     return result;
-  }, [projectId, id, planScope, planRevision]);
+  }, [projectId, id, planScope, planRevision, repairUpdatedAt]);
   const planState = useInsightRead(readPlan, !!session, planScope);
   const planError = planState?.error;
   const canRetryPlan = planError !== undefined && (!(planError instanceof ApiRequestError) || planError.details.retryable);
   const plan = planState?.data ? planState.data.plan :
     (!planState || canRetryPlan) && lastPlan?.scope === planScope ? lastPlan.value : undefined;
   const planReady = Boolean(planState?.data && !planState.retained);
+  const readPoints = workspace?.readPoints;
+  const repairPlan = repair ? plan ?? undefined : undefined;
+  const readyForPoints = repair ? !!planState?.data || !!repairPlan : !!id || !!listed?.data;
+  const pointState = useInsightRead(useCallback(async (signal: AbortSignal) => {
+    if (!readPoints) return [];
+    if (repair && !repairPlan) throw createUiError('optimization.workspace.missingRepairPlan');
+    return readPoints(signal, repairPlan);
+  }, [readPoints, repair, repairPlan]), !!readPoints && readyForPoints);
+  // Session errors are already shown in the transcript.
+  const sessionFailed = id ? loaded && !session : listed?.error;
+  const issues = sessionFailed ? null : repair && !repairPlan && planError ? { error: planError } : pointState;
+  const repairRunning = repair && plan?.status === 'running';
+  // A repair can finish between the session read and the plan poll.
+  const missingRepairResult = repair && !!session && (
+    (plan?.status === 'applied' && !session.iterations.length) ||
+    (plan?.status === 'failed' && !session.messages.some(message => message.role === 'agent'))
+  );
+  useEffect(() => {
+    if (missingRepairResult) refresh(value => value + 1);
+  }, [id, missingRepairResult]);
 
   useEffect(() => {
     if (plan?.status !== 'running' || pending || !planState || planState.retained) return;
@@ -379,9 +428,22 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
     return selected;
   }
 
+  function selectSessionId(next: string) {
+    setSelectedId(next);
+    setPreview(undefined);
+    if (!workspace) return;
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set('sessionId', next);
+    else url.searchParams.delete('sessionId');
+    url.hash = '';
+    window.history.replaceState(null, '', url);
+  }
+
   function send(text: string, options?: { planId?: string; usePlanIfBlank?: boolean }) {
     const userFeedback = text.trim();
     if (!session || (!options?.planId && !userFeedback && !options?.usePlanIfBlank)) return;
+    const source = repair ? session.iterations.at(-1) : undefined;
+    if (repair && (!source || !window.confirm(t('optimization.workspace.confirmContinue')))) return;
     const sent = { sessionId: id, request: userFeedback, after: session.messages.length };
     void run(async signal => {
       setPhase('running');
@@ -397,8 +459,16 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
         const selected = options?.planId ? plan : !userFeedback ? await preparePlan(signal) : undefined;
         const planId = options?.planId ?? selected?.id;
         if (selected) setSubmittedPlan({ sessionId: id, plan: selected });
+        let threadId = id;
+        if (source) {
+          const created = await api.create(projectId, name, version, signal);
+          threadId = created.session.id;
+          await api.saveDraft(projectId, threadId, { summary: source.summary, files: source.files }, signal);
+          signal.throwIfAborted();
+          selectSessionId(threadId);
+        }
         const draft = await api.chat(projectId, {
-          threadId: id, skillName: name, baseVersion: version, userFeedback, ...(planId && { planId }),
+          threadId, skillName: name, baseVersion: version, userFeedback, ...(planId && { planId }),
         }, delta => {
           if (!signal.aborted) { reply += delta; setStreamText(reply); }
         }, signal);
@@ -413,8 +483,8 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
         }
         if (draft) {
           setPhase('saving');
-          setUnsavedDraft({ sessionId: id, draft });
-          await saveDraft(id, draft, signal);
+          setUnsavedDraft({ sessionId: threadId, draft });
+          await saveDraft(threadId, draft, signal);
         }
         setStreamText('');
       } catch (error) {
@@ -452,6 +522,20 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
     if (startRequest && startRequest.sessionId === readySessionId) startFromWorkbench(startRequest.feedback);
   }, [startRequest, readySessionId]);
 
+  const copy = 'optimization.skillOptimizationSessions.';
+  function adopt(draft: OptimizationIteration) {
+    if (repair) {
+      setPanel(undefined);
+      workspace?.reviewCandidate(id);
+      return;
+    }
+    if (!window.confirm(t(copy + 'adoptDraftAsANewActiveVersionThe', { draftNumber: draft.draftNumber }))) return;
+    setPanel(undefined);
+    void run(async signal => {
+      const saved = await api.applyDraft(projectId, id, draft.draftNumber, signal);
+      if (!signal.aborted) setPublication({ name: saved.skill.name, version: saved.version.version });
+    }, true);
+  }
   const notices = <>
     {failure && <p role="alert" className="break-words text-sm text-error">{errorMessage(failure.error)}</p>}
     {stoppedSessionId === id && <p role="status" className="text-xs text-foreground-muted">{t('optimization.skillOptimizationSessions.requestStopped')}</p>}
@@ -464,7 +548,7 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
           {(diagnosisSource || !embedded) && <h3 className="font-medium">
             {t(diagnosisSource ? diagnosisCopy + 'planTitle' : 'optimization.skillOptimizationSessions.optimizationPlan')}
           </h3>}
-          {!diagnosisSource && <Button size="sm" variant="outline" disabled={busy || !planReady || plan?.status === 'running'} onClick={() => void run(async signal => {
+          {!diagnosisSource && !repair && <Button size="sm" variant="outline" disabled={busy || !planReady || plan?.status === 'running'} onClick={() => void run(async signal => {
             await api.createPlan(projectId, id, name, version, signal);
           }, true)}>{t('optimization.skillOptimizationSessions.consolidateOptimizationPoints')}</Button>}
         </div>
@@ -489,18 +573,18 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
             {plan.error.message} · {plan.error.code}{' ' + t('optimization.skillCandidateRecords.errorId') + ' '}{plan.error.error_id}{' ' + t('optimization.skillCandidateRecords.requestId') + ' '}{plan.error.request_id}
           </p>}
           {!!plan.items.length && <ul className="space-y-2">{plan.items.map(item => (
-            <PlanItemEditor item={item} readOnly={!!diagnosisSource} key={JSON.stringify([item.id, item.route, item.status])}
+            <PlanItemEditor item={item} readOnly={!!diagnosisSource || repair} key={JSON.stringify([item.id, item.route, item.status])}
               locked={busy || !planReady || plan.status === 'applied' || plan.status === 'running'} update={input => void run(async signal => {
                 await api.updatePlanItem(projectId, item.id, input, signal);
               }, true)} />
           ))}</ul>}
-          {isExecutablePlan(plan) && (diagnosisSource
+          {!repair && isExecutablePlan(plan) && (diagnosisSource
             ? (!diagnosisRun || ['failed', 'cancelled'].includes(diagnosisRun.state)) && <Button size="sm" variant="default" className="h-8 px-3 font-medium"
               disabled={busy || !planReady} onClick={() => diagnosisAction({ action: 'execute-diagnosis-plan', planId: plan.id })}>
               {t(diagnosisCopy + (diagnosisRun ? 'retry' : 'confirm'))}
             </Button>
             : <Button size="sm" disabled={busy || !planReady}
-              onClick={() => send(feedback, { planId: plan.id })}>{t('optimization.skillOptimizationSessions.executeThisPlan')}</Button>)}
+              onClick={() => { setPanel(undefined); send(feedback, { planId: plan.id }); }}>{t('optimization.skillOptimizationSessions.executeThisPlan')}</Button>)}
         </>}
       </section>
   );
@@ -521,9 +605,19 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
       setLinkedCandidate({ sessionId: id, id: candidateId });
       onOpenCandidate?.(candidateId);
     })}>{t(diagnosisCopy + 'saveCandidate')}</Button>);
+  const chosenNumber = preview?.session === id && preview.latest === latestDraft?.draftNumber ? preview.number : undefined;
+  const draft = chosenNumber === null ? undefined : session?.iterations.find(item => item.draftNumber === chosenNumber) ?? latestDraft;
+  function selectDraft(number: number | null) {
+    setPreview({ session: id, number, latest: latestDraft?.draftNumber });
+  }
+  function showDraft(number: number) {
+    setPanel(undefined);
+    selectDraft(number);
+    workspace?.showChanges();
+  }
   const draftPanel = session && (
       <section className="space-y-2">
-        <h3 className="font-medium">{t('optimization.skillOptimizationSessions.draftHistory')}</h3>
+        {embedded && <h3 className="font-medium">{t(copy + 'draftHistory')}</h3>}
         {unsavedDraft?.sessionId === id && <div className="space-y-2 rounded border border-border p-2 text-sm">
           <DraftPreview draft={unsavedDraft.draft} />
           <Button size="sm" variant="outline" disabled={busy} onClick={() =>
@@ -534,17 +628,14 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
         {!!session.iterations.length && <ul className="space-y-2">{session.iterations.map(draft => (
           <li key={draft.draftNumber} className="space-y-2 rounded border border-border p-2 text-sm">
             <p className="font-medium">{t('optimization.skillOptimizationSessions.draft')}{draft.draftNumber}</p>
-            <DraftPreview draft={draft} />
+            {embedded ? <DraftPreview draft={draft} /> : <>
+              <p className="line-clamp-3 break-words text-foreground-secondary">{draft.summary}</p>
+              <Button size="sm" variant="outline" onClick={() => showDraft(draft.draftNumber)}>{t('optimization.workspace.changes')}</Button>
+            </>}
             {onOpenDraft && <Button size="sm" variant="outline" onClick={event => onOpenDraft(id, draft.draftNumber, event.currentTarget)}>
               <FileSearch className="size-3.5" aria-hidden />{t('optimization.skillOptimizationSessions.viewOptimizationReport')}
             </Button>}
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => {
-              if (!window.confirm(t('optimization.skillOptimizationSessions.adoptDraftAsANewActiveVersionThe', { draftNumber: draft.draftNumber }))) return;
-              void run(async signal => {
-                const saved = await api.applyDraft(projectId, id, draft.draftNumber, signal);
-                if (!signal.aborted) setPublication({ name: saved.skill.name, version: saved.version.version });
-              }, true);
-            }}>{t('optimization.skillOptimizationSessions.adoptDraft')}</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => adopt(draft)}>{t(copy + 'adoptDraft')}</Button>
           </li>
         ))}</ul>}
       </section>
@@ -598,10 +689,11 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
           </div>
         </section>}
       </CopilotMessage>}
-      {!diagnosisSource && session?.messages.map(message => <CopilotMessage key={'optimization-' + message.id}
+      {!diagnosisSource && session?.messages.filter(message => !(repairStatus && message.id === id + ':failure')).map(message => <CopilotMessage key={'optimization-' + message.id}
         role={message.role} visibleAgentLabel={copilotLabel} content={message.content}>
         {message.verification && <DraftVerification verification={message.verification} />}
       </CopilotMessage>)}
+      {repairStatus && <li>{repairStatus}</li>}
       {visibleExchange?.request && <CopilotMessage role="user" content={visibleExchange.request} />}
       {submittedPlan?.sessionId === id && <li><OptimizationPlanOverview plan={submittedPlan.plan} /></li>}
       {visibleExchange?.reply !== undefined ? <CopilotMessage role="agent" visibleAgentLabel={copilotLabel} content={visibleExchange.reply}>
@@ -638,74 +730,142 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
     </div>}
   </section>;
 
-  return <section className="min-w-0 space-y-3 rounded-md border border-border p-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">{t('optimization.skillOptimizationSessions.optimizationSession')}</h2>
-      {!embedded && <div className="flex gap-2">
-        {backToWorkbench && <Button size="sm" variant="outline" asChild>
-          <Link href={`/skill-workbench?${new URLSearchParams({ sessionId: backToWorkbench })}`}>{t('optimization.skillGenerator.backToWorkbench')}</Link>
-        </Button>}
-        <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async signal => {
-          const created = await api.create(projectId, name, version, signal);
-          if (!signal.aborted) { select(created.session.id); setStreamText(''); setFeedback(''); }
-        })}>{t('optimization.skillOptimizationSessions.newOptimizationSession')}</Button>
-      </div>}
+
+  if (!workspace) return null;
+  const { render, zoom, showChat } = workspace;
+  const points = issues?.data?.filter(point => !point.resolvedAt) ?? [];
+  const selectSession = (next: string) => {
+    selectSessionId(next);
+    setPanel(undefined);
+    setStreamText('');
+    setFeedback('');
+    setFailure(undefined);
+    setPublication(undefined);
+    followOutput.current = true;
+  };
+  const newSession = () => void run(async signal => {
+    const created = await api.create(projectId, name, version, signal);
+    if (!signal.aborted) selectSession(created.session.id);
+  });
+  const quote = session && !snapshot && !diagnosisSource && !busy ? (point: OptimizationPoint) => {
+    const text = [point.summary, point.improvementSuggestion].filter(Boolean).join('\n');
+    const next = feedback ? feedback + '\n' + text : text;
+    if (next.length > skillOptimizationFeedbackLimit) {
+      setFailure({ error: createUiError(copy + 'feedbackTooLong', 'WEB_OPTIMIZATION_FEEDBACK_TOO_LONG', { limit: skillOptimizationFeedbackLimit }) });
+    } else {
+      setFeedback(next);
+      setFailure(undefined);
+    }
+    setPanel(undefined);
+    showChat();
+    requestAnimationFrame(() => editor.current?.focus({ preventScroll: true }));
+  } : undefined;
+  const sessionName = session?.title || t(copy + 'untitledSession');
+  const title = panel === 'plan' ? t(copy + 'optimizationPlan') : panel === 'settings' ? t('optimization.workspace.manage') :
+    panel === 'quote' ? t('optimization.workspace.quote') : t(copy + 'draftHistory');
+  const actions = <>
+    <Button size="sm" variant="outline" disabled={!session} onClick={() => setPanel('history')} title={t(copy + 'draftHistory')} aria-label={t(copy + 'draftHistory')}>
+      <History size={15} /><span className="skopt-history-label">{t(copy + 'draftHistory')}</span>
+    </Button>
+    <Button size="sm" disabled={!draft || busy || loaded?.retained} onClick={() => draft && adopt(draft)}>
+      <Check size={15} />{t(copy + 'adoptDraft')}
+    </Button>
+  </>;
+  const conversation = <>
+    <div className="skopt-bar">
+      <h2><MessagesSquare />{t(copy + 'optimizationSession')}</h2>
+      {!snapshot && <button type="button" className="skopt-icon" disabled={busy} title={t(copy + 'newOptimizationSession')} aria-label={t(copy + 'newOptimizationSession')} onClick={newSession}><SquarePen /></button>}
+      {!repair && <button type="button" className="skopt-icon" disabled={!session || busy} title={t('optimization.workspace.manage')} aria-label={t('optimization.workspace.manage')} onClick={() => setPanel('settings')}><Ellipsis /></button>}
+      {zoom}
     </div>
-    {!embedded && <InsightReadState state={listed} loading={t('optimization.skillOptimizationSessions.loadingOptimizationSessions')} />}
-    {notices}
-    {id && !embedded && <label className="grid gap-1 text-sm">{t('optimization.skillOptimizationSessions.session')}<select value={id} className={insightSelectClass} disabled={pending} onChange={event => {
-        select(event.target.value); setFeedback(''); setStreamText(''); setFailure(undefined);
+    {id && <div className="skopt-session-bar">
+      {snapshot ? <span className="truncate" title={sessionName}>{sessionName}</span> :
+      <select aria-label={t(copy + 'session')} title={sessionName} value={id} disabled={busy} onChange={event => selectSession(event.target.value)}>
+        {!listed?.data?.sessions.some(item => item.id === id) && <option value={id}>{sessionName}</option>}
+        {listed?.data?.sessions.map(item => <option value={item.id} key={item.id}>{item.title || t(copy + 'untitledSession')}</option>)}
+      </select>}
+      <button type="button" disabled={!session} onClick={() => setPanel('plan')}><ClipboardList size={15} />{t(copy + 'optimizationPlan')}
+        {plan && <span className="skopt-count">{plan.items.length}</span>}
+      </button>
+    </div>}
+    <ol className="skopt-scroll skopt-transcript" ref={transcript} aria-label={t(copy + 'optimizationConversation')}
+      onScroll={event => {
+        const el = event.currentTarget;
+        followOutput.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 12;
       }}>
-        {!listed?.data?.sessions.some(item => item.id === id) && <option value={id}>{session?.title || t('optimization.skillGenerator.currentSession')}</option>}
-        {listed?.data?.sessions.map(item => <option value={item.id} key={item.id}>{item.title || t('optimization.skillOptimizationSessions.untitledSession')}</option>)}
-      </select>
-    </label>}
-    {id && <InsightReadState state={loaded} loading={t('optimization.skillGenerator.loadingSessionContent')} />}
-    {loaded?.data && !session && <p role="alert" className="text-sm text-error">{t('optimization.skillOptimizationSessions.thisSessionBelongsToADifferentSkillVersion')}</p>}
-    {session && <>
-      {!embedded && <form key={session.id + ':' + session.title} className="flex flex-wrap items-end gap-2" onSubmit={event => {
-        event.preventDefault();
-        const title = String(new FormData(event.currentTarget).get('title') ?? '').trim();
-        if (title && title !== session.title) void run(async signal => { await api.rename(projectId, id, title, signal); });
-      }}>
-        <label className="grid min-w-0 flex-1 gap-1 text-sm">{t('optimization.skillGenerator.sessionName')}<Input name="title" defaultValue={session.title} required maxLength={120} disabled={pending} />
-        </label>
-        <Button variant="outline" size="sm" type="submit" disabled={pending}>{t('optimization.skillGenerator.saveName')}</Button>
-        {!diagnosisSource && <Button variant="outline" size="sm" type="button" disabled={pending} onClick={() => {
-          if (!window.confirm(t('optimization.skillOptimizationSessions.deleteThisOptimizationSessionAndItsDrafts'))) return;
-          void run(async signal => {
-            await api.remove(projectId, id, signal);
-            if (!signal.aborted) { select(''); setFeedback(''); setStreamText(''); }
-          });
-        }}>{t('optimization.skillGenerator.deleteSession')}</Button>}
-      </form>}
-      {planPanel}
-      {diagnosisProgress}
-      <section className="space-y-2">
-        <h3 className="font-medium">{t('optimization.skillOptimizationSessions.optimizationConversation')}</h3>
-        {!!session.messages.length && <ol className="space-y-2">{session.messages.map(message => (
-          <li className="whitespace-pre-wrap break-words rounded border border-border p-2 text-sm" key={message.id}>
-            <p className="mb-1 font-medium">{message.role === 'user' ? t('optimization.skillGenerator.you') : t('optimization.skillOptimizationSessions.optimizationAssistant')}</p>{message.content}
-            {!diagnosisSource && message.verification && <DraftVerification verification={message.verification} />}
-          </li>
-        ))}</ol>}
-        {streamText && <p className="whitespace-pre-wrap break-words rounded border border-border p-2 text-sm">{streamText}</p>}
-        {!diagnosisSource && <>
-        {quickActions?.(() => send(feedback, { usePlanIfBlank: true }), pending)}
-        <form className="space-y-2" onSubmit={event => {
+      {!snapshot && (!listed || !!listed.error) && <li><InsightReadState state={listed} loading={t(copy + 'loadingOptimizationSessions')} /></li>}
+      {!id && listed?.data && <li className="skopt-empty"><Button size="sm" variant="outline" disabled={busy} onClick={newSession}>
+        <SquarePen size={15} />{t(copy + 'newOptimizationSession')}
+      </Button></li>}
+      {id && !session && <li>
+        <InsightReadState state={loaded} loading={t('optimization.skillGenerator.loadingSessionContent')} />
+        {loaded?.data && <p role="alert" className="text-sm text-error">{t(copy + 'thisSessionBelongsToADifferentSkillVersion')}</p>}
+      </li>}
+      {diagnosisProgress && <li>{diagnosisProgress}</li>}
+      {repairRunning && <li role="status">{t(copy + 'processing')}</li>}
+      {session && !session.messages.length && !diagnosisProgress && !phase && <li className="skopt-empty">{t('optimization.workspace.start')}</li>}
+      {session?.messages.map(message => <CopilotMessage key={message.id} role={message.role} visibleAgentLabel={copilotLabel} content={message.content}>
+        {message.verification && <DraftVerification verification={message.verification} />}
+      </CopilotMessage>)}
+      {phase && <CopilotMessage role="agent" visibleAgentLabel={copilotLabel} content={streamText || t(copy + 'processing')} streaming />}
+      {latestDraft && <li>
+        <button type="button" className="skopt-draft" onClick={() => showDraft(latestDraft.draftNumber)}>
+          <FileDiff /><strong>{t(copy + 'draft')}{latestDraft.draftNumber}</strong>
+          <span>{t('optimization.workspace.changes')}<ArrowRight size={14} /></span>
+        </button>
+      </li>}
+      {candidateAction && <li>{candidateAction}</li>}
+      {unsavedDraft?.sessionId === id && !pending && <li><Button size="sm" variant="outline" onClick={() => setPanel('history')}>{t(copy + 'retrySavingDraft')}</Button></li>}
+      {(failure || publication || stoppedSessionId === id) && <li>{notices}</li>}
+    </ol>
+    {snapshot && session && <p className="border-t border-border p-4 text-sm text-foreground-muted">{t('optimization.workspace.snapshotHint')}</p>}
+    {!snapshot && session && !diagnosisSource && <form className="skopt-composer" onSubmit={event => {
+      event.preventDefault();
+      followOutput.current = true;
+      send(feedback);
+    }}>
+      <textarea rows={2} ref={editor} required value={feedback} disabled={busy} maxLength={skillOptimizationFeedbackLimit}
+        aria-label={t(copy + 'optimizationInstructions')} placeholder={t(repair ? 'optimization.workspace.continue' : 'optimization.workspace.placeholder')} onChange={event => setFeedback(event.target.value)} />
+      <div>
+        <button type="button" disabled={!points.length || busy} onClick={() => setPanel('quote')}><AtSign size={14} />{t('optimization.workspace.quote')}</button>
+        {phase === 'running' ? <Button type="button" size="sm" variant="outline" onClick={stopOptimization}>
+          <Square size={14} />{t(copy + 'stopOptimization')}
+        </Button> : <Button type="submit" size="icon" className="size-8" disabled={busy || !feedback.trim() || (repair && !latestDraft)}
+          title={t(copy + 'submitOptimization')} aria-label={t(copy + 'submitOptimization')}><ArrowUp size={17} /></Button>}
+      </div>
+    </form>}
+    <Dialog open={!!panel} onOpenChange={open => { if (!open) setPanel(undefined); }}>
+      <DialogContent className="min-w-0 overflow-x-hidden overscroll-contain [overflow-wrap:anywhere]">
+        <DialogTitle className="pr-6">{title}</DialogTitle>
+        {failure && <p role="alert" className="text-sm text-error">{errorMessage(failure.error)}</p>}
+        {panel === 'plan' && planPanel}
+        {panel === 'history' && draftPanel}
+        {panel === 'quote' && points.map(point => <button key={point.id} type="button" className="flex items-start gap-2 rounded-md p-2 text-left text-sm hover:bg-primary-subtle"
+          onClick={() => quote?.(point)}><AtSign className="mt-1 size-4 shrink-0 text-primary" />{point.summary}</button>)}
+        {panel === 'settings' && session && <form className="space-y-4" onSubmit={event => {
           event.preventDefault();
-          send(feedback, { usePlanIfBlank: embedded });
+          const name = String(new FormData(event.currentTarget).get('title') ?? '').trim();
+          if (name && name !== session.title) void run(async signal => {
+            await api.rename(projectId, id, name, signal);
+            if (!signal.aborted) setPanel(undefined);
+          });
         }}>
-          <label className="grid gap-1 text-sm">{t('optimization.skillOptimizationSessions.optimizationInstructions')}<textarea className="min-h-20 rounded-md border border-input bg-background p-2" value={feedback}
-              disabled={pending && !phase} required={!embedded} maxLength={skillOptimizationFeedbackLimit} onChange={event => setFeedback(event.target.value)} />
+          <label className="block text-sm">{t('optimization.skillGenerator.sessionName')}
+            <Input name="title" defaultValue={session.title} required maxLength={120} disabled={busy} />
           </label>
-          {phase === 'running' ? <Button type="button" size="sm" variant="outline" onClick={stopOptimization}>
-            <Square className="size-3.5" aria-hidden />{t('optimization.skillOptimizationSessions.stopOptimization')}
-          </Button> : <Button type="submit" size="sm" disabled={pending || (!embedded && !feedback.trim())}>{pending ? t('optimization.skillOptimizationSessions.processing') : t('optimization.skillOptimizationSessions.submitOptimization')}</Button>}
-        </form>
-        </>}
-      </section>
-      {draftPanel}
-    </>}
-  </section>;
+          <div className="flex flex-wrap justify-between gap-2">
+            {!diagnosisSource && <Button size="sm" variant="outline" className="text-error" type="button" disabled={busy} onClick={() => {
+              if (!window.confirm(t(copy + 'deleteThisOptimizationSessionAndItsDrafts'))) return;
+              void run(async signal => {
+                await api.remove(projectId, id, signal);
+                if (!signal.aborted) selectSession('');
+              });
+            }}>{t('optimization.skillGenerator.deleteSession')}</Button>}
+            <Button type="submit" size="sm" disabled={busy}>{t('optimization.skillGenerator.saveName')}</Button>
+          </div>
+        </form>}
+      </DialogContent>
+    </Dialog>
+  </>;
+  return render({ actions, conversation, session, draft, selectDraft, quote, issues });
 }

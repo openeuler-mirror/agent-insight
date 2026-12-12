@@ -125,21 +125,66 @@ test('connection-test limits do not truncate business generation', async () => {
   });
   const tinyTest = { ...config, testTimeoutMs: 1 };
   assert.equal(await probe.complete(tinyTest, 'Return JSON.'), '{"ok":true}');
-  await probe.complete({ ...tinyTest, model: 'GLM-5.3-Flash' }, 'Choose one tool.', undefined,
+  assert.equal(requests[0].max_tokens, 4096);
+  const registered = { ...tinyTest, maxOutputTokens: 12_288 };
+  await probe.complete({ ...registered, model: 'GLM-5.3-Flash' }, 'Choose one tool.', undefined,
     { maxOutputTokens: 16_384, timeoutMs: 1000, json: true });
-  await probe.complete(tinyTest, 'Choose one tool.', undefined);
-  assert.equal(requests[1].max_tokens, 16_384);
+  await probe.complete(registered, 'Choose one tool.', undefined);
+  assert.equal(requests[1].max_tokens, 12_288);
   assert.equal(requests[1].reasoning_effort, undefined);
   assert.deepEqual(requests[1].response_format, { type: 'json_object' });
+  assert.equal(requests[2].max_tokens, 12_288);
   assert.equal(requests[2].reasoning_effort, undefined);
+  await probe.complete(registered, 'Shorter answer.', undefined, { maxOutputTokens: 100 });
+  assert.equal(requests[3].max_tokens, 100);
+});
+
+test('static reviews request direct JSON only from supported official DeepSeek endpoints and keep the registered budget', async () => {
+  const requests: Record<string, unknown>[] = [];
+  const probe = createModelConnectionProbe(async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] });
+  });
+  const deepseek = { ...config, provider: 'deepseek-official', model: 'deepseek-v4-flash', baseUrl: undefined, maxOutputTokens: 16_384 };
+  const review = { json: true, preferDirectResponse: true };
+  await probe.complete(deepseek, 'Review', undefined, review);
+  await probe.complete({ ...deepseek, model: 'deepseek-v4-pro', baseUrl: 'https://api.deepseek.com/v1/' }, 'Retest', undefined, review);
+  for (const body of requests) {
+    assert.deepEqual(body.thinking, { type: 'disabled' });
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+    assert.equal(body.max_tokens, 16_384);
+  }
+  await probe.complete(deepseek, 'Other task', undefined, { json: true });
+  await probe.complete({ ...deepseek, model: 'another-model' }, 'Review', undefined, review);
+  await probe.complete({ ...deepseek, baseUrl: config.baseUrl }, 'Review', undefined, review);
+  await probe.complete({ ...config, model: deepseek.model }, 'Review', undefined, review);
+  assert.ok(requests.slice(2).every(body => !('thinking' in body)));
 });
 
 test('generation errors distinguish upstream rejection from token truncation without exposing provider bodies', async () => {
+  const observations: import('../../../../../packages/core/foundation/model-config/model-configuration-service').ModelUsage[] = [];
   const truncated = createModelConnectionProbe(async () => Response.json({
     choices: [{ finish_reason: 'length', message: { content: 'partial' } }],
+    usage: { prompt_tokens: 135, completion_tokens: 8123, completion_tokens_details: { reasoning_tokens: 7900 } },
   }));
-  await assert.rejects(truncated.complete(config, 'Generate.'), error =>
-    error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED');
+  for (const maxOutputTokens of [8192, 16384, 32768]) {
+    await assert.rejects(truncated.complete({ ...config, maxOutputTokens }, 'Generate.', undefined,
+      { onUsage: usage => observations.push(usage) }), error =>
+      error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED');
+    const usage = observations.at(-1)!;
+    assert.equal(usage.maxOutputTokens, maxOutputTokens);
+    assert.equal(usage.reasoningTokens, 7900);
+    assert.equal(usage.totalTokens, undefined);
+    assert.equal(usage.result, 'truncated');
+    assert.equal(usage.finishReason, 'length');
+    assert.doesNotMatch(JSON.stringify(usage), /partial|Generate|server-owned-key/);
+  }
+  const anthropic = createModelConnectionProbe(async () => Response.json({ stop_reason: 'max_tokens',
+    content: [{ type: 'text', text: 'partial' }] }));
+  await assert.rejects(anthropic.complete({ ...config, protocol: 'anthropic' }, 'Generate.', undefined,
+    { onUsage: usage => observations.push(usage) }), /stopped before/);
+  assert.equal(observations.at(-1)?.outputTokens, undefined);
+  assert.equal(observations.at(-1)?.finishReason, 'max_tokens');
   const denied = createModelConnectionProbe(async () => new Response('private upstream details', { status: 503 }));
   await assert.rejects(denied.complete(config, 'Generate.'), error => error instanceof ApplicationError &&
     error.definition.code === 'MODEL_UPSTREAM_HTTP_ERROR' && /503/.test(error.message) && !error.message.includes('private'));
@@ -174,6 +219,20 @@ test('native agent forwarding opts into bounded generation limits without changi
  await probe.forward(config,'v1/chat/completions',native,undefined,undefined,{maxOutputTokens:16384,timeoutMs:300000});
  assert.equal(requests[0].max_tokens,16384);assert.equal((requests[0].messages as {role:string}[])[0].role,'system');
  assert.equal(requests[0].reasoning_effort,undefined);assert.equal(requests[0].allowed_openai_params,undefined);
+ const registered={...config,maxOutputTokens:20_000};
+ const implicit=parseOfflineModelRequest({messages:[{role:'user',content:'Question'}]});
+ await probe.forward(registered,'v1/chat/completions',implicit);
+ assert.equal(requests[1].max_tokens,20_000);
+ await probe.forward(registered,'v1/chat/completions',native);
+ assert.equal(requests[2].max_tokens,16_384);
+ await probe.forward({...config,maxOutputTokens:128},'v1/chat/completions',implicit);
+ assert.equal(requests[3].max_tokens,128);
+ for (const field of ['max_tokens','max_completion_tokens']) {
+  const excessive={...implicit,payload:{...implicit.payload,[field]:20_001}};
+  await assert.rejects(probe.forward(registered,'v1/chat/completions',excessive,undefined,undefined,{maxOutputTokens:32_768}),
+    error=>error instanceof ApplicationError&&error.definition.code==='MODEL_PROXY_REQUEST_INVALID');
+ }
+ assert.equal(requests.length,4);
 });
 
 test('native streaming model deadlines retain the generation timeout code',async()=>{

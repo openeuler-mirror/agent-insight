@@ -9,5 +9,5 @@ export interface NativeStaticIssue extends WorkbenchStaticIssue {
 
 export interface WorkbenchStaticReviewModel {
   readonly revision: string;
-  complete(context: WorkspaceContext, prompt: string): Promise<string>;
+  complete(context: WorkspaceContext, prompt: string, attempt: number, timeoutMs: number): Promise<string>;
 }

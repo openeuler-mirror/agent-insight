@@ -1,8 +1,8 @@
 import { ApplicationError } from '../../common/errors/runtime';
-import { modelConfigError } from '../model-configuration-input';
+import { checkModelFinish, modelConfigError, modelOutputLimit } from '../model-configuration-input';
 import type { ModelConnection, ModelCompletionOptions, ModelForwardOptions } from '../model-configuration-service';
 import type { ModelProtocolPath, ModelProxySummary, TaskModelRequest } from '../../task-model/task-model-service';
-import { forwardModelRequest } from './model-proxy-forward';
+import { forwardModelRequest, reportedTokens } from './model-proxy-forward';
 
 const builtInUrls: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
@@ -116,7 +116,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       target(config);
       const begin = performance.now();
       try {
-        const data = await invoke(config, { messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 24 }, signal);
+        const data = await invoke(config, { messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: modelOutputLimit(config, 24) }, signal);
         if (config.protocol === 'anthropic' ? !Array.isArray(data?.content) || !data.content.length : !data?.choices?.[0]?.message) {
           throw new Error('Unrecognized model reply');
         }
@@ -129,30 +129,46 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       return { success: true as const, elapsedMs: Math.round(performance.now() - begin), timeoutMs: config.testTimeoutMs };
     },
     async complete(config: ModelConnection, prompt: string, signal?: AbortSignal, options: ModelCompletionOptions = {}) {
-      target(config);
+      const url = target(config);
+      const direct = options.preferDirectResponse && config.protocol === 'openai-compatible' &&
+        config.provider === 'deepseek-official' && url.origin === builtInUrls['deepseek-official'] &&
+        /^deepseek-(?:v4-(?:flash|pro)|flash)$/.test(config.model);
+      const started = performance.now();
+      const maxTokens = modelOutputLimit(config, options.maxOutputTokens);
+      let reported = false;
+      const report = (reason?: unknown, usage?: unknown, valid = false) => {
+        reported = true;
+        const finishReason = typeof reason === 'string' && /^[a-zA-Z0-9_.-]{1,64}$/.test(reason) ? reason : undefined;
+        options.onUsage?.({ model: config.model, maxOutputTokens: maxTokens, durationMs: Math.round(performance.now() - started),
+          finishReason, ...reportedTokens(usage), result: finishReason === 'length' || finishReason === 'max_tokens'
+            ? 'truncated' : valid ? 'completed' : 'failed' });
+      };
       try {
         const timeoutMs = options.timeoutMs ?? 120_000;
-        const maxTokens = options.maxOutputTokens ?? 4_096;
-        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000 ||
-            !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32_768)
+        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000)
           throw modelConfigError('MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
         const data = await invoke({ ...config, testTimeoutMs: timeoutMs },
           { messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens,
+            ...(direct && { thinking: { type: 'disabled' } }),
             ...(options.json && config.protocol === 'openai-compatible' && { response_format: { type: 'json_object' } }) }, signal);
-        if (data?.stop_reason === 'max_tokens' || data?.choices?.[0]?.finish_reason === 'length')
-          throw modelConfigError('MODEL_COMPLETION_TRUNCATED', 'upstream-failure', 'The model response reached the output token limit before completion.');
+        const reason = data?.stop_reason ?? data?.choices?.[0]?.finish_reason;
+        if (reason !== (config.protocol === 'anthropic' ? 'end_turn' : 'stop')) report(reason, data?.usage);
+        checkModelFinish(reason, maxTokens);
         if (config.protocol === 'anthropic') {
           if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) throw new Error('Incomplete model content');
           const text = data.content.filter((item: { type?: string }) => item?.type === 'text')
             .map((item: { text?: string }) => item.text).join('');
           if (!text.trim()) throw new Error('Empty model content');
+          report(reason, data?.usage, true);
           return text;
         }
         const choice = data?.choices?.[0];
         const content: unknown = choice?.message?.content;
         if (choice?.finish_reason !== 'stop' || typeof content !== 'string' || !content.trim()) throw new Error('Incomplete model content');
+        report(reason, data?.usage, true);
         return content;
       } catch (error) {
+        if (!reported) report();
         if (signal?.aborted || error instanceof ApplicationError) throw error;
         if (error instanceof DOMException && error.name === 'TimeoutError')
           throw modelConfigError('MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.', true);

@@ -481,6 +481,22 @@
           "candidateScore": {
             "type": "number"
           },
+          "rulesRegressed": {
+            "type": "boolean",
+            "description": "结构或安全规则得分是否下降。历史记录可能未保存。"
+          },
+          "blockingIssues": {
+            "type": "array",
+            "description": "本次候选复评仍存在的高风险问题。缺失表示没有历史明细。",
+            "items": {
+              "type": "object",
+              "required": ["path", "summary"],
+              "properties": {
+                "path": { "type": "string" },
+                "summary": { "type": "string" }
+              }
+            }
+          },
           "passed": {
             "type": "boolean"
           }

@@ -34,13 +34,20 @@ export function WorkspaceShell({ children, projectId }: { children: ReactNode; p
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);
 
-  const desktopLabel = t(collapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar');
+  const optimization = pathname.startsWith('/skill-opt/');
+  const [expandedWorkspace, setExpandedWorkspace] = useState(false);
+  const minimized = optimization ? !expandedWorkspace : collapsed;
+  const desktopLabel = t(minimized ? 'nav.expandSidebar' : 'nav.collapseSidebar');
   const mobileLabel = t(mobileOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar');
-  const DesktopIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  const DesktopIcon = minimized ? PanelLeftOpen : PanelLeftClose;
   const MobileIcon = mobileOpen ? PanelLeftClose : PanelLeftOpen;
   const toggleStyle = 'size-7 shrink-0 items-center justify-center rounded-md text-foreground-secondary hover:bg-background-secondary focus-visible:ring-2 focus-visible:ring-ring';
 
   function toggleDesktop() {
+    if (optimization) {
+      setExpandedWorkspace(value => !value);
+      return;
+    }
     const value = !collapsed;
     setCollapsed(value);
     try { localStorage.setItem(preference, String(value)); } catch {}
@@ -48,7 +55,7 @@ export function WorkspaceShell({ children, projectId }: { children: ReactNode; p
 
   const toggle = <>
     <button type="button" className={`${toggleStyle} hidden md:inline-flex`} aria-label={desktopLabel} title={desktopLabel}
-      aria-expanded={!collapsed} aria-controls="workspace-sidebar" onClick={toggleDesktop}><DesktopIcon size={16} /></button>
+      aria-expanded={!minimized} aria-controls="workspace-sidebar" onClick={toggleDesktop}><DesktopIcon size={16} /></button>
     <button type="button" className={`${toggleStyle} inline-flex md:hidden`} aria-label={mobileLabel} title={mobileLabel}
       aria-expanded={mobileOpen} aria-controls="workspace-sidebar" onClick={() => setMobileOpen(open => !open)}><MobileIcon size={16} /></button>
   </>;
@@ -56,7 +63,8 @@ export function WorkspaceShell({ children, projectId }: { children: ReactNode; p
   return <SidebarToggle.Provider value={toggle}>
     <div className="workspace-shell">
       <div className="workspace-sidebar-slot" data-mobile-open={mobileOpen}>
-        <WorkspaceNavigation projectId={projectId} isCollapsed={collapsed && !mobileOpen} />
+        <WorkspaceNavigation projectId={projectId} isCollapsed={minimized && !mobileOpen}
+          expandRail={optimization && minimized && !mobileOpen ? toggleDesktop : undefined} />
       </div>
       <div className="workspace-content">
         <WorkspaceTopBar fallback />

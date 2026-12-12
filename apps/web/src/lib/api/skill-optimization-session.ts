@@ -5,6 +5,11 @@ import { ApiRequestError, type ApiError } from '../errors/api-request';
 
 export const skillOptimizationFeedbackLimit = 8192;
 
+// Workbench repair sessions expose read-only history and a retestable candidate.
+export function isRepairSession(id: string) {
+  return id.startsWith('wb-native-repair-') || id.startsWith('workbench-mock-repair-');
+}
+
 export interface OptimizationSessionSummary {
   id: string;
   title: string;

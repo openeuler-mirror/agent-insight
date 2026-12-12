@@ -1,7 +1,7 @@
 import type { LogRedactor, LogValue } from './redaction';
 
-const textFields = ['operation', 'component', 'status', 'traceId', 'batchId', 'receiptId', 'analyzerKey', 'analyzerVersion', 'stageId'] as const;
-const numberFields = ['attempt', 'count', 'sizeBytes', 'durationMs', 'httpStatus', 'inputTokens', 'outputTokens', 'toolCount', 'requestBytes', 'reasoningTokens'] as const;
+const textFields = ['operation', 'component', 'status', 'traceId', 'batchId', 'receiptId', 'analyzerKey', 'analyzerVersion', 'stageId', 'modelRevision', 'model', 'finishReason', 'result'] as const;
+const numberFields = ['attempt', 'count', 'sizeBytes', 'durationMs', 'httpStatus', 'inputTokens', 'outputTokens', 'toolCount', 'requestBytes', 'reasoningTokens', 'totalTokens', 'maxOutputTokens'] as const;
 const identifier = /^[\w.:/@-]{1,128}$/u;
 
 function field(value: object, key: string): unknown {

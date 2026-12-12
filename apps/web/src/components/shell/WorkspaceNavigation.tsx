@@ -74,7 +74,7 @@ const NAV_ICONS: Record<SidebarIconKey, ReactNode> = {
     usage: ICON_USAGE,
 };
 
-export function WorkspaceNavigation({ projectId, isCollapsed }: { projectId: string; isCollapsed: boolean }) {
+export function WorkspaceNavigation({ projectId, isCollapsed, expandRail }: { projectId: string; isCollapsed: boolean; expandRail?: () => void }) {
     const pathname = usePathname() || '/';
     const router = useRouter();
     const { isDark, toggleTheme } = useTheme();
@@ -140,6 +140,30 @@ export function WorkspaceNavigation({ projectId, isCollapsed }: { projectId: str
             else next.add(key);
             return next;
         });
+
+    if (expandRail) return (
+        <aside id="workspace-sidebar" className="workspace-sidebar flex h-dvh w-14 flex-col items-center gap-2 border-r border-border bg-card pb-4">
+            <button type="button" aria-label={t('nav.expandSidebar')} onClick={expandRail} className="flex h-14 shrink-0 items-center">
+                <Image src="/brand/mark-only.svg" width={32} height={32} alt="Agent Insight" unoptimized />
+            </button>
+            <nav aria-label={t('web.aria.navigation')} className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
+                {navigation.map(item => {
+                    const active = isSidebarItemActive(item, pathname);
+                    const label = t(item.labelKey);
+                    const href = item.href ?? (item.children?.length === 1 ? item.children[0].href : undefined);
+                    const style = 'grid size-9 shrink-0 place-items-center rounded-lg ' +
+                        (active ? 'bg-primary-subtle text-primary' : 'text-foreground-muted hover:bg-background-secondary');
+                    const icon = <svg width="17" height="17" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5"
+                        strokeLinecap="round" strokeLinejoin="round" aria-hidden>{NAV_ICONS[item.icon]}</svg>;
+                    return href ? <Link href={href} className={style} key={item.key} aria-label={label} title={label}>{icon}</Link> :
+                        <button type="button" className={style} aria-label={label} title={label} key={item.key}
+                            onClick={() => { setExpandedTrees(current => new Set(current).add(item.key)); expandRail(); }}>{icon}</button>;
+                })}
+            </nav>
+            <button type="button" className="size-8 rounded-full border border-border text-xs" onClick={expandRail}
+                aria-label={t('nav.expandSidebar')} title={user}>{user?.split(':').at(-1)?.slice(0, 1).toUpperCase() || '…'}</button>
+        </aside>
+    );
 
     return (
         <aside id="workspace-sidebar" className="workspace-sidebar"

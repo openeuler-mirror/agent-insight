@@ -6,12 +6,38 @@ export interface ModelConnection {
   model: string;
   protocol: 'openai-compatible' | 'anthropic';
   testTimeoutMs: number;
+  maxOutputTokens?: number;
   baseUrl?: string;
   apiKey?: string | null;
   headers?: Record<string, string> | null;
 }
 
-export interface ModelCompletionOptions { timeoutMs?: number; maxOutputTokens?: number; json?: boolean }
+export interface ModelUsage {
+  model: string;
+  maxOutputTokens: number;
+  durationMs: number;
+  finishReason?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  totalTokens?: number;
+  result: 'completed' | 'truncated' | 'failed';
+}
+
+export interface ModelCallMetadata {
+  operation?: string;
+  taskId?: string;
+  attempt?: number;
+  onUsage?: (usage: ModelUsage) => void;
+}
+export interface ModelCompletionOptions extends ModelCallMetadata {
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  json?: boolean;
+  /** Prefer direct output where the provider explicitly supports a non-thinking mode. */
+  preferDirectResponse?: boolean;
+  requireActive?: boolean;
+}
 
 export type SearchProvider = 'tavily' | 'none';
 export type ModelSettingsChange =
@@ -20,7 +46,7 @@ export type ModelSettingsChange =
   | { action: 'activateModel'; configId: string }
   | { action: 'setSearch'; provider: SearchProvider; apiKey?: string | null };
 
-export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'baseUrl'> {
+export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'maxOutputTokens' | 'baseUrl'> {
   id: string;
   name: string;
   credentialConfigured: boolean;
@@ -69,7 +95,7 @@ export interface ModelGenerationService {
   search(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
 }
 
-export interface ModelForwardOptions { readonly maxOutputTokens?: number; readonly timeoutMs?: number }
+export interface ModelForwardOptions extends ModelCallMetadata { readonly maxOutputTokens?: number; readonly timeoutMs?: number }
 
 export interface ModelRequestForwarder {
   forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,

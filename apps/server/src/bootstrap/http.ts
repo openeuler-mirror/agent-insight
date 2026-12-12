@@ -152,7 +152,9 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { createModelConfigurationMock } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-mock';
+import type { ModelCompletionOptions } from '../../../../packages/core/foundation/model-config/model-configuration-service';
 import { createStoredModelConfiguration } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-storage';
+import { checkModelFinish, modelOutputLimit } from '../../../../packages/core/foundation/model-config/model-configuration-input';
 import { createQuickstartGuideMock } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-mock';
 import { createStoredQuickstartGuide } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-storage';
 import { createOpenCodeRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
@@ -179,6 +181,7 @@ import { createWorkbenchEvaluationMock, workbenchMockIds, workbenchMockSkillName
 import { createWorkbenchRecords } from '../../../../packages/core/evaluation/adapters/workbench-native-postgresql';
 import { createWorkbenchQualityRecords } from '../../../../packages/core/evaluation/adapters/workbench-quality-postgresql';
 import { createNativeWorkbench, workbenchNativeIds } from '../../../../packages/core/evaluation/application/workbench-native';
+import { skillEdits } from '../../../../packages/core/optimization/application/skill-edits';
 import { createNativeWorkbenchQuality } from '../../../../packages/core/evaluation/application/workbench-quality-native';
 import { createTraceDiagnosisRecords } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-run-records';
 import { createNativeTraceDiagnosis } from '../../../../packages/core/diagnosis/application/native-execution-diagnosis';
@@ -376,7 +379,8 @@ const evaluators = createBuiltinEvaluatorRegistry({
       const mimo = request.samplingProfile === 'canonical-trajectory' && /^mimo-v2\.5(?:-pro)?$/i.test(config.model.trim());
       const temperature = typeof request.modelOptions?.temperature === 'number' ? request.modelOptions.temperature : 0;
       const limit = request.modelOptions?.maxTokens;
-      const maxTokens = typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 4096) : 4096;
+      const registeredLimit = modelOutputLimit(config);
+      const maxTokens = typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, registeredLimit) : registeredLimit;
       const messages = [{ role: 'user', content: request.user }];
       const payload = anthropic
         ? { system: request.system, messages, temperature, max_tokens: maxTokens }
@@ -386,7 +390,10 @@ const evaluators = createBuiltinEvaluatorRegistry({
       const reply = await storedModelConfiguration.forwardRequest(scoped, config.id,
         anthropic ? 'v1/messages' : 'v1/chat/completions', {
           payload, inputTokens: Math.ceil(rendered.length / 4), maxTokens, stream: false, includeUsage: false,
-        }, async summary => { text = summary.text; });
+        }, async summary => {
+          checkModelFinish(summary.finishReason, maxTokens);
+          text = summary.text;
+        }, { operation: 'experiment-judge', taskId: scoped.requestId });
       if (reply.kind === 'json' && text.trim()) return text;
       throw new ApplicationError({ code: 'EXPERIMENT_JUDGE_RESPONSE_INVALID', category: 'upstream-failure',
         safeMessage: 'The configured evaluator model did not return text.', retryable: true });
@@ -630,6 +637,10 @@ const faultInjectionController = createFaultInjectionController(faultLifecycle, 
 });
 const storedModelConfiguration = process.env.PLATFORM_MODEL_CONFIG_MOCK !== '1' ? createStoredModelConfiguration(runner, {
   canWritePrices: context => projectAdmin(context.principalId),
+  recordUsage(context, usage) {
+    logger.log(usage.result === 'completed' ? 'info' : 'warn', 'Model invocation',
+      { requestId: context.requestId, module: usage.operation, instanceId, jobId: usage.taskId }, usage);
+  },
   encryptionKey: process.env.PLATFORM_SETTINGS_ENCRYPTION_KEY,
 }) : undefined;
 const modelConfiguration = storedModelConfiguration ?? createModelConfigurationMock(context => projectAdmin(context.principalId));
@@ -863,7 +874,10 @@ const nativeOptimization = createSkillOptimizationSessions({
   inspect: scanWorkbenchStatic,
   instructions: optimizationInstructions,
   resolution: (id, version) => createSettingDocument(runner, 'skill-point-resolutions:' + id + ':' + version, 'principal', () => ({})),
-  complete: completeWorkspaceText,
+  async bindCompletion(context, taskId) {
+    const complete = await bindSkillEdits(context);
+    return (scope, prompt, attempt) => complete(scope, prompt, { operation: 'skill-optimization', taskId, attempt, json: true });
+  },
 });
 const debugRecords = createTraceDiagnosisRecords(runner);
 const diagnosisServices = composeDiagnosis({
@@ -922,11 +936,8 @@ const skillGenerator = skillOptimization ? createSkillGeneratorMock(skillOptimiz
     return { configs: settings.configs, webSearchAvailable: settings.searchProvider === 'tavily' && settings.searchCredentialConfigured };
   }),
 }) : createSkillGenerator(createSkillGeneratorRecords(runner, projectId), skillCatalog, artifacts, {
+  models: storedModelConfiguration,
   async generate(context, { settings, prompt }) {
-    if (storedModelConfiguration) {
-      const selected = settings.modelConfigId ?? (await storedModelConfiguration.readSettings(context)).activeConfigId;
-      if (selected) return storedModelConfiguration.completeText(context, selected, prompt);
-    }
     if (!settings.modelConfigId && runtime) return (await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 })).text;
     throw new ApplicationError({ code: 'OPTIMIZATION_GENERATION_PROVIDER_REQUIRED', category: 'unavailable',
       safeMessage: 'Configure a Skill generation model before submitting a request.', retryable: false });
@@ -949,9 +960,13 @@ async function resolveWorkspaceCompletion(context: WorkspaceContext, configId?: 
   if (configuration) {
     const settings = await configuration.readSettings(context);
     const config = settings.configs.find(item => item.id === (configId ?? settings.activeConfigId));
-    if (config) return async (scope: WorkspaceContext, prompt: string) => ({
-      text: await configuration.completeText(scope, config.id, prompt), modelLabel: config.model,
-    });
+    if (config) {
+      const binding = await configuration.bindModel(context, config.id);
+      return async (scope: WorkspaceContext, prompt: string) => ({
+        text: await configuration.completeBoundText(scope, binding, prompt, { operation: 'workspace-generation', taskId: scope.requestId }),
+        modelLabel: config.model,
+      });
+    }
   }
   if (configId) throw new ApplicationError({ code: 'MODEL_CONFIGURATION_NOT_FOUND', category: 'not-found',
     safeMessage: 'The selected model configuration was not found.', retryable: false });
@@ -994,10 +1009,30 @@ const nativeWorkbench = workbenchMockEnabled ? undefined : createNativeWorkbench
   },
   triggerActivity: createSkillTriggerModel(storedModelConfiguration),
 });
+async function bindSkillEdits(context: WorkspaceContext, expectedRevision?: string) {
+  const configuration = storedModelConfiguration;
+  const id = configuration && (await configuration.readSettings(context)).activeConfigId;
+  if (configuration && id) {
+    const binding = await configuration.bindModel(context, id);
+    if (expectedRevision && binding.revision !== expectedRevision) {
+      throw new ApplicationError({ code: 'MODEL_CONFIGURATION_CHANGED', category: 'conflict',
+        safeMessage: 'Run static evaluation again with the current model configuration.', retryable: false });
+    }
+    return (scope: WorkspaceContext, prompt: string, options: ModelCompletionOptions) =>
+      configuration.completeBoundText(scope, binding, prompt, { ...options, requireActive: true });
+  }
+  if (runtime && !expectedRevision) {
+    return async (scope: WorkspaceContext, prompt: string) =>
+      (await runtime.run(scope, { agentKey: runtime.key, prompt, timeoutMs: 120_000 })).text;
+  }
+  throw new ApplicationError({ code: 'OPTIMIZATION_MODEL_REQUIRED', category: 'unavailable',
+    safeMessage: 'Configure a model before starting Skill optimization.', retryable: false });
+}
 const workbenchQuality = nativeWorkbench && createNativeWorkbenchQuality({
   records: createWorkbenchQualityRecords(runner), leaseMs,
   getSession: nativeWorkbench.service.getSession, getSkillVersion: nativeWorkbench.service.getSkillVersion,
-  async staticReviewModel(context) {
+  edits: skillEdits, bindRepair: bindSkillEdits,
+  async staticReviewModel(context, operation = 'skill-static') {
     const configuration = storedModelConfiguration;
     if (!configuration) return;
     const { activeConfigId } = await configuration.readSettings(context);
@@ -1005,15 +1040,9 @@ const workbenchQuality = nativeWorkbench && createNativeWorkbenchQuality({
     const binding = await configuration.bindModel(context, activeConfigId);
     return {
       revision: binding.revision,
-      complete: (scope, prompt) => configuration.completeBoundText(scope, binding, prompt,
-        { json: true, maxOutputTokens: 4096, timeoutMs: 120_000 }),
+      complete: (scope, prompt, attempt, timeoutMs) => configuration.completeBoundText(scope, binding, prompt,
+        { json: true, preferDirectResponse: true, requireActive: true, timeoutMs, operation, attempt, taskId: context.requestId }),
     };
-  },
-  async complete(context, prompt) {
-    const output = await completeWorkspaceText(context, prompt);
-    if (output) return output.text;
-    throw new ApplicationError({ code: 'WORKBENCH_REPAIR_MODEL_REQUIRED', category: 'unavailable',
-      safeMessage: 'Configure a model before starting Skill repair.', retryable: false });
   },
   publish: nativeSkillCatalog.publishFilesForExternalVerification,
   reportError: (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'workbench-repair', instanceId }).response,

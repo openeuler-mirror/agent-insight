@@ -5,7 +5,7 @@ import { createCredentialCipher } from '../../settings/credential-cipher';
 import { createSettingDocument } from '../../settings/adapters/setting-transactions';
 import type { TransactionRunner } from '../../storage/interfaces/transactional/session';
 import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
-import type { ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
+import type { ModelCallMetadata, ModelUsage, ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
 import { modelPricingView } from '../model-pricing-view';
 import { createTavilySearch } from './tavily';
 import { createModelConnectionProbe } from './model-connection-probe';
@@ -38,6 +38,9 @@ function sameProvider(before: SavedModel | undefined, input: ModelConnection) {
 export function createStoredModelConfiguration(runner: TransactionRunner<CallContext>, options: {
   canWritePrices(context: CallContext): boolean;
   encryptionKey?: string;
+  recordUsage?(context: CallContext, data: ModelUsage & {
+    operation: string; taskId?: string; attempt: number; modelRevision: string;
+  }): void;
   modelTransport?: typeof fetch;
   searchTransport?: typeof fetch;
 }): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder {
@@ -59,9 +62,9 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   }
   function publicSettings(state: Configuration, registryContext?: CallContext): ModelSettings {
     return {
-      configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, baseUrl, key, headerValues }) => {
+      configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, maxOutputTokens, baseUrl, key, headerValues }) => {
         const endpoint = registryContext ? registryBaseUrl(baseUrl) : undefined;
-        const summary = { id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: Boolean(key || headerValues) };
+        const summary = { id, name, provider, model, protocol, testTimeoutMs, maxOutputTokens, credentialConfigured: Boolean(key || headerValues) };
         if (!registryContext) return summary;
         const customHeaderCount = countHeaders(registryContext, id, headerValues);
         return { ...summary, ...(endpoint && { baseUrl: endpoint }), apiKeyConfigured: Boolean(key),
@@ -70,15 +73,21 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       activeConfigId: state.active, searchProvider: state.searchProvider, searchCredentialConfigured: Boolean(state.searchKey),
     };
   }
-  const revision = ({id,provider,model,protocol,baseUrl,key,headerValues}: SavedModel) =>
-    createHash('sha256').update(JSON.stringify({id,provider,model,protocol,baseUrl,key,headerValues})).digest('hex');
+  const revision = ({id,provider,model,protocol,baseUrl,key,headerValues,maxOutputTokens}: SavedModel) =>
+    createHash('sha256').update(JSON.stringify({id,provider,model,protocol,baseUrl,key,headerValues,maxOutputTokens})).digest('hex');
   function revealModel(context: CallContext, model: SavedModel) {
     return {
       ...model, apiKey: cipher.reveal<string>(context, model.id + '/api-key', model.key),
       headers: cipher.reveal<Record<string, string>>(context, model.id + '/headers', model.headerValues),
     };
   }
-  async function configured(context: CallContext, configId: string) { return revealModel(context, requireModel(await state.read(context), configId)); }
+  function observe(context: CallContext, model: SavedModel, call?: ModelCallMetadata) {
+    return (usage: ModelUsage) => {
+      call?.onUsage?.(usage);
+      options.recordUsage?.(context, { ...usage, operation: call?.operation ?? 'completion',
+        taskId: call?.taskId, attempt: call?.attempt ?? 1, modelRevision: revision(model) });
+    };
+  }
   return {
     async bindModel(context, configId) {
       const current = await state.read(context);
@@ -86,15 +95,21 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       return { configId: model.id, revision: revision(model) };
     },
     async completeBoundText(context, binding, prompt, options) {
-      const model = requireModel(await state.read(context), binding.configId);
-      if (revision(model) !== binding.revision) throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
-      return probe.complete(revealModel(context, model), prompt, context.signal, options);
+      const current = await state.read(context);
+      const model = current.models.find(item => item.id === binding.configId);
+      if (!model || revision(model) !== binding.revision || options?.requireActive && current.active !== binding.configId) {
+        throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
+      }
+      return probe.complete(revealModel(context, model), prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
     },
     async forwardRequest(context, configId, path, input, onComplete, forwardOptions) {
-      return probe.forward(await configured(context, configId), path, input, context.signal, onComplete, forwardOptions);
+      const model = requireModel(await state.read(context), configId);
+      return probe.forward(revealModel(context, model), path, input, context.signal, onComplete,
+        { ...forwardOptions, onUsage: observe(context, model, forwardOptions) });
     },
     async completeText(context, configId, prompt, options) {
-      return probe.complete(await configured(context, configId), prompt, context.signal, options);
+      const model = requireModel(await state.read(context), configId);
+      return probe.complete(revealModel(context, model), prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
     },
     async search(context, query) {
       const config = await state.read(context);
@@ -122,7 +137,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
         probe.target({ ...config, baseUrl });
         const retain = sameProvider(before, config) && baseUrl === before?.baseUrl;
         const model: SavedModel = {
-          ...config, id, baseUrl,
+          ...config, id, baseUrl, maxOutputTokens: config.maxOutputTokens ?? before?.maxOutputTokens,
           key: apiKey === undefined ? retain ? before?.key : undefined : apiKey ? cipher.seal(context, id + '/api-key', apiKey) : undefined,
           headerValues: headers === undefined ? retain ? before?.headerValues : undefined :
             headers && Object.keys(headers).length ? cipher.seal(context, id + '/headers', headers) : undefined,

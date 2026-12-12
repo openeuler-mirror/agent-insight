@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { messageFacts as facts, messageLog } from '../../support/core-e2e/messages-fixture.mjs';
 
 const base = '/v1/projects/default';
@@ -16,6 +17,28 @@ const toolName = span => span.attributes['gen_ai.tool.name'];
 const scriptTool = span => toolName(span) === 'shell';
 const terminal = row => row.status === 'done' || row.status === 'failed' || row.status === 'skipped';
 const skillBody = markdown => markdown.replace(/^---\s*\n[\s\S]*?\n---/, '').trim();
+
+async function verifyDraftDiff({ page, poll }) {
+  await page.getByRole('button', { name: '优化记录', exact: true }).click();
+  const diff = page.getByRole('region', { name: 'SKILL.md 的文件差异' });
+  for (const mode of ['inline', 'split']) {
+    await diff.locator(`[data-candidate-diff-mode="${mode}"]`).click();
+    // A collapsed editor still has text in the DOM. Check the visible pane and its clipping bounds.
+    const editor = diff.locator('.monaco-diff-editor');
+    await editor.scrollIntoViewIfNeeded();
+    await poll(() => editor.evaluate(root => {
+      const after = root.querySelector('.modified-in-monaco-diff-editor');
+      const before = root.querySelector('.original-in-monaco-diff-editor');
+      const bounds = after.getBoundingClientRect();
+      const visible = [...after.querySelectorAll('.view-line')].filter(line => {
+        const rect = line.getBoundingClientRect();
+        return rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      }).map(line => line.textContent).join('');
+      return { height: after.clientHeight, width: after.clientWidth, originalWidth: before.clientWidth, visible };
+    }), pane => pane.height >= 100 && pane.width >= 80 && (mode === 'split') === (pane.originalWidth >= 80)
+      && /##\s*Step\s*3：追加/.test(pane.visible), { timeoutMs: 7000 });
+  }
+}
 
 function baselineMarkdown(name) {
   return [
@@ -487,8 +510,19 @@ export async function scenario004(ctx) {
       await page.getByText('任务完成度（无标准答案）', { exact: false }).first().waitFor();
       assert.deepEqual((await request(run.details)).results, [run.result]);
     }
+    // Serve the installed Monaco build so the test exercises the real editor even without CDN access.
+    const assets = 'https://cdn.jsdelivr.net/npm/monaco-editor@*/min/vs/**';
+    const vs = new URL('../../../apps/web/node_modules/monaco-editor/min/vs/', import.meta.url);
+    await page.route(assets, route => {
+      const path = new URL(route.request().url()).pathname.split('/min/vs/')[1];
+      const file = new URL(path, vs);
+      assert.ok(file.href.startsWith(vs.href));
+      return route.fulfill({ path: fileURLToPath(file), headers: { 'access-control-allow-origin': '*' } });
+    });
     await page.goto(origin + '/skill-workbench?' + new URLSearchParams({sessionId: optimization.workbenchId}));
     await page.getByText('追加同源四字段摘要', {exact: true}).first().waitFor();
+    await verifyDraftDiff(ctx);
+    await page.unroute(assets);
     const loadedSession = await request(optimization.sessionPath);
     assert.deepEqual(loadedSession.session.iterations[0].files, changedFiles);
     return { datasetsUnchanged: true, originalTraceUnchanged: true, runs: [firstExperiment.id, secondExperiment.id] };

@@ -8,6 +8,10 @@ import { createSqliteRunner } from '../../../packages/core/foundation/storage/ad
 import { migrateSqlite } from '../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance.ts';
 import { readSchemaPlan } from '../../../packages/core/foundation/storage/schema/schema-plan.ts';
 import { createErrorReporter } from '../../../packages/core/foundation/common/errors/runtime.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createWorkbenchQualityRecords } from '../../../packages/core/evaluation/adapters/workbench-quality-postgresql.ts';
+import { createNativeWorkbenchQuality } from '../../../packages/core/evaluation/application/workbench-quality-native.ts';
+import { skillEdits } from '../../../packages/core/optimization/application/skill-edits.ts';
 import { createWorkbenchRecords } from '../../../packages/core/evaluation/adapters/workbench-native-postgresql.ts';
 import { createNativeWorkbench } from '../../../packages/core/evaluation/application/workbench-native.ts';
 import { createSkillOptimizationSessionRecords } from '../../../packages/core/optimization/adapters/skill-optimization-session-records.ts';
@@ -27,10 +31,10 @@ async function setup(t) {
   const records=createSkillOptimizationSessionRecords(runner,async()=>{throw new Error('Publication is not part of session creation');});
   const optimization=createSkillOptimizationSessions({projectId:'default',catalog,records,
    inspect(){return {issues:[{id:'issue',summary:'Review a step',severity:'high',evidence:'Recorded step',path:'SKILL.md',dimension:'workflow',suggestedFix:'Improve the step'}],redacted:new Map(),highIssueCount:1};},
-   resolution(){return {async read(){return {};}};},async complete(){throw new Error('No model is needed to create a session');}});
+   resolution(){return {async read(){return {};}};},async bindCompletion(){throw new Error('No model is needed to create a session');}});
   const workbench=createNativeWorkbench({records:createWorkbenchRecords(runner),catalog,datasets:{},evaluators:{},observation:{},evidence:{},reporter:createErrorReporter(logger)}).service;
   const workspace=createWorkbenchWorkspace(workbench,{...catalog,...optimization},{});
-  return {optimization,workbench,workspace};
+  return {optimization,workbench,workspace,quality:createWorkbenchQualityRecords(runner)};
  }
  return {a:instance(),b:instance(),instance};
 }
@@ -87,4 +91,36 @@ test('a stale optimization start cannot link a session after the workspace Skill
  await assert.rejects(app.beginOptimization(context,id),e=>e.definition?.category==='conflict');
  const saved=await b.workbench.getSession(context,id);assert.equal(saved.workVersion,2);assert.equal(saved.optSessionId,undefined);
  const result=await b.workspace.beginOptimization(context,id);assert.equal((await a.optimization.getSession(context,result.optSessionId)).baseVersion,2);
+});
+
+test('a reserved repair attempt survives a lease handoff and is never replayed or written after cancellation', async t => {
+  const { a, b } = await setup(t);
+  const id = await workspace(a);
+  let calls = 0;
+  const worker = app => createNativeWorkbenchQuality({
+    records: app.quality, edits: skillEdits, getSession: app.workbench.getSession,
+    async staticReviewModel() {},
+    async bindRepair() { return async () => { calls++; throw Error('must not replay'); }; },
+  });
+  const asset = { name: 'sample', version: 1, sessionId: id };
+  const source = await worker(a).runStaticEvaluation(context, asset, false, 'source');
+  const evaluation = source.overview.evaluation.id;
+  const task = await worker(a).repairStaticQuality(context, id, evaluation, 'first');
+  const lease = await a.quality.claim(context, 250);
+  const progress = { attempt: 1, batch: 1, batches: 1, issueCount: 2, stage: 'editing', calls: [] };
+  assert.equal(await a.quality.checkpoint(context, { ...lease.record, progress }, lease.token), true);
+  await delay(320);
+  assert.equal(await worker(b).workOnce(context), true);
+  const previous = await b.quality.get(context, task.optSessionId);
+  assert.equal(previous.status, 'optimization_failed');
+  assert.equal(previous.progress.attempt, 1);
+  assert.equal(await a.quality.finish(context, lease.record, lease.token), false);
+  await worker(b).repairStaticQuality(context, id, evaluation, 'manual-retry');
+  const retry = await b.quality.claim(context, 5000);
+  assert.equal(retry.record.progress, undefined);
+  await worker(a).cancelRepair(context, id, task.task.id);
+  assert.equal(await b.quality.checkpoint(context, retry.record, retry.token), false);
+  assert.equal(await b.quality.finish(context, retry.record, retry.token), false);
+  assert.equal((await a.quality.get(context, task.optSessionId)).status, 'optimization_cancelled');
+  assert.equal(calls, 0);
 });

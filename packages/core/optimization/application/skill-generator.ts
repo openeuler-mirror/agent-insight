@@ -188,7 +188,7 @@ async function buildPrompt(context: WorkspaceContext, record: GeneratorRecord, m
   const current = record.files['SKILL.md']?.content ?? '';
   const history = record.messages.slice(-7, -1).map(item => [item.role, item.content.slice(0, 800)]);
   const instructions = [
-    'Return only JSON in the form {"files":{"SKILL.md":"complete Markdown","scripts/example.py":"complete source"}}.',
+    'Return only compact JSON in the form {"files":{"SKILL.md":"complete Markdown"}}. Omit commentary and optional examples.',
     'Always include SKILL.md with front matter, applicable steps, and explicit prerequisites. Include scripts and references requested or required by the Skill.',
     'Use relative paths. An exact copy of an uploaded reference uses {"attachment":"original filename"} as the file value.',
     'Return the full content of each changed file. Other existing files will be preserved.',
@@ -204,6 +204,34 @@ async function buildPrompt(context: WorkspaceContext, record: GeneratorRecord, m
     providers.instructions,
     prompt,
   ].join('\n\n') : prompt;
+}
+
+async function generateDraft(context: WorkspaceContext, id: string, providers: SkillGeneratorProviders, settings: GeneratorSettings,
+  prompt: string, emit: (event: RuntimeDialogEvent) => void, parse: (output: string) => Promise<SkillFiles>) {
+  const { models, interactive } = providers;
+  if (models) {
+    const selected = settings.modelConfigId ?? (await models.readSettings(context)).activeConfigId;
+    if (selected) {
+      const binding = await models.bindModel(context, selected);
+      let attempt = 0;
+      const complete = (instructions: string) => models.completeBoundText(context, binding, instructions + '\n\n' + prompt,
+        { operation: 'skill-generation', taskId: id, attempt: ++attempt, json: true, requireActive: !settings.modelConfigId }).then(parse);
+      try {
+        return await complete('Keep the Skill concise. Include only files needed to satisfy the request.');
+      } catch (error) {
+        if (!(error instanceof ApplicationError) ||
+          !['MODEL_COMPLETION_TRUNCATED', 'OPTIMIZATION_GENERATION_INVALID_DRAFT'].includes(error.definition.code)) throw error;
+        context.signal?.throwIfAborted();
+        // Start over under the same model revision and deadline. Never splice partial JSON into a draft.
+        return complete('The previous output was incomplete or invalid. Regenerate the complete JSON from scratch. ' +
+          'Use brief steps, eliminate repetition, and omit optional files. Preserve all requested files and safety requirements.');
+      }
+    }
+  }
+  if (interactive && !settings.modelConfigId) {
+    return parse((await interactive.run(context, { scope: { kind: 'generator', sessionId: id }, prompt, timeoutMs: requestLimitMs }, emit)).text);
+  }
+  return parse(await providers.generate(context, { settings, prompt }));
 }
 
 const runHash = (message: string, settings: GeneratorSettings) => createHash('sha256').update(
@@ -238,11 +266,10 @@ export function createSkillGenerator(records: GeneratorRecords, catalog: SkillCa
     deadline.unref();
     try {
       const prompt = await buildPrompt(context, state, message, settings, providers, artifacts);
-      const output = providers.interactive && !settings.modelConfigId
-        ? (await providers.interactive.run(context, { scope: { kind: 'generator', sessionId: state.id }, prompt, timeoutMs: requestLimitMs }, emit)).text
-        : await providers.generate(context, { settings, prompt });
-      cancellation.signal.throwIfAborted();
-      const next = await generatedFiles(output, state, context, artifacts);
+      const next = await generateDraft(context, state.id, providers, settings, prompt, emit, async output => {
+        cancellation.signal.throwIfAborted();
+        return generatedFiles(output, state, context, artifacts);
+      });
       cancellation.signal.throwIfAborted();
       const result = await records.update(input, state.id, current => {
         expireRuns(current, now());

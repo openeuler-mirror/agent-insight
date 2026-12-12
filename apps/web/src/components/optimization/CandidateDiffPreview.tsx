@@ -77,7 +77,7 @@ function CandidateDiffFiles({ files, workbench = false }: { files: CandidateFile
           </span>}
         </button>)}
       </nav>
-      <div className="min-w-0">
+      <section className="min-w-0" aria-label={t('optimization.skillCandidateRecords.fileDiff', { path: selected.file.path })}>
         <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">
           <span className="min-w-0 grow break-all font-medium">{selected.file.path}</span>
           <span data-candidate-diff-status={status} className="rounded bg-background-secondary px-1.5 py-0.5 text-foreground-muted">
@@ -93,7 +93,7 @@ function CandidateDiffFiles({ files, workbench = false }: { files: CandidateFile
         </header>
         {showEditor ? <MonacoDiffEditor key={selected.file.path} path={selected.file.path}
           before={selected.file.before ?? ''} after={selected.file.after ?? ''} mode={mode} fallback={linePreview} /> : linePreview}
-      </div>
+      </section>
     </div>
   </section>;
 }

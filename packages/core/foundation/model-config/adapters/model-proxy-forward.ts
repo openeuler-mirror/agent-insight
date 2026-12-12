@@ -1,4 +1,4 @@
-import { modelConfigError } from '../model-configuration-input';
+import { modelConfigError, modelOutputLimit } from '../model-configuration-input';
 import type { ModelProtocolPath, ModelProxyReply, ModelProxySummary, TaskModelRequest } from '../../task-model/task-model-service';
 import type { ModelConnection, ModelForwardOptions } from '../model-configuration-service';
 
@@ -6,15 +6,13 @@ type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : undefined;
 const maxResponseBytes = 4 * 1024 * 1024;
-const capTokens = 4096;
 const failure = () => modelConfigError('MODEL_PROXY_UPSTREAM_FAILED', 'upstream-failure', 'The configured provider returned an invalid response.');
 const invalid = () => modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'The model request exceeds its permitted bounds.');
 
 function payloadFor(config: ModelConnection, input: TaskModelRequest, options: ModelForwardOptions = {}) {
-  const limit = options.maxOutputTokens ?? capTokens;
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32768) throw invalid();
+  const limit = modelOutputLimit(config, options.maxOutputTokens);
   const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
-  const chosenLimit = max_tokens ?? max_completion_tokens ?? capTokens;
+  const chosenLimit = max_tokens ?? max_completion_tokens ?? limit;
   if (n !== undefined && n !== 1 || max_tokens !== undefined && max_completion_tokens !== undefined ||
       typeof chosenLimit !== 'number' || !Number.isSafeInteger(chosenLimit) || chosenLimit < 1 || chosenLimit > limit) throw invalid();
   const completionLimit = max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
@@ -23,19 +21,38 @@ function payloadFor(config: ModelConnection, input: TaskModelRequest, options: M
   return body;
 }
 
+// Keep missing fields unknown. In particular, reasoning can be a subset of output.
+export function reportedTokens(value: unknown) {
+  const usage = object(value);
+  const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+  return {
+    inputTokens: count(usage?.prompt_tokens ?? usage?.input_tokens),
+    outputTokens: count(usage?.completion_tokens ?? usage?.output_tokens),
+    reasoningTokens: count(object(usage?.completion_tokens_details)?.reasoning_tokens ?? usage?.reasoning_tokens),
+    totalTokens: count(usage?.total_tokens),
+  };
+}
+
 function counts(value: unknown, current: ModelProxySummary) {
   const usage = object(value);
   const number = (input: unknown, fallback: number) =>
     typeof input === 'number' && Number.isSafeInteger(input) && input >= 0 ? input : fallback;
   if (!usage) return;
-  const reasoning = object(usage.completion_tokens_details)?.reasoning_tokens;
-  if (typeof reasoning === 'number' && Number.isSafeInteger(reasoning) && reasoning >= 0) current.reasoningTokens = reasoning;
+  const { reasoningTokens } = reportedTokens(value);
+  if (reasoningTokens !== undefined) current.reasoningTokens = reasoningTokens;
   current.inputTokens = number(usage.prompt_tokens ?? usage.input_tokens, current.inputTokens);
   current.outputTokens = number(usage.completion_tokens ?? usage.output_tokens, current.outputTokens);
   current.totalTokens = number(usage.total_tokens, current.inputTokens + current.outputTokens);
 }
 
-function outputs(value: ObjectValue, summary: ModelProxySummary) {
+type Reported = ReturnType<typeof reportedTokens>;
+function outputs(value: ObjectValue, summary: ModelProxySummary, reported: Partial<Reported>) {
+  for (const usage of [value.usage, object(value.message)?.usage]) {
+    if (!usage) continue;
+    for (const [key, n] of Object.entries(reportedTokens(usage))) {
+      if (n !== undefined) reported[key as keyof Reported] = n;
+    }
+  }
   counts(value.usage, summary);
   counts(object(value.message)?.usage, summary);
   const choices = Array.isArray(value.choices) ? value.choices : [];
@@ -68,7 +85,7 @@ async function* chunks(body: ReadableStream<Uint8Array>) {
   }
 }
 
-function collectEvents(summary: ModelProxySummary) {
+function collectEvents(summary: ModelProxySummary, reported: Partial<Reported>) {
   const decoder = new TextDecoder();
   let pending = '';
   let ended = false;
@@ -90,7 +107,7 @@ function collectEvents(summary: ModelProxySummary) {
         if (!event) throw failure();
         if (event.type === 'error' || event.error !== undefined) throw failure();
         ended ||= event.type === 'message_stop';
-        outputs(event, summary);
+        outputs(event, summary, reported);
       }
     },
     finished: () => ended,
@@ -101,6 +118,7 @@ export async function forwardModelRequest(config: ModelConnection, path: ModelPr
   request: (body: string) => Promise<Response>, onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply> {
   const nativePath = config.protocol === 'anthropic' ? 'v1/messages' : 'v1/chat/completions';
   if (path !== nativePath) throw modelConfigError('MODEL_PROXY_PROTOCOL_MISMATCH', 'invalid-input', 'The requested protocol does not match the configured provider.');
+  const started = performance.now();
   const body = payloadFor(config, input, options);
   let response: Response;
   try { response = await request(body); } catch { throw failure(); }
@@ -110,17 +128,26 @@ export async function forwardModelRequest(config: ModelConnection, path: ModelPr
     throw failure();
   }
   const summary: ModelProxySummary = { text: '', inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  const reported: Partial<Reported> = {};
+  const done = async () => {
+    const reason = summary.finishReason;
+    options?.onUsage?.({ ...reported, model: config.model, durationMs: Math.round(performance.now() - started),
+      maxOutputTokens: Number(input.payload.max_tokens ?? input.payload.max_completion_tokens ?? modelOutputLimit(config, options.maxOutputTokens)),
+      finishReason: reason && /^[a-zA-Z0-9_.-]{1,64}$/.test(reason) ? reason : undefined,
+      result: reason === 'length' || reason === 'max_tokens' ? 'truncated' : 'completed' });
+    await onComplete?.(summary);
+  };
   if (input.stream) {
     const upstream = response.body;
     return { kind: 'stream', chunks: (async function* () {
-      const events = collectEvents(summary);
+      const events = collectEvents(summary, reported);
       for await (const chunk of chunks(upstream)) {
         events.consume(chunk);
         yield chunk;
       }
       events.consume();
       if (!events.finished()) throw failure();
-      await onComplete?.(summary);
+      await done();
     })() };
   }
   const raw: Uint8Array[] = [];
@@ -128,7 +155,7 @@ export async function forwardModelRequest(config: ModelConnection, path: ModelPr
   let json: ObjectValue | undefined;
   try { json = object(JSON.parse(Buffer.concat(raw).toString('utf8'))); } catch { throw failure(); }
   if (!json || json.error !== undefined || !(path === 'v1/messages' ? Array.isArray(json.content) : Array.isArray(json.choices))) throw failure();
-  outputs(json, summary);
-  await onComplete?.(summary);
+  outputs(json, summary, reported);
+  await done();
   return { kind: 'json', body: json, totalTokens: summary.totalTokens };
 }

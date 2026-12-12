@@ -20,7 +20,8 @@ import { SkillGenerator } from '@/components/optimization/SkillGenerator';
 import { SkillOptimizationSessions, type OptimizationStartRequest } from '@/components/optimization/SkillOptimizationSessions';
 import { SkillCandidateRecords, type CandidateRequest, type WorkbenchDraftHistory } from '@/components/optimization/SkillCandidateRecords';
 import { Button } from '@/components/ui/button';
-import { createSkillWorkbenchClient, type WorkbenchSession, type WorkbenchSessionSummary, type WorkbenchView } from '@/lib/api/skill-workbench';
+import { diffSkillLines } from '../skills/skill-version-line-diff';
+import { createSkillWorkbenchClient, type WorkbenchTask, type WorkbenchSession, type WorkbenchSessionSummary, type WorkbenchView } from '@/lib/api/skill-workbench';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
 import { skillOptimizationFeedbackLimit, type OptimizationDraftVerification, type OptimizationIteration } from '@/lib/api/skill-optimization-session';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
@@ -59,6 +60,64 @@ function useWorkbenchAction() {
   }
 
   return { run, pending, failure };
+}
+
+function RepairStatus({ task, session, draft, onCancel, onRetry, onCompare, onRetest, pending }: {
+  task: WorkbenchTask; session: WorkbenchSession; draft?: OptimizationIteration;
+  onCancel: () => void; onRetry: () => void; onCompare: () => void; onRetest: () => void; pending: boolean;
+}) {
+  const { t } = useI18n();
+  const p = task.repairProgress;
+  const active = ['pending', 'running'].includes(task.status);
+  const failed = task.status === 'failed';
+  const cancelled = task.status === 'cancelled';
+  const copy = 'skillWorkbench.repair.';
+  const label = active ? !p ? 'starting' : p.stage === 'checking' ? 'checking' : p.recovery ? 'recovering' : 'editing'
+    : cancelled ? 'cancelled' : failed ? task.errorCode === 'MODEL_COMPLETION_TRUNCATED' ? 'truncated'
+    : task.errorCode === 'MODEL_CONFIGURATION_CHANGED' || task.errorCode === 'WORKBENCH_QUALITY_CONFLICT' ? 'changed' : 'failed' : 'ready';
+  const count = (value?: number) => value === undefined ? t(copy + 'unknown') : value.toLocaleString();
+  return <section className="min-w-0 space-y-2 rounded-xl border border-border bg-background p-3 text-xs leading-5">
+    <div role={failed ? 'alert' : 'status'} className={cn('flex items-start gap-2 font-medium', failed && 'text-error')}>
+      {active ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary" aria-hidden /> :
+        !failed && !cancelled && <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />}
+      {t(copy + label)}
+    </div>
+    {p && active && <p className="text-foreground-secondary">
+      {t(copy + 'progress', { attempt: p.attempt, current: p.batch, total: p.batches })}
+    </p>}
+    {!active && !failed && !cancelled && p && <div className="space-y-1">
+      <p>{t(copy + 'summary', { count: p.issueCount, files: p.changedFiles ?? 0 })}</p>
+      {draft && Object.entries(draft.files).map(([path, content]) => {
+        if (session.files[path] === content) return null;
+        const stats = diffSkillLines(session.files[path] ?? '', content);
+        return <div className="flex gap-2 font-mono" key={path}><span className="min-w-0 flex-1 truncate" title={path}>{path}</span>
+          {stats && <><span className="text-success">+{stats.added}</span><span className="text-error">−{stats.removed}</span></>}
+        </div>;
+      })}
+    </div>}
+    {(failed || !!p?.calls.length) && <details className="text-foreground-secondary">
+      <summary className="cursor-pointer">{t(copy + 'details')}</summary>
+      <div className="max-h-48 space-y-2 overflow-y-auto break-words pt-1 [overflow-wrap:anywhere]">
+        {p?.calls.map((call, i) => <div key={i} className="border-t border-border pt-1 tabular-nums">
+          <p className="font-medium">{i + 1} · {call.model} · {call.finishReason ?? t(copy + call.result)}</p>
+          <p>{t(copy + 'limit', { limit: count(call.maxOutputTokens), ms: count(call.durationMs) })}</p>
+          <p>{t(copy + 'tokens', { input: count(call.inputTokens), output: count(call.outputTokens),
+            reasoning: count(call.reasoningTokens), total: count(call.totalTokens) })}</p>
+        </div>)}
+        {task.errorCode && <p>{task.errorCode} · {task.errorId}</p>}
+      </div>
+    </details>}
+    <div className="flex flex-wrap items-center gap-2">
+      {active && <Button size="sm" variant="outline" onClick={onCancel} disabled={pending}>{t(copy + 'cancel')}</Button>}
+      {(failed || cancelled) && task.targetRef && label !== 'changed' &&
+        <Button size="sm" variant="outline" disabled={pending} onClick={onRetry}>{t(copy + 'retry')}</Button>}
+      {failed && <Link className="text-primary hover:underline" href="/modelconfig/registry">{t('nav.modelRegistry')}</Link>}
+      {!active && !failed && !cancelled && <>
+        {draft && <Button size="sm" variant="outline" onClick={onCompare}>{t(copy + 'compare')}</Button>}
+        <Button size="sm" variant="outline" onClick={onRetest}>{t(copy + 'candidate')}</Button>
+      </>}
+    </div>
+  </section>;
 }
 
 function ErrorDetails({ error }: { error: unknown }) {
@@ -216,6 +275,16 @@ function SessionDetail({ projectId, id, initialSession, onChanged, copilotHeader
     return () => controller.abort();
   }, [projectId, id, revision]);
 
+  const current = result && 'value' in result ? result.value : undefined;
+  const repair = current?.optSessionId ? current.tasks.find(task =>
+    task.type === 'optimization' && task.targetRef && task.resultId === current.optSessionId) : undefined;
+  const repairing = repair?.status === 'running' || repair?.status === 'pending';
+  useEffect(() => {
+    if (!repairing) return;
+    const timer = window.setTimeout(reload, 2500);
+    return () => window.clearTimeout(timer);
+  }, [repairing, repair, reload]);
+
   function replaceSession(value: WorkbenchSession) {
     sessionRead.current?.abort();
     setResult({ value });
@@ -292,6 +361,9 @@ function SessionDetail({ projectId, id, initialSession, onChanged, copilotHeader
 
     return <div className={cn("flex min-w-0 flex-1 flex-col gap-3 px-4 py-3", conversationView && "min-h-0")}>
       <CopilotSessionContext session={session} />
+      {repairing && conversationView?.mode !== 'optimization' && <p role="status" className="flex items-center gap-2 text-xs text-foreground-muted">
+        <Loader2 className="size-4 animate-spin" aria-hidden />{t('skillWorkbench.skillWorkbench.generatingRepair')}
+      </p>}
       {!skillName && !conversationView && <div className="rounded-lg bg-background-secondary px-3 py-3 text-xs leading-5 text-foreground-secondary">
         <b className="text-foreground">{t('skillWorkbench.copilot.greeting')}</b>
         <br />{t('skillWorkbench.copilot.chooseHowToStart')}
@@ -310,6 +382,22 @@ function SessionDetail({ projectId, id, initialSession, onChanged, copilotHeader
         onRunningChange={setGenerating} quickActions={(feedback, busy) => quickActions(() => optimizeFromCopilot(feedback), busy)} />}
       {conversationView?.mode === 'optimization' && skillName && workVersion !== null && <SkillOptimizationSessions key={conversationView.id} embedded
         projectId={projectId} name={skillName} version={workVersion} initialSessionId={conversationView.id}
+        repairUpdatedAt={repair?.updatedAt}
+        repairStatus={repair && repair.resultId === conversationView.id && <RepairStatus
+          task={repair} session={session} draft={drafts?.at(-1)} pending={optimizationAction.pending}
+          onCancel={() => void optimizationAction.run(async signal => {
+            await api.cancelOptimization(projectId, session.id, repair.id, signal);
+            if (!signal.aborted) reload();
+          })}
+          onRetry={() => void optimizationAction.run(async signal => {
+            const next = await api.repairStaticQuality(projectId, session.id, repair.targetRef!, crypto.randomUUID(), signal);
+            if (!signal.aborted) replaceSession(next.session);
+          })}
+          onCompare={() => {
+            selectDraft({ sessionId: conversationView.id, draftNumber: drafts!.at(-1)!.draftNumber });
+            openSessionView('optimization');
+          }}
+          onRetest={() => { selectDraft(undefined); openSessionView('optimization'); }} />}
         generatorSessionId={generatorSessionId} workbenchHistory={sessionHistory}
         onDraftsChanged={readDrafts} onOpenDraft={(sessionId, draftNumber, trigger) => {
           draftTrigger.current = trigger;

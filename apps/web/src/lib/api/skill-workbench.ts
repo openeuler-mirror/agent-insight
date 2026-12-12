@@ -13,6 +13,13 @@ export interface WorkbenchTask {
   version?: number | null;
   targetRef?: string | null;
   progress?: { stage?: string; percent?: number };
+  repairProgress?: {
+    attempt: number; batch: number; batches: number; recovery?: 'length' | 'format' | 'anchor';
+    stage: 'editing' | 'checking' | 'finished' | 'failed'; issueCount: number; changedFiles?: number;
+    calls: { model: string; durationMs: number; maxOutputTokens: number; finishReason?: string;
+      result: 'completed' | 'truncated' | 'failed'; inputTokens?: number; outputTokens?: number;
+      reasoningTokens?: number; totalTokens?: number }[];
+  };
   resultType?: string | null;
   resultId?: string | null;
   errorMessage?: string | null;

@@ -52,6 +52,10 @@ const currentLease = selected + " AND status='running' AND lease_token=$5 AND le
 const renew = statement<'write', Selector & { token: string; leaseMs: number }, never>('write', 'workbench.quality-renew',
   "UPDATE workbench_quality_records SET lease_until=clock_timestamp()+($6::integer*interval '1 millisecond') WHERE " +
   currentLease, s => [...byId(s), s.token, s.leaseMs]);
+// Reserve an attempt before the external call without releasing the current worker's lease.
+const checkpoint = statement<'write', Selector & { token: string; entry: RepairRecord }, never>('write', 'workbench.quality-checkpoint',
+  'UPDATE workbench_quality_records SET state_json=$6,updated_at=clock_timestamp() WHERE ' + currentLease,
+  s => [...byId(s), s.token, JSON.stringify(s.entry)]);
 const finish = statement<'write', Selector & { token: string; entry: RepairRecord }, never>('write', 'workbench.quality-finish',
   'UPDATE workbench_quality_records SET status=$6,state_json=$7,updated_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE ' +
   currentLease, s => [...byId(s), s.token, s.entry.status, JSON.stringify(s.entry)]);
@@ -91,12 +95,26 @@ export function createWorkbenchQualityRecords(runner: TransactionRunner<Workspac
     const prior = await readReceipt(db, operation);
     if (prior) return { record: prior, reused: true };
     const created = await db.execute(insert, { ...scoped, entry });
-    if (!(await db.execute(saveOperation, { ...operation, responseId: entry.id })).affectedRows) {
+    const receipt = await db.execute(saveOperation, { ...operation, responseId: entry.id });
+    if (!receipt.affectedRows) {
       const [record] = await db.query(findOperation, operation);
       if (!record || record.request_digest !== digest || record.response_id !== entry.id) throw keyConflict();
     }
-    if (created.affectedRows && entry.kind === 'repair' && entry.status === 'queued') await notifyWork(db, 'workbench-repair');
-    return { record: await find(db, { ...scoped, id: entry.id }), reused: !created.affectedRows };
+    const selector = { ...scoped, id: entry.id };
+    let reused = !created.affectedRows;
+    if (entry.kind === 'repair' && entry.status === 'queued') {
+      // A repair has a stable ID per session and evaluation. Only a new user action can restart it.
+      if (reused && receipt.affectedRows) {
+        const [existing] = await db.lockRows(lock, selector, 'exclusive');
+        if (!existing) throw missing();
+        if (existing.status === 'optimization_failed' || existing.status === 'optimization_cancelled') {
+          await db.execute(update, { ...selector, entry });
+          reused = false;
+        }
+      }
+      if (!reused) await notifyWork(db, 'workbench-repair');
+    }
+    return { record: await find(db, selector), reused };
   });
   const changeOperation = storage.transaction('change',
     async (db, context, id: string, transform: (prior: RepairRecord) => RepairRecord) => {
@@ -121,6 +139,9 @@ export function createWorkbenchQualityRecords(runner: TransactionRunner<Workspac
   const renewOperation = storage.transaction('renew',
     async (db, context, id: string, token: string, leaseMs: number) =>
       Boolean((await db.execute(renew, { ...scope(context), id, token, leaseMs })).affectedRows));
+  const checkpointOperation = storage.transaction('checkpoint',
+    async (db, context, entry: RepairRecord, token: string) =>
+      Boolean((await db.execute(checkpoint, { ...scope(context), id: entry.id, token, entry })).affectedRows));
   const finishOperation = storage.transaction('finish',
     async (db, context, entry: RepairRecord, token: string) =>
       Boolean((await db.execute(finish, { ...scope(context), id: entry.id, token, entry })).affectedRows));
@@ -136,6 +157,7 @@ export function createWorkbenchQualityRecords(runner: TransactionRunner<Workspac
       return claimOperation(context, token, leaseMs);
     },
     renew: renewOperation,
+    checkpoint: checkpointOperation,
     finish: finishOperation,
   };
 }

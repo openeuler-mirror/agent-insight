@@ -26,6 +26,7 @@ export interface OptimizationSessionStore {
 }
 
 interface SkillInspection {
+  declaredName?: string;
   issues: readonly (Pick<OptimizationPoint, 'id' | 'summary' | 'severity' | 'evidence'> & {
     path: string; dimension: string; suggestedFix: string;
   })[];
@@ -41,7 +42,8 @@ export interface SkillOptimizationSessionOptions {
   instructions?: string;
   resolution: (skillId: string, version: number) => SettingDocument<Record<string, string>>;
   readDiagnosisRun?: (context: WorkspaceContext, id: string) => Promise<OptimizationSession['diagnosisRun']>;
-  complete(context: WorkspaceContext, prompt: string): Promise<{ text: string } | undefined>;
+  bindCompletion(context: WorkspaceContext, taskId: string): Promise<
+    (context: WorkspaceContext, prompt: string, attempt: number) => Promise<string>>;
 }
 
 export interface OptimizationSessionTransactionalRecords extends OptimizationSessionStore {

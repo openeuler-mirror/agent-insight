@@ -6,7 +6,12 @@ import { createSkillWorkbenchClient } from '../../../../../apps/web/src/lib/api/
 test('uses the common project-scoped Workbench list and the selected session detail', async () => {
   const controller = new AbortController();
   const row = { id: 'session/1', title: '排查', skillName: null, workVersion: null, source: null, stage: 'empty', updatedAt: '2026-11-28T00:00:00Z' };
-  const detail = { ...row, files: { 'SKILL.md': '# Example' }, messages: [], tasks: [] };
+  const detail = { ...row, files: { 'SKILL.md': '# Example' }, messages: [], tasks: [
+    { id: 'repair', type: 'optimization', status: 'running', repairProgress: {
+      stage: 'editing', attempt: 2, batch: 1, batches: 2, recovery: 'length', issueCount: 2,
+      calls: [{ maxOutputTokens: 16384, model: 'fixture', result: 'truncated', finishReason: 'length', durationMs: 10 }],
+    } },
+  ] };
   const calls: string[] = [];
   const client = createSkillWorkbenchClient(async (url, init) => {
     calls.push(String(url));
