@@ -6,7 +6,11 @@ import { ThemeProvider } from '@/lib/client/theme-context';
 
 export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getServerI18n();
-  return { title: 'Agent Insight', description: t('app.subtitle') };
+  return {
+    title: 'Agent Insight',
+    description: t('app.subtitle'),
+    icons: { icon: { url: '/brand/favicon.svg', type: 'image/svg+xml', sizes: 'any' } },
+  };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

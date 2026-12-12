@@ -4,7 +4,7 @@
 
 | File | Use case |
 |------|----------|
-| `favicon.svg` | Browser tab, 16/32/48px — minimum-detail variant |
+| `favicon.svg` | Browser tab, 16/32/48px — square crop of the header logo mark |
 | `mark-only.svg` | Standalone symbol, social avatars, when text isn't needed |
 | `logo-horizontal-light.svg` | Website header, light backgrounds, emails, docs |
 | `logo-horizontal-dark.svg` | Dark mode site, dark-themed materials |
@@ -29,7 +29,7 @@
 
 ## Sizing rules
 
-- **Minimum favicon**: 16px (the simplified `favicon.svg`, not the full mark)
+- **Minimum favicon**: 16px (use `favicon.svg`)
 - **Minimum full lockup**: 120px wide — below that, use `mark-only.svg`
 - **Clear space**: leave padding equal to the height of one node (~4px at small sizes) on all sides
 
