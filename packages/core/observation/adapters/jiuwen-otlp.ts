@@ -14,7 +14,7 @@ const toolName = 'gen_ai.tool.name';
 export const jiuwenToolResult = 'gen_ai.tool.call.result';
 const framework = 'agent_insight.framework';
 const jiuwenFrameworkKeys = [framework, 'agent.framework', 'agent.insight.framework', 'service.name'];
-const jiuwenFrameworks = ['jiuwen', 'jiuwenswarm', 'openjiuwen'];
+const jiuwenFrameworks = ['jiuwen', 'jiuwenswarm', 'jiuwenswarm-agent', 'openjiuwen'];
 const teamRoles = new Set(['team_leader', 'team_member', 'subagent']);
 const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
 const trajectoryOperations: Readonly<Record<string, string>> = {
@@ -102,7 +102,7 @@ function userInput(raw: string | undefined) {
   return raw;
 }
 
-export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields): ObservationSpan {
+export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields = {}): ObservationSpan {
   const fields = span.attributes;
   const role = fields[subjectKind];
   if (!isJiuwenSpan(span) || (span.parentSpanId && fields['openjiuwen.trace.root'] !== true) ||
@@ -124,7 +124,9 @@ export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
     (fields[subjectKind] === 'main_agent' || Boolean(text(fields, subjectId) && fields['deepagent.task.iteration'] != null));
 }
 
-export function normalizeJiuwenTrajectorySpan(span: ObservationSpan): ObservationSpan {
+export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): ObservationSpan {
+  // Accept native roots indexed before their service name was recognized.
+  const span = reported.attributes['service.name'] === 'jiuwenswarm-agent' ? normalizeJiuwenRoot(reported) : reported;
   const fields = span.attributes;
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;

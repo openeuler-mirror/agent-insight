@@ -75,6 +75,8 @@ test('runs the pinned dataset case and grades its saved output without re-execut
       assert.equal(input.prompt, 'Where is my order?');
       return { text: 'Shipped', artifacts: [] };
     } }],
+    async freezeTrace() { throw new Error('Result-only metric should not freeze the trace'); },
+    async readFrozenSpans() { throw new Error('Result-only metric should not read the trace'); },
     artifacts: createFilesystemArtifactStore(directory),
     registry: createBuiltinEvaluatorRegistry(),
     reporter: createErrorReporter({ log() {} }),

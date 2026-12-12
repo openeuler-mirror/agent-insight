@@ -1,7 +1,7 @@
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ExperimentManagedResult } from './experiment-feedback-service';
 import type { ExperimentRetryState } from './experiment-retry-service';
-import type { ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from './experiment-service';
+import type { ExperimentState, FrozenExperimentPlan, OrdinaryCaseExecution, ScoreExperimentCase } from './experiment-service';
 
 export interface ExperimentCaseQuery {
   readonly limit: number;
@@ -37,9 +37,11 @@ export interface ManagedExperiment extends ExperimentCasePageInfo {
     readonly comparisonCaseId?: string;
     readonly state: Exclude<ExperimentState, 'draft'>;
     readonly retry?: ExperimentRetryState;
+    readonly progress?: OrdinaryCaseExecution;
+    readonly notStarted?: boolean;
     readonly failure?: ExperimentCaseFailure;
   }[];
-  readonly results: readonly ExperimentManagedResult[];
+  readonly results: readonly (ExperimentManagedResult & { readonly provisional?: true })[];
 }
 
 export interface ExperimentManagementReader {

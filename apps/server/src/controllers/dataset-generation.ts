@@ -68,7 +68,10 @@ export function createDatasetGenerationController(app: TraceDatasetGenerationSer
         res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
         break;
       default: {
-        const result = action === 'POST generation/cancel' ? await app.cancel(context, datasetId) : await app.delete(context, datasetId);
+        const match = req.headers['if-match'];
+        const revision = typeof match === 'string' && /^"([1-9][0-9]{0,18})"$/.exec(match)?.[1];
+        if (match !== undefined && !revision) throw invalidEvaluationRequest();
+        const result = action === 'POST generation/cancel' ? await app.cancel(context, datasetId) : await app.delete(context, datasetId, revision || undefined);
         if (result) json(res, 202, result);
         else res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       }

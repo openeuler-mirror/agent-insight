@@ -1,3 +1,26 @@
+.systemPrompt {
+  border-radius: 8px;
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.systemPromptCreate {
+  font-size: 12.5px;
+}
+
+.variableButton {
+  font-family: var(--font-mono);
+}
+
+.pointField {
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .promptAddBtn {
   width: 100%;
   min-height: 44px;

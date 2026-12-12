@@ -117,13 +117,15 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
       if (actual == null && (!allowMissingOutput || !saved.outputs.has(input.spanId))) {
         throw conflict('EXPERIMENT_TRACE_OUTPUT_MISSING', '所选 Span 没有可评分的输出。');
       }
-      const frozen = { id: input.caseId, input: row?.input ?? (saved.inputForSpan ? saved.inputForSpan(input.spanId) : saved.input) ?? '', datasetInput: row?.input,
+      const recordedInput = (saved.inputForSpan ? saved.inputForSpan(input.spanId) : saved.input) ?? '';
+      const frozen = { id: input.caseId, input: row?.input ?? recordedInput,
+        ...(plan.customEvaluatorSnapshots?.length && { recordedInput }), datasetInput: row?.input,
         output: actual ?? null, reference: input.referenceOutput ?? row?.expectedOutput ?? '',
-        traceId: trace.traceId, artifact: saved.artifact, ...readExperimentCaseInputs(row, dataset?.targetSkill) };
+        traceId: trace.traceId, artifact: saved.artifact, ...readExperimentCaseInputs(row, dataset?.targetSkill, input.referenceOutput, dataset?.id) };
       const { caseId, traceId, revision, spanId, referenceOutput } = input;
       additions.push({ selection: { caseId, traceId, revision, spanId, ...(referenceOutput !== undefined && { referenceOutput }) }, frozen,
         results: snapshot.state === 'draft' ? [] : await evaluateExperimentCase(context, id, frozen, scorers, undefined, undefined,
-          evidence.readTrajectory, undefined, plan.evaluatorSettings) });
+          evidence.readTrajectory, undefined, plan) });
     }
     if (plan.cases.length + additions.length > 100 ||
         Buffer.byteLength(JSON.stringify([...plan.cases, ...additions.map(entry => entry.frozen)])) > 4 * 1024 * 1024) {

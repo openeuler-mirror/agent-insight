@@ -128,7 +128,7 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
   const target = targets.find(item => item.key === destination) ?? targets[0];
   const targetKey = target?.key ?? '';
   const runtimeModel = target?.models.includes(model) ? model : '';
-  const readEvaluators = useCallback(async (signal: AbortSignal) => (await evaluation.listEvaluators(projectId, signal)).items, [projectId]);
+  const readEvaluators = useCallback(async (signal: AbortSignal) => (await evaluation.listEvaluators(projectId, signal, false, true)).items, [projectId]);
   const evaluatorResult = useInsightRead(readEvaluators, step === 4);
   const evaluatorCards = catalog.evaluators.filter(item => item.eligiblePresets.includes(preset)).map(item =>
     evaluatorResult?.data?.find(card => card.key === item.key && card.version === item.version) ?? { ...item, required: [] });

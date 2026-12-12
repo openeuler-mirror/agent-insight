@@ -62,15 +62,21 @@ export function applyDatasetReferences(targets: readonly ReferenceTarget[], sour
     .filter(candidate => candidate.input).sort((a, b) => b.input.length - a.input.length);
   const answers = candidates.filter(({ item }) => item.expectedOutput.trim());
   const catalogs = candidates.filter(({ item }) => hasEvaluationCatalog(item.values));
-  const counts = { answers: 0, catalogs: 0, skipped: 0, unmatched: 0 };
+  const counts = { inputs: 0, answers: 0, catalogs: 0, skipped: 0, unmatched: 0 };
   const updates = new Map<string, ExperimentEvidence>();
   for (const { caseId, traceInput, evidence, hasCatalog } of targets) {
     const input = normalize(traceInput);
     const answer = findMatch(input, answers);
     const catalog = findMatch(input, catalogs);
-    if (!answer && !catalog) { counts.unmatched++; continue; }
+    const matched = findMatch(input, candidates);
+    if (!matched) { counts.unmatched++; continue; }
 
     const next = { ...evidence };
+    const canImportInput = !evidence.inputSource;
+    if (canImportInput) {
+      next.inputSource = { dataset: { id: source.id, revision: source.revision, digest: source.digest }, caseId: matched.id };
+      counts.inputs++;
+    }
     const canImportAnswer = answer && evidence.referenceOutput === undefined;
     const canImportCatalog = catalog && !hasCatalog && evidence.contextSource === undefined;
     if (canImportAnswer) {
@@ -81,8 +87,8 @@ export function applyDatasetReferences(targets: readonly ReferenceTarget[], sour
       next.contextSource = { dataset: { id: source.id, revision: source.revision, digest: source.digest }, caseId: catalog.id };
       counts.catalogs++;
     }
-    if (canImportAnswer || canImportCatalog) updates.set(caseId, next);
-    else counts.skipped++;
+    if (canImportInput || canImportAnswer || canImportCatalog) updates.set(caseId, next);
+    if (!canImportAnswer && !canImportCatalog && (answer || catalog)) counts.skipped++;
   }
   return { updates, counts };
 }

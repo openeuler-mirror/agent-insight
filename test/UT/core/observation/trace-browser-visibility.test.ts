@@ -4,6 +4,7 @@ import type { WorkspaceContext } from '../../../../packages/core/foundation/comm
 import type { ClickHouseHttp } from '../../../../packages/core/foundation/storage/adapters/analytical/clickhouse/http';
 import type { Statement, TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
 import type { TraceVisibilityReader } from '../../../../packages/core/observation/interfaces/internal/trace-visibility';
+import type { ReadTraceExecutionIdentity } from '../../../../packages/core/observation/interfaces/observation-browser-service';
 import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
 
 const context: WorkspaceContext = { projectId: 'project', workspaceId: 'workspace', principalId: 'member', requestId: 'request' };
@@ -14,9 +15,11 @@ const fact = {
   summary_revision: 'storage-revision', visibility_trace_revision: 'projected-revision', visibility_observed_ip: '192.0.2.1',
 };
 
-function fixture(visibility: TraceVisibilityReader, owner: string | undefined, projection: 'rows'|'empty'|'unavailable' = 'rows') {
+function fixture(visibility: TraceVisibilityReader, owner: string | undefined, projection: 'rows'|'empty'|'unavailable' = 'rows',
+  readIdentity?: ReadTraceExecutionIdentity) {
   const statements: string[] = [];
-  const queries: Array<{ projected: boolean; sql: string; params: Record<string, string>; tables: readonly string[]; excluded?: readonly object[] }> = [];
+  const queries: Array<{ projected: boolean; sql: string; params: Record<string, string>; tables: readonly string[];
+    excluded?: readonly object[]; identities?: readonly object[] }> = [];
   const runner: TransactionRunner<WorkspaceContext> = {
     async read(_context, work) {
       return work({
@@ -33,7 +36,8 @@ function fixture(visibility: TraceVisibilityReader, owner: string | undefined, p
   const clickhouse: ClickHouseHttp = {
     async execute(sql, params, _rows, external) {
       const projected = sql.includes('observation_trace_visibility');
-      queries.push({ projected, sql, params: params ?? {}, tables: Object.keys(external ?? {}), excluded: external?.excluded_executions?.rows });
+      queries.push({ projected, sql, params: params ?? {}, tables: Object.keys(external ?? {}), excluded: external?.excluded_executions?.rows,
+        identities: external?.trace_execution_identity?.rows });
       if (projected && projection === 'unavailable') throw new Error('Projection unavailable');
       if (projected && projection === 'empty') return '';
       if (sql.includes('count() AS total')) return JSON.stringify({ total: 1, failed: 0, avg_ms: 1, tools: 0, tool_errors: 0 });
@@ -41,7 +45,7 @@ function fixture(visibility: TraceVisibilityReader, owner: string | undefined, p
       return JSON.stringify(fact);
     },
   };
-  return { index: createClickHouseTraceBrowserIndex(runner, clickhouse, () => owner, visibility), statements, queries };
+  return { index: createClickHouseTraceBrowserIndex(runner, clickhouse, () => owner, visibility, readIdentity), statements, queries };
 }
 
 const stable: TraceVisibilityReader = { async current() { return checkpoint; }, async isCurrent() { return true; } };
@@ -57,11 +61,25 @@ test('verified owner visibility serves list and aggregates from the projected re
   assert.equal(data.queries.length, 3);
   for (const query of data.queries) {
     assert.equal(query.projected, true);
-    assert.deepEqual(query.tables, ['overlays', 'qualified_tags', 'ras_faults']);
+    assert.deepEqual(query.tables, ['overlays', 'qualified_tags', 'ras_faults', 'trace_execution_identity']);
     assert.equal(query.params.visibility_owner, 'bound-account');
     assert.equal(query.params.visibility_generation, checkpoint.generation);
   }
   assert.deepEqual([...new Set(data.statements)], ['observation.browser.overlays','observation.browser.tags']);
+});
+
+test('agent filtering uses the identity of the experiment that produced the Trace', async () => {
+  const agentId = 'jiuwen-ee-' + 'a'.repeat(32);
+  const data = fixture(stable, 'member', 'rows', async (scope, ids) => {
+    assert.equal(scope.principalId, context.principalId);
+    assert.deepEqual(ids, [traceId]);
+    return [{ traceId, agentId, agentLabel: 'Workspace Check', input: 'Reply OK' }];
+  });
+  await data.index.page(context, { limit: 2, traceIds: [traceId], agentNames: [agentId], agentHarnesses: ['openjiuwen'] });
+  const [query] = data.queries;
+  assert.match(query.sql, /coalesce\(identity.agent_id,s.agent_name\) AS agent_name/);
+  assert.match(query.sql, /s.execution_key=identity.trace_id/);
+  assert.deepEqual(query.identities, [{ trace_id: traceId, agent_id: agentId, agent_label: 'Workspace Check', input_text: 'Reply OK' }]);
 });
 
 test('project viewers select the merged revision without supplying an owner', async () => {

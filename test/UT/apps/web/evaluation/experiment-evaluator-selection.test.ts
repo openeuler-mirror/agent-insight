@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  evaluatorSelectionContext, evaluatorSelectionIssue, selectedEvaluatorIssue,
+  evaluatorSelectionContext, evaluatorSelectionIssue, refreshExperimentEvaluators, selectedEvaluatorIssue,
 } from '../../../../../apps/web/src/lib/experiment-evaluator-selection';
 import type { EvaluatorDescriptor, ExperimentEvidence } from '../../../../../apps/web/src/lib/api/evaluation';
 
@@ -56,12 +56,22 @@ test('reports complete selection conflicts and version disappearance before subm
   assert.equal(selectedEvaluatorIssue([completion, noReference], [completion], context), undefined);
 });
 
-test('reports missing catalogs across all selected execution cases and the current REST selection limit', () => {
+test('reports missing catalogs across all selected execution cases and permits four compatible evaluators', () => {
   const context = evaluatorSelectionContext({ mode: 'execute_then_score', allowTrajectory: true,
     datasetKind: 'ideal_output', cases: [{ id: 'with', expectedOutput: 'yes', values: { available_tools: [] } },
       { id: 'without', expectedOutput: 'yes', values: { available_tools: [{ name: '' }] } }], mappings: new Map() });
   assert.deepEqual(evaluatorSelectionIssue(toolSelection, context), { code: 'catalogsMissing', missing: 1, total: 2 });
   const choices = [completion, exact, traceQuality, evaluator('preset-content-insensitivity', ['output'])];
   assert.equal(selectedEvaluatorIssue(choices, choices.slice(0, 3), context), undefined);
-  assert.deepEqual(selectedEvaluatorIssue(choices, choices, context), { code: 'selectionLimit', total: 3 });
+  assert.equal(selectedEvaluatorIssue(choices, choices, context), undefined);
+});
+
+test('refreshing the catalogue adds a first publication and preserves existing selections by version', () => {
+  const previous = { ...evaluator('custom-existing', ['output']), version: 'v1' };
+  const updated = { ...previous, version: 'v2' };
+  const orders = { ...evaluator('custom-order-check', ['output', 'reference']), version: 'v1' };
+  const removed = evaluator('custom-removed', ['output']);
+  assert.deepEqual(refreshExperimentEvaluators([exact, previous, removed], [exact, orders, updated], [exact, previous, removed]),
+    [exact, orders, updated, previous]);
+  assert.deepEqual(refreshExperimentEvaluators([exact, previous], [exact, orders, updated], []), [exact, orders, updated]);
 });

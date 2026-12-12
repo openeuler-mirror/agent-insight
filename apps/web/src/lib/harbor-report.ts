@@ -1,3 +1,4 @@
+import { isTrajectoryExperimentScore } from './experiment-score';
 import type { BenchmarkCaseResult, BenchmarkCaseState } from './api/benchmark';
 import type { EvaluatorDescriptor, ExperimentResult } from './api/evaluation';
 import { experimentScoreValues } from './experiment-score';
@@ -63,8 +64,7 @@ export function harborCaseCanRerun(result: BenchmarkCaseResult, experimentStatus
 }
 
 export function isHarborTrajectoryScore(result: ExperimentResult, descriptors: readonly EvaluatorDescriptor[]) {
-  return descriptors.some(item => item.key === result.evaluator.key && item.version === result.evaluator.version &&
-    item.required.includes('trajectory'));
+  return isTrajectoryExperimentScore(result, descriptors);
 }
 
 export function harborCaseScores(

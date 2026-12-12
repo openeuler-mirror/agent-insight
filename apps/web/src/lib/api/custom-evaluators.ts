@@ -4,7 +4,11 @@ import { requestResponse } from './json-request';
 export type EvaluatorSkill =
   | { kind: 'library'; name: string; version: number; sourceOwner?: string | null }
   | { kind: 'local'; name: string; importToken: string }
-  | { kind: 'snapshot'; name: string; snapshotHash: string };
+  | { kind: 'snapshot'; name: string; snapshotHash: string; source?: EvaluatorSkillSource };
+
+type EvaluatorSkillSource =
+  | { kind: 'library'; version: number; sourceOwner?: string | null }
+  | { kind: 'local'; folder?: string };
 
 export interface EvaluatorPoint {
   label: string;
@@ -49,6 +53,18 @@ interface PackageFiles {
 
 export const evaluatorVariables = ['input', 'dataset_input', 'output', 'reference_output', 'trajectory'] as const;
 
+export function openEvaluatorCatalogueChannel(projectId: string) {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return undefined;
+  return new BroadcastChannel('evaluation:custom-evaluators:' + projectId);
+}
+
+function notifyEvaluatorCatalogueChanged<T>(projectId: string, result: T): T {
+  const channel = openEvaluatorCatalogueChannel(projectId);
+  channel?.postMessage(null);
+  channel?.close();
+  return result;
+}
+
 export function createCustomEvaluatorApi(transport: typeof fetch = fetch) {
   const base = (projectId: string) => '/v1/projects/' + encodeURIComponent(projectId) + '/evaluation/user-evaluators';
   const member = (projectId: string, id: string) => base(projectId) + '/' + encodeURIComponent(id);
@@ -76,7 +92,7 @@ export function createCustomEvaluatorApi(transport: typeof fetch = fetch) {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'If-Match': revision },
         body: JSON.stringify({ evaluators }),
-      }, signal);
+      }, signal).then(result => notifyEvaluatorCatalogueChanged(projectId, result));
     },
     readVersion(projectId: string, id: string, version?: string, signal?: AbortSignal) {
       return request<EvaluatorVersionView>(member(projectId, id) + '/versions' + fileSearch(undefined, version), undefined, signal);
@@ -86,7 +102,7 @@ export function createCustomEvaluatorApi(transport: typeof fetch = fetch) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'If-Match': view.revision },
         body: JSON.stringify({ evaluator, baseVersion: view.selected.version, note }),
-      }, signal);
+      }, signal).then(result => notifyEvaluatorCatalogueChanged(projectId, result));
     },
     importSkill(projectId: string, files: File[], signal?: AbortSignal) {
       const form = new FormData();

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
-  deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
+  conversationDeviceEvaluationVersion, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
@@ -19,9 +19,12 @@ interface EvaluationRuntime {
 function validateEvaluationCommand(value: DeviceSocketCommand, version: string): DeviceEvaluationCommand {
   const command = value as DeviceEvaluationCommand;
   const input = command?.input;
+  const multi = version === conversationDeviceEvaluationVersion;
   const skill = version === skillDeviceEvaluationVersion;
   if (!input || command.type !== deviceEvaluationKind || command.version !== version ||
-      (version === nativeDeviceEvaluationVersion || skill ? !isNativeEvaluationAgent(input.runtime) : input.runtime !== undefined) ||
+      (version === nativeDeviceEvaluationVersion || skill || multi ? !isNativeEvaluationAgent(input.runtime) : input.runtime !== undefined) ||
+      (multi ? input.runtime?.platform !== 'opencode' || !isExecutionConversation(input.conversation)
+        || input.conversation.turns[0].input !== input.prompt : input.conversation !== undefined) ||
       (skill ? input.runtime?.platform !== 'opencode' || !isDeviceSkillExecution(input.skillExecution) : input.skillExecution !== undefined) ||
       typeof input.runId !== 'string' || !idPattern.test(input.runId) || command.correlationId !== input.runId ||
       typeof input.caseId !== 'string' || !input.caseId || input.caseId.length > 128 ||
@@ -29,7 +32,8 @@ function validateEvaluationCommand(value: DeviceSocketCommand, version: string):
       typeof input.spanId !== 'string' || !/^[a-f0-9]{16}$/.test(input.spanId) || /^0+$/.test(input.spanId) ||
       typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.includes('\0') ||
       Buffer.byteLength(input.prompt) > 24 * 1024 || !Number.isSafeInteger(input.timeoutMs) ||
-      input.timeoutMs < 1 || input.timeoutMs > 300_000 ||
+      (input.parallelCases !== undefined && (skill || input.parallelCases !== true)) ||
+      input.timeoutMs < 1 || input.timeoutMs > (skill ? 300_000 : 3_600_000) ||
       (input.model !== undefined && (typeof input.model !== 'string' || input.model.length > 256 ||
         !(input.runtime?.platform === 'openjiuwen' ? /^[^\x00-\x1f\x7f]+$/ : /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/).test(input.model)))) {
     throw new Error('DEVICE_COMMAND_INVALID');

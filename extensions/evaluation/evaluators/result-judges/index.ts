@@ -51,7 +51,7 @@ export function createResultJudgeEvaluators(judge: BuiltinEvaluatorJudge, search
     const evaluator = { key, version: '1.0.0' };
     const needsReference = referenceRequired.has(key);
     return {
-      ...evaluator, required: needsReference ? ['output', 'reference'] : ['output'],
+      ...evaluator, readsOptionalTrajectory: traceReaders.has(key), required: needsReference ? ['output', 'reference'] : ['output'],
       async evaluate(context, input, reader) {
         const reference = evidenceText(input.reference).trim() || null;
         if (input.output == null || (needsReference && reference === null)) {

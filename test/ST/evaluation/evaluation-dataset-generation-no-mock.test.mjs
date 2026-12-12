@@ -226,7 +226,7 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     assert.equal(progress.generatedCount, 1);
     assert.equal(progress.summary.sourceTraces, 1);
     const saved = await response(first, entry, 200);
-    assert.equal(saved.readOnly, true);
+    assert.ok(!saved.readOnly);
     assert.equal(saved.generationSource, 'trace');
     assert.equal(saved.cases[0].input, 'What version is ready?');
     assert.equal(saved.cases[0].expectedOutput, 'Build v4 is ready.');
@@ -243,7 +243,7 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     assert.equal(renamed.description, editMetadata.body.description);
     assert.deepEqual(renamed.cases, saved.cases);
     assert.deepEqual(renamed.fields, saved.fields);
-    assert.equal(renamed.readOnly, true);
+    assert.ok(!renamed.readOnly);
     assert.deepEqual(await response(first, entry, 200), renamed);
     assert.deepEqual(await response(first, entry + '?revision=1', 200), saved);
     assert.deepEqual(await response(first, entry + '?view=metadata', 200, editMetadata), renamed);
@@ -257,6 +257,18 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
       ...editMetadata, key: randomUUID(), revision: '2', body: { name: 'Ordinary replacement', cases: [] },
     })).code, 'DATASET_GENERATION_READ_ONLY');
     assert.deepEqual((await response(first, entry + '/generation', 200)).generationConfig, cfg);
+
+    const { name: datasetName, description, fields, datasetKind, targetAgent, targetSkill, tags } = renamed;
+    const content = { name: datasetName, description, fields, datasetKind, targetAgent, targetSkill, tags, cases: renamed.cases.map(row => ({
+      ...row, expectedOutput: 'Verified v4',
+    })) };
+    const { draft } = await response(first, entry + '/draft', 200, { method: 'PUT', revision: '0', key: randomUUID(),
+      body: { baseRevision: '2', content } });
+    const edited = await response(second, entry + '/draft/publish', 200, { method: 'POST', revision: draft.revision, key: randomUUID() });
+    assert.equal(edited.cases[0].expectedOutput, 'Verified v4');
+    assert.equal(edited.generationSource, 'trace');
+    assert.deepEqual(await response(first, entry + '?revision=2', 200), renamed);
+    await response(first, entry, 409, { method: 'DELETE', revision: '2' });
 
     const list = await response(second, datasets, 200);
     assert.ok(list.items.some(item => item.id === kickoff.datasetId));

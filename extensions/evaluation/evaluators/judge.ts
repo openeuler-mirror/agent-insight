@@ -7,7 +7,11 @@ export interface BuiltinJudgeRequest {
   readonly timeoutMs?: number;
   readonly sessionTitle?: string;
   readonly modelOptions?: Readonly<Record<string, unknown>>;
-  readonly samplingProfile?: 'canonical-trajectory';
+  readonly directOnly?: boolean;
+  readonly evidenceFiles?: Readonly<Record<string, string>>;
+  readonly samplingProfile?: 'canonical-trajectory' | 'trajectory-quality';
+  /** Keep the platform's existing limit for the RAS evaluator. */
+  readonly outputLimit?: 'platform-default';
 }
 
 export type PresetJudge = (request: BuiltinJudgeRequest) => Promise<string>;
@@ -38,8 +42,9 @@ export function asEvaluatorResult(evaluator: EvaluatorRef, caseId: string, resul
     : { ...fields, status: 'unscored', reason: result.summary || '当前证据不足，无法评分。' };
 }
 
-export function evidenceText(value: EvaluationValue | undefined, limit = 16_000): string {
-  return (value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value)).slice(0, limit);
+export function evidenceText(value: EvaluationValue | undefined, limit?: number): string {
+  const text = value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
+  return limit === undefined ? text : text.slice(0, limit);
 }
 
 export class JudgeOutputParseError extends Error {

@@ -583,6 +583,7 @@ flowchart TD
 | 页面操作 | REST 操作与 Core 方法 | 已接入范围 | 联调条件和真实实现待办 |
 | --- | --- | --- | --- |
 | Trace 导入、浏览及标签管理 | 导入、列表、详情、导出 → `ObservationService.importTrace/listTraces/getTraceDetail/exportTrace`。标签目录及绑定 → `TraceTagService.listTags/createTag/updateTag/deleteTag/listExecutionTags/addExecutionTags/replaceExecutionTags/removeExecutionTag`。详情页用 `findExecutionForTrace` 找到关联执行。 | Trace 用 PostgreSQL 和 ClickHouse。标签目录与绑定用 Mock，绑定前读取真实 Trace。 | 高级筛选和按标签搜索已接合成数据及已索引 Trace。标签持久化待真实实现。 |
+| 普通实验向导与评分状态 | Agent 概览通过 `traceCount` 返回查询范围内的 Trace 数。普通实验的 `plan.evaluatorDefaults` 保存 LLM 统一超时与重试，`evaluatorSettings` 保存逐项覆盖和文本匹配参数。 | 初次执行、重评和追加用例使用同一组冻结配置。缺触发分析标注时，未计分结果附带 `failureCode`，评估器进度为 `failed`，其他结果照常保存。 | 兼容只有逐项设置的历史实验。 |
 | 普通实验创建、启动和查看评分 | 评测集 → `DatasetService.list/get/create/replace`。实验 → `ExperimentService.create/start/report/cancel`。 | 支持真实数据集、已归档 Trace 和评估器。执行后评分由实际运行时或设备配置启用。 | 追加、重扫及按结果重评在工作台联调。普通实验的用例与报告复用真实评测集和 Trace。 |
 | 实验人工评分与评论 | 评分与评论 → `ExperimentFeedbackService.updateHumanScore/listComments/createComment/deleteComment`。用例管理查询调用 `withScoreAdjustments` 补充人工分。 | 工作台、实验式轨迹和普通实验均可联调。人工分与机器分同时保留。评论按实验、用例或结果读写。 | 普通实验反馈和评分汇总的真实实现。 |
 | 轨迹与 Benchmark 评测 | 独立轨迹走 `TrajectoryEvaluationService`，实验式轨迹走 `TrajectoryExperimentService`。执行端及评估端的进度和上传分别共享 `BenchmarkCallbackService.progress/upload`。 | 可选 Mock 支持提交、查看评分与 Benchmark 设备回调。 | 独立轨迹和实验式轨迹支持终止本人批次。真实设备和评估端接管 Benchmark 属于真实依赖验收。 |
@@ -723,7 +724,7 @@ Benchmark 每台设备同时运行一个用例。取消会阻止迟到的结果�
 | 页面/平台 · 评测 | `PATCH /v1/projects/{projectId}/evaluation/datasets/{datasetId}` | 评测集详情保存 | 以评测集 ID 更新指定版本 · [已有实现](../../../apps/server/rest-interfaces/evaluation.openapi.json) |
 | 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/evaluators` | 评估器目录及新建实验页 | 查询可选评估器 · [已有实现](../../../apps/server/rest-interfaces/evaluation.openapi.json) |
 | 页面/平台 · 评测 | `PUT /v1/projects/{projectId}/evaluation/experiments/{experimentId}/cancellation` | 实验详情停止运行 | 当前新版停止入口 · [已有实现](../../../apps/server/rest-interfaces/evaluation.openapi.json) |
-| 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/execution-targets` | 新建实验页选择 OpenCode 或设备 | 查询可选执行目标 · [已有实现](../../../apps/server/rest-interfaces/evaluation.openapi.json) |
+| 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/execution-targets` | 新建实验页选择 OpenCode 或设备 | 查询可选执行目标和普通实验的并发、单用例超时范围及默认值。新建计划保存选值，历史计划缺省时按并发 1、单用例 120 秒执行。 · [已有实现](../../../apps/server/rest-interfaces/evaluation.openapi.json) |
 | 页面/平台 · 诊断 | `GET /v1/projects/{projectId}/diagnosis/experiments/{experimentId}/cases/{caseId}/diagnoses` | `GET /api/experiments/[id]/cases/[caseId]/diagnoses` | 用例详情查看诊断历史 · [已有实现](../../../apps/server/rest-interfaces/experiment-case-diagnosis.openapi.json) |
 | 页面/平台 · 诊断 | `POST /v1/projects/{projectId}/diagnosis/experiments/{experimentId}/cases/{caseId}/diagnoses` | `POST /api/experiments/[id]/cases/[caseId]/diagnoses` | 用例详情预检与发起诊断 · [已有实现](../../../apps/server/rest-interfaces/experiment-case-diagnosis.openapi.json) |
 | 设备/外部 · 观测 | `OPTIONS /v1/projects/{projectId}/observation/langfuse/api/public/otel/v1/traces` | `OPTIONS /api/public/otel/v1/traces` | Langfuse SDK 上报预检 · [已有实现](../../../apps/server/rest-interfaces/langfuse-otlp.openapi.json) |

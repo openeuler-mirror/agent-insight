@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { forwardEvaluatorJudge } from '../../../../../apps/server/src/bootstrap/evaluator-judge';
+import type { BuiltinJudgeRequest } from '../../../../../extensions/evaluation/evaluators/judge';
+import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
+import { createModelConnectionProbe } from '../../../../../packages/core/foundation/model-config/adapters/model-connection-probe';
+import type { ModelConnection, ModelRequestForwarder } from '../../../../../packages/core/foundation/model-config/model-configuration-service';
+
+const context = { projectId: 'project', principalId: 'owner', requestId: 'test' };
+const rubric = { system: 'Review the answer.', user: 'Shipped' };
+const config = { id: 'configured', provider: 'custom', model: 'deepseek-v4-flash',
+  protocol: 'openai-compatible', baseUrl: 'https://supplier.test/v1' } as const;
+
+function judgeWith(upstream: typeof fetch, model: ModelConnection & { readonly id: string } = config) {
+  const probe = createModelConnectionProbe(upstream);
+  const forwarder: ModelRequestForwarder = {
+    forwardRequest(scope, id, path, input, complete, options) {
+      assert.equal(id, model.id);
+      return probe.forward(model, path, input, scope.signal, complete, options);
+    },
+  };
+  return (request: BuiltinJudgeRequest) => forwardEvaluatorJudge(forwarder, context, model, request, request.user);
+}
+
+test('preset judges use the provider output limit while preserving sampling settings', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const upstream: typeof fetch = async (_url, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] });
+  };
+  const ordinary = judgeWith(upstream);
+  for (const request of [
+    { ...rubric, sessionTitle: 'exp-judge-preset-agent-task-completion' },
+    { ...rubric, sessionTitle: 'exp-judge-content-rigor' },
+    { ...rubric, samplingProfile: 'canonical-trajectory' as const },
+    { ...rubric, samplingProfile: 'trajectory-quality' as const },
+  ]) assert.equal(await ordinary(request), '{}');
+  const messages = [{ role: 'system', content: rubric.system }, { role: 'user', content: rubric.user }];
+  const priorSampling = { model: config.model, messages, temperature: 0, top_p: 1, seed: 42 };
+  assert.deepEqual(bodies, [priorSampling, priorSampling, priorSampling, { ...priorSampling, stream: false }]);
+
+  await judgeWith(upstream, { ...config, model: 'mimo-v2.5-pro' })({ ...rubric, samplingProfile: 'canonical-trajectory' });
+  assert.deepEqual(bodies.at(-1), { model: 'mimo-v2.5-pro', messages, temperature: 0, seed: 42, thinking: { type: 'disabled' } });
+
+  await ordinary({ ...rubric, modelOptions: { maxTokens: 6000 } });
+  assert.equal(bodies.at(-1)?.max_tokens, 6000);
+  await ordinary({ ...rubric, outputLimit: 'platform-default' });
+  assert.equal(bodies.at(-1)?.max_tokens, 4096);
+  await judgeWith(async (url, init) => {
+    assert.match(String(url), /\/messages$/);
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      model: config.model, system: rubric.system, messages: [messages[1]], temperature: 0, max_tokens: 4096,
+    });
+    return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{}' }] });
+  }, { ...config, protocol: 'anthropic' })(rubric);
+});
+
+test('preset judge truncation produces a retryable error before JSON parsing', async () => {
+  const truncated = (protocol: ModelConnection['protocol']) => judgeWith(async () => Response.json(
+    protocol === 'anthropic' ? { stop_reason: 'max_tokens', content: [] }
+      : { choices: [{ finish_reason: 'length', message: { content: '{"partial":' } }] },
+  ), { ...config, protocol });
+  for (const protocol of ['openai-compatible', 'anthropic'] as const) {
+    await assert.rejects(truncated(protocol)(rubric), error => error instanceof ApplicationError &&
+      error.definition.code === 'EXPERIMENT_JUDGE_OUTPUT_TRUNCATED' && error.definition.retryable === true);
+  }
+  assert.equal(await truncated('openai-compatible')({ ...rubric, outputLimit: 'platform-default' }), '{"partial":');
+  const malformed = judgeWith(async () => Response.json({
+    choices: [{ finish_reason: 'stop', message: { content: 'invalid JSON' } }],
+  }));
+  assert.equal(await malformed(rubric), 'invalid JSON');
+});

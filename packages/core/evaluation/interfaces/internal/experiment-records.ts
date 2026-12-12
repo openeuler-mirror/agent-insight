@@ -1,5 +1,5 @@
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
-import type { CaseResult, Experiment, ExperimentReport, FrozenExperimentPlan } from '../experiment-service';
+import type { CaseResult, Experiment, ExperimentReport, FrozenExperimentPlan, OrdinaryCaseExecution } from '../experiment-service';
 
 export interface ExperimentWrite {
   readonly id: string;
@@ -15,7 +15,9 @@ export interface ClaimedExperiment {
   readonly plan: FrozenExperimentPlan;
   readonly jobId: string;
   readonly ownerId: string;
-  readonly completedCases: number;
+  readonly savedCaseIds: readonly string[];
+  readonly failedCaseIds: readonly string[];
+  readonly caseProgress?: Readonly<Record<string, OrdinaryCaseExecution>>;
 }
 
 export interface ExperimentRecords {
@@ -33,7 +35,8 @@ export interface ExperimentRecords {
     version: string;
   }[]): Promise<ClaimedExperiment | undefined>;
   renew(context: WorkspaceContext, jobId: string, leaseToken: string, leaseMs: number): Promise<boolean>;
-  checkpointCase(context: WorkspaceContext, jobId: string, leaseToken: string, index: number, results: readonly CaseResult[]): Promise<boolean>;
+  recordCaseProgress(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, progress: OrdinaryCaseExecution): Promise<void>;
+  checkpointCase(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, results: readonly CaseResult[]): Promise<boolean>;
   finish(context: WorkspaceContext, jobId: string, leaseToken: string, result: {
     errorId?: string;
     errorCode?: string;

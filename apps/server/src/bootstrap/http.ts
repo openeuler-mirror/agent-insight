@@ -1,3 +1,4 @@
+import { readObservedSkills, skillKeyActions, type ReadEvaluatedSkill } from '../../../../extensions/evaluation/evaluators/skill-evidence';
 import { createCodingDemoService } from '../../../../packages/core/coding-demo/application/coding-demo';
 import { createCodingDemoDeviceRuns } from '../../../../packages/core/coding-demo/application/device-runs';
 import { createCodingDemoRecords } from '../../../../packages/core/coding-demo/adapters/session-records';
@@ -153,6 +154,7 @@ import { createServer } from 'node:http';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { createModelConfigurationMock } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-mock';
 import { createStoredModelConfiguration } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-storage';
+import type { ModelCompletionOptions } from '../../../../packages/core/foundation/model-config/model-configuration-service';
 import { createQuickstartGuideMock } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-mock';
 import { createStoredQuickstartGuide } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-storage';
 import { createOpenCodeRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
@@ -196,8 +198,9 @@ import { createExperimentFeedbackMock } from '../../../../packages/core/evaluati
 import { createExperimentFeedback } from '../../../../packages/core/evaluation/application/experiment-feedback';
 import { createExperimentFeedbackPostgresql } from '../../../../packages/core/evaluation/adapters/experiment-feedback-postgresql';
 import { createExperimentListIndex } from '../../../../packages/core/evaluation/adapters/experiment-list-postgresql';
-import { createExperimentRecords } from '../../../../packages/core/evaluation/adapters/experiment-records';
+import { createExperimentRecords, createOrdinaryExperimentTraceSourceReader } from '../../../../packages/core/evaluation/adapters/experiment-records';
 import { createExperimentEvidence, readTraceSnapshotSpans } from '../../../../packages/core/evaluation/adapters/trace-outputs';
+import { createEvaluatorTraceRecorder } from '../../../../packages/core/evaluation/adapters/evaluator-trace';
 import { createEvaluationJobs, nativeEvaluationJobPrefix } from '../../../../packages/core/evaluation/application/evaluation-jobs';
 import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
 import { createExperimentService } from '../../../../packages/core/evaluation/application/experiments';
@@ -206,9 +209,9 @@ import { createEvaluatorSkillTool } from '../../../../packages/core/evaluation/a
 import { createExperimentRetries } from '../../../../packages/core/evaluation/application/experiment-retries';
 import { createExperimentRetryRecords } from '../../../../packages/core/evaluation/adapters/experiment-retry-postgresql';
 import { createExperimentRetryController } from '../controllers/experiment-retries';
-import type { ExperimentExecutor } from '../../../../packages/core/evaluation/interfaces/experiment-service';
+import { ordinaryExecutionLimits, type ExperimentExecutor } from '../../../../packages/core/evaluation/interfaces/experiment-service';
+import { createDatasetReferencePointCache } from '../../../../packages/core/evaluation/adapters/dataset-reference-points';
 import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
-import { evaluateNativeTrajectory, taskCompletion } from '../../../../packages/core/evaluation/application/trajectory-judge';
 import { createTraceTagMock } from '../../../../packages/core/observation/adapters/trace-tags-mock';
 import { createTraceTagRecords } from '../../../../packages/core/observation/adapters/trace-tag-records';
 import { createExecutionResultUpdater } from '../../../../packages/core/observation/application/execution-annotations';
@@ -252,12 +255,13 @@ import { createDeviceExecutionSocket, type DeviceSocketHandler } from '../contro
 import { createDeviceControl } from '../controllers/device-control';
 import { createHarborBenchmark } from '../../../../extensions/evaluation/benchmarks/harbor';
 import { createHarborImports } from '../../../../extensions/evaluation/benchmarks/harbor/import-catalog';
-import { createWorkTrigger } from '../http/work-trigger';
+import { createConcurrentWorkTrigger, createWorkTrigger } from '../http/work-trigger';
 import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import { deviceEvaluationKind, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { conversationDeviceEvaluationVersion, deviceEvaluationKind, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
 import { createObservedIpResolver } from '../http/observation-observed-ip';
 import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
+import { forwardEvaluatorJudge } from './evaluator-judge';
 import { createPlatformStorage } from '../../../../packages/core/foundation/storage/runtime/platform-runtime';
 import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
 import type { WorkQueue } from '../../../../packages/core/foundation/storage/runtime/work-notifications';
@@ -362,7 +366,42 @@ const datasetGeneration = process.env.EVALUATION_DATASET_GENERATION_MOCK === '1'
   ? createDatasetGenerationMock({ datasets: baseDatasets, listTraces: service.listTraces, readTrace: service.getTraceDetail, reporter })
   : nativeDatasetGeneration;
 const datasets = datasetGeneration.datasets;
+const runtimeConfigured = ['EVALUATION_OPENCODE_BINARY', 'EVALUATION_OPENCODE_CONFIG', 'EVALUATION_OPENCODE_MODEL']
+  .some(name => process.env[name] !== undefined);
+const runtime = runtimeConfigured ? createOpenCodeRuntime({
+  maximumTimeoutMs: ordinaryExecutionLimits.maxTimeoutSeconds * 1000,
+  binary: required('EVALUATION_OPENCODE_BINARY'),
+  logger, instanceId,
+  configPath: required('EVALUATION_OPENCODE_CONFIG'),
+  model: required('EVALUATION_OPENCODE_MODEL'),
+}) : undefined;
+
+const evaluationCompletionOptions = { useProviderDefaultOutputLimit: true } satisfies ModelCompletionOptions;
+
+const readEvaluatedSkill: ReadEvaluatedSkill = async (context, name, version, withActions) => {
+  try {
+    const selected = version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion;
+    const record = await nativeSkillCatalog.getVersion(context, name, selected, false);
+    let flow = withActions ? await nativeSkillCatalog.getFlow(context, name, selected) : undefined;
+    if (flow && !flow.parsed && record.content.trim()) {
+      const scope = workspaceContext(context);
+      try {
+        const model = await resolveWorkspaceCompletion(scope, undefined, evaluationCompletionOptions);
+        if (model) flow = await analyzeModelSkillFlow(scope, record.content, model);
+      } catch {
+        context.signal?.throwIfAborted();
+        // An unavailable Skill flow leaves the trace-only rubric applicable.
+      }
+    }
+    return { name, version: selected, content: record.content, actions: flow?.parsed ? skillKeyActions(flow.flow) : [] };
+  } catch (error) {
+    if (error instanceof ApplicationError && error.definition.category === 'not-found') return;
+    throw error;
+  }
+};
+
 const evaluators = createBuiltinEvaluatorRegistry({
+  referencePointCache: createDatasetReferencePointCache(runner, workspaceContext),
   async judge(requestContext, request) {
     const context = workspaceContext(requestContext);
     const timeout = request.timeoutMs && AbortSignal.timeout(request.timeoutMs);
@@ -370,28 +409,15 @@ const evaluators = createBuiltinEvaluatorRegistry({
     const scoped = { ...context, signal };
     const settings = await storedModelConfiguration?.readSettings(scoped);
     const config = settings?.configs.find(item => item.id === settings.activeConfigId);
-    const rendered = request.system + '\n\n' + request.user;
-    if (config && storedModelConfiguration) {
-      const anthropic = config.protocol === 'anthropic';
-      const mimo = request.samplingProfile === 'canonical-trajectory' && /^mimo-v2\.5(?:-pro)?$/i.test(config.model.trim());
-      const temperature = typeof request.modelOptions?.temperature === 'number' ? request.modelOptions.temperature : 0;
-      const limit = request.modelOptions?.maxTokens;
-      const maxTokens = typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 4096) : 4096;
-      const messages = [{ role: 'user', content: request.user }];
-      const payload = anthropic
-        ? { system: request.system, messages, temperature, max_tokens: maxTokens }
-        : { messages: [{ role: 'system', content: request.system }, ...messages], temperature, max_tokens: maxTokens,
-          seed: 42, ...(mimo ? { thinking: { type: 'disabled' } } : { top_p: 1 }) };
-      let text = '';
-      const reply = await storedModelConfiguration.forwardRequest(scoped, config.id,
-        anthropic ? 'v1/messages' : 'v1/chat/completions', {
-          payload, inputTokens: Math.ceil(rendered.length / 4), maxTokens, stream: false, includeUsage: false,
-        }, async summary => { text = summary.text; });
-      if (reply.kind === 'json' && text.trim()) return text;
-      throw new ApplicationError({ code: 'EXPERIMENT_JUDGE_RESPONSE_INVALID', category: 'upstream-failure',
-        safeMessage: 'The configured evaluator model did not return text.', retryable: true });
+    if (request.evidenceFiles && runtime) {
+      return (await runtime.runWorkspace(scoped, { prompt: request.system + '\n\n' + request.user,
+        files: request.evidenceFiles, writable: [], timeoutMs: request.timeoutMs, async onTool() {} })).text;
     }
-    if (runtime) return (await runtime.run(scoped, { agentKey: runtime.key, prompt: rendered,
+    const user = request.evidenceFiles ? request.user + '\n' + JSON.stringify(request.evidenceFiles) : request.user;
+    if (config && storedModelConfiguration) {
+      return forwardEvaluatorJudge(storedModelConfiguration, scoped, config, request, user);
+    }
+    if (runtime && !request.directOnly) return (await runtime.run(scoped, { agentKey: runtime.key, prompt: request.system + '\n\n' + user,
       timeoutMs: request.timeoutMs ?? 120_000 })).text;
     throw new ApplicationError({ code: 'EXPERIMENT_JUDGE_MODEL_UNAVAILABLE', category: 'unavailable',
       safeMessage: 'Configure a model before running this evaluator.', retryable: false });
@@ -408,28 +434,11 @@ const evaluators = createBuiltinEvaluatorRegistry({
     const { executionId, events } = await rasRecords.listEvents(context, { taskIds: [taskId], limit: 200 });
     return executionId === traceId ? events : [];
   },
-  async taskCompletionJudge(context, { input, output, reference }) {
-    const judgement = await evaluateNativeTrajectory(workspaceContext(context), [taskCompletion], {
-      caseInput: input, output, expectedOutput: reference, steps: [], omittedSteps: 0,
-    }, async (scope, prompt) => {
-      const completion = await completeWorkspaceText(scope, prompt);
-      if (!completion) throw new ApplicationError({
-        code: 'EXPERIMENT_JUDGE_MODEL_UNAVAILABLE', category: 'unavailable', retryable: false,
-        safeMessage: 'Configure a model to judge task completion.',
-      });
-      return completion.text;
-    });
-    return { score: judgement.resultEvaluationScore! * 100, reason: judgement.reasonText ?? '' };
-  },
+  readSkill: readEvaluatedSkill,
+  taskCompletionFallback: runtime && (async (context, request) => (await runtime.run(context, {
+    agentKey: runtime.key, prompt: request.system + '\n\n' + request.user, timeoutMs: 180_000,
+  })).text),
 });
-const runtimeConfigured = ['EVALUATION_OPENCODE_BINARY', 'EVALUATION_OPENCODE_CONFIG', 'EVALUATION_OPENCODE_MODEL']
-  .some(name => process.env[name] !== undefined);
-const runtime = runtimeConfigured ? createOpenCodeRuntime({
-  binary: required('EVALUATION_OPENCODE_BINARY'),
-  logger, instanceId,
-  configPath: required('EVALUATION_OPENCODE_CONFIG'),
-  model: required('EVALUATION_OPENCODE_MODEL'),
-}) : undefined;
 const runtimes: ExperimentExecutor[] = [];
 if (runtime) {
   runtimes.push({
@@ -497,13 +506,13 @@ const listExperimentTargets = createExperimentDeviceTargets(deviceLifecycle, fix
 });
 const registeredDevice = createDeviceEvaluation({ artifacts, commands: registeredCommands, observation: service,
   traceOwner: deviceTraceOwner,
-  async validateTarget(context, runId, selection, requireSkillSnapshot) {
+  async validateTarget(context, runId, selection, requireSkillSnapshot, requireConversation) {
     const owner = await deviceTraceOwner(context, runId);
     if (requireSkillSnapshot && !owner) return false;
     const { agents } = await listExperimentTargets({ ...context, principalId: owner ?? context.principalId });
     return agents.some(entry => entry.targets.some(target => target.clientId === selection.clientId &&
       target.platform === selection.platform && target.agent === selection.agent && target.supportsGenericTrace &&
-      (!requireSkillSnapshot || target.supportsSkillSnapshot) &&
+      (!requireSkillSnapshot || target.supportsSkillSnapshot) && (!requireConversation || target.supportsMultiTurn) &&
       (!selection.model || target.models.some(model => model.id === selection.model))));
   },
   async resolveNativeTrace(context, reference, enterprise) {
@@ -527,24 +536,35 @@ const agentEvaluationVersions = createAgentEvaluationVersionStorage(runner);
 const experimentWatch = createExperimentWatch({
   records: createExperimentWatchRecords(runner), observation: service, projection: executionProjection, reporter, leaseMs,
   readFrozenSpans: (context, artifact, traceId) => readTraceSnapshotSpans(context, artifacts, artifact, traceId),
-  async judge(context, prompt) {
-    const result = await completeWorkspaceText(context, prompt);
-    if (!result) throw new ApplicationError({ code: 'TRAJECTORY_MODEL_REQUIRED', category: 'unavailable',
-      safeMessage: 'Configure a model before running trajectory evaluation.', retryable: false });
-    return result.text;
-  },
+  evaluators,
 });
 const experimentEvidence = createExperimentEvidence(service, artifacts);
-const evaluatorSkillTool = createEvaluatorSkillTool(artifacts);
+const readOrdinaryTraceSources = createOrdinaryExperimentTraceSourceReader(runner);
+const traceBrowserIndex = createClickHouseTraceBrowserIndex(runner, projector, traceReadPrincipal, traceVisibility,
+  async (context, traceIds) => {
+    const sources = await readOrdinaryTraceSources(context, traceIds);
+    if (sources.every(source => source.agentLabel)) return sources;
+    const { agents } = await listExperimentTargets(context);
+    const labels = new Map(agents.filter(agent => agent.platform === 'openjiuwen' && agent.label !== agent.name)
+      .map(agent => [agent.name, agent.label]));
+    return sources.map(source => ({ ...source, agentLabel: source.agentLabel ?? labels.get(source.agentId) }));
+  });
+const evaluatorSkillTool = createEvaluatorSkillTool(artifacts, {
+  url: process.env.EVALUATION_SKILL_RUNNER_URL,
+  token: process.env.EVALUATION_SKILL_RUNNER_TOKEN,
+  requireRemote: process.env.EVALUATION_SKILL_RUNNER_REQUIRED === '1',
+});
 const customExperimentEvaluators = {
   resolve: (...args: Parameters<typeof resolveCustomTrajectoryEvaluator>) => resolveCustomTrajectoryEvaluator(...args),
   judge: judgeTrajectory,
   skillTool: evaluatorSkillTool,
+  recordTrace: createEvaluatorTraceRecorder(service, reporter, instanceId),
 };
 const experiments = createExperimentService({
   records: createExperimentRecords(runner, projectId), datasets, evaluators,
   customEvaluators: customExperimentEvaluators,
   evidence: experimentEvidence, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
+  readTraceSources: (context, traceIds) => traceBrowserIndex.find(context, { traceIds, scope: 'main', fields: 'light' }),
   agentVersions: agentEvaluationVersions,
   scoreWatchCase: experimentWatch.scoreFrozenCase,
   comparisonTraces: (context, page) => service.listIndexedTraceDetails(context, page),
@@ -667,7 +687,11 @@ const quickstartGuideController = createQuickstartGuideController(
 );
 const customEvaluator = process.env.EVALUATION_CUSTOM_EVALUATOR_MOCK === '1'
   ? createCustomEvaluatorMock()
-  : createCustomEvaluatorCatalogue(createCustomEvaluatorPostgresql(runner), artifacts);
+  : createCustomEvaluatorCatalogue(createCustomEvaluatorPostgresql(runner), artifacts, async (context, skill) => {
+    if (skill.sourceOwner && skill.sourceOwner !== context.principalId) throw unavailableTrajectoryEvaluator();
+    const version = await nativeSkillCatalog.getVersion(context, skill.name, skill.version, true);
+    return Object.entries(version.fileContents ?? {}).map(([path, text]) => ({ path: skill.name + '/' + path, bytes: Buffer.from(text) }));
+  });
 const customEvaluatorController = createCustomEvaluatorController(customEvaluator, authorize, maxEvaluationBodyBytes);
 const resolveCustomTrajectoryEvaluator = createTrajectoryCustomEvaluatorResolver(customEvaluator, async (context, reference) => {
   if (reference.sourceOwner && reference.sourceOwner !== context.principalId) throw unavailableTrajectoryEvaluator();
@@ -759,10 +783,14 @@ const artifactUploadController = createArtifactUploadController(artifacts, bench
 const mockStandaloneTrajectory = process.env.EVALUATION_TRAJECTORY_MOCK === '1';
 const mockExperimentTrajectory = process.env.EVALUATION_EXPERIMENT_TRAJECTORY_MOCK === '1';
 const nativeTrajectory = createNativeTrajectory({
+  freezeSkills: (context, spans, withActions) => readObservedSkills(context, spans, readEvaluatedSkill, withActions),
+  evaluators, freeze: (context, traceId, options, key) => service.freeze(context, traceId, options, key),
+  readFrozenSpans: (context, artifact, traceId) => readTraceSnapshotSpans(context, artifacts, artifact, traceId),
   executionProjection,
   records: createTrajectoryRecords(runner), observation: service, datasets, reporter, leaseMs,
   resolveTasks: (context, ids) => indexedBrowser.findUniqueByTaskIds(context, ids),
   customEvaluator: resolveCustomTrajectoryEvaluator, judge: judgeTrajectory, customEvaluatorSkillTool: evaluatorSkillTool,
+  recordEvaluatorTrace: customExperimentEvaluators.recordTrace,
 });
 const trajectory = mockStandaloneTrajectory ? createTrajectoryEvaluationMock() : nativeTrajectory.standalone;
 const trajectoryController = createTrajectoryEvaluationController(trajectory, authorize, maxEvaluationBodyBytes);
@@ -786,10 +814,11 @@ const evaluationTaskRecords = createEvaluationTaskRecords(runner,
   kind => kind === diagnosisOptimizationKind ? 'skill-optimization' : 'evaluation-task');
 const evaluationJobs = createEvaluationJobs({
   records: evaluationTaskRecords, datasets, configs: evaluationConfiguration, evaluators, runtimes,
-  readTrace: service.getTraceDetail, model: completeWorkspaceText, reporter,
+  readTrace: service.getTraceDetail, readTrajectory: experimentEvidence.readTrajectory,
+  model: (context, prompt, configId) => completeWorkspaceText(context, prompt, configId, evaluationCompletionOptions), reporter,
   async readEvidence(context, input) {
     const pinned = await service.getFrozenSnapshot(context, input.traceId, input.artifact);
-    return { traceId: pinned.traceId, spans: await readTraceSnapshotSpans(context, artifacts, pinned.artifact, pinned.traceId) };
+    return { traceId: pinned.traceId, artifact: pinned.artifact, spans: await readTraceSnapshotSpans(context, artifacts, pinned.artifact, pinned.traceId) };
   },
 });
 const evaluationRequestsMockEnabled = process.env.EVALUATION_REQUESTS_MOCK === '1';
@@ -809,7 +838,7 @@ const traceBackflowController = createTraceBackflowController(traceBackflow, aut
 const experimentRetries = createExperimentRetries({
   records: createExperimentRetryRecords(runner), evaluators, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
   customEvaluators: customExperimentEvaluators,
-  scoreWatchCase: experimentWatch.scoreFrozenCase, readTrajectory: experimentEvidence.readTrajectory,
+  scoreWatchCase: experimentWatch.scoreFrozenCase, readTrajectory: experimentEvidence.readTrajectory, readTrace: service.getTraceDetail,
 });
 const experimentRetryController = createExperimentRetryController(experimentRetries, authorize);
 const managedExperimentMutations = createManagedExperimentMutations({
@@ -817,7 +846,7 @@ const managedExperimentMutations = createManagedExperimentMutations({
   evidence: experimentEvidence, evaluators, customEvaluators: customExperimentEvaluators, projection: executionProjection,
 });
 const ordinaryExperimentManagement = createExperimentManagementReader({
-  experiments, datasets, readTrace: service.getTraceDetail, retries: experimentRetries, readPlan: managedExperimentMutations.readPlan,
+  experiments, datasets, readTrace: service.getTraceDetail, readPlan: managedExperimentMutations.readPlan,
   watch: experimentWatch,
 });
 const diagnosis = process.env.DIAGNOSIS_WORKSPACE_MOCK === '1'
@@ -944,34 +973,39 @@ const skillOptimizationController = createSkillOptimizationController(skillOptim
 function workspaceContext(context: CallContext): WorkspaceContext {
   return { ...context, workspaceId: 'workspaceId' in context && typeof context.workspaceId === 'string' ? context.workspaceId : context.projectId };
 }
-async function resolveWorkspaceCompletion(context: WorkspaceContext, configId?: string) {
+async function resolveWorkspaceCompletion(context: WorkspaceContext, configId?: string, options?: ModelCompletionOptions) {
   const configuration = storedModelConfiguration;
   if (configuration) {
     const settings = await configuration.readSettings(context);
     const config = settings.configs.find(item => item.id === (configId ?? settings.activeConfigId));
     if (config) return async (scope: WorkspaceContext, prompt: string) => ({
-      text: await configuration.completeText(scope, config.id, prompt), modelLabel: config.model,
+      text: await configuration.completeText(scope, config.id, prompt, options), modelLabel: config.model,
     });
   }
   if (configId) throw new ApplicationError({ code: 'MODEL_CONFIGURATION_NOT_FOUND', category: 'not-found',
     safeMessage: 'The selected model configuration was not found.', retryable: false });
 }
-async function judgeTrajectory(context: WorkspaceContext, prompt: string, model?: string) {
+async function judgeTrajectory(context: WorkspaceContext, prompt: string, model?: string, system?: string, onModel?: (model: string) => void) {
   if (storedModelConfiguration) {
     const { activeConfigId, configs } = await storedModelConfiguration.readSettings(context);
     const matching = model ? configs.filter(item => item.model === model) : [];
     const configId = model ? configs.find(item => item.id === model)?.id
       ?? matching.find(item => item.id === activeConfigId)?.id ?? (matching.length === 1 ? matching[0].id : null) : activeConfigId;
-    if (configId) return storedModelConfiguration.completeText(context, configId, prompt);
+    if (configId) {
+      const actual = configs.find(item => item.id === configId);
+      if (actual) onModel?.(actual.model);
+      return storedModelConfiguration.completeText(context, configId, prompt, { ...evaluationCompletionOptions, system });
+    }
   }
   if (runtime && (!model || model === process.env.EVALUATION_OPENCODE_MODEL)) {
-    return (await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 })).text;
+    if (process.env.EVALUATION_OPENCODE_MODEL) onModel?.(process.env.EVALUATION_OPENCODE_MODEL);
+    return (await runtime.run(context, { agentKey: runtime.key, system, prompt, timeoutMs: 120_000 })).text;
   }
   throw new ApplicationError({ code: 'TRAJECTORY_MODEL_REQUIRED', category: 'unavailable',
     safeMessage: 'Configure a model before running trajectory evaluation.', retryable: false });
 }
-async function completeWorkspaceText(context: WorkspaceContext, prompt: string, configId?: string) {
-  const completion = await resolveWorkspaceCompletion(context, configId);
+async function completeWorkspaceText(context: WorkspaceContext, prompt: string, configId?: string, options?: ModelCompletionOptions) {
+  const completion = await resolveWorkspaceCompletion(context, configId, options);
   if (completion) return completion(context, prompt);
   if (!runtime) return undefined;
   const { text } = await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 });
@@ -979,6 +1013,7 @@ async function completeWorkspaceText(context: WorkspaceContext, prompt: string, 
 }
 const nativeWorkbench = workbenchMockEnabled ? undefined : createNativeWorkbench({
   records: nativeWorkbenchRecords, catalog: nativeSkillCatalog, datasets, evaluators,
+  customEvaluators: { ...customExperimentEvaluators, list: context => listPublishedExperimentEvaluators(context, customEvaluator) },
   observation: service, evidence: createExperimentEvidence(service, artifacts), reporter, runtime,
   device: {
     async targets(context) {
@@ -1006,7 +1041,7 @@ const workbenchQuality = nativeWorkbench && createNativeWorkbenchQuality({
     return {
       revision: binding.revision,
       complete: (scope, prompt) => configuration.completeBoundText(scope, binding, prompt,
-        { json: true, maxOutputTokens: 4096, timeoutMs: 120_000 }),
+        { ...evaluationCompletionOptions, json: true, timeoutMs: 120_000 }),
     };
   },
   async complete(context, prompt) {
@@ -1087,7 +1122,8 @@ const modelBenchmarkGenerationController = !benchmarkMockEnabled ? createSkillBe
   createEvaluationConfigurationPostgresql(runner), builtinSkills.evaluation), authorize, maxEvaluationBodyBytes,
 ) : undefined;
 const recordedBatch = createRecordedBatch({ records: createRecordedBatchPostgresql(runner), readTrace: service.getTraceDetail,
-  datasets, runtimes, artifacts, registry: evaluators, reporter, leaseMs });
+  datasets, runtimes, artifacts, registry: evaluators, reporter, leaseMs, freezeTrace: service.freeze,
+  readFrozenSpans: (context, artifact, traceId) => readTraceSnapshotSpans(context, artifacts, artifact, traceId) });
 const evaluationBatch = process.env.EVALUATION_BATCH_MOCK === '1'
   ? createEvaluationBatchMock({ datasets, readTrace: service.getTraceDetail, reporter }) : recordedBatch;
 const evaluationBatchController = createEvaluationBatchController(evaluationBatch, authorize, maxEvaluationBodyBytes);
@@ -1198,7 +1234,7 @@ const persistFinalResult = corrections.transaction('save-final-result', async (d
   return executionAnnotations.patchIn(db, context, executionId, { finalResult: output, rejudgeJobId: job.id });
 });
 const indexedBrowser = createIndexedObservationBrowser({
-  browserIndex: createClickHouseTraceBrowserIndex(runner, projector, traceReadPrincipal, traceVisibility),
+  browserIndex: traceBrowserIndex,
   observation: service, traceTags: traceTagRecords, readBindings: traceTagRecords.listIndexedBindings, ras: rasRecords,
   annotations: executionAnnotations,
   readCorrections: evaluationJobs.readCorrectionOutcomes,
@@ -1408,7 +1444,7 @@ const server = createServer((req, res) => {
 const workFallbackMs = positiveInt('OBS_WORK_FALLBACK_MS', 10_000, 100, 60_000);
 const ordinaryDeviceCapability = { type: deviceEvaluationKind, version: '1' };
 const deviceHandlers: DeviceSocketHandler[] = [ordinaryDeviceCapability,
-  ...[nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion].map(version => ({ type: deviceEvaluationKind, version })),
+  ...[nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion, conversationDeviceEvaluationVersion].map(version => ({ type: deviceEvaluationKind, version })),
 ].map(capability => ({
   ...capability,
   readyClients: (context, candidates) => registeredCommandRecords.readyClients(
@@ -1505,7 +1541,13 @@ function scheduleWorker(queue: WorkQueue, name: string, workOnce: (context: Work
 }
 scheduleWorker('trace-index', 'observation-worker', service.workOnce);
 scheduleWorker('trace-visibility', 'trace-visibility-worker', traceVisibility.workOnce);
-scheduleWorker('ordinary-experiment', 'evaluation-worker', experiments.workOnce);
+eventWorkers.set('ordinary-experiment', createConcurrentWorkTrigger(
+  positiveInt('EVALUATION_EXPERIMENT_CONCURRENCY', 4, 1, 32),
+  onClaimed => experiments.workOnce({
+    projectId, workspaceId: projectId, principalId: 'evaluation-worker', requestId: randomUUID(), signal: shutdownSignal.signal,
+  }, onClaimed),
+  error => reporter.capture(error, { requestId: randomUUID(), module: 'evaluation-worker', instanceId }),
+));
 scheduleWorker('skill-optimization', 'skill-optimization-worker',
   createEvaluationTaskWorker(diagnosisCopilot.workerRecords, reporter, leaseMs, diagnosisCopilot.handlers));
 scheduleWorker('evaluation-task', 'evaluation-worker', createEvaluationTaskWorker(evaluationTaskRecords, reporter, leaseMs, {
