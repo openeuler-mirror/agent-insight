@@ -864,6 +864,40 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         self.assertEqual(result(answer, event("chat.processing_status", request_id="turn",
                                              is_processing=True, is_complete=False)), no_completion)
 
+    def test_mixed_jiuwen_services_survive_sandbox_export_and_trial_staging(self):
+        try:
+            from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+        except ImportError:
+            self.skipTest("OTLP protobuf unavailable")
+        from contextlib import redirect_stderr
+        from jiuwen_sandbox import save_trace
+        from job_trace import stage_trace
+
+        batch = ExportTraceServiceRequest()
+        for service, span_id, parent, session in [
+            ("worker", 3, 2, None), ("worker", 4, 9, None),
+            ("jiuwenswarm", 2, 1, "trial"), ("jiuwenswarm-gateway", 1, None, None),
+        ]:
+            resource = batch.resource_spans.add()
+            resource.resource.attributes.add(key="service.name").value.string_value = service
+            span = resource.scope_spans.add().spans.add(trace_id=b"t" * 16, span_id=bytes([span_id]) * 8)
+            if parent:
+                span.parent_span_id = bytes([parent]) * 8
+            if session:
+                span.attributes.add(key="openjiuwen.execution.subject.session_id").value.string_value = session
+        trial = self.root / "mixed"
+        agent = trial / "agent"
+        agent.mkdir(parents=True)
+        log = io.StringIO()
+        with redirect_stderr(log):
+            save_trace(batch, "trial", agent / "jiuwen-trace.otlp.json")
+        self.assertIn("skipped 1 spans without a parent path", log.getvalue())
+        stage_trace({"runId": "run", "agent": "jiuwenswarm"}, trial, trial / "ready")
+        resources = json.loads((trial / "ready/run.json").read_text())["resourceSpans"]
+        spans = [s for group in resources for scope in group["scopeSpans"] for s in scope["spans"]]
+        self.assertEqual({s["spanId"] for s in spans}, {"01" * 8, "02" * 8, "03" * 8})
+        self.assertEqual(next(s for s in spans if s["spanId"] == "03" * 8)["parentSpanId"], "02" * 8)
+
     def test_jiuwen_reliability_bridge_and_completion_receipt(self):
         import jiuwen_agent
 

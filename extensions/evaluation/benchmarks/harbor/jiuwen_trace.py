@@ -15,10 +15,10 @@ def retain_trial_spans(trace, session=None):
         for scope in group.get("scopeSpans", []):
             for span in scope.get("spans", []):
                 key = span["spanId"]
-                neighbors[key]
+                adjacent = neighbors[key]
                 parent = span.get("parentSpanId")
                 if parent:
-                    neighbors[key].add(parent)
+                    adjacent.add(parent)
                 if service == "jiuwenswarm" and (session is None or any(
                     a.get("key") == "openjiuwen.execution.subject.session_id"
                     and a.get("value", {}).get("stringValue") == session for a in span.get("attributes", [])
@@ -26,10 +26,9 @@ def retain_trial_spans(trace, session=None):
                     seeds.add(key)
     if not seeds:
         raise ValueError("Missing JiuwenSwarm Trial Agent span")
-    for key, parents in list(neighbors.items()):
-        for parent in tuple(parents):
-            if parent in neighbors:
-                neighbors[parent].add(key)
+    edges = [(child, parent) for child, parents in neighbors.items() for parent in parents if parent in neighbors]
+    for child, parent in edges:
+        neighbors[parent].add(child)
     kept = set(seeds)
     pending = list(seeds)
     while pending:
