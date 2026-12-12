@@ -146,7 +146,8 @@ export async function startManagedDeviceService(platform: Platform, scope: strin
     await writeAtomicFile(path, renderManagedDeviceService(platform, name, invocation, state));
     manager('systemctl', ['--user', 'daemon-reload'], { env });
     manager('systemctl', ['--user', 'enable', path], { env });
-    manager('systemctl', ['--user', 'restart', name], { env });
+    // Restart includes the previous service's shutdown (systemd defaults to 90 seconds).
+    manager('systemctl', ['--user', 'restart', name], { env, timeout: 120_000 });
   } else {
     const name = 'com.agent-insight.device.' + scope;
     const folder = join(homedir(), 'Library', 'LaunchAgents');
