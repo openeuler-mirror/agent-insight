@@ -161,14 +161,14 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
   const rerunKey = useRef<string>(undefined);
   useEffect(() => () => rerunRequest.current?.abort(), []);
 
-  async function rerun() {
-    if (!caseSnapshot?.results.length || rerunRequest.current) return;
+  async function runAgain(operation: (key: string, signal: AbortSignal) => Promise<{ id: string }>) {
+    if (rerunRequest.current) return;
     const active = rerunRequest.current = new AbortController();
     rerunKey.current ??= safeUUID();
     setRerunning(true);
     setRerunError(undefined);
     try {
-      const started = await caseDiagnosis.rerun(projectId, caseSnapshot, rerunKey.current, active.signal);
+      const started = await operation(rerunKey.current, active.signal);
       if (!active.signal.aborted) router.push(diagnosisReportHref(started.id, backHref));
     } catch (failure) {
       if (!active.signal.aborted) {
@@ -270,8 +270,13 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
             } }} readError={error} lastSyncedAt={lastSyncedAt} latestStage={latestStage && {
               at: latestStage.updatedAt,
               summary: translate('diagnosis.runParity.module.' + latestStage.module) + ' · ' + stateLabels(translate)[latestStage.state],
-            }} action={error !== undefined ? refreshAction : (run.state === 'completed' || run.state === 'failed') && Boolean(caseSnapshot?.results.length) &&
-              <Button type="button" variant="outline" size="sm" disabled={rerunning} onClick={() => void rerun()}>
+            }} action={error !== undefined ? refreshAction : run.canResumeRootCause
+              ? <Button type="button" variant="outline" size="sm" disabled={rerunning}
+                onClick={() => void runAgain((key, signal) => diagnosis.resume(projectId, run.id, key, signal))}>
+                {translate(rerunning ? 'diagnosis.runParity.resumingRootCause' : 'diagnosis.runParity.resumeRootCause')}
+              </Button>
+              : (run.state === 'completed' || run.state === 'failed') && Boolean(caseSnapshot?.results.length) &&
+              <Button type="button" variant="outline" size="sm" disabled={rerunning} onClick={() => caseSnapshot && void runAgain((key, signal) => caseDiagnosis.rerun(projectId, caseSnapshot, key, signal))}>
                 {translate(rerunning ? 'diagnosis.runParity.rerunningCase' : 'diagnosis.runParity.rerunCase')}
               </Button>} />
             {rerunError !== undefined && <p role="alert" className="break-words text-error">{errorMessage(rerunError)}</p>}

@@ -8,8 +8,8 @@ import { createLogRedactor } from '../../../../packages/core/foundation/common/l
 import { context, traceId, spans, protocolModel } from '../../../support/diagnosis/pr711-model';
 
 const logger={log() {}};
-const analyzer=(mode:'empty'|'finding'|'invalid-quote')=>{
-  const model=protocolModel(mode);
+const analyzer=(mode:'empty'|'finding'|'invalid-quote', resume = false)=>{
+  const model=protocolModel(mode, resume);
   return {model,analyzer:createTraceDiagnosisAnalyzer({logger,instanceId:'unit',
     runtime:createToolAgentRuntime({complete:model.complete,logger,instanceId:'unit'})})};
 };
@@ -39,6 +39,12 @@ test('original verification accepts a nonempty report with independent retrieval
   assert.equal(result.artifacts.output?.[0].fm_list[0].fm_type,'plan.req_omission');
   assert.equal(result.artifacts.review?.[1].level,'初筛排除');
   assert.equal(result.artifacts.trajectory?.events[2].meta?.source_refs?.[0].spanId,spans[2].spanId);
+  const resumed = await analyzer('finding', true).analyzer.analyze(context, {
+    traceId, spans, anchors: [], savedScan: JSON.parse(JSON.stringify(result.artifacts.scan)),
+  });
+  assert.deepEqual(resumed.artifacts.scan, result.artifacts.scan);
+  assert.deepEqual(resumed.artifacts.output, result.artifacts.output);
+  assert.equal(resumed.artifacts.validation?.passed, true);
 });
 test('invented quotations fail original verification and never publish a final validated result',async()=>{
   const model=protocolModel('invalid-quote');let feedbackSeen=false;const published:string[]=[];

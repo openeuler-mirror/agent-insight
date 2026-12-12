@@ -6034,6 +6034,8 @@
   "featurePreview.webhooks.2.label": "Routing rules",
   "featurePreview.webhooks.3.label": "Retry & rate-limit",
   "diagnosis.runParity.rerunCase": "Rerun diagnosis",
+  "diagnosis.runParity.resumeRootCause": "Resume root-cause diagnosis",
+  "diagnosis.runParity.resumingRootCause": "Resuming root-cause diagnosis",
   "diagnosis.runParity.rerunningCase": "Submitting diagnosis…",
   "diagnosis.runParity.sourceTraceReport": "Source Trace report",
   "diagnosis.runParity.archivedDetailsUnavailable": "The full archived report is unavailable. The saved findings and input evidence are available.",

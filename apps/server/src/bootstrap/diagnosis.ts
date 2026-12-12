@@ -43,6 +43,7 @@ function loadPlugins(options: PluginDependencies, registry: RegistrySnapshot, re
     const registered = factory({ ...options, runtime: registeredRuntime });
     return {
       descriptor: plugin.descriptor,
+      supportsSavedScan: plugin.supportsSavedScan,
       analyze(context, input, host) {
         const selected = usesRegisteredDiagnosisModel(input.modelKey) ? registered : plugin;
         return selected.analyze(context, input, host);

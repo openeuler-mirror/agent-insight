@@ -10,10 +10,10 @@ export function createDiagnosisPluginRegistry(plugins: readonly DiagnosisPlugin[
       typeof plugin.analyze !== 'function' || entries.has(d.ref.key)) throw new Error('Invalid or duplicate diagnosis plugin registration.');
     validateOptionsSchema(d.optionsSchema);
     const descriptor = JSON.parse(JSON.stringify(d)) as typeof d;
-    entries.set(d.ref.key, { descriptor, analyze: plugin.analyze.bind(plugin) });
+    entries.set(d.ref.key, { descriptor, supportsSavedScan: plugin.supportsSavedScan, analyze: plugin.analyze.bind(plugin) });
   }
   return {
     list: () => [...entries.values()].map(p => structuredClone(p.descriptor)),
-    get: ref => { const p = entries.get(ref.key); return p && p.descriptor.ref.version === ref.version ? { descriptor: structuredClone(p.descriptor), analyze: p.analyze } : undefined; },
+    get: ref => { const p = entries.get(ref.key); return p && p.descriptor.ref.version === ref.version ? { ...p, descriptor: structuredClone(p.descriptor) } : undefined; },
   };
 }

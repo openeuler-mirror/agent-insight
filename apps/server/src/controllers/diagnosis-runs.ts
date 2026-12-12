@@ -9,29 +9,34 @@ function runId(value: string) {
   catch { throw diagnosisError('DIAGNOSIS_INVALID_INPUT', 'invalid-input', 'The diagnosis identifier is invalid.'); }
 }
 
+function idempotencyKey(req: IncomingMessage) {
+  const key = req.headers['idempotency-key'];
+  if (typeof key !== 'string' || key.includes(',') || !/^[\x21-\x7e]{1,256}$/.test(key)) {
+    throw diagnosisError('DIAGNOSIS_INVALID_IDEMPOTENCY_KEY', 'invalid-input', 'Submit a valid Idempotency-Key header.');
+  }
+  return key;
+}
+
 export function createDiagnosisRunController(
   service: DiagnosisTaskService & { matchesRunId(id: string): boolean },
   authorize: ProjectRequest,
   maxBytes = 128 * 1024,
 ) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
-    const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/diagnosis\/runs(?:\/([^/]+)(?:\/(stop|artifacts\/([^/]+)))?)?$/.exec(url.pathname);
+    const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/diagnosis\/runs(?:\/([^/]+)(?:\/(stop|resume|artifacts\/([^/]+)))?)?$/.exec(url.pathname);
     if (!match) return false;
     const [, project, rawId, action, artifact] = match;
     const method = req.method;
     if (rawId && !service.matchesRunId(rawId)) return false;
     const supported = rawId
-      ? method === 'GET' && (!action || !!artifact) || method === 'POST' && action === 'stop'
+      ? method === 'GET' && (!action || !!artifact) || method === 'POST' && (action === 'stop' || action === 'resume')
       : ['GET', 'POST', 'DELETE'].includes(method ?? '');
     if (!supported) return false;
     const context = await authorize(req, project, requestId);
     res.setHeader('Cache-Control', 'private, no-store');
     if (!rawId) {
       if (method === 'POST') {
-        const key = req.headers['idempotency-key'];
-        if (typeof key !== 'string' || key.includes(',') || !/^[\x21-\x7e]{1,256}$/.test(key)) {
-          throw diagnosisError('DIAGNOSIS_INVALID_IDEMPOTENCY_KEY', 'invalid-input', 'Submit a valid Idempotency-Key header.');
-        }
+        const key = idempotencyKey(req);
         const input = pluginSubmission(await readJsonBody(req, maxBytes, 'DIAGNOSIS'));
         json(res, 202, await service.startRun(context, input, key));
         return true;
@@ -58,6 +63,10 @@ export function createDiagnosisRunController(
     }
     const id = runId(rawId);
     if (artifact) json(res, 200, await service.getArtifact(context, id, artifact));
+    else if (action === 'resume') {
+      if (!service.resumeRun) throw diagnosisError('DIAGNOSIS_RESUME_UNAVAILABLE', 'conflict', 'Diagnosis resume is unavailable.');
+      json(res, 202, await service.resumeRun(context, id, idempotencyKey(req)));
+    }
     else if (action === 'stop') json(res, 200, await service.stopRun(context, id));
     else json(res, 200, await service.getRun(context, id));
     return true;

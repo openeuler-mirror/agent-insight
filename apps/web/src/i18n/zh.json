@@ -6034,6 +6034,8 @@
   "featurePreview.webhooks.2.label": "路由规则",
   "featurePreview.webhooks.3.label": "重试与限流",
   "diagnosis.runParity.rerunCase": "重新诊断",
+  "diagnosis.runParity.resumeRootCause": "从根因诊断继续",
+  "diagnosis.runParity.resumingRootCause": "正在续接根因诊断",
   "diagnosis.runParity.rerunningCase": "正在提交诊断…",
   "diagnosis.runParity.sourceTraceReport": "来源 Trace 诊断",
   "diagnosis.runParity.archivedDetailsUnavailable": "完整归档报告暂不可用。可查看已保存的发现摘要和输入证据。",
