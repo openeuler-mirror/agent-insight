@@ -730,6 +730,7 @@
   "dashboard.table.previous": "上一页",
   "dashboard.table.next": "下一页",
   "dashboard.table.page": "第 {{page}} 页",
+  "dashboard.table.paginationLabel": "{{title}}分页",
   "dashboard.table.filterPlaceholder": "搜索问题...",
   "dashboard.table.estimatedCost": "预估花费",
   "dashboard.config.question": "问题",

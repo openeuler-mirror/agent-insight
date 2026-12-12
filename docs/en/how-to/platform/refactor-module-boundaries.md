@@ -257,6 +257,8 @@ The Dashboard Performance view marks the P50 and P95 buckets in the end-to-end l
 
 The Dashboard Tools view shows call count, success rate, and average duration over time. Its table ranks the ten most-called tools. The success rate uses all tool calls, and buckets without calls show an empty rate. Latency calculations use calls with recorded durations. The table shows their coverage.
 
+When the dashboard has data, the system trends, model, Agent, Skill, and other detail tables show their own page number and row count below each table. Choose 20, 50, or 100 rows per page. The Previous and Next buttons are disabled when there is only one page. Charts and totals use the full selected time range.
+
 In Version Management, edit the name and color of a version or business tag. Names must be unique within a category. Confirming deletion removes the tag and its Trace bindings. The Trace records remain accessible. Use the top tabs to move between Version Analysis and Version Management.
 
 The list shows confirmed changes after a tag is saved or deleted. If the catalog cannot be refreshed, choose **Retry loading tags**.

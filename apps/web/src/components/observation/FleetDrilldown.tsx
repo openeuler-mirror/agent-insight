@@ -6,10 +6,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { FleetWindow } from '@/lib/api/agent-overview';
 import { createFleetDrilldown, type FleetAgent, type FleetBreakdowns, type FleetReliability } from '@/lib/api/fleet-drilldown';
+import { tracePageSizes } from '@/lib/api/trace-operations';
 import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { ObservationMetricChart, type ObservationChartSeries, type ObservationCategoryMark } from './ObservationMetricChart';
 import { FleetCollaborationNetwork } from './FleetCollaborationNetwork';
+import { TraceListPagination } from './TraceListPagination';
 
 const api = createFleetDrilldown();
 const count = (localeTag: string, value: number | null) => value === null ? '—' : value.toLocaleString(localeTag, { maximumFractionDigits: 3 });
@@ -88,20 +90,46 @@ function ModelLatencyBoxPlot({ rows }: { rows: FleetBreakdowns['model']['box'] }
   </section>;
 }
 
+export function PaginatedFleetTable<Row>({ title, rows, children }: {
+  title: string;
+  rows: readonly Row[];
+  children: (visibleRows: readonly Row[], offset: number) => ReactNode;
+}) {
+  const { t: translate } = useI18n();
+  const [requestedPage, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(tracePageSizes[0]);
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const page = Math.min(requestedPage, pageCount);
+  if (page !== requestedPage) setPage(page);
+  const offset = (page - 1) * pageSize;
+  const visibleRows = rows.slice(offset, offset + pageSize);
+
+  return <div className="min-w-0 space-y-2">
+    {children(visibleRows, offset)}
+    <nav aria-label={translate('dashboard.table.paginationLabel', { title })} className="pt-1">
+      <TraceListPagination page={page} size={pageSize} total={rows.length} itemCount={visibleRows.length}
+        hasMore={page < pageCount} onPage={setPage}
+        onSize={size => { setPageSize(size); setPage(1); }} />
+    </nav>
+  </div>;
+}
+
 function MetricsTable({ title, headers, rows, hint, empty }: { title: string; headers: string[]; rows: ReactNode[][]; hint?: string; empty?: string }) {
   const { t: translate } = useI18n();
   return <section className="min-w-0 space-y-2">
     <h2 className="font-medium">{title}</h2>
     {hint && <p className="text-xs text-foreground-muted">{hint}</p>}
     {!rows.length ? <p className="text-sm text-foreground-muted">{empty ?? translate('observation.fleet-drilldown.data-not-available')}</p> :
-      <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full whitespace-nowrap text-left text-sm">
-          <thead className="bg-background-secondary"><tr>{headers.map(header => <th key={header} className="p-2">{header}</th>)}</tr></thead>
-          <tbody>{rows.map((row, index) => <tr key={index} className="border-t border-border">
-            {row.map((cell, i) => <td key={i} className="p-2">{cell}</td>)}
-          </tr>)}</tbody>
-        </table>
-      </div>}
+      <PaginatedFleetTable title={title} rows={rows}>
+        {(visibleRows, offset) => <div className="overflow-x-auto rounded-md border border-border">
+          <table className="w-full whitespace-nowrap text-left text-sm">
+            <thead className="bg-background-secondary"><tr>{headers.map(header => <th key={header} className="p-2">{header}</th>)}</tr></thead>
+            <tbody>{visibleRows.map((row, index) => <tr key={offset + index} className="border-t border-border">
+              {row.map((cell, i) => <td key={i} className="p-2">{cell}</td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>}
+      </PaginatedFleetTable>}
   </section>;
 }
 

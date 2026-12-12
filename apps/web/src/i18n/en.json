@@ -730,6 +730,7 @@
   "dashboard.table.previous": "Previous",
   "dashboard.table.next": "Next",
   "dashboard.table.page": "Page {{page}}",
+  "dashboard.table.paginationLabel": "{{title}} pagination",
   "dashboard.table.filterPlaceholder": "Search query...",
   "dashboard.table.estimatedCost": "Estimated Cost",
   "dashboard.config.question": "Question",
