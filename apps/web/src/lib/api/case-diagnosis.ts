@@ -34,6 +34,7 @@ export interface CaseDiagnosisPreview {
     actualOutput: string;
     referenceOutput: string | null;
     traceId?: string;
+    executionSpanId?: string;
     traceRevision?: string;
     interactionCount: number;
     results: CaseDiagnosisResult[];

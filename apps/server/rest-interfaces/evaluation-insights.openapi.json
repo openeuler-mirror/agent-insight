@@ -240,6 +240,12 @@
         "description": "在项目授权范围内按指标聚合同组 Trace，空指标返回 null。",
         "parameters": [
           {
+            "name": "scope",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["main", "subagent"], "default": "main" },
+            "description": "主 Agent 与子 Agent 分开统计。"
+          },
+          {
             "$ref": "#/components/parameters/ProjectId"
           },
           {
@@ -329,6 +335,12 @@
         "summary": "查询版本下的 Trace 明细",
         "description": "沿用参与比较的同一组过滤条件。",
         "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["main", "subagent"], "default": "main" },
+            "description": "主 Agent 与子 Agent 分开统计。"
+          },
           {
             "$ref": "#/components/parameters/ProjectId"
           },

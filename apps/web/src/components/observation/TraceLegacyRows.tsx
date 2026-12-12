@@ -45,9 +45,9 @@ export const SPAN_KIND_CLASSES: Record<string, { chip: string; bar: string; text
     text: 'text-violet-700 dark:text-violet-300',
   },
   skill: {
-    chip: 'bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-500/10 dark:text-pink-300 dark:border-pink-400/30',
-    bar:  'bg-pink-500 dark:bg-pink-400',
-    text: 'text-pink-700 dark:text-pink-300',
+    chip: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-300 dark:border-blue-400/30',
+    bar:  'bg-blue-500 dark:bg-blue-400',
+    text: 'text-blue-700 dark:text-blue-300',
   },
   user: {
     chip: 'bg-background-secondary text-foreground-muted border-border',

@@ -20,7 +20,7 @@ export function evaluatorFailureMessage(t: Translate, code?: string, fallback?: 
 export function ordinaryCaseTimeline(row: ExperimentCaseRow, results: readonly ExperimentResult[],
   existing: boolean, device: boolean) {
   const { progress, retry } = row;
-  const state = retry?.state ?? row.state;
+  const state = retry && retry.state !== 'completed' ? retry.state : row.state;
   const terminal = state === 'completed' || state === 'cancelled' || state === 'failed';
   let savedResults = results;
   if (retry && retry.state !== 'completed') {
@@ -32,7 +32,8 @@ export function ordinaryCaseTimeline(row: ExperimentCaseRow, results: readonly E
   const trace = existing ? row.traceId : progress?.traceId ?? (!retry || retry.state === 'completed' ? row.traceId : undefined);
   const stages: Stage[] = ['schedule', 'agent', ...(existing || device || progress?.phase === 'trace' ? ['trace' as const] : []), 'evaluation', 'result'];
   const current = progress ? stages.indexOf(progress.phase) : -1;
-  const publishedFailure = terminal && progress?.phase === 'result' && progress.evaluators.some(item => item.state === 'failed');
+  const publishedFailure = terminal && progress?.phase === 'result' &&
+    (progress.evaluators.some(item => item.state === 'failed') || state === 'failed');
   const steps = stages.map((stage, index): { stage: Stage; state: StepState } => {
     if (existing && index < stages.indexOf('evaluation')) return { stage, state: 'skipped' };
     if (publishedFailure && stage === 'evaluation') return { stage, state: 'failed' };

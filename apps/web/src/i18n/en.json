@@ -527,7 +527,7 @@
   "tracePage.filterBusinessTag": "Business tag",
   "tracePage.filterUserTag": "User tags",
   "tracePage.editTags": "Edit tags",
-  "tracePage.childTagsUnavailable": "User tags currently apply to the root trace.",
+  "evaluation.experimentTraceSource.childScope": "Subagents of this Agent",
   "tracePage.addTag": "Tag",
   "tracePage.noUserTags": "No tags",
   "tracePage.noTagsAvailable": "No tags available",

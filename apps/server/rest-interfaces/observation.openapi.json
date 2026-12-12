@@ -525,6 +525,12 @@
             "description": "继续读取同一 Trace 修订的下一批 Span。"
           },
           {
+            "name": "executionSpanId",
+            "in": "query",
+            "schema": { "type": "string", "pattern": "^[a-f0-9]{16}$" },
+            "description": "只返回指定子 Agent 及其后代，保留整条 Trace 的修订。与 Span 分页参数互斥。"
+          },
+          {
             "name": "spanId",
             "in": "query",
             "schema": {

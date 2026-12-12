@@ -41,6 +41,7 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const [page, setPage] = useState(1);
+  const [scope, setScope] = useState('main');
   const [agent, setAgent] = useState('');
   const [picked, setPicked] = useState<ReadonlyMap<string, Pick>>(new Map());
   const [expanded, setExpanded] = useState('');
@@ -72,15 +73,15 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
   const filters = useMemo(() => {
     const source = bound ?? (choice && { agentName: choice.name, agentHarness: experimentCandidateHarness(choice),
       traceAgentName: choice.traceAgentName });
-    return { scope: 'main', ...(source ? experimentTraceFilters(source) : { agentName: boundAgent }) };
-  }, [bound, boundAgent, choice]);
+    return { scope, view: 'experiment' as const, ...(source ? experimentTraceFilters(source) : { agentName: boundAgent }) };
+  }, [bound, boundAgent, choice, scope]);
   const readPage = useCallback((signal: AbortSignal) =>
     traces.page(projectId, filters, page, pageSize, signal, true), [projectId, filters, page, readAttempt]);
   const readCount = useCallback((signal: AbortSignal) => traces.statistics(projectId, filters, signal), [projectId, filters]);
   const ready = !pinned || !!dataset;
   const pageState = useInsightRead(readPage, ready);
   const total = useInsightRead(readCount, ready)?.data?.total;
-  const rows = [...new Map((pageState?.data?.items ?? []).flatMap(row => row.traceId ? [[row.traceId, { ...row, traceId: row.traceId }] as const] : [])).values()];
+  const rows = [...new Map((pageState?.data?.items ?? []).flatMap(row => row.traceId ? [[row.executionId, { ...row, traceId: row.traceId }] as const] : [])).values()];
   const totalPages = total === undefined ? undefined : Math.max(1, Math.ceil(total / pageSize));
   const selection = [...picked.values()];
   const evidence = appendCaseEvidence(selection, dataset?.cases);
@@ -103,48 +104,48 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
     };
   }, []);
 
-  function update(traceId: string, change: Partial<Pick>) {
+  function update(executionId: string, change: Partial<Pick>) {
     setPicked(previous => {
-      const item = previous.get(traceId);
-      return item ? new Map(previous).set(traceId, { ...item, ...change }) : previous;
+      const item = previous.get(executionId);
+      return item ? new Map(previous).set(executionId, { ...item, ...change }) : previous;
     });
   }
 
   async function toggle(row: Row) {
-    const { traceId } = row;
+    const { executionId, traceId, spanId: executionSpanId } = row;
     if (operation.busy) return;
-    if (picked.has(traceId)) {
-      pending.current.get(traceId)?.abort();
-      pending.current.delete(traceId);
+    if (picked.has(executionId)) {
+      pending.current.get(executionId)?.abort();
+      pending.current.delete(executionId);
       setPicked(previous => {
         const next = new Map(previous);
-        next.delete(traceId);
+        next.delete(executionId);
         return next;
       });
-      if (expanded === traceId) setExpanded('');
+      if (expanded === executionId) setExpanded('');
       return;
     }
-    if (picked.size >= 100 || pending.current.has(traceId)) return;
+    if (picked.size >= 100 || pending.current.has(executionId)) return;
     const request = new AbortController();
-    pending.current.set(traceId, request);
-    setPicked(previous => new Map(previous).set(traceId, { traceId, spanId: '', caseId: '', reference: '' }));
+    pending.current.set(executionId, request);
+    setPicked(previous => new Map(previous).set(executionId, { traceId, executionSpanId, spanId: '', caseId: '', reference: '' }));
     try {
-      const detail = await observations.detail(projectId, traceId, request.signal);
+      const detail = await observations.detail(projectId, traceId, request.signal, executionSpanId);
       if (request.signal.aborted) return;
       if (detail.indexing || detail.traceId !== traceId) {
-        update(traceId, { error: t(copy + 'appendTraceUnavailable') });
+        update(executionId, { error: t(copy + 'appendTraceUnavailable') });
         return;
       }
       const options = dataset ? frozenAppendCandidates(dataset.cases, appendTraceInput(detail)) : [];
       const frozen = options.length === 1 ? options[0] : undefined;
       const spans = detail.spans.filter(span => experimentSpanOutput(span) != null);
       const span = spans.find(value => value.spanId === detail.rootSpanId) ?? (spans.length === 1 ? spans[0] : undefined);
-      update(traceId, { detail, caseId: dataset ? frozen?.id ?? '' : traceId, spanId: span?.spanId ?? '',
+      update(executionId, { detail, caseId: dataset ? frozen?.id ?? '' : executionId, spanId: span?.spanId ?? '',
         reference: frozen?.expectedOutput ?? '' });
     } catch (failure) {
-      if (!request.signal.aborted) update(traceId, { error: errorMessage(failure) });
+      if (!request.signal.aborted) update(executionId, { error: errorMessage(failure) });
     } finally {
-      if (pending.current.get(traceId) === request) pending.current.delete(traceId);
+      if (pending.current.get(executionId) === request) pending.current.delete(executionId);
     }
   }
 
@@ -167,6 +168,11 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
           {boundAgent && t(copy + 'appendAgent', { agent: boundOption?.label ?? boundAgent })}{boundAgent && total !== undefined && ' · '}
           {total !== undefined && t(copy + 'appendTraceTotal', { count: total })}
         </span>}
+        {experiment.plan.mode === 'score_only' && !experiment.plan.watch && <select className={field} value={scope} aria-label={t('traceFilter.scope')} disabled={operation.busy}
+          onChange={event => { setScope(event.target.value); setPage(1); }}>
+          <option value="main">{t('traceFilter.rootOnly')}</option>
+          <option value="subagent">{t('traceFilter.childOnly')}</option>
+        </select>}
         {!boundAgent && !!agentOptions?.length && <label className="flex items-center gap-1.5 text-xs">
           {t(copy + 'appendFilterAgent')}
           <select className={field} value={agent} disabled={operation.busy}
@@ -206,15 +212,15 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
               <th className={head + ' w-[140px]'} scope="col">{t(copy + 'appendTimestamp')}</th>
             </tr></thead>
             <tbody>{rows.map(row => {
-              const pick = picked.get(row.traceId);
+              const pick = picked.get(row.executionId);
               const input = pick?.detail ? appendTraceInput(pick.detail) : row.input ?? '';
               const options = dataset ? frozenAppendCandidates(dataset.cases, input) : [];
-              const selectable = Boolean(pick || picked.size < 100 && (!dataset || options.length || !row.input));
+              const selectable = Boolean(pick || picked.size < 100 && (!dataset || options.length || !row.input || row.isSubagent));
               const spans = pick?.detail?.spans.filter(span => experimentSpanOutput(span) != null) ?? [];
               const chosen = pick?.detail && pick.spanId ? experimentTraceOutput(pick.detail, {
                 traceId: row.traceId, revision: pick.detail.revision, spanId: pick.spanId,
               }) : undefined;
-              return <Fragment key={row.traceId}>
+              return <Fragment key={row.executionId}>
                 <tr className={(selectable ? 'cursor-pointer' : 'opacity-55') + (pick ? ' bg-primary-subtle' : '')}
                   onClick={() => { if (selectable) void toggle(row); }}>
                   <td className={cell + ' text-center'}>
@@ -222,7 +228,7 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
                       aria-label={t(copy + 'appendSelectTrace', { input: truncateCasePreview(input, 90) })}
                       className="accent-primary" onClick={event => event.stopPropagation()} onChange={() => void toggle(row)} />
                   </td>
-                  <td className={cell + ' text-foreground'} title={input}>{truncateCasePreview(input, 90)}</td>
+                  <td className={cell + ' text-foreground'} title={input}>{row.isSubagent && <strong>{row.agentName} · </strong>}{truncateCasePreview(input, 90)}</td>
                   {dataset && <td className={cell}>{options.length === 1 ? truncateCasePreview(options[0].input, 32) : options.length
                     ? t(copy + 'appendAmbiguousCase', { count: options.length }) : t(copy + 'appendUnmatchedCase')}</td>}
                   <td className={cell} title={chosen ?? row.output}>{truncateCasePreview(chosen ?? row.output ?? '', 60)}</td>
@@ -235,7 +241,7 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
                         {t(copy + 'casesInThePinnedDataset')}
                         <select className={field + ' max-w-full'} value={pick.caseId} onChange={event => {
                           const source = options.find(item => item.id === event.target.value);
-                          update(row.traceId, { caseId: source?.id ?? '', reference: source?.expectedOutput ?? '' });
+                          update(row.executionId, { caseId: source?.id ?? '', reference: source?.expectedOutput ?? '' });
                         }}>
                           <option value="">{t(copy + 'selectCases')}</option>
                           {options.map(item => <option value={item.id} key={item.id}>{item.input} · {item.id}</option>)}
@@ -244,22 +250,22 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
                       <label className="flex flex-wrap items-center gap-2">
                         {t('evaluation.experimentForm.outputSpan')}
                         <select className={field + ' max-w-full'} value={pick.spanId} disabled={!spans.length}
-                          onChange={event => update(row.traceId, { spanId: event.target.value })}>
+                          onChange={event => update(row.executionId, { spanId: event.target.value })}>
                           <option value="">{t(spans.length ? 'evaluation.experimentForm.selectAnOutput' : 'evaluation.experimentForm.thisTraceHasNoOutputSpans')}</option>
                           {spans.map(span => <option value={span.spanId} key={span.spanId}>{span.name} · {span.spanId}</option>)}
                         </select>
                       </label>
-                      {expanded === row.traceId ? <div>
+                      {expanded === row.executionId ? <div>
                         <label className="block font-semibold">{t(copy + 'referenceAnswer')}
                           <textarea className={field + ' mt-1 block min-h-16 w-full resize-y'} value={pick.reference} maxLength={200000}
-                            onChange={event => update(row.traceId, { reference: event.target.value })} />
+                            onChange={event => update(row.executionId, { reference: event.target.value })} />
                         </label>
                         <Button type="button" variant="outline" size="sm" className="mt-1.5" onClick={() => setExpanded('')}>
                           {t('evaluation.experimentAnswers.collapse')}
                         </Button>
                       </div> : <div className="flex items-center gap-2">
                         <span>{t(copy + 'referenceAnswer')} · {pick.reference ? truncateCasePreview(pick.reference, 70) : t('evaluation.experimentAnswers.notAnnotated')}</span>
-                        <Button type="button" variant="outline" size="sm" onClick={() => setExpanded(row.traceId)}>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setExpanded(row.executionId)}>
                           {t(copy + (pick.reference ? 'appendEditReference' : 'appendAnnotate'))}
                         </Button>
                       </div>}

@@ -30,13 +30,13 @@ const caseStatus = (ready: boolean) => chip + (ready
 type ReferenceCase = Pick<DatasetVersion['cases'][number], 'id' | 'input' | 'expectedOutput'> & {
   values?: Record<string, unknown>;
 };
-type TraceSelection = Pick<ExperimentEvidence, 'caseId' | 'traceId' | 'revision' | 'spanId'>;
+type TraceSelection = Pick<ExperimentEvidence, 'caseId' | 'traceId' | 'revision' | 'spanId' | 'executionSpanId'>;
 type Preview = { input: string; output?: string };
 type PreparedCase = ReferenceCase & { evidence: ExperimentEvidence; input: string; answer: string; catalog: boolean };
 
 function useTracePreviews(projectId: string, mappings: ReadonlyMap<string, ExperimentEvidence>) {
-  const selectionKey = JSON.stringify([...mappings.values()].map(({ caseId, traceId, revision, spanId }) => ({
-    caseId, traceId, revision, spanId,
+  const selectionKey = JSON.stringify([...mappings.values()].map(({ caseId, traceId, revision, spanId, executionSpanId }) => ({
+    caseId, traceId, revision, spanId, executionSpanId,
   })));
   const [latest, setLatest] = useState<{ key: string; previews: Map<string, Preview | null> }>();
   useEffect(() => {
@@ -44,18 +44,19 @@ function useTracePreviews(projectId: string, mappings: ReadonlyMap<string, Exper
     const selections = JSON.parse(selectionKey) as TraceSelection[];
     const groups = new Map<string, TraceSelection[]>();
     for (const selection of selections) {
-      const group = groups.get(selection.traceId);
+      const key = selection.traceId + ':' + (selection.executionSpanId ?? '');
+      const group = groups.get(key);
       if (group) group.push(selection);
-      else groups.set(selection.traceId, [selection]);
+      else groups.set(key, [selection]);
     }
     const entries = [...groups.entries()];
     const previews = new Map<string, Preview | null>();
     const stateKey = projectId + selectionKey;
     async function load() {
       for (let start = 0; start < entries.length && !request.signal.aborted; start += 6) {
-        await Promise.all(entries.slice(start, start + 6).map(async ([traceId, cases]) => {
+        await Promise.all(entries.slice(start, start + 6).map(async ([, cases]) => {
           try {
-            const detail = await tracesApi.detail(projectId, traceId, request.signal);
+            const detail = await tracesApi.detail(projectId, cases[0].traceId, request.signal, cases[0].executionSpanId);
             for (const selection of cases) {
               const input = experimentTraceInput(detail, selection);
               previews.set(selection.caseId, input === undefined ? null : {

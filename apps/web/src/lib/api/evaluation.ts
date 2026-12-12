@@ -85,6 +85,7 @@ export interface ExperimentEvidence {
   traceId: string;
   revision: string;
   spanId: string;
+  executionSpanId?: string;
   referenceOutput?: string;
   contextSource?: { dataset: { id: string; revision: string; digest: string }; caseId: string };
   inputSource?: { dataset: { id: string; revision: string; digest: string }; caseId: string };

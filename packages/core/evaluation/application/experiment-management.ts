@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ObservationService } from '../../observation/interfaces/trace-service';
+import type { ObservationService, TraceEvidence } from '../../observation/interfaces/trace-service';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { DatasetService } from '../interfaces/dataset-service';
 import type { ExperimentManagementReader } from '../interfaces/experiment-management-service';
@@ -16,15 +16,26 @@ export function managedExperimentResultId(id: string, row: Pick<CaseResult, 'cas
 }
 
 export function createExperimentManagementReader({
-  experiments, datasets, readTrace, readPlan, watch,
+  experiments, datasets, readTrace, readPlan, watch, readSnapshot,
 }: {
   experiments: Pick<ExperimentService, 'report'>;
   datasets: Pick<DatasetService, 'get'>;
   readTrace?: ObservationService['getTraceDetail'];
+  readSnapshot?(context: Parameters<ExperimentService['report']>[0], source: TraceEvidence):
+    Promise<TraceEvidence & { readonly interactionCount: number }>;
   watch?: Pick<ExperimentWatchService, 'isEnabled'>;
   readPlan?(context: Parameters<ExperimentService['report']>[0], id: string): Promise<FrozenExperimentPlan>;
 }): ExperimentManagementReader {
   return {
+    async readPinnedCaseTrace(context, id, caseId) {
+      if (!readPlan || !readSnapshot) return;
+      const plan = await readPlan(context, id);
+      if (plan.mode !== 'score_only') return;
+      const selection = plan.evidence.find(item => item.caseId === caseId);
+      const frozen = plan.cases.find(item => item.id === caseId);
+      if (!selection || !frozen?.artifact || frozen.traceId !== selection.traceId) return;
+      return readSnapshot(context, { traceId: selection.traceId, revision: selection.revision, artifact: frozen.artifact });
+    },
     async readCases(context, id, caseId, page) {
       const { experiment, job, results } = await experiments.report(context, id);
       const { plan } = experiment;
@@ -71,7 +82,7 @@ export function createExperimentManagementReader({
           actualOutput = savedExecutionOutput(statuses);
         }
         if (caseId && traceId && readTrace && (state === 'completed' || failedEvaluator) && (actualOutput === undefined || traceRevision === undefined)) {
-          const trace = await readTrace(context, traceId).catch(error => {
+          const trace = await readTrace(context, traceId, selected?.executionSpanId).catch(error => {
             if (!(error instanceof ApplicationError && error.definition.category === 'not-found')) throw error;
             return undefined;
           });
@@ -90,6 +101,7 @@ export function createExperimentManagementReader({
           ...(!progress?.failure && failedEvaluator && {
             failure: { code: failedEvaluator.failureCode, message: failedEvaluator.reason },
           }),
+          ...(selected?.executionSpanId && { executionSpanId: selected.executionSpanId }),
           ...(selected?.comparisonSide && { comparisonSide: selected.comparisonSide, comparisonCaseId: selected.comparisonCaseId }),
           ...(retry && { retry: { id: retry.id, state: retry.state, evaluators: retry.evaluators, ...(retry.error && { error: retry.error }) } }) };
       }));

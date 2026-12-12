@@ -41,7 +41,7 @@ export function versionTrace(row: ObservedExecution): VersionTrace {
 
 export function matchingVersionTrace(row: ObservedExecution, query: VersionAnalysisQuery): boolean {
   const timestamp = Date.parse(row.timestamp);
-  return !row.isSubagent && (!query.agent || query.agent === row.agentName) &&
+  return Boolean(row.isSubagent) === (query.scope === 'subagent') && (!query.agent || query.agent === row.agentName) &&
     (!query.framework || query.framework === row.framework || query.framework === row.platform) &&
     (query.from === undefined || timestamp >= query.from) && (query.to === undefined || timestamp < query.to);
 }

@@ -1789,6 +1789,7 @@
                       "type": "string",
                       "pattern": "^[0-9a-f]{64}$"
                     },
+                    "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span。省略时保留整条 Trace 证据。" },
                     "spanId": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{16}$"

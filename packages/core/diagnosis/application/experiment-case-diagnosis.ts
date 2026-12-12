@@ -7,7 +7,7 @@ import type { DiagnosisInput } from '../interfaces/diagnosis-service';
 import type { ExperimentManagementReader } from '../../evaluation/interfaces/experiment-management-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ObservationService } from '../../observation/interfaces/trace-service';
+import type { ObservationService, TraceEvidence } from '../../observation/interfaces/trace-service';
 import type { CaseDiagnosisService, CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
 import type { CaseDiagnosisReader, CaseDiagnosisRecords } from '../interfaces/internal/case-diagnosis-records';
 import { caseDiagnosisResultIds, caseDiagnosisStartInput, diagnosisError } from '../validation/diagnosis-input';
@@ -20,15 +20,15 @@ export function createExperimentCaseDiagnosis(
   records: CaseDiagnosisRecords & { checkCapability(context: WorkspaceContext, input: DiagnosisPluginSubmission): Promise<DiagnosisCapability> },
   benchmark?: { matches: (experimentId: string) => boolean; read: CaseDiagnosisReader; evidence?(context: WorkspaceContext, target: CaseDiagnosisTarget): Promise<DiagnosisInput['evidence']> },
 ): CaseDiagnosisService {
-  async function readTrace(context: WorkspaceContext, id: string) {
-    try { return await observation.getTraceDetail(context, id); }
+  async function readTrace(context: WorkspaceContext, id: string, executionSpanId?: string) {
+    try { return await observation.getTraceDetail(context, id, executionSpanId); }
     catch (error) {
       if (error instanceof ApplicationError && error.definition.category === 'not-found') return undefined;
       throw error;
     }
   }
 
-  async function readCase(context: WorkspaceContext, experimentId: string, caseId: string): Promise<CaseDiagnosisTarget> {
+  async function readCase(context: WorkspaceContext, experimentId: string, caseId: string): Promise<CaseDiagnosisTarget & { pinned?: TraceEvidence }> {
     if (benchmark?.matches(experimentId)) {
       const target = await benchmark.read(context, experimentId, caseId);
       const trace = target.traceId ? await readTrace(context, target.traceId) : undefined;
@@ -38,12 +38,17 @@ export function createExperimentCaseDiagnosis(
     const result = await experiments.readCases(context, experimentId, caseId);
     const item = result.cases.find(row => row.id === caseId);
     if (!item) throw diagnosisError('CASE_DIAGNOSIS_CASE_NOT_FOUND', 'not-found', 'Experiment case not found.');
-    const trace = item.traceId ? await readTrace(context, item.traceId) : undefined;
+    const pinned = item.traceId && item.traceRevision
+      ? await experiments.readPinnedCaseTrace?.(context, experimentId, caseId) : undefined;
+    if (pinned && (pinned.traceId !== item.traceId || pinned.revision !== item.traceRevision)) {
+      throw diagnosisError('CASE_DIAGNOSIS_INPUT_CHANGED', 'conflict', 'The evidence changed. Preview it again.');
+    }
+    const trace = !pinned && item.traceId ? await readTrace(context, item.traceId, item.executionSpanId) : undefined;
     const usable = trace && !trace.indexing && (!item.traceRevision || item.traceRevision === trace.revision) ? trace : undefined;
     return {
       experimentName: result.name, input: item.input, actualOutput: item.actualOutput ?? '', referenceOutput: item.expectedOutput ?? null,
-      traceId: item.traceId, traceRevision: usable?.revision,
-      interactionCount: usable?.spans.filter(span => typeof span.attributes.role === 'string').length ?? 0,
+      pinned, traceId: item.traceId, traceRevision: pinned?.revision ?? usable?.revision, ...(item.executionSpanId && { executionSpanId: item.executionSpanId }),
+      interactionCount: pinned?.interactionCount ?? usable?.spans.filter(span => typeof span.attributes.role === 'string').length ?? 0,
       results: result.results.filter(row => row.caseId === caseId).map(row => ({
         id: row.id, evaluator: row.evaluator.key, version: row.evaluator.version, score: row.score ?? null,
         summary: row.status === 'unscored' ? row.reason : undefined, evidence: row.evidence,
@@ -52,10 +57,10 @@ export function createExperimentCaseDiagnosis(
     };
   }
 
-  async function evidenceFor(context: WorkspaceContext, snapshot: CaseDiagnosisTarget, inputHash: string): Promise<DiagnosisInput['evidence']> {
+  async function evidenceFor(context: WorkspaceContext, snapshot: CaseDiagnosisTarget, inputHash: string, pinned?: TraceEvidence): Promise<DiagnosisInput['evidence']> {
     const evidence: DiagnosisInput['evidence'][number][] = [];
     if (snapshot.traceId && snapshot.traceRevision) {
-      const frozen = await observation.freeze(context, snapshot.traceId, { revision: snapshot.traceRevision }, 'case-preview:' + inputHash);
+      const frozen = pinned ?? await observation.freeze(context, snapshot.traceId, { revision: snapshot.traceRevision, ...(snapshot.executionSpanId && { executionSpanId: snapshot.executionSpanId }) }, 'case-preview:' + inputHash);
       evidence.push({ kind: 'trace', schema: { type: 'agent-insight.trace-bundle', version: '2' }, role: 'primary', traceId: snapshot.traceId,
         artifact: { id: frozen.artifact.id, revision: frozen.artifact.revision, digest: frozen.artifact.digest } });
     }
@@ -63,24 +68,27 @@ export function createExperimentCaseDiagnosis(
     return evidence;
   }
 
-  async function preview(context: WorkspaceContext, experimentId: string, caseId: string, resultIds: string[]) {
+  async function prepare(context: WorkspaceContext, experimentId: string, caseId: string, resultIds: string[]) {
     const selected = new Set(caseDiagnosisResultIds(resultIds));
-    const target = await readCase(context, experimentId, caseId);
+    const { pinned, ...target } = await readCase(context, experimentId, caseId);
     const results = target.results.filter(row => selected.has(row.id)).sort((a, b) => a.id.localeCompare(b.id));
     if (results.length !== selected.size) {
       throw diagnosisError('CASE_DIAGNOSIS_RESULT_NOT_FOUND', 'not-found', 'A selected evaluation result is missing.');
     }
     const snapshot = { ...target, results };
     const inputHash = fingerprint(snapshot);
-    const evidence = await evidenceFor(context, snapshot, inputHash);
+    const evidence = await evidenceFor(context, snapshot, inputHash, pinned);
     const capability = snapshot.artifacts?.length && !evidence.length && benchmark?.evidence
       ? { available: false, missingEvidence: ['artifacts'], code: 'DIAGNOSIS_ARTIFACTS_UNREADABLE' }
       : await records.checkCapability(context, { evidence, options: {} });
-    return { inputHash, snapshot, capability };
+    return { inputHash, snapshot, capability, evidence };
   }
 
   return {
-    preview,
+    async preview(context, experimentId, caseId, resultIds) {
+      const { inputHash, snapshot, capability } = await prepare(context, experimentId, caseId, resultIds);
+      return { inputHash, snapshot, capability };
+    },
     async list(context, experimentId, caseId) {
       const target = await readCase(context, experimentId, caseId);
       return {
@@ -94,7 +102,7 @@ export function createExperimentCaseDiagnosis(
         const previous = await records.findQueuedCaseRun?.(context, experimentId, caseId, input.key, input.expectedInputHash, input.resultIds);
         if (previous) return { id: previous.id, state: previous.state ?? 'queued' };
       }
-      const { inputHash, snapshot, capability } = await preview(context, experimentId, caseId, input.resultIds);
+      const { inputHash, snapshot, capability, evidence } = await prepare(context, experimentId, caseId, input.resultIds);
       if (inputHash !== input.expectedInputHash) {
         throw diagnosisError('CASE_DIAGNOSIS_INPUT_CHANGED', 'conflict', 'The evidence changed. Preview it again.');
       }
@@ -103,7 +111,6 @@ export function createExperimentCaseDiagnosis(
         throw diagnosisError('CASE_DIAGNOSIS_INPUT_TOO_LARGE', 'payload-too-large', 'The diagnosis input snapshot is too large.');
       }
       if (!capability.available) throw diagnosisError(capability.code ?? 'DIAGNOSIS_EVIDENCE_REQUIRED', 'invalid-content', 'The selected diagnosis method requires additional evidence.');
-      const evidence = await evidenceFor(context, snapshot, inputHash);
       if (input.background && records.queueCaseRun) {
         const { id, state } = await records.queueCaseRun(context, { evidence }, input.key, storedSnapshot);
         return { id, state: state ?? 'queued' };
@@ -121,7 +128,8 @@ const digest = (inputHash: string, resultIds: readonly string[]) => hash([inputH
 /** Source correlation only. All jobs, leases, progress, cancellation and errors belong to the common task service. */
 export function createCaseDiagnosisTasks(tasks: DiagnosisSourceTaskService) {
   async function startCaseRun(context: WorkspaceContext, input: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot) {
-    const { id } = await tasks.startSourceRun(context, { ...input, executionId: input.evidence.some(source => (source.kind ?? (source.traceId ? 'trace' : 'artifact')) === 'trace') ? snapshot.traceId : undefined }, key, {
+    const executionId = snapshot.executionSpanId ? snapshot.traceId + ':' + snapshot.executionSpanId : snapshot.traceId;
+    const { id } = await tasks.startSourceRun(context, { ...input, executionId: input.evidence.some(source => (source.kind ?? (source.traceId ? 'trace' : 'artifact')) === 'trace') ? executionId : undefined }, key, {
       source: caseSource(snapshot.experimentId, snapshot.caseId), contexts: [caseDiagnosisContext(snapshot)],
       digest: digest(snapshot.inputHash, snapshot.results.map(result => result.id)),
     });

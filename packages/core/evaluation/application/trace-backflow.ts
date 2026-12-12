@@ -52,16 +52,10 @@ export function createTraceBackflow(
     if (!scoped || (source.spanId !== undefined && !selected)) {
       throw requestError('EVALUATION_TRACE_SPAN_NOT_FOUND', 'not-found', 'Trace 中没有找到指定的子 Agent 执行。');
     }
-    const selectedSpanIds = selected ? new Set(scoped.spans.map(span => span.spanId)) : undefined;
-    const spans = selectedSpanIds ? trace.spans.filter(span => selectedSpanIds.has(span.spanId)).map(span =>
-      span.spanId === scoped.rootSpanId ? { ...span, parentSpanId: undefined } : span) : trace.spans;
-    const extracted = traceValues({ ...scoped, spans });
-    const lastReply = selected ? scoped.spans.filter(span => span.attributes.role === 'assistant')
-      .reduce<typeof selected | undefined>((latest, span) => !latest || BigInt(latest.startTimeUnixNano) <= BigInt(span.startTimeUnixNano) ? span : latest, undefined) : undefined;
+    const extracted = traceValues(scoped);
     const values = selected ? { ...extracted,
       input: (selected.attributes.query ?? selected.attributes.input ?? selected.attributes['input.value'] ?? extracted.input) as DatasetValue,
-      output: (selected.attributes.finalResult ?? selected.attributes.output ?? selected.attributes['output.value'] ??
-        lastReply?.attributes.output ?? lastReply?.attributes['output.value'] ?? lastReply?.attributes.content ?? null) as DatasetValue,
+      output: (selected.attributes.finalResult ?? selected.attributes.output ?? selected.attributes['output.value'] ?? null) as DatasetValue,
     } : extracted;
     const root = selected ?? scoped.spans.find(item => item.spanId === scoped.rootSpanId);
     const identifier = root?.attributes['task.id'] ?? root?.attributes.task_id;

@@ -7,6 +7,10 @@ test('bulk selection deduplicates traces, preserves other pages, and respects th
   const rows = [{ traceId: 'selected-0' }, { traceId: 'new-1' }, { traceId: 'new-1' }, { traceId: 'new-2' }, { traceId: 'new-3' }];
   assert.deepEqual(experimentTraceCandidates(rows, selected).map(item => item.traceId), ['new-1', 'new-2']);
   assert.equal(selected.size, 98);
+  const siblings = ['root', 'root:intent', 'root:recall', 'root:intent', 'root:answer']
+    .map(executionId => ({ traceId: 'root', executionId }));
+  assert.deepEqual(experimentTraceCandidates(siblings, new Set(['root', 'root:recall'])).map(item => item.executionId),
+    ['root:intent', 'root:answer']);
 });
 
 test('numbered navigation keeps the current and boundary pages visible', () => {

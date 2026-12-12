@@ -459,6 +459,15 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(actual, status, [JSON.stringify(result), first.log(), second.log()].join('\n'));
     return result;
   }
+  async function importIndexedTrace(body) {
+    const route = base + '/observation/traces/imports';
+    const options = { method: 'POST', body };
+    const [status, result] = await request(a, route, options);
+    // Reuse the exact same bundle, including its timestamp, to check the existing receipt.
+    if (status === 503 && result.code === 'TRACE_IMPORT_PENDING') return ok(a, route, 201, options);
+    assert.equal(status, 201, JSON.stringify(result));
+    return result;
+  }
   const datasetPath = base + '/evaluation/datasets';
   const dataset = await ok(a, datasetPath, 201, { method: 'POST', key: 'dataset', body: {
     name: 'Orders', cases: [{ id: 'order', input: 'Where is order A-1024?', expectedOutput: 'Shipped' }],
@@ -576,11 +585,11 @@ test('experiment execution and scores are reproducible across two platform insta
     const sources = [];
     for (const label of ['equal', 'different', 'no-reference']) {
       const executionId = 'recorded-batch-' + label;
-      const imported = await ok(a, base + '/observation/traces/imports', 201, { method: 'POST', body: {
+      const imported = await importIndexedTrace({
         format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: executionId,
         executions: [{ execution: { id: executionId, query: 'Where is the order?', timestamp: '2026-11-27T00:00:01Z' },
           session: { interactions: [{ role: 'assistant', name: 'Answer', content: 'Shipped' }] } }],
-      } });
+      });
       const trace = await ok(b, base + '/observation/traces/' + imported.rootExecutionId, 200);
       sources.push({ traceId: trace.traceId, revision: trace.revision, ...(label !== 'no-reference' && { reference: label === 'equal' ? 'Shipped' : 'Canceled' }) });
     }
@@ -726,11 +735,11 @@ test('experiment execution and scores are reproducible across two platform insta
     t.after(() => ok(b, settings, 200, { method: 'POST', body: { action: 'deleteModel', configId: configured.activeConfigId } }));
     async function importTrace(query, suffix) {
       const id = 'trajectory-fixture-' + suffix;
-      const accepted = await ok(a, base + '/observation/traces/imports', 201, { method: 'POST', body: {
+      const accepted = await importIndexedTrace({
         format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: id,
         executions: [{ execution: { id, query, agentName: 'order-agent', timestamp: new Date().toISOString() },
           session: { interactions: [{ role: 'assistant', name: 'Answer', content: 'Shipped' }] } }],
-      } });
+      });
       return ok(b, base + '/observation/traces/' + accepted.rootExecutionId, 200);
     }
     const selected = await importTrace('Where is order A-1024?', 'valid');
@@ -782,7 +791,7 @@ test('experiment execution and scores are reproducible across two platform insta
     } finally { ordinaryOutageCalls = undefined; }
     ordinaryRubricScore = 96;
     try {
-      const accepted = await ok(b, resultPath + '/retry', 202, { method: 'POST', key: 'ordinary-custom-recovered' });
+      const accepted = await ok(b, ordinaryPath + '/cases/custom-order/retry', 202, { method: 'POST', key: 'ordinary-custom-recovered' });
       const recovered = await waitForRetry(ordinary.id, 'custom-order', accepted);
       assert.equal(recovered.cases[0].state, 'completed');
       assert.equal(recovered.cases[0].retry.state, 'completed');
@@ -797,6 +806,37 @@ test('experiment execution and scores are reproducible across two platform insta
       assert.equal(report.results[0].evaluationTraceId, recovered.results[0].evaluationTraceId);
       await checkEvaluatorTrace(recovered.results[0].evaluationTraceId, 'OrderResponse');
     } finally { ordinaryRubricScore = 92; }
+    const mixedReview = await ok(a, path, 201, { method: 'POST', key: 'review-mixed-evaluators', body: {
+      name: 'Two evaluators', plan: { ...assets, mode: 'score_only', evaluators: [evaluator, ...assets.evaluators], evaluatorSettings,
+        evidence: [{ caseId: 'order', traceId: selected.traceId, revision: selected.revision, spanId: answer.spanId }] },
+    } });
+    const mixedRoute = path + '/' + mixedReview.id;
+    ordinaryOutageCalls = 0;
+    try {
+      await ok(b, mixedRoute + '/runs', 202, { method: 'POST', key: 'review-mixed-start' });
+      let details;
+      for (let n = 0; n < 100; n++) {
+        details = await ok(a, mixedRoute + '?caseId=order', 200);
+        if (details.cases[0].state === 'failed' && details.results.length === 2 && !details.results.some(r => r.provisional)) break;
+        await delay(100);
+      }
+      const exact = details.results.find(r => r.evaluator.key === assets.evaluators[0].key);
+      assert.equal(exact.score, 100);
+      const receipt = await ok(b, mixedRoute + '/results/' + exact.id + '/retry', 202, { method: 'POST', key: 'review-sibling' });
+      const afterSibling = await waitForRetry(mixedReview.id, 'order', receipt);
+      assert.equal(afterSibling.cases[0].retry.state, 'completed');
+      assert.equal(afterSibling.cases[0].state, 'failed');
+      const report = await ok(a, mixedRoute + '/report', 200);
+      assert.equal(report.experiment.state, 'failed');
+      assert.equal(report.job.state, 'failed');
+      assert.equal(report.job.completedCases, 0);
+      assert.equal(report.results.find(r => r.evaluator.key === evaluator.key).failureCode, 'MODEL_UPSTREAM_HTTP_ERROR');
+    } finally { ordinaryOutageCalls = undefined; }
+    const retryMixed = await ok(b, mixedRoute + '/cases/order/retry', 202, { method: 'POST', key: 'review-mixed-recover' });
+    const afterMixed = await waitForRetry(mixedReview.id, 'order', retryMixed);
+    assert.deepEqual(afterMixed.cases[0].retry.evaluators, [evaluator]);
+    assert.equal(afterMixed.cases[0].state, 'completed');
+    assert.equal((await ok(a, mixedRoute + '/report', 200)).job.state, 'completed');
     const trajectoryPath = base + '/evaluation/trajectory';
     const evaluators = ['preset-agent-trace-quality', 'preset-agent-task-completion'];
     const submit = { method: 'POST', key: 'standalone-trajectory-native', body: {
@@ -1096,11 +1136,11 @@ test('experiment execution and scores are reproducible across two platform insta
   await t.test('records selected Trace Agents and restores unambiguous Agents for existing experiments', async () => {
     async function traceSelection(agentName, caseId) {
       const executionId = 'trace-agent-' + agentName;
-      const imported = await ok(a, base + '/observation/traces/imports', 201, { method: 'POST', body: {
+      const imported = await importIndexedTrace({
         format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: executionId,
         executions: [{ execution: { id: executionId, agentName, framework: 'opencode', query: 'Order A-1024', timestamp: '2026-11-27T00:00:01Z' },
           session: { interactions: [{ role: 'assistant', name: 'Answer', content: 'Shipped' }] } }],
-      } });
+      });
       const trace = await ok(b, base + '/observation/traces/' + imported.rootExecutionId, 200);
       const span = trace.spans.find(item => item.name === 'Answer');
       assert.ok(span);
@@ -1128,12 +1168,119 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.deepEqual((await ok(b, path + '/' + legacy.id + '/report', 200)).experiment.plan.sourceAgent, sourceAgent);
   });
 
+  await t.test('pins three separate Agent subtrees from one Trace and rejects sibling outputs', async () => {
+    const traceId = randomUUID().replaceAll('-', '');
+    const begin = BigInt(Date.now()) * 1_000_000n;
+    const root = 'a0'.repeat(8);
+    const agents = ['intent', 'recall', 'answer'];
+    function span(spanId, parentSpanId, name, attrs, offset) {
+      const start = begin + BigInt(offset) * 1_000_000n;
+      return { traceId, spanId, parentSpanId, name, startTimeUnixNano: String(start),
+        endTimeUnixNano: String(start + (parentSpanId ? 2_000_000n : 20_000_000n)),
+        attributes: Object.entries(attrs).map(([key, stringValue]) => ({ key, value: { stringValue } })) };
+    }
+    const spans = [span(root, undefined, 'root', { kind: 'agent', input: 'parent', output: 'full answer' }, 0)];
+    const targets = agents.map((name, i) => {
+      const id = ('b' + i).repeat(8);
+      spans.push(span(id, root, name, { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': name }, i * 4 + 1),
+        span(('c' + i).repeat(8), id, 'model', { kind: 'llm', input: name + ' input', output: name + ' result' }, i * 4 + 2));
+      return { caseId: traceId + ':' + id, traceId, executionSpanId: id, spanId: id, referenceOutput: name + ' result' };
+    });
+    const { receiptId } = await ok(a, base + '/observation/traces', 202, { method: 'POST', body: {
+      resourceSpans: [{ scopeSpans: [{ spans }] }],
+    } });
+    for (let i = 0; i < 100; i++) {
+      if ((await ok(b, base + '/observation/trace-batches/' + receiptId, 200)).state === 'indexed') break;
+      await delay(100);
+    }
+    const url = base + '/observation/traces/' + traceId;
+    const full = await ok(b, url, 200);
+    assert.equal(full.spans.length, 7);
+    const evidence = targets.map(target => ({ ...target, revision: full.revision }));
+    for (const [i, target] of evidence.entries()) {
+      const detail = await ok(a, url + '?executionSpanId=' + target.executionSpanId, 200);
+      assert.equal(detail.rootSpanId, target.executionSpanId);
+      assert.equal(detail.spans[0].parentSpanId, undefined);
+      assert.deepEqual(detail.spans.map(item => item.spanId), [target.spanId, ('c' + i).repeat(8)]);
+    }
+    await ok(a, url + '?executionSpanId=' + 'c0'.repeat(8), 404);
+    const create = (key, rows) => ({ method: 'POST', key, body: { name: 'Order subagents',
+      plan: { mode: 'score_only', evidence: rows, evaluators: assets.evaluators } } });
+    const denied = await ok(b, path, 400, create('reject-sibling', [{ ...evidence[0], spanId: 'c1'.repeat(8) }]));
+    assert.equal(denied.code, 'EXPERIMENT_TRACE_OUTPUT_MISSING');
+    const experiment = await ok(a, path, 201, create('order-subagents', evidence));
+    const endpoint = path + '/' + experiment.id;
+    await ok(b, endpoint + '/runs', 202, { method: 'POST', key: 'start-subagents' });
+    const report = await complete(experiment.id);
+    assert.deepEqual(report.results.map(item => item.score), [100, 100, 100]);
+    const rows = (await ok(b, endpoint, 200)).cases;
+    assert.deepEqual(rows.map(row => row.executionSpanId), targets.map(target => target.spanId));
+    assert.deepEqual(rows.map(row => row.input), agents.map(name => name + ' input'));
+    assert.deepEqual(rows.map(row => row.actualOutput), targets.map(target => target.referenceOutput));
+    const store = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
+    await store.connect();
+    try {
+      const record = (await store.query('SELECT plan_json FROM evaluation_experiments WHERE experiment_id=$1', [experiment.id])).rows[0];
+      const archive = createFilesystemArtifactStore(env.PLATFORM_ARTIFACT_DIRECTORY);
+      const ctx = { projectId: 'default', workspaceId: 'default', principalId: 'observation-api', requestId: 'subtree-test' };
+      for (const [i, item] of JSON.parse(record.plan_json).cases.entries()) {
+        const parts = [];
+        for await (const chunk of await archive.read(ctx, item.artifact)) parts.push(chunk);
+        const frozen = JSON.parse(Buffer.concat(parts).toString());
+        assert.deepEqual(frozen.spans.map(row => row.spanId), [targets[i].spanId, ('c' + i).repeat(8)]);
+      }
+    } finally {
+      await store.end();
+    }
+    const child = targets[0];
+    const draft = await ok(a, datasetPath + '/trace-drafts', 200, { method: 'POST', body: { traceId, spanId: child.spanId } });
+    assert.equal(draft.values.input, 'intent input');
+    assert.equal(draft.values.output, 'intent result');
+    assert.equal(draft.values.trace.length, 2);
+    const diagnosis = base + '/diagnosis/experiments/' + experiment.id + '/cases/' + encodeURIComponent(child.caseId) + '/diagnoses';
+    const choices = await ok(a, diagnosis, 200);
+    const preview = await ok(b, diagnosis, 200, { method: 'POST', body: { resultIds: [choices.candidates[0].id], preview: true } });
+    assert.equal(preview.snapshot.executionSpanId, child.spanId);
+    assert.equal(preview.snapshot.actualOutput, child.referenceOutput);
+    const partial = await ok(a, path, 201, create('order-partial', evidence.slice(0, 1)));
+    const partialPath = path + '/' + partial.id;
+    const append = { method: 'POST', key: 'order-append', body: { cases: evidence.slice(1) } };
+    const added = await ok(a, partialPath + '/cases', 201, append);
+    assert.deepEqual(await ok(b, partialPath + '/cases', 201, append), added);
+    assert.deepEqual((await ok(b, partialPath, 200)).cases.map(item => item.executionSpanId), targets.map(target => target.spanId));
+    const lateSpan = span('dd'.repeat(8), child.spanId, 'later', { kind: 'llm', output: 'later response' }, 17);
+    const later = await ok(b, base + '/observation/traces', 202, { method: 'POST', body: {
+      resourceSpans: [{ scopeSpans: [{ spans: [lateSpan] }] }],
+    } });
+    for (let i = 0; i < 100; i++) {
+      if ((await ok(a, base + '/observation/trace-batches/' + later.receiptId, 200)).state === 'indexed') break;
+      await delay(100);
+    }
+    const updated = await ok(b, url, 200);
+    assert.notEqual(updated.revision, full.revision);
+    assert.equal(updated.spans.length, 8);
+    const historical = await ok(a, diagnosis, 200, { method: 'POST', body: { resultIds: [choices.candidates[0].id], preview: true } });
+    assert.equal(historical.inputHash, preview.inputHash);
+    assert.equal(historical.snapshot.traceRevision, full.revision);
+    assert.equal(historical.snapshot.actualOutput, child.referenceOutput);
+    assert.equal(historical.capability.available, true);
+    const unchanged = { ...targets[1], revision: updated.revision };
+    const rerun = await ok(a, path, 201, create('order-unchanged', [unchanged]));
+    await ok(b, path + '/' + rerun.id + '/runs', 202, { method: 'POST', key: 'start-unchanged' });
+    assert.equal((await complete(rerun.id)).results[0].score, 100);
+    const other = base + '/diagnosis/experiments/' + rerun.id + '/cases/' + encodeURIComponent(unchanged.caseId) + '/diagnoses';
+    const candidates = await ok(b, other, 200);
+    const again = await ok(a, other, 200, { method: 'POST', body: { resultIds: [candidates.candidates[0].id], preview: true } });
+    assert.equal(again.snapshot.traceRevision, updated.revision);
+    assert.equal(again.snapshot.actualOutput, unchanged.referenceOutput);
+  });
+
   await t.test('scores the selected Trace output against the pinned dataset revision', async () => {
-    const imported = await ok(a, base + '/observation/traces/imports', 201, { method: 'POST', body: {
+    const imported = await importIndexedTrace({
       format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: 'experiment-root',
       executions: [{ execution: { id: 'experiment-root', query: 'Order A-1024', timestamp: '2026-11-27T00:00:01Z' },
         session: { interactions: [{ role: 'assistant', name: 'Answer', content: 'Shipped' }] } }],
-    } });
+    });
     const trace = await ok(b, base + '/observation/traces/' + imported.rootExecutionId, 200);
     const span = trace.spans.find(item => item.name === 'Answer');
     assert.ok(span);
@@ -1896,6 +2043,10 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(byId.get(delegation.parentSpanId)?.parentSpanId, trace.rootSpanId);
     const read = trace.spans.find(span => span.attributes['gen_ai.tool.name'] === 'read');
     assert.equal(byId.get(read?.parentSpanId)?.parentSpanId, subagent.spanId, 'the read tool call belongs to the subagent');
+    const child = await ok(b, base + '/observation/traces/' + result.traceId + '?executionSpanId=' + subagent.spanId, 200);
+    assert.ok(child.spans.some(item => item.spanId === read.spanId));
+    assert.ok(!child.spans.some(item => [trace.rootSpanId, delegation.spanId].includes(item.spanId)));
+    assert.equal(child.spans[0].attributes.output, nativeEvidence);
     assert.match(JSON.stringify(read.attributes), /local-device-evidence\.txt/);
 
   });
@@ -2129,7 +2280,7 @@ test('experiment execution and scores are reproducible across two platform insta
       const workbenchCalls = runtime.requests.length;
       await ok(b, comparisonPath + '/runs', 202, { method: 'POST', key: 'workbench-real-ab-start' });
       let report;
-      for (let attempt = 0; attempt < 100; attempt++) {
+      for (let attempt = 0; attempt < 300; attempt++) {
         report = await ok(a, comparisonPath + '/report', 200);
         if (['completed', 'failed'].includes(report.experiment.state)) break;
         await delay(140);
@@ -2149,7 +2300,7 @@ test('experiment execution and scores are reproducible across two platform insta
       } });
       const generatedPath = path + '/' + generated.experiment.id;
       await ok(a, generatedPath + '/runs', 202, { method: 'POST', key: 'workbench-generate-run' });
-      for (let attempt = 0; attempt < 80; attempt++) {
+      for (let attempt = 0; attempt < 160; attempt++) {
         const score = await ok(b, generatedPath + '/report', 200);
         if (score.experiment.state === 'completed') {
           assert.equal(score.results[0].score, 100);

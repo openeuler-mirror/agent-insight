@@ -104,7 +104,7 @@ export function createObservationBrowserController(service: ObservationBrowserSe
           const from = readDate(q.get('from'));
           const to = readDate(q.get('to'));
           if (from !== undefined && to !== undefined && from >= to) throw observationQueryInvalid();
-          const query = { from, to, agent: optional('agent'), framework: optional('framework'), questionKey: optional('questionKey') };
+          const query = { from, to, scope: readOption(q.get('scope'), ['main', 'subagent'] as const), agent: optional('agent'), framework: optional('framework'), questionKey: optional('questionKey') };
           const limit = Number(q.get('limit') ?? '100');
           if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw observationQueryInvalid();
           if (versionTag) {

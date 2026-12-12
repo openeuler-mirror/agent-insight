@@ -480,6 +480,14 @@ test('a malformed structured judge response retries by default and preserves the
   assert.equal(row.actualOutput, 'Shipped');
   assert.deepEqual(row.failure, { code: 'EXPERIMENT_JUDGE_OUTPUT_INVALID_JSON',
     message: 'The evaluator model returned invalid JSON or an unexpected structure.' });
+  await run.retryScore(selection.caseId, rows[1]);
+  await run.workRetry();
+  const retried = await run.report();
+  assert.equal(retried.job?.state, 'failed');
+  assert.equal(retried.job?.completedCases, 0);
+  assert.equal(retried.experiment.state, 'failed');
+  assert.equal((await run.cases()).cases[0].state, 'failed');
+  assert.equal(retried.results[1].score, 100);
 });
 
 test('a missing trigger annotation fails its slot and preserves its sibling score and frozen answer', async t => {
@@ -607,8 +615,11 @@ test('trajectory-only case and result retries use frozen evidence and retain pub
   await run.retryScore(selection.caseId, refs[1]);
   await run.workRetry();
   assert.deepEqual((await run.report()).results.map(row => row.score), [100, 60]);
-  await run.retryScore(selection.caseId, refs[0]);
+  assert.equal((await run.cases()).cases[0].state, 'failed');
+  await run.retryCase(selection.caseId);
+  assert.deepEqual((await run.cases()).cases[0].retry?.evaluators, [refs[0]]);
   await run.workRetry();
+  assert.equal((await run.cases()).cases[0].state, 'completed');
   assert.deepEqual((await run.report()).results.map(row => row.score), [100, 60]);
   assert.deepEqual(calls, ['first', 'second', 'second', 'second', 'first']);
 

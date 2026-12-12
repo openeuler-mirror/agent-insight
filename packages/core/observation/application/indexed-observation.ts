@@ -1,9 +1,21 @@
 import { isJiuwenInternalAgentSpan } from '../adapters/jiuwen-otlp';
 import type { ObservedExecution, ObservationExecutionProjection } from '../interfaces/observation-browser-service';
-import type { ObservationSpan, ObservationTraceDetail } from '../interfaces/trace-service';
+import type { ObservationSpan, ObservationTraceDetail, ObservationValue, TraceStatus } from '../interfaces/trace-service';
 import { benchmarkModelPrompt } from '../adapters/harbor-benchmark-otlp';
-import { traceRunStatus } from './observation';
 import { frameworkCompletion } from './stored-framework-intake';
+
+export function traceRunStatus(root: ObservationSpan | undefined): TraceStatus {
+  if (!root) return 'running';
+  const { attributes } = root;
+  const execution = attributes.executionStatus ?? attributes.execution_status;
+  if (execution === 'in_progress') return 'running';
+  if (execution === 'completed') return 'success';
+  if (execution === 'failed' || execution === 'interrupted') return execution;
+  const reported = attributes.traceStatus ?? attributes.trace_status;
+  if (reported === 'running' || reported === 'timed_out' || reported === 'success' || reported === 'failed' || reported === 'interrupted') return reported;
+  if (attributes['otel.status_code'] === 'ERROR') return 'failed';
+  return root.endTimeUnixNano !== undefined || typeof attributes.executionId === 'string' ? 'success' : 'running';
+}
 
 export function text(...items: unknown[]): string | undefined {
   return items.find((item): item is string => typeof item === 'string' && Boolean(item.trim()));
@@ -51,6 +63,22 @@ function agentName(span: ObservationSpan) {
   return text(span.attributes.subagentName, span.attributes.agentName, span.attributes['agent.name'], span.attributes['gen_ai.agent.name'], span.attributes['service.name']);
 }
 
+function firstValue(...values: (ObservationValue | undefined)[]) {
+  return values.find(value => value != null && (typeof value !== 'string' || value.trim()));
+}
+
+function agentValues(root: ObservationSpan, own: readonly ObservationSpan[]) {
+  const attrs = root.attributes;
+  const messages = own.filter(span => span.attributes.role === 'assistant' || span.attributes.role === 'user' || isModel(span))
+    .sort((a, b) => Number(BigInt(a.startTimeUnixNano) - BigInt(b.startTimeUnixNano)) || a.spanId.localeCompare(b.spanId));
+  const replies = messages.filter(span => span.attributes.role !== 'user');
+  const input = firstValue(attrs.query, attrs.input, attrs['input.value']) ??
+    messages.map(({ attributes: a }) => firstValue(a.role === 'user' ? a.content : undefined, a.input, a['input.value'])).find(value => value != null);
+  const output = firstValue(attrs.finalResult, attrs.output, attrs['output.value']) ??
+    replies.map(({ attributes: a }) => firstValue(a.output, a['output.value'], a.content)).reverse().find(value => value != null);
+  return { input, output };
+}
+
 function harborOpenCodeInput(root: ObservationSpan, framework: string | undefined, spans: readonly ObservationSpan[]) {
   const a = root.attributes;
   if (a['service.name'] !== 'harbor' || !text(a['atif.schema_version']) ||
@@ -95,6 +123,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
   const make = (span: ObservationSpan, children: readonly ObservationSpan[], isSubagent: boolean): ObservedExecution => {
     const a = span.attributes;
     const framework = text(a.framework, a['agent_insight.framework'], a['agent.framework'], root.attributes.framework);
+    const selected = isSubagent ? agentValues(span, children) : undefined;
     const modelCandidates = children.filter(isModel);
     const modelCalls = modelCandidates.filter(call => call.attributes['agent_insight.model.aggregate'] !== true);
     const modelSpans = modelCalls.length ? modelCalls : modelCandidates;
@@ -128,8 +157,8 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       framework, platform: text(a.platform, framework),
       agentName: agentName(span),
       name: span.name,
-      input: text(a.query, a.input) ?? (!isSubagent ? harborOpenCodeInput(span, framework, children) : undefined) ?? text(span.name),
-      output: text(a.finalResult, a.output, !isSubagent ? reportedOutput?.attributes['agent_insight.framework.output'] : undefined),
+      input: text(a.query, a.input, selected?.input) ?? (!isSubagent ? harborOpenCodeInput(span, framework, children) : undefined) ?? text(span.name),
+      output: text(a.finalResult, a.output, selected?.output, !isSubagent ? reportedOutput?.attributes['agent_insight.framework.output'] : undefined),
       sourceKind: text(a.sourceKind, a['agent_insight.source'], trace.sourceKind),
       traceUser: text(a.traceUser, a.user, a['enduser.id']),
       ownership: a.ownership === 'system' || a.agentOwnership === 'system' ? 'system' : 'user',
@@ -171,17 +200,31 @@ export function indexedExecutionTrace(trace: ObservationTraceDetail, spanId: str
     group.push(span);
     children.set(span.parentSpanId, group);
   }
-  const spans: ObservationSpan[] = [];
   const visited = new Set<string>();
-  const pending = [root];
+  const own: ObservationSpan[] = [];
+  const pending = [{ span: root, delegated: false }];
   while (pending.length) {
-    const span = pending.pop()!;
+    const { span, delegated } = pending.pop()!;
     if (visited.has(span.spanId)) continue;
     visited.add(span.spanId);
-    spans.push(span);
-    for (const child of children.get(span.spanId) ?? []) pending.push(child);
+    if (!delegated) own.push(span);
+    for (const child of children.get(span.spanId) ?? []) {
+      pending.push({ span: child, delegated: delegated || isAgent(child) });
+    }
   }
-  return { ...trace, rootSpanId: root.spanId, spans, name: root.name, latencyMs: undefined };
+  const { input, output } = agentValues(root, own);
+  const { parentSpanId: _parent, ...detached } = root;
+  const attrs = root.attributes;
+  const selected = { ...detached, attributes: { ...attrs,
+    ...(input != null && firstValue(attrs.query, attrs.input, attrs['input.value']) == null && { input }),
+    ...(output != null && firstValue(attrs.finalResult, attrs.output, attrs['output.value']) == null && { output }) } };
+  const scoped = [selected, ...trace.spans.filter(span => span !== root && visited.has(span.spanId))];
+  const start = timestamp(root.startTimeUnixNano);
+  const summary = { id: trace.traceId, traceId: trace.traceId, revision: trace.revision, rootSpanId: spanId,
+    timestamp: start, startedAt: start, name: root.name, agentName: agentName(root), status: traceRunStatus(root),
+    latencyMs: duration(root), spanCount: scoped.length };
+  return { ...summary, trace: summary, spans: scoped, indexing: trace.indexing, sourceKind: trace.sourceKind,
+    interactions: { items: scoped.map(span => ({ id: span.spanId, name: span.name })) } };
 }
 
 export function splitIndexedExecution(id: string): { traceId: string; spanId?: string } | undefined {

@@ -84,10 +84,6 @@ export function summarizeTrajectoryEvidence(trace: TrajectorySource, specificati
     steps, omittedSteps: chronological.length - sample.length };
 }
 
-function subtrace(trace: ObservationTraceDetail, spanId: string): ObservationTraceDetail {
-  return { ...trace, rootSpanId: spanId, spans: descendantSpans(trace.spans, spanId) };
-}
-
 function descendantSpans(spans: readonly ObservationSpan[], spanId: string): ObservationSpan[] {
   const root = spans.find(span => span.spanId === spanId);
   if (!root) throw trajectoryError('TRAJECTORY_EXECUTION_NOT_FOUND', 'not-found', '没有找到指定执行的轨迹步骤。');
@@ -277,8 +273,7 @@ export function createNativeTrajectory(options: {
         if (alias === null) throw trajectoryError('TRAJECTORY_TRACE_AMBIGUOUS', 'conflict', '存在多个匹配的任务，请改用 Trace 编号。');
         const identity = executionProjection.identify(alias?.executionId ?? target.executionId ?? target.taskId ?? '');
         if (!identity) throw trajectoryError('TRAJECTORY_TRACE_NOT_FOUND', 'not-found', '没有找到指定任务已归档的 Trace。');
-        const original = await observation.getTraceDetail(context, identity.traceId);
-        const trace = identity.spanId ? subtrace(original, identity.spanId) : original;
+        const trace = await observation.getTraceDetail(context, identity.traceId, identity.spanId);
         const reference = matchReference(datasetsByMode, trace, target.caseId, custom);
         if (!reference && (input.mode === 'pairs' || (!custom.length && datasetsByMode.length))) {
           throw trajectoryError('TRAJECTORY_REFERENCE_NOT_FOUND', 'not-found', '没有找到匹配的参考用例，请手动配对。');

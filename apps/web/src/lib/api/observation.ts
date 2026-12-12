@@ -70,8 +70,9 @@ export function createObservationClient(transport: typeof fetch = fetch) {
     list(projectId: string, signal?: AbortSignal, cursor?: string) {
       return request<{ items: TraceSummary[]; nextCursor?: string }>(base(projectId) + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''), { signal });
     },
-    detail(projectId: string, traceId: string, signal?: AbortSignal) {
-      return request<TraceDetail>(`${base(projectId)}/${encodeURIComponent(traceId)}`, { signal });
+    detail(projectId: string, traceId: string, signal?: AbortSignal, executionSpanId?: string) {
+      const query = executionSpanId ? '?executionSpanId=' + encodeURIComponent(executionSpanId) : '';
+      return request<TraceDetail>(`${base(projectId)}/${encodeURIComponent(traceId)}` + query, { signal });
     },
     spanPage(projectId: string, traceId: string, page: { cursor?: string; focus?: string }, signal?: AbortSignal) {
       const params = new URLSearchParams({ spanLimit: '100' });

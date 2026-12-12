@@ -6,6 +6,7 @@ type FrozenCase = Pick<DatasetVersion['cases'][number], 'id' | 'input' | 'expect
 
 export interface PickedAppendCase {
   traceId: string;
+  executionSpanId?: string;
   detail?: TraceDetail;
   spanId: string;
   caseId: string;
@@ -25,7 +26,7 @@ export function frozenAppendCandidates(cases: readonly FrozenCase[], input: stri
 
 export function appendTraceInput(trace: TraceDetail) {
   const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
-  const input = root?.attributes.input ?? root?.attributes.query ??
+  const input = root?.attributes.query ?? root?.attributes.input ?? root?.attributes['input.value'] ??
     trace.spans.find(span => span.attributes.role === 'user')?.attributes.content;
   return typeof input === 'string' ? input : '';
 }
@@ -33,7 +34,7 @@ export function appendTraceInput(trace: TraceDetail) {
 export function appendCaseEvidence(picked: readonly PickedAppendCase[], frozenCases?: readonly FrozenCase[]): ExperimentEvidence[] | undefined {
   const identities = new Set<string>();
   const evidence: ExperimentEvidence[] = [];
-  for (const { traceId, detail, spanId, caseId, reference } of picked) {
+  for (const { traceId, executionSpanId, detail, spanId, caseId, reference } of picked) {
     if (!detail || detail.indexing || detail.traceId !== traceId || !caseId || identities.has(caseId)) return;
     const span = detail.spans.find(item => item.spanId === spanId);
     if (!span || experimentSpanOutput(span) == null) return;
@@ -41,7 +42,7 @@ export function appendCaseEvidence(picked: readonly PickedAppendCase[], frozenCa
     if (frozenCases && !frozenCase) return;
     identities.add(caseId);
     evidence.push({
-      caseId, traceId, revision: detail.revision, spanId,
+      caseId, traceId, ...(executionSpanId && { executionSpanId }), revision: detail.revision, spanId,
       ...(reference !== (frozenCase?.expectedOutput ?? '') && { referenceOutput: reference }),
     });
   }

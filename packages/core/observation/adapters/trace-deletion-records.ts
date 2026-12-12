@@ -45,6 +45,8 @@ const record = sql<'write', Position, never>('write', 'observation.deletion.reco
   'INSERT INTO observation_trace_deletions(project_id,trace_id,span_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', position);
 const deleteTags = sql<'write', TraceKey, never>('write', 'observation.deletion.tags',
   'DELETE FROM observation_trace_tag_targets WHERE project_id=$1 AND trace_id=$2', trace);
+const deleteChildTags = sql<'write', Position, never>('write', 'observation.deletion.child-tags',
+  'DELETE FROM observation_trace_tag_bindings WHERE project_id=$1 AND trace_id=$2 AND span_id=$3', position);
 const deleteAnnotations = sql<'write', Position, never>('write', 'observation.deletion.annotations',
   `DELETE FROM observation_execution_annotations WHERE project_id=$1 AND ((($3::varchar='') AND (execution_id=$2 OR execution_id LIKE $2||':%'))
     OR ($3::varchar<>'' AND execution_id=$2||':'||$3))`, position);
@@ -91,6 +93,7 @@ export function createObservationDeletionRecords(runner: TransactionRunner<Works
       await session.executeMany(record, positions);
       await session.executeMany(deleteAnnotations, positions);
       if (!item.spanIds) await session.execute(deleteTags, key);
+      else await session.executeMany(deleteChildTags, positions);
     }
     if (entries.length) {
       await markTraceVisibilityDirty(session, context, traceIds);

@@ -306,9 +306,10 @@ export function createExperimentService({
     for (const selection of selections) {
       if (dataset && !pairing && !byCaseId.has(selection.caseId)) throw invalidExperimentPlan();
       const snapshotKey = 'experiment:' + hash(JSON.stringify([key, selection.traceId, selection.revision]));
-      const group = groups.get(snapshotKey);
+      const groupKey = selection.executionSpanId ? snapshotKey + ':' + selection.executionSpanId : snapshotKey;
+      const group = groups.get(groupKey);
       if (group) group.push(selection);
-      else groups.set(snapshotKey, [selection]);
+      else groups.set(groupKey, [selection]);
     }
     const pinnedCases = new Map<string, ExperimentCase>();
     const sourceVersions = new Map<string, DatasetVersion>();

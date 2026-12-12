@@ -860,6 +860,12 @@ const managedExperimentMutations = createManagedExperimentMutations({
 const ordinaryExperimentManagement = createExperimentManagementReader({
   experiments, datasets, readTrace: service.getTraceDetail, readPlan: managedExperimentMutations.readPlan,
   watch: experimentWatch,
+  async readSnapshot(context, source) {
+    const saved = await service.getFrozenSnapshot(context, source.traceId, source.artifact);
+    const spans = await readTraceSnapshotSpans(context, artifacts, saved.artifact, saved.traceId);
+    // Identical subtrees in different Trace revisions share one content-addressed artifact.
+    return { ...source, interactionCount: spans.filter(span => typeof span.attributes.role === 'string').length };
+  },
 });
 const diagnosis = process.env.DIAGNOSIS_WORKSPACE_MOCK === '1'
   ? createDiagnosisMock({ executionId: mockTraceDiagnosisRoutes.demoExecution.executionId }) : undefined;

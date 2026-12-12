@@ -18,7 +18,7 @@ export interface TraceEvidence {
 }
 
 export interface TraceEvidenceService {
-  freeze(context: WorkspaceContext, traceId: string, input: { readonly revision: string }, key: string): Promise<TraceEvidence>;
+  freeze(context: WorkspaceContext, traceId: string, input: { readonly revision: string; readonly executionSpanId?: string }, key: string): Promise<TraceEvidence>;
 }
 
 export type TraceStatus = 'running' | 'success' | 'failed' | 'interrupted' | 'timed_out';
@@ -131,7 +131,7 @@ export interface ObservationService extends TraceTransferService, TraceEvidenceS
     metadata?: OtlpIntakeMetadata): Promise<TraceBatchReceipt>;
   getReceipt(context: WorkspaceContext, id: string): Promise<TraceBatchReceipt>;
   getRaw(context: WorkspaceContext, id: string): Promise<Uint8Array>;
-  getTraceDetail(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
+  getTraceDetail(context: WorkspaceContext, id: string, executionSpanId?: string): Promise<ObservationTraceDetail>;
   getTraceSpanPage(context: WorkspaceContext, id: string, page: TraceSpanPageQuery): Promise<ObservationTraceSpanPage>;
   listTraces(context: WorkspaceContext, page: Required<PageRequest>): Promise<Page<ObservationTraceSummary>>;
 }

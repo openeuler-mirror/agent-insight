@@ -45,7 +45,7 @@ export function createDiagnosisEvidenceAccess(observation: Pick<ObservationServi
       if(!identity)throw diagnosisError('DIAGNOSIS_EXECUTION_NOT_FOUND','not-found','The selected execution was not found.');
       const trace=await observation.getTraceDetail(context,identity.traceId);
       if(trace.indexing)throw diagnosisError('DIAGNOSIS_TRACE_INDEXING','conflict','Wait for the Trace to finish indexing.');
-      const frozen=await observation.freeze(context,trace.traceId,{revision:trace.revision},key);
+      const frozen=await observation.freeze(context,trace.traceId,{revision:trace.revision,...(identity.spanId&&{executionSpanId:identity.spanId})},key);
       evidence=[{kind:'trace',schema:{type:'agent-insight.trace-bundle',version:'2'},role:'primary',traceId:frozen.traceId,artifact:{id:frozen.artifact.id,revision:frozen.artifact.revision,digest:frozen.artifact.digest}}];
     }
     for(const source of evidence)await read(context,source);

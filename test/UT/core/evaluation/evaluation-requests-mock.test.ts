@@ -31,6 +31,27 @@ test('evaluation requests pin Trace revisions, read back backflow cases and isol
       { traceId, spanId: nextToolId, parentSpanId: childId, name: 'next child tool', startTimeUnixNano: '3', attributes: { kind: 'tool' } },
       { traceId, spanId, name: trace.name, startTimeUnixNano: '0', attributes: { input: 'hello', output: 'world', 'skill.name': 'skill' } },
     ] };
+  const nested = indexedExecutionTrace({ ...snapshot, spans: [
+    snapshot.spans[4],
+    { ...snapshot.spans[1], attributes: { kind: 'agent' } },
+    { ...snapshot.spans[2], attributes: { kind: 'llm', input: 'own request', output: 'own response' } },
+    { ...snapshot.spans[3], attributes: { kind: 'agent' } },
+    { ...snapshot.spans[0], parentSpanId: nextToolId, attributes: { role: 'assistant', content: 'delegated answer' } },
+  ] }, childId)!;
+  assert.equal(nested.rootSpanId, childId);
+  assert.equal(nested.spans[0].parentSpanId, undefined);
+  assert.equal(nested.spans[0].attributes.input, 'own request');
+  assert.equal(nested.spans[0].attributes.output, 'own response');
+  assert.equal(nested.trace.spanCount, 4);
+  const noReply = indexedExecutionTrace({ ...snapshot, spans: [
+    snapshot.spans[4], { ...snapshot.spans[1], attributes: { kind: 'agent', query: '  ' } },
+    { ...snapshot.spans[2], attributes: { role: 'user', content: 'own request' } },
+    { ...snapshot.spans[3], attributes: { kind: 'agent' } },
+    { ...snapshot.spans[0], parentSpanId: nextToolId, attributes: { role: 'assistant', content: 'delegated answer' } },
+  ] }, childId)!;
+  assert.equal(noReply.spans[0].attributes.input, 'own request');
+  assert.equal(noReply.spans[0].attributes.output, undefined);
+  assert.deepEqual(nested.interactions.items.map(item => item.id), [childId, childToolId, nextToolId, siblingToolId]);
   const datasetRows = new Map<string, DatasetVersion>();
   const put = (input: Parameters<DatasetPersistence['create']>[1], rev: string) => {
     const row = { ...input.document, id: input.id, revision: rev, digest: input.digest,

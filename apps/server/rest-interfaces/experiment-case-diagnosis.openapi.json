@@ -297,6 +297,7 @@
               "traceId": {
                 "type": "string"
               },
+              "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span。省略时保留整条 Trace 证据。" },
               "traceRevision": {
                 "type": "string",
                 "description": "确认诊断时使用的可读取 Trace 版本"

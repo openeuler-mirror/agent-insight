@@ -1,4 +1,5 @@
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { TraceEvidence } from '../../observation/interfaces/trace-service';
 import type { ExperimentManagedResult } from './experiment-feedback-service';
 import type { ExperimentRetryState } from './experiment-retry-service';
 import type { ExperimentState, FrozenExperimentPlan, OrdinaryCaseExecution, ScoreExperimentCase } from './experiment-service';
@@ -33,6 +34,7 @@ export interface ManagedExperiment extends ExperimentCasePageInfo {
     readonly actualOutput?: string;
     readonly traceId?: string;
     readonly traceRevision?: string;
+    readonly executionSpanId?: string;
     readonly comparisonSide?: 'a' | 'b';
     readonly comparisonCaseId?: string;
     readonly state: Exclude<ExperimentState, 'draft'>;
@@ -45,6 +47,8 @@ export interface ManagedExperiment extends ExperimentCasePageInfo {
 }
 
 export interface ExperimentManagementReader {
+  readPinnedCaseTrace?(context: WorkspaceContext, id: string, caseId: string):
+    Promise<(TraceEvidence & { readonly interactionCount: number }) | undefined>;
   readCases(context: WorkspaceContext, id: string, caseId?: string, page?: ExperimentCaseQuery): Promise<ManagedExperiment>;
 }
 

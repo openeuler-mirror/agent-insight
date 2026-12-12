@@ -6,6 +6,7 @@
 | MariaDB 事务存储 | [适配器、数据模型与验收](platform/frontend-backend-separation/MariaDB事务存储.md) |
 | 故障诊断 | [总体设计与决策](diagnosis/README.md) · [插件协议](diagnosis/plugin-protocol.md) · [通用工作台](diagnosis/shared-workbench.md) |
 | Trace 列表摘要与 Span 分页 | [设计与验收](observability/trace-read-model/README.md) |
+| 主子 Agent 执行范围 | [设计与验收](observability/trace-read-model/README.md#主子-agent-执行范围) |
 | 账号可见 Trace 摘要 | [跨库同步与验收](observability/trace-read-model/README.md#账号可见摘要) |
 | Coding Agent 实战示例 | [前后端契约、存储与验收](platform/coding-demo/README.md) |
 | 首轮观测系统验收 | [Trace 导入和上报](platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#66-首轮观测验收) |

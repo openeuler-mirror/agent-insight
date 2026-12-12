@@ -95,7 +95,8 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
     for (const input of candidates.values()) {
       const old = existing.get(input.caseId);
       if (old) {
-        const same = old.traceId === input.traceId && old.revision === input.revision && old.spanId === input.spanId;
+        const same = old.traceId === input.traceId && old.revision === input.revision && old.spanId === input.spanId &&
+          old.executionSpanId === input.executionSpanId;
         const target = plan.cases.find(item => item.id === input.caseId);
         if (!scanning && (!same || input.referenceOutput !== undefined && input.referenceOutput !== target?.reference)) {
           throw conflict('EXPERIMENT_CASE_ALREADY_SELECTED', '该用例已绑定其他 Trace 或参考答案。');
@@ -105,11 +106,11 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
       }
       const row = byCase.get(input.caseId);
       if (plan.dataset && !row) throw requestError('EXPERIMENT_CASE_NOT_FOUND', 'not-found', '固定评测集版本中不存在该用例。');
-      const trace = await observation.getTraceDetail(context, input.traceId);
+      const trace = await observation.getTraceDetail(context, input.traceId, input.executionSpanId);
       if (trace.indexing || trace.revision !== input.revision || (row && traceQuery(trace) !== textKey(row.input))) {
         throw conflict('EXPERIMENT_CASE_TRACE_MISMATCH', 'Trace 版本或输入与评测用例不一致。');
       }
-      if (!matchesSource(trace)) {
+      if (sourceAgent && !matchesSource(input.executionSpanId ? await observation.getTraceDetail(context, input.traceId) : trace)) {
         throw conflict('EXPERIMENT_CASE_TRACE_MISMATCH', '所选 Trace 与实验的 Agent 不一致。');
       }
       const saved = await evidence.readOutputs(context, input, 'managed-append:' + hash([id, key, input.traceId, input.revision]));
@@ -122,8 +123,8 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
         ...(plan.customEvaluatorSnapshots?.length && { recordedInput }), datasetInput: row?.input,
         output: actual ?? null, reference: input.referenceOutput ?? row?.expectedOutput ?? '',
         traceId: trace.traceId, artifact: saved.artifact, ...readExperimentCaseInputs(row, dataset?.targetSkill, input.referenceOutput, dataset?.id) };
-      const { caseId, traceId, revision, spanId, referenceOutput } = input;
-      additions.push({ selection: { caseId, traceId, revision, spanId, ...(referenceOutput !== undefined && { referenceOutput }) }, frozen,
+      const { caseId, traceId, revision, spanId, executionSpanId, referenceOutput } = input;
+      additions.push({ selection: { caseId, traceId, revision, spanId, ...(executionSpanId && { executionSpanId }), ...(referenceOutput !== undefined && { referenceOutput }) }, frozen,
         results: snapshot.state === 'draft' ? [] : await evaluateExperimentCase(context, id, frozen, scorers, undefined, undefined,
           evidence.readTrajectory, undefined, plan) });
     }

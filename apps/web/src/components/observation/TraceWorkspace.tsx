@@ -232,7 +232,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     return scopes;
   }, [childEvidence.results, initialTraceId, executionId, paneIndex, reliability]);
   useEffect(() => {
-    if (!revision || childSpanId) return;
+    if (!revision) return;
     const active = bindingRead.current = new AbortController();
     void traceApi.tags(projectId, executionId, active.signal).then(value => {
       if (!active.signal.aborted) setTagBindings({ executionId, tags: value });
@@ -305,7 +305,6 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
           <TraceFrameworkTag framework={framework} />
           {traceId && <TraceListTagCell key={executionId} projectId={projectId} executionId={executionId} mode="button"
             tags={tagBindings?.executionId === executionId ? tagBindings.tags : undefined} availableTags={availableTags}
-            disabledReason={childSpanId ? translate('tracePage.childTagsUnavailable') : undefined}
             onTagsChanged={(id, updated) => { bindingRead.current?.abort(); setTagBindings({ executionId: id, tags: updated }); }}
             onTagCreated={tag => setAvailableTags(previous => [...previous, tag])} />}
           {traceId && <span className="h-5 w-px bg-border" aria-hidden />}

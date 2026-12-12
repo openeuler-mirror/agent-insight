@@ -200,9 +200,12 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
     ...metrics.map(([key, , label, unit]) => [t(label), formatMetric(version[key], unit, localeTag)]),
     [t('evaluation.versionAnalysis.runSuccessRate'), percentage(version.runSuccessRate, localeTag)],
   ] : [];
-  const traceHref = (id: string) => '/trace/' + encodeURIComponent(id);
+  const traceHref = (id: string) => {
+    const [traceId, spanId] = id.split(':');
+    return '/trace/' + encodeURIComponent(traceId) + (spanId ? '?spanId=' + encodeURIComponent(spanId) : '');
+  };
   function markerLink(point: MetricChartPoint) {
-    const target = traces[point.at]?.traceId;
+    const target = traces[point.at]?.id;
     const value = point.values[metric];
     return target && typeof value === 'number' && Number.isFinite(value) && value >= 0
       ? { href: traceHref(target), label: `${t('evaluation.versionAnalysis.viewTrace')} #${point.label}` } : undefined;
@@ -288,7 +291,7 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
                   formatMetric(row.latencySec, ' s', localeTag), formatMetric(row.cost, ' USD', localeTag)].map((value, index) =>
                   <td className="whitespace-nowrap px-3 py-2 tabular-nums" key={headers[index + 3]}>{value}</td>)}
                 <td className="whitespace-nowrap px-3 py-2">
-                  {row.traceId && <Link className="text-xs text-primary hover:underline" href={traceHref(row.traceId)}>{t('evaluation.versionAnalysis.viewTrace')}</Link>}
+                  {row.traceId && <Link className="text-xs text-primary hover:underline" href={traceHref(row.id)}>{t('evaluation.versionAnalysis.viewTrace')}</Link>}
                 </td>
               </tr>)}
               {data.traces.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-foreground-muted">
@@ -304,6 +307,7 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
 
 export function VersionAnalysis({ projectId, agent, framework }: { projectId: string; agent?: string; framework?: string }) {
   const { t, localeTag } = useI18n();
+  const [scope, setScope] = useState<'main' | 'subagent'>('main');
   const [selectedAgent, setAgent] = useState(agent ?? '');
   const [selectedFramework, setFramework] = useState(framework ?? '');
   const [windowKey, setWindow] = useState<Window>('7d');
@@ -325,10 +329,10 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
   const baseFilters: VersionFilters = useMemo(() => {
     const now = Date.now();
     return {
-      agent: selectedAgent, framework: selectedFramework,
+      scope, agent: selectedAgent, framework: selectedFramework,
       ...(windowEntry[1] ? { from: new Date(now - windowEntry[1]).toISOString(), to: new Date(now).toISOString() } : {}),
     };
-  }, [selectedAgent, selectedFramework, windowEntry]);
+  }, [scope, selectedAgent, selectedFramework, windowEntry]);
   const filters = useMemo(() => question ? { ...baseFilters, questionKey: question } : baseFilters, [baseFilters, question]);
   const readBase = useCallback((signal: AbortSignal) => api.compareVersions(projectId, baseFilters, signal), [projectId, baseFilters]);
   const base = useInsightRead(readBase);
@@ -398,6 +402,9 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
         <Download className="size-4" aria-hidden />{t(exporting ? 'evaluation.versionAnalysis.exporting' : 'evaluation.versionAnalysis.exportData')}
       </Button>} />
     <PageToolbar className="items-center gap-2">
+      <VersionSelect label={t('traceFilter.scope')} value={scope} active={scope === 'subagent'}
+        options={[{ value: 'main', label: t('traceFilter.rootOnly') }, { value: 'subagent', label: t('traceFilter.childOnly') }]}
+        onChange={value => changeScope(() => { setScope(value === 'subagent' ? 'subagent' : 'main'); setAgent(''); })} />
       <VersionSelect label="Agent" value={selectedAgent} active={!!selectedAgent}
         options={scopedOptions(selectedAgent, options?.agents ?? [], t('evaluation.versionAnalysis.allAgents'))}
         onChange={value => changeScope(() => setAgent(value))} />

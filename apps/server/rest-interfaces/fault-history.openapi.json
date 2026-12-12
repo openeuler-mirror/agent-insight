@@ -20,7 +20,7 @@
         "operationId": "Observation_listExecutions",
         "x-implementation-status": "implemented",
         "summary": "读取项目内的执行记录",
-        "description": "项目授权后按给定筛选条件查询运行记录。query 在输入、输出和 Trace/任务/执行 ID 中搜索。executionId、taskId、traceId 是互斥的精确查询参数。traceId 精确查询返回该 Trace 的根执行记录或空列表。默认按执行时间倒序，排序相同的执行按 executionId 稳定排序。游标与本次筛选及排序绑定。可指定整数页码 page 和每页条数 limit。page 与 cursor 互斥。fields=light 省略完整输出与证据。 view=experiment 使用相同项目可见范围，返回可关联实验的根 Trace，并按授权返回输出内容。缺少 canonical Trace 关联时不作为评分输入。",
+        "description": "项目授权后按给定筛选条件查询运行记录。query 在输入、输出和 Trace/任务/执行 ID 中搜索。executionId、taskId、traceId 是互斥的精确查询参数。traceId 精确查询按 scope 返回该 Trace 的执行记录。默认按执行时间倒序，排序相同的执行按 executionId 稳定排序。游标与本次筛选及排序绑定。可指定整数页码 page 和每页条数 limit。page 与 cursor 互斥。fields=light 省略完整输出与证据。 view=experiment 使用相同项目可见范围，默认返回可关联实验的根 Trace，指定 scope=subagent 时按主 Agent 名称和框架筛选其子 Agent，并按授权返回输出内容。缺少 canonical Trace 关联时不作为评分输入。",
         "parameters": [
           {
             "name": "projectId",

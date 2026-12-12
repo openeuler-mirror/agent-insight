@@ -6,12 +6,14 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { Logger } from '../../foundation/common/logging/logger';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../foundation/storage';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { NormalizedTraceIntake, ObservationService, ObservationSpan, ObservationTraceDetail, OtlpIntakeMetadata, OtlpTraceIntake, OtlpWireFormat, TraceEvidence, TraceSpanPageQuery, TraceStatus } from '../interfaces/trace-service';
+import type { NormalizedTraceIntake, ObservationService, ObservationSpan, ObservationTraceDetail, OtlpIntakeMetadata, OtlpTraceIntake, OtlpWireFormat, TraceEvidence, TraceSpanPageQuery } from '../interfaces/trace-service';
 import { buildNativeCollaboration } from './native-collaboration';
 import type { RelatedLogTrace } from '../interfaces/internal/native-collaboration';
 import { deepSeekHarnessSession, frameworkLogTraceId, structureClaudeSubagents } from '../adapters/framework-otlp-logs';
 import { frameworkCompletion } from './stored-framework-intake';
 import type { BatchRow, JiuwenStructure, ObservationOperations } from '../interfaces/internal/storage-operations';
+import { indexedExecutionTrace, traceRunStatus } from './indexed-observation';
+export { traceRunStatus } from './indexed-observation';
 import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
@@ -58,19 +60,6 @@ function decode(raw: Uint8Array, format: BatchRow['source'],
 
 function publicReceipt(row: BatchRow) {
   return { receiptId: row.receipt_id, state: row.state, sha256: row.content_digest, errorId: row.error_id ?? undefined };
-}
-
-export function traceRunStatus(root: ObservationSpan | undefined): TraceStatus {
-  if (!root) return 'running';
-  const { attributes } = root;
-  const execution = attributes.executionStatus ?? attributes.execution_status;
-  if (execution === 'in_progress') return 'running';
-  if (execution === 'completed') return 'success';
-  if (execution === 'failed' || execution === 'interrupted') return execution;
-  const reported = attributes.traceStatus ?? attributes.trace_status;
-  if (reported === 'running' || reported === 'timed_out' || reported === 'success' || reported === 'failed' || reported === 'interrupted') return reported;
-  if (attributes['otel.status_code'] === 'ERROR') return 'failed';
-  return root.endTimeUnixNano !== undefined || typeof attributes.executionId === 'string' ? 'success' : 'running';
 }
 
 function summarize(traceId: string, spans: readonly ObservationSpan[], revision: string, complete = true) {
@@ -405,9 +394,19 @@ export function createObservation(
     return true;
   }
 
-  async function freeze(context: WorkspaceContext, traceId: string, { revision }: { revision: string }, key: string) {
+  function scopedDetail(detail: ObservationTraceDetail, executionSpanId: string) {
+    const selected = indexedExecutionTrace(detail, executionSpanId);
+    if (!selected) throw observationError('TRACE_NOT_FOUND', 'not-found', 'Agent execution not found.');
+    return selected;
+  }
+
+  async function freeze(context: WorkspaceContext, traceId: string,
+    { revision, executionSpanId }: { revision: string; executionSpanId?: string }, key: string) {
     if (!/^[0-9a-f]{32}$/.test(traceId) || !/^[0-9a-f]{64}$/.test(revision) || !/^[!-~]{1,512}$/.test(key)) {
       throw observationError('TRACE_INVALID_SNAPSHOT', 'invalid-input', '请提供有效的 Trace、版本和操作编号。');
+    }
+    if (executionSpanId !== undefined) {
+      key = 'execution:' + createHash('sha256').update(JSON.stringify([executionSpanId, key])).digest('hex');
     }
     const previous = await untilStored(() => transactional.read('observation.snapshot-get', context, { key }));
     if (previous) return checkSnapshot(previous, traceId, revision);
@@ -418,7 +417,8 @@ export function createObservation(
     if (!detail.spans.length) {
       throw observationError('TRACE_ANALYTICAL_UNAVAILABLE', 'unavailable', '暂时无法读取已索引的 Span。', true);
     }
-    async function* content() { yield serializeTraceBundle(traceId, detail.spans); }
+    const selected = executionSpanId === undefined ? detail : scopedDetail(detail, executionSpanId);
+    async function* content() { yield serializeTraceBundle(traceId, selected.spans); }
     const artifact = await untilStored(() => artifacts.put(context, content()), 'TRACE_ARTIFACT_UNAVAILABLE');
     const evidence = await untilStored(() => transactional.transaction('observation.snapshot-save', context, {
       key, evidence: { traceId, revision, artifact },
@@ -484,8 +484,9 @@ export function createObservation(
         nextCursor: page.nextCursor };
     },
     freeze,
-    async getTraceDetail(context, traceId) {
+    async getTraceDetail(context, traceId, executionSpanId) {
       const { detail, mask } = await loadDetail(context, traceId);
+      if (executionSpanId !== undefined) return scopedDetail(detail, executionSpanId);
       const user = benchmarkUserSpan(detail.spans, detail.rootSpanId);
       return user && !mask.has(user.spanId) ? { ...detail, displayUserSpan: user } : detail;
     },

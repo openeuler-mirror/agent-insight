@@ -8,6 +8,7 @@ export interface CaseDiagnosisTarget {
   referenceOutput: string | null;
   traceId?: string;
   traceRevision?: string;
+  executionSpanId?: string;
   interactionCount: number;
   results: CaseDiagnosisResult[];
   artifacts?: { id: string; name: string; digest: string; evaluationId?: string; mediaType?: string; sizeBytes?: number }[];

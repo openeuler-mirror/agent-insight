@@ -17,25 +17,25 @@ const api = createTraceOperations();
 const tagApi = createVersionManagementApi();
 const copy = 'evaluation.experimentTraceSource.';
 type Row = TraceRun & { traceId: string };
-export interface ExperimentTraceChoice { traceId: string; name?: string }
+export interface ExperimentTraceChoice { traceId: string; executionId?: string; name?: string }
 
 function validRows(items: readonly TraceRun[]): Row[] {
   const rows = new Map<string, Row>();
   for (const row of items) {
-    if (row.traceId && !rows.has(row.traceId)) rows.set(row.traceId, { ...row, traceId: row.traceId });
+    if (row.traceId && !rows.has(row.executionId)) rows.set(row.executionId, { ...row, traceId: row.traceId });
   }
   return [...rows.values()];
 }
 
 export function ExperimentTraceSelection({
   projectId, agentName, agentHarness, traceAgentName, watch, filters, onFiltersChange, selectedInputs, selectedIds, pending,
-  pendingCount, onToggle, onClear, renderBindings,
+  pendingCount, onToggle, onClear, renderBindings, allowSubagents,
 }: {
   projectId: string; agentName: string; agentHarness?: string; traceAgentName?: string; watch: boolean; filters?: ExperimentTraceFilters;
   onFiltersChange(value: ExperimentTraceFilters | undefined): void;
   selectedInputs: ReadonlyMap<string, { input?: string; taskId?: string }>; selectedIds: ReadonlySet<string>; pending: ReadonlyMap<string, AbortController>;
-  pendingCount: number;
-  onToggle(traceId: string, input?: string, signal?: AbortSignal, taskId?: string): Promise<boolean>;
+  pendingCount: number; allowSubagents?: boolean;
+  onToggle(executionId: string, input?: string, signal?: AbortSignal, taskId?: string): Promise<boolean>;
   onClear(): void;
   renderBindings?: (traces: ExperimentTraceChoice[]) => ReactNode;
 }) {
@@ -50,10 +50,12 @@ export function ExperimentTraceSelection({
   const table = useRef<HTMLDivElement>(null);
   const pageToggle = useRef<HTMLInputElement>(null);
 
+  const [showChildren, setShowChildren] = useState(false);
+  const children = allowSubagents && !watch && showChildren;
   const query = useMemo(() => ({
-    scope: 'main', ...experimentTraceFilters({ agentName, agentHarness, traceAgentName }), query: filters?.query, timeFrom: filters?.timeFrom,
+    scope: children ? 'subagent' : 'main', ...(children && { view: 'experiment' as const }), ...experimentTraceFilters({ agentName, agentHarness, traceAgentName }), query: filters?.query, timeFrom: filters?.timeFrom,
     timeTo: filters?.timeTo, tagIds: filters?.tagIds,
-  }), [agentName, agentHarness, traceAgentName, filters]);
+  }), [agentName, agentHarness, traceAgentName, filters, children]);
   const scope = JSON.stringify([projectId, query]);
   const total = count?.scope === scope ? count.total : undefined;
   const last = total === undefined ? undefined : Math.max(1, Math.ceil(total / experimentTracePageSize));
@@ -62,8 +64,8 @@ export function ExperimentTraceSelection({
   const key = scope + ':' + page;
   const visible = result?.key === key ? result : undefined;
   const rows = visible?.rows ?? [];
-  const allOnPage = rows.length > 0 && rows.every(item => selectedIds.has(item.traceId));
-  const someOnPage = rows.some(item => selectedIds.has(item.traceId));
+  const allOnPage = rows.length > 0 && rows.every(item => selectedIds.has(item.executionId));
+  const someOnPage = rows.some(item => selectedIds.has(item.executionId));
   const blocked = !visible || batch || pendingCount > 0;
 
   useEffect(() => {
@@ -117,14 +119,14 @@ export function ExperimentTraceSelection({
           const result = await api.page(projectId, query, index, experimentTraceSelectionLimit, controller.signal);
           if (controller.signal.aborted) return;
           const next = experimentTraceCandidates(validRows(result.items), used);
-          for (const item of next) used.add(item.traceId);
+          for (const item of next) used.add(item.executionId);
           candidates.push(...next);
           if (!result.nextCursor || !result.items.length) break;
         }
       }
       for (const item of candidates) {
         if (controller.signal.aborted) break;
-        if (!await onToggle(item.traceId, item.input, controller.signal, item.taskId)) rejected++;
+        if (!await onToggle(item.executionId, item.input, controller.signal, item.taskId)) rejected++;
       }
       if (!controller.signal.aborted && rejected > 0) setBatchError(t(copy + 'skippedTraces', { count: rejected }));
     } catch (failure) {
@@ -146,6 +148,11 @@ export function ExperimentTraceSelection({
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 text-xs">
         <span className="text-foreground-muted">Agent</span>
         <span className="rounded-full bg-background-secondary px-2 py-1 font-medium">{agentName || t('tracePage.filterAgentAll')}</span>
+        {allowSubagents && !watch && <select aria-label={t('traceFilter.scope')} className="rounded border border-border bg-background p-1"
+          disabled={batch || pendingCount > 0} value={children ? 'subagent' : 'main'} onChange={event => setShowChildren(event.target.value === 'subagent')}>
+          <option value="main">{t('traceFilter.rootOnly')}</option>
+          <option value="subagent">{t(copy + 'childScope')}</option>
+        </select>}
         {!renderBindings && (total === undefined ? visible?.hasMore : total > experimentTracePageSize) && <Button
           className="ml-auto" type="button" size="sm" variant="outline" disabled={blocked || limitReached}
           onClick={() => void selectMany('all')}>
@@ -161,7 +168,7 @@ export function ExperimentTraceSelection({
         </div>
         <ul className="max-h-28 divide-y divide-border overflow-auto overscroll-contain">
           {selected.map(id => {
-            const label = selectedInputs.get(id)?.taskId || rows.find(row => row.traceId === id)?.taskId || id;
+            const label = selectedInputs.get(id)?.taskId || rows.find(row => row.executionId === id && !row.isSubagent)?.taskId || id;
             const input = selectedInputs.get(id)?.input;
             return <li key={id} className="flex items-center gap-2 px-2.5 py-1 text-xs">
             <span className="max-w-48 truncate font-mono text-foreground-muted" title={label}>{label}</span>
@@ -192,17 +199,17 @@ export function ExperimentTraceSelection({
           </thead>
           <tbody>
             {rows.map(item => {
-              const checked = selectedIds.has(item.traceId);
-              const disabled = batch || pending.has(item.traceId) || (!checked && limitReached);
-              return <tr key={item.traceId} className={'border-b border-border last:border-b-0 ' + (checked ? 'bg-primary-subtle' : '')}
-                onClick={renderBindings || disabled ? undefined : () => void onToggle(item.traceId, item.input, undefined, item.taskId)}>
+              const checked = selectedIds.has(item.executionId);
+              const disabled = batch || pending.has(item.executionId) || (!checked && limitReached);
+              return <tr key={item.executionId} className={'border-b border-border last:border-b-0 ' + (checked ? 'bg-primary-subtle' : '')}
+                onClick={renderBindings || disabled ? undefined : () => void onToggle(item.executionId, item.input, undefined, item.taskId)}>
                 {!renderBindings && <td className="px-3 py-2">
                   <input type="checkbox" className="accent-primary" checked={checked} disabled={disabled}
-                    aria-label={t(copy + 'toggleTrace', { id: item.taskId || item.traceId })}
-                    onClick={event => event.stopPropagation()} onChange={() => void onToggle(item.traceId, item.input, undefined, item.taskId)} />
+                    aria-label={t(copy + 'toggleTrace', { id: item.isSubagent ? item.executionId : item.taskId || item.executionId })}
+                    onClick={event => event.stopPropagation()} onChange={() => void onToggle(item.executionId, item.input, undefined, item.taskId)} />
                 </td>}
-                <td className="max-w-56 truncate px-3 py-2 font-mono" title={item.taskId || item.traceId}>{item.taskId || item.traceId}</td>
-                <td className="max-w-96 truncate px-3 py-2" title={item.input}>{item.input || '—'}</td>
+                <td className="max-w-56 truncate px-3 py-2 font-mono" title={item.isSubagent ? item.executionId : item.taskId || item.executionId}>{item.isSubagent ? item.executionId : item.taskId || item.executionId}</td>
+                <td className="max-w-96 truncate px-3 py-2" title={item.input}>{item.isSubagent && <strong className="mr-2">{item.agentName}</strong>}{item.input || '—'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{formatDurationMs(item.latencyMs, localeTag)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{item.tokens == null ? '—' : format(item.tokens)}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-foreground-muted">
@@ -237,6 +244,6 @@ export function ExperimentTraceSelection({
         </div>
       </div>
     </div>
-    {renderBindings?.(rows.map(row => ({ traceId: row.traceId, name: row.input || row.taskId || row.traceId })))}
+    {renderBindings?.(rows.map(row => ({ traceId: row.traceId, executionId: row.executionId, name: [row.isSubagent && row.agentName, row.input || row.taskId || row.traceId].filter(Boolean).join(' · ') })))}
   </section>;
 }

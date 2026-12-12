@@ -187,7 +187,7 @@ export function createTraceDiagnosisRuns(options: {
         if (!target) throw diagnosisError('TRACE_DIAGNOSIS_EXECUTION_NOT_FOUND', 'not-found', 'Execution not found.');
         const trace = await observation.getTraceDetail(context, target.traceId);
         if (trace.indexing) throw diagnosisError('TRACE_DIAGNOSIS_TRACE_INDEXING', 'conflict', 'Wait for the Trace to finish indexing.');
-        const snapshot = await observation.freeze(context, trace.traceId, { revision: trace.revision }, 'trace-diagnosis:' + hash([key, digest]));
+        const snapshot = await observation.freeze(context, trace.traceId, { revision: trace.revision, ...(target.spanId && { executionSpanId: target.spanId }) }, 'trace-diagnosis:' + hash([key, digest]));
         input.evidence = [{ traceId: snapshot.traceId, artifact: snapshot.artifact }];
       }
       const spans = await snapshotSpans(context, input);
@@ -207,7 +207,7 @@ export function createTraceDiagnosisRuns(options: {
         const partial = job.result as DiagnosisRun | undefined;
         return { ...partial, id, createdAt: job.createdAt, analyzer: partial?.analyzer ?? input.diagnosis.analyzer ?? traceDiagnosisAnalyzer, evidence: input.diagnosis.evidence,
           caseSnapshot: input.snapshot, failure: job.error, state: job.status === 'done' ? 'completed' : job.status === 'pending' ? 'queued' : job.status === 'running' ? 'running' : 'failed',
-          diagnosisDetails: { executionId: input.snapshot.traceId ?? '', anchors: [], phase: 'prepare', artifacts: {}, updatedAt: job.createdAt,
+          diagnosisDetails: { executionId: input.snapshot.executionSpanId ? input.snapshot.traceId + ':' + input.snapshot.executionSpanId : input.snapshot.traceId ?? '', anchors: [], phase: 'prepare', artifacts: {}, updatedAt: job.createdAt,
             ...partial?.diagnosisDetails, status: status(job) } };
       }
       return view(job);

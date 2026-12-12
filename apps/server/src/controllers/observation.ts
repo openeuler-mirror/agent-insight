@@ -72,6 +72,13 @@ export function createObservationController(app: ObservationService, config: Opt
       if (type === 'traces' && id && hexTrace.test(id)) {
         if (!suffix && !extra) {
           const query = url.searchParams;
+          const executionSpanId = query.get('executionSpanId');
+          if (executionSpanId !== null) {
+            if (!/^[a-f0-9]{16}$/.test(executionSpanId) || [...query].length !== 1) {
+              throw observationError('TRACE_INVALID_PAGE', 'invalid-input', 'Invalid Agent execution selection.');
+            }
+            return json(res, 200, await app.getTraceDetail(context, id, executionSpanId));
+          }
           if (['spanLimit', 'spanCursor', 'spanId'].some(key => query.has(key))) {
             const value = query.get('spanLimit') ?? '100';
             const limit = Number(value);

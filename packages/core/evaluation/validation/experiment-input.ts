@@ -190,6 +190,7 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     return {
       caseId, traceId: match(selection.traceId, traceIdPattern), revision: match(selection.revision, revisionPattern),
       spanId: match(selection.spanId, /^[0-9a-f]{16}$/),
+      ...(selection.executionSpanId !== undefined && { executionSpanId: match(selection.executionSpanId, /^[0-9a-f]{16}$/) }),
       ...(referenceOutput !== undefined && { referenceOutput }),
       ...(selection.inputSource !== undefined && { inputSource: sourceRef(selection.inputSource) }),
       ...(selection.contextSource !== undefined && { contextSource: sourceRef(selection.contextSource) }),

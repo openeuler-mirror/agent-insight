@@ -19,6 +19,7 @@ export interface ExperimentCaseRow {
   expectedOutput?: string;
   actualOutput?: string;
   traceId?: string;
+  executionSpanId?: string;
   comparisonSide?: 'a' | 'b';
   comparisonVersion?: number;
   comparisonCaseId?: string;

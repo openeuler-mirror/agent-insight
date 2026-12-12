@@ -527,7 +527,7 @@
   "tracePage.filterBusinessTag": "业务标签",
   "tracePage.filterUserTag": "用户标签",
   "tracePage.editTags": "编辑标签",
-  "tracePage.childTagsUnavailable": "用户标签目前绑定到主 Trace。",
+  "evaluation.experimentTraceSource.childScope": "该 Agent 调用的子 Agent",
   "tracePage.addTag": "打标",
   "tracePage.noUserTags": "无标签",
   "tracePage.noTagsAvailable": "暂无可用标签",

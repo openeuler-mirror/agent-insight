@@ -1250,6 +1250,7 @@
               "errorId": { "type": "string" }
             }
           },
+          "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span。省略时保留整条 Trace 证据。" },
           "traceRevision": {
             "type": "string"
           }
@@ -1317,6 +1318,7 @@
             "type": "string",
             "minLength": 1
           },
+          "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span。省略时保留整条 Trace 证据。" },
           "spanId": {
             "type": "string",
             "pattern": "^[a-f0-9]{16}$"

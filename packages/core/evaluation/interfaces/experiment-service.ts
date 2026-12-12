@@ -13,6 +13,7 @@ export interface CaseTraceSelection {
   readonly traceId: string;
   readonly revision: string;
   readonly spanId: string;
+  readonly executionSpanId?: string;
 }
 
 export interface ScoreExperimentCase extends CaseTraceSelection {

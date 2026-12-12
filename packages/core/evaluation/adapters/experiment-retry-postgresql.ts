@@ -6,6 +6,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
+import { countCompletedCases, resultKey } from '../application/experiment-case-progress';
 import { managedExperimentResultId } from '../application/experiment-management';
 import { experimentError } from '../validation/experiment-input';
 import type { EvaluatorRef } from '../interfaces/evaluation-service';
@@ -59,17 +60,17 @@ const findActive = statement<'read', Experiment, { retry_id: string }>('read', '
 // A Case retry may supersede its saved execution. A result retry only replaces
 // its selected score when the new attempt commits successfully.
 const retryHistory = statement<'read', Scope & { ids: string[] }, Pick<RetryRow,
-  'created_at' | 'experiment_id' | 'retry_id' | 'case_id' | 'target_kind' | 'evaluators_json' | 'state' | 'error_json' | 'case_progress_json'>>(
+  'created_at' | 'experiment_id' | 'retry_id' | 'case_id' | 'target_kind' | 'runtime_key' | 'evaluators_json' | 'state' | 'error_json' | 'case_progress_json'>>(
   'read', 'evaluation.retry-result-visibility',
-  `SELECT created_at,experiment_id,retry_id,case_id,target_kind,evaluators_json,state,error_json,case_progress_json
+  `SELECT created_at,experiment_id,retry_id,case_id,target_kind,runtime_key,evaluators_json,state,error_json,case_progress_json
     FROM evaluation_experiment_retries WHERE ${ownership} AND experiment_id=ANY($4::varchar[])
     ORDER BY created_at DESC,retry_id DESC`, q => [...ownerArgs(q), q.ids]);
 
 export async function readRetryViews(db: ReadSession, scope: Scope, ids: string[]) {
-  const views = new Map<string, { latestCreatedAt: number; cases: Map<string, ExperimentRetryState>; published: Map<string, boolean> }>();
+  const views = new Map<string, { latestCreatedAt: number; cases: Map<string, ExperimentRetryState>; published: Map<string, boolean>; failed: Map<string, ApiError> }>();
   if (!ids.length) return views;
   for (const row of await db.query(retryHistory, { ...scope, ids })) {
-    const view = views.get(row.experiment_id) ?? { latestCreatedAt: new Date(row.created_at).getTime(), cases: new Map<string, ExperimentRetryState>(), published: new Map<string, boolean>() };
+    const view = views.get(row.experiment_id) ?? { latestCreatedAt: new Date(row.created_at).getTime(), cases: new Map<string, ExperimentRetryState>(), published: new Map<string, boolean>(), failed: new Map<string, ApiError>() };
     views.set(row.experiment_id, view);
     const refs = JSON.parse(row.evaluators_json) as EvaluatorRef[];
     if (!view.cases.has(row.case_id)) view.cases.set(row.case_id, {
@@ -77,10 +78,15 @@ export async function readRetryViews(db: ReadSession, scope: Scope, ids: string[
       ...(row.case_progress_json && { progress: JSON.parse(row.case_progress_json) as OrdinaryCaseExecution }),
       ...(row.error_json && { error: JSON.parse(row.error_json) as ApiError }),
     });
-    if (row.target_kind === 'result' && row.state !== 'completed') continue;
+    // Only a fresh Agent execution invalidates the previous evidence. A score-only
+    // retry can fail while the last committed score remains visible.
+    const retain = !row.runtime_key && row.state !== 'completed';
+    const error = row.state === 'failed' && row.error_json ? JSON.parse(row.error_json) as ApiError : undefined;
     for (const evaluator of refs) {
       const key = resultKey({ caseId: row.case_id, evaluator });
-      if (!view.published.has(key)) view.published.set(key, row.state === 'completed');
+      if (view.published.has(key)) continue;
+      if (error && !view.failed.has(key)) view.failed.set(key, error);
+      if (!retain) view.published.set(key, row.state === 'completed');
     }
   }
   return views;
@@ -120,7 +126,6 @@ const clearAdjustments = statement<'write', Experiment & { resultIds: readonly s
 const missing = () => experimentError('EXPERIMENT_NOT_FOUND', 'not-found', '未找到该实验。');
 const busy = () => experimentError('EXPERIMENT_RETRY_IN_PROGRESS', 'conflict', '该实验已有用例或评分正在重试。');
 const incompatible = () => experimentError('EXPERIMENT_OPERATION_CONFLICT', 'conflict', '该操作编号已用于其他实验重试请求。');
-export const resultKey = (r: Pick<CaseResult, 'caseId' | 'evaluator'>) => JSON.stringify([r.caseId, r.evaluator.key, r.evaluator.version]);
 
 function unpack(row: BaseRow): ExperimentRetryBase {
   return { state: row.state, plan: JSON.parse(row.plan_json) as FrozenExperimentPlan,
@@ -144,7 +149,7 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       const snapshot = unpack(base);
       const view = (await readRetryViews(db, query, [query.experimentId])).get(query.experimentId);
       const results = query.target.kind === 'case' && view
-        ? snapshot.results.filter(row => view.published.get(resultKey(row)) !== false) : snapshot.results;
+        ? snapshot.results.filter(row => view.published.get(resultKey(row)) !== false && !view.failed.has(resultKey(row))) : snapshot.results;
       const createdAt = new Date(Math.max(Date.now(), (view?.latestCreatedAt ?? 0) + 1));
       await db.execute(insert, { ...query, ...select({ ...snapshot, results }), retryId, createdAt });
       await notifyWork(db, 'experiment-retry');
@@ -199,11 +204,9 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       const experiment = unpack(base);
       const all = new Map(experiment.results.map(result => [resultKey(result), result]));
       outcome.results.forEach(result => all.set(resultKey(result), result));
-      const visibility = (await readRetryViews(db, query, [query.experimentId])).get(query.experimentId)?.published;
-      const completedCases = experiment.plan.cases.filter(item => experiment.plan.evaluators.every(evaluator => {
-        const key = resultKey({ caseId: item.id, evaluator });
-        return all.has(key) && visibility?.get(key) !== false;
-      })).length;
+      const visibility = (await readRetryViews(db, query, [query.experimentId])).get(query.experimentId);
+      const completedCases = countCompletedCases(experiment.plan.evaluators, all.values(), visibility,
+        experiment.plan.cases.map(item => item.id));
       const changed = await db.execute(mergeResults, { ...query, results: [...all.values()], completedCases,
         completed: completedCases === experiment.plan.cases.length });
       if (changed.affectedRows !== 1) throw new Error('Experiment state changed during retry completion');

@@ -338,7 +338,7 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
         </>}
         {traceIds.map(traceId => {
           const span = selectedTrace?.traceId === traceId && selectedTrace.spanId
-            ? '?' + new URLSearchParams({ spanId: selectedTrace.spanId }) : '';
+            ? '?' + new URLSearchParams({ spanId: selectedTrace.executionSpanId ?? selectedTrace.spanId }) : '';
           return <Link key={traceId} href={'/trace/' + encodeURIComponent(traceId) + span}
             style={{ fontSize: 12, color: 'var(--primary)', textDecoration: 'none' }}>
             {t('evaluation.experimentWorkspace.viewTrace')} →

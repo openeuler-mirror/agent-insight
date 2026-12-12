@@ -79,9 +79,10 @@ function automaticEvaluators(mode: AutomaticExperimentMode, evaluators: Evaluato
   return eligible.some(item => item.key === judges[0].key && item.version === judges[0].version) ? eligible : [...eligible, ...judges];
 }
 
-function preferredOutput(trace: TraceDetail) {
+function preferredOutput(trace: TraceDetail, executionSpanId?: string) {
   const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
   if (root && outputOf(root) != null) return root;
+  if (executionSpanId) return;
   return trace.spans.findLast(span => span.attributes.role === 'assistant' && outputOf(span) != null) ??
     trace.spans.findLast(span => span.attributes.role !== 'tool' && outputOf(span) != null);
 }
@@ -94,7 +95,8 @@ export function SpanPicker({ projectId, item, traces, onChange, initial }: {
   initial?: ExperimentEvidence;
 }) {
   const { t } = useI18n();
-  const [traceId, setTraceId] = useState(initial?.traceId ?? '');
+  const [executionId, setExecutionId] = useState(initial?.executionSpanId ? initial.traceId + ':' + initial.executionSpanId : initial?.traceId ?? '');
+  const [traceId, executionSpanId] = executionId.split(':');
   const [detail, setDetail] = useState<TraceDetail>();
   const [spanId, setSpanId] = useState(initial?.spanId ?? '');
   const [error, setError] = useState('');
@@ -106,7 +108,7 @@ export function SpanPicker({ projectId, item, traces, onChange, initial }: {
     if (!traceId) return;
     const active = new AbortController();
     setLoading(true);
-    observation.detail(projectId, traceId, active.signal).then(value => {
+    observation.detail(projectId, traceId, active.signal, executionSpanId).then(value => {
       if (!active.signal.aborted) setDetail(value);
     }).catch(failure => {
       if (!active.signal.aborted) setError(errorMessage(failure));
@@ -114,7 +116,7 @@ export function SpanPicker({ projectId, item, traces, onChange, initial }: {
       if (!active.signal.aborted) setLoading(false);
     });
     return () => active.abort();
-  }, [projectId, traceId]);
+  }, [projectId, traceId, executionSpanId]);
 
   const spans = detail?.traceId === traceId
     ? detail.spans.filter(span => outputOf(span) !== null && outputOf(span) !== undefined)
@@ -128,8 +130,8 @@ export function SpanPicker({ projectId, item, traces, onChange, initial }: {
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1 text-sm">
           <label htmlFor={traceInputId}>Trace</label>
-          <select id={traceInputId} className={selectStyle} value={traceId} onChange={event => {
-            setTraceId(event.target.value);
+          <select id={traceInputId} className={selectStyle} value={executionId} onChange={event => {
+            setExecutionId(event.target.value);
             setDetail(undefined);
             setSpanId('');
             setError('');
@@ -137,9 +139,9 @@ export function SpanPicker({ projectId, item, traces, onChange, initial }: {
             onChange();
           }}>
             <option value="">{t('evaluation.experimentForm.noTrace')}</option>
-            {traceId && !traces.some(trace => trace.traceId === traceId) &&
-              <option value={traceId}>{traceId}</option>}
-            {traces.map(trace => <option key={trace.traceId} value={trace.traceId}>{trace.name} · {trace.traceId}</option>)}
+            {executionId && !traces.some(trace => (trace.executionId ?? trace.traceId) === executionId) &&
+              <option value={executionId}>{executionId}</option>}
+            {traces.map(trace => <option key={trace.executionId ?? trace.traceId} value={trace.executionId ?? trace.traceId}>{trace.name} · {trace.executionId ?? trace.traceId}</option>)}
           </select>
         </div>
         <div className="space-y-1 text-sm">
@@ -147,7 +149,7 @@ export function SpanPicker({ projectId, item, traces, onChange, initial }: {
           <select id={spanInputId} className={selectStyle} value={spanId} disabled={!spans.length} onChange={event => {
             const id = event.target.value;
             setSpanId(id);
-            onChange(id && detail ? { caseId: item.id || traceId, traceId, revision: detail.revision, spanId: id } : undefined);
+            onChange(id && detail ? { caseId: item.id || executionId, traceId, revision: detail.revision, spanId: id, ...(executionSpanId && { executionSpanId }) } : undefined);
           }}>
             <option value="">{loading ? t('evaluation.experimentForm.loading') : t('evaluation.experimentForm.selectAnOutput')}</option>
             {spans.map(span => <option key={span.spanId} value={span.spanId}>{span.name} · {span.spanId}</option>)}
@@ -352,7 +354,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const referenceCases = dataset ? dataset.cases.filter(item =>
     mode === 'execute_then_score' ? selectedExecutionCaseIds.has(item.id) : mode === 'comparison' || mappings.has(item.id))
     : [...mappings.values()].map(item => ({
-      id: item.caseId, input: selectedTraceInputs.get(item.traceId)?.input ?? item.traceId, expectedOutput: '',
+      id: item.caseId, input: selectedTraceInputs.get(item.caseId)?.input ?? item.caseId, expectedOutput: '',
     }));
   const step4Context = evaluatorSelectionContext({
     mode, allowTrajectory: mode !== 'execute_then_score' || Boolean(advancedTarget), datasetKind: dataset?.datasetKind,
@@ -598,23 +600,23 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     setSelectedTraceInputs(new Map());
   }
 
-  async function selectTrace(traceId: string, taskInput?: string, batchSignal?: AbortSignal, taskId?: string): Promise<boolean> {
+  async function selectTrace(executionId: string, taskInput?: string, batchSignal?: AbortSignal, taskId?: string): Promise<boolean> {
     if (batchSignal?.aborted) return false;
-    if (mappings.has(traceId)) {
+    if (mappings.has(executionId)) {
       setMappings(previous => {
         const updated = new Map(previous);
-        updated.delete(traceId);
+        updated.delete(executionId);
         return updated;
       });
       setSelectedTraceInputs(previous => {
-        if (!previous.has(traceId)) return previous;
+        if (!previous.has(executionId)) return previous;
         const next = new Map(previous);
-        next.delete(traceId);
+        next.delete(executionId);
         return next;
       });
       return true;
     }
-    if (traceSelections.current.has(traceId)) return false;
+    if (traceSelections.current.has(executionId)) return false;
     if (mappings.size + traceSelections.current.size >= maxExperimentCases) {
       setError(t('evaluation.experimentForm.tooManyTraces'));
       return false;
@@ -622,27 +624,28 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
 
     const active = new AbortController();
     const signal = batchSignal ? AbortSignal.any([active.signal, batchSignal]) : active.signal;
-    traceSelections.current.set(traceId, active);
+    traceSelections.current.set(executionId, active);
     setSelectingTraces(traceSelections.current.size);
     setError('');
     try {
-      const detail = await observation.detail(projectId, traceId, signal);
+      const [traceId, executionSpanId] = executionId.split(':');
+      const detail = await observation.detail(projectId, traceId, signal, executionSpanId);
       if (signal.aborted) return false;
-      const span = preferredOutput(detail);
+      const span = preferredOutput(detail, executionSpanId);
       if (!span || detail.indexing) {
         setError(t('evaluation.experimentForm.traceOutputUnavailable'));
         return false;
       }
-      const selection = { caseId: traceId, traceId, revision: detail.revision, spanId: span.spanId };
+      const selection = { caseId: executionId, traceId, ...(executionSpanId && { executionSpanId }), revision: detail.revision, spanId: span.spanId };
       setMappings(previous => new Map(previous).set(selection.caseId, selection));
-      setSelectedTraceInputs(previous => new Map(previous).set(traceId, { input: taskInput, taskId }));
+      setSelectedTraceInputs(previous => new Map(previous).set(executionId, { input: taskInput, taskId: executionSpanId ? undefined : taskId }));
       return true;
     } catch (failure) {
       if (!signal.aborted) setError(errorMessage(failure));
       return false;
     } finally {
-      if (traceSelections.current.get(traceId) === active) {
-        traceSelections.current.delete(traceId);
+      if (traceSelections.current.get(executionId) === active) {
+        traceSelections.current.delete(executionId);
         setSelectingTraces(traceSelections.current.size);
       }
     }
@@ -1157,7 +1160,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
         {mode === 'execute_then_score' && dataset && <ExperimentExecutionCases key={datasetKey} cases={dataset.cases} reliability={reliability} faultModes={faultModes}
           benchmark={dataset.benchmark} selected={selectedExecutionCaseIds} onChange={setSelectedExecutionCaseIds} />}
         {isBenchmark && benchmarkExperiment.preparationStatus}
-        {manualTraceSelection && (mode !== 'watch' || agentName) && <ExperimentTraceSelection
+        {manualTraceSelection && (mode !== 'watch' || agentName) && <ExperimentTraceSelection allowSubagents
           projectId={projectId} agentName={agentName} agentHarness={selectedHarness} traceAgentName={traceAgentName} watch={mode === 'watch'} filters={traceFilters} onFiltersChange={setTraceFilters}
           selectedInputs={selectedTraceInputs} selectedIds={new Set(mappings.keys())} pending={traceSelections.current}
           pendingCount={selectingTraces} onToggle={selectTrace} onClear={clearTraceSelections}

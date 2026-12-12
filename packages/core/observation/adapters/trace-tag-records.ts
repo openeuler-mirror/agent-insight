@@ -1,3 +1,4 @@
+import { lockTraceMutations, readTraceDeletions } from './trace-deletion-records';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -13,7 +14,7 @@ type TagScope = Pick<WorkspaceContext, 'projectId' | 'workspaceId' | 'principalI
 type Tag = TagScope & { id: string };
 type Trace = TagScope & { traceId: string };
 type TagRecord = Omit<TraceTag, 'usageCount'> & { usage_count: number };
-type BindingRow = ExecutionTag & { trace_id: string };
+type BindingRow = ExecutionTag & { trace_id: string; span_id: string };
 const scopeParams = ({ projectId, workspaceId, principalId }: TagScope) => [projectId, workspaceId, principalId];
 const scopeWhere = 'project_id=$1 AND workspace_id=$2 AND principal_id=$3';
 const tagWhere = 't.' + scopeWhere.replaceAll(' AND ', ' AND t.');
@@ -28,7 +29,7 @@ const readCatalog = stmt<'read', TagScope & { id?: string }, TagRecord>('read', 
     GROUP BY t.id,t.name,t.kind,t.description,t.color ORDER BY t.kind,t.name,t.id`,
   input => [...scopeParams(input), input.id ?? null]);
 const readBindings = stmt<'read', TagScope & { traceIds: readonly string[] }, BindingRow>('read', 'observation.tags.bindings',
-  `SELECT b.trace_id,t.id,t.name,t.kind,t.color FROM observation_trace_tag_bindings b
+  `SELECT b.trace_id,b.span_id,t.id,t.name,t.kind,t.color FROM observation_trace_tag_bindings b
     JOIN observation_trace_tags t
     ON (t.project_id,t.workspace_id,t.principal_id,t.id)=(b.project_id,b.workspace_id,b.principal_id,b.tag_id)
     WHERE ${bindWhere} AND b.trace_id=ANY($4::varchar[]) ORDER BY t.kind,t.name,t.id`,
@@ -51,13 +52,13 @@ const insertTarget = stmt<'write', Trace, never>('write', 'observation.tags.inse
 const lockTags = stmt<'lock', TagScope & { tagIds: readonly string[] }, { id: string }>('lock', 'observation.tags.lock-catalog',
   `SELECT id FROM observation_trace_tags WHERE ${scopeWhere} AND id=ANY($4::varchar[]) ORDER BY id`,
   input => [...scopeParams(input),[...input.tagIds]]);
-const bind = stmt<'write', Trace & { tagIds: readonly string[] }, never>('write', 'observation.tags.bind',
-  `INSERT INTO observation_trace_tag_bindings (${scopeColumns},trace_id,tag_id)
-    SELECT $1,$2,$3,$4,unnest($5::varchar[])`,
-  input => [...scopeParams(input),input.traceId,[...input.tagIds]]);
-const unbind = stmt<'write', Trace & { tagId?: string }, never>('write', 'observation.tags.unbind',
-  `DELETE FROM observation_trace_tag_bindings WHERE ${scopeWhere} AND trace_id=$4 AND ($5::varchar IS NULL OR tag_id=$5)`,
-  input => [...scopeParams(input),input.traceId,input.tagId ?? null]);
+const bind = stmt<'write', Trace & { spanId: string; tagIds: readonly string[] }, never>('write', 'observation.tags.bind',
+  `INSERT INTO observation_trace_tag_bindings (${scopeColumns},trace_id,span_id,tag_id)
+    SELECT $1,$2,$3,$4,$5,value FROM unnest($6::varchar[]) value`,
+  input => [...scopeParams(input),input.traceId,input.spanId,[...input.tagIds]]);
+const unbind = stmt<'write', Trace & { spanId: string; tagId?: string }, never>('write', 'observation.tags.unbind',
+  `DELETE FROM observation_trace_tag_bindings WHERE ${scopeWhere} AND trace_id=$4 AND span_id=$5 AND ($6::varchar IS NULL OR tag_id=$6)`,
+  input => [...scopeParams(input),input.traceId,input.spanId,input.tagId ?? null]);
 
 const missingTag = () => observationError('TRACE_TAG_NOT_FOUND', 'not-found', 'Tag not found.');
 const missingTrace = () => observationError('TRACE_TAG_EXECUTION_NOT_FOUND', 'not-found', 'Execution not found.');
@@ -82,10 +83,14 @@ export function createTraceTagRecords(runner: TransactionRunner<WorkspaceContext
 } {
   async function readTags(db: ReadSession, context: WorkspaceContext, traceIds: readonly string[]) {
     const byTrace = new Map<string, ExecutionTag[]>();
-    if (traceIds.length) for (const { trace_id, ...tag } of await db.query(readBindings, { ...context, traceIds })) {
-      const items = byTrace.get(trace_id) ?? [];
+    const requested = new Set(traceIds);
+    const roots = [...new Set(traceIds.map(id => id.split(':')[0]))];
+    if (roots.length) for (const { trace_id, span_id, ...tag } of await db.query(readBindings, { ...context, traceIds: roots })) {
+      const id = span_id ? trace_id + ':' + span_id : trace_id;
+      if (!requested.has(id)) continue;
+      const items = byTrace.get(id) ?? [];
       items.push(tag);
-      byTrace.set(trace_id, items);
+      byTrace.set(id, items);
     }
     return byTrace;
   }
@@ -109,20 +114,24 @@ export function createTraceTagRecords(runner: TransactionRunner<WorkspaceContext
   type BindingChange =
     | { kind: 'remove'; tagId: string }
     | { kind: 'set'; tagIds: readonly string[]; append: boolean };
-  const changeBindings = operations.transaction('change-bindings', async (db, context, traceId: string, change: BindingChange) => {
-    const input = { ...context, traceId };
+  const changeBindings = operations.transaction('change-bindings', async (db, context, executionId: string, change: BindingChange) => {
+    const [traceId, spanId = ''] = executionId.split(':');
+    const input = { ...context, traceId, spanId };
+    const scope = { projectId: context.projectId, traceIds: [traceId] };
+    await lockTraceMutations(db, scope);
+    if ((await db.query(readTraceDeletions, scope)).some(row => !row.span_id || row.span_id === spanId)) throw missingTrace();
     await lockBindTarget(db, input);
     if (change.kind === 'remove') {
       await db.execute(unbind, { ...input, tagId: change.tagId });
     } else {
       const { tagIds, append } = change;
       if (tagIds.length && (await db.lockRows(lockTags, { ...context, tagIds }, 'shared')).length !== tagIds.length) throw missingTag();
-      const present = append ? new Set((await readTags(db, context, [traceId])).get(traceId)?.map(tag => tag.id)) : new Set<string>();
+      const present = append ? new Set((await readTags(db, context, [executionId])).get(executionId)?.map(tag => tag.id)) : new Set<string>();
       if (!append) await db.execute(unbind, input);
       const missing = tagIds.filter(id => !present.has(id));
       if (missing.length) await db.execute(bind, { ...input, tagIds: missing });
     }
-    return (await readTags(db, context, [traceId])).get(traceId) ?? [];
+    return (await readTags(db, context, [executionId])).get(executionId) ?? [];
   });
 
   async function requireExecution(context: WorkspaceContext, traceId: string) {
@@ -153,7 +162,7 @@ export function createTraceTagRecords(runner: TransactionRunner<WorkspaceContext
       if (!trace) return undefined;
       const [bindings, saved] = await Promise.all([listIndexedBindings(context, [traceId]), annotations?.list(context, [traceId])]);
       const annotation = saved?.get(traceId);
-      return { executionId: traceId, traceId, timestamp: trace.timestamp, status: 'unscored',
+      return { executionId: traceId, traceId: trace.traceId, timestamp: trace.timestamp, status: 'unscored',
         input: annotation?.query ?? trace.name, label: annotation?.label, tags: bindings.get(traceId) ?? [] };
     },
     async listExecutionTags(context, traceId) {

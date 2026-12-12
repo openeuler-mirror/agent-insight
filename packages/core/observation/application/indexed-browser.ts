@@ -74,9 +74,9 @@ export function createIndexedObservationBrowser({
   }
 
   async function attachTags(context: WorkspaceContext, rows: readonly ObservedExecution[]) {
-    const traces = [...new Set(rows.flatMap(row => row.traceId && !row.isSubagent ? [row.traceId] : []))];
+    const traces = [...new Set(rows.map(row => row.executionId))];
     const tags = await readBindings(context, traces);
-    return rows.map(row => ({ ...row, tags: row.traceId && !row.isSubagent ? tags.get(row.traceId) ?? [] : [] }));
+    return rows.map(row => ({ ...row, tags: tags.get(row.executionId) ?? [] }));
   }
 
   async function attachRas(context: WorkspaceContext, rows: readonly ObservedExecution[]) {
@@ -104,7 +104,7 @@ export function createIndexedObservationBrowser({
   async function versionRows(context: WorkspaceContext, query: VersionAnalysisQuery) {
     const tags = (await traceTags.listTags(context)).filter(tag => tag.kind === 'version');
     if (!tags.length) return [];
-    const filtered = (await executions(context)).filter(row => matchingVersionTrace(row, query));
+    const filtered = (await executions(context, undefined, { scope: query.scope ?? 'main' })).filter(row => matchingVersionTrace(row, query));
     const rows = await attachTags(context, filtered);
     return tags.map(tag => ({
       tag: { id: tag.id, name: tag.name, description: tag.description },
@@ -117,8 +117,17 @@ export function createIndexedObservationBrowser({
     const rowsToCheck = await executions(context, query.traceId ?? query.executionId);
     const source = query.anomaly ? await attachRas(context, rowsToCheck) : rowsToCheck;
     // Label bindings change independently of immutable Trace data.
-    const matches = source.filter(row => matchesExecution(row, { ...query, tagIds: undefined }));
-    return query.tagIds?.length ? (await attachTags(context, matches)).filter(row => matchesExecution(row, query)) : matches;
+    let selected = source;
+    let filter = query;
+    if (query.view === 'experiment' && query.scope === 'subagent') {
+      const { agentNames, agentName, agentHarnesses, view: _view, ...other } = query;
+      const roots = new Set(source.filter(row => !row.isSubagent && matchesExecution(row, { agentNames, agentName, agentHarnesses, limit: query.limit }))
+        .map(row => row.traceId));
+      selected = source.filter(row => roots.has(row.traceId));
+      filter = other;
+    }
+    const matches = selected.filter(row => matchesExecution(row, { ...filter, tagIds: undefined }));
+    return filter.tagIds?.length ? (await attachTags(context, matches)).filter(row => matchesExecution(row, filter)) : matches;
   }
 
   return {

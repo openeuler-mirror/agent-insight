@@ -49,9 +49,9 @@ function scopeStatements(restricted: boolean) {
      AND j.view_json::json->>'source'='trace_rejudge' AND a.final_result IS NOT NULL
      WHERE (a.project_id,a.workspace_id,a.principal_id)=($1,$2,$3)${ids("split_part(a.execution_id,':',1)",4)}`,
     query => [query.projectId, query.workspaceId, query.principalId, ...(restricted ? [query.traceIds] : [])]);
-  const tags = statement<'read', Scope & Pick<TraceScope,'traceIds'> & { ids: readonly string[] }, { trace_id: string }>('read', key('tags'),
-    `SELECT trace_id FROM observation_trace_tag_bindings WHERE (project_id,workspace_id,principal_id)=($1,$2,$3)
-      AND tag_id=ANY($4::varchar[])${ids('trace_id',6)} GROUP BY trace_id HAVING COUNT(DISTINCT tag_id)=$5`,
+  const tags = statement<'read', Scope & Pick<TraceScope,'traceIds'> & { ids: readonly string[] }, { trace_id: string; span_id: string }>('read', key('tags'),
+    `SELECT trace_id,span_id FROM observation_trace_tag_bindings WHERE (project_id,workspace_id,principal_id)=($1,$2,$3)
+      AND tag_id=ANY($4::varchar[])${ids('trace_id',6)} GROUP BY trace_id,span_id HAVING COUNT(DISTINCT tag_id)=$5`,
     query => [query.projectId, query.workspaceId, query.principalId, [...query.ids], query.ids.length, ...(restricted ? [query.traceIds] : [])]);
   return { ownership, deletion, annotations, tags };
 }
@@ -139,7 +139,7 @@ function queryParameters(context: WorkspaceContext, request: TraceBrowserFindQue
     terms.push(`arrayExists(item -> positionCaseInsensitiveUTF8(item,${word}) > 0, [input_text,ifNull(output_text,''),task_key,execution_key,trace_key])`);
   }
   for (const [field, value] of [
-    ['execution_key', q.executionId], ['trace_key', q.traceId], ['task_key', q.taskId], ['agent_name', q.agentName],
+    ['execution_key', q.executionId], ['trace_key', q.traceId], ['task_key', q.taskId],
     ['source_kind', q.sourceKind], ['trace_user', q.traceUser], ['ownership', q.ownership], ['anomaly', q.anomaly], ['model_name', q.model],
   ] as const) if (value !== undefined) terms.push(`${field} = ${param(value)}`);
   if(q.excludeExecutionSets?.keys.length) {
@@ -157,17 +157,24 @@ function queryParameters(context: WorkspaceContext, request: TraceBrowserFindQue
   if (q.timeFrom !== undefined) terms.push(`timestamp_ms >= ${param(q.timeFrom)}`);
   if (q.timeTo !== undefined) terms.push(`timestamp_ms < ${param(q.timeTo)}`);
   if (q.framework) { const framework = param(q.framework); terms.push(`(framework=${framework} OR platform=${framework})`); }
-  if (q.agentNames) terms.push(`has(${param(q.agentNames)},ifNull(agent_name,''))`);
+  const agentTerms: string[] = [];
+  if (q.agentName) agentTerms.push(`agent_name = ${param(q.agentName)}`);
+  if (q.agentNames) agentTerms.push(`has(${param(q.agentNames)},ifNull(agent_name,''))`);
   if (q.agentHarnesses) {
     const harness = "coalesce(nullIf(nullIf(lowerUTF8(trimBoth(framework)),''),'unknown'),nullIf(lowerUTF8(trimBoth(platform)),'unknown'),'')";
-    terms.push(`has(${param(q.agentHarnesses)},${harness})`);
+    agentTerms.push(`has(${param(q.agentHarnesses)},${harness})`);
   }
   if (q.status) { const status = param(q.status); terms.push(`(trace_status=${status} OR score_status=${status})`); }
   if (q.scope && q.scope !== 'all') terms.push(q.scope === 'main' ? 'NOT is_subagent' : 'is_subagent');
-  if (q.view === 'experiment') terms.push('NOT is_subagent');
+  if (q.view === 'experiment' && q.scope === 'subagent') {
+    if (agentTerms.length) terms.push(`trace_key IN (SELECT trace_key FROM facts WHERE NOT is_subagent AND ${agentTerms.join(' AND ')})`);
+  } else {
+    terms.push(...agentTerms);
+    if (q.view === 'experiment') terms.push('NOT is_subagent');
+  }
   if (q.skill) terms.push(`has(skills,${param(q.skill)})`);
   if (q.ok !== undefined) terms.push(q.ok ? "trace_status='success'" : "trace_status!='success'");
-  if (q.tagIds?.length) terms.push('NOT is_subagent AND trace_key IN (SELECT trace_id FROM qualified_tags)');
+  if (q.tagIds?.length) terms.push('execution_key IN (SELECT execution_id FROM qualified_tags)');
   for (const clause of q.filters ?? []) terms.push('(' + clauseSql(clause,param) + ')');
   return { parameters, terms, param };
 }
@@ -255,7 +262,7 @@ async function findCandidates(
     parameters.to = String(query.timeTo);
     terms.push('timestamp_ms < {to:Float64}');
   }
-  if (query.scope === 'main' || query.view === 'experiment') terms.push('NOT is_subagent');
+  if (query.scope === 'main' || (query.view === 'experiment' && query.scope !== 'subagent')) terms.push('NOT is_subagent');
   if (query.scope === 'subagent') terms.push('is_subagent');
   const ascending = query.dir === 'asc';
   if (ordered && typeof page?.cursorValue === 'number' && page.cursorId !== undefined) {
@@ -294,7 +301,9 @@ function readOverlays(db: ReadSession, context: WorkspaceContext, owner: string 
     query.anomaly ? db.query(faults,{ ...context, owner }) : [],
   ]).then(([overlays, tags, anomalies]) => ({
     overlays: table('execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String), state Nullable(String), score Nullable(Float64)', overlays),
-    qualified_tags: table('trace_id String', tags),
+    qualified_tags: table('execution_id String', tags.map(({ trace_id, span_id }) => ({
+      execution_id: span_id ? trace_id + ':' + span_id : trace_id,
+    }))),
     ras_faults: table('task_id String', anomalies),
   }));
 }

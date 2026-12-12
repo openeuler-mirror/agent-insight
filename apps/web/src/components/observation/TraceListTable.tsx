@@ -233,7 +233,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
         const kind = anomaly === 'abnormal' ? 'error' : anomaly === 'detecting' ? 'running' : 'success';
         return <StatusBadge status={kind} label={t('tracePage.anomalyBadge.' + anomaly)} />;
       }
-      case 'userTags': return item.traceId && !item.isSubagent
+      case 'userTags': return item.traceId
         ? <TraceListTagCell projectId={projectId} executionId={item.executionId} tags={item.tags}
             availableTags={availableTags} onTagsChanged={onTagsChanged} onTagCreated={onTagCreated} />
         : <span className="text-xs text-foreground-muted">—</span>;

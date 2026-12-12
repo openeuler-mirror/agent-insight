@@ -56,7 +56,7 @@ const logDuration = `arrayFold((acc, point) -> multiIf(point.2=1,
       has_log_prompt AND ${observedOutcome},2,0),
       if(has_log_prompt,${timingAttribute(policy => policy.correlation)},${timingAttribute(policy => policy.fallback?.correlation)})), trace_spans))),${emptyTiming})`;
 
-const firstPrompt = (spans: string, input: string) => `nullIf(arrayFirst(prompt -> NOT empty(trimBoth(prompt)),
+const firstPrompt = (spans: string, input: string, last = false) => `nullIf(${last ? 'arrayLast' : 'arrayFirst'}(prompt -> NOT empty(trimBoth(prompt)),
   arrayMap(s -> ifNull(${input}, ''), arraySort(s -> (s.3,s.1), ${spans}))), '')`;
 const rawMessages = (key: string, fields: string) => `coalesce(${attributePresent(key, fields)}, JSONExtractRaw(${fields}, '${key}'))`;
 const userMessage = (messages: string) => `arrayFirst(message -> lowerUTF8(trimBoth(coalesce(${attributePresent('role','message')},
@@ -158,6 +158,7 @@ export function executionFactsSql(includeSubagents: boolean) {
         arrayFilter(s -> ${isModel('s.6')}, measured_spans) AS model_candidates,
         arrayFilter(s -> NOT JSONExtractBool(s.6,'agent_insight.model.aggregate'), model_candidates) AS direct_model_calls,
         if(empty(direct_model_calls), model_candidates, direct_model_calls) AS language_spans,
+        arrayFilter(s -> ${isModel('s.6')} OR ${attribute('role','s.6')} IN ('user','assistant'), measured_spans) AS agent_messages,
         arrayFilter(s -> ${isTool('s.6')}, measured_spans) AS tool_spans,
         intDiv(if(is_subagent,current_span.3,trace_start),1000000) AS timestamp_ms,
         current_span.6 AS attributes,
@@ -200,10 +201,14 @@ export function executionFactsSql(includeSubagents: boolean) {
         current_span.5 AS span_name, is_subagent, length(measured_spans) AS span_count,
         framework, coalesce(${attributePresent('platform')},framework) AS platform,
         ${text(...names)} AS agent_name, ${text('subagentName')} AS subagent_name, ${text('subagentType')} AS subagent_type,
-        coalesce(overlay.query_text,${text('query','input')},if(NOT is_subagent,${nativeTaskInput},NULL),current_span.5) AS input_text,
+        coalesce(overlay.query_text,${text('query','input')},if(NOT is_subagent,${nativeTaskInput},
+          coalesce(${attributePresent('input.value')},${firstPrompt('agent_messages',`coalesce(if(${attribute('role','s.6')}='user',
+            ${attributePresent('content','s.6')},NULL),${selectString('input','input.value')})`)})),current_span.5) AS input_text,
         coalesce(overlay.final_result,${text('finalResult','output')},
           if(NOT is_subagent AND NOT empty(reported_outputs),
-            ${attributePresent('agent_insight.framework.output','(arrayFirst(s -> s.3 = arrayMax(x -> x.3, reported_outputs), reported_outputs)).6')},NULL)) AS output_text,
+            ${attributePresent('agent_insight.framework.output','(arrayFirst(s -> s.3 = arrayMax(x -> x.3, reported_outputs), reported_outputs)).6')},
+            if(is_subagent, coalesce(${attributePresent('output.value')},
+              ${firstPrompt('agent_messages',`if(${attribute('role','s.6')}='user',NULL,${selectString('output','output.value','content')})`,true)}), NULL))) AS output_text,
         ${text('traceUser','user','enduser.id')} AS trace_user,
         if(is_log_timing,'${logTraceSource}',${text('sourceKind','agent_insight.source')}) AS source_kind,
         if(${attribute('ownership')} = 'system' OR ${attribute('agentOwnership')} = 'system','system','user') AS ownership,

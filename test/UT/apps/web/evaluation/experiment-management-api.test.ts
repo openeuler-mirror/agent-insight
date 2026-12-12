@@ -81,6 +81,10 @@ test('ordinary progress follows the case attempt and only marks stages supported
   ] } };
   deepEqual(ordinaryCaseTimeline(partial, [result], false, true).steps.map(step => step.state),
     ['completed', 'completed', 'completed', 'failed', 'completed']);
+  const siblingRetry = ordinaryCaseTimeline({ ...partial, retry: { id: 'retry', state: 'completed', evaluators: [result.evaluator] },
+    progress: { ...partial.progress, evaluators: [partial.progress.evaluators[1]] } }, [result], true, false);
+  equal(siblingRetry.state, 'failed');
+  deepEqual(siblingRetry.steps.map(step => step.state), ['skipped', 'skipped', 'skipped', 'failed', 'completed']);
   equal(evaluatorFailureMessage(key => key, 'EXPERIMENT_JUDGE_OUTPUT_TRUNCATED'), 'evaluation.ordinaryCaseProgress.failure.truncated');
   equal(evaluatorFailureMessage(key => key, 'MODEL_COMPLETION_TRUNCATED'), 'evaluation.ordinaryCaseProgress.failure.truncated');
   equal(evaluatorFailureMessage(key => key, 'UNKNOWN', 'Safe detail'), 'Safe detail');

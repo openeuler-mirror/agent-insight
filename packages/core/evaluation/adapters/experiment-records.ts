@@ -9,11 +9,12 @@ import { defineStatement as statement } from '../../foundation/storage/runtime/s
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { experimentBaselineKey, experimentBaselinePoint } from '../application/experiment-baseline';
 import { summarizeExperimentList } from '../application/experiment-list';
+import { countCompletedCases, resultKey, sameExperimentEvaluator } from '../application/experiment-case-progress';
 import { managedExperimentResultId } from '../application/experiment-management';
 import { experimentView } from '../application/experiment-records';
 import type { ExperimentRecords, ExperimentWrite } from '../interfaces/internal/experiment-records';
 import type { CaseResult, Experiment, ExperimentPlan, ExperimentReport, FrozenExperimentPlan, OrdinaryCaseExecution, OrdinaryExperimentTraceSource } from '../interfaces/experiment-service';
-import { readRetryViews, resultKey } from './experiment-retry-postgresql';
+import { readRetryViews } from './experiment-retry-postgresql';
 import { activateExperimentWatch, experimentWatchEnabled } from './experiment-watch-postgresql';
 
 interface WorkspaceScope {
@@ -379,17 +380,32 @@ async function readReport(session: ReadSession, selector: OwnedExperiment, inclu
     ? await session.query(listScoreAdjustments, { ...selector, ids: [row.experiment_id] }) : [];
   const scores = new Map(adjustments.map(item => [item.result_id, Number(item.score)]));
   const retries = (await readRetryViews(session, selector, [selector.id])).get(selector.id);
-  const results = rawResults.filter(result => retries?.published.get(resultKey(result)) !== false).map(result => {
+  const results = rawResults.filter(result => {
+    if (retries?.published.get(resultKey(result)) === false) return false;
+    const retry = retries?.cases.get(result.caseId);
+    if (result.status === 'scored' || !retry || (retry.state !== 'queued' && retry.state !== 'running')) return true;
+    return !retry.evaluators?.some(ref => sameExperimentEvaluator(ref, result.evaluator));
+  }).map(result => {
     const humanScore = scores.get(managedExperimentResultId(row.experiment_id, result));
     return result.status === 'scored' && humanScore !== undefined ? { ...result, humanScore } : result;
   });
   if (!row.job_id || row.state === 'draft') return { experiment, results };
   const progress = JSON.parse(row.case_progress_json ?? '{}') as Record<string, OrdinaryCaseExecution>;
   for (const caseId of retries?.cases.keys() ?? []) delete progress[caseId];
-  const completedCases = retries
-    ? new Set(results.map(result => result.caseId).filter(caseId =>
-      !experiment.plan.evaluators.some(evaluator => retries.published.get(resultKey({ caseId, evaluator })) === false))).size
-    : row.completed_cases;
+  const completedCases = countCompletedCases(experiment.plan.evaluators, results, retries);
+  // The latest operation may have succeeded for a different evaluator on the same case.
+  for (const [caseId, retry] of retries?.cases ?? []) {
+    if (retry.state !== 'completed' || !retry.progress) continue;
+    const pending = experiment.plan.evaluators.flatMap(evaluator => {
+      const error = retries?.failed.get(resultKey({ caseId, evaluator }));
+      return error ? [{ evaluator, error }] : [];
+    });
+    if (!pending.length) continue;
+    const { code, message } = pending[0].error;
+    retries?.cases.set(caseId, { ...retry, progress: { ...retry.progress, phase: 'evaluation', failed: true,
+      failure: { code, message }, evaluators: [...retry.progress.evaluators,
+        ...pending.map(({ evaluator }) => ({ ...evaluator, state: 'failed' as const }))] } });
+  }
   const baselineTrend = includeBaseline ? await readBaseline(session, selector, experiment, row.total_cases, results) : undefined;
   return {
     experiment: { ...experiment, listSummary: summarizeExperimentList(

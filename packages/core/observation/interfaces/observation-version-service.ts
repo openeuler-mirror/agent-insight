@@ -38,6 +38,7 @@ export interface VersionTraces {
 }
 
 export interface VersionAnalysisQuery {
+  readonly scope?: 'main' | 'subagent';
   readonly agent?: string;
   readonly framework?: string;
   readonly from?: number;

@@ -333,7 +333,7 @@ test('MariaDB archives a settled model call and persists device presence and Cod
   const { url } = isolatedDatabase(t);
   const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
   const native = readSchemaPlan('packages/core/foundation/storage/schema/transactional/mariadb/upgrades');
-  const prior = shared.filter(step => step.version !== '067-coding-demo.sql');
+  const prior = shared.filter(step => step.version < '067-coding-demo.sql');
   await migrateMaria(url, prior, native);
   const older = await createConnection(mariaOptions(url));
   try {

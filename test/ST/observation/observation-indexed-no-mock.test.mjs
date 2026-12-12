@@ -1122,6 +1122,23 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const personalTrace = taskTraces.find(item => item.personal);
   const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: personalTrace.traceId, scope: 'subagent', fields: 'light' });
   assert.deepEqual((await read(second, storedSteps)).items.map(row => row.spanId), ['88'.repeat(8)]);
+  const child = (await read(second, storedSteps)).items[0];
+  const childTags = '/executions/' + encodeURIComponent(child.executionId) + '/tags';
+  const rootTags = '/executions/' + personalTrace.traceId + '/tags';
+  const rootRow = (await read(second, '/observation-data?scope=main&traceId=' + personalTrace.traceId)).items[0];
+  const childQuery = storedSteps + '&view=experiment&agentNames=' + encodeURIComponent(rootRow.agentName);
+  assert.equal((await read(first, childQuery)).items[0].executionId, child.executionId);
+  assert.equal((await read(first, childQuery + '&summary=statistics')).total, 1);
+  assert.equal((await read(first, storedSteps + '&view=experiment&agentNames=unrelated-agent')).items.length, 0);
+  assert.equal((await json(first, childTags, 'PUT', { tagIds: [tag.id] }))[0], 200);
+  assert.deepEqual((await read(second, rootTags)).tags, []);
+  assert.deepEqual((await read(second, childTags)).tags.map(row => row.name), ['v1']);
+  assert.deepEqual((await read(second, storedSteps + '&tagIds=' + tag.id)).items.map(row => row.executionId), [child.executionId]);
+  assert.equal((await read(first, '/version-analysis/compare?scope=subagent')).summary.traceCount, 1);
+  assert.equal((await read(first, '/version-analysis/compare')).summary.traceCount, 1);
+  assert.equal((await json(second, '/executions/' + personalTrace.traceId + ':' + '85'.repeat(8) + '/tags', 'POST', { tagIds: [tag.id] }))[0], 404);
+  assert.equal((await json(second, childTags + '?tagId=' + tag.id, 'DELETE'))[0], 200);
+  assert.deepEqual((await read(first, childTags)).tags, []);
   const legacyRows = compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `SELECT count() FROM observation_trace_summaries FINAL
     WHERE project_id='default' AND trace_key='${personalTrace.traceId}' AND span_key='${'85'.repeat(8)}'`);
   assert.equal(Number(legacyRows), 0);

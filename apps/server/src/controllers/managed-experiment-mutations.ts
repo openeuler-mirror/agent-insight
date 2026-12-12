@@ -8,13 +8,15 @@ import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationPage, readEvaluationRequest } from './evaluation-requests';
 
 function selection(raw: unknown): AppendExperimentCase {
-  const item = requestObject(raw, ['caseId', 'traceId', 'revision', 'spanId', 'referenceOutput']);
+  const item = requestObject(raw, ['caseId', 'traceId', 'revision', 'spanId', 'executionSpanId', 'referenceOutput']);
   const parsed = parseEvaluationTraceSource({ traceId: item.traceId, revision: item.revision });
+  const { executionSpanId } = item;
+  if (executionSpanId !== undefined && (typeof executionSpanId !== 'string' || !/^[0-9a-f]{16}$/.test(executionSpanId))) throw invalidEvaluationRequest();
   if (!parsed.revision || typeof item.spanId !== 'string' || !/^[0-9a-f]{16}$/u.test(item.spanId) ||
     item.referenceOutput !== undefined && (typeof item.referenceOutput !== 'string' || item.referenceOutput.length > 200_000 ||
       item.referenceOutput.includes('\0'))) throw invalidEvaluationRequest();
   return { caseId: requestText(item.caseId,128), traceId: parsed.traceId, revision: parsed.revision, spanId: item.spanId,
-    referenceOutput: item.referenceOutput };
+    ...(executionSpanId && { executionSpanId }), referenceOutput: item.referenceOutput };
 }
 
 function targetId(value: string) {

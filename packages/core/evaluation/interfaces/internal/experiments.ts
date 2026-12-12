@@ -12,7 +12,7 @@ import type { ScoreExperimentWatchCase } from './experiment-watch';
 import type { CustomExperimentEvaluators } from './trajectory-custom-evaluators';
 
 export interface ExperimentEvidence {
-  readOutputs(context: WorkspaceContext, trace: Pick<CaseTraceSelection, 'traceId' | 'revision'>, key: string):
+  readOutputs(context: WorkspaceContext, trace: Pick<CaseTraceSelection, 'traceId' | 'revision' | 'executionSpanId'>, key: string):
     Promise<{ artifact: ArtifactRef; outputs: ReadonlyMap<string, EvaluationValue>; input?: string; inputForSpan?(spanId: string): string | undefined }>;
   readTrajectory?: ExperimentTrajectoryReader;
 }

@@ -12,6 +12,25 @@ export function isEvaluatorExecutionFailure(result: CaseResult):
   return result.status === 'unscored' && Boolean(result.failureCode);
 }
 
+export const resultKey = (r: Pick<CaseResult, 'caseId' | 'evaluator'>) => JSON.stringify([r.caseId, r.evaluator.key, r.evaluator.version]);
+
+export function countCompletedCases(evaluators: readonly EvaluatorRef[], results: Iterable<CaseResult>,
+  retries?: { published: ReadonlyMap<string, boolean>; failed: ReadonlyMap<string, unknown> }, caseIds?: readonly string[]) {
+  const successful = new Set<string>();
+  const cases = new Set(caseIds);
+  for (const result of results) {
+    if (!caseIds) cases.add(result.caseId);
+    if (isEvaluatorExecutionFailure(result)) continue;
+    const key = resultKey(result);
+    if (!retries?.failed.has(key) && retries?.published.get(key) !== false) successful.add(key);
+  }
+  let completed = 0;
+  for (const caseId of cases) {
+    if (evaluators.every(evaluator => successful.has(resultKey({ caseId, evaluator })))) completed++;
+  }
+  return completed;
+}
+
 function evaluatorState(result: CaseResult) {
   return isEvaluatorExecutionFailure(result) ? 'failed' : result.status;
 }

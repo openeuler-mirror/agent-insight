@@ -184,7 +184,7 @@ function SnapshotDetails({ projectId, snapshot }: { projectId: string; snapshot:
       <div><dt className="font-medium">{t(label + 'referenceAnswer')}</dt><dd className="whitespace-pre-wrap break-words">{snapshot.referenceOutput ?? '—'}</dd></div>
       <div><dt className="font-medium">{t(label + 'trajectory')}</dt><dd>{snapshot.traceId ? <>
         {t(label + 'interactions', { interactionCount: snapshot.interactionCount })}
-        <Link className="ml-2 text-primary hover:underline" href={'/trace/' + encodeURIComponent(snapshot.traceId)}>{t(label + 'openTrace')}</Link>
+        <Link className="ml-2 text-primary hover:underline" href={'/trace/' + encodeURIComponent(snapshot.traceId) + (snapshot.executionSpanId ? '?spanId=' + snapshot.executionSpanId : '')}>{t(label + 'openTrace')}</Link>
       </> : t(label + 'noLinkedTrace')}</dd></div>
       {!!snapshot.artifacts?.length && <div>
         <dt className="font-medium">{t(label + 'artifacts')}</dt>

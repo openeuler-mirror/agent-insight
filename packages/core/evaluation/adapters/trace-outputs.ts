@@ -58,7 +58,7 @@ export function createExperimentEvidence(
 ): ExperimentEvidence {
   return {
     async readOutputs(context, trace, key) {
-      const { artifact } = await observation.freeze(context, trace.traceId, { revision: trace.revision }, key);
+      const { artifact } = await observation.freeze(context, trace.traceId, { revision: trace.revision, ...(trace.executionSpanId && { executionSpanId: trace.executionSpanId }) }, key);
       const spans = await readTraceSnapshotSpans(context, artifacts, artifact, trace.traceId);
       const outputs = new Map<string, EvaluationValue>();
       for (const span of spans) {

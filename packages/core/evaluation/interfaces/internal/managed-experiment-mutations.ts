@@ -36,7 +36,7 @@ export interface ManagedExperimentMutationDependencies {
   records: ManagedExperimentMutationsRepository;
   datasets: Pick<DatasetService, 'get'>;
   observation: {
-    getTraceDetail(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
+    getTraceDetail(context: WorkspaceContext, id: string, executionSpanId?: string): Promise<ObservationTraceDetail>;
     listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: boolean }):
       Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
   };

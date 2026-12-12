@@ -141,7 +141,8 @@ export function createNativeTraceDiagnosis(options: NativeTraceDiagnosisOptions)
     if (kind === 'debug' && evidence.skill) evidence.skill = await resolveDiagnosisSkill(context, evidence.skill, readSkillDigest);
     const input: DebugInput = { evidence };
     if (kind === 'debug') {
-      input.snapshot = await observation.freeze(context, evidence.traceId, { revision: evidence.revision },
+      const executionSpanId = executionProjection.identify(executionId)?.spanId;
+      input.snapshot = await observation.freeze(context, evidence.traceId, { revision: evidence.revision, ...(executionSpanId && { executionSpanId }) },
         'native-execution-diagnosis:' + debugDigest([executionId, evidence.revision]));
     } else {
       if (!evidence.skill) throw missingSkill();

@@ -83,6 +83,7 @@ export interface QualityExecution {
 }
 
 export interface VersionFilters {
+  scope?: 'main' | 'subagent';
   agent?: string;
   framework?: string;
   from?: string;

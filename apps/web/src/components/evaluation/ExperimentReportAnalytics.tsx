@@ -363,7 +363,7 @@ function WorkbenchCaseProgress({ row, results, evaluatorCount, agentRuns, groupL
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
           <dt>{t('evaluation.experimentAnalytics.progressTrace')}</dt>
-          <dd>{row.traceId ? <Link href={'/trace/' + encodeURIComponent(row.traceId)} className="text-primary hover:underline">
+          <dd>{row.traceId ? <Link href={'/trace/' + encodeURIComponent(row.traceId) + (row.executionSpanId ? '?spanId=' + row.executionSpanId : '')} className="text-primary hover:underline">
             {t('evaluation.experimentWorkspace.viewTrace')}
           </Link> : t('evaluation.experimentAnalytics.' + (agentRuns && active ? 'progressTracePending' : 'progressTraceMissing'))}</dd>
         </div>
@@ -450,7 +450,7 @@ function SkillComparisonCases({ cases, results, evaluatorCount }: {
               <WorkbenchCaseProgress row={row} results={caseResults} evaluatorCount={evaluatorCount} agentRuns groupLabel={label} />
               {row.actualOutput && <p className="whitespace-pre-wrap break-words">{row.actualOutput}</p>}
               {row.traceId && <Link className="inline-block text-xs text-primary hover:underline"
-                href={'/trace/' + encodeURIComponent(row.traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
+                href={'/trace/' + encodeURIComponent(row.traceId) + (row.executionSpanId ? '?spanId=' + row.executionSpanId : '')}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
               {caseResults.map(score => <p key={score.evaluator.key + '@' + score.evaluator.version} className="break-words text-xs">
                 {score.evaluator.key} · {score.status === 'scored' ? `${scoreText(effectiveExperimentScore(score), localeTag)} / 100` : score.reason}
               </p>)}
@@ -676,7 +676,7 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
                 {row.actualOutput ? truncate(row.actualOutput, 80) : !row.traceId && '—'}
                 {row.traceId && (workbench || !row.actualOutput) &&
                   <Link className={`text-primary hover:underline ${row.actualOutput ? 'mt-1 block' : ''}`}
-                    href={'/trace/' + encodeURIComponent(row.traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
+                    href={'/trace/' + encodeURIComponent(row.traceId) + (row.executionSpanId ? '?spanId=' + row.executionSpanId : '')}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
               </td>
               <td style={{ ...cell, fontWeight: 700 }}>{scoreText(average(caseResults), localeTag)}
                 {adjusted > 0 && <span className="ml-1 text-[10px] font-semibold text-warning"

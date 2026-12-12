@@ -20,13 +20,14 @@ export function experimentTracePeriod(period: Preset, now = Date.now()) {
 export const experimentTracePageSize = 10;
 export const experimentTraceSelectionLimit = 100;
 
-export function experimentTraceCandidates<T extends { traceId: string }>(rows: readonly T[], selected: ReadonlySet<string>): T[] {
+export function experimentTraceCandidates<T extends { traceId: string; executionId?: string }>(rows: readonly T[], selected: ReadonlySet<string>): T[] {
   const used = new Set(selected);
   const candidates: T[] = [];
   for (const row of rows) {
     if (used.size >= experimentTraceSelectionLimit) break;
-    if (used.has(row.traceId)) continue;
-    used.add(row.traceId);
+    const key = row.executionId ?? row.traceId;
+    if (used.has(key)) continue;
+    used.add(key);
     candidates.push(row);
   }
   return candidates;

@@ -10,6 +10,7 @@ export const traceFilterKeys = [
 
 export type TraceFilters = Partial<Record<typeof traceFilterKeys[number], string>>;
 export type TraceExecutionFilters = TraceFilters & {
+  view?: 'experiment';
   agentNames?: readonly string[]; agentHarnesses?: readonly string[];
 };
 const presetMinutes: Record<string, number> = { '30m': 30, '1h': 60, '24h': 1440, '7d': 10080 };
@@ -134,6 +135,7 @@ function filterParams(filters: TraceExecutionFilters, inclusiveEnd: boolean) {
     if (key === 'filters') params.set(key, JSON.stringify(parseTraceClauses(value)));
     else params.set(key, key === 'timeFrom' || key === 'timeTo' ? new Date(value).toISOString() : value);
   }
+  if (filters.view) params.set('view', filters.view);
   for (const name of filters.agentNames ?? []) params.append('agentNames', name);
   for (const harness of filters.agentHarnesses ?? []) params.append('agentHarnesses', harness);
   return params;
