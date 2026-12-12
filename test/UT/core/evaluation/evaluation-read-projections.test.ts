@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createExperimentManagementReader } from '../../../../packages/core/evaluation/application/experiment-management';
+import type { CaseResult } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 const context = { projectId: 'p', workspaceId: 'w', principalId: 'user', requestId: 'r' };
@@ -41,4 +42,41 @@ test('ordinary experiment case inspection keeps the selected Trace revision and 
   assert.equal(management.results[0].score, 0);
   assert.equal(management.results[0].humanScore, null);
   await assert.rejects(reader.readCases(context, id, 'unknown'), { name: 'ApplicationError' });
+});
+
+test('case inspection reads the checkpointed output and recovers legacy exact-match output', async () => {
+  const dataset = { id: 'dataset', revision: '2', digest: 'sha256:fixture' };
+  const caseId = 'case-1';
+  const evaluator = { key: 'preset-text-exact-match', version: '1.0.0' };
+  const receipt = { caseId, evaluator, status: 'scored', score: 100, minimum: 0, maximum: 100,
+    evidence: { metric: 'Exact Match', rawOutput: 'legacy output' } } satisfies CaseResult;
+  let result: CaseResult = receipt;
+  const reader = createExperimentManagementReader({
+    datasets: { async get() {
+      return { ...dataset, name: 'Pinned dataset', description: '', targetAgent: '', targetSkill: '', tags: [], fields: [],
+        cases: [{ id: caseId, input: 'sample', expectedOutput: 'v2 reference', evaluationFocus: '', tags: [], trajectory: '', values: {} }],
+        datasetKind: 'ideal_output', createdAt: time, updatedAt: time, caseCount: 1 };
+    } },
+    experiments: { async report(_context, id) {
+      return { experiment: { id, name: 'Report', createdAt: time, state: 'completed',
+        plan: { mode: 'execute_then_score', executionTarget: 'opencode', dataset, evaluators: [result.evaluator] } },
+        results: [result] };
+    } },
+    async readTrace() {
+      return { ...detail, spans: [...detail.spans, { ...detail.spans[0], spanId: 'd'.repeat(16), parentSpanId: spanId,
+        attributes: { role: 'assistant', content: 'late child output' } }] };
+    },
+  });
+  const id = 'f'.repeat(32);
+  assert.equal((await reader.readCases(context, id, caseId)).cases[0].actualOutput, 'legacy output');
+  result = { ...receipt, actualOutput: 'saved execution output' };
+  const [row] = (await reader.readCases(context, id, caseId)).cases;
+  assert.equal(row.actualOutput, 'saved execution output');
+  assert.equal(row.expectedOutput, 'v2 reference');
+  result = { ...receipt, evaluator: { key: 'custom-evaluator', version: '1.0.0' } };
+  assert.equal((await reader.readCases(context, id, caseId)).cases[0].actualOutput, undefined);
+  result = { ...result, traceId };
+  const [archived] = (await reader.readCases(context, id, caseId)).cases;
+  assert.equal(archived.actualOutput, 'observed output');
+  assert.equal(archived.traceRevision, revision);
 });

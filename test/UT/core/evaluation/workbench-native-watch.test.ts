@@ -47,6 +47,10 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   await migrateSqlite(database, plan);
   const runner = createSqliteRunner(database, plan);
   t.after(async () => { await runner.close(); await rm(directory, { recursive: true, force: true }); });
+  const custom = { key: 'rubric', version: 'v2' };
+  let rubric = 'original rubric';
+  let judgement = '{"score":0.85,"reason":"Checked"}';
+  let judgeCalls = 0;
   const app = createNativeWorkbench({
     records: createWorkbenchRecords(runner),
     catalog: {
@@ -58,6 +62,19 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
       async get() { return { ...dataset, datasetKind: 'ideal_output', cases: [reference, { ...reference, id: 'unselected' }] }; },
     },
     evaluators: createBuiltinEvaluatorRegistry(),
+    customEvaluators: {
+      list: async () => [{ ...custom, required: ['output'], source: 'custom' }],
+      resolve: async () => ({ id: custom.key, name: 'Rubric', version: custom.version, systemPrompt: rubric, userPrompt: '{{dataset_input}} / {{output}}' }),
+      judge: async (_context, _prompt, _model, system) => {
+        assert.equal(system, 'original rubric');
+        judgeCalls++;
+        return judgement;
+      },
+    },
+    evidence: { async readOutputs(_context, source) {
+      return { outputs: new Map([[source.spanId, 'Shipped']]), input: 'Different question',
+        artifact: { ...dataset, projectId: context.projectId, sizeBytes: 10 } };
+    } },
     observation: {},
     device: {
       async targets() { return [target]; },
@@ -73,13 +90,16 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   } as Parameters<typeof createNativeWorkbench>[0]);
   const draft = {
     preset: 'skill-ab' as const, traceSource: 'generate' as const, dataset, caseIds: [reference.id], compareVersion: 3, executionTarget: target.key, model: 'local/main',
-    evaluators: [{ key: 'preset-text-exact-match', version: '1.0.0' }],
+    evaluators: [{ key: 'preset-text-exact-match', version: '1.0.0' }, custom],
   };
   await assert.rejects(app.service.createExperiment(context, asset, { ...draft, agentTimeoutSeconds: 301 }, 'comparison-oversized'),
     /timeout exceeds the execution target limit/);
   const created = await app.service.createExperiment(context, asset, { ...draft, agentTimeoutSeconds: 300, executionConcurrency: 1 }, 'comparison');
   assert.equal(created.experiment.caseCount, 1);
   assert.deepEqual(created.selectedCaseIds, [reference.id]);
+  const listed = await app.service.listExperiments(context, asset);
+  assert.deepEqual(listed.evaluators.find(item => item.key === custom.key)?.eligiblePresets, ['use-case', 'skill-ab']);
+  rubric = 'later revision';
   await app.service.startExperiment(context, created.experiment.id, 'start-comparison');
   for (let index = 0; index < 2; index++) assert.equal(await app.workOnce(context), true);
   assert.deepEqual(runs.map(({ prompt, version, files }) => [prompt, version, files['SKILL.md']]),
@@ -92,13 +112,40 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   assert.equal(report.job?.totalCases, 2);
   assert.deepEqual((await app.service.listExperiments(context, asset)).experiments.map(item => item.id), [created.experiment.id]);
   assert.deepEqual((await app.service.listExperiments(context, { ...asset, version: 3 })).experiments, []);
-  assert.deepEqual(report.results.map(row => row.status === 'scored' ? row.score : null), [100, 0]);
+  assert.deepEqual(report.results.map(row => row.status === 'scored' ? row.score : null), [100, 85, 0, 85]);
   const cases = await app.service.experimentCases(context, created.experiment.id);
   assert.deepEqual(cases.cases.map(row => [row.comparisonSide, row.actualOutput, row.traceId]),
     [['a', 'Shipped', traceFor(2)], ['b', 'Waiting', traceFor(3)]]);
+  const targetResult = cases.results.find(row => row.caseId === 'order:a' && row.evaluator.key === custom.key)!;
+  const siblings = cases.results.filter(row => row.id !== targetResult.id);
+  for (const [index, answer] of ['invalid', '{"score":93}'].entries()) {
+    judgement = answer;
+    const key = 'rescore-' + index;
+    await app.service.retryResult(context, created.experiment.id, targetResult.id, key);
+    await app.service.retryResult(context, created.experiment.id, targetResult.id, key);
+    assert.deepEqual((await app.service.experimentCases(context, created.experiment.id)).results, siblings);
+    const before = judgeCalls;
+    assert.equal(await app.workOnce(context), true);
+    assert.equal(judgeCalls, before + 1);
+    const after = (await app.service.experimentCases(context, created.experiment.id)).results;
+    assert.deepEqual(after.filter(row => row.id !== targetResult.id), siblings);
+    const replacement = after.find(row => row.id === targetResult.id)!;
+    assert.equal(replacement.status, index ? 'scored' : 'unscored');
+    assert.equal(replacement.score, index ? 93 : undefined);
+    assert.equal(runs.length, 2);
+  }
   assert.equal((await app.service.retryComparisonCase(context, created.experiment.id, cases.cases[1].id, 'rerun-b')).state, 'queued');
   assert.equal(await app.workOnce(context), true);
   assert.equal(runs.length, 3);
   assert.equal(runs[2].version, 3);
   assert.notEqual(runs[2].caseId, runs[1].caseId);
+  const archived = await app.service.createExperiment(context, asset, {
+    preset: 'use-case', traceSource: 'existing', dataset, evaluators: draft.evaluators,
+    evidence: [{ caseId: reference.id, traceId, revision, spanId: '2'.repeat(16) }],
+  }, 'selected-recorded-trace');
+  await app.service.startExperiment(context, archived.experiment.id, 'score-recorded-trace');
+  assert.equal(await app.workOnce(context), true);
+  const recorded = await app.service.reportExperiment(context, archived.experiment.id);
+  assert.equal(recorded.results[0].score, 100);
+  assert.equal(recorded.results[1].reason, 'EXPERIMENT_CUSTOM_DATASET_INPUT_MISMATCH');
 });

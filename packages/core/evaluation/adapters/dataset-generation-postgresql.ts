@@ -135,12 +135,12 @@ export function createDatasetGenerationRecords(runner: TransactionRunner<Workspa
     async (
       session, _context,
       key: { id: string; projectId: string; workspaceId: string; ownerId: string; },
-      activeOnly: boolean,
+      activeOnly: boolean, revision?: string,
     ) => {
       const row = await lock(session, key);
       if (row.deletion_id) return { deletionId: row.deletion_id, status: 'deleted' as const };
       if (activeOnly && row.status !== 'queued' && row.status !== 'running') throw conflict();
-      if (row.status === 'published') await deleteGeneratedDataset(session, key);
+      if (row.status === 'published') await deleteGeneratedDataset(session, { ...key, revision });
       const deletionId = randomUUID();
       await session.execute(deleteRow, { ...key, deletionId });
       return { deletionId, status: 'deleted' as const };
@@ -180,9 +180,9 @@ export function createDatasetGenerationRecords(runner: TransactionRunner<Workspa
       const key = { ...owner(context), id };
       await releaseSummaryOperation(context, key);
     },
-    async remove(context: WorkspaceContext, id: string, activeOnly: boolean) {
+    async remove(context: WorkspaceContext, id: string, activeOnly: boolean, revision?: string) {
       const key = { ...owner(context), id };
-      return removeOperation(context, key, activeOnly);
+      return removeOperation(context, key, activeOnly, revision);
     },
     async readDeletion(context: WorkspaceContext, id: string) {
       const [row] = await readDeletionOperation(context, id);

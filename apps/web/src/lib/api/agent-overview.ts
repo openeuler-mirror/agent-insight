@@ -8,6 +8,7 @@ export interface AgentSummary {
   description?: string;
   agentType: 'main' | 'subagent';
   agentOwnership: 'system' | 'user';
+  traceCount?: number;
   todayCalls: number;
   lastExecutedAt: string | null;
 }

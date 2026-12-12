@@ -16,6 +16,7 @@
 import { JudgeOutputParseError, type PresetJudge } from '../judge';
 import type { EvaluatorOutput, EvalPoint } from '../preset-output';
 import type { FaithfulPresetContext } from './context';
+import { skillSuggestions } from './skill-suggestions';
 import { stringifyClaudeContent } from './interaction-content';
 import { extractAgentTrajectoryFacts, promptAgentTrajectoryFacts, redactAgentTrajectoryPromptValue } from './agent-trajectory-facts';
 import { formatTraceForLLM, summarizeTrace } from './trace-summarizer';
@@ -198,6 +199,7 @@ export function buildKeyActionAnalysisPayload(input: TrajectoryEvalInput) {
             execution_id: input.executionId || '',
         },
         skill_context: input.skillContext || null,
+        reference_trajectory: input.referenceTrajectory,
         reference_key_actions: Array.isArray(input.referenceKeyActions) ? input.referenceKeyActions : [],
         reference_key_actions_text: input.referenceKeyActionsText || '',
         actual_flat_trace_steps: Array.isArray(input.actualExtractedSteps) ? input.actualExtractedSteps : [],
@@ -527,35 +529,73 @@ function extractFinalResultFromText(fullText: string): unknown | null {
 }
 
 
-export async function runTraceQualityPreset(judge: PresetJudge, ctx: FaithfulPresetContext, caseId: string): Promise<EvaluatorOutput> {
+export async function runTraceQualityPreset(judge: PresetJudge, ctx: FaithfulPresetContext, caseId: string): Promise<import('../judge').BuiltinPresetOutput> {
     const summary = summarizeTrace(ctx.interactions, { maxSteps: 80, maxTextLen: 400 });
     const steps = summary.steps.map(step => ({ ...step, step_index: step.index, stepIndex: step.index }));
     if (!steps.length) return { summary: '缺少可用于轨迹质量评分的执行步骤。' };
+    const skills = ctx.evaluatedSkills ?? [];
+    const actions = skills.flatMap(skill => skill.actions.map(action => ({ ...action, skillSource: skill.name })));
+    const mode = actions.length ? 'skill_key_actions' : 'trace_only';
     const input: TrajectoryEvalInput = {
-        caseId, caseInput: ctx.caseInput, actualInteractions: ctx.interactions,
-        actualExtractedSteps: steps, actualExtractedStepsText: formatTraceForLLM(summary), comparisonMode: 'trace_only',
+        caseId: ctx.experimentTrace?.executionId ?? ctx.experimentTrace?.taskId ?? caseId,
+        caseInput: ctx.caseInput, actualInteractions: ctx.interactions,
+        actualExtractedSteps: steps, actualExtractedStepsText: formatTraceForLLM(summary), comparisonMode: mode,
+        ...(ctx.experimentTrace ?? { referenceOutput: ctx.referenceOutput, evaluationFocus: ctx.evaluationFocus,
+            referenceTrajectory: ctx.referenceTrajectory, skillContext: skills.map(({ name, version, content }) => ({ name, version, content })) }),
+        referenceKeyActions: actions, referenceKeyActionsText: actions.map((action, index) => {
+            const tags = ['skill=' + action.skillSource,
+                action.controlFlowType !== 'required' && 'type=' + action.controlFlowType,
+                'branchLabel' in action && 'branch=' + action.branchLabel, 'loopCondition' in action && 'loop=' + action.loopCondition];
+            return (index + 1) + '. ' + action.content + ' [' + tags.filter(Boolean).join(', ') + ']';
+        }).join('\n'),
     };
     const text = await judge({ system: COORDINATOR_SYSTEM_PROMPT, user: buildUserMessage(input),
-        sessionTitle: 'trace-quality-evaluator', samplingProfile: 'canonical-trajectory' });
+        sessionTitle: 'trace-quality-evaluator', samplingProfile: 'trajectory-quality' });
     const parsed = extractFinalResultFromText(text);
     if (!parsed) throw new JudgeOutputParseError('轨迹评测未产出有效 JSON', text);
     let result: TrajectoryEvalOutput;
     try {
-        result = normalizeOutput(parsed, 0, 'trace_only', steps);
+        result = normalizeOutput(parsed, actions.length, mode, steps);
     } catch (error) {
         throw new JudgeOutputParseError(error instanceof Error ? error.message : String(error), text);
     }
     const details = asRecord(asRecord(result.rawAnalysis).dimension_details);
-    const points: EvalPoint[] = [
-        { label: '工具选择', score: Math.round(result.dimensionScores.toolChoice * 1000) / 10,
-            evidence: { md: String(asRecord(details.tool_choice).explanation ?? result.reasonText) } },
-        { label: '冗余度', score: Math.round(result.dimensionScores.redundancy * 1000) / 10,
-            evidence: { md: String(asRecord(details.redundancy).explanation ?? result.reasonText) } },
-    ];
+    const coverage = result.keyActionResults ?? [];
+    if (actions.some(action => !coverage.some(row => row.actionId === action.id))) {
+        throw new JudgeOutputParseError('关键动作判定与参考动作不匹配。', text);
+    }
+    const labels = { completeness: '完整性', toolChoice: '工具选择', redundancy: '冗余度' };
+    const factors = { completeness: 'completeness', toolChoice: 'tool_choice', redundancy: 'redundancy' };
+    const marks = { covered: '✅ 已覆盖', partial: '⚠️ 部分覆盖', missing: '❌ 未覆盖' };
+    const points: EvalPoint[] = [];
+    for (const key of ['completeness', 'toolChoice', 'redundancy'] as const) {
+        const score = result.dimensionScores[key];
+        const explanation = asRecord(details[factors[key]]).explanation;
+        const lines = key === 'completeness' ? coverage.flatMap(row => row.coverage === 'not_applicable' ? [] :
+            ['- ' + marks[row.coverage] + ' · **' + row.actionContent + '**' + (row.traceComparisonAnalysis ? ' —— ' + row.traceComparisonAnalysis : '')]) : [];
+        const md = [typeof explanation === 'string' && explanation, lines.length && '**关键动作覆盖明细**\n' + lines.join('\n')].filter(Boolean).join('\n\n');
+        if (score !== null || md) points.push({ label: labels[key], ...(score !== null && { score: Math.round(score * 1000) / 10 }), ...(md && { evidence: { md } }) });
+    }
+    ctx.scoringComplete?.();
+    let suggestionFailed = false;
+    const completeness = points.find(point => point.label === labels.completeness);
+    if (completeness) {
+        try {
+            const suggestions = await skillSuggestions(judge, ctx, coverage, result.dimensionScores.completeness);
+            if (suggestions.length) {
+                completeness.skillAttributable = true;
+                completeness.suggestion = suggestions.map(item => '- **' + item.summary + '**：' + item.improvementSuggestion).join('\n');
+            }
+        } catch {
+            ctx.signal?.throwIfAborted();
+            suggestionFailed = true;
+        }
+    }
     return {
-        summary: result.conclusionText || result.reasonText,
+        summary: [result.conclusionText || result.reasonText, suggestionFailed && '评分已完成，附加建议生成失败'].filter(Boolean).join('；'),
         score: Math.round(result.trajectoryScore * 1000) / 10,
         points,
-        evidence: { json: { dimensionScores: result.dimensionScores, scoreAggregation: result.scoreAggregation } },
+        evidence: { md: result.reasonText, dimensionScores: result.dimensionScores, scoreAggregation: result.scoreAggregation,
+            keyActionResults: coverage, deviationSteps: result.deviationSteps, rootCauseStep: result.rootCauseStep },
     };
 }

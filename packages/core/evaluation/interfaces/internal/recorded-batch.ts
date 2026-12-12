@@ -13,12 +13,14 @@ export interface BatchDatasetCase {
   readonly input: string;
   readonly reference: string;
   readonly runtimeVersion: string;
+  readonly referencePoints?: readonly string[];
 }
 
 export type BatchSource = RecordedTraceSelection | BatchDatasetCase;
 
 export interface BatchExecution {
   readonly output: ArtifactRef;
+  readonly traceArtifact?: ArtifactRef;
   readonly traceId?: string;
 }
 

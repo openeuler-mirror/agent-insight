@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import { WebSocketServer } from 'ws';
 import { createNativeXiaoOEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-jiuwen-evaluation';
+import { jiuwenNoExecutionNodeCode } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
 
 const input = { runId: 'run-1', caseId: 'case-1', prompt: 'a local test prompt',
   timeoutMs: 3000, traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) };
@@ -65,4 +67,42 @@ test('JiuwenSwarm returns the native session reference and its final answer', as
   const result = await createNativeJiuwenEvaluationRuntime().execute({ ...input, model: 'jiuwen-test-model',
     runtime: { platform: 'openjiuwen', agent: 'jiuwenswarm' } });
   assert.deepEqual(result, { nativeTrace: { sessionId: 'ordinary-test-session', text: 'native Jiuwen answer' } });
+});
+
+test('JiuwenSwarm Enterprise reports a safe capacity error when ordinary session creation fails', async t => {
+  const gateway = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(gateway, 'listening');
+  const address = gateway.address();
+  assert.ok(address && typeof address !== 'string');
+  const directory = await mkdtemp(join(tmpdir(), 'jiuwen-evaluation-test-'));
+  t.after(async () => {
+    for (const socket of gateway.clients) socket.terminate();
+    gateway.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await writeFile(join(directory, 'enterprise-control.cjs'),
+    `exports.enterpriseWs = { resolve: async () => ({ url: 'ws://127.0.0.1:${address.port}/ws' }) };`);
+  const runtime = createNativeJiuwenEvaluationRuntime(join(directory, 'harbor-runner.cjs'));
+  const execute = createEvaluationHandler(runtime, { clientId: 'test-client' });
+  let rejection: Record<string, string>;
+  gateway.on('connection', socket => socket.on('message', raw => {
+    const message = JSON.parse(raw.toString());
+    assert.equal(message.method, 'session.create');
+    socket.send(JSON.stringify({ type: 'res', id: message.id, ok: false, payload: {}, ...rejection }));
+  }));
+  for (const [frame, expectedCode] of [
+    [{ code: 'NO_POD_AVAILABLE' }, jiuwenNoExecutionNodeCode],
+    [{ code: 'SERVICE_UNAVAILABLE', error: 'upstream: MAX_PODS_REACHED (internal pool details)' }, jiuwenNoExecutionNodeCode],
+    [{ code: 'SERVICE_UNAVAILABLE', error: 'scope service-fixture 外部供给池已耗尽（routing 模式），请扩容 StatefulSet 并注册新 Pod' }, jiuwenNoExecutionNodeCode],
+    [{ code: 'SERVICE_UNAVAILABLE', error: 'scope service-fixture Pod 冷启动中，暂时没有可用 Pod，请稍后再试' }, jiuwenNoExecutionNodeCode],
+    [{ code: 'SESSION_CREATE_FAILED', error: 'another upstream error' }, 'DEVICE_JIUWEN_FAILED'],
+  ] as const) {
+    rejection = frame;
+    const result = await execute({ messageId: 'command-1', attempt: 1, correlationId: input.runId,
+      type: 'evaluation.execute', version: '2', payload: { id: 'artifact', projectId: 'default', revision: '1', digest: 'test', sizeBytes: 0 },
+      input: { ...input, runtime: { platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) } } });
+    assert.equal(result.outcome, 'failed');
+    assert.equal(result.error.code, expectedCode);
+    if (expectedCode === jiuwenNoExecutionNodeCode) assert.equal(result.error.message, '九问企业版暂无可用执行节点。');
+  }
 });

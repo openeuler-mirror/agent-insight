@@ -13,7 +13,7 @@ import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/ap
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { createUiError } from '@/i18n/client-message';
 import { useI18n } from '@/i18n/provider';
-import { ExperimentChoiceField } from './ExperimentChoiceField';
+import { ExperimentExecutionFields } from './ExperimentExecutionFields';
 import { evaluationPublicText } from '@/lib/evaluation-public-text';
 
 const benchmarkApi = createBenchmarkClient();
@@ -353,8 +353,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
 
   const officialName = benchmark?.presentation?.evaluator?.displayName ?? (isHarbor
     ? t('evaluation.experimentDataset.evaluatorName', { name: benchmark.displayName }) : t('evaluation.experimentForm.officialDatasetEvaluator'));
-  const clientField = <ExperimentChoiceField label={t('evaluation.benchmarkExperimentForm.executionClient')}
-    value={String(targetIndex)} onChange={value => selectTarget(Number(value))} required>
+  const clientOptions = <>
     <option value="-1" disabled>{pinnedTarget && !target
       ? (pinnedTarget.name ?? pinnedTarget.clientId) + ' · ' + t('evaluation.benchmarkExperimentForm.unavailable')
       : t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
@@ -364,41 +363,26 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
         {item.hostname && item.hostname !== item.name ? ' · ' + evaluationPublicText(item.hostname) : ''} · {t(item.ready
           ? 'evaluation.benchmarkExperimentForm.ready' : item.canPrepare ? 'evaluation.benchmarkExperimentForm.setupRequired' : 'evaluation.benchmarkExperimentForm.unavailable')}
       </option>)}
-  </ExperimentChoiceField>;
-  const modelField = <ExperimentChoiceField label={t('evaluation.benchmarkExperimentForm.executionModel')}
-    value={model} onChange={value => { setModel(value); resetPreparation(); }} disabled={!target} required={isHarbor}>
+  </>;
+  const modelOptions = <>
     <option value="">{t(isHarbor ? 'evaluation.benchmarkExperimentForm.selectHarborModel' : 'evaluation.benchmarkExperimentForm.useTheDeviceSDefaultModel')}</option>
     {model && !selectedModels.includes(model) && <option value={model} disabled>{model}</option>}
     {selectedModels.map(value => <option key={value} value={value}>{evaluationPublicText(value)}</option>)}
-  </ExperimentChoiceField>;
-  const runLimits = <>
-    <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.concurrency')}<Input type="number" min={1} max={1024}
-      required value={concurrency} onChange={event => {
-        setConcurrency(Number(event.target.value)); resetPreparation();
-      }} /></label>
-    <div className="space-y-1">
-      <label className="block space-y-1 text-sm">{timeoutLabel}<Input type={usesTaskTimeout ? 'text' : 'number'} inputMode="numeric" min={30} max={usesTaskTimeout ? 86400 : 3600}
-        required={!usesTaskTimeout} placeholder={usesTaskTimeout ? timeoutPlaceholder : undefined}
-        className={usesTaskTimeout && commonTimeout !== undefined ? 'placeholder:text-foreground' : undefined}
-        aria-describedby={usesTaskTimeout ? 'harbor-timeout-hint' : undefined} value={timeoutInput ?? (usesTaskTimeout ? '' : 900)}
-        onChange={event => {
-          setTimeoutInput(event.target.value); resetPreparation();
-        }} /></label>
-      {usesTaskTimeout && <p id="harbor-timeout-hint" className="text-xs text-foreground-muted">{t(mixedTimeouts
-        ? 'evaluation.benchmarkExperimentForm.agentTimeoutHint' : 'evaluation.benchmarkExperimentForm.agentTimeoutRange')}</p>}
-      {recommendedMinTimeout !== undefined && (
-        <small className="block text-xs text-foreground-muted">
-          {t('evaluation.benchmarkExperimentForm.recommendedMinTimeout', { seconds: recommendedMinTimeout })}
-        </small>
-      )}
-    </div>
   </>;
   const executionFields = <>
     {benchmark?.presentation?.execution?.notice &&
       <p className="text-sm text-foreground-muted">{evaluationPublicText(benchmark.presentation.execution.notice)}</p>}
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {clientField}{modelField}{runLimits}
-    </div>
+    <ExperimentExecutionFields
+      client={{ value: String(targetIndex), required: true, onChange: value => selectTarget(Number(value)), children: clientOptions }}
+      model={{ value: model, disabled: !target, required: isHarbor, onChange: value => { setModel(value); resetPreparation(); }, children: modelOptions }}
+      concurrency={concurrency} maxConcurrency={1024} onConcurrency={value => { setConcurrency(value); resetPreparation(); }}
+      timeoutLabel={timeoutLabel} timeout={timeoutInput ?? (usesTaskTimeout ? '' : 900)} taskTimeout={usesTaskTimeout}
+      maxTimeout={usesTaskTimeout ? 86400 : 3600} placeholder={usesTaskTimeout ? timeoutPlaceholder : undefined}
+      showTaskValue={usesTaskTimeout && commonTimeout !== undefined} onTimeout={value => { setTimeoutInput(value); resetPreparation(); }}
+      hint={(usesTaskTimeout || recommendedMinTimeout !== undefined) && <>
+        {usesTaskTimeout && <p>{t(mixedTimeouts ? 'evaluation.benchmarkExperimentForm.agentTimeoutHint' : 'evaluation.benchmarkExperimentForm.agentTimeoutRange')}</p>}
+        {recommendedMinTimeout !== undefined && <small>{t('evaluation.benchmarkExperimentForm.recommendedMinTimeout', { seconds: recommendedMinTimeout })}</small>}
+      </>} />
     {targetError && <p role="alert" className="text-sm text-error">{targetError}</p>}
     {!targets && !targetError && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingExecutionTargets')}</p>}
     {targets?.filter(item => supportsAgent(item)).flatMap(item => item.unavailableReasons.map(reason =>

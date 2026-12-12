@@ -1451,6 +1451,15 @@
               "type": "object",
               "additionalProperties": true,
               "properties": {
+                "evaluationTraceId": { "type": "string" },
+                "model": { "type": "string" },
+                "durationMs": { "type": "integer", "minimum": 0 },
+                "executionFailed": { "type": "boolean" },
+                "output": {
+                  "type": "object",
+                  "description": "归一化的判分结论、摘要、百分制分数、评分点和证据。",
+                  "additionalProperties": true
+                },
                 "points": {
                   "type": "array",
                   "description": "各评分点的百分制评分及评分理由。",

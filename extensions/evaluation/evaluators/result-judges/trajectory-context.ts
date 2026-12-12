@@ -62,6 +62,24 @@ export function traceToolContexts(spans: readonly ObservationSpan[], finalResult
   });
 }
 
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        return textOf(obj.text ?? obj.content ?? obj.output ?? obj.result ?? '');
+      }
+      return '';
+    }).filter(Boolean).join('\n');
+  }
+  if (content && typeof content === 'object') {
+    try { return JSON.stringify(content); } catch { return ''; }
+  }
+  return String(content ?? '');
+}
+
 export function traceSystemInstructions(spans: readonly ObservationSpan[]): string[] {
   const instructions = new Set<string>();
   for (const span of spans) {
@@ -71,12 +89,13 @@ export function traceSystemInstructions(spans: readonly ObservationSpan[]): stri
       if (text) instructions.add(text.slice(0, 8_000));
     }
     const captured = asRecord(a.interaction);
-    for (const messages of [a.requestMessages, captured.requestMessages, a['gen_ai.input.messages']]) {
+    for (const messages of [a.requestMessages, captured.requestMessages, a['gen_ai.input.messages'],
+      [a.responseMessage, captured.responseMessage]]) {
       if (!Array.isArray(messages)) continue;
       for (const message of messages) {
         const entry = asRecord(message);
         if (entry.role !== 'system') continue;
-        const text = firstText(entry.content, entry.parts);
+        const text = textOf(entry.content ?? entry.parts).trim();
         if (text) instructions.add(text.slice(0, 8_000));
       }
     }

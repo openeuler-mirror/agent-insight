@@ -284,6 +284,7 @@
         "operationId": "listDatasets",
         "summary": "列出当前用户的评测集",
         "parameters": [
+          { "name": "includeGeneration", "in": "query", "description": "包含生成中和生成失败的 Trace 评测集。", "schema": { "type": "string", "enum": ["0", "1"] } },
           {
             "name": "cursor",
             "in": "query",
@@ -531,13 +532,15 @@
         "operationId": "getDataset",
         "summary": "读取评测集详情",
         "parameters": [
+          { "name": "view", "in": "query", "description": "列表预览仅截取轨迹前 600 个字符，同时返回可访问的版本号。编辑时应读取完整版本。", "schema": { "type": "string", "enum": ["items"] } },
           {
             "name": "revision",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[1-9][0-9]{0,18}$"
+              "description": "已发布修订号或已迁移的历史版本 UUID。",
+              "pattern": "^([1-9][0-9]{0,18}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})$"
             }
           }
         ],
@@ -1147,7 +1150,7 @@
         "summary": "查询可用的实验执行端",
         "responses": {
           "200": {
-            "description": "平台已配置的执行端",
+            "description": "平台已配置的执行端及普通实验的执行参数范围",
             "content": {
               "application/json": {
                 "schema": {
@@ -1158,6 +1161,17 @@
                         "items"
                       ],
                       "properties": {
+                        "limits": {
+                          "type": "object",
+                          "required": ["defaultConcurrency", "maxConcurrency", "defaultTimeoutSeconds", "minTimeoutSeconds", "maxTimeoutSeconds"],
+                          "properties": {
+                            "defaultConcurrency": { "type": "integer" },
+                            "maxConcurrency": { "type": "integer" },
+                            "defaultTimeoutSeconds": { "type": "integer" },
+                            "minTimeoutSeconds": { "type": "integer" },
+                            "maxTimeoutSeconds": { "type": "integer" }
+                          }
+                        },
                         "items": {
                           "type": "array",
                           "items": {
@@ -1320,6 +1334,11 @@
             },
             "maxItems": 40
           },
+          "rootCauses": { "description": "旧版数据集的参考要点缓存。" },
+          "rootCauseMeta": { "description": "旧版参考答案摘要与提取状态，用于验证缓存。" },
+          "traceSource": { "type": "object", "required": ["taskId", "traceId", "revision"], "properties": {
+            "taskId": { "type": "string" }, "traceId": { "type": "string" }, "revision": { "type": "string" }, "spanId": { "type": "string" }
+          } },
           "values": {
             "type": "object",
             "additionalProperties": true,
@@ -1397,7 +1416,8 @@
             "items": {
               "$ref": "#/components/schemas/DatasetCase"
             },
-            "maxItems": 2000
+            "description": "普通评测集最多 100000 项，可靠性评测集最多 2000 项。",
+            "maxItems": 100000
           }
         },
         "additionalProperties": false
@@ -1513,6 +1533,8 @@
               "cases"
             ],
             "properties": {
+              "itemsView": { "type": "boolean", "enum": [true] },
+              "revisions": { "type": "array", "items": { "type": "string" }, "description": "从新到旧的已发布版本号。" },
               "fields": {
                 "type": "array",
                 "items": {
@@ -1532,7 +1554,7 @@
                     }
                   ]
                 },
-                "maxItems": 2000
+                "maxItems": 100000
               }
             }
           }
@@ -1595,10 +1617,18 @@
           "maxLength": 128
         }
       },
+      "EvaluatorAttemptDefaults": {
+        "type": "object",
+        "required": ["timeoutSeconds", "maxRetries"],
+        "additionalProperties": false,
+        "properties": {
+          "timeoutSeconds": { "type": "integer", "minimum": 30, "maximum": 3600 },
+          "maxRetries": { "type": "integer", "minimum": 0, "maximum": 3 }
+        }
+      },
       "ExperimentEvaluatorSettings": {
         "type": "array",
         "description": "按已选评估器的 key 和 version 配置。同一版本最多一项。监听模式不支持这些设置。",
-        "maxItems": 3,
         "items": {
           "type": "object",
           "required": ["key", "version"],
@@ -1659,6 +1689,7 @@
                   }
                 }
               },
+              "evaluatorDefaults": { "$ref": "#/components/schemas/EvaluatorAttemptDefaults" },
               "evaluatorSettings": { "$ref": "#/components/schemas/ExperimentEvaluatorSettings" },
               "evaluators": {
                 "type": "array",
@@ -1677,8 +1708,7 @@
                     }
                   }
                 },
-                "minItems": 1,
-                "maxItems": 3
+                "minItems": 1
               },
               "mode": {
                 "type": "string",
@@ -1825,6 +1855,7 @@
                   }
                 }
               },
+              "evaluatorDefaults": { "$ref": "#/components/schemas/EvaluatorAttemptDefaults" },
               "evaluatorSettings": { "$ref": "#/components/schemas/ExperimentEvaluatorSettings" },
               "evaluators": {
                 "type": "array",
@@ -1843,8 +1874,7 @@
                     }
                   }
                 },
-                "minItems": 1,
-                "maxItems": 3
+                "minItems": 1
               },
               "mode": {
                 "type": "string",
@@ -1852,6 +1882,8 @@
                   "execute_then_score"
                 ]
               },
+              "concurrency": { "type": "integer", "minimum": 1, "maximum": 100, "default": 1 },
+              "agentTimeoutSeconds": { "type": "integer", "minimum": 30, "maximum": 3600, "default": 600 },
               "caseIds": {
                 "$ref": "#/components/schemas/ExperimentExecutionCaseIds"
               },
@@ -1895,6 +1927,7 @@
                   }
                 }
               },
+              "evaluatorDefaults": { "$ref": "#/components/schemas/EvaluatorAttemptDefaults" },
               "evaluatorSettings": { "$ref": "#/components/schemas/ExperimentEvaluatorSettings" },
               "evaluators": {
                 "type": "array",
@@ -1913,8 +1946,7 @@
                     }
                   }
                 },
-                "minItems": 1,
-                "maxItems": 3
+                "minItems": 1
               },
               "mode": {
                 "type": "string",
@@ -1922,6 +1954,13 @@
                   "device_execute_then_score"
                 ]
               },
+              "agentLabel": {
+                "type": "string",
+                "readOnly": true,
+                "description": "创建普通实验时从设备目录记录的企业 Agent 展示名。"
+              },
+              "concurrency": { "type": "integer", "minimum": 1, "maximum": 100, "default": 1 },
+              "agentTimeoutSeconds": { "type": "integer", "minimum": 30, "maximum": 3600, "default": 600 },
               "caseIds": {
                 "$ref": "#/components/schemas/ExperimentExecutionCaseIds"
               },
@@ -2083,6 +2122,11 @@
                   }
                 }
               },
+              "rawAnalysis": {
+                "type": "object",
+                "description": "预置任务完成度保留的模型判据，包括关键点、额外结果问题和计分方法。",
+                "additionalProperties": true
+              },
               "evidence": {
                 "type": "object",
                 "additionalProperties": true
@@ -2101,6 +2145,15 @@
               },
               "maximum": {
                 "type": "number"
+              },
+              "actualOutput": {
+                "type": "string",
+                "description": "执行用例保留的原始作答，每个用例只在一条结果中返回。"
+              },
+              "evaluationTraceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$",
+                "description": "评估器自身的评估链路标识。"
               },
               "traceId": {
                 "type": "string",
@@ -2146,8 +2199,18 @@
                   "unscored"
                 ]
               },
+              "failureCode": { "type": "string", "description": "评估器执行失败的错误码。" },
               "reason": {
                 "type": "string"
+              },
+              "actualOutput": {
+                "type": "string",
+                "description": "执行用例保留的原始作答，每个用例只在一条结果中返回。"
+              },
+              "evaluationTraceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$",
+                "description": "评估器自身的评估链路标识。"
               },
               "traceId": {
                 "type": "string",
@@ -2216,6 +2279,8 @@
                   "cancelled"
                 ]
               },
+              "caseRetries": { "type": "object", "additionalProperties": { "$ref": "./experiment-management.openapi.json#/components/schemas/OrdinaryCaseRetry" } },
+              "caseProgress": { "type": "object", "additionalProperties": { "$ref": "./experiment-management.openapi.json#/components/schemas/OrdinaryCaseExecution" } },
               "completedCases": {
                 "type": "integer",
                 "minimum": 0
@@ -2386,6 +2451,7 @@
                       "supportsGenericTrace": {
                         "type": "boolean"
                       },
+                      "supportsMultiTurn": { "type": "boolean", "description": "设备支持 OpenCode 在同一会话内按序执行多轮命令。" },
                       "supportsSkillSnapshot": {
                         "type": "boolean"
                       },

@@ -17,8 +17,9 @@ test('imports the most specific answer and catalog independently without overwri
     { caseId: 'unknown', traceInput: 'a package', evidence: { ...evidence, caseId: 'unknown' }, hasCatalog: false },
   ], { ...referenceDataset, cases: source });
   assert.deepEqual([...result.updates.values()], [{ ...evidence, caseId: 'first', referenceOutput: 'Contact billing',
-    contextSource: { dataset: referenceDataset, caseId: 'broad' } }]);
-  assert.deepEqual(result.counts, { answers: 1, catalogs: 1, skipped: 1, unmatched: 1 });
+    contextSource: { dataset: referenceDataset, caseId: 'broad' }, inputSource: { dataset: referenceDataset, caseId: 'specific' } },
+    { ...evidence, caseId: 'manual', referenceOutput: '', inputSource: { dataset: referenceDataset, caseId: 'specific' } }]);
+  assert.deepEqual(result.counts, { inputs: 2, answers: 1, catalogs: 1, skipped: 1, unmatched: 1 });
 });
 
 test('an explicit empty tool catalog counts as provided while an invalid or missing catalog does not', () => {

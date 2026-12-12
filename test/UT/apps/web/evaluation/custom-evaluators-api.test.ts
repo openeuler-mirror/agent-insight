@@ -2,6 +2,7 @@ import { deepEqual, equal, rejects } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCustomEvaluatorApi, type CustomEvaluator } from '../../../../../apps/web/src/lib/api/custom-evaluators';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { compareCustomEvaluatorVersions } from '../../../../../apps/web/src/lib/custom-evaluator-version-comparison';
 
 const evaluator: CustomEvaluator = {
   id: 'custom-test', name: 'case_judge', category: 'res', description: '', status: 'draft',
@@ -27,4 +28,19 @@ test('saved Skill preview keeps the evaluator version and exact relative path', 
     return Response.json({ files: [] });
   });
   await api.savedFiles('p', 'custom-test', 'a b', 'v-2', 'docs/checks.md');
+});
+
+test('compares saved evaluator settings and ignores empty fields and upload tokens', () => {
+  const before: CustomEvaluator = {
+    ...evaluator, pointsDef: [{ label: 'Accuracy' }],
+    llmConfig: { systemPrompt: 'Assess {{output}}', skills: [{ kind: 'local', name: 'rubric', importToken: 'one' }] },
+  };
+  const after: CustomEvaluator = {
+    ...before, pointsDef: [{ label: 'Accuracy', note: 'Check calculations.' }],
+    llmConfig: { systemPrompt: 'Assess {{input}} and {{output}}', userPrompt: '', skills: [{ kind: 'local', name: 'rubric', importToken: 'two' }] },
+  };
+  deepEqual(compareCustomEvaluatorVersions(before, after), [
+    { key: 'systemPrompt', before: 'Assess {{output}}', after: 'Assess {{input}} and {{output}}' },
+    { key: 'scoringCriteria', before: [{ label: 'Accuracy' }], after: [{ label: 'Accuracy', note: 'Check calculations.' }] },
+  ]);
 });

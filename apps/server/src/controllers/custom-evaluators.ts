@@ -1,3 +1,4 @@
+import { evaluatorSkillPackageLimit } from '../../../../packages/core/evaluation/interfaces/custom-evaluator-service';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   customEvaluatorError, parseCustomEvaluatorCollection, parseCustomEvaluatorPublication,
@@ -77,7 +78,7 @@ export function createCustomEvaluatorController(service: CustomEvaluatorService,
       const context = await authorize(req, projectId, requestId);
       const path = url.searchParams.get('path') ?? undefined;
       if (resource === 'skill-imports' && req.method === 'POST') {
-        json(res, 201, await service.stageSkill(context, await readSkillFiles(req, maxBodyBytes)));
+        json(res, 201, await service.stageSkill(context, await readSkillFiles(req, evaluatorSkillPackageLimit + 1024 ** 2)));
       } else if (req.method === 'GET' && token) {
         json(res, 200, await service.readStagedSkill(context, identifier(token), path));
       } else if (req.method === 'GET' && evaluatorId && name) {

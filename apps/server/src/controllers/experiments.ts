@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { experimentError, isOrdinaryExperimentId, parseExperimentDraft } from '../../../../packages/core/evaluation/validation/experiment-input';
 import { isBenchmarkDraft, parseBenchmarkDraft } from '../../../../packages/core/evaluation/validation/benchmark-input';
 import type { BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
-import type { ExperimentCatalogService, ExperimentService } from '../../../../packages/core/evaluation/interfaces/experiment-service';
+import { ordinaryExecutionLimits, type ExperimentCatalogService, type ExperimentService } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 import { experimentListQuery, experimentReportOptions } from '../http/evaluation-query';
 
@@ -39,7 +39,7 @@ export function createExperimentController(
       if (view !== null && view !== 'agents') {
         throw experimentError('EXPERIMENT_TARGET_VIEW_INVALID', 'invalid-input', '实验执行端查询方式无效。');
       }
-      json(res, 200, view === 'agents' ? await experiments.listDeviceExecutionTargets(context) : { items: experiments.listExecutionTargets() });
+      json(res, 200, view === 'agents' ? await experiments.listDeviceExecutionTargets(context) : { items: experiments.listExecutionTargets(), limits: ordinaryExecutionLimits });
       return true;
     }
     if (resource !== 'experiments') return false;

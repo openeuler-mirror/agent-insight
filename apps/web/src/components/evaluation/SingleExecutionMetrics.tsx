@@ -176,7 +176,7 @@ export function SingleExecutionMetrics({ projectId, taskId }: { projectId: strin
                 {'score' in item ? <>
                   <td className="px-3 py-2 text-center font-mono font-semibold tabular-nums">{number(item.score)}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-center font-mono tabular-nums text-foreground-muted">{number(item.minimum)} – {number(item.maximum)}</td>
-                  <td className="min-w-40 px-3 py-2">{item.evidence ? <ScoringEvidence evidence={item.evidence} traceId={record.traceId} /> : '—'}</td>
+                  <td className="min-w-40 px-3 py-2">{item.evidence ? <ScoringEvidence evaluatorId={item.evaluator.key} evidence={item.evidence} traceId={record.traceId} /> : '—'}</td>
                 </> : <td colSpan={3} className="break-words px-3 py-2 text-error">{publicScoringError(item.error)}</td>}
               </tr>)}</tbody>
             </table>

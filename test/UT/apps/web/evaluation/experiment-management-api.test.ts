@@ -51,3 +51,37 @@ test('case and result comments are scoped by resource, with identity held in the
   await api.listComments('p', 'e', { resultId: 'r 1' });
   await api.addComment('p', 'e', { caseId: 'case-1' }, 'review');
 });
+
+test('ordinary progress follows the case attempt and only marks stages supported by evidence', async () => {
+  const { evaluatorFailureMessage, ordinaryCaseTimeline } = await import('../../../../../apps/web/src/lib/experiment-case-progress');
+  const base = { id: 'case', input: 'question', state: 'completed' as const, traceId: 'original' };
+  const result = { caseId: base.id, evaluator: { key: 'exact', version: '1' }, status: 'scored' as const, score: 0, minimum: 0, maximum: 100 };
+  deepEqual(ordinaryCaseTimeline(base, [result], true, false).steps.map(step => step.state),
+    ['skipped', 'skipped', 'skipped', 'completed', 'completed']);
+  equal(ordinaryCaseTimeline(base, [result], false, false).steps.some(step => step.stage === 'trace'), false);
+  const queued = ordinaryCaseTimeline({ ...base, retry: { id: 'retry', state: 'queued' } }, [result], false, true);
+  equal(queued.trace, undefined);
+  deepEqual(queued.savedResults, []);
+  deepEqual(queued.steps.map(step => step.state), ['waiting', 'pending', 'pending', 'pending', 'pending']);
+  const staleScore = { ...result, evaluator: { key: 'trajectory', version: '1' } };
+  const rescoring = ordinaryCaseTimeline({ ...base, retry: { id: 'retry', state: 'queued',
+    evaluators: [staleScore.evaluator] } }, [result, staleScore], true, false);
+  equal(rescoring.trace, 'original');
+  deepEqual(rescoring.savedResults, [result]);
+  deepEqual(rescoring.steps.map(step => step.state), ['skipped', 'skipped', 'skipped', 'waiting', 'pending']);
+  const progress = { phase: 'trace' as const, startedAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:05Z', evaluators: [] };
+  deepEqual(ordinaryCaseTimeline({ ...base, state: 'failed', progress: { ...progress, failed: true } }, [], false, true).steps.map(step => step.state),
+    ['completed', 'completed', 'failed', 'unreached', 'unreached']);
+  deepEqual(ordinaryCaseTimeline({ ...base, state: 'cancelled', progress }, [], false, true).steps.map(step => step.state),
+    ['completed', 'completed', 'cancelled', 'unreached', 'unreached']);
+  deepEqual(ordinaryCaseTimeline({ ...base, state: 'failed' }, [], false, true).steps.map(step => step.state), Array(5).fill('unknown'));
+  const partial = { ...base, state: 'failed' as const, progress: { ...progress, phase: 'result' as const, evaluators: [
+    { key: 'judge', version: '1', state: 'failed' as const },
+    { ...result.evaluator, state: 'scored' as const },
+  ] } };
+  deepEqual(ordinaryCaseTimeline(partial, [result], false, true).steps.map(step => step.state),
+    ['completed', 'completed', 'completed', 'failed', 'completed']);
+  equal(evaluatorFailureMessage(key => key, 'EXPERIMENT_JUDGE_OUTPUT_TRUNCATED'), 'evaluation.ordinaryCaseProgress.failure.truncated');
+  equal(evaluatorFailureMessage(key => key, 'MODEL_COMPLETION_TRUNCATED'), 'evaluation.ordinaryCaseProgress.failure.truncated');
+  equal(evaluatorFailureMessage(key => key, 'UNKNOWN', 'Safe detail'), 'Safe detail');
+});

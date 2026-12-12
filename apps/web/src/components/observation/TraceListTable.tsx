@@ -211,7 +211,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
         return <span className="block truncate" title={task}>{task}</span>;
       }
       case 'agent': {
-        const agent = evaluationPublicText(item.agentName || item.agents?.[0] || item.framework || item.platform || '—');
+        const agent = evaluationPublicText(item.agentLabel || item.agentName || item.agents?.[0] || item.framework || item.platform || '—');
         const source = traceProductSourceLabel(item.sourceKind);
         return <>
           <span className="block truncate" title={agent}>{agent}</span>

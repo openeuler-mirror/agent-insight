@@ -1,8 +1,10 @@
+import { parseDocument } from 'yaml';
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactStore } from '../../foundation/storage/interfaces/artifacts/store';
+import { evaluatorSkillPackageLimit } from '../interfaces/custom-evaluator-service';
 import type {
-  CustomEvaluator, CustomEvaluatorService, EvaluatorSkillFile, EvaluatorSkillUpload,
+  CustomEvaluator, CustomEvaluatorService, EvaluationSkillReference, EvaluatorSkillFile, EvaluatorSkillUpload,
 } from '../interfaces/custom-evaluator-service';
 import { customEvaluatorError, parseCustomEvaluatorCollection, parseCustomEvaluatorPublication } from '../validation/custom-evaluator-input';
 import type { EvaluatorVersions, EvaluatorCatalogueRecords, AssetRecord } from '../interfaces/internal/custom-evaluator-catalogue';
@@ -19,6 +21,9 @@ const conflict = () => customEvaluatorError('CUSTOM_EVALUATOR_REVISION_CONFLICT'
   'The custom evaluator catalog changed. Read the current revision before retrying.');
 const invalidSkill = () => customEvaluatorError('CUSTOM_EVALUATOR_SKILL_INVALID', 'invalid-input',
   'Provide one Skill folder with a valid SKILL.md and unique relative file paths.');
+const expiredSkill = () => customEvaluatorError('CUSTOM_EVALUATOR_SKILL_IMPORT_EXPIRED', 'gone', 'The Skill import expired. Import the folder again.');
+const skillInstructionLimit = 64 * 1024;
+const importTtlMs = 24 * 60 * 60 * 1000;
 const latest = (row: EvaluatorVersions) => row.versions.at(-1)!;
 
 function detail(row: EvaluatorVersions | undefined, revision: string, version?: string) {
@@ -58,19 +63,26 @@ function buildSkill(entries: readonly EvaluatorSkillUpload[]) {
     const [root, ...rest] = components;
     const path = rest.join('/');
     folder ??= root;
-    if (folder !== root || paths.has(path)) throw invalidSkill();
-    paths.add(path);
+    const canonical = path.normalize('NFC').toLowerCase();
+    if (folder !== root || paths.has(canonical) || (canonical.endsWith('/skill.md'))) throw invalidSkill();
+    paths.add(canonical);
     size += bytes.byteLength;
-    if (size > 64 * 1024 * 1024) throw invalidSkill();
+    if (size > evaluatorSkillPackageLimit) throw invalidSkill();
     return { path, bytes: Buffer.from(bytes).toString('base64') };
   }).sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
+  for (const path of paths) {
+    const components = path.split('/');
+    if (components.slice(1).some((_, index) => paths.has(components.slice(0, index + 1).join('/')))) throw invalidSkill();
+  }
   const root = files.find(file => file.path === 'SKILL.md');
-  const markdown = root && decodeText(Buffer.from(root.bytes, 'base64'));
+  const bytes = root && Buffer.from(root.bytes, 'base64');
+  const markdown = bytes && bytes.length <= skillInstructionLimit && decodeText(bytes);
   const frontmatter = markdown && /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(markdown)?.[1];
-  const name = frontmatter && /^name:\s*['"]?([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})['"]?\s*$/mu.exec(frontmatter)?.[1];
-  if (!name) throw invalidSkill();
+  const document = frontmatter && parseDocument(frontmatter);
+  const name = document && !document.errors.length && document.get('name');
+  if (typeof name !== 'string' || name.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw invalidSkill();
   const packed = Buffer.from(JSON.stringify(files));
-  return { name, files, packed, digest: createHash('sha256').update(packed).digest('hex') };
+  return { name, folder: folder!, files, packed, digest: createHash('sha256').update(packed).digest('hex') };
 }
 
 function fileView(files: readonly SkillFile[], path?: string) {
@@ -81,22 +93,61 @@ function fileView(files: readonly SkillFile[], path?: string) {
   const selected = decoded.find(item => item.path === path);
   if (!selected) throw notFound();
   const size = selected.buffer.byteLength;
-  const maxText = 128 * 1024;
+  const maxText = 512 * 1024;
+  const truncated = selected.content !== undefined && size > maxText;
   return { files: listing, file: { path, size, isText: selected.content !== undefined,
-    content: selected.content?.slice(0, maxText), truncated: (selected.content?.length ?? 0) > maxText } };
+    content: truncated ? new TextDecoder().decode(selected.buffer.subarray(0, maxText), { stream: true }) : selected.content, truncated } };
 }
 
-export function createCustomEvaluatorCatalogue(records: EvaluatorCatalogueRecords, artifacts: ArtifactStore): CustomEvaluatorService {
-  async function linked(context: WorkspaceContext, evaluator: CustomEvaluator, publishing: boolean): Promise<CustomEvaluator> {
-    if (evaluator.evaluatorType !== 'LLM' || !evaluator.llmConfig.skills) return evaluator;
-    const skills = await Promise.all(evaluator.llmConfig.skills.map(async reference => {
-      if (reference.kind === 'library') return reference;
-      const asset = reference.kind === 'local' ? await records.asset(context, 'token', reference.importToken)
-        : await records.asset(context, 'digest', reference.snapshotHash);
-      if (!asset || asset.name !== reference.name) throw notFound();
-      return publishing ? { kind: 'snapshot' as const, name: asset.name, snapshotHash: asset.digest } : reference;
-    }));
+export function createCustomEvaluatorCatalogue(records: EvaluatorCatalogueRecords, artifacts: ArtifactStore,
+  readLibrary?: (context: WorkspaceContext, skill: Extract<EvaluationSkillReference, { kind: 'library' }>) => Promise<readonly EvaluatorSkillUpload[]>): CustomEvaluatorService {
+  async function stagedAsset(context: WorkspaceContext, token: string) {
+    const staged = await records.stagedSkill(context, token);
+    if (!staged || staged.expiresAt <= Date.now()) throw expiredSkill();
+    const asset = await records.asset(context, 'digest', staged.digest);
+    if (!asset) throw notFound();
+    return { asset, folder: staged.folder };
+  }
+
+  async function linked(context: WorkspaceContext, evaluator: CustomEvaluator, previous?: CustomEvaluator): Promise<CustomEvaluator> {
+    if (evaluator.evaluatorType !== 'LLM') return evaluator;
+    const prior = previous?.evaluatorType === 'LLM' ? previous.llmConfig.skills : undefined;
+    const references = evaluator.llmConfig.skills ?? prior;
+    if (!references) return evaluator;
+    if (new Set(references.map(skill => skill.name)).size !== references.length) throw invalidSkill();
+    let instructions = 0;
+    const skills: EvaluationSkillReference[] = [];
+    for (const reference of references) {
+      if (reference.kind === 'library') {
+        if (!readLibrary) throw invalidSkill();
+        const skill = buildSkill(await readLibrary(context, reference));
+        if (skill.name !== reference.name) throw invalidSkill();
+        const asset = await storeSkill(context, skill);
+        instructions += instructionBytes(skill.files);
+        skills.push({ kind: 'snapshot', name: asset.name, snapshotHash: asset.digest,
+          source: { kind: 'library', version: reference.version, sourceOwner: reference.sourceOwner } });
+      } else if (reference.kind === 'local') {
+        const wasSaved = prior?.some(item => item.kind === 'local' && item.name === reference.name && item.importToken === reference.importToken);
+        const staged = wasSaved ? undefined : await stagedAsset(context, reference.importToken);
+        const asset = staged?.asset ?? await records.asset(context, 'token', reference.importToken);
+        if (!asset || asset.name !== reference.name) throw notFound();
+        instructions += instructionBytes(await readFiles(context, asset));
+        skills.push({ kind: 'snapshot', name: asset.name, snapshotHash: asset.digest, source: { kind: 'local', folder: staged?.folder } });
+      } else {
+        const saved = prior?.find(item => item.kind === 'snapshot' && item.name === reference.name && item.snapshotHash === reference.snapshotHash);
+        if (!saved) throw invalidSkill();
+        instructions += instructionBytes(await readFiles(context, await records.asset(context, 'digest', reference.snapshotHash)));
+        skills.push(saved);
+      }
+      if (instructions > skillInstructionLimit) throw invalidSkill();
+    }
     return { ...evaluator, llmConfig: { ...evaluator.llmConfig, skills } };
+  }
+
+  function instructionBytes(files: readonly SkillFile[]) {
+    const main = files.find(file => file.path === 'SKILL.md');
+    if (!main) throw invalidSkill();
+    return Buffer.from(main.bytes, 'base64').length;
   }
 
   async function readFiles(context: WorkspaceContext, asset: AssetRecord | undefined) {
@@ -121,19 +172,26 @@ export function createCustomEvaluatorCatalogue(records: EvaluatorCatalogueRecord
     return { revision, evaluators: entries.map(([, row]) => latest(row).evaluator) };
   }
 
+  async function storeSkill(ctx: WorkspaceContext, value: ReturnType<typeof buildSkill>) {
+    const saved = await records.asset(ctx, 'digest', value.digest);
+    if (saved) return saved;
+    const artifact = await artifacts.put(ctx, (async function* () { yield value.packed; })());
+    return records.saveAsset(ctx, { name: value.name, digest: value.digest, importToken: randomUUID(), artifact });
+  }
+
   return {
     async stageSkill(context, entries) {
-      const ctx = scope(context);
       const value = buildSkill(entries);
-      const saved = await records.asset(ctx, 'digest', value.digest);
-      if (saved) return { name: saved.name, importToken: saved.importToken, files: fileView(value.files).files };
-      const artifact = await artifacts.put(ctx, (async function* () { yield value.packed; })());
-      const row = await records.saveAsset(ctx, { name: value.name, digest: value.digest, importToken: randomUUID(), artifact });
-      return { name: row.name, importToken: row.importToken, files: fileView(value.files).files };
+      const ctx = scope(context);
+      const asset = await storeSkill(ctx, value);
+      const importToken = randomUUID();
+      const now = Date.now();
+      await records.stageSkill(ctx, importToken, asset.digest, value.folder, now, now + importTtlMs);
+      return { name: asset.name, importToken, files: fileView(value.files).files };
     },
     async readStagedSkill(context, token, path) {
       const ctx = scope(context);
-      return fileView(await readFiles(ctx, await records.asset(ctx, 'token', token)), path);
+      return fileView(await readFiles(ctx, (await stagedAsset(ctx, token)).asset), path);
     },
     async readSavedSkill(context, id, name, version, path) {
       const ctx = scope(context);
@@ -162,8 +220,8 @@ export function createCustomEvaluatorCatalogue(records: EvaluatorCatalogueRecord
             }
             return [evaluator.id, existing];
           }
-          if (evaluator.status !== 'draft') throw customEvaluatorError('CUSTOM_EVALUATOR_DRAFT_REQUIRED', 'invalid-input', 'Create the evaluator as a draft first.');
-          return [evaluator.id, { versions: [{ id: 'v1', version: 1, evaluator: await linked(ctx, evaluator, false) }] }];
+          const published = { ...await linked(ctx, evaluator), status: 'ready' as const };
+          return [evaluator.id, { publishedVersion: 1, versions: [{ id: 'v1', version: 1, evaluator: published }] }];
         }));
       const revision = await records.compareAndSet(ctx, expected, entries);
       if (!revision) throw conflict();
@@ -185,9 +243,11 @@ export function createCustomEvaluatorCatalogue(records: EvaluatorCatalogueRecord
       if (evaluator.id !== id || [...current].some(([other, row]) => other !== id && latest(row).evaluator.name.toLowerCase() === evaluator.name.toLowerCase())) {
         throw customEvaluatorError('CUSTOM_EVALUATOR_INVALID', 'invalid-input', 'Invalid evaluator identity or conflicting name.');
       }
-      const next = baseVersion + 1;
-      const item = { id: 'v' + next, version: next, evaluator: { ...await linked(ctx, evaluator, true), status: 'ready' as const }, note };
-      const updated = { publishedVersion: next, versions: [...record.versions, item] };
+      const legacyDraft = record.publishedVersion === undefined && record.versions.length === 1 &&
+        baseVersion === 1 && latest(record).evaluator.status === 'draft';
+      const next = legacyDraft ? baseVersion : baseVersion + 1;
+      const item = { id: 'v' + next, version: next, evaluator: { ...await linked(ctx, evaluator, latest(record).evaluator), status: 'ready' as const }, note };
+      const updated = { publishedVersion: next, versions: legacyDraft ? [item] : [...record.versions, item] };
       current.set(id, updated);
       const revision = await records.compareAndSet(ctx, expected, [...current]);
       if (!revision) throw conflict();

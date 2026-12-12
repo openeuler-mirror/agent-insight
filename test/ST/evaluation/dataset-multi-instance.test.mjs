@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { writeFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -139,6 +139,15 @@ test('dataset versions, retries and scope stay consistent across two platform in
   assert.deepEqual(await request(b, route, success ? updateTwo : updateOne), changes[success]);
   assert.equal(changes[success][1].revision, '2');
   assert.deepEqual(await request(a, route + '?revision=1'), [200, created]);
+  const oldDatasetId = randomUUID();
+  const oldVersionId = randomUUID();
+  const legacyRoute = path + '/' + oldDatasetId + '?revision=' + oldVersionId;
+  assert.equal((await request(b, legacyRoute))[0], 404);
+  const aliasFile = join(temporary, 'history.json');
+  await writeFile(aliasFile, JSON.stringify([{ legacyDatasetId: oldDatasetId, legacyVersionId: oldVersionId,
+    principalId: 'observation-api', datasetId: created.id, revision: '1', digest: created.digest }]));
+  execFileSync('node', ['--import', 'tsx', 'tools/map-dataset-versions.ts', aliasFile, '--apply'], { cwd: root, env });
+  assert.deepEqual(await request(b, legacyRoute), [200, created]);
 
   const [listStatus, list] = await request(b, path);
   assert.equal(listStatus, 200);
@@ -166,6 +175,11 @@ test('dataset versions, retries and scope stay consistent across two platform in
   assert.equal(publishedDraft[1].revision, '3');
   assert.equal(publishedDraft[1].cases[1].input, 'Draft case');
   assert.equal(publishedDraft[1].cases[1].trajectory, draftTrajectory);
+  const [itemsStatus, itemsView] = await request(a, route + '?view=items');
+  assert.equal(itemsStatus, 200);
+  assert.deepEqual(itemsView.revisions, ['3', '2', '1']);
+  assert.equal(itemsView.cases[1].trajectory, draftTrajectory.slice(0, 600) + '…');
+  assert.equal((await request(a, route, { method: 'DELETE', revision: '2' }))[0], 409);
   assert.deepEqual(await request(a, draftPath), [200, { draft: null }]);
   assert.deepEqual(await request(a, draftPath + '/publish', { method: 'POST', revision: savedDraft[1].draft.revision, key: 'publish-draft' }), publishedDraft);
   assert.equal((await request(a, draftPath.replace('/projects/default/', '/projects/foreign/')))[0], 403);

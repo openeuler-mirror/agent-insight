@@ -16,9 +16,13 @@ export interface TrajectoryEntry {
   evidence?: TrajectoryJudgementInput;
   revision?: string;
   spanId?: string;
+  artifact?: import('../../../foundation/common/shared-interfaces/artifact-ref').ArtifactRef;
+  frozenSkills?: readonly import('../evaluation-service').EvaluatedSkill[];
+  referencePoints?: readonly string[];
 }
 
 export interface ClaimedTrajectory extends TrajectoryEntry {
+  previous?: TrajectoryResult;
   owner: string;
   kind: TrajectoryKind;
   token: string;
@@ -42,6 +46,7 @@ export interface TrajectoryRecords {
   watchers(context: WorkspaceContext, offset: number): Promise<readonly { owner: string; run: StoredTrajectoryRun }[]>;
   appendWatched(context: WorkspaceContext, runId: string, entry: TrajectoryEntry): Promise<boolean>;
   claim(context: WorkspaceContext, leaseMs: number): Promise<ClaimedTrajectory | undefined>;
+  pinSkills(context: WorkspaceContext, claim: ClaimedTrajectory, skills: NonNullable<TrajectoryEntry['frozenSkills']>): Promise<boolean>;
   renew(context: WorkspaceContext, claim: ClaimedTrajectory, leaseMs: number): Promise<boolean>;
   finish(context: WorkspaceContext, claim: ClaimedTrajectory, row: TrajectoryResult): Promise<boolean>;
 }

@@ -5,7 +5,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { trajectoryError, trajectoryResultMissing, trajectoryRunMissing } from '../validation/trajectory-evaluation-input';
-import { canRetryTrajectoryCase } from '../application/trajectory-judge';
+import { canRetryTrajectoryCase, customExecutionFailed } from '../application/trajectory-judge';
 import { trajectoryDatasetVersion } from '../application/trajectory-views';
 import type { DatasetVersion } from '../interfaces/dataset-service';
 import type { TrajectoryResult, TrajectoryResultQuery, TrajectoryRunQuery } from '../interfaces/trajectory-evaluation-service';
@@ -77,8 +77,8 @@ const createRun = statement<'write', Run & { run: StoredTrajectoryRun }, never>(
 const createEntry = statement<'write', Run & TrajectoryEntry, never>('write', 'trajectory.create-result',
   'INSERT INTO evaluation_trajectory_jobs(project_id,workspace_id,owner_id,run_kind,run_id,result_id,dataset_id,case_id,task_id,execution_id,trace_id,status,result_json,input_json)' +
   ' VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',
-  ({ row, evidence, revision, spanId, ...s }) => [...runValues(s), row.id, row.datasetId ?? null, row.caseId ?? null,
-    row.taskId ?? null, row.executionId ?? null, row.traceId ?? null, row.status, JSON.stringify(row), JSON.stringify({ evidence, revision, spanId })]);
+  ({ row, evidence, revision, spanId, artifact, referencePoints, frozenSkills, ...s }) => [...runValues(s), row.id, row.datasetId ?? null, row.caseId ?? null,
+    row.taskId ?? null, row.executionId ?? null, row.traceId ?? null, row.status, JSON.stringify(row), JSON.stringify({ evidence, revision, spanId, artifact, referencePoints, frozenSkills })]);
 const updateRun = statement<'write', Run & { run: StoredTrajectoryRun }, never>('write', 'trajectory.update-run',
   'UPDATE evaluation_trajectory_runs SET metadata_json=$6 WHERE ' + keyed, s => [...runValues(s), JSON.stringify(s.run)]);
 const cancelEntries = statement<'write', Scope & { id?: string }, { run_id: string }>('write', 'trajectory.cancel',
@@ -107,6 +107,9 @@ const claimJob = statement<'write', { projectId: string; workspaceId: string; to
   ' (SELECT owner_id,run_kind,result_id FROM evaluation_trajectory_jobs WHERE project_id=$1 AND workspace_id=$2 AND ' + queued +
   ' ORDER BY created_at,result_id LIMIT 1) RETURNING *', s => [s.projectId, s.workspaceId, s.token, s.leaseMs]);
 const leaseCondition = owned + " AND result_id=$5 AND status='running' AND lease_token=$6 AND lease_until>clock_timestamp()";
+const pinSkillSnapshot = statement<'write', Lease & { input: string }, never>('write', 'trajectory.pin-skill-snapshot',
+  'UPDATE evaluation_trajectory_jobs SET input_json=$7 WHERE ' + leaseCondition,
+  s => [...jobValues(s), s.token, s.input]);
 const renewLease = statement<'write', Lease & { leaseMs: number }, never>('write', 'trajectory.renew',
   "UPDATE evaluation_trajectory_jobs SET lease_until=clock_timestamp()+($7::integer*interval '1 millisecond') WHERE " +
   leaseCondition, s => [...jobValues(s), s.token, s.leaseMs]);
@@ -297,7 +300,14 @@ export function createTrajectoryRecords(runner: TransactionRunner<WorkspaceConte
       if (!row) return;
       const [run] = await session.query(getRun, { ...scope(context, row.run_kind), ownerId: row.owner_id, id: row.run_id });
       if (!run) throw trajectoryRunMissing();
-      return { ...entry(row), kind: row.run_kind, owner: row.owner_id, token, definition: metadata(run) };
+      const previous = JSON.parse(row.result_json) as TrajectoryResult;
+      return { ...entry(row), ...(previous.customEvaluations?.some(customExecutionFailed) && { previous }), kind: row.run_kind, owner: row.owner_id, token, definition: metadata(run) };
+    });
+  const pinSkillsOperation = storage.transaction('pin-skill-snapshot',
+    async (session, context, claim: ClaimedTrajectory, frozenSkills: NonNullable<TrajectoryEntry['frozenSkills']>) => {
+      const { row, owner, kind, token, definition, previous: _previous, ...input } = claim;
+      return (await session.execute(pinSkillSnapshot, { ...scope(context, kind), ownerId: owner, resultId: row.id, token,
+        input: JSON.stringify({ ...input, frozenSkills }) })).affectedRows > 0;
     });
   const renewOperation = storage.transaction('renew',
     async (session, context, claim: ClaimedTrajectory, leaseMs: number) =>
@@ -335,6 +345,7 @@ export function createTrajectoryRecords(runner: TransactionRunner<WorkspaceConte
       const token = randomUUID();
       return claimOperation(context, token, leaseMs);
     },
+    pinSkills: pinSkillsOperation,
     renew: renewOperation,
     finish: finishOperation,
   };

@@ -1,6 +1,7 @@
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../../foundation/common/errors/app-error';
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
+import type { ObservedExecution } from '../../../observation/interfaces/observation-browser-service';
 import type { DatasetService } from '../dataset-service';
 import type { AgentEvaluationVersionService } from '../agent-evaluation-version-service';
 import type { EvaluatorRegistry, EvaluationEvidence, EvaluationEvidenceReader, EvaluationValue } from '../evaluation-service';
@@ -26,6 +27,8 @@ export interface ExperimentServiceDependencies {
   customEvaluators?: CustomExperimentEvaluators;
   evidence: ExperimentEvidence;
   comparisonTraces?: ExperimentComparisonTraceReader;
+  readTraceSources?(context: WorkspaceContext, traceIds: readonly string[]): Promise<readonly Pick<ObservedExecution,
+    'traceId' | 'traceRevision' | 'agentName' | 'framework' | 'platform'>[]>;
   scoreWatchCase?: ScoreExperimentWatchCase;
   runtimes: readonly ExperimentExecutor[];
   agentVersions?: Pick<AgentEvaluationVersionService, 'listVersions'>;
