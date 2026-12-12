@@ -14,9 +14,9 @@ import type { AgentRuntimeInput, AgentRuntimeProvider } from '../..';
 import type { ErrorCategory } from '../../../common/errors/error-code';
 import { ApplicationError } from '../../../common/errors/runtime';
 
-interface OpenCodeOptions {
+type OpenCodeOptions = ({ readonly configPath: string; readonly config?: never } |
+  { readonly config: object; readonly configPath?: never }) & {
   readonly binary: string;
-  readonly configPath: string;
   readonly model: string;
   readonly systemPrompt?: string;
   readonly logger?: Logger;
@@ -70,9 +70,9 @@ function parseConfig(path: string): unknown {
 function isolatedConfig(options: OpenCodeOptions, snapshot?: unknown) {
   try {
     const match = /^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.:/-]+)$/.exec(options.model);
-    if (!isAbsolute(options.binary) || !isAbsolute(options.configPath) || !match) throw configurationError();
+    if (!isAbsolute(options.binary) || (options.configPath !== undefined && !isAbsolute(options.configPath)) || !match) throw configurationError();
     const [, providerId, modelId] = match;
-    const data = snapshot ?? parseConfig(options.configPath);
+    const data = snapshot ?? (options.configPath === undefined ? options.config : parseConfig(options.configPath));
     const provider = record(record(record(data)?.providers)?.[providerId]);
     const packageName = provider?.package;
     const configuredSettings = record(provider?.settings);

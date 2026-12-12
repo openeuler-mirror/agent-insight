@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRegisteredDiagnosisRuntime } from '../../../../apps/server/src/bootstrap/diagnosis';
+import { registeredDiagnosisBinding } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
 import type { RegisteredModels } from '../../../../packages/core/diagnosis/interfaces/internal/registered-models';
 import { createDiagnosisModel } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
 import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/agent-runtime';
@@ -27,27 +27,16 @@ test('diagnosis reports an unconfigured runtime through its domain error',async(
 test('a registered model runs under its submitting account and retains its binding after an active-model switch', async () => {
   let activeConfigId: string | null = 'first';
   const revision = 'a'.repeat(64);
-  let calls = 0;
   const models: RegisteredModels = {
     async readSettings() { return { configs: [], activeConfigId, searchProvider: 'none', searchCredentialConfigured: false }; },
     async bindModel(context, id) { assert.equal(context.principalId, owner.principalId); return { configId: id!, revision }; },
-    async completeBoundText(context, binding, prompt) {
-      assert.equal(context.principalId, owner.principalId);
-      assert.deepEqual(binding, { configId: 'first', revision });
-      if (++calls === 1) return '{"tool":"calculate","source":"2+2"}';
-      assert.match(prompt, /"output":"4"/);
-      return '{"tool":"verify"}';
-    },
+    async forwardBoundRequest() { throw Error('Model selection must not execute'); },
   };
   const fallback: AgentRuntimeProvider = { key: 'legacy', version: '1', async run() { throw Error('unexpected'); } };
   const model = createDiagnosisModel({ models, runtime: fallback });
   const bound = await model.select(owner);
   activeConfigId = 'second';
-  const runtime = createRegisteredDiagnosisRuntime(models, { log() {} }, 'test');
-  const result = await runtime.run(owner, { agentKey: runtime.key, model: bound, prompt: 'Inspect the trace',
-    tools: [{ name: 'verify', description: 'Verify the findings', async invoke() { return { output: 'ok', completed: true }; } }] });
-  assert.equal(result.text, 'verified');
-  assert.equal(calls, 2);
+  assert.deepEqual(registeredDiagnosisBinding(bound), { configId: 'first', revision });
   assert.notEqual(await model.select(owner), bound);
   activeConfigId = null;
   assert.equal(await model.select(owner), 'runtime:legacy:1');

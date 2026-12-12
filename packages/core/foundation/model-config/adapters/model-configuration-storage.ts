@@ -5,7 +5,7 @@ import { createCredentialCipher } from '../../settings/credential-cipher';
 import { createSettingDocument } from '../../settings/adapters/setting-transactions';
 import type { TransactionRunner } from '../../storage/interfaces/transactional/session';
 import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
-import type { ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
+import type { BoundModelForwarder, ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
 import { modelPricingView } from '../model-pricing-view';
 import { createTavilySearch } from './tavily';
 import { createModelConnectionProbe } from './model-connection-probe';
@@ -40,7 +40,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   encryptionKey?: string;
   modelTransport?: typeof fetch;
   searchTransport?: typeof fetch;
-}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder {
+}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder & BoundModelForwarder {
   const state = createSettingDocument<Configuration>(runner, 'model-settings', 'principal',
     () => ({ models: [], active: null, searchProvider: 'none' }));
   const prices = createSettingDocument<ModelPrice[]>(runner, 'model-pricing', 'project', () => []);
@@ -79,6 +79,11 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
     };
   }
   async function configured(context: CallContext, configId: string) { return revealModel(context, requireModel(await state.read(context), configId)); }
+  async function boundModel(context: CallContext, binding: { configId: string; revision: string }) {
+    const model = requireModel(await state.read(context), binding.configId);
+    if (revision(model) !== binding.revision) throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
+    return revealModel(context, model);
+  }
   return {
     async bindModel(context, configId) {
       const current = await state.read(context);
@@ -86,9 +91,10 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       return { configId: model.id, revision: revision(model) };
     },
     async completeBoundText(context, binding, prompt, options) {
-      const model = requireModel(await state.read(context), binding.configId);
-      if (revision(model) !== binding.revision) throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
-      return probe.complete(revealModel(context, model), prompt, context.signal, options);
+      return probe.complete(await boundModel(context, binding), prompt, context.signal, options);
+    },
+    async forwardBoundRequest(context, binding, path, input, options) {
+      return probe.forward(await boundModel(context, binding), path, input, context.signal, undefined, options);
     },
     async forwardRequest(context, configId, path, input, onComplete, forwardOptions) {
       return probe.forward(await configured(context, configId), path, input, context.signal, onComplete, forwardOptions);

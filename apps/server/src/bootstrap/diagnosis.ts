@@ -1,5 +1,4 @@
-import { calculationTool } from '../../../../packages/core/foundation/agent-runtime/adapters/calculate';
-import { createToolAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/tool-agent';
+import { createRegisteredDiagnosisRuntime } from './registered-diagnosis-opencode';
 import type { RegisteredModels } from '../../../../packages/core/diagnosis/interfaces/internal/registered-models';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -8,7 +7,7 @@ import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/
 import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
 import type { Logger } from '../../../../packages/core/foundation/common/logging/logger';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
-import { createDiagnosisModel, registeredDiagnosisCompletion, usesRegisteredDiagnosisModel } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
+import { createDiagnosisModel, usesRegisteredDiagnosisModel } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
 import { createDiagnosisServices } from '../../../../packages/core/diagnosis/application/diagnosis-services';
 import { collectDiagnosisSkills, resolveDiagnosisSkill } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import type { DiagnosisPlugin, DiagnosisPluginRegistry } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
@@ -66,15 +65,11 @@ export function selectDefaultDiagnosisAnalyzer(registry: DiagnosisPluginRegistry
   return selected.ref;
 }
 
-/** Assemble the account-bound runtime with the diagnosis calculation tool. */
-export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logger: Logger, instanceId: string) {
-  return createToolAgentRuntime({ complete: registeredDiagnosisCompletion(models), tools: [calculationTool], logger, instanceId });
-}
-
 /** Select concrete host implementations; diagnosis execution rules remain in E2. */
 export function composeDiagnosis(options: Omit<Parameters<typeof createDiagnosisServices>[0], 'model' | 'plugins' | 'defaultAnalyzer'> & {
   runtime?: AgentRuntimeProvider;
   models?: RegisteredModels;
+  openCodeBinary?: string;
   registryPath?: string;
   defaultAnalyzerKey?: string;
 }) {
@@ -89,7 +84,7 @@ export function composeDiagnosis(options: Omit<Parameters<typeof createDiagnosis
     identify: options.projection.identify,
     resolveSkills: async (context, spans) => (await Promise.all(collectDiagnosisSkills(spans)
       .map(skill => resolveDiagnosisSkill(context, skill, options.readSkillDigest)))).filter(skill => skill !== undefined),
-  }, registry, options.models && createRegisteredDiagnosisRuntime(options.models, logger, instanceId));
+  }, registry, options.models && createRegisteredDiagnosisRuntime(options.models, logger, instanceId, options.openCodeBinary));
   const defaultAnalyzer = selectDefaultDiagnosisAnalyzer(plugins, options.defaultAnalyzerKey ?? registry.entries.find(entry => entry.default)?.key);
   return createDiagnosisServices({ ...options, model, plugins, defaultAnalyzer });
 }

@@ -1,4 +1,4 @@
-import type { AgentRuntimeProvider, AgentRuntimeInput, AgentRuntimeTool } from '..';
+import type { AgentRuntimeProvider, AgentRuntimeInput } from '..';
 import type { CallContext } from '../../common/context/call-context';
 import { ApplicationError } from '../../common/errors/runtime';
 import type { Logger } from '../../common/logging/logger';
@@ -21,23 +21,21 @@ export function createToolAgentRuntime(options: {
   complete(context: CallContext, prompt: string, model?: string, generation?: { readOnly: boolean; concise?: boolean }): Promise<{ text: string } | undefined>;
   logger: Logger;
   instanceId: string;
-  tools?: readonly AgentRuntimeTool[];
 }): AgentRuntimeProvider {
   return {
     key: 'platform-tool-agent', version: '1', maximumTimeoutMs,
     async run(context, input: AgentRuntimeInput) {
-      const availableTools = [...(input.tools ?? []), ...(options.tools ?? [])];
-      if (input.agentKey !== 'platform-tool-agent' || !input.tools?.length || availableTools.some(tool => !/^[a-z_]{1,32}$/.test(tool.name)) ||
-        new Set(availableTools.map(tool => tool.name)).size !== availableTools.length ||
+      if (input.agentKey !== 'platform-tool-agent' || !input.tools?.length || input.tools.some(tool => !/^[a-z_]{1,32}$/.test(tool.name)) ||
+        new Set(input.tools.map(tool => tool.name)).size !== input.tools.length ||
         !input.prompt.trim() || input.inputs?.length ||
         !Number.isSafeInteger(input.timeoutMs ?? 120_000) || (input.timeoutMs ?? 120_000) < 1 || (input.timeoutMs ?? 120_000) > maximumTimeoutMs)
         throw failure('AGENT_RUNTIME_INPUT_INVALID');
       const signal = AbortSignal.any([...(context.signal ? [context.signal] : []), AbortSignal.timeout(input.timeoutMs ?? 120_000)]);
       const owner = { ...context, signal };
-      const tools = new Map(availableTools.map(tool => [tool.name, tool]));
+      const tools = new Map(input.tools.map(tool => [tool.name, tool]));
       const instructions = [input.system, input.prompt,
         'Tool protocol: every reply must be one tool-call JSON object with a top-level string field "tool" and its arguments at the same level. No Markdown fences. Never return artifact JSON directly: save it using the write tool.',
-        ...availableTools.map(tool => tool.name + ': ' + tool.description + (tool.inputSchema ? ' ' + JSON.stringify(tool.inputSchema) : '')),
+        ...input.tools.map(tool => tool.name + ': ' + tool.description + (tool.inputSchema ? ' ' + JSON.stringify(tool.inputSchema) : '')),
         'delegate: {"tool":"delegate","task":"independent bounded search with evidence paths and scope"}. Use tasks:[...] for up to four parallel independent searches. Independent contexts have read-only tools and cannot delegate.',
         'done: {"tool":"done","answer":"concise result"}. The coordinator must complete the required verification tool before finishing.',
       ].join('\n');
