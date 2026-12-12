@@ -53,17 +53,41 @@ bash scripts/start-source.sh
 
 ## 镜像安装
 
-安装机需要 Docker Engine 和 Docker Compose v2。使用对应架构的同版本 Web 镜像和 API 镜像。在仓库根目录构建两张本地镜像并启动。
+安装机需要 Docker Engine 和 Docker Compose v2。通过 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定同版本的镜像。通过 `AGENT_INSIGHT_ENV_FILE` 可以指定自定义的环境文件。
+
+### 构建平台镜像
+
+构建机需要 Docker Buildx 和基础镜像、npm、Debian、Python 依赖的下载权限。用 `docker buildx inspect --bootstrap` 核对支持的架构。按目标平台选择一条命令。
 
 ```sh
-docker build -f deploy/images/Dockerfile --target api -t agent-insight-api:local .
-docker build -f deploy/images/Dockerfile --target web -t agent-insight-web:local .
-bash scripts/start-image.sh
+bash scripts/build-images.sh amd64  # Linux x86-64
+bash scripts/build-images.sh arm64  # Linux ARM64
+bash scripts/build-images.sh all    # 依次构建以上两种架构
 ```
 
-已有发布镜像时，通过 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定镜像。离线安装可先使用 `docker load` 加载平台和 ClickHouse 镜像。通过 `AGENT_INSIGHT_ENV_FILE` 可以指定自定义的环境文件。
+脚本以所在仓库为构建上下文，按架构将 API 和 Web 镜像载入本机 Docker，核对架构并打印大小、耗时及对应启动命令。标签格式为 `<版本>-<架构>`，默认版本取 Git 短提交号，已跟踪文件有修改时追加 `-dirty`，无 Git 信息时用 `local`。可用 `--version` 指定版本。正式发布请使用干净的源码并固定版本。
 
-在异构构建机上，可以为两条构建命令同时指定 `--platform linux/amd64`（64 位 x86）或 `--platform linux/arm64`。Web 镜像只复制 Next.js 的生产运行产物和静态资源，容器继续处理动态页面及 API 转发。npm、pip 和 Next.js 编译缓存由 BuildKit 保存，可用于重复构建。
+Web 镜像交付 Next.js standalone 生产产物、静态资源和 Node.js 运行时。动态页面、登录跳转、`/install` 和 `/v1` 转发都依赖该运行时。API 镜像包含服务端代码、生产依赖、内置 Skill、Harbor 运行环境和预先生成的客户端安装包。构建缓存由 BuildKit 管理。
+
+默认按架构导出一个包含 API 和 Web 的 `.tar.gz` 压缩包，并生成 `MD5SUMS`。输出目录默认为 `dist/images-<版本>-<架构或 all>-<UTC 时间>/`，可用 `--output` 指定新目录。只在本机构建并加载时加 `--load-only`。构建机需要 gzip 和 md5sum 或 md5。安装机可直接用 `docker load -i` 导入压缩包，无需手动解压。
+
+### 离线导出和启动
+
+构建机上指定一个不存在的输出目录。将整个输出目录及同版本的 `scripts/`、`deploy/`、`.env.example` 复制到安装机，保持仓库相对路径。另行预载同架构的 `clickhouse/clickhouse-server:26.8` 或配置外置 ClickHouse。
+
+```sh
+# 构建机
+bash scripts/build-images.sh all --version v1 --output dist/images-v1
+
+# 安装机，以下示例使用 amd64，校验失败时停止
+(cd dist/images-v1 && md5sum -c MD5SUMS) &&
+docker load -i dist/images-v1/agent-insight-v1-amd64.tar.gz &&
+AGENT_INSIGHT_API_IMAGE=agent-insight-api:v1-amd64 \
+AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:v1-amd64 \
+  bash scripts/start-image.sh
+```
+
+上述镜像名只对本次启动生效。后续沿用该版本时，将两个镜像名写入所选环境文件。
 
 更新镜像后，重跑 `bash scripts/start-image.sh`，保留原有数据卷。维护时通过同一套 Compose 配置显式重启 `api` 服务，Compose 会接着重启共享网络的 Web 服务。
 
