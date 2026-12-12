@@ -790,6 +790,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.equal(response.status, 200, await response.clone().text());
     assert.match(response.headers.get('Content-Type'), /^application\/json/);
     assert.deepEqual(await response.json(), {});
+    return response.headers;
   }
   await assertNativeJson(first, 'traces', nativeBody, { ...nativeHeaders, 'X-Forwarded-For': '1.1.1.1, 8.8.8.8' });
   await assertNativeJson(second, 'traces', nativeBody);
@@ -819,6 +820,40 @@ test('real observation search, shared tags and measured fleet data work on Postg
 
   const nativeRow = await read(second, '/observation-data?traceId=' + nativeTraceId);
   assert.equal(nativeRow.items[0].observedIp, '8.8.8.8');
+
+  const [probeTraceId, mixedProbeId, mixedAgentId] = Array.from({ length: 3 }, () => randomUUID().replaceAll('-', ''));
+  const nativeOptions = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+  const probe = traceId => ({ ...span(rootSpanId, 'GET /api/v1/health', undefined, 1_000_000, [
+    attr('http.request.method', 'GET'), attr('url.path', '/api/v1/health'),
+  ]), traceId, status: { code: 2 } });
+  const jiuwenPacket = spans => ({ resourceSpans: [{
+    resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
+    scopeSpans: [{ spans }],
+  }] });
+  const probeResponse = await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([probe(probeTraceId)])), nativeOptions);
+  assert.equal(probeResponse.get('X-Agent-Insight-Trace-Id'), null);
+  const mixedAgent = { ...span(rootSpanId, 'jiuwen probe regression Agent', undefined, 3_000_000, [
+    attr('gen_ai.operation.name', 'invoke_agent'), attr('gen_ai.agent.name', 'regression-agent'),
+  ]), traceId: mixedAgentId };
+  const mixedModel = { ...span(childSpanId, 'chat fixture', rootSpanId, 2_000_000, [
+    attr('gen_ai.operation.name', 'chat'), attr('gen_ai.request.model', 'fixture'),
+  ]), traceId: mixedAgentId };
+  const mixedResponse = await assertNativeJson(first, 'traces',
+    JSON.stringify(jiuwenPacket([probe(mixedProbeId), mixedAgent, mixedModel])), nativeOptions);
+  assert.equal(mixedResponse.get('X-Agent-Insight-Trace-Id'), mixedAgentId);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const [status, detail] = await json(second, '/traces/' + mixedAgentId);
+    if (status === 200 && detail.spans.length === 2) {
+      assert.equal(detail.spans.find(span => span.spanId === childSpanId)?.parentSpanId, rootSpanId);
+      break;
+    }
+    if (attempt === 49) assert.fail('The Agent Trace from the mixed export must be indexed.');
+    await delay(100);
+  }
+  for (const id of [probeTraceId, mixedProbeId]) {
+    assert.equal((await json(second, '/traces/' + id))[0], 404);
+    assert.deepEqual((await read(second, '/observation-data?traceId=' + id)).items, []);
+  }
 
   const difyTraceId = 'df'.repeat(16);
   const difySpans = [

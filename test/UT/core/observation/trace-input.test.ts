@@ -267,13 +267,24 @@ test('new and unmarked Benchmark OTLP reports keep OpenCode and xiaoO span seman
   assert.equal(unrecognized.attributes['gen_ai.operation.name'], undefined);
 });
 
-test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in the same Trace', async () => {
+test('JiuwenSwarm OTLP keeps Agent evidence and discards separate HTTP health Traces', async () => {
   const rootId = 'a'.repeat(16);
   const userMessage = '[{"role":"user","parts":[{"type":"text","content":"Check the order"}]}]';
   const assistantMessage = '[{"role":"assistant","parts":[{"type":"text","content":"The order shipped"}]}]';
-  const { detail, executions: [execution] } = await replayCollectorTrace({ resourceSpans: [{
-    resource: { attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm' }) },
-    scopeSpans: [{ scope: { name: 'openjiuwen' }, spans: [
+  const resource = (spans: unknown[], service = 'jiuwenswarm') => ({
+    resource: { attributes: otlpTextAttributes({ 'service.name': service }) },
+    scopeSpans: [{ spans }],
+  });
+  const healthTrace = '9'.repeat(32);
+  const healthSpan = { ...span, traceId: healthTrace, parentSpanId: undefined, name: 'GET /api/v1/health',
+    attributes: otlpTextAttributes({ 'http.request.method': 'GET', 'url.path': '/api/v1/health' }) };
+  const healthSend = { ...healthSpan, spanId: '7'.repeat(16), parentSpanId: healthSpan.spanId,
+    name: 'GET /api/v1/health http send', attributes: otlpTextAttributes({ 'asgi.event.type': 'http.response.start' }) };
+  const empty = createCollectorReplay();
+  assert.equal(await empty.ingest('traces', { resourceSpans: [resource([healthSpan, healthSend])] }), undefined);
+  assert.deepEqual(await empty.read(), []);
+  assert.equal(parseOtlp({ resourceSpans: [resource([healthSpan], 'other-service')] }).length, 1);
+  const mixed = { resourceSpans: [resource([
       { ...span, spanId: rootId, parentSpanId: undefined, name: 'invoke_agent order-agent', attributes: otlpTextAttributes({
         'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'order-agent', 'session.id': 'jiuwen-order-session',
       }) },
@@ -287,9 +298,14 @@ test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in 
         attributes: otlpTextAttributes({
           'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'lookup_order', 'gen_ai.tool.call.arguments': '{"id":"A42"}',
         }) },
-    ] }],
-  }] });
-  const [agent, model, tool] = detail.spans;
+      { ...healthSpan, traceId: span.traceId, spanId: '6'.repeat(16), parentSpanId: rootId },
+      healthSpan, healthSend,
+    ])] };
+  const { detail, executions: [execution] } = await replayCollectorTrace(mixed);
+  const [agent, model, tool, agentHttp] = detail.spans;
+  assert.equal(agentHttp.spanId, '6'.repeat(16));
+  assert.equal(agentHttp.parentSpanId, rootId);
+  assert.equal(detail.spans.length, 4);
   assert.equal(detail.rootSpanId, rootId);
   assert.equal(execution.agentName, 'order-agent');
   assert.equal(execution.model, 'fixture');

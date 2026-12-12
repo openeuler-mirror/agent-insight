@@ -136,7 +136,7 @@ Select **Dify** on the install page. If your containers require another Trace en
 
 When an Agent Insight collector sends OTLP with `agent.insight.framework`, observation normalizes its framework, session, model, token, tool, input, and output fields. Point the collector at the project OTLP URL and use the project Bearer credential. Original attributes remain available on each span.
 
-JiuwenSwarm team Trace details group model and tool calls by execution subject. Experts that share a session ID remain in separate branches, and same-name child Agents appear under their own expert. A link to a call opens its branch in the Trace.
+JiuwenSwarm team Trace details group model and tool calls by execution subject. Experts that share a session ID remain in separate branches, and same-name child Agents appear under their own expert. A link to a call opens its branch in the Trace. JiuwenSwarm OTLP exports omit HTTP health-check-only Traces from the index and preserve Agent Traces in the same batch.
 
 In the Trace tree, an Agent's timeline bar runs from the earliest start to the latest end across that Agent and its loaded descendant spans. It updates as additional pages load. Short spans with a positive duration retain a visible bar, and sub-millisecond durations show decimal places. JiuwenSwarm displays task iterations as steps within the same Agent and links child Agents using reported execution subjects and delegation details.
 

@@ -45,6 +45,33 @@ export function isJiuwenSpan(span: ObservationSpan) {
   return jiuwenFrameworkKeys.some(key => jiuwenFrameworks.includes(text(span.attributes, key)?.toLowerCase() ?? ''));
 }
 
+const httpSpanName = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)\s+(\/\S*|https?:\/\/\S+)/i;
+const healthRoute = /(?:^|\/)(?:health(?:z|[-_]?check)?|readyz?|readiness|livez?|liveness)\/?$/i;
+const httpRouteAttributes = ['http.route', 'url.path', 'http.target', 'url.full', 'http.url'];
+
+function isJiuwenHttpTelemetry(span: ObservationSpan) {
+  if (!isJiuwenSpan(span)) return false;
+  const keys = Object.keys(span.attributes);
+  const hasAgentEvidence = keys.some(key => key.startsWith('gen_ai.') || key.startsWith('openjiuwen.') || key.startsWith('agentteam.')) ||
+    /^(?:agent\.|team\.|tool\.|llm\.|chat\b|execute_tool\b)/i.test(span.name);
+  return !hasAgentEvidence && (httpSpanName.test(span.name) || keys.some(key => key.startsWith('http.')) ||
+    text(span.attributes, 'asgi.event.type')?.startsWith('http.') === true);
+}
+
+export function withoutJiuwenHealthTraces(spans: ObservationSpan[]): ObservationSpan[] {
+  const probes = new Set<string>();
+  for (const span of spans) {
+    if (!isJiuwenHttpTelemetry(span)) continue;
+    const paths = [httpSpanName.exec(span.name)?.[1], ...httpRouteAttributes.map(key => text(span.attributes, key))];
+    if (paths.some(path => path && healthRoute.test(path.split(/[?#]/, 1)[0]))) probes.add(span.traceId);
+  }
+  if (!probes.size) return spans;
+  for (const span of spans) {
+    if (probes.has(span.traceId) && !isJiuwenHttpTelemetry(span)) probes.delete(span.traceId);
+  }
+  return spans.filter(span => !probes.has(span.traceId));
+}
+
 function isJiuwenProcessMain(fields: SpanFields) {
   return fields[subjectKind] === 'main_agent' && text(fields, subjectSession)?.startsWith(processSessionPrefix);
 }
