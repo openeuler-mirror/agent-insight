@@ -98,7 +98,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
       env.INSIGHT_HARBOR_OPENCODE = JSON.stringify(mounted.adapter);
       for (const match of JSON.stringify([mounted.adapter, mounted.descriptor.profile, model?.config]).matchAll(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
         const name = match[1];
-        if (!/^(?:PATH$|HOME$|XDG_|OPENCODE_|AGENT_INSIGHT_|INSIGHT_|DEVICE_|OBS_|EVALUATION_|PLATFORM_)/.test(name)) env[name] = process.env[name];
+        if (!/^(?:PATH$|HOME$|XDG_|OPENCODE_|AGENT_INSIGHT_|INSIGHT_|DEVICE_|API_(?:HOST|PORT|INSTANCE_ID)$|WORKER_|STORAGE_|LOG_|OBSERVATION_|EVALUATION_|PLATFORM_)/.test(name)) env[name] = process.env[name];
       }
     }
     if (selection?.platform === 'openjiuwen' && selection.agent !== 'jiuwenswarm-enterprise' && isEnterpriseEvaluationAgent(selection.agent)) {
@@ -106,7 +106,7 @@ export async function createHarborJobRunner(configuration: RuntimeSource & { cac
     }
     if (captureKey) env.DEVICE_HARBOR_TRACE = '1';
     const apiKeyName = env.HARBOR_MODEL_API_KEY_NAME;
-    if (apiKeyName && /^[A-Z][A-Z0-9_]{0,63}$/.test(apiKeyName) && !/^(?:DEVICE_|EVALUATION_|AGENT_INSIGHT_|OBS_|PLATFORM_)/.test(apiKeyName)) {
+    if (apiKeyName && /^[A-Z][A-Z0-9_]{0,63}$/.test(apiKeyName) && !/^(?:DEVICE_|EVALUATION_|AGENT_INSIGHT_|API_(?:HOST|PORT|INSTANCE_ID)$|WORKER_|STORAGE_|LOG_|OBSERVATION_|PLATFORM_)/.test(apiKeyName)) {
       env[apiKeyName] = process.env[apiKeyName];
     }
     const child = spawn(python, [script, 'execute', archive, workspace, binary, cache], {

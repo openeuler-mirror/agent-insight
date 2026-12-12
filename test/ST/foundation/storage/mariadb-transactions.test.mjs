@@ -17,7 +17,7 @@ const { notifyWork } = require('../../../../packages/core/foundation/storage/run
 function isolatedDatabase(t) {
   const project = 'maria-storage-' + randomUUID().slice(0, 12);
   const compose = (args, input) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
-    '--profile', 'mariadb', ...args], { input, encoding: 'utf8', env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '' }, timeout: 80_000 });
+    '--profile', 'mariadb', ...args], { input, encoding: 'utf8', env: { ...process.env, TEST_TRANSACTION_PORT: '' }, timeout: 80_000 });
   t.after(() => compose(['down', '-v', '--timeout', '3']));
   compose(['up', '-d', '--wait', 'mariadb']);
   const address = compose(['port', 'mariadb', '3306']).trim();

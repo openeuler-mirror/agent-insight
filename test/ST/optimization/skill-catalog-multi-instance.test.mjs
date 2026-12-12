@@ -28,7 +28,7 @@ async function start(t, env) {
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   const process = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   process.stdout.on('data', data => { output = (output + data).slice(-5000); });
@@ -61,11 +61,11 @@ async function start(t, env) {
 }
 
 test('Skill assets, release verification and Trace diagnosis survive platform instance changes', { timeout: 160_000 }, async t => {
-  const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
+  const engine = process.env.TEST_TRANSACTIONAL ?? 'postgresql';
   assert.ok(['postgresql', 'opengauss'].includes(engine));
-  if (engine === 'opengauss') assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
+  if (engine === 'opengauss') assert.ok(process.env.TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
   const project = 'skills-st-' + randomUUID().slice(0, 12);
-  const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+  const composeEnv = { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' };
   function compose(...args) {
     return execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
       ...engine === 'postgresql' ? ['--profile', 'postgresql'] : [], ...args],
@@ -78,14 +78,14 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   const token = randomUUID();
   const env = {
     ...process.env,
-    OBS_DATABASE_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
-    OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    [engine === 'opengauss' ? 'OPENGAUSS_URL' : 'POSTGRESQL_URL']: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
+    CLICKHOUSE_URL: 'http://' + analytical, CLICKHOUSE_DATABASE: 'default', CLICKHOUSE_USER: '', CLICKHOUSE_PASSWORD: '',
+    PROJECT_ID: 'default', PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1', PLATFORM_LOG_DIRECTORY: '',
     OPTIMIZATION_WORKSPACE_MOCK: '0',
     EVALUATION_WORKBENCH_MOCK: '0',
     DIAGNOSIS_WORKSPACE_MOCK: '0',
     PLATFORM_AGENT_RUNTIME_MOCK: '0',
-    OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-skills-st-')),
+    PLATFORM_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-skills-st-')),
   };
   const providerRequests = [];
   let providerOrigin;
@@ -216,7 +216,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     providerOrigin = 'http://127.0.0.1:' + provider.address().port;
   }
   if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
-    const configPath = join(env.OBS_ARTIFACT_DIRECTORY, 'console-provider.json');
+    const configPath = join(env.PLATFORM_ARTIFACT_DIRECTORY, 'console-provider.json');
     await writeFile(configPath, JSON.stringify({ providers: { local: {
       package: '@opencode/ai/providers/openai-compatible',
       settings: { baseURL: providerOrigin + '/v1', apiKey: 'fixture-only' },
@@ -331,9 +331,9 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   const pending = JSON.parse(execFileSync('node', ['--import', 'tsx', '--input-type=module', '-e', `
     import postgresql from './packages/core/foundation/storage/adapters/transactional/postgresql/session.ts';
     import catalog from './packages/core/optimization/adapters/skill-catalog-records.ts';
-    const db = postgresql.createPostgresWireRunner(process.env.OBS_DATABASE_URL);
+    const db = postgresql.createPostgresWireRunner((process.env.POSTGRESQL_URL || process.env.OPENGAUSS_URL));
     try {
-      const second = postgresql.createPostgresWireRunner(process.env.OBS_DATABASE_URL);
+      const second = postgresql.createPostgresWireRunner((process.env.POSTGRESQL_URL || process.env.OPENGAUSS_URL));
       try {
         const context = { projectId: 'default', principalId: 'observation-api', requestId: 'skill-st-candidate' };
         const versions = await Promise.all([db, second].map(connection => catalog.createSkillCatalogRecords(connection, 'default')
@@ -659,7 +659,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   const [publishedProof] = (await optimize(b, candidatePath + '?version=2&sessionId=' + optSessionId)).records;
   assert.equal(publishedProof.status, 'published');
   assert.deepEqual(publishedProof.retest, { experimentId: null, sourceScore: 0, candidateScore: 100, passed: true });
-  const stored = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  const stored = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
   await stored.connect();
   try {
     const old = await stored.query('SELECT payload_json FROM optimization_candidates WHERE candidate_id = $1', [publishedProof.id]);

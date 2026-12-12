@@ -27,7 +27,7 @@ async function start(t, env) {
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   const process = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   process.stdout.on('data', data => { output = (output + data).slice(-5000); });
@@ -61,7 +61,7 @@ async function start(t, env) {
 test('native Diagnosis runs against indexed Trace evidence and owns persisted jobs across replicas', { timeout: 150_000 }, async t => {
   const project = 'default';
   const token = randomUUID() + randomUUID();
-  const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+  const composeEnv = { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' };
   const composeProject = 'agent-insight-debug-st-' + randomBytes(4).toString('hex');
   const compose = (...args) => execFileSync('docker', ['compose', '-p', composeProject, '-f', 'deploy/compose/observation-acceptance.yaml',
     '--profile', 'postgresql', ...args], { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
@@ -181,10 +181,10 @@ test('native Diagnosis runs against indexed Trace evidence and owns persisted jo
   const artifactDirectory = await mkdtemp(join(tmpdir(), 'agent-insight-native-debug-st-'));
   const selectEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.includes('_MOCK') && !key.startsWith('EVALUATION_OPENCODE_')));
   const env = { ...selectEnv,
-    OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
-    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: artifactDirectory,
+    POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    CLICKHOUSE_DATABASE: 'default', CLICKHOUSE_USER: '', CLICKHOUSE_PASSWORD: '',
+    PROJECT_ID: project, PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1', PLATFORM_LOG_DIRECTORY: '', PLATFORM_ARTIFACT_DIRECTORY: artifactDirectory,
     PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   };
   const runtimeBinary = process.env.EXPERIMENT_TEST_OPENCODE_BINARY;

@@ -5,7 +5,8 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 deployment=${1:-$PWD}
 mkdir -p -- "$deployment"
 deployment=$(cd -- "$deployment" && pwd)
-env_file="$deployment/.env"
+env_file=${AGENT_INSIGHT_ENV_FILE:-$deployment/.env}
+case "$env_file" in /*) ;; *) env_file="$deployment/$env_file";; esac
 if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
   printf 'Install Node.js 22.13 or later and npm for source deployment.\n' >&2
   exit 1
@@ -37,30 +38,35 @@ log_setting=$(read_env PLATFORM_LOG_DIRECTORY)
 data=$(path_at_deployment "${data_setting:-data}")
 logs=$(path_at_deployment "${log_setting:-logs}")
 sqlite=$(read_env SQLITE_PATH)
-artifacts=$(read_env OBS_ARTIFACT_DIRECTORY)
-api_logs=$(read_env OBS_LOG_DIRECTORY)
+artifacts=$(read_env PLATFORM_ARTIFACT_DIRECTORY)
 web_port=$(read_env WEB_PORT)
-api_port=$(read_env OBS_PORT)
-public_origin=$(read_env PLATFORM_LOCAL_ACCOUNT_ORIGIN)
+api_port=$(read_env API_PORT)
+public_origin=$(read_env PLATFORM_PUBLIC_URL)
 clickhouse=$(read_env CLICKHOUSE_URL)
-legacy_clickhouse=$(read_env OBS_CLICKHOUSE_URL)
 install_artifacts=$(read_env PLATFORM_INSTALL_ARTIFACT_DIRECTORY)
 web_port=${web_port:-4311}
 api_port=${api_port:-4310}
 artifacts=$(path_at_deployment "${artifacts:-$data/artifacts}")
-logs=$(path_at_deployment "${api_logs:-$logs}")
-web_host=$(read_env WEB_BIND_HOST)
-web_host=${web_host:-127.0.0.1}
+web_host=$(read_env WEB_HOST)
+web_host=${web_host:-0.0.0.0}
 mkdir -p -- "$data" "$artifacts" "$logs"
 
 export SQLITE_PATH=$(path_at_deployment "${sqlite:-$data/platform.sqlite3}")
-export CLICKHOUSE_URL=${clickhouse:-${legacy_clickhouse:-http://127.0.0.1:8123}}
-export OBS_ARTIFACT_DIRECTORY="$artifacts"
-export OBS_LOG_DIRECTORY="$logs"
-export OBS_PORT="$api_port"
-export AGENT_INSIGHT_API_URL="http://127.0.0.1:$api_port"
+export CLICKHOUSE_URL=${clickhouse:-http://127.0.0.1:8123}
+export PLATFORM_ARTIFACT_DIRECTORY="$artifacts"
+export PLATFORM_LOG_DIRECTORY="$logs"
+export API_PORT="$api_port"
+api_host=$(read_env API_HOST)
+export API_HOST=${api_host:-127.0.0.1}
+case "$api_host" in
+  ''|0.0.0.0) api_host=127.0.0.1 ;;
+  ::) api_host='[::1]' ;;
+  *:*) api_host="[$api_host]" ;;
+esac
+export AGENT_INSIGHT_API_URL="http://$api_host:$api_port"
 export AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN=$(read_env AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN)
-export PLATFORM_LOCAL_ACCOUNT_ORIGIN=${public_origin:-http://127.0.0.1:$web_port}
+export WEB_PORT="$web_port"
+export PLATFORM_PUBLIC_URL="$public_origin"
 
 api_pid=''
 web_pid=''
@@ -135,5 +141,9 @@ JS
   exec node node_modules/next/dist/bin/next start --hostname "$web_host" --port "$web_port"
 ) >>"$logs/web.log" 2>&1 &
 web_pid=$!
-printf 'Platform URL %s (Web is starting). Logs are in %s.\n' "$PLATFORM_LOCAL_ACCOUNT_ORIGIN" "$logs"
+if [[ -n "$public_origin" ]]; then
+  printf 'Platform URL %s. Logs are in %s.\n' "$public_origin" "$logs"
+else
+  printf 'Web listening on %s port %s. Open http://<server-IP>:%s. Logs are in %s.\n' "$web_host" "$web_port" "$web_port" "$logs"
+fi
 wait "$web_pid"

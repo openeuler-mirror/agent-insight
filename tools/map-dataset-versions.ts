@@ -11,7 +11,7 @@ async function main() {
   const rows = JSON.parse(await readFile(file, 'utf8'));
   if (!Array.isArray(rows) || !rows.length) throw new Error('Expected a non-empty list of dataset version mappings.');
   const projectId = required('PROJECT_ID');
-  const storage = createPlatformStorage({ ...databaseConfig(), artifactDirectory: required('OBS_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
+  const storage = createPlatformStorage({ ...databaseConfig(), artifactDirectory: required('PLATFORM_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
   try {
     const store = createDatasetTransactions(storage.transactional.runner, projectId);
     const aliases = createDatasetVersionAliases(storage.transactional.runner);

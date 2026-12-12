@@ -23,7 +23,7 @@ async function start(t, env) {
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   const child = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   child.stdout.on('data', bytes => { output = (output + bytes).slice(-6000); });
@@ -51,7 +51,7 @@ async function start(t, env) {
 
 test('native workbench repairs a blocked Skill with a configured model and retests the immutable candidate', { timeout: 150_000 }, async t => {
   const db = 'workbench-repair-' + randomUUID().slice(0, 12);
-  const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+  const composeEnv = { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' };
   const compose = (...args) => execFileSync('docker', ['compose', '-p', db, '-f',
     'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args],
   { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
@@ -122,12 +122,12 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   const project = 'default';
   const token = randomBytes(32).toString('base64url');
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !name.includes('_MOCK') && !/^(?:OBS_|PLATFORM_|EVALUATION_|DIAGNOSIS_|OPTIMIZATION_|BENCHMARK_|DEVICE_)/.test(name)));
+    !name.includes('_MOCK') && !/^(?:API_|WORKER_|STORAGE_|LOG_|PLATFORM_|EVALUATION_|DIAGNOSIS_|OPTIMIZATION_|BENCHMARK_|DEVICE_)/.test(name)));
   Object.assign(env, {
-    OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
-    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_LOG_LEVEL: 'info', PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1',
-    OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'native-workbench-st-')),
+    POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    CLICKHOUSE_DATABASE: 'default', LOG_LEVEL: 'info', PROJECT_ID: project, PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1',
+    PLATFORM_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'native-workbench-st-')),
     PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   });
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });

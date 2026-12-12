@@ -22,7 +22,7 @@ async function launch(env, cleanups) {
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const child = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   child.stderr.on('data', data => { output = (output + data).slice(-5000); });
@@ -54,7 +54,7 @@ test('native organization and OIDC authenticate through real TLS providers with 
   const stack = 'external-identity-st-' + randomUUID().slice(0, 12);
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
     '--profile', 'postgresql', ...args], {
-    cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' },
+    cwd: root, env: { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' },
     encoding: 'utf8', timeout: 70_000,
   });
   t.after(async () => {
@@ -177,12 +177,12 @@ test('native organization and OIDC authenticate through real TLS providers with 
   cleanups.push(() => { provider.closeAllConnections(); return new Promise(resolve => provider.close(resolve)); });
   issuer = 'https://127.0.0.1:' + provider.address().port;
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !/^(OBS_|OBSERVATION_|EVALUATION_|DIAGNOSIS_|PLATFORM_|OPTIMIZATION_)/.test(name)));
+    !/^(API_|WORKER_|STORAGE_|LOG_|OBSERVATION_|EVALUATION_|DIAGNOSIS_|PLATFORM_|OPTIMIZATION_)/.test(name)));
   Object.assign(env, {
-    OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
-    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, OBS_TOKEN: randomUUID(), OBS_HOST: '127.0.0.1',
-    OBS_ARTIFACT_DIRECTORY: dir, NODE_EXTRA_CA_CERTS: caPath, PLATFORM_EXTERNAL_LOGIN_ORIGIN: platform,
+    POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, PLATFORM_BOOTSTRAP_TOKEN: randomUUID(), API_HOST: '127.0.0.1',
+    PLATFORM_ARTIFACT_DIRECTORY: dir, NODE_EXTRA_CA_CERTS: caPath, PLATFORM_EXTERNAL_LOGIN_ORIGIN: platform,
   });
   execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
   function request(host, path, cookie, method) {
@@ -249,7 +249,7 @@ test('native organization and OIDC authenticate through real TLS providers with 
   await t.test('interactive Skill generator replies reach the scoped native OpenCode session', async () => {
     const interactive = { ...oidc, PLATFORM_INTERACTIVE_OPENCODE_ORIGIN: issuer, PLATFORM_INTERACTIVE_OPENCODE_PASSWORD: interactivePassword };
     const [start, answer] = await Promise.all([launch(interactive, cleanups), launch(interactive, cleanups)]);
-    const auth = 'Bearer ' + env.OBS_TOKEN;
+    const auth = 'Bearer ' + env.PLATFORM_BOOTSTRAP_TOKEN;
     const post = (host, path, body, key) => fetch(host + path, { method: 'POST', redirect: 'manual',
       headers: { Authorization: auth, 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body),
       signal: AbortSignal.timeout(10_000),

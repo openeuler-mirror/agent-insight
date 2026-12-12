@@ -80,8 +80,8 @@ def database_settings(transactional, analytical):
         if tx.scheme not in keys or not tx.hostname or not tx.path.strip('/') or tx.fragment:
             raise ValueError('Provide a PostgreSQL, openGauss, MariaDB or SQLite target URL with its database name')
         settings[keys[tx.scheme]] = transactional if tx.scheme != 'opengauss' else tx._replace(scheme='postgresql').geturl()
-    for key in ('POSTGRESQL_URL', 'OPENGAUSS_URL', 'MARIADB_URL', 'OBS_DATABASE_URL', 'OBS_TRANSACTIONAL_ADAPTER',
-                'OBS_ANALYTICAL_ADAPTER', 'OBS_ARTIFACT_ADAPTER', 'OBS_CACHE_ADAPTER', 'OBS_CLICKHOUSE_USER', 'OBS_CLICKHOUSE_PASSWORD'):
+    for key in ('POSTGRESQL_URL', 'OPENGAUSS_URL', 'MARIADB_URL', 'STORAGE_TRANSACTIONAL_ADAPTER',
+                'STORAGE_ANALYTICAL_ADAPTER', 'STORAGE_ARTIFACT_ADAPTER', 'STORAGE_CACHE_ADAPTER'):
         settings.setdefault(key, '')
     return settings
 
@@ -116,7 +116,7 @@ def connection(args, settings):
         if dest.parent != data:
             mounts.append((dest.parent.resolve(strict=True), '/witty-sqlite', 'rw'))
         settings['SQLITE_PATH'] = ('/data/' if dest.parent == data else '/witty-sqlite/') + dest.name
-    settings.update(WITTY_DIRECT='1', OBS_ARTIFACT_DIRECTORY='/data/artifacts',
+    settings.update(WITTY_DIRECT='1', PLATFORM_ARTIFACT_DIRECTORY='/data/artifacts',
                     WITTY_DEPLOYMENT=json.dumps(dict(mode='direct', dataMount=str(data),
                         sharedMounts=[mount for _,mount,access in mounts if access == 'rw'])))
     env = os.environ.copy()

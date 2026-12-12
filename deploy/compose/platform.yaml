@@ -3,17 +3,18 @@ x-platform-api: &platform-api
   env_file:
     - ${AGENT_INSIGHT_ENV_FILE:-../../.env}
   environment:
-    OBS_HOST: 127.0.0.1
-    OBS_PORT: 4310
-    OBS_ARTIFACT_DIRECTORY: /data/artifacts
+    API_HOST: 127.0.0.1
+    API_PORT: 4310
+    PLATFORM_ARTIFACT_DIRECTORY: /data/artifacts
     PLATFORM_INSTALL_ARTIFACT_DIRECTORY: /app/client-installers
-    OBS_LOG_DIRECTORY: ""
+    PLATFORM_LOG_DIRECTORY: ""
     SQLITE_PATH: ${SQLITE_PATH:-/data/platform.sqlite3}
-    CLICKHOUSE_URL: ${CLICKHOUSE_URL:-${OBS_CLICKHOUSE_URL:-http://clickhouse:8123}}
-    CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-${OBS_CLICKHOUSE_DATABASE:-default}}
-    CLICKHOUSE_USER: ${CLICKHOUSE_USER:-${OBS_CLICKHOUSE_USER:-}}
-    CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-${OBS_CLICKHOUSE_PASSWORD:-}}
-    PLATFORM_LOCAL_ACCOUNT_ORIGIN: ${PLATFORM_LOCAL_ACCOUNT_ORIGIN:-http://127.0.0.1:${WEB_PORT:-4311}}
+    CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://clickhouse:8123}
+    CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-default}
+    CLICKHOUSE_USER: ${CLICKHOUSE_USER:-}
+    CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+    WEB_PORT: ${WEB_PORT:-4311}
+    PLATFORM_PUBLIC_URL: ${PLATFORM_PUBLIC_URL:-}
     EVALUATION_HARBOR_IMPORTS: ${EVALUATION_HARBOR_IMPORTS:-}
   volumes:
     - platform-data:/data
@@ -52,7 +53,7 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "${WEB_BIND_HOST:-127.0.0.1}:${WEB_PORT:-4311}:4311"
+      - "${WEB_HOST:-0.0.0.0}:${WEB_PORT:-4311}:4311"
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:4310/ready').then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
       interval: 2s

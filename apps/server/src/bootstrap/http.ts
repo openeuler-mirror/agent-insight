@@ -280,12 +280,12 @@ const optimizationInstructions = builtinSkills.optimization['skill-optimizer'].i
 if (process.env.PROJECT_ID && process.env.PROJECT_ID !== projectId) {
   throw new Error('Migrate the existing deployment data to the default project before starting this version.');
 }
-const token = required('OBS_TOKEN');
+const token = required('PLATFORM_BOOTSTRAP_TOKEN');
 if (!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId) || !/^[!-~]{24,512}$/.test(token)) {
   throw new Error('Invalid observation project or credentials');
 }
-const instanceId = process.env.OBS_INSTANCE_ID ?? randomUUID();
-const leaseMs = positiveInt('OBS_LEASE_MS', 20_000, 1_000, 300_000);
+const instanceId = process.env.API_INSTANCE_ID ?? randomUUID();
+const leaseMs = positiveInt('WORKER_LEASE_MS', 20_000, 1_000, 300_000);
 const logger = createLogger(loggingConfig());
 const capacity = createRuntimeCapacity(positiveInt('AGENT_RUNTIME_MAX_CONCURRENCY', defaultRuntimeConcurrency));
 const runtimeOptions = {
@@ -293,7 +293,7 @@ const runtimeOptions = {
   maximumTimeoutMs: ordinaryExecutionLimits.maxTimeoutSeconds * 1000,
 };
 const reporter = createErrorReporter(logger);
-const storage = createPlatformStorage({ ...config, artifactDirectory: required('OBS_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
+const storage = createPlatformStorage({ ...config, artifactDirectory: required('PLATFORM_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
 const { transactional: { runner }, analytical: { client: projector }, artifacts } = storage;
 const bootstrapAccess = createBootstrapAccess({ projectId, token, principalId: 'observation-api' });
 const accountEnabled = process.env.PLATFORM_ACCOUNT_MOCK === '1';
@@ -306,14 +306,14 @@ if ([accountEnabled, localAccountEnabled, Boolean(externalLoginMode)].filter(Boo
   throw new Error('Choose one account backend.');
 }
 const configuredAccountOrigin = accountEnabled ? required('PLATFORM_ACCOUNT_MOCK_ORIGIN')
-  : localAccountEnabled ? required('PLATFORM_LOCAL_ACCOUNT_ORIGIN') : undefined;
+  : localAccountEnabled ? process.env.PLATFORM_PUBLIC_URL : undefined;
 const accountOrigin = configuredAccountOrigin ? new URL(configuredAccountOrigin) : undefined;
 if (accountOrigin && ((accountOrigin.protocol !== 'https:' && !(localAccountEnabled && accountOrigin.protocol === 'http:')) ||
     accountOrigin.pathname !== '/' ||
     accountOrigin.username || accountOrigin.password || accountOrigin.search || accountOrigin.hash)) {
   throw new Error('Configure a valid account origin.');
 }
-const listenHost = process.env.OBS_HOST ?? '127.0.0.1';
+const listenHost = process.env.API_HOST ?? '127.0.0.1';
 const accountMock = accountEnabled ? createAccountSessionMock({
   projectId, administrator: required('PLATFORM_ACCOUNT_MOCK_ADMIN'), password: required('PLATFORM_ACCOUNT_MOCK_ADMIN_PASSWORD'),
 }) : undefined;
@@ -602,8 +602,8 @@ const installDistribution = process.env.PLATFORM_INSTALL_DOWNLOAD_MOCK === '1' ?
 const installDownloadController = createClientInstallDownloadController(
   installDistribution,
   authorize, projectId,
-  captureKeys && deviceInstallKeys && accountOrigin ? { keys: captureKeys, installKeys: deviceInstallKeys, origin: accountOrigin.origin,
-    installers: createPersonalInstallers(installDistribution, accountOrigin.origin),
+  captureKeys && deviceInstallKeys ? { keys: captureKeys, installKeys: deviceInstallKeys,
+    installers: origin => createPersonalInstallers(installDistribution, origin),
     installation: localAccount && process.env.PLATFORM_USERNAME_INSTALL_ENABLED === 'true'
       ? createInstallationAccountService(localAccount.integration, captureKeys) : undefined,
   } : undefined,
@@ -1332,7 +1332,7 @@ const debugWorkbenchController = createDebugWorkbenchController(
 );
 const observationIngestMock = process.env.OBSERVATION_INGEST_MOCK === '1';
 const observationCorsOrigins = (process.env.OBSERVATION_INGEST_CORS_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean);
-const maxObservationBodyBytes = positiveInt('OBS_MAX_BODY_BYTES', 32 * 1024 ** 2, 1024, 128 * 1024 ** 2);
+const maxObservationBodyBytes = positiveInt('OBSERVATION_MAX_BODY_BYTES', 32 * 1024 ** 2, 1024, 128 * 1024 ** 2);
 const frameworkObservations = observationIngestMock ? createObservationFrameworkMock({ observation: service })
   : createStoredObservationFramework(createFrameworkIntakeRecords(runner), service, undefined, externalScores.readScore);
 const telemetryIngestion = createTelemetryIngestion(service,
@@ -1475,7 +1475,7 @@ const server = createServer((req, res) => {
     else res.destroy();
   });
 });
-const workFallbackMs = positiveInt('OBS_WORK_FALLBACK_MS', 10_000, 100, 60_000);
+const workFallbackMs = positiveInt('WORKER_FALLBACK_MS', 10_000, 100, 60_000);
 const ordinaryDeviceCapability = { type: deviceEvaluationKind, version: '1' };
 const deviceHandlers: DeviceSocketHandler[] = [ordinaryDeviceCapability,
   ...[nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion, conversationDeviceEvaluationVersion].map(version => ({ type: deviceEvaluationKind, version })),
@@ -1550,7 +1550,7 @@ const deviceSocket = createDeviceExecutionSocket(server, {
     deviceLifecycle.reportCommandCapabilities(context, clientId, capabilities),
   onError: (error, requestId) => { reporter.capture(error, { requestId, module: 'device-commands', instanceId }); },
 });
-const port = positiveInt('OBS_PORT', 4310, 1, 65535);
+const port = positiveInt('API_PORT', 4310, 1, 65535);
 server.listen(port, listenHost);
 
 let running = true;

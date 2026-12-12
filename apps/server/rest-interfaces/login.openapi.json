@@ -44,7 +44,7 @@
         "operationId": "authenticateLocalAccount",
         "x-implementation-status": "implemented",
         "summary": "验证本地账号密码并建立会话",
-        "description": "通过 PLATFORM_LOCAL_ACCOUNT=1 启用独立账号登录。PLATFORM_LOCAL_ACCOUNT_ORIGIN 支持 HTTP 和 HTTPS，认证服务校验请求来自配置的应用源。对登录失败做限流并使用统一凭据错误。响应体只返回登录状态。",
+        "description": "通过 PLATFORM_LOCAL_ACCOUNT=1 启用独立账号登录。PLATFORM_PUBLIC_URL 留空时按 HTTP 直连 IP 或 localhost 与端口校验来源。显式配置后严格匹配指定的 HTTP 或 HTTPS 源。对登录失败做限流并使用统一凭据错误。响应体只返回登录状态。",
         "requestBody": {
           "required": true,
           "content": {

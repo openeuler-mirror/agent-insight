@@ -25,7 +25,7 @@ async function launch(env, cleanups) {
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const child = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) {
@@ -57,11 +57,11 @@ async function launch(env, cleanups) {
   throw new Error('The platform did not become healthy\n' + output);
 }
 
-test('local accounts and evaluation configuration persist across platform instances', { timeout: 120_000 }, async t => {
+test('local accounts and evaluation configuration persist across platform instances', { timeout: 240_000 }, async t => {
   const stack = 'local-accounts-st-' + randomUUID().slice(0, 12);
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f',
     'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args], {
-    cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' }, encoding: 'utf-8', timeout: 70_000,
+    cwd: root, env: { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' }, encoding: 'utf-8', timeout: 70_000,
   });
   const cleanups = [];
   t.after(async () => {
@@ -136,12 +136,12 @@ test('local accounts and evaluation configuration persist across platform instan
   cleanups.push(() => { modelServer.closeAllConnections(); return new Promise(resolve => modelServer.close(resolve)); });
   const modelOrigin = 'http://127.0.0.1:' + modelServer.address().port;
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !/^(OBS_|OBSERVATION_|EVALUATION_|DIAGNOSIS_|PLATFORM_|OPTIMIZATION_)/.test(name)));
+    !/^(API_|WORKER_|STORAGE_|LOG_|OBSERVATION_|EVALUATION_|DIAGNOSIS_|PLATFORM_|OPTIMIZATION_)/.test(name)));
   Object.assign(env, {
-    OBS_DATABASE_URL: url,
-    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, OBS_TOKEN: operatorToken, OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '1000',
-    OBS_ARTIFACT_DIRECTORY: artifactDirectory, PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ORIGIN: testOrigin,
+    POSTGRESQL_URL: url,
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, PLATFORM_BOOTSTRAP_TOKEN: operatorToken, API_HOST: '127.0.0.1', WORKER_LEASE_MS: '1000',
+    PLATFORM_ARTIFACT_DIRECTORY: artifactDirectory, PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_PUBLIC_URL: testOrigin,
     PLATFORM_LOCAL_ACCOUNT_ADMIN: settings.administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: settings.password,
     PLATFORM_INSTALL_DOWNLOAD_MOCK: '1',
   });
@@ -183,14 +183,25 @@ test('local accounts and evaluation configuration persist across platform instan
   assert.equal((await request(1, identity('other-project'), { cookie: admin })).status, 403);
   assert.equal((await request(1, identity(projectId), { bearer: operatorToken })).body.principalId, 'observation-api');
   const httpOrigin = 'http://192.0.2.40:4311';
-  const httpEnvironment = { ...env, PLATFORM_LOCAL_ACCOUNT_ORIGIN: httpOrigin };
+  const httpEnvironment = { ...env, PLATFORM_PUBLIC_URL: httpOrigin };
   for (const invalidOrigin of ['ftp://example.test', 'http://example.test/path', 'http://user@example.test']) {
-    await assert.rejects(() => launch({ ...httpEnvironment, PLATFORM_LOCAL_ACCOUNT_ORIGIN: invalidOrigin }, cleanups),
+    await assert.rejects(() => launch({ ...httpEnvironment, PLATFORM_PUBLIC_URL: invalidOrigin }, cleanups),
       /Configure a valid account origin/);
   }
 
   const httpCleanups = [];
   try {
+    const direct = await launch({ ...env, PLATFORM_PUBLIC_URL: '', WEB_PORT: '4311' }, httpCleanups);
+    const directLogin = (origin, headers = {}) => fetch(direct + '/v1/auth/apikey', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ username: 'owner', password: settings.password }),
+    });
+    const forwarded = { 'X-Forwarded-Host': '192.0.2.40:4311' };
+    assert.equal((await directLogin(direct)).status, 200);
+    assert.equal((await directLogin(httpOrigin, forwarded)).status, 200);
+    assert.equal((await directLogin('http://192.0.2.40:3000', forwarded)).status, 403);
+    assert.equal((await directLogin(httpOrigin, { ...forwarded, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+    assert.equal((await directLogin('http://evil.example', { 'X-Forwarded-Host': 'evil.example' })).status, 403);
     const host = await launch(httpEnvironment, httpCleanups);
     const mode = await fetch(host + '/v1/auth/login-mode');
     assert.deepEqual(await mode.json(), { mode: 'standalone' });
@@ -296,12 +307,13 @@ test('local accounts and evaluation configuration persist across platform instan
   await t.test('configuration reparse resumes a lost worker and reports malformed model answers', async () => {
     const path = '/v1/projects/' + projectId + '/evaluation';
     const post = (index, route, key, body) => request(index, path + route, { method: 'POST', cookie: admin, key, body });
-    async function untilFinished(id) {
-      for (let n = 0; n < 170; n++) {
+    async function untilFinished(id, timeoutMs = 17_000, intervalMs = 100) {
+      const deadline = Date.now() + timeoutMs;
+      do {
         const progress = await request(1, path + '/configs/' + id + '/status', { cookie: admin });
         if (progress.body.parseStatus !== 'parsing') return progress.body;
-        await delay(100);
-      }
+        await delay(intervalMs);
+      } while (Date.now() < deadline);
       throw new Error('Configuration parsing did not reach its terminal status.');
     }
     const skillPath = '/v1/projects/' + projectId + '/optimization/skills';
@@ -353,9 +365,10 @@ test('local accounts and evaluation configuration persist across platform instan
       datasetType: 'routing', query: 'reparse-timeout-query', skill: 'orders',
     });
     assert.equal((await post(1, '/config/reparse', 'reparse-timeout', { id: slow.body.id })).status, 202);
-    const timedOut = await untilFinished(slow.body.id);
+    // Model generation has a 120 s deadline independent of the connection probe timeout.
+    const timedOut = await untilFinished(slow.body.id, 145_000, 1000);
     assert.equal(timedOut.parseStatus, 'failed');
-    assert.equal(timedOut.error.code, 'MODEL_COMPLETION_FAILED');
+    assert.equal(timedOut.error.code, 'MODEL_COMPLETION_TIMEOUT');
     assert.ok(timedOut.error.error_id && timedOut.error.request_id);
   });
   await t.test('task model forwarding uses the pinned native provider and archives actual model calls', async () => {

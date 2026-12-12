@@ -70,7 +70,7 @@ ENV EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
 ENV EVALUATION_HARBOR_CLI=/opt/harbor/bin/harbor
 ENV EVALUATION_SKILL_RUNNER_REQUIRED=1
 ENV PLATFORM_INSTALL_ARTIFACT_DIRECTORY=/app/client-installers
-ENV OBS_ARTIFACT_DIRECTORY=/data/artifacts
+ENV PLATFORM_ARTIFACT_DIRECTORY=/data/artifacts
 ENV SQLITE_PATH=/data/platform.sqlite3
 USER node
 RUN node_modules/.bin/opencode --version

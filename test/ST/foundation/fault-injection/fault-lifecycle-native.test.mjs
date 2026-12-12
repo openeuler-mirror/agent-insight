@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../../../../apps/client/src/communication/evaluation-websocket.ts';
 
 const root = new URL('../../../../', import.meta.url);
-const sqlite = process.env.OBS_TEST_TRANSACTIONAL === 'sqlite';
+const sqlite = process.env.TEST_TRANSACTIONAL === 'sqlite';
 
 async function launch(env, cleanups) {
   const socket = createServer();
@@ -22,7 +22,7 @@ async function launch(env, cleanups) {
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const child = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) {
@@ -58,7 +58,7 @@ test('registered reliability workers receive, acknowledge, report and rerun over
   const stack = 'fault-native-st-' + randomUUID().slice(0, 12);
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f',
     'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args], {
-    cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' }, encoding: 'utf-8', timeout: 70_000,
+    cwd: root, env: { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' }, encoding: 'utf-8', timeout: 70_000,
   });
   const directory = await mkdtemp(join(tmpdir(), 'agent-insight-fault-native-'));
   const cleanups = [() => rm(directory, { recursive: true, force: true })];
@@ -87,12 +87,12 @@ test('registered reliability workers receive, acknowledge, report and rerun over
   ]);
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(PATH|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|SYSTEMROOT)$/.test(name))),
-    PROJECT_ID: projectId, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    PROJECT_ID: projectId, PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1', PLATFORM_LOG_DIRECTORY: '',
     ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') } :
       { POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres' }),
-    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    OBS_ARTIFACT_DIRECTORY: directory, PLATFORM_FAULT_LEASE_MS: '3000', OBS_WORK_FALLBACK_MS: '500',
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    CLICKHOUSE_DATABASE: 'default', CLICKHOUSE_USER: '', CLICKHOUSE_PASSWORD: '',
+    PLATFORM_ARTIFACT_DIRECTORY: directory, PLATFORM_FAULT_LEASE_MS: '3000', WORKER_FALLBACK_MS: '500',
     PLATFORM_FAULT_DISTRIBUTION_DIRECTORY: distribution,
   };
   execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });

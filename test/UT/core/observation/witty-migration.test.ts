@@ -34,7 +34,7 @@ test('direct import discovers the project administrator and keeps system dataset
   function worker(...records: object[]) {
     return spawnSync(process.execPath, ['--import','tsx','tools/data-migration/import-records.ts'], {
       env: { PATH: process.env.PATH, WITTY_DIRECT: '1', WITTY_EXPECT_TARGET: 'test', SQLITE_PATH: path,
-        CLICKHOUSE_URL: 'http://127.0.0.1:1', OBS_ARTIFACT_DIRECTORY: join(directory,'artifacts') },
+        CLICKHOUSE_URL: 'http://127.0.0.1:1', PLATFORM_ARTIFACT_DIRECTORY: join(directory,'artifacts') },
       input: [...records, { kind: 'end' }].map(r => JSON.stringify(r)).join('\n') + '\n', encoding: 'utf8',
     });
   }
@@ -478,7 +478,9 @@ with tempfile.TemporaryDirectory() as tmp:
     command, env, _ = m.connection(args, m.database_settings(pg, ch))
     assert env['POSTGRESQL_URL'] == pg and env['CLICKHOUSE_URL'] == 'https://ch.example:8443'
     assert env['CLICKHOUSE_DATABASE'] == 'analytics' and env['CLICKHOUSE_PASSWORD'] == 'test#secret'
-    assert env['OPENGAUSS_URL'] == env['MARIADB_URL'] == env['OBS_DATABASE_URL'] == ''
+    assert env['OPENGAUSS_URL'] == env['MARIADB_URL'] == ''
+    assert env['PLATFORM_ARTIFACT_DIRECTORY'] == '/data/artifacts'
+    assert all(env['STORAGE_' + kind + '_ADAPTER'] == '' for kind in ('TRANSACTIONAL', 'ANALYTICAL', 'ARTIFACT', 'CACHE'))
     assert '--volumes-from' not in command and 'PLATFORM_LOCAL_ACCOUNT_PASSWORD' not in command
     assert not any('secret' in arg for arg in command) and command[:2] == ['docker','run']
     # Exercise the actual CLI without contacting a database. Both forms must produce identical driver settings.

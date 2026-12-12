@@ -8,7 +8,7 @@ import type {
 import { deviceManagementError } from '../../../../packages/core/foundation/device-management/device-management-input';
 import type { AccountCaptureKeys, AccountScopedKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
 import type { InstallationAccountService } from '../../../../packages/core/project-auth/interfaces/installation-account-service';
-import { bearerOf, json, type ProjectRequest } from '../http/project-request';
+import { bearerOf, directPlatformOrigin, json, type ProjectRequest } from '../http/project-request';
 
 function singleDownloadParameter(params: URLSearchParams, key: string) {
   const values = params.getAll(key);
@@ -42,37 +42,39 @@ export function createClientInstallDownloadController(
   personal?: {
     keys: AccountCaptureKeys;
     installKeys: AccountScopedKeys;
-    origin: string;
-    installers: PersonalInstallService;
+    installers: (origin: string) => PersonalInstallService;
     installation?: InstallationAccountService;
-  }, publicInstallOrigin?: string,
+  }, configuredOrigin?: string,
 ) {
   const pattern = /^\/v1\/platform\/(installers|install-assets)\/([^/]+)$/;
-  async function integrationInstaller(username: string, variant: string, parameters: URLSearchParams, requestId: string) {
-    if (!personal?.installation) {
+  async function integrationInstaller(origin: string | undefined, username: string, variant: string, parameters: URLSearchParams, requestId: string) {
+    if (!personal?.installation || !origin) {
       throw deviceManagementError('INSTALL_ACCOUNT_UNAVAILABLE', 'unavailable', 'Username installation is disabled or standalone account mode is unavailable.');
     }
     const selection = parseInstallerSelection(
       variant, singleDownloadParameter(parameters, 'platform'), singleDownloadParameter(parameters, 'frameworks'),
     );
     const account = await personal.installation.authorize(username);
-    return personal.installers.installer(
+    return personal.installers(origin).installer(
       { projectId, principalId: account.principalId, requestId }, selection, account.captureKey,
     );
   }
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
-    if (req.method === 'GET' && url.pathname === '/install') {
+    const bootstrap = req.method === 'GET' && url.pathname === '/install';
+    const match = pattern.exec(url.pathname);
+    if (!bootstrap && !match) return false;
+    const origin = configuredOrigin ?? (personal ? directPlatformOrigin(req) : undefined);
+    if (bootstrap) {
       if (url.search) throw deviceManagementError('INSTALL_DOWNLOAD_INVALID_QUERY', 'invalid-input', 'The installation entry point does not accept query parameters.');
-      if (!publicInstallOrigin) {
+      if (!origin) {
         throw deviceManagementError('INSTALL_BOOTSTRAP_UNAVAILABLE', 'unavailable', 'Configure the public platform origin before publishing client installers.');
       }
       const artifact = await service.getInstaller({ projectId, principalId: 'client-install', requestId }, {
         variant: 'ras-client', platform: 'linux', frameworks: [],
       });
-      download(res, bindBootstrapOrigin(artifact, publicInstallOrigin, true));
+      download(res, bindBootstrapOrigin(artifact, origin, true));
       return true;
     }
-    const match = pattern.exec(url.pathname);
     if (!match || (req.method !== 'GET' && !(req.method === 'POST' && match[1] === 'installers'))) return false;
     const key = installerIdentifier(match[2]);
     const credential = bearerOf(req);
@@ -81,7 +83,7 @@ export function createClientInstallDownloadController(
       if (key !== 'standard' && key !== 'auto') {
         throw deviceManagementError('INSTALL_ACCOUNT_VARIANT_UNSUPPORTED', 'invalid-input', 'Username installation supports the standard and auto installers.');
       }
-      download(res, await integrationInstaller(username, key, url.searchParams, requestId));
+      download(res, await integrationInstaller(origin, username, key, url.searchParams, requestId));
       return true;
     }
     const capture = req.method === 'GET' && personal ? await personal.keys.verify(credential) : undefined;
@@ -99,25 +101,24 @@ export function createClientInstallDownloadController(
     }
     const selection = parseInstallerSelection(key, get('platform'), get('frameworks'));
     if (req.method === 'POST') {
-      if (personal && req.headers.origin !== personal.origin) {
+      if (personal && (req.headers.origin !== origin || req.headers['sec-fetch-site'] === 'cross-site')) {
         throw deviceManagementError('INSTALL_REQUEST_ORIGIN_FORBIDDEN', 'forbidden', 'Use the client installation page to prepare the command.');
       }
       const apiKey = selection.variant !== 'ras-client' ? await personal?.keys.issue(context.principalId) : undefined;
-      if (!personal || !apiKey) throw deviceManagementError('INSTALL_ACCOUNT_REQUIRED', 'forbidden', 'Sign in with an account that supports personal collection.');
+      if (!personal || !apiKey || !origin) throw deviceManagementError('INSTALL_ACCOUNT_REQUIRED', 'forbidden', 'Sign in with an account that supports personal collection.');
       const [account, availability, deviceInstallKey] = await Promise.all([
-        personal.keys.verify(apiKey), personal.installers.available(context), personal.installKeys.issue(context.principalId),
+        personal.keys.verify(apiKey), personal.installers(origin).available(context), personal.installKeys.issue(context.principalId),
       ]);
       json(res, 200, { apiKey, deviceInstallKey, username: account?.username, ...availability });
       return true;
     }
-    if (identity && personal) {
+    if (identity && personal && origin) {
       const captureKey = capture ? credential : await personal.keys.issue(context.principalId);
       if (!captureKey) throw deviceManagementError('INSTALL_ACCOUNT_REQUIRED', 'forbidden', 'Sign in with an account that supports personal collection.');
-      download(res, await personal.installers.installer(context, selection, captureKey));
+      download(res, await personal.installers(origin).installer(context, selection, captureKey));
       return true;
     }
     const artifact = await service.getInstaller(context, selection);
-    const origin = publicInstallOrigin ?? personal?.origin;
     download(res, selection.variant === 'ras-client' && origin ? bindBootstrapOrigin(artifact, origin, false) : artifact);
     return true;
   };

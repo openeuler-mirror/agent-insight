@@ -49,13 +49,13 @@ function ownerContext(name: string, principalId = name.length <= 120 ? 'account:
 async function main() {
   const direct = process.env.WITTY_DIRECT === '1';
   if (direct) {
-    for (const key of ['OBS_TRANSACTIONAL_ADAPTER','OBS_ANALYTICAL_ADAPTER','OBS_ARTIFACT_ADAPTER','OBS_CACHE_ADAPTER'])
+    for (const key of ['STORAGE_TRANSACTIONAL_ADAPTER','STORAGE_ANALYTICAL_ADAPTER','STORAGE_ARTIFACT_ADAPTER','STORAGE_CACHE_ADAPTER'])
       if (!process.env[key]) delete process.env[key];
   }
   if (direct && process.argv.includes('--prepare-direct')) {
     let current: ReturnType<typeof createPlatformStorage> | undefined;
     try {
-      current = createPlatformStorage({ ...databaseConfig(), artifactDirectory: required('OBS_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
+      current = createPlatformStorage({ ...databaseConfig(), artifactDirectory: required('PLATFORM_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
       await current.transactional.check();
       await current.analytical.check();
       return;
@@ -71,7 +71,7 @@ async function main() {
     catch { throw Error('Target check failed. Check the database endpoints, schema and read permissions.'); }
     if (process.argv.includes('--show-target')) {
       if (direct && process.argv.includes('--check-import')) {
-        const artifacts = required('OBS_ARTIFACT_DIRECTORY');
+        const artifacts = required('PLATFORM_ARTIFACT_DIRECTORY');
         try { await access(dirname(artifacts), constants.W_OK | constants.X_OK); }
         catch { throw Error('迁移容器无法写入平台数据目录，请检查 --target-data-dir 的属主和写权限。'); }
         output(target);
@@ -81,7 +81,7 @@ async function main() {
     if (target.confirmation !== process.env.WITTY_EXPECT_TARGET)
       throw Error('Migration target changed. Run --show-target and check both databases again.');
   }
-  const artifactDirectory = required('OBS_ARTIFACT_DIRECTORY');
+  const artifactDirectory = required('PLATFORM_ARTIFACT_DIRECTORY');
   const storage = createPlatformStorage({ ...databaseConfig(), artifactDirectory, adapters: storageAdapters() });
   const runner = storage.transactional.runner;
   const principals = new Map<string, string>();

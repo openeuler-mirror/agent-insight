@@ -5,7 +5,7 @@ import { ApplicationError, createErrorReporter } from '../../../../packages/core
 import { createLogger } from '../../../../packages/core/foundation/common/logging/runtime';
 import { positiveInt, required, loggingConfig } from './config';
 
-const instanceId = process.env.OBS_INSTANCE_ID ?? randomUUID();
+const instanceId = process.env.API_INSTANCE_ID ?? randomUUID();
 const reporter = createErrorReporter(createLogger(loggingConfig()));
 
 function reportStartup(error: unknown, code: string) {

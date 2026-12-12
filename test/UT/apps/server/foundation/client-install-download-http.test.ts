@@ -20,7 +20,7 @@ import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../
 
 const prefix = '/v1/platform';
 const token = 'local-download-test-credential';
-async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now) {
+async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now, autoOrigin = false) {
   const authorize: ProjectRequest = async (req, projectId, requestId) => {
     if (req.headers.authorization !== 'Bearer ' + token) {
       throw new ApplicationError({
@@ -30,7 +30,7 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
     assert.equal(projectId, 'mock-project');
     return { projectId, workspaceId: projectId, requestId, principalId: 'fixture' };
   };
-  const platformOrigin = 'https://platform.example';
+  const platformOrigin = autoOrigin ? undefined : 'https://platform.example';
   const fixtures = createClientInstallDownloadMock();
   const distribution = bootstrap ? {
     ...fixtures,
@@ -48,8 +48,7 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
   const controller = createClientInstallDownloadController(distribution, authorize, 'mock-project', personal ? {
     keys: captureKeys,
     installKeys,
-    origin: platformOrigin,
-    installers: createPersonalInstallers(distribution, platformOrigin),
+    installers: origin => createPersonalInstallers(distribution, origin),
   } : undefined, platformOrigin);
   const lifecycle = createDeviceLifecycleController(createDeviceLifecycleMock(now), authorize, 'mock-project',
     64 * 1024, undefined, undefined, captureKeys, installKeys);
@@ -88,6 +87,18 @@ test('the short bootstrap is public and embeds only its configured platform orig
   assert.match(script, /const origin = "https:\/\/platform\.example"/);
   assert.doesNotMatch(script, /untrusted.example|__AGENT_INSIGHT_INSTALL_ORIGIN__|local-download-test-credential/);
   assert.equal((await fetch(origin + '/install?origin=https://untrusted.example')).status, 400);
+
+  const direct = await setup(t, true, true, Date.now, true);
+  const port = process.env.WEB_PORT || '4311';
+  for (const host of ['127.0.0.1', '192.0.2.40', '[::1]', 'localhost']) {
+    const address = host + ':' + port;
+    const artifact = await fetch(direct.origin + '/install', { headers: { 'x-forwarded-host': address } });
+    assert.equal(artifact.status, 200);
+    assert.ok((await artifact.text()).includes(JSON.stringify(new URL('http://' + address).origin)));
+  }
+  for (const address of ['untrusted.example', '127.0.0.1:0', '127.0.0.1:70000', '127.0.0.1,localhost', '127.0.0.1/path']) {
+    assert.equal((await fetch(direct.origin + '/install', { headers: { 'x-forwarded-host': address } })).status, 403);
+  }
 });
 
 test('a signed-in user prepares a personal installer and the resulting Key is scoped to collector installation', async t => {

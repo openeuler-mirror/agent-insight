@@ -16,7 +16,7 @@ bash "$repo/scripts/prepare-deployment-env.sh" "$env_file" image
 export AGENT_INSIGHT_ENV_FILE="$env_file"
 compose=(docker compose --project-directory "$deployment" --env-file "$env_file" -f "$repo/deploy/compose/platform.yaml")
 deployment_settings=$("${compose[@]}" config --environment | awk '
-  /^(CLICKHOUSE_URL|OBS_CLICKHOUSE_URL)=.+/ { external=1 }
+  /^CLICKHOUSE_URL=.+/ { external=1 }
   /^CLICKHOUSE_USER=.+/ { user=1 }
   /^CLICKHOUSE_PASSWORD=.+/ { password=1 }
   /^EVALUATION_HARBOR_IMPORTS=.+/ { explicit_datasets=1 }

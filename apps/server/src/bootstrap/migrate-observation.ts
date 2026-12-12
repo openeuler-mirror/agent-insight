@@ -17,14 +17,14 @@ async function migrate() {
     const safeMessage = error instanceof Error && /^(Invalid [A-Z_]+|[A-Z_]+ is required|POSTGRESQL_URL and OPENGAUSS_URL conflict|Transaction database configuration conflict|External transaction database URL is required)$/.test(error.message)
       ? error.message : 'Storage migration configuration is invalid.';
     reporter.capture(new ApplicationError({ code: 'STORAGE_MIGRATION_CONFIG_INVALID', category: 'invalid-input', retryable: false, safeMessage }),
-      { requestId, module: 'storage-migration', instanceId: process.env.OBS_INSTANCE_ID });
+      { requestId, module: 'storage-migration', instanceId: process.env.API_INSTANCE_ID });
     process.exitCode = 1;
     return;
   }
   try {
     await migratePlatformStorage(configuration, storageAdapters());
     const storage = createPlatformStorage({
-      ...configuration, artifactDirectory: process.env.OBS_ARTIFACT_DIRECTORY ?? process.cwd(), adapters: storageAdapters(),
+      ...configuration, artifactDirectory: process.env.PLATFORM_ARTIFACT_DIRECTORY ?? process.cwd(), adapters: storageAdapters(),
     });
     try {
       const { transactional: { runner }, analytical: { client } } = storage;
@@ -37,7 +37,7 @@ async function migrate() {
   } catch (error) {
     reporter.capture(new ApplicationError({ code: 'STORAGE_MIGRATION_FAILED', category: 'internal', retryable: false,
       safeMessage: 'Storage migration failed. Check the storage migration log before retrying.' }, { cause: error }),
-      { requestId, module: 'storage-migration', instanceId: process.env.OBS_INSTANCE_ID });
+      { requestId, module: 'storage-migration', instanceId: process.env.API_INSTANCE_ID });
     process.exitCode = 1;
   }
 }

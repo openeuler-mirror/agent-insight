@@ -284,7 +284,7 @@ class OpenCodeMounted(OpenCodeV2):
             if name not in env:
                 if name not in os.environ:
                     raise ValueError(f"OpenCode 配置引用了未设置的环境变量 {name}")
-                if name in {"PATH", "HOME"} or name.startswith(("XDG_", "OPENCODE_", "INSIGHT_", "AGENT_INSIGHT_", "DEVICE_", "OBS_", "EVALUATION_", "PLATFORM_")):
+                if name in {"PATH", "HOME", "API_HOST", "API_PORT", "API_INSTANCE_ID"} or name.startswith(("XDG_", "OPENCODE_", "INSIGHT_", "AGENT_INSIGHT_", "DEVICE_", "STORAGE_", "WORKER_", "OBSERVATION_", "EVALUATION_", "PLATFORM_")):
                     raise ValueError(f"OpenCode 配置不能引用客户端运行变量 {name}")
                 env[name] = os.environ[name]
         prefix = (

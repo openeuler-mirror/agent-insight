@@ -149,7 +149,7 @@ async function reconnectingDeviceProxy(t, origin, otherReplica) {
 
 test('Benchmark executes on an enrolled device and scores its uploaded artifacts across platform instances', { timeout: 240_000 }, async t => {
   const db = 'benchmark-native-' + randomUUID().slice(0, 10);
-  const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+  const composeEnv = { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' };
   const compose = (...args) => execFileSync('docker', ['compose', '-p', db, '-f',
     'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args],
   { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
@@ -193,12 +193,12 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   const project = 'default';
   const projectToken = randomBytes(32).toString('base64url');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !key.includes('_MOCK') && !/^(?:OBS_|POSTGRESQL_|OPENGAUSS_|BENCHMARK_|EVALUATION_|DEVICE_|PLATFORM_)/.test(key)));
+    !key.includes('_MOCK') && !/^(?:API_|WORKER_|STORAGE_|LOG_|POSTGRESQL_|OPENGAUSS_|BENCHMARK_|EVALUATION_|DEVICE_|PLATFORM_)/.test(key)));
   Object.assign(env, {
     POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
-    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: project, OBS_TOKEN: projectToken,
-    OBS_HOST: '127.0.0.1', OBS_ARTIFACT_DIRECTORY: join(suite, 'shared-artifacts'), OBS_WORK_FALLBACK_MS: '500',
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    CLICKHOUSE_DATABASE: 'default', PROJECT_ID: project, PLATFORM_BOOTSTRAP_TOKEN: projectToken,
+    API_HOST: '127.0.0.1', PLATFORM_ARTIFACT_DIRECTORY: join(suite, 'shared-artifacts'), WORKER_FALLBACK_MS: '500',
     EVALUATION_BENCHMARK_MANIFEST: manifest, EVALUATION_BENCHMARK_SIGNING_KEY: randomBytes(32).toString('base64url'),
     EVALUATION_BENCHMARK_DEVICE_LEASE_MS: '2500',
     EVALUATION_BENCHMARK_EVALUATOR_URL: scorerUrl, BENCHMARK_EVALUATOR_ADMISSION_TOKEN: randomBytes(32).toString('base64url'),
@@ -209,8 +209,8 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
     ...env, BENCHMARK_EVALUATOR_PORT: String(scorerPort), BENCHMARK_EVALUATOR_KEY: 'artifact-match',
     BENCHMARK_EVALUATOR_BINARY: scoringBinary, BENCHMARK_EVALUATOR_STATE_DIRECTORY: join(suite, 'scorer-state'),
   });
-  const first = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, OBS_PORT: String(aPort) });
-  const second = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, OBS_PORT: String(bPort) });
+  const first = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, API_PORT: String(aPort) });
+  const second = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, API_PORT: String(bPort) });
   const health = url => fetch(url + '/health', { signal: AbortSignal.timeout(1000) }).then(res => res.ok).catch(() => false);
   await waitFor('All processes become healthy', async () => (await Promise.all([a,b,scorerUrl].map(health))).every(Boolean), [first, second, scorer], 80);
 
@@ -362,7 +362,7 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   const wrongProject = await api(b, reportPath.replace(projectPath, '/v1/projects/unrelated'), 403);
   assert.equal(wrongProject.code, 'PROJECT_FORBIDDEN');
   await second.stop();
-  const restarted = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, OBS_PORT: String(bPort) });
+  const restarted = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, API_PORT: String(bPort) });
   await waitFor('Restarted platform exposes its health endpoint', () => health(b), [restarted], 80);
   assert.deepEqual(await api(b, reportPath, 200), scored);
   const copied = await api(b, evaluation + '/experiments/' + job.id + '/copies', 202, {

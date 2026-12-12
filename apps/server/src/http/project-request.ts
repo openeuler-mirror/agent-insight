@@ -1,6 +1,26 @@
+import { isIP } from 'node:net';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { AccessService } from '../../../../packages/core/project-auth/interfaces/access-service';
+
+export function directPlatformOrigin(req: IncomingMessage): string {
+  // The Web rewrite replaces Host and sets X-Forwarded-Host from the original request.
+  const peer = req.socket.remoteAddress;
+  const local = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+  const forwarded = local ? req.headers['x-forwarded-host'] : undefined;
+  const host = forwarded ?? req.headers.host;
+  const match = typeof host === 'string' && /^(localhost|[\d.]+|\[[a-f0-9:]+\])(?::(\d{1,5}))?$/i.exec(host);
+  if (match) {
+    const address = match[1].toLowerCase();
+    const port = Number(match[2] ?? 80);
+    if ((address === 'localhost' || isIP(address.replace(/^\[|\]$/g, ''))) &&
+        port > 0 && port <= 65535 && (!forwarded || !process.env.WEB_PORT || port === Number(process.env.WEB_PORT))) {
+      return new URL('http://' + host).origin;
+    }
+  }
+  throw new ApplicationError({ code: 'PLATFORM_HOST_INVALID', category: 'forbidden',
+    safeMessage: 'Use the server IP and Web port or configure PLATFORM_PUBLIC_URL.', retryable: false });
+}
 
 export function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

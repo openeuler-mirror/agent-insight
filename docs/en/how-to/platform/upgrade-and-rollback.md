@@ -1,0 +1,55 @@
+# Upgrade and rollback
+
+[中文](../../../zh/how-to/platform/upgrade-and-rollback.md) · [Installation](deploy.md) · [Backup and restore](backup-and-restore.md) · [Configuration](../../reference/platform/configuration.md)
+
+This guide covers deployments of the frontend/backend refactor. Importing the old `master` SQLite database or moving between transactional engines requires a separate data migration.
+
+## Before upgrading
+
+1. Record the source revision or API and Web image tags and digests, deployment directory, environment file, databases and volumes. Preserve the Compose project name to avoid switching to empty volumes. Keep a runnable copy of the previous release.
+2. Pause tasks and ingestion. Drain writes and stop every old API instance accessing these databases. Close other processes using the SQLite file. Save a complete pre-upgrade copy following [Backup and restore](backup-and-restore.md).
+3. Review [configuration and privileges](../../reference/platform/configuration.md). Refresh custom client installer directories. For existing Harbor Job deployments, upgrade resident clients on execution devices first.
+
+## Existing environment files
+
+Both startup scripts upgrade the selected file in place before starting services. Nonempty new variables win. Blank new variables inherit old values. Existing passwords, tokens, encryption keys, bindings and explicit public addresses are preserved. For read-only locations, upgrade a writable copy and redeploy it.
+
+| Previous setting | Current setting |
+| --- | --- |
+| `WEB_BIND_HOST`, `PLATFORM_LOCAL_ACCOUNT_ORIGIN` | `WEB_HOST`, `PLATFORM_PUBLIC_URL` |
+| `OBS_HOST`, `OBS_PORT`, `OBS_INSTANCE_ID` | `API_HOST`, `API_PORT`, `API_INSTANCE_ID` |
+| `OBS_TOKEN`, `OBS_ARTIFACT_DIRECTORY`, `OBS_LOG_DIRECTORY` | `PLATFORM_BOOTSTRAP_TOKEN`, `PLATFORM_ARTIFACT_DIRECTORY`, `PLATFORM_LOG_DIRECTORY` |
+| `OBS_DATABASE_URL` | Use the configured adapter to select `POSTGRESQL_URL`, `OPENGAUSS_URL` or `MARIADB_URL`, default PostgreSQL |
+| `OBS_CLICKHOUSE_*`, `OBS_*_ADAPTER` | `CLICKHOUSE_*`, `STORAGE_*_ADAPTER` |
+| `OBS_LOG_LEVEL`, `OBS_LOG_MAX_*`, `OBS_LOG_RETENTION_DAYS` | `LOG_LEVEL`, `LOG_MAX_*`, `LOG_RETENTION_DAYS` |
+| `OBS_LEASE_MS`, `OBS_WORK_FALLBACK_MS`, `OBS_MAX_BODY_BYTES` | `WORKER_LEASE_MS`, `WORKER_FALLBACK_MS`, `OBSERVATION_MAX_BODY_BYTES` |
+
+The runtime reads only the new names. Update variables injected by deployment systems, custom Compose files and script references separately. To allow direct IP access on a previously loopback-only host, set `WEB_HOST=0.0.0.0`, clear any fixed `PLATFORM_PUBLIC_URL` and restrict network access.
+
+## Start the new version
+
+From the new release root, run the command for your deployment. The examples reuse `/opt/insight/.env`. If you selected a different file, set the original `AGENT_INSIGHT_ENV_FILE` before running the command.
+
+- Source reinstalls dependencies, builds and starts the services.
+
+```sh
+bash scripts/start-source.sh /opt/insight
+```
+
+- For images, pull or load matching API and Web images, then save both tags in the selected file. Preserve volumes. A plain `docker restart` neither reloads settings nor upgrades variables.
+
+```sh
+bash scripts/start-image.sh /opt/insight
+```
+
+Let one deployment run migrations before starting other replicas. The source script and Compose’s `migrate` service use the same entry point. When managing Compose directly, prepare the actual file with `bash scripts/prepare-deployment-env.sh .env image` and preserve the project, settings and service selection.
+
+Each API validates the SQLite migration history when opening the database. MariaDB preflights legacy identifier lengths and character sets. Resolve invalid data, missing dialect registrations or checksum mismatches before retrying with a matching release. Never edit migration history to bypass checks.
+
+Visibility summary migrations rebuild indexes and repair sub-Agent classification for indexed Jiuwen Traces using original Spans. When synchronization versions are absent or inconsistent, queries still check transactional receipts. Allow time for large databases.
+
+## Verify and roll back
+
+1. Check API readiness. For default source installs run `curl -fsS http://127.0.0.1:4310/ready` on the server. In Compose confirm successful migration exit and healthy API and Web services.
+2. Sign in with an existing account. Check historical Traces, experiments, downloads and a registered model connection. Resume traffic after clients reconnect.
+3. On failure keep writes paused and save logs. If the databases are confirmed unchanged, restore the original release and configuration. If migrations ran, DDL stopped midway or state is uncertain, stop the new release, [restore](backup-and-restore.md) matching data, artifacts and keys, then start the old release and repeat verification. Reconcile any writes made after the backup.

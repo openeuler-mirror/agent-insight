@@ -51,8 +51,8 @@ async function setup(t: TestContext, personal = true) {
   const captureKeys = createAccountCaptureKeys('username-install-signing-secret', 'mock-project', fixture.lookup);
   const installKeys = createAccountDeviceInstallKeys('username-install-signing-secret', 'mock-project', fixture.lookup);
   const controller = createClientInstallDownloadController(distribution, authorize, 'mock-project', personal ? {
-    keys: captureKeys, installKeys, origin: platformOrigin,
-    installers: createPersonalInstallers(distribution, platformOrigin),
+    keys: captureKeys, installKeys,
+    installers: origin => createPersonalInstallers(distribution, origin),
     installation: createInstallationAccountService({ resolveOrCreate: fixture.resolveOrCreate }, captureKeys),
   } : undefined, platformOrigin);
   const server = createServer((req, res) => {

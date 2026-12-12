@@ -61,7 +61,7 @@ def runtime(api, artifact_dir=None):
         command.extend(['-v', f'{directory}:/witty-artifacts:ro'])
     for entry in cfg['Env']:
         key, _, value = entry.partition('=')
-        if key.startswith(('OBS_', 'PLATFORM_', 'CLICKHOUSE_', 'SQLITE_', 'POSTGRESQL_', 'OPENGAUSS_', 'MARIADB_')):
+        if key.startswith(('STORAGE_', 'PLATFORM_', 'CLICKHOUSE_', 'SQLITE_', 'POSTGRESQL_', 'OPENGAUSS_', 'MARIADB_')):
             command.extend(['-e', key])
             environment[key] = value
     command.extend([info['Image'], 'node', '--import', 'tsx', 'tools/data-migration/import-records.ts'])

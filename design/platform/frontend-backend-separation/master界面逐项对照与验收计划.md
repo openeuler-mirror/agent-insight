@@ -224,7 +224,7 @@
 
 **集成结果**
 
-`npm test` 共 425 项通过，类型检查与 Web 构建通过。显式指定 `OBS_TEST_TRANSACTIONAL=postgresql` 后，`observation-multi-instance` 和 `observation-indexed-no-mock` 两套共 15 项通过。第一次未指定引擎，测试按默认 openGauss 路径在本机迁移阶段失败，未据此产出 openGauss 验收结论。
+`npm test` 共 425 项通过，类型检查与 Web 构建通过。显式指定 `TEST_TRANSACTIONAL=postgresql` 后，`observation-multi-instance` 和 `observation-indexed-no-mock` 两套共 15 项通过。第一次未指定引擎，测试按默认 openGauss 路径在本机迁移阶段失败，未据此产出 openGauss 验收结论。
 
 ### 2026-12-01 · 观测页面同步复验
 

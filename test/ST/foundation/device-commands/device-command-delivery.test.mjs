@@ -16,9 +16,9 @@ const { createDeviceCommands } = require('../../../../packages/core/foundation/d
 const { createPostgresWireRunner } = require('../../../../packages/core/foundation/storage/adapters/transactional/postgresql/session.ts');
 
 const repo = fileURLToPath(new URL('../../../../', import.meta.url));
-const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
+const engine = process.env.TEST_TRANSACTIONAL ?? 'postgresql';
 const project = 'device-command-st-' + randomUUID().slice(0, 12);
-const archive = process.env.OBS_TEST_OPENGAUSS_ARCHIVE;
+const archive = process.env.TEST_OPENGAUSS_ARCHIVE;
 const leaseMs = 1000;
 
 function compose(...args) {
@@ -28,8 +28,8 @@ function compose(...args) {
     cwd: repo, encoding: 'utf8', timeout: 100_000,
     env: {
       ...process.env,
-      OBS_TEST_TRANSACTION_PORT: '',
-      OBS_TEST_OPENGAUSS_ARCHIVE: archive ? resolve(archive) : '/dev/null',
+      TEST_TRANSACTION_PORT: '',
+      TEST_OPENGAUSS_ARCHIVE: archive ? resolve(archive) : '/dev/null',
     },
   });
 }
@@ -46,7 +46,7 @@ function deliveryClient(runner) {
 
 test('device command lifecycle across two services and real ' + engine, { timeout: 140_000 }, async t => {
   assert.ok(['postgresql', 'opengauss'].includes(engine));
-  if (engine === 'opengauss') assert.ok(archive, 'Set OBS_TEST_OPENGAUSS_ARCHIVE to the openGauss Lite fixture');
+  if (engine === 'opengauss') assert.ok(archive, 'Set TEST_OPENGAUSS_ARCHIVE to the openGauss Lite fixture');
 
   t.after(() => { compose('down', '--volumes', '--timeout', '3'); });
   compose('up', '--detach', '--wait', '--wait-timeout', '85', engine);

@@ -23,10 +23,10 @@ test('database configuration defaults to a persistent SQLite file and keeps exte
   assert.deepEqual(databaseConfig({ ...environment, MARIADB_URL: maria }).transactional,
     { adapter: 'mariadb', connectionString: maria });
   for (const conflict of [{ POSTGRESQL_URL: 'postgresql://db/platform' }, { OPENGAUSS_URL: 'postgresql://gauss/platform' },
-    { OBS_TRANSACTIONAL_ADAPTER: 'sqlite' }, { OBS_DATABASE_URL: 'postgresql://db/platform' }]) {
+    { STORAGE_TRANSACTIONAL_ADAPTER: 'sqlite' }, { STORAGE_TRANSACTIONAL_ADAPTER: 'postgresql' }]) {
     assert.throws(() => databaseConfig({ ...environment, MARIADB_URL: maria, ...conflict }), /conflict/i);
   }
-  assert.throws(() => databaseConfig({ ...environment, OBS_TRANSACTIONAL_ADAPTER: 'mariadb' }), /URL is required/);
+  assert.throws(() => databaseConfig({ ...environment, STORAGE_TRANSACTIONAL_ADAPTER: 'mariadb' }), /URL is required/);
   assert.throws(() => databaseConfig({ ...environment, POSTGRESQL_URL: 'postgresql://db/platform',
     OPENGAUSS_URL: 'postgresql://gauss/platform' }), /conflict/i);
 });
@@ -113,16 +113,31 @@ test('SQLite validates the migration history once per opened database', async t 
   assert.throws(() => createSqliteRunner(replacement, plan), incompatible);
 });
 
-test('the default SQLite plan creates the Coding Demo session table', async t => {
+test('the default SQLite plan preserves existing information and separates child Agent tags on upgrade', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-coding-demo-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = join(directory, 'platform.sqlite3');
   const plan = readSchemaPlan(resolve(process.cwd(), 'packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
-  assert.ok(plan.some(entry => entry.sql.includes('coding_demo_sessions')));
-  await migrateSqlite(file, plan);
+  const upgrade = plan.findIndex(entry => entry.version === '072-execution-tags.sql');
+  assert.ok(upgrade > 0);
+  await migrateSqlite(file, plan.slice(0, upgrade));
   const native = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const previous = new native.DatabaseSync(file);
+  try {
+    previous.exec(`INSERT INTO observation_trace_tags VALUES ('p','w','u','v','version','v1',NULL,'#123456');
+      INSERT INTO observation_trace_tag_targets (project_id,workspace_id,principal_id,trace_id) VALUES ('p','w','u','t');
+      INSERT INTO observation_trace_tag_bindings VALUES ('p','w','u','t','v');`);
+  } finally {
+    previous.close();
+  }
+  await migrateSqlite(file, plan);
+  await migrateSqlite(file, plan);
   const db = new native.DatabaseSync(file);
   try {
+    db.exec("INSERT INTO observation_trace_tag_bindings VALUES ('p','w','u','t','1234567890abcdef','v')");
+    assert.deepEqual(db.prepare('SELECT span_id FROM observation_trace_tag_bindings ORDER BY span_id').all()
+      .map(row => row.span_id), ['', '1234567890abcdef']);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
     const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='coding_demo_sessions'").get() as
       { name?: string } | undefined;
     const index = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='coding_demo_current_session'").get() as

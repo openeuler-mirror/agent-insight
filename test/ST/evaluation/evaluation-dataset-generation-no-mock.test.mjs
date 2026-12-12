@@ -27,7 +27,7 @@ async function start(t, env) {
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   const process = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   process.stdout.on('data', data => { output = (output + data).slice(-5000); });
@@ -62,7 +62,7 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
   { timeout: 150_000 }, async t => {
     const project = 'default';
     const token = randomUUID() + randomUUID();
-    const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+    const composeEnv = { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' };
     const stack = 'eval-dataset-st-' + randomUUID().slice(0, 12);
     const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
       '--profile', 'postgresql', ...args], { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
@@ -76,14 +76,14 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     compose('up', '-d', '--wait', '--wait-timeout', '70', 'postgresql', 'clickhouse');
     const env = {
       ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.includes('_MOCK'))),
-      OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
-      OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-      OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-      PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
-      OBS_ARTIFACT_DIRECTORY: dir,
+      POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+      CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+      CLICKHOUSE_DATABASE: 'default', CLICKHOUSE_USER: '', CLICKHOUSE_PASSWORD: '',
+      PROJECT_ID: project, PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1', PLATFORM_LOG_DIRECTORY: '',
+      PLATFORM_ARTIFACT_DIRECTORY: dir,
     };
     execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
-    database = new Client({ connectionString: env.OBS_DATABASE_URL });
+    database = new Client({ connectionString: env.POSTGRESQL_URL });
     await database.connect();
     await database.query(`
       CREATE FUNCTION hold_framework_completion() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -179,7 +179,7 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     assert.equal(executionList.records[0].cost, null);
     assert.equal(executionList.records[0].llm_call_count, 0);
 
-    const pg = new Client({ connectionString: env.OBS_DATABASE_URL });
+    const pg = new Client({ connectionString: env.POSTGRESQL_URL });
     await pg.connect();
     try {
       await pg.query(`INSERT INTO evaluation_trajectory_runs(project_id,workspace_id,owner_id,run_kind,run_id,metadata_json)

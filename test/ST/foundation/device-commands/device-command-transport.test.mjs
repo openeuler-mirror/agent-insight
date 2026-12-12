@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 
 const root = new URL('../../../../', import.meta.url);
-const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
+const engine = process.env.TEST_TRANSACTIONAL ?? 'postgresql';
 const sqlite = engine === 'sqlite';
 const base = '/v1/projects/default';
 const faults = '/v1/platform/fault-injection';
@@ -48,7 +48,7 @@ async function launch(env, cleanups) {
   await new Promise(resolve => reservation.close(resolve));
   const origin = 'http://127.0.0.1:' + port;
   const child = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output = (output + chunk).slice(-5000); });
@@ -127,7 +127,7 @@ function syntheticEvaluationTrace(input, clientId, reply) {
 
 test('both device command kinds share one WebSocket across replicas and reject stale and foreign receipts', { timeout: 180_000 }, async t => {
   assert.ok(['postgresql', 'opengauss', 'mariadb', 'sqlite'].includes(engine), 'Unsupported test database: ' + engine);
-  if (engine === 'opengauss') assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
+  if (engine === 'opengauss') assert.ok(process.env.TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
   const stack = 'device-transport-st-' + randomUUID().slice(0, 12);
   const directory = await mkdtemp(join(tmpdir(), stack + '-'));
   const artifacts = join(directory, 'artifacts');
@@ -135,7 +135,7 @@ test('both device command kinds share one WebSocket across replicas and reject s
   const cleanups = [];
   function compose(...args) {
     return execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
-      '--profile', engine, ...args], { cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' },
+      '--profile', engine, ...args], { cwd: root, env: { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' },
       encoding: 'utf8', timeout: 75_000 });
   }
   t.after(async () => {
@@ -162,10 +162,10 @@ test('both device command kinds share one WebSocket across replicas and reject s
     if (engine === 'postgresql') env.POSTGRESQL_URL = 'postgresql://omm@' + address + '/postgres';
   }
   Object.assign(env, {
-    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(), OBS_ARTIFACT_DIRECTORY: artifacts,
-    OBS_TOKEN: randomUUID(), OBS_HOST: '127.0.0.1', OBS_WORK_FALLBACK_MS: String(fallbackMs),
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(), PLATFORM_ARTIFACT_DIRECTORY: artifacts,
+    PLATFORM_BOOTSTRAP_TOKEN: randomUUID(), API_HOST: '127.0.0.1', WORKER_FALLBACK_MS: String(fallbackMs),
     PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ADMIN: admin, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
-    PLATFORM_LOCAL_ACCOUNT_ORIGIN: accountOrigin, PLATFORM_FAULT_LEASE_MS: String(leaseMs), PLATFORM_FAULT_DISTRIBUTION_DIRECTORY: distribution });
+    PLATFORM_PUBLIC_URL: accountOrigin, PLATFORM_FAULT_LEASE_MS: String(leaseMs), PLATFORM_FAULT_DISTRIBUTION_DIRECTORY: distribution });
   execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 25_000 });
   const replicaStartedAt = performance.now();
   const [a, b] = await Promise.all([launch(env, cleanups), launch(env, cleanups)]);

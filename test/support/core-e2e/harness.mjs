@@ -276,7 +276,7 @@ export async function createCoreSuite(t) {
     const stack = 'core-e2e-' + randomUUID().slice(0, 12);
     const compose = (...args) => run('docker', ['compose', '-p', stack,
       '-f', 'deploy/compose/observation-acceptance.yaml', ...args],
-    { cwd: projectRoot, timeout: 75_000, env: { ...process.env, OBS_TEST_ANALYTICAL_PORT: '' } });
+    { cwd: projectRoot, timeout: 75_000, env: { ...process.env, TEST_ANALYTICAL_PORT: '' } });
     const stages = [];
     const token = randomUUID() + randomUUID();
     const username = 'e2e-owner';
@@ -313,11 +313,11 @@ export async function createCoreSuite(t) {
         await cp(new URL('./005/release/', import.meta.url), faultDistribution, { recursive: true });
       }
       const env = {
-        ...runtimeEnv, OBS_PORT: String(backendPort), OBS_HOST: '127.0.0.1', OBS_TOKEN: token,
-        OBS_ARTIFACT_DIRECTORY: join(root, 'artifacts'), OBS_WORK_FALLBACK_MS: '250',
+        ...runtimeEnv, API_PORT: String(backendPort), API_HOST: '127.0.0.1', PLATFORM_BOOTSTRAP_TOKEN: token,
+        PLATFORM_ARTIFACT_DIRECTORY: join(root, 'artifacts'), WORKER_FALLBACK_MS: '250',
         CLICKHOUSE_URL: analyticalUrl, SQLITE_PATH: join(root, 'platform.sqlite3'),
         PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ADMIN: username, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
-        PLATFORM_LOCAL_ACCOUNT_ORIGIN: origin,
+        PLATFORM_PUBLIC_URL: origin,
         PLATFORM_INSTALL_ARTIFACT_DIRECTORY: release,
         PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
         EVALUATION_OPENCODE_BINARY: binary, EVALUATION_OPENCODE_CONFIG: configPath, EVALUATION_OPENCODE_MODEL: 'fixture/' + fixtureModel,

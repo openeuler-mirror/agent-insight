@@ -73,7 +73,7 @@ async function platform(env, probe, processes) {
   const port = await listen(portServer);
   await new Promise(resolve => portServer.close(resolve));
   const child = spawn(process.execPath, ['--import', 'tsx', '--import', probe, 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
   for (const stream of [child.stdout, child.stderr]) {
@@ -103,7 +103,7 @@ test('visible Trace projection preserves account scope and fences stale read mod
   const directory = await mkdtemp(join(tmpdir(), 'agent-insight-trace-visibility-'));
   const stack = 'trace-visibility-st-' + randomUUID().slice(0, 12);
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml', ...args], {
-    cwd: root, env: { ...process.env, OBS_TEST_ANALYTICAL_PORT: '' }, encoding: 'utf8', timeout: 85_000,
+    cwd: root, env: { ...process.env, TEST_ANALYTICAL_PORT: '' }, encoding: 'utf8', timeout: 85_000,
   });
   const processes = [];
   let proxy, resume;
@@ -170,12 +170,12 @@ test('visible Trace projection preserves account scope and fences stale read mod
   });
   const proxyAddress = 'http://127.0.0.1:' + await listen(proxy);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(OBS_|OBSERVATION_|EVALUATION_|DIAGNOSIS_|PLATFORM_|OPTIMIZATION_|CLICKHOUSE_|SQLITE_|POSTGRESQL_|OPENGAUSS_)/.test(key)));
+    !/^(API_|WORKER_|STORAGE_|LOG_|OBSERVATION_|EVALUATION_|DIAGNOSIS_|PLATFORM_|OPTIMIZATION_|CLICKHOUSE_|SQLITE_|POSTGRESQL_|OPENGAUSS_)/.test(key)));
   Object.assign(env, {
-    SQLITE_PATH: join(directory, 'test.sqlite'), CLICKHOUSE_URL: proxyAddress, OBS_LOG_DIRECTORY: '',
-    OBS_TOKEN: randomUUID() + randomUUID(), OBS_ARTIFACT_DIRECTORY: join(directory, 'artifacts'),
-    OBS_WORK_FALLBACK_MS: '250', OBS_HOST: '127.0.0.1',
-    PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ORIGIN: origin,
+    SQLITE_PATH: join(directory, 'test.sqlite'), CLICKHOUSE_URL: proxyAddress, PLATFORM_LOG_DIRECTORY: '',
+    PLATFORM_BOOTSTRAP_TOKEN: randomUUID() + randomUUID(), PLATFORM_ARTIFACT_DIRECTORY: join(directory, 'artifacts'),
+    WORKER_FALLBACK_MS: '250', API_HOST: '127.0.0.1',
+    PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_PUBLIC_URL: origin,
     PLATFORM_LOCAL_ACCOUNT_ADMIN: 'owner', PLATFORM_LOCAL_ACCOUNT_PASSWORD: 'visibility-admin-password',
   });
   try {

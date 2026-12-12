@@ -6,7 +6,7 @@ import type {
 import type { ErrorReporter } from '../../../../packages/core/foundation/common/errors/app-error';
 import { safeLoginReturnPath } from '../../../../packages/core/project-auth/validation/login-return';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
-import { json, readJsonBody, readSessionCookie } from '../http/project-request';
+import { directPlatformOrigin, json, readJsonBody, readSessionCookie } from '../http/project-request';
 
 const sessionName = 'ai_account_session';
 const setupName = 'ai_password_setup';
@@ -224,11 +224,10 @@ function nativeExternalRoutes(service: NativeExternalIdentityService, reporter: 
 }
 
 export function createAccountsController(
-  accounts: AccountSessionService | undefined, maxBytes: number, origin?: string, external?: AccountsExternalFixture,
+  accounts: AccountSessionService | undefined, maxBytes: number, configuredOrigin?: string, external?: AccountsExternalFixture,
   native?: { service: NativeExternalIdentityService; reporter: ErrorReporter },
 ) {
-  const localSessionOptions = { secure: !origin?.startsWith('http://') };
-  const fixture = accounts && origin && external ? createExternalController(external, origin, maxBytes) : undefined;
+  const fixture = accounts && configuredOrigin && external ? createExternalController(external, configuredOrigin, maxBytes) : undefined;
   const nativeRoutes = native && nativeExternalRoutes(native.service, native.reporter);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId = '') => {
     const method = req.method;
@@ -239,7 +238,9 @@ export function createAccountsController(
       return true;
     }
     if (nativeRoutes && await nativeRoutes(req, res, url, requestId)) return true;
-    if (!accounts || !origin) return false;
+    if (!accounts || (!path.startsWith('/v1/auth/') && !path.startsWith(adminPath))) return false;
+    const origin = configuredOrigin ?? directPlatformOrigin(req);
+    const localSessionOptions = { secure: origin.startsWith('https:') };
     if (fixture && await fixture(req, res, url)) return true;
     if (!fixture && method === 'POST' && path === '/v1/auth/apikey') {
       requireSameOrigin(req, origin);

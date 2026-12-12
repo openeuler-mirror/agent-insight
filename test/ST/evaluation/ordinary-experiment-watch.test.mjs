@@ -31,7 +31,7 @@ async function startApi(env, cleanups) {
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const app = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const closed = once(app, 'close');
   let stdout = '';
@@ -111,15 +111,15 @@ function openCodeTrace(input, { timestamp = Date.now(), agent = 'build', status 
 test('ordinary watch scores each new matching OpenCode Trace once across replicas and fences a held judgement on stop',
   { timeout: 130_000 }, async t => {
     const project = 'default';
-    const engine = process.env.OBS_TEST_TRANSACTIONAL || 'postgresql';
+    const engine = process.env.TEST_TRANSACTIONAL || 'postgresql';
     const sqlite = engine === 'sqlite';
     const gauss = engine === 'opengauss';
     assert.ok(sqlite || gauss || engine === 'mariadb' || engine === 'postgresql');
-    if (gauss) assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
+    if (gauss) assert.ok(process.env.TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
     const stack = 'ordinary-watch-st-' + randomUUID().slice(0, 12);
     const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f',
       'deploy/compose/observation-acceptance.yaml', ...['postgresql', 'mariadb'].includes(engine) ? ['--profile', engine] : [], ...args], {
-      cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' }, encoding: 'utf8', timeout: 75_000,
+      cwd: root, env: { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' }, encoding: 'utf8', timeout: 75_000,
     }).trim();
     const cleanups = [];
     t.after(async () => {
@@ -141,10 +141,10 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
         : engine === 'mariadb' ? { MARIADB_URL: 'mariadb://obs_test:AcceptanceOnly9-@' + compose('port', engine, '3306') + '/observation?sslmode=disable' }
         : gauss ? { OPENGAUSS_URL: 'postgresql://obs_test:AcceptanceOnly9-@' + compose('port', engine, '5432') + '/observation' }
           : { POSTGRESQL_URL: 'postgresql://omm@' + compose('port', engine, '5432') + '/postgres' }),
-      OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123'), OBS_CLICKHOUSE_DATABASE: 'default',
-      OBS_ARTIFACT_DIRECTORY: directory, PROJECT_ID: project, OBS_TOKEN: token,
-      OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '2000', OBS_LOG_DIRECTORY: '',
-      PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ORIGIN: accountOrigin,
+      CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123'), CLICKHOUSE_DATABASE: 'default',
+      PLATFORM_ARTIFACT_DIRECTORY: directory, PROJECT_ID: project, PLATFORM_BOOTSTRAP_TOKEN: token,
+      API_HOST: '127.0.0.1', WORKER_LEASE_MS: '2000', PLATFORM_LOG_DIRECTORY: '',
+      PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_PUBLIC_URL: accountOrigin,
       PLATFORM_LOCAL_ACCOUNT_ADMIN: administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
     };
     execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], {

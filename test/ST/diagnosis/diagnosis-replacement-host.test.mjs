@@ -56,10 +56,10 @@ test('two full API processes boot with only a replacement scheme, hide retired r
  const token=randomUUID();
  async function start(){
   const port=await freePort(),origin='http://127.0.0.1:'+port;
-  const env={...process.env,PROJECT_ID:'default',OBS_TOKEN:token,OBS_HOST:'127.0.0.1',OBS_PORT:String(port),
-   POSTGRESQL_URL:'',OPENGAUSS_URL:'',OBS_DATABASE_URL:'',OBS_TRANSACTIONAL_ADAPTER:'sqlite',SQLITE_PATH:filename,
+  const env={...process.env,PROJECT_ID:'default',PLATFORM_BOOTSTRAP_TOKEN:token,API_HOST:'127.0.0.1',API_PORT:String(port),
+   POSTGRESQL_URL:'',OPENGAUSS_URL:'',MARIADB_URL:'',STORAGE_TRANSACTIONAL_ADAPTER:'sqlite',SQLITE_PATH:filename,
    CLICKHOUSE_URL:'http://127.0.0.1:'+analytical.address().port,CLICKHOUSE_DATABASE:'default',CLICKHOUSE_USER:'',CLICKHOUSE_PASSWORD:'',
-   OBS_ARTIFACT_DIRECTORY:join(dir,'artifacts'),PLATFORM_DATA_DIRECTORY:join(dir,'state'),PLATFORM_LOG_DIRECTORY:join(dir,'logs'),OBS_LOG_DIRECTORY:'',
+   PLATFORM_ARTIFACT_DIRECTORY:join(dir,'artifacts'),PLATFORM_DATA_DIRECTORY:join(dir,'state'),PLATFORM_LOG_DIRECTORY:join(dir,'logs'),
    PLATFORM_LOCAL_ACCOUNT:'0',PLATFORM_ACCOUNT_MOCK:'0',OPTIMIZATION_WORKSPACE_MOCK:'0',EVALUATION_WORKBENCH_MOCK:'0',DIAGNOSIS_WORKSPACE_MOCK:'0',
    DIAGNOSIS_ANALYZER_REGISTRY:registryPath,DIAGNOSIS_DEFAULT_ANALYZER_KEY:''};
   const child=spawn(process.execPath,['--import','tsx','apps/server/src/bootstrap/http.ts'],{cwd:resolve('.'),env,stdio:['ignore','pipe','pipe']});children.push(child);

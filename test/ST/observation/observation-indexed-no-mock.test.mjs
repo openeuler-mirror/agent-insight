@@ -37,7 +37,7 @@ async function start(t, env) {
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   const process = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   process.stdout.on('data', data => { output = (output + data).slice(-5000); });
@@ -99,7 +99,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
   const providerOrigin = 'http://127.0.0.1:' + provider.address().port;
   t.after(() => { provider.closeAllConnections(); return new Promise(resolve => provider.close(resolve)); });
-  const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+  const composeEnv = { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' };
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
     '--profile', 'postgresql', ...args], { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
   t.after(() => compose('down', '-v', '--timeout', '3'));
@@ -107,16 +107,16 @@ test('real observation search, shared tags and measured fleet data work on Postg
 
   const selectEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.includes('_MOCK')));
   const env = { ...selectEnv,
-    OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
-    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    CLICKHOUSE_DATABASE: 'default', CLICKHOUSE_USER: '', CLICKHOUSE_PASSWORD: '',
+    PROJECT_ID: project, PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1', PLATFORM_LOG_DIRECTORY: '',
     AGENT_INSIGHT_TRUSTED_PROXY_HEADER: '', AGENT_INSIGHT_TRUSTED_PROXY_ADDRESSES: '',
     OBSERVATION_LANGFUSE_PUBLIC_KEY: project + '-collector',
     OBSERVATION_LANGFUSE_SECRET_KEY: randomUUID() + randomUUID(),
     OBSERVATION_OPENCODE_SKILL_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-opencode-sync-st-')),
     PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
-    OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-observation-indexed-st-')),
+    PLATFORM_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-observation-indexed-st-')),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
   const [first, second] = await Promise.all([start(t, { ...env, AGENT_INSIGHT_USAGE_ENABLED: '0',
@@ -343,7 +343,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.deepEqual(metrics, {
     status: 'accepted', endpoint: 'release-release', ignored: false, metrics: { gauges: 1, counters: 0, histograms: 0 },
   });
-  const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  const store = new pg.Client({ connectionString: env.POSTGRESQL_URL });
   await store.connect();
   try {
     const saved = (await store.query('SELECT signal_kind,record_count,artifact_ref FROM observation_telemetry_batches WHERE project_id=$1 ORDER BY signal_kind', [project])).rows;
@@ -351,10 +351,10 @@ test('real observation search, shared tags and measured fleet data work on Postg
     const scope = createHash('sha256').update(JSON.stringify([project, project])).digest('hex');
     const ref = JSON.parse(saved[0].artifact_ref);
     assert.match(ref.id, /^[0-9a-f]{64}$/);
-    const storedLog = JSON.parse(await readFile(join(env.OBS_ARTIFACT_DIRECTORY, scope, ref.id), 'utf8'));
+    const storedLog = JSON.parse(await readFile(join(env.PLATFORM_ARTIFACT_DIRECTORY, scope, ref.id), 'utf8'));
     assert.equal(storedLog.resourceLogs[0].scopeLogs[0].logRecords[0].body.stringValue, 'Readback sample');
     const metricRef = JSON.parse(saved[1].artifact_ref);
-    const storedMetric = JSON.parse(await readFile(join(env.OBS_ARTIFACT_DIRECTORY, scope, metricRef.id), 'utf8'));
+    const storedMetric = JSON.parse(await readFile(join(env.PLATFORM_ARTIFACT_DIRECTORY, scope, metricRef.id), 'utf8'));
     assert.equal(storedMetric.resourceMetrics[0].scopeMetrics[0].metrics[0].gauge.dataPoints[0].asInt, '2');
   } finally {
     await store.end();
@@ -544,7 +544,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
     snapshot('goal', goalId, { goalId, goalRevision: 1 }, { status: 'active', boundedGoal: 'Stale goal' },
       new Date(Date.parse(time) - 1000).toISOString()),
   ];
-  const historical = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  const historical = new pg.Client({ connectionString: env.POSTGRESQL_URL });
   await historical.connect();
   try {
     const scope = [project, project, 'observation-api', goalSource.sourceId];
@@ -732,7 +732,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const blocked = await json(first, '/traces', 'POST', original);
   assert.equal(blocked[0], 409, JSON.stringify(blocked[1]));
   assert.equal(blocked[1].code, 'OBSERVATION_TRACE_DELETED');
-  const pgMetrics = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  const pgMetrics = new pg.Client({ connectionString: env.POSTGRESQL_URL });
   await pgMetrics.connect();
   try {
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -1266,7 +1266,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(rejected.status, 403);
   assert.ok(rejected.headers.get('X-Error-Id'));
 
-  const archiveDb = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  const archiveDb = new pg.Client({ connectionString: env.POSTGRESQL_URL });
   await archiveDb.connect();
   try {
     const { rows: batches } = await archiveDb.query(
@@ -1282,7 +1282,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
     const logBodies = [];
     const metricCounts = [];
     for (const entry of entries) {
-      const archive = JSON.parse(await readFile(join(env.OBS_ARTIFACT_DIRECTORY, folder, JSON.parse(entry.artifact_ref).id), 'utf8'));
+      const archive = JSON.parse(await readFile(join(env.PLATFORM_ARTIFACT_DIRECTORY, folder, JSON.parse(entry.artifact_ref).id), 'utf8'));
       const scope = archive.resourceLogs ? archive.resourceLogs[0].scopeLogs[0] : archive.resourceMetrics[0].scopeMetrics[0];
       if (scope.scope?.name !== 'standard-instrumentation') continue;
       assert.equal(entry.record_count, 1);

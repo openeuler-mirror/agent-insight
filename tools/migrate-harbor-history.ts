@@ -30,7 +30,7 @@ async function main() {
   const apply = mode === '--apply';
   const old = openLegacyHarborHistory(required('LEGACY_HARBOR_DATABASE_URL'), resolve(required('LEGACY_HARBOR_ARTIFACT_DIRECTORY')));
   const storage = apply ? createPlatformStorage({
-    ...databaseConfig(), artifactDirectory: required('OBS_ARTIFACT_DIRECTORY'), adapters: storageAdapters(),
+    ...databaseConfig(), artifactDirectory: required('PLATFORM_ARTIFACT_DIRECTORY'), adapters: storageAdapters(),
   }) : undefined;
   const store = resolve(required('EVALUATION_HARBOR_STORE'));
   const records = storage ? createBenchmarkRecords(storage.transactional.runner) : undefined;

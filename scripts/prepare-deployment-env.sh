@@ -30,9 +30,12 @@ key_line() {
   ' "$1"
 }
 
-if [[ -f "$target" && $(key_line "$target") == -1 ]]; then
-  exit 0
-fi
+is_current() {
+  [[ -f "$target" && $(key_line "$target") == -1 ]] &&
+    ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?(OBS_[A-Z_]+|WEB_BIND_HOST|PLATFORM_LOCAL_ACCOUNT_ORIGIN)[[:space:]]*=' "$target"
+}
+
+if is_current; then exit 0; fi
 
 mkdir -p -- "$(dirname -- "$target")"
 lock="$target.init.lock"
@@ -57,15 +60,13 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if is_current; then exit 0; fi
+
 input="$template"
 if [[ -f "$target" ]]; then
   input="$target"
 fi
 replacement_line=$(key_line "$input")
-
-if [[ "$input" == "$target" && "$replacement_line" == -1 ]]; then
-  exit 0
-fi
 
 if [[ "$replacement_line" != -1 ]]; then
   encryption_key=${PLATFORM_SETTINGS_ENCRYPTION_KEY:-$(head -c 32 /dev/urandom | base64 | tr -d '\n')}
@@ -79,23 +80,79 @@ temporary=$(mktemp "$target.XXXXXX")
 
 if [[ -f "$target" ]]; then
   cp -p -- "$target" "$temporary"
-  number=0
+  # Rewrite assignments under the same lock as key initialization, without evaluating the file.
+  NEW_KEY=${encryption_key:-} awk -v key="$key_name" -v keyline="$replacement_line" '
+  BEGIN {
+    rename["OBS_PORT"] = "API_PORT"
+    rename["OBS_HOST"] = "API_HOST"
+    rename["OBS_TOKEN"] = "PLATFORM_BOOTSTRAP_TOKEN"
+    rename["OBS_INSTANCE_ID"] = "API_INSTANCE_ID"
+    rename["OBS_LEASE_MS"] = "WORKER_LEASE_MS"
+    rename["OBS_WORK_FALLBACK_MS"] = "WORKER_FALLBACK_MS"
+    rename["OBS_ARTIFACT_DIRECTORY"] = "PLATFORM_ARTIFACT_DIRECTORY"
+    rename["OBS_LOG_DIRECTORY"] = "PLATFORM_LOG_DIRECTORY"
+    rename["OBS_MAX_BODY_BYTES"] = "OBSERVATION_MAX_BODY_BYTES"
+    rename["WEB_BIND_HOST"] = "WEB_HOST"
+    rename["PLATFORM_LOCAL_ACCOUNT_ORIGIN"] = "PLATFORM_PUBLIC_URL"
+    rename["OBS_LOG_LEVEL"] = "LOG_LEVEL"
+    rename["OBS_LOG_MAX_FILE_BYTES"] = "LOG_MAX_FILE_BYTES"
+    rename["OBS_LOG_MAX_TOTAL_BYTES"] = "LOG_MAX_TOTAL_BYTES"
+    rename["OBS_LOG_RETENTION_DAYS"] = "LOG_RETENTION_DAYS"
+    rename["OBS_CLICKHOUSE_URL"] = "CLICKHOUSE_URL"
+    rename["OBS_CLICKHOUSE_USER"] = "CLICKHOUSE_USER"
+    rename["OBS_CLICKHOUSE_DATABASE"] = "CLICKHOUSE_DATABASE"
+    rename["OBS_CLICKHOUSE_PASSWORD"] = "CLICKHOUSE_PASSWORD"
+    rename["OBS_TRANSACTIONAL_ADAPTER"] = "STORAGE_TRANSACTIONAL_ADAPTER"
+    rename["OBS_ANALYTICAL_ADAPTER"] = "STORAGE_ANALYTICAL_ADAPTER"
+    rename["OBS_ARTIFACT_ADAPTER"] = "STORAGE_ARTIFACT_ADAPTER"
+    rename["OBS_CACHE_ADAPTER"] = "STORAGE_CACHE_ADAPTER"
+  }
   {
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      number=$((number + 1))
-      if [[ "$number" == "$replacement_line" ]]; then
-        printf '%s=%s\n' "$key_name" "$encryption_key"
-      else
-        printf '%s\n' "$line"
-      fi
-    done < "$target"
-    if [[ "$replacement_line" == 0 ]]; then
-      printf '%s=%s\n' "$key_name" "$encryption_key"
-    fi
-  } > "$temporary"
-  mv -- "$temporary" "$target"
-  temporary=''
-  printf 'Added %s to %s.\n' "$key_name" "$target"
+    lines[NR] = $0
+    if ($0 !~ /^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=/) next
+    name = $0
+    sub(/^[[:space:]]*(export[[:space:]]+)?/, "", name)
+    sub(/[[:space:]]*=.*/, "", name)
+    names[NR] = name
+    v = $0
+    sub(/^[^=]*=[[:space:]]*/, "", v)
+    sub(/[[:space:]]+#.*$/, "", v)
+    sub(/[[:space:]]+$/, "", v)
+    if (v ~ /^#/) v = ""
+    gsub(/^["\047]|["\047]$/, "", v)
+    values[name] = v
+  }
+  END {
+    adapter = values["STORAGE_TRANSACTIONAL_ADAPTER"]
+    if (!adapter) adapter = values["OBS_TRANSACTIONAL_ADAPTER"]
+    if (!adapter && values["OBS_DATABASE_URL"] ~ /^mariadb:/) adapter = "mariadb"
+    db = (adapter == "opengauss" ? "OPENGAUSS_URL" : adapter == "mariadb" ? "MARIADB_URL" : "POSTGRESQL_URL")
+    if (values["MARIADB_URL"]) db = "MARIADB_URL"
+    if (values["OPENGAUSS_URL"]) db = "OPENGAUSS_URL"
+    if (values["POSTGRESQL_URL"]) db = "POSTGRESQL_URL"
+    rename["OBS_DATABASE_URL"] = db
+    for (old in rename) {
+      target = rename[old]
+      if (!(old in values)) continue
+      if (!(target in values) || (!length(values[target]) && length(values[old]))) replace[target] = old
+    }
+    for (i = 1; i <= NR; i++) {
+      name = names[i]
+      line = lines[i]
+      if (i == keyline) line = key "=" ENVIRON["NEW_KEY"]
+      if (name in rename) {
+        if (!(rename[name] in replace)) continue
+        sub(name, rename[name], line)
+      } else if (name in replace) continue
+      print line
+    }
+    if (keyline == 0) print key "=" ENVIRON["NEW_KEY"]
+  }' "$target" > "$temporary"
+  if ! cmp -s "$target" "$temporary"; then
+    mv -- "$temporary" "$target"
+    temporary=''
+    printf 'Updated deployment settings in %s.\n' "$target"
+  fi
   exit 0
 fi
 
@@ -121,7 +178,7 @@ fi
       continue
     fi
     case "$line" in
-      OBS_TOKEN=) printf 'OBS_TOKEN=%s\n' "$token" ;;
+      PLATFORM_BOOTSTRAP_TOKEN=) printf 'PLATFORM_BOOTSTRAP_TOKEN=%s\n' "$token" ;;
       PLATFORM_LOCAL_ACCOUNT_PASSWORD=) printf 'PLATFORM_LOCAL_ACCOUNT_PASSWORD=%s\n' "$password" ;;
       CLICKHOUSE_USER=) printf 'CLICKHOUSE_USER=%s\n' "$clickhouse_user" ;;
       CLICKHOUSE_PASSWORD=) printf 'CLICKHOUSE_PASSWORD=%s\n' "$clickhouse_password" ;;

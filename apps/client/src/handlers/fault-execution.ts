@@ -70,7 +70,7 @@ export async function readFaultRunnerSettings(env: NodeJS.ProcessEnv) {
   const forwarded = new Set(['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'SYSTEMROOT',
     ...(env.FAULT_WORKER_FORWARD_ENV ?? '').split(',').map(key => key.trim()).filter(key => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))]);
   const runnerEnv = Object.fromEntries(Object.entries(env).filter(([key]) =>
-    forwarded.has(key) && !/^(?:FAULT_WORKER_|OBS_TOKEN$|EVALUATION_DEVICE_TOKEN$|NODE_OPTIONS$|LD_PRELOAD$|DYLD_)/.test(key)));
+    forwarded.has(key) && !/^(?:FAULT_WORKER_|PLATFORM_BOOTSTRAP_TOKEN$|EVALUATION_DEVICE_TOKEN$|NODE_OPTIONS$|LD_PRELOAD$|DYLD_)/.test(key)));
   return { binary, workspaceRoot, output, platforms, runnerEnv };
 }
 

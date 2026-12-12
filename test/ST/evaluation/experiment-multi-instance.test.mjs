@@ -33,7 +33,7 @@ async function start(t, env) {
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   const process = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   process.stdout.on('data', data => { output = (output + data).slice(-5000); });
@@ -324,11 +324,11 @@ function deviceOpenCodeEnv(binary, runtime) {
 }
 
 test('experiment execution and scores are reproducible across two platform instances', { timeout: 240_000 }, async t => {
-  const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
+  const engine = process.env.TEST_TRANSACTIONAL ?? 'postgresql';
   assert.ok(['postgresql', 'opengauss'].includes(engine));
-  if (engine === 'opengauss') assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
+  if (engine === 'opengauss') assert.ok(process.env.TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
   const project = 'experiments-st-' + randomUUID().slice(0, 12);
-  const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+  const composeEnv = { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' };
   function compose(...args) {
     return execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
       ...engine === 'postgresql' ? ['--profile', 'postgresql'] : [], ...args],
@@ -341,14 +341,14 @@ test('experiment execution and scores are reproducible across two platform insta
   const token = randomUUID();
   const env = {
     ...process.env,
-    OBS_DATABASE_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
-    OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_LEASE_MS: '6000',
+    [engine === 'opengauss' ? 'OPENGAUSS_URL' : 'POSTGRESQL_URL']: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
+    CLICKHOUSE_URL: 'http://' + analytical, CLICKHOUSE_DATABASE: 'default', CLICKHOUSE_USER: '', CLICKHOUSE_PASSWORD: '',
+    PROJECT_ID: 'default', PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1', PLATFORM_LOG_DIRECTORY: '', WORKER_LEASE_MS: '6000',
     DIAGNOSIS_ANALYZER_REGISTRY: join(root, 'test/support/ordinary-experiment-diagnosis.json'),
     DIAGNOSIS_DEFAULT_ANALYZER_KEY: 'case-evidence',
     EVALUATION_CUSTOM_EVALUATOR_MOCK: '0', EVALUATION_EXPERIMENT_FEEDBACK_MOCK: '0', EVALUATION_CONFIGURATION_MOCK: '0',
     EVALUATION_BATCH_MOCK: '0', EVALUATION_WORKBENCH_MOCK: '0', OPTIMIZATION_WORKSPACE_MOCK: '0',
-    OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-experiments-st-')),
+    PLATFORM_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-experiments-st-')),
   };
   const trajectoryPrompts = [];
   const customTrajectoryMessages = [];
@@ -424,7 +424,7 @@ test('experiment execution and scores are reproducible across two platform insta
   env.EVALUATION_EXPERIMENT_TRAJECTORY_MOCK = '0';
 
   const runtimeBinary = process.env.EXPERIMENT_TEST_OPENCODE_BINARY;
-  const runtime = runtimeBinary ? await startModelFixture(t, env.OBS_ARTIFACT_DIRECTORY) : undefined;
+  const runtime = runtimeBinary ? await startModelFixture(t, env.PLATFORM_ARTIFACT_DIRECTORY) : undefined;
   const deviceToken = randomUUID();
   const deviceId = 'acceptance-device';
   if (runtime) {
@@ -621,7 +621,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const all = await ok(a, base + '/diagnosis/debug-tasks?kind=batch', 200);
     assert.equal(all.items.find(row => row.id === created.id).taskName, renamed.taskName);
 
-    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    const store = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
     await store.connect();
     try {
       const { rows: [scope] } = await store.query('SELECT project_id, workspace_id, owner_id FROM evaluation_recorded_batches WHERE batch_id=$1',
@@ -663,7 +663,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const config = { sourceMode: 'dataset', executionTarget: 'opencode', autoEval: false, evaluators: assets.evaluators,
       dataset: { id: source.id, revision: source.revision, digest: source.digest } };
     const create = { method: 'POST', key: 'native-manual-batch', body: { taskName: 'Manual scoring', config } };
-    const provider = runtime ?? await startModelFixture(t, env.OBS_ARTIFACT_DIRECTORY);
+    const provider = runtime ?? await startModelFixture(t, env.PLATFORM_ARTIFACT_DIRECTORY);
     if (!runtime) {
       const settings = base + '/platform/model-config';
       const saved = await ok(a, settings, 200, { method: 'POST', body: {
@@ -877,7 +877,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const blocked = await ok(b, retryPath, 409, { ...retry, key: retry.key + '-again' });
     assert.equal(blocked.code, 'TRAJECTORY_RETRY_NOT_ALLOWED');
 
-    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    const store = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
     await store.connect();
     try {
       const stored = await store.query('SELECT result_json FROM evaluation_trajectory_jobs WHERE result_id = $1', [evaluated.id]);
@@ -1184,7 +1184,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const listRow = list.items.find(item => item.id === saved.id);
     assert.equal(listRow?.state, 'completed');
     assert.deepEqual(listRow.listSummary, { caseCount: 1, overallScore: 100, partial: false, watchMode: false });
-    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    const store = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
     await store.connect();
     const seedIds = Array.from({ length: 101 }, () => randomUUID());
     try {
@@ -1272,7 +1272,7 @@ test('experiment execution and scores are reproducible across two platform insta
       name: 'Changed Tool and Skill catalog', fields: catalog.fields,
       cases: [{ ...catalog.cases[0], values: { available_tools: [{ name: 'changed' }] } }],
     } });
-    const frozenStore = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    const frozenStore = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
     await frozenStore.connect();
     try {
       const frozen = (await frozenStore.query('SELECT plan_json FROM evaluation_experiments WHERE experiment_id=$1', [importedCatalog.id])).rows[0];
@@ -1515,7 +1515,7 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(running.job.caseProgress.first.phase, 'result');
     assert.equal(running.job.caseProgress.second.phase, 'agent');
 
-    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    const store = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
     await store.connect();
     let expiredLease;
     try {
@@ -1527,8 +1527,8 @@ test('experiment execution and scores are reproducible across two platform insta
     const { createPlatformStorage } = await import('../../../packages/core/foundation/storage/runtime/platform-runtime.ts');
     const { createExperimentRecords } = await import('../../../packages/core/evaluation/adapters/experiment-records.ts');
     const storage = createPlatformStorage({
-      databaseUrl: env.OBS_DATABASE_URL, clickhouseUrl: env.OBS_CLICKHOUSE_URL,
-      clickhouseDatabase: env.OBS_CLICKHOUSE_DATABASE, artifactDirectory: env.OBS_ARTIFACT_DIRECTORY,
+      databaseUrl: (env.POSTGRESQL_URL || env.OPENGAUSS_URL), clickhouseUrl: env.CLICKHOUSE_URL,
+      clickhouseDatabase: env.CLICKHOUSE_DATABASE, artifactDirectory: env.PLATFORM_ARTIFACT_DIRECTORY,
     });
     try {
       const records = createExperimentRecords(storage.transactional.runner, 'default');
@@ -1689,7 +1689,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const seed = randomUUID().replaceAll('-', '');
     const input = { runId: 'ws-run', caseId: 'ws-case', prompt: 'A complete device task', timeoutMs: 1000,
       traceId: seed, spanId: seed.slice(0, 16), model: 'fixture/selected' };
-    const artifactStore = createFilesystemArtifactStore(env.OBS_ARTIFACT_DIRECTORY);
+    const artifactStore = createFilesystemArtifactStore(env.PLATFORM_ARTIFACT_DIRECTORY);
     const context = { projectId: 'default', workspaceId: 'default', principalId: 'observation-api', requestId: 'ws-system-test' };
     const payload = await artifactStore.put(context, [Buffer.from(JSON.stringify(input))]);
     const command = { messageId: 'ws-delivery-' + seed, correlationId: input.runId, type: 'evaluation.execute', version: '1', payload };
@@ -1781,7 +1781,7 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(span.attributes.output, 'Shipped');
     assert.ok(BigInt(span.endTimeUnixNano) > BigInt(span.startTimeUnixNano));
 
-    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    const store = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
     await store.connect();
     try {
       const { rows: [command] } = await store.query(`SELECT state, attempt FROM device_command_deliveries
@@ -2163,10 +2163,10 @@ test('experiment execution and scores are reproducible across two platform insta
   });
 
   await t.test('recovers a missed wake and resumes durable jobs when both API instances restart', async t => {
-    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    const store = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
     await store.connect();
     t.after(() => store.end());
-    const archives = createFilesystemArtifactStore(env.OBS_ARTIFACT_DIRECTORY);
+    const archives = createFilesystemArtifactStore(env.PLATFORM_ARTIFACT_DIRECTORY);
     const context = { projectId: 'default', workspaceId: 'default', principalId: 'observation-api', requestId: 'wakeup-recovery' };
     const receiptPath = base + '/observation/trace-batches/';
     const spanId = 'ab'.repeat(8);
@@ -2230,7 +2230,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const { rowCount } = await store.query(`UPDATE evaluation_experiments
       SET state='queued',queued_at=clock_timestamp(),job_id=$1 WHERE experiment_id=$2 AND state='draft'`, [randomUUID(), draft.id]);
     assert.equal(rowCount, 1);
-    const restarted = await start(t, { ...env, OBS_WORK_FALLBACK_MS: '60000' });
+    const restarted = await start(t, { ...env, WORKER_FALLBACK_MS: '60000' });
     await indexed(restarted.origin, unindexed, 6000);
     const { rows: [indexedBatch] } = await store.query('SELECT attempts FROM observation_batches WHERE receipt_id=$1', [unindexed]);
     assert.equal(indexedBatch.attempts, 2, 'only one new attempt claims the expired Trace lease');

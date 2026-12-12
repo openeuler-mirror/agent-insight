@@ -24,7 +24,7 @@ const require = createRequire(import.meta.url);
 const basePath = '/v1/projects/default/observation';
 const token = 'observation-' + randomUUID();
 const leaseMs = 1800;
-const transactionEngine = process.env.OBS_TEST_TRANSACTIONAL ?? 'opengauss';
+const transactionEngine = process.env.TEST_TRANSACTIONAL ?? 'opengauss';
 const gaussPackageUrl = 'https://download.opengauss.org/archive_test/6.0.5/6.0.5B001-4k/arm/openGauss-Lite-6.0.5-openEuler20.03-aarch64.tar.gz';
 const gaussPackageSha256 = '089fbd9b6b42e464a4a160a5c25aefe4c960b39e6a5cbdb9d4ebbc776e662e66';
 
@@ -152,7 +152,7 @@ async function startProxy(t, handler) {
 }
 
 async function gaussArchive(dir) {
-  const override = process.env.OBS_TEST_OPENGAUSS_ARCHIVE;
+  const override = process.env.TEST_OPENGAUSS_ARCHIVE;
   const path = override ? resolve(override) : join(dir, 'opengauss-lite.tgz');
   if (!override) {
     execFileSync('curl', ['-fLsS', '--retry', '2', '--max-time', '160', gaussPackageUrl, '-o', path],
@@ -174,7 +174,7 @@ async function launch(t, id, env, logDir, extra = {}) {
   const port = await unboundPort();
   const path = join(logDir, id + '.log');
   const file = openSync(path, 'a', 0o600);
-  const processEnv = { ...process.env, ...env, ...extra, OBS_INSTANCE_ID: id, OBS_PORT: String(port) };
+  const processEnv = { ...process.env, ...env, ...extra, API_INSTANCE_ID: id, API_PORT: String(port) };
   let child;
   try {
     child = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
@@ -216,29 +216,30 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
     t.diagnostic('Evidence: ' + dir);
     const [transactionPort, analyticalPort] = await Promise.all([unboundPort(), unboundPort()]);
     const fixtureEnv = {
-      OBS_TEST_TRANSACTION_PORT: String(transactionPort),
-      OBS_TEST_ANALYTICAL_PORT: String(analyticalPort),
+      TEST_TRANSACTION_PORT: String(transactionPort),
+      TEST_ANALYTICAL_PORT: String(analyticalPort),
     };
-    if (transactionEngine === 'opengauss') fixtureEnv.OBS_TEST_OPENGAUSS_ARCHIVE = await gaussArchive(dir);
+    if (transactionEngine === 'opengauss') fixtureEnv.TEST_OPENGAUSS_ARCHIVE = await gaussArchive(dir);
     const compose = dockerProject(fixtureEnv);
     t.after(() => compose('down', '-v', '--timeout', '3'));
     compose('up', '-d', '--wait', '--wait-timeout', '135', transactionEngine, 'clickhouse');
     const clickHouse = 'http://127.0.0.1:' + analyticalPort;
     const env = {
-      OBS_DATABASE_URL: transactionEngine === 'opengauss'
+      STORAGE_TRANSACTIONAL_ADAPTER: transactionEngine,
+      [transactionEngine === 'opengauss' ? 'OPENGAUSS_URL' : 'POSTGRESQL_URL']: transactionEngine === 'opengauss'
         ? 'postgres://obs_test:AcceptanceOnly9-@127.0.0.1:' + transactionPort + '/observation'
         : 'postgres://omm@127.0.0.1:' + transactionPort + '/postgres',
-      OBS_CLICKHOUSE_URL: clickHouse,
-      OBS_CLICKHOUSE_DATABASE: 'default',
-      OBS_CLICKHOUSE_USER: '',
-      OBS_CLICKHOUSE_PASSWORD: '',
-      OBS_ARTIFACT_DIRECTORY: join(dir, 'artifacts'),
-      OBS_TOKEN: token,
+      CLICKHOUSE_URL: clickHouse,
+      CLICKHOUSE_DATABASE: 'default',
+      CLICKHOUSE_USER: '',
+      CLICKHOUSE_PASSWORD: '',
+      PLATFORM_ARTIFACT_DIRECTORY: join(dir, 'artifacts'),
+      PLATFORM_BOOTSTRAP_TOKEN: token,
       PROJECT_ID: undefined,
-      OBS_LEASE_MS: String(leaseMs),
-      OBS_LOG_DIRECTORY: '',
-      OBS_LOG_LEVEL: 'warn',
-      OBS_HOST: '127.0.0.1',
+      WORKER_LEASE_MS: String(leaseMs),
+      PLATFORM_LOG_DIRECTORY: '',
+      LOG_LEVEL: 'warn',
+      API_HOST: '127.0.0.1',
     };
     const unmigrated = await launch(t, 'unmigrated', env, dir);
     assert.equal((await fetch(unmigrated.base + '/health')).status, 200);
@@ -257,7 +258,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
     await t.test('unchanged migrations can be replayed and the exclusive schema lock pauses business writes',
       { skip: transactionEngine !== 'postgresql' }, async () => {
         const { schemaMigrationLock } = require('../../../packages/core/foundation/storage/adapters/transactional/postgresql/schema-guard.ts');
-        const db = new pg.Client({ connectionString: env.OBS_DATABASE_URL, connectionTimeoutMillis: 2500 });
+        const db = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL), connectionTimeoutMillis: 2500 });
         await db.connect();
         let pending;
         try {
@@ -463,7 +464,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
     });
 
     await t.test('failure on the second statement rolls back the first receipt write', async () => {
-      const db = new pg.Client({ connectionString: env.OBS_DATABASE_URL, connectionTimeoutMillis: 2500 });
+      const db = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL), connectionTimeoutMillis: 2500 });
       await db.connect();
       const id = '5'.repeat(32);
       const bytes = packet([span(id, 'd'.repeat(16))]);
@@ -492,7 +493,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       const originalId = '6'.repeat(32);
       const original = await accept(apiA.base, 'hold-one-receipt', packet([span(originalId, 'a'.repeat(16))]));
       await waitIndexed(apiA.base, original);
-      const db = new Client({ connectionString: env.OBS_DATABASE_URL });
+      const db = new Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
       await db.connect();
       try {
         await db.query('BEGIN');
@@ -563,7 +564,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
         res.end(original);
       });
       apiB.signal('SIGSTOP');
-      const delayed = await launch(t, 'stalled-a', env, dir, { OBS_CLICKHOUSE_URL: delayedAnalytics });
+      const delayed = await launch(t, 'stalled-a', env, dir, { CLICKHOUSE_URL: delayedAnalytics });
       try {
         const id = '3'.repeat(32);
         const root = span(id, '1'.padStart(16, '0'));
@@ -594,8 +595,8 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
 
     await t.test('transaction outage refuses acknowledgement and the same submission succeeds after restart', async () => {
       const { Client } = await import('pg');
-      const blocker = new Client({ connectionString: env.OBS_DATABASE_URL });
-      const monitor = new Client({ connectionString: env.OBS_DATABASE_URL });
+      const blocker = new Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
+      const monitor = new Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
       blocker.on('error', () => {});
       monitor.on('error', () => {});
       await Promise.all([blocker.connect(), monitor.connect()]);

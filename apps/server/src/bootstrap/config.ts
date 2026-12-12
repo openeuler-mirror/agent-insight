@@ -14,29 +14,28 @@ export function positiveInt(name: string, fallback: number, min = 1, max = Numbe
 }
 
 export function databaseConfig(env: NodeJS.ProcessEnv = process.env) {
-  const clickhouseDatabase = env.CLICKHOUSE_DATABASE || env.OBS_CLICKHOUSE_DATABASE || 'default';
+  const clickhouseDatabase = env.CLICKHOUSE_DATABASE || 'default';
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clickhouseDatabase)) throw new Error('Invalid CLICKHOUSE_DATABASE');
-  const user = env.CLICKHOUSE_USER || env.OBS_CLICKHOUSE_USER;
-  const password = env.CLICKHOUSE_PASSWORD || env.OBS_CLICKHOUSE_PASSWORD;
+  const user = env.CLICKHOUSE_USER;
+  const password = env.CLICKHOUSE_PASSWORD;
   if (password && !user) throw new Error('CLICKHOUSE_USER is required');
-  const clickhouseUrl = env.CLICKHOUSE_URL || env.OBS_CLICKHOUSE_URL;
+  const clickhouseUrl = env.CLICKHOUSE_URL;
   if (!clickhouseUrl) throw new Error('CLICKHOUSE_URL is required');
 
   const postgres = env.POSTGRESQL_URL;
   const gauss = env.OPENGAUSS_URL;
   const maria = env.MARIADB_URL;
-  const configured = env.OBS_TRANSACTIONAL_ADAPTER;
+  const configured = env.STORAGE_TRANSACTIONAL_ADAPTER;
   if (postgres && gauss) throw new Error('POSTGRESQL_URL and OPENGAUSS_URL conflict');
-  if (maria && (postgres || gauss || (env.OBS_DATABASE_URL && env.OBS_DATABASE_URL !== maria))) throw new Error('Transaction database configuration conflict');
+  if (maria && (postgres || gauss)) throw new Error('Transaction database configuration conflict');
   if (configured && !['sqlite', 'postgresql', 'opengauss', 'mariadb'].includes(configured)) {
-    throw new Error('Invalid OBS_TRANSACTIONAL_ADAPTER');
+    throw new Error('Invalid STORAGE_TRANSACTIONAL_ADAPTER');
   }
-  const external = maria || gauss || postgres || env.OBS_DATABASE_URL;
-  const explicitAdapter = maria ? 'mariadb' : gauss ? 'opengauss' : postgres ? 'postgresql' : undefined;
-  const adapter = explicitAdapter ?? (configured === 'mariadb' || configured === 'opengauss' ? configured : 'postgresql');
+  const external = maria || gauss || postgres;
+  const adapter: 'postgresql' | 'opengauss' | 'mariadb' = maria ? 'mariadb' : gauss ? 'opengauss' : 'postgresql';
   if (configured && external && configured !== adapter) throw new Error('Transaction database configuration conflict');
   if (!external && configured && configured !== 'sqlite') throw new Error('External transaction database URL is required');
-  const transactional = external ? { adapter: adapter as 'postgresql' | 'opengauss' | 'mariadb', connectionString: external }
+  const transactional = external ? { adapter, connectionString: external }
     : { adapter: 'sqlite' as const, filename: env.SQLITE_PATH || 'data/platform.sqlite3' };
   return { transactional, clickhouseUrl, clickhouseDatabase,
     clickhouseCredentials: user ? { user, password: password ?? '' } : undefined };
@@ -44,9 +43,9 @@ export function databaseConfig(env: NodeJS.ProcessEnv = process.env) {
 
 export function storageAdapters() {
   return {
-    transactional: process.env.OBS_TRANSACTIONAL_ADAPTER,
-    analytical: process.env.OBS_ANALYTICAL_ADAPTER,
-    artifacts: process.env.OBS_ARTIFACT_ADAPTER,
-    cache: process.env.OBS_CACHE_ADAPTER,
+    transactional: process.env.STORAGE_TRANSACTIONAL_ADAPTER || undefined,
+    analytical: process.env.STORAGE_ANALYTICAL_ADAPTER || undefined,
+    artifacts: process.env.STORAGE_ARTIFACT_ADAPTER || undefined,
+    cache: process.env.STORAGE_CACHE_ADAPTER || undefined,
   };
 }

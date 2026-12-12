@@ -28,7 +28,7 @@ async function start(t, env) {
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   const process = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   process.stdout.on('data', data => { output = (output + data).slice(-5000); });
@@ -64,7 +64,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   const token = randomUUID() + randomUUID();
   const stack = 'eval-specialized-st-' + randomUUID().slice(0, 12);
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
-    '--profile', 'postgresql', ...args], { cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' },
+    '--profile', 'postgresql', ...args], { cwd: root, env: { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' },
     encoding: 'utf8', timeout: 90_000 });
   const dir = await mkdtemp(join(tmpdir(), 'agent-insight-specialized-st-'));
   let generationCalls = 0;
@@ -123,10 +123,10 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   compose('up', '-d', '--wait', '--wait-timeout', '70', 'postgresql', 'clickhouse');
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.includes('_MOCK'))),
-    OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
-    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: dir,
+    POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+    CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    CLICKHOUSE_DATABASE: 'default', CLICKHOUSE_USER: '', CLICKHOUSE_PASSWORD: '',
+    PROJECT_ID: project, PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1', PLATFORM_LOG_DIRECTORY: '', PLATFORM_ARTIFACT_DIRECTORY: dir,
     PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
@@ -336,7 +336,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   await request(second, exp, 404);
 
   const waiting = await request(first, experiments, 201, post(draft.body));
-  const pg = new Client({ connectionString: env.OBS_DATABASE_URL });
+  const pg = new Client({ connectionString: env.POSTGRESQL_URL });
   await pg.connect();
   try {
     await pg.query(`UPDATE evaluation_experiments SET state='running', queued_at=clock_timestamp(), job_id=$3,

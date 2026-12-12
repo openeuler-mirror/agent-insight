@@ -21,7 +21,7 @@ test('an expired enterprise download cannot activate a Skill after a second inst
   const stack = 'enterprise-fencing-st-' + randomUUID().slice(0, 12);
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
     '--profile', 'postgresql', ...args], {
-    cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '' }, encoding: 'utf8', timeout: 70_000,
+    cwd: root, env: { ...process.env, TEST_TRANSACTION_PORT: '' }, encoding: 'utf8', timeout: 70_000,
   });
   const runners = [];
   t.after(async () => {

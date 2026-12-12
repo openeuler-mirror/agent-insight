@@ -26,7 +26,7 @@ async function start(t, env) {
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   const process = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
-    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, env: { ...env, API_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   process.stdout.on('data', data => { output = (output + data).slice(-5000); });
@@ -58,11 +58,11 @@ async function start(t, env) {
 }
 
 test('dataset versions, retries and scope stay consistent across two platform instances', { timeout: 160_000 }, async t => {
-  const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
+  const engine = process.env.TEST_TRANSACTIONAL ?? 'postgresql';
   assert.ok(['postgresql', 'opengauss', 'mariadb', 'sqlite'].includes(engine));
-  if (engine === 'opengauss') assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
+  if (engine === 'opengauss') assert.ok(process.env.TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
   const project = 'datasets-st-' + randomUUID().slice(0, 12);
-  const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+  const composeEnv = { ...process.env, TEST_TRANSACTION_PORT: '', TEST_ANALYTICAL_PORT: '' };
   function compose(...args) {
     return execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
       ...['postgresql', 'mariadb'].includes(engine) ? ['--profile', engine] : [], ...args],
@@ -82,13 +82,13 @@ test('dataset versions, retries and scope stay consistent across two platform in
     POSTGRESQL_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : '',
     MARIADB_URL: engine === 'mariadb' ? 'mariadb://obs_test:AcceptanceOnly9-@' + database + '/observation?sslmode=disable' : '',
     OPENGAUSS_URL: engine === 'opengauss' ? 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation' : '',
-    OBS_DATABASE_URL: '', OBS_TRANSACTIONAL_ADAPTER: '',
+    STORAGE_TRANSACTIONAL_ADAPTER: '',
     SQLITE_PATH: join(temporary, 'platform.sqlite3'),
-    OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    CLICKHOUSE_URL: 'http://' + analytical, CLICKHOUSE_DATABASE: 'default', CLICKHOUSE_USER: '', CLICKHOUSE_PASSWORD: '',
+    PROJECT_ID: 'default', PLATFORM_BOOTSTRAP_TOKEN: token, API_HOST: '127.0.0.1', PLATFORM_LOG_DIRECTORY: '',
     EVALUATION_BENCHMARK_MOCK: '1',
     EVALUATION_MAX_DATASET_BYTES: String(maxDatasetBytes),
-    OBS_ARTIFACT_DIRECTORY: join(temporary, 'artifacts'),
+    PLATFORM_ARTIFACT_DIRECTORY: join(temporary, 'artifacts'),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000, stdio: 'inherit' });
   const [first, second] = await Promise.all([start(t, env), start(t, env)]);
@@ -146,7 +146,11 @@ test('dataset versions, retries and scope stay consistent across two platform in
   const aliasFile = join(temporary, 'history.json');
   await writeFile(aliasFile, JSON.stringify([{ legacyDatasetId: oldDatasetId, legacyVersionId: oldVersionId,
     principalId: 'observation-api', datasetId: created.id, revision: '1', digest: created.digest }]));
-  execFileSync('node', ['--import', 'tsx', 'tools/map-dataset-versions.ts', aliasFile, '--apply'], { cwd: root, env });
+  const mappingArgs = ['--import', 'tsx', 'tools/map-dataset-versions.ts', aliasFile];
+  const mappingOptions = { cwd: root, env: { ...env, OBS_ARTIFACT_DIRECTORY: undefined }, encoding: 'utf8' };
+  assert.match(execFileSync('node', mappingArgs, mappingOptions), /Verified 1 dataset version mappings/);
+  assert.equal((await request(b, legacyRoute))[0], 404);
+  assert.match(execFileSync('node', [...mappingArgs, '--apply'], mappingOptions), /Applied 1 dataset version mappings/);
   assert.deepEqual(await request(b, legacyRoute), [200, created]);
 
   const [listStatus, list] = await request(b, path);

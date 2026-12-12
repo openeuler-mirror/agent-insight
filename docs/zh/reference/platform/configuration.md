@@ -1,0 +1,79 @@
+# 平台部署配置参考
+
+[安装部署](../../how-to/platform/deploy.md) · [环境变量升级](../../how-to/platform/upgrade-and-rollback.md) · [English](../../../en/reference/platform/configuration.md)
+
+[.env.example](../../../../.env.example) 列出通用配置。以下默认值适用于启动脚本新建的环境文件。`AGENT_INSIGHT_ENV_FILE` 在启动前由 Shell 指定，默认读取部署目录的 `.env`，相对路径从部署目录解析。客户端的 `~/.agent-insight/.env` 单独管理。
+
+## 网络与访问地址
+
+| 配置 | 源码部署 | 镜像部署 |
+| --- | --- | --- |
+| `WEB_HOST`、`WEB_PORT` | Web 监听 `0.0.0.0:4311` | 宿主机发布地址和端口，默认 `0.0.0.0:4311`，映射到容器的 4311 |
+| `API_HOST`、`API_PORT` | 默认 `127.0.0.1:4310`，构建 Web 时确定转发目标 | 固定为共享网络的 `127.0.0.1:4310`，不对外发布 |
+| `PLATFORM_PUBLIC_URL` | 默认留空，支持 IP 或 localhost 直连 | 同左 |
+| `AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN` | 可选，Trace 详情的推理分析跳转地址 | 同左 |
+
+`PLATFORM_PUBLIC_URL` 留空时，独立账号使用 HTTP 直连的 IPv4、IPv6 或 localhost 和端口校验请求来源，安装脚本也采用这个地址。从其他设备安装客户端时，请用该设备能访问的服务器 IP 打开安装页。仅允许本机访问时设置 `WEB_HOST=127.0.0.1`。HTTP 不加密登录和安装凭据，应限制网络访问范围。
+
+使用域名、HTTPS 或反向代理时，将 `PLATFORM_PUBLIC_URL` 设为浏览器实际打开的源，例如 `https://insight.example.invalid`，不带路径、查询参数或片段。代理需同时转发 HTTP 和设备 WebSocket。此时对外端口可以与 `WEB_PORT` 不同。协议、主机或端口不匹配时登录和生成个人安装命令会被拒绝，检查浏览器地址和该配置是否一致。
+
+## 账号和密钥
+
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `PLATFORM_LOCAL_ACCOUNT` | `1`，启用独立账号 |
+| `PLATFORM_LOCAL_ACCOUNT_ADMIN`、`PLATFORM_LOCAL_ACCOUNT_PASSWORD` | 初始管理员 `admin`，创建文件时生成随机密码 |
+| `PLATFORM_USERNAME_INSTALL_ENABLED` | `false`。仅受控内网可考虑设为 `true`，启用后能访问入口的调用方可凭用户名获取个人采集 Key |
+| `PLATFORM_BOOTSTRAP_TOKEN` | 随机生成的平台引导令牌，勿分发给客户端 |
+| `PLATFORM_SETTINGS_ENCRYPTION_KEY` | 模型凭据加密密钥。缺失或为空时自动生成，共用事务库的实例须使用同一密钥。恢复数据时必须找回原值 |
+
+## 平台 OpenCode
+
+默认使用内置可执行文件。运行时读取任务所属账号在「模型注册」激活的模型、协议、地址及已配置的鉴权信息，自动生成仅本次执行可读的临时配置，结束后清理。无需在环境文件中填写模型密钥。备份和多实例部署须保留相同的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。
+
+API 启动时读取 `AGENT_RUNTIME_MAX_CONCURRENCY`，默认值为 `2`。如设置该变量，必须填写正整数，留空、零、负数或小数会导致 API 启动失败。每个 API 进程单独计数，所有账号的普通执行、工具会话和 Skill 工作区执行共享名额。内置和手动指定的 OpenCode 均受此限制。子 Agent 不单独计数，该配置不限制 CPU 或内存。
+
+名额用满时，调用按到达该进程的顺序等待。等待期间可以取消，不创建 OpenCode 进程或临时工作区。获得名额后才开始计算 OpenCode 执行超时，业务任务自身的截止时间和租约仍然有效。调用结束并完成清理后，下一项才能使用该名额。
+
+仅在需要固定外部运行时时同时设置 `EVALUATION_OPENCODE_BINARY`、`EVALUATION_OPENCODE_CONFIG` 和 `EVALUATION_OPENCODE_MODEL`，依次为可执行文件绝对路径、OpenCode v2 配置文件绝对路径和 `provider/model`。该模式覆盖账号模型选择。镜像部署时路径须在容器内可用。恢复默认模式请删除这三项，留空也会触发配置校验。
+
+## 数据库
+
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `SQLITE_PATH` | 默认使用源码数据目录的 `platform.sqlite3` 或容器的 `/data/platform.sqlite3`。容器内自定义路径应位于持久卷内 |
+| `POSTGRESQL_URL` | 例如 `postgresql://platform@example.invalid:5432/agent_insight` |
+| `OPENGAUSS_URL` | 例如 `postgresql://platform@example.invalid:5432/agent_insight`，使用 PostgreSQL 协议 |
+| `MARIADB_URL` | MariaDB 11.4+，例如 `mariadb://platform:example@example.invalid:3306/agent_insight?sslmode=verify-full` |
+| `CLICKHOUSE_URL` | HTTP 接口地址。留空时源码使用 `http://127.0.0.1:8123`，镜像使用配套服务 `http://clickhouse:8123` |
+| `CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` | 默认库 `default`。镜像首次生成配置时使用 `agent_insight` 和随机密码。外置库填写实际账号 |
+| `CLICKHOUSE_PORT` | 仅控制配套 ClickHouse 发布到宿主机回环地址的端口，默认 `8123` |
+
+外置事务库连接串最多选一个，全留空使用 SQLite。切换连接不会自动迁移数据。`STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 通常留空，显式指定事务库适配器时须与连接串一致。
+
+### MariaDB 部署条件
+
+首次使用空库，InnoDB 须支持 3072 字节索引键。迁移账号需要表、索引和触发器的创建、升级及读写权限。升级至 066 前授予目标库 `CREATE ROUTINE` 和 `EXECUTE` 权限。启用二进制日志时使用 ROW 或 MIXED 格式。默认校验证书及主机名，自签 CA 可通过 `sslrootcert` 指向 API 和迁移进程都能读取的证书。仅在本机隔离测试中使用 `sslmode=disable`。
+
+## 文件、镜像和日志
+
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `PLATFORM_DATA_DIRECTORY`、`PLATFORM_ARTIFACT_DIRECTORY` | 源码默认 `./data` 及其 `artifacts/` 子目录。镜像将 `platform-data` 挂到 `/data`，产物在 `/data/artifacts` |
+| `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` | 源码可指定预构建的完整客户端安装包目录。镜像固定为 `/app/client-installers` |
+| `AGENT_INSIGHT_API_IMAGE`、`AGENT_INSIGHT_WEB_IMAGE` | 默认 `agent-insight-api:local`、`agent-insight-web:local`。使用构建脚本时填它打印的配套标签 |
+| `CLICKHOUSE_IMAGE` | 配套镜像默认 `clickhouse/clickhouse-server:26.8` |
+| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error` |
+| `LOG_MAX_FILE_BYTES`、`LOG_MAX_TOTAL_BYTES`、`LOG_RETENTION_DAYS` | 文件日志默认单文件 8 MiB、合计 128 MiB、保留 7 天 |
+
+## 后台任务和请求限制
+
+| 配置 | 默认值与范围 |
+| --- | --- |
+| `API_INSTANCE_ID` | 默认随机生成，多实例需各自唯一 |
+| `WORKER_LEASE_MS` | 任务租约 20000 ms，范围 1000–300000 |
+| `WORKER_FALLBACK_MS` | 兜底扫描间隔 10000 ms，范围 100–60000 |
+| `OBSERVATION_MAX_BODY_BYTES` | 观测请求默认 32 MiB，范围 1 KiB–128 MiB |
+| `EVALUATION_MAX_DATASET_BYTES` | 评测集文档默认 64 MiB，范围 1 KiB–64 MiB |
+
+Trace 回流、创建评测集和保存草稿共用文档上限。回流请求体上限为 64 MiB，入口代理可允许 65 MiB。外置 MariaDB 的 `max_allowed_packet` 也须容纳整份文档。

@@ -45,7 +45,7 @@ MariaDB 的历史初始化路径使用 `storage/schema/transactional/mariadb/upg
 运行 `npm run check:types` 和 `npm test`。使用 Docker 执行下列系统测试：
 
 ```sh
-OBS_TEST_TRANSACTIONAL=mariadb node --import tsx --test --test-concurrency=1 \
+TEST_TRANSACTIONAL=mariadb node --import tsx --test --test-concurrency=1 \
   test/ST/foundation/storage/mariadb-transactions.test.mjs test/ST/evaluation/dataset-multi-instance.test.mjs \
   test/ST/foundation/device-commands/device-command-transport.test.mjs \
   test/ST/evaluation/ordinary-experiment-watch.test.mjs
@@ -53,6 +53,6 @@ OBS_TEST_TRANSACTIONAL=mariadb node --import tsx --test --test-concurrency=1 \
 
 设置 `HARBOR_TEST_MARIADB_URL` 指向专用的空 MariaDB 测试库，再运行 `node --import tsx --test test/ST/evaluation/harbor-recovery.test.mjs`，可验证跨进程导入租约、任务恢复和评分。
 
-`OBS_TEST_MARIADB_SQL_MODE=ORACLE,STRICT_TRANS_TABLES` 可验证服务器启用 Oracle 兼容模式的部署。平台使用原生 MariaDB SQL，在自己的连接内使用严格写入、普通字符串和顺序赋值语义。
+`TEST_MARIADB_SQL_MODE=ORACLE,STRICT_TRANS_TABLES` 可验证服务器启用 Oracle 兼容模式的部署。平台使用原生 MariaDB SQL，在自己的连接内使用严格写入、普通字符串和顺序赋值语义。
 
 在三个已迁移的独立测试库上设置 `POSTGRESQL_URL`、`OPENGAUSS_URL` 和 `MARIADB_URL`，执行 `node --import tsx tools/compare-transactional-schemas.ts` 比对系统目录和迁移历史。工具返回 0 表示全部通过，1 表示存在差异，2 表示未完成检查。此检查覆盖表、字段顺序与可空性、有序主键和迁移校验和。条件唯一规则、旧数据兼容和多实例行为由系统测试覆盖。
