@@ -3,6 +3,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { createTraceDiagnosisAnalyzer } from '../../../../../extensions/diagnosis/analyzers/diagnosis';
+import { spans, traceId } from '../../../../support/diagnosis/pr711-model';
 import { createOpenCodeRuntime } from '../../../../../packages/core/foundation/agent-runtime/adapters/opencode';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 
@@ -134,6 +136,11 @@ process.exit(1);`, { mode: 0o700 });
   await assert.rejects(runtime.run(context, { ...input, timeoutMs: 3_600_001 }),
     error => error instanceof ApplicationError && error.definition.code === 'AGENT_RUNTIME_INPUT_INVALID');
   await assert.rejects(readFile(marker), { code: 'ENOENT' });
-  await assert.rejects(runtime.run(context, { ...input, timeoutMs: 3_600_000 }));
+  const analyzer = createTraceDiagnosisAnalyzer({ runtime, logger: { log() {} }, instanceId: 'hour-budget' });
+  const phases: string[] = [];
+  await assert.rejects(analyzer.analyze(context, { traceId, spans, anchors: [],
+    publish: async phase => { phases.push(phase); },
+  }));
+  assert.deepEqual(phases.slice(0, 2), ['prepare', 'profile']);
   assert.equal(await readFile(marker, 'utf8'), 'started');
 });
