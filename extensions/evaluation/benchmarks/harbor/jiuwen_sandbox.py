@@ -52,6 +52,11 @@ class TraceReceiver(BaseHTTPRequestHandler):
 
 
 def save_trace(message, session, path):
+    """Save only native Agent spans for the completed session on the shared receiver."""
+    for index in range(len(message.resource_spans) - 1, -1, -1):
+        attributes = message.resource_spans[index].resource.attributes
+        if not any(attr.key == "service.name" and attr.value.string_value == "jiuwenswarm" for attr in attributes):
+            del message.resource_spans[index]
     root_ids = {
         span.trace_id for resource in message.resource_spans for scope in resource.scope_spans for span in scope.spans
         if not span.parent_span_id and any(
@@ -116,6 +121,8 @@ def run(instruction, trace_path, reliability_bridge=None):
                 "EXTENSION_DIRS": ";".join(map(str, [Path(__file__).parent / "extensions",
                     Path(data_dir) / "extensions", *sorted(Path(data_dir).glob("extra-extensions-*"))])),
                 "OTEL_ENABLED": "true",
+                "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/protobuf",
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": f"http://127.0.0.1:{server.server_port}/v1/traces",
                 "AGENT_INSIGHT_OTLP_PROTOCOL": "http",
                 "AGENT_INSIGHT_OTLP_ENDPOINT": f"http://127.0.0.1:{server.server_port}/v1/traces",
                 "HF_HUB_OFFLINE": "1",
@@ -196,15 +203,18 @@ def run(instruction, trace_path, reliability_bridge=None):
             receiver.join()
         records = (json.loads(line) for line in result.stdout.splitlines() if line.strip())
         terminal = next((record for record in records if record.get("type") == "result"), {})
+        received_spans = sum(len(scope.spans) for resource in server.request_body.resource_spans for scope in resource.scope_spans)
+        gateway_spans = sum(len(scope.spans) for resource in server.request_body.resource_spans
+                            if any(a.key == "service.name" and a.value.string_value == "jiuwenswarm-gateway"
+                                   for a in resource.resource.attributes) for scope in resource.scope_spans)
         if terminal.get("request_id") == request_id and terminal.get("session_id"):
             try:
                 save_trace(server.request_body, terminal["session_id"], trace_path)
             except (ValueError, OSError) as exc:
                 print(f"JiuwenSwarm Trace could not be saved: {exc}", file=sys.stderr)
         try:
-            spans = sum(len(scope.spans) for resource in server.request_body.resource_spans for scope in resource.scope_spans)
             trace_path.with_name("jiuwen-trace-collector.log").write_text(
-                f"received_bytes={server.trace_bytes} received_spans={spans} saved={trace_path.is_file()}\n",
+                f"received_bytes={server.trace_bytes} received_spans={received_spans} gateway_spans={gateway_spans} saved={trace_path.is_file()}\n",
                 encoding="utf-8",
             )
         except OSError as exc:

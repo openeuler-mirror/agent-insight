@@ -882,6 +882,8 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             self.assertTrue(observation["agent"]["enabled"])
             self.assertEqual(observation["exporter"], "otlp_http")
             self.assertEqual(observation["endpoint"], kwargs["env"]["AGENT_INSIGHT_OTLP_ENDPOINT"])
+            self.assertEqual(kwargs["env"]["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"], observation["endpoint"])
+            self.assertEqual(kwargs["env"]["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"], "http/protobuf")
             dotenv = (workspace / ".env").read_text().splitlines()
             self.assertEqual(json.loads(next(line.split("=", 1)[1] for line in reversed(dotenv)
                                              if line.startswith("EXTENSION_DIRS="))), kwargs["env"]["EXTENSION_DIRS"])
