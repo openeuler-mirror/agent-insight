@@ -119,3 +119,21 @@ test('configured model bindings are opaque and rejected when the provider snapsh
  await assert.rejects(changed.run(context,{agentKey:'opencode',prompt:'unused',model:runtime.modelBinding}),
   error=>error instanceof ApplicationError&&error.definition.code==='AGENT_RUNTIME_MODEL_CHANGED');
 });
+
+test('diagnosis tool sessions reach the CLI at one hour and reject larger budgets', async t => {
+  const options = await fixture(t);
+  const marker = join(options.root, 'started');
+  const binary = join(options.root, 'opencode');
+  await writeFile(binary, `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started');
+process.exit(1);`, { mode: 0o700 });
+  const runtime = createOpenCodeRuntime({ ...options, binary });
+  const input = { agentKey: runtime.key, prompt: 'Review the trace', tools: [
+    { name: 'verify', description: 'Verify diagnosis', async invoke() { return { output: true }; } },
+  ] };
+  await assert.rejects(runtime.run(context, { ...input, timeoutMs: 3_600_001 }),
+    error => error instanceof ApplicationError && error.definition.code === 'AGENT_RUNTIME_INPUT_INVALID');
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+  await assert.rejects(runtime.run(context, { ...input, timeoutMs: 3_600_000 }));
+  assert.equal(await readFile(marker, 'utf8'), 'started');
+});

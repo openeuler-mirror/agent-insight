@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createSocket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runNativeToolSession, type NativeToolBridge } from './native-tools';
+import { maximumToolSessionMs, runNativeToolSession, type NativeToolBridge } from './native-tools';
 import type { Logger } from '../../../common/logging/logger';
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
@@ -316,7 +316,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
     const timeout = input.timeoutMs ?? defaultTimeoutMs;
     if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
         !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > (input.systemAgent ? 512 * 1024 : maximumPromptBytes) ||
-        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > (bridge ? 60 * 60_000 : maximumTimeoutMs)) {
+        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > (bridge ? maximumToolSessionMs : maximumTimeoutMs)) {
       throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
     }
     if (context.signal?.aborted) throw cancelled();

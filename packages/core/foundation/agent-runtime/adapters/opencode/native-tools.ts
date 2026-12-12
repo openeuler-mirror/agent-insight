@@ -7,6 +7,8 @@ import type { Logger } from '../../../common/logging/logger';
 import { ApplicationError } from '../../../common/errors/runtime';
 import { calculate } from './calculate';
 
+export const maximumToolSessionMs = 60 * 60_000;
+
 export interface NativeToolBridge {
   readonly url:string; readonly token:string;
   readonly tools:readonly string[]; readonly readOnlyTools:readonly string[];
@@ -20,7 +22,7 @@ export async function runNativeToolSession(context:CallContext,input:AgentRuntim
   logger?:Logger;instanceId?:string;
 }):Promise<AgentRuntimeOutput> {
   const timeout=input.timeoutMs??120000;
-  if(!Number.isSafeInteger(timeout)||timeout<1||timeout>30*60_000||!input.tools?.length||
+  if(!Number.isSafeInteger(timeout)||timeout<1||timeout>maximumToolSessionMs||!input.tools?.length||
     new Set(input.tools.map(tool=>tool.name)).size!==input.tools.length||
     input.tools.some(tool=>!/^[a-z_]{1,32}$/.test(tool.name)||tool.name==='calculate'))
     throw failure('AGENT_RUNTIME_INPUT_INVALID','Invalid native tool execution input.');
