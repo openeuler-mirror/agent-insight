@@ -135,6 +135,12 @@ def run(instruction, trace_path, reliability_bridge=None):
             if settings.is_file():
                 config.update(json.loads(settings.read_text()))
             config.setdefault("extensions", {})["extension_dirs"] = env["EXTENSION_DIRS"]
+            if reliability_bridge:
+                # Gateway workers read native single-agent settings from the Trial workspace.
+                observation = config.setdefault("observability", {})
+                observation.setdefault("agent", {})["enabled"] = True
+                observation.update(exporter="otlp_http", endpoint=env["AGENT_INSIGHT_OTLP_ENDPOINT"],
+                                   service_name="jiuwenswarm", sample_rate=1.0)
             config.setdefault("models", {})["defaults"] = [{
                 "model_id": "mdl_default_primary",
                 "model_client_config": {
@@ -167,7 +173,8 @@ def run(instruction, trace_path, reliability_bridge=None):
                     state.write_text(json.dumps(mcp_state, ensure_ascii=False))
             with (Path(data_dir) / "config" / ".env").open("a") as config:
                 config.write("\n")
-                for key in ("MODEL_NAME", "API_KEY", "API_BASE", "MODEL_PROVIDER", "ENDPOINT_PROFILE"):
+                # The personal Gateway launcher rebuilds child EXTENSION_DIRS from this dotenv.
+                for key in ("MODEL_NAME", "API_KEY", "API_BASE", "MODEL_PROVIDER", "ENDPOINT_PROFILE", "EXTENSION_DIRS"):
                     config.write(f"{key}={json.dumps(env[key], ensure_ascii=False)}\n")
             request_id = str(uuid4())
             request = {
@@ -194,6 +201,14 @@ def run(instruction, trace_path, reliability_bridge=None):
                 save_trace(server.request_body, terminal["session_id"], trace_path)
             except (ValueError, OSError) as exc:
                 print(f"JiuwenSwarm Trace could not be saved: {exc}", file=sys.stderr)
+        try:
+            spans = sum(len(scope.spans) for resource in server.request_body.resource_spans for scope in resource.scope_spans)
+            trace_path.with_name("jiuwen-trace-collector.log").write_text(
+                f"received_bytes={server.trace_bytes} received_spans={spans} saved={trace_path.is_file()}\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            print(f"JiuwenSwarm Trace collector log could not be saved: {exc}", file=sys.stderr)
         if (reliability_bridge and not result.returncode and terminal.get("status") == "completed"
                 and terminal.get("request_id") == request_id and terminal.get("session_id") == request["session_id"]):
             receipt = {"sessionId": terminal["session_id"], "outcome": "succeeded"}

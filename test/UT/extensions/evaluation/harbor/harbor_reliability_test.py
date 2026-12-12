@@ -877,6 +877,14 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         def fake_run(cmd, **kwargs):
             if cmd[1:3] == ["-c", "from jiuwenswarm.common.utils import init_user_workspace; init_user_workspace(overwrite=False)"]:
                 return subprocess.CompletedProcess(cmd, 0, stdout="")
+            workspace = Path(kwargs["env"]["JIUWENSWARM_DATA_DIR"]) / "config"
+            observation = json.loads((workspace / "config.yaml").read_text())["observability"]
+            self.assertTrue(observation["agent"]["enabled"])
+            self.assertEqual(observation["exporter"], "otlp_http")
+            self.assertEqual(observation["endpoint"], kwargs["env"]["AGENT_INSIGHT_OTLP_ENDPOINT"])
+            dotenv = (workspace / ".env").read_text().splitlines()
+            self.assertEqual(json.loads(next(line.split("=", 1)[1] for line in reversed(dotenv)
+                                             if line.startswith("EXTENSION_DIRS="))), kwargs["env"]["EXTENSION_DIRS"])
             recorded["cmd"] = cmd
             req = json.loads(kwargs["input"])
             recorded["req"] = req
@@ -898,7 +906,7 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             "opentelemetry.proto.collector.trace": fake_otel.proto.collector.trace,
             "opentelemetry.proto.collector.trace.v1": fake_otel.proto.collector.trace.v1,
             "opentelemetry.proto.collector.trace.v1.trace_service_pb2": fake_otel.proto.collector.trace.v1.trace_service_pb2,
-            "yaml": SimpleNamespace(safe_load=lambda _: {}, safe_dump=lambda d, **kw: "{}"),
+            "yaml": SimpleNamespace(safe_load=lambda _: {}, safe_dump=lambda d, **kw: json.dumps(d)),
         }):
             import jiuwen_sandbox
 
