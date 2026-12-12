@@ -259,6 +259,7 @@ test('one curl body installs collectors only with a key and preserves device ide
   let identityAvailable = false;
   let installTokenCount = 0;
   let tokenServiceAvailable = true;
+  let workerScript = '// fixture worker';
   const requests: Array<{ url: string; auth?: string; body: string }> = [];
   const platform = createServer(async (req, res) => {
     let body = '';
@@ -291,7 +292,7 @@ test('one curl body installs collectors only with a key and preserves device ide
         'exit "${TEST_COLLECTOR_EXIT_STATUS:-0}"',
       );
     } else if (url === '/v1/platform/install-assets/device-client') {
-      res.writeHead(200).end('// fixture worker');
+      res.writeHead(200).end(workerScript);
     } else res.writeHead(404).end();
   }).listen(0, '127.0.0.1');
   t.after(() => { platform.closeAllConnections(); platform.close(); });
@@ -303,6 +304,7 @@ const root=path.join(process.env.AGENT_INSIGHT_HOME,'device-client');
 const launchctl=path.basename(process.argv[1])==='launchctl';
 const action=process.argv[2];
 const pending=process.env.TEST_COLLECTOR_MARKER+'.launchctl-state';
+if (!launchctl && process.argv[3]==='show-environment' && process.env.TEST_SYSTEMD_UNAVAILABLE==='1') process.exit(1);
 if (!launchctl && process.env.TEST_SYSTEMD_LOG) {
   fs.appendFileSync(process.env.TEST_SYSTEMD_LOG,JSON.stringify({
     args:process.argv.slice(2), runtime:process.env.XDG_RUNTIME_DIR, bus:process.env.DBUS_SESSION_BUS_ADDRESS,
@@ -436,12 +438,13 @@ process.exitCode=process.argv[2]==='print'?1:0;
 
   for (const badReady of ['stale', 'wrong-device']) {
     const failed = await start(['--token', freshEnrollment], { AGENT_INSIGHT_DEVICE_READY_TIMEOUT_MS: '250', TEST_READY_MODE: badReady });
-    assert.notEqual(failed.code, 0);
+    assert.equal(failed.code, platformName === 'linux' ? 0 : 1);
     assert.match(failed.stderr, /did not confirm its WebSocket connection/);
     assert.doesNotMatch(failed.stdout, /Device connected/);
   }
   const managerFailed = await start(['--token', freshEnrollment], { TEST_MANAGER_FAIL: '1' });
-  assert.notEqual(managerFailed.code, 0);
+  assert.equal(managerFailed.code, platformName === 'linux' ? 0 : 1);
+  assert.match(managerFailed.stdout, /Collectors configured/);
   assert.match(managerFailed.stderr, platformName === 'macos'
     ? /Could not start the device with launchd/
     : /Could not start the device with systemd --user/);
@@ -489,6 +492,47 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.match(withoutEnrollment.stdout, /Collectors configured/);
   assert.equal(requests.at(-1)?.auth, 'Bearer ' + durableInstallKey);
 
+  if (platformName === 'linux') {
+    tokenServiceAvailable = true;
+    workerScript = `
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const settings = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+      fs.writeFileSync(path.join(settings.stateDirectory, 'fixture-process-' + settings.startId), String(process.pid));
+      fs.writeFileSync(settings.readyFile, JSON.stringify({clientId:'device-fixture', startId:settings.startId}), {mode:0o600});
+      setInterval(() => {}, 1000);
+    `;
+    const fallbackRun = { TEST_SYSTEMD_UNAVAILABLE: '1', AGENT_INSIGHT_DEVICE_READY_TIMEOUT_MS: '2000' };
+    async function backgroundPid() {
+      const current = JSON.parse(await readFile(service, 'utf8'));
+      const pid = Number(await readFile(join(stateRoot, scope, 'fixture-process-' + current.startId), 'utf8'));
+      t.after(() => {
+        try { process.kill(pid, 'SIGTERM'); } catch {}
+      });
+      return pid;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const background = await start(savedCommand, fallbackRun);
+      assert.equal(background.code, 0, background.stderr);
+      assert.match(background.stdout, /systemd.*background process/);
+      assert.match(background.stdout, /Device connected to Agent Insight: device-fixture/);
+      await backgroundPid();
+      const markers = (await readdir(join(stateRoot, scope))).filter(file => file.startsWith('fixture-process-'));
+      const previous = await Promise.all(markers.map(async file => Number(await readFile(join(stateRoot, scope, file), 'utf8'))));
+      const commands = await Promise.all(previous.map(pid =>
+        readFile('/proc/' + pid + '/cmdline', 'utf8').catch(() => '')));
+      assert.equal(commands.filter(command => command.includes('device-client.cjs')).length, 1);
+    }
+    const supervised = await start(savedCommand);
+    assert.equal(supervised.code, 0, supervised.stderr);
+    assert.match(supervised.stdout, /Device connected to Agent Insight: device-fixture/);
+    const oldMarkers = (await readdir(join(stateRoot, scope))).filter(file => file.startsWith('fixture-process-'));
+    for (const file of oldMarkers) {
+      const pid = Number(await readFile(join(stateRoot, scope, file), 'utf8'));
+      assert.doesNotMatch(await readFile('/proc/' + pid + '/cmdline', 'utf8').catch(() => ''), /device-client.cjs/);
+    }
+  }
+
   const systemdLog = join(root, 'systemd.log');
   const unit = 'agent-insight-device-' + scope + '.service';
   const fixture = `
@@ -508,6 +552,7 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(linux.code, 0, linux.stderr);
   const runtime = '/run/user/' + process.getuid!();
   assert.deepEqual((await readFile(systemdLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line)), [
+    { args: ['--user', 'show-environment'], runtime },
     { args: ['--user', 'daemon-reload'], runtime },
     { args: ['--user', 'enable', join(env.XDG_CONFIG_HOME, 'systemd', 'user', unit)], runtime },
     { args: ['--user', 'restart', unit], runtime },
