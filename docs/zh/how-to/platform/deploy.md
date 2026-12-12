@@ -9,12 +9,16 @@
 | 用途 | 配置 | 默认行为 |
 | --- | --- | --- |
 | SQLite | `SQLITE_PATH` | 留空时在部署数据目录创建 `platform.sqlite3` |
-| PostgreSQL | `POSTGRESQL_URL` | 填现有目标库的连接串，例如 `postgresql://platform@example.invalid:5432/agent_insight` |
-| openGauss | `OPENGAUSS_URL` | 填兼容 PostgreSQL 协议的目标库连接串，例如 `postgresql://platform@example.invalid:5432/agent_insight` |
-| MariaDB 11.4+ | `MARIADB_URL` | 使用已创建的独立库，例如 `mariadb://platform:example@example.invalid:3306/agent_insight?sslmode=verify-full` |
+| PostgreSQL | `POSTGRESQL_URL` | `postgresql://demo_user:demo_mima@postgresql:5432/agent_insight?sslmode=verify-full` |
+| openGauss | `OPENGAUSS_URL` | `postgresql://demo_user:demo_mima@opengauss:5432/agent_insight?sslmode=verify-full`（openGauss 使用 PostgreSQL 协议） |
+| MariaDB 11.4+ | `MARIADB_URL` | `mariadb://demo_user:demo_mima@mariadb:3306/agent_insight?sslmode=verify-full` |
 | ClickHouse | `CLICKHOUSE_URL`，以及 `CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` | 源码启动时空地址使用 `http://127.0.0.1:8123`。镜像启动脚本在地址为空时使用配套 ClickHouse 容器 |
 
 使用外置事务库时，先创建目标库并给平台账号授予执行建表和升级所需的权限。PostgreSQL、openGauss 和 MariaDB 的连接串只能选一个。连接错误会终止初始化。已有部署还可使用 `OBS_DATABASE_URL` 和原有 `OBS_CLICKHOUSE_*` 配置。
+
+连接串按 `协议://用户名:密码@主机:端口/库名` 填写。上表的数据库用户名是 `demo_user`，原始密码是 `demo_mima`，目标库名是 `agent_insight`。填写自己的数据库密码时，对其中的特殊字符做 URL 编码，例如 `@` 写成 `%40`、`#` 写成 `%23`、`%` 写成 `%25`。末尾的 `?sslmode=verify-full` 表示客户端要验证数据库的 TLS 证书和主机名。
+
+主机和端口取决于哪里发起连接。以名为 `postgresql` 的容器、端口映射 `127.0.0.1:15432:5432` 为例，同一 Docker 自定义网络内的 API 容器填写 `postgresql:5432`，在宿主机上运行的程序填写 `127.0.0.1:15432`。数据库部署在另一台服务器时，填写连接方可访问的数据库域名或 IP 及其监听端口。
 
 MariaDB 首次迁移使用空库。在支持 3072 字节 InnoDB 索引键的实例上，给迁移账号授予目标库的表、索引和触发器创建、升级权限及读写权限。升级至 066 前，确认迁移账号在目标库拥有 `CREATE ROUTINE` 和 `EXECUTE` 权限，供条件唯一触发器调用存储过程。连接默认验证服务端证书及主机名，自签 CA 可通过 `sslrootcert` 指定容器内可读的证书路径。仅在本机隔离测试中可显式使用 `sslmode=disable`。启用二进制日志时使用 ROW 或 MIXED 格式。源代码和镜像均通过 `npm run observation:migrate` 初始化，`/ready` 校验版本及迁移状态。MariaDB 先校验旧标识的长度和字符集，再将既有部署升级到 PostgreSQL/openGauss 的共同迁移基线。预检报告的异常值需要核实后重试。若报告公共版本缺少 MariaDB 方言登记或校验不符，使用包含匹配实现的版本重试，此类失败发生在写入迁移标记之前。恢复中断的 DDL 升级时使用升级前的备份。
 
@@ -53,7 +57,9 @@ bash scripts/start-source.sh
 
 ## 镜像安装
 
-安装机需要 Docker Engine 和 Docker Compose v2。通过 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定同版本的镜像。通过 `AGENT_INSIGHT_ENV_FILE` 可以指定自定义的环境文件。
+安装机需要 Docker Engine 和 Docker Compose v2。通过 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定与安装机架构匹配、版本一致的镜像。通过 `AGENT_INSIGHT_ENV_FILE` 可以指定自定义的环境文件。
+
+默认使用 Docker 命名卷。如需将数据保存到指定的宿主机目录，请在启动前完成[配置宿主机挂载目录](#配置宿主机挂载目录)。
 
 ### 构建平台镜像
 
@@ -102,6 +108,34 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 源码启动直接加载 `extensions/<模块>/skills/` 的内置 Skill，API 镜像已包含同样的目录和资源。诊断、Skill 测试集生成、Skill 生成和优化沿用各自的模型配置。
 
 源码和镜像部署均可在 `.env` 中通过 `EVALUATION_MAX_DATASET_BYTES` 设置评测集文档上限，单位为字节，默认 `67108864`（64 MiB），可设为 `1024` 至 `67108864` 之间的整数。Trace 回流、创建评测集和保存编辑草稿共用这个上限。Trace 回流接口的请求体上限为 64 MiB。独立入口代理可将评测集写入接口的请求体上限设为 65 MiB，为草稿请求的外层 JSON 预留空间。使用外置 MariaDB 时，`max_allowed_packet` 也需要容纳整份文档对应的写入请求。
+
+### 配置宿主机挂载目录
+
+`bash scripts/start-image.sh` 加载仓库根目录下的 `deploy/compose/platform.yaml`。镜像部署的挂载路径由该文件中的 `volumes` 决定。`.env` 中的 `PLATFORM_DATA_DIRECTORY` 用于源码启动。下面以宿主机目录 `/data/agent-insight/container-database` 为例。
+
+**1. 准备目录。** 首次部署时，在 Linux 宿主机以有权设置目录属主的账号执行。平台数据目录需要对 API 和迁移容器可写，以便保存文件产物和迁移回执。以下 UID 和 GID 对应项目 API 镜像的 `node` 用户和配套 ClickHouse 镜像的 `clickhouse` 用户；自定义镜像请使用其实际 UID 和 GID。
+
+```bash
+data_root=/data/agent-insight/container-database
+install -d -m 0750 -o 1000 -g 1000 "$data_root/platform"
+install -d -m 0750 -o 101 -g 101 "$data_root/clickhouse"
+```
+
+**2. 替换 Compose 中对应的挂载项。** 下表每行替换原有的一条，保留所在位置与缩进。冒号左侧是宿主机目录，右侧是容器内路径。已有数据的部署切换到新路径前，应先备份并将原卷数据一致地迁入新目录；直接挂载空目录会让服务从空目录启动。
+
+| 在 `deploy/compose/platform.yaml` 中的位置 | 仓库默认挂载项 | 替换为 |
+| --- | --- | --- |
+| `x-platform-api.volumes`（API 和 `migrate` 共用） | `- platform-data:/data` | `- /data/agent-insight/container-database/platform:/data` |
+| `services.clickhouse.volumes`（配套 ClickHouse） | `- clickhouse-data:/var/lib/clickhouse` | `- /data/agent-insight/container-database/clickhouse:/var/lib/clickhouse` |
+
+Web 前端随镜像交付，`services.web` 无需数据挂载。页面访问的文件产物由 API 写入容器内的 `/data/artifacts`，在此示例中对应宿主机的 `/data/agent-insight/container-database/platform/artifacts`。执行 `direct_witty.py` 时，`--target-data-dir` 对应挂到 `/data` 的宿主机目录，本例正好是工具的默认值。使用外置 ClickHouse 时，其数据目录由该实例的部署配置决定。
+
+**3. 核对实际挂载。** 运行 `bash scripts/start-image.sh` 后，在宿主机执行以下命令。示例使用项目名 `agent-insight`；自定义部署请换成实际容器名。应看到表中的路径，Web 显示「无挂载」。
+
+```bash
+docker inspect --format '{{.Name}}  {{range .Mounts}}{{.Source}} -> {{.Destination}} {{else}}无挂载{{end}}' \
+  agent-insight-api-1 agent-insight-migrate-1 agent-insight-clickhouse-1 agent-insight-web-1
+```
 
 ## 运行自定义评估器的 Skill 脚本
 
@@ -169,3 +203,73 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 模型请求沿用平台通用协议，不根据模型名称指定推理等级，也不按网关地址注入专用参数。可配置推理等级留待独立功能接入；当前不主动发送推理等级字段，是否思考取决于上游模型的默认行为。
 
 连接测试超时仅控制健康检查；诊断的生成调用使用任务预算。`MODEL_COMPLETION_TIMEOUT`、`MODEL_COMPLETION_TRUNCATED`、`MODEL_UPSTREAM_HTTP_ERROR` 分别表示生成超时、输出截断和上游 HTTP 拒绝。可用返回的错误编号或请求编号查找平台日志。
+
+## 旧版 SQLite 数据试迁
+
+### 指定两个数据库的连接串直接迁移
+
+在 Linux 部署机上准备 Python 3.9 或更高版本、Docker、与目标平台版本匹配的 API 镜像，以及 `witty_insight.db` 的一致性快照。确认目标数据库可连接后，执行 `tools/data-migration/direct_witty.py`。脚本按指定地址直连数据库，Web 和 API 服务均可关闭。从项目根目录执行以下命令，将路径、端口、库名和数据库用户名换成实际值。
+
+```bash
+source_db=/data/agent-insight/old-database/witty_insight.db
+pg_user=agent_insight
+gauss_user=agent_insight
+maria_user=agent_insight
+ch_user=agent_insight
+ch_url=http://127.0.0.1:8123/default
+```
+
+**选择一种组合执行一条命令。** 工具提示输入所选事务库和 ClickHouse 的密码；SQLite 只提示 ClickHouse 密码。下面每条命令默认扫描整份快照并回读，重复运行使用相同的数据库、平台文件目录和快照。
+
+```bash
+# PostgreSQL + ClickHouse
+python3 -B tools/data-migration/direct_witty.py --source "$source_db" \
+  --postgresql postgresql://127.0.0.1:15432/agent_insight "$pg_user" --clickhouse "$ch_url" "$ch_user"
+
+# openGauss + ClickHouse
+python3 -B tools/data-migration/direct_witty.py --source "$source_db" \
+  --opengauss opengauss://127.0.0.1:15433/agent_insight "$gauss_user" --clickhouse "$ch_url" "$ch_user"
+
+# MariaDB + ClickHouse（此地址用于本机回环连接）
+python3 -B tools/data-migration/direct_witty.py --source "$source_db" \
+  --mariadb 'mariadb://127.0.0.1:13306/agent_insight?sslmode=disable' "$maria_user" --clickhouse "$ch_url" "$ch_user"
+
+# SQLite + ClickHouse（目标文件是新版平台的 SQLite 文件）
+python3 -B tools/data-migration/direct_witty.py --source "$source_db" \
+  --sqlite /data/agent-insight/container-database/platform/platform.sqlite3 --clickhouse "$ch_url" "$ch_user"
+```
+
+PostgreSQL 兼容已有的 `--postgresql http://主机:端口 用户名` 写法。MariaDB 默认用 `sslmode=verify-full` 校验证书。SQLite 文件需要位于容器用户可写的宿主机目录中。自定义 Docker 网络可传 `--network 网络名` 并填写网络内可达的数据库地址。完整连接串仍可通过 `--transactional-url`、`--clickhouse-url` 或 `WITTY_TRANSACTIONAL_URL`、`WITTY_CLICKHOUSE_URL` 提供。空库由同版本迁移器建表，数据库账号需要相应权限。
+
+平台文件产物保存在宿主机目录，默认使用 `/data/agent-insight/container-database/platform`。已有部署使用其他平台卷时，传入 `--target-data-dir /实际平台数据目录`。直连工具从目标事务库读取账号归属。旧附件可放在源数据库旁边的 `witty-artifacts/`，也可使用 `--artifact-dir` 指定。镜像名默认读取项目配置中的 `AGENT_INSIGHT_API_IMAGE`，也可用 `--worker-image` 指定。
+
+### 查看迁移结果
+
+全量迁移完成后，终端会打印总耗时和本次报告目录。报告默认保存在源快照旁的 `witty-online-*/` 下，也可以用 `--report-parent` 指定已有目录。
+
+| 文件 | 用途 |
+| --- | --- |
+| `summary.json` | `outcomes` 按旧库行统计新增、复用、部分适配、跳过、失败和未处理，六项之和等于源库总行数。`elapsed_seconds` 记录从输入凭据后到逐行对账结束的秒数。 |
+| `skipped-reasons.txt` | 按原因和源表汇总跳过行数。 |
+| `coverage.jsonl` | 按源表和 SQLite rowid 查询每一行的结果和原因。 |
+| `apply.jsonl`、`verify.jsonl` | 分别记录写入和回读结果，用于排查具体对象。 |
+
+使用同一份快照、相同目标库和平台数据目录重新执行原命令，可以复用已迁入的数据。部分字段或关联已迁入的源行在重跑时仍可能计为部分适配。
+
+需要抽样时，在所选命令末尾加 `--sample 1`，这会实际写入样本。需要单独复核一次已有写入时，在原全量命令末尾加 `--verify-report /实际报告目录/apply.jsonl`。脚本会回读该报告登记的对象，单独统计校验耗时，并为全量报告生成带 `recheck-` 前缀的校验结果。
+
+### 账号归属和数据适配范围
+
+同一项目里的同名账号（含管理员和禁用账号）沿用目标库的身份标识、密码、权限和状态。未初始化管理员时，工具先按平台原生身份标识迁移普通用户的业务数据，登录名仍可由平台初始化。已有管理员时，缺少的普通账号按新版密码设置流程建档。归属有歧义或空库无法同时保留禁用状态时，记录原因。原系统私有 Benchmark 题集只在有明确可用的管理员归属时迁入；缺少该归属只跳过相关记录。
+
+实验历史仅写入原账号的原生实验。对缺少题库绑定的已完成 SWE-bench 实验，工具逐用例核对冻结配置、任务载荷、原始题库摘要、最终评估回执和评分，再校验附件。原题库名称已丢失时，实验中的题库标签显示原题库 ID。新版清单摘要按实际迁入的用例计算，旧题库摘要记录在写入报告的 `sourceDatasetHash`。原用户的已完成普通评分实验还需要完整的 Trace、Span、评估器和评分范围。历史评分任务的排序时间采用旧实验创建时间。写入回执使用 `native-benchmark-from-frozen-runs` 或 `native-score-only-history` 标明这两类补迁。
+
+工具逐项报告无法保持原状态的实验、缺失的原始数据集、超出新版清单大小或评估器数量限制的记录。评估重试链有唯一最终结果时只迁移该结果，早期尝试保留在逐行报告中。重复执行同一份快照会校验已有实验内容。所有业务记录的归属与原生读取结果以本次回读报告为准。
+
+对于含未登记故障模式的可靠性数据集，工具按原账号写入通过原生校验的用例，保留原用例 ID 和顺序。全部用例都依赖未登记模式时跳过整份数据集。已完成且冻结记录可验证的 SWE-bench 实验可以连同结果和附件导入，旧评论另列为跳过。查看 `summary.json` 的 `partial_projections` 可找到源数据集 ID、已回读的用例数、遗漏用例的 ID、序号及故障模式，以及各实验遗漏的评论 ID。嵌套用例数与 SQLite 行数分别统计。
+
+全量迁移会按原账号恢复私有技能的完整文件、生成器会话的工作区文件和消息正文，以及可核对基线的优化会话与工作台会话。将旧应用目录里的 `data/storage/skills/<技能ID>/v<旧版本>/` 按原相对路径复制到 `witty-artifacts/` 下。工具按照旧版本清单读取文件，并核对 `SKILL.md` 和数据库正文。对从 v0 起算的技能，新版版本号整体加一，对应关系保存在 `partial_projections`。缺少文件时，技能及依赖该版本的记录会列出具体原因。
+
+优化会话仅恢复原生可表示的计划与条目字段。消息结构块、优化暂存文件、未映射的会话和计划字段可在 `skipped-reasons.txt` 及 `summary.json` 的 `partial_projections` 中查看。工作台仅恢复可验证的同账号关联。旧任务保留原始状态。再次运行会核对目标记录，用户后来编辑的内容将报告差异。
+
+对 `ExecutionSkill`，工具按原账号在迁入的执行 Span 上回读技能名。已核实的关系行计入已适配，投影名为 `skill-name-in-existing-span-only`。这项计数包括已存在的技能名；旧关系的主技能标记、版本和创建时间仍保存在源库。
