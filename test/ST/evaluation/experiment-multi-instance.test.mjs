@@ -306,7 +306,7 @@ async function startModelFixture(t, directory) {
     { action: 'task', resource: '*', effect: 'allow' },
     { action: 'subagent', resource: '*', effect: 'allow' },
   ] }), { mode: 0o600 });
-  return { configPath, requests, holdClosed, nativeConfigPath, nativeHome, nativeWorkspace, nativeStages };
+  return { configPath, requests, holdClosed, nativeConfigPath, nativeHome, nativeWorkspace, nativeStages, baseUrl: providers.fixture.settings.baseURL };
 }
 
 function deviceOpenCodeEnv(binary, runtime) {
@@ -652,7 +652,7 @@ test('experiment execution and scores are reproducible across two platform insta
     }
   });
 
-  await t.test('runs pinned batch dataset cases and scores saved Agent output across instances', async () => {
+  await t.test('runs pinned batch dataset cases and scores saved Agent output across instances', async t => {
     const source = await ok(a, datasetPath, 201, { method: 'POST', key: 'native-batch-dataset', body: {
       name: 'Batch order states', cases: [
         { id: 'manual', input: 'What is the batch manual order status?', expectedOutput: 'Shipped' },
@@ -663,9 +663,14 @@ test('experiment execution and scores are reproducible across two platform insta
     const config = { sourceMode: 'dataset', executionTarget: 'opencode', autoEval: false, evaluators: assets.evaluators,
       dataset: { id: source.id, revision: source.revision, digest: source.digest } };
     const create = { method: 'POST', key: 'native-manual-batch', body: { taskName: 'Manual scoring', config } };
+    const provider = runtime ?? await startModelFixture(t, env.OBS_ARTIFACT_DIRECTORY);
     if (!runtime) {
-      assert.equal((await ok(a, route, 503, create)).code, 'EVALUATION_BATCH_RUNTIME_UNAVAILABLE');
-      return;
+      const settings = base + '/platform/model-config';
+      const saved = await ok(a, settings, 200, { method: 'POST', body: {
+        action: 'saveModel', config: { name: 'Batch model', provider: 'custom', model: 'test',
+          protocol: 'openai-compatible', baseUrl: provider.baseUrl, testTimeoutMs: 10000 },
+      } });
+      t.after(() => ok(b, settings, 200, { method: 'POST', body: { action: 'deleteModel', configId: saved.activeConfigId } }));
     }
     async function completed(origin, endpoint, caseId, status) {
       for (let attempt = 0; attempt < 150; attempt++) {
@@ -686,18 +691,18 @@ test('experiment execution and scores are reproducible across two platform insta
     const start = { method: 'POST', key: 'native-manual-start', body: { action: 'start', caseIds: ['manual'] } };
     assert.deepEqual(...await Promise.all([ok(a, manual, 202, start), ok(b, manual, 202, start)]));
     assert.equal((await completed(b, manual, 'manual', 'executed')).canEvaluate, true);
-    const calls = runtime.requests.length;
+    const calls = provider.requests.length;
     await ok(b, manual, 202, { method: 'POST', key: 'native-manual-score', body: { action: 'retry-evaluate', caseIds: ['manual'] } });
     const scored = await completed(a, manual, 'manual', 'pass');
     assert.equal(scored.score, 100);
-    assert.equal(runtime.requests.length, calls, 'retry-evaluate uses the prior output instead of running the Agent');
+    assert.equal(provider.requests.length, calls, 'retry-evaluate uses the prior output instead of running the Agent');
     assert.equal(Object.hasOwn(scored, 'execution'), false);
     await ok(a, automatic, 202, { method: 'POST', key: 'native-auto-start', body: { action: 'start', caseIds: ['automatic'] } });
     assert.equal((await completed(b, automatic, 'automatic', 'pass')).score, 0);
-    assert.equal(runtime.requests.length, calls + 1);
+    assert.equal(provider.requests.length, calls + 1);
   });
 
-  await t.test('evaluates real indexed trajectories, pinned reference and retry across two instances', async () => {
+  await t.test('evaluates real indexed trajectories, pinned reference and retry across two instances', async t => {
     async function checkEvaluatorTrace(traceId, expectedAgent) {
       assert.match(traceId, /^[a-f0-9]{32}$/);
       for (let attempt = 0; attempt < 60; attempt++) {
@@ -718,6 +723,7 @@ test('experiment execution and scores are reproducible across two platform insta
         model: 'trajectory-fixture', protocol: 'openai-compatible', baseUrl: trajectoryProviderOrigin + '/v1', testTimeoutMs: 10000 },
     } });
     assert.ok(configured.activeConfigId);
+    t.after(() => ok(b, settings, 200, { method: 'POST', body: { action: 'deleteModel', configId: configured.activeConfigId } }));
     async function importTrace(query, suffix) {
       const id = 'trajectory-fixture-' + suffix;
       const accepted = await ok(a, base + '/observation/traces/imports', 201, { method: 'POST', body: {

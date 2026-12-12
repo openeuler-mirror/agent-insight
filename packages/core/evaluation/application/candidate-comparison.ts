@@ -1,5 +1,5 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
+import type { AgentTaskRuntime } from '../../foundation/agent-runtime/interfaces/agent-runtime';
 import type { ObservationSpan } from '../../observation/interfaces/trace-service';
 import type { CandidateRetest, SkillFiles, SkillReference, SkillRetestPlan } from '../../optimization/interfaces/skill-optimization-service';
 import type { DatasetService } from '../interfaces/dataset-service';
@@ -12,7 +12,7 @@ const missingEvidence = (message: string) => experimentError('OPTIMIZATION_CANDI
 export function createCandidateComparison(options: {
   datasets: Pick<DatasetService, 'get'>;
   evaluators: EvaluatorRegistry;
-  runtime?: AgentRuntimeProvider;
+  runtime?: AgentTaskRuntime;
   readEvidence(context: WorkspaceContext, traceId: string | undefined, artifact: SkillReference): Promise<readonly ObservationSpan[]>;
 }) {
   const { datasets, evaluators, runtime } = options;

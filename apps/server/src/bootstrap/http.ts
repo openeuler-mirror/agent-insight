@@ -158,7 +158,10 @@ import { bindModelTextForwarder } from '../../../../packages/core/foundation/mod
 import type { ModelCompletionOptions } from '../../../../packages/core/foundation/model-config/model-configuration-service';
 import { createQuickstartGuideMock } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-mock';
 import { createStoredQuickstartGuide } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-storage';
-import { createOpenCodeRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
+import { createAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/application/agent-runtime';
+import { createRuntimeCapacity, defaultRuntimeConcurrency } from '../../../../packages/core/foundation/agent-runtime/application/concurrency-control';
+import { createRegisteredDiagnosisRuntime } from './registered-diagnosis-opencode';
+import { bundledOpenCodeBinary, createOpenCodeProvider } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
 import { createDeviceCommandRecords } from '../../../../packages/core/foundation/device-commands/adapters/command-records';
 import { createDeviceCommands } from '../../../../packages/core/foundation/device-commands/application/commands';
 import { commandError } from '../../../../packages/core/foundation/device-commands/device-command-errors';
@@ -283,6 +286,11 @@ if (!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId) || !/^[!-~]{24,512}$/.test(token))
 const instanceId = process.env.OBS_INSTANCE_ID ?? randomUUID();
 const leaseMs = positiveInt('OBS_LEASE_MS', 20_000, 1_000, 300_000);
 const logger = createLogger(loggingConfig());
+const capacity = createRuntimeCapacity(positiveInt('AGENT_RUNTIME_MAX_CONCURRENCY', defaultRuntimeConcurrency));
+const runtimeOptions = {
+  logger, instanceId,
+  maximumTimeoutMs: ordinaryExecutionLimits.maxTimeoutSeconds * 1000,
+};
 const reporter = createErrorReporter(logger);
 const storage = createPlatformStorage({ ...config, artifactDirectory: required('OBS_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
 const { transactional: { runner }, analytical: { client: projector }, artifacts } = storage;
@@ -367,15 +375,22 @@ const datasetGeneration = process.env.EVALUATION_DATASET_GENERATION_MOCK === '1'
   ? createDatasetGenerationMock({ datasets: baseDatasets, listTraces: service.listTraces, readTrace: service.getTraceDetail, reporter })
   : nativeDatasetGeneration;
 const datasets = datasetGeneration.datasets;
+const storedModelConfiguration = process.env.PLATFORM_MODEL_CONFIG_MOCK !== '1' ? createStoredModelConfiguration(runner, {
+  canWritePrices: context => projectAdmin(context.principalId),
+  encryptionKey: process.env.PLATFORM_SETTINGS_ENCRYPTION_KEY,
+}) : undefined;
 const runtimeConfigured = ['EVALUATION_OPENCODE_BINARY', 'EVALUATION_OPENCODE_CONFIG', 'EVALUATION_OPENCODE_MODEL']
   .some(name => process.env[name] !== undefined);
-const runtime = runtimeConfigured ? createOpenCodeRuntime({
-  maximumTimeoutMs: ordinaryExecutionLimits.maxTimeoutSeconds * 1000,
+const configuredRuntime = runtimeConfigured ? createAgentRuntime(createOpenCodeProvider({
+  ...runtimeOptions,
   binary: required('EVALUATION_OPENCODE_BINARY'),
-  logger, instanceId,
   configPath: required('EVALUATION_OPENCODE_CONFIG'),
   model: required('EVALUATION_OPENCODE_MODEL'),
-}) : undefined;
+}), { capacity }) : undefined;
+const runtime = configuredRuntime ?? (storedModelConfiguration && createAgentRuntime(createOpenCodeProvider({
+  ...runtimeOptions,
+  binary: bundledOpenCodeBinary(),
+}), { capacity, models: storedModelConfiguration }));
 
 const evaluationCompletionOptions = { useProviderDefaultOutputLimit: true } satisfies ModelCompletionOptions;
 
@@ -430,14 +445,15 @@ const evaluators = createBuiltinEvaluatorRegistry({
     return executionId === traceId ? events : [];
   },
   readSkill: readEvaluatedSkill,
-  taskCompletionFallback: runtime && (async (context, request) => (await runtime.run(context, {
-    agentKey: runtime.key, prompt: request.system + '\n\n' + request.user, timeoutMs: 180_000,
+  // Retrying a failed registry call through the same registered model is not an independent fallback.
+  taskCompletionFallback: configuredRuntime && (async (context, request) => (await configuredRuntime.run(context, {
+    agentKey: configuredRuntime.key, prompt: request.system + '\n\n' + request.user, timeoutMs: 180_000,
   })).text),
 });
 const runtimes: ExperimentExecutor[] = [];
 if (runtime) {
   runtimes.push({
-    key: runtime.key, version: runtime.version,
+    key: runtime.key, version: runtime.version, usesOwnerModel: !configuredRuntime,
     executeCase: (context, input) => runtime.run(context, { agentKey: runtime.key, prompt: input.prompt, timeoutMs: input.timeoutMs }),
   });
 }
@@ -643,10 +659,6 @@ const faultInjectionController = createFaultInjectionController(faultLifecycle, 
   projectId, managed: !faultMockEnabled,
   worker: faultWorkerToken ? { id: faultMockEnabled ? 'mock-fault-worker' : required('PLATFORM_FAULT_WORKER_ID'), token: faultWorkerToken } : undefined,
 });
-const storedModelConfiguration = process.env.PLATFORM_MODEL_CONFIG_MOCK !== '1' ? createStoredModelConfiguration(runner, {
-  canWritePrices: context => projectAdmin(context.principalId),
-  encryptionKey: process.env.PLATFORM_SETTINGS_ENCRYPTION_KEY,
-}) : undefined;
 const modelConfiguration = storedModelConfiguration ?? createModelConfigurationMock(context => projectAdmin(context.principalId));
 const taskModelProxy = storedModelConfiguration && createNativeTaskModelProxy({
   records: createPostgresTaskModelRecords(runner), models: storedModelConfiguration, archive: service.acceptOtlp,
@@ -894,7 +906,8 @@ const diagnosisServices = composeDiagnosis({
   runner, records: debugRecords, projectId, observation: service, projection: executionProjection, artifacts,
   runtime,
   models: storedModelConfiguration,
-  openCodeBinary: process.env.EVALUATION_OPENCODE_BINARY,
+  registeredRuntime: storedModelConfiguration && createRegisteredDiagnosisRuntime(storedModelConfiguration, logger, instanceId,
+    capacity, process.env.EVALUATION_OPENCODE_BINARY),
   registryPath: process.env.DIAGNOSIS_ANALYZER_REGISTRY || undefined,
   defaultAnalyzerKey: process.env.DIAGNOSIS_DEFAULT_ANALYZER_KEY || undefined,
   readSkillDigest: readDiagnosisSkillDigest, logger, instanceId,
@@ -953,7 +966,7 @@ const skillGenerator = skillOptimization ? createSkillGeneratorMock(skillOptimiz
       const selected = settings.modelConfigId ?? (await storedModelConfiguration.readSettings(context)).activeConfigId;
       if (selected) return storedModelConfiguration.completeText(context, selected, prompt);
     }
-    if (!settings.modelConfigId && runtime) return (await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 })).text;
+    if (!settings.modelConfigId && configuredRuntime) return (await configuredRuntime.run(context, { agentKey: configuredRuntime.key, prompt, timeoutMs: 120_000 })).text;
     throw new ApplicationError({ code: 'OPTIMIZATION_GENERATION_PROVIDER_REQUIRED', category: 'unavailable',
       safeMessage: 'Configure a Skill generation model before submitting a request.', retryable: false });
   },
@@ -994,9 +1007,9 @@ async function judgeTrajectory(context: WorkspaceContext, prompt: string, model?
       return storedModelConfiguration.completeText(context, configId, prompt, { ...evaluationCompletionOptions, system });
     }
   }
-  if (runtime && (!model || model === process.env.EVALUATION_OPENCODE_MODEL)) {
+  if (configuredRuntime && (!model || model === process.env.EVALUATION_OPENCODE_MODEL)) {
     if (process.env.EVALUATION_OPENCODE_MODEL) onModel?.(process.env.EVALUATION_OPENCODE_MODEL);
-    return (await runtime.run(context, { agentKey: runtime.key, system, prompt, timeoutMs: 120_000 })).text;
+    return (await configuredRuntime.run(context, { agentKey: configuredRuntime.key, system, prompt, timeoutMs: 120_000 })).text;
   }
   throw new ApplicationError({ code: 'TRAJECTORY_MODEL_REQUIRED', category: 'unavailable',
     safeMessage: 'Configure a model before running trajectory evaluation.', retryable: false });
@@ -1004,9 +1017,9 @@ async function judgeTrajectory(context: WorkspaceContext, prompt: string, model?
 async function completeWorkspaceText(context: WorkspaceContext, prompt: string, configId?: string, options?: ModelCompletionOptions) {
   const completion = await resolveWorkspaceCompletion(context, configId, options);
   if (completion) return completion(context, prompt);
-  if (!runtime) return undefined;
-  const { text } = await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 });
-  return { text, modelLabel: process.env.EVALUATION_OPENCODE_MODEL ?? runtime.key };
+  if (!configuredRuntime) return undefined;
+  const { text } = await configuredRuntime.run(context, { agentKey: configuredRuntime.key, prompt, timeoutMs: 120_000 });
+  return { text, modelLabel: process.env.EVALUATION_OPENCODE_MODEL ?? configuredRuntime.key };
 }
 const nativeWorkbench = workbenchMockEnabled ? undefined : createNativeWorkbench({
   records: nativeWorkbenchRecords, catalog: nativeSkillCatalog, datasets, evaluators,

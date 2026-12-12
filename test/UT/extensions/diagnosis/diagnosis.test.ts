@@ -122,7 +122,7 @@ test('documented read-only library validation and prepared node outputs use the 
 
 test('native tool affordances expose the file contract and publish through original stage validation',async()=>{
  const phases:string[]=[];
- const a=createTraceDiagnosisAnalyzer({logger,instanceId:'native-contract',runtime:{key:'alternate-native-runtime',version:'fixture',toolProtocol:'native',
+ const a=createTraceDiagnosisAnalyzer({logger,instanceId:'native-contract',runtime:{key:'alternate-native-runtime',version:'fixture',capabilities: () => ({ workspace: false, toolProtocol: 'native', maximumTimeoutMs: 3600000 }),
   async run(ctx,input){
    const tools=new Map(input.tools!.map(tool=>[tool.name,tool]));
    const call=(name:string,args:Record<string,unknown>,readOnly=false)=>tools.get(name)!.invoke(ctx,args,{readOnly});
@@ -143,7 +143,7 @@ test('native tool affordances expose the file contract and publish through origi
 test('the host validates reviewed artifacts when a native agent ends without an explicit verification tool',async()=>{
  for(const mode of ['finding','invalid-quote'] as const){
  const model=protocolModel(mode);
- const a=createTraceDiagnosisAnalyzer({logger,instanceId:'host-finalization',runtime:{key:'native-fixture',version:'1',toolProtocol:'native',
+ const a=createTraceDiagnosisAnalyzer({logger,instanceId:'host-finalization',runtime:{key:'native-fixture',version:'1',capabilities: () => ({ workspace: false, toolProtocol: 'native', maximumTimeoutMs: 3600000 }),
   async run(ctx,input){
    assert.equal(input.requireToolCompletion,false);
    const runtime=createToolAgentRuntime({logger,instanceId:'host-finalization',complete:model.complete});

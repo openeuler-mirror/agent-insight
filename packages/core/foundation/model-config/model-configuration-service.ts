@@ -68,6 +68,21 @@ export interface ModelConfigurationService {
   replacePricing(context: CallContext, prices: ModelPrice[]): Promise<{ ok: true; count: number }>;
 }
 
+/** Server-only resolution. Never serialize this snapshot into a job, log or HTTP response. */
+export interface RuntimeModel {
+  limit?: { context: number; output: number };
+  revision: string;
+  model: string;
+  protocol: ModelConnection['protocol'];
+  baseURL: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+}
+
+export interface RuntimeModelSource {
+  resolveRuntimeModel(context: CallContext): Promise<RuntimeModel | undefined>;
+}
+
 export interface ModelGenerationService {
   bindModel(context: CallContext, configId?: string): Promise<{ configId: string; revision: string }>;
   completeBoundText(context: CallContext, binding: { configId: string; revision: string }, prompt: string, options?: ModelCompletionOptions): Promise<string>;

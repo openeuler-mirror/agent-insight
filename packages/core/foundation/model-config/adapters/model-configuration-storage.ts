@@ -5,7 +5,7 @@ import { createCredentialCipher } from '../../settings/credential-cipher';
 import { createSettingDocument } from '../../settings/adapters/setting-transactions';
 import type { TransactionRunner } from '../../storage/interfaces/transactional/session';
 import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
-import type { BoundModelForwarder, ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
+import type { BoundModelForwarder, ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, RuntimeModelSource, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
 import { modelPricingView } from '../model-pricing-view';
 import { createTavilySearch } from './tavily';
 import { createModelConnectionProbe } from './model-connection-probe';
@@ -40,7 +40,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   encryptionKey?: string;
   modelTransport?: typeof fetch;
   searchTransport?: typeof fetch;
-}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder & BoundModelForwarder {
+}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder & BoundModelForwarder & RuntimeModelSource {
   const state = createSettingDocument<Configuration>(runner, 'model-settings', 'principal',
     () => ({ models: [], active: null, searchProvider: 'none' }));
   const prices = createSettingDocument<ModelPrice[]>(runner, 'model-pricing', 'project', () => []);
@@ -85,6 +85,15 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
     return revealModel(context, model);
   }
   return {
+    async resolveRuntimeModel(context) {
+      const current = await state.read(context);
+      if (!current.active) return undefined;
+      const saved = requireModel(current, current.active);
+      const { model, protocol, apiKey, headers } = revealModel(context, saved);
+      const endpoint = probe.target(saved);
+      const baseURL = endpoint.href.slice(0, -(protocol === 'anthropic' ? '/messages' : '/chat/completions').length);
+      return { revision: revision(saved), model, protocol, baseURL, apiKey, headers };
+    },
     async bindModel(context, configId) {
       const current = await state.read(context);
       const model = requireModel(current, configId ?? current.active ?? '');

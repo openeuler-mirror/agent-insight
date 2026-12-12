@@ -13,7 +13,7 @@ import type { Logger } from '../../../../packages/core/foundation/common/logging
 import { traceDiagnosisAnalyzer, type TraceDiagnosisAnalyzer, type TraceDiagnosisAnalysisResult, type TraceDiagnosisPhase } from '../../../../packages/core/diagnosis/interfaces/trace-diagnosis-run-service';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { spanBundle } from './span-bundle';
-import type { AgentRuntimeProvider, AgentRuntimeTool } from '../../../../packages/core/foundation/agent-runtime';
+import type { AgentTaskRuntime, AgentRuntimeTool } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 
 const diagnosisTimeoutMs = 60 * 60_000;
 const execute = promisify(execFile);
@@ -69,7 +69,7 @@ export function diagnosisDraftProblem(content: string, path?: string): string | 
   }
 }
 
-export function createTraceDiagnosisAnalyzer(options: { logger: Logger; instanceId: string; runtime: AgentRuntimeProvider }): TraceDiagnosisAnalyzer {
+export function createTraceDiagnosisAnalyzer(options: { logger: Logger; instanceId: string; runtime: AgentTaskRuntime }): TraceDiagnosisAnalyzer {
   const { directory: skillRoot, content: skill } = loadDiagnosisSkill(traceDiagnosisAnalyzer.key);
   const digest = digestResources(skillRoot, digestResources(adapterRoot)).digest('hex');
   let catalog: Promise<Record<string, string>> | undefined;
@@ -120,7 +120,7 @@ export function createTraceDiagnosisAnalyzer(options: { logger: Logger; instance
         log('info', 'Diagnosis stage published', 'diagnosis.' + next);
         await publish(next, await snapshot());
       }
-      const native = options.runtime.toolProtocol === 'native';
+      const native = options.runtime.capabilities().toolProtocol === 'native';
       const resuming = input.savedScan !== undefined;
       const instructions = [...(native ? [] : [skill]),
         native ? 'Use native platform MCP tools. Tool arguments follow the declared schemas; do not write tool-call JSON in assistant text.' : 'Platform tool protocol: return exactly one JSON object per response, never Markdown fences.',

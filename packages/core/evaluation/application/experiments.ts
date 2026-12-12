@@ -124,20 +124,20 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
   execution?: { concurrency?: number; agentTimeoutSeconds?: number }, update?: CaseProgressUpdate,
   saved?: Pick<OrdinaryCaseExecution, 'actualOutput' | 'traceId' | 'partialResults'>): Promise<CaseResult[]> {
   context.signal?.throwIfAborted();
+  const scoringContext = evidenceOwner ? { ...context, principalId: evidenceOwner } : context;
   let output: EvaluationValue | undefined = saved?.actualOutput ?? item.output;
   let traceId = saved?.traceId ?? item.traceId;
   if (runtime && saved?.actualOutput === undefined) {
     const turns = item.conversation === undefined ? [] : conversationTurns(item.conversation, () => { throw invalidExperimentPlan(); });
     const conversation = turns.length > 1 ? { version: 1 as const, turns: turns.map(({ id, input }) => ({ id, input })) } : undefined;
     if (conversation && !deviceSelection) throw experimentError('MULTI_TURN_UNSUPPORTED', 'invalid-input', '所选执行目标未声明支持多轮会话。');
-    const executed = await runtime.executeCase(context, { runId, caseId: item.id, prompt: item.input, ...(conversation && { conversation }), timeoutMs: (execution?.agentTimeoutSeconds ?? legacyExecutionTimeoutSeconds) * 1000,
+    const executed = await runtime.executeCase(runtime.usesOwnerModel ? scoringContext : context, { runId, caseId: item.id, prompt: item.input, ...(conversation && { conversation }), timeoutMs: (execution?.agentTimeoutSeconds ?? legacyExecutionTimeoutSeconds) * 1000,
       ...(update && { waitingForTrace: () => update({ phase: 'trace' }) }),
       ...((execution?.concurrency ?? 1) > 1 && { parallelCases: true }), deviceSelection });
     output = executed.text;
     traceId = executed.traceId;
     await update?.({ phase: 'evaluation', traceId, actualOutput: executed.text });
   }
-  const scoringContext = evidenceOwner ? { ...context, principalId: evidenceOwner } : context;
   const results: CaseResult[] = [...(saved?.partialResults ?? [])];
   const pending = scorers.filter(evaluator => !results.some(result => sameExperimentEvaluator(result.evaluator, evaluator)));
   const needsTrajectory = pending.some(evaluator => evaluator.readsOptionalTrajectory || evaluator.required.includes('trajectory'));

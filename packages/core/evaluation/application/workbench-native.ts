@@ -1,7 +1,7 @@
 import { selectExperimentCasePage } from './experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
-import type { AgentRuntimeOutput, AgentRuntimeProvider } from '../../foundation/agent-runtime';
+import type { AgentRuntimeOutput, AgentTaskRuntime } from '../../foundation/agent-runtime/interfaces/agent-runtime';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
@@ -153,7 +153,7 @@ export function createNativeWorkbench(options: {
   observation: ObservationReader;
   evidence: ExperimentEvidence;
   reporter: ErrorReporter;
-  runtime?: AgentRuntimeProvider;
+  runtime?: AgentTaskRuntime;
   device?: WorkbenchDeviceExecution;
   triggerActivity?: {
     selectConfiguration(context: WorkspaceContext, configId?: string): Promise<string>;

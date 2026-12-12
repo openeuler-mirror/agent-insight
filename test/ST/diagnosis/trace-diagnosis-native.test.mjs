@@ -452,11 +452,7 @@ test('native Diagnosis runs against indexed Trace evidence and owns persisted jo
   assert.equal((await call(second, diagnosis + '/runs/' + imported.runId)).report.digest, run.report.digest);
   mode = 'normal';
 
-  if (!runtimeBinary) {
-    assert.equal((await call(first, diagnosis + '/execute', 503, { method: 'POST', key: 'debug-no-runtime', body: {
-      query: 'Inspect release', mode: 'batch',
-    } })).code, 'DEBUG_WORKBENCH_RUNTIME_REQUIRED');
-  } else {
+  {
     const execute = async (target, key, input) => {
       const queued = await call(target, diagnosis + '/execute', 202, { method: 'POST', key, body: input });
       const result = await until(async () => {

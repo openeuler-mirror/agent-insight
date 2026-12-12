@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../common/context/call-context';
 import { ApplicationError } from '../../common/errors/runtime';
 import type { ApiError } from '../../common/errors/safe-error';
-import type { DialogRecords, ProviderDialog } from '../adapters/dialog-records';
-import type { OpenCodeInteractiveProvider } from '../adapters/opencode/interactive';
-import type { InteractiveAgentService, InteractionReply } from '../interactive-service';
+import type { DialogRecords, InteractiveProvider, ProviderDialog } from '../interfaces/internal/interactive-provider';
+import type { InteractiveAgentService, InteractionReply } from '../interfaces/interactive-service';
 
 const issue = (code: string, category: 'invalid-input' | 'unavailable' | 'forbidden', safeMessage: string) =>
   new ApplicationError({ code, category, safeMessage, retryable: false });
@@ -17,7 +16,7 @@ function workspace(context: CallContext): WorkspaceContext {
 }
 
 export function createInteractiveAgent(options: {
-  provider: OpenCodeInteractiveProvider; records: DialogRecords; report(error: unknown, context: CallContext): ApiError;
+  provider: InteractiveProvider; records: DialogRecords; report(error: unknown, context: CallContext): ApiError;
 }): InteractiveAgentService {
   const { provider, records } = options;
   return {
@@ -60,7 +59,7 @@ export function createInteractiveAgent(options: {
           timer.unref();
           pending.set(requestId, timer);
         });
-        return { text: result.text, runtimeId: 'opencode', interaction: timedOut ? 'timed-out' : seen.size ? 'answered' : 'auto-deny' };
+        return { text: result.text, runtimeId: provider.key, interaction: timedOut ? 'timed-out' : seen.size ? 'answered' : 'auto-deny' };
       } finally {
         for (const timer of pending.values()) clearTimeout(timer);
         await Promise.all(expirations);

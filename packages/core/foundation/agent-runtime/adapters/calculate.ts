@@ -1,4 +1,4 @@
-import type { AgentRuntimeTool } from '..';
+import type { AgentRuntimeTool } from '../interfaces/agent-runtime';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { CallContext } from '../../common/context/call-context';

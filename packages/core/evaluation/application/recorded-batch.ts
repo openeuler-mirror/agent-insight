@@ -148,7 +148,7 @@ export function createRecordedBatch(deps: {
   async function execute(context: WorkspaceContext, job: ClaimedRecordedBatch, source: BatchDatasetCase): Promise<BatchExecution> {
     if (job.config.sourceMode !== 'dataset') throw invalidEvaluationRequest();
     const runtime = getRuntime(job.config.executionTarget, source.runtimeVersion);
-    const result = await runtime.executeCase(context, { runId: job.runId, caseId: source.caseId, prompt: source.input, timeoutMs: 120_000 });
+    const result = await runtime.executeCase(runtime.usesOwnerModel ? { ...context, principalId: job.ownerId } : context, { runId: job.runId, caseId: source.caseId, prompt: source.input, timeoutMs: 120_000 });
     if (!result.text.trim()) throw batchOutputRequired();
     async function* content() { yield Buffer.from(result.text); }
     return { output: await artifacts.put(context, content()), traceId: result.traceId };

@@ -1,3 +1,4 @@
+import type { AgentRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
@@ -14,7 +15,7 @@ import {
   confirmedDiagnosisPlan, createDiagnosisCopilot, diagnosisOptimizationKind as kind, diagnosisRunActive, runDiagnosisPlan,
 } from '../../../../packages/core/optimization/application/diagnosis-copilot';
 import type {
-  DiagnosisPlanExecution, DiagnosisRunDraft, DiagnosisRunEvent, DiagnosisRunInput,
+  DiagnosisRunDraft, DiagnosisRunEvent, DiagnosisRunInput,
 } from '../../../../packages/core/optimization/interfaces/internal/diagnosis-copilot';
 import type { ApiError } from '../../../../packages/core/foundation/common/errors/safe-error';
 import { diagnosisCandidate } from '../../../../packages/core/optimization/application/skill-candidates';
@@ -46,7 +47,7 @@ export function composeDiagnosisCopilot(options: {
   candidates: CandidateTransactionalRecords;
   retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
   reportRetestError(error: unknown, context: WorkspaceContext, runId: string): ApiError;
-  runtime?: { runWorkspace: DiagnosisPlanExecution['run'] };
+  runtime?: Pick<AgentRuntime, 'runWorkspace'>;
   instructions: string;
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
   resolveVersion(context: CallContext, asset: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
@@ -67,7 +68,7 @@ export function composeDiagnosisCopilot(options: {
       const prior = row.diagnosisRunId && await tasks.readIn(db, context, kind, row.diagnosisRunId);
       if (prior && (diagnosisRunActive(prior.state) || prior.state === 'succeeded')) return runView(prior);
       if (!options.runtime) throw skillWorkspaceError('OPTIMIZATION_RUNTIME_REQUIRED', 'unsupported-operation',
-        'Configure the platform OpenCode runtime before confirming a diagnosis optimization plan.');
+        'Configure the platform Agent runtime before confirming a diagnosis optimization plan.');
       const input = confirmedDiagnosisPlan(row, planId);
       const id = 'skill-opt-run-' + randomUUID();
       const task = await tasks.enqueueIn(db, context, { id, kind, scopeKey: row.id, key: id,
@@ -140,7 +141,7 @@ export function composeDiagnosisCopilot(options: {
         const owner = { ...context, principalId: task.ownerId };
         const row = await sessions.read(owner, task.scopeKey);
         if (row.diagnosisRunId !== task.id || !row.diagnosisSource) throw missing();
-        if (!options.runtime) throw skillWorkspaceError('OPTIMIZATION_RUNTIME_REQUIRED', 'unsupported-operation', 'The platform OpenCode runtime is unavailable.');
+        if (!options.runtime) throw skillWorkspaceError('OPTIMIZATION_RUNTIME_REQUIRED', 'unsupported-operation', 'The platform Agent runtime is unavailable.');
         const { files } = await options.resolveVersion(owner, row.base);
         async function append(event: DiagnosisRunEvent | { kind: 'restart' }) {
           if (!await tasks.appendView(context, task, event, 2048)) throw missing();

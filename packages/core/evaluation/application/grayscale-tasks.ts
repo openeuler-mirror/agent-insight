@@ -209,7 +209,7 @@ export function createGrayscaleTasks({ records, tasks, datasets, configs, readTr
         if (action.reexecute) {
           const runtime = task.runtimeKey ? runtimesByKey.get(task.runtimeKey) : undefined;
           if (!runtime) throw unavailable();
-          const execution = await runtime.executeCase(worker, { runId: row.id, caseId: item.id + ':' + action.side,
+          const execution = await runtime.executeCase(runtime.usesOwnerModel ? owner : worker, { runId: row.id, caseId: item.id + ':' + action.side,
             prompt: 'Answer the request using the provided fixed Skill snapshot.\n' + JSON.stringify({ files: task.files[action.side], input: item.input }),
             timeoutMs: 120_000 });
           output = execution.text;
@@ -220,7 +220,7 @@ export function createGrayscaleTasks({ records, tasks, datasets, configs, readTr
           result[item.id][action.side] = { status: 'executed', output, traceIds, runIndex };
           continue;
         }
-        const scored = await evaluateExperimentCase(worker, row.id, { id: item.id, input: item.input, reference: item.expected, output }, scorers);
+        const scored = await evaluateExperimentCase(owner, row.id, { id: item.id, input: item.input, reference: item.expected, output }, scorers);
         const values = scored.flatMap(value => value.status === 'scored' ? [value.score] : []);
         const failure = scored.find(value => value.status === 'unscored');
         const error = failure && reporter.capture(requestError('GRAYSCALE_UNSCORED', 'invalid-content', failure.reason),

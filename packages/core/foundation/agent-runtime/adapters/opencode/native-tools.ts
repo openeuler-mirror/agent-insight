@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import type { AgentRuntimeInput, AgentRuntimeOutput } from '../..';
+import type { AgentRuntimeInput, AgentRuntimeOutput } from '../../interfaces/agent-runtime';
 import type { CallContext } from '../../../common/context/call-context';
 import type { Logger } from '../../../common/logging/logger';
 import { ApplicationError } from '../../../common/errors/runtime';
@@ -21,14 +21,13 @@ export async function runNativeToolSession(context:CallContext,input:AgentRuntim
   execute(context:CallContext,input:AgentRuntimeInput,bridge:NativeToolBridge):Promise<{text:string;sessionId?:string}>;
   logger?:Logger;instanceId?:string;
 }):Promise<AgentRuntimeOutput> {
-  const timeout=input.timeoutMs??120000;
-  if(!Number.isSafeInteger(timeout)||timeout<1||timeout>maximumToolSessionMs||!input.tools?.length||
+  if(!input.tools?.length||
     new Set(input.tools.map(tool=>tool.name)).size!==input.tools.length||
     input.tools.some(tool=>!/^[a-z_]{1,32}$/.test(tool.name)||tool.name==='calculate'))
     throw failure('AGENT_RUNTIME_INPUT_INVALID','Invalid native tool execution input.');
   const token=randomBytes(32).toString('hex'),id=randomBytes(16).toString('hex');
-  const server=createServer();const completed=new AbortController();const deadline=AbortSignal.timeout(timeout);
-  const scope={...context,signal:AbortSignal.any([...(context.signal?[context.signal]:[]),completed.signal,deadline])};
+  const server=createServer();const completed=new AbortController();
+  const scope={...context,signal:AbortSignal.any([...(context.signal?[context.signal]:[]),completed.signal])};
   let verified=false,count=0;const started=Date.now();
   const log=(level:'info'|'warn',message:string,code?:string)=>options.logger?.log(level,message,
     {requestId:context.requestId,module:'agent-runtime',instanceId:options.instanceId??'opencode',...(code&&{code})},
@@ -82,7 +81,6 @@ export async function runNativeToolSession(context:CallContext,input:AgentRuntim
       tools:[...input.tools.map(tool=>tool.name),'calculate'],readOnlyTools:[...input.tools.filter(tool=>tool.readOnly).map(tool=>tool.name),'calculate'],
     }).catch(error=>{
       if(verified&&!context.signal?.aborted)return {text:'Verified.'};
-      if(deadline.aborted&&!context.signal?.aborted)throw failure('AGENT_RUNTIME_TIMEOUT','The agent exceeded its execution timeout.');
       throw error;
     });
     context.signal?.throwIfAborted();

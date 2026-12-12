@@ -1,4 +1,4 @@
-import type { AgentRuntimeProvider, AgentRuntimeInput } from '..';
+import type { AgentTaskRuntime, AgentRuntimeInput } from '../interfaces/agent-runtime';
 import type { CallContext } from '../../common/context/call-context';
 import { ApplicationError } from '../../common/errors/runtime';
 import type { Logger } from '../../common/logging/logger';
@@ -21,9 +21,9 @@ export function createToolAgentRuntime(options: {
   complete(context: CallContext, prompt: string, model?: string, generation?: { readOnly: boolean; concise?: boolean }): Promise<{ text: string } | undefined>;
   logger: Logger;
   instanceId: string;
-}): AgentRuntimeProvider {
+}): AgentTaskRuntime {
   return {
-    key: 'platform-tool-agent', version: '1', maximumTimeoutMs,
+    key: 'platform-tool-agent', version: '1', capabilities: () => ({ workspace: false, toolProtocol: 'json', maximumTimeoutMs }),
     async run(context, input: AgentRuntimeInput) {
       if (input.agentKey !== 'platform-tool-agent' || !input.tools?.length || input.tools.some(tool => !/^[a-z_]{1,32}$/.test(tool.name)) ||
         new Set(input.tools.map(tool => tool.name)).size !== input.tools.length ||

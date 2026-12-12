@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
-import type { AgentRuntimeProvider } from '../../../../packages/core/foundation/agent-runtime';
+import type { AgentTaskRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 import type { EvaluationTaskRecords } from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
 import type { createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
@@ -40,7 +40,7 @@ export function composeOptimizationCandidates(options: {
   comparison: ReturnType<typeof createCandidateComparison>;
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
   complete(context: WorkspaceContext, prompt: string): Promise<{ text: string } | undefined>;
-  runtime?: AgentRuntimeProvider;
+  runtime?: AgentTaskRuntime;
   instructions: string;
 }) {
   const { comparison, tasks, runtime } = options;
