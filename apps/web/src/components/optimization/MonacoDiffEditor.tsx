@@ -16,7 +16,7 @@
 
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { loader, type Monaco } from '@monaco-editor/react';
 import { useI18n } from '@/i18n/provider';
 
@@ -47,7 +47,7 @@ export function MonacoDiffEditor({
   const { t } = useI18n();
   const container = useRef<HTMLDivElement>(null);
   const editorRef = useRef<ReturnType<Monaco['editor']['createDiffEditor']> | null>(null);
-  const [ready, setReady] = useState(false);
+  const [monaco, setMonaco] = useState<Monaco>();
   const options = useMemo(() => ({
     fontSize: 12,
     readOnly: true,
@@ -62,43 +62,38 @@ export function MonacoDiffEditor({
     renderOverviewRuler: false,
     scrollbar: { useShadows: false },
   }), [mode, t]);
+  const initialOptions = useEffectEvent(() => options);
 
   useEffect(() => {
-    const node = container.current;
-    if (!node) return;
-    setReady(false);
     const loading = loader.init();
-    let active = true;
-    let dispose: (() => void) | undefined;
-    void loading.then(monaco => {
-      if (!active) return;
-      const language = detectDiffLanguage(path);
-      const original = monaco.editor.createModel(before, language);
-      const modified = monaco.editor.createModel(after, language);
-      const editor = monaco.editor.createDiffEditor(node, { theme: 'light' });
-      editorRef.current = editor;
-      editor.setModel({ original, modified });
-      dispose = () => {
-        editorRef.current = null;
-        editor.dispose();
-        original.dispose();
-        modified.dispose();
-      };
-      setReady(true);
-    }, () => { /* The line preview remains available if Monaco fails to load. */ });
+    void loading.then(setMonaco, () => { /* Keep the line preview if Monaco fails to load. */ });
+    return () => loading.cancel();
+  }, []);
+
+  useLayoutEffect(() => {
+    const node = container.current;
+    if (!monaco || !node) return;
+    // Monaco measures its host and starts observing resizes at construction.
+    // Mount it only after the visible, sized container replaces the fallback.
+    const editor = monaco.editor.createDiffEditor(node, { theme: 'light', ...initialOptions() });
+    const language = detectDiffLanguage(path);
+    const original = monaco.editor.createModel(before, language);
+    const modified = monaco.editor.createModel(after, language);
+    editorRef.current = editor;
+    editor.setModel({ original, modified });
+    editor.revealFirstDiff();
     return () => {
-      active = false;
-      if (dispose) dispose();
-      else loading.cancel();
+      editorRef.current = null;
+      editor.setModel(null);
+      editor.dispose();
+      original.dispose();
+      modified.dispose();
     };
-  }, [path, before, after]);
+  }, [monaco, path, before, after]);
 
-  useEffect(() => {
-    if (ready) editorRef.current?.updateOptions(options);
-  }, [ready, options]);
+  useLayoutEffect(() => {
+    editorRef.current?.updateOptions(options);
+  }, [options]);
 
-  return <>
-    <div ref={container} className="h-[324px] w-full" hidden={!ready} />
-    {!ready && fallback}
-  </>;
+  return monaco ? <div ref={container} className="h-[324px] w-full" /> : fallback;
 }

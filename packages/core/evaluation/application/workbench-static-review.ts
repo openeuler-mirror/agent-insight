@@ -1,3 +1,4 @@
+import { ApplicationError } from '../../foundation/common/errors/runtime';
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { SkillFiles } from '../../optimization/interfaces/skill-optimization-service';
@@ -19,6 +20,9 @@ const groups: readonly (readonly Dimension[])[] = [
 ];
 const chunkCharacters = 80_000;
 const sampleCount = 3;
+const attemptLimit = 2;
+const attemptTimeoutMs = 120_000;
+const reviewTimeoutMs = attemptLimit * attemptTimeoutMs;
 const scoreLimits = { high: 2, medium: 3, low: 4 };
 
 interface DimensionReview {
@@ -29,6 +33,8 @@ interface DimensionReview {
 }
 
 const incomplete = () => workbenchError('WORKBENCH_STATIC_MODEL_INCOMPLETE', 'The model did not return all six static quality scores. Try the evaluation again.', 'upstream-failure');
+const timedOut = () => new ApplicationError({ code: 'WORKBENCH_STATIC_MODEL_TIMEOUT', category: 'upstream-failure',
+  safeMessage: 'The model timed out before all six static quality scores were available. Retry the evaluation.', retryable: true });
 
 function attachments(files: SkillFiles) {
   const batches: { path: string; offset: number; content: string }[][] = [];
@@ -62,6 +68,7 @@ function promptFor(dimensions: readonly Dimension[], context: unknown) {
     'Use integer scores from 1 to 5. A score of 5 has no material finding, 4 is minor, 3 needs improvement, 2 has a serious deficiency, and 1 is unusable or unsafe.',
     'Return only JSON with detailed_evaluation, an array containing exactly one object per requested dimension.',
     'Each object has dimension, score, justification and issues. Each issue has path, severity (high, medium or low), summary, evidence and suggestedFix. Cite lines or short evidence from the supplied material. Use SKILL.md for missing or workflow-level content.',
+    'Be concise. State each justification in one or two sentences. Cite only the relevant line or phrase. Do not repeat the file or include a reasoning transcript.',
     'Write explanations and findings in the primary language of the Skill instructions.',
     JSON.stringify(context),
   ].join('\n');
@@ -122,13 +129,26 @@ export async function reviewWorkbenchStatic(
   const safe = Object.fromEntries(Object.entries(files).map(([path, text]) => [path, rules.redacted.get(path) ?? text]));
   const batches = attachments(safe);
   const interrupted = new AbortController();
-  const signal = AbortSignal.any([interrupted.signal, AbortSignal.timeout(120_000), ...(context.signal ? [context.signal] : [])]);
+  // All groups share a bounded review window, including one full retry for a late truncation.
+  const timer = setTimeout(() => interrupted.abort(timedOut()), reviewTimeoutMs);
+  timer.unref();
+  const signal = context.signal ? AbortSignal.any([interrupted.signal, context.signal]) : interrupted.signal;
   const scope = { ...context, signal };
   async function sample(prompt: string, dimensions: readonly Dimension[]) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 1; attempt <= attemptLimit; attempt++) {
       signal.throwIfAborted();
-      const response = await model.complete(scope, prompt);
-      try { return parseReview(response, dimensions, safe); } catch { if (attempt === 1) throw incomplete(); }
+      let response: string;
+      try {
+        response = await model.complete(scope, attempt > 1
+          ? prompt.replace('\n', '\nUse concise justifications and evidence. Keep all dimensions and findings. Return valid JSON only.\n')
+          : prompt, attempt, attemptTimeoutMs);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (attempt < attemptLimit && error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED') continue;
+        throw error;
+      }
+      signal.throwIfAborted();
+      try { return parseReview(response, dimensions, safe); } catch { if (attempt === attemptLimit) throw incomplete(); }
     }
     throw incomplete();
   }
@@ -138,9 +158,19 @@ export async function reviewWorkbenchStatic(
     for (const files of groupIndex ? batches : [[]]) {
       const prompt = promptFor(dimensions, { skill: safe['SKILL.md'], paths: Object.keys(safe), ...(files.length && { files }) });
       const samples = await Promise.allSettled(Array.from({ length: sampleCount }, () => sample(prompt, dimensions)));
-      signal.throwIfAborted();
+      // A slow sibling must not discard complete samples. Caller cancellation still wins.
+      context.signal?.throwIfAborted();
+      for (const sample of samples) {
+        if (sample.status === 'rejected' && sample.reason instanceof ApplicationError &&
+            sample.reason.definition.code === 'MODEL_CONFIGURATION_CHANGED') throw sample.reason;
+      }
       const valid = samples.flatMap(item => item.status === 'fulfilled' ? [item.value] : []);
-      if (valid.length === 0) throw samples.find(item => item.status === 'rejected')?.reason ?? incomplete();
+      if (valid.length === 0) {
+        signal.throwIfAborted();
+        const failure = samples.find(item => item.status === 'rejected')?.reason;
+        if (failure instanceof ApplicationError && failure.definition.code === 'MODEL_COMPLETION_TIMEOUT') throw timedOut();
+        throw failure ?? incomplete();
+      }
       reviews.push(dimensions.map((_, index) => {
         const values = valid.map(items => items[index]).sort((a, b) => a.score - b.score);
         return values[Math.floor((values.length - 1) / 2)];
@@ -154,7 +184,7 @@ export async function reviewWorkbenchStatic(
   })).catch((error: unknown) => {
     interrupted.abort(error);
     throw error;
-  });
+  }).finally(() => clearTimeout(timer));
   const dimensions = results.flat();
   const scores = Object.fromEntries(dimensions.map(item => [item.dimension, item.score]));
   const comments = Object.fromEntries(dimensions.map(item => [item.dimension, item.comment]));

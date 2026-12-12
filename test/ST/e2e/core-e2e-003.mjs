@@ -452,7 +452,10 @@ export async function scenario003(ctx) {
     ctx.setModelHandler(body => {
       assert.match(JSON.stringify(body.messages), /E2E-SUMMARY/);
       requests++;
-      return { content: JSON.stringify({ summary, files: candidateFiles, appliedPlanItemIds: [] }) };
+      const last = baselineFiles['SKILL.md'].trimEnd().split('\n').at(-1);
+      return { content: JSON.stringify({ summary, edits: [{ path: 'SKILL.md', operation: 'replace',
+        oldText: baselineFiles['SKILL.md'].slice(baselineFiles['SKILL.md'].trimEnd().length - last.length),
+        newText: last + '\n4. ' + summaryInstruction + '\n' }] }) };
     });
     const reply = await page.request.post(origin + optimization + '/skill-opt/chat', {
       data: { threadId: session.id, skillName: name, baseVersion: 1, userFeedback: feedback }, headers: { Origin: origin },

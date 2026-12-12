@@ -6,17 +6,40 @@ export interface ModelConnection {
   model: string;
   protocol: 'openai-compatible' | 'anthropic';
   testTimeoutMs: number;
+  maxOutputTokens?: number;
   baseUrl?: string;
   apiKey?: string | null;
   headers?: Record<string, string> | null;
 }
 
-export interface ModelCompletionOptions {
+export interface ModelUsage {
+  model: string;
+  /** Omitted when the provider chooses the output limit. */
+  maxOutputTokens?: number;
+  durationMs: number;
+  finishReason?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  totalTokens?: number;
+  result: 'completed' | 'truncated' | 'failed';
+}
+
+export interface ModelCallMetadata {
+  operation?: string;
+  taskId?: string;
+  attempt?: number;
+  onUsage?: (usage: ModelUsage) => void;
+}
+export interface ModelCompletionOptions extends ModelCallMetadata {
   system?: string;
+  useProviderDefaultOutputLimit?: boolean;
   timeoutMs?: number;
   maxOutputTokens?: number;
   json?: boolean;
-  useProviderDefaultOutputLimit?: boolean;
+  /** Prefer direct output where the provider explicitly supports a non-thinking mode. */
+  preferDirectResponse?: boolean;
+  requireActive?: boolean;
 }
 
 export type SearchProvider = 'tavily' | 'none';
@@ -26,7 +49,7 @@ export type ModelSettingsChange =
   | { action: 'activateModel'; configId: string }
   | { action: 'setSearch'; provider: SearchProvider; apiKey?: string | null };
 
-export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'baseUrl'> {
+export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'maxOutputTokens' | 'baseUrl'> {
   id: string;
   name: string;
   credentialConfigured: boolean;
@@ -90,7 +113,7 @@ export interface ModelGenerationService {
   search(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
 }
 
-export interface ModelForwardOptions {
+export interface ModelForwardOptions extends ModelCallMetadata {
   readonly maxOutputTokens?: number;
   readonly timeoutMs?: number;
   readonly useProviderDefaultOutputLimit?: boolean;
@@ -106,7 +129,7 @@ export interface ModelRequestForwarder {
     onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply>;
 }
 
-export interface ModelTextRequest {
+export interface ModelTextRequest extends ModelCallMetadata {
   readonly system: string;
   readonly user: string;
   readonly temperature: number;
@@ -118,7 +141,10 @@ export interface ModelTextRequest {
   readonly includeStreamFlag: boolean;
 }
 
-export type ModelTextForwarder = (context: CallContext, request: ModelTextRequest) => Promise<{
-  readonly text: string;
-  readonly finishReason?: string;
-}>;
+export interface ModelTextForwarder {
+  readonly maxOutputTokens?: number;
+  (context: CallContext, request: ModelTextRequest): Promise<{
+    readonly text: string;
+    readonly finishReason?: string;
+  }>;
+}

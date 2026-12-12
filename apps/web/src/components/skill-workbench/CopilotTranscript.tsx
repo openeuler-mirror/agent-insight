@@ -14,7 +14,7 @@ export function CopilotMessage({ role, content, streaming, agentLabel, visibleAg
   const { t } = useI18n();
   const user = role === 'user';
   const agent = role === 'agent' || role === 'assistant';
-  return <li aria-busy={streaming} aria-label={user ? t('optimization.skillGenerator.you') : agent ? agentLabel ?? visibleAgentLabel ?? t('skillWorkbench.skillWorkbench.assistant') : role}
+  return <li data-speaker={role} aria-busy={streaming} aria-label={user ? t('optimization.skillGenerator.you') : agent ? agentLabel ?? visibleAgentLabel ?? t('skillWorkbench.skillWorkbench.assistant') : role}
     className={user
       ? 'ml-8 min-w-0 max-w-full overflow-hidden rounded-lg bg-primary px-3 py-2 text-xs leading-5 text-primary-foreground'
       : 'min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card px-3 py-3'}>

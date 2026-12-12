@@ -4,21 +4,22 @@ import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { X } from 'lucide-react';
+import { ArrowLeft, AtSign, ChevronDown, ListChecks, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { SkillWorkspaceTabs } from '@/components/skills/SkillWorkspaceTabs';
 import { SkillOptimizationFilePreview } from './SkillOptimizationFilePreview';
 import { SkillVersionComparison } from './SkillVersionComparison';
 import { InsightReadState, useInsightRead } from '@/components/evaluation/InsightReadState';
-import type { OptimizationIteration } from '@/lib/api/skill-optimization-session';
 import './skill-optimization-catalog.css';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SkillCandidateRecords } from './SkillCandidateRecords';
 import { SkillOptimizationSessions } from './SkillOptimizationSessions';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
+import { createOptimizationWorkspaceReader } from '@/lib/optimization/skill-optimization-workspace';
+import type { OptimizationPlan } from '@/lib/api/skill-optimization-session';
 import { useCursorPages } from '@/lib/client/use-cursor-pages';
 import {
   createCandidateRequestKey, createOptimizationClient, type OptimizationPoint, type OptimizationSkill,
@@ -26,8 +27,7 @@ import {
 } from '@/lib/api/optimization';
 
 const api = createOptimizationClient();
-const library = createSkillLibraryClient();
-const textBlockClassName = 'max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background-secondary p-4 text-sm';
+const workspaceReader = createOptimizationWorkspaceReader();
 
 type Load<T> = { value: T } | { error: unknown };
 
@@ -54,11 +54,10 @@ function SkillFiles({ projectId, name, version, detail }: {
   return <SkillOptimizationFilePreview files={files} paths={paths} loadContent={load} />;
 }
 
-function VersionPreview({ projectId, name, version, children }: {
+function VersionPreview({ projectId, name, version }: {
   projectId: string;
   name: string;
   version: number;
-  children?: (revision: SkillRevision) => React.ReactNode;
 }) {
   const { t } = useI18n();
   const [result, setResult] = useState<Load<SkillVersionFiles>>();
@@ -73,10 +72,7 @@ function VersionPreview({ projectId, name, version, children }: {
 
   if (!result) return <p role="status" className="text-sm text-foreground-muted">{t('optimization.skillOptimization.loadingVersion')}</p>;
   if ('error' in result) return <RequestError error={result.error} />;
-  return <>
-    <SkillFiles projectId={projectId} name={name} version={version} detail={result.value} />
-    {children?.(result.value.skill)}
-  </>;
+  return <SkillFiles projectId={projectId} name={name} version={version} detail={result.value} />;
 }
 
 export function SkillOptimizationCatalog({ projectId }: { projectId: string }) {
@@ -184,41 +180,36 @@ function SourceLink({ source }: { source: NonNullable<OptimizationPoint['source'
   return <p className="text-foreground-muted">{source.label}</p>;
 }
 
-function OptimizationPoints({ projectId, name, version }: { projectId: string; name: string; version: number }) {
+function OptimizationPoints({ points, quote }: { points: OptimizationPoint[]; quote?: (point: OptimizationPoint) => void }) {
   const { t } = useI18n();
-  const [result, setResult] = useState<Load<OptimizationPoint[]>>();
-  useEffect(() => {
-    const controller = new AbortController();
-    api.listPoints(projectId, name, version, controller.signal).then(
-      response => {
-        if (!controller.signal.aborted) {
-          setResult({ value: [...response.issues].sort((a, b) => Number(!!a.resolvedAt) - Number(!!b.resolvedAt)) });
-        }
-      },
-      error => { if (!controller.signal.aborted) setResult({ error }); },
-    );
-    return () => controller.abort();
-  }, [projectId, name, version]);
-
-  return (
-    <section className="issues space-y-3" aria-label={t('optimization.skillOptimization.optimizationPoints')}>
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-foreground-muted">{t('optimization.skillOptimization.optimizationPoints')}
-        {result && 'value' in result && ' (' + result.value.filter(item => !item.resolvedAt).length + ')'}
-      </h2>
-      {!result ? <p role="status" className="text-sm text-foreground-muted">{t('optimization.skillOptimization.loadingOptimizationPoints')}</p> :
-        'error' in result ? <RequestError error={result.error} /> :
-        !result.value.length ? <p className="text-sm text-foreground-muted">{t('optimization.skillOptimization.thisVersionHasNoOptimizationPoints')}</p> :
-        <ul className="space-y-3">
-          {result.value.map(point => <li key={point.id} className="issue-row space-y-2 text-sm">
-            <p className="font-medium">{point.summary}</p>
-            <p className="text-foreground-muted">{point.category}{' ' + t('optimization.skillOptimization.severity') + ' '}{severityLabels(t)[point.severity]}{point.resolvedAt ? t('optimization.skillOptimization.optimized') : ''}</p>
-            {point.improvementSuggestion && <p className="whitespace-pre-wrap">{point.improvementSuggestion}</p>}
-            {point.evidence && <details><summary>{t('optimization.skillOptimization.viewEvidence')}</summary><pre className={textBlockClassName}>{point.evidence}</pre></details>}
-            {point.source && <SourceLink source={point.source} />}
-          </li>)}
-        </ul>}
-    </section>
-  );
+  const [selection, setSelection] = useState<string | null>();
+  const selected = selection === undefined ? points[0]?.id : selection;
+  const labels = severityLabels(t);
+  if (!points.length) return <p className="skopt-empty">{t('optimization.skillOptimization.thisVersionHasNoOptimizationPoints')}</p>;
+  return <ul className="skopt-issues">
+    {points.map(point => {
+      const open = point.id === selected;
+      return <li key={point.id} className="skopt-issue" data-open={open}>
+        <button type="button" aria-expanded={open} onClick={() => setSelection(open ? null : point.id)}>
+          <span className="skopt-risk">
+            <span data-level={point.severity}>{t('optimization.workspace.risk', { severity: labels[point.severity] })}</span>
+            {point.category}{point.resolvedAt && t('optimization.skillOptimization.optimized')}<ChevronDown size={14} />
+          </span>
+          <strong>{point.summary}</strong>
+        </button>
+        {open && <>
+          {point.improvementSuggestion && <p className="whitespace-pre-wrap">{point.improvementSuggestion}</p>}
+          {point.source && <SourceLink source={point.source} />}
+          <div className="skopt-evidence">
+            {point.evidence && <details><summary>{t('optimization.skillOptimization.viewEvidence')}</summary>
+              <pre className="whitespace-pre-wrap font-sans">{point.evidence}</pre>
+            </details>}
+            {quote && <button type="button" onClick={() => quote(point)}><AtSign size={14} />{t('optimization.workspace.insert')}</button>}
+          </div>
+        </>}
+      </li>;
+    })}
+  </ul>;
 }
 
 function CandidateForm({ projectId, skill, onCreated }: { projectId: string; skill: SkillRevision; onCreated: () => void }) {
@@ -273,26 +264,40 @@ export function SkillOptimizationWorkspace({ projectId, name, version, initialSe
   const router = useRouter();
   const [recordsRevision, refreshRecords] = useState(0);
   const [pointsRevision, refreshPoints] = useState(0);
-  const [preview, setPreview] = useState(true);
-  const [available, setAvailable] = useState<Load<OptimizationSkill>>();
-  const [drafts, setDrafts] = useState<{ id: string; items: OptimizationIteration[] }>();
-  const updateDrafts = useCallback((id: string, items?: OptimizationIteration[]) => {
-    setDrafts(current => items ? { id, items } : id === current?.id ? current : undefined);
-  }, []);
-  const readFiles = useCallback((signal: AbortSignal) => api.getVersion(projectId, name, version, signal, true), [projectId, name, version]);
-  const baseline = useInsightRead(readFiles, preview && !!drafts?.items.length);
-
-
+  const [collapsed, setCollapsed] = useState(false);
+  const [focus, setFocus] = useState<'chat' | 'preview'>();
+  const [active, setActive] = useState<'points' | 'chat' | 'preview'>('chat');
+  const [recordView, setRecordView] = useState<{ id?: string }>();
+  const recordsOpen = !!recordView;
+  const [reviewRequest, requestReview] = useState(0);
+  const sourceState = useInsightRead(useCallback((signal: AbortSignal) =>
+    workspaceReader.source(projectId, name, version, initialSessionId, workbenchSessionId, signal),
+  [projectId, name, version, initialSessionId, workbenchSessionId]));
+  const source = sourceState?.data;
+  const readPoints = useCallback(async (signal: AbortSignal, repairPlan?: OptimizationPlan) =>
+    source ? workspaceReader.points(projectId, name, version, source, signal, repairPlan) : [],
+  [projectId, name, version, source, pointsRevision]);
+  const headings = {
+    points: t('optimization.skillOptimization.optimizationPoints'),
+    chat: t('optimization.skillOptimizationSessions.optimizationSession'),
+    preview: t('evaluation.benchmarkResultView.preview'),
+  };
+  function zoom(pane: 'chat' | 'preview') {
+    const expanded = focus === pane;
+    const label = t(expanded ? 'optimization.workspace.restore' : 'optimization.workspace.expand', { pane: headings[pane] });
+    return <button type="button" className="skopt-icon skopt-zoom" aria-label={label} title={label}
+      onClick={() => { setActive(pane); setFocus(expanded ? undefined : pane); }}>
+      {expanded ? <Minimize2 /> : <Maximize2 />}
+    </button>;
+  }
   useEffect(() => {
-    const controller = new AbortController();
-    void library.getSkill(projectId, name, controller.signal).then(
-      value => { if (!controller.signal.aborted) setAvailable({ value }); },
-      error => { if (!controller.signal.aborted) setAvailable({ error }); },
-    );
-    return () => controller.abort();
-  }, [projectId, name]);
+    const openLinkedRecord = () => { if (window.location.hash) setRecordView({}); };
+    openLinkedRecord();
+    window.addEventListener('hashchange', openLinkedRecord);
+    return () => window.removeEventListener('hashchange', openLinkedRecord);
+  }, []);
 
-  const skill = available && 'value' in available ? available.value : undefined;
+  const skill = source?.kind === 'published' ? source.skill : undefined;
   const chooseVersion = (version: number) => router.push(`/skill-opt/${encodeURIComponent(name)}/${version}` +
     (workbenchSessionId ? '?' + new URLSearchParams({ workbenchSessionId }) : ''));
   const breadcrumb = <span className="skopt-crumb">
@@ -303,42 +308,66 @@ export function SkillOptimizationWorkspace({ projectId, name, version, initialSe
     {skill?.versions.some(item => item.version === version) ? <select className="crumb-version" aria-label={t('common.version')}
       value={version} onChange={event => chooseVersion(Number(event.target.value))}>
       {skill.versions.map(item => <option key={item.version} value={item.version}>v{item.version}
-        {item.version === skill.activeVersion ? ' (' + t('platform.modelConfiguration.current') + ')' : ''}
+        {item.version === skill.activeVersion ? ' (' + t('skill.versions.current') + ')' : ''}
       </option>)}
-    </select> : <span>v{version}</span>}
+    </select> : <span>v{version}{version === 0 && ' · ' + t('skillWorkbench.workbenchStaticQuality.unpublishedSnapshot')}</span>}
   </span>;
 
-  return <>
-    <WorkspaceTopBar title={breadcrumb} actions={<Button type="button" variant={preview ? 'default' : 'outline'} size="sm"
-      aria-pressed={preview} aria-controls="skill-optimization-preview" onClick={() => setPreview(value => !value)}>
-      {t('evaluation.benchmarkResultView.preview')}
-    </Button>} />
-    {available && 'error' in available && <RequestError error={available.error} />}
-    <div className="skopt-root">
-      <aside className="skopt-left">
-        <OptimizationPoints key={pointsRevision} projectId={projectId} name={name} version={version} />
-      </aside>
-      <section className="skopt-middle">
-        <SkillOptimizationSessions projectId={projectId} name={name} version={version} initialSessionId={initialSessionId}
-          backToWorkbench={workbenchSessionId} onDraftsChanged={updateDrafts} onResolved={() => refreshPoints(value => value + 1)} />
-      </section>
-      <aside className="skopt-right" hidden={!preview} id="skill-optimization-preview">
-        <div className="header">
-          <h2>{t('evaluation.benchmarkResultView.preview')}</h2>
-          <button type="button" className="close" aria-label={t('common.close')} onClick={() => setPreview(false)}><X size={16} aria-hidden /></button>
-        </div>
-        <div className="min-w-0 space-y-4 p-3">
-          {!!drafts?.items.length && <>
-            {preview && <InsightReadState state={baseline} loading={t('optimization.skillOptimization.loadingVersion')} />}
-            {baseline?.data?.fileContents && <SkillVersionComparison key={drafts.id} version={version}
-              baseline={baseline.data.fileContents} drafts={drafts.items} />}
-          </>}
-          <VersionPreview projectId={projectId} name={name} version={version}>
-            {revision => <CandidateForm projectId={projectId} skill={revision} onCreated={() => refreshRecords(value => value + 1)} />}
-          </VersionPreview>
-          <SkillCandidateRecords projectId={projectId} name={name} version={version} revision={recordsRevision} previewVisible={preview} />
-        </div>
-      </aside>
-    </div>
+  const back = t('optimization.skillGenerator.backToWorkbench');
+  const fold = t(collapsed ? 'optimization.workspace.showPoints' : 'optimization.workspace.hidePoints');
+  const backLink = <Link href={workbenchSessionId ? '/skill-workbench?' + new URLSearchParams({ sessionId: workbenchSessionId }) : '/skills'}
+    aria-label={back} title={back}><ArrowLeft size={15} /><span>{back}</span></Link>;
+  if (!source) return <>
+    <WorkspaceTopBar title={breadcrumb} titleClassName="min-w-0 flex-1" actions={<div className="skopt-actions">{backLink}</div>} />
+    <div className="p-4"><InsightReadState state={sourceState} loading={t('optimization.skillOptimization.loadingVersion')} /></div>
   </>;
+  const snapshotId = source.kind === 'snapshot' ? source.workbenchSessionId : undefined;
+  return <SkillOptimizationSessions projectId={projectId} name={name} version={version} initialSessionId={source.sessionId}
+    onResolved={() => refreshPoints(value => value + 1)}
+    workspace={{
+      zoom: zoom('chat'),
+      readPoints,
+      showChat: () => setActive('chat'),
+      reviewCandidate: id => setRecordView({ id }),
+      showChanges: () => { setFocus(undefined); setActive('preview'); requestReview(value => value + 1); },
+      render: ({ actions, conversation, quote, session, draft, selectDraft, issues }) => <>
+        <WorkspaceTopBar title={breadcrumb} titleClassName="min-w-0 flex-1" actions={<div className="skopt-actions">
+          {backLink}
+          {actions}
+        </div>} />
+        <nav className="skopt-switch" aria-label={t('nav.skillOpt')}>
+          {(['points', 'chat', 'preview'] as const).map(pane => <button key={pane} type="button"
+            aria-pressed={active === pane} onClick={() => { setActive(pane); setFocus(undefined); }}>{headings[pane]}</button>)}
+        </nav>
+        <div className="skopt-root" data-collapsed={collapsed} data-focus={focus} data-active={active}>
+          <aside className="skopt-pane skopt-left" aria-label={headings.points}>
+            <div className="skopt-bar">
+              <h2><ListChecks />{headings.points}{issues?.data && <span className="skopt-count">{issues.data.filter(point => !point.resolvedAt).length}</span>}</h2>
+              <button type="button" className="skopt-icon skopt-fold" title={fold} aria-label={fold} aria-expanded={!collapsed}
+                onClick={() => setCollapsed(value => !value)}>{collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}</button>
+            </div>
+            <div className="skopt-scroll">
+              {issues !== null && <InsightReadState state={issues} loading={t('optimization.skillOptimization.loadingOptimizationPoints')} />}
+              {issues?.data && <OptimizationPoints points={issues.data} quote={quote} />}
+            </div>
+          </aside>
+          <section className="skopt-pane skopt-middle" aria-label={headings.chat}>{conversation}</section>
+          <aside className="skopt-pane skopt-right" aria-label={headings.preview}>
+            <SkillVersionComparison key={session?.id ?? ''} projectId={projectId} name={name} version={version}
+              original={source.files} workbenchSessionId={snapshotId} session={session} draft={draft} selectDraft={selectDraft}
+              reviewRequest={reviewRequest} zoom={zoom('preview')} recordsOpen={recordsOpen} openRecords={id => setRecordView({ id })} />
+          </aside>
+        </div>
+        <Dialog open={recordsOpen} onOpenChange={open => { if (!open) setRecordView(undefined); }}>
+          <DialogContent className="max-w-4xl overscroll-contain">
+            <DialogTitle>{t('skillWorkbench.copilot.optimization')}</DialogTitle>
+            {source.kind === 'published' && <details><summary className="mb-3 cursor-pointer text-sm text-primary">{t('optimization.skillOptimization.generateAnOptimizationCandidate')}</summary>
+              <CandidateForm projectId={projectId} skill={source.revision} onCreated={() => refreshRecords(value => value + 1)} />
+            </details>}
+            <SkillCandidateRecords projectId={projectId} name={name} version={version} sessionId={snapshotId} revision={recordsRevision}
+              previewVisible={recordsOpen} focusRecordId={recordView?.id} />
+          </DialogContent>
+        </Dialog>
+      </>,
+    }} />;
 }

@@ -509,178 +509,238 @@
 }
 
 
+/* Only the detail route owns a bounded workspace. The catalog still uses its file tree. */
+.skopt-workspace {
+    container: skopt / inline-size;
+    --opt-edge: var(--border);
+    --opt-muted: var(--foreground-muted);
+    --opt-surface: color-mix(in srgb, var(--background-secondary) 72%, var(--primary-subtle));
+    --opt-gap: clamp(10px, 1vw, 16px);
+    --opt-pad: clamp(12px, 1.3vw, 20px);
+    --opt-ink: var(--foreground-secondary);
+}
+.skopt-workspace button:not(:disabled), .skopt-workspace select, .skopt-workspace summary { cursor: pointer; }
+.skopt-workspace button:disabled { opacity: .5; }
+.skopt-workspace .skopt-crumb { max-width: 100%; white-space: nowrap; }
+.skopt-workspace .skopt-crumb select, .skopt-workspace .skopt-pane select {
+    appearance: auto;
+    border: 0;
+    box-shadow: none;
+    background-image: none;
+}
+.skopt-workspace .skopt-pane select:focus-visible, .skopt-workspace .skopt-crumb select:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+.skopt-workspace .skopt-crumb select { background-color: var(--background-secondary); }
+.skopt-workspace .skopt-session-bar select, .skopt-workspace .skopt-filebar select { background-color: transparent; }
+.skopt-crumb .crumb-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 15px; }
+.skopt-crumb .crumb-version { max-width: 40%; }
+.skopt-actions, .skopt-actions > a { display: flex; align-items: center; gap: 10px; }
+.skopt-actions > a { color: var(--opt-ink); margin-right: 8px; font-size: 13px; gap: 6px; }
+.skopt-actions > a:hover { color: var(--primary); }
+.skopt-switch { display: none; }
 .skopt-root {
-    flex: 1;
-    display: flex;
-    min-height: 0;
-    min-width: 0;
-    background: var(--background);
-    color: var(--foreground);
-}
-.skopt-left {
-    width: clamp(210px, 23%, 300px);
-    flex: none;
-    border-right: 1px solid var(--border);
-    background: var(--background-secondary);
-    min-height: 0;
-}
-.skopt-left .issues {
-    overflow-y: auto;
-    padding: 14px 16px;
-}
-.skopt-left .issue-row {
-    padding: 10px 12px;
-    background: var(--card-bg);
-    border: 1px solid var(--card-border);
-    border-radius: var(--radius);
-}
-.skopt-middle {
-    flex: 1;
-    padding: 14px 16px;
-    min-width: 0;
-}
-.skopt-right {
-    width: clamp(340px, 41%, 610px);
-    min-width: 0;
-    border-left: 1px solid var(--border);
-    flex: none;
-}
-.skopt-right .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
-    background: var(--background-secondary);
-    font-size: 13px;
-    font-weight: 600;
-}
-.skopt-right .close {
     display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--radius-sm);
-    color: var(--foreground-muted);
-}
-.skopt-right .close:hover { background: var(--background-tertiary); }
-@media (max-width: 1150px) {
-    .skopt-root { flex-wrap: wrap; }
-    .skopt-right { width: 100%; border-left: 0; border-top: 1px solid var(--border); }
-}
-@media (max-width: 680px) {
-    .skopt-root { flex-direction: column; }
-    .skopt-left { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
-}
-
-.skopt-fd-wrap {
     flex: 1;
+    min-height: 0;
+    min-width: 0;
+    grid-template-columns: minmax(0,22fr) minmax(0,36fr) minmax(0,42fr);
+    grid-template-rows: minmax(0,1fr);
+    padding: var(--opt-gap);
+    gap: var(--opt-gap);
+    background: var(--opt-surface);
+}
+.skopt-pane {
     display: flex;
     flex-direction: column;
-    min-height: 0;
+    container: opt-pane / inline-size;
     min-width: 0;
-}
-
-.skopt-fd-versionbar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 14px;
-    border-bottom: 1px solid var(--border);
-    background: var(--background);
-    font-size: 12.5px;
-    flex-wrap: wrap;
-    flex-shrink: 0;
-}
-.skopt-fd-versionbar label {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--foreground-secondary);
-}
-.skopt-fd-versionbar select {
-    padding: 3px 8px;
-    border: 1px solid var(--input-border);
-    border-radius: var(--radius-sm);
-    background: var(--input-bg);
-    color: var(--foreground);
-    font-size: 12.5px;
-    cursor: pointer;
-    outline: none;
-    max-width: 180px;
-}
-.skopt-fd-versionbar select:focus {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 2px var(--ring);
-}
-.skopt-fd-versionbar .vs {
-    color: var(--foreground-muted);
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--opt-edge);
+    border-radius: 13px;
+    background: var(--card-bg);
+    box-shadow: 0 2px 5px rgb(20 24 60 / 3%);
+    overflow-wrap: anywhere;
     font-size: 14px;
 }
-.skopt-fd-root {
-    flex: 1;
-    display: grid;
-    grid-template-columns: 200px 1fr;
+.skopt-scroll {
+    flex: 1 1 0;
     min-height: 0;
     min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-dark) transparent;
 }
-.skopt-fd-list {
-    border-right: 1px solid var(--border);
-    background: var(--background-secondary);
-    overflow-y: auto;
-    min-width: 0;
+.skopt-bar, .skopt-session-bar, .skopt-tabs, .skopt-filebar, .skopt-footer {
+    flex: none;
     display: flex;
-    flex-direction: column;
-    padding-bottom: 12px;
+    align-items: center;
+    min-width: 0;
+    padding: 0 var(--opt-pad);
+    border-bottom: 1px solid var(--opt-edge);
+    gap: 8px;
+    height: 46px;
+    color: var(--opt-ink);
+    font-size: 13px;
 }
-.skopt-fd-section { margin-top: 6px; }
-.skopt-fd-section-head {
-    padding: 6px 14px 4px;
-    font-size: 10.5px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
-    color: var(--foreground-muted);
-}
-.skopt-fd-section-empty {
-    padding: 4px 14px 8px;
-    font-size: 12px;
-    color: var(--foreground-muted);
-    font-style: italic;
-}
-.skopt-fd-row {
+.skopt-bar { height: 54px; gap: 4px; }
+.skopt-bar h2 {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
-    cursor: pointer;
-    font-size: 12.5px;
-    color: var(--foreground-secondary);
-    border-left: 2px solid transparent;
-    transition: background 0.12s, color 0.12s;
-    min-width: 0;
-}
-.skopt-fd-row:hover {
-    background: var(--sidebar-hover);
+    margin: 0 auto 0 0;
+    font-weight: 600;
+    font-size: 16px;
     color: var(--foreground);
-}
-.skopt-fd-row.active {
-    background: var(--sidebar-active-bg);
-    border-left-color: var(--sidebar-active-fg);
-    color: var(--sidebar-active-fg);
-    font-weight: 500;
-}
-.skopt-fd-row.report .icon { font-size: 14px; }
-.skopt-fd-row.report .label { font-weight: 500; }
-.skopt-fd-row.file .path {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11.5px;
 }
+.skopt-bar h2 svg { width: 18px; height: 18px; color: var(--primary); }
+.skopt-count { border-radius: 6px; padding: 1px 6px; font-weight: 500; font-size: 12px; background: var(--background-tertiary); color: var(--opt-muted); }
+.skopt-icon { display: grid; place-items: center; width: 29px; height: 29px; flex: none; border-radius: 7px; color: var(--opt-muted); }
+.skopt-icon svg { width: 16px; height: 16px; }
+.skopt-icon:hover { color: var(--foreground); background: var(--background-tertiary); }
+.skopt-bar > .skopt-icon:last-child { margin-right: -5px; }
+.skopt-empty, .skopt-pane > p, .skopt-left .skopt-scroll > p { padding: var(--opt-pad); font-size: 13px; color: var(--opt-muted); }
+.skopt-issues { padding: 12px; }
+.skopt-issue { padding: 14px 12px; border: 1px solid transparent; border-bottom-color: var(--opt-edge); font-size: 13px; color: var(--opt-ink); line-height: 1.65; }
+.skopt-issue > button { text-align: left; width: 100%; }
+.skopt-issue strong { display: block; font-size: 14px; font-weight: 550; color: var(--foreground); }
+.skopt-issue[data-open=true] { background: var(--primary-subtle); border-color: var(--primary-subtle-border); border-radius: 10px; }
+.skopt-issue[data-open=true] strong, .skopt-issue > button:hover strong { color: var(--primary); }
+.skopt-issue[data-open=true] .skopt-risk svg { transform: rotate(180deg); }
+.skopt-issue > p, .skopt-issue > a { display: block; margin-top: 8px; }
+.skopt-risk, .skopt-evidence, .skopt-evidence button {
+    display: flex; align-items: center; gap: 6px; color: var(--opt-muted); font-size: 12px;
+}
+.skopt-risk { margin-bottom: 8px; flex-wrap: wrap; }
+.skopt-risk svg { margin-left: auto; }
+.skopt-risk span { padding: 1px 7px; border-radius: 5px; background: var(--background-tertiary); color: var(--opt-ink); }
+.skopt-risk [data-level="high"] { background: var(--error-subtle); color: var(--error); }
+.skopt-risk [data-level="medium"] { background: var(--warning-subtle); color: var(--warning); }
+.skopt-evidence { align-items: flex-start; margin-top: 10px; flex-wrap: wrap; }
+.skopt-evidence button { margin-left: auto; }
+.skopt-evidence summary, .skopt-evidence button:hover { color: var(--primary); }
+.skopt-evidence details { min-width: 0; }
+.skopt-evidence pre { padding-left: 10px; margin-top: 6px; border-left: 2px solid var(--primary-subtle-border); color: var(--opt-ink); overflow-wrap: anywhere; }
+.skopt-session-bar { justify-content: space-between; }
+.skopt-session-bar select, .skopt-versions select, .skopt-filebar select {
+    min-width: 0; max-width: 100%; text-overflow: ellipsis; border-radius: 5px; color: var(--foreground); padding: 4px; font-weight: 500;
+}
+.skopt-pane select option, .skopt-pane select optgroup { color: var(--foreground); background: var(--card-bg); }
+.skopt-session-bar select { flex: 0 1 auto; margin-left: -4px; }
+.skopt-session-bar button, .skopt-composer button[type=button], .skopt-footer > button {
+    display: flex; align-items: center; gap: 6px; color: var(--opt-muted); font-size: 12px; flex: none;
+}
+.skopt-session-bar button:hover, .skopt-composer button[type=button]:hover, .skopt-footer > button:hover { color: var(--primary); }
+.skopt-session-bar .skopt-count { color: var(--primary); background: var(--primary-subtle); }
+.skopt-transcript { padding: var(--opt-pad); }
+.skopt-transcript > li { max-width: 740px; margin: 0 auto 20px; }
+.skopt-transcript > li:last-child { margin-bottom: 0; }
+.skopt-transcript > li[data-speaker] {
+    border: 0; padding: 0; border-radius: 0; background: none; color: var(--foreground); overflow: visible;
+}
+.skopt-transcript > li[data-speaker] > p { font-size: 14px; line-height: 1.75; }
+.skopt-transcript > li[data-speaker] > div:first-child { color: var(--foreground); font-size: 13px; font-weight: 600; }
+.skopt-transcript > li[data-speaker] > div:first-child > svg { padding: 5px; width: 26px; height: 26px; color: var(--primary); background: var(--primary-subtle); border-radius: 8px; }
+.skopt-transcript > li[data-speaker=user] { width: fit-content; max-width: min(88%, 680px); margin-left: auto; margin-right: 0; border-radius: 14px 14px 3px 14px; background: var(--primary-subtle); padding: 10px 14px; }
+.skopt-draft { display: flex; align-items: center; width: 100%; gap: 10px; font-size: 13px; border: 1px solid var(--opt-edge); border-radius: 10px; padding: 14px; background: var(--background-secondary); }
+.skopt-draft > svg { color: var(--primary); width: 20px; }
+.skopt-draft span { margin-left: auto; display: flex; gap: 4px; align-items: center; color: var(--primary); }
+.skopt-draft:hover { border-color: var(--primary-subtle-border); }
+.skopt-composer {
+    margin: 6px var(--opt-pad) var(--opt-pad);
+    width: min(calc(100% - 2 * var(--opt-pad)),740px);
+    align-self: center;
+    padding: 10px 12px;
+    flex: none;
+    border: 1px solid var(--input-border);
+    box-shadow: 0 2px 8px rgb(20 24 60 / 5%);
+    border-radius: 12px;
+}
+.skopt-composer:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-subtle); }
+.skopt-composer textarea { display: block; width: 100%; resize: none; line-height: 1.55; font-size: 14px; margin-bottom: 5px; outline: none; border: 0; box-shadow: none; background: transparent; padding: 1px; }
+.skopt-composer > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.skopt-versions { display: flex; align-items: center; min-width: 0; gap: 7px; margin-right: 5px; }
+.skopt-versions svg { flex: none; }
+.skopt-versions select { background: var(--background-secondary); font-size: 12px; }
+.skopt-versions select:last-child { color: var(--primary); background: var(--primary-subtle); }
+.skopt-tabs { gap: clamp(12px, 5cqw, 30px); }
+.skopt-tabs button { height: 100%; color: var(--opt-muted); font-weight: 500; border-bottom: 2px solid transparent; }
+.skopt-tabs button[aria-pressed=true] { color: var(--primary); border-color: currentColor; }
+.skopt-filebar { height: 42px; background: var(--background-secondary); font-size: 12px; }
+.skopt-filebar select { font-family: var(--font-mono); margin-right: auto; }
+.skopt-filebar > span { flex: none; }
+.skopt-delta { color: var(--error); font-family: var(--font-mono); font-weight: 500; }
+.skopt-delta b { color: var(--success); margin-right: 10px; }
+.skopt-view { position: relative; font-size: 13px; overflow-wrap: anywhere; }
+.skopt-view .skopt-fp-md { overflow: visible; max-width: 860px; margin: auto; padding: var(--opt-pad); }
+.skopt-view .skopt-fp-frontmatter-card { background: var(--primary-subtle); border: 1px solid var(--primary-subtle-border); padding: 12px 15px; margin-bottom: 18px; }
+.skopt-view .skopt-fp-frontmatter-name { color: var(--foreground); }
+.skopt-view .skopt-fp-frontmatter-desc { color: var(--opt-ink); }
+.skopt-view .skopt-fp-md table { display: block; overflow-x: auto; }
+.skopt-line { display: grid; grid-template-columns: 40px 40px 24px minmax(0,1fr); font: 13px/1.65 var(--font-mono); }
+.skopt-line > span, .skopt-line > b { padding: 4px 0; font-size: 12px; text-align: center; user-select: none; color: var(--opt-muted); }
+.skopt-line > span { border-right: 1px solid var(--opt-edge); }
+.skopt-line code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 10px 4px 0; }
+.skopt-line[data-kind=added] { background: var(--success-subtle); --opt-diff: var(--success); }
+.skopt-line[data-kind=removed] { background: var(--error-subtle); --opt-diff: var(--error); }
+.skopt-line[data-kind]:not([data-kind=context]) > :is(span,b) { color: var(--opt-diff); }
+.skopt-line[data-current=true] { box-shadow: inset 3px 0 var(--opt-diff); }
+.skopt-footer { border: 0; border-top: 1px solid var(--opt-edge); justify-content: space-between; height: 43px; font-size: 12px; }
+.skopt-footer > div { display: flex; align-items: center; }
+.skopt-footer > div > span { margin-right: 6px; font-variant-numeric: tabular-nums; }
 
-.skopt-fd-versionbar { flex-wrap: wrap; }
-.skopt-fd-list { width: clamp(110px, 38%, 165px); flex: none; }
-.skopt-fd-row { width: 100%; text-align: left; }
+@container opt-pane (max-width: 460px) {
+    .skopt-line { grid-template-columns: 35px 20px minmax(0,1fr); font-size: 12px; }
+    .skopt-line:not([data-kind=removed]) span:first-child, .skopt-line[data-kind=removed] span:nth-child(2) { display: none; }
+    .skopt-issues { padding: 9px; }
+    .skopt-issue { padding: 11px 9px; }
+    .skopt-versions { gap: 4px; }
+}
+@container opt-pane (max-width: 350px) {
+    .skopt-bar h2 { font-size: 14px; gap: 5px; }
+    .skopt-bar { gap: 2px; }
+    .skopt-icon { width: 26px; }
+    .skopt-tabs, .skopt-session-bar { font-size: 12px; }
+    .skopt-session-bar button > svg { display: none; }
+    .skopt-issue strong, .skopt-transcript > li[data-speaker] > p { font-size: 13px; }
+    .skopt-footer > button { flex-shrink: 1; }
+    .skopt-footer > div { flex-shrink: 0; }
+}
+@container opt-pane (max-width: 279px) {
+    .skopt-bar h2 > svg { display: none; }
+    .skopt-bar { padding-inline: 8px; }
+    .skopt-bar h2 { font-size: 13px; white-space: normal; }
+}
+@container skopt (min-width: 801px) {
+    .skopt-root[data-collapsed=true] { grid-template-columns: 42px minmax(0,36fr) minmax(0,42fr); }
+    .skopt-root[data-collapsed=true] .skopt-left .skopt-scroll { display: none; }
+    .skopt-root[data-collapsed=true] .skopt-left .skopt-bar { height: auto; border-bottom: 0; padding: 12px 0; flex-direction: column-reverse; gap: 12px; }
+    .skopt-root[data-collapsed=true] .skopt-left h2 { margin: 0; writing-mode: vertical-rl; letter-spacing: 2px; font-size: 13px; }
+    .skopt-root[data-collapsed=true] .skopt-left .skopt-count { writing-mode: horizontal-tb; }
+    .skopt-root[data-collapsed=true] .skopt-left .skopt-fold { margin: 0; }
+    .skopt-root[data-focus] { grid-template-columns: minmax(0,1fr); }
+    .skopt-root[data-focus=chat] > :not(.skopt-middle), .skopt-root[data-focus=preview] > :not(.skopt-right) { display: none; }
+}
+@container skopt (max-width: 800px) {
+    .skopt-workspace > [data-workspace-topbar] { padding-inline: 12px; gap: 8px; }
+    .skopt-root { grid-template-columns: minmax(0,1fr); padding: 8px; }
+    .skopt-zoom, .skopt-fold, .skopt-actions > a span, .skopt-crumb .sep, .skopt-crumb .crumb-link { display: none; }
+    .skopt-switch { display: flex; gap: 4px; background: var(--background-tertiary); padding: 3px; margin: 8px 8px 0; border-radius: 9px; flex: none; }
+    .skopt-switch button { font-size: 13px; color: var(--opt-ink); flex: 1; padding: 8px 0; border-radius: 7px; }
+    .skopt-switch button[aria-pressed=true] { background: var(--card-bg); color: var(--primary); font-weight: 600; }
+    .skopt-root > .skopt-pane { grid-area: 1 / 1; visibility: hidden; }
+    .skopt-root[data-active=chat] .skopt-middle, .skopt-root[data-active=preview] .skopt-right,
+    .skopt-root[data-active=points] .skopt-left { visibility: visible; }
+}
+@container skopt (max-width: 560px) {
+    .skopt-actions, .skopt-actions > a { gap: 5px; margin: 0; }
+    .skopt-actions .skopt-history-label { display: none; }
+    .skopt-actions button { padding-inline: 8px; }
+    .skopt-workspace > [data-workspace-topbar] h1 { flex-basis: calc(100% - 48px); }
+    .skopt-actions { margin-left: auto; }
+    .skopt-composer textarea { font-size: 16px; }
+}

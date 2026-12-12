@@ -2,7 +2,7 @@ import type { WorkspaceContext } from '../../../foundation/common/context/call-c
 import type { ApiError } from '../../../foundation/common/errors/safe-error';
 import type { SkillFiles } from '../../../optimization/interfaces/skill-optimization-service';
 import type { NativeStaticIssue } from './workbench-static-check';
-import type { WorkbenchAsset, WorkbenchRepairRetest, WorkbenchStaticOverview } from '../workbench-evaluation-service';
+import type { RepairProgress, WorkbenchAsset, WorkbenchRepairRetest, WorkbenchStaticOverview } from '../workbench-evaluation-service';
 
 export interface StaticRecord {
   kind: 'static';
@@ -29,6 +29,7 @@ export interface RepairRecord {
   sourceScores: { structure: number; security: number };
   sourceModel?: { revision: string; scores: Record<string, number> };
   baselineFiles: SkillFiles;
+  progress?: RepairProgress;
   candidate?: { files: SkillFiles; summary: string; resolvedIssueIds: string[] };
   retest?: WorkbenchRepairRetest;
   publishedVersion?: number;
@@ -55,5 +56,6 @@ export interface WorkbenchQualityRecords {
   claim(context: WorkspaceContext, leaseMs: number):
     Promise<{ context: WorkspaceContext; token: string; record: RepairRecord } | undefined>;
   renew(context: WorkspaceContext, id: string, token: string, leaseMs: number): Promise<boolean>;
+  checkpoint(context: WorkspaceContext, entry: RepairRecord, token: string): Promise<boolean>;
   finish(context: WorkspaceContext, entry: RepairRecord, token: string): Promise<boolean>;
 }

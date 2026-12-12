@@ -76,6 +76,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      assert.equal(body.max_tokens, 12_345, 'Skill generation, static review and trigger experiments use the registered model limit');
       const prompt = body.messages.at(-1).content;
       let reply;
       if (body.tools?.length) {
@@ -170,7 +171,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
 
   const configured = await request(first, '/platform/model-config', 200, post({ action: 'saveModel', config: {
     provider: 'custom', name: 'Local model fixture', protocol: 'openai-compatible', model: 'model-fixture',
-    apiKey: 'fixture-only', baseUrl: origin + '/v1', testTimeoutMs: 10_000,
+    apiKey: 'fixture-only', baseUrl: origin + '/v1', testTimeoutMs: 10_000, maxOutputTokens: 12_345,
   } }));
   assert.ok(configured.activeConfigId);
   const reviewRequest = post(undefined, 'full-static-review');

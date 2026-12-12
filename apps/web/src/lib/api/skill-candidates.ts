@@ -25,6 +25,8 @@ export interface SkillCandidate {
 }
 
 export interface CandidateRetest {
+  blockingIssues?: { path: string; summary: string }[];
+  rulesRegressed?: boolean;
   experimentId: string | null;
   sourceScore: number;
   candidateScore: number;
@@ -34,6 +36,9 @@ export interface CandidateRetest {
 function isRetestOutcome(value: unknown): value is CandidateRetest {
   const outcome = value as Partial<CandidateRetest> | null | undefined;
   return Boolean(outcome && (typeof outcome.experimentId === 'string' || outcome.experimentId === null) &&
+    (outcome.blockingIssues === undefined || Array.isArray(outcome.blockingIssues) &&
+      outcome.blockingIssues.every(item => typeof item?.path === 'string' && typeof item?.summary === 'string')) &&
+    (outcome.rulesRegressed === undefined || typeof outcome.rulesRegressed === 'boolean') &&
     typeof outcome.passed === 'boolean' && typeof outcome.sourceScore === 'number' && Number.isFinite(outcome.sourceScore) &&
     typeof outcome.candidateScore === 'number' && Number.isFinite(outcome.candidateScore));
 }

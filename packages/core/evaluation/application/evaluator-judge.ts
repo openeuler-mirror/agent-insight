@@ -21,9 +21,12 @@ export function createEvaluatorJudge({ resolveModel, runAgent, runWorkspace }: E
       const validLimit = typeof explicitLimit === 'number' && Number.isSafeInteger(explicitLimit) && explicitLimit > 0
         ? explicitLimit : undefined;
       const preserveLimit = request.outputLimit === 'platform-default';
-      const maxOutputTokens = preserveLimit ? Math.min(validLimit ?? defaultOutputTokens, defaultOutputTokens) : validLimit ?? defaultOutputTokens;
+      const limit = model.maxOutputTokens ?? defaultOutputTokens;
+      const requested = validLimit ?? limit;
+      const maxOutputTokens = preserveLimit || model.maxOutputTokens !== undefined ? Math.min(requested, limit) : requested;
       const reply = await model(scoped, { system: request.system, user, temperature, maxOutputTokens,
-        useProviderDefaultOutputLimit: !preserveLimit && explicitLimit === undefined,
+        operation: 'experiment-judge', taskId: scoped.requestId,
+        useProviderDefaultOutputLimit: !preserveLimit && explicitLimit === undefined && model.maxOutputTokens === undefined,
         seed: 42, topP: 1, preferNonReasoning: request.samplingProfile === 'canonical-trajectory',
         includeStreamFlag: request.samplingProfile === 'trajectory-quality' });
       if (!preserveLimit && (reply.finishReason === 'length' || reply.finishReason === 'max_tokens')) {

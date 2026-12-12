@@ -384,7 +384,7 @@
             }
           }
         },
-        "description": "创建、同步或停止现有优化会话。repair-static-quality 校验本次评测、已绑定版本和当前工作快照，使用高风险问题启动优化并复验生成的候选。候选由用户审核、另行发布。执行修复时必须提供 Idempotency-Key。 execute-diagnosis-plan 确认已保存的诊断计划，登记持久作业。cancel-diagnosis-run 停止当前作业。",
+        "description": "创建、同步或停止现有优化会话。repair-static-quality 校验本次评测、已绑定版本和当前工作快照，使用高风险问题启动优化并复验生成的候选。候选由用户审核、另行发布。执行修复时必须提供 Idempotency-Key。相同键返回已有任务。修复失败或取消后，使用新键可重新执行同一项修复。 execute-diagnosis-plan 确认已保存的诊断计划，登记持久作业。cancel-diagnosis-run 停止当前作业。",
         "x-native-scope": "支持静态修复、取消、发起独立优化及将已保存的草稿同步为待复测候选。 诊断优化由配置的 OpenCode 在固定 Skill 副本上执行。"
       }
     }

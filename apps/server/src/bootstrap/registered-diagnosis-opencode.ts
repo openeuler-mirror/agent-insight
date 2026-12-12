@@ -16,6 +16,7 @@ import type { BoundModelSession, RuntimeCapacity } from '../../../../packages/co
 import { bundledOpenCodeBinary, createOpenCodeProvider } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Logger } from '../../../../packages/core/foundation/common/logging/logger';
+import { modelOutputLimit } from '../../../../packages/core/foundation/model-config/model-configuration-input';
 import { parseOfflineModelRequest } from '../../../../packages/core/foundation/task-model/task-model-input';
 import { json, readJsonBody } from '../http/project-request';
 
@@ -31,6 +32,7 @@ export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logge
     }
     const token = randomBytes(32).toString('hex');
     const anthropic = config.protocol === 'anthropic';
+    const maxOutputTokens = modelOutputLimit(config, 16384);
     const path = anthropic ? 'v1/messages' : 'v1/chat/completions';
     const lifetime = new AbortController();
     const signal = AbortSignal.any(context.signal ? [context.signal, lifetime.signal] : [lifetime.signal]);
@@ -47,7 +49,7 @@ export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logge
         const body = parseOfflineModelRequest(await readJsonBody(req, 256 * 1024, 'DIAGNOSIS_MODEL'));
         calls++;
         const reply = await models.forwardBoundRequest({ ...context, signal: AbortSignal.any([signal, disconnected.signal]) },
-          binding, path, body, { maxOutputTokens: 16384, timeoutMs: 180000 });
+          binding, path, body, { maxOutputTokens, timeoutMs: 180000, operation: 'diagnosis', taskId: context.requestId });
         if (reply.kind === 'stream') {
           res.writeHead(200, { 'content-type': 'text/event-stream' });
           await pipeline(Readable.from(reply.chunks), res);
@@ -65,7 +67,7 @@ export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logge
       const port = (server.address() as AddressInfo).port;
       return await execute({
         model: 'bound', revision: binding.revision, protocol: anthropic ? 'anthropic' : 'openai-compatible',
-        baseURL: 'http://127.0.0.1:' + port + '/v1', apiKey: token, limit: { context: 65536, output: 16384 },
+        baseURL: 'http://127.0.0.1:' + port + '/v1', apiKey: token, limit: { context: 65536, output: maxOutputTokens },
       });
     } catch (error) {
       throw upstreamError instanceof ApplicationError ? upstreamError : error;

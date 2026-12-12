@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSkillOptimizationSessionApi } from '../../../../../apps/web/src/lib/api/skill-optimization-session';
+import { createSkillOptimizationSessionApi, isRepairSession } from '../../../../../apps/web/src/lib/api/skill-optimization-session';
 
 test('uses the selected version for session and plan actions including v0', async () => {
+  assert.equal(isRepairSession('wb-native-repair-1'), true);
+  assert.equal(isRepairSession('workbench-mock-repair-2'), true);
+  assert.equal(isRepairSession('skill-opt-session-3'), false);
   const requests: [string, string | undefined, unknown][] = [];
   const api = createSkillOptimizationSessionApi(async (input, init) => {
     requests.push([String(input), init?.method, init?.body ? JSON.parse(String(init.body)) : undefined]);

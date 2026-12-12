@@ -3,6 +3,25 @@ import type { diffSkillLines } from '../skills/skill-version-line-diff';
 type DiffLine = NonNullable<ReturnType<typeof diffSkillLines>>['lines'][number];
 export type NumberedDiffLine = DiffLine & { beforeNumber?: number; afterNumber?: number };
 
+export function changeStarts(lines: DiffLine[]) {
+  const starts: number[] = [];
+  lines.forEach(({ kind }, index) => {
+    if (kind !== 'context' && (!index || lines[index - 1].kind === 'context')) starts.push(index);
+  });
+  return starts;
+}
+
+export function compareSkillFiles(before: Record<string, string>, after: Record<string, string>) {
+  const changed: string[] = [];
+  const unchanged: string[] = [];
+  const paths = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const path of Array.from(paths).sort()) {
+    const same = Object.hasOwn(before, path) && Object.hasOwn(after, path) && before[path] === after[path];
+    (same ? unchanged : changed).push(path);
+  }
+  return { changed, unchanged };
+}
+
 export function candidateDiffFileStatus(before?: string | null, after?: string | null) {
   if (before == null) return after == null ? 'changed' : 'added';
   return after == null ? 'deleted' : 'modified';

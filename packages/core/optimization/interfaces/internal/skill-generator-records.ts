@@ -1,6 +1,7 @@
 import type { InteractiveAgentService } from '../../../foundation/agent-runtime/interfaces/interactive-service';
 import type { CallContext, WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ErrorDefinition } from '../../../foundation/common/errors/error-code';
+import type { ModelConfigurationService, ModelGenerationService } from '../../../foundation/model-config/model-configuration-service';
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
 import type { GeneratorAttachment, GeneratorSession, GeneratorSettings, GeneratorSummary } from '../skill-generator-service';
 
@@ -44,6 +45,7 @@ export interface GeneratorRecords {
 
 export interface SkillGeneratorProviders {
   instructions?: string;
+  models?: Pick<ModelConfigurationService, 'readSettings'> & Pick<ModelGenerationService, 'bindModel' | 'completeBoundText'>;
   generate(context: CallContext, input: { settings: GeneratorSettings; prompt: string }): Promise<string>;
   interactive?: InteractiveAgentService;
   search?(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;

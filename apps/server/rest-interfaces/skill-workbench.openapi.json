@@ -476,6 +476,110 @@
               "cancelled"
             ]
           },
+          "repairProgress": {
+            "type": "object",
+            "properties": {
+              "attempt": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "batch": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "batches": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "recovery": {
+                "type": "string",
+                "enum": [
+                  "length",
+                  "format",
+                  "anchor"
+                ]
+              },
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "editing",
+                  "checking",
+                  "finished",
+                  "failed"
+                ]
+              },
+              "issueCount": {
+                "type": "integer"
+              },
+              "changedFiles": {
+                "type": "integer"
+              },
+              "calls": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "completed",
+                        "truncated",
+                        "failed"
+                      ]
+                    },
+                    "finishReason": {
+                      "type": "string"
+                    },
+                    "maxOutputTokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "durationMs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "inputTokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "outputTokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "reasoningTokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "totalTokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "model",
+                    "result",
+                    "maxOutputTokens",
+                    "durationMs"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "attempt",
+              "batch",
+              "batches",
+              "stage",
+              "issueCount",
+              "calls"
+            ],
+            "description": "仅静态质量修复任务返回。调用按顺序排列，供应商未报告的用量字段省略，推理 Token 不另行累加。"
+          },
           "progress": {
             "type": "object",
             "properties": {

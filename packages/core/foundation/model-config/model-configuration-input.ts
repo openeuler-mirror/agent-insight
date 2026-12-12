@@ -6,6 +6,29 @@ export function modelConfigError(code: string, category: ErrorCategory, safeMess
   return new ApplicationError({ code, category, safeMessage, retryable });
 }
 
+const maximumOutputTokens = 32_768;
+function validOutputLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= maximumOutputTokens;
+}
+
+/** A caller can narrow the registered limit. Legacy configurations retain the original default. */
+export function modelOutputLimit(model: Pick<ModelConnection, 'maxOutputTokens'>, requested?: number) {
+  const registered = model.maxOutputTokens;
+  if ((registered !== undefined && !validOutputLimit(registered)) || (requested !== undefined && !validOutputLimit(requested))) {
+    throw modelConfigError('MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
+  }
+  if (registered === undefined) return requested ?? 4_096;
+  return requested === undefined ? registered : Math.min(registered, requested);
+}
+
+export function checkModelFinish(reason: unknown, limit: number | undefined, retryable = false) {
+  if (reason === 'length' || reason === 'max_tokens') {
+    throw modelConfigError('MODEL_COMPLETION_TRUNCATED', 'upstream-failure',
+      limit === undefined ? 'The model response reached the provider output limit before completion.' :
+        `The model stopped before completing its response. The requested output limit was ${limit} tokens.`, retryable);
+  }
+}
+
 function invalid(): never {
   throw modelConfigError('MODEL_CONFIGURATION_INVALID', 'invalid-input', 'Invalid model configuration input.');
 }
@@ -26,12 +49,17 @@ function optionalKey(value: unknown) {
 }
 
 function modelConnection(input: unknown, allowName: boolean): ModelConnection {
-  const fields = ['baseUrl', 'provider', 'model', 'protocol', 'testTimeoutMs', 'apiKey', 'headers'];
+  const fields = ['baseUrl', 'provider', 'model', 'protocol', 'testTimeoutMs', 'maxOutputTokens', 'apiKey', 'headers'];
   const data = record(input, allowName ? [...fields, 'name'] : fields);
   const { protocol, testTimeoutMs } = data;
   if (protocol !== 'openai-compatible' && protocol !== 'anthropic') invalid();
   if (typeof testTimeoutMs !== 'number' || !Number.isInteger(testTimeoutMs) || testTimeoutMs < 10_000 || testTimeoutMs > 300_000) invalid();
   const config: ModelConnection = { provider: text(data.provider, 120), model: text(data.model, 200), protocol, testTimeoutMs };
+  if (data.maxOutputTokens !== undefined) {
+    const limit = data.maxOutputTokens;
+    if (!validOutputLimit(limit)) invalid();
+    config.maxOutputTokens = limit;
+  }
   if (data.baseUrl !== undefined) {
     const inputUrl = text(data.baseUrl, 2000);
     if (!URL.canParse(inputUrl)) invalid();

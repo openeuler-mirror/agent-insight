@@ -18,7 +18,19 @@ export type WorkbenchView = 'detail' | 'evaluation' | 'experiment' | 'optimizati
 export type WorkbenchPreset = 'trigger' | 'use-case' | 'skill-ab';
 export type WorkbenchGateState = 'not_started' | 'running' | 'failed' | 'stale' | 'blocked' | 'passed';
 
+export interface RepairProgress {
+  attempt: number;
+  batch: number;
+  batches: number;
+  recovery?: 'length' | 'format' | 'anchor';
+  stage: 'editing' | 'checking' | 'finished' | 'failed';
+  issueCount: number;
+  changedFiles?: number;
+  calls: readonly import('../../foundation/model-config/model-configuration-service').ModelUsage[];
+}
+
 export interface WorkbenchTask {
+  readonly repairProgress?: RepairProgress;
   readonly id: string;
   readonly type: string;
   readonly status: string;
@@ -222,6 +234,7 @@ export interface WorkbenchRepairPlan {
 }
 
 export interface WorkbenchRepairCandidate {
+  readonly retest?: WorkbenchRepairRetest | import('../../optimization/interfaces/skill-optimization-service').CandidateRetest;
   readonly id: string;
   readonly createdAt?: string;
   readonly baseVersion: number;
@@ -235,6 +248,8 @@ export interface WorkbenchRepairCandidate {
 }
 
 export interface WorkbenchRepairRetest {
+  readonly blockingIssues?: readonly { path: string; summary: string }[];
+  readonly rulesRegressed?: boolean;
   readonly experimentId: null;
   readonly sourceScore: number;
   readonly candidateScore: number;

@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { InsightReadState, useInsightRead } from '@/components/evaluation/InsightReadState';
 import { createSkillWorkflowApi, type GeneratorSession, type GeneratorSessionSummary, type GeneratorSettings } from '@/lib/api/skill-workflows';
 import { createModelConfigClient } from '@/lib/api/model-config';
+import { ApiRequestError } from '@/lib/errors/api-request';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
 import { SkillGeneratorAttachments } from './SkillGeneratorAttachments';
 import { CopilotMessage, copilotTranscriptClass, matchSubmittedPrompt, retryableConversationRead, type SubmittedMessage } from '@/components/skill-workbench/CopilotTranscript';
@@ -228,7 +229,8 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
     const text = composeSkillGeneratorMessage(submitted.body, submitted.references, t);
     if (busy || showSubmittedMessage || awaitingHistory || !session || !text || text.length > skillGeneratorMessageLimit) return;
     const submittedSettings: GeneratorSettings = {
-      modelConfigId: availableModels.some(config => config.id === settings.modelConfigId) ? settings.modelConfigId : null,
+      modelConfigId: embedded ? workbenchModelId || null
+        : availableModels.some(config => config.id === settings.modelConfigId) ? settings.modelConfigId : null,
       scenario: settings.scenario,
       webSearchEnabled: searchAvailable && settings.webSearchEnabled,
     };
@@ -277,6 +279,10 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
         }
         setStreamText('');
       } catch (error) {
+        // A confirmed truncation is terminal. Reusing its key would replay the failed run after a limit change.
+        if (!signal.aborted && error instanceof ApiRequestError && error.details.code === 'MODEL_COMPLETION_TRUNCATED') {
+          chatKey.current = undefined;
+        }
         if (!signal.aborted && !completed) setSubmittedMessage(undefined);
         throw error;
       } finally {

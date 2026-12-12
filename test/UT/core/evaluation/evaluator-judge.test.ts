@@ -17,6 +17,8 @@ function judgeWith(upstream: typeof fetch, model: ModelConnection & { readonly i
   const forwarder: ModelRequestForwarder = {
     forwardRequest(scope, id, path, input, complete, options) {
       assert.equal(id, model.id);
+      assert.equal(options?.operation, 'experiment-judge');
+      assert.equal(options?.taskId, scope.requestId);
       return probe.forward(model, path, input, scope.signal, complete, options);
     },
   };
@@ -48,6 +50,15 @@ test('preset judges use the provider output limit while preserving sampling sett
   assert.equal(bodies.at(-1)?.max_tokens, 6000);
   await ordinary({ ...rubric, outputLimit: 'platform-default' });
   assert.equal(bodies.at(-1)?.max_tokens, 4096);
+  const registered = judgeWith(upstream, { ...config, maxOutputTokens: 15_360 });
+  await registered(rubric);
+  await registered({ ...rubric, modelOptions: { maxTokens: 20_000 } });
+  await registered({ ...rubric, modelOptions: { maxTokens: 6000 } });
+  assert.deepEqual(bodies.slice(-3).map(body => body.max_tokens), [15_360, 15_360, 6000]);
+  await registered({ ...rubric, outputLimit: 'platform-default' });
+  assert.equal(bodies.at(-1)?.max_tokens, 15_360);
+  await judgeWith(upstream, { ...config, maxOutputTokens: 512 })(rubric);
+  assert.equal(bodies.at(-1)?.max_tokens, 512);
   await judgeWith(async (url, init) => {
     assert.match(String(url), /\/messages$/);
     assert.deepEqual(JSON.parse(String(init?.body)), {

@@ -117,8 +117,9 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
         if (response.destroyed) return;
         response.writeHead(200, { 'Content-Type': 'application/json' });
         const prompt = JSON.stringify(body.messages);
-        const optimized = prompt.includes('Prepare an edited Agent Skill') ? '```json\n' + JSON.stringify({
-          summary: 'Clarify records', files: { 'SKILL.md': '---\nname: order-status\ndescription: Verify order records\n---\n\nCheck source records.\nRead references/order-source.md.' },
+        const optimized = prompt.includes('Edit an Agent Skill.') ? '```json\n' + JSON.stringify({
+          summary: 'Clarify records', edits: [{ path: 'SKILL.md', operation: 'insert_after',
+            oldText: 'name: order-status', newText: '\n# Read references/order-source.md.' }],
         }) + '\n```' : prompt.includes('Propose a revised Agent Skill') ? JSON.stringify({
           summary: 'Record validation', files: { 'SKILL.md':
             '---\nname: order-status\ndescription: Validate the order before completion\n---\n\nCheck the source.' +
@@ -196,7 +197,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
       }
       const generated = optimizing ? 'Validated the order reference before returning its status.' : comparing
         ? (fixturePrompt.includes('Candidate sends shipped results') ? 'Shipped' : 'Delayed')
-        : fixturePrompt.includes('Return only JSON in the form')
+        : fixturePrompt.includes('Write an operator guide based on the attachment.')
         ? JSON.stringify({ files: {
           'SKILL.md': '---\nname: provider-workspace\ndescription: Provider-generated fixture\n---\n\n# Provider result\n\n1. Read the reference.\n',
           'references/operator-guide.txt': { attachment: 'reference.txt' },

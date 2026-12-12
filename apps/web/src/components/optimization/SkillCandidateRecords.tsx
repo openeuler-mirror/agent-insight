@@ -14,11 +14,12 @@ import { downloadSkillZip } from '@/lib/optimization/download-skill-zip';
 import { cn } from '@/lib/utils';
 import { CandidateDiffPreview } from './CandidateDiffPreview';
 import type { OptimizationIteration } from '@/lib/api/skill-optimization-session';
+import { isRepairSession } from '@/lib/api/skill-optimization-session';
 import { DraftVerification } from './DraftVerification';
 
 const api = createSkillCandidateClient();
 const library = createSkillLibraryClient();
-const statusLabels = (t: Translate): Record<SkillCandidateStatus, string> => ({
+export const statusLabels = (t: Translate): Record<SkillCandidateStatus, string> => ({
   optimizing: t('optimization.skillCandidateRecords.optimizing'), pending_retest: t('optimization.skillCandidateRecords.awaitingRetest'), retesting: t('optimization.skillCandidateRecords.retesting'), retest_passed: t('optimization.skillCandidateRecords.retestPassed'),
   retest_failed: t('optimization.skillCandidateRecords.retestFailed'), retest_cancelled: t('optimization.skillCandidateRecords.retestCancelled'), published: t('optimization.skillCandidateRecords.published'),
   abandoned: t('optimization.skillCandidateRecords.abandoned'), optimization_failed: t('optimization.skillCandidateRecords.optimizationFailed'), optimization_cancelled: t('optimization.skillCandidateRecords.optimizationCancelled'),
@@ -140,7 +141,7 @@ export interface WorkbenchDraftHistory {
   onCandidateMatch?(record?: SkillCandidate): void;
 }
 
-function candidateMatchesDraft(record: SkillCandidate, draft: OptimizationIteration, baseline: Readonly<Record<string, string>>) {
+export function candidateMatchesDraft(record: SkillCandidate, draft: OptimizationIteration, baseline: Readonly<Record<string, string>>) {
   if (record.summary !== draft.summary || !record.diff?.length) return false;
   const changed = new Set([...Object.keys(baseline), ...Object.keys(draft.files)]
     .filter(path => baseline[path] !== draft.files[path]));
@@ -148,7 +149,7 @@ function candidateMatchesDraft(record: SkillCandidate, draft: OptimizationIterat
     changed.has(file.path) && (file.after ?? undefined) === draft.files[file.path]);
 }
 
-export function SkillCandidateRecords({ projectId, name, version, sessionId, revision, workbench = false, previewVisible = true, draftHistory, requestedCandidate }: {
+export function SkillCandidateRecords({ projectId, name, version, sessionId, revision, workbench = false, previewVisible = true, draftHistory, requestedCandidate, focusRecordId }: {
   projectId: string;
   name: string;
   version: number;
@@ -156,6 +157,7 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
   revision?: number;
   workbench?: boolean;
   previewVisible?: boolean;
+  focusRecordId?: string;
   draftHistory?: WorkbenchDraftHistory;
   requestedCandidate?: CandidateRequest;
 }) {
@@ -179,7 +181,8 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
   const [publishFailure, setPublishFailure] = useState<{ error: unknown }>();
   const [outcome, setOutcome] = useState<{ id: string; retest?: CandidateRetest; publishedVersion?: number; abandoned?: true }>();
   const [selectedRecordId, selectRecord] = useState<string>();
-  const [linkedCandidateId, setLinkedCandidateId] = useState('');
+  const [fragmentId, setLinkedCandidateId] = useState('');
+  const linkedCandidateId = focusRecordId ?? fragmentId;
   const linkedReportHeading = useRef<HTMLHeadingElement>(null);
   const locatedCandidateId = records?.find(record => record.id === linkedCandidateId)?.id;
   const hasActiveCandidate = !!records?.some(record => record.status === 'optimizing' || record.status === 'retesting');
@@ -428,7 +431,7 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
               ? 'optimization.skillCandidateRecords.retestInProgress'
               : workbench ? 'optimization.skillCandidateRecords.retestFromSource' : 'optimization.skillCandidateRecords.retest')}</Button>}
           <Button size="sm" variant={workbench ? 'default' : 'outline'} className={workbench ? 'h-8 px-3 font-medium' : undefined}
-            disabled={!!pending || Boolean(record.sourceDiagnosisId && status !== 'retest_passed')} onClick={event => {
+            disabled={!!pending || Boolean((record.sourceDiagnosisId || isRepairSession(record.id)) && status !== 'retest_passed')} onClick={event => {
               setPublishFailure(undefined);
               setPublication({ record, trigger: event.currentTarget });
             }}>
@@ -443,7 +446,8 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
       </div>;
     return <li key={workbench ? 'selected' : record.id} id={record.id} data-candidate-report={workbench ? '' : undefined}
       className={cn('min-w-0 scroll-mt-4 text-sm',
-        workbench ? 'space-y-3 p-4' : 'space-y-2 rounded-md border border-border p-3 target:border-primary')}>
+        workbench ? 'space-y-3 p-4' : 'space-y-2 rounded-md border border-border p-3 target:border-primary',
+        !workbench && locatedCandidateId === record.id && 'border-primary')}>
       {workbench ? <div className="flex flex-wrap items-center gap-2">
         <h4 className="min-w-0 break-words font-medium">{t('optimization.skillCandidateRecords.reportTitle', { transition: transition(record) })}</h4>
         <span className="rounded bg-background-secondary px-1.5 py-0.5 text-xs text-foreground-secondary">{labels[status]}</span>
@@ -481,6 +485,17 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
           after: retest.candidateScore.toLocaleString(localeTag, { maximumFractionDigits: 2 }),
         })}
       </p>}
+      {retest && !retest.passed && <div className="space-y-1 break-words text-xs leading-5 text-error">
+        {retest.rulesRegressed && <p>{t('skillWorkbench.repair.rulesRegressed')}</p>}
+        {retest.candidateScore < retest.sourceScore && <p>{t('skillWorkbench.repair.scoreRegressed')}</p>}
+        {retest.blockingIssues === undefined && isRepairSession(record.id) && <p>{t('skillWorkbench.repair.noDetails')}</p>}
+        {!!retest.blockingIssues?.length && <details>
+          <summary className="cursor-pointer">{t('skillWorkbench.repair.remaining', { count: retest.blockingIssues.length })}</summary>
+          <ul className="max-h-48 list-disc overflow-y-auto pl-4 text-foreground-secondary">
+            {retest.blockingIssues.map((issue, i) => <li key={i}><code>{issue.path}</code> · {issue.summary}</li>)}
+          </ul>
+        </details>}
+      </div>}
       {record.error && status !== 'retesting' && <p role="alert" className="break-words text-error">{errorMessage(new ApiRequestError(500, record.error))}</p>}
       {record.diff?.length ? <CandidateDiffPreview files={record.diff} expanded={workbench} /> : workbench && (
         <section className="rounded-md border border-border">

@@ -1,4 +1,5 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import { checkModelFinish, modelOutputLimit } from '../../foundation/model-config/model-configuration-input';
 import type { ModelConfigurationService, ModelRequestForwarder } from '../../foundation/model-config/model-configuration-service';
 import type { ModelProtocolPath } from '../../foundation/task-model/task-model-service';
 import { requestError } from '../validation/evaluation-request-input';
@@ -36,15 +37,16 @@ export function createSkillTriggerModel(models?: Pick<ModelConfigurationService,
       const messages = [{ role: 'user', content: input.query }];
       const guidance = 'A Skill is available as a tool. Call it only if its description is relevant to the user request. If it is not relevant, reply with text.';
       const anthropic = protocol === 'v1/messages';
-      const payload = anthropic ? { system: guidance, messages, max_tokens: 256,
+      const maxTokens = modelOutputLimit(configured);
+      const payload = anthropic ? { system: guidance, messages, max_tokens: maxTokens,
         tools: [{ name: tool.name, description: tool.description, input_schema: schema }], tool_choice: { type: 'auto' } }
-        : { messages: [{ role: 'system', content: guidance }, ...messages], max_tokens: 256,
+        : { messages: [{ role: 'system', content: guidance }, ...messages], max_tokens: maxTokens,
           tools: [{ type: 'function', function: tool }], tool_choice: 'auto' };
       const timeout = AbortSignal.timeout(input.timeoutMs);
       const signal = context.signal ? AbortSignal.any([context.signal, timeout]) : timeout;
       const result = await models!.forwardRequest({ ...context, signal }, configured.id, protocol, {
-        payload, inputTokens: Math.ceil(input.query.length / 4), maxTokens: 256, stream: false, includeUsage: false,
-      });
+        payload, inputTokens: Math.ceil(input.query.length / 4), maxTokens, stream: false, includeUsage: false,
+      }, undefined, { operation: 'skill-experiment-trigger', taskId: context.requestId });
       if (result.kind !== 'json') throw invalid();
       const call = result.body as {
         stop_reason?: string; content?: readonly { type?: string; name?: string }[];
@@ -52,6 +54,7 @@ export function createSkillTriggerModel(models?: Pick<ModelConfigurationService,
           function?: { name?: string };
         }[] } }[];
       };
+      checkModelFinish(anthropic ? call.stop_reason : call.choices?.[0]?.finish_reason, maxTokens);
       if (anthropic) {
         if (!Array.isArray(call.content) || !['tool_use', 'end_turn'].includes(call.stop_reason ?? '')) throw invalid();
         const tools = call.content.filter(chunk => chunk.type === 'tool_use');
