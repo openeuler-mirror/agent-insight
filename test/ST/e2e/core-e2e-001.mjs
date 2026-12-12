@@ -12,8 +12,45 @@ export async function scenario001(ctx) {
     assert.notEqual(new URL(page.url()).pathname, '/login');
     assert.ok((await browserContext.cookies(origin)).some(cookie => cookie.name === 'ai_account_session'));
 
+    const accountsPath = '/v1/access/admin/accounts';
+    const submitted = path => page.waitForResponse(response =>
+      new URL(response.url()).pathname === path && response.request().method() === 'POST');
+    await browserContext.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    const verifyCopied = async (row, credential) => {
+      await row.getByRole('button', { name: '复制', exact: true }).click();
+      await row.getByText('账号名和激活密码已复制到剪贴板。', { exact: true }).waitFor();
+      const matches = await page.evaluate(async ({ username, initialPassword }) =>
+        await navigator.clipboard.readText() === username + '\n' + initialPassword, credential);
+      assert.ok(matches, 'The account name and activation password must both be copied');
+    };
+
     const member = 'first-login-member';
-    const { initialPassword } = await request('/v1/access/admin/accounts', { method: 'POST', status: 201, body: { username: member } });
+    await page.goto(origin + '/config/accounts');
+    await page.getByRole('textbox', { name: '账号名或邮箱' }).fill(member);
+    const creation = submitted(accountsPath);
+    await page.getByRole('button', { name: '新建账号', exact: true }).click();
+    const created = await creation;
+    assert.equal(created.status(), 201);
+    const credential = await created.json();
+    const { initialPassword } = credential;
+    const createdDialog = page.getByRole('dialog', { name: '账号已创建' });
+    await verifyCopied(createdDialog.getByRole('listitem'), credential);
+    await createdDialog.getByRole('button', { name: '关闭', exact: true }).click();
+
+    const batchUsernames = ['first-batch-member-a', 'first-batch-member-b'];
+    await page.getByRole('button', { name: '批量导入', exact: true }).click();
+    const importDialog = page.getByRole('dialog', { name: '批量导入账号' });
+    await importDialog.getByRole('textbox', { name: '账号列表' }).fill(batchUsernames.join('\n'));
+    const batch = submitted(accountsPath + '/batch');
+    await importDialog.getByRole('button', { name: '导入', exact: true }).click();
+    const imported = await batch;
+    assert.equal(imported.status(), 200);
+    const batchCredentials = (await imported.json()).created;
+    assert.deepEqual(batchCredentials.map(item => item.username), batchUsernames);
+    for (const item of batchCredentials) {
+      await verifyCopied(importDialog.getByRole('listitem').filter({ hasText: item.username }), item);
+    }
+    await importDialog.getByRole('button', { name: '取消', exact: true }).click();
     const memberContext = await browserContext.browser().newContext({ locale: 'zh-CN' });
     try {
       const memberPage = await memberContext.newPage();
@@ -33,7 +70,7 @@ export async function scenario001(ctx) {
     } finally {
       await memberContext.close();
     }
-    return { username, firstLoginPasswordChanged: true, sessionPersists: true };
+    return { username, credentialCopiesVerified: 1 + batchCredentials.length, firstLoginPasswordChanged: true, sessionPersists: true };
   });
 
   await stage('model', async () => {

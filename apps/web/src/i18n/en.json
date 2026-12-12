@@ -1628,7 +1628,7 @@
   "platform.accountProvisioning.confirmTheAdministratorAccountSeparately": "Confirm the administrator account separately",
   "platform.accountProvisioning.hideTemporaryPassword": "Hide temporary password",
   "platform.accountProvisioning.showTemporaryPassword": "Show temporary password",
-  "platform.accountProvisioning.copiedToClipboard": "Copied to clipboard.",
+  "platform.accountProvisioning.copiedToClipboard": "Account name and activation password copied to the clipboard.",
   "platform.accountProvisioning.couldNotCopyShowThePasswordAndCopy": "Could not copy. Show the password and copy it manually.",
   "platform.accountProvisioning.enterBetween1And200Usernames": "Enter between 1 and 200 usernames. · WEB_INVALID_ACCOUNT_IMPORT",
   "platform.accountProvisioning.shareEachTemporaryPasswordWithItsIntendedUser": "Share each temporary password with its intended user. Users must change it when they first sign in. You will not be able to view these passwords after closing the results.",

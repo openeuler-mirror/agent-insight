@@ -1628,7 +1628,7 @@
   "platform.accountProvisioning.confirmTheAdministratorAccountSeparately": "需单独确认管理员账号",
   "platform.accountProvisioning.hideTemporaryPassword": "隐藏激活密码",
   "platform.accountProvisioning.showTemporaryPassword": "显示激活密码",
-  "platform.accountProvisioning.copiedToClipboard": "已复制到剪贴板。",
+  "platform.accountProvisioning.copiedToClipboard": "账号名和激活密码已复制到剪贴板。",
   "platform.accountProvisioning.couldNotCopyShowThePasswordAndCopy": "无法复制。请显示后手动选取。",
   "platform.accountProvisioning.enterBetween1And200Usernames": "请输入 1 至 200 个账号名。 · WEB_INVALID_ACCOUNT_IMPORT",
   "platform.accountProvisioning.shareEachTemporaryPasswordWithItsIntendedUser": "请把激活密码交给对应账号的用户。用户首次登录时须修改密码，关闭后无法再次查看这批激活密码。",
