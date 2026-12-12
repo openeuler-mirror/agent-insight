@@ -702,7 +702,7 @@ REST 位于 `/v1/projects/{projectId}/diagnosis/`：`POST runs` 持久化受理�
 
 E2 的诊断任务服务保存任务并固定 Observation 的 Span 快照；轨迹诊断扩展将快照转换为 Skill 输入，使用故障模式库、SOP 和 JavaScript 校验脚本。扩展通过注册表加载，并注入 Foundation `AgentRuntime`。运行时支持只读独立检索、取消、超时及有界工具调用。候选和排除理由逐阶段保存；最终报告仅在校验成功且任务发布后可读。任务与制品使用现有具名事务及 ArtifactStore，多个实例共享这些存储。执行方持有并续期租约，失效执行方不能发布结果。
 
-诊断脚本使用 API 进程的 Node.js 可执行文件，无需 Python 运行环境或解释器配置。内置诊断复用平台已有的 OpenCode v2 运行时：沿用 `EVALUATION_OPENCODE_BINARY`、`EVALUATION_OPENCODE_CONFIG`、`EVALUATION_OPENCODE_MODEL` 三项现有配置，不需要为诊断新增环境变量。模型请求由 OpenCode 按已有 provider 配置直接发送，不经过模型注册服务；诊断不要求 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。模型注册仍使用该密钥保存凭据。未配置运行时时服务仍可启动，提交需要模型的诊断会返回配置缺失错误。任务固定选定模型与 provider 的配置摘要，跨实例配置不一致会拒绝执行，需部署一致的运行时和配置。Skill 与平台契约放入系统指令，原生 researcher 子任务只获得明确授权的只读工具；查询与产物提交分开授权，最终报告仍须通过原有校验。工具 MCP 服务只使用回环临时令牌，不接收模型凭据；日志仅保留工具状态、token、结束原因等有界元数据。真实模型效果与耗时单独验收。
+诊断脚本使用 API 进程的 Node.js 可执行文件，无需 Python 运行环境或解释器配置。在「模型注册」保存并启用模型后，从「链路追踪」选择执行记录，打开「故障诊断」并确认开启分析。任务绑定当前账号的模型配置 ID 和版本，后台使用该账号保存的连接和凭据执行诊断工具。切换活动模型只影响新任务，修改已绑定的连接需重新发起分析。没有活动注册模型时，可使用部署已有的 OpenCode v2 运行器。Skill 与平台契约放入系统指令，原生 researcher 子任务只获得明确授权的只读工具；查询与产物提交分开授权，最终报告仍须通过原有校验。工具 MCP 服务只使用回环临时令牌，不接收模型凭据；日志仅保留工具状态、token、结束原因等有界元数据。真实模型效果与耗时单独验收。
 
 日志由平台 `Logger`/`ErrorReporter` 处理。生产默认 `warn`。排查时先按页面 `error_id` 找到唯一错误事件，再按 `request_id` 关联本次受理及执行记录，按 `job_id` 查任务。`OBS_LOG_LEVEL=info` 显示受理、领取、阶段保存和完成；`debug` 增加工具类型及次数；`warn` 记录工具拒绝、停止及租约异常；`error` 记录任务失败。固定事件配白名单元数据，原始轨迹、模型回答、工具参数与凭据不写日志。文件轮转与保留沿用 `OBS_LOG_DIRECTORY` 和平台 LoggingPolicy。
 

@@ -869,6 +869,7 @@ const debugRecords = createTraceDiagnosisRecords(runner);
 const diagnosisServices = composeDiagnosis({
   runner, records: debugRecords, projectId, observation: service, projection: executionProjection, artifacts,
   runtime,
+  models: storedModelConfiguration,
   registryPath: process.env.DIAGNOSIS_ANALYZER_REGISTRY || undefined,
   defaultAnalyzerKey: process.env.DIAGNOSIS_DEFAULT_ANALYZER_KEY || undefined,
   readSkillDigest: readDiagnosisSkillDigest, logger, instanceId,
