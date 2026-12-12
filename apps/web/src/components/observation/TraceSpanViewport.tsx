@@ -118,7 +118,7 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
     }, [scroll, refreshContent]);
 
     return (
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col">
             <div
                 ref={viewportRef}
                 role="tree"
@@ -143,11 +143,11 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
                         userScroll(['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey));
                     }
                 }}
-                className="max-h-[48dvh] min-h-0 flex-1 overflow-y-auto overflow-x-auto overscroll-contain pt-1 pb-12 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring lg:max-h-none"
+                className="max-h-[48dvh] min-h-0 flex-1 overflow-y-auto overflow-x-auto overscroll-contain py-1 focus-visible:outline-none focus-visible:ring-inset focus-visible:ring-1 focus-visible:ring-ring lg:max-h-none"
             >
                 <ol ref={contentRef} role="presentation">{children}</ol>
             </div>
-            <div className="absolute bottom-2 right-3 flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1 shadow-sm">
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-card px-3 py-1">
                 <span role="status" aria-live="polite" className="text-xs text-foreground-muted">
                     {following ? t('traceTree.followingLatest') : hasNewContent ? t('traceTree.newContent') : ''}
                 </span>

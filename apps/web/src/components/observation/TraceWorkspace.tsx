@@ -276,12 +276,12 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     if (window.location.hash === '#trace-rejudge') history.replaceState(history.state, '', window.location.pathname + window.location.search);
   }
 
-  return <TraceInferenceOrigin.Provider value={inferenceOrigin}><main className="min-w-0 flex-1">
+  return <TraceInferenceOrigin.Provider value={inferenceOrigin}><main className="flex min-h-0 min-w-0 flex-1 flex-col">
     <WorkspaceTopBar title={translate('nav.trace')} />
     <PageContainer className="space-y-2.5">
       {backflowReceipt && <TraceBackflowNotice result={backflowReceipt} onDismiss={() => setBackflowReceipt(undefined)} />}
-      <section aria-label={translate('observation.trace-workspace.trace-details')} className="flex h-full min-h-0 min-w-0 flex-col">
-        <header className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-card p-3">
+      <section aria-label={translate('observation.trace-workspace.trace-details')} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="mb-3 flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-border bg-card p-3">
           <Button variant="ghost" size="sm" className="h-7 px-2 text-foreground-muted" asChild>
             <Link href={returnHref}><ArrowLeft className="size-3.5" aria-hidden />{translate('tracePage.backToList')}</Link>
           </Button>
@@ -362,7 +362,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
             <strong>{fault.faultType}</strong>{fault.summary && ' · ' + fault.summary}
           </li>)}</ul>
         </details> : null}
-        <h2 className="mb-2 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
+        <h2 className="mb-2 shrink-0 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
           <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId} traceLatencyMs={traceLatency}
           summaryTokens={childAgent ? undefined : detail.summaryTokens}
