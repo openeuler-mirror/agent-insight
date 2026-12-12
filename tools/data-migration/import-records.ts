@@ -22,7 +22,8 @@ import { createObservation } from '../../packages/core/observation/application/o
 import { createObservationTransactions } from '../../packages/core/observation/adapters/transactions';
 import { createObservationProjection } from '../../packages/core/observation/adapters/clickhouse-projection';
 import { createTraceSummaryProjection } from '../../packages/core/observation/adapters/clickhouse-trace-summaries';
-import { parseTraceImport } from '../../packages/core/observation/application/trace-input';
+import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from '../../packages/core/observation/application/trace-input';
+import type { ObservationSpan } from '../../packages/core/observation/interfaces/trace-service';
 
 import { createDatasetTransactions } from '../../packages/core/evaluation/adapters/dataset-transactions';
 import { prepareWittyDataset } from './reliability-history';
@@ -37,8 +38,21 @@ import { createBenchmarkRecords } from '../../packages/core/evaluation/adapters/
 const errorCode = (err: unknown) => (err as { definition?: { code: string } }).definition?.code ?? (err as Error).name;
 const output = (data: unknown) => process.stdout.write(JSON.stringify(data) + '\n');
 
+class ReadBackMismatch extends Error {
+  constructor(code: 'ACCOUNT_MISSING' | 'ACCOUNT_IDENTITY_MISMATCH' | 'TRACE_SPAN_COUNT_MISMATCH' | 'TRACE_CONTENT_MISMATCH') {
+    super(code);
+    this.name = code;
+  }
+}
+
 function datasetContentDigest({ name, description, targetAgent, targetSkill, tags, datasetKind, fields, cases }: DatasetDocument) {
   return benchmarkFingerprint({ name, description, targetAgent, targetSkill, tags, datasetKind, fields, cases });
+}
+
+function expectedSpanDigest(spans: readonly ObservationSpan[]) {
+  // The indexer decodes the normalized OTLP archive, not the legacy bundle itself.
+  const bytes = serializeOtlpSpans(parseNormalizedSpans(spans));
+  return benchmarkFingerprint(parseOtlp(JSON.parse(Buffer.from(bytes).toString('utf8'))).map(benchmarkFingerprint).sort());
 }
 
 function ownerContext(name: string, principalId = name.length <= 120 ? 'account:' + name :
@@ -165,20 +179,24 @@ async function main() {
         detailed = item.detailed === true;
       } else if (verifyOnly && item.kind === 'verify') {
         const record = item.record;
-        const sourceKey = ['root', 'dataset', 'experiment', 'debugReport', 'executionMatch', 'executionSkill', 'workspaceRecord', 'collaborationEvent', 'collaborationBinding'].find(k => k in record)!;
+        const sourceKey = ['account', 'root', 'dataset', 'experiment', 'debugReport', 'executionMatch', 'executionSkill', 'workspaceRecord', 'collaborationEvent', 'collaborationBinding'].find(k => k in record)!;
         verifying = record[sourceKey];
         try {
           let context = ownerContext(item.owner);
-          if (direct) {
+          if (direct || sourceKey === 'account') {
             directory ??= await directAccounts(runner, projectId);
-            const savedPrincipal = record.targetOwnerPrincipalId ?? item.ownerPrincipalId;
+            const savedPrincipal = sourceKey === 'account' ? record.principal ?? context.principalId :
+              record.targetOwnerPrincipalId ?? item.ownerPrincipalId;
             const account = directory.find(item.owner, savedPrincipal ?? context.principalId);
+            if (savedPrincipal && !account && !item.identityOnly) throw new ReadBackMismatch('ACCOUNT_MISSING');
             if (savedPrincipal && account && account.principal_id !== savedPrincipal)
-              throw Error('Target account identity differs from import receipt');
+              throw new ReadBackMismatch('ACCOUNT_IDENTITY_MISMATCH');
             context = ownerContext(item.owner, savedPrincipal ?? account?.principal_id);
             principals.set(item.owner, context.principalId);
           }
-          if (record.workspaceRecord) {
+          if (sourceKey === 'account') {
+            if (record.account !== item.owner) throw new ReadBackMismatch('ACCOUNT_IDENTITY_MISMATCH');
+          } else if (record.workspaceRecord) {
             await workspaces.verify(context, record.workspaceReceipt);
           } else if (record.scoreHistoryDigest) {
             await scores.verify(context, record);
@@ -191,9 +209,26 @@ async function main() {
             await debug.verify(context, record);
           } else if (record.traceId) {
             const receipt = await observation.getReceipt(context, record.receiptId);
-            const detail = await readSpanPage(context, record.traceId, { limit: 1 });
-            if (receipt.state !== 'indexed' || detail.trace.spanCount !== record.spans || detail.traceId !== record.traceId)
-              throw Error('Owner trace read-back mismatch');
+            if (receipt.state !== 'indexed') throw Error('Receipt did not index');
+            const expected = record.spanDigest ?? expectedSpanDigest(parseTraceImport(item.bundle,
+              JSON.stringify(['witty', source, item.owner, record.root])).spans);
+            const digests = new Map<string, string>();
+            let cursor: string | undefined;
+            do {
+              const detail = await readSpanPage(context, record.traceId, { limit: 100, cursor });
+              if (detail.trace.spanCount !== record.spans) throw new ReadBackMismatch('TRACE_SPAN_COUNT_MISMATCH');
+              if (detail.traceId !== record.traceId) throw new ReadBackMismatch('TRACE_CONTENT_MISMATCH');
+              for (const span of detail.spans) {
+                const digest = benchmarkFingerprint(span);
+                if (digests.has(span.spanId) && digests.get(span.spanId) !== digest)
+                  throw new ReadBackMismatch('TRACE_CONTENT_MISMATCH');
+                digests.set(span.spanId, digest);
+              }
+              cursor = detail.nextSpanCursor;
+            } while (cursor);
+            if (digests.size !== record.spans) throw new ReadBackMismatch('TRACE_SPAN_COUNT_MISMATCH');
+            if (benchmarkFingerprint([...digests.values()].sort()) !== expected)
+              throw new ReadBackMismatch('TRACE_CONTENT_MISMATCH');
           } else if (record.target) {
             const saved = await datasets.get(context, record.target);
             if (!saved || saved.digest !== record.digest || saved.caseCount !== record.cases ||
@@ -246,8 +281,8 @@ async function main() {
         if (directory) {
           const seen = new Set<string>();
           const collisions = new Set<string>();
-          for (const user of item.users) {
-            const name = user.username.trim().toLowerCase();
+          for (const username of item.sourceUsernames ?? item.users.map((user: { username: string }) => user.username)) {
+            const name = username.trim().toLowerCase();
             if (seen.has(name)) collisions.add(name);
             seen.add(name);
           }
@@ -534,8 +569,9 @@ async function main() {
             const spanId = createHash('sha256').update(JSON.stringify([seed,id])).digest('hex').slice(0,16);
             indexedExecutions.set(id,{owner:item.owner,traceId:spans[0].traceId,spanId});
           }
+          const spanDigest = expectedSpanDigest(spans);
           count++;
-          output({ root, action, traceId: spans[0].traceId, receiptId: receipt.receiptId, spans: spans.length, state: receipt.state });
+          output({ root, action, traceId: spans[0].traceId, receiptId: receipt.receiptId, spans: spans.length, spanDigest, state: receipt.state });
         } catch (err) {
           failed++;
           const code = (err as { definition?: { code: string } }).definition?.code ?? (err as Error).name;

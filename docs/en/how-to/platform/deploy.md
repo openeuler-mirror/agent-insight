@@ -51,6 +51,8 @@ Leave `PLATFORM_PUBLIC_URL` blank for direct HTTP access by IP. Restrict access 
 - **PostgreSQL, openGauss or MariaDB** require a provisioned database and migration privileges. Set just one of `POSTGRESQL_URL`, `OPENGAUSS_URL` or `MARIADB_URL`. Changing a URL does not move data. See [Examples and MariaDB requirements](../../reference/platform/configuration.md#databases).
 - **Existing ClickHouse** requires `CLICKHOUSE_URL`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD` as applicable. For images, use an address reachable from the container. An external database connection failure stops initialization.
 
+For a legacy import with `tools/data-migration/direct_witty.py`, `--sample 1` writes real data. It checks names and renamed accounts against the full source directory and processes only the selected owners. Use `--verify-report /path/to/apply.jsonl` with the same snapshot to recheck the identities of created and reused accounts. Missing accounts and changed identities fail verification. Trace verification reads 100 spans per page and checks content, attributes, timing and parent links. For older reports the tool rebuilds missing span digests from the snapshot.
+
 ## Image installation
 
 Install Docker Engine and Compose v2. Set `AGENT_INSIGHT_API_IMAGE` and `AGENT_INSIGHT_WEB_IMAGE` to matching images. Defaults are `agent-insight-api:local` and `agent-insight-web:local`. If necessary, [build the images](#build-platform-images) first.

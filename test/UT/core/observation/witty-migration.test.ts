@@ -80,6 +80,34 @@ test('direct import discovers the project administrator and keeps system dataset
     { kind: 'verify', owner: 'curator', record });
   assert.equal(checked.status, 0, checked.stderr + checked.stdout);
   assert.equal(JSON.parse(checked.stdout.trim().split('\n').pop()!).verifiedQuestionSets, 1);
+
+  write.run('default','newlogin','account:oldlogin',0,0);
+  const ambiguous = { ...personal, owner: 'oldlogin', targetId: 'ce001223-7d17-4f08-92f6-20e876720ea7' };
+  for (const selection of [
+    { users: [{ username: 'oldlogin' }], sourceUsernames: ['oldlogin', 'newlogin', 'unused'] },
+    { users: [{ username: 'oldlogin' }, { username: 'newlogin' }] },
+    { users: [{ username: 'oldlogin' }], sourceUsernames: ['oldlogin', 'OLDLOGIN'] },
+  ]) {
+    const run = worker({ ...accounts, ...selection }, ambiguous);
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stdout, /ambiguous-or-invalid-account-name/);
+    assert.equal(db.prepare('SELECT owner_id FROM evaluation_datasets WHERE dataset_id=?').get(ambiguous.targetId), undefined);
+  }
+  assert.equal(db.prepare("SELECT 1 FROM platform_local_accounts WHERE username='unused'").get(), undefined);
+  const verify = () => worker({ kind: 'verify-header', source: 'snapshot', detailed: true },
+    ...receipts.filter(r => r.account).map(record => ({ kind: 'verify', owner: record.account, record })),
+    { kind: 'verify', owner: 'curator', record },
+    { kind: 'verify', owner: 'reader', ownerPrincipalId: 'account:reader', record: receipts.find(r => r.dataset === 'personal') });
+  const renamed = verify();
+  assert.equal(renamed.status, 0, renamed.stderr + renamed.stdout);
+  assert.match(renamed.stdout, /"verified":4/);
+  db.prepare("DELETE FROM platform_local_accounts WHERE principal_id='stable-admin-id'").run();
+  db.prepare("UPDATE platform_local_accounts SET principal_id='another-reader' WHERE username='reader'").run();
+  const missing = verify();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stdout, /ACCOUNT_MISSING/);
+  assert.match(missing.stdout, /ACCOUNT_IDENTITY_MISMATCH/);
+  assert.match(missing.stdout, /"verifyFailed":4/);
 });
 
 test('reliability history keeps case IDs and reports only unknown modes without creating an empty dataset', async () => {
@@ -163,6 +191,7 @@ datasets = [dict(owner='unused',document=dict(cases=[1]*6)),dict(owner='three',d
 with patch.object(m,'harbor_records',return_value=iter(harbor)), patch.object(m,'dataset_records',return_value=iter(datasets)):
     batch = list(m.select_records(db,groups,owners,1))
 assert len(batch)==4 and {u['username'] for u in batch[0]['users']}=={'one','two','three'}
+assert batch[0]['sourceUsernames']==['one','three','two','unused']
 assert batch[-1]['bundle']['rootExecutionId']=='a'
 db.executescript("""
 CREATE TABLE Collaboration(id TEXT, user TEXT, collaborationId TEXT, sourceType TEXT);
@@ -190,8 +219,9 @@ with tempfile.TemporaryDirectory() as tmp:
         print(json.dumps(dict(indexed=1,datasets=0,harbor=0,failed=1)),file=f)
     verify=path/'verified.jsonl'
     with verify.open('w') as f:
+        print(json.dumps(dict(account='one',state='verified')),file=f)
         print(json.dumps(dict(root='a',state='verified')),file=f)
-        print(json.dumps(dict(verified=1,verifyFailed=0)),file=f)
+        print(json.dumps(dict(verified=2,verifyFailed=0)),file=f)
     stats=m.coverage(db,groups,path,{'User':4,'Execution':2,'Session':2,'Other':1},'d',verify)
     assert stats['counts']==dict(succeeded=3,failed=1,skipped=5,pending=0)
     assert stats['scan_complete'] and stats['source_rows']==9
@@ -212,7 +242,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with (path/'failed-verify.jsonl').open('w') as f:
         print(json.dumps(dict(root='a',state='verify-failed', error='unavailable')),file=f)
     stats=m.coverage(db,groups,path,{'User':4,'Execution':2,'Session':2,'Other':1},'d',path/'failed-verify.jsonl',prefix='retry-')
-    assert stats['counts']==dict(succeeded=1, failed=3, skipped=5,pending=0)
+    assert stats['counts']==dict(succeeded=0, failed=3, skipped=5,pending=1)
     assert not stats['scan_complete']
     assert explain(path/'retry-summary.json').stdout==(path/'retry-skipped-reasons.txt').read_text()
     changed=stats.copy()
@@ -220,10 +250,12 @@ with tempfile.TemporaryDirectory() as tmp:
     (path/'retry-summary.json').write_text(json.dumps(changed))
     assert explain(path/'retry-summary.json').returncode!=0
     def check_worker(command,env,output,header,records):
-        first, second = records
+        first, account, second = records
         assert first == dict(kind='verify-header',source='d',detailed=True)
+        assert account==dict(kind='verify',owner='one',record=dict(account='one',state='created'))
         assert second['kind']=='verify' and second['owner']=='one'
-        output.write_text(json.dumps(dict(verified=1)))
+        assert second['bundle']==batch[-1]['bundle']
+        output.write_text(json.dumps(dict(verified=2)))
         return 0
     original=source.read_bytes()
     with patch.object(m,'run_worker',side_effect=check_worker) as worker:
@@ -414,8 +446,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 m.write_json(f,dict(root='x',state='failed',error='test'))
                 m.write_json(f,dict(indexed=0,datasets=0,harbor=0,failed=1))
                 return 1
-            assert items==[dict(kind='verify-header',source=header['source_sha256'],detailed=True)]
-            m.write_json(f,dict(verified=0, verifyFailed=0))
+            assert items==[dict(kind='verify-header',source=header['source_sha256'],detailed=True),
+                           dict(kind='verify',owner='a',record=dict(account='a',state='created'))]
+            m.write_json(f,dict(account='a',state='verified'))
+            m.write_json(f,dict(verified=1, verifyFailed=0))
             return 0
     args=SimpleNamespace(source=source,api_container='api',artifact_dir=None,report_parent=root,verify_report=None,sample=None,all_supported=True,show_target=False,confirm_target='target-a')
     with patch.object(m,'runtime',return_value=([],{},root)),patch.object(m,'inspect_target',return_value={'confirmation':'target-a'}),patch.object(m,'select_records',side_effect=select),patch.object(m,'run_worker',side_effect=worker):

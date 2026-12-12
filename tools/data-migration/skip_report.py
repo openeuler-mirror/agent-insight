@@ -16,7 +16,7 @@ REASONS = {
     'no-verified-business-record-for-identity': (EVIDENCE, '目标尚未建登录账号，且此次没有成功回读该身份的业务记录。'),
     'system-dataset-no-eligible-owner': (EVIDENCE, '系统公开题集没有可确认的目标私有归属，保留题面和用例在原库。'),
     'disabled-account-cannot-reserve-login': (EVIDENCE, '尚未初始化的目标项目无法同时保留禁用登录状态和未来管理员登录名。'),
-    'ambiguous-or-invalid-account-name': (EVIDENCE, '旧登录名不符合平台规范，或规范化后与另一个旧账号重名。'),
+    'ambiguous-or-invalid-account-name': (EVIDENCE, '旧登录名不符合平台规范、规范化后重名，或目标账号改名后与另一个旧账号的归属冲突。'),
     'existing-dataset-content-differs': (EVIDENCE, '同一目标数据集已有不同内容，保留目标修订。'),
     'historical-dispatch-queue-not-replayed': (HISTORY, '旧 Benchmark 投递队列。写成新待办可能导致任务重新投递。'),
     'historical-device-command-not-replayed': (HISTORY, '旧设备命令属于原投递历史，迁入在线队列可能重复下发。'),

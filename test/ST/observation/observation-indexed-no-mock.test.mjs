@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { mkdtemp, readFile } from 'node:fs/promises';
@@ -1429,4 +1429,29 @@ test('real observation search, shared tags and measured fleet data work on Postg
     }
   }
   assert.equal((await read(first, filteredLogs([latency('>=', 60_000)]))).items.length, 0);
+
+  const owner = 'migration-reader';
+  const migrate = (...items) => spawnSync(process.execPath, ['--import', 'tsx', 'tools/data-migration/import-records.ts'], {
+    cwd: root, env: { ...env, WITTY_DIRECT: '1' }, encoding: 'utf8',
+    input: [...items, { kind: 'end' }].map(item => JSON.stringify(item)).join('\n') + '\n',
+  });
+  const interactions = Array.from({ length: 101 }, (_, i) => ({
+    role: 'assistant', timestamp: 1700000001000 + i, content: 'Order status ' + i,
+  }));
+  const imported = migrate({ kind: 'accounts', source: 'snapshot', online: true, users: [{ username: owner }] },
+    { kind: 'execution', owner, bundle: { format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: 'order',
+      executions: [{ execution: { id: 'order', timestamp: '2023-11-14T22:13:20Z' }, session: { interactions } }] } });
+  assert.equal(imported.status, 2, imported.stderr + imported.stdout);
+  const record = imported.stdout.trim().split('\n').map(line => JSON.parse(line)).find(row => row.root === 'order');
+  assert.equal(record.spans, 102);
+  const verify = () => migrate({ kind: 'verify-header', source: 'snapshot', detailed: true }, { kind: 'verify', owner, record });
+  const checked = verify();
+  assert.equal(checked.status, 0, checked.stderr + checked.stdout);
+  compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `ALTER TABLE observation_spans
+    UPDATE span_json=replaceAll(span_json,'Order status 100','Wrong status')
+    WHERE trace_id='${record.traceId}' AND position(span_json,'Order status 100')>0 SETTINGS mutations_sync=1`);
+  const changed = verify();
+  assert.equal(changed.status, 1);
+  assert.match(changed.stdout, /TRACE_CONTENT_MISMATCH/);
+  assert.match(changed.stdout, /"verifyFailed":1/);
 });

@@ -119,6 +119,7 @@ def select_records(db, groups, owners, limit, artifact_dir=None):
     has_collaborations = db.execute(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN (?,?,?)", required).fetchone()[0] == len(required)
     collaborations = collaboration_records(db, iso_millis) if has_collaborations else ()
+    account_header = {'kind': 'accounts', 'online': True}
     if limit is not None:
         groups = groups[:limit]
         sampled_executions = {key for group in groups for key in group}
@@ -140,8 +141,10 @@ def select_records(db, groups, owners, limit, artifact_dir=None):
         collaborations = sample
         selected = {owners[group[0]] for group in groups}
         selected.update(r['owner'] for r in [*harbor, *frozen, *datasets, *collaborations])
+        # Resolve aliases against the entire snapshot without provisioning unsampled users.
+        account_header['sourceUsernames'] = [u['username'] for u in users]
         users = [u for u in users if u['username'] in selected]
-    yield {'kind': 'accounts', 'users': users, 'online': True}
+    yield {**account_header, 'users': users}
     yield from harbor
     yield from frozen
     yield from datasets
@@ -250,7 +253,7 @@ def coverage(db, groups, report_dir, tables, digest, verify_path, *, error=None,
                 result = ('failed', check.get('error') or row.get('error') or row.get('reason'))
             elif row.get('state') == 'deferred' or row.get('kind') == 'deferred':
                 result = ('skipped', row.get('reason', 'incompatible source record'))
-            elif check.get('state') == 'verified' or key == 'account' and row.get('state') in ('created', 'reused', 'identity-only'):
+            elif check.get('state') == 'verified' or key == 'account' and row.get('state') == 'identity-only':
                 action = row.get('action') or row.get('result') or row.get('state')
                 outcome = {'created': 'created', 'duplicate': 'reused', 'reused': 'reused'}.get(action, 'partial')
                 if row.get('skippedCases') or row.get('skippedCommentIds') or row.get('workspaceDetails'):
@@ -457,8 +460,12 @@ def coverage(db, groups, report_dir, tables, digest, verify_path, *, error=None,
 def verify_applied(db, apply_report, output, digest, command, env):
     with apply_report.open() as stream:
         header = json.loads(next(stream))
-        tail = deque(stream, maxlen=1)
-        summary = json.loads(tail[0]) if tail else {}
+        accounts = 0
+        summary = {}
+        for line in stream:
+            summary = json.loads(line)
+            if 'account' in summary and summary.get('state') in ('created', 'reused'):
+                accounts += 1
     if header.get('source_sha256') != digest:
         raise ValueError('Report and source snapshot digests differ')
     if not all(isinstance(summary.get(k), int) for k in ('indexed', 'datasets', 'harbor', 'failed')):
@@ -469,7 +476,7 @@ def verify_applied(db, apply_report, output, digest, command, env):
     with output.open() as stream:
         final = json.loads(deque(stream, maxlen=1).pop())
     expected = sum(summary.get(k, 0) for k in ('indexed', 'datasets', 'harbor', 'benchmarkExperiments', 'scoreExperiments', 'collaborationEvents', 'collaborationBindings', 'debugReports', 'executionMatches', 'executionSkillNames', 'workspaceRecords'))
-    if 'verified' not in final or final['verified'] + final.get('verifyFailed', 0) != expected:
+    if 'verified' not in final or final['verified'] + final.get('verifyFailed', 0) != expected + accounts:
         raise RuntimeError('Read-back count differs from imported object count')
     print(json.dumps({**summary, **final}, ensure_ascii=False))
     return int(bool(status or summary['failed'] or final.get('verifyFailed')))

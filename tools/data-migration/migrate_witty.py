@@ -166,16 +166,27 @@ def verify_records(db, path, digest, limit):
             raise ValueError('Report and source snapshot digests differ')
         count = 0
         principals = {}
+        identities = set()
+        legacy_groups = None
         for line in stream:
             record = json.loads(line)
             if record.get("account") and record.get("principal"):
                 principals[record["account"]] = record["principal"]
+                if record.get('state') == 'identity-only':
+                    identities.add(record['account'])
+            if 'account' in record and record.get('state') in ('created', 'reused'):
+                yield dict(kind='verify', owner=record['account'], record=record)
+                continue
             detail = {}
             workspace_id = None
             if record.get('state') == 'indexed':
                 if limit is not None and count >= limit:
                     continue
                 table, key = 'Execution', 'root'
+                if not record.get('spanDigest'):
+                    if legacy_groups is None:
+                        legacy_groups = {group[0]: group for group in execution_forest(db, {})[0]}
+                    detail['bundle'] = bundle(db, legacy_groups[record['root']])
                 count += 1
             elif record.get('state') == 'adapted' and 'workspaceRecord' in record:
                 key = 'workspaceRecord'
@@ -215,6 +226,8 @@ def verify_records(db, path, digest, limit):
                 principal = record['targetOwner']
             if principal in principals:
                 detail['ownerPrincipalId'] = principals[principal]
+            if principal in identities and not record.get('targetOwner'):
+                detail['identityOnly'] = True
             yield dict(kind='verify', owner=principal, record=record, **detail)
 
 
