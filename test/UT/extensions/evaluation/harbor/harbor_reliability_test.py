@@ -913,6 +913,7 @@ class DatasetJobReliabilityTest(unittest.TestCase):
         bridge_dir = self.root / "bridge"
         bridge_dir.mkdir()
         recorded = {}
+        terminal = {"status": "completed"}
 
         def fake_run(cmd, **kwargs):
             if cmd[1:3] == ["-c", "from jiuwenswarm.common.utils import init_user_workspace; init_user_workspace(overwrite=False)"]:
@@ -935,8 +936,8 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             req = json.loads(kwargs["input"])
             recorded["req"] = req
             return subprocess.CompletedProcess(
-                cmd, 0,
-                stdout=json.dumps({"type": "result", "status": "completed",
+                cmd, int(terminal["status"] != "completed"),
+                stdout=json.dumps({"type": "result", **terminal,
                                    "request_id": req["request_id"], "session_id": req["session_id"]}) + "\n",
             )
 
@@ -979,11 +980,21 @@ class DatasetJobReliabilityTest(unittest.TestCase):
                   patch.object(jiuwen_sandbox, "Path", side_effect=lambda p=".", *a: profile if p == "/opt/insight-jiuwen-profile" else orig_path(p, *a)),
                   patch.object(jiuwen_sandbox.subprocess, "run", side_effect=fake_run)):
                 rc = jiuwen_sandbox.run("solve task", trace_path, bridge_dir)
+                success_session = recorded["req"]["session_id"]
+                terminal.update(status="failed", answer="already answered", error={"code": "GATEWAY_COMPLETION_TIMEOUT"})
+                partial_trace = self.root / "partial" / trace_path.name
+                partial_trace.parent.mkdir()
+                with patch.object(jiuwen_sandbox, "save_trace") as save:
+                    self.assertEqual(jiuwen_sandbox.run("solve task", partial_trace, bridge_dir), 1)
+                    self.assertEqual(save.call_args.args[1:], (recorded["req"]["session_id"], partial_trace))
+                evidence = json.loads(partial_trace.with_name("jiuwen-answer.json").read_text())
+                self.assertEqual(evidence, {"answer": "already answered", "error": terminal["error"]})
+                self.assertFalse(partial_trace.with_name("jiuwen-reliability-completion.json").exists())
         self.assertEqual(rc, 0)
         self.assertEqual(recorded["cmd"][1], str(bridge_dir / "gateway_run.py"))
         self.assertTrue(recorded["req"]["session_id"].startswith("harbor-"))
         receipt = json.loads(trace_path.with_name("jiuwen-reliability-completion.json").read_text())
-        self.assertEqual(receipt, {"sessionId": recorded["req"]["session_id"], "outcome": "succeeded"})
+        self.assertEqual(receipt, {"sessionId": success_session, "outcome": "succeeded"})
 
 
 class ScriptedModel(BaseHTTPRequestHandler):

@@ -779,6 +779,8 @@ with TemporaryDirectory() as work:
     for reason, code in [
         ("Command failed (exit 1): fixture-private\nstderr: JIUWEN_PROCESS_FAILURE TOOL_EXECUTION_FAILED", "JIUWEN_PROCESS_FAILED"),
         ("Command failed (exit 1): fixture-private\nstderr: xiaoO Hook pre_tool 需要可运行的 node", "AGENT_HOOK_UNAVAILABLE"),
+        ("JIUWEN_PROCESS_FAILURE GATEWAY_COMPLETION_TIMEOUT", "GATEWAY_COMPLETION_TIMEOUT"),
+        ("JIUWEN_PROCESS_FAILURE GATEWAY_COMPLETION_MISSING", "GATEWAY_COMPLETION_MISSING"),
         ("Enterprise session has no available node", "ENTERPRISE_NODE_UNAVAILABLE"),
     ]:
         (trial / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "RuntimeError", "exception_message": reason}}))
