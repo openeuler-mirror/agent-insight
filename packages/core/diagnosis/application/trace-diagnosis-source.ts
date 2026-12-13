@@ -31,6 +31,8 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
   const executions = [...agents.values()].map(agent => {
     const interactions: Record<string, unknown>[] = [];
     const group = groups.get(agent.spanId) ?? [];
+    const hasUserEvents = group.some(({ attributes: a }) =>
+      a.role === 'user' || a.role === 'human' || a.kind === 'user' || a.trace_kind === 'user');
     const projectedCalls = new Set(group.filter(s => ['tool','execute_tool'].includes(String(s.attributes.kind ?? s.attributes['gen_ai.operation.name'])))
       .flatMap(s => typeof s.attributes['gen_ai.tool.call.id'] === 'string' ? [s.attributes['gen_ai.tool.call.id']] : []));
     for (const span of group) {
@@ -62,19 +64,25 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
         }] });
         continue;
       }
-      // A collected user message is evidence; query labels alone never become a user event.
+      // The session summary repeats the first prompt and the last answer.
+      if (a['agent_insight.session_root'] === true) continue;
+      if (a.role === 'user' || a.role === 'human' || kind === 'user' || a.trace_kind === 'user') {
+        const prompt = a.content ?? a.input ?? a['input.value'] ?? a.query ?? input;
+        interactions.push({ ...source, role: 'user', trace_kind: 'user',
+          content: text(prompt ?? (a['agent_insight.session_turn'] === true ? undefined : output)) });
+        continue;
+      }
       let messages = input;
       if (typeof messages === 'string') { try { messages = JSON.parse(messages); } catch {} }
       if (Array.isArray(messages)) {
         for (const message of messages) {
-          if (message && typeof message === 'object' && ['system', 'user', 'human'].includes(String(message.role)))
+          if (message && typeof message === 'object' &&
+              (message.role === 'system' || (!hasUserEvents && ['user', 'human'].includes(String(message.role)))))
             interactions.push({ ...source, role: message.role === 'human' ? 'user' : message.role,
               trace_kind: message.role === 'system' ? 'system' : 'user', content: text(message.content) });
         }
       }
-      if (a.role === 'user' || a.role === 'human' || kind === 'user') {
-        interactions.push({ ...source, role: 'user', trace_kind: 'user', content: text(output ?? input) });
-      } else if (output !== undefined || a.reasoning_content || a['gen_ai.reasoning']) {
+      if (output !== undefined || a.reasoning_content || a['gen_ai.reasoning']) {
         interactions.push({ ...source, role: 'assistant', content: text(output),
           reasoning_content: text(a.reasoning_content ?? a['gen_ai.reasoning']),
           requestMessages: Array.isArray(messages) ? messages : undefined });

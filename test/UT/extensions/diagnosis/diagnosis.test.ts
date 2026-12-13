@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTraceDiagnosisAnalyzer, validDiagnosisCommand } from '../../../../extensions/diagnosis/analyzers/diagnosis';
+import { spanBundle as coreBundle } from '../../../../packages/core/diagnosis/application/trace-diagnosis-source';
 import { spanBundle } from '../../../../extensions/diagnosis/analyzers/diagnosis/span-bundle';
 import { createToolAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/tool-agent';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
@@ -19,6 +20,17 @@ test('v2 Span adaptation retains original span IDs, parent agents and untruncate
   assert.equal(bundle.executions.length,1);
   assert.equal(interactions[0].content,'Export all three rows.');
   assert.equal(interactions[2]._source_span,spans[2].spanId);
+  const session = [
+    { ...spans[0], attributes: { kind: 'agent', 'agent_insight.session_root': true, input: '3 items', output: '66' } },
+    { ...spans[1], attributes: { role: 'user', input: '3 items', output: '103', 'agent_insight.session_turn': true } },
+    { ...spans[2], attributes: { role: 'user', content: 'Return one', output: '66', 'agent_insight.session_turn': true } },
+    { ...spans[3], attributes: { kind: 'llm', requestMessages: [{ role: 'user', content: '3 items' }], output: '66' } },
+  ];
+  for (const adapt of [spanBundle, coreBundle]) {
+    const rows = adapt(traceId, session).executions[0].session.interactions;
+    assert.deepEqual(rows.filter(row => row.role === 'user').map(row => row.content), ['3 items', 'Return one']);
+    assert.deepEqual(rows.filter(row => row.role === 'assistant').map(row => row.content), ['66']);
+  }
   const noUser=spanBundle(traceId,[{...spans[0],attributes:{kind:'agent',query:'Metadata is not user evidence',output:'Recorded answer'}}]);
   assert.ok(noUser.executions[0].session.interactions.every(i=>i.role!=='user'));
   const long='original-'.repeat(50_000);
