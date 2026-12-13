@@ -1,6 +1,7 @@
+import type { AnalyticalQueryClient } from '../../../interfaces/analytical/store';
 import type { AppliedMigration, SchemaMigration } from '../../../schema/schema-plan';
 import { assertSchemaHistory } from '../../../schema/schema-plan';
-import { createClickHouseHttp, type ClickHouseHttp } from './http';
+import { createClickHouseHttp } from './http';
 
 interface Options {
   readonly origin: string;
@@ -11,12 +12,12 @@ interface Options {
 
 const migrationTable = 'agent_insight_schema_migrations';
 
-async function readHistory(client: ClickHouseHttp): Promise<AppliedMigration[]> {
+async function readHistory(client: AnalyticalQueryClient): Promise<AppliedMigration[]> {
   const data = await client.execute(`SELECT DISTINCT version, checksum FROM ${migrationTable} ORDER BY version FORMAT JSONEachRow`);
   return data.trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as AppliedMigration);
 }
 
-export async function requireClickHouseSchema(client: ClickHouseHttp, plan: readonly SchemaMigration[]) {
+export async function requireClickHouseSchema(client: AnalyticalQueryClient, plan: readonly SchemaMigration[]) {
   const applied = await readHistory(client);
   assertSchemaHistory(applied, plan);
   if (applied.length !== plan.length) throw new Error('Analytical schema migration is incomplete');

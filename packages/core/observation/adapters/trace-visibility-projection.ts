@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
+import type { AnalyticalQueryClient } from '../../foundation/storage';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
@@ -122,7 +122,7 @@ async function snapshotVisibility(session: ReadSession, context: WorkspaceContex
   });
 }
 
-export function createTraceVisibilityProjection(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp): TraceVisibilityProjection {
+export function createTraceVisibilityProjection(runner: TransactionRunner<WorkspaceContext>, client: AnalyticalQueryClient): TraceVisibilityProjection {
   const tx = registerTransactions(runner, 'workspace', 'observation.visibility');
   const analytics = registerAnalyticalOperations('workspace', 'observation.visibility');
 

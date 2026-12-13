@@ -1,7 +1,7 @@
 import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
+import type { AnalyticalQueryClient } from '../../foundation/storage';
 import type { SummaryBasis, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
 import { readSummaryInputs } from './trace-summary-versions';
 import { markTraceVisibilityDirty } from './trace-visibility-projection';
@@ -66,7 +66,7 @@ export async function lockTraceMutations(session: WriteSession, input: TraceIds)
   await session.lockRows(lock, input, 'exclusive');
 }
 
-export function createObservationDeletionRecords(runner: TransactionRunner<WorkspaceContext>, analytical: ClickHouseHttp,
+export function createObservationDeletionRecords(runner: TransactionRunner<WorkspaceContext>, analytical: AnalyticalQueryClient,
   summaries?: Pick<TraceSummaryProjection, 'prepare' | 'purgeSuperseded'>): TraceDeletionRecords {
   const operations = registerTransactions(runner, 'workspace', 'observation.deletion');
   const analytics = registerAnalyticalOperations('workspace', 'observation.deletion');

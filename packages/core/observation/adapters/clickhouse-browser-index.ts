@@ -1,7 +1,8 @@
 import { mariaRas } from './ras-mariadb';
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { clickhouseArray, type ClickHouseExternalTable, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
+import { clickhouseArray } from './clickhouse-parameters';
+import type { AnalyticalExternalTable, AnalyticalQueryClient } from '../../foundation/storage';
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
@@ -73,7 +74,7 @@ const faultEvents = statement<'read', { projectId: string; workspaceId: string; 
         AND ($3 IS NULL OR principal_id=$3) AND ${mariaRas.tasks('$4')}
         ORDER BY event_at DESC,${mariaRas.text('task_id')},${mariaRas.text('delivery_id')} LIMIT 20001`,
     });
-const table = (structure: string, rows: readonly object[]): ClickHouseExternalTable => ({ structure, rows });
+const table = (structure: string, rows: readonly object[]): AnalyticalExternalTable => ({ structure, rows });
 
 const clauseColumns: Record<string, readonly [string,'text' | 'number' | 'array' | 'boolean' | 'date']> = {
   query: ['input_text','text'], finalResult: ['output_text','text'], agentName: ['agent_name','text'],
@@ -233,7 +234,7 @@ const jsonRows = <T>(response: string): T[] => response.trim().split('\n').filte
 type ExecutionQuery = TraceBrowserFindQuery;
 type PageQuery = { limit: number; offset?: number; cursorValue?: string | number; cursorId?: string };
 type ScopeQuery = Pick<ExecutionQuery,'traceId'|'traceIds'|'executionId'|'tagIds'|'anomaly'|'excludeExecutionIds'>;
-function selectionTables(query: ScopeQuery): Record<string, ClickHouseExternalTable> {
+function selectionTables(query: ScopeQuery): Record<string, AnalyticalExternalTable> {
   return {
     ...(query.excludeExecutionIds?.length && { excluded_executions: table('execution_id String', query.excludeExecutionIds.map(execution_id => ({ execution_id }))) }),
     ...(query.traceIds && { selected_traces: table('trace_id String', query.traceIds.map(trace_id => ({ trace_id }))) }),
@@ -308,7 +309,7 @@ function readOverlays(db: ReadSession, context: WorkspaceContext, owner: string 
   }));
 }
 
-export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp,
+export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<WorkspaceContext>, client: AnalyticalQueryClient,
   readPrincipal: ResolveTraceReadPrincipal, visibility?: TraceVisibilityReader, readTraceIdentity?: ReadTraceExecutionIdentity): TraceBrowserIndex {
   const operations = registerTransactions(runner, 'workspace', 'observation.browser');
   const analytics = registerAnalyticalOperations('workspace', 'observation.browser');
@@ -368,13 +369,13 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
         faultRecovered: reported.recoveryOutcome === 'success' ? true : reported.recoveryOutcome === 'failed' ? false : undefined };
     });
   }
-  async function readRows<T>(sql: string, params: Record<string,string>, tables?: Record<string,ClickHouseExternalTable>) {
+  async function readRows<T>(sql: string, params: Record<string,string>, tables?: Record<string,AnalyticalExternalTable>) {
     try { return jsonRows<T>(await client.execute(sql + ' FORMAT JSONEachRow', params, undefined, tables)); }
     catch (cause) {
       throw observationError('TRACE_ANALYTICAL_UNAVAILABLE','unavailable','Trace analytical storage is temporarily unavailable.',true,cause);
     }
   }
-  const execute = <T>(sql: string, params: Record<string,string>, tables: Record<string,ClickHouseExternalTable>) =>
+  const execute = <T>(sql: string, params: Record<string,string>, tables: Record<string,AnalyticalExternalTable>) =>
     readRows<T>(storedExecutionFactsSql + '\n' + sql, params, tables);
   async function executeProjected<T>(context: WorkspaceContext, query: ScopeQuery, sql: string, params: Record<string,string>) {
     if (!visibility) return;

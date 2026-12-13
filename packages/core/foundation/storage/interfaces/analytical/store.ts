@@ -1,5 +1,15 @@
 import type { OperationArgs, OperationCatalog, OperationResult, StorageScopes } from '../operations';
 
+export interface AnalyticalExternalTable {
+  readonly structure: string;
+  readonly rows: readonly object[];
+}
+
+export interface AnalyticalQueryClient {
+  execute(sql: string, parameters?: Record<string, string>, rows?: readonly unknown[],
+    external?: Readonly<Record<string, AnalyticalExternalTable>>): Promise<string>;
+}
+
 export type AnalyticalQueryContract =
   | { readonly consistency: 'latest' }
   | {

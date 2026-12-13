@@ -1,6 +1,7 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ObservationSpan, TraceStatus } from '../interfaces/trace-service';
-import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
+import { clickhouseArray } from './clickhouse-parameters';
+import type { AnalyticalQueryClient } from '../../foundation/storage';
 import type { StorageOperationRegistry } from '../../foundation/storage';
 import { createAnalyticalStore } from '../../foundation/storage/runtime/operation-host';
 import type { JiuwenStructure, ObservationOperations as Catalog } from '../interfaces/internal/storage-operations';
@@ -63,7 +64,7 @@ function invalidProjection(): never {
     safeMessage: 'Trace 索引操作的数据格式不正确。', retryable: false });
 }
 
-export function createObservationProjection(client: ClickHouseHttp, projectId: string) {
+export function createObservationProjection(client: AnalyticalQueryClient, projectId: string) {
   const registry = {
     'observation.project-spans': {
       kind: 'analytical-append', scope: 'workspace',

@@ -1,17 +1,6 @@
-export const clickhouseArray = (values: readonly string[]) =>
-  '[' + values.map(value => "'" + value.replaceAll('\\','\\\\').replaceAll("'", "\\'") + "'").join(',') + ']';
+import type { AnalyticalQueryClient } from '../../../interfaces/analytical/store';
 
-export interface ClickHouseExternalTable {
-  readonly structure: string;
-  readonly rows: readonly object[];
-}
-
-export interface ClickHouseHttp {
-  execute(sql: string, parameters?: Record<string, string>, rows?: readonly unknown[],
-    external?: Readonly<Record<string, ClickHouseExternalTable>>): Promise<string>;
-}
-
-export function createClickHouseHttp(origin: string, database: string, credentials?: { user: string; password: string }, timeoutMs = 10_000): ClickHouseHttp {
+export function createClickHouseHttp(origin: string, database: string, credentials?: { user: string; password: string }, timeoutMs = 10_000): AnalyticalQueryClient {
   return {
     async execute(sql, parameters = {}, rows, external) {
       const url = new URL(origin);

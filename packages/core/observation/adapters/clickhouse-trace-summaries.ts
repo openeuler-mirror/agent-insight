@@ -1,5 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
+import { clickhouseArray } from './clickhouse-parameters';
+import type { AnalyticalQueryClient } from '../../foundation/storage';
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
@@ -30,7 +31,7 @@ function summaryTables(view: readonly { trace_id: string; receipt_id: string }[]
   };
 }
 
-export function createTraceSummaryProjection(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp): TraceSummaryProjection {
+export function createTraceSummaryProjection(runner: TransactionRunner<WorkspaceContext>, client: AnalyticalQueryClient): TraceSummaryProjection {
   const records = registerTransactions(runner, 'workspace', 'observation.trace-summary');
   const analytics = registerAnalyticalOperations('workspace', 'observation.trace-summary');
   const read = records.snapshot('prepare', (session, context, ids: readonly string[], pendingReceipt?: string) =>

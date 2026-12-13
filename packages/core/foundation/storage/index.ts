@@ -3,3 +3,4 @@ export type {
   StorageAdapterProviders, StorageMaintenance, StorageOperation, StorageOperationRegistry, StorageProvider, StorageScopes,
   StorageTransactionFailure, TransactionalStore,
 } from './interfaces/storage';
+export type { AnalyticalExternalTable, AnalyticalQueryClient } from './interfaces/analytical/store';
