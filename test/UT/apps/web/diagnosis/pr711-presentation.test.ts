@@ -33,6 +33,13 @@ test('portrait LLM details retain recorded reasoning when visible output contain
   const llm=nodes.find(node=>node.kind==='llm');
   assert.match(llm?.rawOutput ?? '',/Check the misspelled account before filtering/);
   assert.match(llm?.rawOutput ?? '',/思考/);
+  const explicit = buildRunTraceNodes({ executionId: 'execution', source: { timestamp: '2026-12-07T00:00:00Z' },
+    interactions: [{ role: 'assistant', trace_kind: 'chat', content: '' },
+      { role: 'assistant', trace_kind: 'execute_tool', content: '',
+        tool_calls: [{ id: 'call', type: 'function', function: { name: 'read', arguments: '{}' }, state: 'success', output: 'row' }] },
+      { role: 'assistant', trace_kind: 'llm', content: 'done' }] }, 'zh');
+  assert.equal(explicit.filter(node => node.kind === 'llm').length, 2);
+  assert.equal(explicit.filter(node => node.kind === 'tool').length, 1);
 });
 
 

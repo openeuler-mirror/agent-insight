@@ -31,6 +31,27 @@ test('v2 Span adaptation retains original span IDs, parent agents and untruncate
     assert.deepEqual(rows.filter(row => row.role === 'user').map(row => row.content), ['3 items', 'Return one']);
     assert.deepEqual(rows.filter(row => row.role === 'assistant').map(row => row.content), ['66']);
   }
+  const evidence = [
+    { ...session[0], attributes: { kind: 'agent', output: 'repeated answer' } },
+    session[1], { ...session[2], attributes: { role: 'system', content: 'system instructions' } },
+    { ...session[3], attributes: { 'gen_ai.operation.name': 'chat', output: '66' } },
+    { ...session[3], spanId: 'fe'.repeat(8), parentSpanId: session[3].spanId,
+      attributes: { 'openjiuwen.trajectory.record.kind': 'reasoning', 'gen_ai.output.messages': 'thought' } },
+    { ...session[3], spanId: 'fb'.repeat(8), attributes: { kind: 'llm', 'agent_insight.model.aggregate': true, output: '66' } },
+    { ...session[3], spanId: 'fa'.repeat(8), attributes: { 'gen_ai.operation.name': 'execute_tool', output: '66' } },
+  ];
+  for (const adapt of [spanBundle, coreBundle]) {
+    const [legacy] = adapt(traceId, [
+      { ...session[0], attributes: { 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.trajectory.record.kind': 'turn', input: 'order?' } },
+      { ...session[3], attributes: { 'gen_ai.operation.name': 'chat', requestMessages: [{ role: 'user', parts: [{ content: 'context' }] }], output: '66' } },
+    ]).executions;
+    assert.deepEqual(legacy.session.interactions.map(row => row.content), ['order?', '66']);
+    const [node] = adapt(traceId, evidence).executions;
+    assert.equal(node.execution.llmCallCount, 1);
+    assert.equal(node.session.interactions.find(i => i.role === 'system')?.content, 'system instructions');
+    assert.deepEqual(node.session.interactions.filter(i => i.role === 'assistant' && !i.tool_calls)
+      .map(i => [i.content, i.reasoning_content]), [['66', 'thought']]);
+  }
   const noUser=spanBundle(traceId,[{...spans[0],attributes:{kind:'agent',query:'Metadata is not user evidence',output:'Recorded answer'}}]);
   assert.ok(noUser.executions[0].session.interactions.every(i=>i.role!=='user'));
   const long='original-'.repeat(50_000);

@@ -829,7 +829,8 @@ function interactionToEvents(it: RawInteraction, idx: number): AgentEvent[] {
     // the event summary. Without this, tool-only turns produce no llm event, the
     // tool calls orphan-attach to an earlier turn, and the LLM steps disappear
     // from the timeline entirely.
-    const isAssistantLike = !it.trace_synthetic && it.trace_kind !== 'user'
+    const isAssistantLike = !it.trace_synthetic && it.trace_kind !== 'user' &&
+        it.trace_kind !== 'tool' && it.trace_kind !== 'execute_tool'
         && (it.role === 'assistant' || it.role === 'subagent' || it.role === 'opencode');
     // Summary fallback chain: visible text → reasoning → tool names. Tool-only turns
     // with no reasoning (content deliberately left empty by adapters) otherwise render
@@ -853,7 +854,8 @@ function interactionToEvents(it: RawInteraction, idx: number): AgentEvent[] {
         // Explicit llm trace_kind spans also stay observable when only metadata
         // was captured (upstream master).
         const hasUsageOrModel = !!it.usage?.total || !!it.model || !!it.modelID || !!it.model_id;
-        if (isAssistantLike && (llmSummary.trim() || hasUsageOrModel || it.trace_kind === 'llm')) {
+        if (isAssistantLike && (llmSummary.trim() || hasUsageOrModel ||
+            ['llm', 'chat', 'generate_content', 'text_completion', 'embeddings'].includes(it.trace_kind ?? ''))) {
             out.push({
                 kind: 'llm',
                 interaction: it,

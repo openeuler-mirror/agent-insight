@@ -369,6 +369,8 @@ The isolated acceptance tests use two platform replicas. Validate deployed model
 
 ### Real Skill catalog and Trace diagnosis
 
+The portrait and call tree count recorded model spans. System prompts, separate tool executions, reasoning fragments and session summaries do not add model calls. Existing reports retain their original evidence. Run the analysis again to generate a new report.
+
 Open a Skill card in Skill Management to switch among Overview, Content, Versions, and Run history in the same drawer. Closing the drawer returns to the current search and filters. Uploads return to the catalog. Switch versions at the top of the drawer. Choose **View content** in Overview to browse directories, inspect the original text, path, and byte count, or download the current version as ZIP. The drawer shows static evaluation status for the selected version. The optimization action opens that same version in a new tab. Open **Compare changes** in Versions, select two saved versions, and click **Start comparison** to see added and removed lines. The active version has no delete action.
 
 Version comparison shows the publication time, change notes, and added or removed file paths. The comparison opens `SKILL.md` by default. Use the list of changed paths or the file picker to view the line-by-line differences for another file.

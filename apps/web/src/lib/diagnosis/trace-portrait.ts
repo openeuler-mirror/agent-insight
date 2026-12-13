@@ -317,7 +317,7 @@ export function buildTracePortrait(bundle: TraceBundleV1, events: TraceEvent[], 
     const user = role === 'user' || event.event_type === 'user_input';
     const system = promptRole(role) || event.event_type === 'system_prompt';
     const final = event.event_type.startsWith('final');
-    const model = !system && !user && role !== 'tool' &&
+    const model = !system && !user && role !== 'tool' && raw?.trace_kind !== 'execute_tool' && raw?.trace_kind !== 'tool' &&
       (role === 'assistant' || role === 'subagent' || role === 'opencode' || Boolean(event.belief) || final);
     const kind: PortraitKind = system ? 'system' : user ? 'user' :
       tool?.toLowerCase() === 'skill' || /^skill(?:[._]|$)/.test(event.event_type) ? 'skill' :
