@@ -16,7 +16,7 @@
 | 文档创作类 | 技术博客写作、API 文档生成 |
 | 流程指导类 | Code Review Checklist、上线流程 |
 
-> 如果用户的需求是**从已有文档提取 Skill**（PDF/MD/URL），请转至 `references/scenarios/doc-pipeline.md`。
+> 从已有文档提取 Skill 时，将主流程已提取的文档内容与用户的补充要求一并用于下方的需求分析。
 
 ---
 
