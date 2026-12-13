@@ -71,6 +71,7 @@ test('installed MCTS xGovernor wrapper captures OTLP trace and collaboration ove
     response.writeHead(code, { 'content-type': 'application/json', ...(request.url === logs && code === 200
       ? { 'X-Agent-Insight-Observation-Events-Accepted': '1' } : {}) }).end('{}');
   });
+  let turnNumber = 0;
   const upstream = createServer((request, response) => {
     upstreamCalls.push(request.url ?? '');
     if (request.url?.endsWith('/events')) {
@@ -79,7 +80,7 @@ test('installed MCTS xGovernor wrapper captures OTLP trace and collaboration ove
         'data: {"kind":"turn_completed","usage":{"input_tokens":7,"output_tokens":3}}\n\n');
     } else {
       response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(request.url?.endsWith('/turns') ? '{"turn_id":"fixture-turn"}' : '{}');
+      response.end(request.url?.endsWith('/turns') ? JSON.stringify({ turn_id: 'fixture-turn-' + ++turnNumber }) : '{}');
     }
   });
   t.after(async () => {
@@ -123,20 +124,23 @@ if (process.env.AGENT_INSIGHT_CAPTURE_TOKEN || process.env.AGENT_INSIGHT_API_KEY
 const base = process.env.XGOVERNOR_BASE_URL;
 const lease = { client_id: 'fixture-client', pid: 1, hostname: 'fixture' };
 const api = base + '/api/v1/sessions/';
-for (const operation of ['open', 'turns']) {
+for (const operation of ['open', 'turns', 'turns']) {
   const result = await fetch(api + operation, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ lease, runtime_id: 'fixture-runtime', text: 'MCTS fixture prompt' }) });
   if (!result.ok) throw Error('Lost upstream response');
-  await result.json();
+  const { turn_id } = await result.json();
+  if (turn_id) {
+    const stream = await fetch(api + 'fixture-runtime/turns/' + turn_id + '/events').then(response => response.text());
+    if (!stream.includes('MCTS fixture answer')) throw Error('Lost upstream SSE bytes');
+  }
 }
-const stream = await fetch(api + 'fixture-runtime/turns/fixture-turn/events').then(response => response.text());
-if (!stream.includes('MCTS fixture answer')) throw Error('Lost upstream SSE bytes');
 `;
   await run(wrapper, ['--strict', '--', process.execPath, '--input-type=module', '-e', client], { env: {
     ...env, AGENT_INSIGHT_MCTS_REPO_DIR: '', AGENT_INSIGHT_OTLP_TRACES_URL: 'http://127.0.0.1:1' + trace,
     AGENT_INSIGHT_CAPTURE_TOKEN: 'runtime-unpaired-key',
   } });
-  assert.deepEqual(upstreamCalls, ['/api/v1/sessions/open', '/api/v1/sessions/turns', '/api/v1/sessions/fixture-runtime/turns/fixture-turn/events']);
+  assert.deepEqual(upstreamCalls, ['/api/v1/sessions/open', '/api/v1/sessions/turns', '/api/v1/sessions/fixture-runtime/turns/fixture-turn-1/events',
+    '/api/v1/sessions/turns', '/api/v1/sessions/fixture-runtime/turns/fixture-turn-2/events']);
   for (const request of delivered.slice(1)) {
     assert.equal(request.authorization, 'Bearer mcts-fixture-key');
     assert.equal(request.oldKey, undefined);
@@ -180,7 +184,12 @@ if (!stream.includes('MCTS fixture answer')) throw Error('Lost upstream SSE byte
   const coordinator = indexed.find(row => row.detail.spans.some(span => span.name === 'agent.mcts.coordinator'));
   assert.ok(coordinator);
   assert.equal(coordinator.executions[0].framework, 'mcts-xgovernor');
-  const storedTurn = indexed.flatMap(row => row.detail.spans).find(span => span.name === 'llm.xgovernor.turn');
+  const turns = indexed.flatMap(row => row.detail.spans).filter(span => span.name === 'llm.xgovernor.turn');
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].traceId, turns[1].traceId);
+  assert.notEqual(turns[0].traceId, coordinator.detail.traceId);
+  assert.notEqual(turns[0].spanId, turns[1].spanId);
+  const [storedTurn] = turns;
   assert.equal(storedTurn?.attributes.output, 'MCTS fixture answer');
   assert.equal(storedTurn?.attributes['gen_ai.usage.input_tokens'], '7');
   assert.equal(storedTurn?.attributes['gen_ai.usage.output_tokens'], '3');

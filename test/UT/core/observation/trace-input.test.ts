@@ -124,6 +124,14 @@ test('Dify Agent trajectory retains native final output and aggregate token coun
   assert.equal(item.attributes.output, 'Dispatched');
   assert.equal(item.attributes['gen_ai.usage.input_tokens'], '11');
   assert.equal(item.attributes['gen_ai.usage.output_tokens'], '4');
+  const conversations = createCollectorReplay();
+  for (const run of ['7', '8', '7']) await conversations.ingest('traces', packet([{
+    ...span, traceId: run.repeat(32), parentSpanId: undefined, name: 'Dify Agent trajectory',
+    attributes: [...attributes, { key: 'gen_ai.conversation.id', value: { stringValue: 'dify-thread' } }],
+  }]));
+  const results = await conversations.read();
+  assert.equal(results.length, 2);
+  assert.ok(results.every(({ executions: [row] }) => row.tokens === 15 && row.taskId === 'dify-thread'));
 });
 
 test('collector OTLP aliases feed the shared projection and keep explicit GenAI fields', () => {
@@ -208,11 +216,20 @@ test('Qwen Code spans exported under the installed service name retain framework
         'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'read_file', 'gen_ai.tool.call.result': 'order shipped',
       }) },
       { ...span, spanId: 'a'.repeat(16), attributes: otlpTextAttributes({ 'agent.insight.framework': 'foreign' }) },
+      ...['b', 'c'].map((prefix, index) => ({ ...span, spanId: prefix.repeat(16), name: 'qwen-code.interaction',
+        startTimeUnixNano: String(1794441600000000000n + BigInt(index) * 61000000000n),
+        endTimeUnixNano: String(1794441601000000000n + BigInt(index) * 61000000000n),
+        attributes: otlpTextAttributes({ 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'fixture',
+          input: 'Prompt ' + index, output: 'Answer ' + index }) })),
+
     ] }],
   }] });
   const [, tool, other] = detail.spans;
   assert.equal(execution.framework, 'qwencode');
   assert.equal(execution.taskId, 'qwen-fixture');
+  assert.equal(execution.llmCalls, 2);
+  assert.deepEqual(detail.spans.filter(s => s.name === 'qwen-code.interaction').map(s => [s.parentSpanId, s.attributes.output]),
+    [[detail.rootSpanId, 'Answer 0'], [detail.rootSpanId, 'Answer 1']]);
   assert.deepEqual(execution.toolCalls?.map(({ name }) => name), ['read_file']);
   assert.equal(tool.parentSpanId, detail.rootSpanId);
   assert.equal(tool.attributes['agent_insight.framework'], 'qwencode');

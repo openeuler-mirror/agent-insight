@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
 import { createLangfuseTraceIntake, createOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/collector-integration-mock';
+import { createCollectorReplay } from '../../../support/observation-collector';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 
 const context = { projectId: 'fixture-project', workspaceId: 'fixture-project', principalId: 'fixture', requestId: 'fixture-request' };
@@ -85,6 +86,28 @@ for (const integration of ['langchain', 'langgraph']) {
     assert.equal(model.attributes['langfuse.observation.model.name'], 'fixture-model');
     assert.equal(tool.parentSpanId, root.spanId);
     assert.equal(tool.attributes['langfuse.observation.output'], output);
+
+    const replay = createCollectorReplay();
+    for (const [index, id] of [[0, traceId], [1, 'a'.repeat(32)], [0, traceId]] as const) {
+      const run = JSON.parse(body.toString());
+      const group = run.resourceSpans[0].scopeSpans[0];
+      group.scope = { name: integration };
+      for (const span of group.spans) {
+        span.traceId = id;
+        span.attributes = attributes(span.spanId === rootId ? { 'gen_ai.conversation.id': 'order-thread', input: 'query ' + index }
+          : span.spanId === modelId ? { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'fixture-model' }
+          : { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'lookup_order' });
+      }
+      await replay.ingest('traces', run);
+    }
+    const runs = await replay.read();
+    assert.equal(runs.length, 2);
+    for (const { detail, executions: [row] } of runs) {
+      assert.equal(row.llmCalls, 1);
+      assert.equal(row.toolCallCount, 1);
+      assert.equal(detail.spans.length, 3);
+      assert.equal(row.input, detail.traceId === traceId ? 'query 0' : 'query 1');
+    }
   });
 }
 

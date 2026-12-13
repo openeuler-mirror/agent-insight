@@ -479,6 +479,20 @@ test('AcTrail native OTLP preserves framework, model usage and tool evidence acr
   assert.equal(spans[5].attributes.output, '"fixture contents"');
   assert.equal(spans[5].parentSpanId, tool);
   assert.equal(spans[0].attributes['service.name'], 'existing-monitor-profile');
+  const second = [
+    span('da'.repeat(8), 'LLM request', 'llm.request', { 'llm.request.message_preview': 'Continue' }, identity),
+    span('db'.repeat(8), 'LLM response', 'llm.response', { 'llm.response.model': 'test-model',
+      'llm.response.content_text': 'Confirmed', 'llm.response.prompt_tokens': '2', 'llm.response.completion_tokens': '1' }, identity),
+    span('dc'.repeat(8), 'LLM call', 'llm.call', { 'llm.call.model': 'test-model' }, identity),
+  ].map(item => ({ ...item, startTimeUnixNano: '63000000000', endTimeUnixNano: '65000000000' }));
+  const packet = { resourceSpans: [{ resource, scopeSpans: [{ scope, spans: second }] }] };
+  await replay.ingest('traces', packet);
+  await replay.ingest('traces', packet);
+  const resumed = await replay.read();
+  assert.equal(resumed.length, 1);
+  assert.equal(resumed[0].executions[0].llmCalls, 2);
+  assert.equal(resumed[0].executions[0].tokens, 13);
+  assert.equal(resumed[0].executions[0].output, 'Confirmed');
 });
 
 test('projects Jiuwen delegation to the reported child subject and leaves main iterations in the same execution', () => {

@@ -6,7 +6,7 @@ import { encodeTraeTrace } from '../../../../../extensions/observation/agent-run
 import { SpoolReader, type SpoolEvent } from '../../../../../extensions/observation/agent-runtimes/trae/src/uploader/spool';
 import { traceRunStatus } from '../../../../../packages/core/observation/application/observation';
 import { parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
-import { replayCollectorTrace } from '../../../../support/observation-collector';
+import { createCollectorReplay, replayCollectorTrace } from '../../../../support/observation-collector';
 
 const start = Date.parse('2026-12-06T08:00:00.000Z');
 
@@ -76,7 +76,7 @@ test('Trae emits one canonical OTLP trace for two turns with paired tool calls a
   assert.equal(Number(model[0].attributes['gen_ai.usage.output_tokens']), 4);
 });
 
-test('Trae keeps retry bytes and prior span identifiers stable when a conversation grows', () => {
+test('Trae keeps retry bytes and prior span identifiers stable when a conversation grows', async () => {
   const first = [
     event(1, 'agent.prompt', { query: 'First' }),
     event(2, 'tool.call.start', { toolName: 'Read', toolUseId: 'read-a' }),
@@ -88,6 +88,14 @@ test('Trae keeps retry bytes and prior span identifiers stable when a conversati
     event(5, 'agent.session.stop'),
   ];
   assert.equal(JSON.stringify(encode(first)), JSON.stringify(encode(structuredClone(first))));
+  const replay = createCollectorReplay();
+  const next = [...finished, event(60005, 'agent.prompt', { query: 'Second' }),
+    event(61005, 'agent.response', { finalResult: 'Second reply' })];
+  for (const items of [finished, next, next]) await replay.ingest('traces', encode(items));
+  const sessions = await replay.read();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].executions[0].toolCallCount, 1);
+  assert.equal(sessions[0].executions[0].output, 'First reply Second reply');
   let rootId: string | undefined;
   let toolId: string | undefined;
   for (const [events, status] of [[first, 'running'], [finished, 'success'], [[...finished, event(6, 'agent.prompt', { query: 'Second' })], 'running']] as const) {
