@@ -181,8 +181,9 @@ async function previousService(path: string) {
 }
 
 async function waitForDevice(settings: InstalledService, clientId: string) {
-  const readyTimeout = Number(process.env.AGENT_INSIGHT_DEVICE_READY_TIMEOUT_MS || '45000');
-  const timeout = Number.isInteger(readyTimeout) && readyTimeout >= 250 && readyTimeout <= 120_000 ? readyTimeout : 45_000;
+  const maximumWait = 120_000;
+  const readyTimeout = Number(process.env.AGENT_INSIGHT_DEVICE_READY_TIMEOUT_MS);
+  const timeout = Number.isInteger(readyTimeout) && readyTimeout >= 250 && readyTimeout <= maximumWait ? readyTimeout : maximumWait;
   const until = Date.now() + timeout;
   while (Date.now() < until) {
     const marker = await readPrivateJson(settings.readyFile).catch(() => undefined) as {
@@ -294,7 +295,7 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
       'Trace collector setup is independent. ' + message + '\n');
     return;
   }
-  if (!opencodeBinary) process.stdout.write('OpenCode was not found on this device.\n');
+  if (!opencodeBinary && !options.select && options.frameworks.includes('opencode')) process.stdout.write('OpenCode was not found on this device.\n');
   process.stdout.write('Device connected to Agent Insight: ' + identity.clientId + '\n');
   if (status.rasOutboxAvailable === false) {
     reportFailure(new InstallError('RAS event outbox could not be initialized. Check its permissions and restart the device service.'));

@@ -273,8 +273,7 @@ function ConfigEditor({ clientId, platform, platforms, summaries, selectPlatform
 
 export function ClientRasConfiguration({ device, close }: { device: PlatformClient; close: () => void }) {
   const { t } = useI18n();
-  const platformIds = device.platforms.length === 0 ? 'opencode' :
-    [...new Set(device.platforms.map(item => item.id).filter(id => supported.has(id)))].join(',');
+  const platformIds = [...new Set(device.platforms.map(item => item.id).filter(id => supported.has(id)))].join(',');
   const platforms = platformIds ? platformIds.split(',') : [];
   const [selectedPlatform, setPlatform] = useState('');
   const platform = platforms.includes(selectedPlatform) ? selectedPlatform : platforms[0] ?? '';

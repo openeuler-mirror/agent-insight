@@ -48,7 +48,8 @@ export async function startDeviceControl(options: {
     return undefined;
   });
   let reportedPlatforms = platforms;
-  let lastDiscovery = Date.now();
+  let initialInventory = options.platforms !== undefined;
+  let lastDiscovery = initialInventory ? Date.now() : 0;
   const controller = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const pending = new Map<string, Reference>();
@@ -122,7 +123,8 @@ export async function startDeviceControl(options: {
         pending.clear();
         for (const ref of list) pending.set(ref.platform, ref);
       }
-      const refresh = !!options.discoverPlatforms && (receipt.refreshCapabilities || Date.now() - lastDiscovery >= 60_000);
+      const refresh = !!options.discoverPlatforms && ((!initialInventory && receipt.refreshCapabilities) || Date.now() - lastDiscovery >= 60_000);
+      initialInventory = false;
       if (refresh && options.discoverPlatforms) {
         reportedPlatforms = await options.discoverPlatforms(active);
         if (generation !== current || active.aborted) return;

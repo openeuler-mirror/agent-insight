@@ -19,9 +19,11 @@ test('publishes readiness only after the live connection confirms the requested 
   const errors: unknown[] = [];
   const inventory: { revision: string; accept(value: unknown): void }[] = [];
   let online: ((signal?: AbortSignal) => void) | undefined;
-  let refresh = false;
+  let discoveries = 0;
+  let refresh = true;
   const options: Parameters<typeof startDeviceControl>[0] = { stateDirectory, clientId, readiness: { path, startId },
     platforms: [{ id: 'xiaoo' }], async discoverPlatforms() {
+      discoveries++;
       return [{ id: 'opencode', evaluationAgents: [{ id: 'plan', label: 'plan', models: [] }] }];
     }, onError: error => errors.push(error), channel: {
       onConnected(listener) { online = listener; return () => { online = undefined; }; },
@@ -46,6 +48,8 @@ test('publishes readiness only after the live connection confirms the requested 
   online?.(older.signal);
   await wait(() => inventory.length === 1, 'older capability request');
   assert.equal(existsSync(path), false);
+  assert.equal(discoveries, 0);
+  refresh = false;
   older.abort();
   inventory[0].accept({ acceptedRevision: inventory[0].revision });
   await delay(20);
@@ -63,6 +67,7 @@ test('publishes readiness only after the live connection confirms the requested 
   refresh = true;
   online?.(reconnected.signal);
   await wait(() => inventory.length === 3, 'reconnected capability request');
+  assert.equal(discoveries, 1);
   assert.notEqual(inventory[2].revision, inventory[1].revision);
   inventory[2].accept({ acceptedRevision: inventory[2].revision });
   await wait(() => existsSync(path), 'current generation marker');
