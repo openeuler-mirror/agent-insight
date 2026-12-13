@@ -345,13 +345,12 @@ class Collector:
         root_id = self._ensure_root_id(session_id)
         if not root_id:
             return ""
-        _, _, trace_key = self._trace_identity_for_session(session_id)
         start = now_ns()
         span_id = self._span_id(session_id, name, start)
         span = new_span(
             name=name,
             span_id=span_id,
-            trace_id=trace_key or self._trace_id(root_id),
+            trace_id=self._trace_id(root_id),
             parent_span_id=parent_span_id,
             span_attributes=attrs,
             start_ns=start,
@@ -587,6 +586,8 @@ class Collector:
             attrs["qwenpaw.user_input"] = user_text
             attrs["qwenpaw.user_input_truncated"] = user_truncated
             attrs["qwenpaw.user_input_chars"] = user_chars
+        if not is_subagent and not parent:
+            attrs["agent_insight.session_turn"] = True
         if is_subagent or parent:
             attrs["agent.subagent"] = True
             attrs["subagent.session.id"] = session_id
@@ -1022,6 +1023,7 @@ class Collector:
                 # root request carries the explicit completion marker.
                 return
             state["end_marker_submitted"] = True
+            parent = state.get("agent_span_id")
 
         completed_at = datetime.now(timezone.utc).isoformat()
         attrs = {
@@ -1031,5 +1033,5 @@ class Collector:
         }
         if error:
             attrs["error.message"] = str(error)
-        span_id = self._new("qwenpaw.session.end", session_id, None, attrs)
+        span_id = self._new("qwenpaw.session.end", session_id, parent, attrs)
         self._finish(span_id, attrs, error=error)

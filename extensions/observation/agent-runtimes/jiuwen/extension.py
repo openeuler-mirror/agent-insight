@@ -35,11 +35,14 @@ jiuwenswarm 的 ExtensionLoader 在 **agentserver 启动时**（``app_agentserve
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 from typing import Any, Optional
 from urllib.parse import quote, urlsplit
 
@@ -222,6 +225,105 @@ def _exporter_headers(settings: dict):
             os.environ[name] = previous
 
 
+class _SessionTraces:
+    """Keep the native trace context in Jiuwen. Only regroup spans sent to Agent Insight."""
+
+    def __init__(self, namespace: str):
+        self.namespace = namespace
+        self.runs = OrderedDict()
+        self.lock = Lock()
+
+    def start(self, span):
+        a = span.attributes or {}
+        session = a.get("gen_ai.conversation.id")
+        if (span.parent or not a.get("openjiuwen.trace.root")
+                or a.get("openjiuwen.trajectory.record.kind") != "turn"
+                or a.get("openjiuwen.execution.subject.kind") != "main_agent"
+                or not isinstance(session, str) or not session.strip() or session.startswith("process_cli_")):
+            return
+        digest = hashlib.sha256(f"jiuwenswarm:{self.namespace}:{session}".encode()).digest()
+        with self.lock:
+            self.runs[span.context.trace_id] = (int.from_bytes(digest[:16], "big"),
+                                                span.context.span_id)
+            if len(self.runs) > 4096:
+                self.runs.popitem(last=False)
+
+    def project(self, spans):
+        from opentelemetry.sdk.trace import ReadableSpan
+        from opentelemetry.trace import SpanContext
+
+        result = []
+        for span in spans:
+            original = span.context
+            with self.lock:
+                run = self.runs.get(original.trace_id)
+            if not run:
+                result.append(span)
+                continue
+            trace_id, turn_id = run
+
+            def context(span_id):
+                return SpanContext(trace_id, span_id, False, original.trace_flags, original.trace_state)
+
+            attrs = dict(span.attributes)
+            attrs["agent_insight.original_trace_id"] = f"{original.trace_id:032x}"
+            name = span.name
+            parent = context(span.parent.span_id) if span.parent else None
+            if original.span_id == turn_id:
+                attrs["agent_insight.session_turn"] = True
+            result.append(ReadableSpan(name=name, context=context(original.span_id), parent=parent,
+                                       attributes=attrs, resource=span.resource, events=span.events,
+                                       links=span.links, kind=span.kind, status=span.status,
+                                       instrumentation_scope=span.instrumentation_scope,
+                                       start_time=span.start_time, end_time=span.end_time))
+        return result
+
+
+def _session_options(config, initialize):
+    import inspect
+    if not {"span_exporter_override", "additional_span_processors"} <= set(inspect.signature(initialize).parameters):
+        _log("warning", "Jiuwen SDK 缺少导出扩展接口，保留原生逐轮 Trace")
+        return {}
+    try:
+        from openjiuwen.extensions.observability.runtime import build_span_exporter
+    except ImportError:
+        _log("warning", "Jiuwen SDK 缺少原生导出器构造接口，保留原生逐轮 Trace")
+        return {}
+    from opentelemetry.sdk.trace import SpanProcessor
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+
+    traces = _SessionTraces(str(Path(__file__).resolve().parent))
+    native = build_span_exporter(config)
+
+    class SessionExporter(SpanExporter):
+        def export(self, spans):
+            return native.export(traces.project(spans))
+
+        def shutdown(self):
+            native.shutdown()
+
+    # Jiuwen calls an override synchronously. Keep network I/O on the SDK batch worker.
+    batch = BatchSpanProcessor(SessionExporter())
+
+    class QueueExporter(SpanExporter):
+        def export(self, spans):
+            for span in spans:
+                batch.on_end(span)
+            return SpanExportResult.SUCCESS
+
+        def shutdown(self):
+            batch.shutdown()
+
+    class RunTracker(SpanProcessor):
+        def on_start(self, span, parent_context=None):
+            traces.start(span)
+
+        def force_flush(self, timeout_millis=30000):
+            return batch.force_flush(timeout_millis)
+
+    return {"span_exporter_override": QueueExporter(), "additional_span_processors": (RunTracker(),)}
+
+
 # BaseExtension 仅在 jiuwenswarm 进程内可 import；测试/独立运行时允许缺失。
 try:
     from jiuwenswarm.extensions.sdk import BaseExtension as _BaseExtension
@@ -267,7 +369,8 @@ class AgentInsightObservabilityExtension(_BaseExtension):
             )
             with _exporter_headers(settings):
                 if self._owns_provider:
-                    init_observability(config)
+                    options = _session_options(config, init_observability) if settings.get("managed") else {}
+                    init_observability(config, **options)
                 else:
                     _log("info", "observability 已初始化，复用已有 provider")
                 try:

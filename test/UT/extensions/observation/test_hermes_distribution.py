@@ -95,6 +95,8 @@ plugin.register(ctx)
 assert len(ctx.hooks) == 10
 ctx.hooks['pre_llm_call'](session_id='test-session', turn_id='test-turn', model='fixture', user_message='Read the order')
 ctx.hooks['post_llm_call'](session_id='test-session', turn_id='test-turn', assistant_response='Shipped.')
+ctx.hooks['pre_llm_call'](session_id='test-session', turn_id='second', model='fixture', user_message='Confirm it')
+ctx.hooks['post_llm_call'](session_id='test-session', turn_id='second', assistant_response='Confirmed.')
 ctx.hooks['on_session_end'](session_id='test-session')
 first = plugin._load_config()
 capture_file = Path(plugin.__file__).with_name('capture.json')

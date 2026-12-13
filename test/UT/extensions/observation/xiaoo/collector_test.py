@@ -50,8 +50,15 @@ class TraceCollectionTest(unittest.TestCase):
         self.assertEqual(by_name['file_read']['parentSpanId'], by_name['Verifier']['spanId'])
         self.assertIn({'key': 'gen_ai.usage.input_tokens', 'value': {'intValue': '12'}}, by_name['chat fixture']['attributes'])
         self.assertEqual(state, {})
+        event('chat_received', 'root', {'session_id': 'session', 'message': {'blocks': [{'text': 'Again'}]}}, 60000000300)
+        event('llm_complete_pre', 'root', {'metadata': {'trace_id': 'next-run', 'span_id': 'request'}}, 60000000310)
+        event('llm_complete_post', 'root', {**reply, 'metadata': {**reply['metadata'], 'trace_id': 'next-run'}}, 60000000390)
+        second = event('session_state', '', {'session_id': 'session', 'state': 'idle', 'outcome': 'complete'}, 60000000400)
+        follow = second['resourceSpans'][0]['scopeSpans'][0]['spans']
+        self.assertEqual(follow[0]['traceId'], spans[0]['traceId'])
+        self.assertTrue({s['spanId'] for s in follow}.isdisjoint(s['spanId'] for s in spans))
         if fixture := os.environ.get("COLLECTOR_TEST_OTLP_OUTPUT"):
-            Path(fixture).write_text(json.dumps([payload]))
+            Path(fixture).write_text(json.dumps([second, payload, second]))
 
     def test_ambiguous_unidentified_event_is_skipped(self):
         state = {}

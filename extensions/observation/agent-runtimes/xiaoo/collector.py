@@ -77,7 +77,7 @@ def connect_session(sessions, agent, native_trace):
 
 
 def agent_identity(session, agent):
-    return digest(session, "agent", agent)[:16]
+    return digest(session["turn"], "agent", agent)[:16]
 
 
 def finish_session(session_id, session, now, outcome):
@@ -91,13 +91,15 @@ def finish_session(session_id, session, now, outcome):
         spawn = session["children"].get(key, {})
         agent = spawn.get("label") or key
         start_span = spawn.get("span")
-        parent = (start_span if start_span in session["spans"] else agent_identity(session_id, main)) if child else None
+        parent = (start_span if start_span in session["spans"] else agent_identity(session, main)) if child else None
         values = {
             "gen_ai.operation.name": "invoke_agent", "agent.name": agent, "agent.id": key,
             "gen_ai.conversation.id": session_id, "input": item["input"], "output": item.get("output", ""),
         }
+        if not child:
+            values["agent_insight.session_turn"] = True
         code = (1 if item.get("completed") else 0) if child else (1 if outcome in ("", "complete", "success") else 2)
-        agents.append(span(trace, agent_identity(session_id, key), agent, item["start"], item["end"] if child else now,
+        agents.append(span(trace, agent_identity(session, key), agent, item["start"], item["end"] if child else now,
                            values, parent, code))
     return {"resourceSpans": [{
         "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "xiaoo"}}]},
@@ -111,7 +113,7 @@ def collect(sessions, kind, payload, now, model):
     if kind == "chat_received" and session_id and agent:
         if session_id not in sessions and len(sessions) >= 16:
             sessions.pop(next(iter(sessions)))
-        session = sessions.setdefault(session_id, {"root": agent, "agents": {}, "children": {}, "traces": {}, "spans": {}})
+        session = sessions.setdefault(session_id, {"root": agent, "turn": digest(session_id, str(now)), "agents": {}, "children": {}, "traces": {}, "spans": {}})
         blocks = mapping(payload.get("message")).get("blocks") or []
         prompt = text("\n".join(text(mapping(item).get("text")) for item in blocks)) if isinstance(blocks, list) else ""
         if agent in session["agents"] or len(session["agents"]) < 32:
@@ -193,7 +195,7 @@ def collect(sessions, kind, payload, now, model):
                 pass
     if len(session["spans"]) < MAX_EVENTS:
         session["spans"][identity] = span(trace_id, identity, name, started, now, values,
-                                          agent_identity(session_id, agent), code)
+                                          agent_identity(session, agent), code)
     return None
 
 

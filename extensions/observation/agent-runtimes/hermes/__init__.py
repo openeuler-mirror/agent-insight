@@ -685,6 +685,7 @@ class _Collector:
                     {
                         **self._base_attributes(session_id, model),
                         "openinference.span.kind": "AGENT",
+                        "agent_insight.session_turn": True,
                         "input.value": kwargs.get("user_message"),
                         "llm.input.value": kwargs.get("user_message"),
                     },

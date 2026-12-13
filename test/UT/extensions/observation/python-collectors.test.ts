@@ -28,7 +28,7 @@ const llamaIndexPath = resolve('extensions/observation/agent-runtimes/llamaindex
 const suites: CollectorSuite[] = [
   { framework: 'Hermes', directory: root, pattern: 'test_hermes_distribution.py',
     trace: { framework: 'hermes', modelSpan: 'llm.fixture', output: 'Shipped.' } },
-  { framework: 'JiuwenSwarm', directory: root, pattern: 'test_jiuwen_distribution.py' },
+  { framework: 'JiuwenSwarm', directory: root, pattern: 'test_jiuwen_distribution.py', trace: { framework: 'jiuwen' } },
   { framework: 'LlamaIndex', directory: root, pattern: 'test_llamaindex_distribution.py',
     modulePath: llamaIndexPath,
     trace: { framework: 'llamaindex', modelSpan: 'Chat', inputTokens: '12', failedTool: 'lookup' } },
@@ -75,7 +75,7 @@ for (const { framework, directory, pattern, modulePath, protobuf, trace } of sui
 
     const packets: unknown[] = JSON.parse(readFileSync(fixture, 'utf8'));
     const replay = createCollectorReplay();
-    for (const packet of packets) {
+    for (const packet of [...packets, ...packets]) {
       if (protobuf) {
         assert.ok(typeof packet === 'string');
         await replay.ingest('traces', Buffer.from(packet, 'base64'), { media: 'protobuf', compression: 'identity', maxBytes: 1024 * 1024 });
@@ -94,7 +94,25 @@ for (const { framework, directory, pattern, modulePath, protobuf, trace } of sui
       assert.match(main.output ?? '', /Verified shipment/);
       return;
     }
-    assert.equal(main.llmCalls, 1);
+    if (trace.framework === 'jiuwen') {
+      assert.equal(traces.length, 1);
+      assert.equal(agents.length, 0);
+      assert.equal(main.latencyMs, 5000);
+      assert.equal(main.llmCalls, 2);
+      assert.equal(main.input, '0');
+      assert.equal(main.output, '65000');
+      assert.deepEqual(detail.spans.filter(s => s.parentSpanId === detail.rootSpanId).map(s => s.name).sort(), ['turn 1', 'turn 2']);
+      return;
+    }
+    const followup = ['qwenpaw', 'hermes'].includes(trace.framework);
+    assert.equal(main.llmCalls, followup || trace.framework === 'xiaoo' ? 2 : 1);
+    if (followup) {
+      assert.equal(traces.length, 1);
+      assert.equal(agents.length, 0);
+      assert.equal(detail.spans.filter(span => !span.parentSpanId).length, 1);
+      assert.equal(main.output, 'Confirmed.');
+      assert.equal(detail.spans.filter(span => span.attributes['agent_insight.session_turn']).length, 2);
+    }
     if (!trace.modelSpan) {
       assert.equal(main.model, 'test');
       return;
@@ -113,7 +131,9 @@ for (const { framework, directory, pattern, modulePath, protobuf, trace } of sui
       const tool = detail.spans.find(span => span.name === trace.childTool);
       assert.ok(child && tool);
       assert.equal(tool.parentSpanId, child.spanId);
-      assert.equal(main.tokens, 17);
+      assert.equal(main.tokens, 34);
+      assert.equal(main.latencyMs, 0.0003);
+      assert.equal(traces.length, 1);
     }
   });
 }

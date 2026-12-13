@@ -72,6 +72,64 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 asyncio.run(module.register_extensions(None))
 assert os.environ["OTEL_EXPORTER_OTLP_TRACES_HEADERS"] == "Authorization=previous-system-header"
+
+# Exercise the installed collector without a running SDK or OTLP endpoint.
+from types import SimpleNamespace as Obj
+from unittest.mock import patch
+sdk = types.ModuleType("opentelemetry.sdk.trace")
+sdk.ReadableSpan = Obj
+api = types.ModuleType("opentelemetry.trace")
+api.SpanContext = lambda trace_id, span_id, *rest: Obj(trace_id=trace_id, span_id=span_id, trace_flags=1, trace_state=None)
+def span(run, idx, start, end, session=None, parent=None):
+    attrs = {"openjiuwen.trace.root": True, "gen_ai.conversation.id": session,
+             "gen_ai.operation.name": "invoke_agent", "openjiuwen.trajectory.record.kind": "turn",
+             "openjiuwen.execution.subject.kind": "main_agent", "openjiuwen.span.input": str(start),
+             "openjiuwen.span.output": str(end), "gen_ai.usage.input_tokens": 27} if session else {}
+    return Obj(context=api.SpanContext(run, idx), attributes=attrs, name="native", parent=parent, kind=1,
+               start_time=start*1_000_000, end_time=end*1_000_000, events=(), links=(), status=0,
+               resource=None, instrumentation_scope=None)
+
+with patch.dict(sys.modules, {sdk.__name__: sdk, api.__name__: api}):
+    traces = module._SessionTraces("test")
+    a, b = span(10, 1, 0, 3000, "s"), span(20, 2, 63000, 65000, "s")
+    call = span(10, 3, 100, 200, parent=a.context)
+    traces.start(a)
+    [child] = traces.project([call])
+    [first] = traces.project([a])
+    assert first.context.trace_id == child.context.trace_id != a.context.trace_id
+    assert child.parent == first.context and first.parent is None
+    assert "agent_insight.session_turn" not in a.attributes
+    assert first.attributes["agent_insight.session_turn"] is True
+    fresh = module._SessionTraces("test")
+    fresh.start(b)
+    [second, child2] = fresh.project([b, span(20, 8, 63000, 64000, parent=b.context)])
+    assert first.context.trace_id == second.context.trace_id and first.context.span_id != second.context.span_id
+    assert second.attributes["agent_insight.original_trace_id"] == f"{20:032x}"
+    assert "agent_insight.active_duration_ms" not in second.attributes
+    def encode(item):
+        fields = dict(item.attributes, **{"agent_insight.framework": "jiuwen"})
+        if item.parent:
+            fields.update({"gen_ai.operation.name": "chat", "gen_ai.request.model": "fixture"})
+        return dict(traceId=f"{item.context.trace_id:032x}", spanId=f"{item.context.span_id:016x}",
+                    **({"parentSpanId": f"{item.parent.span_id:016x}"} if item.parent else {}),
+                    name=item.name, startTimeUnixNano=str(1700000000000000000 + item.start_time),
+                    endTimeUnixNano=str(1700000000000000000 + item.end_time),
+                    attributes=[dict(key=k, value={"boolValue": v} if isinstance(v, bool) else {"stringValue": str(v)})
+                                for k,v in fields.items()])
+    if os.getenv("COLLECTOR_TEST_OTLP_OUTPUT"):
+        packets = [dict(resourceSpans=[dict(scopeSpans=[dict(spans=list(map(encode, rows)))])])
+                   for rows in ([second,child2],[child],[first],[second,child2])]
+        with open(os.environ["COLLECTOR_TEST_OTLP_OUTPUT"],"w") as out:
+            json.dump(packets,out)
+    other = span(30, 4, 0, 1, "other")
+    fresh.start(other)
+    assert fresh.project([other])[0].context.trace_id != first.context.trace_id
+    team = span(40, 5, 0, 1, "s")
+    team.attributes["openjiuwen.execution.subject.kind"] = "team_leader"
+    native = [team, span(50, 6, 0, 1, "process_cli_123"), span(60, 7, 0, 1)]
+    for item in native: fresh.start(item)
+    assert fresh.project(native) == native
+
 print(json.dumps(observed))
 ''', str(extension / "extension.py")], text=True, check=True, capture_output=True, env={
                 **os.environ, "OTEL_ENABLED": "true", "AGENT_INSIGHT_OTLP_ENDPOINT": "http://old.invalid/",

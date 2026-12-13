@@ -62,6 +62,11 @@ async def execute():
     tool = collector.start_tool(session_id=ctx.session_id, tool_name="lookup_order", tool_input={"order": "A42"})
     collector.finish_tool(tool, status="failed", error="Fixture timeout")
     await registered[1].run(ctx)
+    ctx.input_msgs = [{"role": "user", "content": "Confirm it"}]
+    await registered[0].run(ctx)
+    llm = collector.start_llm(session_id=ctx.session_id, model="fixture-model", input="Confirm it")
+    collector.finish_llm(llm, "Confirmed.", {"input_tokens": 2, "output_tokens": 1})
+    await registered[1].run(ctx)
 
 asyncio.run(execute())
 backend.get_collector().close()
