@@ -22,7 +22,7 @@ export function openSqlite(filename: string): SqliteDatabase {
   if (!sqlite) throw new Error('SQLite deployment requires Node.js 22.13 or later with node:sqlite enabled.');
   const db = new sqlite.DatabaseSync(filename);
   try {
-    db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=150');
+    db.exec('PRAGMA busy_timeout=150; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL');
     db.function('storage_time', (offset: number) => new Date(Date.now() + offset).toISOString());
     db.function('storage_epoch_ms', () => Date.now());
     db.function('split_part', (value: string, separator: string, index: number) => value.split(separator)[index - 1] ?? '');
