@@ -80,6 +80,9 @@ export function WorkbenchStaticQuality({ projectId, name, version, sessionId, wo
 
   const running = overview?.gate.state === 'running' || started || mutation.busy;
   const gate = running ? 'running' : overview?.gate.state;
+  const labels = gateLabels(t);
+  if (evaluation && evaluation.scores.maximum !== 5) labels.passed = t('evaluation.skillStatic.rulesPassed');
+  const gateMessage = gate === 'failed' ? overview?.gate.message : gate && gate !== 'not_started' ? labels[gate] : undefined;
   const repairAction = workbenchSessionId && overview?.gate.state === 'blocked' && overview.gate.highIssueCount > 0 && evaluation
     ? currentRepair ? <Link className="text-xs text-primary hover:underline" href={`/skill-opt/${encodeURIComponent(name)}/${version}?` +
       new URLSearchParams({ sessionId: currentRepair.optSessionId, workbenchSessionId })}>{t('skillWorkbench.workbenchStaticQuality.openRepairSession')}</Link>
@@ -102,9 +105,9 @@ export function WorkbenchStaticQuality({ projectId, name, version, sessionId, wo
     const count = overview?.gate.highIssueCount ?? 0;
     const label = badge === 'blocked' && count > 0 ? t('skillWorkbench.workbenchStaticQuality.blockingIssueCount', { count })
       : badge === 'stale' ? t('skillWorkbench.workbenchStaticQuality.snapshotFilesChanged')
-        : !gate && badge === 'running' ? t('skillWorkbench.workbenchStaticQuality.readingQualityGate') : gateLabels(t)[badge];
+        : !gate && badge === 'running' ? t('skillWorkbench.workbenchStaticQuality.readingQualityGate') : labels[badge];
     return <>
-      <button type="button" title={overview?.gate.message} onClick={toolbar.onOpenEvaluation}
+      <button type="button" title={gateMessage} onClick={toolbar.onOpenEvaluation}
         className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium', gateTones[badge])}>
         <GateIcon state={badge} />{label}
       </button>
@@ -134,7 +137,7 @@ export function WorkbenchStaticQuality({ projectId, name, version, sessionId, wo
       </div>
       <span className="flex-1" />
       {gate && <span role="status" data-static-quality-gate={gate} className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium', gateTones[gate])}>
-        <GateIcon state={gate} />{gateLabels(t)[gate]}
+        <GateIcon state={gate} />{labels[gate]}
       </span>}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={!overview || running || mutation.busy || repair.busy} onClick={() => void mutation.run(
@@ -151,7 +154,6 @@ export function WorkbenchStaticQuality({ projectId, name, version, sessionId, wo
         </Button>
         {publishAction}
       </div>
-      {gate !== 'failed' && overview?.gate.message && <p className="w-full break-words text-xs text-foreground-secondary">{overview.gate.message}</p>}
       {repairAction && <div data-static-quality-repair="" className="flex w-full flex-wrap items-center gap-3 rounded-md border border-error-border bg-error-subtle px-3 py-2.5">
         <div className="min-w-0 grow">
           <p className="text-xs font-medium text-error">{t('skillWorkbench.workbenchStaticQuality.repairFindingsTitle')}</p>
@@ -178,7 +180,7 @@ export function WorkbenchStaticQuality({ projectId, name, version, sessionId, wo
       </ol>
     </section>}
     {overview && !evaluation && <p className="rounded-lg border border-dashed border-border bg-card p-10 text-center text-xs text-foreground-muted">
-      {overview.gate.message || t(published ? 'skillWorkbench.workbenchStaticQuality.evaluationNotRun' :
+      {gateMessage || t(published ? 'skillWorkbench.workbenchStaticQuality.evaluationNotRun' :
         'skillWorkbench.workbenchStaticQuality.draftEvaluationNotRun')}
     </p>}
     {evaluation && <StaticQualityReport evaluation={evaluation} passed={gate === 'passed'} />}

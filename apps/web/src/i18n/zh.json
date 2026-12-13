@@ -5754,6 +5754,7 @@
   "evaluation.skillStatic.standards": "分析标准",
   "evaluation.skillStatic.standardsHelp": "规则检查结构和安全。注册并启用模型后，评估会给出六个维度的评分。",
   "evaluation.skillStatic.rulesAndModel": "规则检查与六维模型评估",
+  "evaluation.skillStatic.rulesPassed": "仅规则检查通过，未进行模型评估",
   "evaluation.skillStatic.rulesOnly": "仅规则检查",
   "evaluation.skillStatic.modelReview": "模型评估",
   "evaluation.skillStatic.modelIncomplete": "模型未返回完整的六项评分，请重新评估。",

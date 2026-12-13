@@ -5754,6 +5754,7 @@
   "evaluation.skillStatic.standards": "Analysis criteria",
   "evaluation.skillStatic.standardsHelp": "Rules check structure and security. Activate a registered model to score all six dimensions.",
   "evaluation.skillStatic.rulesAndModel": "Rule checks and six-dimension model review",
+  "evaluation.skillStatic.rulesPassed": "Rule checks passed. Model evaluation was not run.",
   "evaluation.skillStatic.rulesOnly": "Rule checks only",
   "evaluation.skillStatic.modelReview": "Model review",
   "evaluation.skillStatic.modelIncomplete": "The model returned incomplete scores. Run the evaluation again.",
