@@ -513,6 +513,7 @@ class CodexTraceCore {
     if (turn.parentScope) return turn.parentScope;
     return {
       executionId: turn.executionId,
+      traceId: session.traceId,
       rootSpanId: turn.rootSpanId,
       name: "codex",
       kind: "root",
@@ -526,7 +527,8 @@ class CodexTraceCore {
     return this.writer.append(eventBase(session, {
       ...overrides,
       sessionId: pendingAssociation ? `pending:${turn.executionId}` : scope.executionId,
-      traceId: stableTraceId("codex", pendingAssociation ? `pending:${turn.executionId}` : scope.executionId),
+      traceId: pendingAssociation ? stableTraceId("codex", `pending:${turn.executionId}`)
+        : scope.traceId || stableTraceId("codex", scope.executionId.split(":turn:")[0]),
       attributes: {
         "codex.execution.id": scope.executionId,
         "codex.conversation.id": session.sessionId,
@@ -607,6 +609,7 @@ class CodexTraceCore {
     }
     const scope = {
       executionId: parent.executionId,
+      traceId: parent.traceId,
       rootSpanId: stableSpanId(parent.executionId, "implicit", session.sessionId, turn.turnId),
       parentSpanId: parent.rootSpanId,
       name: implicit.name,
@@ -637,6 +640,8 @@ class CodexTraceCore {
       model: session.model,
       status,
       attributes: {
+        ...(!implicit && { "agent_insight.session_turn": true, "gen_ai.conversation.id": session.sessionId,
+          traceStatus: status === "error" ? "failed" : turn.closed ? "success" : "running" }),
         "codex.agent.id": implicit ? scope.rootSpanId : "root",
         "codex.agent.name": implicit ? scope.name : "codex",
         "codex.originator": session.originator,
@@ -881,6 +886,7 @@ class CodexTraceCore {
         const delegatedSession = this.ensureSession(agentId, { timestampMs });
         const delegatedParent = {
           executionId: turn.executionId,
+          traceId: turn.parentScope?.traceId || session.traceId,
           rootSpanId: agent.spanId,
           parentSpanId: agent.parentSpanId,
           name: agent.name,
@@ -1441,13 +1447,14 @@ class CodexTraceCore {
           canonicalTurn.updatedAt = payload.updatedAt || snapshot.timestampMs;
           if (["completed", "interrupted", "failed"].includes(payload.status)) canonicalTurn.closed = true;
         }
+        if (canonicalTurn?.parentScope || canonicalTurn?.unresolvedImplicit) continue;
         const lifecycleExecutionId = canonicalTurn
           ? canonicalTurn.executionId
           : executionId(threadId, snapshot.sourceExecutionId);
         await this.writer.append(eventBase(session, {
           sessionId: lifecycleExecutionId,
-          traceId: stableTraceId("codex", lifecycleExecutionId),
-          spanId: stableSpanId("codex-lifecycle", lifecycleExecutionId),
+          traceId: stableTraceId("codex", threadId),
+          spanId: canonicalTurn?.rootSpanId || stableSpanId(threadId, snapshot.sourceExecutionId, "root"),
           parentSpanId: undefined,
           kind: "agent",
           name: "agent.codex",
@@ -1458,6 +1465,9 @@ class CodexTraceCore {
           endTimeMs: payload.updatedAt || snapshot.timestampMs,
           attributes: {
             "agent.insight.lifecycle": "execution",
+            "agent_insight.session_turn": true, "gen_ai.conversation.id": threadId,
+            traceStatus: payload.status === "completed" ? "success"
+              : ["interrupted", "failed"].includes(payload.status) ? payload.status : "running",
             "codex.lifecycle.event_type": "execution_snapshot",
             "codex.execution.id": lifecycleExecutionId,
             "codex.conversation.id": threadId,

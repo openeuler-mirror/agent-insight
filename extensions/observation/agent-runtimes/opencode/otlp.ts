@@ -113,8 +113,8 @@ function encodeTurn(run: OpenCodeRun, session?: { traceId: string; root: string 
   }
 
   const task = { 'gen_ai.conversation.id': sessionId, 'task.id': sessionId, 'agent.framework': 'opencode' };
-  add(id('start', sessionId), 'execution.started', startedAt, startedAt, {
-    ...task, input: user?.content, role: 'user', content: user?.content, executionStatus: 'in_progress',
+  add(id('start', sessionId), 'execution.started', startedAt, session ? endedAt ?? startedAt : startedAt, {
+    ...task, input: user?.content, role: 'user', content: user?.content, ...(session ? { 'agent_insight.session_turn': true, traceStatus: status ?? 'running' } : { executionStatus: 'in_progress' }),
   }, root);
 
   const parents = new Map<string, { id: string; owner: string; start: number; end?: number; error?: string; interrupted?: boolean }>();
@@ -267,6 +267,7 @@ function encodeTurn(run: OpenCodeRun, session?: { traceId: string; root: string 
       }, undefined, status === 'failed' ? 'OpenCode execution failed' : undefined);
     }
   }
+  if (session && output !== undefined) spans.get(id('start', sessionId))!.attributes.push(...attributeEntries({ output }));
   return {
     spans: [...spans.values()], task, input: user?.content, output, assistant,
     skill: skills.get(sessionId), unassigned,
@@ -293,11 +294,6 @@ export function encodeOpenCodeSession(runs: readonly OpenCodeRun[]) {
   const turns = runs.map(run => encodeTurn(run, { traceId, root }));
   const spans = turns.flatMap(turn => turn.spans);
   const last = turns[turns.length - 1];
-  const activeDurationMs = runs.reduce((total, run, index) => {
-    if (run.endedAt === undefined) return total;
-    const end = Math.min(run.endedAt, runs[index + 1]?.startedAt ?? run.endedAt);
-    return total + Math.max(0, end - run.startedAt);
-  }, 0);
   const endTimeUnixNano = spans.reduce((end, span) => {
     const current = BigInt(span.endTimeUnixNano);
     return current > end ? current : end;
@@ -315,7 +311,7 @@ export function encodeOpenCodeSession(runs: readonly OpenCodeRun[]) {
     attributes: attributeEntries({
       ...last.task, 'gen_ai.operation.name': 'invoke_agent', 'agent.name': assistant?.agent ?? 'OpenCode',
       'gen_ai.request.model': assistant?.modelID, input: turns[0].input, output: last.output, traceStatus: status,
-      'agent_insight.active_duration_ms': activeDurationMs, ...skillAttributes(skill),
+      'agent_insight.session_root': true, ...skillAttributes(skill),
       'agent_insight.inference.unassigned_calls': rootCalls.length ? json(rootCalls) : undefined,
     }),
     ...(status === 'failed' && { status: { code: 2, message: 'OpenCode execution failed' } }),

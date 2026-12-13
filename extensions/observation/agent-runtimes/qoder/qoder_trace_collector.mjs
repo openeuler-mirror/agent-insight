@@ -642,7 +642,8 @@ export function buildQoderOtlpPayload({
   const finalResult = firstString(stop?.event?.last_assistant_message, messageText(rootAssistants.at(-1)?.message?.content), "")
   const startMs = toMs(matchedUser?.timestamp, toMs(prompt?.capturedAt, toMs(lastUser?.timestamp, Date.now())))
   const endMs = toMs(stop?.capturedAt, toMs([...assistantRecords].reverse()[0]?.timestamp, startMs))
-  const snapshotId = stableHex([sessionId, stop?.capturedAt, stop?.event?.parent_request_set_id, finalResult], 16)
+  const submission = matchedUser?.uuid || matchedUser?.timestamp || prompt?.capturedAt || stop?.event?.parent_request_set_id
+  const snapshotId = stableHex([sessionId, submission || stop?.capturedAt, submission ? query : finalResult], 16)
   const traceId = stableHex(["qoder", sessionId], 32)
   const rootSpanId = stableHex(["qoder", sessionId, snapshotId, "agent"], 16)
   const productInfo = asObject(stop?.event?.parent_business_info)
@@ -700,6 +701,7 @@ export function buildQoderOtlpPayload({
       ...common,
       "openinference.span.kind": "AGENT",
       "qoder.span.type": "agent",
+      "agent_insight.session_turn": true,
       "qoder.product": productName,
       "qoder.distribution": "cn",
       "qoder.agent.name": agentName,

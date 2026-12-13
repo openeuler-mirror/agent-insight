@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { mergeQoderHooks } from '../../../../../extensions/observation/agent-runtimes/qoder/qoder_setup.mjs';
-import { replayCollectorTrace } from '../../../../support/observation-collector';
+import { createCollectorReplay } from '../../../../support/observation-collector';
 
 const projectPath = '/v1/projects/test-qoder/observation/otlp/v1/traces';
 
@@ -171,10 +171,18 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   assert.equal(received[0]?.path, projectPath);
   assert.equal(received[0]?.auth, 'Bearer qoder-fixture');
   assert.equal(received[0]?.legacy, undefined);
-  const { detail: { spans }, executions: [execution] } = await replayCollectorTrace(received[0]?.body);
+  await invoke('UserPromptSubmit', { prompt: 'Continue' });
+  await invoke('Stop', { last_assistant_message: 'Second reply.' });
+  for (let attempt = 0; received.length < 2 && attempt < 50; ++attempt) await delay(100);
+  assert.equal(received.length, 2);
+  const replay = createCollectorReplay();
+  for (const i of [1, 0, 1]) await replay.ingest('traces', received[i].body);
+  const traces = await replay.read();
+  assert.equal(traces.length, 1);
+  const { detail: { spans }, executions: [execution] } = traces[0];
   assert.equal(execution.taskId, 'qoder-native-fixture');
   assert.equal(execution.input, 'Inspect the fixture');
-  assert.equal(execution.output, 'Order is unavailable.');
+  assert.equal(execution.output, 'Second reply.');
   assert.equal(execution.toolCallErrorCount, 1);
   const tool = spans.find(span => span.attributes['gen_ai.tool.name'] === 'Read');
   assert.ok(tool);
@@ -186,7 +194,9 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   assert.equal(root.attributes['gen_ai.operation.name'], 'invoke_agent');
   assert.equal(root.attributes.input, 'Inspect the fixture');
   assert(spans.every(row => row.traceId === root.traceId));
-  assert.equal(tool.parentSpanId, root.spanId);
+  const turns = spans.filter(s => s.parentSpanId === root.spanId);
+  assert.equal(turns.length, 2);
+  assert.equal(tool.parentSpanId, turns.find(s => s.name === 'turn 1')?.spanId);
   assert.equal(existsSync(join(home, '.qoder-cn/settings.json')), false);
 });
 

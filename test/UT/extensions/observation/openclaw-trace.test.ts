@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createOpenClawSessionTrace } from '../../../../extensions/observation/agent-runtimes/openclaw/openclaw-session-trace';
-import { replayCollectorTrace } from '../../../support/observation-collector';
+import { createCollectorReplay, replayCollectorTrace } from '../../../support/observation-collector';
 
 test('projects an older OpenClaw transcript with tool results, usage and linked native children', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'openclaw-session-trace-'));
@@ -96,6 +96,19 @@ test('projects an older OpenClaw transcript with tool results, usage and linked 
       ?.attributes['otel.status_code'], undefined);
     assert.equal(JSON.stringify(trace.payload).includes('secret'), false);
     assert.deepEqual(await createOpenClawSessionTrace(directory, rootKey, true), trace);
+    await appendFile(join(sessionDirectory, 'owner.jsonl'), [
+      message('follow-up', 60105, 'user', { content: text('Confirm it') }),
+      message('confirmed', 60205, 'assistant', { ...nativeModel, content: text('Confirmed') }, 60255),
+    ].map(item => JSON.stringify(item)).join('\n') + '\n');
+    const next = await createOpenClawSessionTrace(directory, rootKey, true);
+    assert.equal(next.traceId, trace.traceId);
+    const replay = createCollectorReplay();
+    for (const packet of [trace, next, next]) await replay.ingest('traces', packet.payload);
+    const sessions = await replay.read();
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].detail.latencyMs, 255);
+    assert.equal(sessions[0].executions[0].llmCalls, 7);
+    assert.equal(sessions[0].executions[0].output, 'Confirmed');
     assert.equal(JSON.stringify((await createOpenClawSessionTrace(directory, rootKey)).payload).includes('B-817'), false);
   } finally {
     await rm(directory, { recursive: true, force: true });

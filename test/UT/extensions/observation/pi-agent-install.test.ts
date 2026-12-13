@@ -103,7 +103,11 @@ test('the packaged Pi Agent extension preserves native settings and exports stab
     'collector.beginTool({ toolName: "read", toolCallId: "read-order", args: { path: "order.txt" } });',
     'collector.endTool({ toolName: "read", toolCallId: "read-order", isError: true, result: { content: [{ type: "text", text: "Missing file" }] } });',
     'collector.recordMessage({ role: "assistant", content: [{ type: "text", text: "fixture output" }], usage: { input: 7, output: 3 }, timestamp: Date.now() });',
-    'collector.settleAgent().then(() => collector.shutdown()).catch(error => { console.error(error); process.exitCode = 1; });',
+    'collector.settleAgent().then(async () => {',
+    'collector.recordInput("next input", "user");',
+    'collector.beginAgent({ prompt: "next input", id: "second" }, ctx);',
+    'collector.recordMessage({ role: "assistant", content: [{ type: "text", text: "next output" }], usage: { input: 2, output: 1 }, timestamp: Date.now() });',
+    'await collector.settleAgent(); await collector.shutdown(); }).catch(error => { console.error(error); process.exitCode = 1; });',
   ].join('\n');
   const child = spawn(process.execPath, ['-e', exercise, join(installed, 'lib', 'pi-trace-core.cjs')],
     { env: { ...process.env, HOME: home, PATH: env.PATH, AGENT_INSIGHT_OTLP_ENDPOINT: 'http://unrelated.invalid/' },
@@ -123,13 +127,16 @@ test('the packaged Pi Agent extension preserves native settings and exports stab
   assert.equal(traces.length, 1);
   const { detail, executions: [execution] } = traces[0];
   assert.equal(execution.framework, 'pi-agent');
-  assert.equal(execution.taskId, 'pi-session__task0');
+  assert.equal(execution.taskId, 'pi-session');
   assert.equal(execution.input, 'fixture input');
-  assert.equal(execution.output, 'fixture output');
+  assert.equal(execution.output, 'next output');
   assert.equal(execution.model, 'fixture-pi-model');
-  assert.equal(execution.tokens, 10);
+  assert.equal(execution.tokens, 13);
   assert.equal(execution.toolCallErrorCount, 1);
   const read = detail.spans.find(span => span.attributes['gen_ai.tool.name'] === 'read');
   assert.ok(read);
-  assert.equal(read.parentSpanId, detail.rootSpanId);
+  const turns = detail.spans.filter(s => s.parentSpanId === detail.rootSpanId);
+  assert.equal(turns.length, 2);
+  assert.equal(read.parentSpanId, turns.find(s => s.name === 'turn 1')?.spanId);
+  assert.equal(execution.llmCalls, 2);
 });

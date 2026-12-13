@@ -11,7 +11,7 @@ import { readOpenCodeRuns } from '../../../../extensions/observation/agent-runti
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { replayCollectorTrace } from '../../../support/observation-collector';
+import { createCollectorReplay, replayCollectorTrace } from '../../../support/observation-collector';
 
 const start = 1_800_000_000_000;
 const run = {
@@ -136,6 +136,17 @@ test('OpenCode uses the same trace and span identities during execution and at c
   assert.equal(completedRoot.attributes['agent_insight.active_duration_ms'], '10');
   const indexed = await replayCollectorTrace(encodeOpenCodeSession([first, { ...next, endedAt: start + 60_004, status: 'success' }]));
   assert.equal(indexed.detail.latencyMs, 10);
+  const replay = createCollectorReplay();
+  const later = encodeOpenCodeSession([{ ...next, endedAt: start + 60_004, status: 'success' }]);
+  for (const packet of [later, encodeOpenCodeSession([first]), later]) await replay.ingest('traces', packet);
+  const sessions = await replay.read();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].detail.latencyMs, 10);
+  assert.equal(sessions[0].detail.status, 'success');
+  assert.equal(sessions[0].executions[0].input, 'Check the file');
+  const overlap = parseOtlp(encodeOpenCodeSession([first,
+    { ...next, startedAt: start + 4, endedAt: start + 8, status: 'success' }]));
+  assert.equal(overlap.find(s => !s.parentSpanId)?.attributes['agent_insight.active_duration_ms'], '8');
   assert.equal(indexed.executions.find(row => !row.isSubagent)?.latencyMs, 10);
   assert.equal(completedRoot.startTimeUnixNano, prior.find(span => !span.parentSpanId)?.startTimeUnixNano);
   assert.equal(completedRoot.endTimeUnixNano, String(BigInt(start + 60_004) * 1_000_000n));

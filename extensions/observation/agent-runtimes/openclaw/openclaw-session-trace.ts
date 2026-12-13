@@ -103,11 +103,6 @@ function toolCalls(messages: NativeMessage[]) {
   return byMessage;
 }
 
-function revisionOf(session: Session): string {
-  return identifier(session.id, session.label, JSON.stringify(session.messages),
-    ...[...session.children].flatMap(([tool, child]) => [tool, revisionOf(child)]));
-}
-
 export async function createOpenClawSessionTrace(stateDirectory: string, sessionKey: string, includeContent = false) {
   const state = await realpath(stateDirectory);
   let totalBytes = 0;
@@ -188,7 +183,7 @@ export async function createOpenClawSessionTrace(stateDirectory: string, session
 
   const root = await load(sessionKey, 0);
   if (!root) throw new Error('OPENCLAW_SESSION_NOT_FOUND');
-  const traceId = identifier('openclaw-session', root.id, revisionOf(root), String(includeContent)).slice(0, 32);
+  const traceId = identifier('openclaw-session', root.id, String(includeContent)).slice(0, 32);
   const spans: Array<{ traceId: string; spanId: string; parentSpanId?: string; name: string;
     startTimeUnixNano: string; endTimeUnixNano?: string; attributes: ReturnType<typeof encodeAttributes> }> = [];
 
@@ -208,10 +203,35 @@ export async function createOpenClawSessionTrace(stateDirectory: string, session
     const output = assistants.map(message => content(message.body)).filter(Boolean).at(-1);
     const completedAt = messages.reduce((latest, message) => Math.max(latest, message.modelCompletedAt ?? message.time), messages[0].time);
     const rootSpan = span(session, 'agent', session.label, messages[0].time, completedAt, {
+      ...(!parentSpanId && input ? { 'agent_insight.session_root': true } : {}),
       'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': session.label,
       input: includeContent && input ? content(input.body) : undefined,
       output: includeContent ? output : undefined,
     }, parentSpanId);
+    if (!parentSpanId) {
+      let prompt: typeof input;
+      let answer: string | undefined;
+      let end = 0;
+      function finishTurn() {
+        if (!prompt) return;
+        span(session, 'turn:' + prompt.id, 'turn', prompt.time, end, {
+          kind: 'chain', 'agent_insight.session_turn': true,
+          input: includeContent ? content(prompt.body) : undefined,
+          output: includeContent ? answer : undefined,
+        }, rootSpan);
+      }
+      for (const message of messages) {
+        if (message.role === 'user') {
+          finishTurn();
+          prompt = message;
+          answer = undefined;
+          end = message.time;
+        }
+        if (message.role === 'assistant') answer = content(message.body) ?? answer;
+        end = Math.max(end, message.modelCompletedAt ?? message.time);
+      }
+      finishTurn();
+    }
     for (const message of assistants) {
       const model = text(message.body.model);
       const llm = span(session, 'llm:' + message.id, model ?? 'Model call', message.time, message.modelCompletedAt, {

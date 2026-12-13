@@ -198,7 +198,6 @@ class PiTraceCollector {
     this.now = options.now || Date.now;
     this.sessionId = "";
     this.traceId = "";
-    this.turnSequence = 0;
     this.messageSequence = 0;
     this.rawInput = "";
     this.currentAgent = null;
@@ -217,9 +216,6 @@ class PiTraceCollector {
         buildId: LOADED_BUILD_ID, pid: process.pid, nativeSessionId: String(sessionId), loadedAt: new Date().toISOString(),
       }).catch(error => this.errors.push(error));
     }
-    // Pi 的 sessionId 在整个交互会话内保持不变；若多个 agent 任务共享同一
-    // sessionId，服务端会把多任务事件聚合成一条 ExecutionRecord 并相互覆盖。
-    // 这里保存基 sessionId，并在 beginAgent 时为每个任务派生独立子 sessionId。
     this.baseSessionId = String(sessionId);
     this.sessionId = String(sessionId);
     this.traceId = stableTraceId("pi-agent", this.sessionId);
@@ -240,15 +236,11 @@ class PiTraceCollector {
 
   beginAgent(event, ctx) {
     if (!this.sessionId) this.startSession(ctx.sessionManager.getSessionId());
-    // 每个 agent 任务独立 sessionId（基于 Pi 会话 sessionId + agent 序号），
-    // 使服务端按 session 聚合出独立 ExecutionRecord，避免多任务相互覆盖。
-    if (this.baseSessionId) {
-      this.sessionId = `${this.baseSessionId}__task${this.turnSequence}`;
-      this.traceId = stableTraceId("pi-agent", this.sessionId);
-    }
     const startedAt = this.now();
-    const spanId = stableSpanId(this.sessionId, "agent", this.turnSequence);
-    this.turnSequence += 1;
+    const turn = event.id || event.messageId || ctx.sessionManager?.getLeafId?.() || startedAt;
+    this.sessionId = this.baseSessionId;
+    this.turnKey = stableSpanId(this.sessionId, "turn", turn);
+    const spanId = stableSpanId(this.turnKey, "agent");
     this.messageSequence = 0;
     this.lastOutput = "";
     this.loadedSkills = Array.isArray(event.systemPromptOptions?.skills)
@@ -280,7 +272,7 @@ class PiTraceCollector {
       triggerMode,
       startedAt,
       spanId: stableSpanId(
-        this.sessionId,
+        this.turnKey,
         this.currentAgent.spanId,
         "skill",
         skill.name,
@@ -345,7 +337,7 @@ class PiTraceCollector {
       args: event.args,
       startedAt,
       parentSpanId: this.ownerSpanId(),
-      spanId: stableSpanId(this.sessionId, "tool", event.toolCallId),
+      spanId: stableSpanId(this.turnKey, "tool", event.toolCallId),
     };
     this.activeTools.set(event.toolCallId, tool);
   }
@@ -358,7 +350,7 @@ class PiTraceCollector {
       args: undefined,
       startedAt: this.now(),
       parentSpanId: this.ownerSpanId(),
-      spanId: stableSpanId(this.sessionId, "tool", event.toolCallId),
+      spanId: stableSpanId(this.turnKey, "tool", event.toolCallId),
     };
     this.activeTools.delete(event.toolCallId);
     const endedAt = this.now();
@@ -397,7 +389,7 @@ class PiTraceCollector {
     const model = message.responseModel || message.model || this.currentAgent.model;
     const usage = usageFrom(message);
     const spanId = stableSpanId(
-      this.sessionId,
+      this.turnKey,
       this.currentAgent.spanId,
       "llm",
       this.messageSequence,
@@ -447,7 +439,7 @@ class PiTraceCollector {
       const startedAt = minMessageTime(messages, fallbackStartedAt);
       const endedAt = maxMessageTime(messages, this.now());
       const childSpanId = stableSpanId(
-        this.sessionId,
+        this.turnKey,
         "subagent",
         toolCallId,
         index,
@@ -593,6 +585,7 @@ class PiTraceCollector {
       traceId: this.traceId,
       spanId: agent.spanId,
       kind: "agent",
+      attributes: { "agent_insight.session_turn": true },
       name: "agent.pi",
       startTimeMs: agent.startedAt,
       endTimeMs: endedAt,

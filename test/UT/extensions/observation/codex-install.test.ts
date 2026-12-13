@@ -64,6 +64,23 @@ test('published Codex installers preserve the profile and collect using the auth
   const collector=join(insight,'collectors/codex');
   const configPath=join(collector,'config.json');
   const collectorSource = join(root, 'extensions/observation/agent-runtimes/codex');
+  const { CodexTraceCore } = require(join(collectorSource, 'collector/codex-trace-core.cjs'));
+  const { canonicalEventsToOtlp } = require(join(collectorSource, 'shared/trace-transport.cjs'));
+  const turns = createCollectorReplay();
+  for (const i of [1, 0, 1]) {
+    const events: unknown[] = [];
+    const collector = new CodexTraceCore({ writer: { async append(event: unknown) { events.push(event); } } });
+    const hook = { session_id: 'fixture-thread', turn_id: 'turn-' + i };
+    const start = 1700000000000 + i * 63000;
+    await collector.processHook({ ...hook, hook_event_name: 'UserPromptSubmit', timestamp_ms: start, prompt: 'Question ' + i });
+    await collector.processHook({ ...hook, hook_event_name: 'Stop', timestamp_ms: start + 3000 - i * 1000, last_assistant_message: 'Reply ' + i });
+    await turns.ingest('traces', canonicalEventsToOtlp(events, { framework: 'codex' }));
+  }
+  const sessions = await turns.read();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].executions[0].input, 'Question 0');
+  assert.equal(sessions[0].executions[0].output, 'Reply 1');
+  assert.equal(sessions[0].detail.latencyMs, 5000);
   const { collectorStateDir } = require(join(collectorSource, 'shared/trace-transport.cjs'));
   const { captureScope } = require(join(collectorSource, 'collector/config-core.cjs'));
   const legacyKey = 'old-codex-key-fixture';
