@@ -570,11 +570,13 @@ const customExperimentEvaluators = {
   skillTool: evaluatorSkillTool,
   recordTrace: createEvaluatorTraceRecorder(service, reporter, instanceId),
 };
+const readTraceSources = (context: WorkspaceContext, traceIds: readonly string[]) =>
+  traceBrowserIndex.find(context, { traceIds, scope: 'main', fields: 'light' });
 const experiments = createExperimentService({
   records: createExperimentRecords(runner, projectId), datasets, evaluators,
   customEvaluators: customExperimentEvaluators,
   evidence: experimentEvidence, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
-  readTraceSources: (context, traceIds) => traceBrowserIndex.find(context, { traceIds, scope: 'main', fields: 'light' }),
+  readTraceSources,
   agentVersions: agentEvaluationVersions,
   scoreWatchCase: experimentWatch.scoreFrozenCase,
   comparisonTraces: (context, page) => service.listIndexedTraceDetails(context, page),
@@ -848,7 +850,7 @@ const experimentRetries = createExperimentRetries({
 });
 const experimentRetryController = createExperimentRetryController(experimentRetries, authorize);
 const managedExperimentMutations = createManagedExperimentMutations({
-  records: createManagedExperimentRecords(runner), datasets, observation: service,
+  records: createManagedExperimentRecords(runner), datasets, observation: service, readTraceSources,
   evidence: experimentEvidence, evaluators, customEvaluators: customExperimentEvaluators, projection: executionProjection,
 });
 const ordinaryExperimentManagement = createExperimentManagementReader({

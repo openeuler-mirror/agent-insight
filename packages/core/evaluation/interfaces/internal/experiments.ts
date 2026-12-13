@@ -29,6 +29,8 @@ export type CaseProgressUpdate = (change: {
   state?: 'running' | 'scored' | 'unscored' | 'failed';
 }) => Promise<void>;
 
+export type ExperimentTraceSource = Pick<ObservedExecution, 'traceId' | 'traceRevision' | 'agentName' | 'framework' | 'platform'>;
+
 export interface ExperimentServiceDependencies {
   records: ExperimentRecords;
   datasets: DatasetService;
@@ -36,8 +38,7 @@ export interface ExperimentServiceDependencies {
   customEvaluators?: CustomExperimentEvaluators;
   evidence: ExperimentEvidence;
   comparisonTraces?: ExperimentComparisonTraceReader;
-  readTraceSources?(context: WorkspaceContext, traceIds: readonly string[]): Promise<readonly Pick<ObservedExecution,
-    'traceId' | 'traceRevision' | 'agentName' | 'framework' | 'platform'>[]>;
+  readTraceSources?(context: WorkspaceContext, traceIds: readonly string[]): Promise<readonly ExperimentTraceSource[]>;
   scoreWatchCase?: ScoreExperimentWatchCase;
   runtimes: readonly ExperimentExecutor[];
   agentVersions?: Pick<AgentEvaluationVersionService, 'listVersions'>;

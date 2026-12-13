@@ -255,7 +255,11 @@ test('checks the pinned enterprise Agent when adding a Trace to an existing expe
   const agentId = 'jiuwen-ee-' + 'a'.repeat(32);
   const personal = 'f'.repeat(32);
   const sourceAgent = { agentName: agentId, agentHarness: 'openjiuwen', traceAgentName: 'Orders' };
+  let indexed: { agentName: string; traceRevision: string } | undefined;
   const append = createManagedExperimentMutations({
+    async readTraceSources(_context, ids) {
+      return indexed ? ids.map(traceId => ({ traceId, framework: 'jiuwen', ...indexed! })) : [];
+    },
     records: {
       async read() {
         return { revision: '1', state: 'completed', createdAt: '2026-12-09T00:00:00Z', results: [],
@@ -279,7 +283,7 @@ test('checks the pinned enterprise Agent when adding a Trace to an existing expe
       return { traceId: id, revision: selection.revision, rootSpanId: selection.spanId,
         spans: [{ traceId: id, spanId: selection.spanId, name: 'agent', startTimeUnixNano: '1000000000', endTimeUnixNano: '2000000000',
           attributes: { 'agent_insight.framework': 'jiuwen', 'gen_ai.operation.name': 'invoke_agent',
-            'agent.name': id === personal ? 'jiuwenswarm' : agentId, output: '42' } }] };
+            'agent.name': id === personal || indexed ? 'jiuwenswarm' : agentId, output: '42' } }] };
     } },
     projection: executionProjection,
   } as ManagedExperimentMutationDependencies);
@@ -287,6 +291,13 @@ test('checks the pinned enterprise Agent when adding a Trace to an existing expe
     (error: { definition?: { code: string } }) => error.definition?.code === 'EXPERIMENT_CASE_TRACE_MISMATCH');
   assert.deepEqual(await append.append(context, 'experiment', [{ ...selection, referenceOutput: '42' }], 'selected-agent'),
     { added: 1, reused: 0, evaluating: false });
+  indexed = { agentName: agentId, traceRevision: selection.revision };
+  assert.equal((await append.append(context, 'experiment', [{ ...selection, referenceOutput: '42' }], 'older-device')).added, 1);
+  for (const source of [{ ...indexed, agentName: 'jiuwen-ee-' + 'b'.repeat(32) }, { ...indexed, traceRevision: 'stale' }]) {
+    indexed = source;
+    await assert.rejects(append.append(context, 'experiment', [{ ...selection, referenceOutput: '42' }], 'invalid-source'),
+      (error: { definition?: { code: string } }) => error.definition?.code === 'EXPERIMENT_CASE_TRACE_MISMATCH');
+  }
 });
 
 test('list summary publishes adjusted completed scores and identifies partial results', async () => {

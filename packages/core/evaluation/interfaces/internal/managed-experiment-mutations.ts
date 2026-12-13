@@ -5,7 +5,7 @@ import type { DatasetService } from '../dataset-service';
 import type { EvaluatorRegistry } from '../evaluation-service';
 import type { ExperimentCaseManagement } from '../experiment-management-service';
 import type { CaseResult, ExperimentCase, ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from '../experiment-service';
-import type { ExperimentEvidence } from './experiments';
+import type { ExperimentEvidence, ExperimentServiceDependencies } from './experiments';
 import type { CustomExperimentEvaluators } from './trajectory-custom-evaluators';
 
 export type Page = { cursor?: string; limit: number };
@@ -32,7 +32,7 @@ export interface ManagedExperimentMutationsRepository {
   listPending(context: WorkspaceContext, page: Page): ReturnType<ExperimentCaseManagement['listPendingCancellations']>;
 }
 
-export interface ManagedExperimentMutationDependencies {
+export interface ManagedExperimentMutationDependencies extends Pick<ExperimentServiceDependencies, 'readTraceSources'> {
   records: ManagedExperimentMutationsRepository;
   datasets: Pick<DatasetService, 'get'>;
   observation: {

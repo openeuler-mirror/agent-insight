@@ -6,6 +6,7 @@ import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-iden
 import { requestError } from '../validation/evaluation-request-input';
 import { readExperimentCaseInputs } from './experiment-case-context';
 import { canScoreWithoutTraceOutput, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
+import type { ExperimentTraceSource } from '../interfaces/internal/experiments';
 import type { ManagedExperimentSnapshot, ManagedExperimentMutationDependencies, Addition } from '../interfaces/internal/managed-experiment-mutations';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const textKey = (value: string) => value.normalize('NFKC').trim();
@@ -31,7 +32,7 @@ function outputSpan(trace: ObservationTraceDetail) {
   return [...trace.spans].reverse().find(({ attributes }) => output(attributes) != null);
 }
 
-export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, customEvaluators, observation, projection }: ManagedExperimentMutationDependencies): ManagedExperimentMutationService {
+export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, customEvaluators, observation, projection, readTraceSources }: ManagedExperimentMutationDependencies): ManagedExperimentMutationService {
   async function version(context: WorkspaceContext, snapshot: ManagedExperimentSnapshot) {
     const { dataset } = snapshot.plan;
     if (!dataset) return undefined;
@@ -47,9 +48,21 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
     const snapshot = await records.read(context, id);
     const plan = editable(snapshot);
     const sourceAgent = plan.sourceAgent ?? plan.watch;
+    // The index includes the device-bound enterprise Agent ID even for older generic Jiuwen roots.
+    const sources = new Map<string, ExperimentTraceSource>();
+    async function loadSources(ids: string[]) {
+      if (!sourceAgent || !readTraceSources) return;
+      const missing = [...new Set(ids.filter(id => !sources.has(id)))];
+      if (!missing.length) return;
+      for (const row of await readTraceSources(context, missing)) {
+        if (row.traceId) sources.set(row.traceId, row);
+      }
+    }
     const matchesSource = (trace: ObservationTraceDetail) => {
       if (!sourceAgent) return true;
-      const root = projection.summarize(trace).find(row => !row.isSubagent);
+      const indexed = sources.get(trace.traceId);
+      if (indexed && indexed.traceRevision !== trace.revision) return false;
+      const root = indexed ?? projection.summarize(trace).find(row => !row.isSubagent);
       return root !== undefined && matchesExperimentTraceAgent(sourceAgent, root.agentName, root.framework, root.platform);
     };
     const dataset = await version(context, snapshot);
@@ -71,8 +84,11 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
       while (scanned < 5000) {
         const page = await observation.listIndexedTraceDetails(context, { cursor, limit: 25, ownReceiptsOnly: true });
         scanned += page.items.length;
-        for (const trace of page.items) {
-          if (trace.startedAt < snapshot.createdAt || trace.status !== 'success' || !matchesSource(trace)) continue;
+        const eligible = page.items.filter(trace => trace.startedAt >= snapshot.createdAt && trace.status === 'success' &&
+          byQuery.has(traceQuery(trace)));
+        await loadSources(eligible.map(trace => trace.traceId));
+        for (const trace of eligible) {
+          if (!matchesSource(trace)) continue;
           const matches = byQuery.get(traceQuery(trace));
           if (matches?.length !== 1 || candidates.has(matches[0])) continue;
           const span = outputSpan(trace);
@@ -88,6 +104,7 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
       if (candidates.has(selection.caseId)) throw requestError('EXPERIMENT_CASE_DUPLICATE', 'invalid-input', '同一请求中不能重复追加用例。');
       candidates.set(selection.caseId, selection);
     }
+    if (!scanning) await loadSources([...candidates.values()].filter(item => !existing.has(item.caseId)).map(item => item.traceId));
     const byCase = new Map(rows.map(item => [item.id, item]));
     const additions: Addition[] = [];
     const scorers = getExperimentEvaluators(evaluators, plan.evaluators, Boolean(evidence.readTrajectory), plan.customEvaluatorSnapshots, customEvaluators);
@@ -110,7 +127,8 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
       if (trace.indexing || trace.revision !== input.revision || (row && traceQuery(trace) !== textKey(row.input))) {
         throw conflict('EXPERIMENT_CASE_TRACE_MISMATCH', 'Trace 版本或输入与评测用例不一致。');
       }
-      if (sourceAgent && !matchesSource(input.executionSpanId ? await observation.getTraceDetail(context, input.traceId) : trace)) {
+      if (sourceAgent && !matchesSource(input.executionSpanId && !sources.has(input.traceId)
+        ? await observation.getTraceDetail(context, input.traceId) : trace)) {
         throw conflict('EXPERIMENT_CASE_TRACE_MISMATCH', '所选 Trace 与实验的 Agent 不一致。');
       }
       const saved = await evidence.readOutputs(context, input, 'managed-append:' + hash([id, key, input.traceId, input.revision]));
