@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { interactionChannel } from '../../foundation/agent-runtime/application/interaction-channel';
+import { interactionChannel } from './interaction-channel';
 import type { RuntimeDialogEvent } from '../../foundation/agent-runtime/interfaces/interactive-service';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
