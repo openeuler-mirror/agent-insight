@@ -256,7 +256,7 @@ OpenCode、JiuwenSwarm、Codex、Pi Agent、Qoder CLI、xiaoO、Hermes、QwenPaw
 
 平台通过已索引的 Span 恢复会话。重启后请继续原会话并保留采集器目录。仅存在于客户端且未上报的事件无法由平台恢复。不同原生任务、独立工作流和协作会话保留各自的 Trace。
 
-通过安装页更新 JiuwenSwarm 采集器并重启 AgentServer 后，同一主 Agent 会话的连续对话在一条 Trace 下按轮展示。每轮保留模型与工具调用，摘要显示首轮输入、最新输出和执行区间合计耗时，扣除轮间等待。两轮使用相同模型时仍可按该模型筛选。需要 Jiuwen SDK 提供导出扩展接口，旧版 SDK 按原生 Trace 展示。
+通过安装页更新 JiuwenSwarm 采集器并重启 AgentServer 后，同一主 Agent 会话的连续对话在一条 Trace 下按轮展示。主 Agent 下的 USER 节点显示实际提问，保留请求原名与下层模型、工具调用。诊断使用用户输入，忽略模型上下文中重复的历史提问。摘要显示首轮输入、最新输出和执行区间合计耗时，扣除轮间等待。两轮使用相同模型时仍可按该模型筛选。需要 Jiuwen SDK 提供导出扩展接口，旧版 SDK 按原生 Trace 展示。
 
 在 JiuwenSwarm 的普通 Trace 和团队 Trace 详情中，模型和工具调用按执行主体显示在对应的 Agent 分支。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下。直接打开某个调用可定位到对应分支。只有 HTTP 健康检查 Span 的 JiuwenSwarm Trace 不会建立索引，同批上报的 Agent Trace 仍可查询。
 
@@ -301,7 +301,7 @@ CodeAgent 在 Linux 和 macOS 上通过 shell 包装器启用原生 OTLP Logs。
 
 AcTrail 一键安装适用于 Linux 和 WSL，需要已部署的 `actraild` 和官方 `otel-http` 插件。手动配置时，将导出器的 `endpoint` 设为安装页显示的 Trace 地址，在 `[[headers]]` 中设置 `name = "Authorization"` 和 `value = "Bearer <个人上报 Key>"`。平台按 AcTrail 语义事件识别框架，保留原来的采集配置名，并提取模型、Token、工具调用和工具结果。
 
-JiuwenSwarm 安装命令在数据目录中注册观测扩展。使用 `EXTENSION_DIRS` 搜索扩展的 AgentServer 重启后，由内置 exporter 发送 Trace。若宿主设置了显式扩展清单，在清单中启用 `agent-insight-observability`。
+JiuwenSwarm 安装命令在数据目录中注册观测扩展。若企业版已在 `application_plugins/agent-insight-observability` 安装同名扩展，重装会同步更新该副本。使用 `EXTENSION_DIRS` 搜索扩展的 AgentServer 重启后，由内置 exporter 发送 Trace。若宿主设置了显式扩展清单，在清单中启用 `agent-insight-observability`。
 
 Pi Agent 在 Linux 和 macOS 使用本地扩展包，需要 Node.js 22.19 或以上、Pi CLI 0.82.1 或以上。重启 Pi 后，扩展按任务上报 Trace。MCTS（xGovernor）沿用 `agent-insight-mcts-run` 代理启动命令。安装页可填写 MCTS 仓库绝对路径。终端安装会先查现有配置和当前目录，再提示输入。
 
@@ -494,7 +494,7 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 批量评测可执行固定版本评测集的选定用例，或直接评分已有 Trace。选择自动评分会在执行后打分。手动评分和仅重评会使用已保存的输出。普通实验的设备选择能列出当前用户登记、在线且具备执行能力的 OpenCode 设备，可选择设备声明的模型。
 
-JiuwenSwarm 企业 Agent 的历史 Trace 通过企业目录中的稳定 Agent ID 或可唯一匹配的上报名称查找。专用于单个企业 Agent 的 OTLP Worker 应在 Resource 或主 Span 中上报 `gen_ai.agent.id`，其值使用客户端目录公布的 `jiuwen-ee-…`，并在 `gen_ai.agent.name` 保留业务名称。一个 Worker 服务多个 Agent 时，在每次执行的主 Span 上报对应身份。仅含通用名称 `jiuwenswarm` 的历史报文无法确定企业 Agent 归属。创建评测和追加 Case 使用同一 Agent 范围。设备离线后仍可使用该账号已保存的目录查询历史 Trace，新任务只能选在线设备。
+JiuwenSwarm 企业 Agent 的历史 Trace 通过企业目录中的稳定 Agent ID 或可唯一匹配的上报名称查找。专用于单个企业 Agent 的 OTLP Worker 应在 Resource 或主 Span 中上报 `gen_ai.agent.id`，其值使用客户端目录公布的 `jiuwen-ee-…`，并在 `gen_ai.agent.name` 保留业务名称。一个 Worker 服务多个 Agent 时，在每次执行的主 Span 上报对应身份。新版客户端下发的企业普通实验还会在请求 ID 中携带所选目录标识。平台按会话和完整请求 ID 匹配已完成的主 Agent 请求，即使其上方还有会话根。仅含通用名称 `jiuwenswarm` 的历史报文无法确定企业 Agent 归属。创建评测和追加 Case 使用同一 Agent 范围。设备离线后仍可使用该账号已保存的目录查询历史 Trace，新任务只能选在线设备。
 
 ### 运行工作台内嵌评测和 Agent 调试
 
