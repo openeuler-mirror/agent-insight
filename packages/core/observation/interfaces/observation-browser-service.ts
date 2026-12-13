@@ -179,6 +179,12 @@ export interface AgentSummary {
   lastExecutedAt: string | null;
 }
 
+export function overviewPlatform(value: string) {
+  const key = value.toLowerCase();
+  if (key === 'jiuwen' || key === 'jiuwenswarm') return 'openjiuwen';
+  return key === 'claudecode' ? 'claude' : key;
+}
+
 export interface AgentQuery {
   platform?: string;
   agentType?: AgentSummary['agentType'];

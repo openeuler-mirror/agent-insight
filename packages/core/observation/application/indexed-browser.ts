@@ -7,7 +7,7 @@ import { compareExecutions, matchesExecution, matchesSelector, readObservationPa
 import {
   aggregateFleetCollaboration, buildAgents, buildBreakdowns, buildDashboard, buildFleetAgent, buildReliability, buildTrends, groupAgentRecords, windowTime,
 } from './observation-fleet';
-import type { ObservedExecution, ObservedExecutionQuery } from '../interfaces/observation-browser-service';
+import { overviewPlatform, type ObservedExecution, type ObservedExecutionQuery } from '../interfaces/observation-browser-service';
 import { indexedExecutions, splitIndexedExecution } from './indexed-observation';
 import type { TraceBrowserIndex } from '../interfaces/internal/trace-browser-index';
 import { applyExecutionAnnotation } from './execution-annotations';
@@ -210,7 +210,7 @@ export function createIndexedObservationBrowser({
       const source = await executions(context, undefined, { timeFrom: query.from ? from : undefined, timeTo: query.to ? to : undefined,
         scope: query.agentType, ownership: query.agentOwnership });
       const rows = buildAgents(source.filter(row => Date.parse(row.timestamp) >= from && Date.parse(row.timestamp) < to), now())
-        .filter(row => (!query.platform || row.platform === query.platform) && (!query.agentType || row.agentType === query.agentType) &&
+        .filter(row => (!query.platform || overviewPlatform(row.platform) === overviewPlatform(query.platform)) && (!query.agentType || row.agentType === query.agentType) &&
           (!query.agentOwnership || row.agentOwnership === query.agentOwnership));
       rows.sort((left, right) => {
         const asc = (left.lastExecutedAt ?? '').localeCompare(right.lastExecutedAt ?? '');

@@ -22,6 +22,9 @@ test('Agent overview uses project-scoped routes, cursor, filters and session cre
     platform: 'all', time: 'all', agentType: 'all', ownership: 'all', sort: 'lastExecutedDesc', from: '', to: '',
   });
   assert.equal(readAgentOverviewFilters({ executionTime: 'all' }).time, 'all');
+  for (const platform of ['openJiuwen', 'jiuwen', 'jiuwenswarm']) {
+    assert.equal(readAgentOverviewFilters({ platform }).platform, 'openjiuwen');
+  }
   assert.equal(readAgentOverviewFilters({}).time, '1h');
   assert.equal(cleared.searchParams.has('exactStartAt'), false);
   assert.equal(cleared.searchParams.has('exactEndAt'), false);

@@ -1,3 +1,4 @@
+import { overviewPlatform } from '../../../../../packages/core/observation/interfaces/observation-browser-service';
 import { createUiError } from '../../i18n/client-message';
 import { ApiRequestError, type ApiError } from '../errors/api-request';
 
@@ -51,7 +52,7 @@ export function readAgentOverviewFilters(search: Record<string, string | string[
   const sort = str('sortBy');
   return {
     ...defaultAgentOverview,
-    platform: str('platform') ?? defaultAgentOverview.platform,
+    platform: overviewPlatform(str('platform') ?? defaultAgentOverview.platform),
     time: timeRanges.find(option => option === time) ?? defaultAgentOverview.time,
     agentType: agentType === 'all' || agentType === 'subagent' ? agentType : defaultAgentOverview.agentType,
     ownership: owner === 'all' || owner === 'system' ? owner : defaultAgentOverview.ownership,

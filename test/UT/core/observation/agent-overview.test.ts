@@ -31,4 +31,9 @@ test('platform sorting groups Agents by platform and sorts each group by Agent n
   const sorted = await service.listAgents(context, { sort: 'platformAsc' });
   assert.deepEqual(sorted.items.map(({ platform, name }) => [platform, name]),
     [['hermes', 'Gamma'], ['opencode', 'Alpha'], ['opencode', 'Zulu']]);
+  traces.push(trace('ae', 'Personal', 'jiuwen'), trace('af', 'Enterprise', 'openjiuwen'));
+  for (const platform of ['openJiuwen', 'jiuwen', 'jiuwenswarm']) {
+    const filtered = await service.listAgents(context, { platform, sort: 'nameAsc' });
+    assert.deepEqual(filtered.items.map(row => row.name), ['Enterprise', 'Personal']);
+  }
 });

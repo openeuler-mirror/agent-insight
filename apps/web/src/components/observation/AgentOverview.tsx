@@ -6,6 +6,7 @@ import { CircleHelp, Database, Loader2, Network, RefreshCw, Trash2, Users, X } f
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { overviewPlatform } from '../../../../../packages/core/observation/interfaces/observation-browser-service';
 import { agentOverviewPath, createAgentOverviewApi, readAgentOverviewFilters, unfilteredAgentOverview,
   type AgentOverviewFilters, type AgentOverviewTimeRange, type AgentSummary } from '@/lib/api/agent-overview';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
@@ -201,7 +202,7 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
       clear: { sort: unfilteredAgentOverview.sort }, visible: filters.sort !== unfilteredAgentOverview.sort },
   ] as const;
   const activeChips = chips.filter(chip => chip.visible);
-  const platforms = [...new Set([...platformOptions, ...reportedPlatforms, filters.platform].filter(value => value !== 'all'))];
+  const platforms = [...new Set([...platformOptions, ...reportedPlatforms, filters.platform].map(overviewPlatform).filter(value => value !== 'all'))];
 
   return <>
     <WorkspaceTopBar title={translate('nav.agents')} actions={
@@ -316,7 +317,7 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
                     ? 'rounded-sm bg-primary-subtle px-1.5 font-semibold text-primary'
                     : 'rounded-sm bg-background-secondary px-1.5 font-semibold text-foreground-secondary'}>{translate(item.agentOwnership === 'system' ? 'nav.systemAgent' : 'nav.userAgent')}</span>
                   <span className="rounded-sm border border-border px-1.5">{translate(item.agentType === 'main' ? 'nav.mainAgent' : 'nav.subAgent')}</span>
-                  <span className="rounded-sm border border-border px-1.5">{item.platform}</span>
+                  <span className="rounded-sm border border-border px-1.5">{platformLabel(overviewPlatform(item.platform))}</span>
                 </div>
               </div>
               {item.agentOwnership === 'user' && <Button variant="ghost" size="icon" disabled={deleting} className="size-6 text-foreground-muted opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
