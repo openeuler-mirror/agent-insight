@@ -2,6 +2,8 @@
 
 平台需要 Python 3.11 或更新版本。默认 API 镜像包含 Python 3.12 和 Harbor 0.27.0。执行设备需要可用的 Docker，以及 Harbor 0.27.0、`uv` 或 Python 3.12 及以上版本中的一项。常驻客户端启动时识别本机的 OpenCode、xiaoO 和 JiuwenSwarm，并读取各自配置中的模型。请先在执行设备上配置相应 Agent 的运行环境和模型凭据。
 
+[自定义 Benchmark 与题集验证](../evaluation/develop-benchmark.md)
+
 从已获得的 Harbor Task 目录生成只读评测集清单。SWE-bench Verified 可以使用 Harbor 下载后的本地题集目录，并用 `--hub swe-bench/swe-bench-verified` 登记来源并校验题号。将示例日期替换为发布该数据集版本的时间。
 
 ```sh

@@ -2,6 +2,8 @@
 
 See the [platform deployment guide](deploy.md) for source and image startup, the default SQLite database, external transactional databases, and the required ClickHouse service.
 
+[Web pages, styling and localization](extend-web.md) · [Collector release manifest](../observability/develop-collector.md)
+
 The [Chinese guide](../../../zh/how-to/platform/refactor-module-boundaries.md) specifies the repository rules for code under apps, packages/core and extensions.
 
 | Change | Owner and review criterion |

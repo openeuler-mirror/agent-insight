@@ -127,7 +127,7 @@ To upgrade, rerun the installer for the selected framework. It updates managed p
 
 Standard Agents allow multiple selections. LangChain / LangGraph, LlamaIndex and AutoGen each open their own instructions and clear other selections. Click again to collapse. Follow the displayed OTLP, application registration or Python SDK steps.
 
-On Linux and macOS, standard installs include the collector and resident client by default. The script requests a registration token and reports collector, service and RAS queue failures individually. OpenCode uses the local executable and settings. Linux needs a running systemd user manager, including over SSH. macOS uses a LaunchAgent. Reinstalling under the same account reuses the device identity. The installer waits for a WebSocket acknowledgment before reporting the device online.
+On Linux and macOS, standard installs include the collector and resident client by default. The script requests a registration token and reports collector, service and RAS queue failures individually. OpenCode uses the local executable and settings. Linux prefers the user’s systemd manager. If the probe finds no usable manager it starts a detached process. See [container recovery](client-install.md#containers-and-persistent-volumes). macOS uses a LaunchAgent. Reinstalling under the same account reuses the device identity. The installer waits for a WebSocket acknowledgment before reporting the device online.
 
 Both methods serve `/install` and the same client packages. Custom installer directories selected with `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` must include the resident client. The host needs Node.js 20.3 or later. Registration uses HTTP or HTTPS and the device connects via `ws://` or `wss://`. Forward WebSocket traffic through any proxy.
 
@@ -151,7 +151,7 @@ The following workflows use the bundled runtime.
 
 - Ordinary experiments, case retries, standalone evaluation jobs, batch execution and grayscale comparisons targeting platform OpenCode.
 - Default Trace and case diagnosis, artifact diagnosis, and single or A/B execution in Debug Workbench.
-- Skill snapshot execution, drafting optimizations from diagnosis, and behavioral retests that rerun the original and candidate Skills.
+- Skill snapshots targeting the platform runtime and optimization drafts from diagnosis. Experiments targeting an online device run on that device. See [manual candidate verification](../optimization/skills.md#deliver-a-change).
 
 Scoring recorded Traces, connection tests and model-based scoring can use stored evidence or direct model calls. Device dispatch, Benchmark sandboxes and the optional remote interactive service use their own execution environments.
 

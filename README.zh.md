@@ -1,27 +1,223 @@
-# Agent Insight · 前后端重构
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/logo-horizontal-dark.svg" />
+    <img src="apps/web/public/brand/logo-horizontal-light.svg" alt="Agent Insight" width="400" />
+  </picture>
+</p>
 
-[English](README.md) · [安装部署](docs/zh/how-to/platform/deploy.md) · [设计方案](design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md) · [开发规则](docs/zh/how-to/platform/refactor-module-boundaries.md)
+<p align="center">
+  <strong>让每一个 Agent 可靠运行、行为可观测、故障可定位、质量可度量、能力可进化。</strong>
+  <br/>
+  <em>面向 Agent 全生命周期的开源 AgentOps 平台 — 观测 · 评测 · 诊断 · 优化 · 可靠性 一体化</em>
+</p>
 
-Agent Insight 用于观测 Agent 执行链路、评测任务结果、诊断问题和优化 Skill。本分支采用前后端分离架构。
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D22.13.0-43853d.svg" alt="Node" /></a>
+  <a href="https://gitcode.com/openeuler/agent-insight"><img src="https://img.shields.io/badge/repo-gitcode-1f7ae0.svg" alt="Repo" /></a>
+</p>
 
-## 安装部署
+<p align="center">
+  <a href="README.zh.md">简体中文</a> |
+  <a href="README.md">English</a>
+</p>
 
-**[平台部署指南](docs/zh/how-to/platform/deploy.md)** · [镜像安装](docs/zh/how-to/platform/deploy.md#镜像安装) · [源码安装](docs/zh/how-to/platform/deploy.md#源码安装) · [离线安装](docs/zh/how-to/platform/deploy.md#离线导出和启动)
+---
 
-单机默认使用 SQLite。ClickHouse 必需，镜像部署可以通过 Compose 启动配套服务，源码部署需要提前准备。首次启动后，通过 `http://服务器IP:4311` 访问平台，初始管理员密码见部署环境文件中的 `PLATFORM_LOCAL_ACCOUNT_PASSWORD`。
+## 免责声明
 
-[配置参考](docs/zh/reference/platform/configuration.md) · [升级与回滚](docs/zh/how-to/platform/upgrade-and-rollback.md) · [备份与恢复](docs/zh/how-to/platform/backup-and-restore.md)
+本产品仅作为流程编排工具，不包含 AI 模型能力；用户在连接 AI 模型用于特定业务场景时，需自行承担欧盟 AI 法案等相关合规义务。
 
-## 开发入口
+---
 
-| 目录 | 内容 |
+## 📖 简介
+
+在订单助手的回答里，`111` 可能看起来合理。打开 Trace，发现它使用了正确的 Skill，却少扣了 8 元优惠。用同一条订单再次评测，就能检验改动是否真的解决了问题。
+
+**Agent Insight** 把 Agent 的执行记录、评测结果、诊断证据和 Skill 版本关联起来。已有 Agent 的用户可以从[接入第一条 Trace](docs/zh/tutorial/README.md) 开始。还没有模型的用户也可以先[导入本地示例](example/README.md)。
+
+---
+
+## ✨ 功能特性
+
+- 🔭 **链路追踪**　从 Agent 概览定位会话，展开主 Agent、子 Agent、模型、工具和 Skill 调用，查看输入、输出、耗时和 Token。
+- 🛠️ **评测实验**　给已有 Trace 评分，或向在线设备下发任务。用评测集、评估器和 Benchmark 比较不同版本。
+- 🧠 **故障诊断**　从 Trace 或实验用例回看执行步骤，核对异常信号及其证据。
+- 🔁 **Skill 优化**　生成或导入 Skill，检查静态质量，做触发分析、用例分析和 A/B 测试，下载优化草稿验证。
+- 🛡️ **可靠性**　在客户端查看 RAS 能力和事件，在隔离设备上执行故障试验。
+
+---
+
+## 🏗️ 架构简介
+
+浏览器通过 Web 访问 API。设备端采集器负责上报，常驻客户端负责接收任务和回传执行状态。平台内的 Core 模块处理业务，扩展提供框架适配和评估器等能力。
+
+```mermaid
+flowchart LR
+  UI["浏览器"] --> Web["Web · Next.js"]
+  Web -->|REST| API["API · TypeScript"]
+  Agent["Agent 采集器"] -->|OTLP| Web
+  Device["常驻客户端"] <-->|WebSocket| Web
+  Device -->|注册与产物上传| Web
+  Web <-->|设备通道| API
+  API --> Core["Core 业务模块"]
+  Core --> Ext["评估器、诊断与优化扩展"]
+  Core --> Tx["事务库 · 默认 SQLite"]
+  Core --> CH["ClickHouse"]
+  Core --> Files["文件存储"]
+```
+
+事务数据库默认使用 SQLite，也可以选择 PostgreSQL、openGauss 或 MariaDB。**ClickHouse 必需**，用于存储和查询 Trace 等分析数据。详见[架构与数据流](docs/zh/README.md)。
+
+---
+
+## 🔌 支持平台
+
+| 安装页选项 | 接入方式 |
 | --- | --- |
-| `apps/` | Web 页面、服务端 REST 接口、设备客户端 |
-| `packages/core/` | 观测、评测、诊断、优化、项目鉴权和基础能力。参见[观测服务](packages/core/observation/interfaces/trace-service.ts)和[设备命令](packages/core/foundation/device-commands/device-command-service.ts) |
-| `extensions/` | 按模块和扩展类型登记的实现 |
-| [example/](example/) | 运行订单查询示例，查看 Trace 和工具调用 |
-| `deploy/`、`scripts/` | 镜像构建文件、部署配置模板及启动脚本 |
-| `test/UT/`、`test/ST/` | 单元测试、系统测试和端到端场景 |
-| `design/`、[docs/](docs/README.md) | 设计方案与使用、开发指南 |
+| OpenCode、Claude Code、CodeAgent、OpenClaw、Hermes、xiaoO、JiuwenSwarm | 选择对应的采集器，在 Agent 运行环境执行命令 |
+| Qoder CN、Trae IDE、AcTrail、Pi Agent、Qwen Code、Codex、DeepSeek Harness、QwenPaw、MCTS（xGovernor）、WorkBuddy | 按平台提示配置插件、Hook 或会话采集 |
+| Dify | 配置原生 OTLP 上报 |
+| LangChain / LangGraph、LlamaIndex、AutoGen | 单独选择框架，按说明配置 Python 应用 |
 
-在仓库根目录运行 `npm test` 执行分模块单测，运行 `npm run check:types` 检查 TypeScript 契约。隔离 PostgreSQL 和 ClickHouse 的系统验收命令见开发规则。
+支持采集的框架范围大于可下发任务的范围。操作系统和安装包以[客户端安装页](docs/zh/how-to/platform/client-install.md)为准，实验能否执行请查看目标设备上报的能力。
+
+[各框架接入检查表](docs/zh/how-to/observability/collectors.md)
+
+---
+
+## 🚀 快速开始
+
+### 1. 安装服务端
+
+在本分支仓库根目录选择一种方式。已有镜像或需要离线安装，请看[部署指南](docs/zh/how-to/platform/deploy.md)。
+
+#### 方式一：镜像部署
+
+准备 Docker、Compose v2 和 Buildx。以下示例在 x86-64 主机构建并启动同版本的 API 和 Web。ARM64 主机请将三处 `amd64` 换成 `arm64`。未配置外部 ClickHouse 时，启动脚本会启用配套容器。
+
+```bash
+bash scripts/build-images.sh amd64 --version demo --load-only
+AGENT_INSIGHT_API_IMAGE=agent-insight-api:demo-amd64 \
+AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:demo-amd64 \
+bash scripts/start-image.sh
+```
+
+#### 方式二：源码部署
+
+准备 Node.js ≥ 22.13、npm、Bash、Python ≥ 3.11、pip 和可访问的 ClickHouse。默认连接 `http://127.0.0.1:8123`。源码脚本不会安装 ClickHouse。
+
+```bash
+bash scripts/start-source.sh
+```
+
+**访问看板**
+
+首次启动自动准备部署目录的 `.env`。打开 `http://服务器IP:4311`，默认管理员为 `admin`，初始密码见 `PLATFORM_LOCAL_ACCOUNT_PASSWORD`。请妥善保管环境文件。远程设备接入时，要用该设备可访问的地址打开页面。
+
+<p align="center"><img src="docs/images/login.png" alt="账号密码登录" width="680" /></p>
+
+**停止服务**
+
+源码部署在运行脚本的终端按 Ctrl+C。镜像部署沿用启动时的目录和环境文件，按[停止容器示例](docs/zh/how-to/platform/backup-and-restore.md#执行备份)执行 Compose 的 `stop`。保留数据库和文件卷。
+
+### 2. Agent 平台接入
+
+1. 使用采集数据所属的账号登录，打开 **配置 → 客户端安装**，选择 **OpenCode**。下图已遮挡安装凭据。
+2. 点击 **复制安装命令**，在实际运行 OpenCode 的用户和环境下执行。Linux 和 macOS 默认同时安装常驻客户端，需要 Node.js ≥ 20.3。重新打开 Agent，使用已经配置好的模型。
+
+![选择 OpenCode 并复制安装命令](docs/images/install.png)
+
+3. 在终端运行 `opencode run '请计算 37 × 3 - 8，只返回整数'`。在 **运行观测 → 链路追踪** 搜索任务内容，点击对应记录，核对返回值 `103`。下图展示了[订单实战](docs/zh/tutorial/order-workflow.md)中进一步使用 Skill 的例子。
+
+![按任务内容搜索订单 Trace](docs/images/trace.png)
+![订单 Trace 的模型、Skill 与工具调用树](docs/images/trace-detail.png)
+
+---
+
+## 🧭 上手演练 — Skill 生成 → 评测 → 优化
+
+### 注册模型
+
+打开 **配置 → 模型注册**，新增模型，选择供应商，填写模型名、地址和所需凭据，点击 **测试连接并保存**。这份配置供平台分析使用。设备上的 OpenCode 继续使用自己的模型配置。
+
+![模型连接配置](docs/images/model-config.png)
+
+### 生成 Skill
+
+进入 **持续优化 → Skill → 新对话 → 生成一个 Skill**。例如，输入“生成一个订单查询 Skill，缺少订单号时先追问，查不到订单时禁止编造物流信息”。检查 `SKILL.md` 和脚本后保存并发布。已有 Skill 也可以直接上传。
+
+![Skill Copilot 的三个起点](docs/images/skill-gen.png)
+
+### 分析 Skill
+
+1. 选择版本，在 **Skill 评估** 中点击 **开始评估**，查看六维评分、问题证据和建议。
+2. 在 **Skill 实验** 中选择 **触发分析**。选择或生成同时包含“应触发”和“不应触发”用例的评测集。依次核对 Trace 来源、模型、用例、预期答案和评估器，再创建实验。
+3. 要检查真实执行结果或比较两个版本，使用 **用例分析** 或 **A/B 测试**。详见[逐步配置与报告](docs/zh/how-to/evaluation/skill-experiments.md)。
+
+![订单 Skill 的六维静态评估](docs/images/static.png)
+![三类 Skill 实验与历史记录](docs/images/experiment-types.png)
+
+### 优化 Skill
+
+在 Skill Copilot 中选择工作版本并提交优化目标。检查修改的文件，可以下载草稿 ZIP，在本机安装后重跑原用例，再用新 Trace 评分。下载不会覆盖已激活的版本。[查看优化和验证流程](docs/zh/how-to/optimization/skills.md)
+
+![订单计算修复草稿和下载入口](docs/images/skill-optimization.png)
+
+---
+
+## 🎯 实战教程 — 观测 → 诊断 → 修复 → 评测 → 优化
+
+跟随[订单优惠实战](docs/zh/tutorial/order-workflow.md)核对每个环节。需要完整代码工程时，可跟做[内置 Coding Agent 示例](docs/zh/how-to/platform/coding-demo.md)。
+
+| 步骤 | 操作 | 验收依据 |
+| --- | --- | --- |
+| 00 | [准备环境](docs/zh/tutorial/README.md) | 采集器生效，能打开 Trace |
+| 01 | [观察执行](docs/zh/how-to/observability/view-traces.md) | 找到 Skill 与脚本调用 |
+| 02 | [检查诊断](docs/zh/how-to/diagnosis/diagnosis.md) | 区分执行异常和业务答案错误 |
+| 03 | [修复并下载](docs/zh/how-to/optimization/skills.md) | 核对实际修改文件 |
+| 04 | [评测新结果](docs/zh/how-to/evaluation/experiments.md) | 固定用例和评估器，检查实际输出 |
+| 05 | [比较版本](docs/zh/how-to/evaluation/skill-experiments.md) | A、B 两组分别核对分数和 Trace |
+
+---
+
+## 📚 文档
+
+| 入口 | 内容 |
+| --- | --- |
+| [文档中心](docs/README.md) · [入门教程](docs/zh/tutorial/README.md) | 中英文指南和首次接入 |
+| [操作指南](docs/zh/how-to/README.md) | 部署、账号、模型、观测、实验、诊断、优化及可靠性 |
+| [参考文档](docs/zh/reference/README.md) | 配置、REST 契约、OTLP 和设备通信 |
+| [概念与原理](docs/zh/README.md) | 执行身份、数据流和开发导航 |
+| [内部需求与设计](design/README.md) | 模块设计及演进记录 |
+
+---
+
+## 项目生命周期
+
+Agent Insight 目前处于**活跃开发和维护**阶段。`master` 是主要开发分支，用于合入新功能、缺陷修复和安全修复。
+
+- **版本支持**。项目默认只维护最新官方发布版本。缺陷修复和安全修复随新的官方版本交付。旧版本如有延长支持安排，以项目公告为准。
+- **停止维护与升级**。受支持版本停止维护时，维护者将在发布说明或仓库公告中列出受影响的版本、停止维护日期和建议升级的目标版本。升级前请参阅[升级与回滚指南](docs/zh/how-to/platform/upgrade-and-rollback.md)。
+- **问题反馈**。缺陷、功能建议和安全修复均通过项目仓库的 Issue 提交。
+
+## 🤝 参与贡献
+
+欢迎通过问题反馈、文档改进、测试和代码提交参与项目。
+
+请根据 PR 的目标社区选择对应的 CLA 和贡献指南：**向 openEuler 社区提交贡献，就签署 openEuler CLA；向 openJiuwen 社区提交贡献，就签署 openJiuwen CLA。**
+
+| 目标社区与仓库                                                                  | CLA 签署入口                                                                   | 社区贡献指南                                                                             |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [openEuler/agent-insight](https://gitcode.com/openeuler/agent-insight)   | [openEuler CLA](https://clasign.osinfra.cn/sign/6983225bdcbb19710248ccf0)  | [openEuler 贡献指南](https://www.openeuler.org/zh/community/contribution/detail.html)  |
+| [openJiuwen/agent-insight](https://gitcode.com/openJiuwen/agent-insight) | [openJiuwen CLA](https://clasign.osinfra.cn/sign/68ee0908765718ad08bab9ee) | [openJiuwen 贡献指南](https://gitcode.com/openJiuwen/community/blob/main/README_CN.md) |
+
+1. 在目标社区仓库的 Issue 中反馈问题，附上版本、复现步骤和已脱敏日志；较大的功能改动请先讨论方案。
+2. 提交代码前完成对应社区的 CLA 签署，阅读该社区的贡献指南及仓库 [AGENTS.md](AGENTS.md)。
+3. Fork 目标社区仓库并创建工作分支，完成改动及相关文档更新，运行 `npm test`，然后向同一社区仓库提交 PR，说明改动目的和验证结果。
+
+---
+
+## 📝 开源许可证
+
+本项目采用 [Apache-2.0](LICENSE) 开源协议。历史 MIT 声明保留于 [LICENSE-MIT-Historical](LICENSE-MIT-Historical)，独立组件按各自许可证分发；第三方信息见 [Third_Party_Open_Source_Software_Notice.txt](Third_Party_Open_Source_Software_Notice.txt)。

@@ -1,0 +1,65 @@
+# 开发与验证 RAS 检测器
+
+[文档中心](../../../README.md) · [English](../../../en/how-to/reliability/ras-detectors.md)
+
+先按[设备指南](device.md)确认设备在线。下面沿 OpenCode 故障试验中的推理循环检测器，追踪一次配置如何生效。其他框架能接收配置，不代表也运行此检测器。
+
+## 区分账号配置和设备覆盖
+
+[账号配置契约](../../../../apps/server/rest-interfaces/ras-capabilities.openapi.json)提供 `/v1/platform/agent-ras/catalog` 和 `/v1/platform/agent-ras/config`。排查「客户端配置」页面时，应对照[设备配置契约](../../../../apps/server/rest-interfaces/platform-clients.openapi.json)和[页面请求](../../../../apps/web/src/lib/api/client-ras-config.ts)。设备配置使用下面的路径，前缀均为 `/v1/platform/reliability`。
+
+| 操作 | 方法和相对路径 | 核对内容 |
+| --- | --- | --- |
+| 查看可编辑字段 | `GET /config-schemas/{platform}` | 设备配置框架值为 `opencode`、`openjiuwen`、`xiaoo`。按字段类型、范围和选项校验 |
+| 读取当前值 | `GET /clients/{clientId}/config?platform=opencode` | `effectiveConfig` 是生效值，`fieldSources` 标明内置默认值或设备覆盖，记录 `revision` 和 `delivery` |
+| 保存覆盖 | `PUT` 到相同地址 | 传 `expectedRevision`、`overrideDiff`、`sync`。并发修改后先重读，比较差异后再保存 |
+| 重新同步 | `POST /clients/{clientId}/config/sync?platform=opencode` | 可带 `configRef`，检查回执是否对应目标版本 |
+| 恢复默认 | `DELETE` 到配置地址，追加 `expectedRevision` 查询参数 | 清除设备覆盖。重新读取来源和投递状态 |
+
+## 按状态定位问题
+
+- `saved` 只确认配置已保存。`sync_pending`、`sync_notified` 或 `pulling` 时，先查设备是否在线、是否连接同一平台、是否上报相应框架。
+- `written` 后检查运行器加载。设备发送 `loaded` 回执后，平台对应状态为 `ras_loaded`。遇到 `notify_failed`、`load_failed`、`version_mismatch` 时，先保留错误码、设备 ID 和版本，分别检查通知、执行器和配置快照。
+- [设备控制逻辑](../../../../apps/client/src/bootstrap/device-control.ts)使用 `ras.events` 回传事件。每批 1 到 32 条，事件数组序列化后不超过 128 KiB，返回的 ID 数量应与事件数相同。断线后检查持久队列重发。遇到 `DEVICE_RAS_OUTBOX_UNAVAILABLE` 时检查设备状态目录的持久化、权限和剩余空间，避免清空待发送记录。
+
+## 从保存配置到实际生效
+
+1. 在「客户端配置」中选中设备和框架。记录设备 ID、框架和配置版本。常驻客户端在现有 WebSocket 上接收 `ras.config`，无需另起轮询进程。
+2. [配置接收器](../../../../apps/client/src/capabilities/ras/ras-config.ts)检查 `scope=client`、本机 `clientId`、有效期和 `schemaVersion=ras-config@1`。版本应为 `ras-config@1-<修订号>-<configRef>`。校验和基于 `JSON.stringify(config)` 的 SHA-256，改变序列化顺序也会影响校验。
+3. 设备在配置目录写入 `<platform>.json` 和 `<platform>.receipt.json`。默认目录在设备状态目录的 `ras-config/` 下，可由 `DEVICE_RAS_CONFIG_DIRECTORY` 指定。排查时对照版本和校验和，避免手改文件或用另一台设备的回执覆盖。
+4. `written` 表示配置已写入。OpenCode 试验将本次配置固定到运行目录，执行器的 `configLoad` 须与本次的设备、框架、引用、版本和校验和一致，才有 `loaded` 的依据。只看到写入回执时，先确认确实启动过对应执行器，再查回执是否发出。
+
+## 用分块输入验证检测
+
+从仓库根目录运行，无需模型或设备。两句时没有命中，下一块补齐第三句后命中。关闭总开关后，同一段内容不应命中。
+
+```sh
+node --input-type=module - <<'JS'
+import assert from 'node:assert/strict';
+import { createThinkingLoopDetector } from './apps/client/src/capabilities/ras/opencode-thinking-loop.mjs';
+const config = { enabled: true, detectors: { llm_thinking_loop: {
+  enabled: true, detection_start_chars: 200, window_max_chars: 400,
+  loop_repeat_threshold: 3, similar_clause_sim_threshold: 0.95
+} } };
+const scan = createThinkingLoopDetector(config);
+const sentence = 'Please verify all order items before confirming the full delivery address. ';
+assert.equal(scan(sentence.repeat(2)), undefined);
+assert.deepEqual(scan(sentence), { kind: 'llm_thinking_loop', count: 3 });
+const disabled = createThinkingLoopDetector({ ...config, enabled: false });
+assert.equal(disabled(sentence.repeat(3)), undefined);
+JS
+```
+
+示例参数用于测试。[检测器](../../../../apps/client/src/capabilities/ras/opencode-thinking-loop.mjs)要求两个开关为布尔值，开启后起检字符数为正整数，窗口至少 100 字符，有效窗口最多 65,536 字符，重复阈值至少 2，近似度在 0 到 1 之间。
+
+[OpenCode 执行器](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs)消费 `session.reasoning.delta`，按助手消息与推理段序号隔离缓冲区。完整分句经规范化、去标点后，长度至少 12 且不同字符至少 6 才参加比较。检测使用编辑距离比较最近的有效分句。短语、未闭合的最后一句、普通回答或分属不同推理流的相似文本都不能直接作为循环证据。
+
+## 扩展与验收
+
+- 新检测器先定义输入事件、分流键、阈值、受控内存上限和重置时机。复用配置校验和已有消息传递。新增字段时同步核对平台编辑器、配置快照和客户端读取逻辑。
+- 将检测和动作分开记录。此例命中会请求中断，只有响应确认和对应会话的中断事件才能证明动作完成。检查 [试验证据](fault-trials.md)，不要将一次告警计为恢复成功。
+- 在现有测试中覆盖流式分块、近似重复、合法长文本、跨会话隔离、禁用、过期配置及重放。以下命令分别覆盖检测、回执与事件处理。
+
+```sh
+node --import tsx --test test/UT/apps/client/opencode-thinking-loop.test.ts test/UT/apps/client/device-control.test.ts test/UT/core/foundation/device-management/ras-config-receipts.test.ts test/UT/core/observation/observation-ras-events.test.ts
+```

@@ -1,34 +1,24 @@
 # 客户端安装与接入
 
-本文说明两种安装采集器的方式：网页登录后自助安装，以及外部系统只给用户名的直连安装。
+[文档中心](../../../README.md) · [English](../../../en/how-to/platform/client-install.md) · [部署指南](deploy.md)
+
+[各框架接入检查表](../observability/collectors.md)
 
 ## 1. 前提
 
-- 平台已启动：本分支 API 在 `4310`，Web 在 `4311`（Web 把 `/v1` 反代到 API）。
-- 网页账号安装使用部署已配置的登录方式。用户名直连安装要求独立账号模式（`PLATFORM_LOCAL_ACCOUNT=1`），并需显式开启下文的部署开关。
-- 已配置客户端安装产物目录 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY`，目录里要有发布产物和 `manifest.json`。未配置时页面提示「平台尚未配置客户端发布产物」。
+- 从 Agent 所在机器访问平台 Web 地址（默认端口 4311）。不要把管理员电脑上的 `localhost` 地址复制到另一台机器。
+- 标准部署已准备安装产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 时保持目录内的清单、采集器和客户端与发布版本一致。
+- 常驻客户端需要 Node.js 20.3 或更高。Linux 还要有 `/usr/bin/flock`，macOS 使用 `/usr/bin/lockf`。在运行 Agent 的用户及环境下安装。Windows 请按框架使用页面提供的 PowerShell 步骤。
 
 ## 2. 网页登录安装
 
-1. 浏览器打开平台地址，用本地账号登录。管理员默认账号由 `PLATFORM_LOCAL_ACCOUNT_ADMIN` 指定。
-2. 左侧进入「客户端安装」（路径 `/accessconfig/install`）。
-3. 选择安装方式：
+1. 以数据所属账号登录，打开 **配置 → 客户端安装**（`/accessconfig/install`）。普通 Agent 可以多选。LangChain / LangGraph、LlamaIndex、AutoGen 单独选择，再点一次收起。
+2. 选择对应系统，复制页面的完整命令。Linux / macOS 普通 Agent 的一键命令默认安装采集器和常驻客户端。安装 Key 与个人上报 Key 用途不同，不要手工替换参数。命令含凭据，请勿公开。
+3. 逐项检查安装输出。采集、常驻服务和 RAS 队列分别报告。Linux 优先使用用户 systemd，探测不到时使用独立后台进程。macOS 使用 LaunchAgent。安装器等待 WebSocket 上线确认。
+4. 重启正在运行的 Agent，在新会话中做一次任务。回到 **链路追踪** 核对输入和输出。要下发任务，再到 **客户端配置** 检查设备和框架能力。常驻客户端启动失败时，已成功安装的采集器仍可上报。
+5. 升级时使用同一平台、账号、运行用户和数据目录重装，检查设备 ID 是否保持一致。更改环境变量不会搬迁已安装的文件。
 
-   | 方式 | 说明 |
-   | --- | --- |
-   | 按框架选择 | 页面选具体 Agent 框架（如 OpenCode），生成对应安装命令 |
-   | 终端选择框架 | 命令执行后在终端里选框架 |
-   | 常驻客户端 | 设备常驻客户端，仅 Linux / macOS |
-   | 离线安装包 | 直接下载产物文件 |
-
-4. 选择目标平台（Linux / WSL、macOS、Windows PowerShell），复制页面给出的命令到目标机器执行。
-   命令里带当前账号的采集 Key，等同于该账号的上报凭证。
-   Linux 优先使用当前用户的 systemd 服务。服务管理器不可用时，安装器会启动独立后台进程，并等待设备通过 WebSocket 上线。
-   安装器默认最多等待 120 秒，以设备完成 WebSocket 心跳和能力确认作为上线依据。客户端配置显示在线但框架数为 0 时，请先启动对应 Agent 服务，等待设备上报框架，再打开该框架的 RAS 配置。
-   如果常驻客户端启动失败，安装器会提示检查设备日志，已安装的 Trace 采集器可以继续工作。
-   在容器内运行时，后台进程会随容器退出。需要保留扩展和设备配置时，请将相应目录挂载到持久卷，并在容器启动流程中安排执行安装命令。
-5. 重启对应的 Agent（如 opencode），跑一个任务产生数据。
-6. 回到平台「链路追踪」查看结果：普通账号只看自己的 Trace，管理员可看全部。
+![选择框架，安装命令已遮挡](../../../images/install.png)
 
 ## 3. 用户名直连安装（ucode）
 
@@ -59,28 +49,50 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 
 ## 4. 安装脚本写了什么
 
-以 OpenCode 为例：
-
-| 路径 | 内容 |
+| 默认位置 | 内容与配置 |
 | --- | --- |
-| `~/.agent-insight/opencode-uploader.cjs` | 采集上传进程 |
-| `~/.agent-insight/.env` | `AGENT_INSIGHT_PLATFORM_URL`、`AGENT_INSIGHT_API_KEY=aic1_...` |
-| `~/.config/opencode/plugins/opencode-collector.js` | OpenCode 插件，重启后加载 |
+| `~/.agent-insight/` | 可用 `AGENT_INSIGHT_HOME` 指定。OpenCode 在此保存 `.env` 和 `opencode-uploader.cjs` |
+| `~/.agent-insight/device-client/<平台地址哈希>/` | 常驻程序 `device-client.cjs`、`identity.json`、`service.json`、设备运行数据和 RAS 配置 |
+| `~/.config/opencode/plugins/opencode-collector.js` | OpenCode 插件。优先使用 `OPENCODE_CONFIG_DIR`，否则按 `XDG_CONFIG_HOME` 定位 |
+| `~/.jiuwenswarm/extensions/agent-insight-observability/` | 九问扩展及 `capture.json`。数据根由 `JIUWENSWARM_DATA_DIR` 指定，发现配置在该根下的 `config/.env` |
+| `~/.config/systemd/user/` 或 `~/Library/LaunchAgents/` | 使用系统服务时的启动项，独立于客户端数据目录 |
 
-Windows 下 `~` 对应 `%USERPROFILE%`。
+### 容器与持久卷
+
+在实际运行九问的容器内安装。假设现有九问数据根为 `/data/jiuwen` 且已挂载持久卷，在同一终端先导出变量，再粘贴页面命令。实际路径以客户部署为准。
+
+```sh
+export JIUWENSWARM_DATA_DIR=/data/jiuwen
+export AGENT_INSIGHT_HOME=/data/jiuwen/agent-insight
+```
+
+只持久化九问插件能保留采集配置，设备身份还需持久化客户端目录。Pod 重建会终止后台进程。保留原挂载路径、运行 UID、Node.js 和工作目录；在启动流程中恢复对应的客户端进程。单一平台的示例可用以下方式在**独立的受管进程**中启动。不要在同一身份已有进程时再运行，也不要用它替换 AgentServer 的启动命令。
+
+```sh
+set -- "$AGENT_INSIGHT_HOME"/device-client/*/service.json
+[ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
+exec node "$(dirname "$1")/device-client.cjs" "$1"
+```
+
+多平台要明确选择对应的配置路径。不同 Pod 副本不能并发共享同一设备身份。企业网关用于执行任务的配置需单独维护。重建后分别验证一条真实 Trace 和设备在线状态。
 
 ## 5. 验证与排查
 
+- **JiuwenSwarm** 重启 AgentServer，检查加载的扩展目录。企业版若已有 `application_plugins/agent-insight-observability`，安装器同时更新已有副本。
+- **Trae** 启用全局 Hooks 并在设置中允许本地自动运行。用新会话核对多轮消息和工具节点。
+- **OpenClaw** 核对 Gateway 所用的配置和插件，重启同一个 Gateway。
+- **Python 框架** 按当前选项复制应用注册代码或环境变量，重新启动 Python 进程。安装依赖后仍需触发一次真实调用。
+- **OpenCode / Qoder** 如需模型请求关联，请[显式启用本地网关](../observability/inference-gateway.md)。
+
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| 页面提示「平台尚未配置客户端发布产物」 | 未设置 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 或目录缺 `manifest.json` | 构建并挂载发布产物后重启 API |
+| 页面提示「平台尚未配置客户端发布产物」 | 产物未构建或自定义目录缺少 `manifest.json` | 构建并挂载发布产物后重启 API |
 | 用户名直连返回 503 `INSTALL_ACCOUNT_UNAVAILABLE` | 直连安装未开启、非独立账号模式，或账号无法签发采集 Key | 确认部署适合开启，再检查 `PLATFORM_USERNAME_INSTALL_ENABLED=true` 和 `PLATFORM_LOCAL_ACCOUNT=1` |
 | 用户名直连返回 409 `INSTALL_ACCOUNT_FORBIDDEN` | 用了管理员账号 | 换普通用户名 |
 | 用户名直连返回 403 `INSTALL_ACCOUNT_DISABLED` | 账号被禁用 | 先启用账号 |
 | 返回 400 `INSTALL_ACCOUNT_VARIANT_UNSUPPORTED` | 用了 `standard`/`auto` 之外的安装器 | 改用 `standard` 或 `auto` |
 | 安装后插件未生效 | 未重启 Agent | 重启 opencode；使用常驻服务时按提示执行 `opencode service restart` |
 | 日志报 `must default export an object with server()` | opencode 版本与插件不匹配 | 换成产品配套的 opencode 版本 |
-| Windows 上报返回 503 `TRACE_ARTIFACT_UNAVAILABLE` | 产物目录 `fsync` 在 Windows 报 `EPERM` | 本分支 Windows 本地限制，改在 Linux 验证 |
 | 平台看不到 Trace | 普通账号只看自己的；也可能上报失败 | 用管理员确认，检查 `~/.agent-insight/.env` 与上传日志 |
 
 ## 6. 相关文档
