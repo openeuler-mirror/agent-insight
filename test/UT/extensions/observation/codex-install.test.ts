@@ -81,6 +81,33 @@ test('published Codex installers preserve the profile and collect using the auth
   assert.equal(sessions[0].executions[0].input, 'Question 0');
   assert.equal(sessions[0].executions[0].output, 'Reply 1');
   assert.equal(sessions[0].detail.latencyMs, 5000);
+  const captured: unknown[] = [];
+  const start = 1700000000000;
+  const boot = () => new CodexTraceCore({ now: () => start + 7000, writer: { async append(event: unknown) { captured.push(event); } } });
+  const before = boot();
+  const toolHook = { session_id: 'tool-session', turn_id: 'tool-turn' };
+  const record = (name: string, ms: number, fields: Record<string, string>) => ({
+    timeUnixNano: String(BigInt(start + ms) * 1000000n),
+    attributes: Object.entries({ 'event.name': name, 'conversation.id': toolHook.session_id, 'turn.id': toolHook.turn_id, ...fields })
+      .map(([key, stringValue]) => ({ key, value: { stringValue } })),
+  });
+  const packet = (...logRecords: unknown[]) => ({ resourceLogs: [{ scopeLogs: [{ logRecords }] }] });
+  const answer = (ms: number) => record('codex.sse_event', ms, {
+    'event.kind': 'response.completed', model: 'test', output: 'yes', input_tokens: '10', output_tokens: '3',
+  });
+  await before.processHook({ ...toolHook, hook_event_name: 'UserPromptSubmit', timestamp_ms: start, prompt: 'check' });
+  await before.processOtel(packet(answer(1000), record('codex.tool_result', 6000,
+    { 'tool.name': 'bash', call_id: 'bash1', duration_ms: '5000', output: 'OK' })));
+  const after = boot();
+  after.restore(JSON.parse(JSON.stringify(before.snapshot())));
+  await after.processOtel(packet(answer(7000)));
+  await after.processHook({ ...toolHook, hook_event_name: 'Stop', timestamp_ms: start + 7000, last_assistant_message: 'yes' });
+  const timed = createCollectorReplay();
+  await timed.ingest('traces', canonicalEventsToOtlp(captured, { framework: 'codex' }));
+  const [run] = await timed.read();
+  assert.deepEqual(run.detail.spans.filter(item => /^(llm|tool)\./.test(item.name))
+    .map(item => [item.name, Number(BigInt(item.endTimeUnixNano!) - BigInt(item.startTimeUnixNano)) / 1e6]),
+  [['llm.test', 1000], ['tool.bash', 5000], ['llm.test', 1000]]);
   const { collectorStateDir } = require(join(collectorSource, 'shared/trace-transport.cjs'));
   const { captureScope } = require(join(collectorSource, 'collector/config-core.cjs'));
   const legacyKey = 'old-codex-key-fixture';

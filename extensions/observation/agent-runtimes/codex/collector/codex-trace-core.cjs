@@ -732,6 +732,7 @@ class CodexTraceCore {
   }
 
   async emitTool(session, turn, tool, timestampMs) {
+    if (turn) turn.lastToolCompletedAt = Math.max(turn.lastToolCompletedAt ?? 0, timestampMs);
     const mcp = parseMcpIdentity(tool.name, tool.metadata);
     const status = tool.isError || tool.success === false ? "error" : "ok";
     this.callScopes.set(tool.callId, this.scopeFor(session, turn));
@@ -1095,12 +1096,10 @@ class CodexTraceCore {
             "ttft_ms",
             "turn_ttft_ms",
           ])) ?? session.ttftByTurn.get(resolvedTurn.turnId);
-          // Codex 的 sse_event 不带 duration_ms（只有 ttft），若直接用
-          // `timestampMs - duration` 会导致 start == end、LLM 时长恒 0。
-          // 改用相邻 sse_event 时间差：本条 start = 上一条 sse_event 到达
-          // （首条 = turn 开始），end = 本条到达，保证时长非 0 且覆盖整个 turn。
-          const startTimeMs = resolvedTurn.lastSseAt ?? resolvedTurn.startedAt;
-          resolvedTurn.lastSseAt = record.timestampMs;
+          // Without a request start, exclude intervening tool execution from the SSE interval.
+          const startTimeMs = Math.min(record.timestampMs, Math.max(resolvedTurn.startedAt,
+            resolvedTurn.lastSseAt ?? 0, resolvedTurn.lastToolCompletedAt ?? 0));
+          resolvedTurn.lastSseAt = Math.max(record.timestampMs, resolvedTurn.lastSseAt ?? 0);
           await this.append(session, resolvedTurn, {
             eventId: stableEventId("codex", session.sessionId, "llm", responseId),
             spanId,
@@ -1649,6 +1648,7 @@ class CodexTraceCore {
           activeSkillSpanId: turn.activeSkillSpanId,
           llmSequence: turn.llmSequence,
           lastSseAt: turn.lastSseAt,
+          lastToolCompletedAt: turn.lastToolCompletedAt,
           parentScope: turn.parentScope,
           unresolvedImplicit: turn.unresolvedImplicit,
           promptSources: [...(turn.promptSources || [])],
@@ -1693,6 +1693,7 @@ class CodexTraceCore {
         turn.activeAgentId = rawTurn.activeAgentId || "root";
         turn.activeSkillSpanId = rawTurn.activeSkillSpanId;
         turn.llmSequence = Number(rawTurn.llmSequence) || 0;
+        turn.lastToolCompletedAt = Number(rawTurn.lastToolCompletedAt) || undefined;
         turn.lastSseAt = Number(rawTurn.lastSseAt) || undefined;
         turn.parentScope = rawTurn.parentScope || session.delegatedParent;
         turn.unresolvedImplicit = Boolean(rawTurn.unresolvedImplicit);
