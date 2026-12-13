@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -7,6 +7,7 @@ function save(file, value, mode) {
   const staged = join(dirname(file), '.' + randomUUID());
   try {
     writeFileSync(staged, value, { flag: 'wx', mode });
+    chmodSync(staged, mode);
     renameSync(staged, file);
   } finally {
     rmSync(staged, { force: true });
@@ -93,12 +94,25 @@ export function configureJiuwen(source, manifest) {
   const config = existingFile(configFile, true);
   const discovery = updateDiscovery(config.content?.toString('utf8') ?? '', parent);
   const directory = join(parent, 'agent-insight-observability');
-  const updates = [
-    [existingFile(join(directory, 'extension.yaml')), Buffer.from(manifest, 'base64'), 0o644],
-    [existingFile(join(directory, 'capture.json')), JSON.stringify({ endpoint: trace.href, token }) + '\n', 0o600],
-    [existingFile(join(directory, 'extension.py')), Buffer.from(source, 'base64'), 0o644],
-    [config, discovery, config.mode ?? 0o600],
-  ];
+  const active = join(home, 'application_plugins', 'agent-insight-observability');
+  const targets = [directory];
+  // Enterprise AgentServer can load a previously installed copy ahead of EXTENSION_DIRS.
+  for (const dir of [parent, directory, dirname(active), active]) {
+    try {
+      if (!lstatSync(dir).isDirectory()) throw new Error('Expected a JiuwenSwarm plugin directory: ' + dir);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  if (existingFile(join(active, 'extension.py')).content || existingFile(join(active, 'extension.yaml')).content) {
+    targets.push(active);
+  }
+  const updates = targets.flatMap(target => [
+    [existingFile(join(target, 'extension.yaml')), Buffer.from(manifest, 'base64'), 0o644],
+    [existingFile(join(target, 'capture.json')), JSON.stringify({ endpoint: trace.href, token }) + '\n', 0o600],
+    [existingFile(join(target, 'extension.py')), Buffer.from(source, 'base64'), 0o644],
+  ]);
+  updates.push([config, discovery, config.mode ?? 0o600]);
   mkdirSync(directory, { mode: 0o700, recursive: true });
   mkdirSync(dirname(configFile), { mode: 0o700, recursive: true });
   updateFiles(updates);

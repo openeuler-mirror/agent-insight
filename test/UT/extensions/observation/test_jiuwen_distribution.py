@@ -35,6 +35,11 @@ class JiuwenDistributionTest(unittest.TestCase):
                              {("standard", platform, "jiuwen") for platform in ("linux", "macos", "windows")})
             subprocess.run(["bash", str(output / "jiuwenswarm-setup.sh")], env=env, check=True, capture_output=True)
             installed = dot_env.read_text()
+            active = home / "application_plugins" / "agent-insight-observability"
+            self.assertFalse(active.exists())
+            active.mkdir(parents=True)
+            (active / "extension.py").write_text("# stale")
+            (active / "capture.json").write_text("{}")
             self.assertTrue(dot_env.is_symlink())
             self.assertEqual(stat.S_IMODE(shared_env.stat().st_mode), 0o640)
             self.assertIn('CUSTOM_KEY="do not change"', installed)
@@ -45,6 +50,9 @@ class JiuwenDistributionTest(unittest.TestCase):
             subprocess.run(["bash", str(output / "jiuwenswarm-setup.sh")], env=env, check=True, capture_output=True)
             self.assertEqual(installed, dot_env.read_text())
             extension = home / "extensions" / "agent-insight-observability"
+            for name in ("extension.py", "extension.yaml", "capture.json"):
+                self.assertEqual((active / name).read_bytes(), (extension / name).read_bytes())
+            self.assertEqual(stat.S_IMODE((active / "capture.json").stat().st_mode), 0o600)
             config = extension / "capture.json"
             self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
             self.assertEqual(json.loads(config.read_text()), {"endpoint": TRACE_URL, "token": BEARER})
