@@ -4241,6 +4241,8 @@
   "evaluation.experimentForm.selectTraces": "选择 Trace",
   "evaluation.experimentForm.scoreSelectedTracesHelp": "勾选已有 Trace，使用其最终输出评分。参考答案可在下一步填写。",
   "evaluation.experimentForm.selectedTraces": "已选 {{count}} 条 Trace",
+  "evaluation.experimentForm.failedTraceNoSummary": "执行失败，摘要无输出。选择时将检查详情中是否有可评分的回答。",
+  "evaluation.experimentForm.sessionOrTask": "会话或任务 ID",
   "evaluation.experimentForm.traceOutputUnavailable": "所选 Trace 尚未完成索引，或没有可评分的输出。",
   "evaluation.experimentForm.tooManyTraces": "一次实验最多选择 100 条 Trace。",
   "evaluation.experimentForm.selectAnEvaluator": "请至少选择一个评估器。",

@@ -336,7 +336,9 @@ export async function scenario004(ctx) {
     const agentSelector = page.getByRole('combobox', { name: '待执行 Agent *', exact: true });
     await agentSelector.selectOption(JSON.stringify(['opencode', trace.agentName]));
     await page.getByRole('button', { name: /下一步.*作答来源/ }).click();
-    const selection = page.getByRole('row').filter({ has: page.locator('td[title="' + trace.taskId + '"]') }).getByRole('checkbox');
+    const row = page.getByRole('row').filter({ has: page.locator('td[title="' + trace.id + '"]') });
+    const selection = row.getByRole('checkbox');
+    assert.ok((await row.getByRole('cell').filter({ hasText: trace.id }).innerText()).includes(trace.taskId));
     await selection.click();
     await poll(() => selection.isChecked(), Boolean);
     await page.getByRole('button', { name: /下一步.*预期答案/ }).click();

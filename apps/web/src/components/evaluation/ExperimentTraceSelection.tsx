@@ -168,13 +168,12 @@ export function ExperimentTraceSelection({
         </div>
         <ul className="max-h-28 divide-y divide-border overflow-auto overscroll-contain">
           {selected.map(id => {
-            const label = selectedInputs.get(id)?.taskId || rows.find(row => row.executionId === id && !row.isSubagent)?.taskId || id;
             const input = selectedInputs.get(id)?.input;
             return <li key={id} className="flex items-center gap-2 px-2.5 py-1 text-xs">
-            <span className="max-w-48 truncate font-mono text-foreground-muted" title={label}>{label}</span>
+            <span className="max-w-48 truncate font-mono text-foreground-muted" title={id}>{id}</span>
             <span className="min-w-0 flex-1 truncate" title={input}>{input || '—'}</span>
             <Button type="button" variant="ghost" className="h-7 shrink-0" size="sm" disabled={batch}
-              aria-label={t(copy + 'removeTrace', { id: label })} onClick={() => void onToggle(id)}>
+              aria-label={t(copy + 'removeTrace', { id })} onClick={() => void onToggle(id)}>
               <X className="size-3.5" aria-hidden />{t(copy + 'remove')}
             </Button>
           </li>; })}
@@ -199,17 +198,23 @@ export function ExperimentTraceSelection({
           </thead>
           <tbody>
             {rows.map(item => {
+              const traceLabel = item.isSubagent ? item.executionId : item.traceId;
+              const missingAnswer = (item.traceStatus ?? item.status) === 'failed' && !item.output?.trim();
               const checked = selectedIds.has(item.executionId);
               const disabled = batch || pending.has(item.executionId) || (!checked && limitReached);
               return <tr key={item.executionId} className={'border-b border-border last:border-b-0 ' + (checked ? 'bg-primary-subtle' : '')}
                 onClick={renderBindings || disabled ? undefined : () => void onToggle(item.executionId, item.input, undefined, item.taskId)}>
                 {!renderBindings && <td className="px-3 py-2">
                   <input type="checkbox" className="accent-primary" checked={checked} disabled={disabled}
-                    aria-label={t(copy + 'toggleTrace', { id: item.isSubagent ? item.executionId : item.taskId || item.executionId })}
+                    aria-label={t(copy + 'toggleTrace', { id: traceLabel })}
                     onClick={event => event.stopPropagation()} onChange={() => void onToggle(item.executionId, item.input, undefined, item.taskId)} />
                 </td>}
-                <td className="max-w-56 truncate px-3 py-2 font-mono" title={item.isSubagent ? item.executionId : item.taskId || item.executionId}>{item.isSubagent ? item.executionId : item.taskId || item.executionId}</td>
-                <td className="max-w-96 truncate px-3 py-2" title={item.input}>{item.isSubagent && <strong className="mr-2">{item.agentName}</strong>}{item.input || '—'}</td>
+                <td className="max-w-56 truncate px-3 py-2 font-mono" title={traceLabel}>{traceLabel}
+                  {item.taskId && item.taskId !== traceLabel && <div className="truncate text-xs text-foreground-muted" title={item.taskId}>{t('evaluation.experimentForm.sessionOrTask')} · {item.taskId}</div>}
+                </td>
+                <td className="max-w-96 truncate px-3 py-2" title={item.input}>{item.isSubagent && <strong className="mr-2">{item.agentName}</strong>}{item.input || '—'}
+                  {missingAnswer && <div className="whitespace-normal text-xs text-warning">{t('evaluation.experimentForm.failedTraceNoSummary')}</div>}
+                </td>
                 <td className="px-3 py-2 text-right tabular-nums">{formatDurationMs(item.latencyMs, localeTag)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{item.tokens == null ? '—' : format(item.tokens)}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-foreground-muted">
