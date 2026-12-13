@@ -8,7 +8,7 @@ import type { Ack } from '../../foundation/device-protocol';
 import { deviceExecutionFailures, conversationDeviceEvaluationVersion, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, jiuwenNoExecutionNodeCode, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace } from '../../foundation/device-protocol/evaluation-execution';
 import type { ArtifactStore } from '../../foundation/storage';
-import type { ObservationService } from '../../observation/interfaces/trace-service';
+import type { ObservationService, ObservationSpan } from '../../observation/interfaces/trace-service';
 import { experimentError } from '../validation/experiment-input';
 import type { ExperimentExecutor } from '../interfaces/experiment-service';
 
@@ -23,6 +23,19 @@ function record(value: unknown): Record<string, unknown> {
 function list(value: unknown): unknown[] {
   if (!Array.isArray(value) || value.length === 0) throw invalid();
   return value;
+}
+
+export function matchesJiuwenExecution(span: ObservationSpan, reference: Pick<NativeEvaluationTrace, 'sessionId' | 'requestId'>,
+  enterprise: boolean, framework?: string) {
+  const a = span.attributes;
+  if (!span.endTimeUnixNano || (a['agentteam.session.id'] ?? a['gen_ai.conversation.id']) !== reference.sessionId) return false;
+  if (!enterprise) return !span.parentSpanId && (framework === 'jiuwen' || framework === 'openjiuwen' || framework === 'jiuwenswarm');
+  if (!reference.requestId || a['openjiuwen.execution.subject.kind'] !== 'main_agent' ||
+      a['openjiuwen.request.id'] !== reference.requestId) return false;
+  // Older indexed invocations lost their native root flag when attached to a session.
+  if (a['openjiuwen.trace.root'] === true || (a['agent_insight.session_turn'] === true &&
+      a['openjiuwen.trajectory.record.kind'] === 'turn')) return a['openjiuwen.trace.complete'] === true;
+  return !span.parentSpanId && span.name.startsWith('team.') && a['openjiuwen.trace.complete'] !== false;
 }
 
 function isSpanId(value: unknown): value is string {

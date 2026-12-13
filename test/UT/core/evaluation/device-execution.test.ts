@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { createDeviceEvaluation } from '../../../../packages/core/evaluation/adapters/device-execution';
+import { createDeviceEvaluation, matchesJiuwenExecution } from '../../../../packages/core/evaluation/adapters/device-execution';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
 import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
@@ -161,6 +161,18 @@ test('keeps old single-span device results readable', async () => {
 test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its own Trace resolves', async () => {
   const subject = fixture({ platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) });
   const nativeTrace = { sessionId: 'web_session', text: 'real agent answer' };
+  const ref = { sessionId: nativeTrace.sessionId, requestId: 'request-identifier' };
+  const invocation = { traceId, spanId: childId, parentSpanId: rootId, name: 'native', startTimeUnixNano: '100',
+    endTimeUnixNano: '500', attributes: { 'openjiuwen.execution.subject.kind': 'main_agent',
+      'openjiuwen.request.id': ref.requestId, 'gen_ai.conversation.id': ref.sessionId,
+      'openjiuwen.trajectory.record.kind': 'turn', 'agent_insight.session_turn': true,
+      'openjiuwen.trace.root': false, 'openjiuwen.trace.complete': true } };
+  assert.ok(matchesJiuwenExecution(invocation, ref, true));
+  assert.equal(matchesJiuwenExecution(invocation, { ...ref, requestId: 'different' }, true), false);
+  for (const change of [{ 'gen_ai.conversation.id': 'other' }, { 'openjiuwen.execution.subject.kind': 'subagent' },
+    { 'openjiuwen.trace.complete': false }, { 'openjiuwen.trajectory.record.kind': 'agent' }]) {
+    assert.equal(matchesJiuwenExecution({ ...invocation, attributes: { ...invocation.attributes, ...change } }, ref, true), false);
+  }
   await assert.rejects(subject.completeNative(nativeTrace), /设备提交的 Trace/);
   assert.equal((await subject.completeNative({ ...nativeTrace, requestId: 'request-identifier' })).state, 'processed');
   const executed = await subject.execute();

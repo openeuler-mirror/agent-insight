@@ -196,7 +196,7 @@ import { matchesRecordedSkillContent } from '../../../../packages/core/diagnosis
 import { createTraceConversation, emptyTraceConversation } from '../../../../packages/core/diagnosis/application/trace-conversation';
 import { createTraceDiagnosisMock, mockTraceDiagnosisRoutes } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-mock';
 import { createTrajectoryEvaluationMock } from '../../../../packages/core/evaluation/adapters/trajectory-evaluation-mock';
-import { createDeviceEvaluation } from '../../../../packages/core/evaluation/adapters/device-execution';
+import { createDeviceEvaluation, matchesJiuwenExecution } from '../../../../packages/core/evaluation/adapters/device-execution';
 import { createDeviceTraceOwnerLookup } from '../../../../packages/core/evaluation/adapters/device-trace-owner';
 import { createExperimentDeviceTargets } from '../../../../packages/core/evaluation/application/experiment-device-targets';
 import { createExperimentFeedbackMock } from '../../../../packages/core/evaluation/adapters/experiment-feedback-mock';
@@ -507,13 +507,7 @@ async function resolveJiuwenTrace(context: WorkspaceContext, reference: { sessio
   for (const candidate of page.items) {
     if (!candidate.traceId) continue;
     const { spans } = await service.getTraceDetail(context, candidate.traceId);
-    if (spans.some(span => {
-      const a = span.attributes;
-      if (!span.endTimeUnixNano || (a['agentteam.session.id'] ?? a['gen_ai.conversation.id']) !== sessionId) return false;
-      if (!enterprise) return !span.parentSpanId && (candidate.framework === 'jiuwen' || candidate.framework === 'openjiuwen' || candidate.framework === 'jiuwenswarm');
-      return a['openjiuwen.execution.subject.kind'] === 'main_agent' && a['openjiuwen.request.id'] === requestId &&
-        (a['openjiuwen.trace.root'] ? a['openjiuwen.trace.complete'] === true : !span.parentSpanId && span.name.startsWith('team.'));
-    })) matches.add(candidate.traceId);
+    if (spans.some(span => matchesJiuwenExecution(span, reference, enterprise, candidate.framework))) matches.add(candidate.traceId);
   }
   if (matches.size === 1) return [...matches][0];
 }

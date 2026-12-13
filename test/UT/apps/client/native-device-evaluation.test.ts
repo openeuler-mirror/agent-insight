@@ -68,6 +68,14 @@ test('JiuwenSwarm returns the native session reference and its final answer', as
       send({ type: 'event', event: 'chat.final', payload: { session_id: 'ordinary-test-session', content: 'native Jiuwen answer' } });
     } else assert.fail(message.method);
   }));
+  const enterpriseId = 'jiuwen-ee-' + 'a'.repeat(32);
+  const dir = await mkdtemp(join(tmpdir(), 'jiuwen-identity-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'enterprise-control.cjs'),
+    `exports.enterpriseWs = { resolve: async () => ({ url: 'ws://127.0.0.1:${address.port}/ws' }) };`);
+  const native = await createNativeJiuwenEvaluationRuntime(join(dir, 'harbor-runner.cjs')).execute({
+    ...input, model: 'jiuwen-test-model', runtime: { platform: 'openjiuwen', agent: enterpriseId } });
+  assert.ok(native.nativeTrace.requestId?.startsWith(enterpriseId + '_'));
   const result = await createNativeJiuwenEvaluationRuntime().execute({ ...input, model: 'jiuwen-test-model',
     runtime: { platform: 'openjiuwen', agent: 'jiuwenswarm' } });
   await assert.rejects(createNativeJiuwenEvaluationRuntime().execute({ ...input, model: 'jiuwen-test-model', prompt: 'connection failure',

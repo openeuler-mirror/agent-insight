@@ -33,12 +33,14 @@ function sessionCreateFailure(frame: Frame, enterprise: boolean) {
   return failed();
 }
 
-function runChat(destination: Destination, input: DeviceEvaluationInput, enterprise: boolean, signal: AbortSignal) {
+function runChat(destination: Destination, input: DeviceEvaluationInput, enterpriseId: string | undefined, signal: AbortSignal) {
+  const enterprise = !!enterpriseId;
   signal.throwIfAborted();
   return new Promise<NativeEvaluationTrace>((resolve, reject) => {
     const socket = new WebSocket(destination.url, { headers: destination.headers, maxPayload: 1024 * 1024, handshakeTimeout: 10_000 });
     const createId = randomUUID();
-    const requestId = randomUUID();
+    // Shared AgentServers can omit the selected directory identity from telemetry.
+    const requestId = enterpriseId ? enterpriseId + '_' + randomUUID() : randomUUID();
     let sessionId = '';
     let done = false;
     let finalText = '';
@@ -109,6 +111,7 @@ export function createNativeJiuwenEvaluationRuntime(harborScript?: string) {
       const enterprise = isEnterpriseEvaluationAgent(agent);
       try {
         let destination: Destination;
+        let enterpriseId: string | undefined;
         if (enterprise) {
           const id = agent === 'jiuwenswarm-enterprise' ? process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT : agent;
           if (!id || !harborScript) throw failed();
@@ -116,12 +119,13 @@ export function createNativeJiuwenEvaluationRuntime(harborScript?: string) {
             enterpriseWs: { resolve(id: string): Promise<Destination> };
           };
           destination = await enterpriseWs.resolve(id);
+          enterpriseId = id;
         } else {
           const url = personalJiuwenEndpoint();
           if (!url) throw failed();
           destination = { url };
         }
-        return { nativeTrace: await runChat(destination, input, enterprise, active) };
+        return { nativeTrace: await runChat(destination, input, enterpriseId, active) };
       } catch (error) {
         signal?.throwIfAborted();
         if (deadline.aborted) throw new ApplicationError({ code: 'DEVICE_JIUWEN_TIMEOUT', category: 'unavailable',
