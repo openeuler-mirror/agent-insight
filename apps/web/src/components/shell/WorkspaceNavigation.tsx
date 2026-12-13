@@ -89,7 +89,10 @@ export function WorkspaceNavigation({ projectId, isCollapsed, expandRail }: { pr
         new Set(['observe', 'evaluation', 'continuous-optimization', 'config']),
     );
 
+    const passwordPage = pathname === '/config/password';
     useEffect(() => {
+        // First-login credentials are scoped to the password API until setup completes.
+        if (passwordPage && new URLSearchParams(window.location.search).has('returnTo')) return;
         const request = new AbortController();
         const { signal } = request;
         void identityApi.identity(projectId, signal).then(
@@ -105,7 +108,7 @@ export function WorkspaceNavigation({ projectId, isCollapsed, expandRail }: { pr
             () => {},
         );
         return () => request.abort();
-    }, [projectId]);
+    }, [projectId, passwordPage]);
 
     async function logout() {
         setLoggingOut(true);
