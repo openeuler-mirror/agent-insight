@@ -1,3 +1,4 @@
+import { modelConnectionError } from './model-connection-error';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
@@ -32,14 +33,37 @@ const timedOut = () => new ApplicationError({
 });
 
 function runOpenCode(options: OpenCodeOptions, args: string[], prompt: string, env: NodeJS.ProcessEnv,
-  timeoutMs: number, signal?: AbortSignal): Promise<void> {
+  timeoutMs: number, signal?: AbortSignal): Promise<ApplicationError | undefined> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const ownProcessGroup = process.platform !== 'win32';
     const child = spawn(options.binary, args, {
-      cwd: options.cwd, env, detached: ownProcessGroup, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true,
+      cwd: options.cwd, env, detached: ownProcessGroup, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
     });
     let failure: unknown;
+    let modelError: ApplicationError | undefined;
+    // CLI events may include large tool output. Only inspect bounded error frames.
+    let line = '';
+    let oversized = false;
+    const readEvent = () => {
+      if (!oversized && line.includes('"error"')) {
+        try {
+          const event = JSON.parse(line);
+          if (event?.type === 'error') modelError = modelConnectionError(event.error) ?? modelError;
+        } catch { /* non-JSON CLI output */ }
+      }
+      line = '';
+      oversized = false;
+    };
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      const parts = chunk.split('\n');
+      for (const [index, part] of parts.entries()) {
+        if (index) readEvent();
+        if (line.length + part.length > 65536) oversized = true;
+        if (!oversized) line += part;
+      }
+    });
+    child.stdout.on('error', () => terminate(processError()));
     const terminate = (error: unknown) => {
       failure ??= error;
       if (!child.pid) return;
@@ -56,8 +80,9 @@ function runOpenCode(options: OpenCodeOptions, args: string[], prompt: string, e
     child.on('close', code => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
-      if (failure || code !== 0) reject(failure ?? processError());
-      else resolve();
+      readEvent();
+      if (failure || code !== 0) reject(failure ?? modelError ?? processError());
+      else resolve(modelError);
     });
     if (signal?.aborted) abort();
     else child.stdin.end(prompt);
@@ -84,10 +109,12 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
         const isolated = input.skillExecution && agent
           ? await prepareOpenCodeSkillWorkspace(options.binary, spool, agent, input.skillExecution, env, signal) : undefined;
         const deadline = performance.now() + input.timeoutMs;
+        let reportedFailure: ApplicationError | undefined;
         for (const prompt of input.conversation?.turns.map(turn => turn.input) ?? [input.prompt]) {
           const remaining = Math.ceil(deadline - performance.now());
           if (remaining <= 0) throw timedOut();
-          await runOpenCode(isolated ? { ...options, cwd: isolated.cwd } : options, args, prompt, isolated?.env ?? env, remaining, signal);
+          const error = await runOpenCode(isolated ? { ...options, cwd: isolated.cwd } : options, args, prompt, isolated?.env ?? env, remaining, signal);
+          reportedFailure ??= error;
         }
         signal?.throwIfAborted();
         const files = openCodeSpoolFiles(spool);
@@ -104,7 +131,7 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
         signal?.throwIfAborted();
         const session = runs.filter(item => item.sessionId === sessionId).sort((a, b) => a.startedAt - b.startedAt);
         const run = session.at(-1);
-        if (!run || session.some(item => item.status !== 'success' || !item.endedAt)) throw missingTrace();
+        if (!run || session.some(item => item.status !== 'success' || !item.endedAt)) throw reportedFailure ?? missingTrace();
         if (input.conversation && (session.length !== input.conversation.turns.length || session.some((turn, i) =>
           turn.interactions.find(message => !message.subagent_session_id && message.role === 'user')?.content !== input.conversation!.turns[i].input ||
           !turn.interactions.some(message => !message.subagent_session_id && message.role === 'assistant' && message.content?.trim() &&

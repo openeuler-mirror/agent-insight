@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { once } from 'node:events';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -58,6 +59,9 @@ test('JiuwenSwarm returns the native session reference and its final answer', as
       send({ type: 'res', id: message.id, ok: true, payload: { session_id: 'ordinary-test-session' } });
     } else if (message.method === 'chat.send') {
       assert.equal(message.params.model_name, 'jiuwen-test-model');
+      if (message.params.content === 'connection failure') {
+        return send({ type: 'event', event: 'chat.error', payload: { session_id: 'ordinary-test-session', error: { message: 'APIConnectionError private-data' } } });
+      }
       assert.equal(message.params.content, input.prompt);
       send({ type: 'event', event: 'chat.final', payload: { session_id: 'other-session', content: 'ignored' } });
       send({ type: 'event', event: 'chat.final', payload: { session_id: 'ordinary-test-session', event_type: 'runtime.accepted' } });
@@ -66,6 +70,9 @@ test('JiuwenSwarm returns the native session reference and its final answer', as
   }));
   const result = await createNativeJiuwenEvaluationRuntime().execute({ ...input, model: 'jiuwen-test-model',
     runtime: { platform: 'openjiuwen', agent: 'jiuwenswarm' } });
+  await assert.rejects(createNativeJiuwenEvaluationRuntime().execute({ ...input, model: 'jiuwen-test-model', prompt: 'connection failure',
+    runtime: { platform: 'openjiuwen', agent: 'jiuwenswarm' } }), error =>
+    error instanceof ApplicationError && error.definition.code === 'DEVICE_MODEL_CONNECTION_FAILED' && !error.message.includes('private-data'));
   assert.deepEqual(result, { nativeTrace: { sessionId: 'ordinary-test-session', text: 'native Jiuwen answer' } });
 });
 

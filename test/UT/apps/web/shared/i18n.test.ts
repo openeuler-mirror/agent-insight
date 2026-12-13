@@ -1,9 +1,15 @@
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createTranslator, localeTag, parseLocale, resolveLocale } from '../../../../../apps/web/src/i18n/messages';
 
 test('retains the old common dictionary and uses the selected language', () => {
+  for (const locale of ['zh', 'en']) {
+    const source = readFileSync('apps/web/src/i18n/' + locale + '.json', 'utf8');
+    const keys = [...source.matchAll(/^\s*"([^"]+)"\s*:/gm)].map(match => match[1]);
+    assert.deepEqual(keys, [...new Set(keys)], locale + ' must not overwrite existing translations');
+  }
   assert.equal(createTranslator('zh')('common.save'), '保存');
   assert.equal(createTranslator('en')('common.save'), 'Save');
   assert.equal(localeTag('en'), 'en');

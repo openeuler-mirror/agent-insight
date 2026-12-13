@@ -5,7 +5,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { DeviceCommandDeliveryService, DeviceCommandService } from '../../foundation/device-commands/device-command-service';
 import type { Ack } from '../../foundation/device-protocol';
-import { conversationDeviceEvaluationVersion, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, jiuwenNoExecutionNodeCode, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
+import { deviceExecutionFailures, conversationDeviceEvaluationVersion, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, jiuwenNoExecutionNodeCode, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace } from '../../foundation/device-protocol/evaluation-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService } from '../../observation/interfaces/trace-service';
@@ -179,6 +179,14 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
           const cause = { deviceCode: delivery.error.code, deviceErrorId: delivery.error.error_id };
           if (delivery.error.code === jiuwenNoExecutionNodeCode && native?.platform === 'openjiuwen' && isEnterpriseEvaluationAgent(native.agent)) {
             throw experimentError(jiuwenNoExecutionNodeCode, 'unavailable', '九问企业版暂无可用执行节点。', false, cause);
+          }
+          const code = delivery.error.code;
+          const platform = native?.platform ?? 'opencode';
+          if (Object.hasOwn(deviceExecutionFailures, code) &&
+              ((platform === 'opencode' && code.startsWith('DEVICE_OPENCODE_')) ||
+               (platform === 'openjiuwen' && code.startsWith('DEVICE_JIUWEN_')) ||
+               (['opencode', 'openjiuwen'].includes(platform) && code.startsWith('DEVICE_MODEL_')))) {
+            throw experimentError(code, 'upstream-failure', deviceExecutionFailures[code as keyof typeof deviceExecutionFailures], false, cause);
           }
           throw experimentError('EXPERIMENT_DEVICE_EXECUTION_FAILED', 'upstream-failure', '设备未能完成 Agent 执行。', false,
             cause);

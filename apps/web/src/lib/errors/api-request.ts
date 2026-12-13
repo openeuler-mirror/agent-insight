@@ -155,6 +155,15 @@ const serviceErrorLabels: Record<string, string> = {
   AGENT_EVALUATION_VERSION_INVALID: 'evaluation.agentVersions.invalid',
   AGENT_EVALUATION_VERSION_KEY_CONFLICT: 'evaluation.agentVersions.operationConflict',
   EXPERIMENT_AGENT_VERSION_UNAVAILABLE: 'evaluation.agentVersions.unavailable',
+  DEVICE_MODEL_TLS_FAILED: 'evaluation.ordinaryCaseProgress.failure.modelTls',
+  DEVICE_MODEL_CONNECTION_FAILED: 'evaluation.ordinaryCaseProgress.failure.modelConnection',
+  DEVICE_JIUWEN_FAILED: 'evaluation.ordinaryCaseProgress.failure.jiuwenFailed',
+  DEVICE_OPENCODE_AGENT_UNAVAILABLE: 'evaluation.ordinaryCaseProgress.failure.opencodeAgent',
+  DEVICE_OPENCODE_FAILED: 'evaluation.ordinaryCaseProgress.failure.opencodeFailed',
+  DEVICE_OPENCODE_TRACE_UNAVAILABLE: 'evaluation.ordinaryCaseProgress.failure.opencodeTrace',
+  DEVICE_OPENCODE_TRACE_TOO_LARGE: 'evaluation.ordinaryCaseProgress.failure.opencodeSize',
+  DEVICE_OPENCODE_TIMEOUT: 'evaluation.ordinaryCaseProgress.failure.opencodeTimeout',
+  DEVICE_JIUWEN_TIMEOUT: 'evaluation.ordinaryCaseProgress.failure.jiuwenTimeout',
   DEVICE_JIUWEN_NO_NODE: 'evaluation.ordinaryCaseProgress.failure.jiuwenNoNode',
 };
 

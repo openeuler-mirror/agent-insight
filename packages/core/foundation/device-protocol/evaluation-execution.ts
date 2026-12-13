@@ -6,6 +6,18 @@ export const nativeDeviceEvaluationVersion = '2';
 export const skillDeviceEvaluationVersion = '3';
 export const conversationDeviceEvaluationVersion = '4';
 export const jiuwenNoExecutionNodeCode = 'DEVICE_JIUWEN_NO_NODE';
+export const deviceExecutionFailures = {
+  DEVICE_MODEL_TLS_FAILED: '模型服务证书验证失败，请检查设备信任的证书和模型地址。',
+  DEVICE_MODEL_CONNECTION_FAILED: '设备无法连接模型服务，请检查模型地址及设备网络。',
+  DEVICE_JIUWEN_FAILED: 'JiuwenSwarm 未能完成作答，请检查客户端的模型和网关状态。',
+  DEVICE_OPENCODE_AGENT_UNAVAILABLE: '无法读取所选 OpenCode Agent，请检查设备上的 Agent 配置及 OpenCode 服务状态。',
+  DEVICE_OPENCODE_FAILED: 'OpenCode 未能完成会话，请检查设备上的运行配置及工具权限。',
+  DEVICE_OPENCODE_TRACE_UNAVAILABLE: '未采集到完整的 OpenCode Trace，请检查设备上的采集器及会话状态。',
+  DEVICE_OPENCODE_TRACE_TOO_LARGE: '设备采集的 OpenCode Trace 超出大小限制。',
+  DEVICE_OPENCODE_TIMEOUT: '设备上的 OpenCode 执行超时。',
+  DEVICE_JIUWEN_TIMEOUT: '设备上的 JiuwenSwarm 执行超时。',
+} as const;
+
 export interface ExecutionConversation {
   readonly version: 1;
   readonly turns: readonly { readonly id: string; readonly input: string }[];

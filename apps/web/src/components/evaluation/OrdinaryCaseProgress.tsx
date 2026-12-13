@@ -80,7 +80,7 @@ export function OrdinaryCaseProgress({ row, results, evaluators, descriptors, ex
         {refreshError && <p role="alert" className="text-xs text-warning">{refreshError}</p>}
         {row.retry?.error ? <p role="alert" className="text-xs text-error">{errorMessage(new ApiRequestError(500, row.retry.error))}</p> :
           state === 'failed' && !row.notStarted && !interrupted && <ExecutionFailureNotice failure={row.failure}
-            label={failedEvaluation ? t(copy + 'state.failed') : undefined} />}
+            label={failedEvaluation ? t(copy + 'evaluationFailed') : undefined} />}
       </div>
       <ol className="divide-y divide-border">{steps.map(step => {
         const StepIcon = icons[step.state];

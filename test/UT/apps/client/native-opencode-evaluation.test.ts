@@ -40,6 +40,12 @@ assert.ok(args.includes('--standalone') && !args.includes('--auto'));
 assert.match(requestedSession, /^ses_[0-9a-f]{26}$/);
 assert.ok(path.isAbsolute(spool));
 fs.writeFileSync(${JSON.stringify(execution)}, JSON.stringify({ sid:requestedSession, spool, prompt }));
+if (prompt === 'recovered') console.log(JSON.stringify({type:'error',error:{type:'provider.transport'}}));
+if (prompt === 'tls') {
+  console.log('a'.repeat(70000));
+  process.stdout.write(JSON.stringify({type:'error',error:{type:'provider.transport',message:'UNKNOWN_CERTIFICATE_VERIFICATION_ERROR private-data'}}));
+  process.exitCode = 1;
+}
 if (prompt === 'no evidence') process.exit(0);
 if (prompt === 'timeout') setInterval(() => {}, 60_000);
 const sid = prompt === 'foreign evidence' ? 'ses_wrong_case' : requestedSession;
@@ -99,6 +105,9 @@ test('runs OpenCode in the configured device environment and uses the completed 
 
 test('rejects a successful CLI exit unless it captured the requested session', async t => {
   const { runtime } = await fixture(t);
+  assert.equal((await runtime.execute({ ...input, prompt: 'recovered' })).text, 'Local answer');
+  await assert.rejects(runtime.execute({ ...input, prompt: 'tls' }), error =>
+    error instanceof ApplicationError && error.definition.code === 'DEVICE_MODEL_TLS_FAILED' && !error.message.includes('private-data'));
   for (const prompt of ['no evidence', 'foreign evidence']) {
     await assert.rejects(runtime.execute({ ...input, prompt }), error =>
       error instanceof ApplicationError && error.definition.code === 'DEVICE_OPENCODE_TRACE_UNAVAILABLE');

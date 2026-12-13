@@ -1,3 +1,4 @@
+import { modelConnectionError } from './model-connection-error';
 import { isEnterpriseEvaluationAgent, jiuwenNoExecutionNodeCode } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -18,7 +19,7 @@ export function personalJiuwenEndpoint() {
 type Destination = { url: string | URL; headers?: Record<string, string> };
 type Frame = { id?: string; type?: string; ok?: boolean; event?: string; payload?: Record<string, unknown>; code?: unknown; error?: unknown };
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
-const failed = () => new ApplicationError({ code: 'DEVICE_JIUWEN_FAILED', category: 'upstream-failure',
+const failed = (error?: unknown) => modelConnectionError(error) ?? new ApplicationError({ code: 'DEVICE_JIUWEN_FAILED', category: 'upstream-failure',
   safeMessage: 'JiuwenSwarm 未能完成作答。请检查客户端的模型和网关状态。', retryable: false });
 
 function sessionCreateFailure(frame: Frame, enterprise: boolean) {
@@ -84,11 +85,11 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
           finish(failed());
         } else if (sessionId && data.type === 'event' && payload?.session_id === sessionId &&
             (!enterprise || !payload.request_id || payload.request_id === requestId)) {
-          if (data.event === 'chat.error' || data.event === 'execution.error') { finish(failed()); return; }
+          if (data.event === 'chat.error' || data.event === 'execution.error') { finish(failed(payload.error ?? payload)); return; }
           const content = payload.content ?? payload.text;
           if (data.event === 'chat.delta' && typeof content === 'string') finalText = (finalText + content).slice(0, 16_000);
           if (data.event === 'chat.final' && payload.event_type !== 'runtime.accepted') {
-            if (payload.error != null) { finish(failed()); return; }
+            if (payload.error != null) { finish(failed(payload.error)); return; }
             const text = typeof content === 'string' && content.trim() ? content.slice(0, 16_000) : finalText;
             const id = validId(payload.request_id) ? payload.request_id : requestId;
             finish(undefined, { sessionId, ...(enterprise && { requestId: id }), text });

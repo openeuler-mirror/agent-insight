@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/execution/native-opencode-evaluation';
-import { conversationDeviceEvaluationVersion, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceExecutionFailures, conversationDeviceEvaluationVersion, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
@@ -131,7 +131,13 @@ async function openWorker(config: { url: string; token: string; projectId: strin
       if (input.runtime?.platform === 'openjiuwen') return jiuwen.execute(input, signal);
       if (input.runtime?.platform === 'xiaoo' && xiaoO) return xiaoO.execute(input, signal);
       if (input.runtime?.platform === 'opencode' && runtime) {
-        await resolveOpenCodeAgent(binary, input.runtime.agent, signal ?? new AbortController().signal);
+        try {
+          await resolveOpenCodeAgent(binary, input.runtime.agent, signal ?? new AbortController().signal);
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== 'DEVICE_OPENCODE_AGENT_UNAVAILABLE') throw error;
+          throw new ApplicationError({ code: error.message, category: 'unavailable',
+            safeMessage: deviceExecutionFailures.DEVICE_OPENCODE_AGENT_UNAVAILABLE, retryable: false });
+        }
         return runtime.execute(input, signal);
       }
       throw new Error('DEVICE_EVALUATION_RUNTIME_UNAVAILABLE');

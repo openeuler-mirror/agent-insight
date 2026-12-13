@@ -175,6 +175,11 @@ test('preserves the Jiuwen capacity failure for an enterprise ordinary experimen
   await assert.rejects(enterprise.execute(), (error: ApplicationError) =>
     error.definition.code === jiuwenNoExecutionNodeCode && error.message === '九问企业版暂无可用执行节点。');
   const personal = fixture({ platform: 'openjiuwen', agent: 'jiuwenswarm' });
+  personal.fail('DEVICE_MODEL_CONNECTION_FAILED');
+  await assert.rejects(personal.execute(), (error: ApplicationError) =>
+    error.definition.code === 'DEVICE_MODEL_CONNECTION_FAILED' && error.message.includes('模型地址'));
+  personal.fail('DEVICE_OPENCODE_FAILED');
+  await assert.rejects(personal.execute(), (error: ApplicationError) => error.definition.code === 'EXPERIMENT_DEVICE_EXECUTION_FAILED');
   personal.fail(jiuwenNoExecutionNodeCode);
   await assert.rejects(personal.execute(), (error: ApplicationError) =>
     error.definition.code === 'EXPERIMENT_DEVICE_EXECUTION_FAILED');
@@ -182,6 +187,9 @@ test('preserves the Jiuwen capacity failure for an enterprise ordinary experimen
 
 test('dispatches the chosen OpenCode Agent and rejects replay when the pinned target is unavailable', async () => {
   const selected = { platform: 'opencode' as const, agent: 'build' };
+  const unavailable = fixture(selected);
+  unavailable.fail('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
+  await assert.rejects(unavailable.execute(), (error: ApplicationError) => error.definition.code === 'DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   const ready = fixture(selected);
   await ready.complete({ resourceSpans: [scope(root)] });
   assert.equal((await ready.execute()).traceId, traceId);
