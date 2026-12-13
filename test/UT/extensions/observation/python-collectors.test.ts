@@ -101,7 +101,9 @@ for (const { framework, directory, pattern, modulePath, protobuf, trace } of sui
       assert.equal(main.llmCalls, 2);
       assert.equal(main.input, '0');
       assert.equal(main.output, '65000');
-      assert.deepEqual(detail.spans.filter(s => s.parentSpanId === detail.rootSpanId).map(s => s.name).sort(), ['turn 1', 'turn 2']);
+      const prompts = detail.spans.filter(s => s.parentSpanId === detail.rootSpanId);
+      assert.deepEqual(prompts.map(s => s.attributes.input).sort(), ['0', '63000']);
+      assert.ok(prompts.every(s => s.name === 'native' && s.attributes.role === 'user' && s.attributes['openjiuwen.trace.root'] === true));
       return;
     }
     const followup = ['qwenpaw', 'hermes'].includes(trace.framework);

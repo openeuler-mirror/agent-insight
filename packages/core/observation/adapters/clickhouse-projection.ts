@@ -186,7 +186,7 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
           }
           let sessionTurns: ObservationSpan[] | undefined;
           if (summary && (input.after || Number(summary.count) > input.limit) &&
-              [...seen.values()].some(span => span.attributes['agent_insight.session_root'] || span.attributes['agent_insight.session_turn'])) {
+              seen.get(summary.root)?.attributes['agent_insight.session_root'] === true) {
             const metadata = await client.execute(`SELECT toString(span_id) AS id,
               JSONExtractString(span,'startTimeUnixNano') AS start,JSONExtractString(span,'endTimeUnixNano') AS end
               FROM (SELECT span_id,${latestSpanSql} AS span ${visible} GROUP BY span_id)

@@ -31,6 +31,28 @@ test('keeps an explicitly reported Jiuwen enterprise identity on the main execut
   assert.equal(spans[1].attributes['gen_ai.agent.id'], undefined);
   const [execution] = executionProjection.summarize({ traceId: root.traceId, rootSpanId: root.spanId, spans });
   assert.equal(execution.agentName, enterpriseId);
+  const request = enterpriseId + '_aaaabbbb-cccc-4ddd-8eee-ffffffffffff';
+  const main = { ...root, attributes: [...root.attributes.filter(a => a.key !== 'openjiuwen.trajectory.record.kind'),
+    attr('openjiuwen.trajectory.record.kind', 'turn'), attr('openjiuwen.request.id', request),
+    attr('openjiuwen.execution.subject.display_name', 'Main Agent'),
+    attr('gen_ai.conversation.id', 'session-one'), { key: 'agent_insight.session_turn', value: { boolValue: true } },
+    { key: 'openjiuwen.trace.root', value: { boolValue: true } }] };
+  const reported = parseOtlp({ resourceSpans: [{ resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
+    scopeSpans: [{ spans: [main, child] }] }] });
+  const session = reported.find(s => !s.parentSpanId)!;
+  assert.equal(session.name, 'Main Agent');
+  assert.equal(session.attributes['agent.name'], enterpriseId);
+  assert.equal(session.attributes['openjiuwen.request.id'], undefined);
+  assert.equal(session.attributes['openjiuwen.trace.root'], undefined);
+  assert.equal(reported[0].attributes['openjiuwen.trace.root'], true);
+  assert.equal(reported[0].attributes.role, 'user');
+  assert.equal(reported[0].name, root.name);
+  assert.equal(reported[1].parentSpanId, main.spanId);
+  const iteration = normalizeJiuwenTrajectorySpan({ ...reported[0], parentSpanId: main.spanId, spanId: '3'.repeat(16),
+    attributes: { 'service.name': 'jiuwenswarm', 'openjiuwen.execution.subject.kind': 'main_agent',
+      'openjiuwen.trajectory.record.kind': 'agent', 'gen_ai.operation.name': 'invoke_agent', 'deepagent.task.iteration': 1 } });
+  assert.equal(iteration.attributes.kind, 'chain');
+  assert.equal(iteration.attributes['gen_ai.operation.name'], undefined);
   const [personal] = parseOtlp({ resourceSpans: [{ resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
     scopeSpans: [{ spans: [root] }] }] });
   assert.equal(personal.attributes['agent.name'], undefined);

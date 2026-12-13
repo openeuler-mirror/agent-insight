@@ -137,6 +137,6 @@ test('the packaged Pi Agent extension preserves native settings and exports stab
   assert.ok(read);
   const turns = detail.spans.filter(s => s.parentSpanId === detail.rootSpanId);
   assert.equal(turns.length, 2);
-  assert.equal(read.parentSpanId, turns.find(s => s.name === 'turn 1')?.spanId);
+  assert.equal(read.parentSpanId, turns.find(s => s.attributes.role === 'user' && s.attributes.input === 'fixture input')?.spanId);
   assert.equal(execution.llmCalls, 2);
 });

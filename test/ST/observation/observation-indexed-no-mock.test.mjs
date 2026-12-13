@@ -870,14 +870,18 @@ test('real observation search, shared tags and measured fleet data work on Postg
       (turnPage ? '&spanCursor=' + encodeURIComponent(turnPage.nextSpanCursor) : ''));
     assert.equal(turnPage.latencyMs, 5000);
     for (const item of turnPage.spans) {
-      if (item.attributes['agent_insight.session_turn']) pageTurns.add(item.name);
+      if (item.attributes['agent_insight.session_turn']) {
+        assert.equal(item.name, 'invoke_agent');
+        assert.equal(item.attributes.role, 'user');
+        pageTurns.add(item.attributes.input);
+      }
       if (item.spanId === aggregated.rootSpanId) {
         assert.equal(item.attributes.input, 'prompt 0');
         assert.equal(item.attributes.output, 'answer 1');
       }
     }
   } while (turnPage.nextSpanCursor);
-  assert.deepEqual([...pageTurns].sort(), ['turn 1', 'turn 2']);
+  assert.deepEqual([...pageTurns].sort(), ['prompt 0', 'prompt 1']);
   const sessionRows = (await turnRows('<=', 5000)).items;
   assert.equal(sessionRows.length, 1);
   assert.deepEqual([sessionRows[0].input, sessionRows[0].output, sessionRows[0].latencyMs, sessionRows[0].tokens],

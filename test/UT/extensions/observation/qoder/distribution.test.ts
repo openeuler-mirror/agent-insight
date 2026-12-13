@@ -196,7 +196,7 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   assert(spans.every(row => row.traceId === root.traceId));
   const turns = spans.filter(s => s.parentSpanId === root.spanId);
   assert.equal(turns.length, 2);
-  assert.equal(tool.parentSpanId, turns.find(s => s.name === 'turn 1')?.spanId);
+  assert.equal(tool.parentSpanId, turns.find(s => s.attributes.role === 'user' && s.attributes.input === 'Inspect the fixture')?.spanId);
   assert.equal(existsSync(join(home, '.qoder-cn/settings.json')), false);
 });
 

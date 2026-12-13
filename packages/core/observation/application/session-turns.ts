@@ -22,14 +22,13 @@ export function attachSessionTurns(spans: ObservationSpan[]) {
     const attributes: Record<string, ObservationValue> = { ...fields, kind: 'chain' };
     delete attributes['gen_ai.operation.name'];
     delete attributes.executionId;
-    if (fields['openjiuwen.trace.root']) attributes['openjiuwen.trace.root'] = false;
     for (const key of ['openinference.span.kind', 'gen_ai.span.kind', 'agent.insight.kind']) {
       if (attributes[key]) attributes[key] = 'chain';
     }
     if (!roots.has(span.traceId)) {
       const identity = Object.fromEntries(Object.entries(fields).filter(([key]) =>
         ['agent_insight.framework', 'agent_insight.source', 'service.name', 'gen_ai.conversation.id',
-          'agent.name', 'agent.id', 'gen_ai.agent.name', 'gen_ai.agent.id', 'openjiuwen.trace.root',
+          'agent.name', 'agent.id', 'gen_ai.agent.name', 'gen_ai.agent.id', 'agent.framework',
           'traceUser', 'user', 'enduser.id', 'agent.insight.framework'].includes(key) ||
         key.startsWith('openjiuwen.execution.subject.')));
       roots.set(span.traceId, { ...span, spanId: rootId, attributes: {
@@ -51,14 +50,12 @@ export function attachSessionTurns(spans: ObservationSpan[]) {
 // ClickHouse except for the first input and last output from the indexed summary.
 export function projectSession(spans: ObservationSpan[], boundaries?: readonly ObservationSpan[]) {
   const root = spans.find(span => !span.parentSpanId && span.attributes[sessionRoot] === true);
-  const turns = (boundaries ?? spans).filter(span => span.attributes[marker] === true &&
-    (root ? span.parentSpanId === root.spanId : !!boundaries)).sort(byStart);
-  if (!turns.length || (!root && !boundaries)) return spans;
+  const turns = root ? (boundaries ?? spans).filter(span => span.attributes[marker] === true &&
+    span.parentSpanId === root.spanId).sort(byStart) : [];
+  if (!turns.length && !spans.some(span => span.attributes[marker] === true)) return spans;
   const first = turns[0], last = turns[turns.length - 1];
   let active = 0n, end = 0n;
-  const ordinal = new Map<string, number>();
   for (const turn of turns) {
-    ordinal.set(turn.spanId, ordinal.size + 1);
     const start = BigInt(turn.startTimeUnixNano);
     const finish = BigInt(turn.endTimeUnixNano ?? turn.startTimeUnixNano);
     const from = start > end ? start : end;
@@ -66,7 +63,7 @@ export function projectSession(spans: ObservationSpan[], boundaries?: readonly O
     if (finish > end) end = finish;
   }
   return spans.map(span => {
-    if (span === root) {
+    if (span === root && first) {
       const input = first.attributes.input, output = last.attributes.output;
       const attributes: Record<string, ObservationValue> = { ...span.attributes,
         'agent_insight.active_duration_ms': String(Number(active) / 1e6), 'agent_insight.turn_count': turns.length,
@@ -79,10 +76,14 @@ export function projectSession(spans: ObservationSpan[], boundaries?: readonly O
       delete attributes.output;
       if (input != null) attributes.input = input;
       if (output != null) attributes.output = output;
-      return { ...span, attributes, startTimeUnixNano: first.startTimeUnixNano, endTimeUnixNano: String(end) };
+      const display = attributes['openjiuwen.execution.subject.display_name'];
+      const name = typeof display === 'string' && display.trim() ? display : span.name;
+      return { ...span, name, attributes, startTimeUnixNano: first.startTimeUnixNano, endTimeUnixNano: String(end) };
     }
-    const index = ordinal.get(span.spanId);
-    if (!index || span.name === 'execution.started') return span;
-    return { ...span, name: 'turn ' + index };
+    // Project the native request on its own, including on pages without the session root.
+    if (span.attributes[marker] === true && span.attributes.input != null && !span.attributes.role) {
+      return { ...span, attributes: { ...span.attributes, role: 'user' } };
+    }
+    return span;
   });
 }

@@ -107,12 +107,16 @@ export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields 
   const role = fields[subjectKind];
   if (!isJiuwenSpan(span) || (span.parentSpanId && fields['openjiuwen.trace.root'] !== true) ||
       (role !== 'main_agent' && role !== 'team_leader')) return span;
-  const enterpriseId = [text(fields, runtimeAgent), text(resource, runtimeAgent)]
+  // A directory ID is an observation label only. Delivery still verifies the full request and session.
+  const dispatched = role === 'main_agent' && fields[recordKind] === 'turn'
+    ? /^(jiuwen-ee-[0-9a-f]{32})_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      .exec(text(fields, 'openjiuwen.request.id') ?? '')?.[1] : undefined;
+  const enterpriseId = [text(fields, runtimeAgent), text(resource, runtimeAgent), dispatched]
     .find(id => id && /^jiuwen-ee-[0-9a-f]{32}$/.test(id));
-  const name = enterpriseId && (text(resource, agentName) ?? text(fields, agentName));
+  const name = text(fields, agentName) ?? text(fields, 'agentteam.agent.name') ?? text(resource, agentName);
   const input = fields.input == null ? userInput(text(fields, 'openjiuwen.span.input')) : undefined;
   const output = fields.output == null ? text(fields, 'openjiuwen.span.output') : undefined;
-  if (!enterpriseId && input === undefined && output === undefined) return span;
+  if (!enterpriseId && !name && input === undefined && output === undefined) return span;
   return { ...span, attributes: { ...fields,
     ...(enterpriseId && { [runtimeAgent]: enterpriseId, agentName: enterpriseId, 'agent.name': enterpriseId }),
     ...(name && { [agentName]: name }), ...(input !== undefined && { input }), ...(output !== undefined && { output }) } };
@@ -130,7 +134,9 @@ export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): Observ
   const fields = span.attributes;
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;
-  const processStep = kind === 'agent' && span.parentSpanId && isJiuwenProcessMain(fields) && processAgentStepName.test(span.name);
+  const processStep = kind === 'agent' && span.parentSpanId && (
+    (isJiuwenProcessMain(fields) && processAgentStepName.test(span.name)) ||
+    (fields['deepagent.task.iteration'] != null && isJiuwenInternalAgentSpan(span)));
   if (kind === 'step' || kind === 'reasoning' || kind === 'event' || (kind === 'turn' && span.parentSpanId) || processStep) {
     if (fields.kind === 'chain' && fields[operation] == null) return span;
     const attributes: Record<string, ObservationValue> = { ...fields, kind: 'chain' };

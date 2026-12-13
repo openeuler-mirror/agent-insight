@@ -214,8 +214,8 @@ export async function createOpenClawSessionTrace(stateDirectory: string, session
       let end = 0;
       function finishTurn() {
         if (!prompt) return;
-        span(session, 'turn:' + prompt.id, 'turn', prompt.time, end, {
-          kind: 'chain', 'agent_insight.session_turn': true,
+        span(session, 'turn:' + prompt.id, 'user', prompt.time, end, {
+          role: 'user', 'agent_insight.session_turn': true,
           input: includeContent ? content(prompt.body) : undefined,
           output: includeContent ? answer : undefined,
         }, rootSpan);
