@@ -14,6 +14,10 @@
 | 设备消息与传输 | foundation/device-protocol 定义消息、确认、处理结果；foundation/device-commands 定义平台发给指定设备的命令服务 | 客户端 communication 负责连接、重连和本地持久收发，handlers 分派，capabilities 串联流程。评测作业与发给设备的单条命令分别跟踪。 |
 | 公共能力 | foundation/common 管调用上下文、产物引用、分页、错误和日志；foundation/storage 管存储契约与驱动；foundation/agent-runtime 管平台内置 Agent | foundation 只依赖自身或下层基础设施。通用存储不得出现实验、Trace 等业务流程，core 通过对应存储契约读写。 |
 
+公开实验计划的评估器快照由 `evaluation/interfaces/experiment-service.ts` 定义。Web 引用此契约时不应加载内部裁判或校验库。观测的分析查询使用 `foundation/storage` 导出的 `AnalyticalQueryClient` 契约，驱动由存储运行时装配。Coding Agent 示例的会话、设备执行与对比逻辑归 `coding-demo`。
+
+普通实验选择已有 Trace 时，表格分别标注链路标识与会话或任务标识。选择时核验详情中的有效输出。执行进度按阶段显示失败，设备返回已知错误码时显示对应处理提示，未知错误保留通用说明。仅规则检查通过时，Skill 工作台会提示未进行模型评估。
+
 ## 平台内置 Agent 运行时
 
 评测、诊断和优化通过 [AgentRuntime](../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime.ts) 调用平台执行能力。`run` 用于普通任务和工具会话，`runWorkspace` 用于读写指定文件，`capabilities()` 声明工作区、工具协议和超时上限。涉及用户问答或审批的独立远程会话使用 `InteractiveAgentService`。

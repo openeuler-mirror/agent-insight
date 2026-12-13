@@ -85,7 +85,7 @@ flowchart TB
 | `apps/web/` | 页面、组件、HTTP 请求和界面错误展示。`app/session/` 和 `app/client-errors/` 提供会话和错误上报的同源入口。 |
 | `apps/server/` | `rest-interfaces/` 放 OpenAPI JSON 契约；`src/controllers/` 处理页面和设备请求，设备命令下发、收件确认和结果走同一条 WebSocket，OTLP 上报经 `observation-otlp.ts` 处理；`bootstrap/` 按配置创建服务，把服务交给对应的请求处理函数，然后启动 HTTP 服务。 |
 | `apps/client/` | `src/communication/` 负责与平台可靠收发，`src/handlers/` 分派平台命令。`cli/` 提供安装、运行和本机导出等入口，`src/capabilities/` 提供设备执行及可靠性能力。 |
-| `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权五个业务模块，以及平台通用能力 foundation。五个业务模块的公开服务、扩展接口及其输入输出放在各自的 `interfaces/` 根层。内部存储和协作契约放在 `interfaces/internal/`。业务流程实现在 `application/`，共用入参校验放 `validation/`，格式转换和存储接入实现在 `adapters/`。 |
+| `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权、Coding Agent 示例六个业务模块，以及平台通用能力 foundation。六个业务模块的公开服务、扩展接口及其输入输出放在各自的 `interfaces/` 根层。内部存储和协作契约放在 `interfaces/internal/`。业务流程实现在 `application/`，共用入参校验放 `validation/`，格式转换和存储接入实现在 `adapters/`。 |
 | `packages/core/foundation/storage/` | 稳定存储接口、数据库及文件和缓存实现、表结构迁移。从本包 `index.ts` 导入。 |
 | `packages/core/foundation/` | 设备、运行时、模型、配置和存储等子模块按职责独立维护。`common/` 提供上下文、分页、产物引用、错误和日志。 |
 | `extensions/` | 一级按所属模块划分，二级按扩展类型划分。每一类在自己的 registry.json 登记实现。框架专用采集、解析和 OTLP 转换随框架扩展维护，诊断、评测、优化的内置 Skill 随各自模块交付。 |
@@ -215,6 +215,13 @@ agent-insight/
 │       │   ├── validation/
 │       │   │   └── skill-workspace-input.ts
 │       │   └── adapters/
+│       ├── coding-demo/
+│       │   ├── interfaces/
+│       │   │   ├── coding-demo-service.ts
+│       │   │   ├── types.ts
+│       │   │   └── internal/{coding-demo-device-runs,coding-demo-records}.ts
+│       │   ├── application/
+│       │   └── adapters/session-records.ts
 │       ├── project-auth/
 │       │   ├── interfaces/
 │       │   │   ├── access-service.ts
