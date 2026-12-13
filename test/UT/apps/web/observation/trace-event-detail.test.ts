@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans, traceChildAgent, traceSpanFailed, traceSpanName, traceTaskIteration, traceTimelinePercent, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
+import { indexTraceSpans, traceChildAgent, traceSpanFailed, traceSpanName, traceTaskIteration, traceTimelinePercent, traceSpanUsage, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
 import { formatDurationMs } from '../../../../../apps/web/src/lib/trace-duration';
 import { traceEventDetail, traceEventTitle, traceSpawnedChild } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
 
@@ -22,6 +22,12 @@ test('shows the original instruction in the Harbor ATIF root details', () => {
   assert.deepEqual([root, model, tool].map(traceSpanName), ['build', 'deepseek/deepseek-flash', 'read']);
   assert.deepEqual(indexTraceSpans([root, model, tool], root.spanId).items.map(item => item.kind), ['model', 'agent', 'tool']);
   assert.equal(traceUsage([root, model, tool], root).total, 17);
+  const usage = (fields: ObservationSpan['attributes']) => traceSpanUsage(span('model', fields)).total;
+  const parts = { inputTokens: 30, outputTokens: 8, 'llm.token_count.reasoning': 3, cacheReadTokens: 2, cacheWriteTokens: 1 };
+  assert.deepEqual([{ inputTokens: 10, outputTokens: 5 }, parts, { totalTokens: 11, inputTokens: 10, outputTokens: 4 },
+    { inputTokens: 2, totalTokens: 0 }, {}].map(usage), [15, 41, 11, 2, undefined]);
+  assert.equal(usage({ totalTokens: 0 }), 0);
+  assert.equal(usage({}), undefined);
   assert.equal(traceEventDetail(tool).reason, 'Benchmark request failed');
   assert.equal(traceEventTitle(span('Harbor', {})), 'Benchmark');
 });

@@ -1,3 +1,4 @@
+import { normalizeTokenUsage } from './collector-otlp-attributes';
 import { createHash } from 'node:crypto';
 import type { ObservationSpan, ObservationValue } from '../interfaces/trace-service';
 
@@ -128,10 +129,86 @@ export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
     (fields[subjectKind] === 'main_agent' || Boolean(text(fields, subjectId) && fields['deepagent.task.iteration'] != null));
 }
 
+// Tokenize quoted strings before converting Python literals. A quoted field name
+// or event in model text must never become a member of the completion envelope.
+function parseTeamMessageRepr(text: string): unknown {
+  const tokens = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|<TeamRole\.LEADER: 'leader'>|[a-zA-Z_]\w*=?|[{}\[\]]|[\s,:\d.+-]+/gy;
+  const values: Record<string, string> = { True: 'true', False: 'false', None: 'null', "<TeamRole.LEADER: 'leader'>": '"leader"' };
+  const parts: string[] = [];
+  let fields = 0;
+  let depth = 0;
+  while (tokens.lastIndex < text.length) {
+    const match = tokens.exec(text);
+    if (!match) return undefined;
+    const token = match[0];
+    if (token.endsWith('=')) {
+      if (depth !== 0) return undefined;
+      parts.push(fields++ ? ',' : '', JSON.stringify(token.slice(0, -1)), ':');
+    } else if (token.startsWith("'")) {
+      parts.push('"', token.slice(1, -1).replace(/\\.|"/g, escape => {
+        if (escape === "\\'") return "'";
+        return escape === '"' ? '\\"' : escape;
+      }), '"');
+    } else {
+      if (token === '{' || token === '[') depth++;
+      if (token === '}' || token === ']') depth--;
+      parts.push(Object.hasOwn(values, token) ? values[token] : token);
+    }
+  }
+  if (!fields) return undefined;
+  try { return JSON.parse('{' + parts.join('') + '}'); } catch { return undefined; }
+}
+
+function isLeaderCompletion(value: unknown, leader: unknown): boolean {
+  if (typeof leader !== 'string' || !leader) return false;
+  let frame = value;
+  if (typeof value === 'string') {
+    try { frame = JSON.parse(value); } catch { frame = parseTeamMessageRepr(value); }
+  }
+  if (!frame || typeof frame !== 'object') return false;
+  const message = frame as Record<string, unknown>;
+  const payload = message.payload;
+  return message.type === 'message' && message.role === 'leader' && message.source_member === leader
+    && !!payload && typeof payload === 'object' && 'event_type' in payload && payload.event_type === 'team.completed';
+}
+
+export function jiuwenTeamCompletion(spans: readonly ObservationSpan[], root: ObservationSpan | undefined) {
+  const teams = spans.filter(span => span.endTimeUnixNano && span.attributes['agent_insight.jiuwen_team_completed'] === true);
+  if (!teams.length) return;
+  const byId = new Map(spans.map(span => [span.spanId, span]));
+  // A batch may contain the team before its request, or a completed nested team.
+  return teams.filter(team => {
+    if (team.attributes['openjiuwen.trace.root'] === true) return true;
+    const seen = new Set([team.spanId]);
+    let parent = team.parentSpanId && byId.get(team.parentSpanId);
+    while (parent) {
+      if (seen.has(parent.spanId) || parent.name.startsWith('team.') || parent.attributes['openjiuwen.trace.root'] === true) return false;
+      if (!parent.parentSpanId) return parent === root;
+      seen.add(parent.spanId);
+      parent = byId.get(parent.parentSpanId);
+    }
+    return false;
+  }).sort((a, b) => Number(BigInt(b.endTimeUnixNano!) - BigInt(a.endTimeUnixNano!)))[0];
+}
+
 export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): ObservationSpan {
   // Accept native roots indexed before their service name was recognized.
-  const span = reported.attributes['service.name'] === 'jiuwenswarm-agent' ? normalizeJiuwenRoot(reported) : reported;
+  let span = reported.attributes['service.name'] === 'jiuwenswarm-agent' ? normalizeJiuwenRoot(reported) : reported;
+  if ('agent_insight.jiuwen_team_completed' in span.attributes) {
+    const { 'agent_insight.jiuwen_team_completed': ignored, ...attributes } = span.attributes;
+    span = { ...span, attributes };
+  }
   const fields = span.attributes;
+  if (span.name.startsWith('team.') && span.parentSpanId && span.endTimeUnixNano &&
+    fields['openjiuwen.agent.mode'] === 'team' && isLeaderCompletion(fields['openjiuwen.span.output'], fields['agentteam.team.leader'])) {
+    return { ...span, attributes: { ...fields, 'agent_insight.jiuwen_team_completed': true,
+      ...(fields['error.type'] ? { 'otel.status_code': 'ERROR' } : {}) } };
+  }
+  if (span.name === 'llm.call' && (isJiuwenSpan(span) || text(fields, 'agentteam.session.id'))) {
+    const attributes = { ...fields, [operation]: fields[operation] ?? 'chat' };
+    normalizeTokenUsage(attributes);
+    return { ...span, attributes };
+  }
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;
   const processStep = kind === 'agent' && span.parentSpanId && (

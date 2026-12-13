@@ -1,3 +1,5 @@
+import { normalizeTokenUsage } from './collector-otlp-attributes';
+import { logTimingPolicy, logTraceSource } from '../application/log-trace-timing';
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservedLog } from '../interfaces/observation-telemetry-service';
@@ -37,7 +39,14 @@ function timestamp(payload: Attributes, attributes: Attributes): string | undefi
       if (nanos > 0n && nanos <= maxUnixNanos) return nanos.toString();
     }
   }
-  const date = text(attributes['event.timestamp']);
+  const raw = attributes['event.timestamp'];
+  const date = typeof raw === 'number' ? String(raw) : text(raw)?.trim();
+  if (date && /^\d+$/.test(date)) {
+    const scale = date.length === 10 ? 9 : date.length === 13 ? 6 : date.length === 16 ? 3 : 0;
+    if (scale === 0 && (date.length < 18 || date.length > 20)) return;
+    const nanos = BigInt(date) * 10n ** BigInt(scale);
+    return nanos > 0n && nanos <= maxUnixNanos ? nanos.toString() : undefined;
+  }
   const ms = date === undefined ? NaN : Date.parse(date);
   if (!Number.isSafeInteger(ms) || ms < 0) return;
   const nanos = BigInt(ms) * 1_000_000n;
@@ -91,9 +100,7 @@ function applyConversationEvent(framework: string, name: string, values: Record<
   } else if (name === (codeAgent ? 'api_response' : 'api_request') || name === 'api_error') {
     values['gen_ai.operation.name'] ??= 'chat';
     copy(values, 'gen_ai.request.model', text(values.model, values.model_id, values.model_version));
-    copy(values, 'gen_ai.usage.input_tokens', values.input_tokens ?? values.input_token_count);
-    copy(values, 'gen_ai.usage.output_tokens', values.output_tokens ?? values.output_token_count);
-    copy(values, 'gen_ai.usage.total_tokens', values.total_tokens ?? values.total_token_count);
+    normalizeTokenUsage(values);
     setOutput(values, text(values.response_text, values.response, body.response));
     if (name === 'api_error') values['otel.status_code'] = 'ERROR';
   } else if (name === 'assistant_response') {
@@ -188,6 +195,9 @@ function spanFor(context: WorkspaceContext, log: ObservedLog): ObservationSpan |
   const at = timestamp(log.payload, reported);
   if (!rawEvent || !at) return;
   const name = rawEvent.replace(/^claude_code\./, '');
+  // Internal requests remain in raw Logs, outside the user-facing Trace and its totals.
+  if (framework === 'claudecode' && (name === 'api_request' || name === 'api_error') &&
+    logTimingPolicy(framework, logTraceSource)?.ignoredSources?.includes(String(reported.query_source))) return;
   const traceId = frameworkLogTraceId(context, framework, log.sessionId);
   const spanId = digest([traceId, name, at, reported, body]).slice(0, 16);
   const values: Record<string, ObservationValue> = { ...reported, 'agent_insight.framework': framework,

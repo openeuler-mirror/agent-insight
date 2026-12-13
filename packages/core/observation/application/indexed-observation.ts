@@ -4,7 +4,7 @@ import type { ObservationSpan, ObservationTraceDetail, ObservationValue, TraceSt
 import { benchmarkModelPrompt } from '../adapters/harbor-benchmark-otlp';
 import { frameworkCompletion } from './stored-framework-intake';
 
-export function traceRunStatus(root: ObservationSpan | undefined): TraceStatus {
+export function traceRunStatus(root: ObservationSpan | undefined, completedTeam?: ObservationSpan): TraceStatus {
   if (!root) return 'running';
   const { attributes } = root;
   const execution = attributes.executionStatus ?? attributes.execution_status;
@@ -14,6 +14,8 @@ export function traceRunStatus(root: ObservationSpan | undefined): TraceStatus {
   const reported = attributes.traceStatus ?? attributes.trace_status;
   if (reported === 'running' || reported === 'timed_out' || reported === 'success' || reported === 'failed' || reported === 'interrupted') return reported;
   if (attributes['otel.status_code'] === 'ERROR') return 'failed';
+  if (completedTeam) return completedTeam.attributes['otel.status_code'] === 'ERROR' ? 'failed' : 'success';
+  if (root.parentSpanId && root.attributes['agent_insight.jiuwen_team_completed']) return 'running';
   return root.endTimeUnixNano !== undefined || typeof attributes.executionId === 'string' ? 'success' : 'running';
 }
 

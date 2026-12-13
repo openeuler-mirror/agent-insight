@@ -41,6 +41,23 @@ const collectorAliases: Readonly<Record<string, readonly string[]>> = {
   'gen_ai.tool.call.result': ['tool.result', 'tool.output'],
 };
 
+const tokenAliases = {
+  input_tokens: ['gen_ai.usage.prompt_tokens', 'gen_ai.response.usage.input_tokens', 'llm.usage.prompt_tokens', 'llm.token_count.prompt', 'input_tokens', 'input_token_count'],
+  output_tokens: ['gen_ai.usage.completion_tokens', 'gen_ai.response.usage.output_tokens', 'llm.usage.completion_tokens', 'llm.token_count.completion', 'output_tokens', 'output_token_count'],
+  total_tokens: ['gen_ai.response.usage.total_tokens', 'llm.usage.total_tokens', 'llm.token_count.total', 'total_tokens', 'total_token_count'],
+  reasoning_tokens: ['llm.token_count.reasoning', 'reasoning_tokens'],
+};
+
+export function normalizeTokenUsage(values: Record<string, ObservationValue>) {
+  for (const [key, aliases] of Object.entries(tokenAliases)) {
+    const canonical = `gen_ai.usage.${key}`;
+    const count = [canonical, ...aliases].map(name => values[name]).find(value =>
+      (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
+      Number.isSafeInteger(Number(value)) && Number(value) >= 0);
+    if (count !== undefined) values[canonical] = count;
+  }
+}
+
 export function declaredOtlpFramework(attributes: Attributes) {
   for (const key of frameworkKeys) {
     const value = attributes[key];

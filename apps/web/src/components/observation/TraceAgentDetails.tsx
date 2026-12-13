@@ -189,7 +189,7 @@ function TraceTopNodes({ rows, onSelect, nodeMarkers }: { rows: SpanRow[]; onSel
   const longest = rows.filter(row => (durationMs(row) ?? 0) > 0).sort((a, b) => durationMs(b)! - durationMs(a)!);
   const tabs = [
     { id: 'duration', icon: '⏱', label: t('traceDetail.topDuration'), rows: longest.slice(0, 5) },
-    { id: 'tokens', icon: '💬', label: t('traceDetail.topTokens'), rows: rows.filter(row => (row.tokens ?? 0) > 0).sort((a, b) => b.tokens! - a.tokens!).slice(0, 5) },
+    { id: 'tokens', icon: '💬', label: t('traceDetail.topTokens'), rows: rows.filter(row => row.tokens !== undefined).sort((a, b) => b.tokens! - a.tokens!).slice(0, 5) },
     { id: 'slow', icon: '⚠', label: t('traceDetail.slowNodes'), rows: longest.filter(row => durationMs(row)! > slowMs) },
     { id: 'ras', icon: '🛡', label: t('traceDetail.faultNodes'), rows: rows.filter(row => nodeMarkers.has(row.span.spanId) || traceSpanFailed(row.span)) },
   ] as const;
@@ -210,7 +210,7 @@ function TraceTopNodes({ rows, onSelect, nodeMarkers }: { rows: SpanRow[]; onSel
         </button>)}
       </div>
       <div className="flex flex-col">
-        {items.length === 0 && <p className="p-3 text-center text-sm italic text-foreground-muted">{t('traceDetail.noRankedNodes')}</p>}
+        {items.length === 0 && <p className="p-3 text-center text-sm italic text-foreground-muted">{tab === 'tokens' ? t('traceDetail.tokensUnavailable') : t('traceDetail.noRankedNodes')}</p>}
         {items.slice(0, 100).map((item, i) => <button type="button" key={item.span.spanId} onClick={() => onSelect(item.span.spanId)}
           className={cn('flex cursor-pointer items-center gap-2 px-2 py-1.5 text-left transition-colors hover:bg-background-secondary',
             i < items.length - 1 && 'border-b border-border')}>

@@ -152,6 +152,23 @@ test('recognized framework logs produce replay-safe Trace spans within the authe
   const resource = (name: string, logRecords: unknown[]) => ({
     resource: { attributes: attributes({ 'service.name': name }) }, scopeLogs: [{ logRecords }],
   });
+  const aliases = createCollectorReplay();
+  const timestampOnly = (name: string, timestamp: string, fields: Record<string, string>) =>
+    ({ attributes: event(name, '', { 'event.timestamp': timestamp, ...fields }).attributes });
+  await aliases.ingest('logs', { resourceLogs: [resource('claude-code', [
+    timestampOnly('claude_code.user_prompt', '1700000000000000000', { prompt: 'Order' }),
+    timestampOnly('claude_code.api_request', '1700000000200000000', { model: 'claude', duration_ms: '100',
+      'gen_ai.usage.input_tokens': 'n/a', 'gen_ai.usage.prompt_tokens': '42',
+      'gen_ai.usage.output_tokens': 'NaN', 'gen_ai.usage.completion_tokens': '7' }),
+    timestampOnly('claude_code.api_request', '18446744073709551616', { model: 'outside-range', input_tokens: '100' }),
+    ...['generate_session_title', 'prompt_suggestion', 'prompt_suggestion_generate', 'away_summary', 'agent_summary']
+      .map(query_source => event('claude_code.api_request', '1700000000400000000',
+        { query_source, model: 'internal', input_tokens: '100', output_tokens: '50' })),
+  ])] });
+  const [converted] = await aliases.read();
+  assert.equal(converted.executions[0].modelCalls?.length, 1);
+  assert.equal(converted.executions[0].tokens, 49);
+  assert.equal(converted.detail.latencyMs, 200);
   const claudeModel = event('claude_code.api_request', '1700000000000000010', { model: 'claude-test', input_tokens: '9', output_tokens: '2' });
   const input = { resourceLogs: [
     resource('claude-code', [event('claude_code.user_prompt', '1700000000000000000', { prompt: 'Check the order' }),

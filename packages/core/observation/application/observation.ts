@@ -19,7 +19,7 @@ import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents } from '../adapters/jiuwen-otlp';
+import { jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
@@ -72,12 +72,14 @@ function summarize(traceId: string, spans: readonly ObservationSpan[], revision:
   const framework = first?.attributes.framework ?? first?.attributes['agent.framework'] ?? first?.attributes['agent_insight.framework'];
   const partialOpenCode = !root && framework === 'opencode';
   const visible = root ?? (partialOpenCode ? spans.find(span => span.name === 'execution.started') : undefined) ?? first;
-  const status = frameworkCompletion(spans, root) ? 'success' : partialOpenCode ? 'running' : traceRunStatus(visible);
+  const team = jiuwenTeamCompletion(spans, root);
+  const status = frameworkCompletion(spans, root) ? 'success' : partialOpenCode ? 'running' : traceRunStatus(visible, team);
   const reportedDuration = root?.attributes['agent_insight.active_duration_ms'];
   const activeDuration = typeof reportedDuration === 'string' && /^\d+(?:\.\d+)?$/.test(reportedDuration)
     ? Number(reportedDuration) : reportedDuration;
   const latencyMs = typeof activeDuration === 'number' && Number.isFinite(activeDuration) && activeDuration >= 0
     ? activeDuration
+    : team?.endTimeUnixNano && visible ? Math.max(0, Number(BigInt(team.endTimeUnixNano) - BigInt(visible.startTimeUnixNano)) / 1e6)
     : complete ? logTraceLatencyMs(spans, visible)
       : logTimingPolicy(visible?.attributes['agent_insight.framework'], visible?.attributes['agent_insight.source']) ? null : undefined;
   return { id: traceId, traceId, timestamp, startedAt: timestamp, revision, spanCount: spans.length,

@@ -830,6 +830,26 @@ test('real observation search, shared tags and measured fleet data work on Postg
     resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
     scopeSpans: [{ spans }],
   }] });
+  const teamTrace = randomUUID().replaceAll('-', '');
+  const outer = { ...span(rootSpanId, 'external', undefined, 0, []), traceId: teamTrace };
+  delete outer.endTimeUnixNano;
+  const requestWrapper = { ...span('cc'.repeat(8), 'wrapper', rootSpanId, 1_000_000, []), traceId: teamTrace };
+  const completed = { ...span('ca'.repeat(8), 'team.demo', requestWrapper.spanId, 1_000_000, [
+    attr('openjiuwen.agent.mode', 'team'), attr('agentteam.team.leader', 'lead'),
+    attr('openjiuwen.span.output', "type='message' payload={'event_type':'team.completed'} source_member='lead' role=<TeamRole.LEADER: 'leader'>"),
+  ]), traceId: teamTrace };
+  const legacyCall = { ...span('cb'.repeat(8), 'llm.call', completed.spanId, 500_000, [
+    attr('gen_ai.request.model', 'jiuwen-fixture'), attr('gen_ai.usage.prompt_tokens', '7'), attr('gen_ai.usage.completion_tokens', '3'),
+  ]), traceId: teamTrace };
+  await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([outer, requestWrapper, completed, legacyCall])), nativeOptions);
+  for (let i = 0; i < 100; i++) {
+    if ((await read(second, '/observation-data?traceId=' + teamTrace)).items.length) break;
+    await delay(100);
+  }
+  const [teamRow] = (await read(second, '/observation-data?traceId=' + teamTrace)).items;
+  assert.equal(teamRow.traceStatus, 'success');
+  assert.equal(teamRow.tokens, 10);
+  assert.equal((await read(first, '/traces/' + teamTrace + '?spanLimit=1')).status, 'success');
   const conversation = randomUUID().replaceAll('-', '');
   const sendTurn = async (index, running = false) => {
     const start = startTime + (index ? 63_000_000_000n : 0n);

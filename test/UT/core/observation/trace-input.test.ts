@@ -425,6 +425,57 @@ test('JiuwenSwarm team spans follow their declared subject across OTLP batches',
   const exportPacket = (spans: unknown[]) => ({ resourceSpans: [{
     resource: { attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm' }) }, scopeSpans: [{ spans }],
   }] });
+  const outer = { ...span, name: 'external', parentSpanId: undefined, endTimeUnixNano: undefined, spanId: leader };
+  const message = "type='message' index=0 payload={'event_type': 'team.completed', 'member_count': 3, 'task_count': 2} source_member='team-leader' role=<TeamRole.LEADER: 'leader'>";
+  const checkTeam = async (output: string, expected: string, status?: string, parent = leader) => {
+    const trace = createCollectorReplay();
+    const team = { ...span, name: 'team.jiuwen_team_web_demo', parentSpanId: parent, spanId: expertA,
+      attributes: otlpTextAttributes({ 'openjiuwen.agent.mode': 'team', 'agentteam.team.leader': 'team-leader',
+        'openjiuwen.span.output': output }) };
+    await trace.ingest('traces', exportPacket([{ ...outer, attributes: otlpTextAttributes(status ? { traceStatus: status } : {}) }]));
+    await trace.ingest('traces', exportPacket([team]));
+    const [result] = await trace.read();
+    assert.equal(result.detail.status, expected, output);
+    assert.equal(result.executions[0].traceStatus, expected);
+  };
+  const reordered = createCollectorReplay();
+  const completion = { ...span, name: 'team.demo', parentSpanId: step, spanId: expertA,
+    attributes: otlpTextAttributes({ 'openjiuwen.agent.mode': 'team', 'agentteam.team.leader': 'team-leader',
+      'openjiuwen.span.output': message }) };
+  await reordered.ingest('traces', exportPacket([completion]));
+  assert.equal((await reordered.read())[0].detail.status, 'running');
+  const wrapper = { ...span, name: 'wrapper', parentSpanId: leader, spanId: step };
+  await reordered.ingest('traces', exportPacket([outer, wrapper]));
+  const finished = (await reordered.read())[0].detail;
+  assert.equal(finished.status, 'success');
+  assert.equal(finished.latencyMs, 150);
+  for (const [parent, outcome] of [[wrapper, 'failed'], [{ ...wrapper, name: 'team.outer' }, 'running'],
+    [{ ...wrapper, parentSpanId: expertA }, 'running']] as const) {
+    const nested = createCollectorReplay();
+    await nested.ingest('traces', exportPacket([outer, parent, { ...completion, status: { code: 'STATUS_CODE_ERROR' } }]));
+    assert.equal((await nested.read())[0].detail.status, outcome);
+  }
+  await checkTeam(message, 'success');
+  await checkTeam(JSON.stringify({ type: 'message', source_member: 'team-leader', role: 'leader',
+    payload: { event_type: 'team.completed' } }), 'success');
+  await checkTeam(message.replace("source_member='team-leader'", "source_member='member'"), 'running');
+  await checkTeam(message.replace('team.completed', 'task.completed'), 'running');
+  await checkTeam(JSON.stringify({ text: message }), 'running');
+  const fabricated = { ...completion, attributes: [
+    { key: 'agent_insight.jiuwen_team_completed', value: { boolValue: true } },
+  ] };
+  assert.equal(parseOtlp(exportPacket([fabricated]))[0].attributes['agent_insight.jiuwen_team_completed'], undefined);
+  await checkTeam(message, 'running', undefined, expertB);
+  await checkTeam(message, 'failed', 'failed');
+  await checkTeam(message, 'running', 'running');
+  const legacy = createCollectorReplay();
+  const call = (spanId: string, input: string, output: string) => ({ ...span, name: 'llm.call', parentSpanId: leader, spanId,
+    attributes: otlpTextAttributes({ 'gen_ai.request.model': 'test', 'gen_ai.usage.prompt_tokens': input,
+      'gen_ai.usage.completion_tokens': output, 'gen_ai.usage.input_tokens': 'N/A' }) });
+  await legacy.ingest('traces', exportPacket([outer, call(modelA, '7', '3'), call(leaderModel, 'N/A', 'NaN')]));
+  const [legacyTrace] = await legacy.read();
+  assert.equal(legacyTrace.executions[0].modelCalls?.length, 2);
+  assert.equal(legacyTrace.executions[0].tokens, 10);
   const replay = createCollectorReplay();
   await replay.ingest('traces', exportPacket([
     event(claim, leaderModel, 'tool', 'b', 'team_member', { 'gen_ai.tool.name': 'claim_task' }),

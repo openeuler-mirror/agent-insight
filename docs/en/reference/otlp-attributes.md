@@ -20,6 +20,13 @@ The [platform parser](../../../packages/core/observation/application/trace-input
 
 Separate requests can share a Trace ID while retaining distinct Span IDs. A gateway request ID supports [inference correlation](../how-to/observability/inference-gateway.md). Keep the parent Span ID for the call tree and use collaboration events for delegation between independent Traces.
 
+## Framework-specific reporting
+
+- JiuwenSwarm `llm.call` accepts `gen_ai.usage.prompt_tokens` and `gen_ai.usage.completion_tokens`. A leader's `team.completed` message is matched to its request through the parent chain. Missing parents and nested team completions leave the enclosing request unchanged. An explicit root status takes precedence.
+- Claude Code title generation, prompt suggestions and background summaries remain in raw logs and do not count toward user model calls or tokens. When standard timing is missing, `event.timestamp` accepts ISO or Unix timestamps. Use decimal strings for nanoseconds.
+- When a Codex request start is missing, the collector estimates the interval from the latest of the turn start, the previous model completion and the most recent tool completion. This estimate may include client processing time.
+- The Trace token ranking prefers a positive reported total. If it is absent or zero, the ranking uses the sum of input, output and separate reasoning counts. An explicit zero is distinct from missing usage.
+
 ## Reproduce a two-request conversation
 
 Run at the repository root without a database. The first request takes three seconds and the second takes two after a 60-second gap. Arrival order is reversed. The elapsed interval spans 65 seconds and active time is five seconds.

@@ -108,8 +108,10 @@ export function traceSpanUsage(span: ObservationSpan) {
   const output = spanNumber(fields['gen_ai.usage.output_tokens'], fields.outputTokens, fields.output_tokens);
   const cacheRead = spanNumber(fields['gen_ai.usage.cache_read.input_tokens'], fields.cacheReadTokens);
   const cacheWrite = spanNumber(fields['gen_ai.usage.cache_creation.input_tokens'], fields.cacheWriteTokens);
-  const total = spanNumber(fields['gen_ai.usage.total_tokens'], fields.totalTokens, fields.tokens) ??
-    (input !== undefined || output !== undefined ? (input ?? 0) + (output ?? 0) : undefined);
+  const reasoning = spanNumber(fields['gen_ai.usage.reasoning_tokens'], fields['llm.token_count.reasoning'], fields.reasoningTokens);
+  const measured = spanNumber(fields['gen_ai.usage.total_tokens'], fields.totalTokens, fields.tokens);
+  const total = measured || (input !== undefined || output !== undefined || reasoning !== undefined
+    ? (input ?? 0) + (output ?? 0) + (reasoning ?? 0) : measured);
   return { input, output, cacheRead, cacheWrite, total };
 }
 
