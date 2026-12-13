@@ -93,16 +93,23 @@ function createEnterpriseWs(options = {}) {
     const body = await json(response)
     if (!Array.isArray(body.data?.contexts) || body.data.contexts.length > 500) throw failure('JIUWEN_RESPONSE_INVALID', '企业接口未返回有效授权 Agent 列表')
     assertCurrent(snapshot)
-    const rows = body.data.contexts
-    if (rows.some(c => !c || !['user_id', 'group_id', 'bot_id', 'jiuwenclaw_id'].every(k => safeString(c[k])))) throw failure('JIUWEN_RESPONSE_INVALID', '企业 Agent 授权上下文无效')
+    const rows = body.data.contexts.map(context => {
+      const cluster = context?.cluster_id === undefined ? context?.jiuwenclaw_id : context.cluster_id
+      if (!safeString(cluster) || !cluster.trim() || !['user_id', 'group_id', 'bot_id'].every(k => safeString(context[k])) ||
+          (context.jiuwenclaw_id !== undefined && context.jiuwenclaw_id !== cluster)) {
+        throw failure('JIUWEN_RESPONSE_INVALID', '企业 Agent 授权上下文无效')
+      }
+      return { ...context, cluster_id: cluster }
+    })
     return { rows, snapshot }
   }
-  const key = (c, snapshot) => 'jiuwen-ee-' + createHash('sha256').update(JSON.stringify([snapshot.identity.baseUrl, c.user_id, c.jiuwenclaw_id, c.group_id, c.bot_id])).digest('hex').slice(0, 32)
+  const key = (c, snapshot) => 'jiuwen-ee-' + createHash('sha256').update(JSON.stringify([snapshot.identity.baseUrl, c.user_id, c.cluster_id, c.group_id, c.bot_id])).digest('hex').slice(0, 32)
   const target = (c, snapshot) => {
     assertCurrent(snapshot)
     const url = new URL('/ws', snapshot.identity.baseUrl); url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     for (const field of ['user_id', 'group_id', 'bot_id']) url.searchParams.set(field, c[field])
-    return { url: url.href, headers: { authorization: `Bearer ${snapshot.tokens.access_token}`, cookie: `openjiuwen_access_token=${encodeURIComponent(snapshot.tokens.access_token)}; jiuwenclaw_id=${encodeURIComponent(c.jiuwenclaw_id)}` } }
+    const cluster = encodeURIComponent(c.cluster_id)
+    return { url: url.href, headers: { authorization: `Bearer ${snapshot.tokens.access_token}`, cookie: `openjiuwen_access_token=${encodeURIComponent(snapshot.tokens.access_token)}; cluster_id=${cluster}; jiuwenclaw_id=${cluster}` } }
   }
   const catalog = async destination => {
     const conn = await connectWebSocket(destination.url, { headers: destination.headers, handshakeTimeoutMs: 8000 })
@@ -144,7 +151,7 @@ function createEnterpriseWs(options = {}) {
           }
           try { const found = await catalog(target(c, snapshot)); entry.models = found.models; entry.ready = found.models.length > 0; if (!entry.ready) entry.unavailableReason = '目标 Agent 没有可用模型' }
           catch { entry.unavailableReason = '目标 Agent WebSocket 或模型目录不可用' }
-          return { entry, instanceName: c.jiuwenclaw_name || c.jiuwenclaw_id }
+          return { entry, instanceName: c.cluster_name || c.jiuwenclaw_name || c.cluster_id }
         })))
       }
       assertCurrent(snapshot)

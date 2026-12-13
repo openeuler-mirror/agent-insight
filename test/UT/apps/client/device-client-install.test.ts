@@ -649,6 +649,10 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
     socket.once('message', raw => {
       assert.deepEqual(JSON.parse(raw.toString()), { type: 'req', id: 'catalog', method: 'models.list', params: {} });
       const agent = url.searchParams.get('bot_id') ?? 'personal';
+      if (agent === 'selected-bot') {
+        const cookies = request.headers.cookie?.split('; ');
+        assert.ok(cookies?.includes('cluster_id=worker') && cookies.includes('jiuwenclaw_id=worker'));
+      }
       modelRequests.push(agent);
       const names = agent === 'personal' ? [' local-jiuwen ', 'ambiguous', ' ambiguous '] : ['enterprise-model'];
       const models = names.map(model_name => ({ model_name, model_provider: 'OpenAI',
@@ -983,16 +987,32 @@ with TemporaryDirectory() as work:
   await rm(jiuwenRuntimeUnavailable);
 
   const enterprise = { user_id: 'user', jiuwenclaw_id: 'worker', group_id: 'group', bot_id: 'selected-bot' };
+  const { jiuwenclaw_id, ...identity } = enterprise;
+  const cluster = { ...identity, cluster_id: jiuwenclaw_id, cluster_name: 'Current' };
+  let contexts: object[] = [enterprise];
   const enterpriseAgent = 'jiuwen-ee-' + createHash('sha256').update(JSON.stringify([origin, enterprise.user_id,
     enterprise.jiuwenclaw_id, enterprise.group_id, enterprise.bot_id])).digest('hex').slice(0, 32);
   platform.on('request', (request, response) => {
     response.setHeader('content-type', 'application/json');
     if (request.url === '/idp/v1/auth/token') response.end(JSON.stringify({ access_token: 'fixture-access', refresh_token: 'fixture-refresh' }));
     else if (request.url === '/api/v1/user-console/agent-contexts') {
-      response.end(JSON.stringify({ data: { contexts: [{ ...enterprise, bot_id: 'unselected-bot' }, enterprise] } }));
+      response.end(JSON.stringify({ data: { contexts } }));
     } else response.writeHead(404).end();
   });
   await writeFile(jiuwenEnterpriseConfig, JSON.stringify({ baseUrl: origin, username: 'fixture', password: 'fixture' }), { mode: 0o600 });
+  const { createEnterpriseWs } = await import(join(harbor, 'enterprise-control.cjs'));
+  const discovery = createEnterpriseWs({ configFile: jiuwenEnterpriseConfig });
+  assert.equal((await discovery.refresh()).agentCatalog[0].id, enterpriseAgent);
+  contexts = [cluster];
+  assert.equal((await discovery.refresh()).agentCatalog[0].id, enterpriseAgent);
+  contexts = [{ ...cluster, cluster_id: ' ' }];
+  await assert.rejects(discovery.refresh(), { code: 'JIUWEN_RESPONSE_INVALID' });
+  contexts = [{ ...cluster, jiuwenclaw_id: 'different' }];
+  await assert.rejects(discovery.refresh(), { code: 'JIUWEN_RESPONSE_INVALID' });
+  contexts = [{ ...enterprise, bot_id: 'unselected-bot' }, cluster];
+  const mixed = await discovery.refresh();
+  assert.equal(mixed.agentCatalog.length, 2);
+  assert.ok(mixed.agentCatalog.some((row: { id: string }) => row.id === enterpriseAgent));
   process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG = jiuwenEnterpriseConfig;
   process.env.XDG_CONFIG_HOME = xdgConfigHome;
   process.env.XIAOO_CONFIG = xiaooConfig;
