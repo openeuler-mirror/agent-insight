@@ -81,6 +81,8 @@ export function WorkspaceNavigation({ projectId, isCollapsed, expandRail }: { pr
     const { t, locale, setLocale } = useI18n();
     const [showUserMenu, setShowUserMenu] = useState(false);
     const [user, setUser] = useState<string>();
+    const [identityFailed, setIdentityFailed] = useState(false);
+    const [retry, setRetry] = useState(0);
     const [standalone, setStandalone] = useState(false);
     const [access, setAccess] = useState<{ enabled: boolean; isAdmin: boolean }>();
     const [logoutError, setLogoutError] = useState<string>();
@@ -95,10 +97,27 @@ export function WorkspaceNavigation({ projectId, isCollapsed, expandRail }: { pr
         if (passwordPage && new URLSearchParams(window.location.search).has('returnTo')) return;
         const request = new AbortController();
         const { signal } = request;
-        void identityApi.identity(projectId, signal).then(
-            result => { if (!signal.aborted) setUser(result.principalId); },
-            () => {},
-        );
+        setIdentityFailed(false);
+        setUser(undefined);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const identify = (again: boolean) => {
+            void identityApi.identity(projectId, signal).then(
+                result => { if (!signal.aborted) setUser(result.principalId); },
+                () => {
+                    if (signal.aborted) return;
+                    if (again) timer = setTimeout(() => identify(false), 800);
+                    else setIdentityFailed(true);
+                },
+            );
+        };
+        identify(true);
+        return () => { request.abort(); clearTimeout(timer); };
+    }, [projectId, passwordPage, retry]);
+
+    useEffect(() => {
+        if (passwordPage && new URLSearchParams(window.location.search).has('returnTo')) return;
+        const request = new AbortController();
+        const { signal } = request;
         void loginApi.mode(signal).then(
             mode => { if (!signal.aborted) setStandalone(mode === 'standalone'); },
             () => {},
@@ -223,7 +242,7 @@ export function WorkspaceNavigation({ projectId, isCollapsed, expandRail }: { pr
                 ))}
             </nav>
 
-            <div style={{ padding: '8px 12px 10px', borderTop: '1px solid var(--sidebar-border)' }}>
+            <div style={{ flexShrink: 0, padding: '8px 12px 10px', borderTop: '1px solid var(--sidebar-border)' }}>
                 <div style={{ display: 'flex', gap: 5, marginBottom: 8 }}>
                     <button type="button"
                         onClick={toggleTheme}
@@ -255,6 +274,8 @@ export function WorkspaceNavigation({ projectId, isCollapsed, expandRail }: { pr
                     </button>
                 </div>
 
+                {identityFailed && <button type="button" className="w-full text-left text-foreground-secondary hover:underline"
+                    onClick={() => setRetry(value => value + 1)}>{t('nav.retryIdentity')}</button>}
                 {user && (
                     <div style={{ position: 'relative' }}>
                         <button type="button"

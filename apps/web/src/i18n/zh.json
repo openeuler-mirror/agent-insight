@@ -286,6 +286,7 @@
   "nav.usageAnalytics": "用量统计",
   "nav.configGroup": "配置",
   "nav.accounts": "账号管理",
+  "nav.retryIdentity": "账号加载失败，点击重试",
   "nav.signOut": "退出登录",
   "nav.expandSidebar": "展开侧栏",
   "nav.collapseSidebar": "折叠侧栏",

@@ -286,6 +286,7 @@
   "nav.usageAnalytics": "Usage Analytics",
   "nav.configGroup": "Configuration",
   "nav.accounts": "Accounts",
+  "nav.retryIdentity": "Account unavailable. Retry",
   "nav.signOut": "Sign out",
   "nav.expandSidebar": "Expand sidebar",
   "nav.collapseSidebar": "Collapse sidebar",
