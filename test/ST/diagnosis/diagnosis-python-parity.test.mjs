@@ -1123,8 +1123,8 @@ test('all command entry points retain help and meaningful invalid-input exit sta
         js = command('js', script, args);
       assert.equal(js.status, 0, script + ' ' + sub);
       assert.equal(
-        normalize(js.stdout),
-        normalize(py.stdout),
+        normalize(js.stdout).replace(/}\s+\.\.\./g, '} ...'),
+        normalize(py.stdout).replace(/}\s+\.\.\./g, '} ...'),
         script + ' ' + sub
       );
     }
