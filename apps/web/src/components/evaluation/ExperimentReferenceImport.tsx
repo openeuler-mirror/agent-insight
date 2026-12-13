@@ -56,6 +56,9 @@ export function ExperimentReferenceImport({ projectId, baseDatasetId, datasets, 
       <Button type="button" size="sm" variant="outline"
         onClick={() => { setError(''); dialog.current?.showModal(); }}><Upload size={14} />{t('evaluation.experimentReferenceImport.open')}</Button>
       {summary && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.experimentReferenceImport.summary', summary)}</p>}
+      {!!summary?.invalidCatalogs && <p role="status" className="text-sm text-foreground-muted">
+        {t('evaluation.experimentReferenceImport.invalidCatalogs', { count: summary.invalidCatalogs })}
+      </p>}
     </div>
     <dialog ref={dialog} aria-labelledby="reference-import-title" onCancel={event => { if (busy) event.preventDefault(); }}
       className="m-auto w-full max-w-lg rounded-lg border border-border bg-card p-5 text-foreground shadow-lg backdrop:bg-foreground/25">

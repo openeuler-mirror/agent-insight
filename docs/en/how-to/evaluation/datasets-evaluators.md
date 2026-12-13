@@ -15,6 +15,10 @@ Use the type filters in **Datasets**, then create a dataset. Choose ideal output
 
 Enter input and reference separately. For multiple turns, add expected answers, tools and Skill requirements per turn. Save a draft, publish a version and pin it in the experiment. Publish another version to change rules. You can also start from a trace and review the imported fields before publishing.
 
+When importing dataset references, the platform matches expected answers and tool catalogs independently. Include `available_tools` when supplying `available_skills`. If you know there are no tools, set `available_tools` to `[]`. The page reports how many invalid catalogs it skipped and still imports matching answers.
+
+The built-in ROUGE evaluator takes up to 12,000 UTF-16 code units and then up to 4,000 tokens from each of the model output and the reference. If either limit is exceeded, the score explanation flags the truncation. The score then reflects only the overlap between those prefixes.
+
 ## Create a judge
 
 Open **Evaluators** and create a custom evaluator. Use 2–64 letters, numbers, underscores or hyphens starting with a letter. Choose result or trajectory carefully. The category is fixed after creation.

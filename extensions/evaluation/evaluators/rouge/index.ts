@@ -37,8 +37,9 @@ export const rouge = resultMetric('preset-text-rouge', ({ output, reference }) =
   });
   const score = toScore(result.score);
   const [rouge1, rouge2, rougeL] = points.map((point) => point.score ?? 0);
+  const note = result.reason.truncated ? '文本过长，得分仅基于截断后的前段内容。' : '';
   return { score, evidence: { metric: 'ROUGE', ...result.reason, points,
-    summary: `ROUGE 综合得分 ${score}；单词重叠 ROUGE-1（unigram）${rouge1}、双词连贯 ROUGE-2（bigram）${rouge2}、最长公共子序列 ROUGE-L（LCS）${rougeL}。`, } };
+    summary: `ROUGE 综合得分 ${score}；单词重叠 ROUGE-1（unigram）${rouge1}、双词连贯 ROUGE-2（bigram）${rouge2}、最长公共子序列 ROUGE-L（LCS）${rougeL}。${note}` } };
 });
 
 export default rouge;

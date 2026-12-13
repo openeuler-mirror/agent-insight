@@ -19,7 +19,7 @@ test('imports the most specific answer and catalog independently without overwri
   assert.deepEqual([...result.updates.values()], [{ ...evidence, caseId: 'first', referenceOutput: 'Contact billing',
     contextSource: { dataset: referenceDataset, caseId: 'broad' }, inputSource: { dataset: referenceDataset, caseId: 'specific' } },
     { ...evidence, caseId: 'manual', referenceOutput: '', inputSource: { dataset: referenceDataset, caseId: 'specific' } }]);
-  assert.deepEqual(result.counts, { inputs: 2, answers: 1, catalogs: 1, skipped: 1, unmatched: 1 });
+  assert.deepEqual(result.counts, { inputs: 2, answers: 1, catalogs: 1, skipped: 1, unmatched: 1, invalidCatalogs: 0 });
 });
 
 test('an explicit empty tool catalog counts as provided while an invalid or missing catalog does not', () => {
@@ -28,6 +28,15 @@ test('an explicit empty tool catalog counts as provided while an invalid or miss
   assert.equal(hasEvaluationCatalog({ available_tools: '[{"name":""}]' }), false);
   assert.equal(hasEvaluationCatalog({ available_tools: 'invalid json' }), false);
   assert.equal(hasEvaluationCatalog({}), false);
+  assert.equal(hasEvaluationCatalog({ available_tools: [], available_skills: [{ name: 'orders' }] }), true);
+  assert.equal(hasEvaluationCatalog({ available_tools: [], available_skills: 'not json' }), false);
+  for (const values of [{ available_skills: ['orders'] }, { available_tools: { name: 'invalid' } }]) {
+    const imported = applyDatasetReferences([{ caseId: 'a', traceInput: 'invoice', evidence, hasCatalog: false }],
+      { ...referenceDataset, cases: [{ ...source[0], input: 'invoice', expectedOutput: 'ok', values }] });
+    assert.equal(imported.counts.answers, 1);
+    assert.equal(imported.counts.catalogs, 0);
+    assert.equal(imported.counts.invalidCatalogs, 1);
+  }
 });
 
 test('reference previews use the selected Trace revision and the same input and output fields as scoring', () => {

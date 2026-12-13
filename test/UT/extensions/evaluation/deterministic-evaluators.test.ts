@@ -33,6 +33,13 @@ test('legacy ROUGE preserves 0–100 rounding and three overlap metrics', async 
   const cjk = await evaluate('preset-text-rouge', '人工智能改变世界', '人工智能正在改变整个世界');
   assert.equal(cjk.score, 71.9);
   assert.equal(cjk.evidence?.tokenizer, 'unicode-char(cjk)');
+  assert.equal(cjk.evidence?.truncated, undefined);
+  const long = await evaluate('preset-text-rouge', '订单'.repeat(2200), '订单');
+  assert.equal(long.evidence?.generatedTokenCount, 4000);
+  assert.equal(long.evidence?.truncated, true);
+  assert.match(String(long.evidence?.summary), /截断/);
+  const single = await evaluate('preset-text-rouge', 'word', 'a'.repeat(12001));
+  assert.equal(single.evidence?.truncated, true);
 });
 
 test('exact match is case-sensitive and supports legacy JSON candidate text', async () => {

@@ -42,6 +42,7 @@ export interface RougeGraderResult {
   score: number;
   reason: {
     tokenizer: string;
+    truncated?: boolean;
     generatedTokenCount: number;
     referenceTokenCount: number;
     rouge1: RougeNgramScore;
@@ -50,6 +51,9 @@ export interface RougeGraderResult {
   };
 }
 
+// Bound normalization, n-gram storage and the quadratic LCS scan independently.
+const maxCharacters = 12_000;
+const maxTokens = 4_000;
 const HAN = /\p{Script=Han}/u;
 const WORD_PART = /[\p{L}\p{M}\p{N}_]/u;
 
@@ -93,15 +97,6 @@ export function tokenizeRougeText(
     return {
       tokens: characterTokenize(normalized),
       tokenizer: 'unicode-char(cjk)',
-    };
-  }
-  if (typeof Intl.Segmenter === 'function') {
-    const segmenter = new Intl.Segmenter(locale, { granularity: 'word' });
-    return {
-      tokens: Array.from(segmenter.segment(normalized))
-        .filter((part) => part.isWordLike)
-        .map((part) => part.segment),
-      tokenizer: `Intl.Segmenter(${locale}, word)`,
     };
   }
   return { tokens: fallbackTokenize(normalized), tokenizer: 'unicode-mixed-char-word-fallback' };
@@ -187,6 +182,9 @@ export function gradeRouge(
   referenceText: string,
   config: RougeGraderConfig = {},
 ): RougeGraderResult {
+  const clipped = generatedText.length > maxCharacters || referenceText.length > maxCharacters;
+  generatedText = generatedText.slice(0, maxCharacters);
+  referenceText = referenceText.slice(0, maxCharacters);
   const customTokenizer = config.tokenizer;
   const locale = config.locale ?? 'zh';
   const lowercase = config.lowercase ?? true;
@@ -206,8 +204,11 @@ export function gradeRouge(
     : useCjkCharacterTokens
       ? { tokens: characterTokenize(normalizedReference), tokenizer: 'unicode-char(cjk)' }
       : tokenizeRougeText(referenceText, config);
-  const generatedTokens = Array.isArray(generated) ? generated : generated.tokens;
-  const referenceTokens = Array.isArray(reference) ? reference : reference.tokens;
+  const output = Array.isArray(generated) ? generated : generated.tokens;
+  const referenceOutput = Array.isArray(reference) ? reference : reference.tokens;
+  const truncated = clipped || output.length > maxTokens || referenceOutput.length > maxTokens;
+  const generatedTokens = output.slice(0, maxTokens);
+  const referenceTokens = referenceOutput.slice(0, maxTokens);
   const tokenizer = customTokenizer ? 'custom' : (generated as { tokenizer: string }).tokenizer;
 
   const identical = generatedTokens.length > 0
@@ -232,6 +233,7 @@ export function gradeRouge(
     score: (rouge1.f1 + rouge2.f1 + rougeL.f1) / 3,
     reason: {
       tokenizer,
+      ...(truncated && { truncated }),
       generatedTokenCount: generatedTokens.length,
       referenceTokenCount: referenceTokens.length,
       rouge1,
