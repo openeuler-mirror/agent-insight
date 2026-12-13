@@ -273,6 +273,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
       body: payload && JSON.stringify(payload), signal: AbortSignal.timeout(10_000),
     });
     assert.equal(response.status, expected, method + ' ' + path + ' ' + await response.clone().text());
+    if (response.headers.get('content-type')?.startsWith('application/zip')) return Buffer.from(await response.arrayBuffer());
     if (response.status === 204) return undefined;
     if (response.headers.get('content-type')?.startsWith('text/event-stream')) return response.text();
     return response.json();
@@ -565,6 +566,12 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     sourceKind: 'evaluation', staticEvaluationId: assessment.overview.evaluation.id };
   const { record: candidate } = await optimize(a, candidatePath, 'POST', candidateInput, 201);
   assert.equal((await optimize(b, candidatePath + '?version=2&sessionId=' + review.id)).records[0].id, candidate.id);
+  const download = '?version=2&downloadCandidate=' + candidate.id;
+  const draftZip = await optimize(b, candidatePath + download);
+  assert.equal(draftZip.readUInt32LE(0), 0x04034b50);
+  assert.ok(draftZip.includes(Buffer.from(content)));
+  await optimize(b, candidatePath + download.replace('version=2', 'version=1'), 'GET', undefined, 404);
+  await optimize(b, candidatePath + download + '&sessionId=' + review.id, 'GET', undefined, 400);
   const retest = await optimize(b, candidatePath + '/' + candidate.id + '/retest', 'POST');
   assert.equal(retest.passed, true);
   const confirm = { confirmed: true, verificationMode: 'external', activate: false };
@@ -574,11 +581,13 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   assert.equal(releasedA.version.externalVerification.status, 'pending');
   const [publishedStatic] = (await optimize(b, candidatePath + '?version=2&sessionId=' + review.id)).records;
   assert.equal(publishedStatic.status, 'published');
+  await optimize(b, candidatePath + download, 'GET', undefined, 404);
   assert.deepEqual(publishedStatic.retest, retest);
   assert.equal(publishedStatic.sourceDiagnosisId, undefined);
   const { record: alternative } = await optimize(a, candidatePath, 'POST', { ...candidateInput, summary: 'Alternate candidate' }, 201);
   assert.equal((await optimize(b, candidatePath + '/' + alternative.id + '/abandon', 'POST')).record.status, 'abandoned');
 
+  await optimize(a, candidatePath + '?version=2&downloadCandidate=' + alternative.id, 'GET', undefined, 404);
   const { session: wb } = await optimize(a, '/skill-workbench/sessions', 'POST', { title: 'Candidate sync' }, 201);
   const wbPath = '/skill-workbench/sessions/' + wb.id;
   await optimize(b, wbPath + '/context', 'PUT', { skillName: name, version: 2 });
@@ -687,6 +696,10 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   assert.equal((await optimize(a, pointPath + '?version=2')).issues.some(issue => issue.id === issues[0].id), false);
   const { iteration } = await optimize(b, optimizationPath + '/iterations', 'POST',
     { summary: 'Add durable evidence', files: { ...detail.fileContents, 'SKILL.md': content + '\nRead references/evidence.md before reporting.' } }, 201);
+  const unadopted = await optimize(b, candidatePath + '?version=1&sessionId=' + optimization.id + '&downloadDraft=' + iteration.draftNumber);
+  assert.ok(unadopted.includes(Buffer.from('Read references/evidence.md before reporting.')));
+  assert.ok(unadopted.includes(Buffer.from(auxiliary)));
+  await optimize(a, candidatePath + '?version=2&sessionId=' + optimization.id + '&downloadDraft=' + iteration.draftNumber, 'GET', undefined, 404);
   const applyPath = optimizationPath + '/iterations/' + iteration.draftNumber + '/apply';
   const applied = await Promise.all([a, b].map(origin => optimize(origin, applyPath, 'POST')));
   assert.deepEqual(applied[0], applied[1]);

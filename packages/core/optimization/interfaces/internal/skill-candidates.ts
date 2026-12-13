@@ -33,7 +33,7 @@ export interface CandidateProofQueue {
   latest(context: WorkspaceContext, candidateId: string): Promise<CandidateProof | undefined>;
 }
 export type SkillCandidateService = Pick<SkillOptimizationService,
-  'proposeFromDiagnosis' | 'retestWithPlan' | 'listCandidates' | 'createCandidate' | 'retestCandidate' | 'publishCandidate' | 'abandonCandidate'>;
+  'proposeFromDiagnosis' | 'retestWithPlan' | 'downloadDraft' | 'downloadCandidate' | 'listCandidates' | 'createCandidate' | 'retestCandidate' | 'publishCandidate' | 'abandonCandidate'>;
 
 export interface OptimizationDiagnosis {
   readonly findings: readonly string[];

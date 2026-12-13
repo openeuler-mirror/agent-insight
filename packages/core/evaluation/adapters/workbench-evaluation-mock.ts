@@ -1,3 +1,4 @@
+import { archiveZip } from '../../foundation/common/archives/zip';
 import { selectExperimentCasePage } from '../application/experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ObservationTraceDetail, ObservationTraceSummary } from '../../observation/interfaces/trace-service';
@@ -617,6 +618,13 @@ export function createWorkbenchEvaluationMock(options: {
       return { id: id + ':plan', status: repair.cancelledAt !== undefined ? 'failed' : drafted ? 'applied' : 'running',
         items: [{ id: repair.issue.id, rank: 1, title: repair.issue.summary, rationale: repair.issue.evidence ?? '',
           route: 'core', targetFile: 'SKILL.md', status: drafted ? 'applied' : 'pending' }] } satisfies WorkbenchRepairPlan;
+    },
+    async downloadRepairCandidate(context, name, version, id) {
+      const repair = findRepair(workspace(context), id);
+      if (repair.asset.name !== name || repair.asset.version !== version || repairCandidate(repair).status !== 'retest_passed') {
+        throw notFound('Mock repair candidate not found.');
+      }
+      return archiveZip({ ...repair.baselineFiles, 'SKILL.md': repair.candidate });
     },
     async listRepairCandidates(context, asset) {
       const state = workspace(context);

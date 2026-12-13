@@ -140,6 +140,10 @@ test('native workbench repairs a blocked Skill with a configured model and retes
       ...(payload !== undefined && !form && { 'Content-Type': 'application/json' }),
       ...(key && { 'Idempotency-Key': key }),
     }, body: payload === undefined || form ? payload : JSON.stringify(payload), signal: AbortSignal.timeout(10_000) });
+    if (response.headers.get('content-type')?.startsWith('application/zip')) {
+      assert.equal(response.status, expected);
+      return Buffer.from(await response.arrayBuffer());
+    }
     const data = await response.json();
     assert.ok([expected].flat().includes(response.status),
       path + ' returned ' + response.status + '\n' + JSON.stringify(data) + '\n' + instance.log());
@@ -204,6 +208,9 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.match(JSON.stringify(requests[0].body.messages), /description/);
   assert.match(JSON.stringify(requests[0].body.messages), /Use this Skill to report status/);
   assert.ok(candidate.diff.some(file => file.path === 'SKILL.md' && file.after === fixed));
+  const draftZip = await api(a, allCandidates + '?version=1&downloadCandidate=' + candidate.id);
+  assert.ok(draftZip.includes(Buffer.from(fixed)));
+  await api(b, allCandidates + '?version=2&downloadCandidate=' + candidate.id, 404);
   assert.equal((await api(b, workspace)).session.optSessionId, accepted.optSessionId);
   assert.equal((await api(b, workspace + '/optimization')).optimization.id, accepted.optSessionId);
   const repaired = (await api(b, base + '/optimization/skill-opt/sessions/' + accepted.optSessionId)).session;

@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import { filesDigest, skillName } from '../../optimization/validation/skill-workspace-input';
+import { archiveZip } from '../../foundation/common/archives/zip';
+import { filesDigest, skillFiles, skillName } from '../../optimization/validation/skill-workspace-input';
 import type { SkillFiles } from '../../optimization/interfaces/skill-optimization-service';
 import { qualityContext } from './workbench-quality-records';
 import type { RepairRecord, StaticRecord } from '../interfaces/internal/workbench-quality-records';
@@ -240,6 +241,12 @@ export function createNativeWorkbenchQuality(options: NativeWorkbenchQualityOpti
         items: record.issues.map((issue, index) => ({ id: issue.id, rank: index + 1, title: issue.summary,
           rationale: issue.suggestedFix ?? '', targetFile: issue.path, route: 'core',
           status: record.candidate?.resolvedIssueIds.includes(issue.id) ? 'applied' : 'pending' })) };
+    },
+    async downloadRepairCandidate(context: CallContext, name: string, version: number, id: string) {
+      const record = await repairById(context, id, name);
+      if (!record.candidate || record.asset.version !== version ||
+          !['pending_retest', 'retest_passed', 'retest_failed'].includes(record.status)) throw missing();
+      return archiveZip(skillFiles(record.candidate.files));
     },
     async listRepairCandidates(context: CallContext, asset: WorkbenchAsset) {
       return (await repairs(context, { asset: { name: skillName(asset.name), version: asset.version },

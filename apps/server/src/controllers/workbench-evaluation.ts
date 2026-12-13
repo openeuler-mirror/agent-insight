@@ -273,8 +273,15 @@ export function createWorkbenchEvaluationController(
       async handle(context, _args, _req, query) {
         return [200, { plan: await service.getRepairPlan(context, workbenchText(query.get('sessionId'))) }];
       } },
-    { method: 'GET', path: new RegExp(skillOptimization + '$'), query: query => !query.has('diagnosisId'),
+    { method: 'GET', path: new RegExp(skillOptimization + '$'), query: query =>
+      !query.has('diagnosisId') && !query.has('downloadDraft') &&
+      (!query.has('downloadCandidate') || query.get('downloadCandidate')!.startsWith(scope.ids.repair)),
       async handle(context, [name], _req, query) {
+      if (query.has('downloadCandidate')) {
+        if (query.getAll('downloadCandidate').length !== 1 || query.has('sessionId')) throw invalidWorkbench();
+        return [200, await service.downloadRepairCandidate(context, name, workbenchVersion(query.get('version')),
+          workbenchText(query.get('downloadCandidate')))];
+      }
       return [200, { records: await service.listRepairCandidates(context, { name, version: workbenchVersion(query.get('version')),
         sessionId: workbenchOptionalText(query.get('sessionId') ?? undefined) }) }];
     } },
@@ -392,7 +399,10 @@ export function createWorkbenchEvaluationController(
       const context = await authorize(req, projectId, requestId);
       const result = await route.handle(context, parts.slice(1).map(pathText), req, url.searchParams);
       if (!result) return false;
-      json(res, ...result);
+      if (result[1] instanceof Uint8Array) {
+        res.writeHead(result[0], { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="skill.zip"', 'Cache-Control': 'no-store' });
+        res.end(result[1]);
+      } else json(res, ...result);
       return true;
     }
     return false;

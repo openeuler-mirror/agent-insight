@@ -277,6 +277,7 @@ export interface WorkbenchService extends WorkbenchEvaluationService, Experiment
   listRepairSessions(context: CallContext, name: string, baseVersion: number): Promise<readonly WorkbenchRepairSessionSummary[]>;
   getRepairSession(context: CallContext, id: string): Promise<WorkbenchRepairSession>;
   getRepairPlan(context: CallContext, id: string): Promise<WorkbenchRepairPlan>;
+  downloadRepairCandidate(context: CallContext, name: string, version: number, id: string): Promise<Uint8Array>;
   listRepairCandidates(context: CallContext, asset: WorkbenchAsset): Promise<readonly WorkbenchRepairCandidate[]>;
   getRepairPoints(context: CallContext, name: string, version: number): Promise<readonly (WorkbenchStaticIssue & {
     category: string; improvementSuggestion?: string;

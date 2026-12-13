@@ -5,6 +5,7 @@ import type {
   CandidateInput, CandidateRetest, DiagnosisFindingSelection, SkillCandidate, SkillFiles,
   SkillReference, SkillDraftVerification, SkillDraft, DiagnosisOptimizationSource,
 } from '../interfaces/skill-optimization-service';
+import { archiveZip } from '../../foundation/common/archives/zip';
 import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 import { restoreDraftFiles, verifyDraftFiles } from './skill-draft-verification';
 
@@ -150,6 +151,21 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
       } finally {
         await records.update(context, id, row => { if (row.lease?.token === lease) row.lease = undefined; });
       }
+    },
+    async downloadDraft(input, name, version, sessionId, draftNumber) {
+      const session = await options.getSession(scope(input), sessionId);
+      if (session.skillName !== name || session.baseVersion !== version || session.diagnosisSource) throw missing();
+      const draft = session.iterations.find(row => row.draftNumber === draftNumber);
+      if (!draft) throw missing();
+      return archiveZip(skillFiles(draft.files));
+    },
+    async downloadCandidate(input, name, version, id) {
+      const context = scope(input);
+      const entry = await candidate(context, id, name);
+      if (entry.baseVersion !== version || closed(entry)) throw missing();
+      const base = await catalog.getVersion(context, name, version, false);
+      if (entry.base.id !== base.skill.id) throw missing();
+      return archiveZip(skillFiles(entry.files));
     },
     async listCandidates(input, name, version, sessionId, diagnosisId) {
       const context = scope(input);

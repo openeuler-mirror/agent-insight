@@ -407,6 +407,19 @@ export function createSkillOptimizationController(service: SkillCatalogService |
   if (candidatesService) {
     routes.push(
       { method: 'GET', path: exact(candidates), async handle(context, [name], _req, query) {
+        if (query.has('downloadDraft')) {
+          if (query.getAll('downloadDraft').length !== 1 || query.getAll('sessionId').length !== 1 ||
+              query.has('downloadCandidate') || query.has('diagnosisId')) throw invalid('downloadDraft');
+          return [200, await candidatesService.downloadDraft(context, skillName(name), positive(query.get('version'), 'version'),
+            text(query.get('sessionId'), 'sessionId'), positive(query.get('downloadDraft'), 'downloadDraft')), 'application/zip'];
+        }
+        if (query.has('downloadCandidate')) {
+          const id = text(query.get('downloadCandidate'), 'downloadCandidate');
+          if (!exact(ids).test(id) || query.getAll('downloadCandidate').length !== 1 || query.has('sessionId') || query.has('diagnosisId')) {
+            throw invalid('downloadCandidate');
+          }
+          return [200, await candidatesService.downloadCandidate(context, skillName(name), positive(query.get('version'), 'version'), id), 'application/zip'];
+        }
         const diagnosisId = query.has('diagnosisId') ? text(query.get('diagnosisId'), 'diagnosisId') : undefined;
         return [200, { records: await candidatesService.listCandidates(context, skillName(name), positive(query.get('version'), 'version'),
           optionalText(query.get('sessionId'), 'sessionId'), diagnosisId) }];

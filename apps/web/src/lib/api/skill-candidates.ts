@@ -24,6 +24,10 @@ export interface SkillCandidate {
   error?: ApiError;
 }
 
+export function canRecheckStaticQuality(record: Pick<SkillCandidate, 'hasRetestableSource' | 'sourceExperimentId' | 'sourceDiagnosisId'>) {
+  return record.hasRetestableSource && !record.sourceExperimentId && !record.sourceDiagnosisId;
+}
+
 export interface CandidateRetest {
   blockingIssues?: { path: string; summary: string }[];
   rulesRegressed?: boolean;
@@ -73,6 +77,18 @@ export function createSkillCandidateClient(transport: typeof fetch = fetch) {
           (record.verification !== undefined && !isDraftVerification(record.verification)) ||
           (record.retest !== undefined && !isRetestOutcome(record.retest)))) throw responseError();
       return body.records;
+    },
+    async download(projectId: string, name: string, version: number,
+      source: { candidateId: string } | { sessionId: string; draftNumber: number }, signal?: AbortSignal) {
+      const query = new URLSearchParams({ version: String(version) });
+      if ('candidateId' in source) query.set('downloadCandidate', source.candidateId);
+      else {
+        query.set('sessionId', source.sessionId);
+        query.set('downloadDraft', String(source.draftNumber));
+      }
+      const response = await requestResponse(transport, path(projectId, name) + '?' + query, signal);
+      if (!response.headers.get('Content-Type')?.toLowerCase().startsWith('application/zip')) throw responseError();
+      return response.blob();
     },
     async retest(projectId: string, name: string, recordId: string, signal?: AbortSignal): Promise<CandidateRetest> {
       const result = await post(projectId, name, recordId, 'retest', {}, signal);

@@ -10,7 +10,8 @@ import type { OptimizationPoint } from '@/lib/api/optimization';
 import { CheckCircle2, ChevronDown, Circle, FileSearch, Loader2, Send, Square, Upload, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { copilotTranscriptClass, CopilotMessage, CopilotPhaseLabel } from '@/components/skill-workbench/CopilotTranscript';
-import type { SkillCandidate } from '@/lib/api/skill-candidates';
+import { saveSkillZip } from '@/lib/optimization/download-skill-zip';
+import { createSkillCandidateClient, type SkillCandidate } from '@/lib/api/skill-candidates';
 import { createSkillWorkbenchClient } from '@/lib/api/skill-workbench';
 import { createSkillWorkflowApi } from '@/lib/api/skill-workflows';
 import { InsightReadState, insightSelectClass, useInsightRead } from '@/components/evaluation/InsightReadState';
@@ -24,6 +25,7 @@ import {
 } from '@/lib/api/skill-optimization-session';
 
 const api = createSkillOptimizationSessionApi();
+const candidates = createSkillCandidateClient();
 const workbench = createSkillWorkbenchClient();
 const diagnosisCopy = 'optimization.diagnosisCopilot.';
 const copilotLabel = 'Skill Copilot';
@@ -635,6 +637,10 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
             {onOpenDraft && <Button size="sm" variant="outline" onClick={event => onOpenDraft(id, draft.draftNumber, event.currentTarget)}>
               <FileSearch className="size-3.5" aria-hidden />{t('optimization.skillOptimizationSessions.viewOptimizationReport')}
             </Button>}
+            {!diagnosisSource && !isRepairSession(id) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async signal => {
+              const zip = await candidates.download(projectId, name, version, { sessionId: id, draftNumber: draft.draftNumber }, signal);
+              if (!signal.aborted) saveSkillZip(zip, name, 'v' + version + '-draft-' + draft.draftNumber);
+            })}>{t('optimization.skillOptimizationSessions.downloadDraftZip')}</Button>}
             <Button size="sm" variant="outline" disabled={busy} onClick={() => adopt(draft)}>{t(copy + 'adoptDraft')}</Button>
           </li>
         ))}</ul>}

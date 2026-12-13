@@ -28,12 +28,27 @@
           },
           {
             "$ref": "#/components/parameters/DiagnosisId"
+          },
+          {
+            "name": "downloadDraft",
+            "in": "query",
+            "description": "与 sessionId 一起指定普通优化会话的草稿编号时返回完整 ZIP。不能同时指定 downloadCandidate 或 diagnosisId。",
+            "schema": { "type": "integer", "minimum": 1 }
+          },
+          {
+            "name": "downloadCandidate",
+            "in": "query",
+            "description": "指定当前账号、Skill 和基线版本下的未关闭候选 ID 时返回完整 ZIP。不能同时指定 sessionId 或 diagnosisId。下载不发布、不激活、不更改复测结果。",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 256 }
           }
         ],
         "responses": {
           "200": {
-            "description": "候选记录",
+            "description": "候选记录或指定候选的完整压缩包",
             "content": {
+              "application/zip": {
+                "schema": { "type": "string", "format": "binary" }
+              },
               "application/json": {
                 "schema": {
                   "type": "object",

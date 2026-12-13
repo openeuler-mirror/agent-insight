@@ -246,6 +246,8 @@ export interface SkillOptimizationService {
   applyIteration(context: CallContext, id: string, draftNumber: number): Promise<SkillPublication>;
   listPoints(context: CallContext, name: string, version: number, includeResolved: boolean): Promise<OptimizationPoint[]>;
   resolvePoints(context: CallContext, name: string, id: string, pointIds: readonly string[]): Promise<number>;
+  downloadDraft(context: CallContext, name: string, version: number, sessionId: string, draftNumber: number): Promise<Uint8Array>;
+  downloadCandidate(context: CallContext, name: string, version: number, id: string): Promise<Uint8Array>;
   listCandidates(context: CallContext, name: string, version: number, sessionId?: string, diagnosisId?: string): Promise<SkillCandidate[]>;
   createCandidate(context: CallContext, name: string, input: CandidateInput): Promise<SkillCandidate>;
   retestCandidate(context: CallContext, name: string, id: string): Promise<CandidateRetest>;

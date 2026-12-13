@@ -543,6 +543,20 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       }
       return count;
     },
+    async downloadDraft(context, name, version, sessionId, draftNumber) {
+      const session = getSession(scope(context), sessionId);
+      checkSession(session, name, version);
+      const draft = session.value.iterations.find(row => row.draftNumber === draftNumber);
+      if (!draft || session.value.diagnosisSource) throw missing();
+      return archiveSkill(draft.files);
+    },
+    async downloadCandidate(context, name, version, id) {
+      const state = scope(context);
+      versionOf(getSkill(state, name), version);
+      const entry = getCandidate(state, name, id);
+      if (entry.value.baseVersion !== version || ['abandoned', 'published'].includes(entry.value.status)) throw missing();
+      return archiveSkill(entry.files);
+    },
     async listCandidates(context, name, version, sessionId, diagnosisId) {
       const state = scope(context);
       versionOf(getSkill(state, name), version);

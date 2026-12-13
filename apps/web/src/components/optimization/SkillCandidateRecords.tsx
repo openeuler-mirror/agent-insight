@@ -6,11 +6,11 @@ import Link from 'next/link';
 import { Download, Undo2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import { createSkillCandidateClient, type CandidateRetest, type SkillCandidate, type SkillCandidateStatus } from '@/lib/api/skill-candidates';
+import { canRecheckStaticQuality, createSkillCandidateClient, type CandidateRetest, type SkillCandidate, type SkillCandidateStatus } from '@/lib/api/skill-candidates';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { verificationStatusLabel, type OptimizationSkill } from '@/lib/api/optimization';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
-import { downloadSkillZip } from '@/lib/optimization/download-skill-zip';
+import { downloadSkillZip, saveSkillZip } from '@/lib/optimization/download-skill-zip';
 import { cn } from '@/lib/utils';
 import { CandidateDiffPreview } from './CandidateDiffPreview';
 import type { OptimizationIteration } from '@/lib/api/skill-optimization-session';
@@ -340,6 +340,10 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
         }
       } else if (action === 'download') {
         if (record.publishedVersion != null) await downloadSkillZip(projectId, name, record.publishedVersion, signal);
+        else {
+          const zip = await api.download(projectId, name, record.baseVersion, { candidateId: record.id }, signal);
+          if (!signal.aborted) saveSkillZip(zip, name, 'v' + record.baseVersion + '-candidate-' + record.id.slice(-8));
+        }
       } else if (record.publishedVersion != null) {
         if (action === 'activate') await library.activate(projectId, name, record.publishedVersion, signal);
         else await library.recordExternalVerification(projectId, name, record.publishedVersion, action, signal);
@@ -426,10 +430,14 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
             onClick={() => void act(record, 'activate')}>{t('optimization.skillCandidateRecords.activatePublishedVersion')}</Button>}
         </>}
         {actionable.has(record.status) && <>
-          {record.hasRetestableSource && <Button size="sm" variant="outline" disabled={!!pending}
+          <Button type="button" size="sm" variant="outline" disabled={!!pending} onClick={() => void act(record, 'download')}>
+            <Download className="size-3.5" aria-hidden />
+            {t('optimization.skillCandidateRecords.downloadCandidateZip')}
+          </Button>
+          {canRecheckStaticQuality(record) && <Button size="sm" variant="outline" disabled={!!pending}
             onClick={() => void act(record, 'retest')}>{t(status === 'retesting'
               ? 'optimization.skillCandidateRecords.retestInProgress'
-              : workbench ? 'optimization.skillCandidateRecords.retestFromSource' : 'optimization.skillCandidateRecords.retest')}</Button>}
+              : 'optimization.skillCandidateRecords.recheckStaticQuality')}</Button>}
           <Button size="sm" variant={workbench ? 'default' : 'outline'} className={workbench ? 'h-8 px-3 font-medium' : undefined}
             disabled={!!pending || Boolean((record.sourceDiagnosisId || isRepairSession(record.id)) && status !== 'retest_passed')} onClick={event => {
               setPublishFailure(undefined);
@@ -475,6 +483,8 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
           </div>)}
         </dl>
       </> : <p className="whitespace-pre-wrap break-words">{record.summary}</p>}
+      {actionable.has(status) && (record.sourceExperimentId || record.sourceDiagnosisId) &&
+        <p className="text-xs text-foreground-secondary">{t('optimization.skillCandidateRecords.manualEvaluationHint')}</p>}
       {record.verification && <DraftVerification verification={record.verification} />}
       {verification && <p role="status">{t(verificationStatusLabel[verification.status])}</p>}
       {activeVersion && <p role="status">{t('optimization.skillCandidateRecords.activePublishedVersion')}</p>}
