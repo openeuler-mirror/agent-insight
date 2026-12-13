@@ -3,10 +3,21 @@ import type { ExperimentTraceAgent } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { EvaluationAsset, EvaluationCaseContext, EvaluationValue, EvaluatorInput, EvaluatorRef, EvaluatorResult, EvaluatorRunSettings } from './evaluation-service';
-import type { PinnedTrajectoryEvaluator } from './internal/trajectory-custom-evaluators';
 import type { AgentRuntimeOutput } from '../../foundation/agent-runtime/interfaces/agent-runtime';
 import type { BenchmarkExperiment } from './benchmark-service';
 import type { ExperimentRetryState } from './experiment-retry-service';
+
+export interface PinnedTrajectoryEvaluator {
+  id: string;
+  name: string;
+  version: string;
+  category?: 'res' | 'traj';
+  systemPrompt: string;
+  userPrompt?: string;
+  model?: string;
+  criteria?: readonly { readonly label: string; readonly note?: string }[];
+  skills?: readonly { readonly name: string; readonly rubric: string; readonly bundle?: ArtifactRef }[];
+}
 
 export interface CaseTraceSelection {
   readonly caseId: string;
