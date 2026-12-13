@@ -9,7 +9,7 @@ import { logTimingPolicy } from '../application/log-trace-timing';
 import { deepSeekStructureAttributes, deepSeekStructureEvents, isDeepSeekLog } from '../application/deepseek-log-trace';
 import { conversationStructureAttributes, conversationStructureEvents, isConversationLog } from '../application/conversation-log-trace';
 import { benchmarkConversationFramework, benchmarkModelSpanSql, needsBenchmarkTraceCompatibility } from './harbor-benchmark-otlp';
-import { harborModelPromptSql } from './clickhouse-browser-facts';
+import { harborModelPromptSql, latestSpanSql } from './clickhouse-browser-facts';
 
 import { traceSummaryRevision } from './trace-summary-versions';
 
@@ -106,7 +106,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           if (!input.receiptIds.length) return [];
           // Receipt identifiers come from the transactional publication snapshot.
           const receipts = '[' + input.receiptIds.map(id => "'" + id + "'").join(',') + ']';
-          const result = await client.execute(`SELECT argMax(span_json,sequence_id) AS span FROM observation_spans
+          const result = await client.execute(`SELECT ${latestSpanSql} AS span FROM observation_spans
             WHERE project_id={project:String} AND trace_id IN ({traces:Array(String)}) AND receipt_id IN ({receipts:Array(String)})
             GROUP BY trace_id,span_id ORDER BY trace_id,span_id FORMAT JSONEachRow`, {
             project: context.projectId, traces: '[' + input.traceIds.map(id => "'" + id + "'").join(',') + ']', receipts,
@@ -137,11 +137,11 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
             AND receipt_id IN ({receipts:Array(String)}) AND NOT has({masked:Array(String)},toString(span_id))`;
           const resume = input.after ? 'WHERE (start_ns,span_key)>({start:UInt64},{after:String})' : '';
           const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, tokens, trace_status AS status,
-            framework, source_kind, latency_ms FROM
+            framework, source_kind, latency_ms, input_text, output_text FROM
             observation_trace_summaries FINAL WHERE project_id={project:String} AND trace_key={trace:String}
               AND summary_revision={revision:String} AND NOT is_subagent LIMIT 1 FORMAT JSONEachRow`;
           const [rows, meta] = await Promise.all([
-            client.execute(`SELECT span FROM (SELECT toString(span_id) AS span_key,argMax(span_json,sequence_id) AS span,
+            client.execute(`SELECT span FROM (SELECT toString(span_id) AS span_key,${latestSpanSql} AS span,
               toUInt64OrZero(JSONExtractString(span,'startTimeUnixNano')) AS start_ns ${visible} GROUP BY span_id)
               ${resume} ORDER BY start_ns,span_key LIMIT {limit:UInt32} FORMAT JSONEachRow`,
               { ...scope, start: input.after?.start ?? '', after: input.after?.id ?? '', limit: String(input.limit + 1) }),
@@ -150,14 +150,14 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           const spans = parseSpans(rows);
           const summary = meta.trim() ? JSON.parse(meta.trim()) as {
             root: string; count: string | number; timestamp_ms: string | number; name: string; tokens: number | null; status: TraceStatus;
-            framework: string | null; source_kind: string | null; latency_ms: number | null;
+            framework: string | null; source_kind: string | null; latency_ms: number | null; input_text: string | null; output_text: string | null;
           } : undefined;
           const seen = new Map(spans.slice(0, input.limit).map(span => [span.spanId, span]));
           const anchors: ObservationSpan[] = [];
           async function load(ids: string[]) {
             const need = ids.filter(id => matches(id, spanId) && !seen.has(id));
             if (!need.length) return;
-            const entries = parseSpans(await client.execute(`SELECT argMax(span_json,sequence_id) AS span ${visible}
+            const entries = parseSpans(await client.execute(`SELECT ${latestSpanSql} AS span ${visible}
               AND span_id IN ({ids:Array(String)}) GROUP BY span_id FORMAT JSONEachRow`, {...scope, ids: clickhouseArray(need)}));
             for (const entry of entries) {
               seen.set(entry.spanId, entry);
@@ -177,11 +177,28 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           if ((input.after || !summary?.root) && spans.some(needsBenchmarkTraceCompatibility)) {
             if (summary?.root) await load([summary.root]);
             else {
-              const [root] = parseSpans(await client.execute(`SELECT argMax(span_json,sequence_id) AS span ${visible}
+              const [root] = parseSpans(await client.execute(`SELECT ${latestSpanSql} AS span ${visible}
                 GROUP BY span_id HAVING empty(JSONExtractString(span,'parentSpanId'))
                 ORDER BY toUInt64OrZero(JSONExtractString(span,'startTimeUnixNano')),span_id LIMIT 1 FORMAT JSONEachRow`, scope));
               if (root && !seen.has(root.spanId)) anchors.push(root);
             }
+          }
+          let sessionTurns: ObservationSpan[] | undefined;
+          if (summary && (input.after || Number(summary.count) > input.limit) &&
+              [...seen.values()].some(span => span.attributes['agent_insight.session_root'] || span.attributes['agent_insight.session_turn'])) {
+            const metadata = await client.execute(`SELECT toString(span_id) AS id,
+              JSONExtractString(span,'startTimeUnixNano') AS start,JSONExtractString(span,'endTimeUnixNano') AS end
+              FROM (SELECT span_id,${latestSpanSql} AS span ${visible} GROUP BY span_id)
+              WHERE JSONExtractString(span,'parentSpanId')={root:String}
+                AND JSONExtractBool(span,'attributes','agent_insight.session_turn')
+              ORDER BY toUInt64(start),id FORMAT JSONEachRow`, { ...scope, root: summary.root });
+            sessionTurns = metadata.trim().split('\n').filter(Boolean).map(line => {
+              const { id, start, end } = JSON.parse(line) as { id: string; start: string; end: string };
+              return { traceId: input.traceId, spanId: id, parentSpanId: summary.root, name: 'turn',
+                startTimeUnixNano: start, endTimeUnixNano: end || undefined,
+                attributes: { 'agent_insight.session_turn': true, input: summary.input_text, output: summary.output_text,
+                  traceStatus: summary.status } };
+            });
           }
           let benchmarkUserPrompt: string | null | undefined;
           const benchmarkRoot = !input.after
@@ -199,7 +216,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
                 argMinIf(prompt, tuple(start_ns, span_id), notEmpty(JSONExtractString(span,'parentSpanId'))
                   AND JSONExtractString(fields,'service.name')='harbor' AND JSONExtractString(fields,'agent_insight.source')='otlp'
                   AND ${benchmarkModelSpanSql('fields')}) AS earliest
-              FROM (SELECT span_id, argMax(span_json,sequence_id) AS span, JSONExtractRaw(span,'attributes') AS fields
+              FROM (SELECT span_id, ${latestSpanSql} AS span, JSONExtractRaw(span,'attributes') AS fields
                 ${visible} GROUP BY span_id)
               FORMAT JSONEachRow`, scope);
             const { reported, earliest } = JSON.parse(query) as { reported: string | number; earliest: string | null };
@@ -220,7 +237,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
               if(JSONExtractString(fields,'gen_ai.tool.name') IN (${tools}) OR JSONExtractString(fields,'kind')='task',
                 arrayFilter(target -> notEmpty(target), [${targets}]), []) AS dispatchTargets,
               map(${fields}) AS attributes
-              FROM (SELECT trace_id, span_id, argMax(span_json,sequence_id) AS span, JSONExtractRaw(span,'attributes') AS fields
+              FROM (SELECT trace_id, span_id, ${latestSpanSql} AS span, JSONExtractRaw(span,'attributes') AS fields
                 ${visible} GROUP BY trace_id,span_id)
               QUALIFY (countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_leader') OVER () > 0
                 AND countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_member') OVER () > 0)
@@ -244,17 +261,16 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
               JSONExtractString(span,'name') AS name, JSONExtractString(span,'startTimeUnixNano') AS startTimeUnixNano,
               JSONExtractString(span,'endTimeUnixNano') AS endTimeUnixNano,
               map(${fields}) AS attributes
-              FROM (SELECT trace_id, span_id, argMax(span_json,sequence_id) AS span, JSONExtractRaw(span,'attributes') AS fields
+              FROM (SELECT trace_id, span_id, ${latestSpanSql} AS span, JSONExtractRaw(span,'attributes') AS fields
                 ${visible} GROUP BY trace_id,span_id)
               WHERE JSONExtractString(fields,'agent_insight.framework')={logFramework:String}
                 AND JSONExtractString(fields,'agent_insight.source')='otlp-log'
               QUALIFY name IN (${eventNames}) OR start_ns=min(start_ns) OVER () OR start_ns=max(start_ns) OVER ()
               FORMAT JSONEachRow`, {...scope, logFramework: String(logFramework)}));
           }
-          return { spans, anchors, jiuwenStructure, logStructure, benchmarkUserPrompt, count: Number(summary?.count ?? spans.length), root: summary?.root,
+          return { spans, anchors, sessionTurns, jiuwenStructure, logStructure, benchmarkUserPrompt, count: Number(summary?.count ?? spans.length), root: summary?.root,
             tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
-            latencyMs: summary && (summary.framework === 'opencode' || logTimingPolicy(summary.framework, summary.source_kind))
-              ? summary.latency_ms : undefined,
+            latencyMs: summary?.latency_ms ?? (summary && logTimingPolicy(summary.framework, summary.source_kind) ? null : undefined),
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };
         },
       },

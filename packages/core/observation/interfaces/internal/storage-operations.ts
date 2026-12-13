@@ -42,7 +42,7 @@ export interface ObservationOperations {
     traceId: string; receiptIds: readonly string[]; masked: readonly string[]; revision: string; limit: number;
     after?: { start: string; id: string }; focus?: string;
   }, {
-    spans: ObservationSpan[]; anchors: ObservationSpan[]; jiuwenStructure?: JiuwenStructure; logStructure?: ObservationSpan[];
+    spans: ObservationSpan[]; anchors: ObservationSpan[]; sessionTurns?: ObservationSpan[]; jiuwenStructure?: JiuwenStructure; logStructure?: ObservationSpan[];
     benchmarkUserPrompt?: string | null;
     count: number; root?: string; tokens?: number; status?: TraceStatus; name?: string; timestamp?: string; latencyMs?: number | null;
   }>;

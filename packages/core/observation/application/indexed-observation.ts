@@ -165,7 +165,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       isSubagent,
       anomaly: a.anomalyStatus === 'detected' || a.anomaly === 'abnormal' ? 'abnormal' : a.anomalyStatus === 'detecting' ? 'detecting' : 'normal',
       label: text(a.label),
-      model: text(modelName(span), models.length === 1 ? models[0].name : undefined),
+      model: text(modelName(span), models.every(call => call.name === models[0].name) ? models[0]?.name : undefined),
       latencyMs: !isSubagent && trace.latencyMs !== undefined ? trace.latencyMs ?? undefined :
         duration(span) ?? measure(a.latency) ??
           (!isSubagent && ended ? Number(BigInt(ended.startTimeUnixNano) - BigInt(span.startTimeUnixNano)) / 1_000_000 : undefined),

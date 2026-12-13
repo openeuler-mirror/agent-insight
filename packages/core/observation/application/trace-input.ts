@@ -1,3 +1,4 @@
+import { attachSessionTurns } from './session-turns';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeCodexCollectorTrace, reconcileCodexCollectorSpan } from '../adapters/codex-otlp';
@@ -112,7 +113,7 @@ export function parseOtlp(input: unknown, allowEmpty = false): ObservationSpan[]
   });
   if (!allowEmpty && !spans.length) throw new TypeError('Packet contains no spans');
   const normalized = normalizeCodexCollectorTrace(deduplicateSpans(spans, reconcileCodexCollectorSpan));
-  return withoutJiuwenHealthTraces(normalizeLegacyBenchmarkSpans(normalized).map(normalizeJiuwenTrajectorySpan));
+  return attachSessionTurns(withoutJiuwenHealthTraces(normalizeLegacyBenchmarkSpans(normalized).map(normalizeJiuwenTrajectorySpan)));
 }
 
 function deduplicateSpans(spans: readonly ObservationSpan[],

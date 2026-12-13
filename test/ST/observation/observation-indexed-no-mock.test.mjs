@@ -830,6 +830,59 @@ test('real observation search, shared tags and measured fleet data work on Postg
     resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
     scopeSpans: [{ spans }],
   }] });
+  const conversation = randomUUID().replaceAll('-', '');
+  const sendTurn = async (index, running = false) => {
+    const start = startTime + (index ? 63_000_000_000n : 0n);
+    const spanId = index ? 'af'.repeat(8) : 'ae'.repeat(8);
+    const turn = { ...span(spanId, 'invoke_agent', undefined, 0, [
+      attr('gen_ai.operation.name', 'invoke_agent'), attr('gen_ai.conversation.id', conversation),
+      { key: 'agent_insight.session_turn', value: { boolValue: true } },
+      attr('input', 'prompt ' + index), attr('output', running ? '' : 'answer ' + index),
+      attr('traceStatus', running ? 'running' : 'success'),
+    ]), traceId: conversation, startTimeUnixNano: String(start),
+    endTimeUnixNano: String(start + (running ? 0n : index ? 2_000_000_000n : 3_000_000_000n)) };
+    const call = { ...turn, parentSpanId: spanId, spanId: index ? 'bf'.repeat(8) : 'be'.repeat(8),
+      name: 'chat', attributes: [attr('gen_ai.operation.name', 'chat'), attr('gen_ai.request.model', 'turn-fixture'),
+        attr('gen_ai.usage.input_tokens', 12), attr('gen_ai.usage.output_tokens', 5)] };
+    await assertNativeJson(index ? first : second, 'traces', JSON.stringify(jiuwenPacket(running ? [turn] : [turn, call])),
+      { ...nativeOptions, 'Idempotency-Key': randomUUID() });
+  };
+  await sendTurn(1);
+  await sendTurn(0);
+  await sendTurn(1);
+  await sendTurn(1, true);
+  const conversationPath = '/traces/' + conversation;
+  const turnRows = (operator, value) => read(first, '/observation-data?' + new URLSearchParams({
+    traceId: conversation, filters: JSON.stringify([{ column: 'latency', operator, value }]),
+  }));
+  for (let attempt = 0; attempt < 70; attempt++) {
+    if ((await turnRows('>=', 5000)).items.length) break;
+    await delay(100);
+  }
+  const aggregated = await read(second, conversationPath);
+  assert.equal(aggregated.spans.length, 5);
+  assert.equal(aggregated.latencyMs, 5000);
+  assert.equal(aggregated.status, 'success');
+  const pageTurns = new Set();
+  let turnPage;
+  do {
+    turnPage = await read(first, conversationPath + '?spanLimit=1' +
+      (turnPage ? '&spanCursor=' + encodeURIComponent(turnPage.nextSpanCursor) : ''));
+    assert.equal(turnPage.latencyMs, 5000);
+    for (const item of turnPage.spans) {
+      if (item.attributes['agent_insight.session_turn']) pageTurns.add(item.name);
+      if (item.spanId === aggregated.rootSpanId) {
+        assert.equal(item.attributes.input, 'prompt 0');
+        assert.equal(item.attributes.output, 'answer 1');
+      }
+    }
+  } while (turnPage.nextSpanCursor);
+  assert.deepEqual([...pageTurns].sort(), ['turn 1', 'turn 2']);
+  const sessionRows = (await turnRows('<=', 5000)).items;
+  assert.equal(sessionRows.length, 1);
+  assert.deepEqual([sessionRows[0].input, sessionRows[0].output, sessionRows[0].latencyMs, sessionRows[0].tokens],
+    ['prompt 0', 'answer 1', 5000, 34]);
+  assert.equal((await turnRows('>', 5000)).items.length, 0);
   const probeResponse = await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([probe(probeTraceId)])), nativeOptions);
   assert.equal(probeResponse.get('X-Agent-Insight-Trace-Id'), null);
   const mixedAgent = { ...span(rootSpanId, 'jiuwen probe regression Agent', undefined, 3_000_000, [
@@ -839,12 +892,16 @@ test('real observation search, shared tags and measured fleet data work on Postg
     attr('gen_ai.operation.name', 'chat'), attr('gen_ai.request.model', 'fixture'),
   ]), traceId: mixedAgentId };
   const mixedResponse = await assertNativeJson(first, 'traces',
-    JSON.stringify(jiuwenPacket([probe(mixedProbeId), mixedAgent, mixedModel])), nativeOptions);
+    JSON.stringify(jiuwenPacket([probe(mixedProbeId), mixedAgent, mixedModel,
+      { ...mixedModel, spanId: 'c7'.repeat(8) }])), nativeOptions);
   assert.equal(mixedResponse.get('X-Agent-Insight-Trace-Id'), mixedAgentId);
   for (let attempt = 0; attempt < 50; attempt++) {
     const [status, detail] = await json(second, '/traces/' + mixedAgentId);
-    if (status === 200 && detail.spans.length === 2) {
+    if (status === 200 && detail.spans.length === 3) {
       assert.equal(detail.spans.find(span => span.spanId === childSpanId)?.parentSpanId, rootSpanId);
+      const rows = await read(second, '/observation-data?traceId=' + mixedAgentId + '&model=fixture');
+      assert.equal(rows.items.length, 1);
+      assert.equal(rows.items[0].model, 'fixture');
       break;
     }
     if (attempt === 49) assert.fail('The Agent Trace from the mixed export must be indexed.');

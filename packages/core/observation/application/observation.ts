@@ -1,3 +1,4 @@
+import { projectSession } from './session-turns';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -208,7 +209,7 @@ export function createObservation(
     ]);
     const mask = deleted.get(traceId) ?? new Set<string>();
     if (mask.has('')) throw observationError('TRACE_NOT_FOUND', 'not-found', '未找到该 Trace。');
-    const available = normalizeLegacyBenchmarkSpans(withoutDeletedSpans(indexed, mask)).map(normalizeJiuwenTrajectorySpan);
+    const available = projectSession(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(indexed, mask)).map(normalizeJiuwenTrajectorySpan));
     const rawSummary = summarize(traceId, available, traceRevision(receiptIds, [...mask]));
     const { spans, rootSpanId, added } = presentTraceSpans(available, rawSummary.rootSpanId);
     const summary = { ...rawSummary, rootSpanId, spanCount: rawSummary.spanCount + added };
@@ -249,7 +250,7 @@ export function createObservation(
     const window = result.spans.slice(0, page.limit);
     const stored = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
     const benchmarkRows = normalizeLegacyBenchmarkSpans(stored);
-    const rows = benchmarkRows.map(normalizeJiuwenTrajectorySpan);
+    const rows = projectSession(benchmarkRows.map(normalizeJiuwenTrajectorySpan), result.sessionTurns);
     const rawSummary = { ...summarize(traceId, rows, revision, !page.cursor && result.count <= window.length),
       ...(result.latencyMs !== undefined && { latencyMs: result.latencyMs }),
       ...(result.status && { status: result.status }), ...(result.root && { rootSpanId: result.root }),
@@ -334,7 +335,7 @@ export function createObservation(
     return { items: traceIds.flatMap(id => {
       const mask = deleted.get(id) ?? new Set<string>();
       if (mask.has('')) return [];
-      const spans = normalizeLegacyBenchmarkSpans(withoutDeletedSpans(byTrace.get(id) ?? [], mask)).map(normalizeJiuwenTrajectorySpan);
+      const spans = projectSession(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(byTrace.get(id) ?? [], mask)).map(normalizeJiuwenTrajectorySpan));
       const trace = summarize(id, spans, traceRevision(groups.get(id)!, [...mask]));
       return [{ trace, spans }];
     }),

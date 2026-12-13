@@ -102,11 +102,19 @@ const nativeTaskInput = `multiIf(
     ${attributePresent('content', jiuwenEnvelope)}, NULL), ${attributePresent('openjiuwen.span.input')}),
   NULL)`;
 
+// Receipt order is not event order when an offline uploader replays live snapshots.
+export const latestSpanSql = `argMax(span_json,tuple(
+  if(position(span_json, '"agent_insight.session_turn":true') > 0
+    OR position(span_json, '"agent_insight.session_root":true') > 0,
+    tuple(toUInt64OrZero(JSONExtractString(span_json,'endTimeUnixNano')),
+      JSONExtractString(span_json,'attributes','traceStatus') != 'running'),
+    tuple(toUInt64(0), true)), sequence_id))`;
+
 export function executionFactsSql(includeSubagents: boolean) {
   return `WITH
     committed AS (
       SELECT toString(trace_id) AS trace_key, toString(span_id) AS span_key,
-             argMax(span_json, sequence_id) AS latest
+             ${latestSpanSql} AS latest
       FROM observation_spans
       WHERE project_id = {project:String}
         AND (toString(trace_id), receipt_id) IN (SELECT trace_id, receipt_id FROM published)
@@ -162,11 +170,21 @@ export function executionFactsSql(includeSubagents: boolean) {
         arrayFilter(s -> ${isTool('s.6')}, measured_spans) AS tool_spans,
         intDiv(if(is_subagent,current_span.3,trace_start),1000000) AS timestamp_ms,
         current_span.6 AS attributes,
-        root_span.6 AS root_attributes
+        root_span.6 AS root_attributes,
+        if(NOT is_subagent AND JSONExtractBool(root_span.6,'agent_insight.session_root'),
+          arraySort(s -> (s.3,s.1),arrayFilter(s -> s.2=root_key AND JSONExtractBool(s.6,'agent_insight.session_turn'),trace_spans)),
+          []) AS session_turns
       FROM paths
     ),
     timing AS (
       SELECT *,
+        notEmpty(session_turns) AS has_turns,
+        arrayFold((a,s) -> tuple(greatest(a.1,ifNull(s.4,s.3)),
+          a.2 + greatest(toInt128(0),toInt128(ifNull(s.4,s.3))-toInt128(greatest(a.1,s.3)))),
+          session_turns,tuple(toUInt64(0),toInt128(0))) AS active_intervals,
+        if(has_turns,JSONExtractString(session_turns[1].6,'input'),NULL) AS session_input,
+        if(has_turns,JSONExtractString(session_turns[-1].6,'output'),NULL) AS session_output,
+        if(has_turns,session_turns[-1].6,attributes) AS final_fields,
         ${attribute('agent_insight.framework', 'root_attributes')} AS log_timing_framework,
         NOT is_subagent AND ${attribute('agent_insight.source', 'root_attributes')}='${logTraceSource}'
           AND log_timing_framework IN (${logTimingPolicies.map(policy => `'${policy.framework}'`).join(',')}) AS is_log_timing,
@@ -185,14 +203,14 @@ export function executionFactsSql(includeSubagents: boolean) {
         coalesce(${number('cost','gen_ai.usage.cost')}, ${sumKnown(modelSpans,`coalesce(${value('cost')},${value('gen_ai.usage.cost')})`)}) AS total_cost,
         if(is_log_timing, if(log_timing.4 OR log_timing.2>0,
           toFloat64(log_timing.3 + if(log_timing.2>0, log_timing.2-log_timing.1, 0)) / 1000000, NULL),
-          coalesce(${numeric('agent_insight.active_duration_ms')}, ${spanDuration('current_span')}, ${numeric('latency')},
+          if(has_turns,toFloat64(active_intervals.2)/1000000,coalesce(${numeric('agent_insight.active_duration_ms')}, ${spanDuration('current_span')}, ${numeric('latency')},
           if(NOT is_subagent AND NOT empty(completions),
-            ${elapsed('current_span.3', 'completions[1].3')},NULL))) AS latency_ms,
+            ${elapsed('current_span.3', 'completions[1].3')},NULL)))) AS latency_ms,
         if(is_log_timing,log_timing_framework,
           coalesce(${text('framework','agent_insight.framework','agent.framework')}, ${attributePresent('framework','root_attributes')})) AS framework,
-        arrayFilter(x -> NOT empty(x), arrayMap(s -> ifNull(${selectString(...model)}, ''), language_spans)) AS derived_models,
-        coalesce(${text('executionStatus','execution_status')}, '') AS reported_execution,
-        coalesce(${text('traceStatus','trace_status')}, '') AS reported_trace,
+        arrayDistinct(arrayFilter(x -> NOT empty(x), arrayMap(s -> ifNull(${selectString(...model)}, ''), language_spans))) AS derived_models,
+        coalesce(nullIf(JSONExtractString(final_fields,'executionStatus'),''),JSONExtractString(final_fields,'execution_status')) AS reported_execution,
+        coalesce(nullIf(JSONExtractString(final_fields,'traceStatus'),''),JSONExtractString(final_fields,'trace_status')) AS reported_trace,
         coalesce(${text('taskId', 'task_id', 'task.id', 'gen_ai.conversation.id')}, '') AS task_key
       FROM owned
     ),
@@ -201,10 +219,10 @@ export function executionFactsSql(includeSubagents: boolean) {
         current_span.5 AS span_name, is_subagent, length(measured_spans) AS span_count,
         framework, coalesce(${attributePresent('platform')},framework) AS platform,
         ${text(...names)} AS agent_name, ${text('subagentName')} AS subagent_name, ${text('subagentType')} AS subagent_type,
-        coalesce(overlay.query_text,${text('query','input')},if(NOT is_subagent,${nativeTaskInput},
+        coalesce(overlay.query_text,session_input,${text('query','input')},if(NOT is_subagent,${nativeTaskInput},
           coalesce(${attributePresent('input.value')},${firstPrompt('agent_messages',`coalesce(if(${attribute('role','s.6')}='user',
             ${attributePresent('content','s.6')},NULL),${selectString('input','input.value')})`)})),current_span.5) AS input_text,
-        coalesce(overlay.final_result,${text('finalResult','output')},
+        coalesce(overlay.final_result,session_output,${text('finalResult','output')},
           if(NOT is_subagent AND NOT empty(reported_outputs),
             ${attributePresent('agent_insight.framework.output','(arrayFirst(s -> s.3 = arrayMax(x -> x.3, reported_outputs), reported_outputs)).6')},
             if(is_subagent, coalesce(${attributePresent('output.value')},
@@ -216,7 +234,7 @@ export function executionFactsSql(includeSubagents: boolean) {
           NOT is_subagent AND framework='opencode' AND root_span.2 != '','running',reported_execution='in_progress','running',
           reported_execution='completed','success',reported_execution IN ('failed','interrupted'),reported_execution,
           reported_trace IN ('running','timed_out','success','failed','interrupted'),reported_trace,
-          ${attribute('otel.status_code')}='ERROR','failed',current_span.4 IS NOT NULL OR JSONType(attributes,'executionId')='String','success','running') AS trace_status,
+          ${attribute('otel.status_code','final_fields')}='ERROR','failed',current_span.4 IS NOT NULL OR JSONType(attributes,'executionId')='String','success','running') AS trace_status,
         multiIf(overlay.score >= 0.8,'passed',overlay.score < 0.8,'failed',overlay.state IN ('queued','running'),'evaluating','unscored') AS score_status,
         multiIf(ras.task_id != '' OR ${attribute('anomalyStatus')}='detected' OR ${attribute('anomaly')}='abnormal','abnormal',
           ${attribute('anomalyStatus')}='detecting','detecting','normal') AS anomaly,

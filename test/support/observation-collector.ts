@@ -73,7 +73,11 @@ export function createCollectorReplay(options?: Parameters<typeof createTelemetr
       receiptIds: readonly string[]; traceIds?: readonly string[]; traceId?: string; limit: number; focus?: string;
     }) {
       assert.deepEqual(who, context);
-      const visible = input.receiptIds.flatMap(id => projected.get(id) ?? []);
+      const unique = new Map<string, ObservationSpan>();
+      for (const span of input.receiptIds.flatMap(id => projected.get(id) ?? [])) {
+        unique.set(span.traceId + ':' + span.spanId, span);
+      }
+      const visible = [...unique.values()];
       if (operation === 'observation.span-page') {
         const trace = visible.filter(span => span.traceId === input.traceId);
         const anchors = trace.filter(span => span.spanId === input.focus);
@@ -115,5 +119,13 @@ export async function replayCollectorTrace(packet: unknown, wire?: OtlpWireForma
   await replay.ingest('traces', packet, wire);
   const traces = await replay.read();
   assert.equal(traces.length, 1, 'Expected a single Trace from the collector fixture');
-  return traces[0];
+  const before = traces[0];
+  await replay.ingest('traces', packet, wire);
+  const retried = await replay.read();
+  assert.equal(retried.length, 1);
+  const after = retried[0];
+  assert.deepEqual(after.detail.spans, before.detail.spans);
+  assert.deepEqual(after.executions.map(({ traceRevision, ...rest }) => rest),
+    before.executions.map(({ traceRevision, ...rest }) => rest));
+  return after;
 }
