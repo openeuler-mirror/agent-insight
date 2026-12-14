@@ -1,6 +1,7 @@
 import { modelConfigError, modelOutputLimit } from '../model-configuration-input';
-import type { ModelProtocolPath, ModelProxyReply, ModelProxySummary, TaskModelRequest } from '../../task-model/task-model-service';
-import type { ModelConnection, ModelForwardOptions } from '../model-configuration-service';
+import type {
+  ModelConnection, ModelForwardOptions, ModelForwardRequest, ModelProtocolPath, ModelProxyReply, ModelProxySummary,
+} from '../model-configuration-service';
 
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue | undefined =>
@@ -9,7 +10,7 @@ const maxResponseBytes = 4 * 1024 * 1024;
 const failure = () => modelConfigError('MODEL_PROXY_UPSTREAM_FAILED', 'upstream-failure', 'The configured provider returned an invalid response.');
 const invalid = () => modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'The model request exceeds its permitted bounds.');
 
-function payloadFor(config: ModelConnection, input: TaskModelRequest, options: ModelForwardOptions = {}) {
+function payloadFor(config: ModelConnection, input: ModelForwardRequest, options: ModelForwardOptions = {}) {
   const limit = modelOutputLimit(options.maxOutputTokens);
   const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
   const useProviderDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
@@ -118,7 +119,7 @@ function collectEvents(summary: ModelProxySummary, reported: Partial<Reported>) 
   };
 }
 
-export async function forwardModelRequest(config: ModelConnection, path: ModelProtocolPath, input: TaskModelRequest,
+export async function forwardModelRequest(config: ModelConnection, path: ModelProtocolPath, input: ModelForwardRequest,
   request: (body: string) => Promise<Response>, onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply> {
   const nativePath = config.protocol === 'anthropic' ? 'v1/messages' : 'v1/chat/completions';
   if (path !== nativePath) throw modelConfigError('MODEL_PROXY_PROTOCOL_MISMATCH', 'invalid-input', 'The requested protocol does not match the configured provider.');

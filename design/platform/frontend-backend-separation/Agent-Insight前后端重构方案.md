@@ -76,7 +76,7 @@ flowchart TB
 | E4 设备命令 | 持久登记发给设备的命令。平台从共享记录分配命令，并通过 WebSocket 发送给持有设备连接的进程。按命令编号保存收件确认和执行结果，设备重连后补投未确认命令，客户端按编号去重。 | `foundation/device-commands/` |
 | E5 项目与鉴权 | 负责 IAM 登录和外部账号绑定。Controller 处理跳转和回调，认证适配器验证外部身份，模块按提供方和稳定账号标识找到同一个平台用户。登录时无需选项目，访问项目时再由 `AccessService.authorize()` 检查成员权限。 | `project-auth/` |
 
-`foundation/` 集中放平台共用的能力，包括设备命令、设备管理与协议、故障注入、模型配置、任务模型转发、平台设置、用量、快速开始、存储、日志与内置 Agent 运行时。
+`foundation/` 集中放平台共用的能力，包括设备命令、设备管理与协议、故障注入、模型配置与内部调用、文档解析、平台设置、用量、快速开始、存储、日志与内置 Agent 运行时。
 
 ### 2.2 各目录分别放什么
 
@@ -87,7 +87,7 @@ flowchart TB
 | `apps/client/` | `src/communication/` 负责与平台可靠收发，`src/handlers/` 分派平台命令。`cli/` 提供安装、运行和本机导出等入口，`src/capabilities/` 提供设备执行及可靠性能力。 |
 | `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权、Coding Agent 示例六个业务模块，以及平台通用能力 foundation。六个业务模块的公开服务、扩展接口及其输入输出放在各自的 `interfaces/` 根层。内部存储和协作契约放在 `interfaces/internal/`。业务流程实现在 `application/`，共用入参校验放 `validation/`，格式转换和存储接入实现在 `adapters/`。 |
 | `packages/core/foundation/storage/` | 稳定存储接口、数据库及文件和缓存实现、表结构迁移。从本包 `index.ts` 导入。 |
-| `packages/core/foundation/` | 设备、运行时、模型、配置和存储等子模块按职责独立维护。`common/` 提供上下文、分页、产物引用、错误和日志。 |
+| `packages/core/foundation/` | 设备、运行时、模型、配置和存储等子模块按职责独立维护。`common/` 提供上下文、分页、产物引用、文档解析、错误和日志。 |
 | `extensions/` | 一级按所属模块划分，二级按扩展类型划分。每一类在自己的 registry.json 登记实现。框架专用采集、解析和 OTLP 转换随框架扩展维护，诊断、评测、优化的内置 Skill 随各自模块交付。 |
 | [`example/`](../../../example/) | 面向用户和开发者的示例应用。每个应用单独放一个子目录，说明如何运行，以及在平台上能看到什么。 |
 | `test/` | 测试用例和测试专用支撑。单测按模块归入 `UT/`，系统测试按被测模块归入 `ST/`，跨模块核心 E2E 集中在 `ST/e2e/`。夹具、测试运行辅助代码和配套资源归入 `support/`。 |
@@ -253,9 +253,8 @@ agent-insight/
 │           │   ├── application/             # 任务生命周期、并发、工作区和交互编排
 │           │   └── adapters/opencode/        # OpenCode 运行时适配
 │           ├── fault-injection/             # 故障目录、试验与结果
-│           ├── model-config/                 # 模型配置、凭据和连接校验
+│           ├── model-config/                 # 模型配置、凭据、连接校验和内部模型调用
 │           ├── settings/                     # 平台设置及持久化
-│           ├── task-model/                   # 设备任务与模型转发的关联
 │           ├── usage/                        # 平台用量统计
 │           ├── storage/                    # 仓内的公共存储模块，由数据库重构专项维护
 │           │   ├── index.ts                # 存储契约的统一导出入口
@@ -285,7 +284,8 @@ agent-insight/
 │           │       └── analytical/clickhouse/upgrades/
 │           └── common/                         # 各业务模块共同使用的能力
 │               ├── context/call-context.ts      # 当前身份、项目、请求编号、取消信号
-│               ├── shared-interfaces/{pagination,artifact-ref}.ts
+│               ├── shared-interfaces/{pagination,artifact-ref,document-parser}.ts
+│               ├── document-parser.ts         # 平台和评测共用的文档解析
 │               ├── errors/{app-error,error-code,safe-error}.ts
 │               └── logging/{logger,redaction,rotation}.ts
 ├── extensions/                     # 模块 / 扩展类型 / 具体实现

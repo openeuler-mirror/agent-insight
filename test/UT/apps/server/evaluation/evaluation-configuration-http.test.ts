@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { createEvaluationConfigurationController } from '../../../../../apps/server/src/controllers/evaluation-configuration';
 import { createProjectAccess, json } from '../../../../../apps/server/src/http/project-request';
 import { createEvaluationConfigurationMock } from '../../../../../packages/core/evaluation/adapters/evaluation-configuration-mock';
-import { createDocumentParser } from '../../../../../packages/core/foundation/task-model/adapters/document-parser';
+import { createDocumentParser } from '../../../../../packages/core/foundation/common/document-parser';
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createBootstrapAccess } from '../../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
 

@@ -9,19 +9,16 @@ import { createDiagnosisExecutionController } from '../controllers/diagnosis-exe
 import { composeDiagnosis } from './diagnosis';
 import { createDiagnosisRunController } from '../controllers/diagnosis-runs';
 import { createExternalLoginFixture } from '../../../../packages/core/project-auth/adapters/credentials/external-login-mock';
-import { createTaskModelController } from '../controllers/task-model';
-import { createNativeTaskModelProxy } from '../../../../packages/core/foundation/task-model/application/native-task-model';
+import { createDocumentParsingController } from '../controllers/document-parsing';
 import { composeDiagnosisCopilot } from './diagnosis-copilot';
 import { loadPlatformSkills } from './builtin-skills';
 import { diagnosisOptimizationKind } from '../../../../packages/core/optimization/application/diagnosis-copilot';
 import { composeOptimizationCandidates } from './optimization-candidates';
 import { createCandidateRecords } from '../../../../packages/core/optimization/adapters/candidate-records';
 import { createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
-import { createPostgresTaskModelRecords } from '../../../../packages/core/foundation/task-model/adapters/task-model-postgresql';
-import { createDocumentParserMock, createTaskModelProxyMock } from '../../../../packages/core/foundation/task-model/adapters/task-model-mock';
 import { createClientInstallDownloadController } from '../controllers/client-install-download';
 import { createClientInstallDownloadMock } from '../../../../packages/core/foundation/device-management/adapters/client-install-download-mock';
-import { createDocumentParser } from '../../../../packages/core/foundation/task-model/adapters/document-parser';
+import { createDocumentParser } from '../../../../packages/core/foundation/common/document-parser';
 import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { createPersonalInstallers } from '../../../../packages/core/foundation/device-management/adapters/personal-installers';
 import { createCollectorIntegrationController } from '../controllers/collector-integration';
@@ -148,7 +145,7 @@ import { createCustomEvaluatorPostgresql } from '../../../../packages/core/evalu
 import { createCustomEvaluatorController } from '../controllers/custom-evaluators';
 import { createAgentEvaluationVersionStorage } from '../../../../packages/core/evaluation/adapters/agent-evaluation-version-storage';
 import { createAgentEvaluationVersionsController } from '../controllers/agent-evaluation-versions';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
@@ -468,8 +465,6 @@ const deviceConfigured = ['EVALUATION_DEVICE_ID', 'EVALUATION_DEVICE_TOKEN'].som
 const deviceTraceOwner = createDeviceTraceOwnerLookup(runner);
 let deviceCommandController: ReturnType<typeof createDeviceCommandController> | undefined;
 let fixedDeviceCredentials: { clientId: string; token: string } | undefined;
-let taskModelDevice: { clientId: string; digest: Buffer; commands: ReturnType<typeof createDeviceCommands> } | undefined;
-const taskCredentialHash = (value: string) => createHash('sha256').update(value).digest();
 if (deviceConfigured) {
   const clientId = required('EVALUATION_DEVICE_ID');
   const deviceToken = required('EVALUATION_DEVICE_TOKEN');
@@ -483,7 +478,6 @@ if (deviceConfigured) {
       throw commandError('DEVICE_COMMAND_FORBIDDEN', 'forbidden', '没有该设备命令的访问权限。');
     }
   }, 30_000);
-  taskModelDevice = { clientId, digest: taskCredentialHash(deviceToken), commands };
   deviceCommandController = createDeviceCommandController(commands, authorize, 64 * 1024);
   const device = createDeviceEvaluation({ clientId, artifacts, commands, observation: service, traceOwner: deviceTraceOwner });
   fixedDeviceCredentials = { clientId, token: deviceToken };
@@ -605,7 +599,6 @@ const installDownloadController = createClientInstallDownloadController(
   } : undefined,
   accountOrigin?.origin,
 );
-const taskModelMock = process.env.PLATFORM_TASK_MODEL_MOCK === '1';
 const deviceControlToken = deviceLifecycleMock ? process.env.PLATFORM_DEVICE_CONTROL_MOCK_TOKEN : process.env.PLATFORM_DEVICE_CONTROL_TOKEN;
 if (deviceControlToken && (deviceControlToken.length < 24 || deviceControlToken === token)) {
   throw new Error('Use a dedicated control token of at least 24 characters.');
@@ -661,31 +654,9 @@ const faultInjectionController = createFaultInjectionController(faultLifecycle, 
   worker: faultWorkerToken ? { id: faultMockEnabled ? 'mock-fault-worker' : required('PLATFORM_FAULT_WORKER_ID'), token: faultWorkerToken } : undefined,
 });
 const modelConfiguration = storedModelConfiguration ?? createModelConfigurationMock(context => projectAdmin(context.principalId));
-const taskModelProxy = storedModelConfiguration && createNativeTaskModelProxy({
-  records: createPostgresTaskModelRecords(runner), models: storedModelConfiguration, archive: service.acceptOtlp,
-  async authorizeTask(context, taskId, action) {
-    if (!taskModelDevice || context.principalId !== 'device:' + taskModelDevice.clientId) return { ownerId: context.principalId };
-    const configId = process.env.PLATFORM_TASK_MODEL_DEVICE_CONFIG_ID?.trim();
-    const receipt = configId && await taskModelDevice.commands.getReceipt(context, taskModelDevice.clientId, taskId);
-    if (!configId || !receipt || !(receipt.state === 'received' || action === 'complete' && ['processed', 'failed'].includes(receipt.state))) {
-      throw new ApplicationError({ code: 'TASK_PROXY_DEVICE_COMMAND_REQUIRED', category: 'forbidden',
-        safeMessage: 'The device requires an acknowledged task and configured task model.', retryable: false });
-    }
-    return { ownerId: 'observation-api', configId };
-  },
-});
-const taskModelController = createTaskModelController({
-  taskProxy: taskModelMock ? createTaskModelProxyMock() : taskModelProxy,
-  documents: taskModelMock ? createDocumentParserMock() : createDocumentParser(process.env.PLATFORM_PDFTOTEXT_BINARY),
+const documentParsingController = createDocumentParsingController({
+  documents: createDocumentParser(process.env.PLATFORM_PDFTOTEXT_BINARY),
   authorize, maxBodyBytes: maxEvaluationBodyBytes,
-  async authorizeTask(req, target, requestId) {
-    const credential = /^Bearer ([!-~]{24,512})$/i.exec(req.headers.authorization ?? '')?.[1];
-    if (!taskModelMock && target === projectId && taskModelDevice && credential &&
-      timingSafeEqual(taskModelDevice.digest, taskCredentialHash(credential))) {
-      return { projectId, workspaceId: projectId, principalId: 'device:' + taskModelDevice.clientId, requestId };
-    }
-    return authorize(req, target, requestId);
-  },
 });
 const modelConfigurationController = modelConfiguration
   ? createModelConfigurationController(modelConfiguration, authorize, projectId, maxEvaluationBodyBytes) : undefined;
@@ -1409,7 +1380,7 @@ const server = createServer((req, res) => {
     if (namespace === 'artifacts' && await artifactUploadController(req, res, url, requestId)) return;
     if (await accountsController(req, res, url, requestId)) return;
     if (installDownloadController && await installDownloadController(req, res, url, requestId)) return;
-    if (taskModelController && await taskModelController(req, res, url, requestId)) return;
+    if (await documentParsingController(req, res, url, requestId)) return;
     if (usageController && await usageController(req, res, url, requestId)) return;
     if (await platformOperationsController(req, res, url, requestId)) return;
     if (deviceLifecycleController && await deviceLifecycleController(req, res, url, requestId)) return;

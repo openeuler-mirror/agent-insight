@@ -1,5 +1,4 @@
 import type { CallContext } from '../common/context/call-context';
-import type { ModelProtocolPath, ModelProxyReply, ModelProxySummary, TaskModelRequest } from '../task-model/task-model-service';
 
 export interface ModelConnection {
   provider: string;
@@ -112,6 +111,30 @@ export interface ModelGenerationService {
   search(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
 }
 
+export type ModelProtocolPath = 'v1/chat/completions' | 'v1/messages';
+
+export interface ModelForwardRequest {
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly model?: string;
+  readonly inputTokens: number;
+  readonly maxTokens?: number;
+  readonly stream: boolean;
+  readonly includeUsage: boolean;
+}
+
+export type ModelProxyReply =
+  | { readonly kind: 'json'; readonly body: Record<string, unknown>; readonly totalTokens: number }
+  | { readonly kind: 'stream'; readonly chunks: AsyncIterable<Uint8Array> };
+
+export interface ModelProxySummary {
+  finishReason?: string;
+  reasoningTokens?: number;
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
 export interface ModelForwardOptions extends ModelCallMetadata {
   readonly maxOutputTokens?: number;
   readonly timeoutMs?: number;
@@ -120,11 +143,11 @@ export interface ModelForwardOptions extends ModelCallMetadata {
 
 export interface BoundModelForwarder {
   forwardBoundRequest(context: CallContext, binding: { configId: string; revision: string }, path: ModelProtocolPath,
-    input: TaskModelRequest, options?: ModelForwardOptions): Promise<ModelProxyReply>;
+    input: ModelForwardRequest, options?: ModelForwardOptions): Promise<ModelProxyReply>;
 }
 
 export interface ModelRequestForwarder {
-  forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,
+  forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: ModelForwardRequest,
     onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply>;
 }
 
