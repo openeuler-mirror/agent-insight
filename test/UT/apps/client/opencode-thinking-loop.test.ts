@@ -242,3 +242,21 @@ test('loss of policy authorization while waiting for idle prevents stale steerin
     level: 'L1', fault: 'text_repetition' }, () => true, (_, phase) => phases.push(phase), false, () => valid);
   assert.deepEqual(phases, ['interrupted', 'recovery_failed']);
 });
+
+import { internalJudges } from '../../../../extensions/observation/agent-runtimes/opencode/terminal';
+
+test('judge isolation covers early creation, nested v1 parts and v2 context without trusting a static title', async () => {
+  for (const native of [false, true]) {
+    const judges = internalJudges();
+    const id = await judges.create(async title => {
+      const created = native ? { data: { sessionID: 'internal', title } } : { properties: { info: { id: 'internal', title } } };
+      assert.ok(judges.excludes({ type: 'session.created', ...created }));
+      return { id: 'internal' };
+    });
+    assert.ok(judges.excludes({ properties: { part: { sessionID: id } } }));
+    assert.ok(judges.excludes({ properties: { info: { sessionID: id } } }));
+    assert.ok(judges.excludes({ sessionID: id }));
+    assert.ok(judges.excludes({ data: { sessionID: id } }));
+    assert.equal(judges.excludes({ type: 'session.created', data: { sessionID: 'main', title: 'insight-ras-judge' } }), false);
+  }
+});

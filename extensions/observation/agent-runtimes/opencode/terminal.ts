@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 
 type Sink = {
@@ -5,10 +6,41 @@ type Sink = {
   push(chunk: { channel: 'llm_reasoning' | 'llm_output'; session: string; message: string; part: string; text: string; snapshot?: boolean }): void;
 };
 
+/**
+ * Share identities with both collector subscriptions. A one-use title bridges
+ * session.created arriving before create() returns the authoritative ID.
+ */
+export function internalJudges() {
+  const ids = new Set<string>();
+  const pending = new Set<string>();
+  function remember(id: string) {
+    ids.add(id);
+    if (ids.size > 1024) ids.delete(ids.values().next().value!);
+  }
+  function excludes(input: any) {
+    const data = input?.properties ?? input?.data ?? input;
+    const id = data?.sessionID ?? data?.part?.sessionID ?? data?.info?.sessionID ??
+      data?.info?.id ?? input?.sessionID ?? input?.session?.id ?? input?.session?.sessionID;
+    if (!id) return false;
+    if (input?.type === 'session.created' && pending.delete(data.info?.title ?? data.title)) remember(id);
+    return ids.has(id);
+  }
+  async function create(open: (title: string) => Promise<{ id?: string } | undefined>) {
+    const title = 'insight-ras-judge-' + randomUUID();
+    pending.add(title);
+    try {
+      const id = (await open(title))?.id;
+      if (!id) throw Error('JUDGE_SESSION_FAILED');
+      remember(id);
+      return id;
+    } finally { pending.delete(title); }
+  }
+  return { excludes, create };
+}
+
 /** Accept only assistant parts anchored to the current step. Unknown deltas, tool arguments and judge sessions never enter detection. */
-export function openCodeTerminal(context: any, native: boolean, sink: Sink) {
+export function openCodeTerminal(context: any, native: boolean, sink: Sink, judges = internalJudges()) {
   const api = native ? context.session : context.client.session;
-  const judges = new Set<string>();
   type Channel = 'llm_reasoning' | 'llm_output';
   const active = new Map<string, { message: string; parts: Map<string, Channel> }>();
   const waiting = new Map<string, (ok: boolean) => void>();
@@ -23,7 +55,7 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink) {
     const d = native ? input.data : input.properties;
     const p = d?.part;
     const id = d?.sessionID ?? p?.sessionID ?? d?.info?.sessionID;
-    if (!id || judges.has(id)) return;
+    if (!id || judges.excludes(input)) return;
     if (native && input.location?.directory && resolve(input.location.directory) !== resolve(directory)) return;
     if (input.id) {
       if (seen.has(input.id)) return;
@@ -74,13 +106,8 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink) {
 
   /** Use the configured hidden judge. Cancel its session when the source attempt expires. */
   async function judge(text: string, signal: AbortSignal) {
-    const title = 'insight-ras-judge';
-    const created = native ? await api.create({ agent: 'ras-judge', title }, { signal })
-      : (await api.create({ body: { title }, signal })).data;
-    const id = created?.id;
-    if (!id) throw Error('JUDGE_SESSION_FAILED');
-    judges.add(id);
-    if (judges.size > 256) judges.delete(judges.values().next().value!);
+    const id = await judges.create(async title => native ? api.create({ agent: 'ras-judge', title }, { signal })
+      : (await api.create({ body: { title }, signal })).data);
     const stop = () => { void interrupt(id).catch(() => {}); };
     signal.addEventListener('abort', stop, { once: true });
     try {
