@@ -1,5 +1,5 @@
 import { nativeEvents, startOpenCode } from './opencode-native-session.mjs';
-import { createThinkingLoopDetector } from './opencode-thinking-loop.mjs';
+import { createReasoningObserver } from './opencode-thinking-loop.mjs';
 
 const failure = reason => new Error('OPENCODE_FAULT_' + reason);
 
@@ -42,7 +42,7 @@ export async function runOpenCodeFault(options, config, clientId, signal) {
     const id = session.id;
     const path = '/session/' + id;
     const events = nativeEvents(await request('/event'));
-    const detectors = new Map();
+    const observeReasoning = createReasoningObserver(config);
     let fault;
     let action;
     let terminal;
@@ -53,14 +53,8 @@ export async function runOpenCodeFault(options, config, clientId, signal) {
         terminal = event;
         break;
       }
-      if (fault || event.type !== 'session.reasoning.delta' || typeof event.data.delta !== 'string' ||
-          typeof event.data.assistantMessageID !== 'string' || !Number.isSafeInteger(event.data.ordinal)) continue;
-      const part = `${event.data.assistantMessageID}:${event.data.ordinal}`;
-      if (!detectors.has(part)) {
-        if (detectors.size >= 128) throw failure('REASONING_PARTS_TOO_LARGE');
-        detectors.set(part, createThinkingLoopDetector(config));
-      }
-      const judgment = detectors.get(part)(event.data.delta);
+      if (fault) continue;
+      const judgment = observeReasoning(event);
       if (!judgment) continue;
       fault = describeFault(id, clientId, event, judgment);
       const { interrupted } = await (await request(path + '/interrupt?resume=false', undefined, 'POST')).json();
