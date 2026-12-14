@@ -52,7 +52,7 @@ JS
 
 示例参数用于测试。[检测器](../../../../apps/client/src/capabilities/ras/opencode-thinking-loop.mjs)要求两个开关为布尔值，开启后起检字符数为正整数，窗口至少 100 字符，有效窗口最多 65,536 字符，重复阈值至少 2，近似度在 0 到 1 之间。
 
-[OpenCode 执行器](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs)消费 `session.reasoning.delta`，按助手消息与推理段序号隔离缓冲区。完整分句经规范化、去标点后，长度至少 12 且不同字符至少 6 才参加比较。检测使用编辑距离比较最近的有效分句。短语、未闭合的最后一句、普通回答或分属不同推理流的相似文本都不能直接作为循环证据。
+[OpenCode 执行器](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs)消费 `session.reasoning.delta` 和 `session.text.delta`，按模型调用、助手消息、通道和片段序号隔离缓冲区。完整分句经规范化、去标点后，长度至少 12 且不同字符至少 6 才参加比较。检测使用编辑距离比较最近的有效分句。短语、未闭合的最后一句、用户输入或分属不同通道的相似文本都不能直接作为循环证据。
 
 ## 扩展与验收
 
@@ -70,6 +70,8 @@ node --import tsx --test test/UT/apps/client/opencode-thinking-loop.test.ts test
 
 在客户端配置页向该设备同步 OpenCode 设置。首次安装若提示等待配置，先同步再打开终端。已打开的终端在下一次模型调用开始时检查配置版本。只有插件真实初始化检测器并提交匹配的凭据后，设备才发送 loaded。升级后重启 OpenCode，v2 后台服务在任务完成后执行 `opencode service restart`。保留已配置的隐藏子代理 `ras-judge`，使用可用模型、禁用全部工具并限制步骤。安装不会覆盖模型或创建推理服务凭据。
 
-终端的 L3 从 detection_start_chars 开始，每新增 semantic_eval_chars 个字符才可再次判定，取同一推理段最近 16384 个字符。每个插件实例同时最多一次判定，超时 30 秒，工具边界使旧判定失效。终端只上传消息、推理段、字符范围及判定和动作结果。每个会话最多自动干预一次。v1 原生弹窗和 v2 会话内恢复提示需分别验收。judge_started、anomaly、notified、interrupted、recovery_sent 分别代表开始判定、命中、通知请求成功、中断确认、恢复请求送达。确认任务恢复还要检查后续消息。
+终端的 L3 从 detection_start_chars 开始，每新增 semantic_eval_chars 个字符才可再次判定，取同一通道内同一片段最近 16384 个字符。每个插件实例同时最多一次判定，超时 30 秒，工具边界使旧判定失效。终端只上传消息、推理段、字符范围及判定和动作结果。每个会话最多自动干预一次。v1 原生弹窗和 v2 会话内恢复提示需分别验收。judge_started、anomaly、notified、interrupted、recovery_sent 分别代表开始判定、命中、通知请求成功、中断确认、恢复请求送达。确认任务恢复还要检查后续消息。
 
 用原命令升级。安装时校验摘要、入口及设备通信，失败则恢复原插件、上报程序、环境设置和版本清单。进程意外退出后重新执行命令以恢复未完成的事务。切换成功后自动清理旧 RAS 快照。保留用户插件和历史轨迹。升级期间不要手动改写安装文件。
+
+终端事件 payload.channel 使用 `llm_output` 标识回答，使用 `llm_reasoning` 标识思考。两个通道独立累计并分别执行重复规则和语义判定。若门槛为 1000 字，同一调用内 600 字思考和 600 字回答均不触发检测。调用结束、工具调用及重试时清空两者。
