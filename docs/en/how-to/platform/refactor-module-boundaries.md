@@ -68,9 +68,13 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 Replace `all` with comma-separated scenario IDs to run selected cases. Set `CORE_E2E_CHROME_PATH` or `CORE_E2E_OPENCODE_BINARY` to use a specific executable. The suite builds Web for production and runs each case with isolated SQLite, ClickHouse, and API instances. A local model protocol fixture supplies model responses while the browser, native tools, and Trace ingestion run normally. Set `CORE_E2E_ARTIFACTS` to keep the reports at a chosen path. A blocked case records which capability or dependency is missing and makes the suite exit nonzero.
 
 
-The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Both targets use the same check for all unit tests, the Web production build, and core E2E scenarios 001–005. Check the PR pipeline page for results.
+The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Both targets use the same check for the Harbor Python regression suite, all unit tests, the Web production build, and core E2E scenarios 001–005. Check the PR pipeline page for results.
 
-The workflow pins a CI image that supplies Node.js, Chromium, OpenCode, and ClickHouse. It installs dependencies from the repository lockfiles. CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. When core E2E fails, the pipeline uploads the `core-e2e-failure` artifact with scenario and stage results, durations, and error categories.
+The workflow references a versioned Linux AMD64 image tag. The image includes Node.js, Chromium, OpenCode, and ClickHouse. CI and the platform API share the Harbor build stage. CI uses Python 3.12 at `/opt/harbor/bin/python`, uv 0.9.26 at `/opt/harbor/bin/uv`, and Harbor 0.27.0 without downloading Python dependencies at runtime. Node.js dependencies still come from the repository lockfiles.
+
+From the repository root, maintainers build a new, unused SWR tag with `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`. Mount the checkout and run the Harbor workflow step with `--init --network none` so the test process has a PID greater than 1. Push the image and verify anonymous pulls before updating `container.image` in `.atomgit/workflows/pr-e2e.yml`. Keep the previous tag for rollback.
+
+CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. When core E2E fails, the pipeline uploads the `core-e2e-failure` artifact with scenario and stage results, durations, and error categories.
 
 ## Run the priority Mock workflows
 

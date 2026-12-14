@@ -112,9 +112,13 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 将 `all` 改为逗号分隔的场景编号可单独复验。可通过 `CORE_E2E_CHROME_PATH` 和 `CORE_E2E_OPENCODE_BINARY` 指定工具路径，通过 `CORE_E2E_ARTIFACTS` 指定证据目录。执行时生产编译 Web，逐例启动独立 SQLite、ClickHouse 和 API。模型 HTTP 响应来自本地协议夹具，浏览器、OpenCode 工具和 Trace 上报实际执行。报告记录源码提交、工作区状态和各阶段结果。缺少产品能力或部署依赖的用例记录为 `BLOCKED`，整轮以非零状态退出。
 
 
-AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。两个目标共用同一个门禁，运行完整 UT、Web 生产编译和核心 E2E 001–005。PR 的流水线页可查看每项结果。
+AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。两个目标共用同一个门禁，运行 Harbor Python 回归、完整 UT、Web 生产编译和核心 E2E 001–005。PR 的流水线页可查看每项结果。
 
-流水线使用固定摘要的 CI 镜像。镜像预装 Node.js、Chromium、OpenCode 和 ClickHouse。依赖按仓库锁文件安装。CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。核心 E2E 失败时，流水线上传 `core-e2e-failure` 制品，记录场景、阶段、耗时和错误类别。
+流水线通过版本标签引用 Linux AMD64 镜像。镜像预装 Node.js、Chromium、OpenCode 和 ClickHouse。门禁与平台 API 复用同一个 Harbor 构建阶段。门禁使用 `/opt/harbor/bin/python`（Python 3.12）、`/opt/harbor/bin/uv`（0.9.26）和 Harbor 0.27.0，无需在运行时下载 Python 依赖。Node.js 依赖仍按仓库锁文件安装。
+
+维护者从仓库根目录执行 `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`，其中 `CI_IMAGE` 使用 SWR 仓库中未占用的新标签。在挂载源码的容器中用 `--init --network none` 执行工作流的 Harbor 测试步骤，确保测试进程的 PID 大于 1，验证通过后推送并确认可匿名拉取，再更新 `.atomgit/workflows/pr-e2e.yml` 的 `container.image`。保留旧标签供回退。
+
+CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。核心 E2E 失败时，流水线上传 `core-e2e-failure` 制品，记录场景、阶段、耗时和错误类别。
 
 新代码的引用在当前目录结构内闭合，历史实现可在 Git 历史中查阅。
 
