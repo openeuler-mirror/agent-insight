@@ -8,13 +8,14 @@ const source = join(root, 'extensions/observation/agent-runtimes/opencode');
 const output = process.argv[2];
 if (!output) throw new Error('Pass the collector asset output directory.');
 const executable = join(root, 'node_modules/esbuild/bin/esbuild');
-for (const [input, filename, format] of [
-  ['collector-v2.ts', 'opencode-collector.js', 'esm'],
-  ['collector-v1.ts', 'opencode-v1-collector.js', 'esm'],
-  ['run-uploader.ts', 'opencode-uploader.cjs', 'cjs'],
+const plugin = join(root, 'apps/client/src/bootstrap/opencode-plugin.ts');
+for (const [entry, filename, major] of [
+  [plugin, 'opencode-collector.js', 2],
+  [plugin, 'opencode-v1-collector.js', 1],
+  [join(source, 'run-uploader.ts'), 'opencode-uploader.cjs', 0],
 ]) {
-  const entry = format === 'esm' ? join(root, 'apps/client/src/bootstrap/opencode-plugin.ts') : join(source, input);
-  execFileSync(executable, [entry, '--define:__NATIVE_V2__=' + (input === 'collector-v2.ts'), '--bundle', '--platform=node', '--target=node20',
+  const format = major ? 'esm' : 'cjs';
+  execFileSync(executable, [entry, '--define:__NATIVE_V2__=' + (major === 2), '--bundle', '--platform=node', '--target=node20',
     '--format=' + format, '--outfile=' + join(output, filename)], { stdio: 'inherit' });
 }
 

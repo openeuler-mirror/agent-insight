@@ -20,11 +20,14 @@ async function insightCheck({ scope, live }: { scope: string; live: boolean }) {
   createTerminalThinking({ enabled: false, detectors: { llm_thinking_loop: { enabled: false } } }, stub).close();
   if (!live) return;
   if (!existsSync(socket)) {
-    if (existsSync(join(home, 'device-client', scope, 'service.json'))) throw Error('DEVICE_RAS_OFFLINE');
     console.warn('Collector only. RAS requires an online device and synchronized configuration.');
     return;
   }
-  const snapshot = await terminalRequest(socket, { op: 'config' });
+  const snapshot = await terminalRequest(socket, { op: 'config' }).catch(() => undefined);
+  if (!snapshot) {
+    console.warn('Collector only. Check device connectivity and restart OpenCode to retry RAS.');
+    return;
+  }
   if ('pending' in snapshot) {
     console.warn('RAS pending. Synchronize OpenCode settings in Insight before use.');
     return;
@@ -37,6 +40,15 @@ async function start(context: any) {
   const native = __NATIVE_V2__;
   const hooks: any = native ? await setupOpenCodeV2(context) : await collect(context);
   if (process.env.AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL || !existsSync(join(home, 'opencode-release.json'))) return hooks;
+  try { return await attachRas(context, native, hooks); }
+  catch {
+    console.warn('Agent Insight RAS unavailable. Collector only. Check the release manifest and device configuration.');
+    return hooks;
+  }
+}
+
+/** Keep collector hooks usable even if optional RAS initialization fails. */
+async function attachRas(context: any, native: boolean, hooks: any) {
   const { scope } = JSON.parse(readFileSync(join(home, 'opencode-release.json'), 'utf8'));
   const path = endpoint(scope);
   if (!existsSync(path) && !existsSync(join(home, 'device-client', scope, 'service.json'))) return hooks;

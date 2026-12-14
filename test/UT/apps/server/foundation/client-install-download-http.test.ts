@@ -411,3 +411,31 @@ test('OpenCode upgrade reverts failed probes, recovers after interruption and re
   assert.notEqual(install(first).status, 0);
   assert.equal(readFileSync(plugin, 'utf8'), '// unrelated plugin');
 });
+
+test('bundled OpenCode entry selects the major and isolates offline RAS from collection', t => {
+  const home = mkdtempSync(join(tmpdir(), 'opencode-probe-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  execFileSync(process.execPath, ['deploy/collectors/build-opencode.mjs', home]);
+  const scope = 'a'.repeat(24);
+  const device = join(home, 'device-client', scope);
+  mkdirSync(device, { recursive: true });
+  writeFileSync(join(device, 'service.json'), '{}');
+  for (const major of [1, 2]) {
+    const source = readFileSync(join(home, major === 1 ? 'opencode-v1-collector.js' : 'opencode-collector.js'), 'utf8');
+    writeFileSync(join(home, 'probe.mjs'), source);
+    const result = spawnSync(process.execPath, ['--input-type=module', '-'], {
+      cwd: home, encoding: 'utf8', env: { ...process.env, HOME: home, AGENT_INSIGHT_HOME: home,
+        MAJOR: String(major), AGENT_INSIGHT_OPENCODE_OTEL_ENABLE: 'false' },
+      input: [
+        "import plugin from './probe.mjs'; import fs from 'node:fs'; import assert from 'node:assert/strict';",
+        "const start = process.env.MAJOR === '1' ? plugin : plugin.setup;",
+        "assert.equal(typeof start, 'function');",
+        "await plugin.insightCheck({ scope: 'a'.repeat(24), live: true });",
+        "fs.writeFileSync('opencode-release.json', '{');",
+        "const result = await start({location:{directory:process.cwd()}});",
+        "if (process.env.MAJOR === '1') assert.deepEqual(result, {});",
+      ].join('\n') });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Collector only/);
+  }
+});
