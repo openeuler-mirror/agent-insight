@@ -1,5 +1,5 @@
 import { readOtlpPayload } from '../http/otlp-json';
-import { parseFrameworkSupplement, parseFrameworkUpload } from '../../../../packages/core/observation/validation/observation-framework-input';
+import { parseFrameworkUpload } from '../../../../packages/core/observation/validation/observation-framework-input';
 import type { ObservationFrameworkService } from '../../../../packages/core/observation/interfaces/observation-framework-service';
 import type { TelemetryIngestionService } from '../../../../packages/core/observation/interfaces/telemetry-ingestion-service';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -9,7 +9,7 @@ import type { ObservationValue } from '../../../../packages/core/observation/int
 import { json, readJsonPayload, type CaptureProjectRequest, type ProjectRequest } from '../http/project-request';
 
 const preflightRoutes = new Set([
-  'ingest/claude/context', 'ingest/collaborations/events', 'logs', 'metrics', 'traces',
+  'ingest/collaborations/events', 'logs', 'metrics', 'traces',
   'ingest/ras-events', 'langfuse/api/public/otel/v1/traces',
 ]);
 const acceptedHeaders = ['Authorization', 'Content-Type', 'Content-Encoding', 'Idempotency-Key', 'X-Langfuse-Public-Key', 'X-Langfuse-Secret-Key'];
@@ -93,22 +93,15 @@ export function createObservationIngestController(
       return true;
     }
     if (req.method === 'POST' && preflightRoutes.has(route) && req.headers.origin && allow.has(req.headers.origin)) crossOrigin(req, res);
-    if (req.method === 'POST' && options.framework &&
-        ['ingest/claude/context', 'ingest/upload'].includes(route)) {
+    if (req.method === 'POST' && options.framework && route === 'ingest/upload') {
       if (!req.headers.authorization) throw observationError('AUTH_REQUIRED', 'unauthenticated', 'Provide an authorized capture credential.');
       const context = await authorizeCapture(req, projectId, requestId);
-      const payload = await body(req);
-      if (route === 'ingest/claude/context') {
-        const { sessionId, items } = parseFrameworkSupplement(payload);
-        json(res, 200, await options.framework.supplementClaudeContext(context, sessionId, items));
-      } else {
-        const upload = parseFrameworkUpload(payload);
-        if (upload.framework.trim().toLowerCase() === 'opencode') {
-          throw observationError('OBSERVATION_OPENCODE_USE_OTLP', 'invalid-input', 'Send OpenCode traces through the project OTLP Trace endpoint.');
-        }
-        const metadata = context.captureUsername ? { captureUsername: context.captureUsername } : undefined;
-        json(res, 200, await options.framework.uploadInteractions(context, upload, metadata));
+      const upload = parseFrameworkUpload(await body(req));
+      if (upload.framework.trim().toLowerCase() === 'opencode') {
+        throw observationError('OBSERVATION_OPENCODE_USE_OTLP', 'invalid-input', 'Send OpenCode traces through the project OTLP Trace endpoint.');
       }
+      const metadata = context.captureUsername ? { captureUsername: context.captureUsername } : undefined;
+      json(res, 200, await options.framework.uploadInteractions(context, upload, metadata));
       return true;
     }
     if (req.method === 'POST' && (route === 'logs' || route === 'metrics') && options.telemetry) {

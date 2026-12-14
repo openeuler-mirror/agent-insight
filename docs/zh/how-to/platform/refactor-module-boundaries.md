@@ -446,6 +446,8 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 注册设备的心跳、能力清单、RAS 配置和事件，以及普通实验、故障试验和 Benchmark 命令共用该连接。首次设备注册、OTLP 遥测和 Benchmark 产物文件上传使用 HTTP。管理页面通过 REST 保存和读取设备设置。客户端启动时检测本机 Agent，并上报平台和模型。需要覆盖自动检测时，可将 `DEVICE_CLIENT_PLATFORM_INVENTORY` 指向 JSON 文件，例如 `[{"id":"opencode","models":["provider/model"]}]`。
 
+升级服务端前，先更新仍通过 HTTP 确认命令、回传结果或上报能力的设备。常驻客户端通过 WebSocket 发送 `ACK`、`RESULT` 和 `device.capabilities`。故障试验使用 `fault.execute`，停止命令通过 `CANCEL` 下发。独立 RAS 同步仍可通过 HTTP 发送心跳、读取配置快照和确认加载。旧 Claude Hook 可通过本机转发器将上下文转换为 OTLP Logs，平台只通过 OTLP Logs 接收该补充事件。
+
 普通评测与 Benchmark 使用同一套 Agent 身份。客户端上报 Harness、实际 Agent ID 和可用模型，并定期重新探测。OpenCode 从本机目录读取可用的主 Agent，JiuwenSwarm 企业版沿用企业目录的稳定 ID。创建实验固定设备、Agent 和模型。同配置重跑与用例重试沿用该配置。旧实验只保存了 OpenCode 默认入口或企业版通用入口时，若升级后无法定位原 Agent，可通过「复用评测配置」重新选择。
 
 设备地址经过反向代理或入口网关时，请为 `/v1/projects/{projectId}/clients/{clientId}/commands` 转发 `Upgrade: websocket` 和 `Connection: upgrade`，并允许连接跨越 30 秒心跳间隔。普通 HTTP 可达时仍需单独检查 WebSocket 握手是否返回 `101`。设备到非本机地址使用 HTTPS/WSS。

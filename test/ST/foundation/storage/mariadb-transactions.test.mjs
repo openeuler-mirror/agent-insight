@@ -352,19 +352,18 @@ test('MariaDB persists device presence and Coding Demo sessions after upgrading'
   assert.equal(legacy.id, 'legacy-device');
   assert.deepEqual(legacy.commands, []);
   const { installToken } = await devices.issueInstallToken(context, 'linux');
-  const { clientId } = await devices.registerDevice(context.projectId, installToken, { name: 'test device' }, {});
-  time += 1000;
-  await devices.updatePresence(context.projectId, clientId, false);
+  const { clientId, deviceCredential } = await devices.registerDevice(context.projectId, installToken, { name: 'test device' }, {});
+  time += 90_000;
   const offline = (await devices.listRegistered(context)).find(device => device.id === clientId);
   assert.equal(offline.status, 'offline');
   assert.equal(offline.lastSeenAt, '2026-02-01T23:59:59.123Z');
-  await devices.updatePresence(context.projectId, clientId, true);
+  await devices.reportHeartbeat(context.projectId, deviceCredential, {});
   const online = (await devices.listRegistered(context)).find(device => device.id === clientId);
   assert.equal(online.status, 'online');
-  assert.equal(online.lastSeenAt, '2026-02-02T00:00:00.123Z');
+  assert.equal(online.lastSeenAt, '2026-02-02T00:01:29.123Z');
 
   const capability = { type: 'coding-demo.run', version: '1' };
-  const demoTime = '2026-02-02T00:00:01.123Z';
+  const demoTime = '2026-02-02T00:01:30.123Z';
   time = Date.parse(demoTime);
   await devices.reportCommandCapabilities(context, clientId, [capability]);
   const peer = createMariaRunner(url, shared);

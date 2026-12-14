@@ -78,17 +78,6 @@ const refreshDeviceWorkers = sql<'write', Project & { workerIds: readonly string
   'fault.device.refresh', `UPDATE foundation_fault_workers SET seen_at=$3 WHERE project_id=$1
   AND worker_id=ANY($2::varchar[]) AND inventory_json::jsonb->'device' IS NOT NULL AND seen_at<$3`,
   input => [input.projectId, input.workerIds, new Date(input.at).toISOString()], { utcParams: [3] });
-const activeRows = `FROM foundation_fault_tasks CROSS JOIN LATERAL jsonb_each(payload_json->'runs') AS r(id, run)
-  WHERE project_id=$1 AND r.run->>'worker'=$2 AND r.run->>'status' IN ('collecting','running')
-  AND (r.run->>'leaseUntil')::double precision > EXTRACT(EPOCH FROM statement_timestamp()) * 1000`;
-const stoppedRuns = sql<'read', WorkerKey, { id: string }>('read', 'fault.worker.commands',
-  'SELECT r.id AS id ' + activeRows + " AND r.run->>'stop'='true' ORDER BY r.id LIMIT 100", worker, {
-    sql: `SELECT r.id AS id
-      FROM foundation_fault_tasks
-      CROSS JOIN JSON_TABLE(JSON_KEYS(payload_json,'$.runs'),'$[*]' COLUMNS(id VARCHAR(512) PATH '$')) r
-      WHERE project_id=$1 AND JSON_VALUE(payload_json,CONCAT('$.runs.',JSON_QUOTE(r.id),'.worker'))=$2 AND JSON_VALUE(payload_json,CONCAT('$.runs.',JSON_QUOTE(r.id),'.status')) IN ('collecting','running') AND (JSON_VALUE(payload_json,CONCAT('$.runs.',JSON_QUOTE(r.id),'.leaseUntil')))::double precision > UNIX_TIMESTAMP(CURRENT_TIMESTAMP(6)) * 1000 AND JSON_VALUE(payload_json,CONCAT('$.runs.',JSON_QUOTE(r.id),'.stop'))='true'
-      ORDER BY r.id LIMIT 100`
-  });
 const activeDeviceRuns = `FROM foundation_fault_tasks CROSS JOIN LATERAL jsonb_each(payload_json->'runs') AS r(id, run)
   WHERE project_id=$1 AND owner_id=$2 AND r.run->>'worker'=$3 AND r.run->>'status' IN ('collecting','running')
   AND (r.run->>'leaseUntil')::double precision > $4`;
@@ -257,9 +246,6 @@ export function createFaultLifecycleRecords(runner: TransactionRunner<FaultActor
     if (!deleted && affected) await notifyWork(db, 'device-execution');
     return affected;
   });
-  const runStops = operations.snapshot('stops', async (
-    db, context, workerId: string,
-  ) => (await db.query(stoppedRuns, { ...context, workerId })).map(({ id }) => ({ type: 'stop' as const, runId: id })));
   const runReadyWorkers = operations.snapshot('device-ready-workers', async (
     db, context, workers: readonly string[], at: number,
   ) => (await db.query(readyDeviceWorkers, { ...context, workers, at })).map(row => row.worker_id));
@@ -320,7 +306,6 @@ export function createFaultLifecycleRecords(runner: TransactionRunner<FaultActor
     changeTasks(context, ids, update) {
       return runChangeTasks(context, ids, update);
     },
-    stops: (context, workerId) => runStops(context, workerId),
     readyWorkers: (context, workers, at) => workers.length ? runReadyWorkers(context, workers, at) : Promise.resolve([]),
     claimDevice: (context, workerId, at, update) => runClaimDevice(context, workerId, at, update),
     async expireDevices(context, at, update) {

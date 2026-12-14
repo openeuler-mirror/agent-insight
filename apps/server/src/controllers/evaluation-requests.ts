@@ -78,22 +78,18 @@ export function createEvaluationRecordController(service: Pick<EvaluationRequest
   };
 }
 
-export function createEvaluationRequestsController(app: EvaluationRequestService, authorize: ProjectRequest, maxBytes: number,
+export function createEvaluationRequestsController(app: Pick<EvaluationRequestService, 'submit' | 'list' | 'get' | 'results' | 'cancel' | 'readRecord'>,
+  authorize: ProjectRequest, maxBytes: number,
   recognizesJob = (id: string) => id.startsWith('evaluation-job-mock-')) {
-  const backflow = createTraceBackflowController(app, authorize, maxBytes);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
-    if (await backflow(req, res, url, requestId)) return true;
     const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/(.+)$/.exec(url.pathname);
     if (!match) return false;
     const [, projectId, route] = match;
     const operation = req.method + ' ' + route;
     const key = () => evaluationOperationKey(req.headers['idempotency-key']);
-    if (['POST result-imports', 'POST jobs', 'GET jobs'].includes(operation)) {
+    if (['POST jobs', 'GET jobs'].includes(operation)) {
       const context = await authorize(req, projectId, requestId);
-      if (operation === 'POST result-imports') {
-        const idempotency = key();
-        json(res, 200, await app.importScores(context, parseEvaluationScores(await readEvaluationRequest(req, maxBytes)), idempotency));
-      } else if (operation === 'POST jobs') {
+      if (operation === 'POST jobs') {
         const idempotency = key();
         json(res, 202, await app.submit(context, parseEvaluationJob(await readEvaluationRequest(req, maxBytes)), idempotency));
       } else {

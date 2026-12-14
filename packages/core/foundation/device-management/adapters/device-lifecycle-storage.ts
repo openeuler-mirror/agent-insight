@@ -73,12 +73,6 @@ const commandCapabilities = statement<'write',
   WHERE project_id=$1 AND client_id=$2 AND owner_id=$3`,
   input => [input.projectId, input.clientId, input.ownerId, input.json, input.seenAt], { utcParams: [5] },
 );
-const presence = statement<'write', { projectId: string; clientId: string; connected: boolean; seenAt: string }, never>(
-  'write', 'devices.connected', `UPDATE platform_registered_devices
-  SET last_seen_at=CASE WHEN $3 THEN $4 ELSE last_seen_at END,disconnected=NOT $3 WHERE project_id=$1 AND client_id=$2`,
-  input => [input.projectId, input.clientId, input.connected, input.seenAt], { utcParams: [4] },
-);
-
 const tokenHash = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const endpoint = (projectId: string): CallContext => ({ projectId, principalId: 'device-lifecycle', requestId: randomUUID() });
 const credentialOf = (projectId: string, secret: string): Credential => ({ projectId, hash: tokenHash(secret) });
@@ -151,16 +145,6 @@ export function createStoredDeviceLifecycle(runner: TransactionRunner<CallContex
       lastSeenAt: seen.toISOString(), platforms: JSON.parse(row.platforms_json) as DevicePlatformReport,
       commands: row.command_capabilities_json ? JSON.parse(row.command_capabilities_json) as DeviceCommandCapability[] : [] };
   }));
-  const runAuthorizeControl = operations.snapshot('authorize-control', async (session, context, credential: string, clientId: string) => {
-    const row = await readDevice(session, credentialOf(context.projectId, credential));
-    if (row.client_id !== clientId) throw noCredential();
-    return { clientId, user: row.owner_id };
-  });
-  const runUpdatePresence = operations.transaction('update-presence', async (session, context, clientId: string, connected: boolean) => {
-    const write = await session.execute(presence, { projectId: context.projectId, clientId, connected, seenAt: stamp() });
-    if (!write.affectedRows) throw deviceManagementError('DEVICE_REGISTRATION_NOT_FOUND', 'not-found', 'Device registration not found.');
-  });
-
   const stamp = () => new Date(now()).toISOString();
   async function readDevice(session: ReadSession, key: Credential) {
     const [row] = await session.query(lookup, key);
@@ -196,7 +180,5 @@ export function createStoredDeviceLifecycle(runner: TransactionRunner<CallContex
     reportCommandCapabilities: (context, clientId, capabilities) =>
       runReportCommandCapabilities(context, clientId, capabilities),
     listRegistered: context => runListRegistered(context),
-    authorizeControl: (projectId, clientId, credential) => runAuthorizeControl(endpoint(projectId), credential, clientId),
-    updatePresence: (projectId, clientId, connected) => runUpdatePresence(endpoint(projectId), clientId, connected),
   };
 }

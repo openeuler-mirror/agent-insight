@@ -31,6 +31,4 @@ export interface DeviceLifecycleService {
   reportCommandCapabilities(context: CallContext & { readonly ownerId?: string }, clientId: string,
     capabilities: readonly DeviceCommandCapability[]): Promise<void>;
   listRegistered(context: CallContext): Promise<PlatformClient[]>;
-  authorizeControl(projectId: string, clientId: string, credential: string): Promise<{ clientId: string; user: string }>;
-  updatePresence(projectId: string, clientId: string, connected: boolean): Promise<void>;
 }

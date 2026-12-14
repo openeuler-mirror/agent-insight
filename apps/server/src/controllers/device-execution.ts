@@ -1,20 +1,9 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { ErrorCategory } from '../../../../packages/core/foundation/common/errors/error-code';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { ApiError } from '../../../../packages/core/foundation/common/errors/safe-error';
-import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
-import type { Ack } from '../../../../packages/core/foundation/device-protocol';
-import {
-  maximumDeviceEvaluationResultBytes, type DeviceEvaluationResult,
-} from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
-import { json, readJsonPayload } from '../http/project-request';
-
-interface DeviceExecutionService {
-  acknowledge(context: WorkspaceContext, clientId: string, messageId: string, input: Ack & { attempt: number }): Promise<Delivery>;
-  complete(context: WorkspaceContext, clientId: string, input: DeviceEvaluationResult): Promise<Delivery>;
-}
+import type { DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 interface DeviceCredentials {
   readonly clientId: string;
@@ -30,8 +19,6 @@ interface DeviceAuthentication {
 const identifier = /^[A-Za-z0-9_-]{1,128}$/;
 const errorIdentifier = /^[!-~]{1,128}$/;
 const tokenFormat = /^[!-~]{24,512}$/;
-const digestFormat = /^sha256:[0-9a-f]{64}$/;
-const routePattern = /^\/v1\/projects\/([A-Za-z0-9_-]{1,128})\/clients\/([A-Za-z0-9_-]{1,128})\/(commands(?:\/([A-Za-z0-9_-]{1,128})\/ack)?|inbox)$/;
 
 function deviceError(code: string, category: ErrorCategory, message: string): ApplicationError {
   return new ApplicationError({ code, category, safeMessage: message, retryable: false });
@@ -49,31 +36,9 @@ function digest(token: string): Buffer {
   return createHash('sha256').update(token).digest();
 }
 
-async function messageBody(req: IncomingMessage, maximumBytes: number): Promise<Record<string, unknown>> {
-  const bytes = await readJsonPayload(req, maximumBytes, {
-    unsupportedMedia: () => deviceError('DEVICE_UNSUPPORTED_MEDIA', 'unsupported-media', '请提交未压缩的 JSON 设备消息。'),
-    tooLarge: () => deviceError('DEVICE_MESSAGE_TOO_LARGE', 'payload-too-large', '设备消息超过大小限制。'),
-  });
-  let body: unknown;
-  try {
-    body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch {
-    throw deviceError('INVALID_DEVICE_JSON', 'invalid-input', '设备消息不是有效的 JSON。');
-  }
-  if (!record(body)) throw invalidMessage();
-  return body;
-}
-
 function attemptOf(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 2_147_483_647) throw invalidMessage();
   return value;
-}
-
-function parseAck(body: Record<string, unknown>, messageId: string): Ack & { attempt: number } {
-  if (body.messageId !== messageId || typeof body.receivedDigest !== 'string' || !digestFormat.test(body.receivedDigest)) {
-    throw invalidMessage();
-  }
-  return { messageId, receivedDigest: body.receivedDigest, attempt: attemptOf(body.attempt) };
 }
 
 function parseFailure(value: unknown): ApiError {
@@ -126,26 +91,5 @@ export function createDeviceExecutionAuthorizer(authentication: DeviceAuthentica
     }
     return { projectId, workspaceId: projectId, principalId: `device:${clientId}`, requestId,
       ...(registered?.principalId && { ownerId: registered.principalId }) };
-  };
-}
-
-export function createDeviceExecutionController(service: DeviceExecutionService, authorize: ReturnType<typeof createDeviceExecutionAuthorizer>) {
-  return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string): Promise<boolean> => {
-    const route = routePattern.exec(url.pathname);
-    if (!route) return false;
-    const [, projectId, clientId, resource, messageId] = route;
-    const isAck = messageId !== undefined && req.method === 'PUT';
-    const isInbox = resource === 'inbox' && req.method === 'POST';
-    if (!isAck && !isInbox) return false;
-
-    const context = await authorize(req.headers.authorization, projectId, clientId, requestId);
-    if (isAck) {
-      const ack = parseAck(await messageBody(req, 4 * 1024), messageId);
-      json(res, 200, await service.acknowledge(context, clientId, messageId, ack));
-    } else {
-      const result = parseDeviceEvaluationResult(await messageBody(req, maximumDeviceEvaluationResultBytes));
-      json(res, 200, await service.complete(context, clientId, result));
-    }
-    return true;
   };
 }

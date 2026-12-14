@@ -14,6 +14,17 @@
         "description": "常驻客户端使用设备 Bearer 升级到 WebSocket。",
         "x-websocket": {
           "fromDevice": { "type": "READY" },
+          "acknowledgement": {
+            "type": "ACK", "requestId": "<requestId>", "commandType": "evaluation.execute", "version": "1",
+            "messageId": "<messageId>", "attempt": 1, "receivedDigest": "<payload.digest>"
+          },
+          "evaluationResult": {
+            "type": "RESULT", "requestId": "<requestId>", "commandType": "evaluation.execute", "version": "1",
+            "messageId": "<messageId>", "attempt": 1, "result": { "$ref": "#/components/schemas/ExecutionResult" }
+          },
+          "receipt": "平台以 RECEIPT 返回相同 requestId 和处理状态或错误。重复回执沿用原 messageId 和 attempt，过期投递的回执被拒绝。",
+          "deviceControl": "能力通过 REQUEST 的 device.capabilities 版本 1 上报。设备连接使用注册凭据鉴权，心跳通过 device.heartbeat 更新在线状态。",
+          "faultExecution": "fault.execute 版本 1 在同一连接收取任务、确认收件、处理 CANCEL 和回传结果。",
           "fromServer": { "type": "COMMAND", "command": { "$ref": "#/components/schemas/Command" } },
           "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。",
           "nativeEvaluation": "支持普通 xiaoO 或 JiuwenSwarm 评测的设备声明 evaluation.execute 版本 2。xiaoO 回传 OTLP，JiuwenSwarm 回传原生会话引用及回答，平台等到归属匹配的 Trace 入库后评分。OpenCode 继续使用版本 1。",
@@ -50,45 +61,6 @@
           "default": { "$ref": "#/components/responses/ApiError" }
         }
       }
-    },
-    "/v1/projects/{projectId}/clients/{clientId}/commands/{messageId}/ack": {
-      "parameters": [
-        { "$ref": "#/components/parameters/Project" },
-        { "$ref": "#/components/parameters/Client" },
-        { "$ref": "#/components/parameters/Message" }
-      ],
-      "put": {
-        "operationId": "acknowledgeDeviceEvaluation",
-        "summary": "确认设备已经保存命令",
-        "description": "最大请求体 4 KiB。设备提交推送消息中的命令编号、投递次数和已保存输入的内容摘要。",
-        "requestBody": {
-          "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandAck" } } }
-        },
-        "responses": {
-          "200": { "$ref": "#/components/responses/Delivery" },
-          "default": { "$ref": "#/components/responses/ApiError" }
-        }
-      }
-    },
-    "/v1/projects/{projectId}/clients/{clientId}/inbox": {
-      "parameters": [
-        { "$ref": "#/components/parameters/Project" },
-        { "$ref": "#/components/parameters/Client" }
-      ],
-      "post": {
-        "operationId": "finishDeviceEvaluation",
-        "summary": "回传设备执行结果及 Trace",
-        "description": "最大请求体 2 MiB。成功结果包含一个 OTLP Trace，最多 1024 个 Span。Trace ID 和根 Span ID 使用命令中分配的值。根 Span 携带运行、用例、设备编号和最终输出。每个子 Span 的 ID 唯一，并通过父 Span 连接到根。",
-        "requestBody": {
-          "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ExecutionResult" } } }
-        },
-        "responses": {
-          "200": { "$ref": "#/components/responses/Delivery" },
-          "default": { "$ref": "#/components/responses/ApiError" }
-        }
-      }
     }
   },
   "components": {
@@ -97,14 +69,9 @@
     },
     "parameters": {
       "Project": { "name": "projectId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } },
-      "Client": { "name": "clientId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } },
-      "Message": { "name": "messageId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } }
+      "Client": { "name": "clientId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } }
     },
     "responses": {
-      "Delivery": {
-        "description": "当前命令状态",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Delivery" } } }
-      },
       "ApiError": {
         "description": "标准错误响应",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
@@ -156,15 +123,6 @@
           "payload": { "$ref": "#/components/schemas/Artifact" },
           "attempt": { "$ref": "#/components/schemas/Attempt" },
           "input": { "$ref": "#/components/schemas/ExecutionInput" }
-        }
-      },
-      "CommandAck": {
-        "type": "object",
-        "required": ["messageId", "receivedDigest", "attempt"],
-        "properties": {
-          "messageId": { "$ref": "#/components/schemas/Identifier" },
-          "receivedDigest": { "$ref": "#/components/schemas/Digest" },
-          "attempt": { "$ref": "#/components/schemas/Attempt" }
         }
       },
       "ExecutionResult": {

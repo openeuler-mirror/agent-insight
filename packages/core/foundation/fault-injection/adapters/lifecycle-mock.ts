@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../common/context/call-context';
 import { ApplicationError } from '../../common/errors/runtime';
-import type { FaultFixture, FaultInjectionService, FaultStatus, FaultTaskDraft, FaultTaskSummary, WorkClaim, WorkerContext, WorkerStop } from '../fault-injection-service';
+import type { FaultFixture, FaultInjectionService, FaultProgress, WorkerHeartbeat, FaultStatus, FaultTaskDraft, FaultTaskSummary, WorkClaim, WorkerContext, WorkerStop } from '../fault-injection-service';
 
 const platformId = 'mock';
 const agentId = 'mock-reliability-agent';
@@ -60,7 +60,14 @@ function viewTask(task: Task): FaultTaskSummary {
     progress: counts, created_at: task.createdAt, updated_at: task.updatedAt, started_at: task.startedAt, finished_at: task.finishedAt };
 }
 
-export function createFaultInjectionMock({ now = Date.now }: { now?: () => number } = {}): FaultInjectionService & { claim(context: WorkerContext, limit: number): Promise<{ runs: WorkClaim[]; commands: WorkerStop[] }> } {
+interface FaultFixtureService extends FaultInjectionService {
+  heartbeat(context: WorkerContext, input: WorkerHeartbeat): Promise<{ ok: true; workerId: string; lastSeenAt: string; renewed?: string[] }>;
+  commands(context: WorkerContext): Promise<WorkerStop[]>;
+  collect(context: WorkerContext, runId: string, progress: FaultProgress): Promise<{ ok: true; status: FaultStatus; runId: string }>;
+  claim(context: WorkerContext, limit: number): Promise<{ runs: WorkClaim[]; commands: WorkerStop[] }>;
+}
+
+export function createFaultInjectionMock({ now = Date.now }: { now?: () => number } = {}): FaultFixtureService {
   const projects = new Map<string, State>();
 
   function project(projectId: string) {

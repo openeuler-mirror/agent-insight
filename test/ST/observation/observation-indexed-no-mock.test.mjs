@@ -410,10 +410,22 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(frameworkSession.traceNodes.find(item => item.kind === 'execute_tool')?.attributes['gen_ai.tool.name'], 'read');
 
   const contextBody = { sessionId: 'observed-claude-task', items: [{ kind: 'system_prompt', text: 'Recorded context evidence' }] };
-  const contextResponse = await json(first, '/ingest/claude/context', 'POST', contextBody);
-  assert.equal(contextResponse[0], 200, JSON.stringify(contextResponse[1]));
-  assert.equal(contextResponse[1].stored, 1);
-  assert.equal((await json(second, '/ingest/claude/context', 'POST', contextBody))[1].stored, 0);
+  const otlpValue = value => typeof value === 'string' ? { stringValue: value } :
+    Array.isArray(value) ? { arrayValue: { values: value.map(otlpValue) } } : {
+      kvlistValue: { values: Object.entries(value).map(([key, item]) => ({ key, value: otlpValue(item) })) },
+    };
+  for (const method of ['POST', 'OPTIONS']) {
+    assert.equal((await json(first, '/ingest/claude/context', method, contextBody))[0], 404);
+  }
+  const contextLogs = { resourceLogs: [{
+    resource: { attributes: [{ key: 'service.name', value: otlpValue('claude-code') }] },
+    scopeLogs: [{ logRecords: [{ eventName: 'agent_insight.claude.context', body: otlpValue(contextBody),
+      attributes: [{ key: 'session.id', value: otlpValue(contextBody.sessionId) }] }] }],
+  }] };
+  for (const instance of [first, second]) {
+    const [status, reply] = await json(instance, '/otlp/v1/logs', 'POST', contextLogs);
+    assert.equal(status, 200, JSON.stringify(reply));
+  }
   const [claudeStatus, claude] = await json(second, frameworkBase, 'POST', {
     task_id: contextBody.sessionId, framework: 'claude-code', timestamp: frameworkStart, interactions: [{ role: 'user', content: 'Confirm the context' }],
   });
@@ -428,7 +440,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
     await delay(100);
   }
   assert(contextTrace, 'Claude context uploaded before the Trace was durably associated');
-  assert.equal(contextTrace.spans.find(item => item.attributes.context).attributes.context.text, 'Recorded context evidence');
+  const prompts = contextTrace.spans.filter(item => item.attributes['agent_insight.framework.context_kind'] === 'system_prompt');
+  assert.deepEqual(prompts.map(item => item.attributes.context.text), ['Recorded context evidence']);
 
   const report = { collaborationId: 'recorded-review', eventId: 'request-evidence', fromSessionId: 'reviewer',
     toSessionId: 'observer', description: 'Ask the observer for build evidence', fromLocator: { recordType: 'tool', recordId: 'evidence-tool' } };
@@ -473,9 +486,6 @@ test('real observation search, shared tags and measured fleet data work on Postg
   await new Promise(resolve => intake.listen(0, '127.0.0.1', resolve));
   t.after(() => { intake.closeAllConnections(); return new Promise(resolve => intake.close(resolve)); });
   const intakeUrl = 'http://127.0.0.1:' + intake.address().port;
-  const otlpValue = value => typeof value === 'string' ? { stringValue: value } : {
-    kvlistValue: { values: Object.entries(value).map(([key, item]) => ({ key, value: otlpValue(item) })) },
-  };
   const applicationLog = async (name, body) => {
     return fetch(intakeUrl + base + '/otlp/v1/logs', {
       method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },

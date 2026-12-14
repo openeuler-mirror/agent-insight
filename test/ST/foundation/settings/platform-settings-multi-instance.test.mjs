@@ -1,6 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import WebSocket from 'ws';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
@@ -207,14 +209,29 @@ test('native platform settings and fault catalog are available without Mock', { 
   await request(restarted, clientPath + '/heartbeat', 200, {
     token: device.deviceCredential, method: 'POST', body: { agentVersion: '2.0' },
   });
-  const capabilities = { token: device.deviceCredential, method: 'PUT', body: {
-    revision: '1', platforms: [{ id: 'opencode', models: ['example-model'] }],
-  } };
-  assert.equal((await request(first, clientPath + '/capabilities', 200, capabilities)).acceptedRevision, '1');
-  const conflict = await request(second, clientPath+'/capabilities', 409, {
-    ...capabilities, body: { revision: '1', platforms: [{ id: 'xiaoo' }] },
-  });
-  assert.equal(conflict.code, 'DEVICE_CAPABILITY_REVISION_CONFLICT');
+  async function reportCapabilities(instance, platforms) {
+    const socket = new WebSocket(instance.origin.replace(/^http/, 'ws') +
+      '/v1/projects/' + projectId + '/clients/' + device.clientId + '/commands', {
+      headers: { Authorization: 'Bearer ' + device.deviceCredential }, handshakeTimeout: 5000,
+    });
+    try {
+      await once(socket, 'open');
+      const requestId = randomUUID();
+      const reply = once(socket, 'message', { signal: AbortSignal.timeout(5000) });
+      socket.send(JSON.stringify({ type: 'REQUEST', requestId, operation: 'device.capabilities',
+        version: '1', payload: { revision: '1', platforms } }));
+      const frame = JSON.parse((await reply)[0].toString());
+      assert.equal(frame.type, 'RECEIPT');
+      assert.equal(frame.requestId, requestId);
+      return frame;
+    } finally {
+      socket.terminate();
+    }
+  }
+  const reported = await reportCapabilities(first, [{ id: 'opencode', models: ['example-model'] }]);
+  assert.equal(reported.data?.acceptedRevision, '1', JSON.stringify(reported));
+  const conflict = await reportCapabilities(second, [{ id: 'xiaoo' }]);
+  assert.deepEqual(conflict.error, { status: 409, code: 'DEVICE_CAPABILITY_REVISION_CONFLICT' });
   const clients = await request(first, '/v1/platform/reliability/clients', 200);
   assert.equal(clients.items[0].id, device.clientId);
   assert.equal(clients.items[0].status, 'online');
