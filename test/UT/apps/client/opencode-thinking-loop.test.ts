@@ -232,3 +232,13 @@ test('later L2 cancels the outstanding L3 verdict for the same attempt', async (
   assert.deepEqual(levels, ['judge_started/L3', 'anomaly/L2', 'judge_expired/L3']);
   detector.close();
 });
+
+test('loss of policy authorization while waiting for idle prevents stale steering', async () => {
+  const phases: string[] = [];
+  let valid = true;
+  const recover = createRecovery({ notify: async () => true, stop: async () => { valid = false; return true; },
+    steer: async () => assert.fail('no steering after config revocation') });
+  await recover({ session: 's', message: 'm', part: 'p', channel: 'llm_output', start: 0, end: 500,
+    level: 'L1', fault: 'text_repetition' }, () => true, (_, phase) => phases.push(phase), false, () => valid);
+  assert.deepEqual(phases, ['interrupted', 'recovery_failed']);
+});

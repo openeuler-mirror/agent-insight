@@ -124,7 +124,7 @@ export function createRecovery(adapter: {
   steer(session: string, text: string): Promise<boolean>;
 }) {
   const alerted = new Set<string>();
-  return async (finding: Finding, current: () => boolean, record: TerminalActions['record'], notify: boolean) => {
+  return async (finding: Finding, current: () => boolean, record: TerminalActions['record'], notify: boolean, authorized = () => true) => {
     const id = finding.session;
     if (!current() || alerted.has(id)) return;
     alerted.add(id);
@@ -134,8 +134,9 @@ export function createRecovery(adapter: {
       const ok = await adapter.notify(finding.level + ' 检测到' + label + '，正在中断当前调用。').catch(() => false);
       record(finding, ok ? 'notified' : 'notify_failed');
     }
-    if (!current() || !await adapter.stop(id)) { record(finding, 'action_failed'); return; }
+    if (!authorized() || !current() || !await adapter.stop(id)) { record(finding, 'action_failed'); return; }
     record(finding, 'interrupted');
+    if (!authorized()) { record(finding, 'recovery_failed'); return; }
     const sent = await adapter.steer(id, 'Agent Insight RAS ' + finding.level +
       (finding.channel === 'llm_output' ? ' 已中断异常回答。请简要说明已完成的内容，避免重复输出。' :
         ' 已中断重复推理。请基于已有证据继续，明确列出不确定项，避免重复核对。')).catch(() => false);

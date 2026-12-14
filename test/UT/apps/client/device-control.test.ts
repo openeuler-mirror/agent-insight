@@ -199,7 +199,8 @@ test('terminal bridge binds proofs and sanitized observations to the device', { 
   const receipt = { platform: 'opencode' as const, clientId: 'registered-device', configRef: 'ref',
     configVersion: 'ras-config@1-1-ref', checksum: 'sha256:' + 'a'.repeat(64) };
   let loaded = 0;
-  await attachTerminal(dir, controller.signal, async () => ({ receipt, config: {} }), async () => { loaded++; }, async events => {
+  let ready = false;
+  await attachTerminal(dir, controller.signal, async () => ready ? { receipt, config: {} } : undefined, async () => { loaded++; }, async events => {
     assert.equal(events[0].taskId, 'ses_1');
     assert.doesNotMatch(JSON.stringify(events), /private-thought/);
     assert.equal((events[0].payload as any).channel, 'llm_output');
@@ -211,6 +212,9 @@ test('terminal bridge binds proofs and sanitized observations to the device', { 
     }
     return 'accepted';
   });
+  assert.deepEqual(await terminalRequest(socket, { op: 'config' }), { pending: true });
+  await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt }));
+  ready = true;
   assert.deepEqual((await terminalRequest(socket, { op: 'config' })).receipt, receipt);
   await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt: { ...receipt, clientId: 'foreign' } }));
   await terminalRequest(socket, { op: 'loaded', receipt });

@@ -59,25 +59,52 @@ async function attachRas(context: any, native: boolean, hooks: any) {
   });
   const recovery = createRecovery(adapter);
   const warn = () => console.warn('Agent Insight RAS: device communication or configuration unavailable');
+  /** Invalidate both live streams and outstanding judge requests when policy cannot be confirmed. */
+  function suspend() {
+    observer?.close();
+    observer = undefined;
+    loaded = '';
+  }
   async function refresh() {
     try {
-      const snapshot = await terminalRequest(path, { op: 'config' });
-      if ('pending' in snapshot) { observer?.close(); observer = undefined; loaded = ''; return; }
+      let snapshot = await terminalRequest(path, { op: 'config' });
+      if ('pending' in snapshot) {
+        suspend();
+        for (const delay of [50, 150, 300]) {
+          await new Promise(resolve => setTimeout(resolve, delay));
+          snapshot = await terminalRequest(path, { op: 'config' });
+          if (!('pending' in snapshot)) break;
+        }
+        if ('pending' in snapshot) {
+          console.warn('Agent Insight RAS pending. Automatic intervention paused until configuration is available.');
+          return;
+        }
+      }
       const { receipt, config } = snapshot;
-      if (loaded === receipt.configVersion) return;
+      const version = JSON.stringify(receipt);
+      if (loaded === version) return;
+      suspend();
+      const accepted = new WeakMap<object, Promise<boolean>>();
       const actions: TerminalActions = {
         judge: adapter.judge,
         record(finding, phase) {
-          void terminalRequest(path, { op: 'event', receipt, finding, phase }).catch(warn);
+          const saved = terminalRequest(path, { op: 'event', receipt, finding, phase })
+            .then(() => true, () => { if (observer === next) suspend(); warn(); return false; });
+          if (phase === 'anomaly') accepted.set(finding, saved);
         },
-        recover: (finding, current) => recovery(finding, current, actions.record, (config as { recovery?: { notify_user_on_warning?: boolean } }).recovery?.notify_user_on_warning !== false),
+        async recover(finding, current) {
+          // Only intervene after the resident device accepts this policy and persists the anomaly.
+          if (!await accepted.get(finding) || observer !== next || !current()) return;
+          const settings = config as { recovery?: { notify_user_on_warning?: boolean } };
+          await recovery(finding, current, actions.record, settings.recovery?.notify_user_on_warning !== false,
+            () => observer === next);
+        },
       };
       const next = createTerminalThinking(config, actions);
       await terminalRequest(path, { op: 'loaded', receipt });
-      observer?.close();
       observer = next;
-      loaded = receipt.configVersion;
-    } catch { warn(); }
+      loaded = version;
+    } catch { suspend(); warn(); }
   }
   await refresh();
   let pending = Promise.resolve();
@@ -94,7 +121,7 @@ async function attachRas(context: any, native: boolean, hooks: any) {
   const abort = new AbortController();
   void (async () => {
     for await (const event of context.event.subscribe({ signal: abort.signal })) await consume(event);
-  })().catch(() => { if (!abort.signal.aborted) warn(); });
+  })().finally(suspend).catch(() => { if (!abort.signal.aborted) warn(); });
   return async () => { abort.abort(); observer?.close(); await hooks?.(); };
 }
 export default Object.assign(__NATIVE_V2__ ? { id: 'agent-insight.trace', setup: start } : start, { insightCheck });
