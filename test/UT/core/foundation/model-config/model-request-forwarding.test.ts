@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createModelConnectionProbe } from '../../../../../packages/core/foundation/model-config/adapters/model-connection-probe';
-import { parseOfflineModelRequest } from '../../../../../packages/core/foundation/task-model/task-model-input';
+import { parseModelForwardRequest } from '../../../../../packages/core/foundation/model-config/model-configuration-input';
 
 const config = { provider: 'custom', model: 'trusted-model', protocol: 'openai-compatible' as const,
   baseUrl: 'https://supplier.test/v1', testTimeoutMs: 10_000, apiKey: 'server-owned-key' };
@@ -26,7 +26,7 @@ test('model forwarding relays SSE incrementally and captures actual usage while 
     return new Response(source, { headers: { 'content-type': 'text/event-stream' } });
   });
   let captured;
-  const output = await probe.forward(config, 'v1/chat/completions', parseOfflineModelRequest({
+  const output = await probe.forward(config, 'v1/chat/completions', parseModelForwardRequest({
     model: 'ignored-request-model', messages: [{ role: 'user', content: 'Question?' }], stream: true, max_tokens: 8,
   }), undefined, async result => { captured = result; });
   assert.equal(output.kind, 'stream');
@@ -42,7 +42,7 @@ test('model forwarding relays SSE incrementally and captures actual usage while 
 });
 
 test('Anthropic forwarding preserves system input, provider usage and configured credentials', async () => {
-  const request = parseOfflineModelRequest({
+  const request = parseModelForwardRequest({
     model: 'client-model', messages: [{ role: 'user', content: 'Check delivery.' }], system: 'Answer concisely.', max_tokens: 32,
   });
   const native = { ...config, protocol: 'anthropic' as const };
@@ -231,7 +231,7 @@ test('ordinary model calls do not infer reasoning or inject gateway fields, and 
     await probe.complete({...config,model,baseUrl:'https://direct.test/v1'},'Pick a tool.');
   }
   assert.ok(bodies.every(body=>body.reasoning_effort===undefined && body.allowed_openai_params===undefined));
-  await probe.forward(config,'v1/chat/completions',parseOfflineModelRequest({
+  await probe.forward(config,'v1/chat/completions',parseModelForwardRequest({
     messages:[{role:'user',content:'Question'}],reasoning_effort:'caller-value',allowed_openai_params:['tools'],
   }));
   assert.equal(bodies.at(-1)?.reasoning_effort,'caller-value');
@@ -266,7 +266,7 @@ test('native agent forwarding opts into bounded generation limits without changi
  assert.equal(requests[0].max_tokens,16384);assert.equal((requests[0].messages as {role:string}[])[0].role,'system');
  assert.equal(requests[0].reasoning_effort,undefined);assert.equal(requests[0].allowed_openai_params,undefined);
  const registered={...config,maxOutputTokens:20_000};
- const implicit=parseOfflineModelRequest({messages:[{role:'user',content:'Question'}]});
+ const implicit=parseModelForwardRequest({messages:[{role:'user',content:'Question'}]});
  await probe.forward(registered,'v1/chat/completions',implicit);
  assert.equal(requests[1].max_tokens,20_000);
  await probe.forward(registered,'v1/chat/completions',native);

@@ -95,16 +95,6 @@ test('local accounts and evaluation configuration persist across platform instan
     for await (const chunk of req) chunks.push(chunk);
     const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const prompt = payload.messages[0].content;
-    if (payload.stream) {
-      assert.equal(payload.model, 'routing-model');
-      assert.equal(payload.max_tokens, 30);
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Captured real ' } }] }) + '\n\n');
-      await delay(20);
-      res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'provider output' } }],
-        usage: { prompt_tokens: 13, completion_tokens: 6, total_tokens: 19 } }) + '\n\ndata: [DONE]\n\n');
-      return;
-    }
     modelCalls++;
     modelStarted();
     await modelGate;
@@ -371,48 +361,17 @@ test('local accounts and evaluation configuration persist across platform instan
     assert.equal(timedOut.error.code, 'MODEL_COMPLETION_TIMEOUT');
     assert.ok(timedOut.error.error_id && timedOut.error.request_id);
   });
-  await t.test('task model forwarding uses the pinned native provider and archives actual model calls', async () => {
-    const base = '/v1/projects/' + projectId;
-    const route = base + '/platform/task-proxy/captured-task';
-    const bearer = parseCookie(admin);
-    const input = { query: 'Track a shipment.', label: 'Task model capture regression' };
-    const fire = (host, path, body, credentials = {}) =>
-      request(host, route + path, { method: 'POST', body, ...credentials });
-    assert.equal((await fire(0, '/start', input, { cookie: admin })).status, 401);
-    const started = await fire(0, '/start', input, { bearer });
-    assert.equal(started.status, 200, JSON.stringify(started.body));
-    assert.deepEqual((await fire(1, '/start', input, { bearer })).body, started.body);
-    assert.equal((await fire(1, '/start', { ...input, label: 'changed' }, { bearer })).status, 409);
-    assert.equal((await fire(1, '/end', {}, { bearer: parseCookie(user) })).status, 404);
-    const forwarded = await fetch(hosts[1] + route + '/v1/chat/completions', {
-      method: 'POST', headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'ignored-client-override', stream: true, max_tokens: 30,
-        messages: [{ role: 'user', content: 'Provide proof of delivery.' }] }),
-    });
-    assert.equal(forwarded.status, 200);
-    const bytes = await forwarded.text();
-    assert.match(bytes, /Captured real/);
-    assert.match(bytes, /provider output/);
-    assert.match(bytes, /\[DONE\]/);
-    const archived = await fire(0, '/end', {}, { bearer });
-    assert.equal(archived.status, 200, JSON.stringify(archived.body));
-    assert.equal(archived.body.summary.tokens, 19);
-    assert.deepEqual(archived.body.upload_result, { mode: 'native', archived: true, modelCalls: 1,
-      traceId: archived.body.upload_result.traceId, receiptId: archived.body.upload_result.receiptId });
-    assert.deepEqual((await fire(1, '/end', {}, { bearer })).body, archived.body);
-    const observation = base + '/observation/trace-batches/' + archived.body.upload_result.receiptId;
-    let receipt;
-    for (let n = 0; n < 80; n++) {
-      receipt = await request(1, observation, { bearer });
-      if (receipt.body.state !== 'accepted') break;
-      await delay(100);
+  await t.test('retired task proxy routes are absent on both instances', async () => {
+    const path = '/v1/projects/' + projectId + '/platform/task-proxy/captured-task/';
+    const calls = modelCalls;
+    for (const index of [0, 1]) {
+      for (const action of ['start', 'v1/chat/completions', 'v1/messages', 'end']) {
+        const body = action.startsWith('v1/') ? { messages: [{ role: 'user', content: 'Hello' }] } : {};
+        const result = await request(index, path + action, { method: 'POST', bearer: token, body });
+        assert.equal(result.status, 404, action + ' on instance ' + index);
+      }
     }
-    assert.equal(receipt.body.state, 'indexed', JSON.stringify(receipt.body));
-    const raw = await fetch(hosts[1] + observation + '/raw', { headers: { Authorization: 'Bearer ' + bearer } });
-    const spans = (await raw.json()).resourceSpans[0].scopeSpans[0].spans;
-    assert.equal(spans.length, 2);
-    assert.equal(spans[0].traceId, archived.body.upload_result.traceId);
-    assert.ok(spans[1].attributes.some(item => item.value.stringValue === 'Captured real provider output'));
+    assert.equal(modelCalls, calls);
   });
   const misconfigured = createPostgresAccountSessions(runner, { ...settings, administrator: 'test.user' });
   await assert.rejects(() => misconfigured.authenticate(parseCookie(user), projectId), /differs from persisted configuration/);

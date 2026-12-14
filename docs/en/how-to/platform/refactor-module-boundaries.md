@@ -106,7 +106,7 @@ Each REST operation lists the relevant flags and scope in its `x-mock-scope`. Ke
 | Observation and Skill sync | Use the scoped observation flags for search, relationships and ingestion. Enable `OBSERVATION_SKILL_SYNC_MOCK` with `OPTIMIZATION_WORKSPACE_MOCK` to download pinned Skill archives. Use `OBSERVATION_LANGFUSE_MOCK` and its dedicated credentials to submit OTLP JSON over HTTPS. |
 | Evaluation, diagnosis, and optimization | Use the flags for dataset generation, evaluation requests, batches, configuration, quality, and specialized evaluation. Enable `DIAGNOSIS_WORKSPACE_MOCK` for case diagnosis. Enable `OPTIMIZATION_WORKSPACE_MOCK` together with `EVALUATION_WORKBENCH_MOCK` for linked Skill operations. |
 | Account flows | Enable `PLATFORM_ACCOUNT_MOCK` with an HTTPS origin and a local fixture account. Set `PLATFORM_ACCOUNT_MOCK_EXTERNAL_MODE` to `organization` or `idaas_oauth` to follow the selected login flow. Authenticate with the configured test account. |
-| Devices and model access | Use `PLATFORM_INSTALL_DOWNLOAD_MOCK` for fixture downloads. Enable both lifecycle and management flags to verify device configuration snapshots and acknowledgements. Use `PLATFORM_TASK_MODEL_MOCK` for offline task-model replies. |
+| Device access | Use `PLATFORM_INSTALL_DOWNLOAD_MOCK` for fixture downloads. Enable both lifecycle and management flags to verify device configuration snapshots and acknowledgements. |
 
 Install and worker samples print an explanation. Two VSIX packages and two manifests require distribution artifacts. PDF parsing, protobuf ingest and real provider requests require their dedicated integration tests. The [REST and Core coverage matrix](../../../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#第-2-步接口与-mock-核对) records the applicable modes.
 
@@ -234,6 +234,8 @@ Download `agent-insight-qoder.vsix` from the install page and use **Install from
 The unified release build generates the Qoder Desktop VSIX. To publish the JetBrains plugin, set `JETBRAINS_HOME` to an IDE installation with JBR and the IDE libraries. The install page then provides `agent-insight-qoder-jetbrains.zip`.
 
 ### Enable the client model gateway
+
+Platform modules call registered models through Core’s `foundation/model-config`. The platform exposes no public model forwarding API. Clients can still enable the local gateway independently and report traces through OTLP.
 
 Installing the OpenCode or Qoder CN CLI collector prepares the gateway. The Agent uses its configured provider until you explicitly enable forwarding. From the Agent project, run `sh ~/.agent-insight/model-proxy.sh opencode` on Linux, or `& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" opencode` in Windows PowerShell 5.1 or 7. Use `qoder` for Qoder CN CLI or `opencode,qoder` for both. If you set `AGENT_INSIGHT_HOME`, run the launcher from that directory. If Qoder CN CLI uses a custom configuration directory, pass the same `--config-dir`.
 
@@ -593,7 +595,7 @@ Create a reliability trial for `thinking-dead-loop`, submode `2`, and select a m
 - Run `node --test test/ST/evaluation/evaluation-specialized-native.test.mjs` with mocks disabled against two server instances and isolated PostgreSQL and ClickHouse. Set `EXPERIMENT_TEST_OPENCODE_BINARY` for `test/ST/evaluation/experiment-multi-instance.test.mjs` to also verify independent Agent execution, cancellation across instances, and a two-version Grayscale run. Both suites use a local model protocol endpoint.
 
 
-### Configure external identity, task model capture, and Agent interaction
+### Configure external identity and Agent interaction
 
 Run `npm run observation:migrate` first. Give each replica the same platform settings and transactional database.
 
@@ -601,10 +603,9 @@ Run `npm run observation:migrate` first. Give each replica the same platform set
 | --- | --- |
 | Organization sign-in | Set `PLATFORM_EXTERNAL_LOGIN_MODE` to `organization` and `PLATFORM_EXTERNAL_LOGIN_ORIGIN` to the platform HTTPS origin. Configure `PLATFORM_ORGANIZATION_LOGIN_URL` and `PLATFORM_ORGANIZATION_USERINFO_URL`. The platform sends only the cookie named in `PLATFORM_ORGANIZATION_COOKIE` to the user-info endpoint and reads its stable user ID. The login endpoint receives the platform callback URL in a query parameter named `returnTo` by default. Override the name with `PLATFORM_ORGANIZATION_RETURN_PARAMETER`. |
 | IDaaS sign-in | Set `PLATFORM_EXTERNAL_LOGIN_MODE` to `idaas_oauth` and configure the platform HTTPS origin. Register the full HTTPS URL for `/v1/auth/idaas-oauth/callback` in the identity provider. Set `PLATFORM_OIDC_ISSUER`, `PLATFORM_OIDC_AUTHORIZE_URL`, `PLATFORM_OIDC_TOKEN_URL`, `PLATFORM_OIDC_JWKS_URL`, `PLATFORM_OIDC_CLIENT_ID`, and `PLATFORM_OIDC_CLIENT_SECRET`. The provider must support authorization codes, PKCE S256, client credentials in the token request form, and RS256 ID tokens. Use `PLATFORM_OIDC_SCOPE` to request extra scopes and `PLATFORM_OIDC_ALLOWED_GROUPS` for a comma-separated list of allowed groups. Apply any existing region requirements in the tenant before issuing tokens or map them to a verified group policy. |
-| Task model capture | Select an active model in the caller's model settings. Use a bearer credential to call `/v1/projects/{projectId}/platform/task-proxy/{taskId}/start`. Forward calls to `v1/chat/completions` or `v1/messages`. Call `/end` to archive the recorded calls and receive a Trace receipt. For a device credential, the registered device first acknowledges the command matching the task ID. Set `PLATFORM_TASK_MODEL_DEVICE_CONFIG_ID` to the model configuration owned by the platform operator account. |
 | Agent interaction | Set `PLATFORM_INTERACTIVE_OPENCODE_ORIGIN` to the isolated OpenCode V1 HTTP service. Set a dedicated `PLATFORM_INTERACTIVE_OPENCODE_PASSWORD`. The username defaults to `opencode` and can be set with `PLATFORM_INTERACTIVE_OPENCODE_USERNAME`. Answer a question or approve a read when asked in a Skill generation session. An expired interaction returns a diagnostic ID. The interaction adapter uses the V1 protocol. Configure the built-in CLI text execution independently. |
 
-Choose standalone accounts, organization sign-in, or IDaaS for each deployment. The isolated system tests use local HTTPS protocol services for identity and interactions. The project model capture test verifies live HTTP streaming and Trace readback from ClickHouse. Run `node --import tsx --test test/ST/project-auth/platform-external-identity.test.mjs` and `node --import tsx --test test/ST/project-auth/platform-local-accounts.test.mjs`. Validate the target tenant, actual OpenCode server, and registered device in the deployment environment.
+Choose standalone accounts, organization sign-in, or IDaaS for each deployment. The isolated system tests use local HTTPS protocol services for identity and interactions. The local account test verifies sign-in and evaluation settings across replicas. Run `node --import tsx --test test/ST/project-auth/platform-external-identity.test.mjs` and `node --import tsx --test test/ST/project-auth/platform-local-accounts.test.mjs`. Validate the target tenant, actual OpenCode server, and registered device in the deployment environment.
 
 ### Find a Skill to optimize
 

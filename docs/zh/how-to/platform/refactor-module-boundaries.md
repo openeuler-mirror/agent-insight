@@ -236,7 +236,7 @@ Trace 内容仍由观测存储提供。标签、人工分、评论和引导进�
 | 评测和诊断 | `EVALUATION_DATASET_GENERATION_MOCK`、`EVALUATION_REQUESTS_MOCK`、`EVALUATION_BATCH_MOCK`、`EVALUATION_CONFIGURATION_MOCK`、`EVALUATION_QUALITY_INSIGHT_MOCK`、`EVALUATION_SPECIALIZED_MOCK`。调试工作台开启 `DIAGNOSIS_DEBUG_WORKBENCH_MOCK`，用例诊断沿用 `DIAGNOSIS_WORKSPACE_MOCK`。 |
 | 优化 | `OPTIMIZATION_WORKSPACE_MOCK` 覆盖 Skill 目录、版本、生成和候选。与 `EVALUATION_WORKBENCH_MOCK` 一起开启可联动工作台。Skill 生成使用 `PLATFORM_AGENT_RUNTIME_MOCK` 验证示例交互。 |
 | 账号与登录 | `PLATFORM_ACCOUNT_MOCK=1`，配置 HTTPS 的 `PLATFORM_ACCOUNT_MOCK_ORIGIN`，以及本地测试账号 `PLATFORM_ACCOUNT_MOCK_ADMIN` 和密码 `PLATFORM_ACCOUNT_MOCK_ADMIN_PASSWORD`。将 `PLATFORM_ACCOUNT_MOCK_EXTERNAL_MODE` 设置为 `organization` 或 `idaas_oauth` 可验证对应浏览器跳转；使用已配置测试账号完成授权。未设置时为独立账号登录。 |
-| 设备及模型外部接口 | `PLATFORM_INSTALL_DOWNLOAD_MOCK` 提供可下载样例，`PLATFORM_DEVICE_LIFECYCLE_MOCK` 和 `PLATFORM_DEVICE_MANAGEMENT_MOCK` 一起开启可验证配置快照和回执。任务模型代理使用 `PLATFORM_TASK_MODEL_MOCK` 验证离线响应。 |
+| 设备外部接口 | `PLATFORM_INSTALL_DOWNLOAD_MOCK` 提供可下载样例，`PLATFORM_DEVICE_LIFECYCLE_MOCK` 和 `PLATFORM_DEVICE_MANAGEMENT_MOCK` 一起开启可验证配置快照和回执。 |
 
 安装器样例和 Worker 安装脚本只输出说明，适合验证下载及附件格式。两个 VSIX 包和两个清单依赖交付产物。模拟模型结果保存在对应进程内，普通实验和 Trace 存储继续走真实链路。[REST 与 Core 覆盖表](../../../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#第-2-步接口与-mock-核对)
 
@@ -326,6 +326,8 @@ Qoder 桌面版从安装页下载 `agent-insight-qoder.vsix`，在扩展视图�
 统一发布会生成 Qoder Desktop VSIX。发布 JetBrains 插件时，给统一构建设置 `JETBRAINS_HOME`，指向提供 JBR 和 IDE 库的安装目录。安装页随后提供 `agent-insight-qoder-jetbrains.zip`。
 
 ### 启用客户端模型网关
+
+平台业务通过 Core 的 `foundation/model-config` 调用已注册的模型。平台不提供对外模型转发接口。客户端本地网关仍可独立启用，Trace 通过 OTLP 上报。
 
 OpenCode 或 Qoder CN CLI 的采集安装会准备模型网关组件。正常使用 Agent 仍走原模型地址。需要关联推理请求时，在 Agent 项目目录中显式启用。Linux 使用 `sh ~/.agent-insight/model-proxy.sh opencode`，Windows PowerShell 5.1 或 PowerShell 7 使用 `& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" opencode`。Qoder CN CLI 使用参数 `qoder`，两个框架都启用时使用 `opencode,qoder`。自定义 `AGENT_INSIGHT_HOME` 时，从自定义目录执行。Qoder CN CLI 使用自定义配置目录时，传入同样的 `--config-dir`。
 
@@ -706,7 +708,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 - `node --test test/ST/evaluation/evaluation-specialized-native.test.mjs` 在关闭 Mock 的两个实例和隔离 PostgreSQL、ClickHouse 上验证以上接口。使用 `EXPERIMENT_TEST_OPENCODE_BINARY` 运行 `test/ST/evaluation/experiment-multi-instance.test.mjs` 可补充验证独立 Agent 执行、跨实例取消和双版本灰度执行。两项验收均使用本机模型协议服务。
 
 
-### 配置外部身份登录、任务模型代理和 Agent 交互
+### 配置外部身份登录和 Agent 交互
 
 先执行 `npm run observation:migrate`，各实例使用同一套平台配置和事务库。
 
@@ -714,10 +716,9 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 | --- | --- |
 | 组织登录 | 将 `PLATFORM_EXTERNAL_LOGIN_MODE` 设为 `organization`，将 `PLATFORM_EXTERNAL_LOGIN_ORIGIN` 设为平台的 HTTPS 源。填写 `PLATFORM_ORGANIZATION_LOGIN_URL` 和 `PLATFORM_ORGANIZATION_USERINFO_URL`。平台只向用户信息接口转发 `PLATFORM_ORGANIZATION_COOKIE` 指定的 Cookie，并使用返回的稳定用户标识。组织登录地址接收平台回跳 URL，参数默认是 `returnTo`，可用 `PLATFORM_ORGANIZATION_RETURN_PARAMETER` 指定。 |
 | IDaaS 登录 | 将 `PLATFORM_EXTERNAL_LOGIN_MODE` 设为 `idaas_oauth`，配置平台 HTTPS 源。在身份提供方登记 `/v1/auth/idaas-oauth/callback` 的完整 HTTPS URL。依次配置 `PLATFORM_OIDC_ISSUER`、`PLATFORM_OIDC_AUTHORIZE_URL`、`PLATFORM_OIDC_TOKEN_URL`、`PLATFORM_OIDC_JWKS_URL`、`PLATFORM_OIDC_CLIENT_ID` 和 `PLATFORM_OIDC_CLIENT_SECRET`。提供方需支持授权码、PKCE S256、表单客户端凭据及 RS256 ID Token。用 `PLATFORM_OIDC_SCOPE` 增加 Scope，用 `PLATFORM_OIDC_ALLOWED_GROUPS` 配置逗号分隔的准入组。旧版地区准入应在租户签发令牌前执行，或映射到经确认的组策略。 |
-| 任务模型代理 | 调用者先在模型配置中设置自己的活动模型，再用 Bearer 凭据调用 `/v1/projects/{projectId}/platform/task-proxy/{taskId}/start`。以 `v1/chat/completions` 或 `v1/messages` 作为转发路径，使用 `/end` 归档实际模型调用的 Trace 并取得回执。使用设备凭据时，先由对应设备确认收到同 ID 命令，再以 `PLATFORM_TASK_MODEL_DEVICE_CONFIG_ID` 指定平台操作账号的模型。 |
 | Agent 交互 | 将隔离的 OpenCode V1 HTTP 服务地址填到 `PLATFORM_INTERACTIVE_OPENCODE_ORIGIN`，使用专用的 `PLATFORM_INTERACTIVE_OPENCODE_PASSWORD`。用户名默认是 `opencode`，可用 `PLATFORM_INTERACTIVE_OPENCODE_USERNAME` 设置。在 Skill 生成会话中按提示回复提问或读取授权。超时会结束本次交互并提供日志定位编号。交互入口使用 V1 协议，内置 CLI 文本执行入口独立配置。 |
 
-每个部署选择独立账号、组织登录或 IDaaS 中的一种账号模式。隔离系统测试通过本地 HTTPS 协议服务验证身份交换和交互，项目模型代理测试验证真实 HTTP 流式传输及 ClickHouse Trace 回读。分别运行 `node --import tsx --test test/ST/project-auth/platform-external-identity.test.mjs` 和 `node --import tsx --test test/ST/project-auth/platform-local-accounts.test.mjs`。正式验收使用目标租户、目标 OpenCode 服务和登记设备。
+每个部署选择独立账号、组织登录或 IDaaS 中的一种账号模式。隔离系统测试通过本地 HTTPS 协议服务验证身份交换和交互，本地账号测试验证跨实例登录和评测配置。分别运行 `node --import tsx --test test/ST/project-auth/platform-external-identity.test.mjs` 和 `node --import tsx --test test/ST/project-auth/platform-local-accounts.test.mjs`。正式验收使用目标租户、目标 OpenCode 服务和登记设备。
 
 ### 查找 Skill 优化目标
 

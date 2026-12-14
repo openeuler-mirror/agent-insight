@@ -1,6 +1,6 @@
 import { ApplicationError } from '../common/errors/runtime';
 import type { ErrorCategory } from '../common/errors/error-code';
-import type { ModelConnection, ModelPrice, ModelSettingsChange } from './model-configuration-service';
+import type { ModelConnection, ModelForwardRequest, ModelPrice, ModelSettingsChange } from './model-configuration-service';
 
 export function modelConfigError(code: string, category: ErrorCategory, safeMessage: string, retryable = false) {
   return new ApplicationError({ code, category, safeMessage, retryable });
@@ -145,4 +145,33 @@ export function registryBaseUrl(value?: string): string | undefined {
     return url.toString();
   }
   return undefined;
+}
+
+function invalidModelRequest() {
+  return modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'Provide a valid model request.');
+}
+
+function modelRequestObject(input: unknown): Record<string, unknown> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw invalidModelRequest();
+  return input as Record<string, unknown>;
+}
+
+export function parseModelForwardRequest(input: unknown): ModelForwardRequest {
+  const payload = modelRequestObject(input);
+  const { messages, model, stream, max_tokens, temperature, top_p, tools, stream_options } = payload;
+  if (!Array.isArray(messages) ||
+      (model !== undefined && (typeof model !== 'string' || !model.trim())) ||
+      (stream !== undefined && typeof stream !== 'boolean') ||
+      (max_tokens !== undefined && (typeof max_tokens !== 'number' || !Number.isSafeInteger(max_tokens) || max_tokens < 1)) ||
+      [temperature, top_p].some(value => value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) ||
+      (tools !== undefined && !Array.isArray(tools))) throw invalidModelRequest();
+  for (const message of messages) {
+    const { role } = modelRequestObject(message);
+    if (typeof role !== 'string' || !role.trim()) throw invalidModelRequest();
+  }
+  for (const tool of tools ?? []) modelRequestObject(tool);
+  let messageBytes: number;
+  try { messageBytes = Buffer.byteLength(JSON.stringify(messages)); } catch { throw invalidModelRequest(); }
+  const includeUsage = stream_options === undefined ? false : modelRequestObject(stream_options).include_usage === true;
+  return { payload, model, stream: stream === true, includeUsage, maxTokens: max_tokens, inputTokens: Math.ceil(messageBytes / 4) };
 }

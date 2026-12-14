@@ -1,7 +1,8 @@
 import { ApplicationError } from '../../common/errors/runtime';
 import { checkModelFinish, modelConfigError, modelOutputLimit } from '../model-configuration-input';
-import type { ModelConnection, ModelCompletionOptions, ModelForwardOptions } from '../model-configuration-service';
-import type { ModelProtocolPath, ModelProxySummary, TaskModelRequest } from '../../task-model/task-model-service';
+import type {
+  ModelCompletionOptions, ModelConnection, ModelForwardOptions, ModelForwardRequest, ModelProtocolPath, ModelProxySummary,
+} from '../model-configuration-service';
 import { forwardModelRequest, reportedTokens } from './model-proxy-forward';
 
 const builtInUrls: Record<string, string> = {
@@ -80,7 +81,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
 
   return {
     target,
-    async forward(config: ModelConnection, path: ModelProtocolPath, input: TaskModelRequest, signal?: AbortSignal,
+    async forward(config: ModelConnection, path: ModelProtocolPath, input: ModelForwardRequest, signal?: AbortSignal,
       onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions) {
       const url = target(config);
       const timeoutMs = options?.timeoutMs ?? 120_000;

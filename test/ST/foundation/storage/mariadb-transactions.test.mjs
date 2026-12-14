@@ -326,9 +326,7 @@ test('MariaDB enforces all four conditional keys across connections with an olde
   }
 });
 
-test('MariaDB archives a settled model call and persists device presence and Coding Demo sessions after upgrading', { timeout: 100_000 }, async t => {
-  const { createPostgresTaskModelRecords } = require('../../../../packages/core/foundation/task-model/adapters/task-model-postgresql.ts');
-  const { createNativeTaskModelProxy } = require('../../../../packages/core/foundation/task-model/application/native-task-model.ts');
+test('MariaDB persists device presence and Coding Demo sessions after upgrading', { timeout: 100_000 }, async t => {
   const { createStoredDeviceLifecycle } = require('../../../../packages/core/foundation/device-management/adapters/device-lifecycle-storage.ts');
   const { url } = isolatedDatabase(t);
   const shared = readSchemaPlan('packages/core/foundation/storage/schema/transactional/opengauss/upgrades');
@@ -348,34 +346,6 @@ test('MariaDB archives a settled model call and persists device presence and Cod
   const runtime = createMariaRunner(url, shared);
   t.after(() => runtime.close());
   const context = { projectId: 'p', workspaceId: 'w', principalId: 'owner', requestId: 'regression' };
-  const records = createPostgresTaskModelRecords(runtime.store.runner);
-  const captures = [];
-  const proxy = createNativeTaskModelProxy({ records, authorizeTask: async () => ({ ownerId: 'owner' }),
-    models: {
-      readSettings: async () => ({ activeConfigId: 'model1', configs: [{ id: 'model1', model: 'example' }] }),
-      async forwardRequest(_ctx, _config, _path, _request, onComplete) {
-        await assert.rejects(proxy.complete(context, 'task1'), error => error.definition?.code === 'TASK_MODEL_CALL_IN_PROGRESS');
-        await onComplete({ text: 'done', inputTokens: 2, outputTokens: 1, totalTokens: 3 });
-        return { kind: 'json', body: { text: 'done' }, totalTokens: 3 };
-      },
-    },
-    archive: async (_ctx, content) => {
-      captures.push(JSON.parse(Buffer.from(content).toString()));
-      return { state: 'accepted', receiptId: 'receipt' };
-    },
-  });
-  await proxy.start(context, 'task1', { query: 'hello' });
-  await proxy.forward(context, 'task1', 'v1/chat/completions', {
-    payload: { messages: [{ role: 'user', content: 'hello' }] }, inputTokens: 2, stream: false, includeUsage: true,
-  });
-  const result = await proxy.complete(context, 'task1');
-  assert.equal(result.upload_result.archived, true);
-  assert.equal(result.upload_result.modelCalls, 1);
-  assert.equal(result.summary.tokens, 3);
-  assert.deepEqual(await proxy.complete(context, 'task1'), result);
-  assert.equal(captures.length, 1);
-  assert.deepEqual(captures[0].resourceSpans[0].scopeSpans[0].spans.map(span => span.name), ['Task model capture', 'model.request']);
-
   let time = Date.parse('2026-02-01T23:59:59.123Z');
   const devices = createStoredDeviceLifecycle(runtime.store.runner, () => time);
   const [legacy] = await devices.listRegistered(context);

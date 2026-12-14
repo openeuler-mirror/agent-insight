@@ -1,7 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { checkModelFinish, modelOutputLimit } from '../../foundation/model-config/model-configuration-input';
-import type { ModelConfigurationService, ModelRequestForwarder } from '../../foundation/model-config/model-configuration-service';
-import type { ModelProtocolPath } from '../../foundation/task-model/task-model-service';
+import type { ModelConfigurationService, ModelProtocolPath, ModelRequestForwarder } from '../../foundation/model-config/model-configuration-service';
 import { requestError } from '../validation/evaluation-request-input';
 
 export function modelResultJson(raw: string) {
