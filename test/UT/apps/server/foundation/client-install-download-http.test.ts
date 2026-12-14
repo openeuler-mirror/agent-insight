@@ -201,9 +201,11 @@ test('one Bash command installs OpenCode and configures Claude with the same Key
   mkdirSync(claudeHome);
   writeFileSync(claudeSettings, JSON.stringify({ hooks: { Stop: [claudeContextHook] }, env: { USER_SETTING: 'preserved' } }));
   writeFileSync(wrapper, wrappedClaude);
+  const binary = join(folder, 'opencode-test');
+  writeFileSync(binary, '#!/bin/sh\necho 1.19.6\n', { mode: 0o700 });
   const script = await installer.text();
   const install = () => execFileSync('bash', [], { input: script, env: {
-    ...process.env, AGENT_INSIGHT_HOME: insight, OPENCODE_CONFIG_DIR: config, CLAUDE_CONFIG_DIR: claudeHome,
+    ...process.env, DEVICE_OPENCODE_BINARY: binary, AGENT_INSIGHT_HOME: insight, OPENCODE_CONFIG_DIR: config, CLAUDE_CONFIG_DIR: claudeHome,
   }, stdio: ['pipe', 'pipe', 'pipe'] });
   install();
   install();
@@ -228,13 +230,14 @@ test('one Bash command installs OpenCode and configures Claude with the same Key
   execFileSync('bash', ['-c', '. "$1"; ! declare -F claude', 'bash', wrapper]);
   const mac = origin + prefix + '/installers/standard?platform=macos&frameworks=';
   assert.equal((await fetch(mac + 'actrail', { headers })).status, 404);
+  writeFileSync(binary, '#!/bin/sh\necho 2.0.1\n');
   const partial = await fetch(mac + 'actrail,claude,opencode', { headers });
   assert.equal(partial.status, 200);
   const secondHome = join(folder, 'partial');
   mkdirSync(secondHome);
   writeFileSync(claudeSettings, 'not valid JSON');
   const result = spawnSync('bash', [], { input: await partial.text(), encoding: 'utf8', env: {
-    ...process.env, HOME: secondHome, AGENT_INSIGHT_HOME: secondHome, OPENCODE_CONFIG_DIR: join(secondHome, 'opencode'),
+    ...process.env, DEVICE_OPENCODE_BINARY: binary, HOME: secondHome, AGENT_INSIGHT_HOME: secondHome, OPENCODE_CONFIG_DIR: join(secondHome, 'opencode'),
     CLAUDE_CONFIG_DIR: claudeHome,
   } });
   assert.equal(result.status, 1);

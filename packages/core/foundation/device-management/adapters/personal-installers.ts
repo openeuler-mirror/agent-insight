@@ -35,15 +35,15 @@ const gatewayFrameworks = new Set(['opencode', 'qoder']);
 export function createPersonalInstallers(distribution: ClientInstallDownloadService, origin: string): PersonalInstallService {
   const asset = (context: CallContext, key: string) => optionalArtifact(() => distribution.getAsset(context, { key }));
   async function supported(context: CallContext, platform: InstallerPlatform) {
-    const [collector, uploader, llamaindex, published] = await Promise.all([
-      asset(context, 'opencode'), asset(context, 'opencode-uploader'), asset(context, 'llamaindex-collector'),
+    const [collector, v1, uploader, llamaindex, published] = await Promise.all([
+      asset(context, 'opencode'), asset(context, 'opencode-v1'), asset(context, 'opencode-uploader'), asset(context, 'llamaindex-collector'),
       optionalArtifact(async () => await distribution.listFrameworks?.(platform) ?? []),
     ]);
     const builtIns = new Set(['claude', ...(platform === 'windows' ? [] : ['dify']),
       ...(collector && uploader ? ['opencode'] : []), ...(llamaindex ? ['llamaindex'] : [])]);
     const frameworks = installerFrameworks.filter(framework => compatible(framework, platform) &&
       (builtIns.has(framework) || published?.includes(framework)));
-    return { frameworks, collector, uploader, llamaindex };
+    return { frameworks, collector, v1, uploader, llamaindex };
   }
 
   return {
@@ -56,14 +56,14 @@ export function createPersonalInstallers(distribution: ClientInstallDownloadServ
     async installer(context, selection, key) {
       const { platform, variant } = selection;
       if (variant === 'ras-client') throw deviceManagementError('INSTALL_CREDENTIAL_SCOPE', 'forbidden', 'Use a device enrollment token for this installer.');
-      const { frameworks, collector, uploader, llamaindex } = await supported(context, platform);
+      const { frameworks, collector, v1, uploader, llamaindex } = await supported(context, platform);
       const requested = variant === 'standard' || variant === 'auto' ? selection.frameworks : [variant];
       const auto = variant === 'auto' && requested.length === 0;
       if (!frameworks.length) throw deviceManagementError('INSTALL_ARTIFACT_NOT_AVAILABLE', 'not-found', 'No collector installation assets are available.');
       async function prepare(framework: string): Promise<InstallStep | undefined> {
         if (!frameworks.some(available => available === framework)) return;
         if (framework === 'opencode' && collector && uploader) {
-          return { framework, kind: 'script', artifact: opencodeInstallScript(platform, origin, key, collector.bytes, uploader.bytes).bytes.toString('base64') };
+          return { framework, kind: 'script', artifact: opencodeInstallScript(platform, origin, key, collector.bytes, uploader.bytes, v1?.bytes).bytes.toString('base64') };
         }
         if (framework === 'claude') return { framework, kind: 'claude' };
         if (framework === 'dify') {

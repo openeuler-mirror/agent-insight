@@ -69,6 +69,7 @@ const assetNames = {
   'opencode-commands.si-optimizer': 'si-optimizer.md',
   'opencode-offline-fix': 'opencode-offline-fix.sh',
   'opencode-tui': 'opencode-tui.ts',
+  'opencode-v1': 'opencode-v1-collector.js',
   'opencode-uploader': 'opencode-uploader.cjs',
   'pi-agent.assets': [
     'pi-agent-bundle.zip', 'package.json', 'pi-agent-insight.ts', 'pi-trace-core.cjs', 'self-check.cjs', 'uninstall.cjs',

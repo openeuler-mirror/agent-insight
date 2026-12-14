@@ -10,7 +10,7 @@ if (!output) throw new Error('Pass the collector asset output directory.');
 const executable = join(root, 'node_modules/esbuild/bin/esbuild');
 for (const [input, filename, format] of [
   ['collector-v2.ts', 'opencode-collector.js', 'esm'],
-  ['collector.ts', 'opencode-v1-collector.js', 'esm'],
+  ['collector-v1.ts', 'opencode-v1-collector.js', 'esm'],
   ['run-uploader.ts', 'opencode-uploader.cjs', 'cjs'],
 ]) {
   execFileSync(executable, [join(source, input), '--bundle', '--platform=node', '--target=node20',
@@ -28,7 +28,7 @@ try {
 if (manifest.version !== 1 || !Array.isArray(manifest.installers) || !Array.isArray(manifest.assets)) {
   throw new Error('The client distribution manifest must use version 1.');
 }
-for (const [key, path] of [['opencode', 'opencode-collector.js'], ['opencode-uploader', 'opencode-uploader.cjs']]) {
+for (const [key, path] of [['opencode', 'opencode-collector.js'], ['opencode-v1', 'opencode-v1-collector.js'], ['opencode-uploader', 'opencode-uploader.cjs']]) {
   const index = manifest.assets.findIndex(item => item.key === key && item.file === undefined);
   if (index < 0) manifest.assets.push({ key, path });
   else manifest.assets[index] = { key, path };
