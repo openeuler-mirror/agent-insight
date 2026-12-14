@@ -63,3 +63,13 @@ JS
 ```sh
 node --import tsx --test test/UT/apps/client/opencode-thinking-loop.test.ts test/UT/apps/client/device-control.test.ts test/UT/core/foundation/device-management/ras-config-receipts.test.ts test/UT/core/observation/observation-ras-events.test.ts
 ```
+
+## OpenCode 交互终端
+
+在 Linux 或 macOS 安装页选择 OpenCode，复制标准命令，在运行 OpenCode 的同一用户环境执行。安装器根据本机二进制的主版本选择 v1 或 v2 插件。若机器上有多个版本，先用 DEVICE_OPENCODE_BINARY 指定实际使用的程序。插件和设备进程使用同一个 AGENT_INSIGHT_HOME。单独安装采集器或使用 Windows 采集脚本不会启动本机 RAS 通道。
+
+在客户端配置页向该设备同步 OpenCode 设置。首次安装若提示等待配置，先同步再打开终端。已打开的终端在下一次模型调用开始时检查配置版本。只有插件真实初始化检测器并提交匹配的凭据后，设备才发送 loaded。升级后重启 OpenCode，v2 后台服务在任务完成后执行 `opencode service restart`。保留已配置的隐藏子代理 `ras-judge`，使用可用模型、禁用全部工具并限制步骤。安装不会覆盖模型或创建推理服务凭据。
+
+终端的 L3 从 detection_start_chars 开始，每新增 semantic_eval_chars 个字符才可再次判定，取同一推理段最近 16384 个字符。每个插件实例同时最多一次判定，超时 30 秒，工具边界使旧判定失效。终端只上传消息、推理段、字符范围及判定和动作结果。每个会话最多自动干预一次。v1 原生弹窗和 v2 会话内恢复提示需分别验收。judge_started、anomaly、notified、interrupted、recovery_sent 分别代表开始判定、命中、通知请求成功、中断确认、恢复请求送达。确认任务恢复还要检查后续消息。
+
+用原命令升级。安装时校验摘要、入口及设备通信，失败则恢复原插件、上报程序、环境设置和版本清单。进程意外退出后重新执行命令以恢复未完成的事务。切换成功后自动清理旧 RAS 快照。保留用户插件和历史轨迹。升级期间不要手动改写安装文件。

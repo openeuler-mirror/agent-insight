@@ -63,3 +63,13 @@ The [OpenCode runner](../../../../apps/client/src/capabilities/ras/opencode-reli
 ```sh
 node --import tsx --test test/UT/apps/client/opencode-thinking-loop.test.ts test/UT/apps/client/device-control.test.ts test/UT/core/foundation/device-management/ras-config-receipts.test.ts test/UT/core/observation/observation-ras-events.test.ts
 ```
+
+## Interactive OpenCode terminals
+
+Run the standard OpenCode installation command as the terminal user on Linux or macOS. The installer selects the v1 or v2 bundle using the local executable. Set DEVICE_OPENCODE_BINARY when multiple versions are installed. Use the same AGENT_INSIGHT_HOME for the device and the terminal. Collector-only and Windows collector installations do not start the local RAS channel.
+
+Sync OpenCode settings for the device before opening the terminal. A pending first install needs this sync. The plugin checks the revision at the next model call and returns a loaded proof only after initializing the detector. Restart OpenCode after upgrades. For a v2 service, run `opencode service restart` after active work finishes. Configure a hidden `ras-judge` subagent with an available model, a step limit and all tools denied. Installation preserves existing models and does not provision credentials.
+
+L3 first runs at detection_start_chars and requires semantic_eval_chars additional characters between checks. It examines up to 16384 contiguous characters of one reasoning part. Each plugin allows one in-flight judge with a 30 second timeout. Tool boundaries invalidate outstanding decisions. Reports include message and part identifiers, character offsets, decisions and action status. Each session allows one automatic intervention. Verify the v1 toast and v2 in-session guidance separately. judge_started, anomaly, notified, interrupted and recovery_sent record distinct stages. Check subsequent messages to establish actual task recovery.
+
+Repeat the original command to upgrade. The installer checks digests, entry compatibility and device communication. On failure it restores the plugin, uploader, settings and release manifest. Rerun after a crash to recover an unfinished transaction. Success removes the RAS rollback snapshot and preserves unrelated plugins and historical traces. Avoid editing managed files during installation.
