@@ -260,3 +260,24 @@ test('judge isolation covers early creation, nested v1 parts and v2 context with
     assert.equal(judges.excludes({ type: 'session.created', data: { sessionID: 'main', title: 'insight-ras-judge' } }), false);
   }
 });
+
+test('legacy local gate requires both start and a full window, with no punctuation for L1', () => {
+  const scan = createThinkingLoopDetector({ enabled: true, detectors: { llm_thinking_loop: {
+    ...localConfig.detectors.llm_thinking_loop, detection_start_chars: 1, window_max_chars: 100,
+  } } });
+  const part = 'abcdefghij'.repeat(5);
+  assert.equal(scan(part), undefined);
+  assert.equal(scan(part)?.mode, 'suffix_cycle');
+  assert.equal(scan(part), undefined);
+  assert.equal(scan(part)?.level, 'L1');
+});
+
+test('L2 retains evidence outside the last 128 clauses and beyond 512 characters', () => {
+  const check = (text: string) => createThinkingLoopDetector({ enabled: true, detectors: { llm_thinking_loop: {
+    ...localConfig.detectors.llm_thinking_loop, detection_start_chars: 100, window_max_chars: text.length,
+  } } })(text);
+  const list = Array.from({ length: 200 }, (_, i) => '订单a' + String(i).padStart(4, '0') + '。').join('');
+  assert.equal(check('检查部署配置完成情况。'.repeat(5) + list)?.level, 'L2');
+  const long = Array.from('甲乙丙丁戊', c => '相同的段落开头'.repeat(85) + c.repeat(150)).join('。');
+  assert.equal(check(long + '。这是一个独立的结尾'), undefined);
+});

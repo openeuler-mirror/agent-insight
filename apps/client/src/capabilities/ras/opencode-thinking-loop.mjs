@@ -69,6 +69,21 @@ function similar(a, b, positions, threshold) {
   return false;
 }
 
+// Every matched character consumes one occurrence from each key.
+function frequencies(key) {
+  const counts = new Map();
+  for (const c of key) counts.set(c, (counts.get(c) ?? 0) + 1);
+  return counts;
+}
+
+/** Upper bound on the SequenceMatcher ratio, independent of character order. */
+function possible(a, b, total, threshold) {
+  if (threshold === 0) return true;
+  let matches = 0;
+  for (const [c, n] of a) matches += Math.min(n, b.get(c) ?? 0);
+  return 2 * matches / total >= threshold;
+}
+
 /** L2 groups connected clauses. Unrelated pairs must never add up to one loop. */
 function similarClauses(text, repeats, threshold) {
   const keys = text.replace(/\x60{3}\w*\n[\s\S]*?\x60{3}/gu, '')
@@ -86,17 +101,32 @@ function similarClauses(text, repeats, threshold) {
     while (i !== parent[i]) { parent[i] = parent[parent[i]]; i = parent[i]; }
     return i;
   }
-  for (let j = 1; j < unique.length; j++) {
-    const positions = indexKey(unique[j]);
-    for (let i = 0; i < j; i++) {
-      const a = root(i), b = root(j);
-      if (a === b || !similar(unique[i], unique[j], positions, threshold)) continue;
-      parent[b] = a;
-      sizes[a] += sizes[b];
+  // Count is the confirmed component size at the first hit, not a global maximum.
+  const hit = count => ({ level: 'L2', mode: 'similar_clauses', count });
+  const exact = Math.max(...sizes);
+  if (exact >= repeats) return hit(exact);
+  const buckets = new Map();
+  const histograms = unique.map(frequencies);
+  for (let j = 0; j < unique.length; j++) {
+    const length = unique[j].length;
+    let positions;
+    for (const [other, indices] of buckets) {
+      // Equal-length distinct keys cannot match at every character.
+      const upper = length === other ? length - 1 : Math.min(length, other);
+      if (2 * upper / (length + other) < threshold) continue;
+      for (const i of indices) {
+        const a = root(i), b = root(j);
+        if (a === b || !possible(histograms[i], histograms[j], length + other, threshold)) continue;
+        positions ??= indexKey(unique[j]);
+        if (!similar(unique[i], unique[j], positions, threshold)) continue;
+        parent[b] = a;
+        sizes[a] += sizes[b];
+        if (sizes[a] >= repeats) return hit(sizes[a]);
+      }
     }
+    if (!buckets.has(length)) buckets.set(length, []);
+    buckets.get(length).push(j);
   }
-  const count = Math.max(...sizes);
-  if (count >= repeats) return { level: 'L2', mode: 'similar_clauses', count };
 }
 
 /** Maintain one bounded code-point window per stream. Scan L1 before L2 and before semantic judging. */
@@ -113,13 +143,14 @@ export function createThinkingLoopDetector(config) {
     throw new Error('OPENCODE_FAULT_RAS_CONFIG_INVALID');
   }
   const maxWindow = Math.min(window, 65_536);
-  let tail = [], characters = 0, lastScan = 0;
+  const ring = new Array(maxWindow);
+  let characters = 0, lastScan = 0;
   return delta => {
-    const added = Array.from(delta);
-    characters += added.length;
-    tail = tail.concat(added).slice(-maxWindow);
+    for (const char of delta) ring[characters++ % maxWindow] = char;
     if (characters < start || characters - lastScan < maxWindow) return;
     lastScan = characters;
+    const cursor = characters % maxWindow;
+    const tail = cursor ? ring.slice(cursor).concat(ring.slice(0, cursor)) : ring;
     if (degenerate(tail)) return;
     const normalized = tail.join('').toLowerCase().replace(/[^\S\n]+/gu, ' ')
       .replace(/(^|\n)\s*(?:\d+[.)]\s*|step\s+[\da-z]+:\s*)/gu, '$1');
