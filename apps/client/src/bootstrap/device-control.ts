@@ -241,7 +241,12 @@ export async function startDeviceControl(options: {
   if (readiness && spool && process.platform !== 'win32' && !signal.aborted) {
     await attachTerminal(stateDirectory, signal, async () => {
       if (!initialized || unsupported || pending.has('opencode')) throw Error('DEVICE_CONFIGURATION_UNAVAILABLE');
-      return readRasConfig(directory, 'opencode', clientId);
+      try { return await readRasConfig(directory, 'opencode', clientId); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' &&
+            !await stat(join(directory, 'opencode.receipt.json')).catch(() => undefined)) return undefined;
+        throw error;
+      }
     }, async receipt => {
       await spool.save({ command: { messageId: randomUUID() }, operation: 'ras.config.ack', payload: { ...receipt, status: 'loaded' } });
       void run(flush).catch(() => undefined);

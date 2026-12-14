@@ -8,10 +8,13 @@ const phases = ['judge_started', 'judge_normal', 'judge_timeout', 'judge_failed'
   'anomaly', 'notified', 'notify_failed', 'interrupted', 'action_failed', 'recovery_sent', 'recovery_failed'];
 
 /** Bind proofs and events to the local device, never to caller-supplied platform credentials. */
-export function attachTerminal(directory: string, signal: AbortSignal, load: () => Promise<Snapshot>,
+export function attachTerminal(directory: string, signal: AbortSignal, load: () => Promise<Snapshot | undefined>,
   loaded: (receipt: LocalRasReceipt) => Promise<void>, publish: (events: RasEventInput[]) => Promise<string>) {
   return serveTerminalRas(directory, signal, async value => {
-    const { receipt, config } = await load();
+    const snapshot = await load();
+    if (!snapshot && value.op === 'config') return { pending: true };
+    if (!snapshot) throw Error('MISSING_CONFIGURATION');
+    const { receipt, config } = snapshot;
     if (value.op === 'config') return { receipt, config };
     if (!Object.entries(receipt).every(([key, expected]) => value.receipt?.[key] === expected)) throw Error('INVALID_RECEIPT');
     if (value.op === 'loaded') return loaded(receipt);

@@ -111,3 +111,15 @@ test('v1 abort notification precedes idle, only the matching idle permits steeri
   adapter.event({ type: 'session.idle', properties: { sessionID: 'ses_a' } });
   assert.equal(await result, true);
 });
+
+import { createRecovery } from '../../../../apps/client/src/capabilities/ras/terminal-thinking';
+
+test('recovery only sends one follow-up after confirmed interruption', async () => {
+  const phases: string[] = [];
+  const recovery = createRecovery({ notify: async () => true, stop: async id => id === 's', steer: async () => true });
+  const finding = { session: 's', message: 'm', part: '1', level: 'L3' as const, fault: 'semantic_deadlock', start: 0, end: 1200 };
+  for (const session of ['s', 's', 'other']) {
+    await recovery({ ...finding, session }, () => true, (_, phase) => phases.push(phase), true);
+  }
+  assert.deepEqual(phases, ['notified', 'interrupted', 'recovery_sent', 'notified', 'action_failed']);
+});

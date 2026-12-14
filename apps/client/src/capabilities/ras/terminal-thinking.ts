@@ -88,3 +88,27 @@ export function createTerminalThinking(config: any, actions: TerminalActions) {
   }
   return { push, reset, close() { for (const key of sessions.keys()) reset(key); } };
 }
+
+/** Bound automatic intervention to one per session, including the recovery prompt. */
+export function createRecovery(adapter: {
+  notify(message: string): Promise<boolean>;
+  stop(session: string): Promise<boolean>;
+  steer(session: string, text: string): Promise<boolean>;
+}) {
+  const alerted = new Set<string>();
+  return async (finding: Finding, current: () => boolean, record: TerminalActions['record'], notify: boolean) => {
+    const id = finding.session;
+    if (!current() || alerted.has(id)) return;
+    alerted.add(id);
+    if (alerted.size > 256) alerted.delete(alerted.values().next().value!);
+    if (notify) {
+      const ok = await adapter.notify(finding.level + ' 检测到思考循环，正在中断当前调用。').catch(() => false);
+      record(finding, ok ? 'notified' : 'notify_failed');
+    }
+    if (!current() || !await adapter.stop(id)) { record(finding, 'action_failed'); return; }
+    record(finding, 'interrupted');
+    const sent = await adapter.steer(id, 'Agent Insight RAS ' + finding.level +
+      ' 已中断重复推理。请基于已有证据继续，明确列出不确定项，避免重复核对。').catch(() => false);
+    record(finding, sent ? 'recovery_sent' : 'recovery_failed');
+  };
+}

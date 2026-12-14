@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { terminalRequest } from '../communication/terminal-ras';
-import { createTerminalThinking, type TerminalActions } from '../capabilities/ras/terminal-thinking';
+import { createRecovery, createTerminalThinking, type TerminalActions } from '../capabilities/ras/terminal-thinking';
 import { openCodeTerminal } from '../../../../extensions/observation/agent-runtimes/opencode/terminal';
 import collect, { setupOpenCodeV2 } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
 
@@ -25,6 +25,10 @@ async function insightCheck({ scope, live }: { scope: string; live: boolean }) {
     return;
   }
   const snapshot = await terminalRequest(socket, { op: 'config' });
+  if (snapshot.pending) {
+    console.warn('RAS pending. Synchronize OpenCode settings in Insight before use.');
+    return;
+  }
   createTerminalThinking(snapshot.config, stub).close();
 }
 
@@ -35,39 +39,25 @@ async function start(context: any) {
   if (process.env.AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL || !existsSync(join(home, 'opencode-release.json'))) return hooks;
   const { scope } = JSON.parse(readFileSync(join(home, 'opencode-release.json'), 'utf8'));
   const path = endpoint(scope);
-  if (!existsSync(path)) return hooks;
+  if (!existsSync(path) && !existsSync(join(home, 'device-client', scope, 'service.json'))) return hooks;
   let observer: ReturnType<typeof createTerminalThinking> | undefined;
   let loaded = '';
   const adapter = openCodeTerminal(context, native, {
     reset: id => observer?.reset(id), push: chunk => observer?.push(chunk),
   });
-  const alerted = new Set<string>();
+  const recovery = createRecovery(adapter);
   const warn = () => console.warn('Agent Insight RAS: device communication or configuration unavailable');
   async function refresh() {
     try {
-      const { receipt, config } = await terminalRequest(path, { op: 'config' });
+      const { receipt, config, pending } = await terminalRequest(path, { op: 'config' });
+      if (pending) { observer?.close(); observer = undefined; loaded = ''; return; }
       if (loaded === receipt.configVersion) return;
       const actions: TerminalActions = {
         judge: adapter.judge,
         record(finding, phase) {
           void terminalRequest(path, { op: 'event', receipt, finding, phase }).catch(warn);
         },
-        async recover(finding, current) {
-          const id = finding.session;
-          if (!current() || alerted.has(id)) return;
-          alerted.add(id);
-          if (alerted.size > 256) alerted.delete(alerted.values().next().value!);
-          const message = finding.level + ' 检测到思考循环，正在中断当前调用。';
-          if (config.recovery?.notify_user_on_warning !== false) {
-            const ok = await adapter.notify(message).catch(() => false);
-            actions.record(finding, ok ? 'notified' : 'notify_failed');
-          }
-          if (!current() || !await adapter.stop(id)) { actions.record(finding, 'action_failed'); return; }
-          actions.record(finding, 'interrupted');
-          const sent = await adapter.steer(id, 'Agent Insight RAS ' + finding.level +
-            ' 已中断重复推理。请基于已有证据继续，明确列出不确定项，避免重复核对。').catch(() => false);
-          actions.record(finding, sent ? 'recovery_sent' : 'recovery_failed');
-        },
+        recover: (finding, current) => recovery(finding, current, actions.record, config.recovery?.notify_user_on_warning !== false),
       };
       const next = createTerminalThinking(config, actions);
       await terminalRequest(path, { op: 'loaded', receipt });
