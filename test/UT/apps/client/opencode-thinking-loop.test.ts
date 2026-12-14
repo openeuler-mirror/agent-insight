@@ -5,7 +5,7 @@ import { createReasoningObserver, createThinkingLoopDetector } from '../../../..
 const settings = {
   enabled: true,
   detectors: { llm_thinking_loop: {
-    enabled: true, detection_start_chars: 200, window_max_chars: 400,
+    enabled: true, detection_start_chars: 200, window_max_chars: 292,
     loop_repeat_threshold: 3, similar_clause_sim_threshold: .95,
   } },
 };
@@ -19,7 +19,7 @@ test('detects near-duplicate completed reasoning clauses across streaming chunks
   const scan = createThinkingLoopDetector(settings);
   assert.equal(scan(clauses[0]), undefined);
   assert.equal(scan(' ' + clauses[1] + ' ' + clauses[2].slice(0, 20)), undefined);
-  assert.deepEqual(scan(clauses[2].slice(20)), { kind: 'llm_thinking_loop', count: 3 });
+  assert.deepEqual(scan(clauses[2].slice(20)), { kind: 'llm_thinking_loop', level: 'L2', mode: 'similar_clauses', count: 3, threshold: 3, end: 294, start: 2 });
 });
 
 test('leaves disabled detection, distinct clauses and separate reasoning streams alone', () => {
@@ -40,7 +40,7 @@ test('model boundaries discard partial evidence even when a retry reuses message
     assert.equal(observe(reasoning(clauses[0] + clauses[1])), undefined);
     observe({ type, data: {} });
     assert.equal(observe(reasoning(clauses[2])), undefined, type);
-    assert.deepEqual(observe(reasoning(clauses[0] + clauses[1])), { kind: 'llm_thinking_loop', count: 3 });
+    assert.deepEqual(observe(reasoning(clauses[0] + clauses[1])), { kind: 'llm_thinking_loop', level: 'L2', mode: 'similar_clauses', count: 3, threshold: 3, end: 292, start: 0 });
   }
 });
 
@@ -52,11 +52,11 @@ test('only deltas from the same message and reasoning segment contribute to a ma
   const output = (delta: string) => ({ ...reasoning(delta), type: 'session.text.delta' });
   assert.equal(observe(output(clauses[0] + clauses[1])), undefined);
   assert.equal(observe(reasoning(clauses[2])), undefined);
-  assert.deepEqual(observe(output(clauses[2])), { kind: 'llm_thinking_loop', count: 3 });
+  assert.deepEqual(observe(output(clauses[2])), { kind: 'llm_thinking_loop', level: 'L2', mode: 'similar_clauses', count: 3, threshold: 3, end: 292, start: 0 });
   observe({ type: 'session.tool.called', data: {} });
   assert.equal(observe(output(clauses[2])), undefined);
   assert.equal(observe(reasoning(clauses[0] + clauses[1])), undefined);
-  assert.deepEqual(observe(reasoning(clauses[2])), { kind: 'llm_thinking_loop', count: 3 });
+  assert.deepEqual(observe(reasoning(clauses[2])), { kind: 'llm_thinking_loop', level: 'L2', mode: 'similar_clauses', count: 3, threshold: 3, end: 292, start: 0 });
 });
 
 import { createTerminalThinking } from '../../../../apps/client/src/capabilities/ras/terminal-thinking';
@@ -172,4 +172,63 @@ test('v1 and v2 only accept actual assistant output for the active step', () => 
   for (const type of ['session.step.started', 'session.reasoning.delta', 'session.text.delta',
     'session.tool.called', 'session.text.delta']) v2.event({ type, data });
   assert.deepEqual(chunks, ['llm_output:answer', 'llm_reasoning:delta', 'llm_output:delta']);
+});
+
+const localConfig = { enabled: true, detectors: { llm_thinking_loop: {
+  enabled: true, detection_start_chars: 1000, window_max_chars: 500, loop_repeat_threshold: 5,
+  similar_clause_sim_threshold: .95, semantic_content_enabled: true, semantic_eval_chars: 500,
+} } };
+
+test('L1 finds a short primitive period without delimiters and counts Unicode code points', () => {
+  const scan = createThinkingLoopDetector(localConfig);
+  assert.equal(scan('😀'.repeat(500) + '让我协助'.repeat(124)), undefined);
+  assert.deepEqual(scan('让我协助'), { kind: 'llm_thinking_loop', level: 'L1', mode: 'suffix_cycle',
+    period: 12, count: 5, threshold: 5, start: 500, end: 1000 });
+  for (const text of ['甲乙'.repeat(500), '   '.repeat(350)]) {
+    assert.equal(createThinkingLoopDetector(localConfig)(text), undefined);
+  }
+});
+
+test('L2 keeps identifiers, strips bare counts and code fences, and separates unrelated clusters', () => {
+  const check = (text: string) => createThinkingLoopDetector(localConfig)('甲'.repeat(999) + '\n' + text);
+  const steps = Array.from({ length: 5 }, (_, i) => '第' + i + '步：检查配置是否正确').join('。');
+  assert.equal(check(steps)?.mode, 'similar_clauses');
+  assert.equal(check('\x60\x60\x60js\n' + steps + '\n\x60\x60\x60'), undefined);
+  assert.equal(check(Array.from({ length: 5 }, (_, i) => 'xxx_' + i + '.pdf (约1000字)').join('\n')), undefined);
+  assert.equal(check('检查配置是否正确。'.repeat(3) + '下载客户订单明细。'.repeat(2)), undefined);
+});
+
+test('local matches preempt judging and never combine channels or model attempts', async () => {
+  const events: string[] = [];
+  const detector = createTerminalThinking(localConfig, {
+    async judge() { assert.fail('no judge for a synchronous hit'); },
+    record(data, phase) { events.push([phase, data.level, data.channel].join('/')); },
+    async recover() {},
+  });
+  for (const channel of ['llm_reasoning', 'llm_output'] as const) {
+    const chunk = { session: channel, channel, message: 'a', part: 'p', text: '让我协助'.repeat(125) };
+    detector.push(chunk);
+    detector.push({ ...chunk, message: 'b' });
+    detector.push({ ...chunk, message: 'b', channel: channel === 'llm_output' ? 'llm_reasoning' : 'llm_output' });
+    detector.push({ ...chunk, message: 'b' });
+  }
+  await tick();
+  assert.deepEqual(events, ['anomaly/L1/llm_reasoning', 'anomaly/L1/llm_output']);
+  detector.close();
+});
+
+test('later L2 cancels the outstanding L3 verdict for the same attempt', async () => {
+  const levels: string[] = [];
+  const detector = createTerminalThinking(localConfig, {
+    async judge() { await tick(); return '{"primary_fault":"text_degradation"}'; },
+    record(data, phase) { if (phase === 'anomaly') levels.push(data.level); },
+    async recover() {},
+  });
+  const base = { channel: 'llm_output' as const, session: 's', message: 'a', part: 'p' };
+  detector.push({ ...base, text: '甲'.repeat(1000) });
+  const repeated = Array.from({ length: 5 }, (_, i) => '第' + i + '步：检查配置是否正确').join('。');
+  detector.push({ ...base, text: ('\n' + repeated).padStart(500, '乙') });
+  await tick();
+  assert.deepEqual(levels, ['L2']);
+  detector.close();
 });

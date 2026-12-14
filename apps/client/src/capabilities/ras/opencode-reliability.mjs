@@ -8,9 +8,11 @@ function describeFault(sessionId, clientId, event, judgment) {
   const channel = event.type === 'session.text.delta' ? 'text' : 'reasoning';
   const partId = `${messageId}:${channel}:${event.data.ordinal}`;
   const traceAnchor = { message_id: messageId, part_id: partId, channel };
-  const common = { taskId: sessionId, framework: 'opencode', anomalyKind: judgment.kind, severity: 'critical',
+  const common = { taskId: sessionId, framework: 'opencode', anomalyKind: judgment.kind, severity: judgment.level === 'L1' ? 'low' : 'medium',
     actionTypes: 'abort_stream', rasSessionKey: sessionId };
-  const payload = { trace_anchor: traceAnchor, client_id: clientId, native_event_id: event.id };
+  const payload = { trace_anchor: traceAnchor, client_id: clientId, native_event_id: event.id,
+    level: judgment.level, mode: judgment.mode, start: judgment.start, end: judgment.end,
+    threshold: judgment.threshold, count: judgment.count, period: judgment.period };
   return {
     messageId, partId,
     anomaly: { ...common, type: 'anomaly', ts: event.created, deliveryId: `${sessionId}:thinking-loop`,

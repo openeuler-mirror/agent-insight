@@ -203,6 +203,12 @@ test('terminal bridge binds proofs and sanitized observations to the device', { 
     assert.equal(events[0].taskId, 'ses_1');
     assert.doesNotMatch(JSON.stringify(events), /private-thought/);
     assert.equal((events[0].payload as any).channel, 'llm_output');
+    const payload = events[0].payload as any;
+    if (payload.level === 'L1' || payload.level === 'L2') {
+      assert.equal(events[0].severity, payload.level === 'L1' ? 'low' : 'medium');
+      assert.equal(payload.mode, payload.level === 'L1' ? 'suffix_cycle' : 'similar_clauses');
+      assert.equal(payload.count, 5);
+    }
     return 'accepted';
   });
   assert.deepEqual((await terminalRequest(socket, { op: 'config' })).receipt, receipt);
@@ -213,4 +219,10 @@ test('terminal bridge binds proofs and sanitized observations to the device', { 
   assert.equal(await terminalRequest(socket, { op: 'event', receipt, finding, phase: 'judge_normal' }), 'accepted');
   await assert.rejects(terminalRequest(socket, { op: 'event', receipt, finding, phase: 'unknown' }));
   await assert.rejects(terminalRequest(socket, { op: 'event', receipt, finding: { ...finding, channel: 'user' }, phase: 'judge_normal' }));
+  const local = { ...finding, fault: 'text_repetition', threshold: 5, count: 5 };
+  const event = { op: 'event', receipt, phase: 'anomaly' };
+  for (const rule of [{ level: 'L1', mode: 'suffix_cycle', period: 12 }, { level: 'L2', mode: 'similar_clauses' }]) {
+    assert.equal(await terminalRequest(socket, { ...event, finding: { ...local, ...rule } }), 'accepted');
+    await assert.rejects(terminalRequest(socket, { ...event, finding: { ...local, ...rule, count: 4 } }));
+  }
 });

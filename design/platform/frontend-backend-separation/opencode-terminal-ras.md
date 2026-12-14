@@ -19,3 +19,9 @@
 框架适配器只接受当前 step 的助手消息，将 reasoning 映射到 llm_reasoning，text 映射到 llm_output。客户端按会话、调用代次、消息、通道和片段维护独立的计数、近窗和裁判输入。两通道共用配置与每个插件一个在途裁判的限制。工具开始、调用结束、失败、重试和取消使该调用的全部未决结果失效。检测命中后同一调用只处置一次。
 
 本机 event.finding.channel 仅允许 llm_reasoning 和 llm_output。旧插件未携带该字段时视为 llm_reasoning。设备把通道写入已有 RAS 事件的 payload，不改变平台 API 或存储结构。原生实验执行器沿用同步检测，按同样规则隔离两类事件，trace_anchor.channel 使用框架的 reasoning 或 text。
+
+## 本地重复检测
+
+客户端按同一模型调用、通道和片段独立保存窗口。达到 detection_start_chars 且窗口填满后扫描，每次扫描至少间隔 window_max_chars 个新字符。先检查尾部周期，再按归一化词法键和 SequenceMatcher 比率聚类。保留英文句末符号的兼容分句。命中后撤销本次调用中尚未完成的语义裁判，沿用一次干预限制。
+
+本机 event 和 ras.events 复用现有通道。L1 对应 suffix_cycle 和 low，L2 对应 similar_clauses 和 medium。两者保留 text_repetition 分类，携带 mode、count、threshold 与原始扫描窗口的 Unicode 码点区间 [start, end)，L1 另带归一化周期长度 period。平台接入继续兼容老插件的 L1/L2 合并标记。L3 仍记录裁判实际输入区间。

@@ -52,7 +52,7 @@ JS
 
 These are test values. The [detector](../../../../apps/client/src/capabilities/ras/opencode-thinking-loop.mjs) requires both switches to be booleans. When enabled, the start threshold is a positive integer, the window is at least 100 characters with an effective cap of 65,536, repetitions start at two and similarity ranges from zero to one.
 
-The [OpenCode runner](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs) consumes `session.reasoning.delta` and `session.text.delta` and separates buffers by model attempt, assistant message, channel and part ordinal. Complete clauses need at least 12 normalized characters and six distinct characters after punctuation removal. The detector compares recent informative clauses by edit distance. Short phrases, incomplete clauses, user input and similar text across separate streams do not establish a loop.
+The [OpenCode runner](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs) consumes `session.reasoning.delta` and `session.text.delta` and separates buffers by model attempt, assistant message, channel and part ordinal. A local scan requires both the start threshold and a full window. It repeats after each additional window. L1 (suffix_cycle) checks periods of 10 to 150 characters within the last 600 characters of the window, without requiring punctuation. L2 (similar_clauses) excludes fenced code and compares clauses with over five lexical characters using the SequenceMatcher ratio. It counts the largest connected group. Both layers use the configured repeat threshold. The terminal checks L1, then L2, before scheduling L3 on the same delta. Scenario numbers do not determine alert levels.
 
 ## Extend and verify
 

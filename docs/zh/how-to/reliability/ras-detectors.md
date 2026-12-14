@@ -52,7 +52,7 @@ JS
 
 示例参数用于测试。[检测器](../../../../apps/client/src/capabilities/ras/opencode-thinking-loop.mjs)要求两个开关为布尔值，开启后起检字符数为正整数，窗口至少 100 字符，有效窗口最多 65,536 字符，重复阈值至少 2，近似度在 0 到 1 之间。
 
-[OpenCode 执行器](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs)消费 `session.reasoning.delta` 和 `session.text.delta`，按模型调用、助手消息、通道和片段序号隔离缓冲区。完整分句经规范化、去标点后，长度至少 12 且不同字符至少 6 才参加比较。检测使用编辑距离比较最近的有效分句。短语、未闭合的最后一句、用户输入或分属不同通道的相似文本都不能直接作为循环证据。
+[OpenCode 执行器](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs)消费 `session.reasoning.delta` 和 `session.text.delta`，按模型调用、助手消息、通道和片段序号隔离缓冲区。累计达到起检阈值并填满窗口后，每新增一个窗口扫描一次。L1（suffix_cycle）在窗口末尾最多 600 字内检查长度为 10 至 150 的连续重复周期，无需句末标点。L2（similar_clauses）过滤代码块并提取超过 5 个有效字符的子句，用 SequenceMatcher 相似度计算最大的相似子句连通分量。两者使用相同的重复次数阈值。终端同一增量先查 L1，再查 L2，均未命中时才考虑 L3。场景编号不决定告警层级。
 
 ## 扩展与验收
 

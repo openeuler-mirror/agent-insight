@@ -3,7 +3,8 @@ import { createThinkingLoopDetector } from './opencode-thinking-loop.mjs';
 type Channel = 'llm_reasoning' | 'llm_output';
 export type ReasoningChunk = { channel: Channel; session: string; message: string; part: string; text: string; snapshot?: boolean };
 export type Finding = { channel: Channel; session: string; message: string; part: string; start: number; end: number;
-  level: 'L1/L2' | 'L3'; fault: string };
+  level: 'L1' | 'L2' | 'L3'; fault: string;
+  mode?: 'suffix_cycle' | 'similar_clauses'; count?: number; threshold?: number; period?: number };
 export type TerminalActions = {
   judge(prompt: string, signal: AbortSignal): Promise<string>;
   record(finding: Finding, phase: string): void;
@@ -82,7 +83,8 @@ export function createTerminalThinking(config: any, actions: TerminalActions) {
       actions.record(finding, 'anomaly');
       void actions.recover(finding, current).catch(() => actions.record(finding, 'action_failed'));
     }
-    if (state.scan(delta)) return trigger({ ...evidence, level: 'L1/L2', fault: 'text_repetition' });
+    const local = state.scan(delta);
+    if (local) return trigger({ ...evidence, ...local, fault: 'text_repetition' });
     if (!semantic || state.busy || state.chars < rules.detection_start_chars ||
         (state.last && state.chars - state.last < rules.semantic_eval_chars)) return;
     state.last = state.chars;
