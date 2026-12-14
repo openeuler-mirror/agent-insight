@@ -403,6 +403,10 @@ test('OpenCode upgrade reverts failed probes, recovers after interruption and re
     assert.equal(readFileSync(plugin, 'utf8'), next);
     assert.deepEqual(readdirSync(root).sort(), ['.env', 'opencode-release.json', 'opencode-uploader.cjs']);
   }
+  const modified = readFileSync(plugin, 'utf8') + '\n// agent-insight.trace\n// local customization';
+  writeFileSync(plugin, modified);
+  assert.notEqual(install(first).status, 0);
+  assert.equal(readFileSync(plugin, 'utf8'), modified);
   writeFileSync(plugin, '// unrelated plugin');
   assert.notEqual(install(first).status, 0);
   assert.equal(readFileSync(plugin, 'utf8'), '// unrelated plugin');

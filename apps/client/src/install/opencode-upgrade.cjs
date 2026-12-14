@@ -79,8 +79,9 @@ function upgrade(release) {
   const uploader = verified(release.uploader);
   const previous = files.map(read);
   const prior = previous[3] && JSON.parse(previous[3]);
-  if (previous[0] && hash(previous[0]) !== prior?.digest &&
-      !previous[0].includes('agent-insight.trace')) throw Error('Unmanaged OpenCode plugin');
+  // A marker is only a legacy migration hint. Never bypass an installed digest.
+  if (previous[0] && previous[3] && hash(previous[0]) !== prior?.digest) throw Error('Modified OpenCode plugin');
+  if (previous[0] && !previous[3] && !previous[0].includes('agent-insight.trace')) throw Error('Unmanaged OpenCode plugin');
   if (prior && previous[1] && hash(previous[1]) !== prior.uploader) throw Error('Modified uploader');
   const settings = (previous[2]?.toString() || '').split(/\r?\n/).filter(line =>
     !/^\s*(?:export\s+)?(?:AGENT_INSIGHT_PLATFORM_URL|AGENT_INSIGHT_CAPTURE_TOKEN|AGENT_INSIGHT_API_KEY|AGENT_INSIGHT_OPENCODE_UPLOADER|PROJECT_ID)\s*=/.test(line));
