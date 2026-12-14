@@ -64,7 +64,7 @@ jobs:
           test -x "$INSIGHT_TEST_OPENCODE_V2"
           "$harbor_env/bin/python" -m unittest discover -s test/UT/extensions/evaluation/harbor -p '*_test.py'
 
-      - name: Run UT, build Web, and run core E2E 001–005
+      - name: Run UT, build Web, and run core E2E 001-005
         shell: bash
         env:
           CORE_E2E_ARTIFACTS: ${{ runner.temp }}/agent-insight-core-e2e
@@ -82,7 +82,7 @@ jobs:
           exit "$test_status"
 
       - name: Upload E2E failure summary
-        if: ${{ failure() }}
+        if: ${{ always() }}
         uses: upload-artifact
         with:
           name: core-e2e-failure
