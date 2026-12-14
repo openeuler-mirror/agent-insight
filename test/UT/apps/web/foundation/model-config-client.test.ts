@@ -24,7 +24,7 @@ test('reads separate registry credential indicators while dropping secret materi
   const base = { name: 'Model', provider: 'custom', model: 'test', credentialConfigured: true };
   const client = createModelConfigClient(async () => Response.json({
     configs: [
-      { ...base, id: 'header-only', apiKeyConfigured: false, customHeaderCount: 2, headers: { fake: 'secret-fixture' } },
+      { ...base, id: 'header-only', maxTokens: 8192, apiKeyConfigured: false, customHeaderCount: 2, headers: { fake: 'secret-fixture' } },
       { ...base, id: 'empty', credentialConfigured: false, apiKeyConfigured: false, customHeaderCount: 0 },
       { ...base, id: 'legacy', maxOutputTokens: 4096, customHeaderCount: -1, apiKey: 'secret-fixture' },
     ],
@@ -35,6 +35,7 @@ test('reads separate registry credential indicators while dropping secret materi
     [[false, 2], [false, 0], [undefined, undefined]]);
   assert.doesNotMatch(JSON.stringify(registry), /secret-fixture/);
   assert.ok(!Object.hasOwn(registry.configs[2], 'maxOutputTokens'));
+  assert.deepEqual(registry.configs.map(model => model.maxTokens), [8192, undefined, undefined]);
 });
 
 test('shows only valid uncredentialed service URLs in the model registry', async () => {

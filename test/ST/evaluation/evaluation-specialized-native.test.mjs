@@ -77,8 +77,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
       for await (const chunk of req) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const prompt = body.messages.at(-1).content;
-      const providerDefault = prompt.startsWith('Evaluate the static quality of this Skill.') || prompt.startsWith('Evaluate the Agent output');
-      assert.equal(body.max_tokens, providerDefault ? undefined : 4096);
+      assert.ok(!Object.hasOwn(body, 'max_tokens') && !Object.hasOwn(body, 'max_completion_tokens'));
       let reply;
       if (body.tools?.length) {
         detectionCalls++;

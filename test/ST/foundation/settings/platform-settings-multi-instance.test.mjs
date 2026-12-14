@@ -180,6 +180,16 @@ test('native platform settings and fault catalog are available without Mock', { 
   await request(restarted, settings+'/test', 200, { method: 'POST', body: { configId: modelId } });
   assert.equal(modelRequests.at(-1).auth, 'Bearer provider-test-token');
   assert.equal(modelRequests.at(-1).custom, 'provider-test-header');
+  const customConfig = { ...draft, name: 'Durable connection', maxTokens: 8192 };
+  await request(first, settings + '/test', 200, { method: 'POST', body: { configId: modelId, config: { ...draft, maxTokens: 8192 } } });
+  await request(first, settings, 200, { method: 'POST', body: { action: 'saveModel', configId: modelId, config: customConfig } });
+  const reread = await request(second, settings + '?view=registry', 200);
+  assert.equal(reread.configs[0].maxTokens, 8192);
+  assert.equal(reread.configs[0].apiKeyConfigured, true);
+  await request(second, settings, 200, { method: 'POST', body: {
+    action: 'saveModel', configId: modelId, config: { ...draft, name: customConfig.name },
+  } });
+  assert.ok(!Object.hasOwn((await request(first, settings + '?view=registry', 200)).configs[0], 'maxTokens'));
   const callCount = modelRequests.length;
   const invalid = await request(first, settings+'/test', 400, { method: 'POST', body: {
     configId: modelId, config: { ...draft, baseUrl: providerOrigin + '/v1?invalid=query' },

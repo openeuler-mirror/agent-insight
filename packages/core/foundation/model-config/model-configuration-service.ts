@@ -5,6 +5,8 @@ export interface ModelConnection {
   model: string;
   protocol: 'openai-compatible' | 'anthropic';
   testTimeoutMs: number;
+  /** Optional ceiling chosen for a custom model. */
+  maxTokens?: number;
   baseUrl?: string;
   apiKey?: string | null;
   headers?: Record<string, string> | null;
@@ -31,7 +33,7 @@ export interface ModelCallMetadata {
 }
 export interface ModelCompletionOptions extends ModelCallMetadata {
   system?: string;
-  useProviderDefaultOutputLimit?: boolean;
+  retryOnTruncation?: boolean;
   timeoutMs?: number;
   maxOutputTokens?: number;
   json?: boolean;
@@ -47,7 +49,7 @@ export type ModelSettingsChange =
   | { action: 'activateModel'; configId: string }
   | { action: 'setSearch'; provider: SearchProvider; apiKey?: string | null };
 
-export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'baseUrl'> {
+export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'maxTokens' | 'baseUrl'> {
   id: string;
   name: string;
   credentialConfigured: boolean;
@@ -138,7 +140,6 @@ export interface ModelProxySummary {
 export interface ModelForwardOptions extends ModelCallMetadata {
   readonly maxOutputTokens?: number;
   readonly timeoutMs?: number;
-  readonly useProviderDefaultOutputLimit?: boolean;
 }
 
 export interface BoundModelForwarder {
@@ -155,8 +156,7 @@ export interface ModelTextRequest extends ModelCallMetadata {
   readonly system: string;
   readonly user: string;
   readonly temperature: number;
-  readonly maxOutputTokens: number;
-  readonly useProviderDefaultOutputLimit: boolean;
+  readonly maxOutputTokens?: number;
   readonly seed: number;
   readonly topP: number;
   readonly preferNonReasoning: boolean;

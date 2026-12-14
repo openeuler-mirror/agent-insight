@@ -4,8 +4,7 @@ export function bindModelTextForwarder(forwarder: ModelRequestForwarder,
   config: Pick<ModelConnection, 'protocol' | 'model'> & { readonly id: string }): ModelTextForwarder {
   return async (context, request) => {
     const anthropic = config.protocol === 'anthropic';
-    const useDefault = !anthropic && request.useProviderDefaultOutputLimit;
-    const maxTokens = useDefault ? undefined : request.maxOutputTokens;
+    const maxTokens = request.maxOutputTokens;
     const messages = [{ role: 'user', content: request.user }];
     const mimo = request.preferNonReasoning && /^mimo-v2\.5(?:-pro)?$/i.test(config.model.trim());
     const payload = anthropic
@@ -22,7 +21,7 @@ export function bindModelTextForwarder(forwarder: ModelRequestForwarder,
         stream: false, includeUsage: false,
       }, async summary => { text = summary.text; finishReason = summary.finishReason; },
       { operation: request.operation, taskId: request.taskId, attempt: request.attempt, onUsage: request.onUsage,
-        ...(useDefault ? { useProviderDefaultOutputLimit: true } : { maxOutputTokens: maxTokens }) });
+        maxOutputTokens: maxTokens });
     return { text: reply.kind === 'json' ? text : '', finishReason };
   };
 }

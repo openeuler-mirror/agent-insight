@@ -20,7 +20,9 @@ Administrators create or import users under account management. Copy the usernam
 3. Enable a model for the full Skill evaluation. Built-in OpenCode needs streaming. Diagnostic tools also require tool calls. Test a real task after the connection check.
 4. Remote OpenCode uses device settings. Registering a platform model leaves those settings unchanged. Use the [local gateway](../observability/inference-gateway.md) for request correlation.
 
-Output limits apply per request. The platform ignores limits saved in older registry entries automatically. Direct conciseness evaluations through OpenAI-compatible endpoints use the provider’s default output limit.
+For a custom model, you can set **Maximum output tokens** (1 to 32768) under **Advanced settings**. The smaller of the model and task limits applies. For example, a model limit of 8192 reduces a request for 16384 tokens to 8192, while a connection test still requests 24. Clear the field and save to remove the limit. The platform ignores limits saved in older registry entries.
+
+When neither the model nor the task specifies a limit, OpenAI-compatible requests use the provider default and Anthropic Messages requests use 16384 tokens. If your custom endpoint supports fewer tokens, enter its supported limit.
 
 ![Provider settings](../../../images/model-config.en.png)
 

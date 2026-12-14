@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,6 +74,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   const requests = [];
   const staticRequests = [];
   const generationRequests = [];
+  const usesProviderLimit = body => !Object.hasOwn(body, 'max_tokens') && !Object.hasOwn(body, 'max_completion_tokens');
   const provider = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -204,7 +205,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal(requests[0].url, '/v1/chat/completions');
   assert.equal(requests[0].authorization, 'Bearer fixture-repair-key');
   assert.equal(requests[0].body.model, 'repair-fixture');
-  assert.equal(requests[0].body.max_tokens, 4096);
+  assert.ok(usesProviderLimit(requests[0].body));
   assert.match(JSON.stringify(requests[0].body.messages), /description/);
   assert.match(JSON.stringify(requests[0].body.messages), /Use this Skill to report status/);
   assert.ok(candidate.diff.some(file => file.path === 'SKILL.md' && file.after === fixed));
@@ -313,7 +314,10 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal(progress.calls[0].reasoningTokens, 4000);
   assert.equal(progress.calls[0].result, 'truncated');
   assert.equal(progress.calls[1].outputTokens, undefined);
-  assert.ok(progress.calls.every(item => item.maxOutputTokens === 4096));
+  const contract = JSON.parse(await readFile(join(root, 'apps/server/rest-interfaces/skill-workbench.openapi.json'), 'utf8'));
+  const callSchema = contract.components.schemas.WorkbenchTask.properties.repairProgress.properties.calls.items;
+  assert.ok(!callSchema.required.includes('maxOutputTokens'));
+  assert.ok(progress.calls.every(item => !Object.hasOwn(item, 'maxOutputTokens')));
   assert.deepEqual((await api(a, workspace)).session.files, inputFiles);
 
   const alternate = await api(b, base + '/platform/model-config', 200, { method: 'POST', payload: { action: 'saveModel', config: {
@@ -334,7 +338,8 @@ test('native workbench repairs a blocked Skill with a configured model and retes
     { method: 'POST', key: 'generator-limit', payload: { title: 'Generator budget' } });
   const message = '帮我生成一个磁盘诊断skill';
   await chat('skill-generator', { threadId: generated.session.id, modelConfigId, message });
-  assert.deepEqual(generationRequests.map(body => body.max_tokens), [4096, 4096]);
+  assert.equal(generationRequests.length, 2);
+  assert.ok(generationRequests.every(usesProviderLimit));
   for (const request of generationRequests) {
     assert.equal(JSON.parse(request.messages.at(-1).content.split('\n').at(-1)).request, message);
   }
@@ -343,7 +348,8 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal(savedDraft.session.files[0].content, fixed);
   await chat('skill-generator', { threadId: generated.session.id, modelConfigId, message: 'Add a glossary.' },
     /MODEL_COMPLETION_TRUNCATED/);
-  assert.deepEqual(generationRequests.slice(2).map(body => body.max_tokens), [4096, 4096]);
+  assert.equal(generationRequests.length, 4);
+  assert.ok(generationRequests.slice(2).every(usesProviderLimit));
   const afterFailure = await api(b, base + '/optimization/skill-generator/sessions/' + generated.session.id);
   assert.deepEqual(afterFailure.session.files, savedDraft.session.files);
   assert.equal(afterFailure.session.messages.filter(row => row.role === 'agent').length, 1);
@@ -352,11 +358,11 @@ test('native workbench repairs a blocked Skill with a configured model and retes
     { method: 'POST', payload: { skillName: name, baseVersion: 1 } });
   await chat('skill-opt', { threadId: opt.session.id, skillName: name, baseVersion: 1, userFeedback: 'Restore the description' });
   assert.equal(requests.at(-1).body.model, 'repair-fixture');
-  assert.equal(requests.at(-1).body.max_tokens, 4096);
+  assert.ok(requests.every(request => usesProviderLimit(request.body)));
   assert.equal(requests.length, 7);
   const usage = (a.log() + '\n' + b.log()).split('\n')
     .filter(line => line.startsWith('{"time":') && line.includes('Model invocation')).map(line => JSON.parse(line));
-  assert.ok(usage.some(item => item.module === 'skill-optimization' && item.details.maxOutputTokens === 4096 &&
+  assert.ok(usage.some(item => item.module === 'skill-optimization' && !Object.hasOwn(item.details, 'maxOutputTokens') &&
     item.details.finishReason === 'stop' && item.details.model === 'repair-fixture'));
   assert.doesNotMatch(JSON.stringify(usage), /fixture-repair-key|Restore the description|Use this Skill to report status/);
 });

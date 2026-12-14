@@ -1,4 +1,4 @@
-import { modelConfigError, modelOutputLimit } from '../model-configuration-input';
+import { modelConfigError, modelOutputLimit, validOutputLimit } from '../model-configuration-input';
 import type {
   ModelConnection, ModelForwardOptions, ModelForwardRequest, ModelProtocolPath, ModelProxyReply, ModelProxySummary,
 } from '../model-configuration-service';
@@ -11,19 +11,18 @@ const failure = () => modelConfigError('MODEL_PROXY_UPSTREAM_FAILED', 'upstream-
 const invalid = () => modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'The model request exceeds its permitted bounds.');
 
 function payloadFor(config: ModelConnection, input: ModelForwardRequest, options: ModelForwardOptions = {}) {
-  const limit = modelOutputLimit(options.maxOutputTokens);
   const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
-  const useProviderDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
-    options.maxOutputTokens === undefined &&
-    !input.stream && max_tokens === undefined && max_completion_tokens === undefined;
-  const chosenLimit = max_tokens ?? max_completion_tokens ?? limit;
-  if (n !== undefined && n !== 1 || max_tokens !== undefined && max_completion_tokens !== undefined ||
-      typeof chosenLimit !== 'number' || !Number.isSafeInteger(chosenLimit) || chosenLimit < 1 || chosenLimit > limit) throw invalid();
-  const completionLimit = useProviderDefault ? {} :
+  const budget = options.maxOutputTokens;
+  const requested = max_tokens !== undefined ? max_tokens : max_completion_tokens;
+  if (n !== undefined && n !== 1 ||
+      max_completion_tokens !== undefined && (max_tokens !== undefined || config.protocol === 'anthropic') ||
+      requested !== undefined && (!validOutputLimit(requested) || budget !== undefined && requested > budget)) throw invalid();
+  const chosenLimit = modelOutputLimit(config, requested ?? budget);
+  const completionLimit = chosenLimit === undefined ? {} :
     max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
   const body = JSON.stringify({ ...rest, ...completionLimit, model: config.model });
   if (Buffer.byteLength(body) > 256 * 1024) throw invalid();
-  return { body, maxOutputTokens: useProviderDefault ? undefined : chosenLimit };
+  return { body, maxOutputTokens: chosenLimit };
 }
 
 // Keep missing fields unknown. In particular, reasoning can be a subset of output.

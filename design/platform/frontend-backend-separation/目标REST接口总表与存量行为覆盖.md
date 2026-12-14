@@ -479,7 +479,7 @@ flowchart TD
 
 ### 平台模型配置与观测接入
 
-模型注册、编辑、默认模型和联网搜索使用项目级 `GET /v1/projects/{projectId}/platform/model-config` 与 `POST /v1/projects/{projectId}/platform/model-config`。连通性测试使用 `POST /v1/projects/{projectId}/platform/model-config/test`。用 `view=registry` 读取注册面板摘要。模型注册只保存连接信息。服务端忽略旧客户端提交和历史配置中的 `maxOutputTokens`，再次保存该模型时移除旧字段。输出上限由单次调用决定。文本简洁性等预设评估器直连 OpenAI 兼容接口时，默认省略 `max_tokens`，由服务商决定上限。调用方显式指定的上限和协议所需的默认值按现有调用规则处理。生成遇到输出截断时，使用原始输入和同一模型配置版本，在原任务期限内精简重试一次。未完成的响应不得保存为草稿。Skill 静态评估及候选复测使用绑定的模型版本，AI 修复和优化对话使用本次选中的模型配置。页面和调用方随接口一起切换，旧评测命名空间中的设置入口停用。
+模型注册、编辑、默认模型和联网搜索使用项目级 `GET /v1/projects/{projectId}/platform/model-config` 与 `POST /v1/projects/{projectId}/platform/model-config`。连通性测试使用 `POST /v1/projects/{projectId}/platform/model-config/test`。用 `view=registry` 读取注册面板摘要。自定义模型可在连接测试和保存请求中提供可选的 `config.maxTokens`（1 至 32768 的整数），模型摘要回显该值，省略后保存即清除。上限变更会更新模型配置版本。服务端忽略旧客户端提交和历史配置中的 `maxOutputTokens`，再次保存该模型时移除旧字段。模型和调用方都指定上限时取较小值，只有一方指定时使用该值。OpenAI 兼容请求（含流式请求）未指定上限时省略 `max_tokens` 和 `max_completion_tokens`，由服务商决定上限。Anthropic Messages 未指定时补 16384 Token。工作台修复记录仅在实际发送上限时返回 `maxOutputTokens`。生成遇到输出截断时，使用原始输入和同一模型配置版本，在原任务期限内精简重试一次。未完成的响应不得保存为草稿。Skill 静态评估及候选复测使用绑定的模型版本，AI 修复和优化对话使用本次选中的模型配置。页面和调用方随接口一起切换，旧评测命名空间中的设置入口停用。
 
 对外的通用模型代理和任务模型代理均已下线。评测、诊断、优化等业务通过 Core 内部模型配置服务调用模型。客户端本地网关、OTLP 上报和 Skill 同步保持独立。历史迁移保留原表及校验和，服务不再读写任务代理会话与调用记录。
 

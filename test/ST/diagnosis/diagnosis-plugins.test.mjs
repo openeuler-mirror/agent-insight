@@ -101,7 +101,7 @@ test('bound model generation survives a default switch and rejects changes to bo
  settings=await models.updateSettings(context,{action:'saveModel',config:{...config,name:'Second',model:'second-model',apiKey:'second-test-secret'}});
  const second=settings.configs.find(c=>c.id!==first).id;
  await models.updateSettings(context,{action:'activateModel',configId:second});
- assert.equal(await models.completeBoundText(context,binding,'test',{useProviderDefaultOutputLimit:true}),'bound');
+ assert.equal(await models.completeBoundText(context,binding,'test'),'bound');
  assert.ok(!Object.hasOwn(requests[0].body, 'max_tokens'));
  assert.equal(requests[0].body.model,'first-model');assert.equal(requests[0].headers.get('authorization'),'Bearer first-test-secret');
  assert.equal(requests[0].headers.get('x-test'),'one');
@@ -119,12 +119,24 @@ test('bound model generation survives a default switch and rejects changes to bo
  await models.updateSettings(context,{action:'saveModel',configId:first,config:{...retained,name:'Renamed',testTimeoutMs:20000}});
  assert.ok(!Object.hasOwn((await stored.read(context)).models[0], 'maxOutputTokens'));
  assert.deepEqual(await models.bindModel(context,first),binding);
+ await models.updateSettings(context,{action:'saveModel',configId:first,config:{...retained,maxTokens:6000}});
+ await assert.rejects(models.completeBoundText(context,binding,'test'),e=>e.definition?.code==='MODEL_CONFIGURATION_CHANGED');
+ const limited=await models.bindModel(context,first);
+ await models.completeBoundText(context,limited,'test');
+ assert.equal(requests.at(-1).body.max_tokens,6000);
+ await models.forwardBoundRequest(context,limited,'v1/chat/completions',request,{maxOutputTokens:8192});
+ assert.equal(usage.at(-1).maxOutputTokens,6000);
+ assert.equal(requests.at(-1).body.max_tokens,6000);
+ await models.updateSettings(context,{action:'activateModel',configId:first});
+ assert.equal((await models.resolveRuntimeModel(context)).limit.output,6000);
+ await models.updateSettings(context,{action:'saveModel',configId:first,config:retained});
+ assert.deepEqual(await models.bindModel(context,first),binding);
  await models.updateSettings(context,{action:'saveModel',configId:first,config:{...config,headers:{'x-test':'changed'}}});
  await assert.rejects(models.completeBoundText(context,binding,'test'),e=>e.definition?.code==='MODEL_CONFIGURATION_CHANGED');
  await assert.rejects(models.forwardBoundRequest(context,binding,'v1/chat/completions',request),e=>e.definition?.code==='MODEL_CONFIGURATION_CHANGED');
  await assert.rejects(models.forwardBoundRequest({...context,principalId:'other'},binding,'v1/chat/completions',request),
    e=>e.definition?.code==='MODEL_CONFIGURATION_NOT_FOUND');
- assert.equal(requests.length,2);
+ assert.equal(requests.length,4);
  await assert.rejects(models.completeBoundText({...context,principalId:'other'},binding,'test'));
 });
 test('unpublished final artifacts stay private while progress artifacts remain available',async t=>{

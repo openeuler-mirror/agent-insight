@@ -63,7 +63,7 @@ test('preset judges use the provider output limit while preserving sampling sett
   await judgeWith(async (url, init) => {
     assert.match(String(url), /\/messages$/);
     assert.deepEqual(JSON.parse(String(init?.body)), {
-      model: config.model, system: rubric.system, messages: [messages[1]], temperature: 0, max_tokens: 4096,
+      model: config.model, system: rubric.system, messages: [messages[1]], temperature: 0, max_tokens: 16_384,
     });
     return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{}' }] });
   }, { ...config, protocol: 'anthropic' })(rubric);

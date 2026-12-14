@@ -71,7 +71,7 @@ export function createModelConfigurationMock(canWritePrices: (context: CallConte
       }
       const before = change.configId === undefined ? undefined : requireModel(state, change.configId);
       if (change.action === 'saveModel') {
-        const { name, provider, model, protocol, testTimeoutMs, baseUrl, apiKey, headers } = change.config;
+        const { name, provider, model, protocol, testTimeoutMs, maxTokens, baseUrl, apiKey, headers } = change.config;
         const sameProvider = before?.summary.provider === provider && before.summary.protocol === protocol;
         const target = baseUrl ?? (sameProvider ? before?.baseUrl : undefined);
         testTarget({ ...change.config, baseUrl: target });
@@ -79,7 +79,8 @@ export function createModelConfigurationMock(canWritePrices: (context: CallConte
         const hasKey = apiKey === undefined ? Boolean(keep && before?.hasKey) : Boolean(apiKey);
         const headerCount = headers === undefined && keep ? before?.headerCount ?? 0 : Object.keys(headers ?? {}).length;
         const id = change.configId ?? randomUUID();
-        const summary = { id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: hasKey || headerCount > 0 };
+        const summary = { id, name, provider, model, protocol, testTimeoutMs,
+          ...(maxTokens !== undefined && { maxTokens }), credentialConfigured: hasKey || headerCount > 0 };
         state.models.set(id, { summary, baseUrl: target, hasKey, headerCount });
         state.active ??= id;
       } else if (change.action === 'activateModel') {

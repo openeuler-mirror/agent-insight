@@ -348,6 +348,12 @@
               "anthropic"
             ]
           },
+          "maxTokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768,
+            "description": "仅自定义模型可设置。与调用方指定的上限取较小值。保存时省略即清除，未指定时由 OpenAI 兼容服务决定，Anthropic Messages 默认 16384。"
+          },
           "testTimeoutMs": {
             "type": "integer",
             "minimum": 10000,
@@ -486,6 +492,12 @@
             "deprecated": true,
             "description": "仅用于兼容旧客户端。服务端忽略此字段，不保存该值，也不用于限制模型输出。"
           },
+          "maxTokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768,
+            "description": "仅自定义模型可设置。与调用方指定的上限取较小值。保存时省略即清除，未指定时由 OpenAI 兼容服务决定，Anthropic Messages 默认 16384。"
+          },
           "testTimeoutMs": {
             "type": "integer",
             "minimum": 10000,
@@ -557,6 +569,12 @@
             "maximum": 32768,
             "deprecated": true,
             "description": "仅用于兼容旧客户端。服务端忽略此字段，不保存该值，也不用于限制模型输出。"
+          },
+          "maxTokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768,
+            "description": "仅自定义模型可设置。与调用方指定的上限取较小值。保存时省略即清除，未指定时由 OpenAI 兼容服务决定，Anthropic Messages 默认 16384。"
           },
           "testTimeoutMs": {
             "type": "integer",

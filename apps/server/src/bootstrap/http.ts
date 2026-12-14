@@ -394,7 +394,7 @@ const runtime = configuredRuntime ?? (storedModelConfiguration && createAgentRun
   binary: bundledOpenCodeBinary(),
 }), { capacity, models: storedModelConfiguration }));
 
-const evaluationCompletionOptions = { useProviderDefaultOutputLimit: true } satisfies ModelCompletionOptions;
+const evaluationCompletionOptions = { retryOnTruncation: true } satisfies ModelCompletionOptions;
 
 const readEvaluatedSkill: ReadEvaluatedSkill = async (context, name, version, withActions) => {
   try {

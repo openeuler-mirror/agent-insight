@@ -117,7 +117,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       target(config);
       const begin = performance.now();
       try {
-        const data = await invoke(config, { messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 24 }, signal);
+        const data = await invoke(config, { messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: modelOutputLimit(config, 24) }, signal);
         if (config.protocol === 'anthropic' ? !Array.isArray(data?.content) || !data.content.length : !data?.choices?.[0]?.message) {
           throw new Error('Unrecognized model reply');
         }
@@ -135,9 +135,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         config.provider === 'deepseek-official' && url.origin === builtInUrls['deepseek-official'] &&
         /^deepseek-(?:v4-(?:flash|pro)|flash)$/.test(config.model);
       const started = performance.now();
-      const providerDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
-        options.maxOutputTokens === undefined;
-      const maxTokens = providerDefault ? undefined : modelOutputLimit(options.maxOutputTokens);
+      const maxTokens = modelOutputLimit(config, options.maxOutputTokens);
       let reported = false;
       const report = (reason?: unknown, usage?: unknown, valid = false) => {
         reported = true;
@@ -158,7 +156,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
             ...(options.json && config.protocol === 'openai-compatible' && { response_format: { type: 'json_object' } }) }, signal);
         const reason = data?.stop_reason ?? data?.choices?.[0]?.finish_reason;
         if (reason !== (config.protocol === 'anthropic' ? 'end_turn' : 'stop')) report(reason, data?.usage);
-        checkModelFinish(reason, maxTokens, options.useProviderDefaultOutputLimit);
+        checkModelFinish(reason, maxTokens, options.retryOnTruncation);
         if (config.protocol === 'anthropic') {
           if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) throw new Error('Incomplete model content');
           const text = data.content.filter((item: { type?: string }) => item?.type === 'text')

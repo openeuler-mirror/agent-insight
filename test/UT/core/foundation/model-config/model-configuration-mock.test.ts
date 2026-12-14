@@ -14,6 +14,11 @@ test('model registrations and search survive rereads without exposing credential
   assert.equal((await service.testConnection(context, { config: connection })).success, true);
   const legacy = { ...connection, maxOutputTokens: 4096 };
   assert.deepEqual(parseConnectionTest({ config: legacy }), parseConnectionTest({ config: connection }));
+  for (const maxTokens of [0, -1, 1.2, 32769, '8192', null]) {
+    assert.throws(() => parseConnectionTest({ config: { ...connection, maxTokens } }));
+  }
+  assert.throws(() => parseConnectionTest({ config: { ...connection, provider: 'openai', maxTokens: 8192 } }));
+  assert.equal(parseConnectionTest({ config: { ...connection, maxTokens: 32768 } }).config?.maxTokens, 32768);
   const change = parseModelSettingsChange({ action: 'saveModel', config: { ...legacy, name: 'Model' } });
   assert.deepEqual(change, parseModelSettingsChange({ action: 'saveModel', config: { ...connection, name: 'Model' } }));
   const saved = await service.updateSettings(context, change);
@@ -26,9 +31,10 @@ test('model registrations and search survive rereads without exposing credential
   assert.equal(registry.customHeaderCount, 1);
   assert.doesNotMatch(JSON.stringify(registry), /fixture-(?:key|header)/);
   await service.updateSettings(context, { action: 'saveModel', configId: model.id,
-    config: { ...connection, name: 'Only headers', apiKey: null } });
+    config: { ...connection, name: 'Only headers', maxTokens: 8192, apiKey: null } });
   const headerOnly = (await service.readSettings(context, 'registry')).configs[0];
   assert.ok(!Object.hasOwn(headerOnly, 'maxOutputTokens'));
+  assert.equal(headerOnly.maxTokens, 8192);
   assert.equal(headerOnly.apiKeyConfigured, false);
   assert.equal(headerOnly.customHeaderCount, 1);
   assert.deepEqual((await service.readSettings({ ...context, projectId: 'other-project' })).configs, []);
@@ -38,6 +44,7 @@ test('model registrations and search survive rereads without exposing credential
   });
   assert.equal(updated.configs[0].credentialConfigured, false);
   const moved = (await service.readSettings(context, 'registry')).configs[0];
+  assert.equal(moved.maxTokens, undefined);
   assert.equal(moved.apiKeyConfigured, false);
   assert.equal(moved.customHeaderCount, 0);
   assert.equal((await service.testConnection(context, { configId: model.id })).timeoutMs, 40_000);
