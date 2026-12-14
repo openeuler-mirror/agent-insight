@@ -104,7 +104,7 @@ export function createTerminalThinking(config: any, actions: TerminalActions) {
         if (fault === 'normal') actions.record({ ...finding, fault }, 'judge_normal');
         else trigger({ ...finding, fault });
       } catch {
-        actions.record(finding, !current() ? 'judge_expired' : signal.aborted ? 'judge_timeout' : 'judge_failed');
+        actions.record(finding, !current() || state.controller.signal.aborted ? 'judge_expired' : signal.aborted ? 'judge_timeout' : 'judge_failed');
       } finally {
         state.busy = false;
       }

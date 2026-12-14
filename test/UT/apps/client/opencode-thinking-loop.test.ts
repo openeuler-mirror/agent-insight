@@ -221,7 +221,7 @@ test('later L2 cancels the outstanding L3 verdict for the same attempt', async (
   const levels: string[] = [];
   const detector = createTerminalThinking(localConfig, {
     async judge() { await tick(); return '{"primary_fault":"text_degradation"}'; },
-    record(data, phase) { if (phase === 'anomaly') levels.push(data.level); },
+    record(data, phase) { levels.push(phase + '/' + data.level); },
     async recover() {},
   });
   const base = { channel: 'llm_output' as const, session: 's', message: 'a', part: 'p' };
@@ -229,6 +229,6 @@ test('later L2 cancels the outstanding L3 verdict for the same attempt', async (
   const repeated = Array.from({ length: 5 }, (_, i) => '第' + i + '步：检查配置是否正确').join('。');
   detector.push({ ...base, text: ('\n' + repeated).padStart(500, '乙') });
   await tick();
-  assert.deepEqual(levels, ['L2']);
+  assert.deepEqual(levels, ['judge_started/L3', 'anomaly/L2', 'judge_expired/L3']);
   detector.close();
 });
