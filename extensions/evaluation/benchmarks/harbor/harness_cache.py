@@ -330,6 +330,13 @@ JIUWEN_IMPORT_CHECK = (
     "next(ep for ep in distribution('workswarm').entry_points "
     "if ep.group == 'console_scripts' and ep.name == 'jiuwenswarm-process').load(); "
 )
+# Importing the entry point bypasses the console script's shebang. Execute it
+# as the sandbox does, keeping help text out of the JSON probe result.
+JIUWEN_CLI_CHECK = (
+    "import subprocess, sys; from pathlib import Path; "
+    "subprocess.run([Path(sys.executable).with_name('jiuwenswarm-process'), '--help'], "
+    "stdout=subprocess.DEVNULL, check=True, timeout=20); "
+)
 JIUWEN_PROBE = (
     "import json, sys; from importlib.metadata import version; "
     "print(json.dumps([version('workswarm'), sys.prefix, f'{sys.version_info.major}.{sys.version_info.minor}']))"
@@ -446,7 +453,7 @@ def jiuwen_mounts_work(mounts, installation, target, image):
     volumes = [arg for mount in mounts for arg in ("--volume", f"{mount['source']}:{mount['target']}:ro")]
     probe = docker_output("run", "--rm", "--network=none", "--platform", target, *volumes,
                           "--entrypoint", str(installation.prefix / "bin/python"), image,
-                          "-B", "-c", JIUWEN_IMPORT_CHECK + JIUWEN_PROBE, timeout=30)
+                          "-B", "-c", JIUWEN_IMPORT_CHECK + JIUWEN_CLI_CHECK + JIUWEN_PROBE, timeout=30)
     try:
         return json.loads(probe) == [installation.version, str(installation.prefix), installation.minor]
     except json.JSONDecodeError:

@@ -395,6 +395,40 @@ class HarborBenchmarkTest(unittest.TestCase):
                 fallback.assert_called_once_with(self.root.resolve(), "amd64", "0.2.8", "3.11")
                 fallback.reset_mock()
 
+        # Run the actual in-container probe locally with successful module/metadata checks.
+        run = subprocess.run
+        import_check = f"import sys; sys.executable = {str(prefix / 'bin/python')!r}; "
+
+        def probe(command, **options):
+            if command[0] != "docker":
+                return SimpleNamespace(stdout="[]")
+            if command[command.index("--entrypoint") + 1] == "python3.11":
+                return SimpleNamespace(stdout=image_python)
+            if f"{prefix}:{prefix}:ro" in command:
+                return SimpleNamespace(stdout="")  # Direct mount has a broken Python link.
+            return run([sys.executable, *command[command.index("-B"):]], **options)
+
+        cli = prefix / "bin/jiuwenswarm-process"
+        cli.chmod(0o755)
+        with (
+            patch.object(harness_cache, "matching_linux_executable", return_value=True),
+            patch.object(harness_cache.subprocess, "run", side_effect=probe),
+            patch.object(harness_cache, "JIUWEN_IMPORT_CHECK", import_check),
+            patch.object(harness_cache, "JIUWEN_PROBE", f"print({success!r})"),
+            patch.object(harness_cache, "stage_jiuwen_profile"),
+            patch.object(harness_cache, "cached_jiuwen_runtime", return_value=self.root / "cache") as fallback,
+        ):
+            body = 'echo "usage"; test "$1" = "--help"\n'
+            cli.write_text("#!/bin/sh\n" + body)
+            self.assertIn("runtime_source=client-installation", prepare())
+            fallback.assert_not_called()
+            for script in (f"#!{self.root}/missing-python\n" + body, "#!/bin/sh\nexit 1\n"):
+                with self.subTest(script=script):
+                    cli.write_text(script)
+                    self.assertIn("runtime_source=linux-cache", prepare())
+                    fallback.assert_called_once_with(self.root.resolve(), "amd64", "0.2.8", "3.11")
+                    fallback.reset_mock()
+
     def test_jiuwen_cold_cache_builds_with_docker_only_and_reuses_the_runtime(self):
         def docker_command(command, **kwargs):
             self.assertEqual(command[0], "docker")
