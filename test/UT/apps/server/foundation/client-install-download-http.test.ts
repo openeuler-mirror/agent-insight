@@ -31,7 +31,16 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
     return { projectId, workspaceId: projectId, requestId, principalId: 'fixture' };
   };
   const platformOrigin = autoOrigin ? undefined : 'https://platform.example';
-  const fixtures = createClientInstallDownloadMock();
+  const mock = createClientInstallDownloadMock();
+  const fixtures = { ...mock, async getAsset(...args: Parameters<typeof mock.getAsset>) {
+    const key = args[1].key;
+    if (key === 'opencode-upgrade') return { filename: key, mediaType: 'application/javascript',
+      bytes: readFileSync('apps/client/src/install/opencode-upgrade.cjs') };
+    const file = await mock.getAsset(...args);
+    if (key !== 'opencode-v1' && key !== 'opencode') return file;
+    const entry = key === 'opencode' ? '{setup(){}}' : 'function(){}';
+    return { ...file, bytes: Buffer.from(file.bytes + 'export default Object.assign(' + entry + ',{insightCheck(){}});') };
+  } };
   const distribution = bootstrap ? {
     ...fixtures,
     async getInstaller(...args: Parameters<typeof fixtures.getInstaller>) {

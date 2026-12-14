@@ -1,52 +1,12 @@
+import { createHash } from 'node:crypto';
 import type { InstallDownload } from '../client-install-download-service';
 
 export function opencodeInstallScript(
-  platform: 'linux' | 'macos' | 'windows', origin: string, apiKey: string, collector: Buffer, uploader: Buffer, v1?: Buffer,
+  platform: 'linux' | 'macos' | 'windows', origin: string, apiKey: string, collector: Buffer, uploader: Buffer, upgrade: Buffer, v1?: Buffer,
 ): InstallDownload {
-  const installer = `const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const binary = process.env.DEVICE_OPENCODE_BINARY || 'opencode';
-const version = require('node:child_process').execFileSync(binary, ['--version'], {encoding:'utf8',timeout:10000}).trim();
-const major = /^(?:opencode\\s+)?v?([12])\\./i.exec(version)?.[1];
-const home = os.homedir();
-const insight = process.env.AGENT_INSIGHT_HOME || path.join(home, '.agent-insight');
-const config = process.env.OPENCODE_CONFIG_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode');
-const plugins = path.join(config, 'plugins');
-function save(file, data, mode) {
-  const temp = file + '.install-' + process.pid;
-  fs.writeFileSync(temp, data, { mode, flag: 'wx' });
-  fs.renameSync(temp, file);
-}
-const payload = major === '1' ? ${JSON.stringify(v1?.toString('base64') ?? '')} :
-  major === '2' ? ${JSON.stringify(collector.toString('base64'))} : '';
-if (!payload) throw new Error('Unsupported OpenCode version or missing collector: ' + version);
-fs.mkdirSync(insight, { recursive: true, mode: 0o700 });
-fs.mkdirSync(plugins, { recursive: true });
-save(path.join(insight, 'opencode-uploader.cjs'), Buffer.from(${JSON.stringify(uploader.toString('base64'))}, 'base64'), 0o644);
-const envFile = path.join(insight, '.env');
-let previous = '';
-try { previous = fs.readFileSync(envFile, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-const settings = previous.split(/\\r?\\n/).filter(line =>
-  !/^\\s*(?:export\\s+)?(?:AGENT_INSIGHT_PLATFORM_URL|AGENT_INSIGHT_CAPTURE_TOKEN|AGENT_INSIGHT_API_KEY|AGENT_INSIGHT_OPENCODE_UPLOADER|PROJECT_ID)\\s*=/.test(line));
-settings.push('AGENT_INSIGHT_PLATFORM_URL=' + ${JSON.stringify(origin)}, 'AGENT_INSIGHT_API_KEY=' + ${JSON.stringify(apiKey)});
-save(envFile, settings.join('\\n').trimStart() + '\\n', 0o600);
-save(path.join(plugins, 'opencode-collector.js'), Buffer.from(payload, 'base64'), 0o644);
-const pluginDirectories = process.env.OPENCODE_CONFIG_DIR ? [plugins] : [plugins, path.join(home, '.opencode', 'plugins')];
-for (const directory of new Set(pluginDirectories)) {
-  const legacy = path.join(directory, 'Witty-Skill-Insight.ts');
-  let previousCollector;
-  try { previousCollector = fs.readFileSync(legacy, 'utf8'); }
-  catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-  if (!previousCollector.includes('agent-insight.trace') || !previousCollector.includes('opencode_uploader_client.js')) continue;
-  const backup = fs.mkdtempSync(path.join(path.dirname(directory), '.agent-insight-legacy-'));
-  const archived = path.join(backup, path.basename(legacy));
-  fs.renameSync(legacy, archived);
-  process.stdout.write('Archived the legacy Agent Insight collector to ' + archived + '.\\n');
-}
-process.stdout.write('Agent Insight collector installed. Restart OpenCode to start reporting.\\n');
-process.stdout.write('If you use the OpenCode v2 background service, run "opencode service restart" after active tasks finish.\\n');
-`;
+  const asset = (bytes: Buffer) => ({ digest: createHash('sha256').update(bytes).digest('hex'), data: bytes.toString('base64') });
+  const release = { origin, key: apiKey, 1: v1 && asset(v1), 2: asset(collector), uploader: asset(uploader) };
+  const installer = upgrade.toString('utf8') + '\nmodule.exports(' + JSON.stringify(release) + ');\n';
   const windows = platform === 'windows';
   const script = windows
     ? `$ErrorActionPreference = 'Stop'\n@'\n${installer}'@ | node -\nexit $LASTEXITCODE\n`

@@ -1,0 +1,133 @@
+// Packaged as a self-contained installer asset. The server supplies the selected release.
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash, randomUUID } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+const home = require('node:os').homedir();
+const insight = path.resolve(process.env.AGENT_INSIGHT_HOME || path.join(home, '.agent-insight'));
+const config = path.resolve(process.env.OPENCODE_CONFIG_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode'));
+const plugins = path.join(config, 'plugins');
+const hash = data => createHash('sha256').update(data).digest('hex');
+const journal = path.join(insight, 'opencode-upgrade.json');
+const lock = path.join(insight, 'opencode-upgrade.lock');
+const files = [path.join(plugins, 'opencode-collector.js'), path.join(insight, 'opencode-uploader.cjs'),
+  path.join(insight, '.env'), path.join(insight, 'opencode-release.json')];
+
+function read(file) {
+  try {
+    if (!fs.lstatSync(file).isFile()) throw Error('Unsafe installation target');
+    return fs.readFileSync(file);
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+/** Replace a managed file without exposing partial content or following symlinks. */
+function save(file, data) {
+  const temp = file + '.install-' + randomUUID();
+  try {
+    fs.writeFileSync(temp, data, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
+  } finally { fs.rmSync(temp, { force: true }); }
+}
+
+/** Never use paths from the journal as write destinations. */
+function recover() {
+  const raw = read(journal);
+  if (!raw) return;
+  const { target, before, after } = JSON.parse(raw);
+  if (target !== files[0] || before.length !== files.length || after.length !== files.length) throw Error('Installation scope mismatch');
+  for (const [i, file] of files.entries()) {
+    const current = read(file);
+    if ((current?.toString('base64') ?? null) === before[i]) continue;
+    if (!current || hash(current) !== after[i]) throw Error('Concurrent edit, refusing rollback: ' + file);
+    if (before[i] === null) fs.unlinkSync(file);
+    else save(file, Buffer.from(before[i], 'base64'));
+  }
+  fs.unlinkSync(journal);
+}
+
+/** Check the bundled default export in a disposable child, outside OpenCode's plugin discovery. */
+function probe(bytes, major, scope, live) {
+  const stage = path.join(insight, 'opencode-probe.mjs');
+  if (read(stage)) throw Error('Unexpected probe file');
+  try {
+    save(stage, bytes);
+    const code = 'import plugin from ' + JSON.stringify(pathToFileURL(stage).href) + ';' +
+      'if(typeof plugin' + (major === '1' ? '' : '?.setup') + ' !== "function") throw Error("Invalid OpenCode entry");' +
+      'await plugin.insightCheck(' + JSON.stringify({ scope, live }) + ');';
+    execFileSync(process.execPath, ['--input-type=module', '-'], { input: code, timeout: 15000,
+      stdio: ['pipe', 'inherit', 'inherit'] });
+  } finally { fs.rmSync(stage, { force: true }); }
+}
+
+function verified(asset) {
+  if (!asset) throw Error('Missing compatible OpenCode asset');
+  const bytes = Buffer.from(asset.data, 'base64');
+  if (!bytes.length || hash(bytes) !== asset.digest) throw Error('OpenCode release checksum mismatch');
+  return bytes;
+}
+
+/** A successful probe commits the transaction by removing the only rollback snapshot. */
+function upgrade(release) {
+  recover();
+  const binary = process.env.DEVICE_OPENCODE_BINARY || 'opencode';
+  const version = execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000 }).trim();
+  const major = /^(?:opencode\s+)?v?([12])\./i.exec(version)?.[1];
+  if (!major) throw Error('Unsupported OpenCode version: ' + version);
+  const scope = hash(release.origin).slice(0, 24);
+  const collector = verified(release[major]);
+  const uploader = verified(release.uploader);
+  const previous = files.map(read);
+  const prior = previous[3] && JSON.parse(previous[3]);
+  if (previous[0] && hash(previous[0]) !== prior?.digest &&
+      !previous[0].includes('agent-insight.trace')) throw Error('Unmanaged OpenCode plugin');
+  if (prior && previous[1] && hash(previous[1]) !== prior.uploader) throw Error('Modified uploader');
+  const settings = (previous[2]?.toString() || '').split(/\r?\n/).filter(line =>
+    !/^\s*(?:export\s+)?(?:AGENT_INSIGHT_PLATFORM_URL|AGENT_INSIGHT_CAPTURE_TOKEN|AGENT_INSIGHT_API_KEY|AGENT_INSIGHT_OPENCODE_UPLOADER|PROJECT_ID)\s*=/.test(line));
+  settings.push('AGENT_INSIGHT_PLATFORM_URL=' + release.origin, 'AGENT_INSIGHT_API_KEY=' + release.key);
+  const manifest = { version, scope, digest: hash(collector), uploader: hash(uploader) };
+  const data = [collector, uploader, Buffer.from(settings.join('\n').trimStart() + '\n'), Buffer.from(JSON.stringify(manifest))];
+  probe(collector, major, scope, false);
+  const changed = data.map((bytes, i) => !previous[i]?.equals(bytes));
+  const archives = [];
+  try {
+    if (changed.some(Boolean)) {
+      save(journal, JSON.stringify({ target: files[0], before: previous.map(b => b?.toString('base64') ?? null), after: data.map(hash) }));
+      for (const i of [1, 2, 3, 0]) if (changed[i]) save(files[i], data[i]);
+    }
+    const installed = read(files[0]);
+    if (hash(installed) !== manifest.digest || hash(read(files[1])) !== manifest.uploader) throw Error('Installed artifact mismatch');
+    probe(installed, major, scope, true);
+    for (const dir of new Set(process.env.OPENCODE_CONFIG_DIR ? [plugins] : [plugins, path.join(home, '.opencode', 'plugins')])) {
+      const legacy = path.join(dir, 'Witty-Skill-Insight.ts');
+      const old = read(legacy);
+      if (!old?.includes('opencode_uploader_client.js') ||
+        !(old.includes('agent-insight.trace') || old.includes('export default WittySkillInsightOtelPlugin'))) continue;
+      const archived = path.join(fs.mkdtempSync(path.join(path.dirname(dir), '.agent-insight-legacy-')), path.basename(legacy));
+      fs.renameSync(legacy, archived);
+      archives.push([legacy, archived]);
+    }
+    if (changed.some(Boolean)) fs.unlinkSync(journal);
+  } catch (error) {
+    for (const [legacy, archived] of archives) fs.renameSync(archived, legacy);
+    recover();
+    throw error;
+  }
+  console.log('Agent Insight collector installed. Restart OpenCode to start reporting.');
+  if (major === '2') console.log('Run "opencode service restart" after active tasks finish.');
+}
+
+module.exports = release => {
+  fs.mkdirSync(insight, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(plugins, { recursive: true });
+  const owner = read(lock);
+  if (owner) {
+    if (!/^\d+$/.test(owner.toString())) throw Error('Invalid install lock');
+    try { process.kill(Number(owner), 0); throw Error('Installation in progress'); }
+    catch (e) { if (e.code !== 'ESRCH') throw e; }
+    fs.unlinkSync(lock);
+    if (read(path.join(insight, 'opencode-probe.mjs'))) fs.unlinkSync(path.join(insight, 'opencode-probe.mjs'));
+  }
+  fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+  try { upgrade(release); } finally { fs.unlinkSync(lock); }
+};
