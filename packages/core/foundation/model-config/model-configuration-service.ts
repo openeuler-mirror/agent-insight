@@ -6,7 +6,6 @@ export interface ModelConnection {
   model: string;
   protocol: 'openai-compatible' | 'anthropic';
   testTimeoutMs: number;
-  maxOutputTokens?: number;
   baseUrl?: string;
   apiKey?: string | null;
   headers?: Record<string, string> | null;
@@ -49,7 +48,7 @@ export type ModelSettingsChange =
   | { action: 'activateModel'; configId: string }
   | { action: 'setSearch'; provider: SearchProvider; apiKey?: string | null };
 
-export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'maxOutputTokens' | 'baseUrl'> {
+export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'baseUrl'> {
   id: string;
   name: string;
   credentialConfigured: boolean;
@@ -142,7 +141,6 @@ export interface ModelTextRequest extends ModelCallMetadata {
 }
 
 export interface ModelTextForwarder {
-  readonly maxOutputTokens?: number;
   (context: CallContext, request: ModelTextRequest): Promise<{
     readonly text: string;
     readonly finishReason?: string;

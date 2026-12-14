@@ -62,7 +62,8 @@ async function startJudge(cleanups, heldInput, retryInput) {
       const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       assert.equal(req.url, '/v1/chat/completions');
       assert.equal(input.model, 'ordinary-watch-judge');
-      assert.equal(input.max_tokens, 15_360);
+      assert.ok(!Object.hasOwn(input, 'max_tokens'));
+      assert.ok(!Object.hasOwn(input, 'max_completion_tokens'));
       const prompt = input.messages.at(-1).content;
       const evidence = { caseInput: prompt.match(/## 用户输入\n([^\n]*)/u)?.[1], output: prompt.match(/## 实际输出\n([^\n]*)/u)?.[1] };
       requests.push(evidence);
@@ -175,9 +176,10 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
     assert.equal(identity.principalId, 'account:' + administrator);
     const configured = (await request(b, base + '/platform/model-config', { method: 'POST', body: {
       action: 'saveModel', config: { name: 'Ordinary watch judge', provider: 'custom', model: 'ordinary-watch-judge',
-        protocol: 'openai-compatible', baseUrl: judge.origin + '/v1', testTimeoutMs: 10000, maxOutputTokens: 15_360 },
+        protocol: 'openai-compatible', baseUrl: judge.origin + '/v1', testTimeoutMs: 10000, maxOutputTokens: 4096 },
     } })).result;
     assert.ok(configured.activeConfigId);
+    assert.ok(!Object.hasOwn(configured.configs[0], 'maxOutputTokens'));
     const archived = openCodeTrace('Earlier archived build', { timestamp: Date.now() - 60_000 });
     const traces = observation + '/traces/';
     const exportPath = observation + '/otlp/v1/traces';

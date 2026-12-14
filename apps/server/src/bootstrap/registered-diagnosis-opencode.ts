@@ -16,7 +16,6 @@ import type { BoundModelSession, RuntimeCapacity } from '../../../../packages/co
 import { bundledOpenCodeBinary, createOpenCodeProvider } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Logger } from '../../../../packages/core/foundation/common/logging/logger';
-import { modelOutputLimit } from '../../../../packages/core/foundation/model-config/model-configuration-input';
 import { parseOfflineModelRequest } from '../../../../packages/core/foundation/task-model/task-model-input';
 import { json, readJsonBody } from '../http/project-request';
 
@@ -32,7 +31,7 @@ export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logge
     }
     const token = randomBytes(32).toString('hex');
     const anthropic = config.protocol === 'anthropic';
-    const maxOutputTokens = modelOutputLimit(config, 16384);
+    const maxOutputTokens = 16_384;
     const path = anthropic ? 'v1/messages' : 'v1/chat/completions';
     const lifetime = new AbortController();
     const signal = AbortSignal.any(context.signal ? [context.signal, lifetime.signal] : [lifetime.signal]);

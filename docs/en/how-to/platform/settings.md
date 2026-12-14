@@ -16,9 +16,11 @@ Administrators create or import users under account management. Copy the usernam
 ## Platform models
 
 1. Sign in as the task owner. Choose **Model Registry → New Model** and a provider. For custom endpoints specify the protocol and exact model ID. The **API process** must reach the endpoint. Inside a container, `127.0.0.1` addresses that container.
-2. Enter the provider’s key and required headers. Avoid duplicate authentication headers. Set the output budget and choose **Test & Save**. Verify the saved entry and default selection.
+2. Enter the provider’s key and required headers. Avoid duplicate authentication headers. Choose **Test & Save**. Verify the saved entry and default selection.
 3. Enable a model for the full Skill evaluation. Built-in OpenCode needs streaming. Diagnostic tools also require tool calls. Test a real task after the connection check.
 4. Remote OpenCode uses device settings. Registering a platform model leaves those settings unchanged. Use the [local gateway](../observability/inference-gateway.md) for request correlation.
+
+Output limits apply per request. The platform ignores limits saved in older registry entries automatically. Direct conciseness evaluations through OpenAI-compatible endpoints use the provider’s default output limit.
 
 ![Provider settings](../../../images/model-config.en.png)
 

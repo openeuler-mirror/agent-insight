@@ -1,8 +1,8 @@
 import type { ModelConnection, ModelRequestForwarder, ModelTextForwarder } from '../model-configuration-service';
 
 export function bindModelTextForwarder(forwarder: ModelRequestForwarder,
-  config: Pick<ModelConnection, 'protocol' | 'model' | 'maxOutputTokens'> & { readonly id: string }): ModelTextForwarder {
-  const forward: ModelTextForwarder = async (context, request) => {
+  config: Pick<ModelConnection, 'protocol' | 'model'> & { readonly id: string }): ModelTextForwarder {
+  return async (context, request) => {
     const anthropic = config.protocol === 'anthropic';
     const useDefault = !anthropic && request.useProviderDefaultOutputLimit;
     const maxTokens = useDefault ? undefined : request.maxOutputTokens;
@@ -25,5 +25,4 @@ export function bindModelTextForwarder(forwarder: ModelRequestForwarder,
         ...(useDefault ? { useProviderDefaultOutputLimit: true } : { maxOutputTokens: maxTokens }) });
     return { text: reply.kind === 'json' ? text : '', finishReason };
   };
-  return Object.assign(forward, { maxOutputTokens: config.maxOutputTokens });
 }

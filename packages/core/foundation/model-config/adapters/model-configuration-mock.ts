@@ -79,8 +79,7 @@ export function createModelConfigurationMock(canWritePrices: (context: CallConte
         const hasKey = apiKey === undefined ? Boolean(keep && before?.hasKey) : Boolean(apiKey);
         const headerCount = headers === undefined && keep ? before?.headerCount ?? 0 : Object.keys(headers ?? {}).length;
         const id = change.configId ?? randomUUID();
-        const summary = { id, name, provider, model, protocol, testTimeoutMs,
-          maxOutputTokens: change.config.maxOutputTokens ?? before?.summary.maxOutputTokens, credentialConfigured: hasKey || headerCount > 0 };
+        const summary = { id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: hasKey || headerCount > 0 };
         state.models.set(id, { summary, baseUrl: target, hasKey, headerCount });
         state.active ??= id;
       } else if (change.action === 'activateModel') {

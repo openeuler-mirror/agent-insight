@@ -126,16 +126,16 @@ test('connection-test limits do not truncate business generation', async () => {
   const tinyTest = { ...config, testTimeoutMs: 1 };
   assert.equal(await probe.complete(tinyTest, 'Return JSON.'), '{"ok":true}');
   assert.equal(requests[0].max_tokens, 4096);
-  const registered = { ...tinyTest, maxOutputTokens: 12_288 };
-  await probe.complete({ ...registered, model: 'GLM-5.3-Flash' }, 'Choose one tool.', undefined,
+  const legacy = { ...tinyTest, maxOutputTokens: 12_288 };
+  await probe.complete({ ...legacy, model: 'GLM-5.3-Flash' }, 'Choose one tool.', undefined,
     { maxOutputTokens: 16_384, timeoutMs: 1000, json: true });
-  await probe.complete(registered, 'Choose one tool.', undefined);
-  assert.equal(requests[1].max_tokens, 12_288);
+  await probe.complete(legacy, 'Choose one tool.', undefined);
+  assert.equal(requests[1].max_tokens, 16_384);
   assert.equal(requests[1].reasoning_effort, undefined);
   assert.deepEqual(requests[1].response_format, { type: 'json_object' });
-  assert.equal(requests[2].max_tokens, 12_288);
+  assert.equal(requests[2].max_tokens, 4096);
   assert.equal(requests[2].reasoning_effort, undefined);
-  await probe.complete(registered, 'Shorter answer.', undefined, { maxOutputTokens: 100 });
+  await probe.complete(legacy, 'Shorter answer.', undefined, { maxOutputTokens: 100 });
   assert.equal(requests[3].max_tokens, 100);
 
   await probe.complete({ ...tinyTest, model: 'GLM-5.3-Flash' }, 'Choose one tool.', undefined,
@@ -161,24 +161,28 @@ test('connection-test limits do not truncate business generation', async () => {
   assert.deepEqual(requests[7].response_format, { type: 'json_object' });
   assert.equal(requests[8].max_tokens, 6000);
   assert.equal(requests[9].max_tokens, 4096);
-  await probe.complete(registered, 'Score with a registered limit.', undefined, providerDefault);
-  assert.equal(requests.at(-1)?.max_tokens, 12_288);
+  await probe.complete(legacy, 'Score this case.', undefined, providerDefault);
+  assert.ok(!Object.hasOwn(requests.at(-1)!, 'max_tokens'));
+  for (const maxOutputTokens of [0, 1.5, 32769]) {
+    await assert.rejects(probe.complete(config, 'Invalid limit', undefined, { maxOutputTokens }),
+      error => error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_OPTIONS_INVALID');
+  }
 });
 
-test('static reviews request direct JSON only from supported official DeepSeek endpoints and keep the registered budget', async () => {
+test('static reviews request direct JSON only from supported official DeepSeek endpoints and use the provider limit', async () => {
   const requests: Record<string, unknown>[] = [];
   const probe = createModelConnectionProbe(async (_url, init) => {
     requests.push(JSON.parse(String(init?.body)));
     return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] });
   });
-  const deepseek = { ...config, provider: 'deepseek-official', model: 'deepseek-v4-flash', baseUrl: undefined, maxOutputTokens: 16_384 };
-  const review = { json: true, preferDirectResponse: true };
+  const deepseek = { ...config, provider: 'deepseek-official', model: 'deepseek-v4-flash', baseUrl: undefined };
+  const review = { json: true, preferDirectResponse: true, useProviderDefaultOutputLimit: true };
   await probe.complete(deepseek, 'Review', undefined, review);
   await probe.complete({ ...deepseek, model: 'deepseek-v4-pro', baseUrl: 'https://api.deepseek.com/v1/' }, 'Retest', undefined, review);
   for (const body of requests) {
     assert.deepEqual(body.thinking, { type: 'disabled' });
     assert.deepEqual(body.response_format, { type: 'json_object' });
-    assert.equal(body.max_tokens, 16_384);
+    assert.ok(!Object.hasOwn(body, 'max_tokens'));
   }
   await probe.complete(deepseek, 'Other task', undefined, { json: true });
   await probe.complete({ ...deepseek, model: 'another-model' }, 'Review', undefined, review);
@@ -194,8 +198,8 @@ test('generation errors distinguish upstream rejection from token truncation wit
     usage: { prompt_tokens: 135, completion_tokens: 8123, completion_tokens_details: { reasoning_tokens: 7900 } },
   }));
   for (const maxOutputTokens of [8192, 16384, 32768]) {
-    await assert.rejects(truncated.complete({ ...config, maxOutputTokens }, 'Generate.', undefined,
-      { onUsage: usage => observations.push(usage) }), error =>
+    await assert.rejects(truncated.complete(config, 'Generate.', undefined,
+      { maxOutputTokens, onUsage: usage => observations.push(usage) }), error =>
       error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRUNCATED');
     const usage = observations.at(-1)!;
     assert.equal(usage.maxOutputTokens, maxOutputTokens);
@@ -244,10 +248,11 @@ test('ordinary model calls do not infer reasoning or inject gateway fields, and 
   const providerDefault = { useProviderDefaultOutputLimit: true };
   const limits: (number | undefined)[] = [];
   const observe = { ...providerDefault, onUsage: (usage: { maxOutputTokens?: number }) => limits.push(usage.maxOutputTokens) };
-  await probe.forward({ ...config, maxOutputTokens: 8192 }, 'v1/chat/completions', input, undefined, undefined, observe);
-  assert.equal(bodies.at(-1)?.max_tokens, 8192);
+  const legacy = { ...config, maxOutputTokens: 8192 };
+  await probe.forward(legacy, 'v1/chat/completions', input, undefined, undefined, observe);
+  assert.deepEqual(bodies.at(-1), { ...input.payload, model: config.model });
   await probe.forward(config, 'v1/chat/completions', input, undefined, undefined, observe);
-  assert.deepEqual(limits, [8192, undefined]);
+  assert.deepEqual(limits, [undefined, undefined]);
   assert.deepEqual(bodies.at(-1), { ...input.payload, model: config.model });
   await probe.forward(config, 'v1/chat/completions', { ...input, payload: { ...input.payload, max_tokens: 128 } },
     undefined, undefined, providerDefault);
@@ -265,20 +270,21 @@ test('native agent forwarding opts into bounded generation limits without changi
  await probe.forward(config,'v1/chat/completions',native,undefined,undefined,{maxOutputTokens:16384,timeoutMs:300000});
  assert.equal(requests[0].max_tokens,16384);assert.equal((requests[0].messages as {role:string}[])[0].role,'system');
  assert.equal(requests[0].reasoning_effort,undefined);assert.equal(requests[0].allowed_openai_params,undefined);
- const registered={...config,maxOutputTokens:20_000};
- const implicit=parseOfflineModelRequest({messages:[{role:'user',content:'Question'}]});
- await probe.forward(registered,'v1/chat/completions',implicit);
- assert.equal(requests[1].max_tokens,20_000);
- await probe.forward(registered,'v1/chat/completions',native);
- assert.equal(requests[2].max_tokens,16_384);
- await probe.forward({...config,maxOutputTokens:128},'v1/chat/completions',implicit);
- assert.equal(requests[3].max_tokens,128);
- for (const field of ['max_tokens','max_completion_tokens']) {
-  const excessive={...implicit,payload:{...implicit.payload,[field]:20_001}};
-  await assert.rejects(probe.forward(registered,'v1/chat/completions',excessive,undefined,undefined,{maxOutputTokens:32_768}),
-    error=>error instanceof ApplicationError&&error.definition.code==='MODEL_PROXY_REQUEST_INVALID');
+ const legacy = { ...config, maxOutputTokens: 32_768 };
+ const implicit = parseOfflineModelRequest({ messages: [{ role: 'user', content: 'Question' }] });
+ await probe.forward(legacy, 'v1/chat/completions', implicit);
+ assert.equal(requests[1].max_tokens, 4096);
+ const budget = { maxOutputTokens: 20_000 };
+ await probe.forward(legacy, 'v1/chat/completions', implicit, undefined, undefined, budget);
+ assert.equal(requests[2].max_tokens, 20_000);
+ await probe.forward(legacy, 'v1/chat/completions', native, undefined, undefined, budget);
+ assert.equal(requests[3].max_tokens, 16_384);
+ for (const field of ['max_tokens', 'max_completion_tokens']) {
+   const excessive = { ...implicit, payload: { ...implicit.payload, [field]: 20_001 } };
+   await assert.rejects(probe.forward(legacy, 'v1/chat/completions', excessive, undefined, undefined, budget),
+     error => error instanceof ApplicationError && error.definition.code === 'MODEL_PROXY_REQUEST_INVALID');
  }
- assert.equal(requests.length,4);
+ assert.equal(requests.length, 4);
 });
 
 test('native streaming model deadlines retain the generation timeout code',async()=>{

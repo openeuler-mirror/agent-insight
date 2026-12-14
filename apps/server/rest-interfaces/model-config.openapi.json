@@ -348,12 +348,6 @@
               "anthropic"
             ]
           },
-          "maxOutputTokens": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 32768,
-            "description": "Per-request output token ceiling for Skill generation, optimization, evaluation, trigger detection and experiment judging. A request can specify a lower limit. Defaults to 4096."
-          },
           "testTimeoutMs": {
             "type": "integer",
             "minimum": 10000,
@@ -485,12 +479,6 @@
               "anthropic"
             ]
           },
-          "maxOutputTokens": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 32768,
-            "description": "Per-request output token ceiling for Skill generation, optimization, evaluation, trigger detection and experiment judging. A request can specify a lower limit. Defaults to 4096."
-          },
           "testTimeoutMs": {
             "type": "integer",
             "minimum": 10000,
@@ -555,12 +543,6 @@
               "openai-compatible",
               "anthropic"
             ]
-          },
-          "maxOutputTokens": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 32768,
-            "description": "Per-request output token ceiling for Skill generation, optimization, evaluation, trigger detection and experiment judging. A request can specify a lower limit. Defaults to 4096."
           },
           "testTimeoutMs": {
             "type": "integer",
