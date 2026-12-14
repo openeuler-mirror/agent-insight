@@ -3870,6 +3870,7 @@
   "evaluation.harborReport.step.failed": "失败",
   "evaluation.harborReport.concurrency": "执行并发",
   "evaluation.harborReport.runLimit": "单次运行上限 {{seconds}} 秒",
+  "evaluation.harborReport.caseEvidenceDownloads": "本题评测证据下载",
   "evaluation.harborReport.downloadEvidence": "下载评测证据（ZIP）",
   "evaluation.harborReport.downloadingEvidence": "下载中…",
   "evaluation.benchmarkResultView.passed": "通过",

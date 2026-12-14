@@ -8,7 +8,7 @@ import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import type { BenchmarkCaseResult } from '@/lib/api/benchmark';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
-import { harborCaseCanRerun, harborCaseFailed, harborCaseProgressLabel, harborMetrics, harborVerifierArchive, isHarborTrajectoryScore } from '@/lib/harbor-report';
+import { harborCaseCanRerun, harborCaseEvidence, harborCaseFailed, harborCaseProgressLabel, harborMetrics, isHarborTrajectoryScore } from '@/lib/harbor-report';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/evaluation-public-text';
 import { BenchmarkArtifactItem, stateNames, verdictNames } from './BenchmarkResultView';
@@ -41,9 +41,7 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
     verdict === 'fail' ? 'bg-error-subtle text-error' : verdict === 'warn' ? 'bg-warning-subtle text-warning' : 'bg-background-secondary text-foreground-muted';
   const formatScore = (value?: number | null) => value?.toLocaleString(localeTag, { maximumFractionDigits: 2 });
   const score = formatScore(adjustment?.humanScore ?? item.score);
-  const archive = harborVerifierArchive(item);
-  const reliabilityArtifacts = item.evidenceArtifacts.filter(artifact =>
-    (artifact.kind === 'reliability' || artifact.kind === 'agent') && artifact.artifactId !== archive?.artifactId);
+  const { archive, reliabilityArtifacts } = harborCaseEvidence(item);
 
   return <div className="overflow-hidden rounded-[9px] border border-border">
         <div className="flex flex-wrap items-center gap-[7px] border-b border-border px-[13px] py-[11px]">
@@ -72,7 +70,7 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
           </p>}
           {item.reliability && <ReliabilityEvidenceCard reliability={item.reliability} />}
           {(archive || reliabilityArtifacts.length > 0) && (
-            <ul className="divide-y divide-border">
+            <ul className="divide-y divide-border" aria-label={t('evaluation.harborReport.caseEvidenceDownloads')}>
               {archive && <BenchmarkArtifactItem projectId={projectId} artifact={archive}
                 evaluationId={item.evaluation?.evaluationId} downloadOnly={t('evaluation.harborReport.downloadEvidence')} />}
               {reliabilityArtifacts.map(artifact => (

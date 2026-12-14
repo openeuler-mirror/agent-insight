@@ -3870,6 +3870,7 @@
   "evaluation.harborReport.step.failed": "Failed",
   "evaluation.harborReport.concurrency": "Concurrency",
   "evaluation.harborReport.runLimit": "Run limit {{seconds}} s",
+  "evaluation.harborReport.caseEvidenceDownloads": "Case evidence downloads",
   "evaluation.harborReport.downloadEvidence": "Download evaluation evidence (ZIP)",
   "evaluation.harborReport.downloadingEvidence": "Downloading…",
   "evaluation.benchmarkResultView.passed": "Passed",
