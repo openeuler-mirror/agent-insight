@@ -442,6 +442,41 @@ def jiuwen_task_image(task):
     return image
 
 
+def jiuwen_mounts_work(mounts, installation, target, image):
+    volumes = [arg for mount in mounts for arg in ("--volume", f"{mount['source']}:{mount['target']}:ro")]
+    probe = docker_output("run", "--rm", "--network=none", "--platform", target, *volumes,
+                          "--entrypoint", str(installation.prefix / "bin/python"), image,
+                          "-B", "-c", JIUWEN_IMPORT_CHECK + JIUWEN_PROBE, timeout=30)
+    try:
+        return json.loads(probe) == [installation.version, str(installation.prefix), installation.minor]
+    except json.JSONDecodeError:
+        return False
+
+
+def jiuwen_image_python_mounts(work, installation, target, image, dependencies):
+    # Console scripts use absolute shebangs. Keep the venv at its original path in
+    # the sandbox, but point its Python links at the image's matching interpreter.
+    prefix = installation.prefix
+    python = f"python{installation.minor}"
+    executable = docker_output("run", "--rm", "--network=none", "--platform", target,
+                               "--entrypoint", python, image, "-IS", "-c", "import sys; print(sys.executable)")
+    if executable not in (f"/usr/bin/{python}", f"/usr/local/bin/{python}"):
+        return []
+
+    original = Path(JIUWEN_RUNTIME) / "client"
+    overlay = work.resolve() / f"jiuwen-venv-{uuid.uuid4().hex}"
+    (overlay / "bin").mkdir(parents=True)
+    (overlay / "pyvenv.cfg").write_text(f"home = {Path(executable).parent}\ninclude-system-site-packages = false\n")
+    for entry in prefix.iterdir():
+        if entry.name not in ("bin", "pyvenv.cfg"):
+            (overlay / entry.name).symlink_to(original / entry.name)
+    for entry in (prefix / "bin").iterdir():
+        source = executable if entry.name in ("python", "python3", python) else original / "bin" / entry.name
+        (overlay / "bin" / entry.name).symlink_to(source)
+    mounts = [read_only_mount(prefix, str(original)), read_only_mount(overlay, str(prefix)), *dependencies]
+    return mounts if jiuwen_mounts_work(mounts, installation, target, image) else []
+
+
 def mounted_jiuwen_arguments(cache, task, profile, image_platform, *, installation=None, shared_profile=False):
     installation = installation or jiuwen_installation()
     version, prefix, minor = installation.version, installation.prefix, installation.minor
@@ -471,13 +506,13 @@ for module in ('jiuwenswarm', 'jiuwenbox'):
                 dependencies.append(str(path))
 print(json.dumps(dependencies))"""
         report = subprocess.run([*installation.probe_command, discover], capture_output=True, text=True, check=True, timeout=15)
-        paths = list(dict.fromkeys([str(prefix), *json.loads(report.stdout)]))
-        volumes = [arg for path in paths for arg in ("--volume", f"{path}:{path}:ro")]
-        probe = docker_output("run", "--rm", "--network=none", "--platform", target, *volumes,
-                              "--entrypoint", str(prefix / "bin/python"), image,
-                              "-c", JIUWEN_IMPORT_CHECK + JIUWEN_PROBE, timeout=30)
-        if probe and json.loads(probe)[0] == version:
-            mounts.extend(read_only_mount(Path(path), path) for path in paths)
+        dependencies = [read_only_mount(Path(path), path) for path in dict.fromkeys(json.loads(report.stdout))]
+        direct = [read_only_mount(prefix, str(prefix)), *dependencies]
+        if jiuwen_mounts_work(direct, installation, target, image):
+            mounts = direct
+        elif (prefix / "bin/python").is_symlink():
+            mounts = jiuwen_image_python_mounts(profile.parent, installation, target, image, dependencies)
+        if mounts:
             venv, source = str(prefix), "client-installation"
     if not mounts:
         if not cache:

@@ -346,6 +346,55 @@ class HarborBenchmarkTest(unittest.TestCase):
         self.assertTrue(all(call.args[2] == work / "jiuwen-profile" for call in build.call_args_list))
         self.assertTrue(all(call.kwargs["shared_profile"] for call in build.call_args_list))
 
+    def test_jiuwen_reuses_installed_packages_when_image_python_has_a_different_path(self):
+        (self.task / "task.toml").write_text('[environment]\ndocker_image="python:3.11-slim"\n')
+        prefix = self.root / "venv"
+        (prefix / "bin").mkdir(parents=True)
+        (prefix / "lib").mkdir()
+        (prefix / "pyvenv.cfg").write_text("home = /usr/bin\n")
+        (prefix / "bin/python").symlink_to("python3")
+        (prefix / "bin/python3").symlink_to("/usr/bin/python3")
+        (prefix / "bin/jiuwenswarm-process").write_text(f"#!{prefix}/bin/python\n")
+        installation = harness_cache.JiuwenInstallation("0.2.8", prefix, "3.11", None, ["python", "-c"])
+        success = json.dumps(["0.2.8", str(prefix), "3.11"])
+        image_python = "/usr/local/bin/python3.11"
+
+        def prepare():
+            return harness_cache.mounted_jiuwen_arguments(
+                self.root, self.task, self.root / "profile", "linux/amd64", installation=installation)
+
+        with (
+            patch.object(harness_cache, "matching_linux_executable", return_value=True),
+            patch.object(harness_cache.subprocess, "run", return_value=SimpleNamespace(stdout="[]")),
+            patch.object(harness_cache, "stage_jiuwen_profile"),
+            patch.object(harness_cache, "cached_jiuwen_runtime", return_value=self.root / "cache") as fallback,
+            patch.object(harness_cache, "docker_output") as docker,
+        ):
+            docker.side_effect = [success]
+            self.assertEqual(json.loads(prepare()[1])[0]["source"], str(prefix))
+            docker.side_effect = ["", image_python, success]
+            args = prepare()
+            self.assertIn("runtime_source=client-installation", args)
+            self.assertIn(f"runtime_venv={prefix}", args)
+            mounts = json.loads(args[1])
+            self.assertTrue(all(mount["read_only"] for mount in mounts))
+            sources = {mount["target"]: Path(mount["source"]) for mount in mounts}
+            overlay = sources[str(prefix)]
+            original = Path(harness_cache.JIUWEN_RUNTIME) / "client"
+            self.assertEqual(sources[str(original)], prefix)
+            self.assertEqual((overlay / "bin/python").readlink(), Path(image_python))
+            self.assertEqual((overlay / "bin/jiuwenswarm-process").readlink(), original / "bin/jiuwenswarm-process")
+            self.assertEqual((overlay / "lib").readlink(), original / "lib")
+            self.assertEqual((prefix / "bin/python").readlink(), Path("python3"))
+            self.assertIn(f"{overlay}:{prefix}:ro", docker.call_args.args)
+            fallback.assert_not_called()
+
+            for responses in (["", ""], ["", image_python, ""], ["", image_python, success.replace("3.11", "3.12")]):
+                docker.side_effect = responses
+                self.assertIn("runtime_source=linux-cache", prepare())
+                fallback.assert_called_once_with(self.root.resolve(), "amd64", "0.2.8", "3.11")
+                fallback.reset_mock()
+
     def test_jiuwen_cold_cache_builds_with_docker_only_and_reuses_the_runtime(self):
         def docker_command(command, **kwargs):
             self.assertEqual(command[0], "docker")
