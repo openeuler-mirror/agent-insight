@@ -80,3 +80,23 @@ test('terminal L3 deduplicates snapshots, expires late verdicts and excludes too
   assert.deepEqual(phases.slice(-2), ['anomaly', 'recover']);
   observer.close();
 });
+
+import { openCodeTerminal } from '../../../../extensions/observation/agent-runtimes/opencode/terminal';
+
+test('OpenCode adapter ignores answer deltas and waits for matching interruption', async () => {
+  const texts: string[] = [];
+  const sink = { push: (chunk: {text: string}) => texts.push(chunk.text), reset() {} };
+  const v1 = openCodeTerminal({ client: { session: {} } }, false, sink);
+  const properties = { sessionID: 's', messageID: 'm', partID: 'p', delta: 'thought', field: 'text' };
+  const delta = { type: 'message.part.delta', properties };
+  v1.event(delta);
+  v1.event({ type: 'message.part.updated', properties: { part: { ...properties, type: 'reasoning', id: 'p' } } });
+  v1.event(delta);
+  v1.event({ type: 'message.part.updated', properties: { part: { ...properties, type: 'tool' } } });
+  v1.event(delta);
+  assert.deepEqual(texts, ['thought']);
+  const v2 = openCodeTerminal({ location: {}, session: { interrupt: async () => ({ interrupted: true }) } }, true, sink);
+  const stopped = v2.stop('s');
+  v2.event({ type: 'session.execution.interrupted', data: { sessionID: 's' } });
+  assert.equal(await stopped, true);
+});
