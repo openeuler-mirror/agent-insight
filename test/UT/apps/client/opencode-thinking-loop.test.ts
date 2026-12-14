@@ -100,3 +100,14 @@ test('OpenCode adapter ignores answer deltas and waits for matching interruption
   v2.event({ type: 'session.execution.interrupted', data: { sessionID: 's' } });
   assert.equal(await stopped, true);
 });
+
+test('v1 abort notification precedes idle, only the matching idle permits steering', async () => {
+  const adapter = openCodeTerminal({ client: { session: { abort: async () => ({ data: true }) } } }, false,
+    { reset() {}, push() {} });
+  const result = adapter.stop('ses_a');
+  adapter.event({ type: 'session.error', properties: { sessionID: 'ses_a', error: { name: 'MessageAbortedError' } } });
+  adapter.event({ type: 'session.idle', properties: { sessionID: 'ses_b' } });
+  await tick();
+  adapter.event({ type: 'session.idle', properties: { sessionID: 'ses_a' } });
+  assert.equal(await result, true);
+});

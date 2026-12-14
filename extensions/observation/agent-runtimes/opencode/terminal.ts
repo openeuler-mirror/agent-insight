@@ -32,7 +32,10 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink) {
     }
     if (type === 'session.idle' || type === 'session.error' || type === 'session.deleted' ||
         /^session\.execution\.(interrupted|succeeded|failed)$/.test(type)) {
-      waiting.get(id)?.(native ? type === 'session.execution.interrupted' : type === 'session.idle');
+      // V1 emits MessageAbortedError before idle. Only idle confirms readiness to accept steering.
+      if (native || type !== 'session.error' || d.error?.name !== 'MessageAbortedError') {
+        waiting.get(id)?.(native ? type === 'session.execution.interrupted' : type === 'session.idle');
+      }
       active.delete(id);
       boundary(id);
       return;
