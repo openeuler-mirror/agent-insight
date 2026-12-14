@@ -18,9 +18,9 @@ export function attachTerminal(directory: string, signal: AbortSignal, load: () 
     if (value.op === 'config') return { receipt, config };
     if (!Object.entries(receipt).every(([key, expected]) => value.receipt?.[key] === expected)) throw Error('INVALID_RECEIPT');
     if (value.op === 'loaded') return loaded(receipt);
-    const { session, message, part, level, fault, start, end } = value.finding;
+    const { session, message, part, level, fault, start, end, channel = 'llm_reasoning' } = value.finding;
     const { phase } = value;
-    if (value.op !== 'event' || !phases.includes(phase) ||
+    if (value.op !== 'event' || !['llm_reasoning', 'llm_output'].includes(channel) || !phases.includes(phase) ||
         ![session, message, part].every(v => typeof v === 'string' && /^[\w.:-]{1,180}$/.test(v)) ||
         !['L1/L2', 'L3'].includes(level) || !['normal', 'unknown', 'text_repetition', 'semantic_deadlock', 'text_degradation'].includes(fault) ||
         !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) throw Error('INVALID_EVENT');
@@ -31,7 +31,7 @@ export function attachTerminal(directory: string, signal: AbortSignal, load: () 
       type: judge ? 'observation' : anomaly ? 'anomaly' : 'action_result',
       severity: judge ? 'info' : 'critical', summary: level + ' ' + phase,
       ...(!judge && { anomalyKind: level === 'L3' ? 'llm_thinking_dead_loop' : 'llm_thinking_loop', actionTypes: action }),
-      payload: { phase, level, primary_fault: fault, message, part, start, end, configVersion: receipt.configVersion,
+      payload: { phase, level, channel, primary_fault: fault, message, part, start, end, configVersion: receipt.configVersion,
         ...(!judge && !anomaly && { action, ok: !phase.endsWith('failed') }) } }]);
   });
 }

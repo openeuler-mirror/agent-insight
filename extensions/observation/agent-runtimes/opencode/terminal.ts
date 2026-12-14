@@ -2,20 +2,20 @@ import { resolve } from 'node:path';
 
 type Sink = {
   reset(id: string): void;
-  push(chunk: { session: string; message: string; part: string; text: string; snapshot?: boolean }): void;
+  push(chunk: { channel: 'llm_reasoning' | 'llm_output'; session: string; message: string; part: string; text: string; snapshot?: boolean }): void;
 };
 
-/** Translate only reasoning parts. Unknown deltas, tool arguments and judge sessions never enter detection. */
+/** Accept only assistant parts anchored to the current step. Unknown deltas, tool arguments and judge sessions never enter detection. */
 export function openCodeTerminal(context: any, native: boolean, sink: Sink) {
   const api = native ? context.session : context.client.session;
   const judges = new Set<string>();
-  const parts = new Map<string, { message: string; part: string }>();
+  type Channel = 'llm_reasoning' | 'llm_output';
+  const active = new Map<string, { message: string; parts: Map<string, Channel> }>();
   const waiting = new Map<string, (ok: boolean) => void>();
   const seen = new Set<string>();
-  const active = new Set<string>();
   const directory = native ? context.location.directory : context.directory;
   function boundary(id: string) {
-    parts.delete(id);
+    active.delete(id);
     sink.reset(id);
   }
   function event(input: any) {
@@ -36,32 +36,39 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink) {
       if (native || type !== 'session.error' || d.error?.name !== 'MessageAbortedError') {
         waiting.get(id)?.(native ? type === 'session.execution.interrupted' : type === 'session.idle');
       }
-      active.delete(id);
       boundary(id);
       return;
     }
     if (type === 'session.step.started' || p?.type === 'step-start') {
       waiting.get(id)?.(false);
       boundary(id);
-      if (active.size < 64 && d.agent !== 'ras-judge') active.add(id);
+      const message = native ? d.assistantMessageID : p.messageID;
+      if (message && active.size < 64 && d.agent !== 'ras-judge') active.set(id, { message, parts: new Map() });
       return;
     }
     if (/^session\.(step\.(ended|failed)|tool\.(input.started|called))$/.test(type) ||
         p?.type === 'tool' || p?.type === 'step-finish' || (type === 'message.updated' && d.info?.time?.completed)) {
-      active.delete(id);
       boundary(id);
       return;
     }
-    if (native && type === 'session.reasoning.delta' && active.has(id) && d.assistantMessageID && Number.isInteger(d.ordinal)) {
-      sink.push({ session: id, message: d.assistantMessageID, part: String(d.ordinal), text: d.delta });
-    } else if (!native && type === 'message.part.updated' && p?.type === 'reasoning' && p.id && p.messageID) {
-      if (p.time?.end) { boundary(id); return; }
-      if (!parts.has(id) && parts.size >= 64) return;
-      parts.set(id, { message: p.messageID, part: p.id });
-      if (p.text) sink.push({ session: id, message: p.messageID, part: p.id, text: p.text, snapshot: true });
-    } else if (type === 'message.part.delta' && d.field === 'text') {
-      const item = parts.get(id);
-      if (item && item.part === d.partID && item.message === d.messageID) sink.push({ session: id, ...item, text: d.delta });
+    const step = active.get(id);
+    if (!step) return;
+    const message = step.message;
+    if (native) {
+      if (d.assistantMessageID !== message || !Number.isInteger(d.ordinal) || typeof d.delta !== 'string') return;
+      if (type !== 'session.reasoning.delta' && type !== 'session.text.delta') return;
+      const channel = type === 'session.text.delta' ? 'llm_output' : 'llm_reasoning';
+      sink.push({ channel, session: id, message, part: String(d.ordinal), text: d.delta });
+    } else if (type === 'message.part.updated' && p?.messageID === message && p.id &&
+        (p.type === 'reasoning' || p.type === 'text') && !p.synthetic && !p.ignored) {
+      if (p.time?.end) { step.parts.delete(p.id); return; }
+      if (!step.parts.has(p.id) && step.parts.size >= 128) return;
+      const channel = p.type === 'text' ? 'llm_output' : 'llm_reasoning';
+      step.parts.set(p.id, channel);
+      if (p.text) sink.push({ channel, session: id, message, part: p.id, text: p.text, snapshot: true });
+    } else if (type === 'message.part.delta' && d.messageID === message && d.field === 'text') {
+      const channel = step.parts.get(d.partID);
+      if (channel && typeof d.delta === 'string') sink.push({ channel, session: id, message, part: d.partID, text: d.delta });
     }
   }
 

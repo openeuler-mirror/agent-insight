@@ -202,13 +202,15 @@ test('terminal bridge binds proofs and sanitized observations to the device', { 
   await attachTerminal(dir, controller.signal, async () => ({ receipt, config: {} }), async () => { loaded++; }, async events => {
     assert.equal(events[0].taskId, 'ses_1');
     assert.doesNotMatch(JSON.stringify(events), /private-thought/);
+    assert.equal((events[0].payload as any).channel, 'llm_output');
     return 'accepted';
   });
   assert.deepEqual((await terminalRequest(socket, { op: 'config' })).receipt, receipt);
   await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt: { ...receipt, clientId: 'foreign' } }));
   await terminalRequest(socket, { op: 'loaded', receipt });
   assert.equal(loaded, 1);
-  const finding = { session: 'ses_1', message: 'm', part: 'p', start: 0, end: 200, level: 'L3', fault: 'normal', text: 'private-thought' };
+  const finding = { session: 'ses_1', message: 'm', part: 'p', start: 0, end: 200, level: 'L3', fault: 'normal', channel: 'llm_output', text: 'private-thought' };
   assert.equal(await terminalRequest(socket, { op: 'event', receipt, finding, phase: 'judge_normal' }), 'accepted');
   await assert.rejects(terminalRequest(socket, { op: 'event', receipt, finding, phase: 'unknown' }));
+  await assert.rejects(terminalRequest(socket, { op: 'event', receipt, finding: { ...finding, channel: 'user' }, phase: 'judge_normal' }));
 });

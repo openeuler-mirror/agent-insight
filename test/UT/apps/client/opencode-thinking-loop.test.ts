@@ -64,7 +64,7 @@ test('terminal L3 deduplicates snapshots, expires late verdicts and excludes too
     async judge(text) { prompts.push(text); return '{"primary_fault":"semantic_deadlock"}'; },
     record(_, phase) { phases.push(phase); }, async recover() { phases.push('recover'); },
   });
-  const chunk = { session: 's', message: 'a', part: '1', text: '甲'.repeat(150) };
+  const chunk = { channel: 'llm_reasoning' as const, session: 's', message: 'a', part: '1', text: '甲'.repeat(150) };
   observer.push(chunk);
   observer.push({ ...chunk, snapshot: true });
   observer.reset('s');
@@ -83,13 +83,14 @@ test('terminal L3 deduplicates snapshots, expires late verdicts and excludes too
 
 import { openCodeTerminal } from '../../../../extensions/observation/agent-runtimes/opencode/terminal';
 
-test('OpenCode adapter ignores answer deltas and waits for matching interruption', async () => {
+test('OpenCode adapter ignores unbound deltas and waits for matching interruption', async () => {
   const texts: string[] = [];
   const sink = { push: (chunk: {text: string}) => texts.push(chunk.text), reset() {} };
   const v1 = openCodeTerminal({ client: { session: {} } }, false, sink);
   const properties = { sessionID: 's', messageID: 'm', partID: 'p', delta: 'thought', field: 'text' };
   const delta = { type: 'message.part.delta', properties };
   v1.event(delta);
+  v1.event({ type: 'message.part.updated', properties: { part: { ...properties, type: 'step-start' } } });
   v1.event({ type: 'message.part.updated', properties: { part: { ...properties, type: 'reasoning', id: 'p' } } });
   v1.event(delta);
   v1.event({ type: 'message.part.updated', properties: { part: { ...properties, type: 'tool' } } });
@@ -117,9 +118,52 @@ import { createRecovery } from '../../../../apps/client/src/capabilities/ras/ter
 test('recovery only sends one follow-up after confirmed interruption', async () => {
   const phases: string[] = [];
   const recovery = createRecovery({ notify: async () => true, stop: async id => id === 's', steer: async () => true });
-  const finding = { session: 's', message: 'm', part: '1', level: 'L3' as const, fault: 'semantic_deadlock', start: 0, end: 1200 };
+  const finding = { channel: 'llm_reasoning' as const, session: 's', message: 'm', part: '1', level: 'L3' as const, fault: 'semantic_deadlock', start: 0, end: 1200 };
   for (const session of ['s', 's', 'other']) {
     await recovery({ ...finding, session }, () => true, (_, phase) => phases.push(phase), true);
   }
   assert.deepEqual(phases, ['notified', 'interrupted', 'recovery_sent', 'notified', 'action_failed']);
+});
+
+test('one attempt keeps independent semantic counters and judge inputs even with the same part ID', async () => {
+  const inputs: string[] = [], verdicts: string[] = [];
+  const detector = createTerminalThinking({ enabled: true, detectors: { llm_thinking_loop: {
+    ...settings.detectors.llm_thinking_loop, semantic_eval_chars: 100, semantic_content_enabled: true,
+  } } }, {
+    async judge(prompt) { inputs.push(JSON.parse(prompt.split('\n').at(-1)!)); return '{"primary_fault":"normal"}'; },
+    record(data, phase) { if (phase === 'judge_normal') verdicts.push(data.channel); }, async recover() { assert.fail(); },
+  });
+  const base = { session: 's', message: 'm', part: '0' };
+  const reasoning = (size: number) => detector.push({ ...base, channel: 'llm_reasoning', text: '甲'.repeat(size) });
+  const answer = (size: number) => detector.push({ ...base, channel: 'llm_output', text: '乙'.repeat(size) });
+  reasoning(120); answer(120);
+  assert.deepEqual(inputs, []);
+  reasoning(80); answer(80);
+  await tick();
+  assert.deepEqual(inputs, ['甲'.repeat(200), '乙'.repeat(200)]);
+  assert.deepEqual(verdicts, ['llm_reasoning', 'llm_output']);
+  reasoning(60); answer(60); detector.reset('s'); answer(190); reasoning(190);
+  await tick();
+  assert.equal(inputs.length, 2);
+  detector.close();
+});
+
+test('v1 and v2 only accept actual assistant output for the active step', () => {
+  const chunks: string[] = [];
+  const sink = { reset() {}, push(c: { channel: string; text: string }) { chunks.push(c.channel + ':' + c.text); } };
+  const v1 = openCodeTerminal({ client: { session: {} } }, false, sink);
+  const part = (type: string, messageID: string, extra = {}) => v1.event({ type: 'message.part.updated',
+    properties: { part: { sessionID: 's', messageID, id: 'p', type, ...extra } } });
+  part('text', 'u', { text: 'user' });
+  part('step-start', 'm');
+  part('text', 'u', { text: 'prompt' });
+  part('text', 'm', { text: 'synthetic', synthetic: true });
+  part('text', 'm', { text: 'answer' });
+  part('step-finish', 'm');
+  part('text', 'm', { text: 'stale' });
+  const v2 = openCodeTerminal({ session: {}, location: {} }, true, sink);
+  const data = { sessionID: 's', assistantMessageID: 'm', ordinal: 0, delta: 'delta' };
+  for (const type of ['session.step.started', 'session.reasoning.delta', 'session.text.delta',
+    'session.tool.called', 'session.text.delta']) v2.event({ type, data });
+  assert.deepEqual(chunks, ['llm_output:answer', 'llm_reasoning:delta', 'llm_output:delta']);
 });
