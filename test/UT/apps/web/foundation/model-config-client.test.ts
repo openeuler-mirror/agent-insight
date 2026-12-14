@@ -26,7 +26,7 @@ test('reads separate registry credential indicators while dropping secret materi
     configs: [
       { ...base, id: 'header-only', apiKeyConfigured: false, customHeaderCount: 2, headers: { fake: 'secret-fixture' } },
       { ...base, id: 'empty', credentialConfigured: false, apiKeyConfigured: false, customHeaderCount: 0 },
-      { ...base, id: 'legacy', customHeaderCount: -1, apiKey: 'secret-fixture' },
+      { ...base, id: 'legacy', maxOutputTokens: 4096, customHeaderCount: -1, apiKey: 'secret-fixture' },
     ],
     activeConfigId: 'header-only', searchProvider: 'none', searchCredentialConfigured: false,
   }));
@@ -34,6 +34,7 @@ test('reads separate registry credential indicators while dropping secret materi
   assert.deepEqual(registry.configs.map(model => [model.apiKeyConfigured, model.customHeaderCount]),
     [[false, 2], [false, 0], [undefined, undefined]]);
   assert.doesNotMatch(JSON.stringify(registry), /secret-fixture/);
+  assert.ok(!Object.hasOwn(registry.configs[2], 'maxOutputTokens'));
 });
 
 test('shows only valid uncredentialed service URLs in the model registry', async () => {

@@ -507,7 +507,7 @@ flowchart TD
 
 ### 平台模型配置与观测接入
 
-模型注册、编辑、默认模型和联网搜索使用项目级 `GET /v1/projects/{projectId}/platform/model-config` 与 `POST /v1/projects/{projectId}/platform/model-config`。连通性测试使用 `POST /v1/projects/{projectId}/platform/model-config/test`。用 `view=registry` 读取注册面板摘要。每个模型可保存整数 `maxOutputTokens`（1 至 32768）。Skill 生成、优化、评估、触发检测及实验评判按实际使用的注册模型设置单次输出上限。调用方可请求更小的上限。旧配置未指定上限且调用方未指定时沿用 4096。生成遇到输出截断时，使用原始输入和同一模型配置版本，在原任务期限内精简重试一次。未完成的响应不得保存为草稿。Skill 静态评估及候选复测使用绑定的模型版本，AI 修复和优化对话使用本次选中的模型配置。旧客户端编辑时省略该字段会保留已保存值。页面和调用方随接口一起切换，旧评测命名空间中的设置入口停用。
+模型注册、编辑、默认模型和联网搜索使用项目级 `GET /v1/projects/{projectId}/platform/model-config` 与 `POST /v1/projects/{projectId}/platform/model-config`。连通性测试使用 `POST /v1/projects/{projectId}/platform/model-config/test`。用 `view=registry` 读取注册面板摘要。模型注册只保存连接信息。服务端忽略旧客户端提交和历史配置中的 `maxOutputTokens`，再次保存该模型时移除旧字段。输出上限由单次调用决定。文本简洁性等预设评估器直连 OpenAI 兼容接口时，默认省略 `max_tokens`，由服务商决定上限。调用方显式指定的上限和协议所需的默认值按现有调用规则处理。生成遇到输出截断时，使用原始输入和同一模型配置版本，在原任务期限内精简重试一次。未完成的响应不得保存为草稿。Skill 静态评估及候选复测使用绑定的模型版本，AI 修复和优化对话使用本次选中的模型配置。页面和调用方随接口一起切换，旧评测命名空间中的设置入口停用。
 
 对外的通用模型代理和任务模型代理均已下线。评测、诊断、优化等业务通过 Core 内部模型配置服务调用模型。客户端本地网关、OTLP 上报和 Skill 同步保持独立。历史迁移保留原表及校验和，服务不再读写任务代理会话与调用记录。
 

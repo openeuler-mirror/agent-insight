@@ -8,7 +8,6 @@ export interface ModelConnectionInput {
   model: string;
   protocol: ModelProtocol;
   testTimeoutMs: number;
-  maxOutputTokens?: number;
   baseUrl?: string;
   apiKey?: string | null;
   headers?: Record<string, string> | null;
@@ -29,7 +28,6 @@ export interface ModelSummary {
   customHeaderCount?: number;
   protocol?: ModelProtocol;
   testTimeoutMs?: number;
-  maxOutputTokens?: number;
 }
 
 export interface ModelSettings {
@@ -65,7 +63,7 @@ function parseModel(value: Partial<ModelSummary> | null, registry: boolean): Mod
       typeof value.credentialConfigured !== 'boolean' || (value.model !== undefined && typeof value.model !== 'string')) {
     throw responseError();
   }
-  const { id, name, provider, model, credentialConfigured, protocol, testTimeoutMs, maxOutputTokens, baseUrl, apiKeyConfigured, customHeaderCount } = value;
+  const { id, name, provider, model, credentialConfigured, protocol, testTimeoutMs, baseUrl, apiKeyConfigured, customHeaderCount } = value;
   const address = registry && typeof baseUrl === 'string' && URL.canParse(baseUrl) ? new URL(baseUrl) : undefined;
   const endpoint = address && ['http:', 'https:'].includes(address.protocol) &&
     !address.username && !address.password && !address.search && !address.hash ? address.toString() : undefined;
@@ -76,7 +74,6 @@ function parseModel(value: Partial<ModelSummary> | null, registry: boolean): Mod
     ...(registry && typeof apiKeyConfigured === 'boolean' ? { apiKeyConfigured } : {}),
     ...(registry && typeof customHeaderCount === 'number' && Number.isSafeInteger(customHeaderCount) && customHeaderCount >= 0 ? { customHeaderCount } : {}),
     ...(protocol === 'openai-compatible' || protocol === 'anthropic' ? { protocol } : {}),
-    ...(typeof maxOutputTokens === 'number' ? { maxOutputTokens } : {}),
     ...(typeof testTimeoutMs === 'number' ? { testTimeoutMs } : {}),
   };
 }

@@ -109,7 +109,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
         truncateNext = false;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: 'discard me' } }],
-          usage: { completion_tokens: 16384, completion_tokens_details: { reasoning_tokens: 15900 } } }));
+          usage: { completion_tokens: 4096, completion_tokens_details: { reasoning_tokens: 4000 } } }));
         return;
       }
     }
@@ -168,7 +168,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
 
   const settings = await api(a, base + '/platform/model-config', 200, { method: 'POST', payload: { action: 'saveModel', config: {
     provider: 'custom', name: 'Fixture repair model', protocol: 'openai-compatible', model: 'repair-fixture',
-    apiKey: 'fixture-repair-key', baseUrl: providerOrigin + '/v1', testTimeoutMs: 10_000, maxOutputTokens: 16_384,
+    apiKey: 'fixture-repair-key', baseUrl: providerOrigin + '/v1', testTimeoutMs: 10_000,
   } } });
   assert.ok(settings.activeConfigId);
   const staticPath = base + '/evaluation/skill-workbench/skills/' + name + '/versions/1/evaluations';
@@ -204,7 +204,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal(requests[0].url, '/v1/chat/completions');
   assert.equal(requests[0].authorization, 'Bearer fixture-repair-key');
   assert.equal(requests[0].body.model, 'repair-fixture');
-  assert.equal(requests[0].body.max_tokens, 16_384);
+  assert.equal(requests[0].body.max_tokens, 4096);
   assert.match(JSON.stringify(requests[0].body.messages), /description/);
   assert.match(JSON.stringify(requests[0].body.messages), /Use this Skill to report status/);
   assert.ok(candidate.diff.some(file => file.path === 'SKILL.md' && file.after === fixed));
@@ -222,7 +222,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.ok(retested.sourceScore < retested.candidateScore);
   assert.equal(retested.candidateScore, 100);
   assert.equal(staticRequests.length, 18);
-  assert.ok(staticRequests.every(body => body.max_tokens === 16_384));
+  assert.ok(staticRequests.every(body => !Object.hasOwn(body, 'max_tokens')));
   assert.equal((await api(a, list)).records[0].status, 'retest_passed');
   const publish = { method: 'POST', payload: { confirmed: true, verificationMode: 'external', activate: false } };
   const [saved, same] = await Promise.all([api(a, candidatePath + '/publish', 200, publish), api(b, candidatePath + '/publish', 200, publish)]);
@@ -309,15 +309,16 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   const progress = (await api(a, workspace)).session.tasks.find(item => item.resultId === retried.id).repairProgress;
   assert.equal(progress.attempt, 3);
   assert.equal(progress.batches, 2);
-  assert.equal(progress.calls[0].reasoningTokens, 15900);
+  assert.equal(progress.calls[0].outputTokens, 4096);
+  assert.equal(progress.calls[0].reasoningTokens, 4000);
   assert.equal(progress.calls[0].result, 'truncated');
   assert.equal(progress.calls[1].outputTokens, undefined);
-  assert.ok(progress.calls.every(item => item.maxOutputTokens === 16_384));
+  assert.ok(progress.calls.every(item => item.maxOutputTokens === 4096));
   assert.deepEqual((await api(a, workspace)).session.files, inputFiles);
 
   const alternate = await api(b, base + '/platform/model-config', 200, { method: 'POST', payload: { action: 'saveModel', config: {
     provider: 'custom', name: 'Other generator', protocol: 'openai-compatible', model: 'selected-generator',
-    baseUrl: providerOrigin + '/v1', testTimeoutMs: 10_000, maxOutputTokens: 9_876,
+    baseUrl: providerOrigin + '/v1', testTimeoutMs: 10_000,
   } } });
   const modelConfigId = alternate.configs.find(config => config.model === 'selected-generator').id;
   assert.notEqual(modelConfigId, alternate.activeConfigId);
@@ -333,7 +334,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
     { method: 'POST', key: 'generator-limit', payload: { title: 'Generator budget' } });
   const message = '帮我生成一个磁盘诊断skill';
   await chat('skill-generator', { threadId: generated.session.id, modelConfigId, message });
-  assert.deepEqual(generationRequests.map(body => body.max_tokens), [9_876, 9_876]);
+  assert.deepEqual(generationRequests.map(body => body.max_tokens), [4096, 4096]);
   for (const request of generationRequests) {
     assert.equal(JSON.parse(request.messages.at(-1).content.split('\n').at(-1)).request, message);
   }
@@ -342,7 +343,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal(savedDraft.session.files[0].content, fixed);
   await chat('skill-generator', { threadId: generated.session.id, modelConfigId, message: 'Add a glossary.' },
     /MODEL_COMPLETION_TRUNCATED/);
-  assert.deepEqual(generationRequests.slice(2).map(body => body.max_tokens), [9_876, 9_876]);
+  assert.deepEqual(generationRequests.slice(2).map(body => body.max_tokens), [4096, 4096]);
   const afterFailure = await api(b, base + '/optimization/skill-generator/sessions/' + generated.session.id);
   assert.deepEqual(afterFailure.session.files, savedDraft.session.files);
   assert.equal(afterFailure.session.messages.filter(row => row.role === 'agent').length, 1);
@@ -351,11 +352,11 @@ test('native workbench repairs a blocked Skill with a configured model and retes
     { method: 'POST', payload: { skillName: name, baseVersion: 1 } });
   await chat('skill-opt', { threadId: opt.session.id, skillName: name, baseVersion: 1, userFeedback: 'Restore the description' });
   assert.equal(requests.at(-1).body.model, 'repair-fixture');
-  assert.equal(requests.at(-1).body.max_tokens, 16_384);
+  assert.equal(requests.at(-1).body.max_tokens, 4096);
   assert.equal(requests.length, 7);
   const usage = (a.log() + '\n' + b.log()).split('\n')
     .filter(line => line.startsWith('{"time":') && line.includes('Model invocation')).map(line => JSON.parse(line));
-  assert.ok(usage.some(item => item.module === 'skill-optimization' && item.details.maxOutputTokens === 16384 &&
+  assert.ok(usage.some(item => item.module === 'skill-optimization' && item.details.maxOutputTokens === 4096 &&
     item.details.finishReason === 'stop' && item.details.model === 'repair-fixture'));
   assert.doesNotMatch(JSON.stringify(usage), /fixture-repair-key|Restore the description|Use this Skill to report status/);
 });

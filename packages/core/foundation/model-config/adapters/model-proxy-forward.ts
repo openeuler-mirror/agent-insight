@@ -11,10 +11,10 @@ const failure = () => modelConfigError('MODEL_PROXY_UPSTREAM_FAILED', 'upstream-
 const invalid = () => modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'The model request exceeds its permitted bounds.');
 
 function payloadFor(config: ModelConnection, input: ModelForwardRequest, options: ModelForwardOptions = {}) {
-  const limit = modelOutputLimit(config, options.maxOutputTokens);
+  const limit = modelOutputLimit(options.maxOutputTokens);
   const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
   const useProviderDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
-    config.maxOutputTokens === undefined && options.maxOutputTokens === undefined &&
+    options.maxOutputTokens === undefined &&
     !input.stream && max_tokens === undefined && max_completion_tokens === undefined;
   const chosenLimit = max_tokens ?? max_completion_tokens ?? limit;
   if (n !== undefined && n !== 1 || max_tokens !== undefined && max_completion_tokens !== undefined ||

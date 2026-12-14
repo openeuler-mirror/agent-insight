@@ -65,9 +65,9 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   }
   function publicSettings(state: Configuration, registryContext?: CallContext): ModelSettings {
     return {
-      configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, maxOutputTokens, baseUrl, key, headerValues }) => {
+      configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, baseUrl, key, headerValues }) => {
         const endpoint = registryContext ? registryBaseUrl(baseUrl) : undefined;
-        const summary = { id, name, provider, model, protocol, testTimeoutMs, maxOutputTokens, credentialConfigured: Boolean(key || headerValues) };
+        const summary = { id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: Boolean(key || headerValues) };
         if (!registryContext) return summary;
         const customHeaderCount = countHeaders(registryContext, id, headerValues);
         return { ...summary, ...(endpoint && { baseUrl: endpoint }), apiKeyConfigured: Boolean(key),
@@ -76,8 +76,8 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       activeConfigId: state.active, searchProvider: state.searchProvider, searchCredentialConfigured: Boolean(state.searchKey),
     };
   }
-  const revision = ({id,provider,model,protocol,baseUrl,key,headerValues,maxOutputTokens}: SavedModel) =>
-    createHash('sha256').update(JSON.stringify({id,provider,model,protocol,baseUrl,key,headerValues,maxOutputTokens})).digest('hex');
+  const revision = ({ id, provider, model, protocol, baseUrl, key, headerValues }: SavedModel) =>
+    createHash('sha256').update(JSON.stringify({ id, provider, model, protocol, baseUrl, key, headerValues })).digest('hex');
   function revealModel(context: CallContext, model: SavedModel) {
     return {
       ...model, apiKey: cipher.reveal<string>(context, model.id + '/api-key', model.key),
@@ -99,8 +99,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       const { model, protocol, apiKey, headers } = revealModel(context, saved);
       const endpoint = probe.target(saved);
       const baseURL = endpoint.href.slice(0, -(protocol === 'anthropic' ? '/messages' : '/chat/completions').length);
-      return { revision: revision(saved), model, protocol, baseURL, apiKey, headers,
-        ...(saved.maxOutputTokens !== undefined && { limit: { context: 65536, output: saved.maxOutputTokens } }) };
+      return { revision: revision(saved), model, protocol, baseURL, apiKey, headers };
     },
     async bindModel(context, configId) {
       const current = await state.read(context);
@@ -152,13 +151,14 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
           const models = current.models.filter(model => model.id !== change.configId);
           return { ...current, models, active: current.active === change.configId ? models[0]?.id ?? null : current.active };
         }
-        const { apiKey, headers, ...config } = change.config;
+        const config = change.config;
+        const { apiKey, headers, name, provider, model: modelName, protocol, testTimeoutMs } = config;
         const id = before?.id ?? randomUUID();
         const baseUrl = config.baseUrl ?? (sameProvider(before, config) ? before?.baseUrl : undefined);
         probe.target({ ...config, baseUrl });
         const retain = sameProvider(before, config) && baseUrl === before?.baseUrl;
         const model: SavedModel = {
-          ...config, id, baseUrl, maxOutputTokens: config.maxOutputTokens ?? before?.maxOutputTokens,
+          id, name, provider, model: modelName, protocol, testTimeoutMs, baseUrl,
           key: apiKey === undefined ? retain ? before?.key : undefined : apiKey ? cipher.seal(context, id + '/api-key', apiKey) : undefined,
           headerValues: headers === undefined ? retain ? before?.headerValues : undefined :
             headers && Object.keys(headers).length ? cipher.seal(context, id + '/headers', headers) : undefined,

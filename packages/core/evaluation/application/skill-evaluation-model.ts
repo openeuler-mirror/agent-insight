@@ -36,7 +36,7 @@ export function createSkillTriggerModel(models?: Pick<ModelConfigurationService,
       const messages = [{ role: 'user', content: input.query }];
       const guidance = 'A Skill is available as a tool. Call it only if its description is relevant to the user request. If it is not relevant, reply with text.';
       const anthropic = protocol === 'v1/messages';
-      const maxTokens = modelOutputLimit(configured);
+      const maxTokens = modelOutputLimit();
       const payload = anthropic ? { system: guidance, messages, max_tokens: maxTokens,
         tools: [{ name: tool.name, description: tool.description, input_schema: schema }], tool_choice: { type: 'auto' } }
         : { messages: [{ role: 'system', content: guidance }, ...messages], max_tokens: maxTokens,

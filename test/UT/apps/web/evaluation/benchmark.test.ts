@@ -7,7 +7,7 @@ import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
 import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
 import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds, reliabilityClassConditions, reliabilityConditionLabel, reliabilitySlots } from '../../../../../apps/web/src/lib/harbor-reliability';
-import { harborCaseCanRerun, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
+import { harborCaseCanRerun, harborCaseEvidence, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
 const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: 'platform', agent: 'agent',
@@ -171,6 +171,17 @@ test('uses scoped report, Case and artifact requests and presents official and s
   const evaluated = { ...item, evaluation: { evaluationId: 'eval-1', status: 'completed' }, submissions: [trial] };
   assert.equal(harborVerifierArchive({ ...evaluated, evidenceArtifacts: [stdout, archive] }), archive);
   assert.equal(harborVerifierArchive({ ...evaluated, evidenceArtifacts: [stdout] }), undefined);
+  const agent = { ...archive, artifactId: 'agent', name: 'agent.zip', kind: 'agent' };
+  const reliability = { ...archive, artifactId: 'reliability', name: 'reliability.zip', kind: 'reliability' };
+  const standard = { archive, reliabilityArtifacts: [] };
+  assert.deepEqual(harborCaseEvidence({ ...evaluated, evidenceArtifacts: [archive] }), standard);
+  assert.deepEqual(harborCaseEvidence({ ...evaluated, reliability: null, evidenceArtifacts: [archive, agent] }), standard);
+  assert.deepEqual(harborCaseEvidence({ ...evaluated, evidenceArtifacts: [agent] }),
+    { archive: undefined, reliabilityArtifacts: [] });
+  assert.deepEqual(harborCaseEvidence({
+    ...evaluated, reliability: { condition: 'normal', class: null, repeat: 1, evidence: null },
+    evidenceArtifacts: [archive, reliability, agent, stdout],
+  }), { archive, reliabilityArtifacts: [reliability, agent] });
   assert.equal(harborCaseCanRerun(item, 'completed'), true);
   assert.equal(harborCaseCanRerun(item, 'running'), false);
   assert.equal(harborCaseCanRerun({ ...item, execution: { ...item.execution, submissionSource: 'imported' } }, 'completed'), false);

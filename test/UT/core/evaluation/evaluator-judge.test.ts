@@ -50,15 +50,16 @@ test('preset judges use the provider output limit while preserving sampling sett
   assert.equal(bodies.at(-1)?.max_tokens, 6000);
   await ordinary({ ...rubric, outputLimit: 'platform-default' });
   assert.equal(bodies.at(-1)?.max_tokens, 4096);
-  const registered = judgeWith(upstream, { ...config, maxOutputTokens: 15_360 });
-  await registered(rubric);
-  await registered({ ...rubric, modelOptions: { maxTokens: 20_000 } });
-  await registered({ ...rubric, modelOptions: { maxTokens: 6000 } });
-  assert.deepEqual(bodies.slice(-3).map(body => body.max_tokens), [15_360, 15_360, 6000]);
-  await registered({ ...rubric, outputLimit: 'platform-default' });
-  assert.equal(bodies.at(-1)?.max_tokens, 15_360);
-  await judgeWith(upstream, { ...config, maxOutputTokens: 512 })(rubric);
-  assert.equal(bodies.at(-1)?.max_tokens, 512);
+  for (const maxOutputTokens of [4096, 32768]) {
+    const legacy = { ...config, testTimeoutMs: 10000, maxOutputTokens };
+    const judge = judgeWith(upstream, legacy);
+    await judge({ ...rubric, sessionTitle: 'exp-judge-text-conciseness', modelOptions: { temperature: 0 } });
+    assert.deepEqual(bodies.at(-1), priorSampling);
+    await judge({ ...rubric, modelOptions: { maxTokens: 20_000 } });
+    assert.equal(bodies.at(-1)?.max_tokens, 20_000);
+    await judge({ ...rubric, outputLimit: 'platform-default' });
+    assert.equal(bodies.at(-1)?.max_tokens, 4096);
+  }
   await judgeWith(async (url, init) => {
     assert.match(String(url), /\/messages$/);
     assert.deepEqual(JSON.parse(String(init?.body)), {

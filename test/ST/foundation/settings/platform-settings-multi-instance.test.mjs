@@ -137,6 +137,18 @@ test('native platform settings and fault catalog are available without Mock', { 
   assert.deepEqual(await request(second, path + '/' + dataset.id + '?revision=1', 200), dataset);
 
   const settings='/v1/projects/' + projectId + '/platform/model-config';
+  const contract = JSON.parse(await readFile(join(root, 'apps/server/rest-interfaces/model-config.openapi.json'), 'utf8'));
+  const { ModelConnectionInput, ModelRegistration, ModelSummary } = contract.components.schemas;
+  for (const input of [ModelConnectionInput, ModelRegistration]) {
+    assert.equal(input.additionalProperties, false);
+    assert.ok(!input.required.includes('maxOutputTokens'));
+    const limit = input.properties.maxOutputTokens;
+    assert.equal(limit.deprecated, true);
+    assert.equal(limit.type, 'integer');
+    assert.equal(limit.minimum, 1);
+    assert.equal(limit.maximum, 32768);
+  }
+  assert.ok(!Object.hasOwn(ModelSummary.properties, 'maxOutputTokens'));
   assert.deepEqual((await request(first, settings, 200)).configs, []);
   const retiredSettings = '/v1/projects/' + projectId + '/evaluation/settings';
   await request(first, retiredSettings, 404);
@@ -148,13 +160,19 @@ test('native platform settings and fault catalog are available without Mock', { 
   assert.equal(probe.success, true);
   assert.equal(modelRequests[0].auth, undefined);
   assert.equal(modelRequests[0].url, '/v1/chat/completions');
+  const legacyDraft = { ...draft, maxOutputTokens: 4096 };
+  const legacyProbe = await request(first, settings + '/test', 200, { method: 'POST', body: { config: legacyDraft } });
+  assert.equal(legacyProbe.success, true);
+  assert.deepEqual(modelRequests.at(-1), modelRequests[0]);
   const savedSettings = await request(second, settings, 200, { method: 'POST', body: {
-    action: 'saveModel', config: { ...draft, name: 'Durable connection', apiKey: 'provider-test-token',
+    action: 'saveModel', config: { ...legacyDraft, name: 'Durable connection', apiKey: 'provider-test-token',
       headers: { 'X-Test-Provider': 'provider-test-header' } },
   } });
   const modelId = savedSettings.activeConfigId;
+  assert.ok(!Object.hasOwn(savedSettings.configs[0], 'maxOutputTokens'));
   const publicDoc = await request(restarted, settings, 200);
   assert.equal(publicDoc.configs[0].id, modelId);
+  assert.ok(!Object.hasOwn(publicDoc.configs[0], 'maxOutputTokens'));
   assert.equal(publicDoc.configs[0].credentialConfigured, true);
   assert.ok(!JSON.stringify(publicDoc).includes('provider-test'));
   await request(restarted, settings+'/test', 200, { method: 'POST', body: { configId: modelId } });
@@ -169,6 +187,7 @@ test('native platform settings and fault catalog are available without Mock', { 
   const stored = compose('exec', '-T', 'postgresql', 'psql', '-U', 'omm', '-d', 'postgres',
     '-At', '-c', "select payload_json from platform_setting_documents where setting_key='model-settings'");
   assert.ok(stored.includes('Durable connection'));
+  assert.ok(!stored.includes('maxOutputTokens'));
   assert.ok(!stored.includes('provider-test'));
   const pricing='/v1/platform/modelconfig/pricing';
   await request(first, pricing, 200, { method: 'PUT', body: { custom: { 'example-model': {

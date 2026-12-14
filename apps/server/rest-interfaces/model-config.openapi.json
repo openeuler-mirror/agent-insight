@@ -348,12 +348,6 @@
               "anthropic"
             ]
           },
-          "maxOutputTokens": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 32768,
-            "description": "Per-request output token ceiling for Skill generation, optimization, evaluation, trigger detection and experiment judging. A request can specify a lower limit. Defaults to 4096."
-          },
           "testTimeoutMs": {
             "type": "integer",
             "minimum": 10000,
@@ -489,7 +483,8 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 32768,
-            "description": "Per-request output token ceiling for Skill generation, optimization, evaluation, trigger detection and experiment judging. A request can specify a lower limit. Defaults to 4096."
+            "deprecated": true,
+            "description": "仅用于兼容旧客户端。服务端忽略此字段，不保存该值，也不用于限制模型输出。"
           },
           "testTimeoutMs": {
             "type": "integer",
@@ -560,7 +555,8 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 32768,
-            "description": "Per-request output token ceiling for Skill generation, optimization, evaluation, trigger detection and experiment judging. A request can specify a lower limit. Defaults to 4096."
+            "deprecated": true,
+            "description": "仅用于兼容旧客户端。服务端忽略此字段，不保存该值，也不用于限制模型输出。"
           },
           "testTimeoutMs": {
             "type": "integer",

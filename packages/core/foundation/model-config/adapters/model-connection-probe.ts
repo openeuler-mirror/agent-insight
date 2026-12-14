@@ -117,7 +117,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       target(config);
       const begin = performance.now();
       try {
-        const data = await invoke(config, { messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: modelOutputLimit(config, 24) }, signal);
+        const data = await invoke(config, { messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 24 }, signal);
         if (config.protocol === 'anthropic' ? !Array.isArray(data?.content) || !data.content.length : !data?.choices?.[0]?.message) {
           throw new Error('Unrecognized model reply');
         }
@@ -136,8 +136,8 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         /^deepseek-(?:v4-(?:flash|pro)|flash)$/.test(config.model);
       const started = performance.now();
       const providerDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
-        config.maxOutputTokens === undefined && options.maxOutputTokens === undefined;
-      const maxTokens = providerDefault ? undefined : modelOutputLimit(config, options.maxOutputTokens);
+        options.maxOutputTokens === undefined;
+      const maxTokens = providerDefault ? undefined : modelOutputLimit(options.maxOutputTokens);
       let reported = false;
       const report = (reason?: unknown, usage?: unknown, valid = false) => {
         reported = true;
