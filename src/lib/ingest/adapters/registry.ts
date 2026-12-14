@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { autoGenAdapter } from "./autogen"
 import { traeAdapter } from "./trae"
 import { difyAdapter } from './dify'
 import { actrailAdapter } from "./actrail"
@@ -35,6 +36,7 @@ import { mctsXgovernorAdapter } from './mcts-xgovernor'
 import type { FrameworkAdapter, FrameworkDescriptor } from "./types"
 
 const adapters = [
+  autoGenAdapter,
   opencodeAdapter,
   claudeAdapter,
   codeagentAdapter,

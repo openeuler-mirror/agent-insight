@@ -1,0 +1,42 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "资源超限"
+silent_fault = "either"
+signals = ["timeout_killed"]
+definition = "步数、token、时间、内存等硬性资源耗尽导致被动终止；规划未考虑预算。"
+observes = [
+    "达到最大步数/token 上限时任务未完成",
+    "API 超时或 max token 报错",
+]
+
+[diagnosis]
+method = '''
+判断可避免还是不可避免：计划是否明显超出步数/时间/token 预算。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+可避免（计划明显超预算）→ origin = 首次选择超预算方案那一步；
+预算不可避免且未找到代理侧成因 → 作为环境限制留在核查记录。
+'''
+example = '''
+任务限 30 步，计划却排了逐文件处理的 60 步——选该方案的规划步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 资源耗尽被迫终止的那一步（达到最大步数/token 上限、
+API 超时或 max token 报错）。
+'''
+example = '''
+第 30 步后被框架终止，任务未完成。
+'''
+
+[[bounds]]
+fm = "tool.exec_error"
+distinguish = "工具异常"
+
+[[bounds]]
+fm = "exec.loop_tool"
+distinguish = "无改善重复导致撞限"

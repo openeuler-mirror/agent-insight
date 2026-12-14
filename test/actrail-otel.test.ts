@@ -233,7 +233,7 @@ test('AcTrail OTLP: keeps the latest span revision and builds UI interactions', 
   assert.equal(record.reasoning_tokens, 3);
   assert.equal(new Date(record.trace_started_at!).toISOString(), '1970-01-01T00:00:01.000Z');
   assert.equal(new Date(record.trace_completed_at!).toISOString(), '1970-01-01T00:00:04.000Z');
-  assert.equal(record.latency, 3);
+  assert.equal(record.latency, 3000);
   assert.deepEqual(record.invokedSkills, [{ name: 'repo-check', version: null }]);
   assert.equal(record.actrail_summary.actionCount, 4);
   assert.equal(record.actrail_summary.pairedLlmCalls, 1);
@@ -433,7 +433,7 @@ test('AcTrail OTLP: infers Claude title generation, extracts the session prompt,
   assert.equal(record.tokens, 165);
   assert.equal(record.input_tokens, 150);
   assert.equal(record.output_tokens, 15);
-  assert.equal(record.latency, 6);
+  assert.equal(record.latency, 6000);
   assert.equal(new Date(record.timestamp!).toISOString(), '1970-01-01T00:00:03.000Z');
   assert.equal(new Date(record.trace_started_at!).toISOString(), '1970-01-01T00:00:03.000Z');
   assert.equal(new Date(record.trace_completed_at!).toISOString(), '1970-01-01T00:00:09.000Z');

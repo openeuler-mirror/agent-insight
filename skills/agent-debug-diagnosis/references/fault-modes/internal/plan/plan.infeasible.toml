@@ -1,0 +1,51 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "计划不可行"
+silent_fault = "always"
+signals = []
+definition = '''
+计划中某步在当前条件下**物理或逻辑上不可能完成**：前置条件不成立、资源不可达、
+步骤间时序冲突。
+'''
+observes = [
+    "计划操作不存在的对象",
+    "空清单却计划放置",
+    "依赖文件从未创建就计划读取",
+    "预算不可达",
+    "计划与 goal 明确要求对立或跑不通",
+]
+
+[diagnosis]
+method = '''
+找计划节点 → 逐步骤查前置 → 不需要执行就能看出跑不通。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 产出该计划的步骤（或首次按错计划执行而不修正的步）。
+'''
+example = '''
+计划第 3 步要读取一个从未被创建的文件——产出计划的节点即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 产出不可行计划的那一步；若计划未被当场否决，
+也可取首次按错计划执行而不修正的那一步。
+'''
+example = '''
+执行到该步时报 No such file，agent 仍未修正计划。
+'''
+
+[[bounds]]
+fm = "plan.inefficient"
+distinguish = "计划可行但绕远"
+
+[[bounds]]
+fm = "judge.false_premise"
+distinguish = "执行时才发现前置不成立"
+
+[[bounds]]
+fm = "plan.constraint_conflict"
+distinguish = "与要求对立"

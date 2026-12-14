@@ -11,7 +11,7 @@ changefreq: "monthly"
 
 使用 Benchmark 前先确认客户端支持链路追踪的 Agent/模型，再按官方环境要求选择执行 Profile；本地工作区与 xGovernor 分别检查，不能根据客户端在线推断本次就绪。配置示例见 [部署指南](../how-to/evaluation/benchmarks/deploy-services.md#执行-profile-的后端配置)。
 
-完成评测后，可继续[将评测结果送入诊断并生成 Skill 优化计划](../how-to/diagnosis/agent-debug/diagnosis.md#将诊断发现用于-skill-优化)。
+完成评测后，可继续[将评测结果送入诊断并生成 Skill 优化计划](../how-to/diagnosis/agent-debug/diagnosis.md)。
 
 优化候选完成复测并发布后，可继续[下发到来源客户端](../how-to/optimization/skills/optimize.md#6-下发已发布版本)；客户端会先按版本备份现有 Skill，再安装目标正式版本。
 
@@ -29,6 +29,8 @@ Skill 实验记录列表与普通实验共用自动刷新：有运行中记录�
 在链路追踪列表中，可通过“时间 → 自定义时间范围”定位指定时段；参见[首条 Trace 教程](./platform/01-quick-start.md#步骤五验证生成的-trace)。
 
 JiuwenSwarm 升级后，请更新观测扩展并重启 AgentServer，再检查输入、回答、模型调用、工具结果及 Token 是否完整；见[新旧契约兼容说明](../reference/observability/client-compatibility.md#jiuwenswarm)。
+
+JiuwenSwarm 企业 Agent 可通过授权目录名称选择已有 Trace；旧客户端缺少映射时需更新并重启常驻客户端。见[第一次实验](./evaluation/01-first-experiment.md#步骤二选择已有-trace)。
 
 关联外部推理分析时，完成采集安装后再按[显式模型转发指南](../how-to/observability/inference-gateway.md)配置。
 

@@ -59,6 +59,13 @@ export interface DatasetMatchResult {
   unmatched: number;
   contextMatched: number;
   contextSkipped: number;
+  /**
+   * 目录字段形状不合法、无法解析成 v1 上下文的条数（例如 available_tools 写成了对象而不是
+   * 对象数组）。这类 case 只跳过目录回填，不影响同一批里参考答案的回填。
+   */
+  contextInvalid?: number;
+  /** 首个解析失败的原因，直接进 toast，让用户知道该改哪个字段的什么形状。 */
+  contextInvalidReason?: string;
   /** case key → 确定性命中的数据集输入；即使该数据项没有预期输出也会记录。 */
   datasetInputUpdates?: Record<string, string>;
   datasetInputMatched?: number;
@@ -125,7 +132,7 @@ export function matchDatasetCases(
 
   const result: DatasetMatchResult = {
     updates: {}, contextUpdates: {}, matched: 0, skipped: 0, unmatched: 0,
-    contextMatched: 0, contextSkipped: 0,
+    contextMatched: 0, contextSkipped: 0, contextInvalid: 0,
     datasetInputUpdates: {}, datasetInputMatched: 0,
   };
   const allInputs = datasetCases.map((item) => ({ input: norm(item.input) })).filter((item) => item.input);
@@ -158,12 +165,27 @@ export function matchDatasetCases(
       }
     }
     if (catalogFields) {
-      const context = contextFromAvailableCatalogFields(
-        catalogFields.availableTools,
-        catalogFields.hasSkills ? catalogFields.availableSkills : undefined,
-      );
+      // 输入已经命中带目录字段的数据项，无论目录本身能否解析都不算“未匹配”。
+      supplied = true;
+      let context: EvaluatorCaseContext | null = null;
+      try {
+        context = contextFromAvailableCatalogFields(
+          catalogFields.availableTools,
+          catalogFields.hasSkills ? catalogFields.availableSkills : undefined,
+        );
+      } catch (error) {
+        // 单条目录形状不合法不能炸掉整批导入：contextFromAvailableCatalogFields 会对
+        // “非数组的对象”走 evaluatorContext 校验并抛 EvaluatorContextValidationError
+        // （如 available_tools 里又套了一层 {available_tools, available_skills}），
+        // 冒泡上去会让本来能成功的参考答案回填一起失败。这里降级为跳过 + 计数 + 原因。
+        result.contextInvalid = (result.contextInvalid ?? 0) + 1;
+        if (!result.contextInvalidReason) {
+          result.contextInvalidReason = error instanceof Error
+            ? error.message
+            : 'Tool/Skill 目录无法解析';
+        }
+      }
       if (context) {
-        supplied = true;
         if (c.evaluatorContext && !overwrite) {
           result.contextSkipped++;
         } else {
@@ -184,6 +206,12 @@ export function describeMatchResult(r: DatasetMatchResult): string {
   if (r.contextMatched) parts.push(`导入 ${r.contextMatched} 条 Tool/Skill 目录`);
   if (r.skipped) parts.push(`跳过 ${r.skipped} 条已标注`);
   if (r.contextSkipped) parts.push(`跳过 ${r.contextSkipped} 条已有工具目录`);
+  if (r.contextInvalid) {
+    parts.push(
+      `${r.contextInvalid} 条 Tool/Skill 目录格式有误已跳过：${r.contextInvalidReason ?? '无法解析'}。`
+      + 'available_tools / available_skills 需为对象数组，如 [{"name":"read","description":"…"}]',
+    );
+  }
   if (r.unmatched) parts.push(`${r.unmatched} 条未匹配`);
   return parts.join(' · ');
 }

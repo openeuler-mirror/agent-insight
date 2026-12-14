@@ -29,6 +29,7 @@
  * doesn't recognize — it would gut jiuwen's structural agent.* / team.* spans. We
  * keep all spans and read agentteam.session.id here.
  */
+import { createHash } from 'node:crypto';
 import type { ExecutionRecord } from '@/lib/storage/data-service';
 import type { RawInteraction, ToolCall } from '@/lib/engine/observability/agent-trace';
 import { otelAttrsToObject } from '@/lib/ingest/claude-otel/otlp-json';
@@ -47,6 +48,11 @@ export type JiuwenSpan = {
   attrs: Record<string, any>;
   startNs: number;
   endNs: number;
+};
+
+type JiuwenAggregationOptions = {
+  user?: string;
+  owner?: { workspace: string; principal: string };
 };
 
 function nanoToNumber(v: any): number {
@@ -306,7 +312,7 @@ function singleAgentName(spans: JiuwenSpan[]): string {
   return JIUWEN_FRAMEWORK;
 }
 
-function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, user?: string): ExecutionRecord {
+function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, { user, owner }: JiuwenAggregationOptions): ExecutionRecord {
   const inference = spans.filter(isJiuwenInference);
   const toolSpans = spans.filter(isJiuwenTool);
   const key = (span: JiuwenSpan) => `${span.traceId ?? ''}:${span.spanId ?? ''}`;
@@ -335,27 +341,90 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
     identities.set(id, ref);
     return ref;
   };
-  for (const s of spans) identity(s);
-  const fallback = identities.values().next().value ?? { id: JIUWEN_FRAMEWORK, name: JIUWEN_FRAMEWORK };
-  const agentOf = (s: JiuwenSpan): AgentIdentity => identity(s) ?? ancestors(s).map(identity).find(Boolean) ?? fallback;
+  const leaders = new Set<string>();
+  const members = new Set<string>();
+  const subjectsByAgentId = new Map<string, string | null>();
+  for (const s of spans) {
+    identity(s);
+    const id = s.attrs['openjiuwen.execution.subject.id'];
+    const kind = s.attrs['openjiuwen.execution.subject.kind'];
+    if (typeof id !== 'string' || !id) continue;
+    const agentId = s.attrs['gen_ai.agent.id'];
+    if (typeof agentId === 'string') {
+      const previous = subjectsByAgentId.get(agentId);
+      subjectsByAgentId.set(agentId, previous === undefined || previous === id ? id : null);
+    }
+    if (kind === 'team_member') members.add(id);
+    if (kind === 'team_leader') leaders.add(id);
+  }
+  const leader = leaders.size === 1 && members.size ? identities.get([...leaders][0]) : undefined;
+  const fallback = leader ?? identities.values().next().value ?? { id: JIUWEN_FRAMEWORK, name: JIUWEN_FRAMEWORK };
+  const spanAgent = (s: JiuwenSpan) => {
+    const subject = s.attrs['openjiuwen.execution.subject.id'] ?? subjectsByAgentId.get(String(s.attrs['gen_ai.agent.id']));
+    return (leader && typeof subject === 'string' ? identities.get(subject) : undefined) ?? identity(s);
+  };
+  const agentOf = (s: JiuwenSpan): AgentIdentity => spanAgent(s) ?? ancestors(s).map(spanAgent).find(Boolean) ?? fallback;
   let main = inference.length ? agentOf(inference[0]) : fallback;
   const parentAgents = new Map<string, string>();
-  for (const s of inference) {
+  const explicitParents = new Map<string, string>();
+  const activity = leader ? [...inference, ...toolSpans] : inference;
+  for (const s of activity) {
     const agent = agentOf(s);
-    const owner = ancestors(s).map(identity).find(candidate => candidate && candidate.id !== agent.id);
+    const owner = ancestors(s).map(spanAgent).find(candidate => candidate && candidate.id !== agent.id);
     const parentId = s.attrs['openjiuwen.execution.subject.parent_id'];
-    if (parentId && identities.has(String(parentId)) && String(parentId) !== agent.id) parentAgents.set(agent.id, String(parentId));
-    else if (owner) parentAgents.set(agent.id, owner.id);
+    if (parentId && identities.has(String(parentId)) && String(parentId) !== agent.id) {
+      parentAgents.set(agent.id, String(parentId));
+      if (leader) explicitParents.set(agent.id, String(parentId));
+    } else if (owner && !explicitParents.has(agent.id)) parentAgents.set(agent.id, owner.id);
   }
   const seenAgents = new Set<string>();
-  while (parentAgents.has(main.id) && !seenAgents.has(main.id)) {
+  while (!leader && parentAgents.has(main.id) && !seenAgents.has(main.id)) {
     seenAgents.add(main.id); main = identities.get(parentAgents.get(main.id)!)!;
   }
+  const teamMembers: AgentIdentity[] = [];
+  const teamSessions = new Map<string, string>();
+  const sharedSessions = new Set<string>();
+  if (leader) {
+    main = leader;
+    parentAgents.delete(leader.id);
+    // Team members can be siblings of their leader in OTLP and share its conversation ID.
+    const active = new Set(activity.map(s => agentOf(s).id));
+    for (const id of members) {
+      if (!active.has(id) || id === leader.id) continue;
+      parentAgents.set(id, explicitParents.get(id) ?? leader.id);
+      teamMembers.push(identities.get(id)!);
+    }
+    const sessions = new Set<string>();
+    sharedSessions.add(taskId);
+    if (leader.session) sharedSessions.add(leader.session);
+    for (const s of activity) {
+      if (agentOf(s).id !== leader.id) continue;
+      const conversation = jiuwenSpanSession(s);
+      if (conversation) sharedSessions.add(conversation);
+    }
+    for (const ref of identities.values()) {
+      if (!ref.session) continue;
+      if (sessions.has(ref.session)) sharedSessions.add(ref.session);
+      sessions.add(ref.session);
+    }
+    const ownerKey = owner ? [owner.workspace, owner.principal] : user ?? '';
+    for (const id of parentAgents.keys()) {
+      const ref = identities.get(id)!;
+      if (!ref.session || sharedSessions.has(ref.session)) {
+        const digest = createHash('sha256').update(JSON.stringify([ownerKey, taskId, id])).digest('hex');
+        teamSessions.set(id, 'jiuwen-sub-' + digest);
+      }
+    }
+  }
+  const childSession = (ref: AgentIdentity) => teamSessions.get(ref.id) ?? ref.session ?? `${taskId}_${ref.id}`;
+  const turnOwner = (ref: AgentIdentity) => parentAgents.has(ref.id)
+    ? { role: 'subagent', agent: ref.name, subagent_name: ref.name, subagent_session_id: childSession(ref) }
+    : { role: 'assistant', agent: ref.name };
   const spawned = new Map<string, Set<string>>();
-  for (const s of inference) {
+  for (const s of activity) {
     const agent = agentOf(s);
     const dispatch = ancestors(s).find(isJiuwenTool);
-    if (dispatch && parentAgents.has(agent.id)) {
+    if (dispatch && parentAgents.has(agent.id) && (!leader || parentAgents.get(agent.id) === agentOf(dispatch).id)) {
       const agents = spawned.get(key(dispatch)) ?? new Set<string>();
       agents.add(agent.id); spawned.set(key(dispatch), agents);
     }
@@ -364,12 +433,27 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
     if (!['subagent_spawn', 'task_tool', 'task', 'spawn_teammate'].includes(String(s.attrs['gen_ai.tool.name']))) continue;
     const result = parseJiuwenValue(s.attrs['gen_ai.tool.output']) as JiuwenToolResult | null;
     const session = result?.data?.sub_session_id ?? result?.data?.subagent_id;
-    if (!session) continue;
-    const children = [...identities.values()].filter(ref => ref.session === session && parentAgents.get(ref.id) === agentOf(s).id);
-    if (children.length) spawned.set(key(s), new Set(children.map(ref => ref.id)));
+    if (!session || (leader && (spawned.has(key(s)) || sharedSessions.has(session)))) continue;
+    const caller = agentOf(s).id;
+    const children = [...identities.values()].filter(ref => (ref.session === session || (leader && ref.id === session))
+      && parentAgents.get(ref.id) === caller);
+    if (children.length && (!leader || children.length === 1)) {
+      spawned.set(key(s), new Set(children.map(ref => ref.id)));
+    }
   }
   type SemanticTurn = RawInteraction & { tool_calls: ToolCall[] };
-  const interactions: RawInteraction[] = leadInteractions(query, firstSystemPrompt(spans), main.name);
+  const rootPromptSpans = leader ? inference.filter(s => agentOf(s).id === leader.id) : spans;
+  const interactions: RawInteraction[] = leadInteractions(query, firstSystemPrompt(rootPromptSpans), main.name);
+  if (leader) {
+    const opening = interactions[interactions.length - 1];
+    opening.agent = leader.name;
+    opening.jiuwen_team_members = teamMembers.map(ref => {
+      const parentId = explicitParents.get(ref.id);
+      const parentRef = parentId && parentId !== leader.id ? identities.get(parentId) : undefined;
+      return { sessionId: childSession(ref), name: ref.name,
+        ...(parentRef ? { parentSessionId: childSession(parentRef) } : {}) };
+    });
+  }
   const turns = new Map<string, SemanticTurn>();
   const callers = new Map<string, JiuwenSpan[]>();
   let inTok = 0, outTok = 0, totTok = 0, final = '', model = '';
@@ -386,14 +470,13 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
     const parts = jiuwenOutputParts(s);
     const reasoning = parts.filter(p => p.type === 'reasoning').map(p => String(p.content ?? '')).join('\n');
     const turn: SemanticTurn = {
-      role: parentAgents.has(agent.id) ? 'subagent' : 'assistant', agent: agent.name, content,
+      ...turnOwner(agent), content,
       tool_calls: [], usage: { input: pt, output: ct, total: tt,
         reasoning: a['gen_ai.usage.reasoning.output_tokens'],
         cache: { read: a['gen_ai.usage.cache_read.input_tokens'], write: a['gen_ai.usage.cache_write.input_tokens'] },
       }, modelID: String(a['gen_ai.request.model'] ?? ''),
       timeInfo: { created: toMs(s.startNs), completed: toMs(s.endNs) },
       ...(reasoning ? { parts: [{ type: 'reasoning', text: reasoning }] } : {}),
-      ...(parentAgents.has(agent.id) ? { subagent_name: agent.name, subagent_session_id: agent.session ?? `${taskId}_${agent.id}` } : {}),
     };
     turns.set(key(s), turn);
     for (const part of parts.filter(p => p.type === 'tool_call' && p.id)) {
@@ -407,7 +490,12 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
     const a = s.attrs;
     const callId = String(a['gen_ai.tool.id'] ?? s.spanId ?? '');
     const candidates = callers.get(`${s.traceId ?? ''}:${callId}`) ?? [];
-    const owner = ancestors(s).find(isJiuwenInference) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    const chain = ancestors(s);
+    const actor = leader && (spanAgent(s) ?? chain.map(spanAgent).find(Boolean));
+    const sameActor = (candidate: JiuwenSpan) => !actor || agentOf(candidate).id === actor.id;
+    const matching = candidates.filter(sameActor);
+    const owner = chain.find(span => isJiuwenInference(span) && sameActor(span))
+      ?? (matching.length === 1 ? matching[0] : undefined);
     const result = a['gen_ai.tool.output'];
     const parsed = parseJiuwenValue(result) as JiuwenToolResult | null;
     const failed = s.status?.code === 2 || !!a['error.type'] || parsed?.success === false;
@@ -418,7 +506,7 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
     const taskArgs = children.length === 1 ? JSON.stringify({
       ...(parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs) ? parsedArgs : { original_arguments: originalArgs }),
       subagent_type: identities.get(children[0])!.name,
-      subagent_session_id: identities.get(children[0])!.session ?? `${taskId}_${children[0]}`,
+      subagent_session_id: childSession(identities.get(children[0])!),
     }) : originalArgs;
     const call = {
       id: callId, type: 'function',
@@ -428,13 +516,14 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
     };
     const turn = owner && turns.get(key(owner));
     if (turn) turn.tool_calls.push(call);
-    else standalone.push({ span: s, turn: { role: 'assistant', trace_synthetic: true, agent: agentOf(s).name, content: '', tool_calls: [call],
+    else standalone.push({ span: s, turn: { ...(leader ? turnOwner(actor || leader) : { role: 'assistant', agent: agentOf(s).name }),
+      trace_synthetic: true, content: '', tool_calls: [call],
       timeInfo: { created: toMs(s.startNs), completed: toMs(s.endNs) } } });
   }
   const ordered = [...inference.map(s => ({ span: s, turn: turns.get(key(s))! })), ...standalone];
   ordered.sort((a, b) => a.span.startNs - b.span.startNs);
   interactions.push(...ordered.map(entry => entry.turn));
-  const agents = [...new Set([main.name, ...inference.map(s => agentOf(s).name)])];
+  const agents = [...new Set([main.name, ...activity.map(s => agentOf(s).name)])];
   const rec = record({ taskId, query, agentName: main.name, agents, model, inTok, outTok, totTok,
     tools: toolSpans.length, llm: inference.length,
     first: Math.min(...spans.map(s => s.startNs)), last: Math.max(...spans.map(s => s.endNs)),
@@ -713,7 +802,7 @@ function record(p: {
  * Build an ExecutionRecord from a decoded OTLP traces body emitted by jiuwen.
  * Returns null if no usable spans.
  */
-export function aggregateJiuwenOtlp(body: any, opts: { user?: string } = {}): ExecutionRecord | null {
+export function aggregateJiuwenOtlp(body: any, opts: JiuwenAggregationOptions = {}): ExecutionRecord | null {
   return aggregateJiuwenOtlpFromSpans(collectJiuwenSpans(body), opts);
 }
 
@@ -735,7 +824,7 @@ function endedTeamRootSpan(spans: JiuwenSpan[]): JiuwenSpan | undefined {
 
 /** Same as aggregateJiuwenOtlp but from an already-collected (and possibly
  *  spool-accumulated across OTLP batches) span list. */
-export function aggregateJiuwenOtlpFromSpans(spansIn: JiuwenSpan[], opts: { user?: string } = {}): ExecutionRecord | null {
+export function aggregateJiuwenOtlpFromSpans(spansIn: JiuwenSpan[], opts: JiuwenAggregationOptions = {}): ExecutionRecord | null {
   const unique = new Map<string, JiuwenSpan>();
   for (const [i, span] of spansIn.entries()) unique.set(span.spanId ? `${span.traceId ?? ''}:${span.spanId}` : `anonymous:${i}`, span);
   const semantic = spansIn.some(isSemanticJiuwenSpan);
@@ -755,7 +844,7 @@ export function aggregateJiuwenOtlpFromSpans(spansIn: JiuwenSpan[], opts: { user
   const traceTaskId = `jiuwen-${spans[0].traceId ?? 'run'}`;
   const taskId = (hasTeam || (!semantic && hasTaskTool)) ? (sessionId(spans) || traceTaskId) : traceTaskId;
 
-  const rec = semantic ? transformSemantic(spans, taskId, query, user) : hasTeam
+  const rec = semantic ? transformSemantic(spans, taskId, query, opts) : hasTeam
     ? transformTeam(spans, taskId, query, user)
     : hasTaskTool
       ? transformTask(spans, taskId, query, user)

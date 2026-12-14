@@ -40,8 +40,31 @@ class TraceListQueryTests(unittest.TestCase):
 
     def test_legacy_sources_use_compatibility(self):
         from services.storage.authorized import AuthorizedStorage
-        AuthorizedStorage(self.fixture.iam,self.fixture.facts).create_trace(self.token,'w','legacy','2026-11-25',source_namespace='collector.source.v1',native_trace_id='legacy')
+        AuthorizedStorage(self.fixture.iam,self.fixture.facts).create_trace(self.token,'w','legacy','2026-11-25',source_namespace='trace.bundle.v1',native_trace_id='legacy')
         with self.assertRaises(UseCompatibility):BatchSnapshot(self.api,self.token,'w')
+
+    def test_collector_batch_matches_legacy_and_checks_receipts(self):
+        from services.storage.tests.test_collector_sources import CollectorSourceTests
+        from services.storage.collector_sources import CollectorIndexing, CollectorSourcePending
+        from services.storage.trace_analytics import TraceAnalytics
+        f=CollectorSourceTests();f.setUp();self.addCleanup(f.doCleanups)
+        api=LegacyTraceList(f.queries,f.metadata,analytics=TraceAnalytics(f.queries,f.authorized))
+        f.commit(f.reserve())
+        with self.assertRaises(CollectorIndexing):BatchSnapshot(api,f.token,'w')
+        f.drain()
+        self.assertFalse(BatchSnapshot(api,f.tokens['bob'],'w').routes)
+        params={'paginated':'1','listPart':'records'}
+        expected=api.read(f.token,'w',params)
+        row=next(iter(f.facts.summaries.values()))
+        f.queries.optimize_lists=True
+        with patch.object(f.facts,'query_trace_list',return_value={'rows':[row]},create=True):
+            self.assertEqual(optimized_read(api,f.token,'w',params),expected)
+        routes=BatchSnapshot(api,f.token,'w').select({})
+        class Facts:
+            def _scope(self,*args):pass
+            def _request(self,sql,**kwargs):
+                return b'{"incompatible":0}' if 'incompatible' in sql else b''
+        with self.assertRaises(CollectorSourcePending):query_trace_list(Facts(),'w',routes,ListPlan('stats'))
 
     def test_page_enriches_only_selected_ids_and_preserves_record_fields(self):
         snapshot_ids=[]
@@ -76,6 +99,49 @@ class TraceListQueryTests(unittest.TestCase):
         routes=[dict(trace_id='t'+str(i),trace_bucket='2026-11-25',created_at_ms=1) for i in range(201)]
         result=query_trace_list(Facts(),'w',routes,ListPlan('stats',filters={'subagents':'main'}))['stats']
         self.assertEqual(result,{'total':201,'failedCount':3,'avgLatencyMs':1000/201,'toolErrorRate':1.0})
+
+    def test_agent_groups_count_by_framework_across_batches(self):
+        class Facts:
+            def _scope(self,*_):pass
+            def _request(self,sql,**_):
+                if 'incompatible' in sql:return b'{"incompatible":0}'
+                if 'GROUP BY agent_name,framework' not in sql:raise AssertionError(sql)
+                if "'t200'" in sql:return b'{"agent_name":"build","framework":"opencode","count":1}'
+                return b'{"agent_name":"build","framework":"opencode","count":2}\n{"agent_name":"build","framework":"xiaoo","count":1}'
+        plan=ListPlan.parse({'summary':'agentGroups','ownership':'user'},1000)
+        self.assertEqual(plan.filters,{'ownership':'user','subagents':'main'})
+        routes=[dict(trace_id='t'+str(i),trace_bucket='2026-11-25',created_at_ms=1) for i in range(201)]
+        self.assertEqual(query_trace_list(Facts(),'w',routes,plan),{'agentGroups':[
+            {'agentName':'build','framework':'opencode','traces':3},
+            {'agentName':'build','framework':'xiaoo','traces':1},
+        ]})
+
+    def test_compatibility_agent_groups_preserve_visibility_and_root_filter(self):
+        self.fixture.facts.rows[0].update(framework='opencode')
+        self.fixture.facts.rows[2].update(framework='opencode',attributes_json='{"is_subagent":true}')
+        actor=self.fixture.tokens['alice']
+        self.assertEqual(self.api.read(actor,'w',{'summary':'agentGroups','ownership':'user'}),{'agentGroups':[
+            {'agentName':'fixture','framework':'opencode','traces':1},
+        ]})
+        self.assertEqual(self.api.read(actor,'w',{'summary':'agents','ownership':'user'}),{'agents':['fixture']})
+
+    def test_user_facet_counts_only_published_authorized_routes(self):
+        class Facts:
+            def _scope(self, *_):
+                pass
+
+            def _request(self, sql, **_):
+                if sql.startswith('SELECT countIf'):
+                    return b'{"incompatible":0}'
+                assert sql.startswith('SELECT trace_id FROM obs_trace_current FINAL')
+                return b'{"trace_id":"a"}\n{"trace_id":"b"}'
+
+        routes = [dict(trace_id=t, trace_bucket='2026-11-25', created_at_ms=1,
+                       owner_login=login, owner_principal_id='p') for t, login in
+                  [('a', 'alice'), ('b', None), ('unpublished', 'alice')]]
+        plan = ListPlan.parse({'facet':'values', 'column':'user'}, 100)
+        self.assertEqual(query_trace_list(Facts(), 'w', routes, plan),
+                         [{'value':'alice', 'count':1}, {'value':'p', 'count':1}])
 
     def test_empty_aggregate_is_zero(self):
         self.assertEqual(query_trace_list(None,'w',[],ListPlan('stats')),{'stats':{'total':0,'failedCount':0,'avgLatencyMs':0,'toolErrorRate':0}})

@@ -39,7 +39,6 @@ const {
 const { createCodexLifecycleReducer } = require("../scripts/agent-trace-collectors/codex/lifecycle-reducer.cjs")
 const { CodexTraceCore } = require("../scripts/agent-trace-collectors/codex/codex-trace-core.cjs")
 const {
-  aggregateCodexTraceEvents,
   keepLatestCodexSpanSnapshots,
 } = require("../src/lib/ingest/otel/adapters/codex.ts")
 

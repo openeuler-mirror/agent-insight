@@ -22,6 +22,7 @@
 // 不新建 --cmp-* 局部色板（AGENTS.md §6）。抽屉用自定义 aside（仿 TraceDrawer，G5 不覆写 Sheet）。
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useAuth } from '@/lib/auth/auth-context';
 import { useEvaluatorLookup } from '@/components/eval/useEvaluatorLookup';
 import type { ComparisonDetailData, PairingEntry, GroupSummary } from '@/lib/engine/experiment/comparison-runner';
 
@@ -64,7 +65,10 @@ function Banner({ detail }: { detail: ComparisonDetailData }) {
 
   let text: string;
   let level: 'info' | 'warning';
-  if (pairing.degraded) {
+  if (pairing.mappingWarning) {
+    level = 'warning';
+    text = `当前显示已保存的配对结果。${pairing.mappingWarning}`;
+  } else if (pairing.degraded) {
     level = 'warning';
     const pct = (pairing.comparableRate * 100).toFixed(0);
     text = `对比可信度有限（可比率 ${pct}%，低于阈值）`;
@@ -165,7 +169,8 @@ function Bar({ value, color }: { value: number | null; color: string }) {
 }
 
 function EvaluatorBreakdown({ detail }: { detail: ComparisonDetailData }) {
-  const lookup = useEvaluatorLookup(detail.id ? undefined : undefined); // 不需要 user（仅用 evaluator id 显示）
+  const {user}=useAuth();
+  const lookup = useEvaluatorLookup(user,detail.configSnapshot);
   // 合并 A/B 两组的 breakdown by evaluatorId
   const aBreakdown = detail.groups[0]?.breakdown ?? [];
   const bBreakdown = detail.groups[1]?.breakdown ?? [];

@@ -24,6 +24,7 @@ export const getActiveCoreCollectorIdentity=()=>activeCollectors.getStore();
 const identities=new WeakMap<CoreCollectorIdentity,{refresh:()=>Promise<Resolution>;current:Resolution;options:Readonly<CompatibilityOptions>}>();
 const failure=(status:number,message:string)=>Object.assign(new Error(message),{status});
 const apiToken=/^api_[A-Za-z0-9_-]{43}$/;
+export const isDirectCoreApiCredential=(value:string|null|undefined)=>!!value&&apiToken.test(value);
 const iamBearer=/^Bearer ((?:api|session)_[A-Za-z0-9_-]{43})$/i;
 const statusOf=(error:unknown)=>error&&typeof error==='object'&&'status'in error?Number(error.status):undefined;
 

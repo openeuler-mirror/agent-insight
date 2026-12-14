@@ -17,11 +17,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { isolateTestDatabase } from './helpers/isolated-test-db';
-isolateTestDatabase('infra-store');
 import { deserializeRow, ensureSource, querySamples, saveSample, serializeSample } from '@/lib/infra/store';
-import { prismaRaw } from '@/lib/storage/prisma';
+import { withCoreInfraRequest } from '@/lib/storage-core/infra';
 import type { InfraMetricSample } from '@/lib/infra/types';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
 function sample(tsMs: number): InfraMetricSample {
   return {
@@ -63,28 +62,34 @@ test('反序列化把 +Inf 桶还原回来（JSON 会把 Infinity 存成 null）
   assert.equal(buckets[buckets.length - 1].le, Infinity, '读回来必须还原成 +Inf，否则分位算法会把它当 0');
 });
 
-test('DB 往返：ensureSource + saveSample + 窗口查询', async () => {
+test('Storage Core 往返：ensureSource + saveSample + 窗口查询', async t => {
+  const owner = 'infra-store';
+  const core = await startIsolatedControlCore([owner], { worker: true });
+  t.after(core.dispose);
   const endpoint = 'http://test-infra-store.local:9999';
-  // 清理可能的残留
-  await prismaRaw.infraSource.deleteMany({ where: { endpoint } });
-
-  const src = await ensureSource({ endpoint, scrapeUrl: `${endpoint}/metrics`, model: 'M' });
-  try {
+  const response = await withCoreInfraRequest(core.request(owner), async () => {
+    const src = await ensureSource({ endpoint, scrapeUrl: `${endpoint}/metrics`, model: 'M' });
     await saveSample(src.id, sample(1000));
     await saveSample(src.id, sample(2000));
     await saveSample(src.id, sample(9999)); // 窗口外
 
-    const win = await querySamples(src.id, 500, 2500);
+    let win = await querySamples(src.id, 500, 2500);
+    const deadline = Date.now() + 5_000;
+    while (win.length < 2 && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      win = await querySamples(src.id, 500, 2500);
+    }
     assert.equal(win.length, 2, '窗口内应只命中两条');
     assert.equal(win[0].tsMs, 1000);
     assert.equal(win[1].tsMs, 2000);
     assert.equal(win[0].target, endpoint, 'target 应回填为源 endpoint');
+    assert.deepEqual(win[0].histograms, sample(1000).histograms);
 
     // upsert 幂等：再 ensure 同 endpoint 不新建
     const again = await ensureSource({ endpoint, scrapeUrl: `${endpoint}/metrics`, model: 'M2' });
     assert.equal(again.id, src.id);
     assert.equal(again.model, 'M2');
-  } finally {
-    await prismaRaw.infraSource.deleteMany({ where: { endpoint } }); // 级联删 samples
-  }
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(response.status, 204, await response.text());
 });

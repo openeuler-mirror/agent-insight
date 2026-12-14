@@ -25,7 +25,7 @@ import AccessInstallPage from '@/app/(main)/accessconfig/install/page';
 import { AuthProvider } from '@/lib/auth/auth-context';
 import { LocaleProvider } from '@/lib/client/locale-context';
 import { SidebarProvider } from '@/lib/client/sidebar-context';
-import { FRAMEWORK_OPTIONS } from '@/lib/ingest/setup/install-profile';
+import { FRAMEWORK_OPTIONS, toggleInstallSelection } from '@/lib/ingest/setup/install-profile';
 
 function renderInstallPage() {
   const router = {
@@ -59,7 +59,7 @@ test('安装页保留 master 的框架选择、专用接入信息和身份刷新
   assert.match(html, /选择要接入的框架/);
   assert.match(html, /LangChain \/ LangGraph 接入/);
   assert.match(html, /LlamaIndex Trace Collector/);
-  assert.match(html, /import agent_insight_llamaindex/);
+  assert.doesNotMatch(html, /import agent_insight_llamaindex|LANGFUSE_BASE_URL=/);
   assert.match(html, /当前上报通道/);
   assert.match(html, /页面会先向服务端刷新并验证当前登录身份/);
   const cards = html.match(/<article\b[\s\S]*?<\/article>/g) || [];
@@ -76,4 +76,17 @@ test('Dify uses shared framework selection without a separate configuration sect
   assert.doesNotMatch(html, /dify-otlp|Dify 手动配置|Dify API \/ Worker|Dify Agent 运行服务/);
   assert.match(html, /勾选 Dify，使用同一条命令/);
   assert.ok(FRAMEWORK_OPTIONS.some(option => option.value === 'dify'));
+});
+
+test('Python setup replaces the Agent selection and closing it leaves the selection empty', () => {
+  const agents = toggleInstallSelection(['opencode'], 'claude');
+  assert.deepEqual(agents, ['opencode', 'claude']);
+  for (const python of ['langchain', 'llamaindex']) {
+    const selected = toggleInstallSelection(agents, python);
+    assert.deepEqual(selected, [python]);
+    const other = python === 'langchain' ? 'llamaindex' : 'langchain';
+    assert.deepEqual(toggleInstallSelection(selected, other), [other]);
+    assert.deepEqual(toggleInstallSelection(selected, python), []);
+    assert.deepEqual(toggleInstallSelection(selected, 'claude'), ['claude']);
+  }
 });

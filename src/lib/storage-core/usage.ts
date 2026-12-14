@@ -3,8 +3,6 @@ import {isUsageEnabled} from '@/lib/usage-analytics/config';
 import {runWithCoreControlActor,getCoreControlContext,type CoreControlActor,type CoreControlContext} from './control-context';
 import {getCoreSessionScope} from './session-source';
 import {getCoreExperimentContext} from './experiments';
-import {requireCoreReportContext} from './reports';
-import {coreServiceOrigin} from './server';
 import {semanticRpc,semanticContext} from './semantic-sources';
 import {todayDateKey} from '@/lib/usage-analytics/date';
 import {getRawRetentionDays} from '@/lib/usage-analytics/config';
@@ -13,9 +11,7 @@ import type {UsageEvent,UsageDailyRow,UsageStorage} from '@/lib/usage-analytics/
 const identities=new WeakMap<UsageEvent,CoreControlContext>();
 export function bindCoreUsageEvent(event:UsageEvent):boolean{
  let context:CoreControlContext;
- try{context=semanticContext();}catch{
-  try{const scope=requireCoreReportContext();if(!scope.actor.username)return false;context={actor:{...scope.actor,username:scope.actor.username},options:scope.options,origin:coreServiceOrigin(),access:'request'};}catch{return false;}
- }
+ try{context=semanticContext();}catch{return false;}
  if(context.actor.username!==event.user)return false;
  identities.set(event,context);return true;
 }

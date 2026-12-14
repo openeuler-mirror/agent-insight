@@ -245,62 +245,6 @@ console.log(JSON.stringify({ type: 'text', sessionID: 'ses_json_parameters', par
   assert.equal(fs.readdirSync(current.root).some(name => name.startsWith('.agent-insight-parameters-')), false)
 })
 
-test('MCTS prepares the same JSON channel in its run directory and cleans up on success and failure', async t => {
-  const current = fixture(t, 'json-file', { flag: '--parameters-file' })
-  current.manifest.targets = [{ platform: 'pi-mcts', agent: 'pi-mcts' }]
-  current.write()
-  const loader = runtimeRequire('../packages/agent-runtime/loader.cjs')
-  const invoke = loader.runtimeInvocationOptions
-  t.mock.method(loader, 'runtimeInvocationOptions', (platform: string, agent: string, options: unknown) => invoke(platform, agent, options, current.settings))
-  const descriptor = loadRuntimeDefinitions(current.settings)[0].descriptor
-  const repo = path.join(current.root, 'MCTS')
-  const collector = path.join(current.root, 'collector')
-  const files: Record<string, string> = {
-    [path.join(repo, 'testcases_union/run_union.sh')]: '#!/bin/sh\nexit 0\n',
-    [path.join(repo, 'testcases_union/config.env')]: '',
-    [path.join(repo, 'testcases_union/core/main.py')]: '--output-dir',
-    [path.join(repo, '.venv/bin/python')]: '#!/bin/sh\necho 3.11\n',
-    [path.join(collector, 'run.cjs')]: '', [path.join(collector, 'core.cjs')]: '', [path.join(collector, 'gateway.cjs')]: '',
-    [path.join(collector, 'config.json')]: '{"proxyEnabled":true,"apiKey":"fixture"}',
-    [path.join(current.root, 'shared/trace-transport.cjs')]: '', [path.join(current.root, 'shared/collaboration-transport.cjs')]: '',
-  }
-  for (const [file, contents] of Object.entries(files)) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, contents, { mode: 0o700 }) }
-  const runtime = runtimeRequire('../services/executor/src/mcts-runtime.cjs')
-  const values = { nested: { newParameter: [null, false, { x: 3 }] } }
-  const config = { mctsRepoDir: repo, mctsTraceLauncher: path.join(collector, 'run.cjs') }
-  let counter = 0
-  for (const fail of [false, true]) {
-    const runId = `erun_${String(++counter).repeat(32)}`
-    const output = path.join(repo, 'testcases_union/output/sweverified', runId)
-    const payload = { platform: 'pi-mcts', agent: 'pi-mcts', benchmarkKey: 'swe-bench',
-      benchmarkPayload: { instanceId: 'test-1', repo: 'fixture/repo', baseCommit: 'a'.repeat(40) },
-      workspace: { repository: 'https://github.com/fixture/repo.git', revision: 'a'.repeat(40) },
-      correlation: { caseRunId: runId }, cwd: current.root, timeoutSeconds: 60,
-      agentOptions: { version: 2, runtimeKey: descriptor.runtimeKey, definitionDigest: descriptor.definitionDigest, values },
-    }
-    let parameterFile = ''
-    const run = runtime.runMctsBenchmarkCase(config, payload, async (command: string, args: string[], options: { env: Record<string, string> }) => {
-      if (command !== process.execPath) return { stdout: '', stderr: '' }
-      parameterFile = options.env.AGENT_INSIGHT_PARAMETERS_FILE
-      assert.ok(parameterFile.startsWith(output + path.sep))
-      assert.equal(args[args.indexOf('--parameters-file') + 1], parameterFile)
-      const child = spawnSync(process.execPath, ['-e', 'process.stdout.write(require("node:fs").readFileSync(process.env.AGENT_INSIGHT_PARAMETERS_FILE,"utf8"))'], { env: { ...process.env, ...options.env }, encoding: 'utf8' })
-      assert.equal(child.status, 0, child.stderr)
-      assert.deepEqual(JSON.parse(child.stdout), values)
-      if (fail) throw new Error('fixture MCTS failure')
-      fs.writeFileSync(path.join(output, 'artifact.patch'), 'fixture patch')
-      const ledger = path.join(output, '.agent-insight/otel_data/mcts-xgovernor/fixture/runtime-ledger.json')
-      fs.mkdirSync(path.dirname(ledger), { recursive: true })
-      fs.writeFileSync(ledger, JSON.stringify({ runs: [{ sessionId: `mcts.run.${'b'.repeat(32)}` }] }))
-      return { stdout: '', stderr: '' }
-    })
-    if (fail) await assert.rejects(run, /fixture MCTS failure/)
-    else assert.deepEqual((await run).agentOptions.values, values)
-    assert.ok(parameterFile)
-    assert.equal(fs.existsSync(parameterFile), false)
-    assert.equal(fs.readdirSync(output).some(name => name.startsWith('.agent-insight-parameters-')), false)
-  }
-})
 
 
 test('near-limit compact JSON remains editable and deliverable when pretty formatting would exceed the limit', t => {

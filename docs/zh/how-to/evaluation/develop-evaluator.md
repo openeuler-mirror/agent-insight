@@ -371,8 +371,6 @@ test/<族>-preset-evaluators.test.ts                      ← 测试（必建）
 - canonical repair 边界
   - attempt 1 只有在已经收到输出但契约解析/校验失败时才进入 repair；首次纯 transport 失败不伪装成契约错误，继续走既有 SDK retry、direct→opencode fallback 和实验行级超时分类。
   - attempt 2 的任何失败统一转为 `AgentTrajectoryContractExhaustedError`。该错误不是 `JudgeOutputParseError`，因此不会触发行级自动重试，防止一次坏输出被放大成多轮 Judge 调用。
-- `src/lib/engine/agent-debug/skills-analysis.ts`
-  - 继续走 `evaluateTrajectoryViaOpencode()` 的旧关键动作诊断链路，不复用新的六维质量总分。
 
 #### 入口边界与测试清单
 

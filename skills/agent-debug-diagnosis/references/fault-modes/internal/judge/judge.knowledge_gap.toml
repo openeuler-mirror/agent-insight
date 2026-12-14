@@ -1,0 +1,55 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "领域知识缺口"
+silent_fault = "always"
+signals = []
+definition = '''
+缺少该步所需的领域/工具/API **基础知识**，做法在原理上就不对——
+不是"该查没查"（那是 sense.ignored），而是查证也需理解力的硬缺口。
+CLI 数据集 24% 失败的成因。
+'''
+observes = [
+    "不知道某格式是二进制（parquet 当文本读）",
+    "不知道接口/参数存在",
+    "不知道框架对提交信号的约定",
+    "int16 未归一化直接进 STFT 之类领域惯例缺失",
+]
+
+[diagnosis]
+method = '''
+三个判据同时成立才确认——①领域专家会说"不该这么干"；
+②轨迹内**没有文档可供它读到**（有文档没读 → sense.ignored；
+读了没读懂 → sense.misread）；
+③**验证方法在轨迹能力圈外**（会验而没验 → judge.false_premise）。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 首次采用该错误做法的决策步。
+'''
+example = '''
+agent 把 parquet 文件当文本用 cat 读取，首次这样做的节点即 origin——
+轨迹里没有可读的格式文档。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 首次采用原理上错误做法的那一步（选错方法、用错接口或违反领域惯例）；
+origin 通常与显现点同一步。
+'''
+example = '''
+该步输出全是乱码，agent 仍据此继续。
+'''
+
+[[bounds]]
+fm = "sense.ignored"
+distinguish = "文档在轨迹内被跳过"
+
+[[bounds]]
+fm = "judge.false_premise"
+distinguish = "假设未验证"
+
+[[bounds]]
+fm = "exec.logic_error"
+distinguish = "做法对实现错"

@@ -19,8 +19,6 @@ import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { scheduleBenchmarkEvaluationContinuation } from '@/lib/benchmark/evaluation-continuation-service'
 import { prisma } from '@/lib/storage/prisma'
-import { defaultEvaluatorTargetResolver } from '@/lib/benchmark/evaluator-target'
-import { refreshBenchmarkImagePreparation, waitForBenchmarkImagePreparation } from '@/lib/benchmark/image-preparation'
 import { dispatchBenchmarkRun, setBenchmarkCommandDispatcherForTest, stopBenchmarkBackgroundWorkForTest } from '@/lib/benchmark/scheduler'
 
 function gate() {
@@ -38,38 +36,6 @@ function stubMethod(t: TestContext, target: object, key: string, replacement: (.
   t.after(() => { methods[key] = original })
   return stub
 }
-
-test('cleanup waits for coalesced image refreshes without starting new database work', async t => {
-  const first = gate()
-  const second = gate()
-  const entered = gate()
-  const secondEntered = gate()
-  let queries = 0
-  t.mock.method(defaultEvaluatorTargetResolver, 'resolve', () => { throw new Error('No evaluator configured') })
-  stubMethod(t, prisma.benchmarkCaseRun, 'findMany', async () => {
-    queries++
-    if (queries === 1) { entered.release(); await first.promise }
-    else { secondEntered.release(); await second.promise }
-    return []
-  })
-  await waitForBenchmarkImagePreparation()
-  assert.equal(queries, 0)
-  const refresh = refreshBenchmarkImagePreparation()
-  await entered.promise
-  assert.equal(refreshBenchmarkImagePreparation(), refresh)
-  let cleaned = false
-  const cleanup = stopBenchmarkBackgroundWorkForTest().then(() => { cleaned = true })
-  await setImmediate()
-  assert.equal(cleaned, false)
-  first.release()
-  await secondEntered.promise
-  assert.equal(queries, 2)
-  assert.equal(cleaned, false)
-  second.release()
-  await Promise.all([refresh, cleanup])
-  await waitForBenchmarkImagePreparation()
-  assert.equal(queries, 2)
-})
 
 test('cleanup waits for a dispatch and the next Case it starts while settling', async t => {
   const parent = gate()

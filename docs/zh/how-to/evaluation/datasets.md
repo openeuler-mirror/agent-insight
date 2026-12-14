@@ -6,6 +6,37 @@ changefreq: monthly
 ---
 
 <a id="评测数据集"></a>
+
+## SQLite 的数据集版本与逐轮 Case
+
+评测集本体和版本分开选择。第一次读取旧数据时初始化 v1，不修改原 Case ID。历史版本只读；选择最新版后，单条 Case 的“编辑”“删除”先保存到草稿，不立即影响已发布数据或新实验。
+
+修改多个 Case 时可以分别保存；操作列中的 **撤销修改** 只撤销该 Case 尚未发布的改动，恢复已发布内容，草稿新增的 Case 则撤销新增，其他 Case 不受影响。草稿中删除的 Case 也可恢复。全部确认后点击 **发布为新版本**，一次发布本数据集草稿。**放弃草稿** 恢复已发布内容。若其他页面已更新草稿或发布版本，操作会提示冲突，请刷新后确认。修改字段沿用原编辑入口；存在 Case 草稿时，先发布或放弃草稿再修改字段。
+
+Case 编辑弹窗中可开启 **配置逐轮对话与业务规则**，为每轮设置用户输入、预期输出与精确/包含文本匹配方式、必须或禁止的工具与参数，以及预期使用的 Skill。回答可以是普通文本，不要求 Agent 输出 JSON 或业务状态字段。最多 20 轮。列表中的输入始终是第一轮用户输入，预期输出始终是最后一轮预期输出；详细轮次在配置中查看。单轮 Case 继续使用原输入和预期输出字段。同一个 Case 在同一会话中至少有两次用户输入才属于多轮；一次输入之后的多次模型调用、工具调用及 Agent 内部协作仍属于这一轮的执行过程。
+
+“可用工具（available_tools）”使用表单填写工具名称、用途和可选参数定义，可分别增删工具、参数，参数类型及必填项通过控件选择。它是评估器判断工具选择的参考目录，不会安装工具或修改执行权限。“未提供工具信息”与“已确认无工具”不同：勾选提供工具信息但不添加工具，表示明确无工具。已有复杂参数 Schema 保留，不会因为编辑名称或用途丢失。
+
+逐轮输出选择“精确匹配”时，整段最终回复须逐字一致；选择“包含文本”时，回复中须连续出现完整预期文本。两种方式都区分大小写、空白和换行，不调用模型；预期留空时不检查该轮输出。必须工具核对实际调用，参数只检查已配置的部分，额外参数不影响通过；工具执行是否成功可另选原工具成功率评估器。预期 Skill 按本轮实际成功加载记录检查，不依据提示词或回答中的名称；缺少加载证据或完成状态时显示“未评完整”。完整采集中未加载或明确加载失败则不通过，不能把上一轮加载自动算作本轮使用。
+
+旧版本的正则、业务状态、输出字段、调用顺序等仍按原定义评测，在编辑器中只读展示。点击 **改用简化规则** 才会移除这些高级约束，并将原“必须包含”文本移入预期输出；保存并发布新版本后供新实验选择，历史版本和旧实验不变。历史模式中原预期输出不会自动成为逐轮检查项，需明确选择匹配方式启用。
+
+内置可靠性数据集与 Benchmark 仍由原维护流程管理。旧数据集 API 保留立即更新行为，并自动归档变化前后的版本；派生根因缓存更新不会创建新业务版本。Trace 生成成功发布后才初始化版本，生成进度不会产生版本。
+
+首版版本管理仅支持 SQLite。OpenGauss 保留原编辑流程，不显示此版本控件。
+
+### 从 JSONL 创建整套多轮评测集
+
+在评测数据集列表选择 **新建评测集 → 从 JSONL 导入**，上传一个 UTF-8 `.jsonl` 文件。首条非空记录描述数据集，后续每行是一条完整的多轮 Case。选择文件后平台校验并创建整集，成功时打开数据项页面。在 SQLite 上，新数据集直接发布为 `v1`，可用于新实验。
+
+```jsonl
+{"type":"dataset","schemaVersion":1,"name":"退款客服多轮回归","description":"验证跨轮记忆和退款查询"}
+{"type":"case","id":"refund-001","turns":[{"input":"记住订单号 A1024。"},{"input":"刚才的订单号是什么？","expectedOutput":"A1024","expectation":{"outputMatch":"contains"}}]}
+```
+
+数据集头包含 `type: "dataset"`、`schemaVersion: 1` 和 `name`，可选 `description`、`tags`。后续各行使用 `type: "case"`，并提供 2～20 轮 `turns`。每轮至少填写 `input`，还可提供 `expectedOutput` 和 `expectation`，用于检查文本匹配、工具调用或 Skill 使用。Case 和轮次的 `id` 可省略，平台会补齐。显式 ID 在其所属数据集或 Case 内必须唯一。任何一行有错时，平台会提示行号及字段，整集不会创建。后续编辑通过原有草稿流程发布新版本。
+
+
 评测数据集用于沉淀离线评测所需的输入样本、预期结果与补充元数据，是评测执行、结果对比与版本回归的基础资产。一套结构稳定、判定标准明确的数据集，能让不同模型版本、不同提示词或不同 Agent 配置在相同输入下被横向比较，从而使评测结果可解释、可复现。
 
 通过 HTTP 集成时，请查[数据集接口参考](../../reference/evaluation/datasets-api.md)，核对请求字段、身份入口与异步生成/删除状态。
@@ -15,7 +46,7 @@ changefreq: monthly
 - **理想输出评测集**：输出可与标准答案直接比对的场景（问答、翻译、抽取、分类等）。
 - **轨迹评测集**：需要评估 Agent 执行过程的场景，在输入与预期输出之外额外记录运行轨迹。
 - **可靠性评测集**：通过故障模式与子模式定义注入场景，用于验证 Agent 对故障的检测、处置与恢复能力。
-- **Benchmark 评测集**：由系统受控导入，只读展示接入包声明的公开字段；隐藏评测契约不会向 Agent 或浏览器公开。
+- **Benchmark 评测集**：由系统受控导入。Harbor 题集的数据项列表统一显示「任务标识」和「任务指令」。点击一行展开完整指令，再次点击可收起。键盘用户可聚焦任务标识，按 Enter 或空格展开。
 
 > **Note**
 > 评测数据集的创建分为两个阶段：**先定义评测集，再维护数据项**。系统保存评测集定义后会自动进入「数据项」页，你可在此继续录入样例。
@@ -23,82 +54,7 @@ changefreq: monthly
 
 ## 管理员导入 Benchmark 数据集
 
-SWE-bench Verified 默认随 Agent Insight 服务启动自动准备和导入。配置位于项目 `config/benchmark/platform.yaml`，本机覆盖写入 `config/benchmark/platform.local.yaml`；没有版本字段。`benchmarks.swe-bench.dataset.autoImport` 默认 `true`，设置为 `false` 只跳过启动时自动导入，已有数据集与管理员手动导入仍可使用。直接执行：
-
-```bash
-bash scripts/start.sh
-```
-
-首次执行会自动下载并校验固定版本的官方源码与 Verified 数据文件、创建隔离 Python 环境、导入 500 条 Case，然后启动服务。后续启动先检查当前数据库，完整、可用的数据集已经存在时会跳过全部准备和导入步骤。
-
-准备或导入失败会显示简短警告，继续启动服务；SWE-bench Verified 相关实验暂不可用。详细错误记录在 `~/.agent-insight/logs/swe-bench-bootstrap.log`（配置 `AGENT_INSIGHT_HOME` 时随之调整），下次启动自动重试。修复后也可在项目根目录运行 `npx tsx scripts/benchmark/ensure-swe-bench-dataset.ts` 单独重试。
-
-网络受限时，可在平台项目的 `config/benchmark/platform.local.yaml` 中设置内网镜像地址或本机文件：
-
-```yaml
-benchmarks:
-  swe-bench:
-    dataset:
-      source: /srv/datasets/test.parquet
-    loader:
-      sourceArchive: /srv/datasets/source.tar.gz
-      python: /srv/python/bin/python
-```
-
-`source` 和 `sourceArchive` 均支持 HTTP(S) 下载地址。路径是平台所在机器上的路径，相对路径按配置文件目录解析；推荐使用绝对路径。`null` 使用默认官方来源或自动创建 Python 环境。完全离线时，`loader.python` 必须指向已安装官方 Loader 的 Python 可执行文件，否则首次安装依赖仍需要可用的 pip 软件源。
-
-本机文件与下载文件均按固定官方 SHA-256 校验，校验失败不会覆盖本机文件。成功导入后，后续运行从数据库读取数据，不依赖原始 Parquet；更换或清空数据库后重新导入需要再次提供数据文件。
-
-旧 `AGENT_INSIGHT_BENCHMARK`、`SWE_BENCH_DATASET_SOURCE`、`SWE_BENCH_SOURCE_ARCHIVE_SOURCE`、`SWE_BENCH_PYTHON` 及旧路径/URL变量均不再控制导入，发现残留变量会提示迁移至配置文件。
-
-ZSoft L1 也默认随服务启动自动获取官方题目并导入数据库。在项目 `config/benchmark/platform.local.yaml` 设置 `benchmarks.zsoft-l1.dataset.autoImport: false` 可单独关闭；不影响已有数据集和手动导入，也不影响 SWE-bench 的开关。直接执行：
-
-```bash
-bash scripts/start.sh
-```
-
-首次执行按接入包固定的官方提交拉取仓库，解析 30 道正式题（24 道 userspace、6 道内核题）；后续执行先查当前数据库，已安装时跳过来源读取和下载。缓存位于平台机器的 `~/.agent-insight/benchmark-assets/zsoft-l1/`（自定义 `AGENT_INSIGHT_HOME` 时跟随该目录）。数据准备只读取题目元数据和公开资料，不需要 Docker、镜像或评测资产，也不会自动启动 Evaluator。不再设置 `AGENT_INSIGHT_BENCHMARK` 或使用启动参数 `--benchmark`。
-
-ZSoft 准备或导入失败只警告，继续启动服务，详细输出写入 `~/.agent-insight/logs/zsoft-l1-bootstrap.log`（随 `AGENT_INSIGHT_HOME` 调整），下次启动重试。启动会同步等待本次准备结束；已有数据集不会因修改来源而自动刷新。
-
-离线时，将官方 ZSoft L1 目录或完整官方仓库放在平台机器的一个目录，在项目 `config/benchmark/platform.local.yaml` 中设置：
-
-```yaml
-benchmarks:
-  zsoft-l1:
-    dataset:
-      autoImport: true
-      source: /srv/datasets/zsoft-l1
-      revision: null
-```
-
-目录应包含 `tasks/<task-id>/task.json` 和 `public/README.md`；完整仓库根目录也可自动识别。配置后正常启动服务即可，不需要预先导出或处理数据。在线镜像可将 `dataset.source` 设置为 HTTP(S) Git 仓库地址；`dataset.revision` 可指定完整 40 位小写提交哈希，`null` 使用接入包固定版本。两项均为 `null` 时使用固定的官方来源和版本。离线目录按实际内容识别，不由此配置伪造版本。相对路径按配置文件所在目录解析；旧 `ZSOFT_DATASET_SOURCE`、`ZSOFT_DATASET_REVISION` 只提示迁移，不再生效。
-
-只安装数据、不重启服务时使用：
-
-```bash
-npx tsx scripts/benchmark/ensure-dataset.ts --benchmark zsoft-l1
-```
-
-显式更新来源时加 `--refresh`；已被实验引用的数据集不能覆盖，可同时加 `--name "ZSoft L1 新版本"` 导入独立数据集。旧 P2 JSON/JSONL 不再接受，需要从官方目录重新导入；历史实验记录不会自动迁移。此前已安装的 24 题数据集不会自动扩展为 30 题，需要用 `--refresh --name "ZSoft L1 全量"` 显式安装新数据集。
-
-若升级后旧 ZSoft 实验提示 `ZSOFT_TASK_DIGEST_LEGACY`，表示旧版导入程序与评测端采用了不同的文件名排序，并非题目文件一定被修改。管理员应在更新平台与评测服务后，执行 `npx tsx scripts/benchmark/ensure-dataset.ts --benchmark zsoft-l1 --refresh --name "ZSoft L1 摘要修正版"`，再选择新数据集新建实验。旧实验身份不自动修改，直接重评仍使用旧摘要；正常摘要无需迁移。此类错误会显示为评测失败，不再无限等待镜像，也不阻塞同窗口其他合法 Case。
-
-平台、执行客户端和评测服务可以在不同机器。自动生成实验时选择执行客户端即可；该机器的 ZSoft 任务目录仍配置在 MCTS 仓库 `testcases_union/config.env` 的 `ZSOFT_TASKS_DIR` 中，本次不迁移此项。平台按 Case 自动下发题目 ID，无需在前端填写目录或额外导入公开资料包。评测服务启动后自动从公有 SWR 下载并校验接入包固定版本的完整资产，安装到共享数据卷，后续启动复用，无需手动解压。可在评测机项目 `config/benchmark/evaluator.local.yaml` 设置 `benchmarks.zsoft-l1.assetsDir`（默认 `null`，使用托管目录）和 `kernelAccel`（默认 `tcg`，可选 `kvm`），修改后重新启动评测服务。旧 `ZSOFT_L1_ASSETS_DIR`、`ZSOFT_KERNEL_ACCEL` 不再覆盖这些配置。评测服务不访问平台数据库。ZSoft 属于 Benchmark，执行器可以选择 MCTS。具体准备见 [ZSoft 部署指南](./benchmarks/deploy-zsoft.md)。
-
-数据项列名、顺序、宽度、截断和展示格式在导入时按 Benchmark 接入包冻结。不同 Benchmark 可以展示不同业务列，页面不会补充固定的仓库、版本等字段。接入包后续只修改展示配置时，不会静默改变已发布数据集；管理员可显式刷新字段定义（不会重新导入 Case）：
-
-```bash
-npx tsx scripts/benchmark/refresh-dataset-presentation.ts --dataset <dataset-id>
-```
-
-管理员删除平台数据集时执行：
-
-```bash
-npx tsx scripts/benchmark/remove-dataset.ts --dataset <dataset-id>
-```
-
-未被实验引用的数据集会被删除；已被引用的数据集只会归档，以保留历史实验。
+在平台主机上准备本地 Harbor Task 目录，执行 `npx tsx scripts/benchmark/install-dataset.ts --source /path/to/tasks --name my-benchmark`。服务保存原包、生成 Case 索引并返回数据集 ID 和题数。导入的数据集可在实验向导中选择。[SWE-bench 单题示例](./benchmarks/deploy-swe-bench.md)
 
 ## 创建流程概览
 
@@ -288,6 +244,8 @@ input,expected_output
 "将这句话翻译成英文：今天天气很好。","The weather is nice today."
 "请用一句话总结：评测数据集的作用是什么？","为离线评测提供可复现的样本与对比基线。"
 ```
+
+CSV 字段内包含逗号、换行或双引号时，用双引号包裹整个字段，并将内容中的每个双引号写成两个双引号。例如 `"Say ""hello"""` 会导入为 `Say "hello"`。带引号字段内的换行保留在同一条数据项中。引号未闭合或格式错误时，整批内容会提示错误，修正后可重新导入。粘贴和文件上传使用相同规则。
 
 轨迹评测集在上述结构基础上增加 `trajectory` 字段，用于保存 Agent 的结构化执行记录：
 

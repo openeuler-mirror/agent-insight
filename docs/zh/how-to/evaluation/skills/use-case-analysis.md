@@ -6,6 +6,9 @@ changefreq: monthly
 ---
 
 <a id="用例分析"></a>
+
+首版多轮执行请使用普通单组实验。本页的 Skill 专用生成与 A/B 会重新下发任务，仅支持单轮 Case；即使以已有 Trace 作为 A/B 输入也会重新执行，不能据此绕过限制。纯已有 Trace 的用例评测保持原流程。
+
 用例分析验证某个 Skill 版本在真实任务中的表现，重点回答：
 
 - 最终结果是否完成用户目标。
@@ -72,10 +75,6 @@ OpenCode 1.x 创建隔离目录时，会从客户端运行账号现有的 OpenCo
 
 ## 结果页
 
-<p align="center">
-  <img src="../../../../images/skills/evaluation/evaluation_case_result.png" alt="用例分析实验结果，包含任务结果分、轨迹质量、实验进度、冻结配置、评估器分解和 Case 明细" style="width: 100%; max-width: 1120px; height: auto; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff;" />
-</p>
-
 页面主要区域包括：
 
 ### 核心指标
@@ -117,7 +116,7 @@ Case 明细中的 **执行进度**可打开步骤弹窗，查看等待调度、A
 Case 与评估明细默认展开，执行过程中也可查看；可点击 **收起 Case 与评估明细**手动收起，再点击 **查看 Case 与评估明细**重新展开。明细包括：
 
 - 实验状态、Case 数、评估器数和完成/失败数量。
-- 综合均分与评估器分解。
+- 综合均分。
 - 每条 Case 的输入、参考输出、实际输出和结果/轨迹得分。
 - **详情**用于查看单条证据与评分点。
 - 操作按钮会根据失败阶段显示 **重新评测** 或 **重新执行**。

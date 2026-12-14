@@ -1,6 +1,5 @@
-import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
-import {withCoreExperimentMutationRoute,getCoreExperimentContext,requireCoreExperimentContext} from '@/lib/storage-core/experiments';
-import {readCoreExperimentTraces} from '@/lib/storage-core/experiment-traces';
+import { withCoreExperimentMutationRoute, requireCoreExperimentContext } from '@/lib/storage-core/experiments';
+import { requestCore } from '@/lib/storage-core/server';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -20,63 +19,43 @@ import {readCoreExperimentTraces} from '@/lib/storage-core/experiment-traces';
 import type { RuntimeDefinition } from '../../../../../packages/agent-runtime/index.cjs';
 // 实验向导 ① 步：候选 Agent 下拉 —— distinct Execution.agentName（root trace），按出现次数降序。
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/storage/prisma';
 import { resolveUser } from '@/lib/auth/auth';
-import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
 import { listWorkerExecutionTargets } from '@/lib/fault-injection/worker-protocol';
-import { listClientTraceGenerationAvailability } from '@/lib/engine/experiment/execution-targets';
-import { listBenchmarkAdapters } from '@/lib/benchmark/adapter-registry';
-import { listBenchmarkExecutionTargets } from '@/lib/benchmark/execution-targets';
-import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
+import { ExperimentTraceAgentError, isJiuwenEnterpriseAgent, listClientTraceGenerationAvailability, loadExperimentTraceAgentResolver } from '@/lib/engine/experiment/execution-targets';
+import { canonicalExperimentAgentName, JIUWEN_AGENT_NAME, JIUWEN_DEFAULT_AGENT_NAME } from '@/lib/engine/experiment/agent-identity';
+import { bindCoreReadIdentity, withCoreReadRetry } from '@/lib/storage-core/read-retry';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: Request):Promise<Response> {
-  if(isStorageCoreEnabled()&&!getCoreExperimentContext()?.compatibilityRoute)return withCoreExperimentMutationRoute(req,GET);
+export function GET(req: Request): Promise<Response> {
+  return withCoreExperimentMutationRoute(req, listAgents);
+}
+
+async function listAgents(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url);
     const { username } = await resolveUser(req, url.searchParams.get('user'));
-    const userFilter = username ? { user: username } : {};
-    const userOwnershipWhere = getCoreExperimentContext()?{}:await buildExecutionOwnershipWhere('user');
-
-    const [grouped, faultInjectionTargets, genericTraceAvailability, benchmarkTargets] = await Promise.all([
-      getCoreExperimentContext()?coreAgentGroups():prisma.execution.groupBy({
-      by: ['agentName', 'framework'],
-      where: {
-        ...userFilter,
-        isSubagent: false,
-        agentName: { not: null },
-        AND: [userOwnershipWhere],
-      },
-      _count: { agentName: true },
-      orderBy: { _count: { agentName: 'desc' } },
-      take: 200,
+    if (!username) {
+      return NextResponse.json({ error: 'user is required' }, { status: 401 });
+    }
+    const [grouped, faultInjectionTargets, genericTraceAvailability] = await Promise.all([
+      coreAgentGroups(req).catch(error => {
+        console.warn('[Experiment Agent History]', error);
+        return null;
       }),
       listWorkerExecutionTargets(username),
       listClientTraceGenerationAvailability(username),
-      username
-        ? Promise.all(listBenchmarkAdapters().map(async (manifest) => (
-            (await listBenchmarkExecutionTargets(username, manifest)).map((target) => ({
-              ...target,
-              adapterKey: manifest.adapterKey,
-            }))
-          ))).then((groups) => groups.flat())
-        : Promise.resolve([]),
     ]);
 
     type CandidateTarget = (typeof faultInjectionTargets)[number] & {
+      reportedByClient: boolean;
       supportsGenericTrace: boolean;
       supportsSkillSnapshot?: boolean;
       supportsTriggerRouting?: boolean;
+      supportsMultiTurn?: boolean;
       supportsFaultInjection: boolean;
-      supportsBenchmark: boolean;
-      benchmarkKeys: string[];
-      preparableBenchmarkKeys: string[];
       supportsEnvironmentPreparation: boolean;
-      benchmarkUnavailableReason: string | null;
-      benchmarkUnavailableReasons: Record<string, string>;
       parameterDefinitions: RuntimeDefinition[];
-      benchmarkEnvironments?: Record<string, { profile: NonNullable<(typeof benchmarkTargets)[number]['executionProfile']>; models: Array<{ id: string; label: string }> }>;
     };
     type Candidate = {
       name: string;
@@ -85,7 +64,7 @@ export async function GET(req: Request):Promise<Response> {
       targets: CandidateTarget[];
     };
     const byName = new Map<string, Candidate>();
-    for (const row of grouped) {
+    for (const row of grouped ?? []) {
       const framework = String(row.framework || '').trim();
       const name = canonicalExperimentAgentName(framework, String(row.agentName || ''));
       if (!name) continue;
@@ -101,7 +80,7 @@ export async function GET(req: Request):Promise<Response> {
     }
     const attachTarget = (
       target: (typeof faultInjectionTargets)[number] & { parameterDefinitions?: RuntimeDefinition[]; supportsEnvironmentPreparation?: boolean },
-      capability: 'generic' | 'fault-injection' | 'benchmark',
+      capability: 'generic' | 'reported' | 'fault-injection',
     ) => {
       const name = canonicalExperimentAgentName(target.platform, target.agent);
       if (!name || name === 'ras-judge') return;
@@ -115,30 +94,29 @@ export async function GET(req: Request):Promise<Response> {
       const existing = current.targets.find((item) =>
         item.workerId === target.workerId && item.platform === target.platform);
       if (existing) {
+        existing.reportedByClient ||= capability !== 'fault-injection';
         existing.supportsGenericTrace ||= capability === 'generic';
         if (capability === 'generic') existing.parameterDefinitions = target.parameterDefinitions || [];
         if (capability === 'generic') existing.supportsSkillSnapshot = Boolean((target as { supportsSkillSnapshot?: boolean }).supportsSkillSnapshot);
         if (capability === 'generic') existing.supportsTriggerRouting = Boolean((target as { supportsTriggerRouting?: boolean }).supportsTriggerRouting);
+        if (capability === 'generic') existing.supportsMultiTurn = Boolean((target as { supportsMultiTurn?: boolean }).supportsMultiTurn);
         existing.supportsFaultInjection ||= capability === 'fault-injection';
         existing.supportsEnvironmentPreparation ||= target.supportsEnvironmentPreparation === true;
-        if (capability !== 'benchmark') {
-          const models = new Map(existing.models.map((model) => [model.id, model]));
-          for (const model of target.models) models.set(model.id, model);
-          existing.models = Array.from(models.values());
-        }
+        const models = new Map(existing.models.map((model) => [model.id, model]));
+        for (const model of target.models) models.set(model.id, model);
+        existing.models = Array.from(models.values());
       } else {
         current.targets.push({
           ...target,
+          reportedByClient: capability !== 'fault-injection',
+          agentLabel: target.platform === JIUWEN_AGENT_NAME && target.agentLabel === JIUWEN_DEFAULT_AGENT_NAME
+            ? name : target.agentLabel,
           supportsGenericTrace: capability === 'generic',
           supportsSkillSnapshot: capability === 'generic' && Boolean((target as { supportsSkillSnapshot?: boolean }).supportsSkillSnapshot),
           supportsTriggerRouting: capability === 'generic' && Boolean((target as { supportsTriggerRouting?: boolean }).supportsTriggerRouting),
+          supportsMultiTurn: capability === 'generic' && Boolean((target as { supportsMultiTurn?: boolean }).supportsMultiTurn),
           supportsFaultInjection: capability === 'fault-injection',
-          supportsBenchmark: false,
-          benchmarkKeys: [],
-          preparableBenchmarkKeys: [],
           supportsEnvironmentPreparation: target.supportsEnvironmentPreparation === true,
-          benchmarkUnavailableReason: '该执行目标未上报 Benchmark 所需能力',
-          benchmarkUnavailableReasons: {},
           parameterDefinitions: target.parameterDefinitions || [],
         });
       }
@@ -150,53 +128,30 @@ export async function GET(req: Request):Promise<Response> {
     for (const target of faultInjectionTargets) {
       attachTarget(target, 'fault-injection');
     }
-    for (const target of benchmarkTargets) {
-      for (const agent of target.agents) {
-        attachTarget({
-          workerId: target.clientId,
-          host: target.hostname || target.name || target.clientId,
-          hostname: target.hostname,
-          platform: target.platform,
-          agent,
-          agentLabel: agent,
-          models: [
-            { id: '', label: '平台默认' },
-            ...target.models.map((id) => ({ id, label: id })),
-          ],
-          lastSeenAt: target.lastSeenAt.toISOString(),
-          parameterDefinitions: target.parameterDefinitions,
-        }, 'benchmark');
-      }
+    const traceTargets = new Set(genericTraceAvailability.targets);
+    for (const target of genericTraceAvailability.reportedTargets) {
+      if (!traceTargets.has(target)) attachTarget(target, 'reported');
     }
-    for (const candidate of byName.values()) {
-      for (const target of candidate.targets) {
-        const matchingBenchmarks = benchmarkTargets.filter((item) => (
-          item.clientId === target.workerId
-          && item.platform === target.platform
-          && item.agents.includes(target.agent)
-        ));
-        if (!matchingBenchmarks.length) continue;
-        for (const benchmark of matchingBenchmarks) {
-          if (benchmark.canPrepare) {
-            target.supportsEnvironmentPreparation = true;
-            if (!target.preparableBenchmarkKeys.includes(benchmark.adapterKey)) target.preparableBenchmarkKeys.push(benchmark.adapterKey);
-          }
-          if (!benchmark.ready) {
-            target.benchmarkUnavailableReasons[benchmark.adapterKey] = [...new Set(benchmark.unavailableReasons)].join('；') || 'Benchmark 执行目标未就绪';
-          }
-          if (benchmark.ready && !target.benchmarkKeys.includes(benchmark.adapterKey)) {
-            target.benchmarkKeys.push(benchmark.adapterKey);
-          }
-          if (benchmark.ready || benchmark.canPrepare) target.parameterDefinitions = benchmark.parameterDefinitions;
-          if ((benchmark.ready || benchmark.canPrepare) && benchmark.executionProfile) {
-            target.benchmarkEnvironments ||= {};
-            target.benchmarkEnvironments[benchmark.adapterKey] = { profile: benchmark.executionProfile, models: [{ id: '', label: '平台默认' }, ...benchmark.models.map(id => ({ id, label: id }))] };
-          }
+    const enterpriseCandidates = Array.from(byName.values()).filter(candidate => isJiuwenEnterpriseAgent(candidate.name));
+    if (enterpriseCandidates.length && grouped !== null) {
+      const [resolveTraceAgent, ownGroups] = await Promise.all([
+        loadExperimentTraceAgentResolver(username),
+        coreAgentGroups(req, true).catch(error => {
+          console.warn('[Enterprise Agent History]', error);
+          return [];
+        }),
+      ]);
+      const countsByName = new Map(ownGroups.map(row => [row.agentName, row._count.agentName]));
+      for (const candidate of enterpriseCandidates) {
+        try {
+          const scope = resolveTraceAgent(candidate.name);
+          candidate.traces = countsByName.get(scope.agentName) || 0;
+        } catch (error) {
+          if (!(error instanceof ExperimentTraceAgentError)) throw error;
+          candidate.traces = 0;
+          genericTraceAvailability.diagnostics.push({ platform: 'jiuwenswarm', code: error.code,
+            message: `${candidate.targets[0]?.agentLabel || candidate.name}：${error.message}` });
         }
-        target.supportsBenchmark = target.benchmarkKeys.length > 0;
-        target.benchmarkUnavailableReason = target.supportsBenchmark
-          ? null
-          : matchingBenchmarks.flatMap((item) => item.unavailableReasons).join('；') || 'Benchmark 执行目标未就绪';
       }
     }
 
@@ -210,14 +165,15 @@ export async function GET(req: Request):Promise<Response> {
         && !candidate.targets.some((target) => target.platform === 'jiuwenswarm')
       ))
       .sort((a, b) => b.traces - a.traces || b.targets.length - a.targets.length || a.name.localeCompare(b.name))
-      .slice(0, 50)
+      .filter((candidate, index) => index < 50 || candidate.targets.some(target => target.reportedByClient))
       .map((item) => ({
         name: item.name,
-        ...(item.targets.some(target => target.supportsGenericTrace && target.agentLabel !== item.name)
-          ? { label: item.targets.find(target => target.supportsGenericTrace)?.agentLabel } : {}),
+        ...(item.targets.some(target => target.reportedByClient && target.agentLabel !== item.name)
+          ? { label: item.targets.find(target => target.reportedByClient)?.agentLabel }
+          : {}),
         traces: item.traces,
         frameworks: Array.from(item.frameworks).sort(),
-        executable: item.targets.some(target => target.supportsGenericTrace || target.supportsFaultInjection || target.supportsBenchmark || target.preparableBenchmarkKeys.length > 0),
+        executable: item.targets.some(target => target.supportsGenericTrace || target.supportsFaultInjection),
         targets: item.targets.map((target) => ({
           workerId: target.workerId,
           host: target.host,
@@ -226,30 +182,50 @@ export async function GET(req: Request):Promise<Response> {
           agent: target.agent,
           models: target.models,
           lastSeenAt: target.lastSeenAt,
+          reportedByClient: target.reportedByClient,
           supportsGenericTrace: target.supportsGenericTrace,
           supportsSkillSnapshot: target.supportsSkillSnapshot,
           supportsTriggerRouting: target.supportsTriggerRouting,
+          supportsMultiTurn: target.supportsMultiTurn,
           supportsFaultInjection: target.supportsFaultInjection,
-          supportsBenchmark: target.supportsBenchmark,
-          benchmarkKeys: target.benchmarkKeys,
-          preparableBenchmarkKeys: target.preparableBenchmarkKeys,
           supportsEnvironmentPreparation: target.supportsEnvironmentPreparation,
-          benchmarkUnavailableReason: target.benchmarkUnavailableReason,
-          benchmarkUnavailableReasons: target.benchmarkUnavailableReasons,
           parameterDefinitions: target.parameterDefinitions,
-          benchmarkEnvironments: target.benchmarkEnvironments,
         })),
       }));
 
-    return NextResponse.json({ agents, traceGenerationDiagnostics: genericTraceAvailability.diagnostics });
+    const traceGenerationDiagnostics = [...genericTraceAvailability.diagnostics];
+    if (grouped === null) {
+      traceGenerationDiagnostics.unshift({
+        code: 'HISTORICAL_TRACE_UNAVAILABLE',
+        message: '历史 Trace 候选暂时无法加载。你可以继续选择在线客户端的 Agent。',
+      });
+    }
+    return NextResponse.json({ agents, traceGenerationDiagnostics });
   } catch (error) {
     console.error('[Experiment Agents Error]', error);
     return NextResponse.json({ error: 'Failed to load agents' }, { status: 500 });
   }
 }
 
-async function coreAgentGroups(){
- const records=await readCoreExperimentTraces(requireCoreExperimentContext(),new URLSearchParams({ownership:'user'}));const groups=new Map<string,{agentName:string;framework:string;_count:{agentName:number}}>();
- for(const row of records){if(!row.agentName)continue;const key=JSON.stringify([row.agentName,row.framework]);const group=groups.get(key)||{agentName:String(row.agentName),framework:String(row.framework||''),_count:{agentName:0}};group._count.agentName++;groups.set(key,group);}
- return [...groups.values()].sort((a,b)=>b._count.agentName-a._count.agentName||a.agentName.localeCompare(b.agentName)||a.framework.localeCompare(b.framework)).slice(0,200);
+async function coreAgentGroups(req: Request, ownJiuwenOnly = false) {
+  const { actor, options } = requireCoreExperimentContext();
+  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(8_000)]);
+  return withCoreReadRetry(new Request(req, { signal }), async () => {
+    bindCoreReadIdentity(actor);
+    const query = new URLSearchParams({ workspace_id: actor.workspace, ownership: 'user', summary: 'agentGroups' });
+    if (ownJiuwenOnly) {
+      query.set('framework', 'jiuwenswarm');
+      query.set('traceUser', actor.principalUsername || actor.username);
+    }
+    const { data } = await requestCore(`/v1/compat/observe/data?${query}`, {
+      token: actor.token, signal, responseLimit: 1024 * 1024,
+    }, options.fetcher || fetch);
+    const groups = (data.value as { agentGroups?: unknown } | undefined)?.agentGroups;
+    if (!Array.isArray(groups) || groups.length > 200 || !groups.every(group =>
+      group && typeof group.agentName === 'string' && typeof group.framework === 'string' &&
+      Number.isSafeInteger(group.traces) && group.traces > 0)) {
+      throw new Error('Invalid historical Agent summary');
+    }
+    return groups.map(({ agentName, framework, traces }) => ({ agentName, framework, _count: { agentName: traces } }));
+  });
 }

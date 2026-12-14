@@ -12,6 +12,7 @@ changefreq: "monthly"
 ## 平台公共
 
 - [Agent-Insight 架构设计文档](./platform/architecture.md)
+- [Coding 示例的设计与边界](./platform/coding-demo.md)
 - [核心概念](./platform/core-concepts.md)
 - [数据与控制流](./platform/data-control-flow.md)
 - [Agent-Insight — 开发者指南](./platform/developer-index.md)
@@ -35,10 +36,6 @@ changefreq: "monthly"
 - [评估与实验](./evaluation/overview.md)
 - [Skill 评估与实验](./evaluation/skills/overview.md)
 - [静态评估器](./evaluation/skills/static-evaluator.mdx)
-
-## 诊断
-
-- [AgentDebug 轨迹诊断现状与历史循环漏检分析](./diagnosis/agent-debug/diagnosis-loop-analysis.md)
 
 ## 优化
 

@@ -26,7 +26,8 @@
               {
                 "group": "平台公共",
                 "pages": [
-                  "zh/tutorial/platform/01-quick-start"
+                  "zh/tutorial/platform/01-quick-start",
+                  "zh/tutorial/platform/02-coding-demo"
                 ]
               },
               {
@@ -40,6 +41,28 @@
                 "pages": [
                   "zh/tutorial/reliability/agent-fault-injection/01-getting-started",
                   "zh/tutorial/reliability/agent-ras/01-getting-started"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "实战教程",
+            "groups": [
+              {
+                "group": "阅读入口",
+                "pages": [
+                  "zh/hands-on/README"
+                ]
+              },
+              {
+                "group": "跟做旅程",
+                "pages": [
+                  "zh/hands-on/00-environment-setup",
+                  "zh/hands-on/01-trace-observability",
+                  "zh/hands-on/02-intelligent-diagnosis",
+                  "zh/hands-on/03-diagnosis-driven-fix",
+                  "zh/hands-on/04-evaluation-driven-gap",
+                  "zh/hands-on/05-evaluation-driven-optimization"
                 ]
               }
             ]
@@ -59,6 +82,7 @@
                   "zh/how-to/platform/deploy-docker",
                   "zh/how-to/platform/upgrade-and-rollback",
                   "zh/how-to/platform/backup-and-restore",
+                  "zh/how-to/platform/coding-demo",
                   "zh/how-to/platform/conventions-and-extension",
                   "zh/how-to/platform/deploy-shared-account",
                   "zh/how-to/platform/docker-testing",
@@ -93,10 +117,8 @@
                 "pages": [
                   "zh/how-to/evaluation/benchmarks/deploy-services",
                   "zh/how-to/evaluation/benchmarks/deploy-swe-bench",
-                  "zh/how-to/evaluation/benchmarks/deploy-zsoft",
                   "zh/how-to/evaluation/benchmarks/develop-benchmark",
                   "zh/how-to/evaluation/benchmarks/onboard-custom-benchmark",
-                  "zh/how-to/evaluation/benchmarks/release-zsoft-assets",
                   "zh/how-to/evaluation/datasets",
                   "zh/how-to/evaluation/develop-evaluator",
                   "zh/how-to/evaluation/evaluators",
@@ -148,6 +170,7 @@
               {
                 "group": "平台公共",
                 "pages": [
+                  "zh/reference/platform/coding-demo-api",
                   "zh/reference/platform/http-api",
                   "zh/reference/platform/model-connection-test",
                   "zh/reference/platform/configuration",
@@ -202,6 +225,7 @@
                 "group": "平台公共",
                 "pages": [
                   "zh/explanation/platform/architecture",
+                  "zh/explanation/platform/coding-demo",
                   "zh/explanation/platform/core-concepts",
                   "zh/explanation/platform/data-control-flow",
                   "zh/explanation/platform/developer-index",
@@ -229,12 +253,6 @@
                   "zh/explanation/evaluation/overview",
                   "zh/explanation/evaluation/skills/overview",
                   "zh/explanation/evaluation/skills/static-evaluator"
-                ]
-              },
-              {
-                "group": "诊断",
-                "pages": [
-                  "zh/explanation/diagnosis/agent-debug/diagnosis-loop-analysis"
                 ]
               },
               {

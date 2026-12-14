@@ -68,11 +68,15 @@ model SkillVersion {
 }
 
 model User {
-  id              String   @id @default(cuid())
-  username        String   @unique
-  externalAccount String?  @unique
-  apiKey          String   @unique
-  createdAt       DateTime @default(now())
+  id                     String    @id @default(cuid())
+  username               String    @unique
+  externalAccount        String?   @unique
+  apiKey                 String    @unique
+  passwordHash           String?
+  passwordUpdatedAt      DateTime?
+  mustChangePassword     Boolean   @default(false)
+  disabledAt             DateTime?
+  createdAt              DateTime  @default(now())
 }
 
 model Execution {
@@ -1344,6 +1348,10 @@ model ExperimentCase {
   traceGenerationCommandId String?
   /// 客户端执行失败、Trace 为空或等待超时；成功绑定 Trace 后清空。
   traceGenerationError     String?
+  /// Harbor 可靠性评测的运行条件：'normal' 或扰动小类名（如 'tool-timeout'）；null = 非可靠性用例
+  reliabilityCondition     String?
+  /// 同一数据集用例、同一条件下的第几次重复（从 1 开始）；非可靠性用例为 null
+  reliabilityRepeat        Int?
   createdAt                DateTime         @default(now())
 
   results       ExperimentEvalResult[]
@@ -1356,6 +1364,7 @@ model ExperimentCase {
   @@index([faultInjectionType])
   @@index([traceGenerationCommandId])
   @@index([groupId])
+  @@index([experimentId, reliabilityCondition])
 }
 
 model BenchmarkDataset {
@@ -1443,6 +1452,8 @@ model BenchmarkCaseRun {
   completionDigest       String?
   failureCode            String?
   failureMessage         String?
+  /// Harbor 可靠性评测：客户端回传的证据与指标输入（receive 的 reliabilityEvidence）；非可靠性 Run 为 null
+  reliabilityEvidenceJson String?
   retryOfRunId           String?
   lastProgressAt         DateTime?
   startedAt              DateTime?
@@ -2295,4 +2306,94 @@ model TraceDatasetOperationReceipt {
 
   @@unique([ownerKey, kind, operationKey])
   @@index([expiresAt])
+}
+
+model EvaluationAssetHead {
+  id               String   @id @default(cuid())
+  user             String
+  kind             String
+  businessId       String
+  publishedVersion Int      @default(0)
+  revision         Int      @default(0)
+  archived         Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  versions EvaluationAssetVersion[]
+  draft    EvaluationAssetDraft?
+
+  @@unique([user, kind, businessId])
+  @@index([user, kind, archived])
+}
+
+model EvaluationAssetVersion {
+  id          String   @id @default(cuid())
+  assetId     String
+  asset       EvaluationAssetHead @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  version     Int
+  contentJson String
+  contentHash String
+  note        String   @default("")
+  source      String   @default("manual")
+  createdAt   DateTime @default(now())
+
+  @@unique([assetId, version])
+}
+
+model EvaluationAssetDraft {
+  assetId     String   @id
+  asset       EvaluationAssetHead @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  baseVersion Int
+  revision    Int      @default(1)
+  contentJson String
+  updatedAt   DateTime @updatedAt
+}
+
+/// 端到端 Coding 示例的一次完整向导会话。设计见 design/platform/coding-demo/。
+/// 步骤状态只服务向导展示，落在 stateJson；验收证据在 DemoRun。
+model DemoSession {
+  id           String   @id @default(cuid())
+  user         String
+  scenario     String   @default("coding")
+  clientId     String?
+  status       String   @default("active") // active|completed|reset
+  currentStep  String   @default("access")
+  stateJson    String   @default("{}")
+  baselineJson String?
+  skillName    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  runs DemoRun[]
+
+  @@index([user, status, updatedAt])
+  @@index([user, clientId, status])
+}
+
+/// 一次示例运行。baseline/verify 没有 Trace；round1/round2 各对应一条 root Trace。
+/// taskId 在 OpenCode 场景即会话 ID；executionId 在 Trace 入库后解析，允许短暂为空。
+model DemoRun {
+  id             String   @id @default(cuid())
+  sessionId      String
+  session        DemoSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user           String
+  clientId       String?
+  step           String // baseline|round1|round2|verify
+  version        String // none|v1|v2
+  skillName      String?
+  skillVersion   Int?
+  taskId         String?
+  executionId    String?
+  commandId      String?
+  status         String   @default("pending") // pending|running|succeeded|failed|expired
+  acceptanceJson String?
+  errorCode      String?
+  errorMessage   String?
+  startedAt      DateTime @default(now())
+  completedAt    DateTime?
+
+  @@index([sessionId, step, startedAt])
+  @@index([user, taskId])
+  @@index([commandId])
+  @@index([executionId])
 }

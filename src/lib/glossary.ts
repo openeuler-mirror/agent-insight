@@ -45,7 +45,7 @@ const GLOSSARY = {
   'system-agent': {
     name: '系统 Agent',
     tag: 'metric',
-    body: '平台内置的 Agent，用于支撑平台自身功能（如智能诊断）。',
+    body: '平台内置的 Agent，用于支撑平台自身功能（如故障诊断）。',
   },
   'agent-ownership': {
     name: 'Agent 归属',
@@ -96,7 +96,7 @@ const GLOSSARY = {
     body: '跳转到该 Agent 最近若干次执行的全链路 Trace 视图。',
   },
   'smart-diagnosis': {
-    name: '智能诊断',
+    name: '故障诊断',
     tag: 'fault',
     body: '对该 Agent 最近一次失败/异常调用进行 AI 归因分析。',
   },
@@ -163,10 +163,10 @@ const GLOSSARY = {
     tag: 'trace',
     body: '当前节点在 Trace 树中的层级深度，0 为根节点。',
   },
-  'fault-diagnosis': {
+  'agent-debug': {
     name: '故障诊断',
     tag: 'fault',
-    body: '对当前 Trace 触发 AI 归因分析，跳转到智能诊断页面。',
+    body: '对当前 Trace 触发 AI 归因分析，跳转到故障诊断页面。',
   },
   'ras-severity': {
     name: 'RAS 严重等级',
@@ -179,7 +179,7 @@ const GLOSSARY = {
     body: '该 Trace 已进入普通链路观测，但当前没有关联到 RAS 异常事件；不等同于业务结果已经通过评测。',
   },
 
-  // ===== §4 智能诊断 =====
+  // ===== §4 故障诊断 =====
   'execution-session': {
     name: 'Execution Session',
     tag: 'trace',

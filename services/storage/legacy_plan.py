@@ -41,6 +41,16 @@ def load_catalog():
     return catalog
 
 
+ACCOUNT_PASSWORD_COLUMNS = frozenset({'passwordHash', 'passwordUpdatedAt', 'mustChangePassword', 'disabledAt'})
+EVALUATION_ASSET_TABLES = frozenset({'EvaluationAssetHead', 'EvaluationAssetVersion', 'EvaluationAssetDraft'})
+
+
+def historical_user_defaults(table, columns):
+    if table == 'User' and ACCOUNT_PASSWORD_COLUMNS.isdisjoint(columns):
+        return ACCOUNT_PASSWORD_COLUMNS
+    return frozenset()
+
+
 def _valid_value(column, value):
     if value is None: return not column['required']
     kind = column['prisma_type']
@@ -155,7 +165,9 @@ def plan_database(path, *, source_id, bindings=None, max_rows=100000,
             actual_tables = actual_tables[:max_tables]
         present = set(actual_tables)
         for model in catalog['models']:
-            if model['table'] not in present: issue('missing_table', model['table'])
+            if model['table'] not in present:
+                if model['table'] not in EVALUATION_ASSET_TABLES or present & EVALUATION_ASSET_TABLES:
+                    issue('missing_table', model['table'])
             for relation in model['relations'] + model['logical_relations']:
                 report['dependencies'].append({'from_model': model['model'], 'field': relation['field'],
                     'to_model': relation['target_model'], 'kind': 'declared' if relation in model['relations'] else 'logical'})
@@ -199,7 +211,7 @@ def plan_database(path, *, source_id, bindings=None, max_rows=100000,
                             issue('column_type_drift', name, known['field'])
                         if bool(column[3]) != known['required']:
                             issue('column_nullability_drift', name, known['field'])
-                for missing in sorted(set(expected) - set(names)):
+                for missing in sorted(set(expected) - set(names) - historical_user_defaults(name, names)):
                     issue('missing_column', name, expected[missing]['field'])
                 key = [c[1] for c in sorted(columns, key=lambda c: c[5]) if c[5]]
                 if key != model['primary_key']: issue('primary_key_drift', name)

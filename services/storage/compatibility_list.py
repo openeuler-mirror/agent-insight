@@ -4,8 +4,9 @@ import json
 import math
 
 from .iam import Forbidden
-from .control import StorageError, Conflict
+from .control import StorageError, Conflict, SQLiteControlStore
 from .read_transitions import TraceReadChanged
+from .sqlite_network import NetworkSQLiteStore
 
 
 class CompatibilityListLimit(StorageError):
@@ -55,7 +56,7 @@ def record_from_summary(row, aliases, properties, tags, owner, execution=None):
         'tokens':tokens,'input_tokens':it,'output_tokens':ot,'latency':latency,'cost':_number(row.get('cost_decimal')),
         'span_count':_integer(row.get('span_count')),'llm_call_count':_integer(row.get('llm_call_count')),
         'tool_call_count':_integer(row.get('tool_call_count')),'tool_call_error_count':metadata.get('tool_error_count'),
-        'query':properties.get('query') if 'query' in properties.get('override_fields',[]) else metadata.get('query'),'label':properties.get('label') if 'label' in properties.get('override_fields',[]) else metadata.get('label'),
+        'query':properties.get('query') if 'query' in properties.get('override_fields',[]) else metadata.get('query',metadata.get('query_preview')),'label':properties.get('label') if 'label' in properties.get('override_fields',[]) else metadata.get('label'),
         'final_result':properties.get('final_result') if 'final_result' in properties.get('override_fields',[]) else metadata.get('final_result'),'user_feedback':properties.get('user_feedback'),
         'model':metadata.get('model'),'observedIp':metadata.get('observed_ip'),'source_kind':metadata.get('source_kind','otlp'),
         'agentOwnership':metadata.get('ownership','user'),'invoked_skills':metadata.get('invoked_skills',[]),
@@ -81,7 +82,8 @@ def record_from_summary(row, aliases, properties, tags, owner, execution=None):
 
 
 class LegacyTraceList:
-    def __init__(self,queries,metadata=None,*,analytics=None):
+    def __init__(self,queries,metadata=None,*,analytics=None,ingest=None):
+        self.ingest = ingest
         self.queries=queries;self.control=queries.control;self.iam=queries.iam;self.metadata=metadata;self.analytics=analytics
 
     def _records(self,token,workspace,trace_ids=None):
@@ -234,7 +236,13 @@ class LegacyTraceList:
         return {'records':output,'page':page,'pageSize':size,'hasMore':len(selected)>size,'canViewAllTraces':grant.role in ('owner','admin')}
 
     def read(self,token,workspace,params):
-        from .trace_list_query import optimized_read
+        if isinstance(self.control, (SQLiteControlStore, NetworkSQLiteStore)) and params.get('listPart') in ('records','stats'):
+            with self.control.reuse_read_connections():
+                return self._read(token,workspace,params)
+        return self._read(token,workspace,params)
+
+    def _read(self,token,workspace,params):
+        from .trace_list_query import agent_group_summary, optimized_read
         optimized=optimized_read(self,token,workspace,params)
         if optimized is not None:return optimized
         paged=self._native_record_page(token,workspace,params)
@@ -338,6 +346,9 @@ class LegacyTraceList:
             return (value is not None,value if value is not None else 0,row['task_id'])
         selected.sort(key=order,reverse=direction=='desc')
         if params.get('summary')=='agents':return finish({'agents':sorted({r['agentName'] for r in selected if r.get('agentName')})})
+        if params.get('summary')=='agentGroups':
+            groups = collections.Counter((r['agentName'],r.get('framework') or '') for r in selected if r.get('agentName'))
+            return finish(agent_group_summary(groups))
         if params.get('summary')=='traceIds':return finish({'traceIds':list(dict.fromkeys(r['task_id'] for r in selected))})
         latencies=[r['latency'] for r in selected if r['latency'] is not None]
         calls=sum(int(r.get('tool_call_count') or 0) for r in selected);errors=sum(int(r.get('tool_call_error_count') or 0) for r in selected)

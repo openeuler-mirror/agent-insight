@@ -33,7 +33,7 @@ if [ "$proxy_script_dir" = "$0" ]; then proxy_script_dir=.; fi
 proxy_script_dir=$(CDPATH= cd "$proxy_script_dir" && pwd -P)
 proxy_home=${AGENT_INSIGHT_HOME:-$proxy_script_dir}
 proxy_runtime="$proxy_home/inference-runtime"
-if [ ! -f "$proxy_runtime/inference_proxy.mjs" ]; then
+if [ ! -f "$proxy_home/inference_runtime.mjs" ] && [ ! -f "$proxy_runtime/inference_proxy.mjs" ]; then
     printf '%s\n' '未找到模型转发组件，请先重新执行平台提供的采集安装命令。尚未修改模型配置。' >&2
     exit 1
 fi
@@ -57,4 +57,11 @@ fi
 if [ "$#" -eq 0 ]; then set -- opencode; fi
 proxy_agents=$1
 shift
+if [ -f "$proxy_home/inference_runtime.mjs" ]; then
+    exec "$proxy_node" "$proxy_home/inference_runtime.mjs" run "$proxy_home" configure "$proxy_agents" "$@"
+fi
+if [ -e "$proxy_home/inference-runtime.json" ] || [ -L "$proxy_home/inference-runtime.json" ]; then
+    printf '%s\n' '运行时清单存在但定位组件缺失，请重新安装模型转发组件。' >&2
+    exit 1
+fi
 exec "$proxy_node" "$proxy_runtime/inference_proxy.mjs" configure "$proxy_home" "$proxy_agents" "$@"

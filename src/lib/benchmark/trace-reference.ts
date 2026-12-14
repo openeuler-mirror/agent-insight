@@ -16,6 +16,47 @@
 
 import { createHash } from 'node:crypto'
 import { prisma } from '@/lib/storage/prisma'
+import { jiuwenTraceIdForRequest, readJiuwenSessionIndex, singleJiuwenTraceId } from '@/lib/ingest/otel/jiuwen/spool'
+
+/** Session and spans arrive on separate channels. Resolve only after the user's root has landed. */
+export async function reconcileJiuwenRunTraces(user: string, runs: { id: string; runFactsJson: string | null }[]) {
+  const pending = runs.flatMap(run => {
+    if (!run.runFactsJson?.includes('"jiuwenSessionId"')) return []
+    let facts
+    try {
+      facts = JSON.parse(run.runFactsJson)
+    } catch {
+      return []
+    }
+    const personal = facts?.agent === 'jiuwenswarm'
+    const enterprise = facts?.agent === 'jiuwenswarm-enterprise' && typeof facts.jiuwenRequestId === 'string'
+    return (personal || enterprise) && !facts.traceId && typeof facts.jiuwenSessionId === 'string'
+      ? [{ run, facts, enterprise }] : []
+  })
+  if (!pending.length) return
+  const index = readJiuwenSessionIndex()
+  const candidates = pending.flatMap(({ run, facts, enterprise }) => {
+    const traceId = enterprise
+      ? jiuwenTraceIdForRequest(index, facts.jiuwenSessionId, facts.jiuwenRequestId)
+      : singleJiuwenTraceId(index, facts.jiuwenSessionId)
+    return traceId ? [{ run, facts, traceId }] : []
+  })
+  if (!candidates.length) return
+  const roots = await prisma.execution.findMany({
+    where: { user, framework: 'jiuwenswarm', isSubagent: false, taskId: { in: candidates.map(item => item.traceId) } },
+    select: { taskId: true },
+  })
+  const counts = new Map<string, number>()
+  for (const { taskId } of roots) if (taskId) counts.set(taskId, (counts.get(taskId) || 0) + 1)
+  for (const { run, facts, traceId } of candidates) {
+    if (counts.get(traceId) !== 1) continue
+    const runFactsJson = JSON.stringify({ ...facts, traceId })
+    const updated = await prisma.benchmarkCaseRun.updateMany({
+      where: { id: run.id, runFactsJson: run.runFactsJson }, data: { runFactsJson },
+    })
+    if (updated.count) run.runFactsJson = runFactsJson
+  }
+}
 
 export async function findBenchmarkExecution(user: string, traceId: string) {
   try {

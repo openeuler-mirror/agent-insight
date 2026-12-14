@@ -15,20 +15,31 @@
  */
 
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test as nodeTest } from 'node:test'
 import { createRequire } from 'node:module'
 import { createIsolatedDatabase } from './helpers/isolated-database'
+import { prisma as historical } from './helpers/historical-prisma'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
+import { withCoreDatasets } from '@/lib/storage-core/datasets'
+import { createAgentDatasetRecord } from '@/server/agent_datasets_storage'
+import { POST as prepareFromRoute } from '@/app/api/experiments/environment-preparations/route'
+import { GET as readFromRoute } from '@/app/api/experiments/environment-preparations/[taskId]/route'
 
 const require = createRequire(import.meta.url)
 const database = createIsolatedDatabase()
-const { prismaRaw: store } = require('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
+const { prismaRaw: control } = require('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
 const { createInstallToken, registerClient } = require('../src/lib/reliability/client-registry') as typeof import('@/lib/reliability/client-registry')
 const { createEnvironmentPreparation, getEnvironmentPreparation } = require('../src/lib/engine/experiment/environment-preparation') as typeof import('@/lib/engine/experiment/environment-preparation')
-const { applyCommandStatus, assertPayloadSafe } = require('../src/lib/reliability/command-bus') as typeof import('@/lib/reliability/command-bus')
+const { applyCommandStatus, assertPayloadSafe, getCommand, sweepUnackedCommands } = require('../src/lib/reliability/command-bus') as typeof import('@/lib/reliability/command-bus')
 const { ACTION, PROTOCOL, contextDigest } = require('../packages/benchmark-protocol/environment.cjs')
 
-test.after(async () => { await store.$disconnect(); database.dispose() })
 const user = 'environment-api-test'
+const fixtures = new Set(['agentEvalDataset', 'experiment', 'experimentCase', 'experimentCancellation', 'benchmarkDataset', 'benchmarkDatasetCase', 'benchmarkExperimentBinding'])
+const store = new Proxy(control, { get: (target, key) => typeof key === 'string' && fixtures.has(key) ? Reflect.get(historical, key) : Reflect.get(target, key) })
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>
+nodeTest.before(async () => { core = await startIsolatedControlCore([user], { worker: true }) })
+nodeTest.after(async () => { try { await core?.dispose() } finally { await historical.$disconnect(); database.dispose() } })
+const test = (name: string, run: () => Promise<void>) => nodeTest(name, () => core.run(user, run))
 const dispatch = async () => ({ delivered: false, connected: false })
 let sequence = 0
 
@@ -69,6 +80,28 @@ test('retries share one task, active same-context tasks are reused, changed cont
   assert.equal(repeated.taskId, first.taskId)
   assert.equal(secondTab.taskId, first.taskId)
   await assert.rejects(() => createEnvironmentPreparation(user, { ...input, model: 'other/model' }, store, dispatch), /配置已变化/)
+})
+
+test('Benchmark download progress is shown only while the execution components are being installed', async () => {
+  const input = await fixture('benchmark')
+  await store.reliabilityClient.update({ where: { clientId: input.clientId }, data: {
+    capabilitiesJson: JSON.stringify({ actions: [ACTION], platforms: [{ id: 'harbor', agents: ['codex'] }] }),
+  } })
+  await store.benchmarkDataset.create({ data: {
+    user, agentEvalDatasetId: input.datasetId, adapterKey: 'harbor', name: 'Import fixture', status: 'ready', contentHash: 'fixture',
+  } })
+  const task = await createEnvironmentPreparation(user, { ...input, platform: 'harbor', agent: 'codex' }, store, dispatch)
+  assert.equal(task.state, 'checking')
+  assert.doesNotMatch(task.message, /下载安装|下载并安装/)
+  await applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: 'RUNNING', result: {
+    state: 'preparing', durationHint: 'first_install_minutes',
+  } })
+  const preparing = await getEnvironmentPreparation(user, task.taskId, store)
+  assert.equal(preparing.state, 'preparing')
+  assert.match(preparing.message, /下载并安装 Benchmark 执行组件/)
+  assert.doesNotMatch(preparing.message, /harbor/i)
+  await applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: 'SUCCEEDED', result: { state: 'ready' } })
+  assert.equal((await getEnvironmentPreparation(user, task.taskId, store)).message, '')
 })
 
 test('completed manual-action result is not ready and a new click rechecks after user configuration', async () => {
@@ -116,15 +149,83 @@ test('legacy multiline dataset Cases without ids remain selectable for environme
   assert.equal(task.state, 'checking')
 })
 
-test('preparation ACK keeps its short deadline and a retry does not reuse an unacknowledged task', async () => {
+test('preparation ACK expires after its delivery window and a retry does not reuse an unacknowledged task', async () => {
   const input = await fixture()
   const first = await createEnvironmentPreparation(user, input, store, dispatch)
   await store.reliabilityCommand.update({ where: { commandId: first.taskId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 60000) } })
   const failed = await getEnvironmentPreparation(user, first.taskId, store)
   assert.equal(failed.state, 'failed')
   assert.match(failed.message, /未确认收到/)
+  assert.equal(failed.issues[0].code, 'ACK_TIMEOUT')
+  assert.equal((await getCommand(first.taskId))?.status, 'DELIVERY_FAILED')
   const retry = await createEnvironmentPreparation(user, { ...input, requestId: 'ack-retry-0000' }, store, dispatch)
   assert.notEqual(retry.taskId, first.taskId)
+})
+
+test('delayed preparation ACK survives status reads, list sweeps and another tab before completing', async () => {
+  const input = await fixture()
+  const first = await createEnvironmentPreparation(user, input, store, dispatch)
+  await store.reliabilityCommand.update({ where: { commandId: first.taskId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 10_000) } })
+  assert.equal((await getEnvironmentPreparation(user, first.taskId, store)).state, 'checking')
+  assert.equal((await getCommand(first.taskId))?.status, 'SENT')
+  await sweepUnackedCommands(user)
+  const otherTab = await createEnvironmentPreparation(user, { ...input, requestId: 'delayed-ack-tab' }, store, dispatch)
+  assert.equal(otherTab.taskId, first.taskId)
+  await applyCommandStatus({ clientId: input.clientId, commandId: first.taskId, status: 'RECEIVED' })
+  await applyCommandStatus({ clientId: input.clientId, commandId: first.taskId, status: 'SUCCEEDED', result: { state: 'ready', issues: [] } })
+  assert.equal((await getEnvironmentPreparation(user, first.taskId, store)).state, 'ready')
+})
+
+test('a stale SENT snapshot cannot report timeout after a concurrent ACK or completion', async () => {
+  for (const status of ['RECEIVED', 'RUNNING', 'SUCCEEDED'] as const) {
+    const input = await fixture()
+    const task = await createEnvironmentPreparation(user, input, store, dispatch)
+    await store.reliabilityCommand.update({ where: { commandId: task.taskId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 40_000) } })
+    const delegate = store.reliabilityCommand
+    const original = delegate.findFirst
+    let release!: () => void
+    let read!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    const snapshotRead = new Promise<void>(resolve => { read = resolve })
+    let held = false
+    delegate.findFirst = (async (args: any) => {
+      const snapshot = await original(args)
+      if (!held) { held = true; read(); await released }
+      return snapshot
+    }) as typeof original
+    try {
+      const pending = getEnvironmentPreparation(user, task.taskId, store)
+      await snapshotRead
+      await applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status,
+        ...(status === 'SUCCEEDED' ? { result: { state: 'ready', issues: [] } } : {}) })
+      release()
+      assert.equal((await pending).state, status === 'SUCCEEDED' ? 'ready' : 'checking')
+      assert.equal((await getCommand(task.taskId))?.status, status)
+    } finally { release(); delegate.findFirst = original }
+  }
+})
+
+test('a timeout write racing with completion rereads readiness, including a Core revision conflict', async () => {
+  for (const conflict of [false, true]) {
+    const input = await fixture()
+    const task = await createEnvironmentPreparation(user, input, store, dispatch)
+    await store.reliabilityCommand.update({ where: { commandId: task.taskId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 40_000) } })
+    const delegate = store.reliabilityCommand
+    const original = delegate.updateMany
+    let held = false
+    delegate.updateMany = (async (args: any) => {
+      if (!held && args.data.status === 'DELIVERY_FAILED') {
+        held = true
+        await applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: 'SUCCEEDED', result: { state: 'ready', issues: [] } })
+        if (conflict) throw Object.assign(new Error('Control revision changed'), { status: 409 })
+      }
+      return original(args)
+    }) as typeof original
+    try {
+      assert.equal((await getEnvironmentPreparation(user, task.taskId, store)).state, 'ready')
+      assert.equal((await getCommand(task.taskId))?.status, 'SUCCEEDED')
+    } finally { delegate.updateMany = original }
+  }
 })
 
 test('ready results become invalid when dataset contents or host health change', async () => {
@@ -155,7 +256,7 @@ test('late progress and ACK cannot overwrite a concurrent ready result or move t
     }
     try {
       const late = applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: lateStatus, result: { state: 'checking' } })
-      await snapshotRead
+      await Promise.race([snapshotRead, late.then(() => { throw new Error('Command did not reach the snapshot barrier') })])
       await applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: finalStatus, result: { state: finalStatus === 'SUCCEEDED' ? 'ready' : 'preparing', issues: [] } })
       release()
       if (lateStatus === 'RECEIVED') {
@@ -166,6 +267,26 @@ test('late progress and ACK cannot overwrite a concurrent ready result or move t
       assert.equal(JSON.parse(row.resultJson!).state, finalStatus === 'SUCCEEDED' ? 'ready' : 'preparing')
     } finally { release(); delegate.findUnique = original }
   }
+})
+
+test('environment preparation routes load the authenticated Core dataset and return its command', async () => {
+  const input = await fixture()
+  const timestamp = new Date().toISOString()
+  await withCoreDatasets(core.request(user), () => createAgentDatasetRecord({
+    id: input.datasetId, user, name: 'Core environment dataset', description: '', targetAgent: '',
+    targetSkill: '', tags: [], fields: [], datasetKind: 'ideal_output', createdAt: timestamp, updatedAt: timestamp,
+    cases: [{ id: 'case-1', input: 'task', expectedOutput: '', evaluationFocus: '', tags: [], trajectory: '' }],
+  }))
+  const headers = new Headers(core.request(user).headers)
+  headers.set('content-type', 'application/json')
+  const base = 'http://localhost/api/experiments/environment-preparations'
+  const response = await prepareFromRoute(new Request(base, { method: 'POST', headers, body: JSON.stringify(input) }))
+  assert.equal(response.status, 202, await response.clone().text())
+  const task = await response.json()
+  assert.equal(task.state, 'checking')
+  const status = await readFromRoute(new Request(`${base}/${task.taskId}`, { headers }), { params: Promise.resolve({ taskId: task.taskId }) })
+  assert.equal(status.status, 200, await status.clone().text())
+  assert.equal((await status.json()).taskId, task.taskId)
 })
 
 const { createReuseEnvironmentPreparation } = require('../src/lib/engine/experiment/environment-preparation') as typeof import('@/lib/engine/experiment/environment-preparation')

@@ -1,5 +1,7 @@
 # Benchmark 统一接入设计
 
+> 历史设计。本文保留 Harbor 迁移前的 Manifest、Adapter 和独立 Evaluator 方案。当前实现请参阅[架构与数据流](../../../docs/zh/explanation/evaluation/benchmarks/navigation.md)和[运行环境](../../../docs/zh/how-to/evaluation/benchmarks/deploy-services.md)。
+
 本目录集中维护 Benchmark 从数据集接入、Agent 执行、官方评测到结果展示的设计。最后核对日期为 2026-09-15。
 
 ## 1. 当前实现范围
@@ -71,7 +73,6 @@ scripts/evaluator-doctor.sh         Evaluator Doctor 与 Gold Smoke
 - 浏览器继续使用 `/api/experiments` 和既有实验详情路由；`/api/benchmark/v1/*` 只承载机器间协议和 Benchmark 专用只读结果。
 - Agent 只接收 Public Case 和完整任务说明；Gold Patch、测试补丁和测试名单只保留在平台与 Evaluator 边界内。
 - 执行客户端复用安装时保存的 `insightBaseUrl` 上传 Artifact 和回调，不新增第二套部署地址。
-- Evaluator 配置从 `data/config/benchmark-evaluator.env` 原子热加载；服务间不设应用层鉴权，双向访问边界由白名单、安全组或防火墙承担。
 - 同一实验当前按 Case 串行；Case 重跑创建新 Run，Official Harness 单项重评复用最新有效 Patch。
 - 聚合只读取重试图叶子，并以冻结的 `expectedCaseCount` 作为分母，避免失败或历史尝试被静默忽略。
 
@@ -96,6 +97,6 @@ benchmarks/<key>/
 
 Adapter 实现五个业务 hook：Case 拆分、Agent Task 构造、提交物校验、EvaluationJob 构造和结果归一化；执行端环境模块独立实现检查和准备两个方法；Evaluator 实现统一文件协议，独立依赖放入实例 Dockerfile。`adapterKey` 与 `evaluatorKey` 不要求相等。只有现有通用能力无法表达需求时，才扩展执行器能力；不要在平台调度器、Runner 或 Controller 中增加具体 Benchmark 分支。这是统一开发规范，不是零代码、纯配置接入。
 
-环境准备的 Manifest 声明、上下文、返回值、进度与测试要求，以[接入开发规范第 5.5 节](../../../docs/zh/how-to/evaluation/benchmarks/develop-benchmark.md#55-执行环境准备协议)为准；流程设计见[实验执行环境准备](../experiment-environment-preparation/phase2-requirements-design.md)。
+环境准备的 Manifest 声明、上下文、返回值、进度与测试要求，属于历史协议；流程设计见[实验执行环境准备](../experiment-environment-preparation/phase2-requirements-design.md)。
 
 详细扩展约束见[开发者指南](../../../docs/zh/how-to/platform/conventions-and-extension.md)。

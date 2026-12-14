@@ -22,7 +22,7 @@ const caseIds = cases.map(c => c.id);
 const caseRunId = (runId, caseId) => `ag-${createHash('sha256').update(runId).digest('hex').slice(0, 16)}-${caseId}`;
 const activeKeyFiles = new Set();
 const activeProcessScopes = new Set();
-const inheritedNames = ['PATH','LANG','LC_ALL','TMPDIR','SYSTEMROOT','E2E_ISOLATED_CONTAINER','E2E_ATOMGIT_JOB','npm_config_cache','npm_config_offline','npm_config_registry','AGENT_INSIGHT_RAS_PYTHON','E2E_PYTHON','E2E_BROWSER_CHANNEL','E2E_NPM_REGISTRY','PLAYWRIGHT_BROWSERS_PATH','E2E_NPM_OFFLINE','E2E_PREPARED_PLUGIN_DIR','E2E_SKIP_TRACE_DATASET_CONCURRENCY_UT','PIP_NO_INDEX','PIP_FIND_LINKS'];
+const inheritedNames = ['PATH','LANG','LC_ALL','TMPDIR','SYSTEMROOT','E2E_ISOLATED_CONTAINER','E2E_ATOMGIT_JOB','npm_config_cache','npm_config_offline','npm_config_registry','AGENT_INSIGHT_RAS_PYTHON','E2E_PYTHON','E2E_STORAGE_PYTHON','E2E_CLICKHOUSE_BINARY','E2E_CLICKHOUSE_PACKAGE_DIR','E2E_BROWSER_CHANNEL','E2E_NPM_REGISTRY','PLAYWRIGHT_BROWSERS_PATH','E2E_NPM_OFFLINE','E2E_PREPARED_PLUGIN_DIR','E2E_SKIP_TRACE_DATASET_CONCURRENCY_UT','PIP_NO_INDEX','PIP_FIND_LINKS'];
 const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o755 });fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n', { mode: 0o644 }); };
@@ -236,6 +236,20 @@ function matchingResult(options, context, id, cleanups) {
   return result;
 }
 function collectPhase(options) {
+  if(!fs.existsSync(path.join(options.root,'inputs/build/context.json'))) {
+    let reason='Build context artifact is missing; inspect build preparation and e2e-result-build upload/download logs';
+    try {
+      const failed=read(path.join(options.root,'inputs/build/result.json'));
+      assert.equal(failed.version,1);assert.equal(failed.phase,'build');assert.equal(failed.runId,options.runId);assert.equal(failed.testedSha,options.testedSha);
+      assert.ok(['FAIL','BLOCKED'].includes(failed.status));assert.equal(failed.payload.status,failed.status);
+      assert.equal(typeof failed.payload.reason,'string');reason+='; build: '+failed.payload.reason;
+    } catch {}
+    const report=emptyReport(options);
+    report.status='BLOCKED';report.error=reason;report.productionBuild={status:'BLOCKED',reason};
+    report.npmTest={status:'NOT_RUN',fullSuiteComplete:false,reason};
+    for(const row of report.scenarios)row.reason=reason;
+    return {result:envelope(options,undefined,report,'BLOCKED'),report};
+  }
   const context = validateContext(read(path.join(options.root, 'inputs/build/context.json')), options);
   const report = emptyReport(options, context), problems = [];report.processCleanups = {};
   let outcomes;
@@ -271,6 +285,23 @@ function collectPhase(options) {
     catch (error) { report.status = 'FAIL';report.aggregationErrors = [message(error)]; }
   }
   return { context, result: envelope(options, context, report, report.status), report };
+}
+export function recordPreparationFailure(options,error) {
+  const reason='Isolated job preparation failed: '+message(error),report=emptyReport(options);
+  report.status='BLOCKED';report.error=reason;
+  if(options.phase==='build')report.productionBuild={status:'BLOCKED',reason};
+  const log=path.join(options.root,'dependency-install.log');
+  let logTail;
+  if(fs.existsSync(log)) {
+    const fd=fs.openSync(log,'r');
+    try { const size=fs.fstatSync(fd).size,buffer=Buffer.alloc(Math.min(size,65536));fs.readSync(fd,buffer,0,buffer.length,size-buffer.length);logTail=buffer.toString('utf8'); }
+    finally { fs.closeSync(fd); }
+    const secrets=Object.entries(options.env||{}).filter(([key])=>/KEY|TOKEN|PASSWORD|SECRET/.test(key)).map(([,value])=>value);
+    logTail=redact(logTail,secrets).replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi,'$1[REDACTED]@');report.preparationLog='preparation.log';
+  }
+  const result=persist(options,undefined,envelope(options,undefined,{status:'BLOCKED',reason},'BLOCKED'),report);
+  if(logTail!==undefined)write(path.join(options.root,'public/preparation.log'),logTail);
+  return result;
 }
 export async function runActionsPhase(input, overrides = {}) {
   const options = { ...input, project: path.resolve(input.project), root: path.resolve(input.root), env: input.env || process.env };

@@ -1,6 +1,8 @@
 ---
 title: "Reliability client and configuration control APIs"
 description: "HTTP contracts for installation tokens, device identity, capabilities, configuration snapshots, and control channels."
+keywords: ["Agent Insight", "reliability client", "HTTP API", "device authentication", "configuration control"]
+changefreq: monthly
 ---
 
 This page covers existing HTTP methods under `/api/reliability/`, plus `/api/agent-ras/config` and `/api/agent-ras/catalog`, at baseline `eabde5b0`. Saving, notification, writing, and RAS loading are separate stages. A successful response does not prove a configuration is effective. See [local installation, Chinese](../../../zh/how-to/reliability/agent-ras/local-install-process.md) and [HTTP APIs and user identity](../platform/http-api.md).
@@ -11,7 +13,7 @@ Fault-injection task creation, stopping, reruns, and legacy Worker APIs under `/
 
 | Caller | Credential and boundary |
 | --- | --- |
-| Platform user | Client lists, installation tokens, and client configuration use `resolveUser`. A nonempty explicit `user` can take precedence over the Key; it is compatibility identity selection, not credential verification. Integrations should send `x-witty-api-key` and avoid an overriding `user` |
+| Platform user | Client lists, installation tokens, and client configuration use `resolveUser`. Identity comes only from `x-witty-api-key` or query `apiKey`; an explicit `user` must match the Key's user or resolution yields an empty identity. Integrations must send a valid Key and cannot rely on `user` alone |
 | Installer | A one-use `installToken` in the registration body. Default lifetime: 600 seconds; `expiresInSeconds` is clamped to 60–3600 seconds. Used tokens return `409`, expired tokens `410`, and invalid tokens `401` |
 | Registered device | `Authorization: Bearer <deviceCredential>`. Device HTTP endpoints optionally accept `x-agent-insight-client-id`; a mismatch returns `403`. The credential is returned only at registration, and its hash is stored. The implementation sets no fixed expiry; revocation or re-registration invalidates the old credential |
 | Internal control service | `x-agent-insight-internal` must match `AGENT_INSIGHT_INTERNAL_TOKEN` (default `local` when unset). It protects the three `control-*` bridges, rather than using a user Key or device credential; failures return `403 INTERNAL_ONLY` |
@@ -51,7 +53,7 @@ Device paths below use the prefix `/api/reliability/client/v1`.
 
 All except registration require device credentials. `observedIp` comes from the connection and cannot be overridden in the body. Platform capability entries can contain `id/version/models/agents/actions`, `runExperimentCase`, `runBenchmarkCase`, and parameter definitions. `faultInjection.ready: false` disables that capability without preventing the entire client from coming online.
 
-Re-registration with the same user and `machineId` reuses the record and rotates the credential, revoking the previous one. When `previousClientId` identifies a binding being replaced, the old record is unbound and its credentials are revoked while history is retained. Registration/rebinding and installation-token consumption share one transaction. A consumed token cannot retrieve the original credential through another POST; retain the first response and use the installer flow to recover from a lost response.
+Re-registration with the same user and `machineId` reuses the live client record and rotates the credential, revoking the previous one. If only an archived client record from a migration exists, registration creates a new client and preserves the archived record. When `previousClientId` identifies a binding being replaced, the old record is unbound and its credentials are revoked while history is retained. Registration/rebinding and installation-token consumption share one transaction. A consumed token cannot retrieve the original credential through another POST; retain the first response and use the installer flow to recover from a lost response.
 
 ## Client configuration and synchronization
 
@@ -135,9 +137,9 @@ The WebSocket upgrade at `/api/reliability/client/v1/control` is handled by `scr
 
 The client requests `waitSeconds=5` by default. Set `AGENT_INSIGHT_RAS_POLL_WAIT_SEC` in the client process environment to an integer from 1 to 30; invalid values fall back to 5 seconds. Keep it below the access path idle timeout. Each request also has a deadline of the wait plus 10 seconds. Explicitly aborted requests stop claiming work, and atomic state updates give each command to only one competing poll.
 
-For commands delivered over either WebSocket or polling, the current client first posts `RECEIVED` over HTTPS and starts local work only after `200 { ok: true }`. A rejected, timed-out, or lost response prevents execution. Existing clients must be updated and restarted; replacing the platform image does not update installed device scripts. WebSocket can still carry commands and subsequent progress/result receipts.
+For commands delivered over either WebSocket or polling, the current client first posts `RECEIVED` over HTTPS and starts local work only after `200 { ok: true }`. The receipt request waits up to the remaining command lifetime, capped at 30 seconds. A rejected, timed-out, or lost response prevents execution. Update and restart existing clients to apply this behavior. WebSocket can still carry commands and subsequent progress/result receipts.
 
-Writing to a WebSocket proves only that data was written to the socket; client `RECEIVED` confirms receipt. The ACK window defaults to 5 seconds (`AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC`, minimum 1 second). Generic command TTL defaults to 30 seconds (`AGENT_INSIGHT_RAS_COMMAND_TTL_SEC`, minimum 5 seconds), with per-task TTL overrides possible. Execution command reads check that command’s ACK deadline and settle unacknowledged `SENT` commands as `DELIVERY_FAILED/ACK_TIMEOUT`, without requiring a client-list read. Acknowledged or running work is not affected by ACK cleanup. If the server persisted `RECEIVED` but its response was lost, the client does not execute; the recorded receipt follows the task’s existing TTL and timeout handling rather than blindly reissuing potentially running work. A network failure is not grounds for endless duplicate synchronization or proof that a process exited.
+Writing to a WebSocket proves only that data was written to the socket; client `RECEIVED` confirms receipt. The ACK window defaults to 5 seconds (`AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC`, minimum 1 second), while `PREPARE_EXECUTION_ENVIRONMENT` uses a separate 30-second window. Generic command TTL defaults to 30 seconds (`AGENT_INSIGHT_RAS_COMMAND_TTL_SEC`, minimum 5 seconds), with per-task TTL overrides possible. Execution command reads check that command’s ACK deadline and settle unacknowledged `SENT` commands as `DELIVERY_FAILED/ACK_TIMEOUT`, without requiring a client-list read. Acknowledged or running work is not affected by ACK cleanup. If the server persisted `RECEIVED` but its response was lost, the client does not execute; the recorded receipt follows the task’s existing TTL and timeout handling rather than blindly reissuing potentially running work. A network failure is not grounds for endless duplicate synchronization or proof that a process exited.
 
 ## User-level RAS capability configuration
 

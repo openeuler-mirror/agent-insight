@@ -30,11 +30,11 @@ export function benchmarkCaseProgressLabel(input: {
       if (input.progressStage === 'preparing') {
         return input.workspaceProvider === 'git' ? '正在准备 Git 工作区…' : '正在准备执行环境…'
       }
-      return input.progressStage === 'agent_running' ? 'Agent 执行中…' : '等待执行器启动…'
-    case 'collecting': return '正在收集提交物…'
-    case 'uploading': return '正在上传提交物…'
+      return input.progressStage === 'agent_running' ? '客户端作答与评分中…' : '等待执行器启动…'
+    case 'collecting': return '正在收集 Trial 结果…'
+    case 'uploading': return '正在上传 Trial 结果…'
     case 'cleaning': return '正在清理执行环境…'
-    case 'submitted': return '等待评测…'
+    case 'submitted': return '等待接收客户端结果…'
     case 'evaluated': return '已完成'
     default: return '正在处理 Case…'
   }
@@ -108,8 +108,8 @@ export function benchmarkEvaluationProgressLabel(input: {
     if (input.evaluationWaitCode === 'EVALUATOR_ASSETS_PREPARING') return '正在准备评测资产…'
     if (input.evaluationWaitCode === 'IMAGE_POOL_SPACE_LOW') return '等待镜像空间…'
     if (input.evaluationWaitCode === 'IMAGE_POOL_PREPARING') return '等待镜像准备…'
-    return '等待评测配额…'
+    return '等待接收客户端结果…'
   }
   if (input.evaluationStatus === 'normalizing') return '正在处理评测结果…'
-  return 'Benchmark 评测中…'
+  return '正在核对客户端结果…'
 }

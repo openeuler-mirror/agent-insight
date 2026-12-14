@@ -210,7 +210,6 @@ export class UploadEngine implements vscode.Disposable {
       ? state.prompts : events.filter(e => e.kind === 'agent.prompt')
     const allEnds = (state?.ends && state.ends.length > 0)
       ? state.ends : events.filter(e => e.kind === 'agent.response')
-    const firstPrompt = allPrompts[0] || null
     const lastEnd = allEnds[allEnds.length - 1] || null
     const toolCalls = events.filter(e => e.kind === 'tool.call.start')
     const toolResults = events.filter(e => e.kind === 'tool.call.end')
@@ -232,7 +231,7 @@ export class UploadEngine implements vscode.Disposable {
     }
     // Build interactions for ALL turns (multi-turn support)
     const interactions: any[] = []
-    const toolCallsForAssistant = toolCalls.map((ts, i) => {
+    const toolCallsForAssistant = toolCalls.map((ts) => {
       const te = toolResults.find(r => r.trace_id === ts.trace_id)
       const dur = te && ts.t ? toolLatencies[ts.trace_id || ''] : undefined
       return {
@@ -370,7 +369,7 @@ export class UploadEngine implements vscode.Disposable {
         })
 
         // Create subagent interactions (each becomes a child AGENT node)
-        for (const [sai, sg] of subagentTools) {
+        for (const sg of subagentTools.values()) {
           const childSessionId = `${sessionId}__${sg.subagentId}`
           // Estimate subagent token usage from tool INPUTS only.
           // tool outputs are raw tool data (file contents, search results), NOT

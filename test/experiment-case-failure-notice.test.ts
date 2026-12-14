@@ -34,7 +34,7 @@ function visit(node: ts.Node) {
 }
 visit(ast);
 assert.ok(notice);
-const names = ['isBenchmark', 'benchmarkProgress', 'benchmarkEvaluationFailure'];
+const names = ['isBenchmark', 'benchmarkProgress', 'benchmarkEvaluationFailure', 'benchmarkSubmissionInvalid'];
 for (const name of names) assert.ok(declarations.has(name));
 const js = ts.transpileModule(`${names.map(name => `const ${name} = ${declarations.get(name)};`).join('\n')}
 const result = (${notice});`, {
@@ -62,15 +62,23 @@ test('Benchmark 已有提交物或 Trace 时，执行失败原因仍在详情展
   assert.match(html, /模型名称或鉴权配置错误/);
 });
 
-test('Benchmark 评测失败使用最新评测原因，即使还没有评分行', () => {
+test('Benchmark 评分失败使用最新评测原因，即使还没有评分行', () => {
   const html = render({ traceStatus: 'ready', benchmark: benchmark({ runStatus: 'evaluation_failed', evaluationStatus: 'normalization_failed',
     failure: null, progressDetails: { createdAt: new Date().toISOString(), finishedAt: null,
       execution: { startedAt: null, lastProgressAt: null, stageStartedAt: null },
       evaluation: { createdAt: new Date().toISOString(), stage: null, startedAt: null, finishedAt: null, lastProgressAt: null, failureMessage: '结果归一化失败：缺少主指标' } },
   }) }, 'benchmark');
-  assert.match(html, /Benchmark 评测失败/);
+  assert.match(html, /评分失败/);
   assert.match(html, /结果归一化失败：缺少主指标/);
   assert.doesNotMatch(html, /Agent 执行失败/);
+  const internalError = render({ traceStatus: 'ready', benchmark: benchmark({
+    runStatus: 'evaluation_failed',
+    evaluationStatus: 'failed',
+    evaluationWaitCode: 'HARBOR_GRADE_FAILED',
+    failure: { code: 'HARBOR_GRADE_FAILED', message: 'Harbor verifier failed to finish' },
+  }) }, 'benchmark');
+  assert.match(internalError, /重新运行本题/);
+  assert.doesNotMatch(internalError, /harbor/i);
 });
 
 test('无效提交显示具体原因，并使用提交物无效标题', () => {

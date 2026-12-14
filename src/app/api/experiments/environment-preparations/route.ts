@@ -18,18 +18,26 @@ import { NextResponse } from 'next/server'
 import { resolveUser } from '@/lib/auth/auth'
 import { createEnvironmentPreparation, createReuseEnvironmentPreparation } from '@/lib/engine/experiment/environment-preparation'
 import { reliabilityErrorResponse } from '@/lib/reliability/api-error'
+import { coreExperimentFailure, requireCoreExperimentContext, withCoreExperiments } from '@/lib/storage-core/experiments'
+import { runWithCoreDatasetActor } from '@/lib/storage-core/datasets'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request) {
   try {
-    const { username } = await resolveUser(req, new URL(req.url).searchParams.get('user'))
-    if (!username) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
     if (Number(req.headers.get('content-length') || 0) > 256 * 1024) return NextResponse.json({ error: '请求过大' }, { status: 413 })
-    const body = await req.json()
-    if (body && typeof body === 'object' && 'sourceExperimentId' in body) {
-      return NextResponse.json(await createReuseEnvironmentPreparation(username, body), { status: 202 })
-    }
-    return NextResponse.json(await createEnvironmentPreparation(username, body), { status: 202 })
-  } catch (error) { return reliabilityErrorResponse(error, 'experiments/environment-preparations') }
+    return await withCoreExperiments(req, async () => {
+      const { username } = await resolveUser(req, new URL(req.url).searchParams.get('user'))
+      if (!username) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+      const { actor, body, options } = requireCoreExperimentContext()
+      return runWithCoreDatasetActor(actor, req, async () => {
+        try {
+          const result = 'sourceExperimentId' in body
+            ? await createReuseEnvironmentPreparation(username, body)
+            : await createEnvironmentPreparation(username, body)
+          return NextResponse.json(result, { status: 202 })
+        } catch (error) { return reliabilityErrorResponse(error, 'experiments/environment-preparations') }
+      }, options)
+    })
+  } catch (error) { return coreExperimentFailure(error) }
 }

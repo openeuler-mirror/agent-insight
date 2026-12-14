@@ -55,6 +55,7 @@ test("registry exposes the framework descriptor list", () => {
   assert.deepEqual(
     listFrameworks().map((descriptor) => descriptor.id),
     [
+      "autogen",
       "opencode",
       "claude",
       "codeagent",

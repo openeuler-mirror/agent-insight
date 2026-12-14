@@ -165,6 +165,8 @@ class PostgreSQLControlStore(ControlOperations):
         try:
             try:
                 raw = self.connection_factory()
+            except StorageError:
+                raise
             except Exception:
                 raise StorageError('relational database connection failed') from None
             self._begin_connection(raw)

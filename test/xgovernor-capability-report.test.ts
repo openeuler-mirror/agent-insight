@@ -18,21 +18,20 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import test from 'node:test'
 import { createRequire } from 'node:module'
-import { createIsolatedDatabase } from './helpers/isolated-database'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 
 const require = createRequire(import.meta.url)
-const database = createIsolatedDatabase()
 const { prismaRaw } = require('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
 const { createInstallToken, registerClient, parseCapabilities } = require('../src/lib/reliability/client-registry') as typeof import('@/lib/reliability/client-registry')
 const { PUT } = require('../src/app/api/reliability/client/v1/capabilities/route') as typeof import('@/app/api/reliability/client/v1/capabilities/route')
 const { reportCapabilities } = require('../scripts/reliability-client.cjs')
 const { normalizeExecutionConfig, describeProfile } = require('../packages/benchmark-protocol/execution.cjs')
 
-test.after(async () => { await prismaRaw.$disconnect(); database.dispose() })
-
 test('client HTTP capability reports preserve actual xGovernor revision, digest and readiness through the platform route', async t => {
   const user = `xgov-capability-${process.pid}`
-  const token = await createInstallToken({ user, expiresInSeconds: 600 })
+  const core = await startIsolatedControlCore([user])
+  t.after(core.dispose)
+  const token = await core.run(user, () => createInstallToken({ user, expiresInSeconds: 600 }))
   const registered = await registerClient({ installToken: token.installToken, hostname: 'fixture' })
   const server = http.createServer(async (req, res) => {
     try {
@@ -57,7 +56,7 @@ test('client HTTP capability reports preserve actual xGovernor revision, digest 
       executionBindings: [{ benchmarks: ['swe-bench'], platforms: ['pi-agent'], profile: profile.key }],
       executionProfiles: [{ profile, ready, benchmarks: ['swe-bench'], ...(ready ? {} : { note: '模型凭据未就绪' }) }], faultInjection: { ready: false },
     })
-    const stored = await prismaRaw.reliabilityClient.findUniqueOrThrow({ where: { clientId: registered.clientId } })
+    const stored = await core.run(user, () => prismaRaw.reliabilityClient.findUniqueOrThrow({ where: { clientId: registered.clientId } }))
     const capability = parseCapabilities(stored.capabilitiesJson).executionProfiles?.[0]
     assert.deepEqual(capability?.profile, profile)
     assert.equal(capability?.ready, ready)

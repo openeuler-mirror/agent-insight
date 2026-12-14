@@ -134,6 +134,26 @@ def graph_state(sources,con,workspace,op):
     return 'prepared' if any(state=='prepared' for state in states) else 'accepted'
 
 
+def check_receipts(sources,con,workspace,trace,state,batches=None):
+    pending=state.get('pending')
+    if pending:
+        op=state.get('operations',{}).get(pending)
+        if not isinstance(op,dict):raise CollectorSourcePending('Collector source receipt is unavailable')
+        if op['stage']=='committed':
+            states=[]
+            if op.get('graph_ref'):
+                graph=graph_state(sources,con,workspace,op)
+                if graph=='failed':raise CollectorSourcePending('Collector graph publication failed')
+                states.append(graph)
+            for ref in op['batch_refs']:
+                row=batches.get(ref['batch_id']) if batches is not None else con.execute('SELECT state,principal_id,packet_hash,trace_ids_json FROM ingest_batches WHERE workspace_id=? AND batch_id=?',(workspace,ref['batch_id'])).fetchone()
+                if (row is None or row['principal_id']!=state['actor_id'] or row['packet_hash']!=ref['packet_hash'] or json.loads(row['trace_ids_json'])!=[trace]
+                        or row['state'] not in {'accepted','prepared','indexed','failed'}):raise CollectorSourcePending('Collector snapshot receipt differs')
+                states.append(row['state'])
+            if 'failed' in states:raise CollectorSourcePending('Collector snapshot publication failed')
+            if any(value in {'accepted','prepared'} for value in states):raise CollectorIndexing('Collector snapshot is not fully indexed')
+
+
 def indexed_boundary(control,workspace,candidates,*,identities=None):
     selected=[candidate for candidate in candidates if candidate.get('source_namespace')==NAMESPACE]
     if not selected:return {}
@@ -150,23 +170,8 @@ def indexed_boundary(control,workspace,candidates,*,identities=None):
             identity={'route':dict(route),'owner':owner[0] if owner else None,'aliases':aliases}
             if (identities or {}).get(trace) is not None and identities[trace]!=identity:raise Conflict('Collector read identity changed')
             annotation=con.execute('SELECT * FROM trace_annotations WHERE workspace_id=? AND trace_id=?',(workspace,trace)).fetchone()
-            state=_source_state(dict(route),annotation,owner[0] if owner else None);pending=state.get('pending')
-            if pending:
-                op=state.get('operations',{}).get(pending)
-                if not isinstance(op,dict):raise CollectorSourcePending('Collector source receipt is unavailable')
-                if op['stage']=='committed':
-                    states=[]
-                    if op.get('graph_ref'):
-                        graph=graph_state(sources,con,workspace,op)
-                        if graph=='failed':raise CollectorSourcePending('Collector graph publication failed')
-                        states.append(graph)
-                    for ref in op['batch_refs']:
-                        row=con.execute('SELECT state,principal_id,packet_hash,trace_ids_json FROM ingest_batches WHERE workspace_id=? AND batch_id=?',(workspace,ref['batch_id'])).fetchone()
-                        if (row is None or row['principal_id']!=state['actor_id'] or row['packet_hash']!=ref['packet_hash'] or json.loads(row['trace_ids_json'])!=[trace]
-                                or row['state'] not in {'accepted','prepared','indexed','failed'}):raise CollectorSourcePending('Collector snapshot receipt differs')
-                        states.append(row['state'])
-                    if 'failed' in states:raise CollectorSourcePending('Collector snapshot publication failed')
-                    if any(value in {'accepted','prepared'} for value in states):raise CollectorIndexing('Collector snapshot is not fully indexed')
+            state=_source_state(dict(route),annotation,owner[0] if owner else None)
+            check_receipts(sources,con,workspace,trace,state)
             head=con.execute("SELECT revision,content_hash FROM obs_entity_heads WHERE workspace_id=? AND trace_id=? AND entity_kind='trace' AND entity_id=?",(workspace,trace,trace)).fetchone()
             result[trace]={'revision':str(head['revision']) if head else None,'hash':head['content_hash'] if head else None,'bucket':route['trace_bucket'],'identity':identity}
             if state.get('execution_retired') is True:result[trace]['retired']=True
@@ -219,9 +224,46 @@ def current_rows(control,token,workspace,route,rows,*,begin=None):
     return ordered
 
 
-def primary_kind(control,token,workspace,route):
-    begin=current_boundary(control,token,workspace,route)
-    return _source_state(route,begin['annotation'],begin['owner']['owner_principal_id']).get('primary_kind')
+def session_layout(control, token, workspace, route):
+    from .observations import ObservationIngest
+
+    begin = current_boundary(control, token, workspace, route)
+    state = _source_state(route, begin['annotation'], begin['owner']['owner_principal_id'])
+    kind = state.get('primary_kind')
+    if kind != 'interaction' or state.get('framework') != 'jiuwenswarm':
+        return kind, {}
+
+    snapshot = ObservationIngest(control, None)._load(state['snapshot_ref'])
+    items = snapshot['session']['interactions']
+    if not any(isinstance(item, dict) and item.get('jiuwen_team_members')
+               for item in items):
+        return kind, {}
+
+    # Snapshot positions can change between captures. Bind membership to the indexed span revision.
+    revisions = {head['entity_id']: str(head['revision']) for head in begin['heads']
+                 if head['entity_kind'] == 'span'}
+    layout = {}
+    for entity in state['entities'].values():
+        index = entity.get('primary_index')
+        if not entity['active'] or index is None:
+            continue
+        item = items[index]
+        if not isinstance(item, dict):
+            continue
+        fields = {key: item[key] for key in ('subagent_session_id', 'subagent_name')
+                  if isinstance(item.get(key), str) and item[key]}
+        roster = item.get('jiuwen_team_members')
+        if isinstance(roster, list):
+            fields['jiuwen_team_members'] = [
+                {key: member[key] for key in ('sessionId', 'name', 'parentSessionId')
+                 if isinstance(member.get(key), str)}
+                for member in roster if isinstance(member, dict)
+                and isinstance(member.get('sessionId'), str) and isinstance(member.get('name'), str)
+            ]
+        if fields:
+            sid = entity['span_id']
+            layout[sid, revisions[sid]] = fields
+    return kind, layout
 
 
 def rebuild_summary(ingest,con,workspace,trace,route):

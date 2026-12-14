@@ -22,6 +22,7 @@ import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytic
 // 作用域 = 管理员全量 / 普通用户本人 + 时间窗；口径同 src/lib/fleet/agg.ts（self：只看 agentName=该 agent 的行）。
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/storage/prisma';
+import { demoTraceFilter } from '@/lib/demo/coding/isolation';
 import { resolveTraceReadScope } from '@/lib/auth/admin';
 import {
     normalizeWindow, planOf, bucketStarts, bucketLabel, pct,
@@ -42,6 +43,7 @@ export async function GET(req: Request) {
         const { username, user } = analytics ? {username: analytics.username, user: undefined} : await resolveTraceReadScope(req);
         if (!username) return NextResponse.json({ error: 'Missing user identity' }, { status: 401 });
         const userFilter = analytics ? {} : user ? { user } : {};
+        const demoFilter = analytics ? {} : await demoTraceFilter(user || null, url.searchParams.get('includeDemo') === '1');
         const window = normalizeWindow(url.searchParams.get('window'));
         const plan = planOf(window);
         const now = new Date();
@@ -49,7 +51,7 @@ export async function GET(req: Request) {
         const from = starts[0];
 
         const rows = (await executionReader.findMany({
-            where: { ...userFilter, agentName: name, timestamp: { gte: new Date(from) } },
+            where: { ...userFilter, ...demoFilter, agentName: name, timestamp: { gte: new Date(from) } },
             select: {
                 id: true, taskId: true, rootExecutionId: true, timestamp: true, latency: true,
                 toolCallCount: true, toolCallErrorCount: true, llmCallCount: true, failures: true,

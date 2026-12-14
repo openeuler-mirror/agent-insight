@@ -38,6 +38,7 @@ export const WHITELISTED_ACTIONS = [
   'PREPARE_EXECUTION_ENVIRONMENT',
   'PRECHECK_SKILL_DEPLOYMENT',
   'DEPLOY_SKILL_ARTIFACT',
+  'RUN_DEMO_STEP',
 ] as const
 
 export type CommandAction = (typeof WHITELISTED_ACTIONS)[number]
@@ -96,11 +97,49 @@ function assertSkillDeploymentPayload(action: CommandAction, payload: Record<str
   }
 }
 
+const DEMO_STEPS = ['baseline', 'round1', 'round2', 'verify'] as const
+const DEMO_PAYLOAD_KEYS = ['sessionId', 'scenario', 'step', 'runId', 'skillName', 'skillVersion', 'assetsVersion'] as const
+
+/** demo 命令只接受引用与枚举，任何额外字段都直接拒绝。 */
+function assertDemoStepPayload(payload: Record<string, unknown>): void {
+  const extra = Object.keys(payload).filter(key => !(DEMO_PAYLOAD_KEYS as readonly string[]).includes(key))
+  if (extra.length) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', `demo 命令不允许字段 ${extra.join(', ')}`, 400)
+  }
+  if (!/^demo_[A-Za-z0-9]+$/.test(String(payload.sessionId || ''))) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo sessionId 不合法', 400)
+  }
+  if (!/^run_[A-Za-z0-9]+$/.test(String(payload.runId || ''))) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo runId 不合法', 400)
+  }
+  if (payload.scenario !== 'coding') {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo scenario 不合法', 400)
+  }
+  if (!(DEMO_STEPS as readonly string[]).includes(String(payload.step || ''))) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo step 不合法', 400)
+  }
+  if (payload.skillName !== undefined && payload.skillName !== 'patchCodingAgent') {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo skillName 不合法', 400)
+  }
+  if (payload.skillVersion !== undefined
+    && (!Number.isInteger(payload.skillVersion) || Number(payload.skillVersion) < 0)) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo skillVersion 不合法', 400)
+  }
+  if (payload.assetsVersion !== undefined && payload.assetsVersion !== 'coding-v1') {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo assetsVersion 不合法', 400)
+  }
+  assertNoForbiddenNestedKeys(payload, CONFIG_FORBIDDEN_KEYS)
+}
+
 export function isWhitelistedAction(value: unknown): value is CommandAction {
   return typeof value === 'string' && (WHITELISTED_ACTIONS as readonly string[]).includes(value)
 }
 
 export function assertPayloadSafe(action: CommandAction, payload: Record<string, unknown>): void {
+  if (action === 'RUN_DEMO_STEP') {
+    assertDemoStepPayload(payload)
+    return
+  }
   if (action === 'PRECHECK_SKILL_DEPLOYMENT' || action === 'DEPLOY_SKILL_ARTIFACT') {
     assertSkillDeploymentPayload(action, payload)
     return
@@ -126,7 +165,8 @@ export function assertPayloadSafe(action: CommandAction, payload: Record<string,
   }
 }
 
-export function ackTimeoutMs(): number {
+export function ackTimeoutMs(action?: string): number {
+  if (action === ENVIRONMENT_ACTION) return 30_000
   const sec = Number(process.env.AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC || 5)
   return Math.max(1, Number.isFinite(sec) ? sec : 5) * 1000
 }
@@ -223,12 +263,15 @@ export async function markCommandDeliveryFailed(
  * 调用点：配置保存后回读 delivery、以及列表查询前。
  */
 export async function sweepUnackedCommands(user?: string): Promise<number> {
-  const cutoff = new Date(Date.now() - ackTimeoutMs())
   const result = await prisma.reliabilityCommand.updateMany({
     where: {
       ...(user ? { user } : {}),
       status: 'SENT',
-      sentAt: { lt: cutoff },
+      receivedAt: null,
+      OR: [
+        { action: { not: ENVIRONMENT_ACTION }, sentAt: { lt: new Date(Date.now() - ackTimeoutMs()) } },
+        { action: ENVIRONMENT_ACTION, sentAt: { lt: new Date(Date.now() - ackTimeoutMs(ENVIRONMENT_ACTION)) } },
+      ],
     },
     data: {
       status: 'DELIVERY_FAILED',
@@ -263,15 +306,24 @@ export async function applyCommandStatus(input: {
   error?: { code?: string; message?: string }
 }): Promise<{ action: CommandAction; payload: Record<string, unknown>; applied: boolean }> {
   const snapshot = await prisma.reliabilityCommand.findUnique({ where: { commandId: input.commandId } })
-  const result = snapshot?.action === 'RUN_EXPERIMENT_CASE'
-    ? await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      await tx.reliabilityCommand.updateMany({ where: { commandId: input.commandId, clientId: input.clientId, status: { notIn: TERMINAL } }, data: { commandId: input.commandId } })
-      return applyCommandStatusRow(input, tx)
-    })
-    : await applyCommandStatusRow(input, prisma, snapshot)
-  // 事务外抛错，保留刚写入的过期状态。
-  if ('expired' in result) throw new ReliabilityError('COMMAND_EXPIRED', '指令已过期', 410)
-  return result
+  const isExperiment = snapshot?.action === 'RUN_EXPERIMENT_CASE'
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = isExperiment
+        ? await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+          await tx.reliabilityCommand.updateMany({ where: { commandId: input.commandId, clientId: input.clientId, status: { notIn: TERMINAL } }, data: { commandId: input.commandId } })
+          return applyCommandStatusRow(input, tx)
+        })
+        : await applyCommandStatusRow(input, prisma, snapshot)
+      // 事务外抛错，保留刚写入的过期状态。
+      if ('expired' in result) throw new ReliabilityError('COMMAND_EXPIRED', '指令已过期', 410)
+      return result
+    } catch (error) {
+      const status = (error as { status?: number } | null)?.status
+      // Core 的并发提交可能使事务快照过期，重新读取后再合并 Trace。
+      if (!isExperiment || attempt >= 2 || error instanceof ReliabilityError || status !== 409) throw error
+    }
+  }
 }
 
 async function applyCommandStatusRow(
@@ -359,6 +411,9 @@ export async function claimNextCommand(clientId: string, options: { signal?: Abo
   const claimed = await prisma.reliabilityCommand.updateMany({
     where: { commandId: command.commandId, clientId, status: 'CREATED', expiresAt: { gt: new Date() } },
     data: { status: 'SENT', sentAt: new Date(), channel: 'poll' },
+  }).then(undefined, (error: unknown) => {
+    if ((error as { status?: number })?.status === 409) return { count: 0 }
+    throw error
   })
   if (!claimed.count || options.signal?.aborted) return null
   return {
@@ -371,13 +426,19 @@ export async function claimNextCommand(clientId: string, options: { signal?: Abo
   }
 }
 
-export async function getCommand(commandId: string) {
-  const command = await prisma.reliabilityCommand.findUnique({ where: { commandId } })
-  const cutoff = new Date(Date.now() - ackTimeoutMs())
-  if (command?.status !== 'SENT' || !command.sentAt || command.sentAt >= cutoff) return command
-  await prisma.reliabilityCommand.updateMany({
-    where: { commandId, status: 'SENT', sentAt: { lt: cutoff }, receivedAt: null },
-    data: { status: 'DELIVERY_FAILED', errorCode: 'ACK_TIMEOUT', errorMessage: '指令已发送但未在 ACK 窗口内收到 RECEIVED', completedAt: new Date() },
-  })
-  return prisma.reliabilityCommand.findUnique({ where: { commandId } })
+export async function getCommand(commandId: string, store = prisma) {
+  const command = await store.reliabilityCommand.findUnique({ where: { commandId } })
+  const cutoff = new Date(Date.now() - ackTimeoutMs(command?.action))
+  if (command?.status !== 'SENT' || command.receivedAt || !command.sentAt || command.sentAt >= cutoff) return command
+  try {
+    await store.reliabilityCommand.updateMany({
+      where: { commandId, status: 'SENT', sentAt: { lt: cutoff }, receivedAt: null },
+      data: { status: 'DELIVERY_FAILED', errorCode: 'ACK_TIMEOUT', errorMessage: command.action === ENVIRONMENT_ACTION
+        ? '执行主机未确认收到检查请求，请确认客户端连接后再次点击“下一步”。'
+        : '指令已发送但未在 ACK 窗口内收到 RECEIVED', completedAt: new Date() },
+    })
+  } catch (error) {
+    if ((error as { status?: number }).status !== 409) throw error
+  }
+  return store.reliabilityCommand.findUnique({ where: { commandId } })
 }

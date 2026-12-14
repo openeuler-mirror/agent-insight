@@ -1,3 +1,4 @@
+import {AGENT_DEBUG_GENERATOR} from '@/lib/diagnosis/core-run';
 import {createHash} from 'node:crypto';
 import {getActiveConfig} from '@/lib/storage/server-config';
 import {freezeModelSelection,runWithFrozenModelConfiguration} from './frozen-model';
@@ -20,7 +21,7 @@ type Source=Experiment&{cases:Case[]};
 export async function retestCoreDiagnosisCase(record:SkillOptimizationRecord,_source:Experiment,files:Record<string,string>){
  const context=requireCoreExperimentContext();const ref=parseStored<Array<{type:string;id:string}>>(record.sourceRefsJson,[]).find(item=>item.type==='diagnosis');
  if(!ref)throw new Error('诊断来源已失效，无法按原实验配置复测');
- const run=await readCoreDiagnosis(ref.id);if(run.status!=='done'||run.experiment_id!==_source.id)throw new Error('诊断来源已失效，无法按原实验配置复测');
+ const run=await readCoreDiagnosis(ref.id);if(run.generator!==AGENT_DEBUG_GENERATOR||run.report?.schema!=='agent-debug'||run.status!=='done'||run.experiment_id!==_source.id)throw new Error('诊断来源已失效，无法按原实验配置复测');
  const verified=await verifyCoreDiagnosisSource(run.id);
  if(verified.historical_origin){
   const model=await getActiveConfig(context.actor.username);const selection=freezeModelSelection(model);
@@ -33,9 +34,11 @@ async function executeRetest(record:SkillOptimizationRecord,_source:Experiment,f
  const context=requireCoreExperimentContext();
  const source=(await context.rpc('read',{experiment_id:_source.id}) as {experiment:Source}).experiment;
  const frozen=run.snapshot;
- const config=parseStored<{datasetId?:string;caseIds?:string[];executionTarget?:SkillExecutionTarget&{timeoutSeconds?:number};customEvaluatorSnapshots?:{cards?:Record<string,unknown>};coreAssets?:{releases?:{dataset?:string}}}>(source.configSnapshotJson,{});
- const target=config.executionTarget;const evaluatorIds=parseStored<string[]>(source.evaluatorIdsJson,[]);
- if(!config.datasetId||!config.caseIds?.length||!target?.workerId||!target.model||!target.timeoutSeconds||!evaluatorIds.length||source.type!=='single'||source.status!=='done'||source.deletedAt)throw new Error('来源实验缺少可复测配置或尚未完成');
+ const config=parseStored<{datasetId?:string;caseIds?:string[];runtime?:{timeoutMs?:number};executionTarget?:SkillExecutionTarget&{timeoutSeconds?:number};customEvaluatorSnapshots?:{cards?:Record<string,unknown>};coreAssets?:{releases?:{dataset?:string}}}>(source.configSnapshotJson,{});
+ const target=config.executionTarget;
+ const timeoutSeconds=target?.timeoutSeconds??(source.scope==='skill-workbench'&&source.preset==='use-case'&&typeof config.runtime?.timeoutMs==='number'?config.runtime.timeoutMs/1000:undefined);
+ const evaluatorIds=parseStored<string[]>(source.evaluatorIdsJson,[]);
+ if(!config.datasetId||!config.caseIds?.length||!target?.workerId||!target.model||typeof timeoutSeconds!=='number'||!Number.isSafeInteger(timeoutSeconds)||timeoutSeconds<30||timeoutSeconds>3600||!evaluatorIds.length||source.type!=='single'||source.status!=='done'||source.deletedAt)throw new Error('来源实验缺少可复测配置或尚未完成');
  if(contentHash(config)!==contentHash(frozen.experiment.config))throw new Error('诊断后执行配置发生变化');
  if(contentHash(parseStored(source.evaluatorConfigsJson,{}))!==contentHash(frozen.experiment.evaluatorConfigs)||!frozen.experiment.evaluatorIds||contentHash(evaluatorIds)!==contentHash(frozen.experiment.evaluatorIds))throw new Error('诊断后评估器配置发生变化');
  const currentConfig=historical?parseStored<typeof config>((await freezeExperimentAssets(context,source as unknown as Record<string,unknown>)).configSnapshotJson as string,{}):config;
@@ -68,7 +71,7 @@ async function executeRetest(record:SkillOptimizationRecord,_source:Experiment,f
   experimentId=created.experiment.id;await prismaRaw.skillOptimizationRecord.update({where:{id:record.id},data:{retestExperimentId:experimentId}});
   for(const {row,caseId,baseline} of cases){
    await verifyCoreDiagnosisSource(run.id);
-   const result=await generateExperimentTraces({user:context.actor.username,experimentId,...target,timeoutSeconds:target.timeoutSeconds!,cases:[{caseId,input:row.input}],skillExecution:{version:1,skill:{name:record.skillName,version:record.baseVersion+1,files}},signal:new AbortController().signal},{forceNewTrace:true});
+   const result=await generateExperimentTraces({user:context.actor.username,experimentId,...target,timeoutSeconds,cases:[{caseId,input:row.input}],skillExecution:{version:1,skill:{name:record.skillName,version:record.baseVersion+1,files}},signal:new AbortController().signal},{forceNewTrace:true});
    if(!result.readyCaseIds.includes(caseId))throw new Error('客户端执行失败或缺少本次执行 Trace');
    const scores=await evaluateEvalExperimentCase(experimentId,caseId,context.actor.username,{settleExperiment:false});
    for(const [index,id]of evaluatorIds.entries()){const metric=scores.find(item=>item.evaluatorId===id);if(metric?.status!=='done'||metric.score==null)throw new Error('候选评分不完整');passed&&=metric.score>=baseline[index]&&metric.verdict!=='fail';baseSum+=baseline[index];candidateSum+=metric.score;measured++;}

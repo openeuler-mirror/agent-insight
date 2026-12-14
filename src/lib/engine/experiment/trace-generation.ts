@@ -36,11 +36,13 @@ import { dispatchCommand } from '@/lib/reliability/control-dispatch';
 import { hasUsableTraceInteractions } from '@/lib/engine/experiment/fi-orchestrate';
 import type { SkillExecutionSnapshot } from '@/lib/skill-workbench/execution-target';
 import { executionModelMatches } from '@/lib/skill-workbench/execution-model';
-import { readJiuwenSessionIndex } from '@/lib/ingest/otel/jiuwen/spool';
+import { readJiuwenSessionIndex, singleJiuwenTraceId } from '@/lib/ingest/otel/jiuwen/spool';
 import { isTraceGenerationFailureRetryable } from './trace-retry-policy';
+import { normalizeConversationTurns, toExecutionConversation, executionConversationSchema, type ExecutionConversation } from '@/lib/evaluation-conversation';
+import { replayConversation } from './conversation-evidence';
 export { isTraceGenerationFailureRetryable } from './trace-retry-policy';
 
-export type TraceGenerationCaseSpec = { caseId: string; input: string };
+export type TraceGenerationCaseSpec = { caseId: string; input: string; conversation?: ExecutionConversation };
 
 export type TraceGenerationRequest = {
   user: string;
@@ -147,6 +149,22 @@ export function parseTraceIdFromCommandResult(resultJson: string | null | undefi
   return typeof traceId === 'string' && traceId.trim() ? traceId.trim() : null;
 }
 
+function caseConversation(input: string, caseValuesJson: string | null): ExecutionConversation | undefined {
+  const values = parseObject(caseValuesJson);
+  if (values.turns === undefined) return undefined;
+  return toExecutionConversation(normalizeConversationTurns({ input, turns: values.turns }));
+}
+
+export function assertConversationReceipt(conversation: ExecutionConversation, traceId: string, resultJson: string | null | undefined) {
+  const receipt = parseObject(JSON.stringify(parseObject(resultJson).conversation));
+  const completed = receipt.completedTurnIds;
+  if (receipt.version !== 1 || receipt.sessionId !== traceId || !Array.isArray(completed)
+    || completed.length !== conversation.turns.length
+    || conversation.turns.some((turn, index) => completed[index] !== turn.id)) {
+    throw new TraceGenerationError('CONVERSATION_INCOMPLETE', '执行端未确认同一会话已完成所有配置轮次，不进入评测', 409);
+  }
+}
+
 export async function traceIdFromCompletedCommand(resultJson: string | null | undefined, timeoutMs: number): Promise<string | null> {
   const direct = parseTraceIdFromCommandResult(resultJson);
   if (direct) return direct;
@@ -155,12 +173,8 @@ export async function traceIdFromCompletedCommand(resultJson: string | null | un
   if (!/^web_[A-Za-z0-9_-]{8,100}$/.test(sessionId)) return null;
   const deadline = Date.now() + timeoutMs;
   do {
-    const index = readJiuwenSessionIndex();
-    const keys = index.sessionToKeys.get(sessionId);
-    if (keys?.size === 1 && !index.multiTraceSessions.has(sessionId)) {
-      const key = [...keys][0];
-      if (/^[a-f0-9]{32}$/.test(key)) return `jiuwen-${key}`;
-    }
+    const traceId = singleJiuwenTraceId(readJiuwenSessionIndex(), sessionId);
+    if (traceId) return traceId;
     if (Date.now() >= deadline) return null;
     await sleep(1_000);
   } while (true);
@@ -209,8 +223,8 @@ export async function collectTraceGenerationCases(
   experimentId: string,
 ): Promise<TraceGenerationCaseSpec[]> {
   {
-    const snapshot = await requireCoreExperimentContext().rpc('read', {experiment_id: experimentId}) as {experiment: {cases: Array<{id: string; input: string; executionId?: string}>}};
-    return snapshot.experiment.cases.filter(row => !row.executionId && row.input.trim()).map(row => ({caseId: row.id, input: row.input.trim()}));
+    const snapshot = await requireCoreExperimentContext().rpc('read', {experiment_id: experimentId}) as {experiment: {cases: Array<{id: string; input: string; executionId?: string; caseValuesJson?: string}>}};
+    return snapshot.experiment.cases.filter(row => !row.executionId && row.input.trim()).map(row => {const conversation=caseConversation(row.input,row.caseValuesJson || null);return {caseId:row.id,input:row.input.trim(),...(conversation?{conversation}:{})};});
   }
 }
 
@@ -220,6 +234,8 @@ export async function assertTraceGenerationTarget(input: {
   platform: string;
   agent: string;
   agentOptions?: unknown;
+  multiTurn?: boolean;
+  cases?: TraceGenerationCaseSpec[];
 }) {
   const { targets, diagnostics } = await listClientTraceGenerationAvailability(input.user);
   const target = targets.find((item) =>
@@ -233,6 +249,7 @@ export async function assertTraceGenerationTarget(input: {
         || '所选客户端未发现该 Agent，或客户端归属已变化；请刷新执行目标后重试',
     );
   }
+  if ((input.multiTurn || input.cases?.some(item => item.conversation)) && !target.supportsMultiTurn) throw new TraceGenerationError('MULTI_TURN_UNSUPPORTED', '所选客户端未确认支持多轮会话续接，请更新客户端或改用支持的执行目标', 409);
   return resolveAgentOptions(target.parameterDefinitions || [], input.platform, input.agent, input.agentOptions);
 }
 
@@ -256,6 +273,7 @@ export async function findExecutionByTraceId(input: {
   user: string;
   traceId: string;
   completedTriggerCommand?: { status: string; resultJson: string | null };
+  conversation?: ExecutionConversation;
 }) {
   {
     const context = requireCoreExperimentContext();
@@ -275,6 +293,7 @@ async function waitForExecutionByTraceId(input: {
   timeoutMs: number;
   signal?: AbortSignal;
   completedTriggerCommand?: { status: string; resultJson: string | null };
+  conversation?: ExecutionConversation;
 }) {
   const startedAt = Date.now();
   while (Date.now() - startedAt < input.timeoutMs) {
@@ -437,6 +456,7 @@ async function runAttempt(input: {
         model: input.req.model || null,
         ...(input.req.agentOptions ? { agentOptions: input.req.agentOptions } : {}),
         input: input.item.input,
+        ...(input.item.conversation ? { conversation: input.item.conversation } : {}),
         timeoutSeconds: input.timeoutSeconds,
         ...(startupSeconds ? { startupTimeoutSeconds: startupSeconds } : {}),
         ...(input.req.skillExecution ? { skillExecution: input.req.skillExecution } : {}),
@@ -517,6 +537,7 @@ async function runAttempt(input: {
           retryable: false,
         };
       } else {
+        if (input.item.conversation) assertConversationReceipt(input.item.conversation, traceId, command.resultJson);
         const advanced = await prisma.experimentTraceAttempt.updateMany({
           where: { id: attempt.id, status: 'running', OR: [{ traceId: null }, { traceId }], case: { traceAttempts: { none: { attemptNo: { gt: attempt.attemptNo } } } } },
           data: { traceId, status: 'waiting_trace' },
@@ -527,6 +548,7 @@ async function runAttempt(input: {
           traceId,
           signal: input.req.signal,
           timeoutMs: TRACE_INGEST_TIMEOUT_MS,
+          conversation: input.item.conversation,
         });
         if (execution) {
           if (input.req.skillExecution) assertSkillExecutionOutput(execution, input.req.model);
@@ -601,14 +623,15 @@ export async function loadTraceGenerationRetryRequest(input: {
 } ): Promise<TraceGenerationRequest | null> {
   {
     const context = requireCoreExperimentContext();
-    const snapshot = await context.rpc('read', {experiment_id: input.experimentId, case_ids: [input.caseId]}) as {experiment: {cases: Array<{id: string; input: string; traceAttempts: Array<{id: string; status: string; workerId: string; platform: string; agent: string; model?: string; timeoutSeconds: number; commandId?: string}>}>}};
+    const snapshot = await context.rpc('read', {experiment_id: input.experimentId, case_ids: [input.caseId]}) as {experiment: {cases: Array<{id: string; input: string; caseValuesJson?:string; traceAttempts: Array<{id: string; status: string; workerId: string; platform: string; agent: string; model?: string; timeoutSeconds: number; commandId?: string}>}>}};
     const row = snapshot.experiment.cases[0];
     if (!row?.input?.trim()) return null;
     const attempt = row.traceAttempts[0];
     if (!attempt) return null;
     if (['queued','dispatching','running','waiting_trace','retry_wait'].includes(attempt.status)) throw new TraceGenerationError('trace_retry_in_progress','该 Case 正在生成 Trace',409);
     const payload = attempt.commandId ? parseObject((await getCommand(attempt.commandId))?.payloadJson) : {};
-    return {user: context.actor.username, experimentId: input.experimentId, retryFromAttemptId: attempt.id, workerId: attempt.workerId, platform: attempt.platform, agent: attempt.agent, model: attempt.model, timeoutSeconds: attempt.timeoutSeconds, agentOptions: normalizeAgentOptions(payload.agentOptions), ...(payload.skillExecution ? {skillExecution: payload.skillExecution as NonNullable<TraceGenerationRequest['skillExecution']>} : {}), cases: [{caseId: row.id, input: row.input.trim()}]};
+    const conversation=caseConversation(row.input,row.caseValuesJson || null);
+    return {user: context.actor.username, experimentId: input.experimentId, retryFromAttemptId: attempt.id, workerId: attempt.workerId, platform: attempt.platform, agent: attempt.agent, model: attempt.model, timeoutSeconds: attempt.timeoutSeconds, agentOptions: normalizeAgentOptions(payload.agentOptions), ...(payload.skillExecution ? {skillExecution: payload.skillExecution as NonNullable<TraceGenerationRequest['skillExecution']>} : {}), cases: [{caseId: row.id, input: row.input.trim(),...(conversation?{conversation}:{})}]};
   }
 }
 

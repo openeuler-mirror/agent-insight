@@ -1902,7 +1902,7 @@ test("Qoder OTLP adapter converts the latest snapshot into an ExecutionRecord", 
   assert.equal(record.tokens, 65)
   assert.equal(record.input_tokens, 50)
   assert.equal(record.output_tokens, 15)
-  assert.equal(record.latency, 4)
+  assert.equal(record.latency, 4000)
   assert.equal(record.llm_call_count, 2)
   assert.equal(record.tool_call_count, 4)
   assert.equal(record.tool_call_error_count, 1)
@@ -2330,7 +2330,7 @@ test("Qoder OTLP adapter replaces an older session snapshot with the latest comp
 
   assert.ok(record)
   assert.equal(record.final_result, "第二次完成")
-  assert.equal(record.latency, 60)
+  assert.equal(record.latency, 60000)
   assert.equal(record.force_query_update, true)
   assert.equal(Object.hasOwn(record, "allow_snapshot_shrink"), false)
 })
@@ -2596,7 +2596,7 @@ test("Qoder framework and OTLP registries expose plugin onboarding and snapshot 
   assert.equal(framework.capabilities?.skills, true)
   assert.equal(framework.capabilities?.subagentTree, true)
   assert.equal(framework.capabilities?.allowSnapshotShrink, true)
-  assert.deepEqual(listOtelTraceAdapters().map((adapter) => adapter.id), ["xgovernor-agent", "actrail", "langfuse-langgraph", "hermes", "qwencode", "openclaw", "qwenpaw", "codex", "llamaindex", "qoder", "pi-agent", "workbuddy", "mcts-xgovernor", "dify", "generic"])
+  assert.deepEqual(listOtelTraceAdapters().map((adapter) => adapter.id), ['autogen', "xgovernor-agent", "actrail", "langfuse-langgraph", "hermes", "qwencode", "openclaw", "qwenpaw", "codex", "llamaindex", "qoder", "pi-agent", "workbuddy", "mcts-xgovernor", "dify", "generic"])
 })
 
 test("Qoder setup merges idempotently and removes only Agent Insight hooks", () => {

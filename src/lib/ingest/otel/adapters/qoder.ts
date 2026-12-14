@@ -428,7 +428,7 @@ export function aggregateQoderOtelTraceEvents(sessionId: string, allEvents: Otel
     output_tokens: tokenUsageAvailable && !tokenUsageEstimated ? usage.output : undefined,
     reasoning_tokens: tokenUsageAvailable && !tokenUsageEstimated && usage.reasoning ? usage.reasoning : undefined,
     token_usage_estimated: tokenUsageEstimated,
-    latency: Math.max(0, rootCompleted - rootStarted) / 1000,
+    latency: Math.max(0, rootCompleted - rootStarted),
     final_result: finalResult,
     timestamp: new Date(rootStarted),
     trace_completed_at: rootAttrs['qoder.trace.completed'] ? new Date(rootCompleted) : null,

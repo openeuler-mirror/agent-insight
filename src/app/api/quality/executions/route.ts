@@ -93,7 +93,7 @@ export async function GET(req: Request) {
 
         const rows = slice.map((r) => {
             return {
-                id: r.upload_id || r.task_id || '',          // 下钻 /fault?executionId 用
+                id: r.upload_id || r.task_id || '',          // 下钻 /agent-debug?executionId 用
                 task_id: r.task_id,
                 upload_id: r.upload_id,
                 query: r.query,

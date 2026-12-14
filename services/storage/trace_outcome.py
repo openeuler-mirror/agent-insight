@@ -15,6 +15,16 @@ SCOPE='trace-outcome'
 SLOT='__trace_outcome__'
 
 
+def outcome_identity(workspace,owner,route):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL,_json(['trace-outcome/v1',workspace,owner,route['trace_id'],route['incarnation']])))
+
+
+def empty_outcome(route,identity):
+    result={'outcome':None,'is_evaluating':False,'run_id':None,'experiment_id':identity}
+    boundary={'trace_id':route['trace_id'],'incarnation':str(route['incarnation']),'route_epoch':str(route['route_epoch']),'head':None,'slot':None,'selection':None}
+    return result,boundary
+
+
 def _source(store,con,token,ws,reference,write=False):
     scope=store.iam._scope(con,token);store.iam._workspace(scope,ws,'read')
     aliases=con.execute("SELECT DISTINCT trace_id FROM trace_legacy_ids WHERE workspace_id=? AND alias_id=? AND alias_kind IN ('task','execution')",(ws,identifier(reference))).fetchall()
@@ -23,7 +33,7 @@ def _source(store,con,token,ws,reference,write=False):
     _,route=TraceMetadata(store.control)._trace(con,token,ws,trace,'write' if write else 'read')
     owner=con.execute("SELECT owner_principal_id FROM iam_resource_access WHERE workspace_id=? AND resource_kind='trace' AND resource_id=?",(ws,trace)).fetchone()[0]
     if write and scope.principal_id!=owner:raise Forbidden('Only the Trace owner can evaluate or cancel')
-    identity=str(uuid.uuid5(uuid.NAMESPACE_URL,_json(['trace-outcome/v1',ws,owner,trace,route['incarnation']])))
+    identity=outcome_identity(ws,owner,route)
     return scope,dict(route),owner,identity
 
 
@@ -66,8 +76,7 @@ def _lookup_tx(store,con,token,ws,body):
     if 'require_write' in body and type(body['require_write']) is not bool:raise ValueError('Write preflight flag must be boolean')
     scope,route,owner,identity=_source(store,con,token,ws,body['trace_ref'],body.get('require_write') is True)
     head=con.execute('SELECT * FROM experiment_heads WHERE workspace_id=? AND experiment_id=?',(ws,identity)).fetchone()
-    result={'outcome':None,'is_evaluating':False,'run_id':None,'experiment_id':identity}
-    boundary={'trace_id':route['trace_id'],'incarnation':str(route['incarnation']),'route_epoch':str(route['route_epoch']),'head':None,'slot':None,'selection':None}
+    result,boundary=empty_outcome(route,identity)
     annotation=con.execute('SELECT revision,extra_json FROM trace_annotations WHERE workspace_id=? AND trace_id=?',(ws,route['trace_id'])).fetchone()
     reset=json.loads(annotation['extra_json']).get('outcome_reset') if annotation else None
     if reset is not None:

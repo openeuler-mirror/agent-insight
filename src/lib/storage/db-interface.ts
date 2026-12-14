@@ -36,8 +36,15 @@ export interface DatabaseAdapter {
     findUserByApiKey(apiKey: string): Promise<any>;
     findUserByUsername(username: string): Promise<any>;
     findUserByExternalAccount(externalAccount: string): Promise<any>;
+    findUsers(): Promise<any[]>;
     updateUserExternalAccount(username: string, externalAccount: string): Promise<any>;
+    updateUserPassword(username: string, data: {
+        passwordHash: string | null;
+        passwordUpdatedAt: Date | null;
+        mustChangePassword: boolean;
+    }): Promise<any>;
     createUser(data: any): Promise<any>;
+    disableUser(username: string, data: { apiKey: string; disabledAt: Date }): Promise<any>;
 
     // Skill operations
     findSkill(name: string, user: string | null): Promise<any>;
@@ -141,6 +148,10 @@ class PrismaAdapter implements DatabaseAdapter {
         return this.client.user.findUnique({ where: { externalAccount } });
     }
 
+    async findUsers() {
+        return this.client.user.findMany({ orderBy: { username: 'asc' } });
+    }
+
     async updateUserExternalAccount(username: string, externalAccount: string) {
         return this.client.user.update({
             where: { username },
@@ -148,8 +159,27 @@ class PrismaAdapter implements DatabaseAdapter {
         });
     }
 
+    async updateUserPassword(username: string, data: {
+        passwordHash: string | null;
+        passwordUpdatedAt: Date | null;
+        mustChangePassword: boolean;
+    }) {
+        return this.client.user.update({
+            where: { username },
+            data,
+        });
+    }
+
     async createUser(data: any) {
         return this.client.user.create({ data });
+    }
+
+    async disableUser(username: string, data: { apiKey: string; disabledAt: Date }) {
+        const result = await this.client.user.updateMany({
+            where: { username, disabledAt: null },
+            data,
+        });
+        return result.count > 0 ? this.client.user.findUnique({ where: { username } }) : null;
     }
 
     async findSkill(name: string, user: string | null) {

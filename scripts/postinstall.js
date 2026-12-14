@@ -16,14 +16,13 @@
  */
 
 
-const { execSync } = require('child_process')
+const { execFileSync, execSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 
 const {
   ensureEnvFile,
   ensureDataDirectory,
-  runCommand,
   getDataRoot,
   migrateDataIfNeeded
 } = require('./utils.js')
@@ -85,7 +84,6 @@ try {
   const envPath = path.join(dataRoot, '.env')
   const fileEnv = fs.existsSync(envPath) ? require('dotenv').parse(fs.readFileSync(envPath)) : {}
   const dbUrl = resolveStartupDatabaseUrl(fileEnv, process.env, dataRoot)
-  const dbPath = dbUrl.startsWith('file:') ? dbUrl.slice(5) : dbUrl
   if (!process.env.AGENT_INSIGHT_HOME && !process.env.DATABASE_URL && !fileEnv.DATABASE_URL) {
     migrateDataIfNeeded()
   }
@@ -230,6 +228,20 @@ try {
       }
     }
     console.log()
+  }
+
+  if (fs.existsSync(path.join(PACKAGE_ROOT, 'config', 'benchmark', 'platform.yaml'))) {
+    try {
+      const projectEnvPath = path.join(PACKAGE_ROOT, '.env')
+      const projectEnv = fs.existsSync(projectEnvPath) ? require('dotenv').parse(fs.readFileSync(projectEnvPath)) : {}
+      execFileSync(process.execPath, [path.join(__dirname, 'benchmark', 'platform-harbor.cjs')], {
+        cwd: PACKAGE_ROOT,
+        env: { ...projectEnv, ...fileEnv, ...process.env, AGENT_INSIGHT_PACKAGE_ROOT: PACKAGE_ROOT },
+        stdio: 'inherit',
+      })
+    } catch {
+      console.warn('Harbor Hub 导入依赖尚未就绪。请检查 uv 或 Python 3.12+ 及软件包源，再运行 npm install。')
+    }
   }
 
   console.log('=== Initialization Complete ===')

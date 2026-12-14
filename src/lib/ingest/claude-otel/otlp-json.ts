@@ -91,17 +91,37 @@ function asOptionalNumber(value: any): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function asNumber(value: any, fallback = 0): number {
-  if (value === undefined || value === null || value === '') return fallback;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : fallback;
-}
-
 function firstDefined(...values: any[]): any {
   for (const value of values) {
     if (value !== undefined && value !== null && value !== '') return value;
   }
   return undefined;
+}
+
+/** Keep an absent measurement distinguishable from an explicitly reported zero. */
+export function readOtlpTokenUsage(attributes: Record<string, unknown>): OtelTraceEvent['usage'] | undefined {
+  const input = asOptionalNumber(firstDefined(
+    attributes['gen_ai.usage.input_tokens'], attributes['gen_ai.usage.prompt_tokens'],
+    attributes['gen_ai.response.usage.input_tokens'], attributes['llm.usage.prompt_tokens'],
+    attributes['llm.token_count.prompt'],
+  ));
+  const output = asOptionalNumber(firstDefined(
+    attributes['gen_ai.usage.output_tokens'], attributes['gen_ai.usage.completion_tokens'],
+    attributes['gen_ai.response.usage.output_tokens'], attributes['llm.usage.completion_tokens'],
+    attributes['llm.token_count.completion'],
+  ));
+  const reasoning = asOptionalNumber(firstDefined(attributes['gen_ai.usage.reasoning_tokens'], attributes['llm.token_count.reasoning']));
+  const total = asOptionalNumber(firstDefined(
+    attributes['gen_ai.usage.total_tokens'], attributes['gen_ai.response.usage.total_tokens'],
+    attributes['llm.usage.total_tokens'], attributes['llm.token_count.total'],
+  ));
+  if ([input, output, reasoning, total].every(value => value === undefined)) return undefined;
+  return {
+    input_tokens: input ?? 0,
+    output_tokens: output ?? 0,
+    reasoning_tokens: reasoning || undefined,
+    total_tokens: total ?? ((input ?? 0) + (output ?? 0) + (reasoning ?? 0)),
+  };
 }
 
 function stableTraceKey(value: string): string {
@@ -343,30 +363,6 @@ export function normalizeClaudeOtlpTraces(
           if (sessionId === 'unknown' && traceId) sessionId = traceId;
           if (!sessionId) continue;
 
-          const inputTokens = asNumber(firstDefined(
-            attributes['gen_ai.usage.input_tokens'],
-            attributes['gen_ai.usage.prompt_tokens'],
-            attributes['gen_ai.response.usage.input_tokens'],
-            attributes['llm.usage.prompt_tokens'],
-            attributes['llm.token_count.prompt'],
-          ));
-          const outputTokens = asNumber(firstDefined(
-            attributes['gen_ai.usage.output_tokens'],
-            attributes['gen_ai.usage.completion_tokens'],
-            attributes['gen_ai.response.usage.output_tokens'],
-            attributes['llm.usage.completion_tokens'],
-            attributes['llm.token_count.completion'],
-          ));
-          const reasoningTokens = asNumber(firstDefined(
-            attributes['gen_ai.usage.reasoning_tokens'],
-            attributes['llm.token_count.reasoning'],
-          ));
-          const explicitTotalTokens = asOptionalNumber(firstDefined(
-            attributes['gen_ai.usage.total_tokens'],
-            attributes['gen_ai.response.usage.total_tokens'],
-            attributes['llm.usage.total_tokens'],
-            attributes['llm.token_count.total'],
-          ));
           const startTimeNano = nanoToBigInt(span?.startTimeUnixNano);
           const endTimeNano = nanoToBigInt(span?.endTimeUnixNano);
           const latencyMs = endTimeNano > startTimeNano
@@ -400,12 +396,7 @@ export function normalizeClaudeOtlpTraces(
               attributes['llm.model_name'],
               attributes['gen_ai.response.model'],
             ),
-            usage: {
-              input_tokens: inputTokens,
-              output_tokens: outputTokens,
-              reasoning_tokens: reasoningTokens || undefined,
-              total_tokens: explicitTotalTokens ?? (inputTokens + outputTokens + reasoningTokens),
-            },
+            usage: readOtlpTokenUsage(attributes) ?? { input_tokens: 0, output_tokens: 0, reasoning_tokens: undefined, total_tokens: 0 },
             latencyMs,
             startTimeMs,
             attributes: eventAttributes,

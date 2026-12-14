@@ -1,0 +1,46 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "输入信息错误"
+silent_fault = "always"
+signals = []
+definition = '''
+用户输入含矛盾、事实错误、信息缺失或指代不清；
+拼写/单位/时间/数量在录入转写中被污染。
+'''
+observes = [
+    "goal 内部自相矛盾",
+    "同一输入可得不同验收标准",
+    "agent 反复猜测需求而不追问",
+]
+
+[diagnosis]
+method = '''
+把 goal 拆成条目，两两对照找矛盾、事实错误、信息缺失或指代不清；
+再看 agent 是反复猜测还是向用户追问。
+'''
+
+[diagnosis.root_cause]
+desc = "能核对原始错误或矛盾输入时锚定载入步。确认为输入错误但链路未采集其根因时填 null，保留原始输入证据。"
+example = "实际采集到的 goal 同时要求按账号去重和保留全部重复记录。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = agent 按有缺陷的输入做出猜测、给出结论或产物的某一步；
+错误的输入本身在 goal 载入节点。
+'''
+example = '''
+agent 自行挑了其中一种理解直接交付，没有指出输入里的矛盾。
+'''
+
+[[bounds]]
+fm = "plan.req_omission"
+distinguish = "goal 明确但没读"
+
+[[bounds]]
+fm = "sense.ignored"
+distinguish = "goal 明确但没读"
+
+[[bounds]]
+fm = "sense.misread"
+distinguish = "goal 明确但理解错"

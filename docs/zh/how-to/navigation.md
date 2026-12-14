@@ -17,6 +17,7 @@ changefreq: "monthly"
 - [在 OpenShift 上部署服务端](./platform/deploy-openshift.md)（含 Developer Sandbox 集群内构建）
 - [升级与回滚](./platform/upgrade-and-rollback.md)
 - [备份与恢复](./platform/backup-and-restore.md)
+- [运行与排障：Coding Agent 示例](./platform/coding-demo.md)
 - [Conventions & Extension](./platform/conventions-and-extension.md)
 - [Agent-insight 共享账户接入说明](./platform/deploy-shared-account.md)
 - [Docker 测试构建](./platform/docker-testing.md)
@@ -27,7 +28,6 @@ changefreq: "monthly"
 - [客户端安装](./platform/settings/access-control.md)
 - [Agent 运行时](./platform/settings/agent-runtimes.md)
 - [模型注册](./platform/settings/model-registry.md)
-- [Agent 运行时](./platform/settings/agent-runtime.md)
 - [用量统计](./platform/settings/usage-analytics.md)
 - [联网搜索](./platform/settings/web-search.md)
 - [概览面板](./platform/workspace-overview.md)
@@ -51,10 +51,8 @@ changefreq: "monthly"
 
 - [Benchmark 通用服务部署指南](./evaluation/benchmarks/deploy-services.md)
 - [SWE-bench 部署指南](./evaluation/benchmarks/deploy-swe-bench.md)
-- [ZSoft 部署指南](./evaluation/benchmarks/deploy-zsoft.md)
 - [Benchmark 接入开发规范](./evaluation/benchmarks/develop-benchmark.md)
-- [自定义 Benchmark 接入指南](./evaluation/benchmarks/onboard-custom-benchmark.md)（含项目地址与 Benchmark 来源驱动的自动接入 Skill）
-- [ZSoft 评测资产发布指南](./evaluation/benchmarks/release-zsoft-assets.md)
+- [自定义 Benchmark 接入指南](./evaluation/benchmarks/onboard-custom-benchmark.md)（最小 Task、目录导入与评分验证）
 - [评测数据集](./evaluation/datasets.md)
 - [评估器开发指南](./evaluation/develop-evaluator.md)
 - [评估器](./evaluation/evaluators.md)
@@ -67,7 +65,7 @@ changefreq: "monthly"
 
 ## 诊断
 
-- [智能诊断](./diagnosis/agent-debug/diagnosis.md)（含评测输入冻结、诊断发现与 Skill 基线核验）
+- [故障诊断](./diagnosis/agent-debug/diagnosis.md)（含评测输入冻结、诊断发现与 Skill 基线核验）
 
 ## 优化
 

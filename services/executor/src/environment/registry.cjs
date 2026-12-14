@@ -16,19 +16,10 @@
 
 'use strict'
 
-const fs = require('node:fs')
-const path = require('node:path')
 function loadEnvironmentAdapter(key) {
-  const builtins = { generic: './datasets/generic.cjs', reliability: './datasets/reliability.cjs' }
-  let implementation
-  if (Object.hasOwn(builtins, key)) implementation = require(builtins[key])
-  else {
-    const installed = path.resolve(__dirname, '../generated/benchmark-catalog/executors.cjs')
-    const catalog = require(fs.existsSync(installed) ? installed : path.resolve(__dirname, '../../../../generated/benchmark-catalog/executors.cjs'))
-    const descriptor = catalog.generatedEnvironmentPreparationDescriptors?.find(item => item.datasetAdapterKey === key)
-    if (!descriptor) throw Object.assign(new Error('客户端未包含该数据集的环境准备能力，请更新客户端后重试。'), { code: 'ENVIRONMENT_ADAPTER_UNAVAILABLE' })
-    implementation = require(descriptor.modulePath)
-  }
+  const builtins = { harbor: './datasets/harbor.cjs', generic: './datasets/generic.cjs', reliability: './datasets/reliability.cjs' }
+  if (!Object.hasOwn(builtins, key)) throw Object.assign(new Error('客户端缺少该数据集的环境准备能力'), { code: 'ENVIRONMENT_ADAPTER_UNAVAILABLE' })
+  const implementation = require(builtins[key])
   if (typeof implementation.checkEnvironment !== 'function' || typeof implementation.prepareEnvironment !== 'function') throw new Error('数据集环境准备协议不兼容，请更新客户端。')
   return implementation
 }
@@ -38,8 +29,8 @@ async function prepareEnvironment(context, services, report, load = loadEnvironm
   let result = await adapter.checkEnvironment(context, services)
   if (result.issues.length) return { state: 'needs_action', issues: result.issues }
   if (result.prepare.length) {
-    await report({ state: 'preparing' })
-    await adapter.prepareEnvironment(context, services, report)
+    await report({ state: 'preparing', ...(result.durationHint ? { durationHint: result.durationHint } : {}) })
+    await adapter.prepareEnvironment(context, services, report, result.prepare)
     await report({ state: 'checking' })
     result = await adapter.checkEnvironment(context, services)
   }

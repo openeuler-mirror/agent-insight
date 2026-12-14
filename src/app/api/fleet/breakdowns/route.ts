@@ -26,6 +26,7 @@ import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytic
 //  - flags.* 显式告诉前端哪些维度当前无数据源。
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/storage/prisma';
+import { demoTraceFilter } from '@/lib/demo/coding/isolation';
 import { resolveTraceReadScope } from '@/lib/auth/admin';
 import {
     normalizeWindow, planOf, bucketStarts, bucketLabel, pct,
@@ -68,6 +69,7 @@ export async function GET(req: Request) {
         const { username, user } = analytics ? {username: analytics.username, user: undefined} : await resolveTraceReadScope(req);
         if (!username) return NextResponse.json({ error: 'Missing user identity' }, { status: 401 });
         const userFilter = analytics ? {} : user ? { user } : {};
+        const demoFilter = analytics ? {} : await demoTraceFilter(user || null, url.searchParams.get('includeDemo') === '1');
 
         const window = normalizeWindow(url.searchParams.get('window'));
         const plan = planOf(window);
@@ -76,7 +78,7 @@ export async function GET(req: Request) {
         const from = starts[0];
 
         const rows = (await executionReader.findMany({
-            where: { ...userFilter, timestamp: { gte: new Date(from) } },
+            where: { ...userFilter, ...demoFilter, timestamp: { gte: new Date(from) } },
             select: {
                 id: true, taskId: true, timestamp: true, latency: true,
                 toolCallCount: true, toolCallErrorCount: true, llmCallCount: true, failures: true,

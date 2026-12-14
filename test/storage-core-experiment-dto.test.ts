@@ -32,13 +32,17 @@ test('original detail and list preserve identity, case text and zero human score
  }finally{if(old===undefined)delete process.env.AGENT_INSIGHT_TRACE_STORAGE;else process.env.AGENT_INSIGHT_TRACE_STORAGE=old;}
 });
 
-test('the original create API retains validation and writes a frozen core record without a legacy Experiment row',async()=>{
+test('the original create API retains validation and writes a frozen core record without a legacy Experiment row',async t=>{
+ const {startIsolatedControlCore}=await import('./helpers/isolated-control-core');
+ const live=await startIsolatedControlCore([{username,principal:'owner',workspace:'w'}]);
+ t.after(()=>live.dispose());
  const {POST:createExperiment}=await import('@/app/api/experiments/route');const {withCoreExperiments,runWithCoreExperimentContext,requireCoreExperimentContext}=await import('@/lib/storage-core/experiments');
- const previous=process.env.AGENT_INSIGHT_TRACE_STORAGE;process.env.AGENT_INSIGHT_TRACE_STORAGE='core';process.env.AGENT_INSIGHT_STORAGE_CORE_URL='http://127.0.0.1:19000';
+ const previous=process.env.AGENT_INSIGHT_TRACE_STORAGE;process.env.AGENT_INSIGHT_TRACE_STORAGE='core';process.env.AGENT_INSIGHT_STORAGE_CORE_URL=live.origin;
  const body={user:'forged',name:'新存储实验创建',agentName:'build',evaluatorIds:['preset-result-answer'],cases:[{input:'完整问题',actualOutput:'完整回答',referenceOutput:'完整参考'}]};
- const request=new Request('http://localhost/api/experiments',{method:'POST',headers:{authorization:'Bearer api_'+'Q'.repeat(43),'content-type':'application/json'},body:JSON.stringify(body)});let created:Record<string,unknown>|undefined;
+ const request=new Request('http://localhost/api/experiments',{method:'POST',headers:{authorization:'Bearer '+live.tokens[username],'content-type':'application/json'},body:JSON.stringify(body)});let created:Record<string,unknown>|undefined;
  const fetcher:typeof fetch=async(url,options)=>{
   const path=new URL(String(url)).pathname;if(path==='/v1/auth/me')return Response.json({principal_id:'owner',username,workspace_id:'w',workspaces:[{workspace_id:'w'}]});
+  if(path==='/v1/compat/evaluation-versions')return fetch(url,options);
   const payload=JSON.parse(String(options?.body));if(path==='/v1/compat/platform-control')return controls(payload);if(path==='/v1/compat/evaluators')return Response.json({value:payload.action==='freeze'?{schemaVersion:1,cards:{},releases:[],list_etag:'"empty"'}:{evaluators:[],releases:[],etag:'"empty"',list_release_id:null}});
   assert.equal(path,'/v1/compat/experiments');if(payload.action==='lookup_operation')return Response.json({value:{found:false}});assert.equal(payload.action,'create');created=payload.experiment;return Response.json({value:{experiment:{...created,id:'created-core'},revision:'1',lifecycle_revision:'1',etag:'"exp:1"'}});
  };

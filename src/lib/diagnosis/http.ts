@@ -23,7 +23,7 @@ export async function diagnosisUser(request: Request) {
 export async function diagnosisResponse(operation: () => Promise<unknown>, status = 200) {
   try { return NextResponse.json(await operation(), { status }); }
   catch (error) {
-    if (error instanceof DiagnosisError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (error instanceof DiagnosisError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error instanceof ZodError || error instanceof SyntaxError) return NextResponse.json({ error: '请求参数不合法' }, { status: 400 });
     return coreExperimentFailure(error);
   }

@@ -17,6 +17,7 @@ import { requireCoreControlContext } from '@/lib/storage-core/control-context';
  */
 
 
+import { skillVisibilityWhere } from '@/lib/auth/auth';
 import { db } from '@/lib/storage/prisma';
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -27,15 +28,10 @@ async function handleGET(request: NextRequest) {
         const { username } = requireCoreControlContext().actor;
         const urlPrefix = process.env.NEXT_PUBLIC_URL_PREFIX || '';
 
-        const where: any = { isUploaded: true };
-
-        if (username) {
-            where.OR = [
-                { user: username },
-                { user: null },
-                { visibility: 'public' }
-            ];
-        }
+        const where: any = {
+            isUploaded: true,
+            ...skillVisibilityWhere(username),
+        };
 
         const skills = await db.findSkills(where);
 

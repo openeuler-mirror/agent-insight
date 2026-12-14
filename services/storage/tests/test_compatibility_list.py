@@ -120,6 +120,39 @@ class CompatibilityListTests(TraceQueryTests):
         self.assertEqual(stats['total'],3);self.assertEqual(stats['failedCount'],1)
         self.assertIsInstance(stats['avgLatencyMs'],(float,int));self.assertIsInstance(stats['toolErrorRate'],(float,int))
 
+    def test_records_and_stats_reuse_sqlite_service_connection(self):
+        import secrets
+        import sqlite3
+        import threading
+        from unittest.mock import patch
+        from services.storage.compatibility_list import LegacyTraceList
+        from services.storage.migrations import load_migrations
+        from services.storage.sqlite_network import NetworkSQLiteStore
+        from services.storage.sqlite_server import Server
+        from services.storage.trace_service import TraceQueries
+
+        token = secrets.token_hex(32)
+        with Server(('127.0.0.1', 0), self.store.path, token) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                network = NetworkSQLiteStore({'endpoint': f'http://127.0.0.1:{server.server_port}',
+                                              'token': token, 'artifacts': self.temp.name})
+                network.clock = self.store.clock
+                api = LegacyTraceList(TraceQueries(network, self.facts, cursor_secret=b'unit-test-secret-not-for-deployment'))
+                for part in ('records', 'stats'):
+                    with self.subTest(part=part):
+                        params = {'paginated': '1', 'listPart': part}
+                        expected = self.compatible().read(self.tokens['admin'], 'w', params)
+                        with (
+                            patch('services.storage.sqlite_server.sqlite3.connect', wraps=sqlite3.connect) as connect,
+                            patch('services.storage.migrations.load_migrations', wraps=load_migrations) as load,
+                        ):
+                            self.assertEqual(api.read(self.tokens['admin'], 'w', params), expected)
+                            # The outer read and its nested authorization read need separate snapshots.
+                            self.assertEqual((connect.call_count, load.call_count), (2, 0))
+            finally:
+                server.shutdown()
+
     def test_member_scope_precedes_filters_and_a_spoofed_user_cannot_expand_it(self):
         rows=self.compatible().read(self.tokens['alice'],'w',{'user':'bob','traceUser':'bob'})
         self.assertEqual(rows,[])

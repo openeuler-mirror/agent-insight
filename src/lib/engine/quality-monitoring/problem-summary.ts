@@ -135,7 +135,7 @@ export interface ProblemSummaryInput {
     interactionsByTrace?: Map<string, unknown[]>;
     /** SkillIssue 表行（未解决，已 scope 到 T）；缺省退化为仅用 Execution.skillIssues JSON 快照。 */
     skillIssueRows?: SkillIssueRowLite[];
-    /** executionId → 诊断根因摘要（join AgentDebugReport，status=done）；缺省不做诊断增强。 */
+    /** executionId → 诊断根因摘要（来自已发布故障报告）；缺省不做诊断增强。 */
     diagnosesByTrace?: Map<string, DiagnosisLite>;
     structuredErrors?: StructuredTraceErrors[];
 }
@@ -342,6 +342,7 @@ export function buildSkillDrag(rows: SkillIssueRowLite[], traces: TraceLite[]): 
 /** 诊断 triage 分类 / 根因模块 → 责任归因（诊断信号优先级高于文本规则）。 */
 function attributionOfDiagnosis(d: DiagnosisLite): Attribution {
     if (d.category === 'infra' || d.category === 'tool_systemic') return '工具&infra';
+    if (d.category === 'agent_execution') return 'agent逻辑';
     switch (d.module) {
         case 'planning': case 'memory': case 'reflection': return 'agent逻辑';
         case 'action': case 'system': return '工具&infra';
@@ -364,7 +365,8 @@ export function applyDiagnoses(problems: ProblemItem[], diagnoses: Map<string, D
         if (!ds.length) continue;
         p.diagnosedTraces = ds.length;
         const votes = new Map<string, number>();
-        for (const d of ds) votes.set(d.module, (votes.get(d.module) ?? 0) + 1);
+        for (const d of ds) if (d.module) votes.set(d.module, (votes.get(d.module) ?? 0) + 1);
+        if (!votes.size) continue;
         const [topModule, topCount] = [...votes.entries()].sort((a, b) => b[1] - a[1])[0];
         p.rootCauseModule = topModule;
         if (topCount * 2 >= ds.length) p.attribution = attributionOfDiagnosis(ds.find((d) => d.module === topModule)!);
@@ -387,7 +389,7 @@ export function summarizeDiagnoses(traces: TraceLite[], diagnoses: Map<string, D
         const d = diagnoses.get(t.executionId);
         if (!d) continue;
         diagnosed++;
-        counts.set(d.module, (counts.get(d.module) ?? 0) + 1);
+        if (d.module) counts.set(d.module, (counts.get(d.module) ?? 0) + 1);
     }
     const total = [...counts.values()].reduce((a, b) => a + b, 0) || 1;
     const moduleFingerprint = [...counts.entries()]

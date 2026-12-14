@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { experimentTraceAgentWhere } from './agent-identity';
+
 export interface ExperimentTraceFilters {
   search: string;
   from?: Date;
@@ -78,13 +80,16 @@ export function buildExperimentTraceWhere(
       }))
     : [];
 
+  const agentWhere = agent ? experimentTraceAgentWhere(agent) : undefined;
+  const constraints = agentWhere?.OR ? [agentWhere, ...tagFilters] : tagFilters;
+
   return {
     ...(username ? { user: username } : {}),
     isSubagent: false,
-    ...(agent ? { agentName: agent } : {}),
+    ...(agentWhere?.agentName ? { agentName: agentWhere.agentName } : {}),
     ...buildExperimentTraceSearchFilter(filters.search),
     ...(timestamp ? { timestamp } : {}),
-    ...(tagFilters.length > 0 ? { AND: tagFilters } : {}),
+    ...(constraints.length > 0 ? { AND: constraints } : {}),
     ...(filters.tagIds.length > 0 && !username ? { id: { in: [] } } : {}),
   };
 }

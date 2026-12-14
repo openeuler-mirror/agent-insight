@@ -77,6 +77,9 @@ export function createExperimentReadView(snapshots:ExperimentViewSnapshot[],opti
  const tables:Record<string,Row[]>={experiment:[],experimentCase:[],experimentEvalResult:[],experimentGroup:[],experimentEvalComment:[],experimentTraceAttempt:[],experimentCancellation:[],experimentLocalExecution:[],execution:[],session:[],benchmarkCaseRun:[],reliabilityCommand:[],faultInjectionRun:[],grayscaleTask:[]};
  for(const snapshot of snapshots){
   const experiment=hydrated(snapshot.experiment);if('coreActiveCancellationIds'in experiment){const ids=experiment.coreActiveCancellationIds;delete experiment.coreActiveCancellationIds;Object.defineProperty(experiment,'coreActiveCancellationIds',{value:ids,enumerable:false});}const cases=array(experiment.cases).map(hydrated);const groups=array(experiment.groups).map(hydrated);const comments=array(experiment.comments).map(hydrated);tables.experiment.push(experiment);relation(experiment,'cases',cases);relation(experiment,'groups',groups);relation(experiment,'comments',comments);if(!('benchmarkBinding'in experiment))experiment.benchmarkBinding=null;
+  if (record(experiment.benchmarkBinding)) {
+    experiment.benchmarkBinding = { runConfigJson: null, ...experiment.benchmarkBinding }
+  }
   coreProjections.set(experiment,Object.freeze({ownerRedacted:snapshot.gold_redacted===true,traceReadiness:Object.freeze(Object.fromEntries(Object.entries(snapshot.business_trace_readiness||{}).map(([id,value])=>[id,Object.freeze({...value})])))}));
   for(const item of cases){
    if('coreExecution' in item){const execution=item.coreExecution;delete item.coreExecution;Object.defineProperty(item,'coreExecution',{value:execution,enumerable:false});}
@@ -89,7 +92,14 @@ export function createExperimentReadView(snapshots:ExperimentViewSnapshot[],opti
   for(const [model,key] of Object.entries({execution:'executions',session:'sessions',experimentCancellation:'cancellations',experimentLocalExecution:'local_executions',benchmarkCaseRun:'benchmark_runs',reliabilityCommand:'commands',faultInjectionRun:'fi_runs',grayscaleTask:'grayscale_tasks'}))tables[model].push(...array(snapshot[key as keyof ExperimentViewSnapshot]).map(value=>{
    const row=hydrated(value);
    if(model==='execution'&&row.isSubagent==null)row.isSubagent=false;
-   if(model==='benchmarkCaseRun'&&Array.isArray(row.evaluations))row.evaluations=array(row.evaluations).map(hydrated);
+   if (model === 'benchmarkCaseRun') {
+    row.datasetCaseId ??= null;
+    row.reliabilityEvidenceJson ??= null;
+    if (record(row.experimentCase)) {
+      row.experimentCase = { reliabilityCondition: null, reliabilityRepeat: null, ...row.experimentCase };
+    }
+    if (Array.isArray(row.evaluations)) row.evaluations = array(row.evaluations).map(hydrated);
+   }
    for(const field of model==='session'?['startTime','endTime']:model==='execution'?['timestamp']:[])if(typeof row[field]==='string'){const date=new Date(row[field] as string);if(!Number.isFinite(date.valueOf()))unavailable('Invalid Experiment source timestamp');row[field]=date;}
    if(model==='session'){
     for(const field of ['label','query','endTime','model','interactions','langfuseTraceNodes'])if(!(field in row))row[field]=null;

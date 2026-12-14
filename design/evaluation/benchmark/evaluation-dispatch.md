@@ -1,5 +1,7 @@
 # Benchmark 步骤 08～09：提交校验与评测下发后端设计
 
+> 历史设计。本文记录 Harbor 迁移前的独立 Evaluator 架构。部署与配置请参阅[现行 Harbor 部署指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-services.md)。
+
 > 范围：高保真步骤 08、09——Agent Insight 校验执行器提交、构造评测任务、持久化并通过 REST 下发评测服务。  
 > 不包含前端、评测服务内部 Harness 执行、结果回传和 `normalizeResult()`。  
 > 前序：[Agent 执行前服务端设计](agent-pre-execution.md)、[执行器后端设计](executor.md)。
@@ -189,52 +191,9 @@ evaluation: {
 
 实现第一依据是 SWE-bench 官方 [`make_test_spec()`](https://github.com/SWE-bench/SWE-bench/blob/main/swebench/harness/utils.py) 和 [`run_instance()`](https://github.com/SWE-bench/SWE-bench/blob/main/swebench/harness/run_evaluation.py)；Adapter 只负责把平台字段映射到官方输入，不复制 Harness 的应用 Patch、运行测试和判分实现。
 
-## 4. 评测服务地址配置
+## 4. 评分配置
 
-不让实验请求携带 URL，也暂不实现评测服务注册中心。增加目标解析协议：
-
-```ts
-type EvaluatorTarget = {
-  targetKey: string
-  baseUrl: string
-  evaluatorKey: string
-  configRevision?: string
-}
-
-interface EvaluatorTargetResolver {
-  resolve(evaluatorKey: string): EvaluatorTarget
-}
-
-class EnvEvaluatorTargetResolver implements EvaluatorTargetResolver {}
-```
-
-类名为兼容历史保留，实际通过 `EvaluatorRuntimeConfigProvider` 读取完整配置快照。优先读取权限为 `0600` 的 `data/config/benchmark-evaluator.env`，文件不存在时回退进程环境变量；非法或半写入更新继续使用上一份有效快照。
-
-当前配置：
-
-```dotenv
-# Agent Insight → 评测服务；本机开发先这样配置
-AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL=http://127.0.0.1:3001
-
-# 可选；仅在执行器需要使用不同本地入口时设置
-AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL=http://127.0.0.1:3000
-
-# 受控白名单网络默认允许 HTTP；设为 false 可强制非回环 Evaluator 使用 HTTPS
-AGENT_INSIGHT_BENCHMARK_EVALUATOR_ALLOW_INSECURE_HTTP=true
-```
-
-规则：
-
-- 未配置评测地址时，合法提交仍可形成 `Evaluation(queued)`，调度停在 `EVALUATOR_NOT_CONFIGURED`；
-- Agent Insight 从实验启动请求的 `Host` / `X-Forwarded-*` 推导并冻结任务协议中的平台回调地址，不再读取 `AGENT_INSIGHT_PUBLIC_BASE_URL`；
-- URL 必须是绝对 `http/https`，拒绝用户名、密码、query 和 fragment；禁止重定向；
-- 默认允许受控白名单网络中的 HTTP；显式设置 `AGENT_INSIGHT_BENCHMARK_EVALUATOR_ALLOW_INSECURE_HTTP=false` 后，非回环 Evaluator 必须使用 HTTPS；
-- 首次实际下发时把解析出的 `targetKey + baseUrl` 冻结到 Evaluation，之后重发继续使用原地址；配置变化只影响尚未绑定目标的新评测；
-- `none` 为默认模式，依赖双向网络边界隔离；显式 `token` 时，当前 Token 用于新任务，宽限期 Token 只用于接受旧任务回调；
-- 执行器任务默认使用 Public Base URL 回调；设置可选 Executor Callback Base URL 后只覆盖新建执行 Outbox，Evaluator 仍使用实验绑定中的公开地址；
-- 将来需要多个评测服务时增加 `RegisteredEvaluatorTargetResolver`，步骤 08、09 和 Adapter 不变。
-
-目标 URL、认证模式、当前 Token 和配置修订来自同一个不可变快照，避免热更新期间拼接新旧配置；实验请求不能传入评测地址，从入口上避免用户制造 SSRF。
+平台通过本机 Harbor CLI 运行评分。评分并发在 `config/benchmark/evaluator.local.yaml` 中配置。[现行 Harbor 部署指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-services.md)
 
 ## 5. 持久化与状态
 

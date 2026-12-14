@@ -20,6 +20,7 @@ import {readCoreExperimentTraces} from '@/lib/storage-core/experiment-traces';
 // 实验向导 ② 步：按 Agent 分页列 root trace，供圈选 case。
 // ok = 简单判定（toolCallErrorCount===0 且 failures 为空/null），仅作列表状态展示。
 // 对比向导：加 model 过滤参数；返回 model/skillName/skillVersion 供矩阵分组用。
+import { resolveExperimentTraceAgent } from '@/lib/engine/experiment/execution-targets';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/storage/prisma';
 import { resolveUser } from '@/lib/auth/auth';
@@ -63,7 +64,16 @@ export async function GET(req: Request):Promise<Response> {
   {
     try{return await withCoreExperiments(req,async()=>{
       const url=new URL(req.url);const filters=parseExperimentTraceFilters(url.searchParams);const query=new URLSearchParams({ownership:'user'});
-      const agent=url.searchParams.get('agent');if(agent)query.set('agentName',agent);
+      const agent = url.searchParams.get('agent');
+      if (agent) {
+        const { username, principalUsername } = requireCoreExperimentContext().actor;
+        const target = await resolveExperimentTraceAgent(username, agent);
+        query.set('agentName', target.agentName);
+        if (target.framework) {
+          query.set('framework', target.framework);
+          query.set('traceUser', principalUsername || username);
+        }
+      }
       if(filters.search)query.set('query',filters.search);if(filters.from)query.set('timeFrom',filters.from.toISOString());if(filters.to)query.set('timeTo',filters.to.toISOString());if(filters.tagIds.length)query.set('tagIds',filters.tagIds.join(','));
       const model=url.searchParams.get('model');if(model)query.set('filters',JSON.stringify([{column:'model',operator:'=',value:model}]));
       const rows=await readCoreExperimentTraces(requireCoreExperimentContext(),query);const page=Math.max(1,parseInt(url.searchParams.get('page')||'1',10)||1);const pageSize=Math.min(100,Math.max(1,parseInt(url.searchParams.get('pageSize')||'20',10)||20));

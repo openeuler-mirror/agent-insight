@@ -18,9 +18,10 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { publicTraceId, traceDetailHref } from '@/lib/trace-reference';
 import { Check, ChevronRight, Circle, CircleAlert, ExternalLink, LoaderCircle, Minus } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { benchmarkExecutionProgress, progressDuration, type BenchmarkProgressInput, type ProgressStepState } from '@/lib/benchmark/execution-progress';
+import { benchmarkExecutionProgress, harborTraceStatusLabel, progressDuration, type BenchmarkProgressInput, type ProgressStepState } from '@/lib/benchmark/execution-progress';
 
 const STATE_LABEL: Record<ProgressStepState, string> = {
   done: '已完成', running: '进行中', pending: '待开始', failed: '失败', cancelled: '已取消', skipped: '无需执行', unreached: '未执行',
@@ -38,11 +39,15 @@ export function BenchmarkExecutionProgress({ benchmark, caseTitle, refreshFailed
 }) {
   const [now, setNow] = useState(() => Date.now());
   const progress = benchmarkExecutionProgress(benchmark, now);
+  const sessionUnavailable = ['ENTERPRISE_NODE_UNAVAILABLE', 'ENTERPRISE_SESSION_FAILED', 'ENTERPRISE_CONNECTION_FAILED', 'ENTERPRISE_AGENT_UNAVAILABLE'].includes(benchmark.failure?.code || '');
+  const traceHint = (benchmark.harborTraceStatus && harborTraceStatusLabel[benchmark.harborTraceStatus])
+    || (benchmark.traceId ? '主 Agent 链路上传中' : sessionUnavailable ? '会话未创建，本次无作答链路' : '等待本次主 Agent 链路关联');
   useEffect(() => {
     if (!progress.active) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [progress.active]);
+  const traceTaskId = benchmark.traceTaskId || benchmark.traceId;
   const paused = refreshFailed || progress.delayed;
   const state: ProgressStepState = progress.failed ? 'failed' : progress.completed ? 'done' : progress.cancelled ? 'cancelled' : progress.active ? 'running' : 'pending';
   const tone = progress.failed ? 'var(--error)' : paused ? 'var(--warning)' : 'var(--foreground)';
@@ -76,16 +81,23 @@ export function BenchmarkExecutionProgress({ benchmark, caseTitle, refreshFailed
               <span className="pt-0.5" style={{ color: step.state === 'done' ? 'var(--success)' : undefined }}><StepIcon state={step.state} paused={paused} /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-3"><span className="font-medium">{step.title}</span><span className="shrink-0 text-xs text-foreground-muted">{step.state === 'running' && paused ? '待确认' : step.state === 'running' && progress.waiting ? '等待中' : STATE_LABEL[step.state]}</span></div>
-                {step.title === 'Agent 执行' && step.state !== 'skipped' && (
-                  benchmark.executionId && benchmark.traceId ? <Link
-                    href={`/trace?executionId=${encodeURIComponent(benchmark.executionId)}&taskId=${encodeURIComponent(benchmark.traceTaskId || benchmark.traceId)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-1 inline-flex items-center gap-1 rounded-sm text-xs text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                    aria-label="查看主 Agent 链路（新标签页打开）"
-                  >
-                    查看主 Agent 链路<ExternalLink aria-hidden="true" className="size-3" />
-                  </Link> : <p className="mt-1 text-xs text-foreground-muted">{benchmark.traceId ? '主 Agent 链路上传中' : '等待本次主 Agent 链路关联'}</p>
+                {step.showsAgentTrace && (
+                  benchmark.executionId && traceTaskId ? (
+                    <div className="mt-1 space-y-1">
+                      <Link
+                        href={traceDetailHref(traceTaskId, benchmark.executionId)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-sm text-xs text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                        aria-label="查看主 Agent 链路（新标签页打开）"
+                      >
+                        查看主 Agent 链路<ExternalLink aria-hidden="true" className="size-3" />
+                      </Link>
+                      <p className="break-all text-xs text-foreground-muted">Trace ID <code>{publicTraceId(traceTaskId)}</code></p>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-xs text-foreground-muted">{traceHint}</p>
+                  )
                 )}
                 {step.detail && <p className="mt-1 text-xs text-foreground-secondary">{step.detail}</p>}
                 {step.state === 'running' && progress.stageElapsed !== null && <p className="mt-1 text-xs text-foreground-muted">当前阶段已用时 {progressDuration(progress.stageElapsed)}</p>}

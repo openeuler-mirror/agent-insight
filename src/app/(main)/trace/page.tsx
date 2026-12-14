@@ -18,6 +18,7 @@
 
 
 import Link from 'next/link';
+import { publicTraceId, traceTarget } from '@/lib/trace-reference';
 import { traceRelationsPending } from '@/lib/trace/parent-agent';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { useCallback, useEffect, useMemo, useRef, useState, Suspense } from 'react';
@@ -56,6 +57,7 @@ import { TraceBackflowDialog } from '@/components/observe/TraceBackflowDialog';
 import type { FilterClause } from '@/lib/filters/types';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useLocale } from '@/lib/client/locale-context';
+import { refreshDelay } from '@/lib/client/trace-refresh';
 import { apiFetch } from '@/lib/client/api';
 import { TraceBatchImportDialog } from '@/components/trace/trace-batch-import-dialog';
 import { loadTraceFacetValues } from '@/lib/client/trace-facets';
@@ -113,6 +115,7 @@ interface TraceUserTag {
 interface Execution {
     timestamp: string;
     framework?: string;
+    is_subagent?: boolean;
     traceThreadId?: string;
     trace_thread_id?: string;
     sourceExecutionId?: string;
@@ -324,6 +327,8 @@ function ReliabilityAnomalyChip({
 function getFrameworkLabel(framework?: string | null): string {
     const value = String(framework || '').trim();
     switch (value.toLowerCase()) {
+        case 'harbor':
+            return 'Benchmark';
         case 'langfuse-langgraph':
             return 'Langfuse-Langgraph';
         case 'opencode':
@@ -530,6 +535,7 @@ function ResizeHandle({
 }
 
 export default function TracePage() {
+    const { user } = useAuth();
     return (
         <Suspense
             fallback={
@@ -540,7 +546,7 @@ export default function TracePage() {
                 </div>
             }
         >
-            <TracePageContent />
+            <TracePageContent key={user ?? ''} />
         </Suspense>
     );
 }
@@ -558,6 +564,8 @@ function TracePageContent() {
     const [statsRetry, setStatsRetry] = useState(0);
     const [hasMore, setHasMore] = useState(false);
     const [listError, setListError] = useState(false);
+    const [listRetryState, setListRetryState] = useState<'idle' | 'pending' | 'failed'>('idle');
+    const listRetryKeyRef = useRef<string | null>(null);
     const total = stats?.total ?? null;
     const [loading, setLoading] = useState(true);
     const [selectedExecution, setSelectedExecution] = useState<Execution | null>(null);
@@ -571,12 +579,35 @@ function TracePageContent() {
     const [batchImportSession, setBatchImportSession] = useState(0);
     const [traceUsers, setTraceUsers] = useState<string[]>([]);
     const [reloadKey, setReloadKey] = useState(0);
+    const [statsStale, setStatsStale] = useState(false);
+    const [staleSince, setStaleSince] = useState<number | null>(null);
+    const [accessError, setAccessError] = useState(0);
+    const poll = useRef({ next: 0, last: 0, failures: 0, unchanged: 0, signature: '' });
+    const clearPrivateData = useCallback((status: number) => {
+        poll.current.last = 0;
+        setAccessError(status);
+        setStaleSince(null);
+        setData([]);
+        setHasMore(false);
+        setStats(null);
+        setStatsRequest(null);
+        setSelectedExecution(null);
+        setSelectedTracesByKey(new Map());
+        setGlobalTraceViewer(null);
+        setAvailableTags([]);
+        setAgentNames([]);
+        setFrameworks([]);
+        setSourceKinds([]);
+        setTraceUsers([]);
+    }, []);
     const listRequestPendingRef = useRef(false);
 
     useEffect(() => {
         if (!user) return;
         const refreshWhenVisible = () => {
-            if (document.visibilityState === 'visible' && !listRequestPendingRef.current) {
+            const state = poll.current;
+            if (state.failures && state.last && Date.now()-state.last >= 30_000) setStaleSince(state.last);
+            if (Date.now() >= state.next && document.visibilityState === 'visible' && !listRequestPendingRef.current && !listRetryKeyRef.current) {
                 setReloadKey(value => value + 1);
             }
         };
@@ -616,7 +647,8 @@ function TracePageContent() {
     const [sortDir, setSortDir] = useQueryState('dir', parseAsString.withDefault('desc'));
     const [page, setPage] = useQueryState('page', parseAsInteger.withDefault(1));
     const [pageSize, setPageSize] = useQueryState('size', parseAsInteger.withDefault(20));
-    const [{ taskId: taskIdParam, executionId: executionIdParam }, setTraceTarget] = useQueryStates({ taskId: parseAsString, executionId: parseAsString, workflowTaskId: parseAsString });
+    const [{ taskId: taskIdParam, executionId, benchmarkRunId }, setTraceTarget] = useQueryStates({ taskId: parseAsString, executionId: parseAsString, benchmarkRunId: parseAsString, step: parseAsString, workflowTaskId: parseAsString });
+    const executionIdParam = executionId || (benchmarkRunId && /^erun_[a-f0-9]{32}$/.test(benchmarkRunId) ? `harbor:${benchmarkRunId}` : null);
     const [search, setSearch] = useQueryState('q', traceFilterParsers.q);
     const [showFilters, setShowFilters] = useState(false);
     const [clausesRaw, setClausesRaw] = useQueryState('f', traceFilterParsers.f);
@@ -768,7 +800,8 @@ function TracePageContent() {
     const handleSelectExecution = useCallback((e: Execution | null) => {
         setSelectedExecution(e);
         const id = e ? (e.task_id || e.upload_id || null) : null;
-        void setTraceTarget({ taskId: id, executionId: null, workflowTaskId: null }, { history: id ? 'push' : 'replace' });
+        const target = traceTarget(id, id && publicTraceId(id) !== id ? e?.upload_id : null);
+        void setTraceTarget({ ...target, step: null, workflowTaskId: null }, { history: id ? 'push' : 'replace' });
         if (id) reportTraceDetailView(id);
     }, [setTraceTarget, reportTraceDetailView]);
 
@@ -822,13 +855,19 @@ function TracePageContent() {
         pageSize,
     ]);
     const listRequestKey = useMemo(() => JSON.stringify([
-        user,
+        user, apiKey,
         listFilterKey,
         reliabilityAnomalyFilter,
         page,
-    ]), [listFilterKey, page, reliabilityAnomalyFilter, user]);
+    ]), [listFilterKey, page, reliabilityAnomalyFilter, user, apiKey]);
     const previousListFilterKeyRef = useRef(listFilterKey);
     const previousListRequestKeyRef = useRef<string | null>(null);
+    const handleListRetry = () => {
+        if (listRetryKeyRef.current !== null) return;
+        listRetryKeyRef.current = listRequestKey;
+        setListRetryState('pending');
+        setReloadKey(value => value + 1);
+    };
     useEffect(() => {
         const requestId = ++executionLookupRequestRef.current;
         setExecutionLookupError(null);
@@ -870,12 +909,17 @@ function TracePageContent() {
         const requestId = ++listRequestIdRef.current;
         const filtersChanged = previousListFilterKeyRef.current !== listFilterKey;
         previousListFilterKeyRef.current = listFilterKey;
+        const manualRetry = listRetryKeyRef.current === listRequestKey;
+        if (previousListRequestKeyRef.current !== listRequestKey) {
+            listRetryKeyRef.current = null;
+            setListRetryState('idle');
+        }
         if (filtersChanged) setStatsRequest(null);
         if (filtersChanged && page !== 1) {
             void setPage(1);
             return;
         }
-        if (!user) return;
+        if (!user) { clearPrivateData(401); return; }
         if (customTimeRange?.error) {
             // Invalid deep links must clear stale results without issuing an unbounded query.
             // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -884,6 +928,8 @@ function TracePageContent() {
             setHasMore(false);
             setLoading(false);
             setListError(true);
+            listRetryKeyRef.current = null;
+            setListRetryState(manualRetry ? 'failed' : 'idle');
             return;
         }
         const controller = new AbortController();
@@ -891,6 +937,11 @@ function TracePageContent() {
         const silentRefresh = previousListRequestKeyRef.current === listRequestKey;
         previousListRequestKeyRef.current = listRequestKey;
         if (!silentRefresh) {
+            setStatsRequest(null);
+            setStats(null);
+            poll.current = { next: 0, last: 0, failures: 0, unchanged: 0, signature: '' };
+            setStaleSince(null);
+            setAccessError(0);
             setLoading(true);
             setData([]);
             setHasMore(false);
@@ -916,27 +967,48 @@ function TracePageContent() {
         const listUrl = `/api/observe/data?user=${encodeURIComponent(user)}&paginated=1&databasePagination=1&page=${page}&pageSize=${pageSize}&sort=${encodeURIComponent(sortKey)}&dir=${encodeURIComponent(sortDir)}&time=${encodeURIComponent(timeFilter)}&status=${encodeURIComponent(anomalyFilter)}&anomaly=${encodeURIComponent(reliabilityAnomalyFilter)}&includeEvaluations=0&fields=light&includeTags=1&skipAutoEvalReady=1&collapseGoalPlusWorkers=1${scopeParam}${skillParam}${searchParam}${filtersParam}${tagIdsParam}${frameworkParam}${sourceParam}${traceUserParam}${agentParam}${ownershipParam}`;
         apiFetch(listUrl + '&listPart=records', { cache: 'no-store', signal: controller.signal, headers: apiKey ? { 'x-witty-api-key': apiKey } : {} })
             .then(response => {
-                if (!response.ok) throw new Error('Trace list request failed');
+                if (!response.ok) throw Object.assign(new Error('Trace list request failed'), {status:response.status});
                 return response.json();
             })
             .then((response: TracePageResponse) => {
                 if (listRequestIdRef.current !== requestId) return;
                 if (!Array.isArray(response?.records)) throw new Error('Invalid Trace list response');
+                const state = poll.current;
+                const signature = JSON.stringify(response.records.map(r => [r.upload_id,r.timestamp,r.execution_status,r.trace_status]));
+                state.unchanged = signature === state.signature ? state.unchanged + 1 : 0;
+                state.signature = signature;
+                state.last = Date.now();
+                state.failures = 0;
+                const running = response.records.some(r => ['running','in_progress'].includes(r.execution_status ?? r.executionStatus ?? r.trace_status ?? ''));
+                state.next = state.last + refreshDelay(running,state.unchanged,0);
+                setStaleSince(null);
+                setAccessError(0);
                 setGlobalTraceViewer(response.canViewAllTraces ? user : null);
                 setListError(false);
+                setListRetryState('idle');
                 setData(response.records);
                 setHasMore(response.hasMore === true);
                 const params = new URLSearchParams(listUrl.split('?')[1]);
                 params.set('listPart', 'stats');
                 setStatsRequest('/api/observe/data?' + params.toString());
             })
-            .catch(() => {
+            .catch(error => {
                 if (listRequestIdRef.current !== requestId) return;
+                const state = poll.current;
+                state.next = Date.now() + refreshDelay(false,0,++state.failures);
+                if ([401,403].includes(error?.status)) clearPrivateData(error.status);
+                if (state.last && (!error?.status || [408,429,502,503,504].includes(error.status))) {
+                    if (Date.now()-state.last >= 30_000) setStaleSince(state.last);
+                    return;
+                }
+                if (error?.status === 413) setAccessError(413);
                 setListError(true);
+                if (manualRetry) setListRetryState('failed');
             })
             .finally(() => {
                 if (listRequestIdRef.current !== requestId) return;
                 listRequestPendingRef.current = false;
+                listRetryKeyRef.current = null;
                 setLoading(false);
             });
         return () => {
@@ -969,7 +1041,7 @@ function TracePageContent() {
         pageSize,
         reloadKey,
         listFilterKey,
-        listRequestKey,
+        listRequestKey, clearPrivateData,
         setPage,
         filtersReady,
     ]);
@@ -978,19 +1050,27 @@ function TracePageContent() {
         setStats(null);
         setStatsError(false);
         setStatsLoading(false);
+        setStatsStale(false);
         if (!statsRequest) return;
         const controller = new AbortController();
         let active = true;
+        let lastSuccess = 0;
         let pending = false;
         const refresh = async () => {
             if (pending || document.visibilityState !== 'visible') return;
             pending = true;
-            setStatsLoading(true);
+            if (!lastSuccess) setStatsLoading(true);
             try {
                 const response = await apiFetch(statsRequest, {
                     cache: 'no-store', signal: controller.signal,
                     headers: apiKey ? { 'x-witty-api-key': apiKey } : {},
                 });
+                if (!active) return;
+                if ([401,403].includes(response.status)) {
+                    clearPrivateData(response.status);
+                    setListError(true);
+                    return;
+                }
                 if (!response.ok) throw new Error('Trace statistics request failed');
                 const payload = await response.json();
                 if (!payload?.stats || !['total', 'failedCount', 'avgLatencyMs', 'toolErrorRate']
@@ -998,10 +1078,15 @@ function TracePageContent() {
                     throw new Error('Invalid Trace statistics response');
                 }
                 if (!active) return;
+                lastSuccess = Date.now();
+                setStatsStale(false);
                 setStats(payload.stats);
                 setStatsError(false);
             } catch {
-                if (active) setStatsError(true);
+                if (active) {
+                    if (lastSuccess) setStatsStale(true);
+                    else setStatsError(true);
+                }
             } finally {
                 pending = false;
                 if (active) setStatsLoading(false);
@@ -1016,7 +1101,7 @@ function TracePageContent() {
             controller.abort();
             window.clearInterval(timer);
         };
-    }, [statsRequest, apiKey, statsRetry]);
+    }, [statsRequest, apiKey, statsRetry, clearPrivateData]);
 
 
     const handleSort = (key: SortKey) => {
@@ -1116,7 +1201,7 @@ function TracePageContent() {
     ];
     const frameworkOptions: SelectOption[] = [
         { value: 'all', label: t('common.all') },
-        ...frameworks.map(f => ({ value: f, label: f })),
+        ...frameworks.map(f => ({ value: f, label: getFrameworkLabel(f) })),
     ];
     const sourceOptions: SelectOption[] = [
         { value: 'all', label: t('common.all') },
@@ -1188,6 +1273,7 @@ function TracePageContent() {
                             />
                         </div>
 
+                        {statsStale && <span role="status" className="text-xs text-foreground-muted">{t('tracePage.statsDelayed')}</span>}
                         {(statsLoading || statsError) && (
                             <div role="status" className="mb-3 text-xs text-foreground-muted flex items-center gap-2">
                                 {t(statsError ? 'tracePage.statsError' : 'tracePage.statsLoading')}
@@ -1390,10 +1476,21 @@ function TracePageContent() {
                         </div>
 
                         <PageContent className="flex flex-col">
+                            {staleSince && !listError && (
+                                <div role="status" className="mb-3 text-sm text-foreground-muted">
+                                    {t('tracePage.delayed')} {new Date(staleSince).toLocaleTimeString()}
+                                </div>
+                            )}
                             {listError && (
                                 <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-foreground-muted">
-                                    {t('tracePage.listError')}
-                                    <Button variant="outline" size="sm" onClick={() => setReloadKey(value => value + 1)}>{t('tracePage.retry')}</Button>
+                                    <span aria-live="polite">{t(accessError === 401 ? 'tracePage.signInAgain' : accessError === 403 ? 'tracePage.noAccess' : accessError === 413 ? 'tracePage.smallerPage' : listRetryState === 'failed' ? 'tracePage.retryFailed' : 'tracePage.listError')}</span>
+                                    <Button type="button" variant="outline" size="sm"
+                                        className="cursor-pointer border-foreground-secondary text-foreground"
+                                        disabled={listRetryState === 'pending'} aria-busy={listRetryState === 'pending'}
+                                        onClick={handleListRetry}>
+                                        {listRetryState === 'pending' && <RefreshCw className="size-3.5 animate-spin" aria-hidden />}
+                                        {t(listRetryState === 'pending' ? 'tracePage.retrying' : 'tracePage.retry')}
+                                    </Button>
                                 </div>
                             )}
                             <div className="flex-1 min-h-0 rounded-md border border-card-border bg-card overflow-auto">
@@ -1401,9 +1498,9 @@ function TracePageContent() {
                                     <div className="p-4 space-y-2">
                                         {[0, 1, 2, 3, 4].map(i => <Skeleton key={i} className="h-8 w-full" />)}
                                     </div>
-                                ) : pageItems.length === 0 ? (
+                                ) : pageItems.length === 0 && listError ? null : pageItems.length === 0 ? (
                                     <EmptyState
-                                        title={t(listError ? 'tracePage.listError' : 'tracePage.emptyTitle')}
+                                        title={t(listError ? (listRetryState === 'pending' ? 'tracePage.retrying' : listRetryState === 'failed' ? 'tracePage.retryFailed' : 'tracePage.listError') : 'tracePage.emptyTitle')}
                                         description={!listError && hasActiveFilters ? t('tracePage.emptyDescription') : undefined}
                                         action={!listError && hasActiveFilters ? (
                                             <Button variant="outline" size="sm" onClick={resetFilters}>
@@ -1544,7 +1641,7 @@ function TracePageContent() {
                                 sources={selectedTraces.map(item => ({
                                     taskId: item.task_id || item.upload_id || '',
                                     executionId: item.upload_id,
-                                    label: item.query || item.task_id || item.upload_id || 'Trace',
+                                    label: item.query || publicTraceId(item.task_id || item.upload_id || 'Trace'),
                                 }))}
                                 onSaved={clearTraceSelection}
                             />
@@ -1604,7 +1701,12 @@ function TraceDetailView({
             && session?.taskId === taskId && session.difyProjection?.linkedTraces > 0 && !params.has('workflowTaskId')) {
             params.set('workflowTaskId', taskId);
         }
-        params.set('taskId', newTaskId);
+        params.delete('step');
+        params.delete('benchmarkRunId');
+        params.delete('taskId');
+        const visibleId = publicTraceId(newTaskId);
+        if (visibleId === newTaskId) params.set('taskId', newTaskId);
+        else params.set('benchmarkRunId', visibleId);
         params.delete('executionId');
         router.push(`${window.location.pathname}?${params.toString()}`, { scroll: false });
     }, [router, searchParams, taskId, execution.framework, session]);
@@ -1729,6 +1831,7 @@ function TraceDetailView({
         }
     }, [taskId]);
 
+    const interactionRefresh = useRef<string | null>(null);
     const loadInteraction = useCallback(async (index: number) => {
         const selectedSpan = sessionRef.current?.interactions?.[index];
         const paging = sessionRef.current?.paged === true
@@ -1743,8 +1846,16 @@ function TraceDetailView({
         );
         if (!response.ok) throw new Error(await readApiError(response));
         const body = await response.json();
-        return body?.interaction;
-    }, [taskId, user, apiKey]);
+        const loaded = body?.interaction;
+        if (!source && selectedSpan?._payloadVersion && loaded?._payloadVersion !== selectedSpan._payloadVersion
+            && sessionRef.current?.interactions?.[index] === selectedSpan) {
+            const refreshKey = `${taskId}:${selectedSpan.spanId ?? index}:${selectedSpan._payloadVersion}`;
+            if (interactionRefresh.current === refreshKey) throw new Error(locale === 'zh' ? 'Trace 已更新，请刷新后重试' : 'The trace changed. Refresh and try again.');
+            interactionRefresh.current = refreshKey;
+            fetchSession(true);
+        }
+        return loaded;
+    }, [taskId, user, apiKey, fetchSession, locale]);
 
     const loadFullInteractions = useCallback(async () => {
         const requestId = sessionRequestRef.current;
@@ -1820,7 +1931,7 @@ function TraceDetailView({
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.download = filenameMatch?.[1] || ('trace-' + safeFilenameSegment(taskId) + '.json');
+            link.download = filenameMatch?.[1] || ('trace-' + safeFilenameSegment(publicTraceId(taskId)) + '.json');
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -1868,7 +1979,7 @@ function TraceDetailView({
                         SUB-AGENT{subagentType ? ` · ${subagentType}` : ''}
                     </span>
                 )}
-                <IdChip value={taskId} head={8} tail={6} />
+                <IdChip value={publicTraceId(taskId)} head={8} tail={6} />
                 <StatusBadge
                     title={execStatus === 'timed_out' ? t('tracePage.statusTimedOutHint') : undefined}
                     status={execStatus === 'running' ? 'running' : execStatus === 'failed' ? 'error' : execStatus === 'interrupted' ? 'cancelled' : execStatus === 'timed_out' ? 'warning' : 'success'}
@@ -1959,7 +2070,7 @@ function TraceDetailView({
                     </Button>
                     <Button variant="outline" size="sm" asChild className="h-7 text-xs"><Link href={`/observe/collaborations?traceTaskId=${encodeURIComponent(taskId)}`}>调用关系图</Link></Button>
                     <Button variant="default" size="sm" asChild className="h-7 text-xs">
-                        <Link href={`${basePath}/fault?taskId=${taskId}`}>{t('tracePage.diagnosis')}</Link>
+                        <Link href={`${basePath}/agent-debug?${execution.upload_id ? 'executionId=' + encodeURIComponent(execution.upload_id) : 'taskId=' + encodeURIComponent(taskId)}`}>{t('tracePage.diagnosis')}</Link>
                     </Button>
                     <Button
                         variant="outline"
@@ -1987,7 +2098,7 @@ function TraceDetailView({
                     sources={[{
                         taskId,
                         executionId: execution.upload_id,
-                        label: execution.query || taskId,
+                        label: execution.query || publicTraceId(taskId),
                     }]}
                 />
             )}
@@ -2035,6 +2146,7 @@ function TraceDetailView({
                         traceRelations={session?.taskId === taskId ? session.traceRelations : undefined}
                         rootSessionId={taskId}
                         traceIdentity={taskId}
+                        initialStep={searchParams?.get('step') || undefined}
                         rootExecutionId={execution.upload_id || execution.task_id}
                         rasMarkers={rasMarkers}
                     />
@@ -2266,7 +2378,7 @@ function Row({
             </Td>
             {columnVisibility.traceId && (
                 <Td>
-                    <IdChip value={id} adaptive />
+                    <IdChip value={publicTraceId(id)} adaptive />
                 </Td>
             )}
             {columnVisibility.user && (
@@ -2286,7 +2398,10 @@ function Row({
             {columnVisibility.agent && (
                 <Td>
                     <TruncateText className="text-foreground text-sm">
-                        {getAgentDisplayName(e.agent || (e.agents && e.agents.length > 0 ? e.agents[0] : null) || e.framework || '-')}
+                        {getAgentDisplayName(
+                            e.agent || e.agents?.[0] || getFrameworkLabel(e.framework) || '-',
+                            e.is_subagent ? undefined : e.framework,
+                        )}
                     </TruncateText>
                     {sourceKind && (
                         <span className="mt-0.5 block text-[11px] text-foreground-muted">
@@ -2377,7 +2492,7 @@ function Row({
                             {t('tracePage.rowDetail')}
                         </Button>
                         <Button variant="ghost" size="sm" asChild className="h-7 px-2 text-xs">
-                            <Link href={`${basePath}/fault?taskId=${id}`}>
+                            <Link href={`${basePath}/agent-debug?${e.upload_id ? 'executionId=' + encodeURIComponent(e.upload_id) : 'taskId=' + encodeURIComponent(id)}`}>
                                 {t('tracePage.rowAnalysis')}
                             </Link>
                         </Button>

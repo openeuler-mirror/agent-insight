@@ -23,6 +23,24 @@ import { pathToFileURL } from "node:url"
 import { once } from "node:events"
 import { finished } from "node:stream/promises"
 
+export async function loadInferenceProxy(insightDir: string) {
+  const locator = path.join(insightDir, "inference_runtime.mjs")
+  let installed = false
+  try { fs.lstatSync(locator); installed = true }
+  catch (error) { if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error }
+  if (installed) {
+    const { resolveInferenceRuntime } = await import(pathToFileURL(locator).href)
+    return import(pathToFileURL(resolveInferenceRuntime(insightDir).entryPath).href)
+  }
+  // Only installations predating manifests may use the fixed Unix path.
+  try { fs.lstatSync(path.join(insightDir, "inference-runtime.json")) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error
+    return import(pathToFileURL(path.join(insightDir, "inference-runtime", "inference_proxy.mjs")).href)
+  }
+  throw new Error("Inference runtime locator is missing; reinstall the inference runtime")
+}
+
 function getPreferredInsightDir() {
   if (process.env.AGENT_INSIGHT_DATA_DIR) throw new Error("AGENT_INSIGHT_DATA_DIR is no longer supported; rename it to AGENT_INSIGHT_HOME and unset AGENT_INSIGHT_DATA_DIR.")
   const root = process.env.AGENT_INSIGHT_HOME || path.join(os.homedir(), ".agent-insight")
@@ -926,7 +944,6 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
   return {
     config: async (cfg: any) => {
       const insightDir = getExistingInsightDir()
-      const proxyRuntime = path.join(insightDir, "inference-runtime", "inference_proxy.mjs")
       try {
         let installation: { enabled?: boolean, explicitEnabled?: boolean, agents?: string[] } | undefined
         try {
@@ -946,7 +963,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
             }
           }
           if (managedEndpoints.size) inference.setBlocked(true)
-          const { prepareOpenCodeConfig, prepareOpenCodeRequest } = await import(pathToFileURL(proxyRuntime).href)
+          const { prepareOpenCodeConfig, prepareOpenCodeRequest } = await loadInferenceProxy(insightDir)
           const options = { insightDir, cwd: context.directory || process.cwd() }
           await prepareOpenCodeConfig(cfg, options)
           prepareManagedRequest = (url: string) => prepareOpenCodeRequest(url, options)
@@ -1319,7 +1336,7 @@ export async function setupOpenCodeV2(context: any) {
     try { installation = JSON.parse(fs.readFileSync(path.join(insightDir, 'inference-proxy/installation.json'), 'utf8')) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') report(error) }
     if ((installation?.explicitEnabled ?? installation?.enabled) && installation?.agents?.includes('opencode')) {
-      proxyApi = await import(pathToFileURL(path.join(insightDir, 'inference-runtime/inference_proxy.mjs')).href)
+      proxyApi = await loadInferenceProxy(insightDir)
       await context.provider.transform(async (editor: any) => {
         managedProviders.clear()
         for (const item of editor.list()) {

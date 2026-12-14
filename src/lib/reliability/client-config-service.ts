@@ -167,7 +167,7 @@ async function getOrInitConfig(user: string, clientId: string, platform: Reliabi
       data: { clientId, user, platform, revision: 0, overrideJson: '{}' },
     })
   } catch (error) {
-    if ((error as { code?: string }).code === 'P2002') {
+    if ((error as { status?: number }).status === 409) {
       const concurrent = await prisma.reliabilityClientConfig.findUnique({
         where: { clientId_platform: { clientId, platform } },
       })

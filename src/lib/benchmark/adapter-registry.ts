@@ -21,6 +21,8 @@ import type { BenchmarkAdapter } from '../../../packages/benchmark-protocol/src/
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { generatedBenchmarkAdapters } from '../../../generated/benchmark-catalog/adapters'
 
+import { harborAdapter } from './harbor-adapter'
+
 const registry = new Map<string, BenchmarkAdapter>()
 
 export function registerBenchmarkAdapter(adapter: BenchmarkAdapter): void {
@@ -50,4 +52,5 @@ export function listBenchmarkAdapters(): readonly BenchmarkManifest[] {
   return [...registry.values()].map((adapter) => adapter.manifest)
 }
 
+registerBenchmarkAdapter(harborAdapter)
 for (const adapter of generatedBenchmarkAdapters) registerBenchmarkAdapter(adapter)

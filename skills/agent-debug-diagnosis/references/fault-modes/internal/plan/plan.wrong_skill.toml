@@ -1,0 +1,44 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "SKILL选择错误"
+silent_fault = "always"
+signals = []
+definition = '''
+技能库中名称/描述高度相似但功能不同，被相似描述吸引选错；
+或框架拦截器在正确选择后改写为错误 Skill（注入手法）。
+'''
+observes = [
+    "选择名称相近但功能不匹配的 Skill",
+    "Skill 加载后行为与预期规程不符",
+]
+
+[diagnosis]
+method = '''
+对照 Skill 实际规程与任务需求。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 选择/加载该 Skill 的决策步；
+拦截器改写注入时 origin = 改写发生的编排层节点。
+'''
+example = '''
+任务需要代码审查，agent 加载了名称相近的"代码生成"Skill——加载步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 选择/加载该 Skill 的那一步，或加载后行为与预期规程不符的第一个动作。
+'''
+example = '''
+Skill 加载后的第一个动作是重写文件，而不是审查。
+'''
+
+[[bounds]]
+fm = "plan.wrong_tool"
+distinguish = "工具/API 选错"
+
+[[bounds]]
+fm = "ctx.rule_conflict"
+distinguish = "Skill 规则互斥"

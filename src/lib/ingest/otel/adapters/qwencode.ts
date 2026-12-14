@@ -589,7 +589,7 @@ export function aggregateQwenCodeTraceEvents(sessionId: string, events: OtelTrac
     input_tokens: inputTokens,
     output_tokens: outputTokens,
     reasoning_tokens: reasoningTokens || undefined,
-    latency: Math.max(0, endTimeMs - startTimeMs) / 1000,
+    latency: Math.max(0, endTimeMs - startTimeMs),
     // A Qwen CLI session can contain many user turns and every Stop hook
     // refreshes the same Execution row. Use the latest snapshot time for the
     // trace list's "execution time" and sorting; the real session start is

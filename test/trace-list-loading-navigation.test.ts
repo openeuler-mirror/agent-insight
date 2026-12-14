@@ -15,6 +15,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { publicTraceId, traceTarget } from '@/lib/trace-reference';
 import fs from 'node:fs';
 import test from 'node:test';
 import React from 'react';
@@ -23,6 +24,8 @@ import { parseAsString, useQueryStates } from 'nuqs';
 import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import ts from 'typescript';
 import { resolveTraceTimeRange } from '@/lib/client/trace-time-range';
+import { Button } from '@/components/ui/button';
+import { RefreshCw } from 'lucide-react';
 
 const source = fs.readFileSync(new URL('../src/app/(main)/trace/page.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('trace.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -40,7 +43,7 @@ function findNode(predicate: (node: ts.Node) => boolean, parsedSource = ast): ts
 
 function expression(node: ts.Node, scope: Record<string, unknown>, parsedSource = ast): any {
     const js = ts.transpileModule(`const value = ${node.getText(parsedSource)};`, {
-        compilerOptions: { target: ts.ScriptTarget.ES2022 },
+        compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
     }).outputText;
     return new Function(...Object.keys(scope), `${js}; return value;`)(...Object.values(scope));
 }
@@ -54,6 +57,12 @@ function effectContaining(text: string): ts.Node {
 
 const listEffect = effectContaining('paginated=1&databasePagination=1');
 const timerEffect = effectContaining('TRACE_LIST_REFRESH_MS');
+const retryButton = findNode(node => ts.isJsxElement(node)
+    && node.openingElement.tagName.getText(ast) === 'Button'
+    && node.getText(ast).includes("'tracePage.retry'")
+    && node.parent.getText(ast).includes("'tracePage.listError'")) as ts.JsxElement;
+const retryClick = (retryButton.openingElement.attributes.properties.find(node => ts.isJsxAttribute(node)
+    && node.name.getText(ast) === 'onClick') as ts.JsxAttribute).initializer as ts.JsxExpression;
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function listHarness(initialFiltersReady = true, overrides: Record<string, unknown> = {}) {
@@ -61,6 +70,7 @@ function listHarness(initialFiltersReady = true, overrides: Record<string, unkno
     let records: unknown[] = [];
     let reloadKey = 0;
     let listError = false;
+    let listRetryState = 'idle';
     let statsRequest = '';
     let tick: (() => void) | undefined;
     let cleanup: (() => void) | undefined;
@@ -73,6 +83,7 @@ function listHarness(initialFiltersReady = true, overrides: Record<string, unkno
         sortKey: 'timestamp', sortDir: 'desc', page: 1, pageSize: 20,
         listFilterKey: 'filters', listRequestKey: 'page-1',
         listRequestIdRef: { current: 0 }, listRequestPendingRef: { current: false },
+        listRetryKeyRef: { current: null },
         previousListFilterKeyRef: { current: 'filters' }, previousListRequestKeyRef: { current: null },
         setPage: () => {},
         setData: (value: unknown[]) => { records = value; },
@@ -80,8 +91,12 @@ function listHarness(initialFiltersReady = true, overrides: Record<string, unkno
         setHasMore: () => {}, setStatsRequest: (url: string) => { statsRequest = url; },
         setGlobalTraceViewer: () => {},
         setListError: (value: boolean) => { listError = value; },
+        setListRetryState: (value: string) => { listRetryState = value; },
         setLoading: (value: boolean) => { loading = value; },
         setReloadKey: (update: (current: number) => number) => { reloadKey = update(reloadKey); },
+        poll: {current:{next:0,last:0,failures:0,unchanged:0,signature:''}},
+        setStaleSince: () => {}, setAccessError: () => {}, clearPrivateData: () => {},
+        refreshDelay: () => 0,
         TRACE_LIST_REFRESH_MS: 5_000,
         window: { setInterval: (callback: () => void) => { tick = callback; return 1; }, clearInterval: () => {} },
         document: { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {} },
@@ -90,8 +105,11 @@ function listHarness(initialFiltersReady = true, overrides: Record<string, unkno
         }),
         ...overrides,
     };
+    const retryDeclaration = findNode(node => ts.isVariableDeclaration(node)
+        && node.name.getText(ast) === 'handleListRetry') as ts.VariableDeclaration;
     function render() {
         cleanup?.();
+        scope.handleListRetry = expression(retryDeclaration.initializer!, scope);
         cleanup = expression(listEffect, scope)();
     }
     expression(timerEffect, scope)();
@@ -101,6 +119,16 @@ function listHarness(initialFiltersReady = true, overrides: Record<string, unkno
         loading: () => loading,
         records: () => records,
         error: () => listError,
+        retryState: () => listRetryState,
+        retryButton: () => renderToString(expression(retryButton, {
+            ...scope, React, Button, RefreshCw, listRetryState, accessError:0,
+            t: (key: string) => ({ 'tracePage.retry': '重试', 'tracePage.retrying': '重试中…' }[key] || key),
+        })),
+        retry: () => {
+            const previous = reloadKey;
+            expression(retryClick.expression!, scope)();
+            if (previous !== reloadKey) render();
+        },
         statsRequest: () => statsRequest,
         tick: () => {
             const previous = reloadKey;
@@ -118,6 +146,85 @@ function listHarness(initialFiltersReady = true, overrides: Record<string, unkno
         unmount: () => cleanup?.(),
     };
 }
+
+test('manual retry immediately exposes pending feedback and ignores repeated clicks', async () => {
+    const h = listHarness();
+    await h.reject(0);
+    h.retry();
+    assert.equal(h.retryState(), 'pending');
+    assert.match(h.retryButton(), /disabled=""/);
+    assert.match(h.retryButton(), /aria-busy="true"/);
+    assert.match(h.retryButton(), /重试中…/);
+    h.retry(); h.tick();
+    assert.equal(h.pending.length, 2, 'manual and automatic retries must not replace the pending manual request');
+    assert.equal(h.pending[1].signal?.aborted, false);
+    await h.resolve(1, 'recovered');
+    assert.equal(h.retryState(), 'idle');
+    assert.equal(h.error(), false);
+    assert.deepEqual(h.records(), [{ task_id: 'recovered' }]);
+    h.unmount();
+});
+
+test('failed manual retry restores the button and permits another attempt', async () => {
+    const h = listHarness();
+    await h.reject(0);
+    h.retry();
+    await h.reject(1);
+    assert.equal(h.retryState(), 'failed');
+    assert.equal(h.error(), true);
+    assert.doesNotMatch(h.retryButton(), /disabled=""/);
+    h.retry();
+    assert.equal(h.retryState(), 'pending');
+    assert.equal(h.pending.length, 3);
+    await h.resolve(2, 'recovered');
+    assert.equal(h.retryState(), 'idle');
+    h.unmount();
+});
+
+test('automatic refresh remains silent after errors and does not enter manual retry state', async () => {
+    const h = listHarness();
+    await h.reject(0);
+    h.tick();
+    assert.equal(h.retryState(), 'idle');
+    assert.equal(h.loading(), false);
+    await h.reject(1);
+    assert.equal(h.retryState(), 'idle');
+    h.unmount();
+});
+
+test('manual retry supersedes an in-flight automatic refresh and ignores its late result', async () => {
+    const h = listHarness();
+    await h.reject(0);
+    h.tick();
+    h.retry();
+    assert.equal(h.retryState(), 'pending');
+    assert.equal(h.pending[1].signal?.aborted, true);
+    await h.resolve(1, 'obsolete');
+    assert.equal(h.retryState(), 'pending');
+    assert.equal(h.error(), true);
+    await h.resolve(2, 'recovered');
+    assert.deepEqual(h.records(), [{ task_id: 'recovered' }]);
+    assert.equal(h.retryState(), 'idle');
+    h.unmount();
+});
+
+test('changing pages releases manual retry feedback and stale completions cannot settle a newer retry', async () => {
+    const h = listHarness();
+    await h.reject(0);
+    h.retry();
+    h.changePage();
+    assert.equal(h.pending[1].signal?.aborted, true);
+    assert.equal(h.retryState(), 'idle');
+    await h.reject(2);
+    h.retry();
+    assert.equal(h.retryState(), 'pending');
+    await h.reject(1);
+    assert.equal(h.retryState(), 'pending', 'obsolete failure must not replace current retry feedback');
+    await h.resolve(3, 'page-2-recovered');
+    assert.equal(h.retryState(), 'idle');
+    assert.equal(h.error(), false);
+    h.unmount();
+});
 
 test('Trace list waits for remembered filters instead of requesting default results first', () => {
     const h = listHarness(false);
@@ -203,7 +310,7 @@ test('statistics refresh independently, avoid overlapping requests and ignore ob
     let loading = false;
     let tick!: () => void;
     const scope = {
-        statsRequest: '/api/observe/data?listPart=stats', apiKey: null,
+        statsRequest: '/api/observe/data?listPart=stats', apiKey: null, setStatsStale: (value:boolean) => {error=value;},
         setStats: (value: unknown) => { stats = value; },
         setStatsError: (value: boolean) => { error = value; },
         setStatsLoading: (value: boolean) => { loading = value; },
@@ -312,6 +419,7 @@ async function navigationHarness(run: (scope: Record<string, unknown>) => void, 
         }));
         let pending: Promise<URLSearchParams> | undefined;
         run({
+            publicTraceId, traceTarget,
             setSelectedExecution: () => {}, reportTraceDetailView: () => {}, setImportResult: () => {},
             importResult: { rootTaskId: 'trace-123' },
             setTraceTarget: (value: { taskId: string | null; executionId: string | null }, options?: { history?: 'push' | 'replace' }) => {
@@ -375,4 +483,26 @@ test('switching away from an exact execution clears its identity in the same his
     assert.equal(updates.length, 1);
     assert.equal(updates[0].options.history, 'push');
     assert.equal(updates[0].queryString, '?taskId=trace-456');
+});
+
+test('Benchmark list navigation opens its public run URL and clears it when returning to the list', async () => {
+    const runId = 'erun_c04deb654ce94f2c8212099adee72415';
+    const id = `harbor:${runId}`;
+    const open = await navigationHarness(scope => expression(selectCallback, scope)({ task_id: id, upload_id: id }));
+    assert.equal(open[0].queryString, `?page=3&status=failed&benchmarkRunId=${runId}`);
+    const close = await navigationHarness(scope => expression(selectCallback, scope)(null), open[0].queryString);
+    assert.equal(close[0].queryString, '?page=3&status=failed');
+});
+
+test('a failed background update preserves the successful page without an error screen',async()=>{
+    const h=listHarness();
+    await h.resolve(0,'kept');
+    h.tick();
+    await h.reject(1);
+    assert.deepEqual(h.records(),[{task_id:'kept'}]);
+    assert.equal(h.error(),false);
+    h.tick();
+    await h.resolve(2,'updated');
+    assert.deepEqual(h.records(),[{task_id:'updated'}]);
+    h.unmount();
 });

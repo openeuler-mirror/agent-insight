@@ -21,8 +21,6 @@ import path from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
-import { inspectBenchmarkExecutionTargets } from '../src/lib/benchmark/execution-targets'
-import { parseCapabilities, mergeCapabilities } from '../src/lib/reliability/client-registry'
 
 const require = createRequire(import.meta.url)
 const { normalizeExecutionConfig, describeProfile, digest, validateExecution } = require('../packages/benchmark-protocol/execution.cjs')
@@ -34,8 +32,6 @@ function configuration() {
 }
 const runtimeProbe = () => ({ ready: true, canResolveTraceId: true })
 function capability() { return executionCapabilities({ config: configuration(), runtimeProbe }) }
-const row = (value: unknown) => ({ clientId: 'fixture', name: 'host', status: 'online', serviceHealth: 'healthy', lastSeenAt: new Date(), unboundAt: null, capabilitiesJson: JSON.stringify(value) }) as never
-const manifest = { adapterKey: 'fixture', requiredCapabilities: [] } as never
 
 test('legacy and explicit xGovernor configuration preserve the previously frozen profile digest', () => {
   const legacy = normalizeExecutionConfig()
@@ -111,26 +107,4 @@ test('local backend validates frozen binding and policy and executes through exi
   assert.throws(() => backend.validate(changed), /冻结执行环境/)
   assert.throws(() => backend.validate({ ...task, policy: { network: 'deny' } }), /不能兑现/)
   assert.throws(() => backend.validate({ ...task, execution: { profile, environment: { kind: 'oci-image', image: 'fixture:v1', arch: 'amd64', workspaceRoot: '/app' } } }), /不能兑现/)
-})
-
-test('reported bindings override only legacy fallback and never silently downgrade a missing bound Profile', () => {
-  const cap = capability()
-  const common = { platforms: [{ id: 'pi-agent', agents: ['pi-agent'], models: ['provider/model'], runBenchmarkCase: { returnsTraceId: true } }], actions: ['RUN_BENCHMARK_CASE'], components: { 'execution-backend/v1': { ready: true } }, executionProfiles: cap.profiles, executionBindings: cap.config.bindings }
-  assert.equal(inspectBenchmarkExecutionTargets(row(common), manifest)[0].ready, true)
-  const missing = { ...common, executionProfiles: [] }
-  assert.equal(inspectBenchmarkExecutionTargets(row(missing), manifest)[0].ready, false)
-  assert.match(inspectBenchmarkExecutionTargets(row(missing), manifest)[0].unavailableReasons.join(' '), /执行 Profile/)
-  const duplicated = { ...common, executionProfiles: [...cap.profiles, ...cap.profiles] }
-  assert.equal(inspectBenchmarkExecutionTargets(row(duplicated), manifest)[0].ready, false)
-  assert.match(inspectBenchmarkExecutionTargets(row(duplicated), manifest)[0].unavailableReasons.join(' '), /多个执行 Profile/)
-  const parsed = parseCapabilities(JSON.stringify(common))
-  assert.deepEqual(parsed.executionBindings, cap.config.bindings)
-  assert.deepEqual(mergeCapabilities(parsed, { platforms: [] }).executionBindings, parsed.executionBindings)
-})
-
-test('platform registration considers all Profile readiness instead of the first unrelated failure', () => {
-  const { benchmarkAgentPlatformsFromCapabilities } = require('../scripts/reliability-client.cjs')
-  const cap = capability().profiles[0]
-  const platforms = [{ id: 'pi-agent', runBenchmarkCase: { returnsTraceId: true } }]
-  assert.deepEqual(benchmarkAgentPlatformsFromCapabilities({ platforms, executionProfiles: [{ ...cap, ready: false, targetReadiness: { 'pi-agent': { ready: false } } }, cap] }), ['pi-agent'])
 })

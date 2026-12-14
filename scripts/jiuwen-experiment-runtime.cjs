@@ -57,6 +57,62 @@ function probe() {
   } catch { return { ready: false, canResolveTraceId: false, reason: 'JiuwenSwarm 模型目录响应无效', models: [] } }
 }
 
+function listHarborJiuwenConnections(signal) {
+  signal?.throwIfAborted()
+  const url = endpoint()
+  if (url.protocol !== 'wss:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new Error('读取个人版 JiuwenSwarm 模型连接需要本机 WS 或 WSS Gateway')
+  }
+  const ws = authorizedSocket({ url: url.href, headers: {} })
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const finish = (error, connections) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+      ws.close()
+      if (error) reject(error)
+      else resolve(connections)
+    }
+    const unavailable = () => finish(new Error('无法读取个人版 JiuwenSwarm Gateway 的模型目录'))
+    const abort = () => finish(signal.reason)
+    const timer = setTimeout(unavailable, 4000)
+    signal?.addEventListener('abort', abort, { once: true })
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'req', id: 'catalog', method: 'models.list', params: {} })))
+    ws.addEventListener('error', unavailable)
+    ws.addEventListener('close', unavailable)
+    ws.addEventListener('message', event => {
+      let data
+      try { data = JSON.parse(String(event.data)) } catch { return }
+      if (data.id !== 'catalog') return
+      const models = data.payload?.models
+      if (!data.ok || !Array.isArray(models)) return unavailable()
+      const duplicates = new Set(models.map(row => row?.model_name)
+        .filter((name, index, names) => names.indexOf(name) !== index))
+      const connections = new Map()
+      for (const row of models) {
+        const { model_name: model, api_base: baseURL, api_key: apiKey, model_provider: provider, read_only: readOnly } = row || {}
+        if (typeof model !== 'string' || !model.trim() || duplicates.has(model) || readOnly) continue
+        if (typeof apiKey !== 'string' || !apiKey.trim() || /^(?:\*+|exec:|\$\{)/.test(apiKey)) continue
+        const apiFormat = { openai: 'openai_chat_completions', anthropic: 'anthropic_messages' }[String(provider).toLowerCase()]
+        if (!apiFormat) continue
+        let address
+        try { address = new URL(baseURL) } catch { continue }
+        if (!['http:', 'https:'].includes(address.protocol) || address.username || address.password || address.hash) continue
+        connections.set(model, { baseURL, apiKey, apiFormat })
+      }
+      finish(null, connections)
+    })
+  })
+}
+
+async function resolveHarborJiuwenModel(model, signal) {
+  const connection = (await listHarborJiuwenConnections(signal)).get(model)
+  if (!connection) throw Object.assign(new Error('所选 JiuwenSwarm 模型无法在沙箱使用，请检查同名模型、地址、协议和 API Key'), { code: 'MODEL_UNAVAILABLE' })
+  return connection
+}
+
 async function run(input) {
   const enterprise = enterpriseWs.configured()
   const destination = enterprise ? await enterpriseWs.resolve(input.agent) : null
@@ -119,4 +175,4 @@ async function run(input) {
   })
 }
 
-module.exports = { endpoint, probe, run }
+module.exports = { endpoint, probe, run, listHarborJiuwenConnections, resolveHarborJiuwenModel }

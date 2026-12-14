@@ -251,13 +251,9 @@ function wrapSaveExecutionWithAttributionGuard(
   log: (...args: any[]) => void,
 ): SaveExecution {
   return async (data, options) => {
-    // Qoder and Dify uploads carry server-stamped credential provenance. In a
-    // single-user installation the valid API key commonly belongs to `admin`,
-    // which the generic guard otherwise treats as an internal service owner.
-    // Keep this exception framework-scoped so every existing collector retains
-    // the original attribution policy.
+    // A single-user installation can use an authenticated `admin` API key.
     const authenticatedFrameworkIngest =
-      ['qoder', 'dify'].includes(data.framework || '') && data.authenticated_ingest === true;
+      ['qoder', 'dify', 'harbor'].includes(data.framework || '') && data.authenticated_ingest === true;
     const result = guardAttribution({
       user: data.user,
       taskId: data.task_id,

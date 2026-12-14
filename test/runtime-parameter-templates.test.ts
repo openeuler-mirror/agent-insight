@@ -25,6 +25,7 @@ import { saveUserSettings } from '../src/lib/storage/server-config'
 import { appendRuntimeParameterTemplate } from '../src/lib/engine/experiment/runtime-parameter-templates'
 import { runtimeOptionsState, savedOptionsToInputs } from '../src/lib/engine/experiment/runtime-options'
 import { normalizeAgentOptions, parseParameterJson, validateDefinition, type JsonObject } from '../packages/agent-runtime/index.cjs'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 
 const definition = validateDefinition({
   runtimeKey: 'fixture', displayName: 'Fixture', definitionDigest: `sha256:${'a'.repeat(64)}`,
@@ -87,33 +88,39 @@ test('an undeclared structure permits nested submission without changing histori
 })
 
 test('template API saves versions without overwriting model settings, survives unrelated saves and isolates users', async t => {
-  const records = new Map<string, string>([['alice', JSON.stringify({
+  const core = await startIsolatedControlCore(['alice', 'bob'])
+  t.after(core.dispose)
+  await core.run('alice', () => saveUserSettings('alice', {
     activeConfigId: 'model', configs: [{ id: 'model', name: 'Model', provider: 'custom', apiKey: 'private-model-key' }],
     searchProvider: 'none', searchApiKey: '',
-  })]])
-  t.mock.method(db, 'findUserSettings', async (user: string) => records.has(user) ? { settingsJson: records.get(user) } : null)
-  t.mock.method(db, 'upsertUserSettings', async (user: string, json: string) => { records.set(user, json) })
-  const save = async () => POST(new Request('http://localhost/api/eval/settings', {
-    method: 'POST', body: JSON.stringify({ user: 'alice', action: 'save-runtime-parameter-template', template: templateInput }),
   }))
-  const responses = await Promise.all([save(), save()])
+  const save = (template: unknown) => POST(new Request('http://localhost/api/eval/settings', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${core.tokens.alice}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ user: 'alice', action: 'save-runtime-parameter-template', template }),
+  }))
+  const get = (user: 'alice' | 'bob') => GET(new Request(`http://localhost/api/eval/settings?user=${user}&section=runtime-parameters`, {
+    headers: { authorization: `Bearer ${core.tokens[user]}` },
+  }))
+  const readAlice = () => core.run('alice', async () => (await db.findUserSettings('alice'))?.settingsJson)
+  const responses = await Promise.all([save(templateInput), save(templateInput)])
   assert.deepEqual(responses.map(response => response.status), [200, 200])
   const revisions = await Promise.all(responses.map(async response => (await response.json()).template.revision))
-  assert.deepEqual(revisions, [1, 2])
-  assert.equal(JSON.parse(records.get('alice')!).configs[0].apiKey, 'private-model-key')
-  await saveUserSettings('alice', { activeConfigId: null, configs: [], autoEvaluationEnabled: false })
-  const response = await GET(new Request('http://localhost/api/eval/settings?user=alice&section=runtime-parameters'))
+  assert.deepEqual(revisions.sort((a, b) => a - b), [1, 2])
+  assert.equal(JSON.parse((await readAlice())!).configs[0].apiKey, 'private-model-key')
+  await core.run('alice', () => saveUserSettings('alice', { activeConfigId: null, configs: [], autoEvaluationEnabled: false }))
+  const response = await get('alice')
+  assert.equal(response.status, 200)
   const body = await response.json()
   assert.equal(body.templates.length, 2)
   assert.deepEqual(body.templates[0].values, values)
   assert.deepEqual(Object.keys(body), ['templates'])
   assert.doesNotMatch(JSON.stringify(body), /private-model-key/)
-  const other = await GET(new Request('http://localhost/api/eval/settings?user=bob&section=runtime-parameters'))
+  const other = await get('bob')
+  assert.equal(other.status, 200)
   assert.deepEqual(await other.json(), { templates: [] })
-  const before = records.get('alice')
-  const invalid = await POST(new Request('http://localhost/api/eval/settings', {
-    method: 'POST', body: JSON.stringify({ user: 'alice', action: 'save-runtime-parameter-template', template: { ...templateInput, values: [] } }),
-  }))
+  const before = await readAlice()
+  const invalid = await save({ ...templateInput, values: [] })
   assert.equal(invalid.status, 400)
-  assert.equal(records.get('alice'), before)
+  assert.equal(await readAlice(), before)
 })

@@ -180,25 +180,23 @@ python3 -W error::ResourceWarning -m unittest discover -s services/storage/tests
 
 私有`/v1/compat/observe/evidence`与server-only `readTraceEvidence`冻结授权范围、别名/owner、路由代次、注解版本及Span/Trace head向量，核对CH当前集合与精确revision/正文hash，读取后重核。它与普通页面full读不同：prepared head不等于CH已就绪，读取途中变化409、未追上/缺失/损坏503、超过16MiB/100000 Span413；不截断、不回落旧库为空轨迹。非法UTF8在传输边界拒绝。
 
-原trace-drafts core分支使用这份完整证据，保留原DTO、Claude Code规范化、子Agent推断和空输入/输出warning。草稿可通过已接入的backflow保存到版本化Dataset；实验执行、DiagnosisRun、重测及结果消费者采用下述typed协议，诊断会话/SSE及Trace报告采用独立协议。证据manifest/hash不含凭据和绝对路径；Next仍使用既有JS Number语义，精确大整数扩展应以字符串上报。诊断自身运行Trace必须一并保留，不能通过停用其recorder简化迁移。
+原trace-drafts core分支使用这份完整证据，保留原DTO、Claude Code规范化、子Agent推断和空输入/输出warning。草稿可通过已接入的backflow保存到版本化Dataset；实验执行、DiagnosisRun、重测及结果消费者采用下述typed协议，故障诊断的运行与报告契约见下节。证据manifest/hash不含凭据和绝对路径；Next仍使用既有JS Number语义，精确大整数扩展应以字符串上报。诊断自身运行Trace必须一并保留，不能通过停用其recorder简化迁移。
 
 
-### 诊断 Agent、自身 Trace、聊天与报告
+### 诊断运行、自身 Trace 与报告
 
-006的`trace_diagnosis_sessions/messages`保存聊天事务；007的`diagnostic_report_runs/heads`保存AgentDebug与SkillsAnalysis的报告运行及当前选择。原故障页、报告页和原SSE事件格式保留；未设置core开关时继续原模式。请求中的`user`与`executionBrief`不授予权限，模型配置取当前已验证账号；兼容映射显式保留旧模型配置用户名，不能借组管理员身份使用成员的模型凭据。
+故障诊断由 `src/lib/diagnosis` 调用 `runGeneralAgent` 执行 `agent-debug-diagnosis` Skill。模型配置取当前已验证账号，请求中的用户字段不能选择其他账号或其凭据。
 
-- 原诊断session GET/POST、stream路由保持。task/execution/internal Trace ID在同一权限范围内解析，歧义409；user/assistant每轮原子分配连续seq。消息全文checkpoint提交后才发送text，最终回复与自身Trace均持久化后才发送done。
-- 自身Trace通过`AgentTraceRecorder`接入同一durable batch/outbox/CH管道；成功、模型失败与中断均保留实际provider messages、工具参数/结果、错误和原公开session ID。稳定message/tool身份与源revision使重复完整快照不重复历史/token，修正内容才推进版本；部分投递失败可用同snapshot重试。
-- 私有`POST /v1/compat/observe/agent-traces`等待全部batch indexed，返回不可由布尔值替代的receipt。finish再次核验其actor/workspace/task/parent/session/request及完整批次，防止用其他Trace或其他轮次的receipt完成聊天。accepted/prepared不算done。
-- 同Trace每次仅一轮持lease/fence，失权、删除、旧fence及过期租约拒绝更新并中止Agent。状态响应丢失对同body有限重投，不重新启动模型。消息1MiB、助手8MiB、历史16MiB/10000条、流式待处理64项/16MiB，超限明确失败且不截成完整结果。revision/fence/seq通过HTTP使用十进制字符串。
-- `sessionId:null`新建上游对话；已登记历史ID仅同一实际actor可续聊。组管理员可以查看已授权成员历史，并新建自己的上游；当前不支持跨actor复用同一个OpenCode session，因为其运行数据和凭据按用户隔离。不会通过共享用户运行目录绕开此限制。
-- AgentDebug与SkillsAnalysis沿原分析器/Skill/Agent运行，完整TraceEvidence冻结输入。每次运行持独立head/revision及私有lease，串行持久化进度，force重跑/删除后旧job不能覆盖新结果。报告正文与进度为私有hash制品，读取仍检查当前Trace权限；无正文时不从旧Prisma同名报告兜底。
+- 每次运行冻结原始 Trace bundle、诊断输入和 Skill 基线，按工作区、主体和运行 UUID 隔离本地制品。
+- 实验 Case 的诊断输入、所选评测结果、执行轮次与最终报告由 typed `DiagnosisRun` 保存。任务领取、续租和完成使用 Core 的 lease/fence，失效工作不能发布结果。
+- 诊断自身 Trace 通过 `AgentTraceRecorder` 接入 durable batch/outbox/ClickHouse 管道，保留实际模型消息、工具参数、结果和错误。实验诊断须确认该执行轨迹已入库，才提交最终报告。
+- `output.json` 通过校验后才发布；读取输入、报告和原始证据时重验运行与源 Trace 的访问权限。优化及复测继续核验冻结来源和执行时 Skill 基线。
 
-评测`DiagnosisRun`与实验/重测闭环已接入下述消费者协议。这不包含旧聊天/报告自动导入、生产迁移或千级并发容量证明。旧库历史保留，需显式actor/Trace映射后单独迁移。模型服务仍为原Next/OpenCode运行器，没有新增Python评测服务。
+操作流程见[故障诊断指南](../../how-to/diagnosis/agent-debug/diagnosis.md)。
 
 原Skill部署入口通过typed DiagnosisRun和TraceEvidence确定本人来源、client及唯一opaque Skill origin，不读取旧动态Trace影子。预检前后及WSS派发前重验来源；持久化命令入队即成为可轮询的授权边界，入队后派发前复核失败将命令标为投递失败并拒绝制品领取，已在途或已领取命令不承诺跨库原子回收。隔离模拟设备闭环验证了真实存储、命令及回执链路，不代表真实客户端安装验收。
 
-原诊断请求通过既有apiFetch补齐同源Key请求头，保留原登录/退出/切换行为和全部页面源码；不引入额外Cookie或登录态。
+诊断请求通过统一的 `apiFetch` 补齐同源 Key 请求头，沿用平台登录、退出和账号切换行为。
 
 结构读取保留工具骨架及Task/Skill白名单链接，正文按需读取。单工具（或无carrier的整组工具）紧凑投影上限2KiB，超限结构明确413，完整正文不丢弃；已有旧投影不通过相同source revision重放自动改写。早期Task/Skill缺失的派生链接需显式重建，完整视图仍读原文。
 
@@ -504,7 +502,6 @@ Trace 使用实际采集领域和事实流水；保留旧 Execution/Session/子 
 
 历史 running/pending/busy、控制凭据/命令、基础设施来源、实验、Benchmark job、诊断/报告和生成任务必须 inert：原状态/时间保持，历史租约无执行权，不发模型、worker、采集或外部任务。当前 `HISTORY_FENCE_VERSION=1` 允许通过显式计划校验的惰性历史导入；低于1的旧实现仍在 plan 中明确阻断相关行，运行marker保护不会因版本1而解除。历史 DatasetGenerationJob 存在固定私有历史目录而不进入可领取队列；进度/原 receipt 可以读取，显式删除仍按当前 IAM 作用于真实数据集。Usage raw 仅导原始事件和永久去重收据，Daily 直接导原 count/first/last，不由 raw 二次累计。评测写真实 machine receipt/selected result/human annotation，迁移 work phase=migrate 且终态，不伪造有效评估租约。
 
-旧诊断可只读；显式复测须有 verified 导入收据、原 snapshot 字节、仍一致的真实 Trace/Session、实验/结果、数据集/评估器及 Skill 正文基线，并再次通过当前 IAM。核验从当前真实证据重建快照与旧快照逐项比较；缺证据或来源变化 Conflict，不能臆造旧模型证明。通过后冻结当前真实新模型和新资产，创建全新复测实验/RunPlan，保留历史 diagnosis ID/inputHash origin；绝不恢复旧 lease 或修改旧运行。内部 historical 标志由 Node 消费后剥离，不改变原前端 DTO/界面。
 
 本模块开发快检使用全新临时 SQLite 与内存事实，覆盖重放、目标漂移、事务中断恢复、真实领域读回、历史不执行及来源变更拒绝。三库原生、真实 ClickHouse、原界面和完整旧数据迁移演练由整合阶段集中验收；这些检查未完成前，任何输出的 `production_cutover_ready` 均为 false。
 

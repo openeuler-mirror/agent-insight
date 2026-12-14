@@ -30,7 +30,7 @@ function setup(name:'skills'|'skills/[id]/versions',core:boolean,options:{count?
   '@/lib/storage-core/control-route':{withCoreControlRoute:async(_request:Request,action:()=>Promise<Response>)=>action()},
   '@/lib/storage-core/mode':{isStorageCoreEnabled:()=>core},
   '@/lib/storage-core/analytics':{readCoreAnalytics:async()=>{if(options.error)throw Object.assign(Error('unavailable'),{status:options.error});return source;},analyticsFailure:(e:{status?:number})=>Response.json({error:'storage'},{status:e.status||502})},
-  '@/lib/auth/auth':{resolveUser:async()=>{oldAuth++;return{username:'alice'};},canAccessSkill:async(_id:unknown,user:unknown)=>{accessUsers.push(user);return{allowed:!options.forbidden&&user==='alice',skill};}},
+  '@/lib/auth/auth':{skillVisibilityWhere:require('../src/lib/auth/auth').skillVisibilityWhere,resolveUser:async()=>{oldAuth++;return{username:'alice'};},canAccessSkill:async(_id:unknown,user:unknown)=>{accessUsers.push(user);return{allowed:!options.forbidden&&user==='alice',skill};}},
   '@/lib/storage/prisma':{db:{findSkills:async(where:unknown)=>{staticScopes.push(JSON.parse(JSON.stringify(where)));return[skill];},findSkillById:async()=>skill},prismaRaw:{execution:{findMany:async(query:Parameters<typeof source.findMany>[0])=>{dynamicReads++;if(core)throw Error('Old execution poisoned');const selected=new Set(source.findMany(query).map(row=>row.id));return executions.filter(row=>selected.has(row.id));}},evaluation:{findMany:async()=>[{skillId:'s',version:0,issues:[{severity:'medium'}]}]}}},
   '@/lib/env':{getSkillStorageRoot:()=>'/unused'},
   '@/lib/engine/skill-generation/legacy/skill-sync-service':{},

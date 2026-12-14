@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { AgentDebugReportPayload, AgentDebugFinding } from '@/lib/engine/agent-debug/types';
 
 export class DiagnosisError extends Error {
-  constructor(message: string, public status = 422) { super(message); }
+  constructor(message: string, public status = 422, public code?: string) { super(message); }
 }
 export const diagnosisRequest = z.object({
   resultIds: z.array(z.string().min(1)).min(1).max(30),
@@ -30,6 +29,9 @@ export function contentHash(value: unknown): string {
 export interface DiagnosisSkill {
   name: string; version: number | null; contentHash: string | null; files: Record<string, string> | null;
 }
+export interface DiagnosisOptimizationFinding {
+  id: string; severity: 'high' | 'medium' | 'low'; summary: string; evidence: string; correctionGuidance: string;
+}
 export interface DiagnosisSnapshot {
   source?: 'trace-report';
   schemaVersion: 1;
@@ -45,21 +47,4 @@ export interface DiagnosisSnapshot {
 export function parseStored<T>(value: string | null, fallback: T): T {
   if (!value) return fallback;
   try { return JSON.parse(value) as T; } catch { return fallback; }
-}
-export function optimizationEligibility(report: AgentDebugReportPayload, finding: AgentDebugFinding) {
-  const roots = finding.issueRefs.filter(ref => ref.role === 'root').map(ref => report.issues.find(issue => issue.id === ref.issueId));
-  if (!finding.evidence.trim() || !finding.correctionGuidance.trim()) return '缺少证据或改进建议';
-  if (!roots.length || roots.some(issue => !issue)) return '缺少可追溯的根因证据';
-  if (roots.some(issue => issue?.module === 'system')) return '系统或环境问题不直接进入 Skill 修改';
-  return null;
-}
-export function selectedFindings(report: AgentDebugReportPayload, ids: string[]) {
-  if (report.skippedReason) throw new DiagnosisError('诊断未形成有效报告');
-  return [...new Set(ids)].map(id => {
-    const finding = report.findings?.find(item => item.id === id);
-    if (!finding) throw new DiagnosisError('所选发现不属于该诊断报告');
-    const reason = optimizationEligibility(report, finding);
-    if (reason) throw new DiagnosisError(reason);
-    return finding;
-  });
 }

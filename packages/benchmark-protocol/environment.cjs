@@ -35,13 +35,30 @@ function validateContext(value) {
   if (!text(ds.id) || !key.test(ds.adapterKey) || !text(ds.revision)
     || !Array.isArray(ds.caseIds) || ds.caseIds.length > 500 || ds.caseIds.some(id => typeof id !== 'string' || !id.length || id.length > 65536 || id.includes('\0'))
     || !Array.isArray(ds.faultTypes) || ds.faultTypes.some(id => !text(id, 128))) invalid()
-  fields(value.experiment, ['mode', 'timeoutSeconds', 'concurrency'])
+  fields(value.experiment, ['mode', 'timeoutSeconds', 'concurrency', 'reliability'])
   if (!['generate', 'skill-ab', 'trigger'].includes(value.experiment.mode)
     || !Number.isSafeInteger(value.experiment.timeoutSeconds) || value.experiment.timeoutSeconds < 1
     || !Number.isSafeInteger(value.experiment.concurrency) || value.experiment.concurrency < 1) invalid()
+  // Harbor 可靠性评测：客户端的扰动组件必须与平台冻结的目录版本一致。
+  if (value.experiment.reliability !== undefined) {
+    fields(value.experiment.reliability, ['catalogVersion'])
+    if (!text(value.experiment.reliability.catalogVersion, 128)) invalid()
+  }
   if (value.agentOptions !== undefined && (!value.agentOptions || typeof value.agentOptions !== 'object' || Array.isArray(value.agentOptions))) invalid()
   if (JSON.stringify(value).length > 256 * 1024) invalid()
   return structuredClone(value)
+}
+const isHostOpenCodeAgent = agent => /^opencode-host\.[A-Za-z0-9_.-]{1,114}$/.test(agent)
+
+function harborAgentForTarget(platform, agent) {
+  if (platform === 'opencode' && /^[A-Za-z0-9_.-]{1,114}$/.test(agent)) return `opencode-host.${agent}`
+  if (platform === 'xiaoo' && agent === 'defaultagent') return 'xiaoo'
+  if (platform === 'jiuwenswarm' || platform === 'openjiuwen') {
+    if (agent === 'main_agent') return 'jiuwenswarm'
+    if (/^jiuwen-ee-[A-Za-z0-9_-]{1,100}$/.test(agent)) return 'jiuwenswarm-enterprise'
+  }
+  if ((platform === 'claude-code' || platform === 'codex') && agent === platform) return agent
+  return null
 }
 function contextDigest(value) { return digest(validateContext(value)) }
 function preparationMessage(state, durationHint) {
@@ -51,4 +68,4 @@ function preparationMessage(state, durationHint) {
     : durationHint === 'minutes' ? '正在准备运行环境，可能需要几分钟。完成后将自动进入下一步。' : '正在准备运行环境…'
   return ''
 }
-module.exports = { PROTOCOL, ACTION, TIMEOUT_MS, validateContext, contextDigest, preparationMessage }
+module.exports = { PROTOCOL, ACTION, TIMEOUT_MS, validateContext, contextDigest, preparationMessage, harborAgentForTarget, isHostOpenCodeAgent }

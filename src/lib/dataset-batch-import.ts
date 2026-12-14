@@ -82,25 +82,50 @@ export function pickInputOutput(obj: Record<string, unknown>): { input: string; 
   return { input, expectedOutput, trajectory };
 }
 
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = '';
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let value = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (c === '"') {
-      inQuotes = !inQuotes;
-      continue;
+  let closedQuote = false;
+  const finishRow = () => {
+    if (row.length || value.trim() || closedQuote) rows.push([...row, value.trim()]);
+    row = [];
+    value = '';
+    closedQuote = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (inQuotes) {
+      if (char === '"' && text[i + 1] === '"') {
+        value += '"';
+        i++;
+      } else if (char === '"') {
+        inQuotes = false;
+        closedQuote = true;
+      } else {
+        value += char;
+      }
+    } else if (char === ',') {
+      row.push(value.trim());
+      value = '';
+      closedQuote = false;
+    } else if (char === '\n' || char === '\r') {
+      finishRow();
+      if (char === '\r' && text[i + 1] === '\n') i++;
+    } else if (char === '"') {
+      if (value.trim() || closedQuote) throw new Error('CSV 引号格式错误');
+      value = '';
+      inQuotes = true;
+    } else if (closedQuote) {
+      if (char.trim()) throw new Error('CSV 引号格式错误');
+    } else {
+      value += char;
     }
-    if (!inQuotes && c === ',') {
-      out.push(cur.trim());
-      cur = '';
-      continue;
-    }
-    cur += c;
   }
-  out.push(cur.trim());
-  return out;
+  if (inQuotes) throw new Error('CSV 引号未闭合');
+  finishRow();
+  return rows;
 }
 
 export type BatchImportParseResult = {
@@ -183,21 +208,26 @@ export function parseBatchCsv(text: string, datasetKind: DatasetKind): BatchImpo
     return { cases: [], skippedEmpty: 0, message: '内容为空' };
   }
 
-  const lines = trimmed.split(/\r?\n/).filter(l => l.trim().length > 0);
-  if (lines.length === 0) {
+  let rows: string[][];
+  try {
+    rows = parseCsvRows(trimmed);
+  } catch (error) {
+    return { cases: [], skippedEmpty: 0, message: error instanceof Error ? error.message : 'CSV 解析失败' };
+  }
+  if (rows.length === 0) {
     return { cases: [], skippedEmpty: 0, message: '内容为空' };
   }
 
-  const headerCols = parseCsvLine(lines[0]);
+  const headerCols = rows[0];
   const looksLikeHeader = headerCols.some(c => normalizeHeader(c) !== 'ignore');
 
-  let dataLines = lines;
+  let dataRows = rows;
   let colInput = 0;
   let colExpected = 1;
   let colTraj = -1;
 
   if (looksLikeHeader) {
-    dataLines = lines.slice(1);
+    dataRows = rows.slice(1);
     colInput = -1;
     colExpected = -1;
     colTraj = -1;
@@ -217,7 +247,7 @@ export function parseBatchCsv(text: string, datasetKind: DatasetKind): BatchImpo
   } else if (headerCols.length < 2) {
     return { cases: [], skippedEmpty: 0, message: '首行至少需要两列：输入、预期输出' };
   } else {
-    dataLines = lines;
+    dataRows = rows;
     colInput = 0;
     colExpected = 1;
     colTraj = datasetKind === 'trajectory' ? 2 : -1;
@@ -226,8 +256,7 @@ export function parseBatchCsv(text: string, datasetKind: DatasetKind): BatchImpo
   const cases: DatasetCase[] = [];
   let skippedEmpty = 0;
 
-  for (const line of dataLines) {
-    const cols = parseCsvLine(line);
+  for (const cols of dataRows) {
     const input = colInput >= 0 ? (cols[colInput] ?? '').trim() : '';
     const expectedOutput = colExpected >= 0 ? (cols[colExpected] ?? '').trim() : '';
     const trajectory =

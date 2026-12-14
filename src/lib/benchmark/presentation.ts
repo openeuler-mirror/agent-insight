@@ -21,6 +21,10 @@ import type {
 } from '../../../packages/benchmark-protocol/src/contracts';
 import { isEvidencePath } from '../../../packages/benchmark-protocol/artifact-path.cjs';
 
+export function withoutBenchmarkImportTag(tags: string[]): string[] {
+  return tags.filter(tag => tag.trim().toLowerCase() !== 'harbor');
+}
+
 export interface BenchmarkPresentationRecord {
   input?: unknown;
   externalCaseId?: unknown;

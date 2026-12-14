@@ -18,13 +18,8 @@
  * 客户端回执 → delivery 状态推进。WSS 与 HTTPS 长轮询共用这一份，
  * 避免两条通道对同一语义给出不同结果。
  */
-import {
-  markDeliveryFailed,
-  markDeliveryWritten,
-} from '@/lib/reliability/client-config-service'
 import { applyCommandStatus } from '@/lib/reliability/command-bus'
 import { ReliabilityError } from '@/lib/reliability/client-registry'
-import { applySkillDeploymentReceipt } from '@/lib/skill-deployment/service'
 
 export type ClientCommandStatus = 'RECEIVED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'
 
@@ -63,6 +58,7 @@ export async function handleCommandStatus(input: {
       // 只有客户端明确回 WRITTEN 才推进；缺失 state 视为未确认写入。
       const state = String(input.result?.state || '')
       if (state === 'WRITTEN') {
+        const { markDeliveryWritten } = await import('@/lib/reliability/client-config-service')
         await markDeliveryWritten({
           clientId: input.clientId,
           configRef,
@@ -71,6 +67,7 @@ export async function handleCommandStatus(input: {
       }
     } else if (input.status === 'FAILED') {
       const state = String(input.result?.state || '')
+      const { markDeliveryFailed } = await import('@/lib/reliability/client-config-service')
       await markDeliveryFailed({
         clientId: input.clientId,
         configRef,
@@ -82,12 +79,24 @@ export async function handleCommandStatus(input: {
   }
 
   if (applied && action === 'DEPLOY_SKILL_ARTIFACT') {
+    const { applySkillDeploymentReceipt } = await import('@/lib/skill-deployment/service')
     await applySkillDeploymentReceipt({
       clientId: input.clientId,
       commandId: input.commandId,
       status: input.status,
       result: input.result,
       error: input.error,
+    })
+  }
+
+  if (applied && action === 'RUN_DEMO_STEP') {
+    const { handleDemoCommandReceipt } = await import('@/lib/demo/coding/service')
+    await handleDemoCommandReceipt({
+      commandId: input.commandId,
+      status: input.status,
+      resultJson: input.result ? JSON.stringify(input.result) : null,
+      errorCode: input.error?.code,
+      errorMessage: input.error?.message,
     })
   }
 

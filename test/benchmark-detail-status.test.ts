@@ -39,8 +39,8 @@ test('Benchmark 排队与执行阶段使用公共进度文案', () => {
   assert.equal(benchmarkCaseProgressLabel({ runStatus: 'preparing' }), '正在准备任务…')
   assert.equal(benchmarkCaseProgressLabel({ runStatus: 'dispatching' }), '正在下发任务…')
   assert.equal(benchmarkCaseProgressLabel({ runStatus: 'running_agent' }), '等待执行器启动…')
-  assert.equal(benchmarkCaseProgressLabel({ runStatus: 'running_agent', progressStage: 'agent_running' }), 'Agent 执行中…')
-  assert.equal(benchmarkCaseProgressLabel({ runStatus: 'collecting' }), '正在收集提交物…')
+  assert.equal(benchmarkCaseProgressLabel({ runStatus: 'running_agent', progressStage: 'agent_running' }), '客户端作答与评分中…')
+  assert.equal(benchmarkCaseProgressLabel({ runStatus: 'collecting' }), '正在收集 Trial 结果…')
 })
 
 test('只有 Git 工作区的准备阶段显示 Git 文案', () => {

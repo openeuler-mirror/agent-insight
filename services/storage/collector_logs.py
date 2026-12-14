@@ -38,9 +38,15 @@ class CollectorLogs:
                 accepted=[]
                 for index,group in enumerate(groups):
                     if not isinstance(group,dict) or group.get('channel') not in ('claude','codeagent','harness','traces','jiuwen') or not isinstance(group.get('session_id'),str) or not 1<=len(group['session_id'])<=2048 or not isinstance(group.get('events'),list):raise ValueError('Collector event group required')
+                    if group['session_id'].startswith('harbor:'):
+                        job=con.execute(
+                            "SELECT 1 FROM benchmark_jobs j JOIN experiment_heads e ON e.workspace_id=j.workspace_id AND e.experiment_id=j.experiment_id WHERE j.workspace_id=? AND j.job_id=? AND j.kind='execute' AND j.adapter_key='harbor' AND j.actor_principal_id=? AND e.state='active'",
+                            (workspace,group['session_id'][len('harbor:'):],scope.principal_id),
+                        ).fetchone()
+                        if not job:raise Forbidden('Benchmark Trace owner differs')
                     aggregate='collector-logs:'+_hash(scope.principal_id)+':'+_hash([group['channel'],group['session_id']]);revision=con.execute('SELECT MAX(aggregate_revision) FROM outbox_events WHERE workspace_id=? AND aggregate_id=? AND event_type=?',(workspace,aggregate,EVENT)).fetchone()[0] or 0
                     _,ref=self.ingest._persist(group['events']);event=packet+':'+str(index)
-                    data={'owner':scope.principal_id,'legacy_username':value.get('legacy_username'),'session_id':group['session_id'],'channel':group['channel'],'events_ref':ref,'raw_ref':raw_ref,'packet_id':packet,'received_at_ms':now,'session_ids':group.get('session_ids',[]),'multi_sessions':group.get('multi_sessions',[])}
+                    data={'owner':scope.principal_id,'legacy_username':value.get('legacy_username'),'session_id':group['session_id'],'channel':group['channel'],'events_ref':ref,'raw_ref':raw_ref,'packet_id':packet,'received_at_ms':now,'session_ids':group.get('session_ids',[]),'multi_sessions':group.get('multi_sessions',[]),'jiuwen_refs':group.get('jiuwen_refs',[])}
                     con.execute('INSERT INTO outbox_events(workspace_id,event_id,aggregate_id,aggregate_revision,event_type,payload_json,next_attempt_at_ms,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?)',(workspace,event,aggregate,revision+1,EVENT,_json(data),now,now,now));accepted.append({'channel':group['channel'],'session_id':group['session_id']})
                 response={'packet_id':packet,'accepted':accepted,'received_at_ms':now}
                 con.execute('INSERT INTO outbox_events(workspace_id,event_id,aggregate_id,aggregate_revision,event_type,payload_json,state,next_attempt_at_ms,created_at_ms,updated_at_ms) VALUES(?,?,?,1,?,?,\'sent\',?,?,?)',(workspace,packet,packet,RAW,_json({'owner':scope.principal_id,'raw_ref':raw_ref,'response':response}),now,now,now))

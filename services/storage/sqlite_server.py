@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .control import SQLiteControlStore, StorageError
+from .migrations import load_migrations
 from .sqlite_network import pack, unpack
 
 
@@ -33,7 +34,8 @@ class Server(ThreadingHTTPServer):
         if len(token) < 24 or any(not 33 <= ord(c) <= 126 for c in token):
             raise ValueError('SQLITE_TOKEN must have at least 24 printable non-space ASCII characters')
         self.token = token.encode()
-        self.store = SQLiteControlStore(database)
+        self.store = SQLiteControlStore(database, known_migrations=tuple(load_migrations('sqlite')))
+        self.read_identity_key = secrets.token_bytes(32)
         self.slots = threading.BoundedSemaphore(128)
         self.init_lock = threading.Lock()
         super().__init__(address, Handler)
@@ -67,6 +69,8 @@ class Handler(BaseHTTPRequestHandler):
     disable_nagle_algorithm = True
     timeout = 30
     transaction = None
+    idle_read = None
+    read_identity = None
     session = ''
     deadline = 0
 
@@ -77,8 +81,48 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.transaction is not None:
                 self.transaction.close()
+            if self.idle_read is not None:
+                self.idle_read.close()
         finally:
             super().finish()
+
+    def database_identity(self):
+        identity = self.server.store._database_identity()
+        return hmac.digest(self.server.read_identity_key, repr(identity).encode('ascii'), 'sha256').hex()
+
+    def check_read_identity(self):
+        if self.read_identity != self.database_identity():
+            raise StorageError('SQLite target changed during read')
+
+    def begin(self, write, reuse_read):
+        store = self.server.store
+        if reuse_read:
+            if self.read_identity is None:
+                self.read_identity = self.database_identity()
+            else:
+                self.check_read_identity()
+        else:
+            self.read_identity = None
+            if self.idle_read is not None:
+                self.idle_read.close()
+                self.idle_read = None
+        if self.idle_read is not None:
+            self.transaction, self.idle_read = self.idle_read, None
+        else:
+            self.transaction = sqlite3.connect(store.path.as_uri() + ('?mode=rw' if write else '?mode=ro'),
+                                               uri=True, isolation_level=None, timeout=10)
+            self.transaction.execute('PRAGMA foreign_keys=ON')
+        con = self.transaction
+        con.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+        store._validate_schema(con)
+        self.deadline = time.monotonic() + 120
+        con.set_progress_handler(lambda: int(time.monotonic() > self.deadline), 10000)
+        con.set_authorizer(authorize)
+        self.session = secrets.token_hex(24)
+        if reuse_read:
+            self.check_read_identity()
+            return {'session': self.session, 'read_identity': self.read_identity}
+        return {'session': self.session}
 
     def dispatch(self, data):
         store = self.server.store
@@ -93,26 +137,23 @@ class Handler(BaseHTTPRequestHandler):
             if self.path != '/begin' or type(data.get('write')) is not bool:
                 raise ValueError('expected transaction start')
             write = data['write']
-            self.transaction = sqlite3.connect(store.path.as_uri() + ('?mode=rw' if write else '?mode=ro'),
-                                               uri=True, isolation_level=None, timeout=10)
-            con = self.transaction
-            con.execute('PRAGMA foreign_keys=ON')
-            con.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
-            store._validate_schema(con)
-            self.deadline = time.monotonic() + 120
-            con.set_progress_handler(lambda: int(time.monotonic() > self.deadline), 10000)
-            con.set_authorizer(authorize)
-            self.session = secrets.token_hex(24)
-            return {'session': self.session}
+            return self.begin(write, not write and data.get('reuse_read') is True)
         if not hmac.compare_digest(self.session, self.headers.get('X-Transaction', '')) or time.monotonic() > self.deadline:
             raise ValueError('invalid or expired session')
         con = self.transaction
         if self.path == '/finish':
             con.set_authorizer(None)
-            con.commit()
-            con.close()
+            if self.read_identity is not None:
+                con.set_progress_handler(None, 0)
+                con.rollback()
+                self.check_read_identity()
+                self.idle_read = con
+            else:
+                con.commit()
+                con.close()
+                self.close_connection = True
             self.transaction = None
-            self.close_connection = True
+            self.session = ''
             return {}
         if self.path not in ('/query', '/many'):
             raise ValueError('unknown operation')

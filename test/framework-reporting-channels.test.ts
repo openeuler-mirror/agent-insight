@@ -30,6 +30,11 @@ test('OpenCode 只展示 JSON 会话快照入口', () => {
     ]);
 });
 
+test('each Python setup uses its own reporting endpoint', () => {
+    assert.deepEqual(getSelectedReportingChannels(['langchain']).map(channel => channel.endpoint), ['/api/public/otel/v1/traces']);
+    assert.deepEqual(getSelectedReportingChannels(['llamaindex']).map(channel => channel.endpoint), ['/api/ingest/otel/v1/traces']);
+});
+
 test('多选框架按通道去重并保留每个通道对应的框架', () => {
     const channels = getSelectedReportingChannels(['claude', 'openclaw', 'trae']);
 

@@ -35,8 +35,9 @@ def load_migrations(backend):
     return migrations
 
 
-def validate_history(connection, backend):
-    known = load_migrations(backend)
+def validate_history(connection, backend, *, known=None):
+    if known is None:
+        known = load_migrations(backend)
     rows = connection.execute('SELECT version,name,checksum FROM schema_meta ORDER BY version').fetchall()
     actual = [tuple(row) for row in rows]
     expected = [(m.version, m.name, m.checksum) for m in known[:len(actual)]]

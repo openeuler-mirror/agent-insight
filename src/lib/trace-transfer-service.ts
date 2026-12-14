@@ -155,7 +155,7 @@ export async function exportTraceBundle(executionId: string, user: string, optio
     const possibleChildren = await db.findExecutions({ rootExecutionId: root.id }, { timestamp: 'desc' });
     const children = possibleChildren
         .filter((record: any) => record.id !== root.id && record.rootExecutionId === root.id && record.isSubagent === true && canRead(record))
-        .sort((a: any, b: any) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+        .sort((a: any, b: any) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime() || a.id.localeCompare(b.id));
     const records = [root, ...children];
     const subagentSessionBySpanId = new Map<string, string>();
     for (const child of children) {

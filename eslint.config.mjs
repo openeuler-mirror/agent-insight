@@ -21,6 +21,18 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  {
+    // scripts/ 与 test/ 里存在按上游签名必须保留的参数、以及解构剔除字段的写法，
+    // 统一用下划线前缀标记“有意不使用”，避免它们被当成遗留死代码。
+    files: ["scripts/**", "test/**"],
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["warn", {
+        argsIgnorePattern: "^_",
+        varsIgnorePattern: "^_",
+        caughtErrorsIgnorePattern: "^_",
+      }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

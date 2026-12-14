@@ -1,7 +1,7 @@
 import {modelBaseUrl,loadExecutionConfig} from '../shared/config.mjs';
 import http from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
-export function createModelRelay({key,token,upstream,localTest=false,modelName,maxRequests,lifetimeMs,requestTimeoutMs}){
+export function createModelRelay({key,token,upstream,localTest:_localTest=false,modelName,maxRequests,lifetimeMs,requestTimeoutMs}){
  if([upstream,modelName,maxRequests,lifetimeMs,requestTimeoutMs].some(v=>v===undefined)){const c=loadExecutionConfig({profile:process.env.E2E_LANE||'pr'});upstream??=c.model.baseUrl;modelName??=c.model.modelName;maxRequests??=c.model.maxRequests;lifetimeMs??=c.timeouts.runMs;requestTimeoutMs??=c.timeouts.modelRequestMs;}
  if(!key||!token)throw Error('Relay credentials required');
  upstream=modelBaseUrl(upstream);if(!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(modelName))throw Error('Invalid configured model');

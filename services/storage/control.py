@@ -2,10 +2,12 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 import tempfile
 import time
 import uuid
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from .contracts import canonical_json, content_hash, identifier, revision
@@ -244,8 +246,10 @@ class ControlOperations:
 
 
 class SQLiteControlStore(ControlOperations):
-    def __init__(self, path, *, clock=None):
+    def __init__(self, path, *, clock=None, known_migrations=None):
         self.path = Path(path).absolute()
+        self._known_migrations = known_migrations
+        self._read_connections = ContextVar('sqlite_read_connections', default=None)
         self.clock = clock or (lambda: time.time_ns() // 1_000_000)
 
     @property
@@ -255,7 +259,7 @@ class SQLiteControlStore(ControlOperations):
     def _validate_schema(self, con):
         from .migrations import validate_history, MigrationError
         try:
-            return validate_history(con, 'sqlite')
+            return validate_history(con, 'sqlite', known=self._known_migrations)
         except (sqlite3.DatabaseError, MigrationError) as exc:
             raise StorageError('unsupported schema version, uninitialized target or migration checksum mismatch') from exc
 
@@ -336,11 +340,40 @@ class SQLiteControlStore(ControlOperations):
         except Exception as exc:
             raise StorageError('backup or schema migration failed; source transaction rolled back') from exc
 
+    def _database_identity(self):
+        try:
+            file = self.path.stat()
+        except OSError as exc:
+            raise StorageError('SQLite target changed during read') from exc
+        if not stat.S_ISREG(file.st_mode):
+            raise StorageError('SQLite target changed during read')
+        return file.st_dev, file.st_ino
+
+    @contextmanager
+    def reuse_read_connections(self):
+        identity = self._database_identity()
+        idle = []
+        token = self._read_connections.set((identity, idle))
+        try:
+            yield
+        finally:
+            self._read_connections.reset(token)
+            for con in idle:
+                con.close()
+        if self._database_identity() != identity:
+            raise StorageError('SQLite target changed during read')
+
     @contextmanager
     def read_transaction(self):
-        if not self.path.is_file():
+        scope = self._read_connections.get()
+        idle = None
+        if scope is not None:
+            identity, idle = scope
+            if self._database_identity() != identity:
+                raise StorageError('SQLite target changed during read')
+        elif not self.path.is_file():
             raise StorageError('initialize an explicit new target before reading')
-        con = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=10, isolation_level=None)
+        con = idle.pop() if idle else sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=10, isolation_level=None)
         con.row_factory = sqlite3.Row
         try:
             con.execute('PRAGMA query_only=ON')
@@ -350,8 +383,15 @@ class SQLiteControlStore(ControlOperations):
         except sqlite3.DatabaseError as exc:
             raise StorageError('read-only storage operation failed') from exc
         finally:
-            con.rollback()
-            con.close()
+            try:
+                con.rollback()
+            except BaseException:
+                con.close()
+                raise
+            if idle is None:
+                con.close()
+            else:
+                idle.append(con)
 
     @contextmanager
     def transaction(self, *resources, shared=()):

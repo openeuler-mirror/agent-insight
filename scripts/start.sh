@@ -45,10 +45,9 @@ Reads config/storage.local.json and starts Core + Web against user-managed datab
 Run scripts/install.sh for first-time initialization.
 Reuses a verified unchanged build; otherwise rebuilds with cache preserved.
 --force-rebuild always rebuilds, keeping the incremental cache.
-SWE-bench Verified is prepared automatically with its official loader unless
-already installed. ZSoft L1 is also prepared automatically unless installed.
-Each benchmark can opt out via dataset.autoImport in config/benchmark/platform.local.yaml.
-Preparation failures warn and do not prevent startup.
+Harbor datasets with autoImport: true in platform.yaml are imported on startup.
+platform.local.yaml can override the dataset list.
+Dataset import failures warn and do not prevent startup.
 EOF
 }
 
@@ -287,18 +286,14 @@ else
 fi
 stage_done
 
-stage_begin "benchmark preparation"
-if ! node scripts/benchmark/bootstrap-swe-bench-dataset.cjs; then
-  echo "⚠ SWE-bench Verified 自动准备脚本执行失败，将继续启动服务；下次启动自动重试。" >&2
+stage_begin "Harbor dataset auto-import"
+if ! AGENT_INSIGHT_PACKAGE_ROOT="$PWD" node --import tsx scripts/benchmark/auto-import-datasets.ts; then
+  echo "⚠ Harbor 题集自动导入有失败项，将继续启动服务。请查看上方日志。" >&2
 fi
-if ! node scripts/benchmark/bootstrap-zsoft-dataset.cjs; then
-  echo "⚠ ZSoft L1 自动准备脚本执行失败，将继续启动服务；下次启动自动重试。" >&2
-fi
-
 stage_done
+
 stage_begin "build fingerprint and artifact check"
 # Next.js 构建也会生成这些文件，必须在记录指纹前准备齐全。
-node scripts/benchmark/generate-catalog.cjs || exit 1
 node scripts/build-trace-dataset-worker.cjs || exit 1
 node scripts/start-build-state.cjs check $FORCE_REBUILD
 BUILD_STATUS=$?

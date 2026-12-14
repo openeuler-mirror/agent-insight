@@ -17,6 +17,7 @@
 export type ReportingChannelId =
     | 'otlp-logs'
     | 'otlp-traces'
+    | 'langfuse-traces'
     | 'json-snapshot'
     | 'goal-plus-snapshots'
     | 'collaboration-sessions'
@@ -45,6 +46,12 @@ export const REPORTING_CHANNELS: readonly ReportingChannel[] = [
         endpoint: '/api/ingest/otel/v1/traces',
         labelZh: 'OTLP Traces',
         labelEn: 'OTLP Traces',
+    },
+    {
+        id: 'langfuse-traces',
+        endpoint: '/api/public/otel/v1/traces',
+        labelZh: 'Langfuse 兼容入口',
+        labelEn: 'Langfuse-compatible endpoint',
     },
     {
         id: 'json-snapshot',
@@ -81,6 +88,7 @@ const FRAMEWORK_REPORTING_CHANNELS: Readonly<Record<string, readonly ReportingCh
     xiaoo: ['otlp-traces'],
     jiuwen: ['otlp-traces'],
     llamaindex: ['otlp-traces'],
+    langchain: ['langfuse-traces'],
     qoder: ['otlp-traces'],
     trae: ['json-snapshot'],
     actrail: ['otlp-traces'],

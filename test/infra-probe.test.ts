@@ -21,6 +21,7 @@ import test from 'node:test';
 
 import { diagnoseTarget } from '@/lib/infra/probe';
 import { GET } from '@/app/api/observe/infra/diagnose/route';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
 const FIXTURE = readFileSync(
   join(import.meta.dirname, 'fixtures', 'vllm-metrics-sample.txt'),
@@ -59,7 +60,10 @@ test('diagnoseTarget 全部失败才抛错', async () => {
   await assert.rejects(() => diagnoseTarget('http://vllm.test:8000', { samples: 2, intervalMs: 0, fetchImpl: dead }), /unreachable/);
 });
 
-test('infra/diagnose 路由：缺 target → 400', async () => {
-  const res = await GET(new Request('http://localhost/api/observe/infra/diagnose'));
+test('infra/diagnose 路由：缺 target → 400', async t => {
+  const owner = 'infra-probe';
+  const core = await startIsolatedControlCore([owner]);
+  t.after(core.dispose);
+  const res = await GET(new Request('http://localhost/api/observe/infra/diagnose', { headers: core.request(owner).headers }));
   assert.equal(res.status, 400);
 });

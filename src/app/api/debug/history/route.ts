@@ -87,6 +87,7 @@ export async function POST(req: NextRequest) {
   },["write"]);
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export async function DELETE(req: NextRequest) {
   return withCoreControlRoute(req,async()=>{
     // Note: Next.js 13+ dynamic routes handle params differently. 

@@ -42,12 +42,7 @@ def _target(store,con,row,legacy_owner):
     if row['kind']=='execute':
         if not legacy_owner or not request.get('clientId'):raise Conflict('Frozen Benchmark client owner unavailable')
         return value|{'kind':'benchmark','clientId':request['clientId'],'legacyOwner':legacy_owner}
-    target=request.get('dispatchTarget')
-    if not isinstance(target,dict) or not isinstance(target.get('baseUrl'),str):raise Conflict('Frozen Benchmark evaluator target unavailable')
-    from urllib.parse import urlsplit
-    parsed=urlsplit(target['baseUrl'])
-    if parsed.scheme not in {'http','https'} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:raise Conflict('Frozen evaluator cancellation target invalid')
-    return value|{'kind':'evaluation','baseUrl':target['baseUrl']}
+    return value|{'kind':'evaluation'}
 
 def _request(store,con,scope,ws,head,body):
     mode=body.get('mode');case_id=body.get('case_id');exp=head['experiment_id'];now=store.control.clock()
@@ -95,12 +90,15 @@ def _proof(target,proof):
         expected={'transport':'native-worker','cleanup':'confirmed',**{key:target[key] for key in ('workspace_id','experiment_id','attempt_id','work_item_id','run_id','fence','lease_owner','actor_principal_id')}}
         if proof!=expected:raise Conflict('Native scoring cleanup provenance differs')
         return
+    if target['kind']=='evaluation':
+        expected={'transport':'platform-evaluation','run_id':target['runId'],'request_digest':target['requestDigest']}
+        if proof!=expected:raise Conflict('Benchmark evaluation cancellation provenance differs')
+        return
     result=proof.get('result')
     if not isinstance(result,dict) or set(result)!={'runId','status'} or result!={'runId':target['runId'],'status':'cancelled'}:raise Conflict('Actual external cleanup is not confirmed')
     if proof.get('run_id')!=target['runId'] or proof.get('request_digest')!=target['requestDigest']:raise Conflict('Cleanup target identity differs')
     if target['kind']=='benchmark':
         if set(proof)!={'transport','command_id','client_id','legacy_owner','kind','run_id','request_digest','command_status','result'} or proof.get('transport')!='device-command' or proof.get('command_status')!='SUCCEEDED' or not target.get('commandId') or proof.get('command_id')!=target['commandId'] or proof.get('client_id')!=target['clientId'] or proof.get('legacy_owner')!=target['legacyOwner'] or proof.get('kind')!='benchmark':raise Conflict('Cleanup device command provenance differs')
-    elif set(proof)!={'transport','base_url','run_id','request_digest','http_status','result'} or proof.get('transport')!='evaluator-http' or proof.get('base_url')!=target['baseUrl'] or proof.get('http_status') not in (200,202):raise Conflict('Cleanup evaluator response provenance differs')
 
 def _pending(store,con,scope,ws,body):
     grant=store.iam._workspace(scope,ws,'delete');limit=body.get('limit',20);after=body.get('after_id')

@@ -7,6 +7,8 @@ changefreq: "monthly"
 
 从这里选择操作步骤：[脚本分两步启动](#split) · [用分步脚本逐个启动服务](#manual-compose) · [已有两库，只安装项目](#existing-databases)。
 
+项目提供的 ClickHouse Compose 配置将容器的打开文件数软、硬限制均设为 262144。使用自定义 Compose 文件时同步设置服务的 `ulimits.nofile`。修改后需重建 ClickHouse 容器才会生效，保留原数据卷。
+
 ## 三容器部署
 
 在仓库根目录执行。部署机需要 Python 3、Docker Engine 和 Compose v2（支持 `up --wait`）。首次从源码构建项目镜像，需能下载基础镜像及构建依赖。默认启动 PostgreSQL 16、ClickHouse 26.8 和项目三个容器，项目内运行 Web 和 Storage Core。数据库各自独占命名卷，Core 通过网络端口访问它们。
@@ -18,7 +20,7 @@ bash scripts/deploy-docker.sh up --transaction opengauss --instance-dir ~/insigh
 bash scripts/deploy-docker.sh up --transaction sqlite --instance-dir ~/insight-sqlite
 ```
 
-默认 Web 地址为 `http://127.0.0.1:3000`。默认实例目录为 `~/.agent-insight-docker`，保存私有实例凭据；App 从项目的 [storage.ini](../../../../config/deployment/storage.ini) 读取连接配置。重复启动使用同一目录，升级本地构建的镜像使用 `up --build`。同机部署多个实例时，首次启动前通过 `WEB_HOST_PORT`、`CH_HOST_PORT` 和所选库的 `PG_HOST_PORT`、`OG_HOST_PORT` 或 `SQLITE_HOST_PORT` 指定空闲端口。端口和镜像选择随实例记录保存。跨主机连接时，可在首次启动前将 `DB_BIND_ADDRESS` 设为数据库主机的内网地址，项目配置填写该地址和发布端口。Web 默认只允许本机访问，通过 `WEB_BIND_ADDRESS` 可绑定到指定网卡。
+Web 默认监听 `0.0.0.0:3000`，远程浏览器请访问 `http://<服务器地址>:3000`。默认实例目录为 `~/.agent-insight-docker`，保存私有实例凭据；App 从项目的 [storage.ini](../../../../config/deployment/storage.ini) 读取连接配置。重复启动使用同一目录，升级本地构建的镜像使用 `up --build`。同机部署多个实例时，首次启动前通过 `WEB_HOST_PORT`、`CH_HOST_PORT` 和所选库的 `PG_HOST_PORT`、`OG_HOST_PORT` 或 `SQLITE_HOST_PORT` 指定空闲端口。端口和镜像选择随实例记录保存。跨主机连接时，可在首次启动前将 `DB_BIND_ADDRESS` 设为数据库主机的内网地址，项目配置填写该地址和发布端口。首次部署时可用 `WEB_BIND_ADDRESS=127.0.0.1` 将 Web 限于本机。已有实例若在私有 `instance.json` 的 `environment` 中指定了 `WEB_BIND_ADDRESS`，删去该字段后再用原实例目录执行 `up`，即可采用项目模板的默认地址。
 
 <a id="manual-compose"></a>
 

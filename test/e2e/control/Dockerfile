@@ -1,4 +1,6 @@
 ARG BASE_IMAGE=node:24-bookworm
+ARG CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:26.8.1.2041@sha256:9f8fa0d51f86611fda226c4085cdafdddce35312a60c934de2e4450d61fcb99a
+FROM ${CLICKHOUSE_IMAGE} AS clickhouse
 FROM ${BASE_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-yaml git procps lsof openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 ARG NPM_REGISTRY=https://registry.npmjs.org
@@ -23,6 +25,11 @@ RUN . /etc/os-release && curl -fsSL --retry 2 "https://packages.microsoft.com/co
 RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
 RUN npm install --prefix /opt/fi-plugin --cache /opt/fi-npm-cache --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund @opencode-ai/plugin@1.18.4 \
     && npm install --prefix /opt/fi-plugin-legacy --cache /opt/fi-npm-cache --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund @opencode-ai/plugin@1.14.39
+COPY --from=clickhouse /usr/bin/clickhouse /opt/clickhouse/bin/clickhouse
+COPY scripts/clickhouse-server-release.json /opt/clickhouse/release.json
+RUN version="$(node -p 'require("/opt/clickhouse/release.json").version')" \
+    && /opt/clickhouse/bin/clickhouse --version | rg -F "version $version "
+ENV E2E_CLICKHOUSE_BINARY=/opt/clickhouse/bin/clickhouse
 WORKDIR /work
 ARG RUNTIME_UID=1000
 USER ${RUNTIME_UID}:${RUNTIME_UID}

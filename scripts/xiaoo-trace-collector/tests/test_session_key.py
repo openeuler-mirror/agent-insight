@@ -94,9 +94,9 @@ class SessionKeyTests(unittest.TestCase):
             self.scope.return_value = "process-a"
             hooker_main.handle_tool_post({"call": {"tool_name": "bash"}})
             self.assertEqual(tool.call_args.args[0], "xiaoo:experiment")
-        with patch.object(hooker_main.otel_trace, "note_stream") as stream:
+        with patch.object(hooker_main.otel_trace, "note_completion") as completion:
             hooker_main.handle_llm_complete_post({"response": {"text": "patch done"}})
-            self.assertEqual(stream.call_args.args[0], "xiaoo:experiment")
+            completion.assert_called_once_with("xiaoo:experiment", "patch done", None, has_tools=False)
 
     def test_ambiguous_same_process_is_not_guessed(self) -> None:
         hooker_main.resolve_session_key({"session_id": "a"})

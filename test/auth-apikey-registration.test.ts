@@ -21,19 +21,57 @@ import test from 'node:test';
 import {startIsolatedControlCore} from './helpers/isolated-control-core';
 import {withCoreControlRequest} from '@/lib/storage-core/control-context';
 import {bootstrapCoreControlUser} from '@/lib/storage-core/control-auth';
+import {createWebAccount} from '@/lib/storage-core/web-accounts';
+import {hashCorePassword} from '@/lib/auth/password';
 
 let core: Awaited<ReturnType<typeof startIsolatedControlCore>>;
 let POST: (request:Request)=>Promise<Response>;
 let prisma: typeof import('@/lib/storage/prisma').prisma;
+let createAccount: typeof import('@/app/api/admin/accounts/route').POST;
+let changePassword: typeof import('@/app/api/auth/password/route').POST;
+let adminKey: string;
 const usernames={seed:'registration-seed',casing:'registration-case',race:'registration-race@example.com'};
 const idaasUsername='Employee-UUID-ABCDEF';
+const temporaryPassword = 'temporary-password-01';
+const password = 'changed-password-02';
 const request=(token:string)=>new Request('http://localhost/internal/registration',{headers:{authorization:'Bearer '+token}});
-const register=(username:string)=>POST(new Request('http://localhost/api/auth/apikey',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username})}));
+
+function login(username: string, submittedPassword = password) {
+ return POST(new Request('http://localhost/api/auth/apikey', {
+  method: 'POST',
+  headers: {'content-type': 'application/json'},
+  body: JSON.stringify({username, password: submittedPassword}),
+ }));
+}
+
+async function activateAccount(username: string) {
+ const created = await createAccount(new Request('http://localhost/api/admin/accounts', {
+  method: 'POST',
+  headers: {'content-type': 'application/json', 'x-witty-api-key': adminKey},
+  body: JSON.stringify({username, password: temporaryPassword}),
+ }));
+ assert.equal(created.status, 201);
+
+ const initial = await login(username, temporaryPassword);
+ assert.equal(initial.status, 200);
+ const pending = await initial.json();
+ assert.equal(pending.passwordChangeRequired, true);
+ assert.equal(pending.apiKey, undefined);
+ const changed = await changePassword(new Request('http://localhost/api/auth/password', {
+  method: 'POST',
+  headers: {'content-type': 'application/json', 'x-witty-password-token': pending.passwordSetupToken},
+  body: JSON.stringify({newPassword: password}),
+ }));
+ assert.equal(changed.status, 200);
+}
 
 test.before(async()=>{
- core=await startIsolatedControlCore(['fixture-owner'],{worker:true});
+ core=await startIsolatedControlCore(['admin','fixture-owner'],{worker:true});
  process.env.LOGIN_MODE='standalone';delete process.env.ORGANIZATION_MODE;
+ adminKey = (await createWebAccount('bootstrap', 'admin', await hashCorePassword(password))).apiKey;
  ({POST}=await import('@/app/api/auth/apikey/route'));
+ ({POST:createAccount}=await import('@/app/api/admin/accounts/route'));
+ ({POST:changePassword}=await import('@/app/api/auth/password/route'));
  ({prisma}=await import('@/lib/storage/prisma'));
 });
 test.after(async()=>{
@@ -41,8 +79,9 @@ test.after(async()=>{
  await core.dispose();
 });
 
-test('首次注册通过 Core 创建账号，不注入内置示例数据',async()=>{
- const response=await register(usernames.seed);assert.equal(response.status,200);
+test('管理员创建的账号首次激活通过 Core，不注入内置示例数据',async()=>{
+ await activateAccount(usernames.seed);
+ const response=await login(usernames.seed);assert.equal(response.status,200);
  const {apiKey}=await response.json();
  const counts=await withCoreControlRequest(request(apiKey),async()=>Promise.all([
   prisma.registeredAgent.count({where:{user:usernames.seed}}),
@@ -60,21 +99,23 @@ test('首次注册通过 Core 创建账号，不注入内置示例数据',async(
 });
 
 test('用户名大小写归一到同一用户和同一 API key',async()=>{
- const first=await register(usernames.casing.toUpperCase()),second=await register(usernames.casing);
+ await activateAccount(usernames.casing);
+ const first=await login(usernames.casing.toUpperCase()),second=await login(usernames.casing);
  assert.equal(first.status,200);assert.equal(second.status,200);
  const a=await first.json(),b=await second.json();assert.equal(a.username,usernames.casing);assert.equal(b.username,usernames.casing);assert.equal(a.apiKey,b.apiKey);
  assert.equal(await withCoreControlRequest(request(a.apiKey),()=>prisma.user.count({where:{username:usernames.casing}})),1);
 });
 
-test('10 路并发首次注册全部成功并返回同一 API key',async()=>{
- const responses=await Promise.all(Array.from({length:10},()=>register(usernames.race)));
+test('10 路并发登录已激活账号全部成功并返回同一 API key',async()=>{
+ await activateAccount(usernames.race);
+ const responses=await Promise.all(Array.from({length:10},()=>login(usernames.race)));
  assert.deepEqual(responses.map(row=>row.status),Array(10).fill(200));
  const bodies=await Promise.all(responses.map(row=>row.json()));assert.equal(new Set(bodies.map(row=>row.apiKey)).size,1);
  assert.equal(await withCoreControlRequest(request(bodies[0].apiKey),()=>prisma.user.count({where:{username:usernames.race}})),1);
 });
 
 test('看起来像邮箱但格式非法的用户名返回 400',async()=>{
- const response=await register('invalid@domain');assert.equal(response.status,400);
+ const response=await login('invalid@domain');assert.equal(response.status,400);
  assert.deepEqual(await response.json(),{error:'Username must be a valid email address'});
 });
 

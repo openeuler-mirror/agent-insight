@@ -35,7 +35,7 @@ const { randomBytes } = require('crypto')
 const {
   ensureManagedFiRuntime,
   verifyManagedPython,
-} = require('./lib/fi-python-runtime')
+} = require('./lib/fi-python-runtime.cjs')
 
 const home = path.join(getAgentInsightHome(), 'fault-injection')
 

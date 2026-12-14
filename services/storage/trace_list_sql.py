@@ -4,8 +4,9 @@ import hashlib
 import json
 import math
 
+from .collector_sources import NAMESPACE, CollectorSourcePending
 from .contracts import content_hash, identifier
-from .trace_list_query import BATCH_SIZE, UseCompatibility
+from .trace_list_query import BATCH_SIZE, UseCompatibility, agent_group_summary
 
 
 def literal(value):
@@ -41,7 +42,10 @@ def expressions(routes, plan):
         supported.append("(NOT JSONHas(attributes_json,"+literal(key)+") OR JSONType(attributes_json,"+literal(key)+")='String')")
     supported.append("(NOT JSONHas(attributes_json,'is_subagent') OR JSONType(attributes_json,'is_subagent') IN ('Bool','Null'))")
     if plan.mode == 'stats':
-        supported.append("JSONExtractRaw(attributes_json,'legacy_execution_metrics') IN ('','{}')")
+        supported.append("(NOT JSONHas(attributes_json,'legacy_execution_metrics') OR JSONType(attributes_json,'legacy_execution_metrics')='Object')")
+        for key in ('tool_call_count','tool_call_error_count'):
+            raw = "JSONExtractRaw(attributes_json,'legacy_execution_metrics',"+literal(key)+")"
+            supported.append("("+raw+" IN ('','null') OR (length("+raw+")<=18 AND match("+raw+",'^-?[0-9]+$')))")
         supported.append("(NOT JSONHas(attributes_json,'tool_error_count') OR JSONExtractRaw(attributes_json,'tool_error_count')='null' OR match(JSONExtractRaw(attributes_json,'tool_error_count'),'^\"?-?[0-9]+\"?$'))")
         supported.append("length(JSONExtractRaw(attributes_json,'tool_error_count')) <= 18")
     return fields,timestamp,' AND '.join(predicates) or '1',' AND '.join(supported)
@@ -49,7 +53,8 @@ def expressions(routes, plan):
 
 def query_trace_list(store, workspace, routes, plan):
     from .read_transitions import TraceReadChanged
-    if plan.mode == 'records':
+    collector_batch = len(routes)<=1200 and all(r.get('source_namespace')==NAMESPACE and len(r['trace_id'])<=36 for r in routes)
+    if plan.mode == 'records' or collector_batch:
         groups = [routes] if routes else []
     else:groups = [routes[i:i+BATCH_SIZE] for i in range(0,len(routes),BATCH_SIZE)]
     totals = collections.Counter()
@@ -64,6 +69,19 @@ def query_trace_list(store, workspace, routes, plan):
         if len(checked)!=1 or int(checked[0]['incompatible']):raise UseCompatibility('summary_field_shape')
         # Versions are captured in PostgreSQL before querying facts and rechecked afterwards.
         expected = [(r['trace_id'],r.get('_head_revision')) for r in group if r.get('_head_revision') is not None]
+        collectors = [r for r in group if r.get('source_namespace')==NAMESPACE]
+        if collectors:
+            for i in range(0,len(collectors),1200):
+                batch = collectors[i:i+1200]
+                identities = {r['trace_id']:(r['native_trace_id'],str(r['_head_revision']),NAMESPACE)
+                              for r in batch if r.get('_head_revision') is not None}
+                query = 'SELECT trace_id,native_trace_id,revision,source_namespace FROM obs_trace_current FINAL WHERE '+route_predicate(store,workspace,batch)+' AND is_deleted=0 FORMAT JSONEachRow'
+                for line in store._request(query,parameters=params).splitlines():
+                    row = json.loads(line)
+                    if identities.pop(row['trace_id'],None)!=(row['native_trace_id'],str(row['revision']),row['source_namespace']):
+                        raise CollectorSourcePending('Collector summary is not at its indexed source revision')
+                if identities:raise CollectorSourcePending('Indexed collector summary is unavailable')
+            expected = [(r['trace_id'],r['_head_revision']) for r in group if r.get('source_namespace')!=NAMESPACE and r.get('_head_revision') is not None]
         if expected:
             pairs = ','.join('('+literal(t)+','+literal(str(rev))+')' for t,rev in expected)
             ids = ','.join(literal(t) for t,_ in expected)
@@ -78,10 +96,27 @@ def query_trace_list(store, workspace, routes, plan):
         elif plan.mode == 'stats':
             latency = 'if(isNull(started_at_ms) OR isNull(ended_at_ms),0.,greatest(0.,toFloat64(ended_at_ms)-toFloat64(started_at_ms)))'
             errors = "toInt64OrZero(replaceAll(JSONExtractRaw(attributes_json,'tool_error_count'),'\"',''))"
-            sql = "SELECT count() AS total,countIf(execution_status='failed') AS failedCount,sum("+latency+') AS latencySum,sum(toDecimal256(coalesce(tool_call_count,0),0)) AS toolCalls,sum(toDecimal256('+errors+',0)) AS toolErrors'+base+' FORMAT JSONEachRow'
+            def metric(key, fallback, cast):
+                path = "attributes_json,'legacy_execution_metrics',"+literal(key)
+                return "if(JSONHas("+path+"),"+cast+"(replaceAll(JSONExtractRaw("+path+"),char(34),'')),"+fallback+")"
+            latency = metric('latency',latency,'toFloat64OrZero')
+            calls = metric('tool_call_count','toInt64(coalesce(tool_call_count,0))','toInt64OrZero')
+            errors = metric('tool_call_error_count',errors,'toInt64OrZero')
+            sql = "SELECT count() AS total,countIf(execution_status='failed') AS failedCount,sum("+latency+') AS latencySum,sum(toDecimal256('+calls+',0)) AS toolCalls,sum(toDecimal256('+errors+',0)) AS toolErrors'+base+' FORMAT JSONEachRow'
             row = json.loads(store._request(sql,parameters=params))
             for key in ('total','failedCount','toolCalls','toolErrors'):totals[key] += int(row[key])
             totals['latencySum'] += float(row['latencySum'])
+        elif plan.mode == 'agentGroups':
+            sql = "SELECT agent_name,framework,count() AS count"+base+" AND agent_name!='' GROUP BY agent_name,framework FORMAT JSONEachRow"
+            for line in store._request(sql,parameters=params).splitlines():
+                row = json.loads(line)
+                facets[(row['agent_name'],row['framework'])] += int(row['count'])
+        elif plan.mode == 'facet' and plan.facet == 'user':
+            owners = {route['trace_id']: route['owner_login'] or route['owner_principal_id'] for route in group}
+            sql = 'SELECT trace_id' + base + ' FORMAT JSONEachRow'
+            for line in store._request(sql, parameters=params).splitlines():
+                if line:
+                    facets[owners[json.loads(line)['trace_id']]] += 1
         else:
             expression = fields['agentName' if plan.mode=='agents' else plan.facet]
             sql = 'SELECT '+expression+' AS value,count() AS count'+base+' GROUP BY value FORMAT JSONEachRow'
@@ -90,6 +125,7 @@ def query_trace_list(store, workspace, routes, plan):
                     row=json.loads(line);facets[row['value']] += int(row['count'])
     if plan.mode == 'records':return {'rows':records}
     if plan.mode == 'agents':return {'agents':sorted(value for value in facets if value)}
+    if plan.mode == 'agentGroups':return agent_group_summary(facets)
     if plan.mode == 'facet':return [{'value':value,'count':count} for value,count in sorted(facets.items(),key=lambda item:(-item[1],item[0]))]
     return {'stats':dict(total=totals['total'],failedCount=totals['failedCount'],avgLatencyMs=totals['latencySum']/totals['total'] if totals['total'] else 0,
                          toolErrorRate=math.floor(totals['toolErrors']/totals['toolCalls']*1000+.5)/10 if totals['toolCalls'] else 0)}

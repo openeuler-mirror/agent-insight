@@ -78,6 +78,81 @@ test('automatic preparation polls until ready and repeated clicks do not create 
   assert.equal(view.render().message, '')
 })
 
+const ackTimeout = () => new Response(JSON.stringify({ taskId: 'task', contextDigest: 'digest', state: 'failed',
+  message: '执行主机未确认收到检查请求', issues: [{ code: 'ACK_TIMEOUT', message: '执行主机未确认收到检查请求' }] }))
+
+test('delivery timeout is rechecked and late readiness advances without a second preparation', async () => {
+  for (const resume of ['ready', 'preparing']) {
+    const methods: string[] = []
+    const responses = [task('checking'), ackTimeout(), task(resume), task('ready')]
+    const view = harness(async (_url, options) => { methods.push(options?.method || 'GET'); return responses.shift()! })
+    assert.equal(await view.render().check(), true)
+    assert.deepEqual(methods, resume === 'ready' ? ['POST', 'GET', 'GET'] : ['POST', 'GET', 'GET', 'GET'])
+    assert.equal(view.render().failed, false)
+  }
+})
+
+test('confirmed delivery failure is shown after one recheck and execution failure is not retried', async () => {
+  let gets = 0
+  const view = harness(async (_url, options) => {
+    if (options?.method === 'POST') return task('checking')
+    gets++
+    return ackTimeout()
+  })
+  assert.equal(await view.render().check(), false)
+  assert.equal(gets, 2)
+  assert.match(view.render().message, /未确认收到/)
+  let requests = 0
+  const failed = harness(async () => { requests++; return task('failed') })
+  assert.equal(await failed.render().check(), false)
+  assert.equal(requests, 1)
+})
+
+test('status polling retries transient transport and server errors with a bounded budget', async () => {
+  for (const failure of ['network', 'server']) {
+    let gets = 0
+    let posts = 0
+    const view = harness(async (_url, options) => {
+      if (options?.method === 'POST') { posts++; return task('checking') }
+      if (++gets === 1) {
+        if (failure === 'network') throw new TypeError('Failed to fetch')
+        return new Response('{}', { status: 503 })
+      }
+      return task('ready')
+    })
+    assert.equal(await view.render().check(), true)
+    assert.equal(posts, 1)
+    assert.equal(gets, 2)
+  }
+  let gets = 0
+  const offline = harness(async (_url, options) => {
+    if (options?.method === 'POST') return task('checking')
+    gets++
+    return new Response('{}', { status: 503 })
+  })
+  assert.equal(await offline.render().check(), false)
+  assert.equal(gets, 3)
+  assert.equal(offline.render().failed, true)
+  assert.equal(offline.storage.size, 1)
+})
+
+test('changing selection during timeout recheck cannot advance or overwrite the next check', async () => {
+  let resolveRecheck!: (response: Response) => void
+  let calls = 0
+  const view = harness(async () => {
+    calls++
+    if (calls === 1) return ackTimeout()
+    if (calls === 2) return new Promise(resolve => { resolveRecheck = resolve })
+    return task('ready')
+  })
+  const pending = view.render().check()
+  while (!resolveRecheck) await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(await view.render({ ...selection, clientId: 'host-b' }).check(), true)
+  resolveRecheck(task('ready'))
+  assert.equal(await pending, false)
+  assert.equal(view.render({ ...selection, clientId: 'host-b' }).failed, false)
+})
+
 test('missing or conflicting tasks can be retried instead of permanently reusing their ids', async () => {
   for (const status of [404, 409, 410]) {
     const methods: string[] = []
@@ -123,7 +198,7 @@ const wizardFunctions: Record<string, string> = {}
 let backClickCode = ''
 let backDisabledCode = ''
 function visit(node: ts.Node) {
-  if (ts.isVariableDeclaration(node) && ['advanceFromTrace', 'refreshAgents', 'goTo'].includes(node.name.getText(wizard))) {
+  if (ts.isVariableDeclaration(node) && ['advanceFromTrace', 'refreshAgents', 'goTo', 'multiTurnModeError'].includes(node.name.getText(wizard))) {
     const initializer = node.initializer!
     wizardFunctions[node.name.getText(wizard)] = (ts.isCallExpression(initializer) ? initializer.arguments[0] : initializer).getText(wizard)
   }
@@ -137,7 +212,7 @@ function visit(node: ts.Node) {
   ts.forEachChild(node, visit)
 }
 visit(wizard)
-function advanceHarness(targets: unknown[], current = true, requiresExecution = true, overrides: { check?: () => Promise<boolean>; refresh?: () => Promise<unknown[]>; skillContext?: unknown; skillPreset?: string } = {}) {
+function advanceHarness(targets: unknown[], current = true, requiresExecution = true, overrides: { check?: () => Promise<boolean>; refresh?: () => Promise<unknown[]>; skillContext?: unknown; skillPreset?: string; multiTurnSelected?: boolean; multiTurnModeError?: string } = {}) {
   const steps: number[] = []
   const keys: string[] = []
   const errors: string[] = []
@@ -146,8 +221,10 @@ function advanceHarness(targets: unknown[], current = true, requiresExecution = 
   const deps = { step2Valid: true, environmentBusy: false, traceAdvanceRef: { current: false }, agentsRequestIdRef: { current: 0 }, setAdvancingTrace: (value: boolean) => locks.push(value),
     environmentSelection: requiresExecution ? selection : null, setSelectedTargetKey: (key: string) => keys.push(key),
     environment: { check: overrides.check || (async () => true), isCurrent: () => current, fail: (message: string) => errors.push(message) },
-    refreshAgents: overrides.refresh || (async () => [{ targets }]), isBenchmarkDataset: false, selectedDataset: null,
+    refreshAgents: overrides.refresh || (async () => [{ targets }]), benchmarkCheckKey: '', isBenchmarkDataset: false, selectedDataset: null,
     skillContext: overrides.skillContext || null, skillPreset: overrides.skillPreset || 'use-case', skillExecutionCapabilityIssue,
+    multiTurnSelected: overrides.multiTurnSelected ?? false,
+    multiTurnModeError: overrides.multiTurnModeError ?? '',
     router: { push: (path: string) => routes.push(path), replace: (path: string) => routes.push(path), refresh: () => routes.push('refresh') },
     onBack: () => routes.push('back'),
     setStep: (step: number) => steps.push(step), setMaxVisited: () => {},
@@ -189,6 +266,49 @@ test('Skill capability lost during preparation prevents advancing to the next st
     if (!allowed) assert.match(view.errors[0], /未上报/)
   }
 })
+
+test('multi-turn capability lost during preparation prevents advancing, while single-turn remains available', async () => {
+  const target = { workerId: selection.clientId, platform: selection.platform, agent: selection.agent };
+  const unavailable = advanceHarness([{ ...target, supportsMultiTurn: false }], true, true, { multiTurnSelected: true });
+  await unavailable.advance();
+  assert.deepEqual(unavailable.steps, []);
+  assert.match(unavailable.errors[0], /未上报多轮会话能力/);
+  const available = advanceHarness([{ ...target, supportsMultiTurn: true }], true, true, { multiTurnSelected: true });
+  await available.advance();
+  assert.deepEqual(available.steps, [3]);
+  const single = advanceHarness([target]);
+  await single.advance();
+  assert.deepEqual(single.steps, [3]);
+});
+
+test('multi-turn mode guard blocks FI/Skill execution including A/B Trace inputs, but allows pure existing-Trace evaluation', async () => {
+  for (const [multiTurnSelected, traceMode, isReliabilityDataset, skillPreset, blocked] of [
+    [false, 'generate', true, undefined, false],
+    [true, 'generate', false, undefined, false],
+    [true, 'generate', true, undefined, true],
+    [true, 'existing', true, undefined, false],
+    [true, 'generate', false, 'use-case', true],
+    [true, 'existing', false, 'use-case', false],
+    [true, 'generate', false, 'skill-ab', true],
+    [true, 'existing', false, 'skill-ab', true],
+  ] as const) {
+    const error = evaluate<string>(wizardFunctions.multiTurnModeError, {
+      multiTurnSelected, traceMode, isReliabilityDataset, skillPreset,
+      skillContext: skillPreset ? { skillName: 'fixture', skillVersion: 1 } : null,
+    });
+    assert.equal(Boolean(error), blocked, `${traceMode}/${isReliabilityDataset}/${skillPreset}`);
+  }
+  let checks = 0;
+  const target = { workerId: selection.clientId, platform: selection.platform, agent: selection.agent, supportsMultiTurn: true };
+  const view = advanceHarness([target], true, true, {
+    multiTurnSelected: true, multiTurnModeError: '此入口暂不支持多轮执行，请使用普通单组实验或已有 Trace 评测。',
+    check: async () => { checks++; return true; },
+  });
+  await view.advance();
+  assert.deepEqual(view.steps, []);
+  assert.equal(checks, 0);
+  assert.match(view.errors[0], /此入口暂不支持多轮执行/);
+});
 
 test('HTTP browsers without randomUUID can submit, retry and recover environment checks', async () => {
   const browserCrypto = { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) }
@@ -256,23 +376,27 @@ test('manual action, refresh failure or leaving during refresh cannot navigate a
   assert.deepEqual(left.errors, [])
 })
 
-test('late host refreshes cannot overwrite a newer result or mutate state after invalidation', async () => {
+test('host refreshes share pending reads and ignore stale results after confirmation or invalidation', async () => {
   const responses: Array<(response: Response) => void> = []
   const snapshots: unknown[][] = []
   const diagnostics: unknown[][] = []
   const sequence = { current: 0 }
   const preparation = { current: false }
   const refresh = evaluate<(confirmPreparation?: boolean) => Promise<unknown[]>>(wizardFunctions.refreshAgents, {
-    user: 'user', agentsRequestIdRef: sequence, traceAdvanceRef: preparation, apiFetch: () => new Promise(resolve => responses.push(resolve)),
+    user: 'user', agentsRequestIdRef: sequence, pendingAgents: { current: null },
+    traceAdvanceRef: preparation, apiFetch: () => new Promise(resolve => responses.push(resolve)),
     setAgents: (value: unknown[]) => snapshots.push(value),
+    setAgentOptions: () => {},
     setTraceGenerationDiagnostics: (value: unknown[]) => diagnostics.push(value),
   })
   const old = refresh()
-  const ready = refresh()
+  const duplicate = refresh()
+  assert.equal(responses.length, 1)
+  const ready = refresh(true)
   responses[1](new Response(JSON.stringify({ agents: [{ name: 'ready-host' }], traceGenerationDiagnostics: [{ code: 'READY_FIXTURE' }] })))
   await ready
   responses[0](new Response(JSON.stringify({ agents: [{ name: 'old-host' }] })))
-  await old
+  assert.deepEqual(await duplicate, await old)
   assert.deepEqual(snapshots, [[{ name: 'ready-host' }]])
   assert.deepEqual(diagnostics, [[{ code: 'READY_FIXTURE' }]])
   const unmounted = refresh()

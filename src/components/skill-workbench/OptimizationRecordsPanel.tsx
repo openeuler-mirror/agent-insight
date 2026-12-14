@@ -346,8 +346,8 @@ export function OptimizationRecordsPanel({
                 </div>
               </section>
             )}
-            {selected.sourceRefs?.filter(ref => ref.type === 'diagnosis' && typeof ref.id === 'string').map(ref =>
-              <a key={String(ref.id)} className="mt-2 block text-xs text-primary" href={`${process.env.NEXT_PUBLIC_URL_PREFIX || ''}/diagnosis-runs/${encodeURIComponent(String(ref.id))}`}>查看来源诊断与评测证据</a>)}
+            {selected.sourceRefs?.filter(ref => ref.type === 'diagnosis' && ref.reportVersion === 2 && typeof ref.id === 'string').map(ref =>
+              <a key={String(ref.id)} className="mt-2 block text-xs text-primary" href={`${process.env.NEXT_PUBLIC_URL_PREFIX || ''}/agent-debug?runId=${encodeURIComponent(String(ref.id))}`}>查看来源诊断与评测证据</a>)}
             <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-foreground-muted"><span>依据：{selected.sourceKind}</span><button type="button" onClick={() => onOpenSourceSession(selected)} className="text-primary hover:underline disabled:text-foreground-muted" disabled={!selected.sourceSession}>来源会话：{selected.sourceSession?.title || selected.sessionId}</button><span>快照：{selected.candidateContentHash || '计算中'}</span>{selected.publishedVersion !== null && <span>正式版本：v{selected.publishedVersion}</span>}</div>
             {selected.errorMessage && <p className="mt-2 text-xs text-error">{displayOptimizationError(selected.errorMessage)}</p>}
           </article>

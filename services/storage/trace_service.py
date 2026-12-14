@@ -1,4 +1,7 @@
 import base64
+import time
+import uuid
+from .trace_refresh import metrics, measure
 import hashlib
 import hmac
 import json
@@ -66,16 +69,19 @@ class TraceQueries:
     def _candidates(self, credential, workspace_id, after, limit):
         with self.control.read_transaction() as con:
             scope=self.iam._scope(con,credential)
-            access,params=self._selection(con,scope,workspace_id)
-            if after is not None:
-                access+=' AND (t.created_at_ms<? OR (t.created_at_ms=? AND t.trace_id<?))'
-                params.extend([after[0],after[0],after[1]])
-            params.append(limit)
-            rows=con.execute("""SELECT t.*,a.owner_principal_id,p.display_name AS owner_display_name FROM trace_locators t
-                JOIN iam_resource_access a ON a.workspace_id=t.workspace_id AND a.resource_kind='trace' AND a.resource_id=t.trace_id
-                JOIN iam_principals p ON p.principal_id=a.owner_principal_id
-                WHERE t.workspace_id=? AND t.state='active'"""+access+' ORDER BY t.created_at_ms DESC,t.trace_id DESC LIMIT ?',tuple(params)).fetchall()
-            return scope,[dict(r) for r in rows]
+            return scope,self._candidate_rows(con,scope,workspace_id,after,limit)
+
+    def _candidate_rows(self,con,scope,workspace_id,after,limit):
+        access,params=self._selection(con,scope,workspace_id)
+        if after is not None:
+            access+=' AND (t.created_at_ms<? OR (t.created_at_ms=? AND t.trace_id<?))'
+            params.extend([after[0],after[0],after[1]])
+        params.append(limit)
+        rows=con.execute("""SELECT t.*,a.owner_principal_id,p.display_name AS owner_display_name FROM trace_locators t
+            JOIN iam_resource_access a ON a.workspace_id=t.workspace_id AND a.resource_kind='trace' AND a.resource_id=t.trace_id
+            JOIN iam_principals p ON p.principal_id=a.owner_principal_id
+            WHERE t.workspace_id=? AND t.state='active'"""+access+' ORDER BY t.created_at_ms DESC,t.trace_id DESC LIMIT ?',tuple(params)).fetchall()
+        return [dict(r) for r in rows]
 
     def _trace_rows(self, workspace_id, candidates, *, status, agent, search, credential=None, scope=None, read_boundaries=None):
         if not candidates:
@@ -388,6 +394,9 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')
             if len(raw)>max_bytes:
                 status=413;raw=b'{"error":"Response exceeds bounded page size"}'
+            if metrics.get() is not None:
+                measure(status=status,bytes=len(raw),ms=round((time.monotonic()-self.list_started)*1000))
+                print(json.dumps(metrics.get()),flush=True)
             self.send_response(status)
             for name,value in [('Content-Type','application/json; charset=utf-8'),('Content-Length',str(len(raw))),('Cache-Control','no-store'),('Connection','close'),('X-Content-Type-Options','nosniff')]:self.send_header(name,value)
             self.end_headers();self.close_connection=True;self.wfile.write(raw)
@@ -409,6 +418,19 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             if not isinstance(value,dict):raise ValueError('JSON object required')
             return value,None
         def run_request(self):
+            if self.command!='GET' or self.path.split('?',1)[0]!='/v1/compat/observe/data':
+                return self.run_dispatch()
+            request_id = self.headers.get('x-trace-request-id','')
+            if not re.fullmatch('[a-f0-9]{32}',request_id):
+                request_id = uuid.uuid4().hex
+            self.list_started = time.monotonic()
+            context = metrics.set(dict(event='trace_read',id=request_id))
+            try:
+                self.run_dispatch()
+            finally:
+                metrics.reset(context)
+
+        def run_dispatch(self):
             try:
                 self.dispatch()
             except Unauthorized:self.reply(401,{'error':'Authentication required'})
@@ -439,6 +461,20 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             from .compatibility import LegacyTraceReads
             from .compatibility_list import LegacyTraceList
             compat_path=pieces[2:]
+            if compat_path == ['evaluation-versions']:
+                if self.command != 'POST': raise ValueError('Evaluation versions POST required')
+                from .controller_protocol import verify_controller_proof
+                from .evaluation_versions import EvaluationVersions
+                value,error = self.body(max_bytes=64*1024*1024)
+                if error:
+                    self.reply(error, {'error':'Bounded asset request required'})
+                    return
+                workspace = runtime.workspace(token,params.get('workspace_id'),None)
+                principal = runtime.iam.scope(token).principal_id
+                if not verify_controller_proof(runtime.controller_key_file,'evaluation-versions/v1',principal,workspace,self.request_body_hash,self.headers.get('x-storage-controller-proof')):
+                    raise Forbidden('Verified asset controller required')
+                self.reply(200,{'value':EvaluationVersions(runtime.control).dispatch(token,workspace,value)},max_bytes=64*1024*1024)
+                return
             if compat_path==['semantic-usage']:
                 if self.command!='POST':self.reply(404,{'error':'Unknown semantic route'});return
                 value,error=self.body(max_bytes=32*1024*1024)
@@ -536,7 +572,7 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             workspace=runtime.workspace(token,params.get('workspace_id'),None if compat_path in (['benchmarks'],['experiments'],['analytics']) and self.command=='POST' else 'read' if self.command=='GET' or dataset_path else 'delete' if deleting_root else 'execute' if report_path else 'write')
             metadata=TraceMetadata(runtime.control)
             from .trace_analytics import TraceAnalytics
-            listing=LegacyTraceList(runtime.queries,metadata,analytics=TraceAnalytics(runtime.queries,runtime.authorized))
+            listing=LegacyTraceList(runtime.queries,metadata,analytics=TraceAnalytics(runtime.queries,runtime.authorized),ingest=runtime.ingest)
             reads=LegacyTraceReads(runtime.queries,runtime.authorized)
             path=pieces[2:]
             def respond(value,status=200,limit=4*1024*1024):self.reply(status,{'value':value},max_bytes=limit)
@@ -573,6 +609,9 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 value,error=self.body(max_bytes=128*1024*1024)
                 if error:self.reply(error,{'error':'Bounded Benchmark JSON required'});return
                 action=value.get('action');verified=False
+                if action in {'dataset_list','dataset_read','dataset_load','create'}:
+                    from .benchmark_presets import ensure_workspace_presets
+                    ensure_workspace_presets(runtime.control,token,workspace,None if action=='dataset_list' else value.get('dataset_id',''))
                 if action in {'dataset_import','create','start','checkpoint','dispatch_checkpoint','evaluation_prepare','retry_case','retry_evaluation','continuation_finish','load_work','load_dispatch','resume_work','claim_intents','finish_intent','classify_failure','import_submissions','prepare_evaluation_retry','prepare_case_retry','cancel_request','cancel_load','cancel_dispatch_bind','cleanup_confirm','cancel_control'}:
                     principal=runtime.iam.scope(token).principal_id
                     verified=verify_controller_proof(runtime.controller_key_file,'experiment-frozen-assets/v1',principal,workspace,self.request_body_hash,self.headers.get('x-storage-controller-proof'))
@@ -596,11 +635,17 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                         if not verify_controller_proof(runtime.controller_key_file,purpose,principal,workspace,self.request_body_hash,self.headers.get('x-storage-controller-proof')):raise Forbidden('Private controller attestation required')
                     result=ExperimentStore(runtime.control,evidence=TraceEvidence(runtime.queries,runtime.authorized),facts=runtime.facts,cancellation_verifier=(lambda *_:True) if purpose=='experiment-cancellation/v1' else None,frozen_assets_verifier=(lambda *_:True) if purpose in {'experiment-frozen-assets/v1','experiment-execution/v1'} else None).dispatch(action,token,workspace,value)
                 elif path==['diagnosis-runs']:
-                    from .diagnosis_runs import DiagnosisRuns
+                    from .diagnosis_runs import DiagnosisRuns, WORK_ACTIONS, AGENT_DEBUG_GENERATOR
                     from .trace_evidence import TraceEvidence
                     from .trace_reports import TraceReports
                     action=value.get('action');verified=False
-                    if action in {'preview','submit'}:
+                    if action in {'preview','submit','lookup_submission'} and (value.get('generator')!=AGENT_DEBUG_GENERATOR or value.get('source_kind','experiment')!='experiment'):
+                        self.reply(410,{'error':'Diagnosis interface is unavailable','code':'DIAGNOSIS_RETIRED'});return
+                    if action in WORK_ACTIONS-{'cancel'}:
+                        current=DiagnosisRuns(runtime.control,evidence=TraceEvidence(runtime.queries,runtime.authorized),trace_reports=TraceReports(runtime.queries,runtime.authorized)).dispatch('read',token,workspace,{'diagnosis_id':value.get('diagnosis_id')})
+                        if current.get('generator')!=AGENT_DEBUG_GENERATOR:
+                            self.reply(410,{'error':'Diagnosis interface is unavailable','code':'DIAGNOSIS_RETIRED'});return
+                    if action in {'preview','submit'} or (action in WORK_ACTIONS and self.headers.get('x-storage-controller-proof')):
                         from .controller_protocol import verify_controller_proof
                         principal=runtime.iam.scope(token).principal_id
                         verified=verify_controller_proof(runtime.controller_key_file,'experiment-frozen-assets/v1',principal,workspace,self.request_body_hash,self.headers.get('x-storage-controller-proof'))
@@ -615,6 +660,9 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 value,error=self.body(max_bytes=64*1024*1024)
                 if error:self.reply(error,{'error':'JSON body required or Dataset exceeds budget'});return
                 datasets=DatasetStore(runtime.control);action=value.get('action')
+                if path==['datasets'] and action in {'list','get','versions'}:
+                    from .benchmark_presets import ensure_workspace_presets
+                    ensure_workspace_presets(runtime.control,token,workspace,None if action=='list' else value.get('dataset_id',''))
                 if path==['datasets','generation']:
                     from .dataset_generation import DatasetGeneration
                     result=DatasetGeneration(runtime.control,datasets,runtime.queries,runtime.authorized).dispatch(token,workspace,action,value)
@@ -633,65 +681,8 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                     result=datasets.cache_root_causes(token,workspace,value.get('dataset_id'),value.get('case_id'),value.get('expected_output'),value.get('root_causes'),expected_revision=value.get('expected_revision'),root_cause_meta=value.get('root_cause_meta'))
                 else:raise ValueError('unsupported Dataset operation')
                 respond(result,limit=64*1024*1024);return
-            if path[:2]==['fault','diagnosis'] and len(path)==3:
-                from .diagnosis import TraceDiagnosis,UNSET,MAX_HISTORY_BYTES
-                diagnosis=TraceDiagnosis(runtime.control);action=path[2]
-                def diagnosis_reply(result):
-                    for item in [result.get('session'),result.get('turn'),result.get('user_message'),result.get('assistant_message'),*result.get('messages',[])]:
-                        if item:
-                            for key in ('revision','seq','fence','lease_expires_at_ms'):
-                                if type(item.get(key)) is int:item[key]=str(item[key])
-                    respond(result,limit=MAX_HISTORY_BYTES+1024)
-                if action=='session' and self.command=='GET':
-                    diagnosis_reply(diagnosis.get_session(token,workspace,params.get('executionId')));return
-                if self.command!='POST':self.reply(405,{'error':'Method not allowed'});return
-                value,error=self.body(max_bytes=9*1024*1024)
-                if error:self.reply(error,{'error':'Bounded diagnosis body required'});return
-                for key in ('revision','expected_revision','turn_fence'):
-                    number=value.get(key)
-                    if number is None:continue
-                    if isinstance(number,str) and re.fullmatch('[1-9][0-9]{0,18}',number):value[key]=int(number)
-                    elif type(number) is not int or not 0<=number<=9007199254740991:raise ValueError('Exact decimal revision required')
-                if action=='session':
-                    result=diagnosis.ensure_session(token,workspace,value.get('executionId'),opencode_session_id=value.get('opencodeSessionId',UNSET),expected_revision=value.get('revision'))
-                    diagnosis_reply(result);return
-                if action=='begin':
-                    result=diagnosis.begin_turn(token,workspace,value.get('executionId'),request_key=value.get('request_key'),message=value.get('message'),evidence_hash=value.get('evidence_hash'),lease_owner=value.get('lease_owner'),
-                        opencode_session_id=value.get('opencode_session_id',UNSET),model_key=value.get('model_key'),context_hash=value.get('context_hash'),expected_revision=value.get('expected_revision'))
-                    diagnosis_reply(result);return
-                handle=dict(request_key=value.get('request_key'),lease_owner=value.get('lease_owner'),turn_fence=value.get('turn_fence'))
-                if action=='renew':result=diagnosis.renew(token,workspace,value.get('session_id'),**handle)
-                elif action=='checkpoint':result=diagnosis.checkpoint(token,workspace,value.get('session_id'),**handle,expected_revision=value.get('expected_revision'),content=value.get('content'))
-                elif action=='finish':
-                    upstream=value.get('opencode_session_id');proof=value.get('trace_receipt')
-                    with runtime.control.read_transaction() as con:
-                        session=con.execute('SELECT trace_id FROM trace_diagnosis_sessions WHERE workspace_id=? AND session_id=?',(workspace,value.get('session_id'))).fetchone()
-                        known=upstream is not None and con.execute("SELECT 1 FROM trace_diagnosis_messages WHERE workspace_id=? AND session_id=? AND role='assistant' AND state<>'streaming' AND opencode_session_id=?",(workspace,value.get('session_id'),upstream)).fetchone()
-                    if proof is not None or value.get('state')=='done' or (upstream is not None and not known):
-                        if session is None or not isinstance(proof,dict) or not isinstance(upstream,str):raise Conflict('Indexed Agent receipt required')
-                        from .agent_traces import AgentTraceRecorder
-                        AgentTraceRecorder(runtime.control,runtime.ingest).verify_receipt(token,workspace,proof,context=dict(parent_trace_id=session['trace_id'],diagnosis_session_id=value.get('session_id'),request_key=value.get('request_key')),task_id=upstream)
-                    result=diagnosis.finish_turn(token,workspace,value.get('session_id'),**handle,expected_revision=value.get('expected_revision'),content=value.get('content'),opencode_session_id=upstream,state=value.get('state'),error_code=value.get('error_code'))
-                else:self.reply(404,{'error':'Unknown diagnosis action'});return
-                diagnosis_reply(result);return
-            if path[:2]==['observe','reports'] and len(path) in (3,4):
-                from .trace_reports import TraceReports,MAX_REPORT_BYTES,MAX_PROGRESS_BYTES
-                reports=TraceReports(runtime.queries,runtime.authorized);kind=path[2]
-                def report_reply(result):
-                    if result.get('row') and type(result['row'].get('revision')) is int:result['row']['revision']=str(result['row']['revision'])
-                    respond(result,limit=MAX_REPORT_BYTES+MAX_PROGRESS_BYTES+1024*1024)
-                if len(path)==3 and self.command=='GET':report_reply(reports.read(token,workspace,params.get('executionId'),kind));return
-                if len(path)==3 and self.command=='DELETE' and kind=='agent-debug':respond(reports.delete(token,workspace,params.get('executionId')));return
-                value,error=self.body(max_bytes=50*1024*1024)
-                if error:self.reply(error,{'error':'Bounded report body required'});return
-                if len(path)==3 and self.command=='POST':
-                    report_reply(reports.begin(token,workspace,value.get('executionId'),kind,expected_snapshot_hash=value.get('expectedSnapshotHash'),interactions_hash=value.get('interactionsHash'),generator=value.get('generator'),force=value.get('force',False),request_key=value.get('requestKey'),payload=value.get('payload'),lease_token=value.get('leaseToken')));return
-                if len(path)==4 and self.command=='PATCH':
-                    number=value.get('revision')
-                    if isinstance(number,str) and re.fullmatch('[1-9][0-9]{0,18}',number):number=int(number)
-                    elif type(number) is not int or not 1<=number<=9007199254740991:raise ValueError('Exact decimal revision required')
-                    report_reply(reports.update(token,workspace,path[3],number,value.get('leaseToken'),payload=value.get('payload'),progress=value.get('progress'),status=value.get('status'),error_message=value.get('errorMessage'),request_key=value.get('requestKey')));return
-                self.reply(405,{'error':'Method not allowed'});return
+            if path[:2] in (['fault','diagnosis'],['observe','reports']):
+                self.reply(410,{'error':'Diagnosis interface is unavailable','code':'DIAGNOSIS_RETIRED'});return
             if path==['observe','evidence'] and self.command=='GET':
                 from .trace_evidence import TraceEvidence, MAX_EVIDENCE_BYTES
                 view=params.get('view')
@@ -706,6 +697,8 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 if error:self.reply(error,{'error':'Bounded Agent snapshot required'});return
                 context=value.get('context',{})
                 if not isinstance(context,dict):raise ValueError('Agent context required')
+                if context.get('diagnosis_session_id') or context.get('report_run_id'):
+                    self.reply(410,{'error':'Diagnosis interface is unavailable','code':'DIAGNOSIS_RETIRED'});return
                 def verify_turn():
                     if context.get('experiment_id'):
                         if context.get('diagnosis_run_id') or context.get('diagnosis_session_id') or context.get('report_run_id'):raise ValueError('Agent recording has conflicting origins')
@@ -715,15 +708,6 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                         if any(context.get(key) for key in ('experiment_id','diagnosis_session_id','report_run_id')):raise ValueError('Agent recording has conflicting origins')
                         from .diagnosis_runs import DiagnosisRuns
                         DiagnosisRuns(runtime.control).authorize_recording(token,workspace,{'diagnosis_id':context['diagnosis_run_id'],'attempt_id':context.get('diagnosis_attempt_id'),'fence':context.get('diagnosis_fence'),'lease_owner':context.get('diagnosis_lease_owner')})
-                    if context.get('diagnosis_session_id'):
-                        from .diagnosis import TraceDiagnosis
-                        renewed=TraceDiagnosis(runtime.control).renew(token,workspace,context['diagnosis_session_id'],request_key=context.get('request_key'),lease_owner=context.get('lease_owner'),turn_fence=int(context.get('turn_fence')))
-                        if renewed['trace_id']!=context.get('parent_trace_id'):raise Forbidden('Agent parent does not match diagnosis')
-                    if context.get('report_run_id'):
-                        if context.get('diagnosis_session_id'):raise ValueError('Agent recording has conflicting origins')
-                        from .trace_reports import TraceReports
-                        report=TraceReports(runtime.queries,runtime.authorized).authorize_recording(token,workspace,context['report_run_id'],context.get('report_lease_token'))
-                        if report['parent_trace_id']!=context.get('parent_trace_id'):raise Forbidden('Agent parent does not match report')
                 verify_turn()
                 recorder=AgentTraceRecorder(runtime.control,runtime.ingest);result=recorder.record(token,workspace,value)
                 deadline=time.monotonic()+290
@@ -758,7 +742,11 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 transfer=LegacyTraceTransfer(runtime.control,runtime.queries,runtime.authorized,metadata,runtime.ingest)
                 respond(transfer.export(token,workspace,params['executionId']),limit=128*1024*1024);return
             if path==['observe','data']:
-                if self.command=='GET':respond(listing.read(token,workspace,params));return
+                if self.command=='GET':
+                    size = str(params.get('pageSize',''))
+                    measure(size=int(size) if re.fullmatch('[0-9]{1,3}',size) else 0)
+                    respond(listing.read(token,workspace,params))
+                    return
                 value=body()
                 if value is None:return
                 ref=value.get('upload_id') or value.get('task_id')
@@ -840,6 +828,14 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             if self.command=='GET' and pieces==['v1','health']:
                 status, health = runtime.readiness()
                 self.reply(status, {**health,'http':self.server.http_metrics()});return
+            if self.command=='POST' and pieces==['v1','compat','benchmarks'] and params=={'catalog':'platform'}:
+                from .benchmark_presets import catalog_request
+                from .controller_protocol import verify_controller_proof
+                value,error=self.body(max_bytes=128*1024*1024)
+                if error:self.reply(error,{'error':'Bounded preset JSON required'});return
+                if not verify_controller_proof(runtime.controller_key_file,'benchmark-presets/v1','platform-presets','platform-presets',self.request_body_hash,self.headers.get('x-storage-controller-proof')):
+                    raise Forbidden('Platform preset controller required')
+                self.reply(200,{'value':catalog_request(runtime.control,value)});return
             if self.command=='POST' and pieces==['v1','compat','platform-control-capability']:
                 from .controller_protocol import verify_controller_proof
                 from .platform_controls import PlatformControls
@@ -847,6 +843,22 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 if error:self.reply(error,{'error':'Bounded control capability JSON required'});return
                 if not verify_controller_proof(runtime.controller_key_file,'platform-control-bootstrap/v1','platform-capability','platform-capability',self.request_body_hash,self.headers.get('x-storage-controller-proof')):raise Forbidden('Verified control capability producer required')
                 self.reply(200,{'value':PlatformControls(runtime.control).capability_dispatch(value)},max_bytes=128*1024*1024);return
+            if self.command == 'POST' and pieces == ['v1', 'compat', 'web-accounts']:
+                from .controller_protocol import verify_controller_proof
+                from .platform_controls import PlatformControls
+                from .web_accounts import WebAccounts
+                value, error = self.body(max_bytes=16384)
+                if error:
+                    self.reply(error, {'error': 'Bounded account request required'})
+                    return
+                if not isinstance(value, dict):
+                    raise ValueError('Invalid account request')
+                if not verify_controller_proof(runtime.controller_key_file, 'web-accounts/v1', 'web-accounts', 'web-accounts', self.request_body_hash, self.headers.get('x-storage-controller-proof')):
+                    raise Forbidden('Verified Web account controller required')
+                token = self.token() if value.get('authority') == 'admin' else None
+                result = WebAccounts(PlatformControls(runtime.control)).dispatch(value, token)
+                self.reply(200, {'value': result})
+                return
             if self.command=='POST' and pieces==['v1','compat','platform-control-bootstrap']:
                 from .controller_protocol import verify_controller_proof
                 from .platform_controls import PlatformControls
@@ -971,7 +983,7 @@ def runtime_from_config(path, *, warn_invalid_capacity=True):
     elif backend=='sqlite':
         database=Path(config['control']['database'])
         if not database.is_absolute() or not database.is_file():raise ValueError('existing explicit absolute database required')
-        control=SQLiteControlStore(database)
+        control=SQLiteControlStore(database, known_migrations=tuple(load_migrations('sqlite')))
     elif backend=='mariadb':
         from .mariadb import MariaDBControlStore
         settings=config['control']

@@ -27,7 +27,7 @@ const { collectorEnvironment, traceApiKey } = require('../xgovernor/credentials.
 const { command } = require('../xgovernor/dependency-manager.cjs')
 const { artifactIdentity } = require('../xgovernor/artifact-identity.cjs')
 const installedConnectionConfig = path.resolve(__dirname, '../../opencode-connection-config.cjs')
-const { checkOpenCodeModelConfig } = require(fs.existsSync(installedConnectionConfig)
+const { checkOpenCodeModelConfig, resolveHarborHostOpenCode } = require(fs.existsSync(installedConnectionConfig)
   ? installedConnectionConfig : path.resolve(__dirname, '../../../../scripts/opencode-connection-config.cjs'))
 
 const issue = (code, message) => ({ code, message })
@@ -73,6 +73,17 @@ function createServices({ cfg, client, signal, env = process.env, command: runCo
     return run(shell, ['-lic', 'exec "$@"', 'insight-environment-check', file, ...args])
   }
 
+  async function checkHarborOpenCode(agent, model, version) {
+    try {
+      await resolveHarborHostOpenCode(which('opencode'), version, agent, model, { env: nativeEnv, signal })
+      return []
+    } catch (cause) {
+      signal?.throwIfAborted()
+      return [issue('HARBOR_OPENCODE_UNAVAILABLE', cause.code === 'MODEL_UNAVAILABLE'
+        ? cause.message : '无法准备所选 OpenCode Agent 或模型，请检查客户端配置。')]
+    }
+  }
+
   async function checkAgent(context, options = {}) {
     const issues = []
     if (options.override) {
@@ -105,7 +116,12 @@ function createServices({ cfg, client, signal, env = process.env, command: runCo
         if (context.platform === 'jiuwenswarm' && context.model && !runtime.models?.includes(context.model)) {
           issues.push(issue('MODEL_UNAVAILABLE', '所选 JiuwenSwarm 模型已不可用，请刷新模型列表。'))
         }
-        recordPlatform(context, { ...enterpriseCatalog, runExperimentCase: { version: 2, returnsTraceId: runtime.canResolveTraceId, ...(context.platform === 'opencode' && [1, 2].includes(runtime.major) ? { skillSnapshotVersion: 5 } : {}) } })
+        recordPlatform(context, { version: runtime.version, ...enterpriseCatalog, runExperimentCase: {
+          version: 2, returnsTraceId: runtime.canResolveTraceId, ready: runtime.ready === true && runtime.canResolveTraceId === true,
+          ...(context.platform === 'opencode' && [1, 2].includes(runtime.major) ? { skillSnapshotVersion: 5 } : {}),
+          ...(context.platform === 'opencode' && runtime.major === 2 && runtime.canResolveTraceId === true
+            ? { multiTurn: true, sessionContinuation: true, conversationVersion: 1 } : {}),
+        } })
         capabilities.components[`agent-runtime/${context.platform}/v1`] = { ready: true }
       }
     }
@@ -236,8 +252,8 @@ function createServices({ cfg, client, signal, env = process.env, command: runCo
     return { issues, prepare: [] }
   }
   function fiRuntimeModule() {
-    const installed = path.resolve(__dirname, '../../lib/fi-python-runtime.js')
-    return fs.existsSync(installed) ? installed : path.resolve(__dirname, '../../../../scripts/lib/fi-python-runtime.js')
+    const installed = path.resolve(__dirname, '../../lib/fi-python-runtime.cjs')
+    return fs.existsSync(installed) ? installed : path.resolve(__dirname, '../../../../scripts/lib/fi-python-runtime.cjs')
   }
   function fiSource() {
     return [cfg.fiPackageRoot, path.resolve(__dirname, '../../fi-source'), path.resolve(__dirname, '../../../../agent_fault_injection')].find(file => file && readable(path.join(file, 'pyproject.toml')))
@@ -251,24 +267,7 @@ function createServices({ cfg, client, signal, env = process.env, command: runCo
     await require('../xgovernor/dependency-manager.cjs').atomicJson(file, { ...saved, fiPython: runtime.python, fiPackageRoot: runtime.packageRoot, fiRuntimeRoot: runtime.runtimeRoot, fiRuntimeMode: runtime.runtimeMode })
     client.clearEnvironmentProbeCache()
   }
-  async function checkMcts(context, benchmark) {
-    const mcts = require('../mcts-runtime.cjs')
-    const result = benchmark === 'zsoft-l1' ? mcts.probeMctsZsoftRuntime(cfg) : mcts.probeMctsBenchmarkRuntime(cfg, benchmark)
-    if (result.ready) {
-      recordPlatform(context, { runBenchmarkCase: { version: 1, returnsTraceId: true } })
-      capabilities.components['agent-runtime/pi-mcts/v1'] = { ready: true }
-      capabilities.components[benchmark === 'zsoft-l1' ? 'mcts-zsoft-export/v1' : 'mcts-swe-bench/v1'] = { ready: true }
-    }
-    return { issues: result.ready ? [] : [issue('MCTS_ENVIRONMENT_NOT_READY', `${result.reason}。请在执行机完成 MCTS 配置后再次点击“下一步”。`)], prepare: [] }
-  }
-  async function checkZsoftSource() {
-    try {
-      const root = require('../mcts-config.cjs').mctsZsoftTasksDir(cfg)
-      if (readable(root)) return []
-    } catch {}
-    return [issue('ZSOFT_TASKS_MISSING', '请在执行机 MCTS config.env 中配置可读取的 ZSOFT_TASKS_DIR 后重试。')]
-  }
-  return { checkAgent, executionBinding, checkSandbox, prepareSandbox, checkFaultInjection, prepareFaultInjection, checkMcts, checkZsoftSource,
+  return { signal, checkAgent, checkHarborOpenCode, executionBinding, checkSandbox, prepareSandbox, checkFaultInjection, prepareFaultInjection,
     capabilityUpdate: () => ({ capabilities, ...(fiInventory ? { fiInventory } : {}) }) }
 }
 module.exports = { createServices, piSdkModule }

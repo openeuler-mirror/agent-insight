@@ -41,15 +41,6 @@ function resolveInside(packageDir, relativePath, label) {
   return resolved
 }
 
-function resolvePackageFile(packageDir, baseDir, relativePath, label) {
-  if (typeof relativePath !== 'string' || !relativePath.startsWith('.')) fail(`${label} 必须是接入包内相对路径`)
-  const resolved = path.resolve(baseDir, relativePath)
-  if (!resolved.startsWith(`${packageDir}${path.sep}`) || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
-    fail(`${label} 不存在或越出接入包：${relativePath}`)
-  }
-  return resolved
-}
-
 function readJson(filePath, label) {
   try { return JSON.parse(fs.readFileSync(filePath, 'utf8')) }
   catch (error) { fail(`${label} 不是合法 JSON：${error.message}`) }
@@ -264,51 +255,8 @@ function loadPackage(packageDir) {
   const datasetPreparerExport = datasetPreparerPath
     ? string(source.implementation?.datasetPreparerExport, 'implementation.datasetPreparerExport', /^[A-Za-z_$][\w$]*$/)
     : null
-  const evaluatorYamlPath = resolveInside(packageDir, source.implementation?.evaluator, 'implementation.evaluator')
   const caseSchemaPath = resolveInside(packageDir, source.schemas?.case, 'schemas.case')
   const resultSchemaPath = resolveInside(packageDir, source.schemas?.rawResult, 'schemas.rawResult')
-  const evaluator = readYaml(evaluatorYamlPath)
-  if (string(evaluator.key, 'evaluator.key') !== string(source.evaluation?.evaluatorKey, 'evaluation.evaluatorKey')) {
-    fail(`${key} 的 evaluator key 与 benchmark.yaml 不一致`)
-  }
-  if (!['oci-container', 'controller-container', 'script-package', 'builtin'].includes(evaluator.runtime)) {
-    fail(`${key} 的 evaluator.runtime 不受支持`)
-  }
-  if (!['node', 'python3', 'direct'].includes(evaluator.command)) {
-    fail(`${key} 的 evaluator.command 不受支持`)
-  }
-  const evaluatorDir = path.dirname(evaluatorYamlPath)
-  const entrypoint = resolveInside(evaluatorDir, evaluator.entrypoint, 'evaluator.entrypoint')
-  const imageProvider = evaluator.imageProvider
-    ? resolveInside(evaluatorDir, evaluator.imageProvider, 'evaluator.imageProvider')
-    : null
-  const assets = evaluator.assets == null ? null : {
-    image: string(evaluator.assets.image, 'evaluator.assets.image', /^[a-z0-9][a-z0-9.:-]*\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/),
-    sourcePath: string(evaluator.assets.sourcePath, 'evaluator.assets.sourcePath', /^\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/),
-    releaseId: string(evaluator.assets.releaseId, 'evaluator.assets.releaseId', /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
-    bundleDigest: string(evaluator.assets.bundleDigest, 'evaluator.assets.bundleDigest', /^sha256:[a-f0-9]{64}$/),
-    ...(evaluator.assets.directoryEnv == null ? {} : {
-      directoryEnv: string(evaluator.assets.directoryEnv, 'evaluator.assets.directoryEnv', /^[A-Z][A-Z0-9_]*$/),
-    }),
-    verifyCommand: string(evaluator.assets.verifyCommand, 'evaluator.assets.verifyCommand', /^(python3|node)$/),
-    verifyEntrypoint: resolveInside(evaluatorDir, evaluator.assets.verifyEntrypoint, 'evaluator.assets.verifyEntrypoint'),
-  }
-  const ociRuntime = evaluator.runtime === 'oci-container'
-  const imageRepository = ociRuntime
-    ? string(evaluator.imageRepository, 'evaluator.imageRepository', /^[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._-]+)*$/i)
-    : null
-  const containerEntrypoint = ociRuntime
-    ? string(evaluator.containerEntrypoint, 'evaluator.containerEntrypoint', /^\/[A-Za-z0-9._/-]+$/)
-    : null
-  const runtimeDockerfile = ociRuntime
-    ? resolveInside(evaluatorDir, evaluator.dockerfile || './Dockerfile', 'evaluator.dockerfile')
-    : null
-  const smokeEntrypoint = evaluator.smokeEntrypoint
-    ? resolvePackageFile(packageDir, evaluatorDir, evaluator.smokeEntrypoint, 'evaluator.smokeEntrypoint')
-    : null
-  const runtimeSmokeEntrypoint = ociRuntime && smokeEntrypoint
-    ? string(evaluator.containerSmokeEntrypoint, 'evaluator.containerSmokeEntrypoint', /^\/[A-Za-z0-9._/-]+$/)
-    : null
   const artifacts = source.submission?.artifacts
   if (!Array.isArray(artifacts) || !artifacts.length) fail(`${key} 至少声明一个 Artifact`)
   const names = new Set()
@@ -359,13 +307,6 @@ function loadPackage(packageDir) {
   }
   const cpu = Number(source.evaluation?.resources?.cpu)
   if (!Number.isFinite(cpu) || cpu <= 0) fail('evaluation.resources.cpu 必须是正数')
-  if (
-    Number(evaluator.resources?.cpu) !== cpu
-    || evaluator.resources?.memoryMiB !== source.evaluation?.resources?.memoryMiB
-    || evaluator.resources?.timeoutSeconds !== source.evaluation?.defaultTimeoutSeconds
-  ) {
-    fail(`${key} 的 evaluator.yaml 资源限制必须与 benchmark.yaml 一致`)
-  }
   const caseSchema = readJson(caseSchemaPath, `${key} Case Schema`)
   const rawResultSchema = readJson(resultSchemaPath, `${key} Result Schema`)
   const adapterExport = string(source.implementation?.adapterExport, 'implementation.adapterExport', /^[A-Za-z_$][\w$]*$/)
@@ -378,17 +319,6 @@ function loadPackage(packageDir) {
   if (!['boolean-rate', 'mean'].includes(primaryMetricAggregation)) {
     fail(`${key} 的 result.primaryMetric.aggregation 不受支持`)
   }
-  const evaluatorFiles = [...new Set([
-    ...listFiles(evaluatorDir),
-    ...(smokeEntrypoint ? listFiles(path.dirname(smokeEntrypoint)) : []),
-    ...(ociRuntime ? [
-      path.resolve(packageDir, '../../packages/project-config'),
-      path.resolve(packageDir, '../../config/benchmark/evaluator.yaml'),
-      path.resolve(packageDir, '../../services/evaluator/src'),
-      path.resolve(packageDir, '../../packages/benchmark-protocol/artifact-path.cjs'),
-    ].flatMap((file) => fs.existsSync(file) ? (fs.statSync(file).isDirectory() ? listFiles(file) : [file]) : []) : []),
-  ])]
-  const evaluatorDigest = digestFiles(evaluatorFiles, evaluatorDir)
   const files = [
     yamlPath,
     adapterPath,
@@ -397,7 +327,6 @@ function loadPackage(packageDir) {
     caseSchemaPath,
     resultSchemaPath,
     ...executorFiles,
-    ...evaluatorFiles,
   ]
   return {
     key,
@@ -439,31 +368,6 @@ function loadPackage(packageDir) {
       },
       ...(dataset ? { dataset } : {}),
       ...(presentation ? { presentation } : {}),
-    },
-    evaluator: {
-      key: evaluator.key,
-      benchmarkKey: key,
-      runtime: evaluator.runtime,
-      ...(evaluator.requiresPrebuiltRuntime === true ? { requiresPrebuiltRuntime: true } : {}),
-      command: string(evaluator.command, 'evaluator.command'),
-      entrypoint: containerEntrypoint || entrypoint,
-      ...(imageProvider ? { imageProvider } : {}),
-      ...(assets ? { assets } : {}),
-      ...(imageRepository ? {
-        image: `${imageRepository}:artifact-${evaluatorDigest.slice('sha256:'.length)}`,
-        dockerfile: runtimeDockerfile,
-      } : {}),
-      ...(smokeEntrypoint ? { smokeEntrypoint } : {}),
-      ...(runtimeSmokeEntrypoint ? { runtimeSmokeEntrypoint } : {}),
-      artifactDigest: evaluatorDigest,
-      network: evaluator.network === 'allow' ? 'allow' : 'deny',
-      resources: {
-        cpu: Number(evaluator.resources.cpu),
-        memoryMiB: evaluator.resources.memoryMiB,
-        timeoutSeconds: evaluator.resources.timeoutSeconds,
-      },
-      requiredArtifacts: normalizedArtifacts,
-      rawResultSchema,
     },
     packageDigest: digestFiles(files, packageDir),
   }
@@ -551,51 +455,6 @@ function generate(rootDir = path.resolve(__dirname, '../..')) {
     '',
   ].join('\n')
   const preparerKeysSource = `// AUTO-GENERATED FILE. DO NOT EDIT. Run: npm run benchmark:catalog\n// Copyright (c) 2026 Huawei Technologies Co., Ltd.\n// SPDX-License-Identifier: Apache-2.0\nmodule.exports = ${JSON.stringify(packagesWithPreparers.map(item => item.key))}\n`
-  const descriptors = packages.map((item) => ({
-    ...item.evaluator,
-    ...(item.evaluator.assets ? { assets: {
-      ...item.evaluator.assets,
-      verifyEntrypoint: path.relative(outputDir, item.evaluator.assets.verifyEntrypoint).replaceAll(path.sep, '/'),
-    } } : {}),
-    ...(item.evaluator.imageProvider
-      ? { imageProvider: path.relative(outputDir, item.evaluator.imageProvider).replaceAll(path.sep, '/') }
-      : {}),
-    entrypoint: item.evaluator.runtime === 'oci-container'
-      ? item.evaluator.entrypoint
-      : path.relative(outputDir, item.evaluator.entrypoint).replaceAll(path.sep, '/'),
-    ...(item.evaluator.smokeEntrypoint
-      ? { smokeEntrypoint: path.relative(outputDir, item.evaluator.smokeEntrypoint).replaceAll(path.sep, '/') }
-      : {}),
-    ...(item.evaluator.dockerfile
-      ? { dockerfile: path.relative(outputDir, item.evaluator.dockerfile).replaceAll(path.sep, '/') }
-      : {}),
-  }))
-  let descriptorJson = JSON.stringify(descriptors, null, 2)
-  descriptorJson = descriptorJson.replace(/"imageProvider": "([^"/][^"]*)"/g, '"imageProvider": path.resolve(__dirname, "$1")')
-  descriptorJson = descriptorJson.replace(/"verifyEntrypoint": "([^"/][^"]*)"/g, '"verifyEntrypoint": path.resolve(__dirname, "$1")')
-  descriptorJson = descriptorJson.replace(/"smokeEntrypoint": "([^"/][^"]*)"/g, '"smokeEntrypoint": path.resolve(__dirname, "$1")')
-  descriptorJson = descriptorJson.replace(
-    /"entrypoint": "([^"/][^"]*)"/g,
-    '"entrypoint": path.resolve(__dirname, "$1")',
-  )
-  descriptorJson = descriptorJson.replace(
-    /"dockerfile": "([^"]+)"/g,
-    '"dockerfile": path.resolve(__dirname, "$1")',
-  )
-  const evaluatorSource = [
-    "'use strict'",
-    '',
-    '// AUTO-GENERATED FILE. DO NOT EDIT. Run: npm run benchmark:catalog',
-    '// Copyright (c) 2026 Huawei Technologies Co., Ltd.',
-    '// SPDX-License-Identifier: Apache-2.0',
-    '',
-    "const path = require('node:path')",
-    '',
-    `const generatedEvaluatorDescriptors = ${descriptorJson}`,
-    '',
-    'module.exports = { generatedEvaluatorDescriptors }',
-    '',
-  ].join('\n')
   const policyPackages = packages.filter(item => item.gitSourcePolicyPath)
   const executorSource = [
     "'use strict'",
@@ -624,11 +483,10 @@ function generate(rootDir = path.resolve(__dirname, '../..')) {
   fs.writeFileSync(path.join(outputDir, 'dataset-loaders.ts'), loadersSource)
   fs.writeFileSync(path.join(outputDir, 'dataset-preparers.ts'), preparersSource)
   fs.writeFileSync(path.join(outputDir, 'dataset-preparer-keys.cjs'), preparerKeysSource)
-  fs.writeFileSync(path.join(outputDir, 'evaluators.cjs'), evaluatorSource)
   fs.writeFileSync(path.join(outputDir, 'executors.cjs'), executorSource)
   fs.writeFileSync(path.join(outputDir, 'catalog-lock.json'), `${JSON.stringify({
     notice: 'AUTO-GENERATED FILE. DO NOT EDIT. Run: npm run benchmark:catalog',
-    packages: packages.map((item) => ({ key: item.key, digest: item.packageDigest, evaluatorDigest: item.evaluator.artifactDigest })),
+    packages: packages.map((item) => ({ key: item.key, digest: item.packageDigest })),
   }, null, 2)}\n`)
   return packages.map((item) => item.key)
 }

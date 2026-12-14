@@ -93,6 +93,13 @@ test("Pi keeps the root fallback while registering a delegated profile as its ow
   )
 })
 
+test("JiuwenSwarm trace labels map only the default main Agent name", () => {
+  assert.equal(getAgentDisplayName("main_agent", "jiuwenswarm"), "jiuwenswarm")
+  assert.equal(getAgentDisplayName("custom-agent", "jiuwenswarm"), "custom-agent")
+  assert.equal(getAgentDisplayName("main_agent", "opencode"), "main_agent")
+  assert.equal(getAgentDisplayName("main_agent"), "main_agent")
+})
+
 test("Codex can exclude delegated roles from platform Agent registration", () => {
   const interactions = [
     { role: "assistant", agent: "codex", content: "delegate" },

@@ -49,13 +49,13 @@ changefreq: monthly
 - **新增预置评估器**：实现放 `src/lib/engine/experiment/<族>-preset-evaluators.ts`（一族一文件），另需在卡片/元数据/分发/守卫测试四处登记。落点、命名与打分方法论见 [develop-evaluator.md](../evaluation/develop-evaluator.md)——**动手前必读**，这条路径上的坑基本都记在那里了。
 - **新增框架接入路径**：在 `src/lib/ingest/*` 下加 parser/watcher 或 OTel 聚合器，并在 `src/lib/ingest/adapters/` 注册 `FrameworkAdapter`（descriptor、skill 抽取、必要的 `normalizeForStorage`）。路由层不要再手写框架分支；通过 `saveExecutionRecord` 归一化为 `Execution`。安装脚本框架清单仍是后续治理范围。
 - **新增 Runtime 参数**：执行客户端的 `services/executor/runtimes/<key>/runtime.yaml` 维护原生默认配置、预设、业务 Schema 和交付绑定；上报只包含通用 `configuration: { version: 2, defaults }`，无默认值时为 `{}`。平台统一支持嵌套编辑和完整值下发，不按 Agent 名称或 flat/nested 声明定制格式。默认模板、本次草稿、冻结实验快照独立，显式值不补回默认字段；旧契约确认不改参数名。CLI passthrough 按根 key 原名交付，额外业务参数无需逐字段映射；不能消费的对象、非法 CLI key 或保留 flag 在执行客户端报错。JSON/YAML 等原生文件入口由客户端适配，平台不转换格式。新版客户端约每 30 秒重读并上报配置，默认值更新不覆盖已初始化草稿；更新执行代码需重新安装和重启客户端。完整契约见 [API 与契约指南](../../reference/platform/api-and-contracts.md#runtime-json-参数接入)。
-- **新增 Benchmark**：目标是统一开发规范，不是零代码、纯配置接入。通常只新增 `benchmarks/<key>/` 接入包：`benchmark.yaml`、实现五个业务 hook 的 `adapter/index.ts`、`schemas/{case,result}.schema.json`、`evaluator/evaluator.yaml`、遵循 `doctor` / `evaluate --request ... --output ...` 文件契约的 Entrypoint，以及需要独立依赖时的 `evaluator/Dockerfile`。`adapterKey` 与 `evaluation.evaluatorKey` 是不同身份，不能假设相等。Adapter 生成完整 Agent Prompt；判分语义留在实例 Evaluator；执行器只按 workspace provider、Agent platform 和 Artifact collector 选择通用能力。增加真实 Case smoke 和 conformance 后运行 `npm run benchmark:catalog`、相关 API 测试及 `npm run test`。禁止手改 `generated/benchmark-catalog/*`，也不在公共 API、调度器、Runner 或 Controller 中增加具体 Benchmark 分支。只有现有工作区、Agent Runtime 或 Artifact Collector 无法表达需求时，才新增可跨 Benchmark 复用的能力组件。完整设计见 [`design/evaluation/benchmark/`](https://gitcode.com/openeuler/agent-insight/tree/master/design/evaluation/benchmark)。
-- **Benchmark 数据集与展示**：有官方数据集时，在 `benchmark.yaml` 声明 `dataset.profiles` 和受控 `presentation`；特殊格式再提供 `dataset/index.ts` 的 `BenchmarkDatasetLoader`。Adapter 的 `validateAndSplitCase()` 返回公开 `catalogProjection`，其中业务字段走完整 `values.*` 路径。导入时后端把 `caseTable.columns` 冻结为 `fieldsJson`，包含 `path/label/type` 及可选 `width/format/truncate/description`；Manifest 后续变化不会静默覆盖已发布数据集，需要管理员运行 `scripts/benchmark/refresh-dataset-presentation.ts` 显式刷新。`presentation.artifacts` 只配置 Submission/Evidence 的标签与顺序，不能改变校验或过滤结果；结果 API 始终返回完整文件列表。禁止接入包注入 React、HTML 或 JavaScript。
+- **新增 Benchmark**：将每题整理为单步 Harbor Task，随题提供指令、环境和 Verifier，再通过现有导入入口建立快照。已有客户端 harness 可用于新题集。[自定义 Benchmark 指南](../evaluation/benchmarks/onboard-custom-benchmark.md)
+- **Benchmark 数据集与展示**：平台按 Task 建立题号与题面索引。题目可以在 `task.toml` 的 `metadata.insight.metrics` 中声明指标展示格式，指标定义随快照固定。[评测协议](../../reference/evaluation/benchmark-protocol.md#指标显示定义)
 - **流程闸门**（`AGENTS.md` §4）：对 **Prisma schema** 的任何改动，或任何**新增 API 路由**，都需要先在 `design/YYYY-MM-DD-<topic>-design.md` 下产出一份 Plan 文档，对齐后再编码。
 
-### 新增专项诊断器
+### 扩展故障诊断
 
-在 `skills/agent-debug-diagnosis/detectors/<name>/` 新增 `detector.json`、入口脚本和说明文件。清单声明唯一名称、版本、支持的 `one_click` / `targeted` 模式、症状关键词和入口文件。运行 `python3 skills/agent-debug-diagnosis/scripts/detector_validate.py` 校验；Skill-local runner 会自动发现，不修改服务端 TS 注册表、追问路由或前端组件。输出必须符合通用 detector finding 契约：用户可读的确定性事实放入 `facts`，原始计数、区间、比例等机器字段放入 `details`，证据节点放入 `anchors`。执行统一 Skill 的同一个 Agent 负责富化、查重和关联，并直接生成最终报告；`agentdebug_validate.py --core --detectors` 保证冻结 core 字段和专项结构化事实不丢失。新增诊断器不得依赖服务端包装文件、独立富化模型、前端来源标签或专属组件。
+诊断方法和模式库维护在 `skills/agent-debug-diagnosis/`，流程编排维护在 `src/lib/diagnosis/`。修改模式或阶段协议后，运行 `test/agent-debug.test.ts` 与 Skill 自带校验；报告必须保留原文证据和候选处置。
 
 ## Boundaries — change with care
 - **生成物**：`node_modules/.prisma`、`.next/`、`next-env.d.ts`——绝不手工编辑。
@@ -118,7 +118,8 @@ UT Job 与最终汇总的 Summary/HTML 增加文件并发、慢文件前 20 项�
 - **按模块运行**：在与全量测试相同的隔离环境和依赖条件下，运行 `node scripts/test-suites.mjs --module evaluation --concurrency 2`；可重复 `--module` 选择多个模块，增加 `--list` 仅列文件。模块入口同样先生成 Benchmark 目录并检查 Trae 类型。分类包含纯逻辑、源码契约、数据库/HTTP/Shell 集成及性能回归，模块通过不等于全量通过；`npm run test` 与 PR 门禁仍执行全部默认测试。`benchmark-real-e2e.test.ts` 仍需显式设置 `RUN_BENCHMARK_REAL_E2E=true`，未启用时不探测 Docker 或 OpenCode，每个前置探测最长 10 秒。
 - **按模块定位测试**：`test/suites.json` 为每个默认 `.test.ts` 文件指定唯一主模块。`observability` 覆盖采集、Trace 与监测，`evaluation` 覆盖实验、数据集、评估器与 Benchmark，`skills` 覆盖 Skill 工作台、诊断与优化，`reliability` 覆盖 RAS、故障注入与可靠性客户端，`platform` 覆盖认证、部署与共享运行时。执行 `node scripts/test-suites.mjs --check` 检查全部文件的分类；新增、重命名或删除测试时同步清单，遗漏、重复和失效路径会使默认 UT 中的清单检查失败。
 - **测试前置条件**：Python 环境需安装 `agent_ras/pyproject.toml` 和 `agent_fault_injection/pyproject.toml` 声明的运行依赖；PowerShell 脚本解析与安装测试需要 PATH 中存在 `pwsh`，协作持久化测试还需 `sqlite3` CLI。无管理员权限时可解压官方发行包到用户目录并加入 PATH。Trae 产物检查前执行 `npm run compile --prefix scripts/trae-collector`。RAS 测试可通过 `AGENT_INSIGHT_RAS_PYTHON` 指向已安装依赖的独立 venv；全量测试还应将 `RAS_PYTHON` 设为同一路径，使清理 `AGENT_INSIGHT_*` 变量的隔离安装测试仍能使用该解释器。数据库测试使用独立 SQLite 库和当前 Prisma schema，数据目录使用隔离的 `AGENT_INSIGHT_HOME`，不得指向个人日常数据；测试文件自行用 `prisma db push` 初始化临时库，不依赖仓库 `data/` 或 `~/.agent-insight` 中已有表，因此首次检出后只需完成 `npm install`（含 Prisma Client 生成）即可运行。环境缺失应单列为验证阻塞，不能据此认定产品功能失败。
-- **并发测试**：资源受限环境可运行 `npm run test -- --test-concurrency=2`，仍执行全部测试文件；文件内的并发、取消和防重用例仍保留。定位时序问题时用任务门闩、实际状态或可控时钟，避免以固定 sleep 推断任务已开始/完成；测试等待期限使用单调时钟，避免系统时间调整导致提前超时。API 异步受理测试应在评估器尚未释放时断言响应和持久状态，并在退出前等待后台任务收尾。
+- **跨平台测试**：Python 测试默认在 Windows 使用 `python`、其他平台使用 `python3`；`AGENT_INSIGHT_TEST_PYTHON` 可指定解释器的完整路径（不是带参数的命令）。解释器仍须具备上述运行依赖。原生 Windows 的相关回归仅跳过明确标注的 POSIX 服务入口、Unix 权限和 Unix socket 用例，这些用例必须在 Linux/WSL 执行。全仓仍含依赖 POSIX 文件执行权限、文件符号链接和进程组的安装/运行时测试，完整门禁在 Linux/WSL 执行；跨平台路径断言使用当前平台的原生路径。数据库测试若启动 Benchmark 后台调度，收尾顺序必须是等待 `stopBenchmarkBackgroundWorkForTest()`、断开 Prisma、最后删除临时目录，避免未结束的查询重建数据库。
+- **并发测试**：资源受限环境先执行 `npm run benchmark:catalog` 和 `npx tsc --noEmit -p scripts/trae-collector/tsconfig.json`，再运行 `node --import tsx --test --test-concurrency=2 "test/**/*.test.ts"`，仍执行全部测试文件。并发参数须位于文件模式之前；追加到 `npm run test --` 后不会控制测试文件并发。文件内的并发、取消和防重用例仍保留。定位时序问题时用任务门闩、实际状态或可控时钟，避免以固定 sleep 推断任务已开始/完成；测试等待期限使用单调时钟，避免系统时间调整导致提前超时。API 异步受理测试应在评估器尚未释放时断言响应和持久状态，并在退出前等待后台任务收尾。
 - **Note (environment)**：测试/构建需要 Node ≥ 20（本环境通过 nvm 锁定到 Node 22.17.1；Windows 侧的 Node 会在 esbuild 上失败——请在 WSL 内运行）。
 
 ### Benchmark 测试的后台任务收尾
@@ -229,3 +230,7 @@ UT Job 与最终汇总的 Summary/HTML 增加文件并发、慢文件前 20 项�
 
 
 E2E 的账号、场景、real/mock、UT、模型 baseUrl/modelName/key 引用、资源及超时统一由 `test/e2e/config.json` 的 pr/daily profile 配置。密钥值保留在环境变量或仓库外文件；测试报告保存脱敏配置快照及哈希。配置化入口与现有服务器部署分开验收：本轮只在本地验证，119 当前服务尚未更新。操作和配置示例见 [E2E 指南](../../../../test/e2e/README.md#统一配置)。
+
+PR Actions 显式使用 `E2E_DEPENDENCY_MODE=lockfile`：固定镜像锁文件匹配时复用依赖，不匹配时在隔离目录使用当前锁文件执行禁用安装脚本的 `npm ci`，失败仍阻断；工具默认的 `image` 模式保持严格校验。编译准备失败会上传原始失败报告，汇总阶段缺少编译上下文时显示准备错误或制品上传/下载提示，不将缺失上下文伪造为成功。详见 [PR 门禁指南](../../../../test/e2e/README.md#gitcode-actions-pr-门禁)。
+
+新增默认 UT 时必须同步 `test/suites.json` 的所属模块。PR 生产编译前执行清单一致性预检，遗漏、重复及失效路径立即阻断并给出文件名；完整 UT 中仍保留相同检查，防止编译后清单漂移。

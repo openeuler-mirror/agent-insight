@@ -16,6 +16,7 @@ export interface CoreDatasetSnapshot<T=DatasetRecord> {
 interface CoreDatasetContext {
  actor:Awaited<ReturnType<typeof compatibilityContext>>&{username:string};
  request:Request;options:CompatibilityOptions;body:Record<string,unknown>;
+ jsonlBody?:ArrayBuffer;
  operationKey:string;operationKind:string;operationResult?:Record<string,unknown>;
  snapshots:Map<string,CoreDatasetSnapshot>;virtual:Map<string,DatasetRecord>;
  lastWrite?:CoreDatasetSnapshot;
@@ -47,18 +48,24 @@ function validateSnapshot<T extends {id:string}=DatasetRecord>(value:unknown):Co
 export async function withCoreDatasets<T>(request:Request,action:()=>Promise<T>,options:CompatibilityOptions={}):Promise<T>{
  const actor=await compatibilityContext(request,options);
  if(!actor.username)throw new DatasetStorageError(403,'Verified Dataset identity required');
+ const pathname=new URL(request.url).pathname;
+ const contentType=request.headers.get('content-type')?.split(';')[0].trim();
+ const importsJsonl=request.method==='POST'&&pathname==='/api/agent-datasets'&&contentType==='application/x-ndjson';
  let body:Record<string,unknown>={};
+ let jsonlBody:ArrayBuffer|undefined;
  if(request.body){
   const raw=await readCoreBytes(request.clone().body,BYTE_LIMIT);
-  if(raw.length||request.method!=='DELETE'){
+  if(importsJsonl){
+   jsonlBody=new Uint8Array(raw).buffer;
+   body={jsonlSha256:createHash('sha256').update(raw).digest('hex')};
+  }else if(raw.length||request.method!=='DELETE'){
    try{const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error();body=parsed;}catch{throw new DatasetStorageError(400,'JSON object required');}
   }
  }
  const operationKey=request.headers.get('idempotency-key')||randomUUID();
  if(!/^[\x21-\x7e]{1,512}$/.test(operationKey))throw new DatasetStorageError(400,'Invalid operation key');
- const pathname=new URL(request.url).pathname;
  const operationKind=pathname.endsWith('/backflow')?'backflow':request.method==='POST'?'create':request.method==='DELETE'?'delete':'save';
- return contexts.run({actor:{...actor,username:actor.username},request,options,body,operationKey,operationKind,snapshots:new Map(),virtual:new Map()},()=>runWithCoreControlActor({...actor,username:actor.username!},options,action));
+ return contexts.run({actor:{...actor,username:actor.username},request,options,body,jsonlBody,operationKey,operationKind,snapshots:new Map(),virtual:new Map()},()=>runWithCoreControlActor({...actor,username:actor.username!},options,action));
 }
 export async function runWithCoreDatasetActor<T>(actor:{token:string;workspace:string;principal:string;username:string},request:Request,action:()=>Promise<T>,options:CompatibilityOptions={}):Promise<T>{
  const identityUrl=new URL(request.url);identityUrl.search='';identityUrl.searchParams.set('workspace_id',actor.workspace);
@@ -195,7 +202,7 @@ export async function withCoreDatasetRoute(request:Request,next:(request:Request
   const headers=new Headers(request.headers);headers.delete('content-length');
   let response:Response|undefined;
   for(let attempt=0;attempt<3;attempt++){
-   const normalized=new Request(url,{method:request.method,headers,...(request.body?{body:JSON.stringify({...context.body,user:context.actor.username})}:{})});context.request=normalized;
+   const normalized=new Request(url,{method:request.method,headers,...(request.body?{body:context.jsonlBody??JSON.stringify({...context.body,user:context.actor.username})}:{})});context.request=normalized;
    response=await next(normalized);
    if(context.operationKind!=='backflow'||response.status!==409||response.headers.get('x-dataset-write-conflict')!=='1'||attempt===2)break;
    await response.body?.cancel();context.snapshots.clear();context.lastWrite=undefined;context.operationResult=undefined;

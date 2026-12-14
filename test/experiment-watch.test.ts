@@ -105,6 +105,17 @@ test('watch: 所有框架的已完成主 Trace 走同一入口，无需下一次
   assert.ok(cases.every((c: { input: string; actualOutput: string }) => c.input === '' && c.actualOutput === ''));
 });
 
+test('watch: jiuwenswarm 接纳默认主 Agent 的 Trace', async () => {
+  await experiment({ agentName: 'jiuwenswarm' });
+  await trace('jiuwen-native', { framework: 'jiuwenswarm', agentName: 'main_agent' });
+  await trace('other-native', { framework: 'opencode', agentName: 'main_agent' });
+  const { watcher } = recorder();
+  await watcher.scan();
+  await watcher.waitForIdle();
+  const cases = await prisma.experimentCase.findMany();
+  assert.deepEqual(cases.map((item: { executionId: string }) => item.executionId), ['jiuwen-native']);
+});
+
 test('watch: 排除旧任务、时间相等、执行中、超时、失败、其他用户/Agent 和子 Agent', async () => {
   await experiment();
   await trace('old', {}, { startTime: new Date(enabledAt.getTime() - 1) });

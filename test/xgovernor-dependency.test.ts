@@ -358,7 +358,7 @@ test('standalone packaging fills partially traced directories and replaces stale
   write(path.join(root, 'services/executor/src/xgovernor/installation.cjs'), 'stale')
   const { copyBenchmarkExecutionRuntime } = require('../scripts/prepare-npm-package.js')
   copyBenchmarkExecutionRuntime(path.resolve('.'), root)
-  for (const file of ['scripts/xgovernor.cjs', 'services/executor/src/xgovernor/installation.cjs', 'services/executor/src/xgovernor/dependency-manager.cjs', 'packages/benchmark-protocol/execution.cjs']) {
+  for (const file of ['scripts/xgovernor.cjs', 'services/executor/src/xgovernor/installation.cjs', 'services/executor/src/xgovernor/dependency-manager.cjs', 'packages/benchmark-protocol/execution.cjs', 'packages/project-config/benchmark-mirrors.cjs', 'services/harbor/swe_raw/sitecustomize.py']) {
     assert.deepEqual(fs.readFileSync(path.join(root, file)), fs.readFileSync(path.resolve(file)))
   }
   const status = spawnSync(process.execPath, [path.join(root, 'scripts/xgovernor.cjs'), 'status'], { cwd: os.tmpdir(), env: isolatedHomeEnv(root), encoding: 'utf8' })

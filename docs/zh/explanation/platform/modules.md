@@ -31,8 +31,8 @@ changefreq: monthly
 
 ## `lib` (`src/lib/`) — core domain engine + shared infrastructure
 系统的枢纽。大部分业务逻辑都在这里。主要子区域：
+- **`diagnosis/`** —— 统一的诊断业务模块：`contracts.ts`、`http.ts` 维护输入契约与请求处理，`runs.ts` 编排诊断运行；`trace-tree.ts` 复用 `engine/observability/fault-path.ts` 的原始轨迹解析，集中构建诊断展示树、标注故障并定位原文；`service.ts`、`retest.ts` 衔接 Skill 优化与复测。调用 `engine/general-agent` 执行 `agent-debug-diagnosis` Skill，数据授权与来源冻结由 `storage-core` 提供。
 - **`engine/`** —— 领域引擎，按能力组织：
-  - `agent-debug/` —— 失败根因分析（`AgentDebugReportPayload`，step/issue/triage 模型）。驱动故障诊断。
   - `evaluation/` —— 评测核心：`judge.ts`（LLM 评判）、`result-metric-evaluator.ts`（评测中心四个结果类预置评估器的公共分发与模型传输）、`result-accuracy-evaluator.ts`（预期关键观点与完整最终输出的准确性裁决）、`dataset-case-match.ts`（评测中心的 Case 精确/语义匹配）、`faithfulness-evaluator.ts`（链路工具证据、原子主张和逐项忠实度裁决）、`instruction-adherence-evaluator.ts`（两阶段输出约束评测）、`answer-quality-evaluator.ts`（相关性/完整性/连贯性评测）、`trajectory-evaluator.ts`、`custom-llm-evaluator.ts`、`custom-evaluator-runtime.ts`（自建评估器 Skills 的共享 OpenCode 执行与运行证据）、`semantic-dataset-match.ts`、`task-completion-scoring.ts`、`trace-summarizer.ts`、`config-target.ts` / `config-dataset.ts`、`derive-skill-opt-points.ts`，以及大型契约文件 `evaluation-types.ts`。
   - `quality-monitoring/` —— 按 Agent/时间窗收集 trace，聚合过程、成本和错误维度，生成趋势、问题汇总和执行记录；不读取 `TraceEvaluation`，也不调度结果评估器。
   - `general-agent/` —— 内部的 LangGraph/deepagents 运行时：`runner.ts`（`runGeneralAgent`）、`concurrency-limiter.ts`、`pending-requests.ts`、`skill-resolver.ts`、`skill-workspace-deployer.ts`、`skill-opt-prompt.ts`。

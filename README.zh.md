@@ -64,41 +64,33 @@
   <img src="docs/images/architecture.png" alt="Agent-Insight 架构图" />
 </p>
 
-### Agent Insight 在 openJiuwen 架构中的位置
-
-Agent Insight 是 openJiuwen 架构中负责观测、评测、诊断和优化的组件，对应下图右下方的高亮区域。
-
-<p align="center">
-  <img src="docs/images/openjiuwen-architecture.png" alt="openJiuwen 整体架构，右下方高亮显示 Agent Insight" />
-</p>
-
 ---
 
 ## 🔌 支持平台
 
 Agent Insight 已接入以下 Agent 平台，更多平台持续接入中：
 
-| Agent 框架              | 采集方式       |
-|:--------------------- |:---------- |
-| OpenCode              | 原生插件       |
-| Claude Code           | OTLP 上报    |
-| Qwen Code             | Hook 采集器   |
-| QwenPaw               | Hook 插件     |
-| Hermes                | 原生插件       |
-| Trae IDE              | VS Code 插件 |
-| JiuwenSwarm           | OTLP 上报    |
-| LangChain / Langgraph | OTLP 上报    |
-| LlamaIndex            | OTLP 上报    |
-| Dify（Workflow / Agent 轨迹） | OTLP 上报 |
-| OpenClaw              | OTLP 上报    |
-| Codex                 | Hook 采集器   |
-| Pi Agent              | Hook 采集器   |
-| Qoder CN              | 原生插件       |
-| DeepSeek Harness      | 原生插件       |
-| xiaoO                 | Hook 采集器   |
-| CodeAgent             | OTLP 上报    |
-| AcTrail               | OTLP 上报    |
-| WorkBuddy             | 文件采集器     |
+| Agent 框架                  | 采集方式       |
+|:------------------------- |:---------- |
+| OpenCode                  | 原生插件       |
+| Claude Code               | OTLP 上报    |
+| Qwen Code                 | Hook 采集器   |
+| QwenPaw                   | Hook 插件    |
+| Hermes                    | 原生插件       |
+| Trae IDE                  | VS Code 插件 |
+| JiuwenSwarm               | OTLP 上报    |
+| LangChain / Langgraph     | OTLP 上报    |
+| LlamaIndex                | OTLP 上报    |
+| Dify（Workflow / Agent 轨迹） | OTLP 上报    |
+| OpenClaw                  | OTLP 上报    |
+| Codex                     | Hook 采集器   |
+| Pi Agent                  | Hook 采集器   |
+| Qoder CN                  | 原生插件       |
+| DeepSeek Harness          | 原生插件       |
+| xiaoO                     | Hook 采集器   |
+| CodeAgent                 | OTLP 上报    |
+| AcTrail                   | OTLP 上报    |
+| WorkBuddy                 | 文件采集器      |
 
 ## 🚀 快速开始
 
@@ -300,6 +292,21 @@ bash scripts/stop.sh
 
 ---
 
+## 🎯 实战教程 — 观测 → 诊断 → 修复 → 评测 → 优化
+
+[实战教程](docs/zh/hands-on/README.md)共六篇，围绕同一个 mini-dev Skill（24 点求解器）从 V0 到 V2 的演进，完整走一遍 Agent Insight 的能力闭环：接入 Agent 观测执行链路，对一条“看起来正常”的 Trace 发起智能诊断，按诊断建议修复 Skill 并复测对比；需求升级后设计评测、量化交付缺口，再用平台 Skill 优化从 0 分改到 100 分。
+
+| 篇 | 标题 | 说明 |
+| --- | --- | --- |
+| 00 | [安装部署实战](docs/zh/hands-on/00-environment-setup.md) | 从零搭建环境到第一条 Trace：基础环境、服务端安装（npm / Docker）、模型注册、OpenCode 接入 |
+| 01 | [链路追踪实战](docs/zh/hands-on/01-trace-observability.md) | 用 mini-dev V0 实现简单需求并观测：读懂链路树、Token 用量与耗时状态 |
+| 02 | [智能诊断实战](docs/zh/hands-on/02-intelligent-diagnosis.md) | 从“看起来正常”的 Trace 发起智能诊断，逐条核对发现、关联证据与改进建议 |
+| 03 | [Skill 修复实战](docs/zh/hands-on/03-diagnosis-driven-fix.md) | 按诊断建议产出 V1：同一任务复测，新旧 Trace 对比证明修复生效，上传平台 |
+| 04 | [评测设计实战](docs/zh/hands-on/04-evaluation-driven-gap.md) | 需求升级为完整版后设计考卷：评测集、自建评估器与实验，量化 V1 的交付缺口 |
+| 05 | [Skill 优化实战](docs/zh/hands-on/05-evaluation-driven-optimization.md) | 用附加诉求驱动平台 Skill 优化产出 V2，固定条件复测，从 0 分到 100 分 |
+
+---
+
 ## 📚 文档
 
 文档统一入口为 [docs/README.md](docs/README.md)，按用途与业务领域组织：
@@ -307,6 +314,7 @@ bash scripts/stop.sh
 | 入口 | 内容 |
 | --- | --- |
 | [入门教程](docs/zh/tutorial/README.md) | 快速开始与第一次评测 |
+| [实战教程](docs/zh/hands-on/README.md) | 跟做系列：观测 → 诊断 → 修复 → 评测 → 优化完整闭环 |
 | [操作指南](docs/zh/how-to/README.md) | 安装、配置、使用、开发与扩展操作 |
 | [参考文档](docs/zh/reference/README.md) | API、配置、协议与数据字段 |
 | [概念与原理](docs/zh/explanation/README.md) | 概念、架构、数据流与职责边界 |
@@ -315,7 +323,15 @@ bash scripts/stop.sh
 | [内部需求与设计](design/README.md) | 需求、方案、开发计划和历史资料 |
 
 
-> 新用户推荐从 [5 分钟上手](docs/zh/tutorial/platform/01-quick-start.md) 开始 —— 先接入真实 Agent 并产生第一条 Trace，再按需进入 Skill 生成、评测与优化。
+> 新用户推荐从 [5 分钟上手](docs/zh/tutorial/platform/01-quick-start.md) 开始 —— 先接入真实 Agent 并产生第一条 Trace，再按需进入 Skill 生成、评测与优化，或跟随[实战教程](docs/zh/hands-on/README.md)完整走一遍能力闭环。
+
+## 项目生命周期
+
+Agent Insight 目前处于**活跃开发和维护**阶段。`master` 是主要开发分支，用于合入新功能、缺陷修复和安全修复。
+
+- **版本支持**。项目默认只维护最新官方发布版本。缺陷修复和安全修复随新的官方版本交付。旧版本如有延长支持安排，以项目公告为准。
+- **停止维护与升级**。受支持版本停止维护时，维护者将在发布说明或仓库公告中列出受影响的版本、停止维护日期和建议升级的目标版本。升级前请参阅[升级与回滚指南](docs/zh/how-to/platform/upgrade-and-rollback.md)。
+- **问题反馈**。缺陷、功能建议和安全修复均通过项目仓库的 Issue 提交。
 
 ## 🤝 参与贡献
 
@@ -323,9 +339,9 @@ bash scripts/stop.sh
 
 请根据 PR 的目标社区选择对应的 CLA 和贡献指南：**向 openEuler 社区提交贡献，就签署 openEuler CLA；向 openJiuwen 社区提交贡献，就签署 openJiuwen CLA。**
 
-| 目标社区与仓库 | CLA 签署入口 | 社区贡献指南 |
-| --- | --- | --- |
-| [openEuler/agent-insight](https://gitcode.com/openeuler/agent-insight) | [openEuler CLA](https://clasign.osinfra.cn/sign/6983225bdcbb19710248ccf0) | [openEuler 贡献指南](https://www.openeuler.org/zh/community/contribution/detail.html) |
+| 目标社区与仓库                                                                  | CLA 签署入口                                                                   | 社区贡献指南                                                                             |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [openEuler/agent-insight](https://gitcode.com/openeuler/agent-insight)   | [openEuler CLA](https://clasign.osinfra.cn/sign/6983225bdcbb19710248ccf0)  | [openEuler 贡献指南](https://www.openeuler.org/zh/community/contribution/detail.html)  |
 | [openJiuwen/agent-insight](https://gitcode.com/openJiuwen/agent-insight) | [openJiuwen CLA](https://clasign.osinfra.cn/sign/68ee0908765718ad08bab9ee) | [openJiuwen 贡献指南](https://gitcode.com/openJiuwen/community/blob/main/README_CN.md) |
 
 1. 在目标社区仓库的 Issue 中反馈问题，附上版本、复现步骤和已脱敏日志；较大的功能改动请先讨论方案。

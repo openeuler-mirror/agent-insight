@@ -90,6 +90,17 @@ class TraceAnalyticsTests(unittest.TestCase):
         self.assertFalse(page['items'][0]['projection']['executions'][0]['isAnswerCorrect'])
         self.assertEqual(service.publish(self.token,'w',trace,prepared['boundary'],projection),receipt)
 
+    def test_trends_report_missing_published_fact_and_recheck_current_permissions(self):
+        trace=self.prepare_source();service,_,_,_=self.publish(trace)
+        self.facts.analytics.clear()
+        page=service.read(self.token,'w',selection={'from_ms':0,'split_ms':1},include_ras=False)
+        self.assertEqual((page['items'],page['pending'],page['unavailable_count']),([],[],1))
+        check=[{'items':page['checked_sources'],'outcome':page['outcome_read_token']}]
+        service.validate_trend_pages(self.token,'w',check)
+        with self.assertRaises(Forbidden):service.validate_trend_pages(self.bob,'w',check)
+        self.metadata.patch(self.token,'w',trace,{'label':'changed'})
+        with self.assertRaises(Conflict):service.validate_trend_pages(self.token,'w',check)
+
     def test_stale_publication_and_stale_cache_are_rejected_after_annotation(self):
         trace=self.prepare_source();service,prepared,projection,_=self.publish(trace)
         self.metadata.patch(self.token,'w',trace,{'label':'new label'})
@@ -152,7 +163,7 @@ class TraceAnalyticsTests(unittest.TestCase):
         def read():
             with original() as con:yield Connection(con)
         with patch.object(self.control,'read_transaction',read):self.assertEqual(service.read(self.token,'w')['items'][0]['trace_id'],trace)
-        self.assertTrue(queries);self.assertTrue(all("entity_kind='trace'" in sql and 'entity_id=?' in sql for sql in queries))
+        self.assertTrue(queries);self.assertTrue(all("entity_kind='trace'" in sql and ('entity_id=?' in sql or ('entity_id=trace_id' in sql and 'trace_id IN (' in sql)) for sql in queries))
 
     def test_null_original_session_keeps_execution_without_fabricating_trajectory(self):
         source=fixture.bundle();source['executions'][0]['session']=None

@@ -50,7 +50,7 @@ Agent 概览沿用原 Agent 管理页面，用于查看平台识别到的 Agent�
 1. 先在链路追踪里找到异常执行
 2. 进入详情看 Trace、Span 和上下文
 3. 如果怀疑是推理服务慢或不可用，查看 Trace 详情里的 Infra tab 或进入推理 Infra 页面
-4. 对失败或偏差样本进入独立的诊断分析模块
+4. 对失败或偏差样本进入独立的故障诊断模块
 5. 对重复出现或高价值样本沉淀为评测数据集或优化输入
 
 ## 运行观测和评估与实验有什么区别
@@ -66,7 +66,7 @@ Agent 概览沿用原 Agent 管理页面，用于查看平台识别到的 Agent�
 
 - 查看单次执行细节： [链路追踪](../../how-to/observability/view-traces.md)
 - 分析 Token 成本与长时任务： [Token 与任务分析](../../how-to/observability/token-task-insight.md)
-- 查看异常样本归因： [诊断分析](../../how-to/diagnosis/agent-debug/diagnosis.md)
+- 查看异常样本归因： [故障诊断](../../how-to/diagnosis/agent-debug/diagnosis.md)
 - 将线上问题沉淀为回归验证： [评估与实验](../evaluation/overview.md)
 
 ## Goal Plus 接入

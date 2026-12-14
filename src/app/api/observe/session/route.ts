@@ -22,6 +22,8 @@ import { deriveExecutionTiming } from '@/lib/engine/observability/execution-timi
 import { collaborationTraceProjection } from '@/lib/collaboration/runtime';
 import { sessionTraceRelations } from '@/lib/trace/session-relations';
 import { resolveTraceReadScope } from '@/lib/auth/admin';
+import { resolveUser } from '@/lib/auth/auth';
+import { readHarnessBody } from '@/lib/ingest/deepseek-harness-otel/body-store';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createHash } from 'node:crypto';
 import { analyzeSession } from '@/lib/engine/evaluation/judge';
@@ -296,7 +298,7 @@ export async function GET(request: Request) {
     const response=await sessionRequest(request);
     if(taskId&&response.ok)await revalidateCoreSession(taskId);
     return response;
-  }));}catch(error){const status=Number((error as {status?:number}).status)||503;return NextResponse.json({error:status===409?'Session changed; retry the request':'Session storage unavailable'},{status:[400,401,403,404,409,413,503].includes(status)?status:503});}
+  }));}catch(error){const status=Number((error as {status?:number}).status)||503;return NextResponse.json({error:status===409?'Session changed; retry the request':'Session storage unavailable'},{status:[400,401,403,404,409,413,503].includes(status)?status:503,headers:{'Cache-Control':'no-store'}});}
 }
 async function sessionRequest(request:Request){
     const { searchParams } = new URL(request.url);
@@ -316,8 +318,22 @@ async function sessionRequest(request:Request){
             return NextResponse.json({ error: 'Session not found' }, { status: 404 });
         }
         const { session, execution, thread, interactions, langfuseTraceNodes, executionSummary } = parsed;
-        if (!scope.canViewAllTraces && scope.username !== parsed.owner) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+        if (!scope.canViewAllTraces && scope.username !== parsed.owner) return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
         const username = scope.canViewAllTraces ? parsed.owner : scope.username;
+        if (view === 'context-body') {
+            const attempt = searchParams.get('contextRequestId') || '';
+            const source = searchParams.get('sourceSessionId') || '';
+            const belongs = interactions.some((interaction: any) => interaction.harnessRequests?.some((reference: any) =>
+                  reference.sourceSessionId === source && (reference.membership?.bodyRef === attempt || reference.dshContext?.details?.bodyRef === attempt
+                    || reference.contextEvents?.some((event:any)=>event.sourceSessionId===source
+                      && event.body?.contextBody?.sourceSessionId===source && event.body.contextBody.sourceEventSeq===event.eventSequence
+                      && event.body.contextBody.bodyRef===attempt))));
+            if (!belongs || !username) return NextResponse.json({ error: 'Context request not found' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+            const body = readHarnessBody(username, source, attempt);
+            return NextResponse.json(body || { error: 'Context body unavailable or expired' }, {
+                status: body ? 200 : 410, headers: { 'Cache-Control': 'no-store' },
+            });
+        }
         const rawInteraction = searchParams.get('source') === 'raw';
         const difyProjection = !rawInteraction && parsed.framework === 'dify' && username && username === session.user
             ? await loadDifyWorkflowProjection(username, taskId, langfuseTraceNodes) : null;

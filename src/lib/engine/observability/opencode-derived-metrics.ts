@@ -15,6 +15,7 @@
  */
 
 import { deriveExecutionTiming } from './execution-timing'
+import type { InteractionUsage } from './agent-trace'
 
 type AnyObj = Record<string, any>
 
@@ -42,6 +43,19 @@ function usageTotals(u: any) {
     reasoning,
     maxSingleCallTokens: input + output + cacheRead + cacheWrite,
   }
+}
+
+export function traceSpanTokenCount(usage: InteractionUsage | undefined, framework?: string): number | undefined {
+  if (!usage) return undefined
+  const { total, maxSingleCallTokens } = usageTotals(usage)
+  if (Number.isFinite(total) && total > 0) return total
+  if (Number.isFinite(maxSingleCallTokens) && maxSingleCallTokens > 0) return maxSingleCallTokens
+  // Legacy uploads from these collectors filled all three counters with zero
+  // when no measurement existed. New Codex measurements retain their source.
+  const legacyCollector = ['opencode', 'codex'].includes(framework?.toLowerCase() ?? '')
+  if (legacyCollector && usage.source !== 'reported' && usage.total === 0 && usage.input === 0 && usage.output === 0) return undefined
+  return [usage.total, usage.input, usage.output, usage.reasoning, usage.cache?.read, usage.cache?.write]
+    .some(value => value === 0) ? 0 : undefined
 }
 
 export function deriveOpencodeExecutionFields(interactions: AnyObj[], sessionId?: string) {

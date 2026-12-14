@@ -13,6 +13,7 @@ const storage=new AsyncLocalStorage<Context>();
 const rejectedIngest=new AsyncLocalStorage<boolean>();
 const fail=(message:string,status=503)=>Object.assign(new Error(message),{status});
 export const hasCoreInfraContext=()=>storage.getStore()!==undefined||rejectedIngest.getStore()===true;
+export const coreInfraIngestRejected=()=>rejectedIngest.getStore()===true;
 function context(){const value=storage.getStore();if(!value)throw fail('Verified Infra request context required',403);return value;}
 function pinned(origin:string,transport:typeof fetch):typeof fetch{return async(input,init)=>{if(coreServiceOrigin()!==origin||new URL(input instanceof Request?input.url:String(input)).origin!==origin)throw fail('Infra storage origin changed');const response=await transport(input,init);if(coreServiceOrigin()!==origin){void response.body?.cancel();throw fail('Infra storage origin changed');}return response;};}
 function cookieRequest(request:Request){

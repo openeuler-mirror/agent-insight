@@ -23,7 +23,7 @@ services:
     environment:
       AGENT_INSIGHT_STORAGE_CONFIG: /run/agent-insight/storage.json
     ports:
-      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_HOST_PORT:-3000}:3000"
+      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_HOST_PORT:-3000}:3000"
     volumes:
       - app-data:/data/agent-insight
       - type: bind

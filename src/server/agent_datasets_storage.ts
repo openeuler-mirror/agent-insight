@@ -26,6 +26,10 @@ import {
   type RootCauseItem,
 } from '@/lib/dataset-case-root-causes';
 import { SYSTEM_BENCHMARK_DATASET_OWNER } from '@/lib/benchmark/dataset-ownership';
+import { withoutBenchmarkImportTag } from '@/lib/benchmark/presentation';
+import { normalizeConversationTurns, type ConversationTurn } from '@/lib/evaluation-conversation';
+import { ensureAssetVersion, withEvaluationAssetTransaction } from '@/lib/evaluation-assets/store';
+import { EvaluationAssetError, type AssetTransaction } from '@/lib/evaluation-assets/types';
 
 
 
@@ -62,6 +66,7 @@ export interface DatasetCase {
   evaluationFocus: string;
   tags: string[];
   trajectory: string;
+  turns?: ConversationTurn[];
   values?: Record<string, unknown>;
   traceSource?: {
     taskId: string;
@@ -254,7 +259,8 @@ export function normalizeFields(value: unknown, kind: DatasetKind): DatasetField
     return [{
       id: String(obj.id || key).trim() || key,
       key,
-      label: String(obj.label || key).trim() || key,
+      label: kind === 'benchmark' && key === 'externalCaseId' && obj.label === 'Harbor Task'
+        ? '任务标识' : String(obj.label || key).trim() || key,
       type,
       path: String(obj.path || '').trim() || undefined,
       displayType,
@@ -334,17 +340,21 @@ export function normalizeCase(item: unknown): DatasetCase {
       : traceValue !== undefined
       ? (typeof traceValue === 'string' ? traceValue.trim() : JSON.stringify(traceValue))
       : '';
+  const turns = obj.turns === undefined ? undefined : normalizeConversationTurns({ input, expectedOutput, turns: obj.turns });
+  const projectedInput = turns ? turns[0].input : input;
+  const projectedOutput = turns ? turns[turns.length - 1].expectedOutput : expectedOutput;
   return {
     id: obj.id && String(obj.id).trim() ? String(obj.id).trim() : randomUUID(),
-    input,
-    expectedOutput,
+    input: projectedInput,
+    expectedOutput: projectedOutput,
     evaluationFocus: String(obj.evaluationFocus || '').trim(),
     tags: normalizeTags(obj.tags),
     trajectory,
+    ...(turns ? { turns } : {}),
     values: {
       ...values,
-      ...(hasInput || hasInputValue ? { input } : {}),
-      ...(expectedOutput || Object.hasOwn(values, 'reference_output') ? { reference_output: expectedOutput } : {}),
+      ...(turns || hasInput || hasInputValue ? { input: projectedInput } : {}),
+      ...(turns || expectedOutput || Object.hasOwn(values, 'reference_output') ? { reference_output: projectedOutput } : {}),
       ...(trajectory && !Object.hasOwn(values, 'trace') ? { trajectory } : {}),
     },
     source,
@@ -489,6 +499,7 @@ function recordFromDbRow(row: {
   } catch {
     casesRaw = [];
   }
+  const datasetTags = normalizeTags(tags);
   return {
     id: row.id,
     generationSource: row.generationSource,
@@ -498,7 +509,7 @@ function recordFromDbRow(row: {
     description: row.description,
     targetAgent: row.targetAgent,
     targetSkill: row.targetSkill ?? '',
-    tags: normalizeTags(tags),
+    tags: row.datasetKind === 'benchmark' ? withoutBenchmarkImportTag(datasetTags) : datasetTags,
     fields: normalizeFields(fieldsRaw, normalizeDatasetKind(row.datasetKind)),
     cases: row.generationSource === 'trace' ? normalizeTraceCases(casesRaw) : normalizeCases(casesRaw),
     datasetKind: normalizeDatasetKind(row.datasetKind),
@@ -527,6 +538,7 @@ function summaryFromDbRow(row: {
   let fields: unknown = [];
   try { tags = JSON.parse(row.tagsJson || '[]'); } catch { tags = []; }
   try { fields = JSON.parse(row.fieldsJson || '[]'); } catch { fields = []; }
+  const datasetTags = normalizeTags(tags);
   return {
     id: row.id,
     generationSource: row.generationSource,
@@ -536,7 +548,7 @@ function summaryFromDbRow(row: {
     description: row.description,
     targetAgent: row.targetAgent,
     targetSkill: row.targetSkill ?? '',
-    tags: normalizeTags(tags),
+    tags: row.datasetKind === 'benchmark' ? withoutBenchmarkImportTag(datasetTags) : datasetTags,
     fields: normalizeFields(fields, normalizeDatasetKind(row.datasetKind)),
     datasetKind: normalizeDatasetKind(row.datasetKind),
     caseCount: row.caseCount,
@@ -590,6 +602,30 @@ export async function readAgentDatasetReferences(
 
 export async function findAgentDataset(user: string, id: string): Promise<AgentDatasetRecord | null> {
   return findCoreDataset(id);
+}
+
+export function datasetVersionContent(value: object): Record<string, unknown> {
+  const row = value as Record<string, unknown>;
+  const parsed = (key: string, fallback: unknown) => {
+    try { return JSON.parse(String(row[key] || JSON.stringify(fallback))); }
+    catch { throw new EvaluationAssetError('数据集内容损坏', 409); }
+  };
+  const datasetKind = normalizeDatasetKind(row.datasetKind);
+  const cases = row.generationSource === 'trace' ? normalizeTraceCases(parsed('casesJson', [])) : normalizeCases(parsed('casesJson', []));
+  return {
+    id: row.id, user: row.user, name: row.name, description: row.description || '', targetAgent: row.targetAgent || '', targetSkill: row.targetSkill || '',
+    datasetKind, fields: normalizeFields(parsed('fieldsJson', []), datasetKind), cases, tags: normalizeTags(parsed('tagsJson', [])),
+    generationSource: row.generationSource, generationStatus: row.generationStatus,
+  };
+}
+
+export async function recordPublishedDatasetVersion(tx: AssetTransaction, value: object, source = 'legacy') {
+  if (process.env.DB_HOST) return null;
+  const row = value as Record<string, unknown>;
+  if (row.generationSource === 'trace' && row.generationStatus !== 'published') return null;
+  const identity = { user: String(row.user), kind: 'dataset' as const, businessId: String(row.id) };
+  await tx.evaluationAssetHead.updateMany({ where: { ...identity, archived: true }, data: { archived: false } });
+  return ensureAssetVersion(tx, { ...identity, content: datasetVersionContent(row), source });
 }
 
 export async function createAgentDatasetRecord(record: AgentDatasetRecord): Promise<void> {

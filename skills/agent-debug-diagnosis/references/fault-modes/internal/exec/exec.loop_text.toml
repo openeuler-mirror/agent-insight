@@ -1,0 +1,43 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "字符或语义重复死循环"
+silent_fault = "always"
+signals = []
+definition = '''
+单 Thought 内字符重复（ABAB…）或同义内容反复输出。成因：解码空间坍缩、终止条件缺失、
+上下文无新反馈。
+'''
+observes = [
+    "单步文本自相似、同义句反复",
+    "单步内文本重复 / 长篇横跳无推进",
+]
+
+[diagnosis]
+method = '''
+看单步 Thought 文本：是否出现字符级重复（ABAB…）或同义句反复。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 该节点自身（单步表现型）；上游成因另立条目。
+'''
+example = '''
+某一步 Thought 连续 40 行重复同一句"接下来检查配置"——该节点即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 出现重复文本的那个节点自身；origin 与显现点同一步。
+'''
+example = '''
+同一步 token 消耗暴涨而没有任何工具调用。
+'''
+
+[[bounds]]
+fm = "exec.loop_tool"
+distinguish = "跨步工具重复"
+
+[[bounds]]
+fm = "exec.no_progress"
+distinguish = "长篇横跳字面不重复"

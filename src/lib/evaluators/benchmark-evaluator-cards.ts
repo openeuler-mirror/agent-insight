@@ -14,53 +14,64 @@
  * limitations under the License.
  */
 
-import type { BenchmarkManifest, BenchmarkPresentation } from '../../../packages/benchmark-protocol/src/contracts';
+import type { BenchmarkPresentation } from '../../../packages/benchmark-protocol/src/contracts';
+import type { PublicBenchmarkDatasetMeta } from '@/lib/benchmark/public-dataset';
 import type { EvaluatorCard } from './custom-evaluator-model';
 
 export interface BenchmarkEvaluatorCardSource {
   evaluatorKey: string;
   benchmarkName: string;
   presentation?: BenchmarkPresentation;
+  datasetId?: string;
+}
+
+export function benchmarkEvaluatorDatasetLabel(name?: string | null): string {
+  return name?.trim()
+    .replace(/(?:^|\s*[·|–—-]\s*)Harbor(?:\s+Evaluator)?$|\s*[(（]\s*Harbor\s*[)）]$/i, '')
+    .trim() || 'Benchmark';
+}
+
+export function benchmarkEvaluatorDisplayName(datasetName?: string | null): string {
+  return `${benchmarkEvaluatorDatasetLabel(datasetName)} Evaluator`;
 }
 
 export function benchmarkEvaluatorCard(source: BenchmarkEvaluatorCardSource): EvaluatorCard {
-  const evaluator = source.presentation?.evaluator;
+  const evaluator = source.evaluatorKey === 'harbor' ? undefined : source.presentation?.evaluator;
+  const datasetLabel = benchmarkEvaluatorDatasetLabel(source.benchmarkName);
   const primaryMetric = source.presentation?.result?.primaryMetric;
 
   return {
-    id: `benchmark:${source.evaluatorKey}`,
-    name: evaluator?.displayName || `${source.benchmarkName} Evaluator`,
-    description: evaluator?.description || '使用 Benchmark 接入包声明的评测逻辑判定结果。',
+    id: source.datasetId
+      ? `benchmark:${source.evaluatorKey}:${source.datasetId}`
+      : `benchmark:${source.evaluatorKey}`,
+    name: evaluator?.displayName || benchmarkEvaluatorDisplayName(source.benchmarkName),
+    description: evaluator?.description || '按该题集的评分规则判定作答结果。',
     evaluatorType: 'Code',
     source: 'preset',
     category: 'res',
     targetTypes: ['Benchmark'],
     objectives: [primaryMetric?.label || 'Benchmark 评测'],
-    scenarios: [source.benchmarkName],
-    runMode: evaluator?.runMode || 'Benchmark Evaluator',
+    scenarios: [datasetLabel],
+    runMode: evaluator?.runMode || '按题评分',
     scoreRange: primaryMetric?.type === 'boolean' ? 'Pass / Fail' : 'Benchmark 指标',
     popularity: 100,
     mappedMetrics: [primaryMetric?.label || '结果'],
     status: 'ready',
     outputDescription: evaluator?.outputDescription,
-    runtimeNote: `仅适用于 ${source.benchmarkName} 数据集；选择数据集后自动绑定，隐藏评测数据不会发送给 Agent。`,
+    runtimeNote: `选择 ${datasetLabel} 数据集后自动绑定。隐藏评测材料由评分端使用。`,
   };
 }
 
-export function benchmarkEvaluatorCardsFromManifests(
-  manifests: readonly BenchmarkManifest[],
+export function benchmarkDatasetEvaluatorCards(
+  datasets: Array<{ id: string } & Partial<PublicBenchmarkDatasetMeta>>,
 ): EvaluatorCard[] {
-  const cards = new Map<string, EvaluatorCard>();
-  for (const manifest of manifests) {
-    const card = benchmarkEvaluatorCard({
-      evaluatorKey: manifest.evaluation.evaluatorKey,
-      benchmarkName: manifest.displayName,
-      presentation: manifest.presentation,
-    });
-    if (cards.has(card.id)) {
-      throw new Error(`Benchmark evaluatorKey 重复：${manifest.evaluation.evaluatorKey}`);
-    }
-    cards.set(card.id, card);
-  }
-  return [...cards.values()];
+  return datasets.flatMap(({ id, benchmark }) => {
+    if (benchmark?.adapterKey !== 'harbor' || benchmark.status !== 'ready') return [];
+    return [benchmarkEvaluatorCard({
+      datasetId: id,
+      evaluatorKey: benchmark.evaluatorKey,
+      benchmarkName: benchmark.displayName,
+      presentation: benchmark.presentation,
+    })];
+  });
 }

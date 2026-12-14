@@ -33,10 +33,15 @@ test('左侧导航遵循新的一级模块与现有页面映射', async () => {
     const quickstartItem = navigation.find(item => item.key === 'quickstart');
     assert.equal(quickstartItem?.href, '/quickstart');
     assert.equal(isSidebarItemActive(quickstartItem!, '/quickstart'), true);
+    const diagnosis = navigation.find(item => item.key === 'diagnosis')!;
+    assert.equal(diagnosis.href, '/agent-debug');
+    assert.equal(isSidebarItemActive(diagnosis, '/agent-debug'), true);
+    assert.equal(isSidebarItemActive(diagnosis, '/unrelated'), false);
+    assert.equal(isSidebarItemActive(diagnosis, '/fault/legacy'), false);
 
     assert.deepEqual(
         navigation.find(item => item.key === 'observe')?.children?.map(item => item.key),
-        ['agents', 'trace', 'task-insight', 'version-analysis', 'infra'],
+        ['agents', 'trace', 'task-insight', 'version-analysis'],
     );
     assert.deepEqual(
         navigation.find(item => item.key === 'evaluation')?.children?.map(item => item.key),
@@ -48,7 +53,7 @@ test('左侧导航遵循新的一级模块与现有页面映射', async () => {
     );
     assert.deepEqual(
         navigation.find(item => item.key === 'config')?.children?.map(item => item.key),
-        ['skill-management', 'model-registry', 'agent-runtimes', 'web-search', 'access-install', 'access-client'],
+        ['skill-management', 'model-registry', 'web-search', 'access-install', 'access-client'],
     );
 
     const skillItem = navigation
@@ -81,10 +86,10 @@ test('左侧导航遵循新的一级模块与现有页面映射', async () => {
     assert.equal(isSidebarItemActive(versionAnalysisItem, '/version-analysis'), true);
     assert.equal(isSidebarItemActive(versionAnalysisItem, '/version-management'), true);
 
-    const navigationForAdmin = getSidebarNavigation(true);
+    const navigationForAdmin = getSidebarNavigation(true, true);
     assert.deepEqual(
         navigationForAdmin.find(item => item.key === 'config')?.children?.map(item => item.key),
-        ['skill-management', 'model-registry', 'agent-runtimes', 'web-search', 'access-install', 'access-client', 'usage'],
+        ['skill-management', 'model-registry', 'web-search', 'access-install', 'access-client', 'accounts', 'usage'],
     );
 });
 
@@ -124,7 +129,7 @@ test('快速开始页面呈现五阶段推荐路径并链接到现有模块', ()
     assert.match(source, /['"]\/accessconfig\/install['"]/);
     assert.match(source, /['"]\/agents['"]/);
     assert.match(source, /['"]\/experiments['"]/);
-    assert.match(source, /['"]\/fault['"]/);
+    assert.match(source, /['"]\/agent-debug['"]/);
     assert.match(source, /['"]\/skills['"]/);
 });
 

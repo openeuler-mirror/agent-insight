@@ -28,6 +28,7 @@ const commands = {
   'install-fault-injection': () => require('../scripts/install-fault-injection.js'),
   'fi-worker': () => require('../scripts/fi-worker.js'),
   'ras-client': () => require('../scripts/reliability-client.cjs'),
+  demo: () => require('../scripts/demo-cli.cjs'),
 }
 
 const INSTALLABLE_FRAMEWORKS = new Set([
@@ -84,6 +85,8 @@ Commands:
   install-ras [--check]    Install/update Agent RAS, or only check its state
   install-fault-injection [--check] [--start]  Install FI package + Worker config; --start runs fi-worker
   fi-worker                Run local FI Worker (claim + collect + upload)
+  demo coding --session <id> --step <step> [--skill-version <n>]
+                           Run one step of the local Coding demo
 
 Options:
   --port, -p <port>       Specify port number
@@ -111,6 +114,7 @@ function showCommandHelp(command) {
     'install-fault-injection':
       'Install Agent Fault Injection + Worker config (~/.agent-insight/fault-injection)\n\nOptions:\n  --check  Only verify install state\n  --start  Start fi-worker after install\n\nEnv: AGENT_INSIGHT_HOST, AGENT_INSIGHT_API_KEY',
     'fi-worker': 'Run local FI Worker (poll claim, run CLI, upload collect-result)',
+    demo: 'Run one step of the local Coding demo\n\nUsage:\n  agent-insight demo coding --session <sessionId> --step <baseline|round1|round2|verify>\n\nOptions:\n  --skill-version <n>  patchCopilot version for round1/round2 (default: 1)\n  --server <url>       Override platform base URL',
   }
   console.log(`\nagent-insight ${command}\n\n${helps[command] || ''}`)
 }

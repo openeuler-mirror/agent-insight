@@ -142,10 +142,10 @@ export interface SkillRef {
     version: number | null;
 }
 
-/** 已诊断 trace 的根因摘要（join AgentDebugReport.reportJson 的精简投影）。 */
+/** 已诊断 trace 的根因摘要（故障诊断报告的精简投影）。 */
 export interface DiagnosisLite {
     /** 根因认知模块：memory | reflection | planning | action | system | others。 */
-    module: string;
+    module?: string;
     /** triage 分类（infra/tool_systemic 等，归因投票时优先于模块映射）。 */
     category?: string;
     errorType?: string;
@@ -172,7 +172,7 @@ export interface ProblemItem {
     suggestedFix?: string;
     /** 来自 SkillIssue 表的问题带 skill 归属 → 问题卡可一键「去优化」。 */
     skillRef?: SkillRef;
-    /** 簇内已诊断 trace 的多数根因模块（来自 AgentDebugReport 投票）。 */
+    /** 簇内已诊断 trace 的多数根因模块（来自诊断报告投票）。 */
     rootCauseModule?: string;
     /** 簇内已诊断 trace 数（>0 时问题卡显示「已诊断」徽章）。 */
     diagnosedTraces?: number;

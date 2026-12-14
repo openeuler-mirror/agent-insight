@@ -28,7 +28,8 @@ def supported_legacy_models():
     from .legacy_import_semantic import SEMANTIC_MODELS
     from .legacy_generation import GENERATION_MODELS
     from .legacy_import_experiments import SUPPORTED_MODELS
-    return frozenset(CONTROL_MODELS) | TRACE_MODELS | ASSET_MODELS | TELEMETRY_MODELS | DIAGNOSIS_MODELS | SEMANTIC_MODELS | GENERATION_MODELS | SUPPORTED_MODELS
+    from .legacy_import_versions import VERSION_MODELS
+    return VERSION_MODELS | frozenset(CONTROL_MODELS) | TRACE_MODELS | ASSET_MODELS | TELEMETRY_MODELS | DIAGNOSIS_MODELS | SEMANTIC_MODELS | GENERATION_MODELS | SUPPORTED_MODELS
 
 
 def _json(value):
@@ -210,6 +211,8 @@ class LegacyImport:
         semantic = SEMANTIC_DEFINITIONS.get(row['model'][0].lower()+row['model'][1:])
         defaults = {spec.get('column', field) for field, spec in semantic['fields'].items()
             if spec['nullable'] or spec['hasDefault'] and spec['default'] not in ('$id', '$now')} if semantic else set()
+        from .legacy_plan import historical_user_defaults
+        defaults.update(historical_user_defaults(row['table'], row['columns']))
         if set(row['columns']) - expected or expected - set(row['columns']) - defaults: result.append('source_columns_differ')
         if any(not _valid_value(column, row['physical'].get(column['column'])) for column in descriptor['columns'] if column['column'] in row['physical'] or column['column'] not in defaults):
             result.append('source_scalar_type_differs')
@@ -220,6 +223,8 @@ class LegacyImport:
         from .legacy_import_diagnosis import DIAGNOSIS_MODELS, DiagnosisHistory
         from .legacy_generation import GENERATION_MODELS, GenerationHistory
         from .legacy_import_experiments import handles, ExperimentHistory
+        from .legacy_import_versions import VERSION_MODELS, VersionHistory
+        if row['model'] in VERSION_MODELS: result.extend(VersionHistory(self).issues(row))
         if row['model'] not in supported_legacy_models():
             result.append('semantic_transformer_missing')
         if handles(row):
@@ -273,6 +278,28 @@ class LegacyImport:
         grant = self.iam._workspace(scope, binding['workspace_id'], capability)
         return scope, grant, binding['workspace_id']
 
+    def _authorize_checkpoint_read(self, con, owner, migration_id):
+        binding = self.bindings[owner]
+        principal, workspace = binding['principal_id'], binding['workspace_id']
+        disabled = con.execute("SELECT p.status,p.auth_version,w.disabled_at_ms FROM iam_principals p LEFT JOIN iam_web_accounts w ON w.principal_id=p.principal_id WHERE p.principal_id=?", (principal,)).fetchone()
+        if not disabled or disabled['status'] != 'disabled' or disabled['disabled_at_ms'] is None:
+            self._actor(con, owner, 'read')
+            return
+        users = self.lookup_rows('User',['username'],[owner])
+        if len(users)!=1 or not users[0]['data'].get('disabledAt') or _ms(users[0]['data']['disabledAt'])!=disabled['disabled_at_ms']:
+            raise Forbidden('Disabled account was not imported from this snapshot')
+        approved = con.execute("""SELECT target_watermark FROM migration_checkpoints
+            WHERE workspace_id=? AND migration_id=? AND source_fingerprint=? AND source_table=? AND state='verified'""",
+            (workspace,migration_id,self.manifest['source_content_sha256'],self._checkpoint_id(users[0]))).fetchone()
+        if not approved or json.loads(approved[0]).get('import_manifest_hash')!=self.import_manifest_hash:
+            raise Forbidden('Disabled account has no verified import checkpoint')
+        token=self.actors.get(owner)
+        if not isinstance(token,str) or not token.startswith('api_'):raise Forbidden('Original import credential required')
+        row=self.iam._credential_row(con,'iam_api_credentials','token_hash',hashlib.sha256(token.encode()).hexdigest(),True)
+        if not row or row['principal_id']!=principal or row['auth_version']+1!=disabled['auth_version'] or row['revoked_at_ms'] is not None or not row['issued_at_ms']<=self.control.clock()<row['expires_at_ms']:
+            raise Forbidden('Original import credential unavailable')
+        self.iam._workspace(self.iam._scope_authenticated(con,row,True),workspace,'read')
+
     def _checkpoint_id(self, row): return row['table'] + ':' + row['entity_key']
 
     def _checkpoint(self, con, migration, row, proof, *, state='verified'):
@@ -289,6 +316,12 @@ class LegacyImport:
             token = self.actors[owner]
             if not token.startswith('api_'): raise LegacyValidationError('User migration requires an actual target API credential; old keys remain quarantined')
             data['apiKey'] = token
+            if any(field in data for field in ('passwordHash', 'passwordUpdatedAt', 'mustChangePassword', 'disabledAt')):
+                from .legacy_plan import ACCOUNT_PASSWORD_COLUMNS
+                from .web_accounts import import_password
+                import_password(con, scope.principal_id, data, _ms)
+                for field in ACCOUNT_PASSWORD_COLUMNS:
+                    data.pop(field, None)
         created = _ms(data.get('createdAt') or data.get('timestamp') or data.get('startedAt') or data.get('parsedAt') or 0)
         updated = _ms(data.get('updatedAt') or created)
         if updated < created: raise LegacyValidationError('Historical update precedes creation')
@@ -338,6 +371,8 @@ class LegacyImport:
             for relation in (row['descriptor'] or {}).get('relations', []) + (row['descriptor'] or {}).get('logical_relations', []):
                 parents.extend(target(relation['target_model'], relation['to'], [row['physical'].get(field) for field in relation['from']]))
             data = row['data']
+            if row['model'] == 'EvaluationAssetDraft':
+                parents.extend(target('EvaluationAssetVersion', ['assetId', 'version'], [data['assetId'], data['baseVersion']]))
             if row['model'] == 'Session': parents.extend(target('Execution', ['taskId'], [data['taskId']]))
             if row['model'] == 'TraceThreadEvent':
                 for field in ('executionId', 'relatedExecutionId'): parents.extend(target('Execution', ['id'], [data.get(field)]))
@@ -400,31 +435,41 @@ class LegacyImport:
         if verify_export(self.directory)['source_content_sha256'] != self.manifest['source_content_sha256']:
             raise Conflict('Frozen source export changed')
         result = {'format': VERSION, 'imported': 0, 'replayed': 0, 'pending': 0, 'blocked': 0, 'production_cutover_ready': False}
-        for row in self._ordered():
+        from .legacy_import_versions import VERSION_MODELS, VersionHistory
+        ordered = self._ordered()
+        # A disabled principal can verify its sealed import, but cannot authorize later business writes.
+        ordered.sort(key=lambda row: bool(row['model']=='User' and row['data'].get('disabledAt')))
+        pending_owners=set()
+        for row in ordered:
             owner = self._owner(row)
             workspace = self.bindings[owner]['workspace_id']
             domains = ('asset', 'asset-draft', 'benchmark', 'collector', 'dataset', 'diagnosis', 'evaluation',
                        'dataset-projection', 'evaluation-projection', 'evaluator', 'generation', 'infra', 'ingest', 'platform', 'ras', 'semantic', 'tag', 'trace', 'usage')
             with self.control.transaction(('import', migration_id), *((domain, workspace) for domain in domains)) as con:
-                scope, grant, workspace = self._actor(con, owner)
                 old = con.execute('SELECT source_fingerprint,target_watermark FROM migration_checkpoints WHERE migration_id=?', (migration_id,)).fetchall()
                 if any(item[0] != self.manifest['source_content_sha256'] or json.loads(item[1]).get('import_manifest_hash') != self.import_manifest_hash for item in old):
                     raise Conflict('Migration ID is pinned to another source snapshot or identity mapping')
                 receipt = con.execute('SELECT content_hash FROM inbox_receipts WHERE workspace_id=? AND source_id=? AND event_id=?', (workspace, INBOX, row['entity_key'])).fetchone()
                 checkpoint = con.execute('SELECT * FROM migration_checkpoints WHERE workspace_id=? AND migration_id=? AND source_table=?', (workspace, migration_id, self._checkpoint_id(row))).fetchone()
                 if receipt:
+                    self._authorize_checkpoint_read(con,owner,migration_id)
                     if receipt[0] != row['content_hash']: raise Conflict('Stable source entity has different content; explicit reconciliation required')
                     if not checkpoint: raise Conflict('Source entity belongs to another migration; verify and explicitly reuse its checkpoint')
                     if not self._verify_one(con, row, json.loads(checkpoint['target_watermark'])): raise Conflict('Previously verified import is no longer indexed')
                     result['replayed'] += 1
                     continue
+                if row['model']=='User' and row['data'].get('disabledAt') and owner in pending_owners:
+                    result['pending']+=1
+                    continue
+                scope, grant, workspace = self._actor(con, owner)
                 if checkpoint:
                     proof = json.loads(checkpoint['target_watermark'])
-                    if not self._verify_one(con, row, proof): result['pending'] += 1; continue
+                    if not self._verify_one(con, row, proof): pending_owners.add(owner); result['pending'] += 1; continue
                     con.execute("UPDATE migration_checkpoints SET state='verified',etag=etag+1,updated_at_ms=? WHERE workspace_id=? AND migration_id=? AND source_table=?",
                         (self.control.clock(), workspace, migration_id, self._checkpoint_id(row)))
                 else:
-                    if experimental_history_handles(row): proof = ExperimentHistory(self).write(con, row, scope, workspace, owner)
+                    if row['model'] in VERSION_MODELS: proof = VersionHistory(self).write(con, row, workspace, scope.principal_id)
+                    elif experimental_history_handles(row): proof = ExperimentHistory(self).write(con, row, scope, workspace, owner)
                     elif row['model'] in CONTROL_MODELS: proof = self._control(con, row, scope, grant, workspace, owner)
                     elif row['model'] in {'CustomEvaluatorList', 'AgentEvalDataset'}:
                         from .legacy_import_assets import AssetHistory
@@ -450,7 +495,7 @@ class LegacyImport:
                     proof['import_manifest_hash'] = self.import_manifest_hash
                     ready = self._verify_one(con, row, proof)
                     self._checkpoint(con, migration_id, row, proof, state='verified' if ready else 'running')
-                    if not ready: result['pending'] += 1; continue
+                    if not ready: pending_owners.add(owner); result['pending'] += 1; continue
                 con.execute('INSERT INTO inbox_receipts VALUES(?,?,?,?,?)', (workspace, INBOX, row['entity_key'], row['content_hash'], self.control.clock()))
                 result['imported'] += 1
         return result
@@ -468,10 +513,20 @@ class LegacyImport:
             if target is None or target['payload_hash'] != proof['payload_hash'] or target['revision'] != proof['revision'] or target['state'] != 'active' or target['owner_principal_id'] != self.bindings[self._owner(row)]['principal_id']:
                 raise Conflict('Imported target changed or is missing; do not overwrite current data')
             PlatformControls(self.control)._data(dict(target))
+            if row['model']=='User' and 'passwordHash' in row['data']:
+                state=con.execute('SELECT * FROM iam_web_accounts WHERE principal_id=?',(target['owner_principal_id'],)).fetchone()
+                data=row['data']
+                if (not state or state['password_verifier']!=data.get('passwordHash') or bool(state['must_change_password'])!=bool(data.get('mustChangePassword'))
+                    or state['disabled_at_ms']!=(_ms(data['disabledAt']) if data.get('disabledAt') else None)
+                    or state['password_changed_ms']!=(_ms(data['passwordUpdatedAt']) if data.get('passwordUpdatedAt') else 0)):
+                    raise Conflict('Imported account credential or status changed')
             return True
         if proof['domain'] in {'trace', 'thread', 'trace_tag'}:
             from .legacy_import_traces import TraceHistory
             return TraceHistory(self).verify(con, row, workspace, proof)
+        if proof['domain'] == 'evaluation_versions':
+            from .legacy_import_versions import VersionHistory
+            return VersionHistory(self).verify(con, row, workspace, self.bindings[self._owner(row)]['principal_id'])
         if proof['domain'] == 'asset_history':
             from .legacy_import_assets import AssetHistory
             return AssetHistory(self).verify(con, row, workspace, proof)
@@ -497,7 +552,9 @@ class LegacyImport:
         with self.control.read_transaction() as con:
             for row in self.rows:
                 if not row['selected']: continue
-                _, _, workspace = self._actor(con, self._owner(row), 'read')
+                owner=self._owner(row)
+                self._authorize_checkpoint_read(con,owner,migration_id)
+                workspace=self.bindings[owner]['workspace_id']
                 checkpoint = con.execute('SELECT * FROM migration_checkpoints WHERE workspace_id=? AND migration_id=? AND source_table=?', (workspace, migration_id, self._checkpoint_id(row))).fetchone()
                 if checkpoint is None or checkpoint['source_fingerprint'] != self.manifest['source_content_sha256']: raise Conflict('Matching import checkpoint is missing')
                 if not self._verify_one(con, row, json.loads(checkpoint['target_watermark'])): raise Conflict('Imported facts are not yet indexed')

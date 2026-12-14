@@ -107,7 +107,9 @@ export function createAnalyticsSource(username:string,items:AnalyticsItem[],even
     collaborations(from:Date) {return items.flatMap(item=>[item.projection.collaboration,...(item.projection.collaboration.children||[]).filter(child=>!originals.has(child.executionId))]).filter(row=>row.candidate&&row.startTime&&Date.parse(row.startTime)>=from.getTime()).sort((a,b)=>Date.parse(b.startTime!)-Date.parse(a.startTime!));},
   };
 }
-export type AnalyticsSource=ReturnType<typeof createAnalyticsSource> & {actor:Actor;validate:()=>Promise<void>;enrich:(traceIds:string[])=>Promise<Record<string,unknown>>};
+type PendingTrace = {trace_id:string;boundary:string;current?:boolean;previous?:boolean};
+export interface TrendsCoverage {currentComplete:boolean;previousComplete:boolean;pending:number;unavailable:number}
+export type AnalyticsSource=ReturnType<typeof createAnalyticsSource> & {coverage?:TrendsCoverage;actor:Actor;validate:()=>Promise<void>;enrich:(traceIds:string[])=>Promise<Record<string,unknown>>};
 export interface CoreAgentMetadata {
   trace_id:string;boundary:string;executionId:string;taskId:string;user:string;agentId:string|null;
   agentName:string;framework:string;timestamp:string;interactions?:{role?:string;agent?:string;subagent_name?:string}[];
@@ -132,7 +134,7 @@ export async function readCoreAgentMetadata(source:AnalyticsSource,options:Compa
 }
 const stateKey=Symbol.for('agent-insight.storage-core.analytics-worker');
 type Job={actor:Actor;trace:string;boundary:string;options:CompatibilityOptions;sourceRun?:{experiment_id:string;run_id:string}};
-const globals=globalThis as unknown as Record<symbol,{jobs:Map<string,Job>;inflight:Set<string>;failures:Map<string,{status:number;retryAt:number}>;active:boolean;timer?:ReturnType<typeof setInterval>}>;
+const globals=globalThis as unknown as Record<symbol,{jobs:Map<string,Job>;inflight:Set<string>;failures:Map<string,{status:number;retryAt:number;attempts?:number}>;active:boolean;timer?:ReturnType<typeof setInterval>}>;
 const state=globals[stateKey] ||= {jobs:new Map(),inflight:new Set(),failures:new Map(),active:false};
 state.inflight ||= new Set();state.failures ||= new Map();
 function jobKey(actor:Actor,trace:string,boundary?:string){return [actor.principal,actor.workspace,'trace',trace,...(boundary===undefined?[]:[boundary])].join('\0');}
@@ -164,17 +166,21 @@ async function drain() {
       }catch(error) {
         const status=error&&typeof error==='object'&&'status'in error?Number(error.status):503;
         if(state.failures.size>=1000)state.failures.delete(state.failures.keys().next().value!);
-        state.failures.set(failureKey,{status,retryAt:status===413||phase==='compute'?Infinity:Date.now()+5000});
+        const attempts=(state.failures.get(failureKey)?.attempts??0)+1;
+        const retryAt=status===413||phase==='compute'?Infinity:Date.now()+Math.min(300_000,5000*2**Math.min(attempts-1,6));
+        state.failures.set(failureKey,{status,retryAt,attempts});
         console.warn('[storage analytics] projection pending', {status});
       }finally{state.inflight.delete(key);}
     }
   }finally{state.active=false;}
 }
-function selectionFor(request:Request):Record<string,unknown> {
+function selectionFor(request:Request,now:Date):Record<string,unknown> {
   const url=new URL(request.url);const selection:Record<string,unknown>={};
   if(url.pathname.startsWith('/api/fleet/')) {
     const plan=planOf(normalizeWindow(url.searchParams.get('window')));
-    selection.from_ms=bucketStarts(new Date(),plan)[0]-(url.pathname.endsWith('/trends')?plan.count*plan.step:0);
+    const start=bucketStarts(now,plan)[0];
+    selection.from_ms=start;
+    if(url.pathname.endsWith('/trends')){selection.split_ms=start;selection.from_ms=start-plan.count*plan.step;}
   }
   if(url.pathname==='/api/observe/task-insight') {
     const range=url.searchParams.get('range');if(range!=='all')selection.from_ms=Date.now()-(['7','30','90'].includes(range||'')?Number(range):7)*86400000;
@@ -193,7 +199,10 @@ function selectionFor(request:Request):Record<string,unknown> {
 async function readActor(actor:Actor,options:CompatibilityOptions,background=false,selection:Record<string,unknown>={},includeRas=true):Promise<AnalyticsSource> {
   if(!actor.username)fail('Verified analytics identity required',403);
   let cursor:string|undefined;let scope:string|undefined;
-  const items:AnalyticsItem[]=[];const pending:{trace_id:string;boundary:string}[]=[];const checked:{trace_id:string;boundary:string}[]=[];const enrichmentTokens:string[]=[];const rasTokens:string[]=[];const outcomeTokens:string[]=[];const outcomes:Record<string,CoreOutcomeLookup>={};const events=new Map<string,ReliabilityEventRow>();
+  const items:AnalyticsItem[]=[];const pending:PendingTrace[]=[];const checked:{trace_id:string;boundary:string}[]=[];const enrichmentTokens:string[]=[];const rasTokens:string[]=[];const outcomeTokens:string[]=[];const outcomes:Record<string,CoreOutcomeLookup>={};const events=new Map<string,ReliabilityEventRow>();
+  const trends=selection.split_ms!==undefined;
+  const trendPages:{items:{trace_id:string;boundary:string}[];outcome:string}[]=[];
+  let missingFacts=0;
   let pageLimit=200;
   for(;;) {
     let page:Record<string,unknown>;
@@ -213,7 +222,12 @@ async function readActor(actor:Actor,options:CompatibilityOptions,background=fal
     }
     if(typeof page.outcome_read_token==='string')outcomeTokens.push(page.outcome_read_token);
     items.push(...page.items as AnalyticsItem[]);pending.push(...page.pending as typeof pending);
-    checked.push(...(Array.isArray(page.checked_sources)?page.checked_sources as typeof checked:(page.items as AnalyticsItem[]).map(({trace_id,boundary})=>({trace_id,boundary}))));
+    const pageSources=Array.isArray(page.checked_sources)?page.checked_sources as typeof checked:(page.items as AnalyticsItem[]).map(({trace_id,boundary})=>({trace_id,boundary}));
+    checked.push(...pageSources);
+    if(trends && typeof page.outcome_read_token==='string'){
+      trendPages.push({items:pageSources,outcome:page.outcome_read_token});
+      missingFacts+=Number(page.unavailable_count??0);
+    }
     if(items.length+pending.length>100000||checked.length>100000)fail('Analytics scan budget exceeded',413);
     if(Array.isArray(page.ras_events)) for(const row of page.ras_events as ReliabilityEventRow[])events.set(row.id,{...row,ts:new Date(row.ts)});
     if(typeof page.ras_read_token==='string')rasTokens.push(page.ras_read_token);
@@ -222,15 +236,26 @@ async function readActor(actor:Actor,options:CompatibilityOptions,background=fal
     cursor=next as string|undefined;
     if(!cursor)break;
   }
+  const unavailable=(row:PendingTrace)=>{
+    const failure=state.failures.get(jobKey(actor,row.trace_id,row.boundary));
+    return failure?.retryAt===Infinity || (failure?.attempts??0)>=3;
+  };
   if(pending.length) {
     schedule(actor,pending,options);
-    if(!background)for(const row of pending) {
+    if(!background&&!trends)for(const row of pending) {
       const failure=state.failures.get(jobKey(actor,row.trace_id,row.boundary));
       if(failure?.retryAt===Infinity)throw Object.assign(new Error('Analytics source coverage unavailable'),{status:failure.status===413?413:503,code:failure.status===413?'ANALYTICS_SOURCE_TOO_LARGE':'ANALYTICS_SOURCE_UNAVAILABLE'});
     }
-    if(!background)indexing('Analytics projections are indexing; retry shortly');
+    if(!background&&!trends)indexing('Analytics projections are indexing; retry shortly');
   }
   const validate=async()=>{
+    if(trends && trendPages.length){
+      for(let i=0;i<trendPages.length;i+=8){
+        const check=await rpc(actor,'validate_trend_pages',{pages:trendPages.slice(i,i+8)},options);
+        if(check.scope_fingerprint!==scope)fail('Authorization changed during trend validation',403);
+      }
+      return;
+    }
     for(let offset=0;offset<checked.length;offset+=200) {
       const check=await rpc(actor,'validate',{items:checked.slice(offset,offset+200)},options);
       if(check.scope_fingerprint!==scope)fail('Authorization changed during analytics read',403);
@@ -248,7 +273,7 @@ async function readActor(actor:Actor,options:CompatibilityOptions,background=fal
       if(check.scope_fingerprint!==scope)fail('Authorization changed during Outcome read',403);
     }
   };
-  await validate();
+  if(!trends)await validate();
   const enrich=async(traceIds:string[])=>{
     const value=await rpc(actor,'enrich',{trace_ids:traceIds},options);
     if(Array.isArray(value.pending_sources)&&value.pending_sources.length) {
@@ -265,12 +290,14 @@ async function readActor(actor:Actor,options:CompatibilityOptions,background=fal
     enrichmentTokens.push(value.read_token);
     return value;
   };
-  return {...createAnalyticsSource(actor.username,items,[...events.values()],outcomes),actor,validate,enrich};
+  return {...createAnalyticsSource(actor.username,items,[...events.values()],outcomes),actor,validate,enrich,
+    ...(trends?{coverage:{currentComplete:!missingFacts&&!pending.some(row=>row.current!==false),previousComplete:!missingFacts&&!pending.some(row=>row.previous!==false),
+      pending:pending.filter(row=>!unavailable(row)).length,unavailable:missingFacts+pending.filter(unavailable).length}}:{})};
 }
-export async function readCoreAnalytics(request:Request,options:CompatibilityOptions={}):Promise<AnalyticsSource> {
-  const actor=await compatibilityContext(request,options);bindCoreReadIdentity(actor);const selection=selectionFor(request);
+export async function readCoreAnalytics(request:Request,options:CompatibilityOptions={},now=new Date()):Promise<AnalyticsSource> {
+  const actor=await compatibilityContext(request,options);bindCoreReadIdentity(actor);const selection=selectionFor(request,now);
   for(let attempt=0;;attempt++) {
-    try{return await readActor(actor,options,false,selection,new URL(request.url).pathname!=='/api/ingest/ras-events');}
+    try{return await readActor(actor,options,false,selection,!['/api/ingest/ras-events','/api/fleet/trends'].includes(new URL(request.url).pathname));}
     catch(error){if(attempt>=2||!error||typeof error!=='object'||!('status'in error)||error.status!==409)throw error;}
   }
 }

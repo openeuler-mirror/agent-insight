@@ -1,12 +1,14 @@
 # Benchmark 执行器后端设计
 
+> 本文保留迁移前的设计。当前实现见[Harbor 架构与数据流](../../../docs/zh/explanation/evaluation/benchmarks/navigation.md)。
+
 > 范围：高保真步骤 04～07——接收任务、运行 Agent、上传 Artifact、本地清理、回传终态。  
 > 不包含前端、Agent Insight 的 Case 拆分/任务构造、`validateSubmission()`、评测服务和 Harness。  
 > 前序设计：[Benchmark Agent 执行前服务端设计](agent-pre-execution.md)。
 
 状态：步骤 04～07 后端已实现并通过客户端控制通道测试；步骤 01～07 已使用本地 SWE-bench Verified 真实 Case 串联验证；真实 OpenCode generate-only Smoke 已通过。
 
-实验创建前的环境检查使用独立的 `execution-environment/v1` 协议，由现有客户端处理 `PREPARE_EXECUTION_ENVIRONMENT`。接入实现放在 `benchmarks/<key>/executor/environment.cjs`，按数据集与所选 Agent 提供 `checkEnvironment`、`prepareEnvironment`，不在本节的每 Case 工作区准备中进行共享运行组件安装。正式合同见[接入开发规范第 5.5 节](../../../docs/zh/how-to/evaluation/benchmarks/develop-benchmark.md#55-执行环境准备协议)，任务编排见[实验执行环境准备设计](../experiment-environment-preparation/phase2-requirements-design.md)。
+实验创建前的环境检查使用独立的 `execution-environment/v1` 协议，由现有客户端处理 `PREPARE_EXECUTION_ENVIRONMENT`。接入实现放在 `benchmarks/<key>/executor/environment.cjs`，按数据集与所选 Agent 提供 `checkEnvironment`、`prepareEnvironment`，不在本节的每 Case 工作区准备中进行共享运行组件安装。任务编排见[实验执行环境准备设计](../experiment-environment-preparation/phase2-requirements-design.md)。
 
 ## 1. 结论
 
@@ -240,7 +242,7 @@ Benchmark 使用控制总线白名单 action `RUN_BENCHMARK_CASE`。WSS 可用�
 
 执行期间发现唯一主链路后，通过同一 `/progress` 回调的 `progress.traceId` 提前上报业务根会话键；阶段与 `occurredAt` 沿用现有字段。Runner 的本机 Runtime 接收 `input.onTraceId({ traceId })`，执行后端接收 `context.onTraceId({ traceId })`。后续心跳和阶段保留此 ID，完成回调 `runFacts.traceId` 与其保持一致；完成回调省略时保留已绑定值。根 ID 不改变阶段，较早阶段回调只允许补齐根引用。状态顺序单调，终态不退回执行中。
 
-绑定按 `runId + clientId` 隔离并通过 Case 事务锁防止跨重试复用。相同根重复上报幂等，不同根返回 `TRACE_ID_CONFLICT`，复用历史重试的根返回 `TRACE_ID_REUSED`，非法值返回 `TRACE_ID_INVALID`。旧 Run 迟到数据只能补旧 Run，不能重写当前 Case 链路或结果。详情按最新重试投影根引用，根 Execution 尚未入库时显示上传中；唯一记录入库后才提供精确链接。MCTS 锁定本次 ledger 的 coordinator，沙箱沿用 `xgovernor:<runId>` 并上传运行中快照。完整字段、扩展导出器的 `partial` 合同与快照规则见[Benchmark 接入开发协议](../../../docs/zh/how-to/evaluation/benchmarks/develop-benchmark.md#执行中的主链路回调)。
+绑定按 `runId + clientId` 隔离并通过 Case 事务锁防止跨重试复用。相同根重复上报幂等，不同根返回 `TRACE_ID_CONFLICT`，复用历史重试的根返回 `TRACE_ID_REUSED`，非法值返回 `TRACE_ID_INVALID`。旧 Run 迟到数据只能补旧 Run，不能重写当前 Case 链路或结果。详情按最新重试投影根引用，根 Execution 尚未入库时显示上传中；唯一记录入库后才提供精确链接。MCTS 锁定本次 ledger 的 coordinator，沙箱沿用 `xgovernor:<runId>` 并上传运行中快照。当前 Harbor 的上传与关联规则见[评测协议](../../../docs/zh/reference/evaluation/benchmark-protocol.md#harbor-benchmark-链路跟踪)。
 
 成功终态：
 
@@ -319,7 +321,7 @@ OpenCode Runtime 直接消费 `--format json` 的结构化事件：会话错误�
 
 ## 11. ZSoft 与 MCTS 实例实现
 
-本节供修改接入代码时使用；部署操作分别见 [ZSoft 指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-zsoft.md)与 [MCTS 指南](../../../docs/zh/how-to/observability/mcts-xgovernor.md)。这些实例约定不作为其他 Benchmark 的默认接入要求。
+本节记录旧 ZSoft 执行器；MCTS 运行说明见 [MCTS 指南](../../../docs/zh/how-to/observability/mcts-xgovernor.md)。
 
 ### ZSoft 公开工作区与提交
 

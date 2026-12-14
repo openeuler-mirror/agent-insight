@@ -16,10 +16,9 @@
 
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import { AlertTriangle, ArrowUpRight, Stethoscope } from 'lucide-react';
 import { useLocale } from '@/lib/client/locale-context';
-import { apiFetch } from '@/lib/client/api';
 import { Term } from '@/components/text/Term';
 import type { QualityReport, ProblemItem } from '@/lib/engine/quality-monitoring/types';
 import { severityColor, ATTR_COLOR, MODULE_LABEL, MODULE_COLORS } from './quality-ui';
@@ -36,25 +35,11 @@ export function ProblemSummaryPanel({ report, onDrillTrace }: {
     const sevLabel: Record<string, string> = { high: t('quality.problems.high'), medium: t('quality.problems.medium'), low: t('quality.problems.low') };
     const nErr = report.problemCounts.error;
     const nEval = report.problemCounts.eval;
-    const [diagMsg, setDiagMsg] = useState<string | null>(null);
-
-    // 「去诊断」：挑影响度最高且未诊断的错误簇，POST 现有 agent-debug 接口后台跑（slot 限流）
-    const triggerDiagnosis = async () => {
-        const target = problems.find((p) => p.source === '错误' && p.relatedTraces.length > 0 && !p.rootCauseModule)
-            ?? problems.find((p) => p.relatedTraces.length > 0);
-        if (!target) return;
-        setDiagMsg(t('quality.problems.diagSubmitting'));
-        try {
-            const res = await apiFetch(`/api/observe/executions/${encodeURIComponent(target.relatedTraces[0])}/agent-debug`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({}),
-            });
-            setDiagMsg(res.ok || res.status === 409 ? t('quality.problems.diagSubmitted') : t('quality.problems.diagFailed'));
-        } catch {
-            setDiagMsg(t('quality.problems.diagFailed'));
-        }
-    };
+    function triggerDiagnosis() {
+        const target = problems.find(p => p.source === '错误' && p.relatedTraces.length > 0 && !p.rootCauseModule)
+            ?? problems.find(p => p.relatedTraces.length > 0);
+        if (target) onDrillTrace(target.relatedTraces[0]);
+    }
 
     return (
         <section id="problems" style={panel}>
@@ -114,7 +99,7 @@ export function ProblemSummaryPanel({ report, onDrillTrace }: {
                             <div style={{ fontSize: 11.5, color: 'var(--foreground-muted)', padding: '8px 0' }}>—</div>
                         )}
 
-                        {/* 根因模块分布：比节点分布深一层——失败卡在哪个认知环节（来自智能诊断报告）。
+                        {/* 根因模块分布：比节点分布深一层——失败卡在哪个认知环节（来自故障诊断报告）。
                             诊断覆盖 0 时给「去诊断」造血入口而非空着。 */}
                         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
@@ -156,7 +141,6 @@ export function ProblemSummaryPanel({ report, onDrillTrace }: {
                                 }}>
                                     <Stethoscope size={11} /> {t('quality.problems.runDiag')}
                                 </button>
-                                {diagMsg && <span style={{ fontSize: 10, color: 'var(--foreground-muted)' }}>{diagMsg}</span>}
                             </div>
                         </div>
 

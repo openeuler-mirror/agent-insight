@@ -37,13 +37,14 @@ export type ClientTraceGenerationTarget = {
   supportsSkillSnapshot?: boolean;
   supportsSkillConcurrency?: boolean;
   supportsTriggerRouting?: boolean;
+  supportsMultiTurn?: boolean;
   supportsEnvironmentPreparation?: boolean;
 };
 
 export function listTraceGenerationPlatforms(
   capabilities: ClientCapabilities,
 ): ClientPlatformCapability[] {
-  return capabilities.platforms.filter((platform) => {
+  return listReportedAgentPlatforms(capabilities).filter((platform) => {
     const actions = new Set([...(capabilities.actions || []), ...(platform.actions || [])]);
     return actions.has('RUN_EXPERIMENT_CASE')
       && platform.runExperimentCase?.returnsTraceId === true
@@ -51,20 +52,90 @@ export function listTraceGenerationPlatforms(
   });
 }
 
+export function listReportedAgentPlatforms(capabilities: ClientCapabilities): ClientPlatformCapability[] {
+  return capabilities.platforms.filter(platform => platform.id !== 'harbor');
+}
+
 export type TraceGenerationDiagnostic = {
   clientId?: string; host?: string; platform?: string; code: string; message: string;
 };
 
+export type ExperimentTraceAgent = { agentName: string; framework?: 'jiuwenswarm' };
+
+export function isJiuwenEnterpriseAgent(agent: string): boolean {
+  return /^jiuwen-ee-[a-f0-9]{32}$/.test(agent);
+}
+
+export class ExperimentTraceAgentError extends Error {
+  readonly code = 'JIUWEN_TRACE_AGENT_NAME_MISSING';
+  readonly status = 409;
+  constructor() {
+    super('缺少该 Agent 的 Trace 名称映射，请更新并重启 Insight 客户端，等待能力刷新后重试');
+    this.name = 'ExperimentTraceAgentError';
+  }
+}
+
+async function* enterpriseCatalogs(user: string | null) {
+  if (!user) return;
+  const pageSize = 100;
+  let afterId: string | undefined;
+  for (;;) {
+    const clients: Array<{ id: string; capabilitiesJson: string; status: string; lastSeenAt: Date }> = await prisma.reliabilityClient.findMany({
+      where: { user, unboundAt: null,
+        ...(afterId ? { id: { gt: afterId } } : {}) },
+      select: { id: true, capabilitiesJson: true, status: true, lastSeenAt: true },
+      orderBy: { id: 'asc' },
+      take: pageSize,
+    });
+    yield* clients;
+    if (clients.length < pageSize) return;
+    afterId = clients[clients.length - 1].id;
+  }
+}
+
+export async function loadExperimentTraceAgentResolver(user: string | null, selectedAgent?: string): Promise<(agent: string) => ExperimentTraceAgent> {
+  const mappings = new Map<string, { name: string; priority: number }>();
+  for await (const client of enterpriseCatalogs(user)) {
+    // 在线客户端按稳定的目录遍历顺序择一，避免每次心跳切换查询名称。
+    const priority = deriveStatus(client) === 'online' ? Infinity : client.lastSeenAt.getTime();
+    for (const platform of parseCapabilities(client.capabilitiesJson).platforms) {
+      if (platform.id !== 'jiuwenswarm') continue;
+      for (const entry of platform.agentCatalog || []) {
+        if (selectedAgent && entry.id !== selectedAgent) continue;
+        if (!isJiuwenEnterpriseAgent(entry.id) || !entry.traceAgentName) continue;
+        const name = entry.traceAgentName.toLowerCase() === 'default' ? 'jiuwenswarm' : entry.traceAgentName;
+        const current = mappings.get(entry.id);
+        if (!current || priority > current.priority) {
+          mappings.set(entry.id, { name, priority });
+        }
+      }
+    }
+    if (selectedAgent && mappings.get(selectedAgent)?.priority === Infinity) break;
+  }
+  return (agent) => {
+    if (!isJiuwenEnterpriseAgent(agent)) return { agentName: agent };
+    const mapping = mappings.get(agent);
+    if (!mapping) throw new ExperimentTraceAgentError();
+    return { agentName: mapping.name, framework: 'jiuwenswarm' };
+  };
+}
+
+export async function resolveExperimentTraceAgent(user: string | null, agent: string): Promise<ExperimentTraceAgent> {
+  if (!isJiuwenEnterpriseAgent(agent)) return { agentName: agent };
+  return (await loadExperimentTraceAgentResolver(user, agent))(agent);
+}
+
 export async function listClientTraceGenerationAvailability(
   user: string | null,
-): Promise<{ targets: ClientTraceGenerationTarget[]; diagnostics: TraceGenerationDiagnostic[] }> {
-  if (!user) return { targets: [], diagnostics: [{ code: 'NO_USER', message: '请登录后查看当前账号的客户端' }] };
+): Promise<{ targets: ClientTraceGenerationTarget[]; reportedTargets: ClientTraceGenerationTarget[]; diagnostics: TraceGenerationDiagnostic[] }> {
+  if (!user) return { targets: [], reportedTargets: [], diagnostics: [{ code: 'NO_USER', message: '请登录后查看当前账号的客户端' }] };
   const clients = await prisma.reliabilityClient.findMany({
     where: { user, unboundAt: null },
     orderBy: { lastSeenAt: 'desc' },
     take: 100,
   });
   const targets: ClientTraceGenerationTarget[] = [];
+  const reportedTargets: ClientTraceGenerationTarget[] = [];
   const diagnostics: TraceGenerationDiagnostic[] = [];
   if (!clients.length) diagnostics.push({ code: 'NO_BOUND_CLIENT', message: '当前账号没有绑定客户端；请使用当前账号的安装命令完成常驻客户端注册，Trace 采集器安装成功不代表注册完成' });
   for (const client of clients) {
@@ -76,7 +147,7 @@ export async function listClientTraceGenerationAvailability(
     }
     const capabilities = parseCapabilities(client.capabilitiesJson);
     if (!capabilities.platforms.length) diagnostics.push({ ...identity, code: 'DISCOVERY_PENDING', message: '客户端在线，尚未上报 Agent 探测结果' });
-    for (const platform of capabilities.platforms) {
+    for (const platform of listReportedAgentPlatforms(capabilities)) {
       const run = platform.runExperimentCase;
       const actions = [...(capabilities.actions || []), ...(platform.actions || [])];
       const reason = run?.unavailableReason;
@@ -86,7 +157,8 @@ export async function listClientTraceGenerationAvailability(
         diagnostics.push({ ...identity, platform: platform.id, code: 'NO_AGENTS', message: '客户端在线，但该平台的 Agent 列表为空；请检查版本兼容性、配置与插件启动日志' });
       }
     }
-    for (const platform of listTraceGenerationPlatforms(capabilities)) {
+    const tracePlatforms = new Set(listTraceGenerationPlatforms(capabilities));
+    for (const platform of listReportedAgentPlatforms(capabilities)) {
       const host = pickDisplayClientIp({
         reportedIp: client.reportedIp,
         observedIp: client.observedIp,
@@ -101,7 +173,7 @@ export async function listClientTraceGenerationAvailability(
           diagnostics.push({ ...identity, platform: platform.id, code: 'AGENT_UNAVAILABLE', message: `${entry?.label || agent}：${entry?.unavailableReason || 'Agent 未就绪'}` });
           continue;
         }
-        targets.push({
+        const target = {
           workerId: client.clientId,
           host,
           hostname: client.hostname,
@@ -114,12 +186,16 @@ export async function listClientTraceGenerationAvailability(
           supportsSkillConcurrency: Number(platform.runExperimentCase?.skillSnapshotVersion || 0) >= 5,
           supportsSkillSnapshot: Number(platform.runExperimentCase?.skillSnapshotVersion || 0) >= 1,
           supportsTriggerRouting: Number(platform.runExperimentCase?.skillSnapshotVersion || 0) >= 4,
+          supportsMultiTurn: platform.id === 'opencode' && platform.runExperimentCase?.multiTurn === true
+            && platform.runExperimentCase.sessionContinuation === true && platform.runExperimentCase.conversationVersion === 1,
           supportsEnvironmentPreparation: capabilities.actions?.includes('PREPARE_EXECUTION_ENVIRONMENT') === true,
-        });
+        };
+        reportedTargets.push(target);
+        if (tracePlatforms.has(platform)) targets.push(target);
       }
     }
   }
-  return { targets, diagnostics };
+  return { targets, reportedTargets, diagnostics };
 }
 
 export async function listClientTraceGenerationTargets(user: string | null): Promise<ClientTraceGenerationTarget[]> {

@@ -61,7 +61,7 @@ class LegacyPlanTests(unittest.TestCase):
         self.assertIsNotNone(node)
         result = subprocess.run([node, str(ROOT / 'scripts/generate-legacy-catalog.cjs'), '--check'], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.catalog['models']), 96)
+        self.assertEqual(len(self.catalog['models']), 99)
         self.assertEqual(self.model('SkillGeneratorSession')['table'], 'PlaygroundSession')
         self.assertEqual(next(c for c in self.model('CollaborationEvent')['columns'] if c['field'] == 'eventBodyJson')['column'], 'bodyJson')
         self.table('SkillGeneratorSession')
@@ -71,7 +71,7 @@ class LegacyPlanTests(unittest.TestCase):
         self.assertEqual(plan['mode'], 'planning-only')
         self.assertFalse(plan['full_migration_ready'])
 
-    def test_real_prisma_96_table_fixture_has_no_schema_drift(self):
+    def test_real_prisma_99_table_fixture_has_no_schema_drift(self):
         result = subprocess.run([
             shutil.which('node'), str(ROOT / 'node_modules/prisma/build/index.js'),
             'db', 'push', '--schema', str(ROOT / 'prisma/schema.prisma'), '--skip-generate',
@@ -81,7 +81,7 @@ class LegacyPlanTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = self.run_plan()
         self.assertTrue(plan['scan_complete'])
-        self.assertEqual(len(plan['tables']), 96)
+        self.assertEqual(len(plan['tables']), 99)
         self.assertEqual(plan['issue_counts'], {})
         self.assertFalse(plan['full_migration_ready'])
 

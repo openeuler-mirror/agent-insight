@@ -1,6 +1,6 @@
 import {controllerHeaders} from './controller';
 import {recordVerifiedCoreUsage} from './usage';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { coreServiceOrigin, handleCoreIngest, readCoreBytes, requestCore } from './server';
@@ -126,6 +126,18 @@ async function context(request:Request,options:CompatibilityOptions={}) {
  return {token,workspace,principal:profile.principal_id,username:modelUsername || (typeof profile.legacy_username==='string'?profile.legacy_username:typeof profile.username==='string'?profile.username:null),principalUsername:typeof profile.username==='string'?profile.username:null};
 }
 export async function compatibleRequest(request:Request,target:string,fields:string[],options:CompatibilityOptions={}) {
+ const list = request.method==='GET' && target==='/v1/compat/observe/data' && new URL(request.url).searchParams.has('listPart');
+ const supplied = request.headers.get('x-trace-request-id') || '';
+ const id = /^[a-f0-9]{32}$/.test(supplied) ? supplied : randomUUID().replaceAll('-','');
+ const attempt = request.headers.get('x-trace-attempt') || '0';
+ const started = Date.now();
+ function report(response:Response) {
+  if(list) {
+   response.headers.set('x-trace-request-id',id);
+   console.info(JSON.stringify({event:'trace_page',id,attempt:/^[0-3]$/.test(attempt)?Number(attempt):0,status:response.status,ms:Date.now()-started}));
+  }
+  return response;
+ }
  try {
   return await withCoreReadRetry(request,async()=>{
   const actor=await context(request,options);bindCoreReadIdentity(actor);const source=new URL(request.url).searchParams;const query=new URLSearchParams({workspace_id:actor.workspace});
@@ -141,6 +153,7 @@ export async function compatibleRequest(request:Request,target:string,fields:str
   const responseLimit=target.endsWith('/session') || transfer ? 128*1024*1024 : 4*1024*1024;
   const timeoutMs=transfer || (target.endsWith('/session') && source.get('view')!=='structure') ? 300_000 : request.method==='GET'&&target==='/v1/compat/observe/data' ? 65_000 : 15_000;
   const headers:Record<string,string>={};
+  if(list)headers['x-trace-request-id']=id;
   const receipt=request.headers.get('idempotency-key');
   if(target.endsWith('/traces/import') && receipt!==null) {
    if(!/^[\x21-\x7e]{1,512}$/.test(receipt))throw new CompatibilityError(400,'Invalid import receipt');
@@ -166,8 +179,8 @@ export async function compatibleRequest(request:Request,target:string,fields:str
    if(feature&&event)recordVerifiedCoreUsage({...actor,username:actor.username},options,feature,event);
   }
   return result;
-  });
- } catch(error) {if(coreReadRetryActive()&&isCoreReadTransition(error))throw error;return failure(error);}
+  }).then(report);
+ } catch(error) {if(coreReadRetryActive()&&isCoreReadTransition(error))throw error;return report(failure(error));}
 }
 export async function handleCompatibleObserveData(request:Request,options:CompatibilityOptions={}) {
  if(request.method==='PATCH'){

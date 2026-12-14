@@ -9,8 +9,10 @@ changefreq: "monthly"
 
 See [Tutorials](./navigation.md). The [coverage index](../navigation.md) identifies translated bodies and remaining Chinese-only guides.
 
+- [Versioned multi-turn evaluation walkthrough](./evaluation/01-first-experiment.md#try-versioned-multi-turn-evaluation-sqlite)
+
 - [Chinese documentation](../../zh/tutorial/navigation.md)
-- [Start a Benchmark integration with the bundled Skill (Chinese)](../../zh/how-to/evaluation/benchmarks/onboard-custom-benchmark.md#21-使用自动接入-skill): provide the Agent Insight project address and official Benchmark source; the Skill compares its versioned protocol snapshot with the target before discovering runtime capabilities. Validation then covers endpoint contracts, real segments and a full end-to-end run. Live validation is a separate requirement from package self-tests.
+- [Import a custom Harbor Task and run its first Case (Chinese)](../../zh/how-to/evaluation/benchmarks/onboard-custom-benchmark.md).
 - [English documentation status](https://gitcode.com/openeuler/agent-insight/blob/master/docs/en/README.md)
 - [Migration review (Chinese)](https://gitcode.com/openeuler/agent-insight/blob/master/design/platform/docs-migration/migration-review.md)
 
@@ -32,6 +34,8 @@ Skill and ordinary experiment lists share automatic refresh: active records refr
 The [first Trace tutorial](./platform/01-quick-start.md#step-5-verify-a-trace) also covers custom time ranges.
 
 After a JiuwenSwarm upgrade, update its observability extension and restart AgentServer, then check input, response, model calls, tool results, and usage. See [JiuwenSwarm compatibility](../reference/observability/client-compatibility.md#jiuwenswarm).
+
+JiuwenSwarm enterprise Agents select existing Traces through authorized-directory name mappings. Update and restart older resident clients when mapping metadata is missing. See [your first experiment](./evaluation/01-first-experiment.md#step-2-select-an-existing-trace).
 
 After collector setup, follow [explicit model forwarding](../how-to/observability/inference-gateway.md) to correlate inference analysis.
 

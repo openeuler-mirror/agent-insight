@@ -42,14 +42,14 @@ function fixture() {
     setInterval: (cb: () => void) => { callback = cb; return { unref() {} }; },
     clearInterval: () => { callback = undefined; },
     require: (name: string) => {
-      if(name==='@/lib/storage-core/mode')return {isStorageCoreEnabled:()=>false};
-      if(name==='@/lib/storage-core/infra')return {};
+      if (name === '@/lib/storage-core/mode') return { isStorageCoreEnabled: () => true };
+      if (name === '@/lib/storage-core/infra') return {
+        hasCoreInfraContext: () => true,
+        authorizeCoreInfra: async (capability: string) => assert.equal(capability, 'write'),
+        coreInfraOwnerKey: () => 'workspace\0owner\0',
+        assertCoreInfraPollable: async (id: string) => assert.ok(state.sources.some(source => source.id === id)),
+      };
       if (name === '@/lib/infra/auth-headers') return { parseAuthHeaders: () => ({}) };
-      if (name === '@/lib/storage/prisma') return { prismaRaw: { infraSource: { findMany: async () => {
-        state.queries++;
-        if (state.queryError) throw state.queryError;
-        return state.sources;
-      } } } };
       if (name === '@/lib/ingest/vllm/scrape') return { scrapeVllmTargetModels: async (endpoint: string) => {
         state.scrapes++;
         if (state.errors.has(endpoint)) throw state.errors.get(endpoint);

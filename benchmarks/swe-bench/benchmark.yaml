@@ -24,7 +24,6 @@ implementation:
   datasetLoaderExport: sweBenchDatasetLoader
   datasetPreparer: ./dataset/prepare.ts
   datasetPreparerExport: sweBenchDatasetPreparer
-  evaluator: ./evaluator/evaluator.yaml
 schemas:
   case: ./schemas/case.schema.json
   rawResult: ./schemas/result.schema.json

@@ -22,6 +22,7 @@ import React from 'react';
 import { getAgentActiveDurationMs } from '../src/lib/engine/observability/agent-trace';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildAgentCallTree } from '@/lib/engine/observability/agent-trace';
+import { traceSpanTokenCount } from '@/lib/engine/observability/opencode-derived-metrics';
 import { createSpanScrollController } from '@/lib/client/trace-span-scroll';
 import { resolveEventRenderCount, TRACE_EVENT_RENDER_BATCH } from '@/lib/client/trace-render-budget';
 
@@ -53,6 +54,37 @@ function functionValue<T>(name: string, scope: Record<string, unknown>): T {
     const node = findNode(n => ts.isFunctionDeclaration(n) && n.name?.text === name);
     return evaluate<T>(node.getText(ast), { getAgentActiveDurationMs, ...scope });
 }
+
+test('the first xiaoO Benchmark LLM turn displays the saved user prompt', () => {
+    const prompt = 'Require a non-empty name for Blueprints\n\nRaise a ValueError for an empty name.';
+    const requestMessages = [{ role: 'user', content: prompt }];
+    const first = { kind: 'llm', interactionIndex: 0, interaction: { requestMessages } };
+    const second = { kind: 'llm', interactionIndex: 1, interaction: { requestMessages } };
+    const promptMessagesFromRequest = functionValue('promptMessagesFromRequest', {
+        normalizePromptRole: functionValue('normalizePromptRole', {}),
+        requestMessageContent: functionValue('requestMessageContent', {}),
+        requestMessageToolCalls: functionValue('requestMessageToolCalls', {}),
+    });
+    const buildLlmPromptSnapshot = functionValue('buildLlmPromptSnapshot', {
+        promptMessagesFromRequest,
+        buildInputMessagesForLlmIndex: () => ({ inputMessages: [] }),
+    });
+    function snapshot(framework: string, agentName: string, event = first) {
+        return variable<{ inputMessages: typeof requestMessages; repeatedPrefixCount: number }>('snapshot', {
+            event, node: { agentName, events: [first, second] }, interactions: [], framework,
+            useMemo: (read: () => unknown) => read(),
+            buildLlmPromptSnapshot,
+            reportedRequestMessagesSourceForFramework: functionValue('reportedRequestMessagesSourceForFramework', {}),
+        });
+    }
+    const benchmark = snapshot('harbor', 'xiaoo');
+    assert.deepEqual(benchmark.inputMessages.map(({ role, content }) => ({ role, content })), requestMessages);
+    assert.equal(benchmark.repeatedPrefixCount, 0);
+    assert.deepEqual(snapshot('xiaoo', 'xiaoo').inputMessages, []);
+    assert.deepEqual(snapshot('harbor', 'opencode').inputMessages, []);
+    assert.deepEqual(snapshot('harbor', 'xiaoo', second).inputMessages, []);
+});
+
 function expansion(initial: string[]) {
     let keys = new Set(initial);
     const scope = {
@@ -792,4 +824,23 @@ test('agent trace marks usage as not provided when every call reports zeros', ()
     ])!;
     assert.equal(reported.stats.totalTokens, 15);
     assert.equal(reported.stats.usageReported, true);
+});
+
+test('Token Top 5 counts calls with split usage, preserves a reported total and excludes missing usage', () => {
+    const usage = [
+        { input: 10, output: 5 },
+        { input: 30, output: 8, reasoning: 3, cache: { read: 2, write: 1 } },
+        { total: 11, input: 10, output: 4 },
+        { total: 0, input: 2 },
+        undefined,
+    ];
+    const tree = buildAgentCallTree(usage.map((item, i) => ({
+        role: 'assistant', content: `Call ${i + 1}`, usage: item,
+    })))!;
+    assert.deepEqual(tree.events.map(event => traceSpanTokenCount(event.usage)), [15, 41, 11, 2, undefined]);
+    assert.equal(traceSpanTokenCount({ total: 0 }), 0);
+    assert.equal(traceSpanTokenCount({ input: 0, output: 0 }), 0);
+    assert.equal(traceSpanTokenCount({ input: 0, output: 0, total: 0 }, 'codex'), undefined);
+    assert.equal(traceSpanTokenCount({}), undefined);
+    assert.equal(traceSpanTokenCount({ input: 0, output: 0, total: 0 }, 'opencode'), undefined);
 });

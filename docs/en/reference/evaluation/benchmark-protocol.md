@@ -1,90 +1,152 @@
 ---
-title: "Independent Benchmark evaluation protocol"
-description: "Dispatch, idempotency, cancellation, and result normalization between the platform and Evaluator."
-keywords: ["Agent Insight", "Benchmark", "evaluation protocol", "job dispatch"]
+title: "Harbor Benchmark evaluation protocol"
+description: "Original Harbor Tasks, client-side execution and verification, and result delivery."
+keywords: ["Agent Insight", "Benchmark", "Harbor", "evaluation protocol", "job dispatch"]
 changefreq: "monthly"
 ---
 
-The independent Evaluator runs official Benchmark judging. This is a separate layer from the platform's built-in LLM Judge [output contract](./evaluator-output.md). See the [service deployment guide, Chinese](../../../zh/how-to/evaluation/benchmarks/deploy-services.md). This reference supports integration development; ordinary users should use the platform workflow instead of manually dispatching formal jobs.
+The experiment wizard lists the Agents reported by clients. Choosing a Benchmark dataset keeps the selected Agent. After selecting a client, model and cases, continue to environment preparation to check whether that client can run the task.
 
-## Dispatch
+For a client-reported OpenCode Agent such as `build`, the client mounts the compatible client executable or caches the matching Linux release. The selected Agent, user plugins, and local MCP servers run in the task sandbox with a separate session and writable state for each trial. The client converts the recorded ATIF trajectory for upload.
 
-`POST /api/v1/evaluations` is served by the independent Evaluator; its health endpoint is `GET /health`. Ordinary dispatch includes:
+Mounted OpenCode uses the host’s configured `websearch.provider`. If the host disables search or leaves it unset, the sandbox disables `websearch` to avoid the first-use prompt during non-interactive runs. Existing permissions still govern `webfetch`. When Harbor’s `disable_web_search` option is in effect, it disables both tools and requires OpenCode 2.0.29 or later.
 
-| Field | Contract |
-| --- | --- |
-| `runId` | `1`–`160` letters, digits, underscores, or hyphens; must equal `evaluationJob.evaluationId` |
-| `requestDigest` | `sha256:` followed by 64 hexadecimal characters; computed from canonical JSON of the dispatch object excluding this field |
-| `evaluationJob` | The `benchmark-evaluation/v1` Job below |
-| `platformBaseUrl` | HTTP(S) URL without URL credentials, query, or fragment |
-| `callbackBaseUrl` | Same origin as the platform; path matches its `/api/benchmark/v1/evaluations/:runId` |
-| `timeoutSeconds` | Integer `1`–`86400`, equal to the Job limits timeout |
+For `opencode-v2`, the model dropdown lists enabled models from OpenCode on the selected client. Insight saves the `provider/model` ID. At execution time the client resolves that model's provider, endpoint, and API key locally and supplies the connection to the task sandbox. Custom endpoints must be reachable from the sandbox. Providers that depend on a host login session require a usable API key for sandbox execution.
 
-Header `x-agent-insight-request-digest` must match the digest, and `Idempotency-Key` must match `runId`. Digest validation provides consistency and idempotency, not identity authentication. The service relies on its controlled deployment network; do not treat its port or cancellation route as a public anonymous management interface.
+For `xiaoo`, the client reads the model from the local `[llm]` configuration or its enabled active profile. It uses the configured endpoint and authenticates with the mounted credential store or the environment variable named by `api_key_env`. For personal `jiuwenswarm`, the client discovers uniquely named OpenAI-compatible or Anthropic models with an endpoint and a usable API key through the personal Gateway's `models.list`. Both clients resolve the chosen connection again before starting Harbor.
 
-Success returns `202` with `{ runId, requestDigest, status: "accepted", state }`. The same ID and digest reuse an existing job; the same ID with a different digest returns `409 RUN_ID_CONFLICT`. Acceptance does not prove successful Harness execution.
+The client runs the Agent and Verifier in one Harbor Trial. [Deployment requirements](../../../zh/how-to/evaluation/benchmarks/deploy-services.md)
 
-## Job and results
+When a selected client needs preparation, clicking **Next** after configuring answers in the Benchmark experiment wizard starts the download. On a host with a reachable Docker engine, the client installs the pinned execution CLI into an isolated directory using `uv` or Python 3.12 or newer. The wizard shows progress, continues after verification, and explains how to retry if installation fails. Later experiments reuse the runtime.
 
-| Job field | Value |
-| --- | --- |
-| `protocolVersion` | `benchmark-evaluation/v1` |
-| `evaluationId` / `executionRunId` | Judging-run identity and original execution-run identity; they are not interchangeable |
-| `context` | `experimentId/caseId/datasetContentHash` |
-| `benchmark.key` / `evaluator.key` | Benchmark protocol and registered evaluator keys |
-| `artifacts` | Each descriptor includes `artifactId/executionRunId/name/mediaType/sha256/sizeBytes` for submission validation |
-| `payload` | Defined by the Benchmark Adapter; a generic empty object is not a replacement |
-| `limits` | `timeoutSeconds/cpu/memoryMiB` |
+## Download mirrors and concurrency
 
-Progress stages include `downloading_artifacts/preparing_runtime/resolving_image/running_harness/collecting_evidence/uploading_evidence/cleaning`. These are judging stages, not platform experiment terminal states.
+The execution client maps three `mirrors.common` settings in `executor.yaml` to download tools. `pypiIndexUrl` sets `PIP_INDEX_URL` and `UV_DEFAULT_INDEX` for Python packages. `uvReleaseBaseUrl` sets `UV_INSTALLER_GITHUB_BASE_URL` for compatible uv installers. `pythonInstallMirror` sets `UV_PYTHON_INSTALL_MIRROR` for CPython downloads.
 
-A completion contains `status` (`completed/submission_invalid/failed`), `rawResult`, `evidenceArtifactIds`, `runtimeFacts`, and `cleanup`; an error can contain `{ code, message, retryable }`. The Adapter's `normalizeResult()` produces `status: done|failed`, `summary`, nullable `score`, optional `verdict`, `points`, `evidence`, `nativeMetrics`, and optional `primaryMetric`. Raw Harness fields are not a universal UI format.
+If the execution host already has the required Harbor version, set `AGENT_INSIGHT_BENCHMARK_RUNTIME` to that Python virtual environment’s directory when starting the client. The client verifies the CLI and Python package versions before reusing the environment for readiness checks and Trial execution.
 
-`primaryMetric.aggregation` is `boolean-rate` or `mean`. Preserve the distinction between native pass rates, Boolean success, and a displayed `0`–`100` score. A display score alone does not establish an official result. Container exit, evidence upload, and resource cleanup also require separate confirmation.
+The experiment wizard sets how many Harbor Trials can run at the same time in one experiment. In each Trial, the client runs the Agent first and then runs the Verifier. Agent execution and verification can overlap across different cases. Before dispatching another case, Storage Core counts cases that still occupy dispatch capacity in the workspace, including cases in progress and cases submitted for evaluation. In `platform.local.yaml`, `benchmarks.scheduling.maxPendingEvaluations` caps the workspace total at 256 by default, and `benchmarks.scheduling.maxPendingEvaluationsPerUser` caps each user at 128 by default. Dispatch waits when either limit is reached.
 
-The `percentage` format expects a value already expressed as a percentage. For example, `42.5` displays as `42.5%`. When the official metric is a ratio from `0` to `1`, multiply the display input by `100` and preserve the original metric value.
+After a Harbor client uploads its Trial result, the platform validates the submission archive, converts the Verifier score, and stores the evidence directly.
 
-## Cancellation and errors
+## Client trial and result delivery
 
-The same POST endpoint accepts `{ operation: "cancel", runId, requestDigest }`, using the original digest. It returns `202` with cancellation state. An existing job's mismatched digest returns `409`; a missing digest returns `422 CANCEL_INVALID`. An unknown but valid run ID can be cancelled before dispatch arrives, preventing late execution. Cancellation acceptance does not confirm process or container exit.
+The execution client reuses a local virtual environment after verifying both the Harbor CLI version and the version of Harbor importable by its Python. If either check fails, the client prepares a fresh environment using the pinned Harbor version. Task preparation and execution use the same pair of executables.
 
-| Error | Status and meaning |
-| --- | --- |
-| `EVALUATION_REQUEST_INVALID` | `400`, invalid dispatch object or fields |
-| `CALLBACK_URL_FORBIDDEN` | `403`, callback does not match this platform job |
-| `RUN_ID_CONFLICT` | `409`, a run ID has another digest |
-| `SERVICE_BUSY` | `409`, capacity unavailable; response can mark `retryable: true` |
-| `REQUEST_DIGEST_MISMATCH` | `422`, object digest, header, or idempotency key mismatch |
+At startup the platform registers the Harbor datasets configured for automatic import. When a workspace first reads the catalog, Storage Core makes the public case index available there. Experiments use the same immutable Task snapshot. Publishing user datasets still requires workspace publishing permission.
 
-Service errors use `{ error: { code, message, retryable } }`. Preserve the same request and idempotency identity after uncertain transport failures. A changed task needs a new identity rather than a fabricated old digest.
+Import a single Harbor Task directory or a directory containing Tasks. The platform indexes their instructions and identifiers and dispatches the complete selected Task from its stored snapshot. The client calls `harbor run` once with the selected Agent and model. Harbor uses the Task's own verifier and sandbox settings.
 
-## Native evaluation evidence
+The client uploads `answer.zip` with the original Trial result, verifier output, collected artifacts and available trajectory. The platform validates the receipt and digest and publishes the native rewards and evidence. When the SWE-bench Verified verifier log shows a dependency download timeout and no grading report was produced, the case shows a scoring failure with the reason and retains the log. The average excludes that case. A completed evaluation with a negative verdict still scores zero. The Case table shows overall, result and trajectory scores using the same aggregation as ordinary experiments. The Benchmark evaluator contributes to the result score. Selected supplemental evaluators use the trace from the same attempt and contribute to their own categories. Supplemental evaluation can wait for a trace upload until ingestion completes or the wait expires. A Case retry creates a new Run and Trial, linked to the previous attempt.
 
-Determine scope from the official documentation for the pinned version first, then verify it against the official scoring entrypoint and actual parameters. Where documentation is missing or incomplete, trace same-version file outputs, return values and diagnostics. If documentation and code disagree, check versions and parameters, record the discrepancy and resolution, and never silently choose a side or fabricate missing files. Resolve material uncertainty affecting scoring or evidence scope with the user before dependent work.
+A client that supports snapshot batch runs uses one Harbor Job for the selected Cases. It makes one download request to Insight’s artifact endpoint. Insight streams an outer ZIP containing the Task bundles for the frozen selection without compressing them again. The client writes the archive to disk, validates each Task, and starts the Job with local task paths. The platform retains the per-Case download endpoint for older batch clients.
 
-A program's files are not all evaluation evidence: caches, input copies, dependencies and intermediate files must not be exposed solely because they exist in an output directory. Record documentation links/locations, versions/sections, code-based additions and inclusion/exclusion decisions in the existing integration plan. The integration must stage only selected original outputs into the controlled output directory, retaining original names, relative paths and bytes. Common scanning prevents missing uploads; it does not classify business relevance, and `evidenceRoot` does not filter siblings in the output directory. Necessary platform diagnostics remain clearly labeled supplements.
+Clients that support per-Case progress send the start time through the Case progress callback when its Trial begins. The experiment detail page uses it to distinguish queued Cases from active Trials.
 
-Preserve the names, relative directories and bytes actually produced by the scoring entrypoint. Normalized summaries and platform metadata do not replace original artifacts. File Entrypoints collect undeclared regular files from their output directory, excluding the top-level protocol `result.json`. Optional `evidenceRoot` identifies an official output subdirectory (`.` means the output directory); names inside it must match their original relative paths. Unicode and internal spaces are supported subject to safe path and size checks. Inputs, credentials and caches must stay outside the output directory.
+The experiment wizard's Agent execution limit is passed to Harbor as `agents[].override_timeout_sec` for both single-Case and batch runs. The Verifier uses the Task's own timeout. Insight budgets the overall execution separately, including environment setup, agent execution, verification, and cleanup.
 
-Optional evidence `source` is `official-file`, `official-return`, `runtime-output` (default), or `platform`. Official provenance remains an integration claim requiring dedicated tests, not an attestation inferred from `kind`. `runtimeFacts.evidenceCollection` records scope, completeness, issues, file names, digests, sizes and uploaded Artifact IDs. Completion validates that inventory against referenced artifacts; incomplete successful collections are rejected. Historical callbacks without an inventory remain compatible and do not prove the new acceptance requirements.
+The original Hub name is used to select mirror settings. Within a Job, Trials that use the same image share its inspection and preparation. Trials with matching agent settings, commands, and architecture reuse read-only mounts. Each Trial keeps its own task environment and verifier settings. After each Trial finishes, the client sends a separate `harbor-trial.json` containing the Trial fields used for validation, the original rewards, and verifier evidence. The client starts an upload as soon as its scan finds a completed Case. Multiple Case uploads can start in the same scan independently of the Job’s trial concurrency. The platform records the primary score for each Case immediately and uses its existing score and evidence views. Clients with per-Case Trace delivery can run supplemental evaluations in the same batch. A supplemental evaluation starts once its own Case Trace is available, and a Trace timeout affects only that Case’s supplemental result. Job finalization settles Cases that still lack a result.
 
-Nonzero exits and timeouts retain partial outputs and full stdout/stderr files alongside platform diagnostics. Oversized or unsupported artifacts are reported explicitly without silent truncation. Cancellation follows its existing lifecycle and does not guarantee upload. Download supports Unicode basenames; individual downloads cannot preserve a directory tree. No new archive endpoint is introduced.
+Select the client-reported OpenCode Agent, such as `build` or `plan`, and model, then choose the Benchmark cases and continue to environment preparation. This step checks Docker, the execution runtime, and whether the selected Agent can run the Benchmark. On dispatch, Insight maps the selected OpenCode Agent to the internal `opencode-host.<Agent ID>` dispatch identifier. Environment preparation requires a mount configuration. For local Docker tasks, the client mounts a compatible executable or caches the same OpenCode release for the task's Linux architecture. Each trial starts OpenCode inside the sandbox and checks its version there.
 
-All attachments retain byte-integrity checks. Malformed JSON diagnostics remain downloadable with `jsonParseError`; an Adapter relying on their parsed content must reject missing `jsonContent`. Native result Schema validation remains strict. The [Chinese development contract](../../../zh/how-to/evaluation/benchmarks/develop-benchmark.md#原始产物交付与来源) is authoritative.
+The client prepares the selected Agent, permissions, commands, skills, user plugins and local MCP configuration. Local plugins that import `@opencode-ai/plugin` reuse the client’s installed package and its SDK dependencies. The plugin entry point must support the selected OpenCode version. Local MCP servers start in the task workspace and use dependencies available inside the sandbox. Pin package plugins to an exact version or Git commit. Before the prompt reaches the model, the client checks that the selected Agent is registered, the configured local plugins are active, and enabled MCP servers are connected. It also checks for other plugin load failures reported by OpenCode. If any check fails, the client stops the attempt and reports the component name. Successful attempts record the loaded tools in the answer receipt.
 
-## Onboarding and acceptance requirements
+The client also passes explicit OpenCode `websearch` settings to the sandbox. OpenCode 2.x has no default search provider. Without a `websearch` setting, the agent's first web search opens a provider selection form; an unattended run cancels the form, the search fails, and the CLI exits with code `1` even after a successful answer. An interactive provider selection is stored in local state, which the trial's fresh session directory cannot reuse.
 
-The authoritative onboarding guide defines [default dataset import at startup](../../../zh/how-to/evaluation/benchmarks/develop-benchmark.md#startup-dataset-import) and [effective parameters, configuration reuse, and retries](../../../zh/how-to/evaluation/benchmarks/develop-benchmark.md#configuration-reuse-and-retry), including required behavior and acceptance evidence.
+For evaluations that use web search, such as GAIA, pin a provider in the execution host's OpenCode configuration:
 
-## Implementation
+```json
+{ "websearch": { "provider": "exa" } }
+```
 
-- [Dispatch and EvaluationJob types](https://gitcode.com/openeuler/agent-insight/blob/master/packages/benchmark-protocol/src/evaluation-contracts.ts)
-- [Progress, completion, and normalized result types](https://gitcode.com/openeuler/agent-insight/blob/master/packages/benchmark-protocol/src/evaluator-contracts.ts)
-- [Service validation and handler](https://gitcode.com/openeuler/agent-insight/blob/master/services/evaluator/src/service.cjs)
+OpenCode 2.2.0 ships the providers `exa`, `firecrawl`, `parallel` and `tavily`. Without `EXA_API_KEY`, `exa` uses Exa's public MCP endpoint (`https://mcp.exa.ai/mcp`), so the sandbox only needs internet access. The other providers need their own API keys (`FIRECRAWL_API_KEY`, `PARALLEL_API_KEY`, `TAVILY_API_KEY`) to be available in the sandbox. For tasks that do not require web search, set `"websearch": false`. OpenCode 1.x enabled Exa through `OPENCODE_ENABLE_EXA=true`; 2.x no longer reads that variable.
 
-[中文权威版本](../../../zh/reference/evaluation/benchmark-protocol.md)
+When a task starts with a locally configured command such as `/aet-doc 你好`, the client resolves its Markdown or JSON definition, renders its text template with `$ARGUMENTS`, and uses the primary Agent declared by the command. Templates with shell expansion, positional parameters, background execution, or a model override fail before the prompt is sent.
 
-Execution Profile identity and environment structure are validated by the shared protocol; each backend validates actual policy support. The existing OCI environment remains supported, and `workspace` uses the task workspace for native local execution. Resource limits are declared only when enforced. Clients report explicit execution bindings; missing required Profiles do not silently fall back. See the [Chinese development contract](../../../zh/how-to/evaluation/benchmarks/develop-benchmark.md).
+During environment preparation, the client copies Markdown command links that resolve within the same OpenCode configuration directory into the sandbox under their original command names. It logs broken links and links outside that directory. If the task invokes such a command and no usable definition is available, preparation reports the command name and the reason.
 
+For compatible single-container tasks on local Linux Docker, the client caches Claude Code 2.1.296 and OpenCode 2.2.0 by sandbox architecture (amd64 or arm64). It verifies each downloaded npm package and mounts the executable read-only. Environments without local mounts must provide the corresponding pinned binary in the task image. The existing `opencode` selection uses Harbor’s built-in adapter. The manual `answer` command accepts `--harness-cache <directory>` to enable caching.
 
-The bundled benchmark-onboarding Skill validates original-output to platform-download mappings within its existing scoring-service and runtime checks. It compares coverage, evaluation/submission identity, original names, provenance and bytes without additional model or scoring invocations. API downloads and browser verification are reported separately. Dedicated integration tests still verify the official call and return-value serialization; hashes and labels alone do not establish authenticity. See the [Skill acceptance contract](../../../../skills/benchmark-onboarding/references/acceptance.md#评测产物核对).
+### Client xiaoO
+
+When a credential store is present next to the active configuration, the client mounts that file read-only next to the sandbox configuration. The xiaoO CLI authenticates directly. Tools in the same sandbox can read the mounted store. For configurations that use only an environment variable, the client passes the configured model credential to the task process. After a successful run, the Case submission includes the final CLI response event in `xiaoo-response.json`.
+
+Benchmark uses the xiaoO Agent reported by the selected client, currently `defaultagent`. During preparation, the client resolves the local executable and version and checks the selected model. With matching local Linux Docker architecture, it mounts the executable and per-run configuration read-only. A macOS client or a different sandbox architecture requires a verified Linux build of the same version. The client currently has checksum metadata for the official 0.3.0 RPMs. The sandbox checks the version and SHA-256 of the mounted executable before running it.
+
+The client reads `XIAOO_CONFIG` or the default xiaoO configuration and stages user hooks, MCP settings, and referenced local assets. It adds the Insight Trace Collector and starts xiaoO inside the task sandbox with a separate session directory, passing the full task instruction through `--prompt`. MCP interpreters and other dependencies must be available in the task environment. The platform checks the Agent, version, and binary source when it accepts the result.
+
+For enabled hooks, the client mounts plugin directories read-only so entry points can load sibling modules. Standalone manifests in a shared configuration directory retain file-level staging. Before xiaoO starts, the adapter checks recognizable interpreters inside the task sandbox. Hooks that invoke Node use the image’s working Node first, with a matching Linux executable from the client as a fallback. This requires no per-task npm or pip installs. Programs started dynamically by a plugin must also work inside the sandbox.
+
+A task beginning with `/name arguments` can use a client template from `~/.xiaoo/commands/<name>.md`, including a symlink to an installed plugin template. Following xiaoO’s interactive client convention, the adapter removes Markdown frontmatter and appends the arguments after a blank line. It sends the expanded text to the selected Agent through the one-shot CLI. Ordinary prompts and unregistered commands pass through verbatim. The xiaoO 0.1.0 one-shot CLI does not emit the interactive `command.before` event. Plugins that depend on that event require an entry point that carries command context.
+
+### Reliability perturbations
+
+A dispatch can carry a `reliability` request: `{"condition": ..., "perturbTools": [...], "maxInjections": n}`. `condition` is required and is `normal` or a perturbation such as `tool-timeout` or `text-envelope`. `perturbTools` defaults to `["*"]` and `maxInjections` to 1. On the command line, pass it to `dispatch` or `dispatch-bundle` as `--reliability '<JSON>'`; it is stored unchanged in `request.json`. Only the mounted local OpenCode v2 supports it; other Agents fail before answering.
+
+The client then runs `reliability.agents:ReliableOpenCodeMounted` and passes the condition, its rules and the task's answer budget with `--ak`. During configuration the Agent starts a hook service in the task sandbox, which needs `python3` (Harbor installs it when missing). The perturbation bridge loads after the user's plugins, and the inventory check confirms it is active like any other plugin. Perturbations apply to the main session only. A denied call does not run, and the model reads the injected error. A replaced result rewrites the text output. Every model-visible tool result is reported by fingerprint before it reaches the model.
+
+Output replacement matches model-visible text. OpenCode Code Mode child tool callbacks are still logged, and only the enclosing `execute` result is eligible for replacement.
+
+`benchmark.py reliability-catalog` prints the perturbation catalog: the classes, each class's default subtypes, and the defaults, with `version` fingerprinting all of them.
+
+The submission adds `submission/reliability/` with `hooks.jsonl`, `reliability-hook-settings.json` and `summary.json`; `summary.json` also carries the metric inputs `tools`, `complete` and `agentSeconds`. `run.json` adds `reliabilityEvidence` with `strict`, `decided`, `applied`, `modelFeedbackConfirmed` and `providerErrors`. `receive` returns the current evidence from `summary.json`, excluding `rules` and the legacy `confidence` field, and rejects a reliability submission that has no evidence. When a reliability trial carries an exception whose `exception_info.policy.has_valid_reward` is true in `result.json` (failures Harbor still grades, such as `AgentTimeoutError` or `NonZeroAgentExitCodeError`), answering and receiving go on and the verifier reward counts; a retryable provider error can also carry a scored timeout when the same trial’s watchdog confirms that it stopped the agent PID. The verifier’s zero for a missing answer counts toward accuracy and, with strict intervention evidence, toward robustness. `benchmark.py task-budgets --dataset-version <version> --task <task>…` prints each task's declared answer and verifier budgets, which the platform uses to check a reliability evaluation's per-run limit. `strict` is true when every intervention was applied, the change reached the next model request, and the bridge never lost the hook service. A replacement result over 1,000 lines or 32 KiB is not applied: Agents cut long tool results before the model reads them (OpenCode 2.2.0 at 2,000 lines or 50 KiB), so the change could not reach the model as written. That call is recorded as `intervention.skipped` with the method, the measured lines and bytes, and the limit; it does not count as an intervention, which moves on to the next eligible call. The limit is one platform default for every Agent.
+
+Trajectory completeness requires a parseable trajectory, a final reply, and an execution that the watchdog did not stop. For reliability runs in which the OpenCode CLI returns 1, output capture succeeds, and Harbor classifies the exit as a generic nonzero exit, `reliability/opencode-completion.json` can confirm that the same main session succeeded during Agent execution, finished with `stop`, and had no reported CLI error. The trajectory can then contribute to TRAJ_D and TRAJ_S. The original exit and Verifier reward remain in the run record.
+
+**Platform fields**
+
+- **Create**: `POST /api/experiments` accepts `reliability: { classes, conditions? }`. The `conditions` array names the selected subtypes, with at least one for each selected class. Omit it to use the class defaults. The platform validates the choices against the catalog and writes the frozen `runConfig.reliability`: `catalogVersion`, `classes`, `conditions` (subtype → class), repeats, and injection settings. Every task × condition × repeat is one ExperimentCase, recorded in `reliabilityCondition` and `reliabilityRepeat`.
+- **Dispatch**: `agentConfig.reliability` carries the condition and `catalogVersion`.
+- **Environment check**: the execution context carries `experiment.reliability.catalogVersion`, and the client must match it.
+- **Receive**: evidence is stored in `BenchmarkCaseRun.reliabilityEvidenceJson`, and `summary.json` and `hooks.jsonl` are registered as `kind = reliability` evidence.
+- **Query**: `GET /api/benchmark/v1/experiments/{id}` and the experiment detail API return the `reliability` metric summary with each row's condition and evidence, and accept `condition` and `class` filters. `GET /api/benchmark/reliability/catalog` returns the catalog.
+
+**Agent output**: OpenCode submissions carry `submission/agent/opencode.txt` (OpenCode's full JSON output) and `submission/agent/opencode-server.log` (OpenCode's own log, copied out of the sandbox session's data directory after the run without changing OpenCode's exit code), both registered as `kind = agent` evidence. The client replaces values of environment variables whose names contain KEY, TOKEN, SECRET or PASSWORD with `[REDACTED]`. A file over 4 MiB keeps only its last complete lines, as `opencode.tail.txt` or `opencode-server.tail.log`. `receive` accepts only these four names. When OpenCode exits with a non-zero code, the error message starts with the type and message of the last `error` event it printed.
+
+### Harbor Benchmark traces
+
+For runs that use ATIF delivery, the Insight client redacts the Harbor `agent/trajectory.json` ATIF and converts it to OTLP Protobuf with the official `harbor-atif2otel` 0.1.1 library. This runs on the client host with `uv` and Python 3.12 or newer. Trace duration uses the Trial’s Agent execution interval and includes all timestamped steps. When the execution interval is unavailable, the duration covers the recorded steps. For xiaoO, the existing Insight Collector runs on Python 3.10 or newer in the task sandbox. The completion hook records input, output, and total tokens provided by xiaoO for each model call. The collector writes OTLP JSON to the Harbor agent log directory at session end. The client retrieves the file, binds its session to the case run, and redacts the payload. Both paths send the trace to the existing `POST /api/ingest/otel/v1/traces` endpoint using the experiment owner's `AGENT_INSIGHT_API_KEY` on the client. When an answer is rejected and leaves no submission, the client still uploads the trial's `agent/trajectory.json` ATIF. When the platform accepts a trace after the case has been finalized, it links the case to the execution on the accepted status, without replacing a link written at finalization. [Harbor plugin documentation](https://docs.harborframework.com/plugins/existing-plugins#atif-to-opentelemetry)
+
+The converter searches the client PATH first and then the user’s `~/.local/bin` for uv.
+
+OpenCode v2 uses the original user input as the task text. Trace details list each tool call under the model turn that issued it. Tool-only turns show the tool names. The Agent root is displayed separately.
+
+The ATIF and xiaoO OTLP paths use `harbor:<runId>` as both its session key and the seed for stable trace and span IDs. The client stores pending data locally and retries transient delivery errors. After acceptance it reports the association through the existing execution progress endpoint. After ingestion, the client answer and scoring step in Case execution progress shows the Trace ID and opens the trace for that attempt. The list, detail view and copy action show the run ID without its internal prefix. Missing trace files, missing credentials and conversion failures have their own trace status. An attempt that still accepts callbacks can record a late trace reference while preserving its recorded stage, terminal status, and finish time. Rerunning a case creates a new answer and trace. A prior trace ID cannot be bound to a new attempt. Historical OpenCode traces already linked to a case remain available. The legacy upload and binding format has been retired.
+
+### JiuwenSwarm in the task sandbox
+
+The personal client discovers the installed `workswarm` version and probes its Linux virtual environment against the task image. A compatible environment is mounted read-only. Otherwise the executor reuses or builds a local Linux runtime for the selected version and architecture. Each session starts `jiuwenswarm-process` in the task workspace with a private writable copy of the client profile. Skills, extensions and MCP settings come from this profile. The model connection is supplied at execution time. The sandbox retains its task PATH. The personal CLI starts by absolute path, and configured local stdio MCP servers can still use commands from its virtual environment.
+
+The observability extension exports native spans to a sandbox-local receiver, which saves `jiuwen-trace.otlp.json` in the execution logs. The Insight client redacts the payload, uploads it to the existing authenticated OTLP endpoint, and retries temporary failures. The client matches the upload receipt against the original OTLP trace ID and associates `jiuwen-<traceId>` with the Run. The trace is available to view after indexing.
+
+### JiuwenSwarm Enterprise on Harbor
+
+The experiment wizard shows enterprise targets as `Agent name · Organization · JiuwenSwarm Enterprise` and omits the organization when none is available. For duplicates, the label includes the instance name before the harness name and adds the last eight characters of the Agent ID if the labels still match. Benchmark experiment details display the Agent label. Dispatch uses the Agent ID.
+
+Select an authorized enterprise Agent and model with the existing client account. When a Case starts, the executor checks the bridge and the selected Agent’s Rail in a separate preparation session. On a privileged deployment host it can provision missing components and verify the private Docker gateway from the Workers. If preparation requires administrator access, the Case provides a command to run in the enterprise deployment directory. Set `INSIGHT_URL` and, for authenticated bundle downloads, `INSIGHT_API_KEY`. Custom networks can supply `--rail-url`. Remote executors need a private client configuration with a reachable HTTPS bridge URL. Each Harbor Trial gets a new enterprise WebSocket session. The client checks that the routed AgentServer has the current Rail enabled. It then sends the task as the first chat message. Before the first model call, the Rail waits for the client to verify the binding with a sandbox-local challenge file and remove that file. The challenge travels through the relay.
+
+The enterprise Rail offers the model only the bridged tools enabled for its Agent. These are `read_file`, `write_file`, `edit_file`, foreground `bash`, `grep`, and `glob`. Searches run inside the bound Trial sandbox and keep their original tool names in the Trace. Search requires Python 3. Content search uses ripgrep when available and otherwise uses GNU grep, which lacks the type and multiline options. File operations handle UTF-8 text, and `edit_file` requires Python 3 in the task image. Evaluation sessions stop when the relay is unavailable. Ordinary sessions use the native enterprise tools.
+
+The client records each tool result before posting it to the relay. A retry with the same tool call ID reuses that result. An operation whose outcome is unknown stops the Trial without replaying the write. [Deployment configuration](../../../zh/how-to/evaluation/benchmarks/deploy-services.md#配置-jiuwenswarm-企业版-harbor-agent)
+
+Install the Insight observability extension on the enterprise AgentServer to export native spans via OTLP. The Harbor client reports the enterprise session ID and the formal answer request ID. Insight uses its session index to locate the completed root span for that request and user. The case detail links to the answer trace. The binding check creates no chat turn.
+
+The Case table shows overall, result and trajectory scores. The dataset evaluator contributes to the result score. Open its card for the verdict, native metrics and evidence. Supplemental evaluators contribute to their own category, and failed evaluations are excluded from averages. A Case retry creates a new Trial and invokes the Agent again. The individual result retry endpoint returns HTTP 409 for Benchmark experiments.
+
+Task metadata may define metric display rules under `metadata.insight.metrics.<metric-key>`. Each definition requires `label` and supports `format` (`number`, `boolean`, `percentage`), `scale`, `precision`, and `unit`. Boolean display requires distinct `trueValue` and `falseValue`, with optional `trueLabel` and `falseLabel`. Import freezes definitions in the public Task reference. The Harbor evaluator card shows the outcome and the Case score out of 100 in its header. The card lists remaining metrics directly below and omits the `reward` row when a score out of 100 is available. Metrics without a display definition use their original names and values. Display rules apply only to presentation.
+
+Dispatch carries the Hub source or a validated local dataset identity in `benchmarkKey`. Local imports matching the complete official SWE-bench Verified ID list use the Verified mirrors. Existing local datasets are checked on dispatch. For a Verified subset, declare `metadata.insight.benchmarkKey = "swe-bench/swe-bench-verified"` in each Task and use official instance IDs. The client reads shared download settings and matching dataset rules from `executor.yaml`. Verifiers receive the package index through Harbor's `--ve` flags. SWE-bench Verified rules can resolve Docker base images through SWR during preparation and resolve commit-pinned GitHub Raw requests through GitCode during verification. The original Task snapshot and digest are preserved.
+
+## Evaluation evidence ZIP
+
+Case details show the evaluation result and a ZIP download for available grading evidence. The platform takes files from `submission/verifier/` or packages separately stored scoring evidence. The download has a `verifier/` root and supports up to 200 files and 32 MiB of uncompressed content.
+
+The existing authenticated artifact endpoints accept `view=verifier-zip`. For separately stored scoring files, also supply `experimentId`. The submission endpoint continues to support `view=entries`, `entry=<full member path>`, and `preview=1`.
+
+## Native Agent names in Harbor traces
+
+Harbor traces preserve the harness-reported `gen_ai.agent.name`, `agent.name` or `witty.agent.name`. The root Agent determines the primary name; individual calls inherit the nearest reported name along their parent spans. Missing names use `unknown`. The framework remains Harbor, and integration identifiers such as `opencode-v2` do not replace native Agent names. Ordinary experiment naming is unchanged.
+
+Run `npx tsx scripts/benchmark/repair-trace-agent-names.ts` with the intended `AGENT_INSIGHT_HOME` and absolute SQLite `DATABASE_URL` to repair historical traces from retained OTLP events. The command backs up the database before updating identity fields and session Agent names. It skips traces with missing source events or mismatched owners and preserves messages, metrics, trace IDs and experiment bindings.
+
+Benchmark execution failures use the existing completion error code and message. The client extracts the failing stage and a public reason before workspace cleanup. A JiuwenSwarm personal Process CLI failure can include its runtime error code. An enterprise session rejection can identify an empty routing pool when the gateway reports it. Case details and execution progress use the same diagnostic.

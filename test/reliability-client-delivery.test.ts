@@ -55,6 +55,27 @@ for (const mode of ['rejected', 'lost', 'invalid-success'] as const) test(`${mod
   assert.equal(configPulls, 0, 'configuration execution started without accepted receipt')
 })
 
+test('receipt transport waits within the command deadline, capped at 30 seconds', async t => {
+  const now = Date.now()
+  const timeouts: number[] = []
+  t.mock.method(Date, 'now', () => now)
+  t.mock.method(AbortSignal, 'timeout', (milliseconds: number) => {
+    timeouts.push(milliseconds)
+    return new AbortController().signal
+  })
+  t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 409 }))
+  const config = { insightBaseUrl: 'http://fixture.invalid', clientId: 'fixture', deviceCredential: 'synthetic' }
+  for (const remaining of [20_000, 60_000, -1]) {
+    await client.handleCommand(config, {
+      commandId: `receipt-deadline-${remaining}`,
+      action: 'APPLY_CLIENT_CONFIG',
+      expiresAt: new Date(now + remaining).toISOString(),
+      payload: {},
+    }, async () => {})
+  }
+  assert.deepEqual(timeouts, [20_000, 30_000, 1])
+})
+
 test('a real HTTP poll requests the configured short wait', async (t) => {
   let requestPath = ''
   const server = http.createServer((req, res) => { requestPath = req.url || ''; res.writeHead(204); res.end() })

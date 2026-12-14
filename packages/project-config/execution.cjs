@@ -17,7 +17,7 @@
 'use strict'
 
 const definitions = { xgovernor: require('./execution/xgovernor.cjs'), local: require('./execution/local.cjs') }
-const LEGACY_BINDINGS = [{ benchmarks: ['swe-bench'], platforms: ['pi-agent', 'xiaoo'], profile: 'xgovernor-local-docker' }]
+const LEGACY_BINDINGS = []
 const object = value => value && typeof value === 'object' && !Array.isArray(value)
 const keyPattern = /^[a-z][a-z0-9-]{0,63}$/
 function normalizeExecutionConfig(value = {}) {

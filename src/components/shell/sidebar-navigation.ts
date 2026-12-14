@@ -20,7 +20,6 @@ export type SidebarIconKey =
     | 'observe'
     | 'agent'
     | 'trace'
-    | 'infra'
     | 'evaluation'
     | 'experiment'
     | 'dataset'
@@ -86,7 +85,6 @@ const OBSERVE_ITEM: SidebarNavItem = {
             icon: 'metrics',
             matchPrefixes: ['/version-analysis', '/version-management'],
         },
-        { key: 'infra', href: '/infra', labelKey: 'nav.infra', icon: 'infra' },
     ],
 };
 
@@ -103,8 +101,9 @@ const EVALUATION_ITEM: SidebarNavItem = {
 
 const DIAGNOSIS_ITEM: SidebarNavItem = {
     key: 'diagnosis',
-    href: '/fault',
-    labelKey: 'nav.fault',
+    href: '/agent-debug',
+    matchPrefixes: ['/agent-debug'],
+    labelKey: 'nav.agentDebug',
     icon: 'diagnosis',
 };
 
@@ -134,7 +133,6 @@ const CONTINUOUS_OPTIMIZATION_ITEM: SidebarNavItem = {
 const CONFIG_CHILDREN: SidebarNavItem[] = [
     { key: 'skill-management', href: '/config/skills', labelKey: 'nav.skillManagement', icon: 'skill' },
     { key: 'model-registry', href: '/modelconfig/registry', labelKey: 'nav.modelRegistry', icon: 'model' },
-    { key: 'agent-runtimes', href: '/config/runtimes', labelKey: 'nav.agentRuntimes', icon: 'config' },
     { key: 'web-search', href: '/modelconfig/web-search', labelKey: 'nav.webSearch', icon: 'web' },
     { key: 'access-install', href: '/accessconfig/install', labelKey: 'nav.accessInstall', icon: 'install' },
     { key: 'access-client', href: '/accessconfig/client', labelKey: 'nav.accessClient', icon: 'install' },
@@ -148,7 +146,18 @@ const USAGE_ITEM: SidebarNavItem = {
     badge: { text: 'ADMIN', kind: 'g' },
 };
 
-export function getSidebarNavigation(showUsage: boolean): SidebarNavItem[] {
+export function getSidebarNavigation(showUsage: boolean, showAccounts = false): SidebarNavItem[] {
+    const configChildren = [...CONFIG_CHILDREN];
+    if (showAccounts) {
+        configChildren.push({
+            key: 'accounts',
+            href: '/config/accounts',
+            labelKey: 'nav.accounts',
+            icon: 'agent',
+        });
+    }
+    if (showUsage) configChildren.push(USAGE_ITEM);
+
     return [
         DASHBOARD_ITEM,
         QUICKSTART_ITEM,
@@ -160,7 +169,7 @@ export function getSidebarNavigation(showUsage: boolean): SidebarNavItem[] {
             key: 'config',
             labelKey: 'nav.configGroup',
             icon: 'config',
-            children: showUsage ? [...CONFIG_CHILDREN, USAGE_ITEM] : CONFIG_CHILDREN,
+            children: configChildren,
         },
     ];
 }

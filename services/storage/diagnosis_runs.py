@@ -15,6 +15,8 @@ from .legacy_history import is_historical_control, assert_control_live
 MAX_BYTES=16*1024*1024
 MAX_PROGRESS=1024*1024
 GENERATOR='agent-debug-diagnosis-skill@0.6:evaluation-input-v1'
+AGENT_DEBUG_GENERATOR='agent-debug-diagnosis:report'
+WORK_ACTIONS={'claim','load_work','renew','complete','fail','cancel'}
 SLOT='diagnosis'
 
 
@@ -130,6 +132,10 @@ class DiagnosisRuns:
                 for item in value:secrets(item)
         secrets(skills);secrets(model)
         config={'frozen_skills':copy.deepcopy(skills),'model_selection':copy.deepcopy(model)}
+        bundle_hash=body.get('bundle_hash')
+        if bundle_hash is not None:
+            if not isinstance(bundle_hash,str) or not re.fullmatch('[0-9a-f]{64}',bundle_hash):raise ValueError('Invalid trace bundle hash')
+            config['bundle_hash']=bundle_hash
         if body.get('retry_of_run_id') is not None:config['retry_of_run_id']=identifier(body['retry_of_run_id'])
         _size(config,MAX_BYTES);return config
 
@@ -164,6 +170,7 @@ class DiagnosisRuns:
         if not interactions:raise Conflict('Trace has no diagnosable trajectory')
         skills=self._skills(execution,config['frozen_skills']);generator=body.get('generator',GENERATOR)
         if not isinstance(generator,str) or not 1<=len(generator)<=300:raise ValueError('Invalid generator')
+        if config.get('bundle_hash') and (generator!=AGENT_DEBUG_GENERATOR or before['kind']!='experiment'):raise ValueError('Trace bundle binding requires an experiment Agent Debug diagnosis')
         if before['kind']=='experiment':
             exp=before['experiment'];case=before['case'];attempts=case.get('traceAttempts',[])
             attempt=attempts[-1] if attempts else None
@@ -188,7 +195,7 @@ class DiagnosisRuns:
             self.experiments._verify_evidence(con,token,ws,evidence)
         binding={'source':{k:body[k] for k in ('source_kind','experiment_id','case_id','result_ids','trace_id','execution_id','generated_at') if k in body},'vector':before['vector'],'evidence':evidence,'config':config,'snapshot':snapshot,'generator':generator,'source_report':report,'plans':before.get('plans',[])}
         fingerprint=_hash({'vector':before['vector'],'trace':evidence['snapshot_hash'],'skills':skills})
-        input_hash=_hash({'snapshot':snapshot,'source_fingerprint':fingerprint,'generator':generator,'model_selection':config['model_selection'],**({'report':report} if report is not None else {})})
+        input_hash=_hash({**({'bundle_hash':config['bundle_hash']} if 'bundle_hash' in config else {}),'snapshot':snapshot,'source_fingerprint':fingerprint,'generator':generator,'model_selection':config['model_selection'],**({'report':report} if report is not None else {})})
         return binding,{'snapshot':snapshot,'input_hash':input_hash,'source_fingerprint':fingerprint,'generator':generator,'execution_id':execution['id'],'experiment_id':body.get('experiment_id'),'case_id':body.get('case_id')},before['scope']
 
     def _verify_tx(self,con,token,ws,row,plan):
@@ -284,7 +291,16 @@ class DiagnosisRuns:
             legacy = self._plan(row)['legacy_history']
             value.update(historical_inert=True,completedAt=legacy.get('completed_at'))
         if row['actor_principal_id']!=scope.principal_id:return value|{'gold_redacted':True,'snapshot':None,'report':None,'progress':None,'execution_id':None}
-        if metadata_only:value.update(metadata_only=True,snapshot=None,report=None,progress=None,execution_id=None)
+        if metadata_only:
+            value.update(metadata_only=True,snapshot=None,report=None,progress=None,execution_id=None)
+            plan=self._plan(row)
+            try:
+                self.experiments._source_route(con,scope,ws,plan['evidence']['manifest'])
+                for source in plan.get('plans',[]):self.experiments._source_assets(con,scope,ws,row['experiment_id'],source['run_id'])
+            except (Forbidden,Conflict):
+                return value
+            if source_routes is not None:source_routes.append(plan['evidence']['manifest'])
+            value['execution_id']=plan['snapshot'].get('execution',{}).get('id')
         else:
             plan=self._plan(row);self.experiments._source_route(con,scope,ws,plan['evidence']['manifest'])
             for source in plan.get('plans',[]):self.experiments._source_assets(con,scope,ws,row['experiment_id'],source['run_id'])
@@ -328,7 +344,7 @@ class DiagnosisRuns:
                 plan=self._plan(row)
                 keys=('experiment_id','case_id','result_ids','trace_id','execution_id','generated_at')
                 supplied={k:body[k] for k in keys if k in body};source={k:plan['source'][k] for k in keys if k in plan['source']}
-                if body.get('source_kind','experiment')!=plan['source'].get('source_kind','experiment') or _hash(supplied)!=_hash(source) or body.get('retry_of_run_id')!=plan['config'].get('retry_of_run_id'):raise Conflict('Diagnosis request key has another source')
+                if body.get('generator',plan['generator'])!=plan['generator'] or body.get('source_kind','experiment')!=plan['source'].get('source_kind','experiment') or _hash(supplied)!=_hash(source) or body.get('retry_of_run_id')!=plan['config'].get('retry_of_run_id'):raise Conflict('Diagnosis request key has another source')
                 identity=row['diagnosis_id']
             return {'found':True,'result':self._read(token,ws,identity)}
         if action in {'preview','submit'}:
@@ -342,10 +358,12 @@ class DiagnosisRuns:
                         if old['input_hash']!=expected:raise Conflict('Diagnosis request key has another input')
                         plan=self._plan(old)
                         supplied={k:body[k] for k in ('source_kind','experiment_id','case_id','result_ids','trace_id','execution_id','generated_at') if k in body}
+                        if body.get('generator',GENERATOR)!=plan['generator'] and old['source_kind']=='experiment':raise Conflict('Diagnosis request key has another generator')
                         if _hash(supplied)!=_hash(plan['source']) or _hash(self._config(body))!=_hash(plan['config']):raise Conflict('Diagnosis request key has another source or frozen configuration')
                         return self._read(token,ws,old['diagnosis_id'])
             plan,preview,prepared_scope=self._prepare(token,ws,body)
             if action=='preview':return preview
+            if preview['generator']==AGENT_DEBUG_GENERATOR and not plan['config'].get('bundle_hash'):raise ValueError('Agent Debug trace bundle is required')
             if expected!=preview['input_hash']:raise Conflict('Diagnosis input changed; refresh preview')
             digest,ref=self._put(plan);identity=str(uuid.uuid4());now=self.control.clock()
             with self.control.transaction(('diagnosis', ws), ('evaluation', ws), ('trace', ws), ('platform', ws)) as con:
@@ -392,10 +410,15 @@ class DiagnosisRuns:
             current,preview,_=self._prepare(token,ws,plan['source']|plan['config']|{'generator':plan['generator']},trusted=True)
             if preview['source_fingerprint']!=row['source_fingerprint'] or preview['input_hash']!=row['input_hash']:raise Conflict('Diagnosis source changed')
             return {'valid':True,'input_hash':row['input_hash'],'source_fingerprint':row['source_fingerprint'],'snapshot':plan['snapshot'],**self._source_models(plan)}
-        if action not in {'claim','load_work','renew','complete','fail','cancel'}:raise ValueError('Unsupported DiagnosisRun action')
+        if action not in WORK_ACTIONS:raise ValueError('Unsupported DiagnosisRun action')
         with self.control.transaction(('diagnosis', ws), ('evaluation', ws), ('trace', ws), ('platform', ws)) as con:
             row,scope=self._row(con,token,ws,identity,True);self.iam._workspace(scope,ws,'write');plan=self._plan(row)
             assert_control_live(con,ws,'diagnosisRun',identity)
+            if row['generator']==AGENT_DEBUG_GENERATOR:
+                if not callable(self.frozen_assets_verifier) or self.frozen_assets_verifier(token,ws,copy.deepcopy(body)) is not True:raise Forbidden('Agent Debug work requires verified controller')
+                if action=='complete':
+                    report=body.get('report')
+                    if not isinstance(report,dict) or report.get('schema')!='agent-debug' or not isinstance(report.get('artifacts'),dict) or not isinstance(report['artifacts'].get('output'),list):raise ValueError('Invalid Agent Debug report')
             if action!='cancel':self.iam._workspace(scope,ws,'execute')
             if action=='claim':
                 self._verify_tx(con,token,ws,row,plan);worker=identifier(body.get('worker_id'));lease=self.experiments._lease(body);now=self.control.clock()

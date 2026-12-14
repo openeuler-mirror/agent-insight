@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "schema_sha256": "38296423ea35fcbad5c670d514292958029d3e9fb302429c4d359a76d1a82443",
+  "schema_sha256": "e576c9ab1ff0b48392351e36f0e4293dd0bc4fef48446bd46fd6e736b1f5f7f6",
   "mode": "planning-only",
   "models": [
     {
@@ -403,6 +403,46 @@
           "required": true,
           "handling": "credential_quarantine_no_direct_copy",
           "sensitivity": "contains_or_may_contain_credentials",
+          "structured_content": null
+        },
+        {
+          "field": "passwordHash",
+          "column": "passwordHash",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": false,
+          "handling": "credential_quarantine_no_direct_copy",
+          "sensitivity": "contains_or_may_contain_credentials",
+          "structured_content": null
+        },
+        {
+          "field": "passwordUpdatedAt",
+          "column": "passwordUpdatedAt",
+          "prisma_type": "DateTime",
+          "sqlite_type": "DATETIME",
+          "required": false,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "mustChangePassword",
+          "column": "mustChangePassword",
+          "prisma_type": "Boolean",
+          "sqlite_type": "BOOLEAN",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "disabledAt",
+          "column": "disabledAt",
+          "prisma_type": "DateTime",
+          "sqlite_type": "DATETIME",
+          "required": false,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
           "structured_content": null
         },
         {
@@ -15815,6 +15855,328 @@
         }
       ],
       "relations": [],
+      "logical_relations": [],
+      "native_identity": []
+    },
+    {
+      "model": "EvaluationAssetHead",
+      "table": "EvaluationAssetHead",
+      "domain": "assets",
+      "target": "evaluation_asset_identity",
+      "migration_status": "pending_conversion",
+      "credentials": "private_review_required",
+      "owner": {
+        "kind": "direct",
+        "column": "user"
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique_keys": [
+        [
+          "user",
+          "kind",
+          "businessId"
+        ]
+      ],
+      "columns": [
+        {
+          "field": "id",
+          "column": "id",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "user",
+          "column": "user",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "kind",
+          "column": "kind",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "businessId",
+          "column": "businessId",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "publishedVersion",
+          "column": "publishedVersion",
+          "prisma_type": "Int",
+          "sqlite_type": "INTEGER",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "revision",
+          "column": "revision",
+          "prisma_type": "Int",
+          "sqlite_type": "INTEGER",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "archived",
+          "column": "archived",
+          "prisma_type": "Boolean",
+          "sqlite_type": "BOOLEAN",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "createdAt",
+          "column": "createdAt",
+          "prisma_type": "DateTime",
+          "sqlite_type": "DATETIME",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "updatedAt",
+          "column": "updatedAt",
+          "prisma_type": "DateTime",
+          "sqlite_type": "DATETIME",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        }
+      ],
+      "relations": [],
+      "logical_relations": [],
+      "native_identity": []
+    },
+    {
+      "model": "EvaluationAssetVersion",
+      "table": "EvaluationAssetVersion",
+      "domain": "assets",
+      "target": "evaluation_asset_release",
+      "migration_status": "pending_conversion",
+      "credentials": "private_review_required",
+      "owner": {
+        "kind": "inherited",
+        "relations": [
+          "asset"
+        ]
+      },
+      "primary_key": [
+        "id"
+      ],
+      "unique_keys": [
+        [
+          "assetId",
+          "version"
+        ]
+      ],
+      "columns": [
+        {
+          "field": "id",
+          "column": "id",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "assetId",
+          "column": "assetId",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "version",
+          "column": "version",
+          "prisma_type": "Int",
+          "sqlite_type": "INTEGER",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "contentJson",
+          "column": "contentJson",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": "opaque_private_untransformed"
+        },
+        {
+          "field": "contentHash",
+          "column": "contentHash",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "note",
+          "column": "note",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "source",
+          "column": "source",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "createdAt",
+          "column": "createdAt",
+          "prisma_type": "DateTime",
+          "sqlite_type": "DATETIME",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        }
+      ],
+      "relations": [
+        {
+          "field": "asset",
+          "target_model": "EvaluationAssetHead",
+          "from": [
+            "assetId"
+          ],
+          "to": [
+            "id"
+          ],
+          "on_delete": "Restrict"
+        }
+      ],
+      "logical_relations": [],
+      "native_identity": []
+    },
+    {
+      "model": "EvaluationAssetDraft",
+      "table": "EvaluationAssetDraft",
+      "domain": "assets",
+      "target": "evaluation_asset_working_draft",
+      "migration_status": "pending_conversion",
+      "credentials": "private_review_required",
+      "owner": {
+        "kind": "inherited",
+        "relations": [
+          "asset"
+        ]
+      },
+      "primary_key": [
+        "assetId"
+      ],
+      "unique_keys": [],
+      "columns": [
+        {
+          "field": "assetId",
+          "column": "assetId",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "baseVersion",
+          "column": "baseVersion",
+          "prisma_type": "Int",
+          "sqlite_type": "INTEGER",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "revision",
+          "column": "revision",
+          "prisma_type": "Int",
+          "sqlite_type": "INTEGER",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        },
+        {
+          "field": "contentJson",
+          "column": "contentJson",
+          "prisma_type": "String",
+          "sqlite_type": "TEXT",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": "opaque_private_untransformed"
+        },
+        {
+          "field": "updatedAt",
+          "column": "updatedAt",
+          "prisma_type": "DateTime",
+          "sqlite_type": "DATETIME",
+          "required": true,
+          "handling": "private_pending_conversion",
+          "sensitivity": "private_source_data",
+          "structured_content": null
+        }
+      ],
+      "relations": [
+        {
+          "field": "asset",
+          "target_model": "EvaluationAssetHead",
+          "from": [
+            "assetId"
+          ],
+          "to": [
+            "id"
+          ],
+          "on_delete": "Restrict"
+        }
+      ],
       "logical_relations": [],
       "native_identity": []
     }

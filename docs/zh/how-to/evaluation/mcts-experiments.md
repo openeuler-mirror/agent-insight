@@ -1,17 +1,20 @@
 ---
 title: "MCTS 实验用户使用说明书"
-description: "使用 Pi + MCTS 接入 Agent Insight，并创建、执行和查看 SWE-bench 或 ZSoft 实验"
-keywords: ["Agent Insight", "MCTS", "SWE-bench", "ZSoft", "评测实验"]
+description: "使用 Pi + MCTS 接入 Agent Insight，并创建、执行和查看 SWE-bench 实验"
+keywords: ["Agent Insight", "MCTS", "SWE-bench", "评测实验"]
 changefreq: monthly
 ---
 
 <a id="mcts-实验用户使用说明书"></a>
+
+本文记录原 MCTS Benchmark 的操作。原独立评分服务已下线，已有实验的得分、日志和 Trace 可以继续查看。当前 Benchmark 的部署和运行步骤见 [Harbor Benchmark 指南](./benchmarks/deploy-services.md)。
+
 适用于已部署 MCTS 和 xGovernor 的使用者。**所有终端命令在 MCTS 执行机上执行**；文中及截图中的地址、目录和主机均为示例，请使用自己的配置。
 
 ## 1. 接入前准备
 
 - MCTS 原始命令能够正常运行，支持输出目录隔离和中断清理。
-- 执行机已安装 Git、Node.js 22.19.0+，MCTS 使用 Python 3.11+。SWE-bench 还要求该环境安装 `datasets` 并提供 `run_union.sh`；ZSoft 不依赖这两项。
+- 执行机已安装 Git、Node.js 22.19.0+，MCTS 使用 Python 3.11+。SWE-bench 还要求该环境安装 `datasets` 并提供 `run_union.sh`。
 - 平台已导入所需 Benchmark 数据集，Benchmark 评测服务可用。
 
 确认 MCTS 的 `testcases_union/config.env` 已配置可访问的 xGovernor，安装器会沿用这份配置。模型和 E2B 凭据由 xGovernor 部署者配置，详见 [MCTS 接入指南](../observability/mcts-xgovernor.md#用于平台-benchmark-实验)。
@@ -26,7 +29,7 @@ changefreq: monthly
 curl -sSf "https://insight.example.com/api/ingest/setup?key=<当前账号的APIKey>&yes=1&frameworks=mcts-xgovernor" | AGENT_INSIGHT_MCTS_REPO_DIR='/opt/MCTS' bash
 ```
 
-以页面生成的命令为准。安装器检查仓库、Python 版本和 xGovernor 连接；客户端再分别探测 SWE-bench 与 ZSoft 能力，安装采集器，将路径保存到 `~/.agent-insight/.env`，最后注册并启动客户端。**无需再编辑配置或手动重启**；检查失败时先处理提示，再重新执行同一命令。
+以页面生成的命令为准。安装器检查仓库、Python 版本和 xGovernor 连接；客户端再分别探测 SWE-bench 能力，安装采集器，将路径保存到 `~/.agent-insight/.env`，最后注册并启动客户端。**无需再编辑配置或手动重启**；检查失败时先处理提示，再重新执行同一命令。
 
 安装器复用 MCTS 的连接和凭据配置，不改动 MCTS 仓库。默认使用 `<仓库>/.venv/bin/python`；仓库外的解释器可由部署者预设 `AGENT_INSIGHT_MCTS_PYTHON`。正常安装不需要设置 `mctsTraceLauncher`。
 
@@ -48,9 +51,8 @@ curl -sSf "https://insight.example.com/api/ingest/setup?key=<当前账号的APIK
 
 ### 4.1 实验设计
 
-填写实验名称，选择 **`mcts-coordinator`**、所需的 **Benchmark 数据集（SWE-bench 或 ZSoft）**和 **无变量 · 单组**，点击 **下一步**。
+填写实验名称，选择 **`mcts-coordinator`**、所需的 **Benchmark 数据集（SWE-bench）**和 **无变量 · 单组**，点击 **下一步**。
 
-以下截图以 SWE-bench 为例；运行 ZSoft 时选择 ZSoft 数据集，后续操作相同。
 
 ![实验设计页面：选择 mcts-coordinator、SWE-bench Verified 和无变量单组实验](../../../images/agent/evaluation/mcts/experiment-design.png)
 
@@ -90,15 +92,14 @@ curl -sSf "https://insight.example.com/api/ingest/setup?key=<当前账号的APIK
 
 打开实验详情查看进度和 Case 结果。**已完成**表示评测流程完成，是否解决任务以 **Resolved** 为准；执行失败时点击 Case 的 **详情**查看错误。
 
-![实验详情页面：综合分、Harness 结果、同评测基线趋势和 Case 明细中的 model.patch 与 Resolved 结果](../../../images/agent/evaluation/mcts/experiment-result.png)
+![旧版实验详情截图，展示单条 Case 的 model.patch 和 Resolved 结果](../../../images/agent/evaluation/mcts/experiment-result.png)
 
-*图 8：单条 Case 通过评测的结果示例。*
+*图 8：旧版实验详情中的单条 Case 结果。*
 
 ### 5.2 最终 Patch 与评测证据
 
 在 Case 明细点击 **详情**，查看或下载 **`model.patch`**、评测报告和日志。MCTS 从多个分支中选择最终 Patch，客户端自动上传，无需手工提交。
 
-ZSoft 的提交物为 **`poc`**。“评测证据”保留官方原始 `evaluation.json`、`record.json`、评测及清理日志，以及 `judge-evidence/`、`public-feedback/` 内的全部输出文件。文件夹可点击展开，文件可查看、下载；点击 **完整官方输出** 下载保留目录结构的 ZIP。空日志也保留，失败时仍可查看已经生成的输出。旧实验不会自动补齐完整报告，需点击 **Benchmark 重评**。
 
 ![Benchmark Case 详情：顶部前往链路观测入口、model.patch、评测结果和证据](../../../images/agent/evaluation/mcts/case-result.png)
 
@@ -125,10 +126,7 @@ ZSoft 的提交物为 **`poc`**。“评测证据”保留官方原始 `evaluati
 | `MCTS_LLM_INSUFFICIENT_BALANCE` | 模型服务明确返回余额或付费额度不足，检查所用账户或渠道后重跑 Case |
 | `MCTS_LLM_OUTPUT_TRUNCATED` | 输出达到 token 上限，写文件工具可能未执行；缩短单次输出或分段写入，并核对有效输出限额 |
 | 环境修复后重新执行 | 点击 **重试 / 重跑 Case**，沿用原实验参数 |
-| 已有 Patch，评测阶段失败 | 点击 **Benchmark 重评**，使用已有提交物重新评测 |
 | 需要中止执行 | 使用平台停止入口；中断时尚未生成 Patch 的 Case 可能没有提交物 |
-
-不同 Case 可以同时提交 **Benchmark 重评**，复用已有提交物，不重新执行 MCTS。首次评测和重评共用评测服务的并发容量；例如服务配置 `EVALUATOR_MAX_CONCURRENCY=4` 时，合计最多同时执行 4 个评测，其余自动排队。若管理员配置了单用户并发配额，还需遵守该配额。同一 Case 在重评完成前不能重复提交。重评会自动触发镜像准备，镜像尚未就绪时显示等待并自动重试。
 
 **Trace 耗时与执行上限的计时范围不同。** Trace 可能未包含首次 xGovernor 请求前的准备时间；Case 总耗时还包含工作区准备和中断清理。判断是否超时，以 Case 的错误说明和配置上限为准。
 

@@ -23,6 +23,7 @@ import { resolveTraceReadScope } from '@/lib/auth/admin';
 import { bucketStarts, normalizeWindow, planOf } from '@/lib/fleet/agg';
 import { aggregateFleetReliability, type ReliabilityEventRow, type ReliabilityExecutionRow } from '@/lib/fleet/reliability';
 import { prisma } from '@/lib/storage/prisma';
+import { demoTraceFilter } from '@/lib/demo/coding/isolation';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,9 +42,10 @@ export async function GET(req: Request) {
         const starts = bucketStarts(now, plan);
         const from = new Date(starts[0]);
         const userFilter = analytics ? {} : user ? { user } : {};
+        const demoFilter = analytics ? {} : await demoTraceFilter(user || null, url.searchParams.get('includeDemo') === '1');
 
         const rows = (await executionReader.findMany({
-            where: { ...userFilter, isSubagent: false, timestamp: { gte: from } },
+            where: { ...userFilter, ...demoFilter, isSubagent: false, timestamp: { gte: from } },
             select: {
                 id: true, taskId: true, timestamp: true, framework: true, agentName: true, query: true,
                 toolCallErrorCount: true, failures: true, callStats: true,

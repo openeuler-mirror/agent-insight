@@ -40,7 +40,8 @@ const { getAgentInsightHome } = require('./agent-insight-home.cjs')
 const { prepareSkillExperimentWorkspace } = require('./skill-experiment-workspace.cjs')
 const skillDeploymentRuntime = require('./skill-deployment-runtime.cjs')
 const { inspectOpencodeRuntime } = require('./opencode-runtime.cjs')
-const { checkOpenCodeModelConfigAsync } = require('./opencode-connection-config.cjs')
+const { checkOpenCodeModelConfigAsync, resolveHarborOpenCodeV2Model, resolveHarborHostOpenCode } = require('./opencode-connection-config.cjs')
+const { resolveHarborJiuwenModel } = require('./jiuwen-experiment-runtime.cjs')
 const { prepareOpencodeEventChannel, createOpencodeEventReader } = require('./opencode-experiment-events.cjs')
 const { createOrdinaryExperimentStore } = require('./ordinary-experiment-state.cjs')
 const { extractStructuredAgentError, sanitizeAgentDiagnostic, classifyAgentExitFailure, createAgentRunError, createOpencodeFailureMonitor } = require('./agent-run-diagnostics.cjs')
@@ -60,6 +61,7 @@ const WHITELIST = new Set([
   'PREPARE_EXECUTION_ENVIRONMENT',
   'PRECHECK_SKILL_DEPLOYMENT',
   'DEPLOY_SKILL_ARTIFACT',
+  'RUN_DEMO_STEP',
 ])
 
 // 配置类 action 禁止携带下载地址/路径/完整配置；运行类禁止携带自由执行字段。
@@ -149,8 +151,8 @@ function loadConfig() {
 
 function mctsRuntime() {
   const candidates = [
-    path.join(__dirname, 'executor', 'mcts-runtime.cjs'),
-    path.join(__dirname, '..', 'services', 'executor', 'src', 'mcts-runtime.cjs'),
+    path.join(__dirname, 'executor', 'mcts-config.cjs'),
+    path.join(__dirname, '..', 'services', 'executor', 'src', 'mcts-config.cjs'),
   ]
   const runtimePath = candidates.find(candidate => fs.existsSync(candidate))
   return runtimePath ? require(runtimePath) : null
@@ -160,7 +162,6 @@ function executionRuntimePath() {
   const candidates = [path.join(__dirname, 'executor', 'execution-config.cjs'), path.join(__dirname, '..', 'services', 'executor', 'src', 'execution-config.cjs')]
   return candidates.find(candidate => fs.existsSync(candidate))
 }
-function executionRuntime() { return require(executionRuntimePath()) }
 function clearEnvironmentProbeCache() {
   cachedProbe = null
   cachedFiCwd = undefined
@@ -561,6 +562,7 @@ function capabilityDiscoveryFingerprint(cfg = {}) {
     path.join(configRoot, 'oh-my-openagent.json'),
     path.join(configRoot, 'oh-my-opencode.json'),
     path.join(xdgConfigRoot, 'xiaoo', 'config.toml'),
+    ...(process.env.XIAOO_CONFIG ? [process.env.XIAOO_CONFIG] : []),
     path.join(insightDataRoot, 'xiaoo-trace-collector', 'plugin.json'),
     which('xiaoo') || path.join(insightDataRoot, 'bin', 'xiaoo'),
     which('pi') || path.join(insightDataRoot, 'bin', 'pi'),
@@ -573,7 +575,6 @@ function capabilityDiscoveryFingerprint(cfg = {}) {
     path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'config.env'),
     path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'core', 'main.py'),
     path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'res', 'xgovernor_client.py'),
-    path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'res', 'task_plugins', 'zsoft'),
     path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'res', 'mode.py'),
     mctsPython,
     mctsTraceLauncher,
@@ -907,6 +908,7 @@ function buildCapabilities(cfg, opts) {
         unavailableReason: !runtime.ready ? runtime.reason || '运行时尚未就绪'
           : !normalizeModelIds(info?.agents).length ? sanitizeAgentDiagnostic(info?.note) || `${id} Agent 列表为空，请检查探测结果` : undefined,
         ...(id === 'opencode' && [1, 2].includes(runtime.major) && runtime.ready ? { skillSnapshotVersion: 5 } : {}),
+        ...(id === 'opencode' && runtime.major === 2 && runtime.ready ? { multiTurn: true, sessionContinuation: true, conversationVersion: 1 } : {}),
       },
       skillDeployment: {
         protocolVersion: 1,
@@ -966,7 +968,7 @@ function buildCapabilities(cfg, opts) {
   if (jiuwenRuntime.ready || jiuwenRuntime.enterprise) {
     const existing = platforms.find(platform => platform.id === 'jiuwenswarm')
     const capability = {
-      ...(jiuwenRuntime.enterprise ? { version: 'enterprise-ws-v1', agentCatalog: jiuwenRuntime.agentCatalog || [], runBenchmarkCase: { version: 1, returnsTraceId: false } } : {}),
+      ...(jiuwenRuntime.enterprise ? { version: 'enterprise-ws-v1', agentCatalog: jiuwenRuntime.agentCatalog || [] } : {}),
       agents: jiuwenRuntime.enterprise ? jiuwenRuntime.agents || [] : ['main_agent'], models: jiuwenRuntime.models || [],
       runExperimentCase: { version: 2, returnsTraceId: true, ready: jiuwenRuntime.ready,
         ...(!jiuwenRuntime.ready ? { unavailableReason: jiuwenRuntime.reason } : {}) },
@@ -975,38 +977,14 @@ function buildCapabilities(cfg, opts) {
     if (existing) Object.assign(existing, capability)
     else platforms.push({ id: 'jiuwenswarm', ...capability })
   }
-  const mcts = mctsRuntime()
-  const mctsConfigured = Boolean(String(cfg.mctsRepoDir || '').trim())
-  const mctsProbe = mctsConfigured && mcts
-    ? mcts.probeMctsBenchmarkRuntime(cfg)
-    : { ready: false, reason: mcts ? 'MCTS 仓库路径未配置' : 'MCTS 执行器模块不存在' }
-  if (mctsConfigured) {
-    platforms = platforms.filter(platform => platform.id !== 'pi-mcts')
-    platforms.push({
-      id: 'pi-mcts', models: [], agents: ['pi-mcts'],
-      runBenchmarkCase: { version: 1, returnsTraceId: true },
-      actions: ['RUN_BENCHMARK_CASE'],
-    })
-  }
-  const zsoftProbe = mctsConfigured && mcts?.probeMctsZsoftRuntime
-    ? mcts.probeMctsZsoftRuntime(cfg) : { ready: false }
-  const mctsReady = mctsProbe.ready || zsoftProbe.ready
   const components = {
     clientVersion: AGENT_VERSION,
-    'mcts-zsoft-export/v1': { ready: zsoftProbe.ready, ...(zsoftProbe.reason ? { note: zsoftProbe.reason } : {}) },
-    'mcts-swe-bench/v1': { ready: mctsProbe.ready, ...(mctsProbe.reason ? { note: mctsProbe.reason } : {}) },
-    'git-workspace/v1': { ready: true },
+    'harbor/v1': { supported: true },
+    'harbor-snapshot-job/v1': { ready: true },
+    'harbor-snapshot-job-trace/v1': { ready: true },
     'concurrent-execution/v1': { ready: true },
-    'git-patch/v1': { ready: true },
-    'public-bundle-workspace/v1': { ready: true },
-    'zsoft-tasks-workspace/v3': { ready: true },
-    'single-file/v1': { ready: true },
   }
   for (const platform of platforms) {
-    if (platform.id === 'pi-mcts') {
-      components['agent-runtime/pi-mcts/v1'] = { ready: mctsReady, ...(!mctsReady && mctsProbe.reason ? { note: mctsProbe.reason } : {}) }
-      continue
-    }
     const runtime = runtimeFor(platform.id)
     components[`agent-runtime/${platform.id}/v1`] = {
       ready: platform.runExperimentCase?.returnsTraceId === true && runtime.ready,
@@ -1016,22 +994,7 @@ function buildCapabilities(cfg, opts) {
   for (const platform of platforms) {
     platform.parameterDefinitions = definitions.filter(definition => definition.targets.some(target => target.platform === platform.id))
   }
-  const execution = executionRuntime().executionCapabilities({ runtimeProbe: runtimeFor, nativePlatforms: platforms })
-  components['execution-backend/v1'] = { ready: true }
-  for (const capability of execution.profiles) {
-    for (const target of capability.profile.targets) {
-      let platform = platforms.find(item => item.id === target.platform)
-      const trace = capability.targetCapabilities?.[target.platform]?.returnsTraceId === true
-      if (!platform) {
-        platform = { id: target.platform, agents: target.agents, models: capability.profile.models, actions: ['RUN_BENCHMARK_CASE'] }
-        platforms.push(platform)
-      }
-      if (trace) platform.runBenchmarkCase = { version: 1, returnsTraceId: true }
-    }
-  }
   return {
-    executionProfiles: execution.profiles,
-    executionBindings: execution.config.bindings,
     platforms,
     actions: [...WHITELIST],
     components,
@@ -1043,23 +1006,7 @@ function buildCapabilities(cfg, opts) {
   }
 }
 
-function benchmarkAgentPlatformsFromCapabilities(capabilities) {
-  const components = capabilities?.components || {}
-  return [...new Set((capabilities?.platforms || [])
-    .filter((platform) => {
-      const executionReady = capabilities.executionProfiles?.some(item => item.profile.targets.some(target => target.platform === platform.id)
-        && (item.targetReadiness?.[platform.id] || item).ready)
-      if (executionReady && platform.runBenchmarkCase?.returnsTraceId === true) return true
-      const component = components[`agent-runtime/${platform.id}/v1`]
-      const ready = component === true
-        || (component && typeof component === 'object' && component.ready !== false)
-      const benchmarkTrace = platform.runBenchmarkCase?.returnsTraceId === true
-        || platform.runExperimentCase?.returnsTraceId === true
-      return benchmarkTrace && ready
-    })
-    .map((platform) => String(platform.id || '').trim())
-    .filter(Boolean))]
-}
+
 
 /**
  * 把同一份探测结果转成 FI Worker 期望的 inventory 形状。
@@ -1417,6 +1364,19 @@ async function executeAction(cfg, frame, sendStatus) {
     await sendStatus('FAILED', {
       error: { code: 'PAYLOAD_FORBIDDEN', message: `payload 不允许字段 ${forbiddenKey}` },
     })
+    return
+  }
+
+  if (action === 'RUN_DEMO_STEP') {
+    await sendStatus('RUNNING', { result: { state: 'RUNNING_DEMO' } })
+    try {
+      const result = await require('./demo-executor.cjs').runDemoStep({ cfg, payload })
+      await sendStatus('SUCCEEDED', { result })
+    } catch (error) {
+      await sendStatus('FAILED', {
+        error: { code: error.code || 'DEMO_STEP_FAILED', message: error.message },
+      })
+    }
     return
   }
 
@@ -1783,11 +1743,18 @@ const runtimeAdapters = {
 
 async function runExperimentCase(cfg, payload, onTraceId = async () => {}) {
   payload.signal?.throwIfAborted()
+  const conversation = normalizeExecutionConversation(payload.conversation)
+  const { conversationSessionId: _ignoredSessionId, ...safePayload } = payload
+  payload = safePayload
+  if (conversation && (payload.platform !== 'opencode' || payload.skillExecution?.version === 2)) {
+    throw createAgentRunError('MULTI_TURN_UNSUPPORTED', '当前执行端或评测模式不支持多轮对话')
+  }
   if (payload.platform === 'jiuwenswarm') {
     if (payload.skillExecution) throw createAgentRunError('AGENT_RUNTIME_UNAVAILABLE', 'JiuwenSwarm 暂不支持 Skill 版本隔离实验')
     return require('./jiuwen-experiment-runtime.cjs').run(payload)
   }
   const executable = which(runtimeAdapters[String(payload.platform)]?.executableName || String(payload.platform))
+  if (conversation && inspectOpencodeRuntime(executable).major !== 2) throw createAgentRunError('MULTI_TURN_UNSUPPORTED', '多轮执行需要支持会话续接的 OpenCode v2')
   let isolated = payload.skillExecution && executable ? prepareSkillExperimentWorkspace(executable, payload, undefined, cfg.clientId) : null
   if (!payload.skillExecution && !payload.cwd) {
     const root = path.join(cfg.workspaceBase || CLIENT_HOME, 'experiment-workspaces')
@@ -1806,12 +1773,48 @@ async function runExperimentCase(cfg, payload, onTraceId = async () => {}) {
       payload = { ...payload, model: checked.model }
       payload.signal?.throwIfAborted()
     }
-    return await runExperimentCaseImpl(cfg, payload, onTraceId, isolated)
+    if (!conversation) return await runExperimentCaseImpl(cfg, payload, onTraceId, isolated)
+    if (String(payload.input || '').trim() !== conversation.turns[0].input.trim()) throw createAgentRunError('INVALID_CONVERSATION', 'Case 输入与首轮输入不一致')
+    const sessionId = `ses_${randomBytes(13).toString('hex')}`
+    const completedTurnIds = []
+    const startedAt = new Date().toISOString()
+    const deadline = Date.now() + Math.max(1, Number(payload.timeoutSeconds) || 600) * 1000
+    let result, reported = false
+    for (const turn of conversation.turns) {
+      payload.signal?.throwIfAborted()
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw createAgentRunError('AGENT_TIMEOUT', '多轮 Case 执行超时')
+      result = await runExperimentCaseImpl(cfg, { ...payload, conversationSessionId: sessionId,
+        input: turn.input, timeoutSeconds: remaining / 1000,
+      }, async facts => {
+        if (!reported) { reported = true; await onTraceId(facts) }
+      }, isolated)
+      if (result.traceId !== sessionId) throw createAgentRunError('TRACE_ID_MISMATCH', '逐轮执行返回了不同的会话')
+      completedTurnIds.push(turn.id)
+    }
+    return { ...result, startedAt, conversation: { version: 1, sessionId, completedTurnIds } }
   } catch (error) {
     discardWorkspace = error.code === 'MODEL_UNAVAILABLE'
     if (payload.signal?.aborted && error.code !== 'EXECUTION_CANCELLED') throw createAgentRunError('EXECUTION_CANCELLED', '实验已取消')
     throw error
   } finally { isolated?.cleanup(discardWorkspace || Boolean(payload.signal?.aborted)) }
+}
+
+function normalizeExecutionConversation(value) {
+  if (value === undefined) return undefined
+  const invalid = () => { throw createAgentRunError('INVALID_CONVERSATION', '无效的逐轮 conversation 合同，只允许版本、轮次标识和输入') }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.version !== 1
+    || Object.keys(value).some(key => !['version', 'turns'].includes(key)) || !Array.isArray(value.turns)
+    || value.turns.length < 1 || value.turns.length > 20) invalid()
+  const ids = new Set()
+  const turns = value.turns.map(turn => {
+    if (!turn || typeof turn !== 'object' || Array.isArray(turn) || Object.keys(turn).some(key => !['id', 'input'].includes(key))
+      || typeof turn.id !== 'string' || !turn.id || turn.id.length > 100 || ids.has(turn.id)
+      || typeof turn.input !== 'string' || !turn.input.trim() || turn.input.length > 20000) invalid()
+    ids.add(turn.id)
+    return { id: turn.id, input: turn.input }
+  })
+  return { version: 1, turns }
 }
 
 function flushOpencodeTrace(traceId, { home = getAgentInsightHome(), timeoutMs = 20_000 } = {}) {
@@ -1881,6 +1884,7 @@ async function runExperimentCaseImpl(cfg, payload, onTraceId, isolated) {
     input,
     literalInput: triggerRouting,
     correlation,
+    conversationSessionId: payload.conversationSessionId,
   })
   if (invocation.sessionId && platform === 'opencode') env.AGENT_INSIGHT_EXPERIMENT_SESSION_ID = invocation.sessionId
   const runtimePlan = agentRuntimeOptions().runtimeInvocationOptions(platform, agent, payload.agentOptions)
@@ -2392,7 +2396,7 @@ function buildExperimentCaseInvocation(executable, input) {
 function buildOpencodeInvocation(executable, input) {
   const args = buildExperimentCaseArgs(executable, input)
   if (inspectOpencodeRuntime(executable).major === 2) {
-    const sessionId = `ses_${randomBytes(13).toString('hex')}`
+    const sessionId = input.conversationSessionId || `ses_${randomBytes(13).toString('hex')}`
     args.push('--session', sessionId)
     return { args, stdin: input.input, sessionId }
   }
@@ -2508,14 +2512,23 @@ let lastCapabilityFingerprint = null
 let capabilityRefreshInFlight = null
 
 async function reportEnvironmentCapabilities(cfg, result) {
-  const capabilities = result.capabilities
+  const capabilities = result.capabilities && { ...result.capabilities,
+    platforms: (result.capabilities.platforms || []).map(platform => {
+      if (!platform.runExperimentCase) return platform
+      const run = { ...platform.runExperimentCase }
+      const supportsConversation = platform.id === 'opencode' && /^v?2(?:\.|$)/.test(String(platform.version || ''))
+        && run.ready === true && run.returnsTraceId === true && run.multiTurn === true
+        && run.sessionContinuation === true && run.conversationVersion === 1
+      for (const key of ['multiTurn', 'sessionContinuation', 'conversationVersion']) delete run[key]
+      if (supportsConversation) Object.assign(run, { multiTurn: true, sessionContinuation: true, conversationVersion: 1 })
+      return { ...platform, runExperimentCase: run }
+    }),
+  }
   if (capabilities) {
     capabilitiesRevision += 1
     await api(cfg, 'PUT', '/api/reliability/client/v1/capabilities', {
       revision: `cap_${REVISION_EPOCH}_${capabilitiesRevision}`, partial: true, ...capabilities,
     })
-    const ready = benchmarkAgentPlatformsFromCapabilities(capabilities)
-    benchmarkExecutor?.setAgentPlatforms([...new Set([...benchmarkExecutor.agentPlatforms, ...ready])])
   }
   if (result.fiInventory) {
     const platforms = { ...cachedProbe?.platforms }
@@ -2532,22 +2545,19 @@ async function reportEnvironmentCapabilities(cfg, result) {
   }
 }
 
-function syncBenchmarkExecutorCapabilities(executor, capabilities) {
-  const platforms = benchmarkAgentPlatformsFromCapabilities(capabilities)
-  executor?.setAgentPlatforms(platforms)
-  return platforms
-}
+
 
 async function refreshCapabilityReports(cfg, { force = false } = {}) {
   const fingerprint = capabilityDiscoveryFingerprint(cfg)
   if (!force && fingerprint === lastCapabilityFingerprint) return false
   if (capabilityRefreshInFlight) return capabilityRefreshInFlight
   capabilityRefreshInFlight = (async () => {
-    const [fi] = await Promise.all([probeFaultInjectionIsolated(cfg), refreshPiModelCatalog(),
-      require('./jiuwen-enterprise-ws.cjs').enterpriseWs.refresh().catch(error => logErr('enterprise discovery failed', error.message))])
+    const [fi] = await Promise.all([
+      probeFaultInjectionIsolated(cfg), refreshPiModelCatalog(),
+      require('./jiuwen-enterprise-ws.cjs').enterpriseWs.refresh().catch(error => logErr('enterprise discovery failed', error.message)),
+    ])
     cacheSuccessfulProbe(fi)
     const capabilities = buildCapabilities(cfg)
-    syncBenchmarkExecutorCapabilities(benchmarkExecutor, capabilities)
     await reportCapabilities(cfg, capabilities)
     await sendFiHeartbeat(cfg)
     lastCapabilityFingerprint = fingerprint
@@ -2701,6 +2711,8 @@ function recoverEnvironmentTasks(cfg) {
 }
 
 async function main() {
+  // 使用本机指定的 Harbor 环境，并为未配置的客户端提供独立的安装目录。
+  process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME ||= path.join(CLIENT_HOME, 'benchmark-runtime')
   const cfg = loadConfig()
   if (!cfg.insightBaseUrl || !cfg.clientId || !cfg.deviceCredential) {
     logErr('缺少 insightBaseUrl / clientId / deviceCredential，请先执行安装脚本完成注册')
@@ -2734,24 +2746,29 @@ async function main() {
   const runtimePath = runtimeCandidates.find((candidate) => fs.existsSync(candidate))
   if (!runtimePath) throw new Error('Benchmark executor runtime 不存在')
   const { createBenchmarkExecutor } = require(runtimePath)
-  const executorCapabilities = buildCapabilities(cfg, {
-    probe: { ready: false, note: 'initial inventory pending', platforms: {} },
-  })
+  const { traceApiKey } = require(path.join(path.dirname(runtimePath), 'xgovernor', 'credentials.cjs'))
   benchmarkExecutor = createBenchmarkExecutor({
     clientId: cfg.clientId,
     deviceCredential: cfg.deviceCredential,
     insightBaseUrl: cfg.insightBaseUrl,
     baseDir: CLIENT_HOME,
     agentInsightHome: getAgentInsightHome(),
-    mctsConfig: { mctsRepoDir: cfg.mctsRepoDir },
-    publicBundleDir: cfg.publicBundleDir,
+    resolveHostModel: (agent, model, signal, instruction) => {
+      if (agent.startsWith('opencode-host.')) {
+        const executable = which('opencode')
+        const runtime = probeExperimentRuntime('opencode', executable)
+        if (!executable || !runtime.ready || runtime.major !== 2) throw new Error('本机 OpenCode v2 运行时不可用')
+        return resolveHarborHostOpenCode(executable, runtime.version, agent, model, { signal, instruction })
+      }
+      if (agent === 'opencode-v2') return resolveHarborOpenCodeV2Model(which('opencode') || 'opencode', model, { signal })
+      if (agent === 'jiuwenswarm') return resolveHarborJiuwenModel(model, signal)
+    },
+    getHarborTraceApiKey: () => traceApiKey({ traceApiKeyEnv: 'AGENT_INSIGHT_API_KEY' }, {
+      ...process.env, AGENT_INSIGHT_HOME: getAgentInsightHome(),
+    }),
     log: (...args) => log(...args),
     tryAcquireSlot: tryAcquireExecutionSlot,
     releaseSlot: releaseExecutionSlot,
-    agentPlatforms: benchmarkAgentPlatformsFromCapabilities(executorCapabilities),
-    runAgent: (payload) => ['pi-mcts', 'xiao-mcts'].includes(payload.platform)
-      ? mctsRuntime().runMctsBenchmarkCase(cfg, payload)
-      : runExperimentCase(cfg, payload, payload.onTraceId),
     logError: (...args) => logErr(...args),
   })
   await benchmarkExecutor.recover()
@@ -2792,7 +2809,7 @@ async function main() {
   if (process.send) process.send({ type: 'agent-insight-client-ready' })
 }
 
-async function sendCommandStatus(cfg, commandId, status, extra = {}, { spool = true } = {}) {
+async function sendCommandStatus(cfg, commandId, status, extra = {}, { spool = true, timeoutMs = 10_000 } = {}) {
   const body = {
     type: 'COMMAND_STATUS',
     commandId,
@@ -2802,7 +2819,7 @@ async function sendCommandStatus(cfg, commandId, status, extra = {}, { spool = t
   }
   try {
     const response = await api(cfg, 'POST', `/api/reliability/client/v1/commands/${encodeURIComponent(commandId)}/status`, body, {}, {
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (status === 'RECEIVED' && response?.ok !== true) throw new Error('command receipt acceptance was not confirmed')
   } catch (err) {
@@ -2824,9 +2841,12 @@ async function handleCommand(cfg, frame, sendVia) {
     for (const id of [...handledCommands].filter((id) => !executingCommands.has(id)).slice(0, 500)) handledCommands.delete(id)
   }
 
+  const remainingMs = Date.parse(frame.expiresAt) - Date.now()
+  const receiptTimeoutMs = Number.isFinite(remainingMs) ? Math.min(30_000, Math.max(1, remainingMs)) : 10_000
   const sendStatus = async (status, extra) => {
     try {
-      if (status === 'RECEIVED' || frame.action === 'PREPARE_EXECUTION_ENVIRONMENT' && ['SUCCEEDED', 'FAILED'].includes(status)) await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false })
+      if (status === 'RECEIVED') await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false, timeoutMs: receiptTimeoutMs })
+      else if (frame.action === 'PREPARE_EXECUTION_ENVIRONMENT' && ['SUCCEEDED', 'FAILED'].includes(status)) await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false })
       else await sendVia(frame.commandId, status, extra)
       return true
     } catch (err) {
@@ -3080,10 +3100,9 @@ module.exports = {
   buildCapabilities,
   reportCapabilities,
   mergePiRuntimeCapability,
-  benchmarkAgentPlatformsFromCapabilities,
-  syncBenchmarkExecutorCapabilities,
   buildExperimentCaseInvocation,
   runExperimentCase,
+  normalizeExecutionConversation,
   flushOpencodeTrace,
   tryAcquireExecutionSlot,
   releaseExecutionSlot,

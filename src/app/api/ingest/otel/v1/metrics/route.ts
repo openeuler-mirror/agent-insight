@@ -19,12 +19,12 @@
 // CodeAgent metrics 在解码后、归一化和持久化前按 resource 分区丢弃。
 
 import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
-import {hasCoreInfraContext,withCoreInfraIngest} from '@/lib/storage-core/infra';
-import { gunzipSync } from 'node:zlib';
+import {coreInfraIngestRejected,hasCoreInfraContext,withCoreInfraIngest} from '@/lib/storage-core/infra';
 import { NextResponse } from 'next/server';
 import { aggregate, diagnose } from '@/lib/infra/diagnose';
 import { ensureInfraMetricsSource, saveSample } from '@/lib/infra/store';
 import { partitionCodeAgentOtlpPayload } from '@/lib/ingest/codeagent-otel/detect';
+import { readOtelRequestBody, OtlpDecodeError } from '@/lib/ingest/otel/decode';
 import { normalizeEndpoint } from '@/lib/ingest/vllm/scrape';
 import { normalizeOtlpMetrics } from '@/lib/ingest/vllm/otlp-metrics';
 import type { OtlpMetricsPayload } from '@/lib/ingest/vllm/otlp-metrics';
@@ -33,18 +33,20 @@ import { decodeOtlpMetricsProto } from '@/lib/ingest/vllm/otlp-proto';
 export async function POST(req: Request):Promise<Response> {
   if(isStorageCoreEnabled()&&!hasCoreInfraContext())return withCoreInfraIngest(req,()=>POST(req));
   try {
-    const contentType = req.headers.get('content-type') || '';
-    const contentEncoding = req.headers.get('content-encoding') || '';
-
-    // 原始字节；otlphttp exporter 默认 gzip 压缩，需先解压（魔数 1f 8b）。
-    let raw = new Uint8Array(await req.arrayBuffer());
-    if (contentEncoding.includes('gzip') || (raw[0] === 0x1f && raw[1] === 0x8b)) {
-      raw = new Uint8Array(gunzipSync(raw));
+    if(isStorageCoreEnabled()&&coreInfraIngestRejected()){
+      return NextResponse.json({error:'Collector authentication required'},{status:401});
     }
+    const contentType = req.headers.get('content-type') || '';
+    const raw = await readOtelRequestBody(req, 'metrics');
 
     let body: OtlpMetricsPayload;
     if (contentType.includes('application/json')) {
-      body = JSON.parse(Buffer.from(raw).toString('utf8'));
+      try {
+        body = JSON.parse(Buffer.from(raw).toString('utf8'));
+      } catch (decodeErr) {
+        console.warn('[vLLM OTel Metrics] JSON decode failed:', decodeErr instanceof Error ? decodeErr.message : decodeErr);
+        return NextResponse.json({ error: 'Invalid OTLP/JSON metrics payload' }, { status: 400 });
+      }
     } else {
       // OTLP/HTTP 默认 application/x-protobuf；缺省/其它也按 protobuf 尝试解码。
       try {
@@ -103,6 +105,9 @@ export async function POST(req: Request):Promise<Response> {
       } : {}),
     });
   } catch (err) {
+    if (err instanceof OtlpDecodeError) {
+      return NextResponse.json({ status: 'error', error: err.message }, { status: err.status });
+    }
     const message = err instanceof Error ? err.message : String(err);
     console.error('[vLLM OTel Metrics] Handler Error:', message);
     return NextResponse.json({ status: 'error', message }, { status: 500 });

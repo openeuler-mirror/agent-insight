@@ -25,8 +25,10 @@ import { apiFetch, getApiUrl } from '@/lib/client/api';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isCompletingIdaas, setIsCompletingIdaas] = useState(false);
+  const [modeTimedOut, setModeTimedOut] = useState(false);
   const idaasCompletionStarted = useRef(false);
   const {
     login, loginMode, loginModeReady, organizationLoginRedirectUrl,
@@ -34,6 +36,14 @@ export default function LoginPage() {
   const router = useRouter();
   const { isDark } = useTheme();
   const { t, locale } = useLocale();
+
+  // 登录方式探测依赖一次 API 请求；隧道刚部署或首屏编译较慢时不能一直停在「检查中」。
+  useEffect(() => {
+    if (loginModeReady) return;
+    const timer = window.setTimeout(() => setModeTimedOut(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [loginModeReady]);
+  const modeAvailable = loginModeReady || modeTimedOut;
 
   useEffect(() => {
     if (loginMode !== 'organization' || !organizationLoginRedirectUrl) return;
@@ -127,18 +137,27 @@ export default function LoginPage() {
       setError(t('login.emailRequired'));
       return;
     }
-    
+
     try {
         const res = await apiFetch('/api/auth/apikey', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: username.trim() })
+            body: JSON.stringify({ username: username.trim(), password })
         });
         
         const data = await res.json();
         
         if (res.ok) {
-            login(data.username, data.apiKey);
+            login(data.username, data.apiKey, undefined, {
+              isAdmin: data.isAdmin,
+              passwordChangeRequired: data.passwordChangeRequired,
+              passwordInitialized: data.passwordInitialized,
+              passwordSetupToken: data.passwordSetupToken,
+            });
+        } else if (res.status === 429) {
+            setError(t('login.tooManyAttempts'));
+        } else if (res.status === 401) {
+            setError(t('login.invalidCredentials'));
         } else {
             setError(data.error || t('login.loginFailed'));
         }
@@ -168,7 +187,7 @@ export default function LoginPage() {
     errorBorder: 'rgba(185, 28, 28, 0.18)',
   };
 
-  if (!loginModeReady || isCompletingIdaas || loginMode === 'organization') {
+  if (!modeAvailable || isCompletingIdaas || loginMode === 'organization') {
     return (
       <div className="login-container">
         <div className="login-box">
@@ -212,6 +231,20 @@ export default function LoginPage() {
             </div>
         </div>
 
+        {modeTimedOut && !loginModeReady && (
+          <div style={{
+            color: colors.fgMuted,
+            fontSize: '0.75rem',
+            marginBottom: '0.875rem',
+            padding: '0.5rem 0.625rem',
+            background: 'rgba(113, 113, 122, 0.08)',
+            borderRadius: '0.375rem',
+            border: '1px solid rgba(113, 113, 122, 0.2)',
+          }}>
+            {t('login.modeTimeoutNotice')}
+          </div>
+        )}
+
         {loginMode === 'idaas_oauth' ? (
           <div className="login-form">
             {error && (
@@ -240,17 +273,36 @@ export default function LoginPage() {
           <form className="login-form" onSubmit={handleLogin} noValidate>
           <div style={{ marginBottom: '0.875rem' }}>
             <label className="login-label" htmlFor="username">
-              {t('login.emailLabel')}
+              {t('login.usernameLabel')}
             </label>
             <input
               className="login-input"
               id="username"
               type="text"
-              placeholder={locale === 'zh' ? '请输入邮箱或 admin' : 'Enter your email or admin'}
+              autoComplete="username"
+              placeholder={locale === 'zh' ? '请输入用户名或邮箱' : 'Enter your username or email'}
               value={username}
               onChange={(e) => { setUsername(e.target.value); setError(''); }}
               style={error ? { borderColor: colors.error } : {}}
             />
+          </div>
+          <div style={{ marginBottom: '0.875rem' }}>
+            <label className="login-label" htmlFor="password">
+              {t('login.passwordLabel')}
+            </label>
+            <input
+              className="login-input"
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              placeholder={t('login.passwordPlaceholder')}
+              value={password}
+              onChange={(e) => { setPassword(e.target.value); setError(''); }}
+              style={error ? { borderColor: colors.error } : {}}
+            />
+            <div style={{ color: colors.fgMuted, fontSize: '0.75rem', marginTop: '0.375rem' }}>
+              {t('login.passwordHint')}
+            </div>
             {error && (
               <div style={{
                 color: colors.error,

@@ -18,6 +18,8 @@ When switching from the `schema_meta` global row lock to resource locks, stop ac
 
 Existing `.env` files are not automatically filled with every new template setting. Compare with the target version's template, preserving local secrets and real addresses instead of overwriting the file. See [runtime configuration](../../reference/platform/configuration.md).
 
+If you deployed the legacy standalone Benchmark evaluator, let existing jobs finish and stop the service before upgrading. Legacy jobs that still lack results are marked as failed. Historical scores, logs, and traces remain available. The new version ignores any remaining `evaluator.local.yaml`.
+
 ## Update using the original deployment method
 
 | Method | Update | Retain |
@@ -30,7 +32,7 @@ Replace angle-bracket placeholders before executing. Avoid changing deployment m
 
 ## Next.js security upgrade
 
-The dependency baseline is `next` / `eslint-config-next` 16.4.6. Commit the updated `package-lock.json`, install from it in a clean build directory, and regenerate standalone output, static assets, and the release package. Do not reuse old `.next` output. Verify that the final artifact loads Next.js 16.4.6 and `sharp` 0.35.5 or later, with matching native binaries for the target platform.
+The dependency baseline is `next` 16.4.6 / `eslint-config-next` 16.4.3. Commit the updated `package-lock.json`, install from it in a clean build directory, and regenerate standalone output, static assets, and the release package. Do not reuse old `.next` output. Verify that the final artifact loads Next.js 16.4.6 and `sharp` 0.35.5 or later, with matching native binaries for the target platform.
 
 Docker source mode uses dependencies baked into the image. Rebuild the image after changing source dependencies; updating mounted source and restarting is insufficient. The entrypoint checks for missing direct dependencies and mismatches in exact version declarations, including Next.js, and stops with a rebuild instruction. Audit range dependencies separately against the lockfile and final artifact.
 
@@ -45,11 +47,11 @@ Before restoring external writes, verify:
 - Login, historical Traces, experiments, and attachments remain accessible.
 - Model/client settings remain present, and runtime/database paths are correct.
 - A controlled client can send one Trace through receipt, consumption, and UI display.
-- If evaluation or reliability features are used, one existing small case works with the independent Evaluator and RAS/FI clients. Upgrade clients individually when the release requires it.
+- For Benchmarks, run one existing small case to verify client submission and Harbor grading on the platform. For RAS or FI, verify client and platform version compatibility and upgrade clients as required by the release.
 
 A successful installation, reachable port, or health response alone does not prove data or workflow compatibility.
 
-After upgrading to a release with OpenCode data isolation, restart the platform and run both AgentDebug and Skill optimization once. The platform initializes a private OpenCode database and creates new sessions for new runs. The user's CLI continues to use its existing database.
+After upgrading to a release with OpenCode data isolation, restart the platform and run both fault diagnosis and Skill optimization once. The platform initializes a private OpenCode database and creates new sessions for new runs. The user's CLI continues to use its existing database.
 
 ## Built-in example data cleanup
 
@@ -81,3 +83,9 @@ Repeat on the copy with another backup destination and restore the initial backu
 ## External database upgrades
 
 Database software is operated independently. Application installation and restart never upgrade database software. Stop application writes, back up both databases and artifacts, and validate explicit Core migrations on isolated copies. Use migrate-sqlite with a new sibling backup, or migrate-relational with a verified backup manifest. The old managed-runtime helper is for historical environments only. Restore both stores and artifacts together for rollback.
+
+### Upgrading accounts and evaluation assets from Core 021
+
+Use the explicit upgrade command above on a copy of the previous transaction database. Check that the plan lists 022 and 023. Migration 022 preserves Web account state and legacy password verifiers. Migration 023 stores published evaluation asset versions and drafts. After upgrading with a backup, check for an empty pending list and verify all 19 ClickHouse tables. Test an existing collector key, first-time password setup, a disabled account and an experiment pinned to a historical asset version.
+
+For a legacy Prisma SQLite database, use the offline export and semantic import. Back up the SQLite snapshot, Skill directories, Benchmark artifacts and evaluation artifacts together. Restore to an independent directory, run the SQLite integrity check, verify the export, and compare each referenced file against its byte count and SHA-256. Preserve original owner labels, keys, hashes and paths for unresolved records. Keep the original deployment and backup available until full reconciliation succeeds.

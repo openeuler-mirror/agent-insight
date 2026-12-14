@@ -52,7 +52,7 @@ test('prefers the real execution agent and skips evaluator agents', () => {
   assert.equal(
     getPrimaryExecutionAgentName({
       agentName: 'task-completion-evaluator',
-      agents: ['build', 'fault-diagnosis-agent'],
+      agents: ['build', 'agent-debug'],
     }),
     'build',
   );

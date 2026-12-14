@@ -20,6 +20,7 @@ import {readCoreComparisonCandidates} from '@/lib/storage-core/comparison-traces
 // LLM 为首实现；framework/skill 为接口级 stub（无 UI，证明可扩展）。
 // 新增维度仅实现 VariableDimension 接口；配对/UI 调接口不调具体类型（NFR-003/AC-020）。
 import { prisma } from '@/lib/storage/prisma';
+import { experimentTraceAgentWhere } from './agent-identity';
 
 export type ExperimentType = 'single' | 'llm' | 'framework' | 'skill';
 
@@ -66,7 +67,7 @@ export interface VariableDimension {
   readonly dimension: ExperimentType;
   extractValue(trace: DimensionTrace): string;
   controlledFields(): ControlledField[];
-  queryCandidateTraces(agent: string, value: string): Promise<TraceCandidate[]>;
+  queryCandidateTraces(agent: string, value: string, user?: string, framework?: 'jiuwenswarm'): Promise<TraceCandidate[]>;
 }
 
 function normalizeEmpty(v: string | null | undefined): string {
@@ -82,8 +83,8 @@ export const LLM_DIMENSION: VariableDimension = {
     { field: 'skill' },
     { field: 'skillVersion' },
   ],
-  async queryCandidateTraces(agent, model): Promise<TraceCandidate[]> {
-    return readCoreComparisonCandidates(agent,model);
+  async queryCandidateTraces(agent, model, user, framework): Promise<TraceCandidate[]> {
+    return readCoreComparisonCandidates(agent,model,framework);
   },
 };
 

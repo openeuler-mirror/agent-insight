@@ -13,6 +13,9 @@ class LegacyValidationError(ValueError):
 
 
 LEGACY_MODELS = {
+    'EvaluationAssetHead': 'OLTP 评测资产身份与发布指针',
+    'EvaluationAssetVersion': 'OLTP 不可变评测资产发布版本',
+    'EvaluationAssetDraft': 'OLTP 评测数据集草稿与修订号',
     'Skill': 'OLTP 控制/身份/任务，历史事件按领域拆入 CH',
     'SkillVersion': 'OLTP 控制/身份/任务，历史事件按领域拆入 CH',
     'User': 'OLTP 控制/身份/任务，历史事件按领域拆入 CH',

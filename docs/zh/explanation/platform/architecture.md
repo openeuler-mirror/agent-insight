@@ -55,7 +55,7 @@ changefreq: monthly
 - **`[推断]` 数据主权 / 自托管是硬约束** —— 依据：README 强调「全栈本地化部署、无外部依赖」，默认 SQLite 落本地文件，安装走 `npx ... install` 单机脚本。
 - **`[推断]` 可观测性是目标** —— 依据：集成 OpenTelemetry SDK + Langfuse，独立 `instrumentation*.ts` 注册。
 - **`[推断]` Skills 全生命周期管理是核心目标** —— 依据：系统同时提供 Skills Hub、Skills 生成、Skills 评测、Skills 优化、版本历史等完整能力链路，覆盖从生成、管理到迭代优化的全过程。
-- **`[推断]` Agent 智能诊断是核心目标** —— 依据：导航与 API 中存在独立的 fault/debug 能力域，配套 `engine/agent-debug` 子系统，说明系统不仅关注观测，还强调对运行异常进行诊断与定位。
+- **`[推断]` Agent 故障诊断是核心目标** —— 依据：导航与 API 中存在独立的 agent-debug 能力域，配套 `lib/diagnosis` 子系统，说明系统不仅关注观测，还强调对运行异常进行诊断与定位。
 
 ---
 
@@ -63,7 +63,7 @@ changefreq: monthly
 
 ### 3.1 功能范围 `[确证]`
 
-> 按**产品导航信息架构**组织——即用户在侧边栏看到的功能模块分组（权威来源：`src/components/shell/sidebar-navigation.ts` + 标签 `src/locales/zh.ts`）。注意「显示名 ↔ 路由」有若干不对应处（*诊断分析*→`/fault`、*评估器*→`/metrics`、*Skill*→`/skills`），下表以路由为准。
+> 按**产品导航信息架构**组织——即用户在侧边栏看到的功能模块分组（权威来源：`src/components/shell/sidebar-navigation.ts` + 标签 `src/locales/zh.ts`）。注意「显示名 ↔ 路由」有若干不对应处（*故障诊断*→`/agent-debug`、*评估器*→`/metrics`、*Skill*→`/skills`），下表以路由为准。
 
 **业务模块**
 
@@ -77,7 +77,7 @@ changefreq: monthly
 | 评估与实验 · 实验 | `/experiments` | `api/experiments/**`、`engine/experiment` |
 | 评估与实验 · 评测数据集 | `/dataset` | `api/agent-datasets/**`、`engine/evaluation` |
 | 评估与实验 · 评估器 | `/metrics` | `api/user-evaluators/**`、`engine/evaluation` |
-| 诊断分析 | `/fault` | `api/fault/**`、`api/debug/**`、`engine/agent-debug` |
+| 故障诊断 | `/agent-debug` | `api/agent-debug/runs`、`lib/diagnosis`、`skills/agent-debug-diagnosis` |
 | 持续优化 · Skill 工作台 | `/skills`（兼容入口 `/skill-workbench`） | `api/skill-workbench/**`、`api/skills/**` |
 
 Skill 生成、评估、实验和优化由工作台承接；`/skill-generator`、`/skill-eval`、`/skill-opt` 及历史详情路由仍有兼容实现，不能据导航收敛直接删除。`/skills?openSkillId=...` 仍进入旧管理兼容路径。
@@ -105,7 +105,7 @@ Skill 生成、评估、实验和优化由工作台承接；`/skill-generator`�
 | `DatabaseAdapter` 抽象（SQLite ⇄ OpenGauss）`db-interface.ts` | **可移植性 / 数据主权** —— 适配企业信创库（OpenGauss）与零依赖单机（SQLite） |
 | `FrameworkAdapter` 注册表（`design/observability/framework-adapter-registry/`） | **可扩展性** —— 新框架接入成本最小化 |
 | `next.config.ts` 中大量 `legacyAliases` 重写 | **向后兼容**是约束 —— 外部 uploader/watcher/OTel collector 的旧 URL 不能断 |
-| 大量 `*JobResult` / `status: pending|running|done|failed` 表（`DebugJobResult`、`TrajectoryEvalResult`、`AgentDebugReport`） | **异步任务可靠性** —— 长任务落库、可重跑、重启可恢复 |
+| 大量 `*JobResult` / `status: pending|running|done|failed` 表（`DebugJobResult`、`TrajectoryEvalResult`、诊断运行目录与 Core 诊断制品） | **异步任务可靠性** —— 长任务落库、可重跑、重启可恢复 |
 | 几乎所有表都有 `user` 字段 + `@@unique([..., user])` | **多用户数据隔离**是需求 |
 
 ### 3.3 约束
@@ -158,7 +158,7 @@ flowchart TD
         clients["scripts/* watcher·plugin·installer<br/>public/sync_skills.ts"]
     end
     subgraph core["核心领域层 src/lib"]
-        engine["engine/*<br/>generation·evaluation·observability<br/>general-agent·agent-debug·skill-issues"]
+        engine["engine/*<br/>generation·evaluation·observability<br/>general-agent·skill-issues"]
         ingestL["ingest/*<br/>watcher + framework adapter 注册表"]
         storage["storage/*<br/>DatabaseAdapter (SQLite/OpenGauss)<br/>data-service"]
         shared["shared·auth·logger·llm-providers·prompts"]
@@ -181,7 +181,7 @@ flowchart TD
 |---|---|---|
 | API 路由处理器 | `src/app/api/**/route.ts` | HTTP 入口，按域分组（ingest/observe/eval/skill-*） |
 | 仪表盘页面 | `src/app/(main)/**/page.tsx` | 共享 layout 下的多页 SPA |
-| 领域引擎 | `src/lib/engine/{skill-generation,evaluation,observability,general-agent,agent-debug,skill-issues}` | 业务核心，被路由委派 |
+| 领域引擎 | `src/lib/engine/{skill-generation,evaluation,observability,general-agent,skill-issues}` | 业务核心，被路由委派 |
 | 接入适配 | `src/lib/ingest/*` + `src/lib/engine/observability/*-parser.ts` | 多框架数据归一化 |
 | 存储抽象 | `src/lib/storage/{db-interface,data-service,prisma}.ts` | DB 适配器 + 高层数据服务 |
 | 内部运行时 | `@opencode-ai/sdk`（`general-agent`、skill 生成 bridge、轨迹评测） | 跑「被测 Agent」与 LLM 工作流 |

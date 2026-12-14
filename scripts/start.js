@@ -16,7 +16,7 @@
  */
 
 
-const { spawn, spawnSync, execSync } = require('child_process')
+const { spawn, spawnSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 
@@ -25,24 +25,18 @@ const {
   getPort,
   ensureEnvFile,
   ensureDataDirectory,
-  runCommand,
   sleep,
   getDataRoot
 } = require('./utils.js')
 const { syncAdminApiKey } = require('./sync_admin_api_key.js')
 const { resolveStartupDatabaseUrl } = require('./agent-insight-home.cjs')
-const { syncGeneratedPrismaClient } = require('./sync-prisma-client.js')
 const {
   readCurrentRuntime,
   resolveBootstrapPython,
   verifyManagedPython,
-} = require('./lib/fi-python-runtime.js')
+} = require('./lib/fi-python-runtime.cjs')
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..')
-
-const isWindows = process.platform === 'win32'
-const pythonCmd = isWindows ? 'python' : 'python3'
-const pipCmd = isWindows ? 'pip' : 'pip3'
 
 function loadEnvFile(envPath) {
   if (!fs.existsSync(envPath)) return {}
@@ -95,12 +89,24 @@ function ensureGoalPlusWatcher({ dataRoot, packageRoot = PACKAGE_ROOT }) {
 
 let spawnedProc = null
 
-function cleanup() {
-  if (spawnedProc) {
+function terminateSpawned() {
+  if (!spawnedProc) return
+  const pid = spawnedProc.pid
+  if (pid) {
+    // The server is detached, so signal the whole process group; otherwise
+    // Next's children keep the port/data directory alive after this CLI exits.
     try {
-      spawnedProc.kill()
+      process.kill(-pid, 'SIGTERM')
+      return
     } catch {}
   }
+  try {
+    spawnedProc.kill()
+  } catch {}
+}
+
+function cleanup() {
+  terminateSpawned()
 }
 
 process.on('SIGINT', () => {
@@ -136,7 +142,6 @@ async function run(options) {
   }
 
   const standaloneServer = path.join(PACKAGE_ROOT, '.next', 'standalone', 'server.js')
-  const standaloneDir = path.dirname(standaloneServer)
 
   const { preflight } = require('./storage-core-preflight.cjs')
   await preflight({ ...fileEnv, ...process.env })
@@ -298,6 +303,7 @@ async function run(options) {
   }
 
   console.error('❌ Failed to start server. Check server.log for details.')
+  terminateSpawned()
   process.exit(1)
 }
 

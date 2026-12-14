@@ -95,12 +95,15 @@ test('configuration derivation reuses private generated secrets on repeat runs',
   assert.equal(fs.statSync(a.cfg.controller_key_file).mode & 0o777, 0o600)
   assert.equal(fs.existsSync(path.join(config.runtime.home, 'runtime/clickhouse')), false)
 })
-test('stop uses the configured runtime home and does not stop the database record', async t => {
+test('stop uses the configured runtime home and does not stop the database record', t => {
   const { file, config } = fixture(t)
   const run = path.join(config.runtime.home, 'run')
   fs.mkdirSync(run, { recursive: true })
   const record = path.join(run, 'clickhouse.json'); fs.writeFileSync(record, 'untouched')
-  await storage.main(['stop', '--config', file])
+  const env = { ...process.env }
+  for (const key of ['DATABASE_URL', 'DB_HOST', 'DB_NAME']) delete env[key]
+  const stopped = spawnSync(process.execPath, ['scripts/project-storage.cjs', 'stop', '--config', file], { env, encoding: 'utf8' })
+  assert.equal(stopped.status, 0, stopped.stderr)
   assert.equal(fs.readFileSync(record, 'utf8'), 'untouched')
 })
 test('application deployment entry rejects old provisioning options', t => {

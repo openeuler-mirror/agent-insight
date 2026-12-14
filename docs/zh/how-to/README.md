@@ -9,7 +9,7 @@ changefreq: "monthly"
 
 正文与导航已迁至 [操作指南](./navigation.md)。保留本入口，供仓库目录浏览和旧链接继续使用。OpenShift 的镜像、PVC/SCC、Route 和验收步骤见 [OpenShift 部署指南](./platform/deploy-openshift.md)。
 
-评测与优化闭环：[评测输入](./evaluation/experiments.md) → [智能诊断](./diagnosis/agent-debug/diagnosis.md) → [诊断优化计划与复测](./optimization/skills/optimize.md#根据智能诊断优化)。升级前先执行[数据库迁移与备份检查](./platform/upgrade-and-rollback.md)。
+评测与优化闭环：[评测输入](./evaluation/experiments.md) → [故障诊断](./diagnosis/agent-debug/diagnosis.md) → [诊断优化计划与复测](./optimization/skills/optimize.md#根据故障诊断优化)。升级前先执行[数据库迁移与备份检查](./platform/upgrade-and-rollback.md)。
 
 诊断候选复测并发布后，可从优化记录将正式版本下发到来源客户端；路径约束、版本备份和历史版本降级见 [下发已发布版本](./optimization/skills/optimize.md#6-下发已发布版本)。
 
@@ -28,6 +28,8 @@ Benchmark 执行 Profile 支持显式 `backend/options`：按后端配置和探�
 [链路追踪时间筛选](./observability/view-traces.md#2-筛选区)支持快捷范围及精确到秒的自定义起止时间。
 
 [JiuwenSwarm 接入升级](../reference/observability/client-compatibility.md#jiuwenswarm)说明扩展更新、容器地址配置及完整 Trace 验收要求。
+
+JiuwenSwarm 企业 Agent 的已有 Trace、追加 Case 与监听共用授权目录名称映射；缺失、冲突及同名范围见[实验操作指南](./evaluation/experiments.md#选择已有-trace)。
 
 [模型转发与推理分析接入](./observability/inference-gateway.md)：采集安装后，由用户显式备份并接管模型地址。
 

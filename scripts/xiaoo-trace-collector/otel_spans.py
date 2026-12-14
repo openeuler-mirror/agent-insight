@@ -216,6 +216,16 @@ class SessionSpanBuffer:
                 snapshot_prefer=True,
             )
 
+    def on_llm_completion(self, text: str, usage: dict[str, int]) -> None:
+        turn = self._current_turn()
+        if turn.get("llm_completed"):
+            self._close_turn(turn)
+            turn = self._open_turn()
+        if text:
+            turn["assistant_text"] = text
+        turn["llm_completed"] = True
+        turn["usage"] = usage
+
     def on_tool(
         self,
         *,
@@ -226,7 +236,8 @@ class SessionSpanBuffer:
         call_id: str | None = None,
     ) -> None:
         now = _now_ns()
-        turn = self._current_turn()
+        # Multiple tool results can follow one LLM completion.
+        turn = self.turns[-1] if self.turns and self.turns[-1].get("llm_completed") else self._current_turn()
         origin = _skill_origin(name, arguments)
         turn["tools"].append(
             {
@@ -277,7 +288,7 @@ class SessionSpanBuffer:
     def _llm_span_id(self, turn_index: int) -> str:
         return stable_hex(f"xiaoo-otel-llm:{self.native_id}:{turn_index}", 16)
 
-    def build_resource_spans(self) -> dict[str, Any]:
+    def build_resource_spans(self, *, model: str = "unknown") -> dict[str, Any]:
         end_ns = _now_ns()
         spans: list[dict[str, Any]] = []
         root_attrs = {
@@ -302,7 +313,8 @@ class SessionSpanBuffer:
             reasoning = str(turn.get("reasoning_text") or "")
             completion = assistant or reasoning
             tools = turn.get("tools") if isinstance(turn.get("tools"), list) else []
-            if not (prompt or completion or tools):
+            has_llm = bool(prompt or completion or turn.get("llm_completed"))
+            if not (has_llm or tools):
                 continue
 
             turn_start = int(turn.get("started_ns") or self.started_ns)
@@ -311,11 +323,11 @@ class SessionSpanBuffer:
                 turn_end = turn_start
             llm_span_id = self._llm_span_id(idx)
 
-            if prompt or completion:
+            if has_llm:
                 llm_attrs = {
                     **self._base_session_attrs(),
                     "gen_ai.span.kind": "llm",
-                    "gen_ai.request.model": "unknown",
+                    "gen_ai.request.model": model,
                 }
                 # Only attach the user prompt on the first LLM turn.
                 if prompt and idx == 0:
@@ -326,9 +338,11 @@ class SessionSpanBuffer:
                     llm_attrs["output.value"] = truncate(completion)
                 if reasoning and reasoning != completion:
                     llm_attrs["gen_ai.reasoning"] = truncate(reasoning)
+                for key, count in (turn.get("usage") or {}).items():
+                    llm_attrs[f"gen_ai.usage.{key}"] = count
                 spans.append(
                     self._span(
-                        name="llm unknown",
+                        name=f"llm {model}",
                         span_id=llm_span_id,
                         parent_span_id=self.root_span_id,
                         attributes=llm_attrs,
@@ -337,7 +351,7 @@ class SessionSpanBuffer:
                     )
                 )
 
-            parent = llm_span_id if (prompt or completion) else self.root_span_id
+            parent = llm_span_id if has_llm else self.root_span_id
             for t_idx, tool in enumerate(tools):
                 if not isinstance(tool, dict):
                     continue
@@ -432,7 +446,7 @@ class SessionSpanBuffer:
     def has_trace_spans(self) -> bool:
         """True when flush would emit llm/tool (not only empty agent root)."""
         for turn in self.turns:
-            if turn.get("assistant_text") or turn.get("reasoning_text") or turn.get("tools"):
+            if turn.get("llm_completed") or turn.get("assistant_text") or turn.get("reasoning_text") or turn.get("tools"):
                 return True
         return False
 

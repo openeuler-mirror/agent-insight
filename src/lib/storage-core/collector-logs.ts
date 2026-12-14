@@ -2,12 +2,11 @@ import {buildContextSupplementEvents,maxTextChars} from '@/lib/ingest/claude-ote
 import {aggregateJiuwenOtlpFromSpans,type JiuwenSpan} from '@/lib/ingest/otel/jiuwen/aggregate';
 import {isMultiTraceSpan,traceKeyFor} from '@/lib/ingest/otel/jiuwen/spool';
 import {randomUUID} from 'node:crypto';
-import {gunzipSync} from 'node:zlib';
+import {decodeOtlpRequestWithRaw} from '@/lib/ingest/otel/decode';
 import {resolveCollectorRequest,collectorPrivate,collectorFailure,writeCoreCollectorRecord} from './collector-entry';
-import {withCoreCollectorIdentity,collectorIdentityForBackgroundActor,type CoreCollectorIdentity} from './collector-identity';
+import {withCoreCollectorIdentity,collectorIdentityForBackgroundActor,isDirectCoreApiCredential,type CoreCollectorIdentity} from './collector-identity';
 import {configuredCoreBackgroundActors} from './compat';
 import {coreServiceOrigin} from './server';
-import {isStorageCoreEnabled} from './mode';
 import {normalizeOtlpLogs} from '@/lib/ingest/claude-otel/otlp-json';
 import {isCodeAgentOtelEvent} from '@/lib/ingest/codeagent-otel/detect';
 import {qwenSkillLogToOtelEvent} from '@/lib/ingest/otel/adapters/qwencode';
@@ -24,10 +23,12 @@ function state(){let s=states.get(coreServiceOrigin());if(!s){s={running:false,i
 function groups(channel:string,events:Row[]){const rows=new Map<string,Row[]>();for(const event of events){const id=String(event.sessionId||'unknown');const values=rows.get(id)||[];values.push(event);rows.set(id,values);}return [...rows].map(([session_id,events])=>({channel,session_id,events}));}
 export async function handleCoreCollectorLogs(request:Request){
  try{
-  if(!request.headers.get('content-type')?.includes('application/json'))return Response.json({error:'Only OTLP http/json logs are supported. Set OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json.'},{status:415});
-  const encoding=(request.headers.get('content-encoding')||'identity').toLowerCase();if(!['gzip','identity'].includes(encoding))throw Object.assign(new Error('Unsupported encoding'),{status:400});
-  const raw=encoding==='gzip'?gunzipSync(Buffer.from(await request.arrayBuffer()),{maxOutputLength:64*1024*1024}).toString('utf8'):await request.text();const body=JSON.parse(raw);const identity=await resolveCollectorRequest(request,'snapshot');
+  const suppliedApiKey=request.headers.get('x-witty-api-key')?.trim();
+  if(suppliedApiKey&&!isDirectCoreApiCredential(suppliedApiKey)&&!process.env.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE)throw Object.assign(new Error('Invalid x-witty-api-key'),{status:401});
+  const explicitApiKey=request.headers.has('x-witty-api-key');const identity=await resolveCollectorRequest(request,'snapshot');
+  const decoded=await decodeOtlpRequestWithRaw(request,'logs'),body=decoded.body,raw=JSON.stringify(body);
   const receivedAt=new Date().toISOString(),partition=partitionDeepSeekHarnessOtlpLogs(body);
+  if(partition.harnessResourceCount>0&&!explicitApiKey)throw Object.assign(new Error('DeepSeek Harness telemetry requires a valid x-witty-api-key'),{status:401});
   const harness=normalizeDeepSeekHarnessOtlpLogs(partition.harnessBody,{receivedAt,authenticatedUser:identity.username});
   const events=partition.hasRemainingResources?normalizeOtlpLogs(partition.remainingBody,{receivedAt,authenticatedUser:identity.username}):[];
   const isQwen=(event:Row)=>['qwencode','qwen-code'].includes(String(event.resource?.['service.name']||'').toLowerCase())||event.eventName.startsWith('qwen-code.');
@@ -43,7 +44,7 @@ async function consume(identity:CoreCollectorIdentity,work:Row){
  const renew=setInterval(()=>{void rpc('renew').catch(error=>{lost=error;});},10000);renew.unref();
  try{
   if(!work.session_id||work.session_id==='unknown'){await rpc('retry');return;}
-  const jiuwen=work.channel==='jiuwen';const jiuwenRecords=jiuwen?aggregateJiuwenWork(work.events,identity.username):null;
+  const jiuwen=work.channel==='jiuwen';const jiuwenRecords=jiuwen?aggregateJiuwenWork(work.events,identity):null;
   const result=jiuwen?{disposition:jiuwenRecords!.records.length?'persisted':'retry-later',record:jiuwenRecords!.records[0]??null}:work.channel==='claude'?aggregateClaudeOtelSession(work.session_id,work.events):work.channel==='codeagent'?aggregateCodeAgentOtelSession(work.session_id,work.events):work.channel==='harness'?aggregateDeepSeekHarnessOtelSession(work.session_id,work.events):aggregateOtelTraceSession(work.session_id,undefined,work.events);
   if(lost)throw lost;
   if(result.disposition==='retry-later'){await rpc('retry');return;}
@@ -71,10 +72,11 @@ export function kickCoreCollectorLogs(identity?:CoreCollectorIdentity){const cur
 export const startCoreCollectorLogs=()=>kickCoreCollectorLogs();
 export function stopCoreCollectorLogs(){for(const current of states.values()){if(current.timer)clearInterval(current.timer);current.timer=undefined;current.identities.clear();}}
 
-function aggregateJiuwenWork(spans:JiuwenSpan[],user:string){
+function aggregateJiuwenWork(spans:JiuwenSpan[],identity:CoreCollectorIdentity){
  const multi=spans.some(isMultiTraceSpan);const groups=new Map<string,JiuwenSpan[]>();
  for(const span of spans){const key=multi?'stitched':traceKeyFor(span);const rows=groups.get(key)||[];rows.push(span);groups.set(key,rows);}
- const records=[...groups.values()].map(rows=>aggregateJiuwenOtlpFromSpans(rows,{user})).filter((row):row is NonNullable<typeof row>=>row!==null);
+ const owner={workspace:identity.workspace,principal:identity.principal};
+ const records=[...groups.values()].map(rows=>aggregateJiuwenOtlpFromSpans(rows,{user:identity.username,owner})).filter((row):row is NonNullable<typeof row>=>row!==null);
  const retired=multi&&records.length?[...new Set(spans.map(span=>'jiuwen-'+traceKeyFor(span)))].filter(task=>!records.some(record=>record.task_id===task)):[];
  return {records,retired};
 }

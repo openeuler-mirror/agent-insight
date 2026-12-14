@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { autoGenOtelTraceAdapter } from './adapters/autogen';
 import { genericOtelTraceAdapter } from './adapters/generic';
 import { difyOtelTraceAdapter } from './adapters/dify';
 import { actrailOtelTraceAdapter } from './adapters/actrail';
@@ -33,6 +34,7 @@ import type { OtelTraceAdapter } from './adapters/types';
 import type { OtelTraceEvent } from './types';
 
 const frameworkAdapters: readonly OtelTraceAdapter[] = [
+  autoGenOtelTraceAdapter,
   xgovernorAgentOtelTraceAdapter,
   actrailOtelTraceAdapter,
   langfuseLangGraphOtelTraceAdapter,

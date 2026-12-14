@@ -21,6 +21,16 @@ export type FrameworkOption = {
 
 export type GoalPlusHost = 'pi';
 
+export function isPythonSetup(value: string): boolean {
+  return value === 'langchain' || value === 'llamaindex';
+}
+
+export function toggleInstallSelection(selected: string[], value: string): string[] {
+  if (selected.includes(value)) return selected.filter(item => item !== value);
+  if (isPythonSetup(value) || selected.some(isPythonSetup)) return [value];
+  return [...selected, value];
+}
+
 export function isDifyOtlpEndpoint(value: string): boolean {
   if (/[\0\r\n]/.test(value)) return false;
   try {

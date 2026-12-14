@@ -1,9 +1,18 @@
 import copy
+import hashlib
 import importlib.util
+import json
+import os
 import unittest
-from services.storage.control import Conflict
+import shutil
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+from services.storage.control import Conflict, StorageError
 from services.storage.iam import Forbidden
+from services.storage.legacy_history import INERT_SOURCE, control_history_key
 from services.storage.tests import test_collector_sources as source_tests
+from services.storage.tests import test_backend_authorization, test_mariadb
 
 class PlatformControlTests(unittest.TestCase):
     def setUp(self):
@@ -89,6 +98,90 @@ class PlatformControlTests(unittest.TestCase):
         self.write([{'kind':'reliabilityClientCredential','method':'update','record_id':'credential-client','data':{'revokedAt':'2026-11-17T00:01:00.000Z'}}],operation_key='revoke')
         with self.assertRaises(Forbidden):self.service().capability_dispatch({'action':'identity','capability':capability})
 
+    def test_demo_records_keep_owner_parent_and_device_boundaries(self):
+        capability=self.client_capability()
+        self.write([
+            {'kind':'demoSession','method':'create','data':{'id':'demo','user':'alice','clientId':'client'}},
+            {'kind':'demoRun','method':'create','data':{'id':'run','sessionId':'demo','user':'alice','clientId':'client','step':'round1','version':'v1'}},
+            {'kind':'demoSession','method':'create','data':{'id':'other','user':'alice','clientId':'other-client'}},
+        ],operation_key='demo')
+        with self.assertRaises(Forbidden):self.service().dispatch(self.bob,'w','records_read',{'kind':'demoSession','ids':['demo'],'body':True},trusted=True)
+        read={'action':'records_read','kind':'demoSession','body':True,'capability':capability}
+        self.assertEqual([row['record_id'] for row in self.service().capability_dispatch(read)['rows']],['demo'])
+        def update(identity,data):return self.service().capability_dispatch({'action':'records_batch','legacy_username':'alice','operation_key':'result-'+identity+str(len(data)),'operations':[{'kind':'demoRun','method':'update','record_id':identity,'data':data}],'capability':capability})
+        update('run',{'status':'succeeded','taskId':'native-session'})
+        self.assertEqual(self.read('demoRun',ids=['run'],body=True)['rows'][0]['data']['taskId'],'native-session')
+        with self.assertRaises(Forbidden):update('run',{'sessionId':'other'})
+        with self.assertRaises(Forbidden):update('invented',{'status':'succeeded'})
+
+    def test_demo_run_binds_command_once_and_retains_it_on_receipt(self):
+        self.client_capability()
+        self.write([
+            {'kind':'demoSession','method':'create','data':{'id':'demo','user':'alice','clientId':'client'}},
+            {'kind':'demoRun','method':'create','data':{'id':'run','sessionId':'demo','user':'alice','clientId':'client','step':'baseline','version':'baseline'}},
+        ],operation_key='demo-run')
+        self.assertIsNone(self.read('demoRun',ids=['run'],body=True)['rows'][0]['data']['commandId'])
+        self.write([{'kind':'demoRun','method':'update','record_id':'run','data':{'commandId':'cmd_baseline'}}],operation_key='bind-command')
+        self.write([{'kind':'demoRun','method':'update','record_id':'run','data':{'status':'succeeded','acceptanceJson':'{"passed":false}'}}],operation_key='baseline-receipt')
+        for command in ('cmd_replacement',None):
+            with self.subTest(command=command), self.assertRaises(Conflict):
+                self.write([{'kind':'demoRun','method':'update','record_id':'run','data':{'commandId':command}}],operation_key='rebind-'+str(command))
+        row=self.read('demoRun',ids=['run'],body=True)['rows'][0]['data']
+        self.assertEqual(row['commandId'],'cmd_baseline')
+        self.assertEqual(row['status'],'succeeded')
+
+    def test_demo_upgrade_preserves_existing_parents_revisions_and_deleted_history(self):
+        from services.storage import migrations
+        from services.storage.platform_controls import PlatformControls
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'sqlite').mkdir()
+            for file in (migrations.SCHEMA_ROOT/'sqlite').glob('*.sql'):
+                if int(file.name[:3])<24:shutil.copyfile(file,root/'sqlite'/file.name)
+            fixture=source_tests.CollectorSourceTests('runTest')
+            try:
+                with patch.object(migrations,'SCHEMA_ROOT',root):
+                    fixture.setUp()
+                    token=fixture.iam.issue_api_credential(fixture.tokens['alice'],'w',['read','write','delete'])
+                    service=PlatformControls(fixture.control)
+                    def write(key,ops):return service.dispatch(token,'w','records_batch',{'legacy_username':'alice','operation_key':key,'operations':ops},trusted=True)
+                    write('seed',[{'kind':'skill','method':'create','data':{'id':'parent','name':'original','user':'alice'}},{'kind':'skillVersion','method':'create','data':{'id':'child','skillId':'parent','version':1,'content':'retained'}},{'kind':'registeredAgent','method':'create','data':{'id':'deleted','name':'old','platform':'opencode','user':'alice'}}])
+                    write('update',[{'kind':'skillVersion','method':'update','record_id':'child','data':{'content':'revised'}}])
+                    write('delete',[{'kind':'registeredAgent','method':'delete','record_id':'deleted'}])
+                    with fixture.control.read_transaction() as con:before=[tuple(row) for row in con.execute('SELECT * FROM platform_control_records ORDER BY workspace_id,kind,record_id')]
+                with fixture.control.read_transaction() as con:
+                    guards_before=[tuple(row) for row in con.execute("SELECT type,name FROM sqlite_master WHERE tbl_name='platform_control_records' AND type IN ('index','trigger') ORDER BY type,name")]
+                broken=root/'broken'/'sqlite';broken.mkdir(parents=True)
+                for file in (migrations.SCHEMA_ROOT/'sqlite').glob('*.sql'):
+                    shutil.copyfile(file,broken/file.name)
+                migration=next(broken.glob('024_*.sql'))
+                migration.write_text(migration.read_text()+'\nINSERT INTO missing_demo_upgrade_target VALUES (1);')
+                with patch.object(migrations,'SCHEMA_ROOT',broken.parent):
+                    with self.assertRaises(StorageError):
+                        fixture.control.migrate(backup_path=fixture.control.path.parent/'failed-024.db')
+                    self.assertEqual(fixture.control.migration_plan()['current_version'],23)
+                with fixture.control.read_transaction() as con:
+                    self.assertEqual(before,[tuple(row) for row in con.execute('SELECT * FROM platform_control_records ORDER BY workspace_id,kind,record_id')])
+                from services.storage.__main__ import main
+                from contextlib import redirect_stdout
+                import io,json
+                output=io.StringIO()
+                with redirect_stdout(output):
+                    code=main(['migrate-sqlite','--database',str(fixture.control.path),'--backup',str(fixture.control.path.parent/'before-024.db')])
+                self.assertEqual(code,0)
+                self.assertEqual(json.loads(output.getvalue())['current_version'],24)
+                fixture.control.initialize()
+                with fixture.control.read_transaction() as con:
+                    self.assertEqual(before,[tuple(row) for row in con.execute('SELECT * FROM platform_control_records ORDER BY workspace_id,kind,record_id')])
+                    self.assertEqual(con.execute('PRAGMA foreign_key_check').fetchall(),[])
+                    self.assertEqual(guards_before,[tuple(row) for row in con.execute("SELECT type,name FROM sqlite_master WHERE tbl_name='platform_control_records' AND type IN ('index','trigger') ORDER BY type,name")])
+                self.assertEqual(fixture.control.migration_plan()['pending'],[])
+                write('new-demo',[{'kind':'demoSession','method':'create','data':{'id':'demo','user':'alice'}},{'kind':'demoRun','method':'create','data':{'id':'demo-run','sessionId':'demo','user':'alice','step':'round1','version':'v1'}}])
+                with self.assertRaises(StorageError),fixture.control.transaction() as con:
+                    con.execute("DELETE FROM platform_control_records WHERE record_id='child'")
+                with self.assertRaises(StorageError),fixture.control.transaction() as con:
+                    con.execute("UPDATE platform_control_records SET owner_principal_id='bob' WHERE record_id='child'")
+            finally:fixture.doCleanups()
+
     def test_install_token_is_consumed_with_client_and_replay_does_not_create_another(self):
         self.write([{'kind':'reliabilityInstallToken','method':'create','data':{'id':'install','tokenHash':'c'*64,'user':'alice','expiresAt':'2026-11-19T00:00:00.000Z'}}],operation_key='install')
         capability={'type':'install','token_hash':'c'*64};identity=self.service().capability_dispatch({'action':'identity','capability':capability});self.assertEqual(identity['principal'],'alice')
@@ -96,6 +189,54 @@ class PlatformControlTests(unittest.TestCase):
         self.service().capability_dispatch(value)
         with self.assertRaises(Forbidden):self.service().capability_dispatch({'action':'identity','capability':capability})
         self.assertEqual(self.service().capability_dispatch({'action':'identity','capability':{'type':'device','credential_hash':'d'*64}})['client_id'],'new')
+
+    def test_registration_releases_historical_machine_key_atomically(self):
+        kind = 'reliabilityClient'
+        client = {'id':'old','clientId':'old','user':'alice','name':'machine','machineId':'machine-1','lastSeenAt':'2026-11-17T00:00:00.000Z'}
+        self.write([
+            {'kind':kind,'method':'create','data':client},
+            {'kind':'reliabilityClientCredential','method':'create','data':{'id':'old-credential','clientId':'old','credentialHash':'a'*64}},
+            {'kind':'reliabilityInstallToken','method':'create','data':{'id':'install','tokenHash':'c'*64,'user':'alice','expiresAt':'2026-11-19T00:00:00.000Z'}},
+        ])
+        with self.control.transaction() as con:
+            con.execute('INSERT INTO inbox_receipts VALUES(?,?,?,?,?)',
+                        ('w',INERT_SOURCE,control_history_key(kind,'old'),'a'*64,self.control.clock()))
+        old = self.read(kind,ids=['old'],body=True)['rows'][0]
+        capability = {'type':'install','token_hash':'c'*64}
+        lookup = {'action':'records_read','capability':capability,'kind':kind,'metadata':{'machineId':'machine-1'}}
+        self.assertEqual(self.service().capability_dispatch(lookup)['rows'],[])
+
+        batch = {'action':'records_batch','capability':capability,'legacy_username':'alice','operation_key':'register','operations':[
+            {'kind':kind,'method':'create','data':{**client,'id':'new','clientId':'new'}},
+            {'kind':'reliabilityClientCredential','method':'create','data':{'id':'new-credential','clientId':'new','credentialHash':'a'*64}},
+            {'kind':'reliabilityInstallToken','method':'update','record_id':'install','data':{'consumedAt':'2026-11-17T00:00:00.000Z','clientId':'new'}},
+        ]}
+        with self.assertRaises(Conflict):
+            self.service().capability_dispatch(batch)
+        self.assertEqual(self.read(kind,ids=['old'],body=True)['rows'],[old])
+        self.assertEqual(self.service().capability_dispatch(lookup)['rows'],[])
+
+        batch['operations'][1]['data']['credentialHash'] = 'd'*64
+        self.service().capability_dispatch(batch)
+        self.assertEqual(self.read(kind,ids=['old'],body=True)['rows'][0]['data'],old['data'])
+        with self.assertRaises(Forbidden):
+            self.service().capability_dispatch({'action':'identity','capability':{'type':'device','credential_hash':'a'*64}})
+        device = {'type':'device','credential_hash':'d'*64}
+        self.assertEqual(self.service().capability_dispatch({'action':'identity','capability':device})['client_id'],'new')
+        self.service().capability_dispatch({
+            'action':'records_batch','capability':device,'legacy_username':'alice','operation_key':'heartbeat',
+            'operations':[{'kind':kind,'method':'update','record_id':'new','data':{'lastSeenAt':'2026-11-17T00:01:00.000Z','status':'online'}}],
+        })
+        self.assertEqual(self.read(kind,ids=['new'])['rows'][0]['data']['lastSeenAt'],'2026-11-17T00:01:00.000Z')
+
+        self.write([{'kind':'reliabilityInstallToken','method':'create','data':{'id':'retry','tokenHash':'b'*64,'user':'alice','expiresAt':'2026-11-19T00:00:00.000Z'}}],operation_key='retry')
+        retry = {'type':'install','token_hash':'b'*64}
+        rows = self.service().capability_dispatch({**lookup,'capability':retry})['rows']
+        self.assertEqual([row['data']['clientId'] for row in rows],['new'])
+        with self.assertRaises(Conflict):
+            self.service().capability_dispatch({**batch,'capability':retry,'operation_key':'duplicate','operations':[
+                {'kind':kind,'method':'create','data':{**client,'id':'duplicate','clientId':'duplicate'}},
+            ]})
 
     def test_one_active_task_and_unrelated_kind_does_not_invalidate_settings_cas(self):
         revision=self.read('userSettings')['scope_revision'];self.client_capability()
@@ -134,3 +275,50 @@ class PlatformControlTests(unittest.TestCase):
         self.assertEqual(previous['owner_principal_id'],'alice')
         self.service().capability_dispatch({'action':'records_batch','capability':cap,'legacy_username':'new-owner','operation_key':'handoff','operations':[{'kind':'reliabilityClient','method':'create','data':{'id':'replacement','clientId':'replacement','user':'new-owner','name':'replacement','lastSeenAt':'2026-11-17T00:00:00.000Z'}},{'kind':'reliabilityClient','method':'update','record_id':'client','expected_revision':previous['revision'],'data':{'unboundAt':'2026-11-17T00:00:00.000Z','unboundToClientId':'replacement','status':'offline'}},{'kind':'reliabilityInstallToken','method':'update','record_id':'new-install','data':{'consumedAt':'2026-11-17T00:00:00.000Z','clientId':'replacement'}}]})
         with self.assertRaises(Forbidden):self.service().capability_dispatch({'action':'identity','capability':oldcap})
+
+
+class DemoUpgradeContract:
+    def test_023_to_024_keeps_control_history_and_accepts_demo_records(self):
+        from services.storage import migrations
+        from services.storage.platform_controls import PlatformControls
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        root=Path(self.temp.name)/'schema';old=root/self.backend;old.mkdir(parents=True)
+        for file in (migrations.SCHEMA_ROOT/self.backend).glob('*.sql'):
+            if int(file.name[:3])<24:shutil.copyfile(file,old/file.name)
+        fixture=source_tests.CollectorSourceTests('runTest');fixture.make_control=self.make_store
+        self.addCleanup(fixture.doCleanups)
+        with patch.object(migrations,'SCHEMA_ROOT',root):fixture.setUp()
+        store=fixture.control;service=PlatformControls(store)
+        token=fixture.iam.issue_api_credential(fixture.tokens['alice'],'w',['read','write','delete'])
+        def write(key,operations):return service.dispatch(token,'w','records_batch',{'legacy_username':'alice','operation_key':key,'operations':operations},trusted=True)
+        write('old-records',[{'kind':'skill','method':'create','data':{'id':'parent','name':'retained','user':'alice'}},{'kind':'skillVersion','method':'create','data':{'id':'child','skillId':'parent','version':1,'content':'old'}},{'kind':'registeredAgent','method':'create','data':{'id':'deleted','name':'old','platform':'opencode','user':'alice'}}])
+        write('revision',[{'kind':'skillVersion','method':'update','record_id':'child','data':{'content':'revised'}}])
+        write('soft-delete',[{'kind':'registeredAgent','method':'delete','record_id':'deleted'}])
+        def rows():
+            with store.read_transaction() as con:return [tuple(row) for row in con.execute('SELECT * FROM platform_control_records ORDER BY workspace_id,kind,record_id')]
+        before=rows();evidence=store.source_evidence()
+        backup=Path(self.temp.name)/'external-evidence.json';backup.write_text(json.dumps(evidence));backup.chmod(0o600)
+        manifest={'backend':self.backend,'schema':store.schema,'path':str(backup),'sha256':hashlib.sha256(backup.read_bytes()).hexdigest(),'restore_verified':True,'writers_stopped':True,'operator':'integration fixture','created_at_ms':100000,'source_evidence':evidence}
+        # This exercises the external-backup guard, not database dump/restore certification.
+        self.assertEqual(store.migrate(backup_manifest=manifest)['current_version'],24)
+        store.initialize();self.assertEqual(rows(),before)
+        write('new-demo',[{'kind':'demoSession','method':'create','data':{'id':'demo','user':'alice'}},{'kind':'demoRun','method':'create','data':{'id':'demo-run','sessionId':'demo','user':'alice','step':'round1','version':'v1'}}])
+        with self.assertRaises(StorageError),store.transaction() as con:con.execute("DELETE FROM platform_control_records WHERE record_id='child'")
+        with self.assertRaises(StorageError),store.transaction() as con:con.execute("UPDATE platform_control_records SET owner_principal_id='bob' WHERE record_id='child'")
+        self.assertEqual(store.migration_plan()['pending'],[])
+
+
+@unittest.skipUnless(os.environ.get('STORAGE_TEST_PG_CONFIG'),'set explicit private PG configuration file')
+class PostgreSQLDemoUpgradeTests(test_backend_authorization.RelationalFixture,DemoUpgradeContract,unittest.TestCase):
+    pass
+
+
+@unittest.skipUnless(os.environ.get('STORAGE_TEST_OPENGAUSS_CONFIG'),'set explicit private openGauss configuration file')
+class OpenGaussDemoUpgradeTests(test_backend_authorization.RelationalFixture,DemoUpgradeContract,unittest.TestCase):
+    backend='opengauss'
+    environment='STORAGE_TEST_OPENGAUSS_CONFIG'
+
+
+@unittest.skipUnless(test_mariadb.SOCKET,test_mariadb.REASON)
+class MariaDBDemoUpgradeTests(test_mariadb.MariaDBFixture,DemoUpgradeContract,unittest.TestCase):
+    backend='mariadb'

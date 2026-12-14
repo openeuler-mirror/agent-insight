@@ -403,7 +403,7 @@ test("Codex collector output is deterministic for stable Hook identifiers", asyn
   assert.deepEqual(await run(), await run())
 })
 
-test("multi-turn session emits one root execution for each user prompt", async (t) => {
+test("multi-turn session emits one root execution for each user prompt", async () => {
   const writer = new MemoryWriter()
   const core = new CodexTraceCore({ writer, now: () => 1_700_000_000_000 })
   await core.processHook(hook("SessionStart", { session_id: "multi-turn", timestamp_ms: 100 }))
@@ -481,7 +481,7 @@ test("SessionEnd does not extend an already completed earlier turn", async () =>
   assert.equal(second?.endTimeMs, 900)
 })
 
-test("LLM spans inside a subagent attach to the subagent span, not root", async (t) => {
+test("LLM spans inside a subagent attach to the subagent span, not root", async () => {
   const { core, writer } = createCore()
   await core.processHook(hook("SessionStart"))
   await core.processHook(hook("UserPromptSubmit", { prompt: "delegate" }))
@@ -525,7 +525,7 @@ test("LLM spans inside a subagent attach to the subagent span, not root", async 
   assert.equal(llm.parentSpanId, subagent.spanId, "subagent LLM attaches to subagent span")
 })
 
-test("SubagentStart does not emit an event; SubagentStop emits a single one", async (t) => {
+test("SubagentStart does not emit an event; SubagentStop emits a single one", async () => {
   const { core, writer } = createCore()
   await core.processHook(hook("SessionStart"))
   await core.processHook(hook("UserPromptSubmit", { prompt: "delegate" }))
@@ -545,7 +545,7 @@ test("SubagentStart does not emit an event; SubagentStop emits a single one", as
   assert.equal(subagents[0]?.output, "done")
 })
 
-test("explicit fork session events flow into the parent TASK instead of a second root", async (t) => {
+test("explicit fork session events flow into the parent TASK instead of a second root", async () => {
   const { core, writer } = createCore()
   await core.processHook(hook("SessionStart"))
   await core.processHook(hook("UserPromptSubmit", { prompt: "delegate" }))

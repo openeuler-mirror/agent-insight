@@ -161,7 +161,6 @@ test('Pi capabilities require registered, enabled, writable Collector and preser
     assert.deepEqual(ready.models, ['fixture/org/model'])
     const cfg = { fiPackageRoot: '/missing', maxParallelFi: 1 }
     const caps = client.buildCapabilities(cfg, { refresh: true })
-    assert.ok(client.benchmarkAgentPlatformsFromCapabilities(caps).includes('pi-agent'))
     assert.deepEqual(caps.platforms.find((p: any) => p.id === 'pi-agent').agents, ['pi-agent'])
     assert.equal(client.buildFiInventory(cfg).platforms['pi-agent'], undefined)
     const existing = { id: 'opencode', agents: ['build'], models: ['provider/model'] }

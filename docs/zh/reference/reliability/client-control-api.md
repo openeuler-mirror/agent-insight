@@ -1,6 +1,8 @@
 ---
 title: "可靠性客户端与配置控制接口"
 description: "安装令牌、设备身份、能力上报、配置快照和控制通道的 HTTP 契约。"
+keywords: ["Agent Insight", "可靠性客户端", "HTTP 接口", "设备鉴权", "配置控制"]
+changefreq: monthly
 ---
 
 本页说明 `/api/reliability/` 下现有 HTTP 方法及 `/api/agent-ras/config`、`/api/agent-ras/catalog`。基线为 `eabde5b0`。配置保存、通知、写入和 RAS 加载是不同阶段；接口成功不能直接解释为配置已生效。安装操作见[本机安装过程](../../how-to/reliability/agent-ras/local-install-process.md)，平台身份解析见 [HTTP 接口与用户身份](../platform/http-api.md)。
@@ -11,7 +13,7 @@ description: "安装令牌、设备身份、能力上报、配置快照和控制
 
 | 调用方 | 凭证与边界 |
 | --- | --- |
-| 平台用户 | 列表、安装令牌和客户端配置采用 `resolveUser`；非空显式 `user` 可优先于 Key，因此它是兼容身份选择，不是凭证验证。集成应带 `x-witty-api-key`，避免再传覆盖身份的 `user` |
+| 平台用户 | 列表、安装令牌和客户端配置采用 `resolveUser`；身份只从 `x-witty-api-key` 或查询 `apiKey` 解析，显式 `user` 必须与 Key 对应用户一致，否则得到空身份。集成应带有效 Key，不能只传 `user` |
 | 安装器 | 注册体中的一次性 `installToken`。默认 600 秒，`expiresInSeconds` 被限制到 60～3600 秒；已使用返回 `409`，过期返回 `410`，无效返回 `401` |
 | 已注册设备 | `Authorization: Bearer <deviceCredential>`；HTTP 设备接口可额外带 `x-agent-insight-client-id`，与凭证归属不匹配返回 `403`。凭证只在注册响应中返回，数据库保存哈希；实现未设置固定到期时间，撤销或重新注册轮换后旧凭证不可用 |
 | 控制服务内部调用 | `x-agent-insight-internal` 匹配 `AGENT_INSIGHT_INTERNAL_TOKEN`（未配置时为 `local`），用于三个 `control-*` 桥接接口；不是用户 Key 或设备凭证，错误返回 `403 INTERNAL_ONLY` |
@@ -41,7 +43,7 @@ description: "安装令牌、设备身份、能力上报、配置快照和控制
 
 除注册外，本节要求设备凭证。`observedIp` 由连接地址推导，请求体不能覆盖。平台能力条目可含 `id/version/models/agents/actions`、`runExperimentCase`、`runBenchmarkCase` 和参数定义；`faultInjection` 中 `ready: false` 表示该能力不可用，不等于整个客户端无法上线。
 
-同一用户和 `machineId` 再次注册会复用客户端记录，并撤销旧设备凭证后换发新凭证。传入需改绑的 `previousClientId` 时，旧记录会标记解绑、撤销其凭证，并保留历史记录；安装令牌消耗和注册/改绑在同一事务内。令牌消耗后不能靠重复 POST 取回原凭证；保存首次响应，并通过安装流程处理响应丢失。
+同一用户和 `machineId` 再次注册会复用现行客户端记录，并撤销旧设备凭证后换发新凭证。若只有迁移归档的客户端记录，注册会创建新的客户端，保留历史记录及其归档状态。传入需改绑的 `previousClientId` 时，旧记录会标记解绑、撤销其凭证，并保留历史记录；安装令牌消耗和注册/改绑在同一事务内。令牌消耗后不能靠重复 POST 取回原凭证；保存首次响应，并通过安装流程处理响应丢失。
 
 ## 客户端配置读写与同步
 
@@ -114,7 +116,7 @@ description: "安装令牌、设备身份、能力上报、配置快照和控制
 }
 ```
 
-帧的引用和值为示例，需使用实际投递内容。命令白名单为 `APPLY_CLIENT_CONFIG/PREPARE_EXPERIMENT_CASE/RUN_EXPERIMENT_CASE/RUN_BENCHMARK_CASE/CANCEL_EXPERIMENT_RUN/REFRESH_CAPABILITIES/PREPARE_EXECUTION_ENVIRONMENT/PRECHECK_SKILL_DEPLOYMENT/DEPLOY_SKILL_ARTIFACT`。运行类 action 禁 `command/shell/args/cwd/executable/script`；配置类 action 禁 `url/config/path/downloadUrl/file`。Skill 下发对两组禁用字段做递归检查，执行环境准备另校验 context 结构与摘要。此接口不是任意命令执行入口。
+帧的引用和值为示例，需使用实际投递内容。命令白名单为 `APPLY_CLIENT_CONFIG/PREPARE_EXPERIMENT_CASE/RUN_EXPERIMENT_CASE/RUN_BENCHMARK_CASE/CANCEL_EXPERIMENT_RUN/REFRESH_CAPABILITIES/PREPARE_EXECUTION_ENVIRONMENT/PRECHECK_SKILL_DEPLOYMENT/DEPLOY_SKILL_ARTIFACT/RUN_DEMO_STEP`。运行类 action 禁 `command/shell/args/cwd/executable/script`；配置类 action 禁 `url/config/path/downloadUrl/file`。Skill 下发对两组禁用字段做递归检查，执行环境准备另校验 context 结构与摘要；`RUN_DEMO_STEP` 只接受 `sessionId/scenario/step/runId/skillName/skillVersion/assetsVersion` 引用字段。此接口不是任意命令执行入口。
 
 `POST /api/reliability/client/v1/commands/:commandId/status` 使用设备凭证，JSON 为 `status` 加可选 `occurredAt/result/error`；允许 `RECEIVED/RUNNING/SUCCEEDED/FAILED`，成功 `200 { ok: true }`。错误状态 `400`，命令不存在或非本设备 `404`，未终结命令已过期 `410`，对已结束或不再接受开始确认的命令发送 `RECEIVED` 返回 `409 COMMAND_NOT_ACCEPTED`。命令终态不被后续回执改写；配置 delivery 仍需按上一节看写入与加载状态。
 
@@ -130,7 +132,7 @@ WebSocket `/api/reliability/client/v1/control` 由 `scripts/control-server.js` �
 
 当前客户端无论通过 WebSocket 还是轮询收到命令，都先通过 HTTPS 发送 `RECEIVED`，只有收到 `200 { ok: true }` 才执行本地动作；拒绝、超时或响应丢失时不执行。已有客户端必须更新并重启，单独更新平台镜像不会替换设备上已安装的脚本。WebSocket 仍可承载指令和后续进度、结果回执。
 
-WebSocket 写入成功只表示写入 socket，送达需客户端 `RECEIVED`。ACK 窗口默认 5 秒（`AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC`，最小 1 秒）；通用命令 TTL 默认 30 秒（`AGENT_INSIGHT_RAS_COMMAND_TTL_SEC`，最小 5 秒），具体执行任务可覆盖 TTL。执行任务等待命令状态时会检查该命令的 ACK 截止，未确认的 `SENT` 会转为 `DELIVERY_FAILED/ACK_TIMEOUT`，无需查询客户端列表触发。已确认或运行中的指令不受此 ACK 清理影响；收到 ACK 后响应丢失时，客户端不执行，已记录的 `RECEIVED` 按任务原有 TTL 和超时机制收敛，不以丢失 ACK 为由重发可能已运行的工作。不能因网络中断就无限重复同步或假定进程已退出。
+WebSocket 写入成功只表示写入 socket，送达需客户端 `RECEIVED`。ACK 窗口默认 5 秒（`AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC`，最小 1 秒），`PREPARE_EXECUTION_ENVIRONMENT` 独立使用 30 秒窗口；通用命令 TTL 默认 30 秒（`AGENT_INSIGHT_RAS_COMMAND_TTL_SEC`，最小 5 秒），具体执行任务可覆盖 TTL。客户端的 `RECEIVED` HTTP 请求以命令剩余有效期为等待上限，最长 30 秒。执行任务等待命令状态时会检查该命令的 ACK 截止，未确认的 `SENT` 会转为 `DELIVERY_FAILED/ACK_TIMEOUT`，无需查询客户端列表触发。已确认或运行中的指令不受此 ACK 清理影响；收到 ACK 后响应丢失时，客户端不执行，已记录的 `RECEIVED` 按任务原有 TTL 和超时机制收敛，不以丢失 ACK 为由重发可能已运行的工作。不能因网络中断就无限重复同步或假定进程已退出。
 
 ## 用户级 RAS 能力配置
 

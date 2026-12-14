@@ -147,10 +147,9 @@ test("RAS check validates the installed xiaoO Trace collector and plugin mount",
   fs.mkdirSync(sourceRoot, { recursive: true })
   fs.mkdirSync(installedRoot, { recursive: true })
   fs.mkdirSync(path.join(configHome, "xiaoo"), { recursive: true })
-  fs.copyFileSync(
-    path.join(process.cwd(), "scripts", "xiaoo-trace-collector", "manifest.js"),
-    path.join(sourceRoot, "manifest.js"),
-  )
+  for (const name of ["manifest.js", "hooks.json"]) {
+    fs.copyFileSync(path.join(process.cwd(), "scripts", "xiaoo-trace-collector", name), path.join(sourceRoot, name))
+  }
   for (const name of collectorManifest.RUNTIME_FILES) {
     fs.writeFileSync(path.join(sourceRoot, name), `current:${name}`)
     fs.writeFileSync(path.join(installedRoot, name), `current:${name}`)
@@ -375,7 +374,7 @@ test("prepack removes duplicate RAS source from standalone output", () => {
   assert.match(source, /STANDALONE_JUNK_FILES[\s\S]*'server\.log'/)
 })
 
-test("all startup paths run the SQLite schema preflight", () => {
+test("startup checks Storage Core readiness and retains the explicit historical SQLite preparation tool", () => {
   const migrationSource = fs.readFileSync(
     path.join(process.cwd(), "scripts/prepare-ras-sqlite-schema.js"),
     "utf8",
@@ -397,12 +396,14 @@ test("all startup paths run the SQLite schema preflight", () => {
     "scripts/develop_start.sh",
     "scripts/start.sh",
     "scripts/start.js",
-    "scripts/postinstall.js",
     "scripts/docker-entrypoint.sh",
   ]) {
     const source = fs.readFileSync(path.join(process.cwd(), relativePath), "utf8")
-    assert.match(source, /prepare-ras-sqlite-schema\.js/)
+    assert.match(source, /storage-core-preflight\.cjs/)
+    assert.doesNotMatch(source, /prepare-ras-sqlite-schema\.js|db_push\.sh/)
   }
+  const postinstall = fs.readFileSync(path.join(process.cwd(), "scripts/postinstall.js"), "utf8")
+  assert.doesNotMatch(postinstall, /prepare-ras-sqlite-schema\.js|db_push\.sh/)
 })
 
 

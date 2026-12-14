@@ -21,6 +21,7 @@ import { validateExecution, validateProfile, type ExecutionProfile, type Executi
 import { validatePublicBundleSpec } from '../../../services/executor/src/public-bundle.cjs'
 import { validateZsoftTasksSpec } from '../../../services/executor/src/zsoft-tasks.cjs'
 import { normalizeAgentOptions, type AgentOptions } from '../../agent-runtime/index.cjs'
+import { validateHarborJob, type HarborJobSelection } from '../harbor-job.cjs'
 export type { AgentOptions } from '../../agent-runtime/index.cjs'
 
 export function normalizeBenchmarkAgentOptions(value: unknown): AgentOptions | undefined {
@@ -115,6 +116,48 @@ export type BenchmarkPresentation = {
   artifacts?: readonly BenchmarkArtifactPresentation[]
 }
 
+/**
+ * Robustness class of a reliability perturbation, as the client catalog declares it (FAULT, STRUCT, …).
+ * Validated against the catalog when an evaluation is created, so a new class needs no platform type change.
+ */
+export type ReliabilityClass = string
+
+/** Reliability configuration frozen when a Harbor reliability evaluation is created. */
+export type FrozenReliabilityConfig = {
+  catalogVersion: string
+  classes: ReliabilityClass[]
+  /** Expanded subtypes and the class each belongs to. */
+  conditions: Record<string, ReliabilityClass>
+  baselineRepeats: number
+  perturbedRepeats: number
+  perturbTools: string[]
+  maxInjections: number
+}
+
+/** What one reliability run asks the client for (``benchmark.py --reliability``). */
+export type ReliabilityRunRequest = {
+  condition: string
+  perturbTools: string[]
+  maxInjections: number
+}
+
+/** Evidence and metric inputs the client returns for one reliability run. */
+export type ReliabilityEvidence = {
+  contract: string
+  condition: string
+  strict: boolean
+  decided: number
+  applied: number
+  modelFeedbackConfirmed: number
+  providerErrors: number
+  failedChecks: { check: string; detail: string }[]
+  tools: string[] | null
+  complete: boolean
+  /** Harbor or its watchdog stopped the agent at the answer deadline. */
+  answerTimedOut?: boolean
+  agentSeconds: number | null
+}
+
 export interface BenchmarkDatasetPreparer {
   profileKey: string
   prepareSource(): Promise<{ sourcePath: string; name?: string }>
@@ -160,10 +203,13 @@ export type BenchmarkRunConfig = {
   executionProfile?: ExecutionProfile
   executionArch?: 'amd64' | 'arm64'
   executionConcurrency?: number
+  harborSnapshotJob?: boolean
+  harborAgentTimeoutOverrideSeconds?: number
   platform: string
   agent: string
   model?: string
   timeoutSeconds: number
+  reliability?: FrozenReliabilityConfig
   agentOptions?: AgentOptions
 }
 
@@ -183,6 +229,18 @@ export type AgentTaskEnvelope = {
     benchmarkPayload: JsonValue
   }
   workspace: {
+    provider: 'harbor'
+    bundle: string
+    harborJob?: never
+    repository?: never
+    revision?: never
+  } | {
+    provider: 'harbor'
+    harborJob: HarborJobSelection
+    bundle?: never
+    repository?: never
+    revision?: never
+  } | {
     provider: 'git'
     repository: string
     revision: string
@@ -206,7 +264,10 @@ export type AgentTaskEnvelope = {
   submission: {
     requiredArtifacts: BenchmarkArtifactContract[]
   }
-  agentConfig: BenchmarkRunConfig
+  agentConfig: Omit<BenchmarkRunConfig, 'reliability'> & {
+    nativeAgent?: string
+    reliability?: ReliabilityRunRequest & { catalogVersion: string }
+  }
 }
 
 export type SplitCaseResult<TPublic extends JsonValue, TPrivate extends JsonValue> = {
@@ -326,7 +387,15 @@ export function validateTaskEnvelope(
   if (canonicalJson(task.task.benchmarkPayload).length > 256 * 1024) {
     throw new BenchmarkProtocolError('TASK_PAYLOAD_TOO_LARGE', '任务公开数据超过 256 KiB')
   }
-  if (task.workspace.provider === 'zsoft-tasks') {
+  if (task.workspace.provider === 'harbor') {
+    if (task.benchmark.key !== 'harbor' || Boolean(task.workspace.bundle) === Boolean(task.workspace.harborJob)) {
+      throw new BenchmarkProtocolError('TASK_WORKSPACE_INVALID', 'Harbor 任务包契约不合法')
+    }
+    if (task.workspace.harborJob) {
+      try { validateHarborJob(task.workspace.harborJob, context.runId) }
+      catch (error) { throw new BenchmarkProtocolError('TASK_WORKSPACE_INVALID', (error as Error).message) }
+    }
+  } else if (task.workspace.provider === 'zsoft-tasks') {
     try { validateZsoftTasksSpec(task.workspace) }
     catch { throw new BenchmarkProtocolError('TASK_WORKSPACE_INVALID', 'ZSoft 任务目录契约不合法') }
   } else if (task.workspace.provider === 'public-bundle') {

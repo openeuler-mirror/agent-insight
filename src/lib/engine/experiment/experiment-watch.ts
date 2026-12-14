@@ -20,12 +20,19 @@ import { prisma } from '@/lib/storage/prisma';
 import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
 import { getTraceLifecycle } from '@/lib/observe/trace-lifecycle';
 import { addEvalExperimentCase, evaluateEvalExperimentCase } from './run-experiment';
+import { JIUWEN_AGENT_NAME, JIUWEN_DEFAULT_AGENT_NAME } from './agent-identity';
+import { appendVersionedCases, frozenAppendDataset } from '@/lib/evaluation-assets/append-experiment-cases';
+import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
 
 interface WatchExperiment {
   id: string;
   user: string;
   agentName: string;
   watchEnabledAt: Date;
+  configSnapshotJson: string | null;
+  evaluatorIdsJson: string;
+  deletedAt: Date | null;
+  status: string;
 }
 
 interface WatchTrace {
@@ -64,11 +71,19 @@ export function createExperimentWatcher(options: {
     userOwnershipWhere: Prisma.ExecutionWhereInput,
   ) {
     const cursor = cursors.get(experiment.id) ?? '';
+    const jiuwenDefault = experiment.agentName === JIUWEN_AGENT_NAME
+      ? Prisma.sql`OR (e."framework" = ${JIUWEN_AGENT_NAME} AND e."agentName" = ${JIUWEN_DEFAULT_AGENT_NAME})`
+      : Prisma.empty;
+    let snapshot: Record<string, unknown> = {};
+    try { snapshot = JSON.parse(experiment.configSnapshotJson || '{}'); } catch { /* Legacy snapshots can be absent. */ }
+    const dataset = frozenAppendDataset(snapshot);
+    let evaluatorIds: string[] = [];
+    try { const ids = JSON.parse(experiment.evaluatorIdsJson); if (Array.isArray(ids)) evaluatorIds = ids.map(String).filter(Boolean); } catch { /* The append helper rejects missing evaluators. */ }
     // 每轮分页后回到起点，不能用时间水位线，否则会漏掉晚到或稍后才完成的 Trace。
     const traces: WatchTrace[] = await prisma.$queryRaw(Prisma.sql`
       SELECT e."id", e."taskId", e."framework", e."failures", s."endTime"
       FROM "Execution" e JOIN "Session" s ON s."taskId" = e."taskId"
-      WHERE e."user" = ${experiment.user} AND e."agentName" = ${experiment.agentName}
+      WHERE e."user" = ${experiment.user} AND (e."agentName" = ${experiment.agentName} ${jiuwenDefault})
         AND e."isSubagent" = false
         AND s."startTime" > ${experiment.watchEnabledAt} AND s."endTime" IS NOT NULL
         AND e."id" > ${cursor}
@@ -106,9 +121,21 @@ export function createExperimentWatcher(options: {
       });
       if (!enabled) return;
 
-      const caseId = await addEvalExperimentCase(experiment.id, {
-        executionId: trace.id, taskId: trace.taskId, input: '', actualOutput: '',
-      }, { onlyIfNew: true });
+      let caseId: string | null;
+      if (dataset) {
+        try {
+          const outcome = await appendVersionedCases(experiment.user, experiment, [{ executionId: trace.id, taskId: trace.taskId }], dataset, true, evaluatorIds, experiment.watchEnabledAt);
+          caseId = outcome.newCaseIds[0] || null;
+        } catch (error) {
+          if (!(error instanceof EvaluationAssetError) || ![404, 422].includes(error.status)) throw error;
+          cursors.set(experiment.id, trace.id);
+          continue;
+        }
+      } else {
+        caseId = await addEvalExperimentCase(experiment.id, {
+          executionId: trace.id, taskId: trace.taskId, input: '', actualOutput: '',
+        }, { onlyIfNew: true });
+      }
       cursors.set(experiment.id, trace.id);
       if (!caseId) continue;
 
