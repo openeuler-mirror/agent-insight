@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
 ARG NODE_IMAGE=node:22-bookworm-slim
+ARG UBI_RUNTIME=registry.access.redhat.com/ubi9/nodejs-22-minimal@sha256:7c874c530796d2ddad50fb52ca9288a0f08bdfa630fe0e8e6df3f775f94cbdfd
 
 FROM ${NODE_IMAGE} AS node-base
 
@@ -44,18 +45,28 @@ COPY packages ./packages
 RUN --mount=type=cache,id=agent-insight-pip,target=/root/.cache/pip \
     node deploy/collectors/build-client-install.mjs /client-installers
 
-FROM debian:bookworm-slim AS runtime
-COPY --from=node-base /usr/local/bin/node /usr/local/bin/node
-RUN node --version && groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
+FROM ${UBI_RUNTIME} AS runtime
+USER 0
+ENTRYPOINT []
+RUN microdnf install -y --setopt=install_weak_deps=0 --setopt=tsflags=nodocs \
+      vim-minimal procps-ng gzip less findutils unzip which \
+    && microdnf clean all
 WORKDIR /app
+# Keep UID 1000 for existing Compose volumes. OpenShift assigns a UID in group 0.
+RUN mkdir -p /data /tmp/agent-insight \
+    && chown 1000:0 /data /tmp/agent-insight \
+    && chmod 0770 /data /tmp/agent-insight
+ENV HOME=/tmp/agent-insight \
+    XDG_CACHE_HOME=/tmp/agent-insight/.cache \
+    XDG_CONFIG_HOME=/tmp/agent-insight/.config \
+    XDG_DATA_HOME=/tmp/agent-insight/.local/share \
+    XDG_STATE_HOME=/tmp/agent-insight/.local/state \
+    NPM_CONFIG_CACHE=/tmp/agent-insight/.npm \
+    NPM_CONFIG_PREFIX=/tmp/agent-insight/.npm-global
 
 FROM runtime AS api
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data && chown node:node /data
 COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
 COPY --from=harbor-platform /opt/harbor /opt/harbor
-RUN /opt/harbor/bin/python -B -c 'import tomllib' \
-    && PYTHONDONTWRITEBYTECODE=1 LITELLM_LOCAL_MODEL_COST_MAP=True /opt/harbor/bin/harbor --version
 COPY --from=api-deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY LICENSE ./LICENSE
@@ -72,14 +83,20 @@ ENV EVALUATION_SKILL_RUNNER_REQUIRED=1
 ENV PLATFORM_INSTALL_ARTIFACT_DIRECTORY=/app/client-installers
 ENV PLATFORM_ARTIFACT_DIRECTORY=/data/artifacts
 ENV SQLITE_PATH=/data/platform.sqlite3
-USER node
-RUN node_modules/.bin/opencode --version
+USER 1000:0
+# Probes must not leave caches owned by the build-time UID in the runtime HOME.
+RUN --mount=type=tmpfs,target=/tmp \
+    node -e "require('node:sqlite')" \
+    && node_modules/.bin/opencode --version \
+    && PYTHONDONTWRITEBYTECODE=1 LITELLM_LOCAL_MODEL_COST_MAP=True /opt/harbor/bin/harbor --version
 EXPOSE 4310
 CMD ["node", "--import", "tsx", "apps/server/src/bootstrap/http.ts"]
 
 FROM docker:29-cli AS skill-docker-cli
 
-FROM api-deps AS skill-runner
+FROM runtime AS skill-runner
+COPY --from=api-deps /app/node_modules ./node_modules
+COPY package.json ./
 COPY --from=skill-docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY apps/server ./apps/server
 COPY packages ./packages
@@ -110,9 +127,11 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV HOSTNAME=0.0.0.0
 ENV PORT=4311
-COPY --from=web-build --chown=node:node /app/apps/web/.next/standalone/ ./
-COPY --from=web-build --chown=node:node /app/apps/web/public ./apps/web/public
-COPY --from=web-build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
-USER node
+COPY --from=web-build --chown=0:0 /app/apps/web/.next/standalone/ ./
+COPY --from=web-build --chown=0:0 /app/apps/web/public ./apps/web/public
+COPY --from=web-build --chown=0:0 /app/apps/web/.next/static ./apps/web/.next/static
+RUN --mount=type=tmpfs,target=/tmp mkdir -p apps/web/.next/cache \
+    && chown 1000:0 apps/web/.next/cache && chmod 0770 apps/web/.next/cache
+USER 1000:0
 EXPOSE 4311
 CMD ["node", "apps/web/server.js"]

@@ -28,14 +28,14 @@ test('image builds pair Web and API by architecture and only export verified pai
 echo "$*" >> "$CALLS"
 case "$*" in
   "buildx build "*) exit 0 ;;
-  "image inspect "*amd64) echo "linux/amd64 1048576" ;;
-  "image inspect "*arm64) echo "$ARM_PLATFORM 1048576" ;;
+  "image inspect "*amd64) echo "linux/amd64 1048576 ubi9/nodejs-22-minimal 1000:0" ;;
+  "image inspect "*arm64) echo "$ARM_PLATFORM 1048576 $RUNTIME" ;;
   "save "*) echo "$*" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
-  const build = (args, platform = 'linux/arm64') => exec('bash', [buildImages, ...args], {
-    cwd, env: { ...env, PATH: cwd + ':' + env.PATH, CALLS: calls, ARM_PLATFORM: platform },
+  const build = (args, platform = 'linux/arm64', runtime = 'ubi9/nodejs-22-minimal 1000:0') => exec('bash', [buildImages, ...args], {
+    cwd, env: { ...env, PATH: cwd + ':' + env.PATH, CALLS: calls, ARM_PLATFORM: platform, RUNTIME: runtime },
   });
   const exportArgs = ['--version', 'v1', '--output', 'images'];
   await assert.rejects(build(['other']), /amd64/);
@@ -51,6 +51,8 @@ esac
   assert.doesNotMatch(await readFile(calls, 'utf8'), /arm64|^save /m);
   await assert.rejects(build(['amd64', '--load-only', ...exportArgs]), /Usage/);
   await assert.rejects(build(['arm64', ...exportArgs], 'linux/amd64'), /linux\/arm64/);
+  await assert.rejects(build(['arm64', ...exportArgs], 'linux/arm64', 'debian 1000:0'), /Expected UBI9/);
+  await assert.rejects(build(['arm64', ...exportArgs], 'linux/arm64', 'ubi9/nodejs-22-minimal 0'), /Expected UBI9/);
   await assert.rejects(stat(join(cwd, 'images')), { code: 'ENOENT' });
   await writeFile(calls, '');
   await build(['all', ...exportArgs]);
