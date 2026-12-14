@@ -13,7 +13,8 @@ for (const [input, filename, format] of [
   ['collector-v1.ts', 'opencode-v1-collector.js', 'esm'],
   ['run-uploader.ts', 'opencode-uploader.cjs', 'cjs'],
 ]) {
-  execFileSync(executable, [join(source, input), '--bundle', '--platform=node', '--target=node20',
+  const entry = format === 'esm' ? join(root, 'apps/client/src/bootstrap/opencode-plugin.ts') : join(source, input);
+  execFileSync(executable, [entry, '--define:__NATIVE_V2__=' + (input === 'collector-v2.ts'), '--bundle', '--platform=node', '--target=node20',
     '--format=' + format, '--outfile=' + join(output, filename)], { stdio: 'inherit' });
 }
 

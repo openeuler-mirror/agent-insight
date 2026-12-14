@@ -187,3 +187,28 @@ test('a fixed ordinary-device credential disables only the control task after th
   await assert.rejects(control.publishRasEvents([{ type: 'anomaly', taskId: 'test', deliveryId: 'test' }]), /DEVICE_CONTROL_FORBIDDEN/);
   assert.deepEqual(calls, ['device.heartbeat']);
 });
+
+import { attachTerminal } from '../../../../apps/client/src/bootstrap/terminal-ras';
+import { terminalRequest } from '../../../../apps/client/src/communication/terminal-ras';
+
+test('terminal bridge binds proofs and sanitized observations to the device', { skip: process.platform === 'win32' }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ras-'));
+  const controller = new AbortController();
+  t.after(() => { controller.abort(); return rm(dir, { recursive: true, force: true }); });
+  const socket = join(dir, 'ras.sock');
+  const receipt = { platform: 'opencode' as const, clientId: 'registered-device', configRef: 'ref',
+    configVersion: 'ras-config@1-1-ref', checksum: 'sha256:' + 'a'.repeat(64) };
+  let loaded = 0;
+  await attachTerminal(dir, controller.signal, async () => ({ receipt, config: {} }), async () => { loaded++; }, async events => {
+    assert.equal(events[0].taskId, 'ses_1');
+    assert.doesNotMatch(JSON.stringify(events), /private-thought/);
+    return 'accepted';
+  });
+  assert.deepEqual((await terminalRequest(socket, { op: 'config' })).receipt, receipt);
+  await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt: { ...receipt, clientId: 'foreign' } }));
+  await terminalRequest(socket, { op: 'loaded', receipt });
+  assert.equal(loaded, 1);
+  const finding = { session: 'ses_1', message: 'm', part: 'p', start: 0, end: 200, level: 'L3', fault: 'normal', text: 'private-thought' };
+  assert.equal(await terminalRequest(socket, { op: 'event', receipt, finding, phase: 'judge_normal' }), 'accepted');
+  await assert.rejects(terminalRequest(socket, { op: 'event', receipt, finding, phase: 'unknown' }));
+});

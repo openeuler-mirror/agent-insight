@@ -1223,7 +1223,9 @@ export function createOpenCodeV2Adapter(context: any, record: (value: any) => vo
       void startSnapshot(sid)
       const attemptId = crypto.randomUUID()
       const headers = new Headers(input.request.headers)
-      for (const key of [...headers.keys()]) if (key.startsWith('x-agent-insight-')) headers.delete(key)
+      const managed: string[] = []
+      headers.forEach((_, key) => { if (key.startsWith('x-agent-insight-')) managed.push(key) })
+      for (const key of managed) headers.delete(key)
       headers.set('x-agent-insight-session-id', sid)
       headers.set('x-agent-insight-request-id', request.requestId)
       headers.set('x-agent-insight-attempt-id', attemptId)

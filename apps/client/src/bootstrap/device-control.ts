@@ -1,3 +1,4 @@
+import { attachTerminal } from './terminal-ras';
 import { createHash, randomUUID } from 'node:crypto';
 import { renameSync, rmSync } from 'node:fs';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
@@ -186,7 +187,7 @@ export async function startDeviceControl(options: {
   if (signal.aborted) close();
   else options.signal?.addEventListener('abort', close, { once: true });
 
-  return {
+  const control = {
     close,
     async publishRasEvents(events: readonly NativeRasEvent[]) {
       if (unsupported) throw new Error('DEVICE_CONTROL_FORBIDDEN');
@@ -237,4 +238,14 @@ export async function startDeviceControl(options: {
       }
     },
   };
+  if (readiness && spool && process.platform !== 'win32' && !signal.aborted) {
+    await attachTerminal(stateDirectory, signal, async () => {
+      if (!initialized || unsupported || pending.has('opencode')) throw Error('DEVICE_CONFIGURATION_UNAVAILABLE');
+      return readRasConfig(directory, 'opencode', clientId);
+    }, async receipt => {
+      await spool.save({ command: { messageId: randomUUID() }, operation: 'ras.config.ack', payload: { ...receipt, status: 'loaded' } });
+      void run(flush).catch(() => undefined);
+    }, control.publishRasEvents).catch(error => onError?.(error));
+  }
+  return control;
 }
