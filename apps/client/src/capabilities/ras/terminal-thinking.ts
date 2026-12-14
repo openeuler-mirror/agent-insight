@@ -5,9 +5,12 @@ export type ReasoningChunk = { channel: Channel; session: string; message: strin
 export type Finding = { channel: Channel; session: string; message: string; part: string; start: number; end: number;
   level: 'L1' | 'L2' | 'L3'; fault: string;
   mode?: 'suffix_cycle' | 'similar_clauses'; count?: number; threshold?: number; period?: number };
+export const terminalPhases = ['judge_started', 'judge_normal', 'judge_timeout', 'judge_failed', 'judge_expired',
+  'anomaly', 'notified', 'notify_failed', 'interrupted', 'action_failed', 'recovery_sent', 'recovery_failed'] as const;
+export type TerminalPhase = typeof terminalPhases[number];
 export type TerminalActions = {
   judge(prompt: string, signal: AbortSignal): Promise<string>;
-  record(finding: Finding, phase: string): void;
+  record(finding: Finding, phase: TerminalPhase): void;
   recover(finding: Finding, current: () => boolean): Promise<void>;
 };
 

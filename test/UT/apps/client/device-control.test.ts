@@ -215,6 +215,14 @@ test('terminal bridge binds proofs and sanitized observations to the device', { 
   await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt: { ...receipt, clientId: 'foreign' } }));
   await terminalRequest(socket, { op: 'loaded', receipt });
   assert.equal(loaded, 1);
+  const { createConnection } = await import('node:net');
+  for (const bad of ['{broken}\n', 'x'.repeat(132000)]) {
+    await new Promise<void>(resolve => {
+      const sock = createConnection(socket, () => sock.write(bad));
+      sock.on('error', () => {}).on('close', () => resolve()).resume();
+    });
+  }
+  assert.deepEqual((await terminalRequest(socket, { op: 'config' })).receipt, receipt);
   const finding = { session: 'ses_1', message: 'm', part: 'p', start: 0, end: 200, level: 'L3', fault: 'normal', channel: 'llm_output', text: 'private-thought' };
   assert.equal(await terminalRequest(socket, { op: 'event', receipt, finding, phase: 'judge_normal' }), 'accepted');
   await assert.rejects(terminalRequest(socket, { op: 'event', receipt, finding, phase: 'unknown' }));

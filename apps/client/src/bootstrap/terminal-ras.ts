@@ -1,14 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { serveTerminalRas } from '../communication/terminal-ras';
+import { serveTerminalRas, type TerminalSnapshot } from '../communication/terminal-ras';
 import type { LocalRasReceipt } from '../capabilities/ras/ras-config';
 import type { RasEventInput } from '../../../../packages/core/observation/interfaces/observation-ras-service';
 
-type Snapshot = { receipt: LocalRasReceipt; config: unknown };
-const phases = ['judge_started', 'judge_normal', 'judge_timeout', 'judge_failed', 'judge_expired',
-  'anomaly', 'notified', 'notify_failed', 'interrupted', 'action_failed', 'recovery_sent', 'recovery_failed'];
+import { terminalPhases as phases } from '../capabilities/ras/terminal-thinking';
 
 /** Bind proofs and events to the local device, never to caller-supplied platform credentials. */
-export function attachTerminal(directory: string, signal: AbortSignal, load: () => Promise<Snapshot | undefined>,
+export function attachTerminal(directory: string, signal: AbortSignal, load: () => Promise<TerminalSnapshot | undefined>,
   loaded: (receipt: LocalRasReceipt) => Promise<void>, publish: (events: RasEventInput[]) => Promise<string>) {
   return serveTerminalRas(directory, signal, async value => {
     const snapshot = await load();
@@ -27,9 +25,9 @@ export function attachTerminal(directory: string, signal: AbortSignal, load: () 
     const judge = phase.startsWith('judge_');
     const { mode, count, threshold, period } = value.finding;
     const local = level === 'L1' || level === 'L2';
-    if (local && (judge || fault !== 'text_repetition' || !Number.isSafeInteger(count) ||
+    if (local && (judge || fault !== 'text_repetition' || typeof count !== 'number' || typeof threshold !== 'number' || !Number.isSafeInteger(count) ||
         !Number.isSafeInteger(threshold) || threshold < 2 || count < threshold || count > end - start ||
-        (level === 'L1' ? mode !== 'suffix_cycle' || !Number.isSafeInteger(period) || period < 10 || period > 150 :
+        (level === 'L1' ? mode !== 'suffix_cycle' || typeof period !== 'number' || !Number.isSafeInteger(period) || period < 10 || period > 150 :
           mode !== 'similar_clauses' || period !== undefined))) throw Error('INVALID_EVENT');
     const anomaly = phase === 'anomaly';
     const action = phase.startsWith('recover') ? 'push_steering' : phase.startsWith('not') ? 'notify_user' : 'abort_stream';

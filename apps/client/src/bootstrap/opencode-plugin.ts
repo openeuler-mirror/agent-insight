@@ -25,7 +25,7 @@ async function insightCheck({ scope, live }: { scope: string; live: boolean }) {
     return;
   }
   const snapshot = await terminalRequest(socket, { op: 'config' });
-  if (snapshot.pending) {
+  if ('pending' in snapshot) {
     console.warn('RAS pending. Synchronize OpenCode settings in Insight before use.');
     return;
   }
@@ -49,15 +49,16 @@ async function start(context: any) {
   const warn = () => console.warn('Agent Insight RAS: device communication or configuration unavailable');
   async function refresh() {
     try {
-      const { receipt, config, pending } = await terminalRequest(path, { op: 'config' });
-      if (pending) { observer?.close(); observer = undefined; loaded = ''; return; }
+      const snapshot = await terminalRequest(path, { op: 'config' });
+      if ('pending' in snapshot) { observer?.close(); observer = undefined; loaded = ''; return; }
+      const { receipt, config } = snapshot;
       if (loaded === receipt.configVersion) return;
       const actions: TerminalActions = {
         judge: adapter.judge,
         record(finding, phase) {
           void terminalRequest(path, { op: 'event', receipt, finding, phase }).catch(warn);
         },
-        recover: (finding, current) => recovery(finding, current, actions.record, config.recovery?.notify_user_on_warning !== false),
+        recover: (finding, current) => recovery(finding, current, actions.record, (config as { recovery?: { notify_user_on_warning?: boolean } }).recovery?.notify_user_on_warning !== false),
       };
       const next = createTerminalThinking(config, actions);
       await terminalRequest(path, { op: 'loaded', receipt });
