@@ -52,3 +52,31 @@ test('only deltas from the same message and reasoning segment contribute to a ma
   assert.equal(observe({ type: 'session.text.delta', data: { delta: clauses[2] } }), undefined);
   assert.deepEqual(observe(reasoning(clauses[2])), { kind: 'llm_thinking_loop', count: 3 });
 });
+
+import { createTerminalThinking } from '../../../../apps/client/src/capabilities/ras/terminal-thinking';
+import { setImmediate as tick } from 'node:timers/promises';
+
+test('terminal L3 deduplicates snapshots, expires late verdicts and excludes tool boundaries', async () => {
+  const prompts: string[] = [], phases: string[] = [];
+  const observer = createTerminalThinking({ enabled: true, detectors: { llm_thinking_loop: {
+    ...settings.detectors.llm_thinking_loop, semantic_eval_chars: 100, semantic_content_enabled: true,
+  } } }, {
+    async judge(text) { prompts.push(text); return '{"primary_fault":"semantic_deadlock"}'; },
+    record(_, phase) { phases.push(phase); }, async recover() { phases.push('recover'); },
+  });
+  const chunk = { session: 's', message: 'a', part: '1', text: '甲'.repeat(150) };
+  observer.push(chunk);
+  observer.push({ ...chunk, snapshot: true });
+  observer.reset('s');
+  observer.push({ ...chunk, text: '乙'.repeat(150) });
+  assert.equal(prompts.length, 0);
+  observer.push({ ...chunk, text: '乙'.repeat(50) });
+  observer.reset('s');
+  await tick();
+  assert.ok(!prompts[0].includes('甲'));
+  assert.deepEqual(phases, ['judge_started', 'judge_expired']);
+  observer.push({ ...chunk, text: '丙'.repeat(200) });
+  await tick();
+  assert.deepEqual(phases.slice(-2), ['anomaly', 'recover']);
+  observer.close();
+});
