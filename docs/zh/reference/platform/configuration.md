@@ -1,76 +1,79 @@
----
-title: "运行配置参考"
-description: "平台运行目录、端口、数据库、模型与评测配置入口。"
-keywords: ["Agent Insight", "运行配置", "环境变量", "数据库"]
-changefreq: "monthly"
----
+# 平台部署配置参考
 
-本页集中说明平台运行目录、端口、数据库与常用配置入口。各客户端进程分别读取自己的配置。完整候选项以所安装版本随附的 `.env.example` 为准；不要把历史文档中的变量直接复制到当前部署。
+[安装部署](../../how-to/platform/deploy.md) · [环境变量升级](../../how-to/platform/upgrade-and-rollback.md) · [English](../../../en/reference/platform/configuration.md)
 
-## 配置文件与优先级
+[.env.example](../../../../.env.example) 列出通用配置。以下默认值适用于启动脚本新建的环境文件。`AGENT_INSIGHT_ENV_FILE` 在启动前由 Shell 指定，默认读取部署目录的 `.env`，相对路径从部署目录解析。客户端的 `~/.agent-insight/.env` 单独管理。
 
-平台先从启动环境确定 `AGENT_INSIGHT_HOME`，默认是当前运行用户的 `~/.agent-insight`，然后读取该目录下的 `.env`。`AGENT_INSIGHT_HOME` 应在启动命令、systemd 或 Docker 环境中指定，不能靠运行根内的 `.env` 选择运行根自身。
+## 网络与访问地址
 
-通过 npm CLI 启动时，平台端口优先级为 `--port`、进程环境 `AGENT_INSIGHT_PORT`、运行根 `.env`、默认 `3000`；运行时数据库连接由 Storage Core 配置文件管理，Web 不使用 `DATABASE_URL` 连接旧业务库。源码 `scripts/start.sh` 也保留这些显式启动覆盖。其他配置按各读取点处理，不把这一顺序泛化成所有独立服务的统一约定。
-
-`.env.example` 是模板。首次启动可据此创建运行配置；修改模板不会改变已存在的运行根 `.env`。平台配置修改后通常需重启，前端构建变量还需重新构建。热更新例外见下方评测配置。
-
-## 核心变量
-
-| 变量 | 作用与默认值 | 设置位置与注意事项 |
+| 配置 | 源码部署 | 镜像部署 |
 | --- | --- | --- |
-| `AGENT_INSIGHT_HOME` | 平台运行根，默认 `~/.agent-insight` | 启动环境；建议绝对路径，包含 `.env` 和 `data/`，不等于仓库目录 |
-| `AGENT_INSIGHT_PORT` | 平台 HTTP 端口，默认 `3000` | 平台配置或启动环境；整数 `1`～`65535`，`--port` 可覆盖 |
-| `AGENT_INSIGHT_STORAGE_CORE_URL` | 必需的本机 Storage Core HTTP 地址 | 事务库与 ClickHouse 的连接配置属于 Core；见 [Storage Core](./storage-core.md) |
-| `AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE` | 私有控制器凭据文件 | 仅服务端读取；与 Core 的 `controller_key_file` 一致 |
-| `DATABASE_URL` / `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` | 历史数据库工具配置 | 仅用于显式离线迁移或隔离历史夹具；不能启用在线单库模式 |
-| `AGENT_INSIGHT_CONFIG_DIR` | Benchmark 配置目录；空值使用安装目录的 `config/benchmark/` | 指定时使用绝对路径；不是平台运行根，也不替代运行根 `.env` |
-| `NEXT_PUBLIC_URL_PREFIX` | 前端 URL 前缀 | 修改后须重新构建。源码启动使用构建产物中的前缀探测页面是否就绪。 |
+| `WEB_HOST`、`WEB_PORT` | Web 监听 `0.0.0.0:4311` | 宿主机发布地址和端口，默认 `0.0.0.0:4311`，映射到容器的 4311 |
+| `API_HOST`、`API_PORT` | 默认 `127.0.0.1:4310`，构建 Web 时确定转发目标 | 固定为共享网络的 `127.0.0.1:4310`，不对外发布 |
+| `PLATFORM_PUBLIC_URL` | 默认留空，支持 IP 或 localhost 直连 | 同左 |
+| `AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN` | 可选，Trace 详情的推理分析跳转地址 | 同左 |
 
-旧 `AGENT_INSIGHT_DATA_DIR` 已移除，应改名为 `AGENT_INSIGHT_HOME` 并保留原根路径。平台端口使用 `AGENT_INSIGHT_PORT`。
+`PLATFORM_PUBLIC_URL` 留空时，独立账号使用 HTTP 直连的 IPv4、IPv6 或 localhost 和端口校验请求来源，安装脚本也采用这个地址。从其他设备安装客户端时，请用该设备能访问的服务器 IP 打开安装页。仅允许本机访问时设置 `WEB_HOST=127.0.0.1`。HTTP 不加密登录和安装凭据，应限制网络访问范围。
 
-## 模型与客户端
+使用域名、HTTPS 或反向代理时，将 `PLATFORM_PUBLIC_URL` 设为浏览器实际打开的源，例如 `https://insight.example.invalid`，不带路径、查询参数或片段。代理需同时转发 HTTP 和设备 WebSocket。此时对外端口可以与 `WEB_PORT` 不同。协议、主机或端口不匹配时登录和生成个人安装命令会被拒绝，检查浏览器地址和该配置是否一致。
 
-默认模型使用 `DEFAULT_MODEL_<N>_<FIELD>` 连续编号，从 `1` 开始；某组缺少 `NAME` 或 `PROVIDER` 时，不再读取后续组。建议同时明确填写 `BASE_URL` 和 `MODEL`，不要假定各调用路径会按提供商自动选择相同默认地址。`API_KEY` 可留空，留空不发送默认鉴权头；可选 `PROTOCOL` 为 `openai-compatible` / `anthropic`，缺省保留历史行为；可选 `HEADERS` 为自定义请求头 JSON，例如 `{"X-Tenant":"example"}`，同名头覆盖标准鉴权。由环境定义的模型在界面中只读，界面新增模型仍按[模型注册](../../how-to/platform/settings/model-registry.md)处理。
+## 账号和密钥
 
-客户端的服务地址、API Key 和安装配置见[客户端安装](../../how-to/platform/settings/access-control.md)。每台客户端有自己的运行环境；不要把多台机器的运行根映射为同一个共享目录。需要多个平台实例时，每个实例使用独立运行根、数据库和端口。
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `PLATFORM_LOCAL_ACCOUNT` | `1`，启用独立账号 |
+| `PLATFORM_LOCAL_ACCOUNT_ADMIN`、`PLATFORM_LOCAL_ACCOUNT_PASSWORD` | 初始管理员 `admin`，创建文件时生成随机密码 |
+| `PLATFORM_USERNAME_INSTALL_ENABLED` | `false`。仅受控内网可考虑设为 `true`，启用后能访问入口的调用方可凭用户名获取个人采集 Key |
+| `PLATFORM_BOOTSTRAP_TOKEN` | 随机生成的平台引导令牌，勿分发给客户端 |
+| `PLATFORM_SETTINGS_ENCRYPTION_KEY` | 模型凭据加密密钥。缺失或为空时自动生成，共用事务库的实例须使用同一密钥。恢复数据时必须找回原值 |
 
-## 内置 Agent 运行时
+## 平台 OpenCode
 
-平台内置功能会探测服务部署环境中的 Agent 运行时。可执行文件查找顺序为：显式环境变量 → 安装根下的 bundled 路径 → `PATH`；显式配置的路径不存在时不会回落到其他来源。
+默认使用内置可执行文件。运行时读取任务所属账号在「模型注册」激活的模型、协议、地址及已配置的鉴权信息，自动生成仅本次执行可读的临时配置，结束后清理。无需在环境文件中填写模型密钥。备份和多实例部署须保留相同的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。
 
-| 变量 | 作用与默认值 | 设置位置与注意事项 |
-| --- | --- | --- |
-| `OPENCODE_BIN` | OpenCode 可执行文件路径；留空依次查找安装根 `node_modules/.bin/opencode` 与 `PATH` | 平台配置或启动环境；容器部署通常由镜像指向随包安装的可执行文件 |
-| `AGENT_RUNTIME_PI_BIN` | Pi 可执行文件路径；留空依次查找安装根 `node_modules/.bin/pi` 与 `PATH` | 当前版本仅探测 Pi，尚未提供执行适配器 |
+API 启动时读取 `AGENT_RUNTIME_MAX_CONCURRENCY`，默认值为 `2`。如设置该变量，必须填写正整数，留空、零、负数或小数会导致 API 启动失败。每个 API 进程单独计数，所有账号的普通执行、工具会话和 Skill 工作区执行共享名额。内置和手动指定的 OpenCode 均受此限制。子 Agent 不单独计数，该配置不限制 CPU 或内存。
 
-探测只读取服务进程可访问的文件系统，不调用模型、不安装或升级依赖。页面入口与能力边界见[Agent 运行时](../../how-to/platform/settings/agent-runtimes.md)。
+名额用满时，调用按到达该进程的顺序等待。等待期间可以取消，不创建 OpenCode 进程或临时工作区。获得名额后才开始计算 OpenCode 执行超时，业务任务自身的截止时间和租约仍然有效。调用结束并完成清理后，下一项才能使用该名额。
 
-## 评测服务与业务配置
+仅在需要固定外部运行时时同时设置 `EVALUATION_OPENCODE_BINARY`、`EVALUATION_OPENCODE_CONFIG` 和 `EVALUATION_OPENCODE_MODEL`，依次为可执行文件绝对路径、OpenCode v2 配置文件绝对路径和 `provider/model`。该模式覆盖账号模型选择。镜像部署时路径须在容器内可用。恢复默认模式请删除这三项，留空也会触发配置校验。
 
-| 配置 | 范围 | 生效方式 |
-| --- | --- | --- |
-| `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | 客户端执行回传所用的平台地址覆盖 | 为空时从实验请求地址推导 |
-| `platform.yaml` / `platform.local.yaml` | Benchmark 配置目录中的默认业务配置与本机覆盖 | 配置数据来源、自动导入及派题额度，参见 Benchmark 部署指南 |
+## 数据库
 
-`benchmarks.scheduling.maxPendingEvaluationsPerUser` 默认 128，限制每个用户在同一工作区可占用派题额度的 Case 数。[Benchmark 下载源与并发配置](../evaluation/benchmark-protocol.md#下载源与并发配置)
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `SQLITE_PATH` | 默认使用源码数据目录的 `platform.sqlite3` 或容器的 `/data/platform.sqlite3`。容器内自定义路径应位于持久卷内 |
+| `POSTGRESQL_URL` | 例如 `postgresql://platform@example.invalid:5432/agent_insight` |
+| `OPENGAUSS_URL` | 例如 `postgresql://platform@example.invalid:5432/agent_insight`，使用 PostgreSQL 协议 |
+| `MARIADB_URL` | MariaDB 11.4+，例如 `mariadb://platform:example@example.invalid:3306/agent_insight?sslmode=verify-full` |
+| `CLICKHOUSE_URL` | HTTP 接口地址。留空时源码使用 `http://127.0.0.1:8123`，镜像使用配套服务 `http://clickhouse:8123` |
+| `CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` | 默认库 `default`。镜像首次生成配置时使用 `agent_insight` 和随机密码。外置库填写实际账号 |
+| `CLICKHOUSE_PORT` | 仅控制配套 ClickHouse 发布到宿主机回环地址的端口，默认 `8123` |
 
-`platform.yaml` 默认启用 SWE-bench Verified 自动导入。`bash scripts/start.sh` 和启用后的 systemd 题集导入单元都会导入 `benchmarks.datasets` 中设置 `autoImport: true` 的 Harbor 题集。`platform.local.yaml` 中的 `benchmarks.datasets` 会替换整个默认列表。若本机覆盖文件只包含旧的 SWE-bench 配置，可移除该覆盖段以使用默认值。`hub` 指定 Harbor Hub 题集，可附加 `@ref` 固定版本。也可用 `source` 指向本地任务目录。首次从 Hub 下载时，平台会复用兼容的 Harbor CLI，缺少 CLI 时用 `uv` 或 Python 3.12+ 准备托管运行时。后续启动直接使用已导入的快照。显示名称 `name` 按需填写。相对路径以当前 Benchmark 配置目录为基准。[SWE-bench 部署指南](../../how-to/evaluation/benchmarks/deploy-swe-bench.md) · [Benchmark 通用服务部署](../../how-to/evaluation/benchmarks/deploy-services.md)
+外置事务库连接串最多选一个，全留空使用 SQLite。切换连接不会自动迁移数据。`STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 通常留空，显式指定事务库适配器时须与连接串一致。
 
-## 运维入口
+### MariaDB 部署条件
 
-- [常见问题](../../how-to/platform/faq.md)：路径、权限、端口及启动问题。
-- [备份与恢复](../../how-to/platform/backup-and-restore.md)：平台、外部存储和客户端的备份边界。
-- [升级与回滚](../../how-to/platform/upgrade-and-rollback.md)：安装时数据库同步和版本配套要求。
+首次使用空库，InnoDB 须支持 3072 字节索引键。迁移账号需要表、索引和触发器的创建、升级及读写权限。升级至 066 前授予目标库 `CREATE ROUTINE` 和 `EXECUTE` 权限。启用二进制日志时使用 ROW 或 MIXED 格式。默认校验证书及主机名，自签 CA 可通过 `sslrootcert` 指向 API 和迁移进程都能读取的证书。仅在本机隔离测试中使用 `sslmode=disable`。
 
-本页未穷举所有采集器、性能与诊断参数；应使用对应功能指南以及当前安装版本的配置模板，不要把未列出解释为已废弃。
+## 文件、镜像和日志
 
-[English](../../../en/reference/platform/configuration.md)
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `PLATFORM_DATA_DIRECTORY`、`PLATFORM_ARTIFACT_DIRECTORY` | 源码默认 `./data` 及其 `artifacts/` 子目录。镜像将 `platform-data` 挂到 `/data`，产物在 `/data/artifacts` |
+| `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` | 源码可指定预构建的完整客户端安装包目录。镜像固定为 `/app/client-installers` |
+| `AGENT_INSIGHT_API_IMAGE`、`AGENT_INSIGHT_WEB_IMAGE` | 默认 `agent-insight-api:local`、`agent-insight-web:local`。使用构建脚本时填它打印的配套标签 |
+| `CLICKHOUSE_IMAGE` | 配套镜像默认 `clickhouse/clickhouse-server:26.8` |
+| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error` |
+| `LOG_MAX_FILE_BYTES`、`LOG_MAX_TOTAL_BYTES`、`LOG_RETENTION_DAYS` | 文件日志默认单文件 8 MiB、合计 128 MiB、保留 7 天 |
 
-升级前，如本机的 `platform.local.yaml` 配置了 `benchmarks.zsoft-l1`，请移除该配置段。ZSoft 旧接入已下线。
+## 后台任务和请求限制
 
-## 数据库存储配置
+| 配置 | 默认值与范围 |
+| --- | --- |
+| `API_INSTANCE_ID` | 默认随机生成，多实例需各自唯一 |
+| `WORKER_LEASE_MS` | 任务租约 20000 ms，范围 1000–300000 |
+| `WORKER_FALLBACK_MS` | 兜底扫描间隔 10000 ms，范围 100–60000 |
+| `OBSERVATION_MAX_BODY_BYTES` | 观测请求默认 32 MiB，范围 1 KiB–128 MiB |
+| `EVALUATION_MAX_DATASET_BYTES` | 评测集文档默认 64 MiB，范围 1 KiB–64 MiB |
 
-数据库连接的唯一用户配置为项目内 `config/storage.local.json`。样例、逐字段说明、TLS、权限和一键安装见 [Storage Core 配置指南](../../how-to/platform/storage-core.md#配置数据库并一键安装)。`runtime.home` 决定运行目录；数据库连接不从旧 `.env` 推断。
-
-在 `config/storage.local.json` 顶层设置 `"max_concurrent_requests": 96` 可启用 96 个 Core HTTP 请求槽，取值为 1–256 的整数。省略时使用 64；显式填写非法值时记录警告，本次运行使用 64，保留原配置。停止并重新启动 Core/Web 后，访问 Core 的 `GET /v1/health`，核对 `http.capacity`。数据库连接池单独配置。详见 [Core 请求容量](./storage-core.md#core-请求容量与采集重试021)。
+Trace 回流、创建评测集和保存草稿共用文档上限。回流请求体上限为 64 MiB，入口代理可允许 65 MiB。外置 MariaDB 的 `max_allowed_packet` 也须容纳整份文档。

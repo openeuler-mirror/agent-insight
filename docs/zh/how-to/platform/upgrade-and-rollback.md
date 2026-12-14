@@ -1,98 +1,55 @@
----
-title: "升级与回滚"
-description: "按部署方式升级平台，并配套管理程序版本与数据备份。"
-keywords: ["Agent Insight", "版本升级", "部署回滚", "数据兼容"]
-changefreq: "monthly"
----
+# 升级与回滚
 
-升级需要同时管理程序版本、数据库结构和运行目录。当前运行时固定为 Storage Core：SQLite、PostgreSQL、openGauss 三选一承载事务数据，ClickHouse 承载分析数据。Core 使用版本化迁移，Web 启动检查 Core 就绪，不执行旧业务库的 `prisma db push`；仅换回旧程序不能保证兼容升级后的数据。平台目前没有统一的 `upgrade` / `rollback` CLI 命令。
+[English](../../../en/how-to/platform/upgrade-and-rollback.md) · [安装部署](deploy.md) · [备份与恢复](backup-and-restore.md) · [配置参考](../../reference/platform/configuration.md)
+
+本指南适用于前后端分离版本的部署。旧 `master` 的 SQLite 库需要单独导入。更换事务库类型也需要独立的数据迁移方案。
 
 ## 升级前
 
-从使用 `schema_meta` 全局行锁的版本切换到业务资源锁版本时，先停止接收写请求，排空所有旧 Core、采集、评估和投影进程的写事务，再启动新版本。回退时同样排空新版本写者，并核对旧版本支持当前 schema。两个版本使用不同的锁协议，混合运行可能产生数据不一致。
+1. 记录原源码版本或 API、Web 镜像标签和摘要，以及部署目录、环境文件、数据库和数据卷。镜像部署还要保留 Compose 项目名，避免切换到空卷。准备好可重新启动的旧版本。
+2. 暂停新任务和上报，等在途写入结束。停止访问同一组数据库的所有旧 API，包括其他实例。SQLite 还需关闭访问该文件的其他进程。按[备份与恢复](backup-and-restore.md)保存升级前的完整副本。
+3. 检查新版本的[配置和权限要求](../../reference/platform/configuration.md)。使用自定义安装包目录时同步更新客户端产物。已有 Harbor Job 部署先更新执行设备的常驻客户端。
 
-1. 记录当前版本、源码提交或镜像摘要，以及平台运行目录、数据库、外部配置目录和客户端版本。
-2. 确定目标发布版本，阅读该版本的变更与配置迁移要求。使用明确版本或镜像摘要，保留当前安装包、源码构建或镜像。
-3. 暂停新任务和写入，停止平台及相关写入进程，完成[备份](./backup-and-restore.md)。备份应在安装新版本之前完成，覆盖事务库、ClickHouse、制品和身份映射。
-4. 推荐先在备份副本上验证目标版本。测试实例使用独立运行根、数据库和端口，隔离真实客户端与模型调用。
+## 已有配置升级
 
-已有 `.env` 不会因模板更新自动补齐所有新配置。对照目标版本的模板检查新增、删除及改名项，保留本机密钥和实际地址；不要用模板直接覆盖现有配置。核心变量见[运行配置参考](../../reference/platform/configuration.md)。
+两个启动脚本会在启动服务前原地升级选中的环境文件。非空新变量优先，空的新变量用旧值补齐。保留已有密码、令牌、加密密钥、监听地址和显式公开地址。若文件位于只读目录，先在可写位置升级，再由部署系统发布。
 
-如果之前单独部署过 Benchmark 评测服务，升级前请先让旧任务结束，再停止该服务。升级后仍未取得结果的旧任务会标记为失败，历史得分、日志和链路可以继续查看。新版会忽略遗留的 `evaluator.local.yaml`。
+| 历史配置 | 当前配置 |
+| --- | --- |
+| `WEB_BIND_HOST`、`PLATFORM_LOCAL_ACCOUNT_ORIGIN` | `WEB_HOST`、`PLATFORM_PUBLIC_URL` |
+| `OBS_HOST`、`OBS_PORT`、`OBS_INSTANCE_ID` | `API_HOST`、`API_PORT`、`API_INSTANCE_ID` |
+| `OBS_TOKEN`、`OBS_ARTIFACT_DIRECTORY`、`OBS_LOG_DIRECTORY` | `PLATFORM_BOOTSTRAP_TOKEN`、`PLATFORM_ARTIFACT_DIRECTORY`、`PLATFORM_LOG_DIRECTORY` |
+| `OBS_DATABASE_URL` | 按事务库适配器选择 `POSTGRESQL_URL`、`OPENGAUSS_URL` 或 `MARIADB_URL`，默认 PostgreSQL |
+| `OBS_CLICKHOUSE_*`、`OBS_*_ADAPTER` | `CLICKHOUSE_*`、`STORAGE_*_ADAPTER` |
+| `OBS_LOG_LEVEL`、`OBS_LOG_MAX_*`、`OBS_LOG_RETENTION_DAYS` | `LOG_LEVEL`、`LOG_MAX_*`、`LOG_RETENTION_DAYS` |
+| `OBS_LEASE_MS`、`OBS_WORK_FALLBACK_MS`、`OBS_MAX_BODY_BYTES` | `WORKER_LEASE_MS`、`WORKER_FALLBACK_MS`、`OBSERVATION_MAX_BODY_BYTES` |
 
-## 按原部署方式更新
+运行时只读取新名称。部署系统直接注入的环境变量、自定义 Compose 文件和脚本引用需要同步改名。原来只监听回环地址的部署若要开放 IP 直连，可设置 `WEB_HOST=0.0.0.0`，清空固定的 `PLATFORM_PUBLIC_URL`，并限制访问来源。
 
-| 部署方式 | 更新步骤 | 需要保留的内容 |
-| --- | --- | --- |
-| npm | 停机备份后，在原安装范围内安装指定版本，例如全局安装使用 `npm install -g agent-insight@<目标版本>`；使用原运行用户和运行根 | 原版本号与安装包、运行根、外部配置和数据库备份 |
-| 源码 | 在独立部署目录检出指定提交，按该版本的构建说明安装依赖并构建；验证后切换启动目录。正式启动沿用 `bash scripts/start.sh` | 原源码提交和可运行构建、运行数据；不要通过覆盖有未提交改动的工作目录来升级 |
-| Docker | 在原部署配置中改为明确的目标镜像 tag 或 digest，停止旧容器后启动新容器，确认持久化卷映射一致 | 原镜像摘要、部署配置、持久化数据卷的备份；不要同时启动两个容器共享运行根 |
+## 启动新版本
 
-尖括号中的版本是占位符，执行前替换为实际发布版本。不要在升级过程中顺手切换部署方式或数据库类型。源码构建步骤见[仓库 README](https://gitcode.com/openeuler/agent-insight/blob/master/README.md)，镜像材料见[Docker 镜像发布](./release-docker-image.md)。
+在新版仓库根目录执行与原部署方式对应的一条命令。示例沿用 `/opt/insight/.env`。若使用其他环境文件，在命令前加上原来的 `AGENT_INSIGHT_ENV_FILE`。
 
-## Next.js 安全升级
-
-当前依赖基线为 `next` 16.4.6 / `eslint-config-next` 16.4.3。更新时一并提交 `package-lock.json`，在干净构建目录按锁文件安装并重新生成 standalone、静态资源和发布包。不要复用升级前的 `.next`。确认最终产物实际加载的 Next.js 为 16.4.6，图片处理依赖 `sharp` 至少为 0.35.5，且平台原生库与包版本匹配。
-
-Docker 源码模式使用镜像预装的依赖。源码依赖变化后必须重建镜像；仅更新挂载源码并重启不够。入口会检查依赖是否存在，并校验声明为固定版本的直接依赖（包括 Next.js）；缺失或版本不一致时停止启动并提示重建。范围版本仍应通过锁文件和最终产物审计核实。
-
-升级验证除测试和生产构建外，还需覆盖真实发布包启动、登录、旧采集 URL、SSE 输出与取消、RAS WebSocket 指令与回执、长轮询。测试使用隔离运行根和数据库；切换前排空评测任务，启动回收逻辑可能将未完成任务标记为失败。回退时使用已保留的旧发布产物，注意旧版仍可能包含已知漏洞。
-
-## 首次启动与验收
-
-使用原部署入口启动目标版本。观察启动日志中的配置解析、数据库结构同步和后台任务状态；如提示同步可能丢失数据，停止升级并核对差异，不要把 `prisma db push --accept-data-loss` 作为常规升级步骤。
-
-确认以下结果后再恢复外部写入：
-
-- 登录、历史 Trace、历史实验和附件可以访问。
-- 模型配置和客户端接入配置仍在，运行根与数据库指向预期位置。
-- 在受控测试客户端上发送一条 Trace，确认接收、消费和界面展示完整。
-- 使用 Benchmark 时，运行一个已有的小用例，确认客户端能提交作答、平台能完成 Harbor 评分。使用 RAS 或 FI 时，核对客户端与平台的版本配套，按发布说明升级客户端。
-
-安装成功、端口可访问或健康检查通过，都不能单独证明历史数据和全部业务功能兼容。
-
-升级到带 OpenCode 数据隔离的版本后，重启平台并分别运行一次故障诊断和 Skill 优化。平台为新的执行初始化独立的 OpenCode 数据库并创建新会话。用户 CLI 继续使用它原来的数据库。
-
-## 内置示例数据清理
-
-旧版本会在新用户首次登录时自动注入示例 Agent、Skill、数据集和 Trace。当前版本不再注入，并在每次启动时按注入时写死的固定标识（Agent 名称与描述、数据集名称、Skill 名称与描述、`builtin_msg_` taskId 前缀）通过已验证的 Core 用户范围清理已迁移的示例记录；保留同名但描述不同的 Agent / Skill 以及其他用户的数据。事务记录标记删除，Trace 使用删除屏障，分析事实按既有生命周期清理；历史导入源库和制品不被物理删除，重复执行无副作用。只读数据集保留。启动日志出现「清理内置示例数据」表示本次有记录被移除。
-
-该清理只处理数据库记录；`~/.agent-insight/example/messages` 等客户端本地文件不在清理范围内，可按需自行删除。
-
-## 回滚
-
-1. 停止新版本和相关写入进程。把升级后的数据另外保存，记录升级后新增的 Trace、实验等数据范围。
-2. 恢复原程序版本或镜像。
-3. 将升级前的备份恢复到新的运行目录或独立数据库，按[恢复步骤](./backup-and-restore.md)核对绝对路径，再启动原版本。
-4. 验证历史数据、登录和核心用例，随后切回服务入口和客户端连接。
-
-如果数据库结构已变化，应默认使用与旧版本匹配的升级前备份，不能假定直接降级程序会自动降级数据库。恢复升级前备份也意味着之后新增的数据不会自动出现；保留新数据副本，另行评估导出或迁移，避免直接混合两套数据库文件。
-
-本指南不提供跨任意版本的兼容保证。升级失败时保留日志、版本和配置差异供排查；分享日志前移除密钥和业务敏感内容。
-
-[English](../../../en/how-to/platform/upgrade-and-rollback.md)
-
-### 评测诊断功能的 SQLite 升级
-
-以下仅适用于旧业务 SQLite 的离线副本准备，不属于当前 Web 启动流程。旧版本需要补齐 `DiagnosisRun` 和 `SkillOptPlanItem.sourceRefsJson` 时可使用此工具；完成后按 [Storage Core 操作指南](./storage-core.md) 做离线导入与对账。不得将历史单库重新作为在线数据源。
-
-先在与部署一致的隔离副本上演练。核对服务解析出的实际数据库路径，暂停写入和后台任务。为数据库外的 Skill 文件及报告资产创建一致性备份并核对清单。以下路径均为示例，备份目标必须是一个尚不存在且仅管理员可访问的文件。
+- 源码部署会重新安装依赖、构建并启动服务。
 
 ```sh
-python3 scripts/migrations/diagnosis-inputs.py --database /path/to/witty_insight.db
-python3 scripts/migrations/diagnosis-inputs.py --database /path/to/witty_insight.db --apply --backup /backup/diagnosis-before.db
+bash scripts/start-source.sh /opt/insight
 ```
 
-第一条执行预检。第二条使用 SQLite backup API 保存副本，在事务内新增 DiagnosisRun、扩展 SkillOptPlanItem，逐表核对原有字段、记录数量、索引与触发器，并检查外键和数据库完整性。保留输出的 JSON 对账记录。已有异常或差异必须先排查。演练时再用新备份路径重复执行一次，在另一目录恢复首次备份，核验摘要、资产和旧业务，再开放写入。
+- 镜像部署先拉取或导入同版本的 API 和 Web 镜像，再将两个新标签写入所选文件，保留数据卷。单独运行 `docker restart` 不会重新加载配置或升级变量。
 
-恢复旧版本时确认其启动过程能保留扩展后的表结构。若升级后已有新写入，先冻结写入并备份当前状态，优先前向修复。只有尚未恢复写入的失败升级才能直接用已验证的完整备份和对应资产回退。停服务并关闭所有 SQLite 连接后，在新目录恢复和核验，不单独替换打开的 .db 文件。
+```sh
+bash scripts/start-image.sh /opt/insight
+```
 
-## 外部数据库升级
+由一个部署进程先执行迁移，成功后再启动其余实例。源码脚本和 Compose 的 `migrate` 服务均调用同一迁移入口。直接用 Compose 管理时，先用 `bash scripts/prepare-deployment-env.sh .env image` 准备实际使用的文件，并沿用原项目、配置和服务组合。
 
-数据库由用户独立管理；应用安装和重启不安装或升级数据库软件。先停止应用写入，备份事务库、ClickHouse 和制品，在隔离副本验证 Core 的显式迁移。SQLite 使用 `python -m services.storage migrate-sqlite --database /absolute/core.db --backup /absolute/core.before.db`；PostgreSQL/openGauss 使用 `migrate-relational` 和已验证的 `--backup-manifest`。旧的托管存储升级脚本仅供历史环境维护，不能用于新外部数据库配置。回滚须恢复成套数据库及制品。
+SQLite 在每个 API 实例打开数据库时校验迁移记录。MariaDB 升级前会检查旧标识长度和字符集。若预检失败或公共版本缺少对应方言登记、校验和不符，先处理异常数据或换用匹配版本，再重新执行。不得直接改迁移历史绕过校验。
 
-### 从 Core 021 升级账号与评测资产
+迁移可见摘要时会重建索引，并利用原始 Span 修复已索引 Jiuwen Trace 的子 Agent 分类。同步版本缺失或不一致时查询仍会校验事务库回执。大库应为迁移预留时间。
 
-使用上文的显式升级命令，将事务库迁移至 023。022 保存历史 Web 账号的密码状态和旧密码摘要，023 保存评测资产的发布版本与草稿。先在上一版库的副本上检查迁移计划应仅列出 022 和 023，再执行带备份的迁移。重启前检查迁移计划的待执行列表为空，同时检查 ClickHouse 的 19 张表。验证已有采集 Key、首次改密、已停用账号和实验选定的历史资产版本。
+## 验收与回滚
 
-旧 Prisma SQLite 走离线导出和语义导入。连同数据库快照备份 Skill 目录、Benchmark 制品和评测制品。逐个核对制品的字节数和 SHA-256，在恢复目录中打开数据库并执行完整性检查，再验证导出和逐行回执。遇到无法确认的历史归属，保留记录原值、稳定主键、摘要与原文件路径，等待有依据的映射。仅完成部分模型或样本的验证时，继续保留旧服务和完整备份。
+1. 确认 API 就绪。源码默认可在服务器执行 `curl -fsS http://127.0.0.1:4310/ready`。镜像部署检查启动输出中 `migrate` 成功退出且 API 和 Web 均为 `healthy`。
+2. 用原账号登录，核对历史 Trace、实验和文件下载，测试已注册模型连接。确认客户端能重新上线后再开放流量。
+3. 若升级失败，保持停写并保存日志。确认数据库未变更时，可恢复原版本和原配置。若已执行迁移、DDL 中断或状态不明，先停掉新版本，按[恢复步骤](backup-and-restore.md)还原同一时间点的数据、产物和密钥，再启动原版本并重复验收。备份之后新增的数据需另行核对。

@@ -1,0 +1,669 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "implemented",
+  "info": {
+    "title": "Agent Insight 调试执行、调试记录与 Skill 评测诊断 REST",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/diagnosis/execute": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "post": {
+        "operationId": "submitDebugExecution",
+        "x-implementation-status": "implemented",
+        "summary": "提交调试执行",
+        "description": "使用平台配置的 Agent 运行时执行请求并返回任务 ID。batch 为普通调试，grayscale 对应 A/B 的单侧执行。skillName 指定装载版本，tagSkill 标记未装载 Skill 的基线，供调试历史归类。",
+        "x-legacy-operation": "POST /api/debug/execute",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "description": "相同请求重复提交时使用相同的值。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DebugDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "提交调试执行",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "jobId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "jobId"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/execute/{jobId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        },
+        {
+          "name": "jobId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "get": {
+        "operationId": "getDebugExecution",
+        "x-implementation-status": "implemented",
+        "summary": "读取调试进度或终态结果",
+        "description": "按项目与调用者读取任务。输出、时间、Token 和已归档证据随完成结果返回；无权限访问的任务按不可见处理。失败结果返回有错误码的明细。",
+        "x-legacy-operation": "GET /api/debug/execute/[jobId]",
+        "responses": {
+          "200": {
+            "description": "读取调试进度或终态结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebugJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/history": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "get": {
+        "operationId": "listDebugExecutionHistory",
+        "x-implementation-status": "implemented",
+        "summary": "读取已保存的调试记录",
+        "description": "分页读取当前操作者保存的调试输入和版本对比输出，按创建时间倒序。",
+        "x-legacy-operation": "GET /api/debug/history",
+        "parameters": [
+          {
+            "name": "skillName",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取已保存的调试记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DebugHistoryEntry"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveDebugExecutionHistory",
+        "x-implementation-status": "implemented",
+        "summary": "保存一条调试记录",
+        "description": "保存查询、Skill 版本 A/B、可选温度与输出。校验关联调试任务属于当前操作者且终态。历史归档读取应保留原有的输出、耗时和 Token 数据。",
+        "x-legacy-operation": "POST /api/debug/history",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "description": "相同请求重复提交时使用相同的值。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DebugHistoryDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "保存一条调试记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebugHistoryEntry"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/history/{id}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "delete": {
+        "operationId": "deleteDebugExecutionHistory",
+        "x-implementation-status": "implemented",
+        "summary": "删除一条已保存的调试记录",
+        "description": "按记录 ID 和操作者删除历史条目，保留调试任务自身的运行记录和 Trace。",
+        "x-legacy-operation": "DELETE /api/debug/history/[id]",
+        "responses": {
+          "204": {
+            "description": "删除一条已保存的调试记录"
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/skill-library/{name}/analysis-diagnosis": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        },
+        {
+          "name": "name",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "post": {
+        "operationId": "diagnoseSkillEvaluation",
+        "x-implementation-status": "implemented",
+        "summary": "根据 Skill 评测结果生成诊断",
+        "description": "按 Skill 公开名称与版本读取有权查看的 A/B、用例分析、触发评测、静态合规结果。依据实际可用结果生成诊断和建议。模型不可用时返回基础诊断和 warningCode。",
+        "x-legacy-operation": "POST /api/skills/by-name/[name]/analysis-diagnosis",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "description": "相同请求重复提交时使用相同的值。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "version"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "根据 Skill 评测结果生成诊断",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "diagnosis": {
+                      "$ref": "#/components/schemas/SkillDiagnosis"
+                    }
+                  },
+                  "required": [
+                    "diagnosis"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "schemas": {
+      "DebugDraft": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "batch",
+              "grayscale"
+            ]
+          },
+          "skillName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tagSkill": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "query",
+          "mode"
+        ]
+      },
+      "DebugJob": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "queued",
+                  "running"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "completed"
+                ]
+              },
+              "output": {
+                "type": "string"
+              },
+              "timeCost": {
+                "type": "string"
+              },
+              "tokenUsage": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "executionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "traceId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "status",
+              "output"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "error": {
+                "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+              }
+            },
+            "required": [
+              "status",
+              "error"
+            ]
+          }
+        ],
+        "discriminator": {
+          "propertyName": "status"
+        }
+      },
+      "DebugHistoryDraft": {
+        "type": "object",
+        "properties": {
+          "skillName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "versionA": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "versionB": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "temperature": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jobId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "a",
+                    "b"
+                  ]
+                },
+                "output": {
+                  "type": "string"
+                },
+                "timeCost": {
+                  "type": "string"
+                },
+                "tokenUsage": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sessionId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "executionId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "traceId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "jobId",
+                "side",
+                "output"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "versionA",
+          "versionB",
+          "query",
+          "results"
+        ]
+      },
+      "DebugHistoryEntry": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DebugHistoryDraft"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "createdAt"
+            ]
+          }
+        ]
+      },
+      "SkillDiagnosis": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "llm",
+              "fallback"
+            ]
+          },
+          "problem": {
+            "type": "string"
+          },
+          "suggestion": {
+            "type": "string"
+          },
+          "modelLabel": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          },
+          "warningCode": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "mode",
+          "problem",
+          "suggestion"
+        ]
+      }
+    }
+  }
+}

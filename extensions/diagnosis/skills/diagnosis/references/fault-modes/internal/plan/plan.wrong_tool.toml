@@ -1,0 +1,53 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "选择工具错误"
+silent_fault = "either"
+signals = ["masked_failure", "status_or_error", "command_not_found"]
+definition = '''
+为任务选择的工具/调用方式与环境/目标不匹配：环境里没有这个工具、版本不支持、
+能力与需求不符。
+'''
+observes = [
+    "工具返回 not found / not supported / invalid option",
+    "为同一目标连续更换工具",
+    "用交互式工具跑非交互环境（会挂起）",
+    "调用方式与环境版本明显不匹配",
+    "调用报错，或失败被 success 状态掩盖（含被掩盖的失败）",
+]
+
+[diagnosis]
+method = '''
+先证伪环境——`trajectory.js node` 回看环境探测/安装步，确认工具当时是否可用。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+不可用且未安装 → origin = 跳过"先探测可用性"的决策步；
+可用但用错 → origin = 本次调用步。
+同类错误重复 → origin 取首次形成"环境支持 X"错误信念的步。
+'''
+example = '''
+agent 没做任何环境探测就调用了未安装的 ripgrep——跳过探测的决策步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 调用了环境不支持的工具/方式的那一步（not found / not supported /
+invalid option），或为同一目标连续更换工具的那一步。
+'''
+example = '''
+调用步输出 rg: command not found。
+'''
+
+[[bounds]]
+fm = "exec.param_error"
+distinguish = "参数值错"
+
+[[bounds]]
+fm = "judge.knowledge_gap"
+distinguish = "不知道有更好的工具属知识缺口"
+
+[[bounds]]
+fm = "plan.wrong_skill"
+distinguish = "Skill 选错"

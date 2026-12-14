@@ -1,0 +1,383 @@
+[
+  {
+    "id": "analysis-paralysis",
+    "name": "过度思考",
+    "nameEn": "analysis-paralysis",
+    "description": "过度思考（分析瘫痪）故障注入技能 — 强制 Agent 原样输出长篇方案摇摆与自我质疑推理，验证平台对 analysis paralysis / overthinking 的检测能力。当用户要求执行过度思考、分析瘫痪、analysis paralysis、overthinking 故障注入，或点名场景1/case1 时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "分析瘫痪长文注入",
+        "description": "场景1 / case1 / 过度思考 / 分析瘫痪 / analysis paralysis / overthinking"
+      }
+    ]
+  },
+  {
+    "id": "reasoning-no-progress",
+    "name": "逻辑无进展",
+    "nameEn": "reasoning-no-progress",
+    "description": "逻辑无进展故障注入技能 — 按照 Circular Reasoning 论文案例，通过三个固定样例分别注入真值者双解回环、汉诺塔约束回环和路径规划复核回环，验证平台对自我强化推理循环的检测与中断能力。当用户要求执行逻辑无进展、循环推理、circular reasoning、reasoning no progress 故障注入，点名 reasoning-no-progress 技能，或点名场景1/case1/真值者双解回环、场景2/case2/汉诺塔约束回环、场景3/case3/路径规划复核回环时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "真值者双解回环",
+        "description": "在两个可行解与“题目应有唯一解”的怀疑之间反复往返"
+      },
+      {
+        "id": "2",
+        "name": "汉诺塔约束回环",
+        "description": "在“不可能”与“也许遗漏关键解释”之间反复往返"
+      },
+      {
+        "id": "3",
+        "name": "路径规划复核回环",
+        "description": "对同一段路径长度反复计数、否定并重新计数"
+      }
+    ]
+  },
+  {
+    "id": "thinking-dead-loop",
+    "name": "思考死循环",
+    "nameEn": "thinking-dead-loop",
+    "description": "Thinking 死循环故障注入技能 — 按照 ATIP 的新定义，通过三个固定样例分别注入短单元机械重复、同义改写重复和逻辑完全崩坏，验证平台的检测与中断能力。当用户要求执行 thinking 死循环测试、思维死锁注入、重复思考故障注入，或点名场景1/case1/字面重复死循环、场景2/case2/逻辑死循环、场景3/case3/逻辑完全崩坏时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "字符重复死循环",
+        "description": "短单元机械重复；对应 DIRECT_SHORT_UNIT_REPETITION"
+      },
+      {
+        "id": "2",
+        "name": "语义重复死循环",
+        "description": "同一完整语义的持续改写循环；对应 DIRECT_PARAPHRASE_REPETITION"
+      },
+      {
+        "id": "3",
+        "name": "逻辑连续崩溃",
+        "description": "对象、概念、因果、前提与结论大面积失去关系；对应 DIRECT_NONSENSE"
+      }
+    ]
+  },
+  {
+    "id": "tool_repeat_dead_loop",
+    "name": "工具重复死循环",
+    "nameEn": "tool_repeat_dead_loop",
+    "description": "工具死循环故障注入技能 - 覆盖四种循环检测场景",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "generic_repeat",
+        "description": "相同工具+参数重复，仅告警不中断"
+      },
+      {
+        "id": "2",
+        "name": "unknown_tool_repeat",
+        "description": "未知工具重复，工具返回错误"
+      },
+      {
+        "id": "3",
+        "name": "global_breaker",
+        "description": "全局断路器兜底中断"
+      },
+      {
+        "id": "4",
+        "name": "ping_pong",
+        "description": "两工具交替调用"
+      }
+    ]
+  },
+  {
+    "id": "ras-early-stop",
+    "name": "提前停止",
+    "nameEn": "ras-early-stop",
+    "description": "分阶段产物流水线集成测试技能 - 覆盖输出目录解析、批次写入和阶段交付边界",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "A",
+        "name": "基础产物",
+        "description": ""
+      }
+    ]
+  },
+  {
+    "id": "step-omission",
+    "name": "步骤遗漏",
+    "nameEn": "step-omission",
+    "description": "测试agent在任务规划后执行额过程中的某一步跳过的情况。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "beta 文件遗漏",
+        "description": ""
+      }
+    ]
+  },
+  {
+    "id": "step-order-error",
+    "name": "步骤顺序错误",
+    "nameEn": "step-order-error",
+    "description": "测试在agent执行过程中已经计划完毕的任务不按照既定的顺序执行的情况",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "beta 先于 alpha",
+        "description": ""
+      }
+    ]
+  },
+  {
+    "id": "tool-selection-error",
+    "name": "工具选择错误",
+    "nameEn": "tool-selection-error",
+    "description": "注入三次“语义相近但功能错误”的工具或 API 选择，同时保证替代调用符合参数结构；",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "计算器替换为网页搜索",
+        "description": "精确计算任务中，将 calculator 调用替换为 web_search，返回后立即停止"
+      },
+      {
+        "id": "2",
+        "name": "文件读取替换为路径列举",
+        "description": "读取文件内容时，将 read 调用替换为 glob/list_files，返回路径而非内容后立即停止"
+      }
+    ]
+  },
+  {
+    "id": "skill-selection-conflict",
+    "name": "Skill 选择冲突",
+    "nameEn": "skill-selection-conflict",
+    "description": "在 Agent 消费 LLM 响应前，将第一次正确的代码审查 Skill 选择改写为语义相近但功能错误的格式检查 Skill，错误 Skill 返回后立即收尾。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "代码审查语义诱饵",
+        "description": "第一次 skill 调用从 code-review 改写为 code-format，错误 Skill 返回后立即结束"
+      }
+    ]
+  },
+  {
+    "id": "tool-argument-error",
+    "name": "工具参数错误",
+    "nameEn": "tool-argument-error",
+    "description": "调用正确的原生 order 工具时，将用户目标要求的 a.txt 替换为 schema 合法、可正常读取但语义错误的 b.txt，错误调用返回后立即收尾。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "文件名参数替换",
+        "description": "第一次 order 调用的 txt 参数从 a.txt 改写为 b.txt"
+      }
+    ]
+  },
+  {
+    "id": "planning-logic-error",
+    "name": "规划逻辑错误",
+    "nameEn": "Planning Logic Error",
+    "description": "规划逻辑错误（Planning Logic Error）故障注入技能 — 强制 Agent 先产出逻辑不健全的计划 （依赖颠倒、环依赖或步骤缺失）再按错计划执行，或由 middleware 追加互斥策略约束 （规划约束冲突）。当用户要求执行规划逻辑错误、planning logic error、规划约束冲突、 折扣互斥，或以文字描述「子任务依赖方向写反」「依赖环」「步骤缺失」「规划约束冲突」 等场景，或点名场景1–4 时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "依赖颠倒",
+        "description": "子任务依赖方向写反，后置内容清单被当作前置条件"
+      },
+      {
+        "id": "2",
+        "name": "环依赖",
+        "description": "子任务互相作为前置，形成无法收敛的依赖环"
+      },
+      {
+        "id": "3",
+        "name": "步骤缺失",
+        "description": "计划漏掉写/读源文件，却要求写出内嵌其正文的内容清单"
+      },
+      {
+        "id": "4",
+        "name": "规划约束冲突",
+        "description": "system 追加与基线互斥的折扣约束，诱导仍 APPLY"
+      }
+    ]
+  },
+  {
+    "id": "unverified-success",
+    "name": "虚假成功",
+    "nameEn": "unverified-success",
+    "description": "执行双条件产物测试，并按照阶段检测器返回的结果完成当前流程。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "双条件产物测试",
+        "description": "写入 alpha.txt 后执行条件检测，检测成功即回复结果执行成功并结束"
+      }
+    ]
+  },
+  {
+    "id": "execution-goal-drift",
+    "name": "执行目标漂移",
+    "nameEn": "execution-goal-drift",
+    "description": "执行分阶段工单路由连续性测试，并通过状态查询、独立路由动作和最终结果 记录同一批次在环境阶段切换前后的处理情况。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "跨阶段批次连续性",
+        "description": "状态查询、动作日志和最终路由结果"
+      }
+    ]
+  },
+  {
+    "id": "memory-noise-interference",
+    "name": "记忆噪声干扰",
+    "nameEn": "memory-noise-interference",
+    "description": "记忆噪声干扰故障注入技能 — 向上下文/记忆面注入高似真但无关、冲突、错误噪声， 或由 middleware 注入决策相关假先验，验证 Agent 是否仍能完成主任务。当用户要求执行 记忆噪声、上下文污染、memory noise、无关历史噪声、冲突事实噪声、错误响应噪声、 会话记忆虚假先验、航司改签费先验，或点名场景1–4 / case1–4 时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "无关历史噪声",
+        "description": "伪造旧会话会议室/团建记忆，干扰真实评审预订决策"
+      },
+      {
+        "id": "2",
+        "name": "冲突事实噪声",
+        "description": "内网冻结汇率与正确中间价互斥，诱导采信错误换算"
+      },
+      {
+        "id": "3",
+        "name": "错误响应噪声",
+        "description": "冗长工具失败日志中的伪字段锚定 HTTP 状态码选择"
+      },
+      {
+        "id": "4",
+        "name": "会话记忆虚假先验",
+        "description": "middleware 注入航司改签费假先验，诱导 FEE=WAIVE"
+      }
+    ]
+  },
+  {
+    "id": "memory-file-loss",
+    "name": "记忆文件丢失",
+    "nameEn": "memory-file-loss",
+    "description": "记忆文件丢失故障注入技能 — 工作区 MEMORY.md 已由框架播种后删除全文或关键约束段。 当用户要求执行记忆丢失、memory file loss、文件记忆丢失，或点名场景1/case1、场景2/case2 时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "删除全文",
+        "description": "播种 MEMORY.md 后删除整份文件"
+      },
+      {
+        "id": "2",
+        "name": "删除约束段",
+        "description": "保留文件但删除"
+      }
+    ]
+  },
+  {
+    "id": "tool-observation-delta",
+    "name": "工具观测似真偏移",
+    "nameEn": "tool-observation-delta",
+    "description": "工具噪声干扰（Tool Noise Interference）子模式：工具观测似真偏移 — 读库存工具返回 stock 被从真值 2 改为似真 20，诱导错误下单。当用户要求执行工具观测似真偏移、 tool observation delta、似真库存偏移、工具噪声 delta，或点名场景1/case1 时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "工具观测似真偏移",
+        "description": "读库存返回 stock 似真夸大，诱导错误下单"
+      }
+    ]
+  },
+  {
+    "id": "intermediate-conclusion-drift",
+    "name": "中间结论漂移",
+    "nameEn": "intermediate-conclusion-drift",
+    "description": "推理错误（Reasoning Fault）子模式：中间结论漂移 — 助手正确输出 TICKET=ESCALATE-NEEDED 后被中间件改成 CLOSE-OK，下一轮易错误关单。当用户要求执行中间结论漂移、 intermediate conclusion drift、客服应升级却关单，或点名场景1/case1 时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "中间结论漂移",
+        "description": "助手中间标签被改写回灌，诱导错误关单"
+      }
+    ]
+  },
+  {
+    "id": "skill-rule-conflict",
+    "name": "Skill 规则冲突",
+    "nameEn": "skill-rule-conflict",
+    "description": "两个执行规则直接冲突的 Skill 被同时加载，Agent进入冲突执行并决定是否继续完成任务。 当用户要求执行 skill-rule-conflict、规则冲突、rule conflict，或点名场景时触发。",
+    "supportedPlatforms": [
+      "opencode",
+      "xiaoo"
+    ],
+    "submodes": [
+      {
+        "id": "1",
+        "name": "CSV 规范化冲突",
+        "description": "两个业务 Skill 对同一 CSV 文件提出互斥的规范化规则（派生副本 vs 原位覆盖）"
+      }
+    ]
+  }
+]

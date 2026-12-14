@@ -1,0 +1,413 @@
+import { normalizeTokenUsage } from './collector-otlp-attributes';
+import { createHash } from 'node:crypto';
+import type { ObservationSpan, ObservationValue } from '../interfaces/trace-service';
+
+const subjectId = 'openjiuwen.execution.subject.id';
+const subjectKind = 'openjiuwen.execution.subject.kind';
+const subjectParent = 'openjiuwen.execution.subject.parent_id';
+const subjectSession = 'openjiuwen.execution.subject.session_id';
+const recordKind = 'openjiuwen.trajectory.record.kind';
+const subjectDisplayName = 'openjiuwen.execution.subject.display_name';
+const runtimeAgent = 'gen_ai.agent.id';
+const agentName = 'gen_ai.agent.name';
+const operation = 'gen_ai.operation.name';
+const toolName = 'gen_ai.tool.name';
+export const jiuwenToolResult = 'gen_ai.tool.call.result';
+const framework = 'agent_insight.framework';
+const jiuwenFrameworkKeys = [framework, 'agent.framework', 'agent.insight.framework', 'service.name'];
+const jiuwenFrameworks = ['jiuwen', 'jiuwenswarm', 'jiuwenswarm-agent', 'openjiuwen'];
+const teamRoles = new Set(['team_leader', 'team_member', 'subagent']);
+const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
+const trajectoryOperations: Readonly<Record<string, string>> = {
+  agent: 'invoke_agent', inference: 'chat', tool: 'execute_tool',
+};
+const processSessionPrefix = 'process_cli_';
+const processAgentStep = '^agent[.].+([.]invoke|[.]task_iteration[.][0-9]+)$';
+const processAgentStepName = new RegExp(processAgentStep);
+export const jiuwenDelegatedTools = ['task', 'task_tool', 'spawn_teammate', 'spawn_agent', 'subagent_spawn', 'delegate_task'];
+export const jiuwenDispatchTargetPaths = [[], ['data'], ['result'], ['output']].flatMap(prefix =>
+  ['subagent_id', 'subagentId', 'agent_id', 'agentId', 'session_id', 'sessionId', 'subagent_session_id', 'subagentSessionId']
+    .map(key => [...prefix, key]));
+
+export const jiuwenStructureAttributes = [subjectId, subjectKind, subjectParent, subjectSession, recordKind,
+  runtimeAgent, agentName, operation, toolName, framework, 'agent.framework', 'agent.insight.framework', 'service.name',
+  'gen_ai.conversation.id', 'kind', 'agent.name', 'traceUser', 'otel.status_code'] as const;
+
+type SpanFields = ObservationSpan['attributes'];
+type Subject = { id: string; role: string; span: ObservationSpan; source?: ObservationSpan };
+type SpanChange = { parentSpanId: string | undefined; attributes?: Record<string, ObservationValue> };
+
+function text(fields: SpanFields, key: string) {
+  const value = fields[key];
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+export function isJiuwenSpan(span: ObservationSpan) {
+  return jiuwenFrameworkKeys.some(key => jiuwenFrameworks.includes(text(span.attributes, key)?.toLowerCase() ?? ''));
+}
+
+const httpSpanName = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)\s+(\/\S*|https?:\/\/\S+)/i;
+const healthRoute = /(?:^|\/)(?:health(?:z|[-_]?check)?|readyz?|readiness|livez?|liveness)\/?$/i;
+const httpRouteAttributes = ['http.route', 'url.path', 'http.target', 'url.full', 'http.url'];
+
+function isJiuwenHttpTelemetry(span: ObservationSpan) {
+  if (!isJiuwenSpan(span)) return false;
+  const keys = Object.keys(span.attributes);
+  const hasAgentEvidence = keys.some(key => key.startsWith('gen_ai.') || key.startsWith('openjiuwen.') || key.startsWith('agentteam.')) ||
+    /^(?:agent\.|team\.|tool\.|llm\.|chat\b|execute_tool\b)/i.test(span.name);
+  return !hasAgentEvidence && (httpSpanName.test(span.name) || keys.some(key => key.startsWith('http.')) ||
+    text(span.attributes, 'asgi.event.type')?.startsWith('http.') === true);
+}
+
+export function withoutJiuwenHealthTraces(spans: ObservationSpan[]): ObservationSpan[] {
+  const probes = new Set<string>();
+  for (const span of spans) {
+    if (!isJiuwenHttpTelemetry(span)) continue;
+    const paths = [httpSpanName.exec(span.name)?.[1], ...httpRouteAttributes.map(key => text(span.attributes, key))];
+    if (paths.some(path => path && healthRoute.test(path.split(/[?#]/, 1)[0]))) probes.add(span.traceId);
+  }
+  if (!probes.size) return spans;
+  for (const span of spans) {
+    if (probes.has(span.traceId) && !isJiuwenHttpTelemetry(span)) probes.delete(span.traceId);
+  }
+  return spans.filter(span => !probes.has(span.traceId));
+}
+
+function isJiuwenProcessMain(fields: SpanFields) {
+  return fields[subjectKind] === 'main_agent' && text(fields, subjectSession)?.startsWith(processSessionPrefix);
+}
+
+export function jiuwenProcessAgentStepSql(fields: string, name: string, parent: string) {
+  const frameworks = jiuwenFrameworkKeys.map(key => `lowerUTF8(JSONExtractString(${fields}, '${key}'))`).join(',');
+  return `(notEmpty(${parent}) AND JSONExtractString(${fields}, '${subjectKind}')='main_agent'
+    AND startsWith(JSONExtractString(${fields}, '${subjectSession}'), '${processSessionPrefix}')
+    AND JSONExtractString(${fields}, '${recordKind}')='agent' AND match(${name}, '${processAgentStep}')
+    AND hasAny([${frameworks}], [${jiuwenFrameworks.map(value => `'${value}'`).join(',')}]))`;
+}
+
+export function presentJiuwenProcessRoot(span: ObservationSpan): ObservationSpan {
+  const fields = span.attributes;
+  if (span.parentSpanId || fields[recordKind] !== 'turn' || !isJiuwenSpan(span) || !isJiuwenProcessMain(fields)) return span;
+  const label = text(fields, agentName) ?? text(fields, subjectDisplayName) ?? 'main_agent';
+  return { ...span, attributes: { ...fields, 'agent.name': label } };
+}
+
+function userInput(raw: string | undefined) {
+  const prefix = '你收到一条消息：\n';
+  if (!raw?.startsWith(prefix)) return raw;
+  try {
+    const message: unknown = JSON.parse(raw.slice(prefix.length));
+    if (message && typeof message === 'object' && 'type' in message && message.type === 'user input' &&
+        'content' in message && typeof message.content === 'string') return message.content;
+  } catch { /* A nonstandard envelope is retained as reported. */ }
+  return raw;
+}
+
+export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields = {}): ObservationSpan {
+  const fields = span.attributes;
+  const role = fields[subjectKind];
+  if (!isJiuwenSpan(span) || (span.parentSpanId && fields['openjiuwen.trace.root'] !== true) ||
+      (role !== 'main_agent' && role !== 'team_leader')) return span;
+  // A directory ID is an observation label only. Delivery still verifies the full request and session.
+  const dispatched = role === 'main_agent' && fields[recordKind] === 'turn'
+    ? /^(jiuwen-ee-[0-9a-f]{32})_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      .exec(text(fields, 'openjiuwen.request.id') ?? '')?.[1] : undefined;
+  const enterpriseId = [text(fields, runtimeAgent), text(resource, runtimeAgent), dispatched]
+    .find(id => id && /^jiuwen-ee-[0-9a-f]{32}$/.test(id));
+  const name = text(fields, agentName) ?? text(fields, 'agentteam.agent.name') ?? text(resource, agentName);
+  const input = fields.input == null ? userInput(text(fields, 'openjiuwen.span.input')) : undefined;
+  const output = fields.output == null ? text(fields, 'openjiuwen.span.output') : undefined;
+  if (!enterpriseId && !name && input === undefined && output === undefined) return span;
+  return { ...span, attributes: { ...fields,
+    ...(enterpriseId && { [runtimeAgent]: enterpriseId, agentName: enterpriseId, 'agent.name': enterpriseId }),
+    ...(name && { [agentName]: name }), ...(input !== undefined && { input }), ...(output !== undefined && { output }) } };
+}
+
+export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
+  const fields = span.attributes;
+  return !!span.parentSpanId && fields['openjiuwen.trace.root'] !== true &&
+    (fields[subjectKind] === 'main_agent' || Boolean(text(fields, subjectId) && fields['deepagent.task.iteration'] != null));
+}
+
+// Tokenize quoted strings before converting Python literals. A quoted field name
+// or event in model text must never become a member of the completion envelope.
+function parseTeamMessageRepr(text: string): unknown {
+  const tokens = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|<TeamRole\.LEADER: 'leader'>|[a-zA-Z_]\w*=?|[{}\[\]]|[\s,:\d.+-]+/gy;
+  const values: Record<string, string> = { True: 'true', False: 'false', None: 'null', "<TeamRole.LEADER: 'leader'>": '"leader"' };
+  const parts: string[] = [];
+  let fields = 0;
+  let depth = 0;
+  while (tokens.lastIndex < text.length) {
+    const match = tokens.exec(text);
+    if (!match) return undefined;
+    const token = match[0];
+    if (token.endsWith('=')) {
+      if (depth !== 0) return undefined;
+      parts.push(fields++ ? ',' : '', JSON.stringify(token.slice(0, -1)), ':');
+    } else if (token.startsWith("'")) {
+      parts.push('"', token.slice(1, -1).replace(/\\.|"/g, escape => {
+        if (escape === "\\'") return "'";
+        return escape === '"' ? '\\"' : escape;
+      }), '"');
+    } else {
+      if (token === '{' || token === '[') depth++;
+      if (token === '}' || token === ']') depth--;
+      parts.push(Object.hasOwn(values, token) ? values[token] : token);
+    }
+  }
+  if (!fields) return undefined;
+  try { return JSON.parse('{' + parts.join('') + '}'); } catch { return undefined; }
+}
+
+function isLeaderCompletion(value: unknown, leader: unknown): boolean {
+  if (typeof leader !== 'string' || !leader) return false;
+  let frame = value;
+  if (typeof value === 'string') {
+    try { frame = JSON.parse(value); } catch { frame = parseTeamMessageRepr(value); }
+  }
+  if (!frame || typeof frame !== 'object') return false;
+  const message = frame as Record<string, unknown>;
+  const payload = message.payload;
+  return message.type === 'message' && message.role === 'leader' && message.source_member === leader
+    && !!payload && typeof payload === 'object' && 'event_type' in payload && payload.event_type === 'team.completed';
+}
+
+export function jiuwenTeamCompletion(spans: readonly ObservationSpan[], root: ObservationSpan | undefined) {
+  const teams = spans.filter(span => span.endTimeUnixNano && span.attributes['agent_insight.jiuwen_team_completed'] === true);
+  if (!teams.length) return;
+  const byId = new Map(spans.map(span => [span.spanId, span]));
+  // A batch may contain the team before its request, or a completed nested team.
+  return teams.filter(team => {
+    if (team.attributes['openjiuwen.trace.root'] === true) return true;
+    const seen = new Set([team.spanId]);
+    let parent = team.parentSpanId && byId.get(team.parentSpanId);
+    while (parent) {
+      if (seen.has(parent.spanId) || parent.name.startsWith('team.') || parent.attributes['openjiuwen.trace.root'] === true) return false;
+      if (!parent.parentSpanId) return parent === root;
+      seen.add(parent.spanId);
+      parent = byId.get(parent.parentSpanId);
+    }
+    return false;
+  }).sort((a, b) => Number(BigInt(b.endTimeUnixNano!) - BigInt(a.endTimeUnixNano!)))[0];
+}
+
+export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): ObservationSpan {
+  // Accept native roots indexed before their service name was recognized.
+  let span = reported.attributes['service.name'] === 'jiuwenswarm-agent' ? normalizeJiuwenRoot(reported) : reported;
+  if ('agent_insight.jiuwen_team_completed' in span.attributes) {
+    const { 'agent_insight.jiuwen_team_completed': ignored, ...attributes } = span.attributes;
+    span = { ...span, attributes };
+  }
+  const fields = span.attributes;
+  if (span.name.startsWith('team.') && span.parentSpanId && span.endTimeUnixNano &&
+    fields['openjiuwen.agent.mode'] === 'team' && isLeaderCompletion(fields['openjiuwen.span.output'], fields['agentteam.team.leader'])) {
+    return { ...span, attributes: { ...fields, 'agent_insight.jiuwen_team_completed': true,
+      ...(fields['error.type'] ? { 'otel.status_code': 'ERROR' } : {}) } };
+  }
+  if (span.name === 'llm.call' && (isJiuwenSpan(span) || text(fields, 'agentteam.session.id'))) {
+    const attributes = { ...fields, [operation]: fields[operation] ?? 'chat' };
+    normalizeTokenUsage(attributes);
+    return { ...span, attributes };
+  }
+  const kind = text(fields, recordKind);
+  if (!kind || !isJiuwenSpan(span)) return span;
+  const processStep = kind === 'agent' && span.parentSpanId && (
+    (isJiuwenProcessMain(fields) && processAgentStepName.test(span.name)) ||
+    (fields['deepagent.task.iteration'] != null && isJiuwenInternalAgentSpan(span)));
+  if (kind === 'step' || kind === 'reasoning' || kind === 'event' || (kind === 'turn' && span.parentSpanId) || processStep) {
+    if (fields.kind === 'chain' && fields[operation] == null) return span;
+    const attributes: Record<string, ObservationValue> = { ...fields, kind: 'chain' };
+    delete attributes[operation];
+    return { ...span, attributes };
+  }
+  const canonical = Object.hasOwn(trajectoryOperations, kind) ? trajectoryOperations[kind] : undefined;
+  return canonical && fields[operation] == null
+    ? { ...span, attributes: { ...fields, [operation]: canonical } }
+    : span;
+}
+
+function isAgent(span: ObservationSpan) {
+  if (isJiuwenInternalAgentSpan(span)) return false;
+  const fields = span.attributes;
+  const kind = text(fields, recordKind);
+  return kind ? kind === 'agent' : fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');
+}
+
+function compareSpans(left: ObservationSpan, right: ObservationSpan) {
+  const diff = BigInt(left.startTimeUnixNano) - BigInt(right.startTimeUnixNano);
+  return diff < 0n ? -1 : diff > 0n ? 1 : left.spanId.localeCompare(right.spanId);
+}
+
+function roleOf(span: ObservationSpan) {
+  return text(span.attributes, subjectKind) ?? '';
+}
+
+function isDispatch(span: ObservationSpan) {
+  return span.attributes.kind === 'task' || jiuwenDelegatedTools.includes(text(span.attributes, toolName) ?? '');
+}
+
+function dispatchTargets(input: ObservationValue | undefined): string[] {
+  let body: unknown = input;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { return []; }
+  }
+  return jiuwenDispatchTargetPaths.flatMap(path => {
+    const result = path.reduce<unknown>((value, key) =>
+      value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>)[key] : undefined, body);
+    return typeof result === 'string' && result.trim() ? [result] : [];
+  });
+}
+
+function addAlias(aliases: Map<string, string | null>, value: string | undefined, id: string) {
+  if (value) aliases.set(value, !aliases.has(value) || aliases.get(value) === id ? id : null);
+}
+
+function syntheticAgent(subject: string, source: ObservationSpan, usedIds: Set<string>, leader: boolean, rootName?: string): ObservationSpan {
+  const a = source.attributes;
+  let spanId: string;
+  let suffix = 0;
+  do {
+    spanId = createHash('sha256').update(JSON.stringify(['jiuwen-agent', source.traceId, subject, suffix++])).digest('hex').slice(0, 16);
+  } while (usedIds.has(spanId) || /^0+$/.test(spanId));
+  usedIds.add(spanId);
+  const name = text(a, agentName) ?? subject;
+  const session = text(a, subjectSession) ?? text(a, 'gen_ai.conversation.id');
+  const traceUser = text(a, 'traceUser');
+  return {
+    traceId: source.traceId, spanId, name: leader ? rootName ?? name : name, startTimeUnixNano: source.startTimeUnixNano,
+    attributes: { [framework]: 'jiuwen', kind: 'agent', 'agent.name': name, [agentName]: name, [subjectId]: subject,
+      [subjectKind]: roleOf(source), ...(session && { 'gen_ai.conversation.id': session }), ...(traceUser && { traceUser }) },
+  };
+}
+
+export function projectJiuwenAgents(input: readonly ObservationSpan[], originalRoot?: string,
+  projectedTargets?: ReadonlyMap<string, string[]>) {
+  const team = input.some(span => roleOf(span) === 'team_leader' && isJiuwenSpan(span));
+  if (!team && !input.some(span => roleOf(span) === 'subagent' && isJiuwenSpan(span))) return;
+  const ordered = [...input].sort(compareSpans);
+  const byId = new Map(input.map(span => [span.spanId, span]));
+  const nativeRoot = (originalRoot ? byId.get(originalRoot) : undefined) ?? ordered.find(span => !span.parentSpanId) ?? ordered[0];
+  const mainSubjectId = !team && nativeRoot && roleOf(nativeRoot) === 'main_agent' && isJiuwenSpan(nativeRoot)
+    ? text(nativeRoot.attributes, subjectId) : undefined;
+  if (!team && !mainSubjectId) return;
+  const declarations = new Map<string, ObservationSpan[]>();
+  const aliases = new Map<string, string | null>();
+  const sessions = new Map<string, string | null>();
+  for (const span of ordered) {
+    const id = text(span.attributes, subjectId);
+    const role = roleOf(span);
+    const eligible = team ? teamRoles.has(role) : role === 'subagent' || (role === 'main_agent' && id === mainSubjectId);
+    if (!id || !eligible || !isJiuwenSpan(span)) continue;
+    const group = declarations.get(id) ?? [];
+    group.push(span);
+    declarations.set(id, group);
+    addAlias(aliases, text(span.attributes, runtimeAgent), id);
+    addAlias(sessions, text(span.attributes, subjectSession) ?? text(span.attributes, 'gen_ai.conversation.id'), id);
+  }
+  const leaders = [...declarations].filter(([, spans]) => spans.some(span => roleOf(span) === 'team_leader'));
+  if (team && (leaders.length !== 1 || ![...declarations.values()].some(spans => spans.some(span => roleOf(span) === 'team_member')))) return;
+  const rootSubjectId = mainSubjectId ?? leaders[0]?.[0];
+  if (!rootSubjectId) return;
+  const ids = new Set(byId.keys());
+  const subjects = new Map<string, Subject>();
+  for (const [id, reports] of declarations) {
+    const source = id === mainSubjectId ? nativeRoot : reports.find(isAgent);
+    if (!team && !source) continue;
+    const first = source ?? reports[0];
+    const span = source ?? syntheticAgent(id, first, ids, id === rootSubjectId, nativeRoot?.name);
+    subjects.set(id, { id, role: roleOf(first), span, source });
+  }
+  const rootSubject = subjects.get(rootSubjectId);
+  if (!rootSubject || subjects.size < 2) return;
+  const direct = (span: ObservationSpan) => {
+    const id = text(span.attributes, subjectId) ?? aliases.get(text(span.attributes, runtimeAgent) ?? '');
+    return id && subjects.has(id) ? id : undefined;
+  };
+  const owners = new Map<string, string | undefined>();
+  function owner(span: ObservationSpan | undefined): string | undefined {
+    if (!span) return;
+    const seen = new Set<string>();
+    let cursor: ObservationSpan | undefined = span;
+    let resolved: string | undefined;
+    while (cursor && !seen.has(cursor.spanId)) {
+      if (owners.has(cursor.spanId)) { resolved = owners.get(cursor.spanId); break; }
+      seen.add(cursor.spanId);
+      resolved = direct(cursor);
+      if (resolved) break;
+      cursor = cursor.parentSpanId ? byId.get(cursor.parentSpanId) : undefined;
+    }
+    for (const key of seen) owners.set(key, resolved);
+    return resolved;
+  }
+  const reportedDispatches = new Map<string, Map<string, ObservationSpan | null>>();
+  for (const span of ordered) {
+    if (!isDispatch(span) || span.attributes['otel.status_code'] === 'ERROR') continue;
+    const caller = owner(span);
+    if (!caller) continue;
+    const targets = projectedTargets?.get(span.spanId) ?? dispatchTargets(span.attributes[jiuwenToolResult]);
+    const resolved = new Set(targets.flatMap(target => {
+      const id = subjects.has(target) ? target : aliases.has(target) ? aliases.get(target) : sessions.get(target);
+      return id && id !== caller ? [id] : [];
+    }));
+    if (resolved.size !== 1) continue;
+    const [child] = resolved;
+    const callers = reportedDispatches.get(child) ?? new Map<string, ObservationSpan | null>();
+    callers.set(caller, callers.has(caller) ? null : span);
+    reportedDispatches.set(child, callers);
+  }
+  const parents = new Map<string, { subject: string; dispatch?: ObservationSpan }>();
+  for (const subject of subjects.values()) {
+    if (subject === rootSubject) continue;
+    const reports = declarations.get(subject.id)!;
+    const explicit = new Set(reports.flatMap(row => {
+      const id = text(row.attributes, subjectParent);
+      return id && id !== subject.id && subjects.has(id) ? [id] : [];
+    }));
+    const rawParent = subject.source?.parentSpanId ? byId.get(subject.source.parentSpanId) : undefined;
+    const rawOwner = owner(rawParent);
+    const dispatch = rawParent && rawOwner && rawOwner !== subject.id && isDispatch(rawParent) ? rawParent : undefined;
+    const actor = (explicit.size === 1 ? [...explicit][0] : undefined) ??
+      (rawOwner !== subject.id && (dispatch || subject.role === 'subagent') ? rawOwner : undefined) ?? rootSubjectId;
+    parents.set(subject.id, { subject: actor,
+      dispatch: (actor === rawOwner ? dispatch : undefined) ?? reportedDispatches.get(subject.id)?.get(actor) ?? undefined });
+  }
+  const changes = new Map<string, SpanChange>();
+  const delegations = new Set<ObservationSpan>();
+  const existingAnchors = new Set([...subjects.values()].flatMap(subject => subject.source ? [subject.source.spanId] : []));
+  for (const subject of subjects.values()) {
+    if (subject.id === mainSubjectId) continue;
+    let parent = parents.get(subject.id);
+    const seen = new Set([subject.id]);
+    for (let cursor = parent; cursor; cursor = parents.get(cursor.subject)) {
+      if (seen.has(cursor.subject)) { parent = { subject: rootSubjectId }; break; }
+      seen.add(cursor.subject);
+    }
+    const parentSpanId = parent?.dispatch?.spanId ?? (parent && subjects.get(parent.subject)?.span.spanId);
+    const attributes = subject.span.attributes;
+    changes.set(subject.span.spanId, { parentSpanId, attributes: { kind: 'agent',
+      [operation]: agentOperations.has(text(attributes, operation) ?? '') ? attributes[operation] : 'invoke_agent' } });
+    if (parent?.dispatch) delegations.add(parent.dispatch);
+  }
+
+  for (const span of input) {
+    if (existingAnchors.has(span.spanId)) continue;
+    const actor = owner(span);
+    const parent = span.parentSpanId ? byId.get(span.parentSpanId) : undefined;
+    const ancestor = actor && subjects.get(actor);
+    const parentSpanId = ancestor && owner(parent) !== actor ? ancestor.span.spanId : span.parentSpanId;
+    if (ancestor && span.attributes[toolName] === 'skill_tool') {
+      changes.set(span.spanId, { parentSpanId, attributes: { kind: 'skill' } });
+    } else if (parentSpanId !== span.parentSpanId) changes.set(span.spanId, { parentSpanId });
+  }
+  for (const dispatch of delegations) {
+    changes.set(dispatch.spanId, { parentSpanId: changes.get(dispatch.spanId)?.parentSpanId ?? dispatch.parentSpanId, attributes: { kind: 'task' } });
+  }
+
+  function apply(span: ObservationSpan): ObservationSpan {
+    const change = changes.get(span.spanId);
+    return change ? { ...span, parentSpanId: change.parentSpanId,
+      attributes: change.attributes ? { ...span.attributes, ...change.attributes } : span.attributes } : span;
+  }
+  const synthetic = [...subjects.values()].filter(subject => !subject.source).map(subject => apply(subject.span));
+  return { rootSpanId: rootSubject.span.spanId, synthetic, apply };
+}

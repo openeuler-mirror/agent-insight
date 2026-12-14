@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { databaseConfig } from '../../../../../apps/server/src/bootstrap/config';
+import { readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
+import { createSqliteRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
+import { migrationTable } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/database';
+import { migrateSqlite } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
+import { defineStatement } from '../../../../../packages/core/foundation/storage/runtime/statements';
+import { notifyWork, type WorkQueue } from '../../../../../packages/core/foundation/storage/runtime/work-notifications';
+
+test('database configuration defaults to a persistent SQLite file and keeps external connections explicit', () => {
+  const environment = { CLICKHOUSE_URL: 'http://localhost:8123', SQLITE_PATH: 'data/platform.sqlite3' };
+  assert.deepEqual(databaseConfig(environment).transactional, { adapter: 'sqlite', filename: 'data/platform.sqlite3' });
+  assert.deepEqual(databaseConfig({ ...environment, POSTGRESQL_URL: 'postgresql://db/platform' }).transactional,
+    { adapter: 'postgresql', connectionString: 'postgresql://db/platform' });
+  assert.deepEqual(databaseConfig({ ...environment, OPENGAUSS_URL: 'postgresql://gauss/platform' }).transactional,
+    { adapter: 'opengauss', connectionString: 'postgresql://gauss/platform' });
+  const maria = 'mariadb://platform:example@db/platform';
+  assert.deepEqual(databaseConfig({ ...environment, MARIADB_URL: maria }).transactional,
+    { adapter: 'mariadb', connectionString: maria });
+  for (const conflict of [{ POSTGRESQL_URL: 'postgresql://db/platform' }, { OPENGAUSS_URL: 'postgresql://gauss/platform' },
+    { STORAGE_TRANSACTIONAL_ADAPTER: 'sqlite' }, { STORAGE_TRANSACTIONAL_ADAPTER: 'postgresql' }]) {
+    assert.throws(() => databaseConfig({ ...environment, MARIADB_URL: maria, ...conflict }), /conflict/i);
+  }
+  assert.throws(() => databaseConfig({ ...environment, STORAGE_TRANSACTIONAL_ADAPTER: 'mariadb' }), /URL is required/);
+  assert.throws(() => databaseConfig({ ...environment, POSTGRESQL_URL: 'postgresql://db/platform',
+    OPENGAUSS_URL: 'postgresql://gauss/platform' }), /conflict/i);
+});
+
+test('SQLite migrates, commits, rolls back, and reopens the same database', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-contract-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'platform.sqlite3');
+  const plan = [{ version: '001-test.sql', checksum: 'test', sql: 'CREATE TABLE sample (id TEXT PRIMARY KEY);' }];
+  const context = { projectId: 'default', workspaceId: 'default', principalId: 'test', requestId: 'test' };
+  const insert = defineStatement<'write', string, never>('write', 'sample.insert', 'INSERT INTO sample VALUES ($1)', value => [value]);
+  const read = defineStatement<'read', void, { id: string }>('read', 'sample.read', 'SELECT id FROM sample ORDER BY id', () => []);
+  await migrateSqlite(file, plan);
+  const notifications: WorkQueue[] = [];
+  let runner = createSqliteRunner(file, plan, queue => notifications.push(queue));
+  try {
+    await runner.transaction(context, async db => {
+      await db.execute(insert, 'saved');
+      await notifyWork(db, 'trace-index');
+      assert.deepEqual(notifications, []);
+    });
+    assert.deepEqual(notifications, ['trace-index']);
+    await assert.rejects(runner.transaction(context, async db => {
+      await db.execute(insert, 'rolled-back');
+      await notifyWork(db, 'ordinary-experiment');
+      throw new Error('abort write');
+    }), /abort write/);
+    await assert.rejects(runner.transaction(context, async db => {
+      await db.execute(insert, 'partial-batch');
+      await notifyWork(db, 'device-execution');
+      await assert.rejects(db.execute(insert, 'saved'));
+    }));
+    assert.deepEqual(notifications, ['trace-index']);
+  } finally {
+    await runner.close();
+  }
+  await migrateSqlite(file, plan);
+  runner = createSqliteRunner(file, plan);
+  try {
+    assert.deepEqual(await runner.read(context, db => db.query(read, undefined)), [{ id: 'saved' }]);
+  } finally {
+    await runner.close();
+  }
+});
+
+test('SQLite validates the migration history once per opened database', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-schema-startup-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const original = join(directory, 'original.sqlite3');
+  const replacement = join(directory, 'replacement.sqlite3');
+  const first = { version: '001-test.sql', checksum: 'first', sql: 'CREATE TABLE sample (id TEXT PRIMARY KEY);' };
+  const second = { version: '002-test.sql', checksum: 'second', sql: 'ALTER TABLE sample ADD COLUMN note TEXT;' };
+  const plan = [first, second];
+  await migrateSqlite(original, [first]);
+  await migrateSqlite(replacement, [{ ...first, checksum: 'different' }, second]);
+
+  const native = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const prepare = native.DatabaseSync.prototype.prepare;
+  let historyChecks = 0;
+  t.mock.method(native.DatabaseSync.prototype, 'prepare', function (this: InstanceType<typeof native.DatabaseSync>, sql: string) {
+    if (sql.includes('FROM ' + migrationTable)) historyChecks++;
+    return prepare.call(this, sql);
+  });
+
+  const runner = createSqliteRunner(original, [first]);
+  try {
+    assert.equal(historyChecks, 1);
+    const context = { projectId: 'default', workspaceId: 'default', principalId: 'test', requestId: 'test' };
+    const read = defineStatement<'read', void, { id: string }>('read', 'sample.read', 'SELECT id FROM sample', () => []);
+    await runner.check();
+    await runner.read(context, db => db.query(read, undefined));
+    await runner.transaction(context, db => db.query(read, undefined));
+    assert.equal(historyChecks, 1);
+  } finally {
+    await runner.close();
+  }
+
+  const incompatible = (error: unknown) => error instanceof Error &&
+    'reason' in error && error.reason === 'schema-incompatible';
+  assert.throws(() => createSqliteRunner(original, plan), incompatible);
+  await migrateSqlite(original, plan);
+  const upgraded = createSqliteRunner(original, plan);
+  await upgraded.close();
+  assert.throws(() => createSqliteRunner(replacement, plan), incompatible);
+});
+
+test('the default SQLite plan preserves existing information and separates child Agent tags on upgrade', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-coding-demo-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'platform.sqlite3');
+  const plan = readSchemaPlan(resolve(process.cwd(), 'packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
+  const upgrade = plan.findIndex(entry => entry.version === '072-execution-tags.sql');
+  assert.ok(upgrade > 0);
+  await migrateSqlite(file, plan.slice(0, upgrade));
+  const native = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const previous = new native.DatabaseSync(file);
+  try {
+    previous.exec(`INSERT INTO observation_trace_tags VALUES ('p','w','u','v','version','v1',NULL,'#123456');
+      INSERT INTO observation_trace_tag_targets (project_id,workspace_id,principal_id,trace_id) VALUES ('p','w','u','t');
+      INSERT INTO observation_trace_tag_bindings VALUES ('p','w','u','t','v');`);
+  } finally {
+    previous.close();
+  }
+  await migrateSqlite(file, plan);
+  await migrateSqlite(file, plan);
+  const db = new native.DatabaseSync(file);
+  try {
+    db.exec("INSERT INTO observation_trace_tag_bindings VALUES ('p','w','u','t','1234567890abcdef','v')");
+    assert.deepEqual(db.prepare('SELECT span_id FROM observation_trace_tag_bindings ORDER BY span_id').all()
+      .map(row => row.span_id), ['', '1234567890abcdef']);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='coding_demo_sessions'").get() as
+      { name?: string } | undefined;
+    const index = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='coding_demo_current_session'").get() as
+      { name?: string } | undefined;
+    assert.equal(table?.name, 'coding_demo_sessions');
+    assert.equal(index?.name, 'coding_demo_current_session');
+    const columns = db.prepare("PRAGMA table_info(platform_registered_devices)").all() as { name?: string }[];
+    assert.ok(columns.some(column => column.name === 'command_capabilities_json'));
+  } finally {
+    db.close();
+  }
+});
+
+test('SQLite retries contention asynchronously and commits after the writer releases its lock', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-busy-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'platform.sqlite3');
+  const plan = [{ version: '001-test.sql', checksum: 'first', sql: 'CREATE TABLE sample (id TEXT PRIMARY KEY);' }];
+  await migrateSqlite(file, plan);
+  const runner = createSqliteRunner(file, plan);
+  const native = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const holder = new native.DatabaseSync(file);
+  const context = { projectId: 'default', workspaceId: 'default', principalId: 'test', requestId: 'test' };
+  const busyTimeout = defineStatement<'read', void, { timeout: number }>('read', 'sample.busy', 'PRAGMA busy_timeout', () => []);
+  const insert = defineStatement<'write', void, never>('write', 'sample.insert', "INSERT INTO sample VALUES ('saved')", () => []);
+  try {
+    assert.deepEqual(await runner.read(context, db => db.query(busyTimeout, undefined)), [{ timeout: 0 }]);
+    holder.exec('BEGIN IMMEDIATE');
+    const release = delay(25).then(() => holder.exec('ROLLBACK'));
+    const [result] = await Promise.all([runner.transaction(context, db => db.execute(insert, undefined)), release]);
+    assert.equal(result.affectedRows, 1);
+  } finally {
+    holder.close();
+    await runner.close();
+  }
+});

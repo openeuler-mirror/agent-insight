@@ -1,0 +1,255 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "implemented",
+  "info": {
+    "title": "Agent Insight 执行标签 REST",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/observation/executions/{executionId}/tags": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "executionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getExecutionTags",
+        "x-implementation-status": "implemented",
+        "summary": "读取当前项目内执行的绑定标签",
+        "responses": {
+          "200": {
+            "description": "更新或读取后的执行标签",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagBindings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "addExecutionTags",
+        "x-implementation-status": "implemented",
+        "summary": "绑定指定标签并保留原标签",
+        "responses": {
+          "200": {
+            "description": "更新或读取后的执行标签",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagBindings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagIds"
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceExecutionTags",
+        "x-implementation-status": "implemented",
+        "summary": "替换执行的完整标签列表，空数组清除全部绑定",
+        "responses": {
+          "200": {
+            "description": "更新或读取后的执行标签",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagBindings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagIds"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeExecutionTag",
+        "x-implementation-status": "implemented",
+        "summary": "解除指定标签与该执行的绑定",
+        "responses": {
+          "200": {
+            "description": "更新或读取后的执行标签",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagBindings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "tagId",
+            "in": "query",
+            "description": "解除绑定的精确标签编号",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "ExecutionTag": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "version",
+              "business"
+            ]
+          },
+          "color": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "color"
+        ]
+      },
+      "TagBindings": {
+        "type": "object",
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTag"
+            }
+          }
+        },
+        "required": [
+          "tags"
+        ]
+      },
+      "TagIds": {
+        "type": "object",
+        "properties": {
+          "tagIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "tagIds"
+        ]
+      }
+    }
+  }
+}

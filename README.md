@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="public/brand/logo-horizontal-dark.svg" />
-    <img src="public/brand/logo-horizontal-light.svg" alt="Agent Insight" width="400" />
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/logo-horizontal-dark.svg" />
+    <img src="apps/web/public/brand/logo-horizontal-light.svg" alt="Agent Insight" width="400" />
   </picture>
 </p>
 
@@ -12,8 +12,8 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" /></a>
-  <a href="https://nodejs.org/"><img alt="Node" src="https://img.shields.io/badge/node-%3E%3D20.9.0-43853d.svg" /></a>
-  <a href="https://gitcode.com/openJiuwen/agent-insight">Repository</a>
+  <a href="https://nodejs.org/"><img alt="Node" src="https://img.shields.io/badge/node-%3E%3D22.13.0-43853d.svg" /></a>
+  <a href="https://gitcode.com/openeuler/agent-insight">Repository</a>
 </p>
 
 <p align="center">
@@ -27,149 +27,143 @@ This product serves solely as a workflow orchestration tool and does not embed a
 
 ## Overview
 
-Agent Insight is an open-source AgentOps platform that helps teams understand Agent execution, evaluate results, diagnose failures, and improve Skills using execution data. It brings observability, evaluation, diagnosis, optimization, and reliability workflows into a self-hosted application.
+An order assistant returns `111`. A trace shows that the right Skill ran, but its script ignored an eight-unit discount. Can you prove the fix worked on the same order?
 
-It integrates with multiple Agent platforms through native plugins, hooks, file collectors, or OTLP, depending on the platform. Steps that require model inference use model services configured by the user; Agent Insight does not include an AI model.
+**Agent Insight** connects Agent execution traces, experiment scores, diagnostic evidence and Skill versions. [Connect an Agent](docs/en/tutorial/README.md) or try the [local example](docs/en/tutorial/README.md#try-a-local-import) without a model.
 
 ## Features
 
-- **Execution tracing**: inspect Agent call trees, execution timelines, tool calls, and model interactions.
-- **Evaluation**: run benchmark, result, trajectory, and reliability evaluations with built-in or custom evaluators.
-- **Diagnosis**: investigate failures using execution evidence, deterministic checks, and user-configured model services.
-- **Skill generation and optimization**: create Skills from user input or documents, manage versions, evaluate changes, and iterate on identified issues.
-- **Reliability**: use Agent fault injection, anomaly detection, and recovery workflows to assess and improve behavior.
-- **Multiple integrations**: connect supported Agent frameworks using their available collection mechanisms.
-- **Self-hosted deployment**: deploy locally or on a server and control where execution data is stored.
+- **Observe** a session down to its subagents, model requests, tools, Skill calls, timing and tokens.
+- **Evaluate** recorded traces or send new tasks to online devices. Compare results using datasets, evaluators and benchmarks.
+- **Diagnose** a trace or an experiment case and review the steps behind each finding.
+- **Improve Skills** with static checks, trigger analysis, case analysis, A/B testing and downloadable drafts.
+- **Check reliability** with device RAS events and fault experiments on isolated machines.
 
 ## Architecture Overview
 
-The platform has three main parts:
+The browser connects to the Web app, which routes requests to the API. Collectors report telemetry independently of the device client that receives jobs and returns status.
 
-- **Agent integrations** collect execution data through native plugins, hooks, file collectors, or OTLP. Collection paths differ between platforms.
-- **Application services** use Next.js, React, and TypeScript to provide the Web dashboard and APIs for tracing, evaluation, diagnosis, Skill generation, and optimization.
-- **Data storage** uses Storage Core with one transactional database (PostgreSQL, openGauss or SQLite) and ClickHouse.
+```mermaid
+flowchart LR
+  UI["Browser"] --> Web["Web · Next.js"]
+  Web -->|REST| API["API · TypeScript"]
+  Agent["Agent collector"] -->|OTLP| Web
+  Device["Device client"] <-->|WebSocket| Web
+  Device -->|Registration and artifacts| Web
+  Web <-->|Device channel| API
+  API --> Core["Core services"]
+  Core --> Ext["Evaluation, diagnosis and optimization extensions"]
+  Core --> Tx["Transactional DB · SQLite by default"]
+  Core --> CH["ClickHouse"]
+  Core --> Files["File storage"]
+```
 
-Model-dependent steps call user-configured external services. No AI model is embedded in the platform. See the [developer guide](docs/zh/explanation/platform/developer-index.md) for module and API details.
-
-<p align="center">
-  <img src="docs/images/architecture.en.png" alt="Agent Insight architecture" />
-</p>
+SQLite is the default transactional database. PostgreSQL, openGauss and MariaDB are alternatives. **ClickHouse is required** for analytical data. See [architecture and data flow](docs/en/README.md).
 
 ## Supported Platforms
 
-| Agent platform                     | Collection method |
-|:---------------------------------- |:----------------- |
-| OpenCode                           | Native plugin     |
-| Claude Code                        | OTLP              |
-| Qwen Code                          | Hook collector    |
-| QwenPaw                            | Hook plugin       |
-| Hermes                             | Native plugin     |
-| Trae IDE                           | VS Code extension |
-| JiuwenSwarm                        | OTLP              |
-| LangChain / LangGraph              | OTLP              |
-| LlamaIndex                         | OTLP              |
-| Dify (Workflow / Agent trajectory) | OTLP              |
-| OpenClaw                           | OTLP              |
-| Codex                              | Hook collector    |
-| Pi Agent                           | Hook collector    |
-| Qoder CN                           | Native plugin     |
-| DeepSeek Harness                   | Native plugin     |
-| xiaoO                              | Hook collector    |
-| CodeAgent                          | OTLP              |
-| AcTrail                            | OTLP              |
-| WorkBuddy                          | File collector    |
+| Installation page option | How to connect |
+| --- | --- |
+| OpenCode, Claude Code, CodeAgent, OpenClaw, Hermes, xiaoO, JiuwenSwarm | Install the selected collector where the Agent runs |
+| Qoder CN, Trae IDE, AcTrail, Pi Agent, Qwen Code, Codex, DeepSeek Harness, QwenPaw, MCTS (xGovernor), WorkBuddy | Follow the framework’s plugin, hook or session capture instructions |
+| Dify | Configure native OTLP |
+| LangChain / LangGraph, LlamaIndex, AutoGen | Select one framework and follow its Python setup |
+
+Check [Client Installation](docs/en/how-to/platform/client-install.md) for packages on your OS. Some integrations only collect traces. The experiment wizard shows which Agents can run on connected devices.
+
+[Framework checklist](docs/en/how-to/observability/collectors.md)
 
 ## Quick Start
 
-Use `bash scripts/deploy-docker.sh up` to run PostgreSQL, ClickHouse and the application. See the [deployment guide](docs/en/how-to/platform/deploy-docker.md) for independently hosted databases and source installations.
-
 ### 1. Install and start the server
 
-For a local Node.js deployment, use Node.js 22 or later and an available port, normally `3000`. Check any additional runtime requirements reported by the dependencies for optional features.
+From this branch’s repository root, choose one method. See [deployment](docs/en/how-to/platform/deploy.md) for prebuilt images and offline installation.
 
-**npm installation**
-
-```bash
-npx agent-insight install
-```
-
-The installer starts the platform and guides you through Agent integration. You can also manage the service with:
+**Container images.** With Docker, Compose v2 and Buildx, build matching API and Web images locally. On ARM64, replace all three occurrences of `amd64` with `arm64`. Unless you supply an external ClickHouse URL, Compose starts ClickHouse alongside the platform.
 
 ```bash
-npx agent-insight start
-npx agent-insight status
-npx agent-insight logs
-npx agent-insight stop --port 3000
+bash scripts/build-images.sh amd64 --version demo --load-only
+AGENT_INSIGHT_API_IMAGE=agent-insight-api:demo-amd64 \
+AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:demo-amd64 \
+bash scripts/start-image.sh
 ```
 
-**Installation from source**
+**Source.** Prepare Node.js 22.13+, npm, Bash, Python 3.11+, pip and a running ClickHouse server. The default URL is `http://127.0.0.1:8123`. Install ClickHouse separately.
 
 ```bash
-git clone https://gitcode.com/openeuler/agent-insight.git
-cd agent-insight
-npm install
-
-# Optional: build the Trae IDE collector extension.
-(cd scripts/trae-collector && npm install && npm run build)
-
-# Prepare a private configuration for the transactional store and ClickHouse.
-# See docs/en/how-to/platform/storage-core.md for examples.
-bash scripts/install.sh --config /absolute/path/storage.json
+bash scripts/start-source.sh
 ```
 
-For development, use `bash scripts/develop_start.sh`. Stop a source installation with `bash scripts/stop.sh`.
-
-**Docker deployment**
-
-From the repository root, run `bash scripts/deploy-docker.sh up`. The default instance has PostgreSQL, ClickHouse and the application. Keep both database volumes, the application volume and the private instance directory together when backing up or upgrading. See the [Docker deployment guide](docs/en/how-to/platform/deploy-docker.md) for separate services and connection examples.
+**Stopping the server.** Press Ctrl+C in the source startup terminal. For containers, use Compose `stop` with the same deployment directory and environment file. See [backup and restore](docs/en/how-to/platform/backup-and-restore.md). Preserve the volumes.
 
 ### 2. Open the dashboard and connect an Agent
 
-Open `http://localhost:3000`. In the default standalone login mode, sign in with your email address; deployments configured for organization authentication use their configured login flow.
+Open `http://SERVER-IP:4311` at an address the Agent can reach. On first launch the scripts prepare `.env` in the deployment directory. The default administrator is `admin`. Find the initial password in `PLATFORM_LOCAL_ACCOUNT_PASSWORD` and keep this file private.
 
-In **Installation Guide**, select your Agent platform and run the generated command on the machine or container where that Agent actually runs. A server running in Docker does not automatically configure an Agent on the host.
+<p align="center"><img src="docs/images/login.en.png" alt="Account sign-in" width="680" /></p>
 
-For OpenCode, the integration also installs the Agent RAS in-process plugin. You can install or update RAS separately with `npx agent-insight install-ras`.
+Sign in as the user who should own the traces. Under **Configuration → Client Installation**, select **OpenCode**. Copy the command and run it as the user who runs OpenCode, inside the same environment. On Linux and macOS the standard command also installs the resident client and requires Node.js 20.3+. The credential is hidden below.
+
+![OpenCode installer](docs/images/install.en.png)
 
 ### 3. Run a task and inspect its execution
 
-Run a small task in the connected Agent, then open the execution list in Agent Insight and inspect the trace.
+Restart the Agent with its configured model. Run `opencode run 'Calculate 37 * 3 - 8. Return only the integer.'` Open **Runtime Observability → Trace Analysis**, search by task text, and check for `103`. The [order walkthrough](docs/en/tutorial/order-workflow.md) adds a Skill to the same calculation.
+
+![Find the order traces](docs/images/trace.en.png)
+![Inspect the Skill and tool calls](docs/images/trace-detail.en.png)
 
 ## Guided Workflow: Generate, Evaluate, and Optimize
 
-1. **Configure a model**: register the external model service needed by generation, evaluation, or optimization workflows.
-2. **Generate a Skill**: use the Skill workspace to describe a task or supply a document. Inspect and save the generated content.
-3. **Evaluate**: configure a dataset and evaluators, run the task, and inspect execution details and evaluation results.
-4. **Optimize**: select an existing Skill and use the findings to create an improved version. Re-run the same task or dataset to compare behavior.
+### Register a model
 
-Start with the [quick-start tutorial](docs/zh/tutorial/platform/01-quick-start.md) to connect a real Agent and inspect its first trace. See the [Chinese README](README.zh.md) for the longer illustrated walkthrough.
+Open **Configuration → Model Registry → New Model**, choose a provider, enter the model name, endpoint and credentials, then select **Test & Save**. This configures platform analysis. OpenCode uses its own model on the device.
+
+![Model connection configuration](docs/images/model-config.en.png)
+
+### Generate a Skill
+
+Under **Skill → New conversation**, choose **Generate a Skill**. Try “Create an order lookup Skill. Ask for a missing order ID and never invent a shipping status.” Review `SKILL.md` and scripts before saving and publishing. You can also upload an existing Skill.
+
+![Starting a Skill conversation](docs/images/skill-gen.en.png)
+
+### Analyze a Skill
+
+1. Select the version under **Skill evaluation** and start the static check. Inspect the six scores, findings and supporting evidence.
+2. Under **Skill experiments**, choose **Trigger analysis**. Select or generate positive and negative cases, then confirm the trace source, model, expected answers and evaluator.
+3. Use **Case analysis** to check task results or **A/B test** to compare versions. See the [experiment guide](docs/en/how-to/evaluation/skill-experiments.md).
+
+![Six dimensions of static analysis](docs/images/static.en.png)
+![Experiment types and history](docs/images/experiment-types.en.png)
+
+### Optimize a Skill
+
+Select a working version and describe the change in Skill Copilot. Inspect the modified files, download the draft ZIP, install it locally and score a new trace for the same case. Downloading leaves the active version unchanged. [Verification steps](docs/en/how-to/optimization/skills.md)
+
+![Download an optimization draft](docs/images/skill-optimization.en.png)
 
 ## Hands-On Tutorials: Trace → Diagnose → Fix → Evaluate → Optimize
 
-The [hands-on tutorial series](docs/zh/hands-on/README.md) (currently in Chinese) follows a single mini-dev Skill — a 24-point game solver — from V0 to V2 through a complete loop: connect an Agent and observe its execution trace, run intelligent diagnosis on a trace that "looks fine", fix the Skill from the diagnosis findings and confirm the fix by comparing traces, design an evaluation that quantifies the delivery gap once the requirement is upgraded, and finally drive the platform's Skill optimization from a score of 0 to 100.
+Follow the [order discount walkthrough](docs/en/tutorial/order-workflow.md) or use the [Coding Agent demo](docs/en/how-to/platform/coding-demo.md) for a full project.
 
-| # | Lesson | What you do |
+| Step | Action | Check |
 | --- | --- | --- |
-| 00 | [Environment setup](docs/zh/hands-on/00-environment-setup.md) | Install the server (npm / Docker), register a model, connect OpenCode, and capture the first trace |
-| 01 | [Trace observability](docs/zh/hands-on/01-trace-observability.md) | Implement a simple requirement with mini-dev V0 and read the trace tree, token usage, and timing |
-| 02 | [Intelligent diagnosis](docs/zh/hands-on/02-intelligent-diagnosis.md) | Diagnose the "looks normal" trace and review the findings, evidence, and recommendations |
-| 03 | [Diagnosis-driven fix](docs/zh/hands-on/03-diagnosis-driven-fix.md) | Produce V1 from the findings, rerun the same task, compare old and new traces, and upload the Skill |
-| 04 | [Evaluation design](docs/zh/hands-on/04-evaluation-driven-gap.md) | Upgrade the requirement, build an evaluation set with custom evaluators, and quantify the gap |
-| 05 | [Skill optimization](docs/zh/hands-on/05-evaluation-driven-optimization.md) | Drive platform Skill optimization to V2, rerun under the same conditions, and go from 0 to 100 |
+| 00 | [Set up](docs/en/tutorial/README.md) | A trace opens |
+| 01 | [Observe](docs/en/how-to/observability/view-traces.md) | Find the Skill and script calls |
+| 02 | [Diagnose](docs/en/how-to/diagnosis/diagnosis.md) | Separate execution errors from incorrect answers |
+| 03 | [Fix](docs/en/how-to/optimization/skills.md) | Inspect the draft files |
+| 04 | [Evaluate](docs/en/how-to/evaluation/experiments.md) | Keep the input and evaluator fixed |
+| 05 | [Compare](docs/en/how-to/evaluation/skill-experiments.md) | Check both scores and both traces |
 
 ## Documentation
 
-Start at the [documentation index](docs/README.md). Existing documentation is primarily Chinese; see the [English translation status](docs/en/README.md).
-
-| Category | Contents |
+| Guide | Contents |
 | --- | --- |
-| [Tutorials](docs/zh/tutorial/README.md) | Guided first tasks and complete examples |
-| [Hands-on tutorials](docs/zh/hands-on/README.md) | Follow-along series covering the full loop, currently in Chinese |
-| [How-to guides](docs/zh/how-to/README.md) | Installation, configuration, operation, and extension |
-| [Reference](docs/zh/reference/README.md) | APIs, configuration, protocols, and data fields |
-| [Explanation](docs/zh/explanation/README.md) | Concepts, architecture, and responsibility boundaries |
-| [Agent RAS](docs/zh/explanation/reliability/agent-ras/README.md) / [Fault injection](docs/zh/explanation/reliability/agent-fault-injection/README.md) | Reliability documentation |
-| [Internal designs](design/README.md) | Requirements, proposals, plans, and historical material |
+| [Documentation](docs/README.md) · [Tutorial](docs/en/tutorial/README.md) | Language index and first trace |
+| [How-to guides](docs/en/how-to/README.md) | Operations, setup and workflows |
+| [Reference](docs/en/reference/README.md) | Configuration, REST, OTLP and device communication |
+| [Explanation](docs/en/README.md) | Execution identity, data flow and development |
+| [Designs](design/README.md) | Module design and decisions |
 
 ## Project Lifecycle
 
@@ -192,15 +186,7 @@ Choose the CLA and contribution guide for the community receiving your PR: **sig
 
 1. Open an issue in the target community's repository with the version, reproduction steps, and sanitized logs. Discuss larger feature changes before implementing them.
 2. Before contributing code, sign that community's CLA and read its contribution guide and this repository's [AGENTS.md](AGENTS.md).
-3. Fork the target community's repository, create a working branch, make the change, update the relevant documentation, and run `npm run test`. Submit a PR to the same community's repository describing the purpose and validation results.
-
-For focused checks, use `node scripts/test-suites.mjs --module evaluation --concurrency 2` in the same isolated environment required by the full suite. Modules are `observability`, `evaluation`, `skills` (including diagnosis and optimization), `reliability`, and `platform`. Repeat `--module` to combine modules, or add `--list` to print files. Run `--check` and update `test/suites.json` when adding, renaming, or removing tests; the full suite rejects missing, duplicate, or stale entries. Module checks include unit, contract, integration, and performance coverage and do not replace `npm run test` or the full PR gate. Real Benchmark E2E remains opt-in with `RUN_BENCHMARK_REAL_E2E=true`; disabled runs perform no Docker/OpenCode probes, and enabled probes have a 10-second limit. See the [Chinese development guide](docs/zh/how-to/platform/conventions-and-extension.md) for prerequisites.
-
-Actions UT reports include the 20 slowest files, per-process CPU/RSS, visible cgroup CPU and memory limits, sampled memory peak, lifetime kernel peak and OOM deltas. Full sanitized file metrics are in the `e2e-result-ut` artifact as `ut-metrics.json`; unavailable values are not treated as zero. The Actions PR gate schedules eight test files at a time on the verified eight-core Runner through the phase `--ut-concurrency` option (`1..8`), while retaining the complete `npm test` entrypoint. Local and webhook execution keep their existing defaults. See the [Chinese E2E guide](test/e2e/README.md) for measurement scope.
-
-After compilation, the UT job and all five E2E jobs become ready together with independent source and database state. Aggregation waits for every phase; Runner capacity may queue jobs. The workflow keeps a concurrency limit of one for separate PR or manual runs.
-
-The eight-job PR gate includes five named E2E cases: account/model/client setup; OpenCode execution and Trace collection; Skill generation, dataset evaluation and optimized release; existing-Trace evaluation, diagnosis and Skill optimization; and fault injection, interception and recovery. After the trusted `PR Result Comment` workflow is merged into `master`, it scans PR gate runs from the last 24 hours every five minutes, includes open and merged PRs, skips closed unmerged PRs, and updates one bot comment with the tested commit, stage results, UT counts, case modes, failures and run links. Queueing may delay publication. The writer runs only trusted `master` code; fork tests keep read-only permissions. Run it manually on `master` with optional `pr_number` / `run_id`, or `dry_run=true` to preview without posting; manual recovery also supports merged PRs. Reports must match the execution start, artifact and phase timestamps as well as the platform run attempt; legacy reports without an attempt are accepted only for the first attempt. The schedule keeps running until disabled. Global discovery is bounded to 2,000 records; it still processes collected candidates and reports SCAN_INCOMPLETE at the limit. Use pr_number for manual recovery beyond that boundary. Post-merge reporting requires the repository setting that permits comments after merging; disabled repositories are skipped with an explicit reason. See the [Chinese E2E guide](test/e2e/README.md#pr-结果自动评论) for details.
+3. Fork the target community's repository, create a working branch, make the change, update the relevant documentation, and run `npm test`. Submit a PR to the same community's repository describing the purpose and validation results.
 
 ## Open-source License
 

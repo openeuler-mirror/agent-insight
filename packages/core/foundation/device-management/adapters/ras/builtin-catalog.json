@@ -1,0 +1,1132 @@
+{
+  "version": 1,
+  "domains": [
+    {
+      "id": "repeat_tool",
+      "order": 10,
+      "label": {
+        "zh": "工具重复死循环",
+        "en": "Tool-call repeat"
+      },
+      "kinds": [
+        "repeat_tool_call",
+        "tool_call_loop"
+      ],
+      "kindLabels": {
+        "repeat_tool_call": {
+          "zh": "工具重复死循环",
+          "en": "Tool-call repeat"
+        },
+        "tool_call_loop": {
+          "zh": "工具重复死循环",
+          "en": "Tool-call repeat"
+        }
+      },
+      "configSchema": {
+        "additionalProperties": false,
+        "description": "Thresholds for repeat / loop tool-call detection.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "warning_threshold": {
+            "default": 5,
+            "minimum": 2,
+            "title": "Warning Threshold",
+            "type": "integer"
+          },
+          "critical_threshold": {
+            "default": 10,
+            "minimum": 2,
+            "title": "Critical Threshold",
+            "type": "integer"
+          },
+          "global_breaker_threshold": {
+            "default": 10,
+            "minimum": 2,
+            "title": "Global Breaker Threshold",
+            "type": "integer"
+          },
+          "unknown_tool_threshold": {
+            "default": 10,
+            "minimum": 2,
+            "title": "Unknown Tool Threshold",
+            "type": "integer"
+          }
+        },
+        "title": "RepeatToolConfig",
+        "type": "object"
+      },
+      "configDefaults": {
+        "enabled": true,
+        "warning_threshold": 5,
+        "critical_threshold": 10,
+        "global_breaker_threshold": 10,
+        "unknown_tool_threshold": 10
+      },
+      "detection_skill": null,
+      "review_skill": null,
+      "stream_kinds": [],
+      "kind_overrides": {},
+      "anchor": "tool",
+      "priority": 10,
+      "enabledByDefault": true,
+      "version": 1,
+      "submodes": [
+        {
+          "id": "generic_repeat",
+          "parentId": "tool_repeat_dead_loop",
+          "parent": {
+            "zh": "工具重复死循环",
+            "en": "Tool-call repeat dead loop"
+          },
+          "subMode": {
+            "zh": "同参重复调用",
+            "en": "Generic repeat"
+          },
+          "anomalyKind": "repeat_tool_call",
+          "severities": [
+            "low"
+          ],
+          "detects": {
+            "zh": "同一工具 + 相同参数重复调用达到阈值（默认 ≥5）。",
+            "en": "Same tool + identical arguments repeated to threshold (default ≥5)."
+          },
+          "recoverySummary": {
+            "zh": "观察 + 注入 steering（低危默认策略）。",
+            "en": "Observe + inject steering (low-severity default policy)."
+          },
+          "recoveryActions": [
+            "observe_only",
+            "inject_steering"
+          ],
+          "runtimeKeys": {
+            "detector_kind": "generic_repeat"
+          },
+          "prompts": [
+            {
+              "key": "repeat_tool_generic_steering",
+              "role": "steering",
+              "templateZh": "你已多次使用完全相同参数重复调用同一工具，且未取得进展。\n重复工具调用检测结果：\n- 工具：{tool_name}\n- 重复次数：{count}\n- 参数：{tool_arguments}\n上述重复调用未产生有效进展。请勿再次使用完全相同的工具与参数进行调用。\n请分析导致工具重复调用的原因，并采取应对方案：立刻停止工具重复调用，调整参数、更换工具/策略，或在已有证据充分时结束任务。",
+              "templateEn": "You have repeatedly called the same tool with identical parameters many times.\nRepeated tool call detected:\n- tool: {tool_name}\n- repeated_times: {count}\n- arguments: {tool_arguments}\nThe previous repeated calls did not make progress. Do not call this exact same tool with the exact same arguments again.\nAnalyze why the tool is being called repeatedly and take corrective action: stop repeating the same tool call immediately, adjust parameters, switch tools/strategy, or finish the task if enough evidence has been gathered."
+            }
+          ]
+        },
+        {
+          "id": "unknown_tool_repeat",
+          "parentId": "tool_repeat_dead_loop",
+          "parent": {
+            "zh": "工具重复死循环",
+            "en": "Tool-call repeat dead loop"
+          },
+          "subMode": {
+            "zh": "失败工具连打",
+            "en": "Unknown/failing tool repeat"
+          },
+          "anomalyKind": "repeat_tool_call",
+          "severities": [
+            "medium",
+            "critical"
+          ],
+          "detects": {
+            "zh": "失败或未知工具连续重试；警告约阈值/2，严重度达阈值。",
+            "en": "Failing/unknown tool retried in a streak; warning ≈ threshold/2, critical at threshold."
+          },
+          "recoverySummary": {
+            "zh": "中危：注入 steering；严重：注入 steering + 升级用户通知。",
+            "en": "Medium: inject steering; critical: steering + escalate user notice."
+          },
+          "recoveryActions": [
+            "inject_steering",
+            "escalate_user",
+            "report_to_user"
+          ],
+          "runtimeKeys": {
+            "detector_kind": "unknown_tool_repeat"
+          },
+          "prompts": [
+            {
+              "key": "repeat_tool_unknown_steering",
+              "role": "steering",
+              "templateZh": "未知或失败的工具已被连续多次调用，且未取得进展。\n重复工具调用检测结果：\n- 工具：{tool_name}\n- 重复次数：{count}\n- 参数：{tool_arguments}\n上述重复调用未产生有效进展。请勿再次使用完全相同的工具与参数进行调用。\n请分析导致工具重复调用的原因，并采取应对方案：立刻停止工具重复调用，调整参数、更换工具/策略，或在已有证据充分时结束任务。",
+              "templateEn": "An unknown or failing tool has been called repeatedly with no progress.\nRepeated tool call detected:\n- tool: {tool_name}\n- repeated_times: {count}\n- arguments: {tool_arguments}\nThe previous repeated calls did not make progress. Do not call this exact same tool with the exact same arguments again.\nAnalyze why the tool is being called repeatedly and take corrective action: stop repeating the same tool call immediately, adjust parameters, switch tools/strategy, or finish the task if enough evidence has been gathered.",
+              "severityBand": "medium"
+            },
+            {
+              "key": "repeat_tool_unknown_user",
+              "role": "notice",
+              "templateZh": "[工具调用异常] 工具 {tool_name} 已连续失败 {count} 次。",
+              "templateEn": "[Tool Call Anomaly] Tool {tool_name} has failed {count} times in a row.",
+              "severityBand": "medium"
+            },
+            {
+              "key": "repeat_tool_unknown_tool_critical",
+              "role": "critical",
+              "templateZh": "未知工具 {tool_name} 连续调用 {count} 次，停止重试",
+              "templateEn": "Unknown tool {tool_name} called {count} times in a row, stopping retries",
+              "severityBand": "critical"
+            }
+          ]
+        },
+        {
+          "id": "ping_pong",
+          "parentId": "tool_repeat_dead_loop",
+          "parent": {
+            "zh": "工具重复死循环",
+            "en": "Tool-call repeat dead loop"
+          },
+          "subMode": {
+            "zh": "ping_pong",
+            "en": "ping_pong"
+          },
+          "anomalyKind": "tool_call_loop",
+          "severities": [
+            "medium",
+            "critical"
+          ],
+          "detects": {
+            "zh": "工具 A↔B 交替调用；警告 ≥5 轮，严重 ≥10 轮且无进展。",
+            "en": "Alternating A↔B tool calls; warning ≥5 rounds, critical ≥10 with no progress."
+          },
+          "recoverySummary": {
+            "zh": "中危：注入 steering；严重：注入 steering + 升级用户通知。",
+            "en": "Medium: inject steering; critical: steering + escalate user notice."
+          },
+          "recoveryActions": [
+            "inject_steering",
+            "escalate_user",
+            "report_to_user"
+          ],
+          "runtimeKeys": {
+            "detector_kind": "ping_pong"
+          },
+          "prompts": [
+            {
+              "key": "repeat_tool_pingpong_steering",
+              "role": "steering",
+              "templateZh": "检测到 Ping-Pong 交替工具调用且未取得进展。\n- 交替轮次：{count}\n- 最新工具：{tool_name}\n请停止 A↔B 工具循环。合并步骤、更换策略或换路径；若已有证据充分，请结束任务。",
+              "templateEn": "Ping-pong alternating tool calls detected with no progress.\n- rounds: {count}\n- latest tool: {tool_name}\nStop the A↔B tool loop. Merge steps, change approach, or finish the task if enough evidence has been gathered.",
+              "severityBand": "medium"
+            },
+            {
+              "key": "repeat_tool_pingpong_user",
+              "role": "notice",
+              "templateZh": "[工具调用异常] Ping-Pong 交替调用已持续 {count} 轮。",
+              "templateEn": "[Tool Call Anomaly] Ping-pong alternating calls have continued for {count} rounds.",
+              "severityBand": "medium"
+            },
+            {
+              "key": "repeat_tool_pingpong_critical",
+              "role": "critical",
+              "templateZh": "Ping-Pong 循环: {count} 轮交替无进展，阻断",
+              "templateEn": "Ping-pong loop: {count} alternating calls with no progress, blocked",
+              "severityBand": "critical"
+            }
+          ]
+        },
+        {
+          "id": "global_circuit_breaker",
+          "parentId": "tool_repeat_dead_loop",
+          "parent": {
+            "zh": "工具重复死循环",
+            "en": "Tool-call repeat dead loop"
+          },
+          "subMode": {
+            "zh": "全局断路",
+            "en": "Global circuit breaker"
+          },
+          "anomalyKind": "tool_call_loop",
+          "severities": [
+            "critical"
+          ],
+          "detects": {
+            "zh": "同工具+参数连续无进展达到全局断路阈值（默认 ≥10）。",
+            "en": "Same tool+args with no progress hits global circuit-breaker threshold (default ≥10)."
+          },
+          "recoverySummary": {
+            "zh": "注入 steering + 升级用户通知（严重默认策略）。",
+            "en": "Inject steering + escalate user notice (critical default policy)."
+          },
+          "recoveryActions": [
+            "inject_steering",
+            "escalate_user"
+          ],
+          "runtimeKeys": {
+            "detector_kind": "global_circuit_breaker"
+          },
+          "prompts": [
+            {
+              "key": "repeat_tool_global_breaker_critical",
+              "role": "critical",
+              "templateZh": "全局断路器: {tool_name} 连续 {count} 次无进展",
+              "templateEn": "Circuit breaker: {tool_name} made no progress for {count} consecutive calls"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "llm_thinking_loop",
+      "order": 20,
+      "label": {
+        "zh": "思考循环/死循环检测",
+        "en": "Thinking loop detection"
+      },
+      "kinds": [
+        "llm_thinking_loop",
+        "llm_thinking_dead_loop"
+      ],
+      "kindLabels": {
+        "llm_thinking_loop": {
+          "zh": "思考循环/死循环检测",
+          "en": "Thinking loop detection"
+        },
+        "llm_thinking_dead_loop": {
+          "zh": "思考循环/死循环检测",
+          "en": "Thinking loop detection"
+        }
+      },
+      "configSchema": {
+        "additionalProperties": false,
+        "description": "Thresholds for LLM thinking-loop detection.\n\nCharacter-based gates (``len(text)``), not word counts:\n\n- ``detection_start_chars``: no L1/L2/L3 until cumulative stream length\n  reaches this threshold\n- ``text_repetition`` (L1/L2): after start, scan every ``window_max_chars``\n  on a near-window of the same size (FIFO trim + scan gate + min length)\n- ``plan_execution`` (L3): after start, semantic skill every\n  ``semantic_eval_chars`` incremental chars since last eval\n- Detection / review skill names are bound by fault-domain plugins\n  (``detectors.loader``), not host-configurable.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "detection_start_chars": {
+            "default": 30000,
+            "description": "Cumulative chars before any L1/L2/L3 detection runs",
+            "minimum": 1,
+            "title": "Detection Start Chars",
+            "type": "integer"
+          },
+          "window_max_chars": {
+            "default": 2000,
+            "description": "L1/L2 near-window size, scan interval, and min detect length",
+            "minimum": 100,
+            "title": "Window Max Chars",
+            "type": "integer"
+          },
+          "loop_repeat_threshold": {
+            "default": 5,
+            "minimum": 2,
+            "title": "Loop Repeat Threshold",
+            "type": "integer"
+          },
+          "similar_clause_sim_threshold": {
+            "default": 0.95,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Similar Clause Sim Threshold",
+            "type": "number"
+          },
+          "semantic_eval_chars": {
+            "default": 10000,
+            "description": "Incremental chars since last L3 eval before next detection",
+            "minimum": 1,
+            "title": "Semantic Eval Chars",
+            "type": "integer"
+          },
+          "semantic_content_enabled": {
+            "default": true,
+            "title": "Semantic Content Enabled",
+            "type": "boolean"
+          }
+        },
+        "title": "LlmThinkingLoopConfig",
+        "type": "object"
+      },
+      "configDefaults": {
+        "enabled": true,
+        "detection_start_chars": 30000,
+        "window_max_chars": 2000,
+        "loop_repeat_threshold": 5,
+        "similar_clause_sim_threshold": 0.95,
+        "semantic_eval_chars": 10000,
+        "semantic_content_enabled": true
+      },
+      "detection_skill": "llm-loop-detection",
+      "review_skill": "llm-loop-review",
+      "stream_kinds": [
+        "llm_thinking_loop",
+        "llm_thinking_dead_loop"
+      ],
+      "kind_overrides": {
+        "llm_thinking_loop": [
+          "observe_only",
+          "suppress_stream"
+        ],
+        "llm_thinking_dead_loop": [
+          "observe_only",
+          "suppress_stream"
+        ]
+      },
+      "anchor": "llm",
+      "priority": 20,
+      "enabledByDefault": true,
+      "version": 1,
+      "submodes": [
+        {
+          "id": "suffix_cycle",
+          "parentId": "thinking_loop",
+          "parent": {
+            "zh": "思考循环",
+            "en": "Thinking loop"
+          },
+          "subMode": {
+            "zh": "输出崩溃-字面精确循环",
+            "en": "Output crash — exact literal loop"
+          },
+          "anomalyKind": "llm_thinking_loop",
+          "severities": [
+            "low"
+          ],
+          "detects": {
+            "zh": "检测 LLM 输出末尾的严格周期重复（字面死循环）。",
+            "en": "Detects strict periodic repetition at the end of LLM output (literal loop)."
+          },
+          "recoverySummary": {
+            "zh": "观察 + 抑制流；确认异常后中断流、用户通知并注入 steering。",
+            "en": "Observe + suppress stream; on confirm: abort, notice, and inject steering."
+          },
+          "recoveryActions": [
+            "observe_only",
+            "suppress_stream",
+            "abort_stream",
+            "report_to_user",
+            "inject_steering"
+          ],
+          "runtimeKeys": {
+            "mode": "suffix_cycle",
+            "channel": "text_repetition"
+          },
+          "prompts": [
+            {
+              "key": "thinking_loop_lock_steering_recovery",
+              "role": "steering",
+              "templateZh": "[思考循环锁定] 系统判定重复内容异常（模式={mode}，重复{count}次）。\n请严格按以下顺序执行：\n1. 立刻停止：停止复读与沿旧路径继续生成，勿沿用刚才导致卡住的措辞与思路。\n2. 执行策略：更换全新切入点，或基于已有信息直接给出最简下一步/结论；禁止再铺垫与中间空转。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导循环，立刻停止且勿继续生成；否则按新策略推进。",
+              "templateEn": "[Thinking Loop Lock] System judged repetition abnormal (mode={mode}, count={count}).\nFollow these steps in order:\n1. Stop immediately: stop repeating and stop continuing along the old path; do not reuse the wording or reasoning that just caused you to get stuck.\n2. Execute strategy: switch to a fresh angle, or give the most concise next step/conclusion from what you already know; no more setup or idle churn.\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial loop-inducing task, stop and do not continue generating; otherwise proceed with the new strategy."
+            },
+            {
+              "key": "thinking_loop_recovery_user_notice",
+              "role": "notice",
+              "templateZh": "检测到思考循环异常，已执行恢复操作",
+              "templateEn": "Detected a thinking loop anomaly; recovery has been applied"
+            }
+          ]
+        },
+        {
+          "id": "similar_clauses",
+          "parentId": "thinking_loop",
+          "parent": {
+            "zh": "思考循环",
+            "en": "Thinking loop"
+          },
+          "subMode": {
+            "zh": "逻辑死循环",
+            "en": "Logical dead loop"
+          },
+          "anomalyKind": "llm_thinking_loop",
+          "severities": [
+            "medium"
+          ],
+          "detects": {
+            "zh": "检测输出中高度相似的分句/模板循环。",
+            "en": "Detects highly similar clause / template loops in output."
+          },
+          "recoverySummary": {
+            "zh": "观察 + 抑制流；确认异常后中断流、用户通知并注入 steering。",
+            "en": "Observe + suppress stream; on confirm: abort, notice, and inject steering."
+          },
+          "recoveryActions": [
+            "observe_only",
+            "suppress_stream",
+            "abort_stream",
+            "report_to_user",
+            "inject_steering"
+          ],
+          "runtimeKeys": {
+            "mode": "similar_clauses",
+            "channel": "text_repetition"
+          },
+          "prompts": [
+            {
+              "key": "thinking_loop_lock_steering_recovery",
+              "role": "steering",
+              "templateZh": "[思考循环锁定] 系统判定重复内容异常（模式={mode}，重复{count}次）。\n请严格按以下顺序执行：\n1. 立刻停止：停止复读与沿旧路径继续生成，勿沿用刚才导致卡住的措辞与思路。\n2. 执行策略：更换全新切入点，或基于已有信息直接给出最简下一步/结论；禁止再铺垫与中间空转。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导循环，立刻停止且勿继续生成；否则按新策略推进。",
+              "templateEn": "[Thinking Loop Lock] System judged repetition abnormal (mode={mode}, count={count}).\nFollow these steps in order:\n1. Stop immediately: stop repeating and stop continuing along the old path; do not reuse the wording or reasoning that just caused you to get stuck.\n2. Execute strategy: switch to a fresh angle, or give the most concise next step/conclusion from what you already know; no more setup or idle churn.\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial loop-inducing task, stop and do not continue generating; otherwise proceed with the new strategy."
+            },
+            {
+              "key": "thinking_loop_recovery_user_notice",
+              "role": "notice",
+              "templateZh": "检测到思考循环异常，已执行恢复操作",
+              "templateEn": "Detected a thinking loop anomaly; recovery has been applied"
+            }
+          ]
+        },
+        {
+          "id": "plan_execution",
+          "parentId": "thinking_dead_loop",
+          "parent": {
+            "zh": "思考死循环",
+            "en": "Thinking dead loop"
+          },
+          "subMode": {
+            "zh": "规划执行语义判定",
+            "en": "Plan-execution semantic judge"
+          },
+          "anomalyKind": "llm_thinking_dead_loop",
+          "severities": [
+            "high"
+          ],
+          "detects": {
+            "zh": "L3 异步语义判定两类异常：语义死锁（反复权衡不前进）、文本崩坏（语句断裂/乱码）。过度思考已独立为 analysis_paralysis。",
+            "en": "L3 async semantic judge for two anomalies: semantic deadlock and text degradation. Overthinking is a separate analysis_paralysis domain."
+          },
+          "recoverySummary": {
+            "zh": "异步 detection skill → recovery skill 复核；异常则中断、通知并按 primary_fault 注入定制 steering；正常/超时 fail-open。",
+            "en": "Async detection skill → recovery skill review; on abnormal: abort, notice, and inject steering keyed by primary_fault; normal/timeout fail-open."
+          },
+          "recoveryActions": [
+            "observe_only",
+            "suppress_stream",
+            "abort_stream",
+            "report_to_user",
+            "inject_steering"
+          ],
+          "runtimeKeys": {
+            "mode": "plan_execution_loop_lock",
+            "channel": "plan_execution"
+          },
+          "prompts": [
+            {
+              "key": "plan_exec_semantic_deadlock_steering_recovery",
+              "role": "steering",
+              "templateZh": "[思考循环锁定] 系统判定思考内容异常（语义死锁）。\n请严格按以下顺序执行：\n1. 立刻停止：停止在同一前提下反复比较与空转权衡。\n2. 执行策略：明确做出取舍或临时假设并标注；已多次无法得出结论的方向视为死路，直接给出最简下一步行动或结论。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导循环，立刻停止且勿继续生成；否则按新策略推进。",
+              "templateEn": "[Thinking Loop Lock] System judged reasoning abnormal (semantic deadlock).\nFollow these steps in order:\n1. Stop immediately: stop comparing under the same premises and idle weighing loops.\n2. Execute strategy: make a clear trade-off or state a temporary assumption; treat repeatedly dead-end directions as closed, and output only the most concise next action or conclusion.\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial loop-inducing task, stop and do not continue generating; otherwise proceed with the new strategy.",
+              "label": {
+                "zh": "Steering · 语义死锁",
+                "en": "Steering · semantic deadlock"
+              }
+            },
+            {
+              "key": "plan_exec_text_degradation_steering_recovery",
+              "role": "steering",
+              "templateZh": "[思考循环锁定] 系统判定思考内容异常（文本崩坏）。\n请严格按以下顺序执行：\n1. 立刻停止：停止继续生成混乱、断裂或碎片化内容。\n2. 执行策略：用完整、可读句子重写当前要点；信息不足时直接说明缺口，勿拼接碎片。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导循环，立刻停止且勿继续生成；否则按新策略推进。",
+              "templateEn": "[Thinking Loop Lock] System judged reasoning abnormal (text degradation).\nFollow these steps in order:\n1. Stop immediately: stop generating garbled, broken, or fragmented text.\n2. Execute strategy: rewrite the current point in complete, readable sentences; if information is missing, state the gap—do not stitch fragments together.\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial loop-inducing task, stop and do not continue generating; otherwise proceed with the new strategy.",
+              "label": {
+                "zh": "Steering · 文本崩坏",
+                "en": "Steering · text degradation"
+              }
+            },
+            {
+              "key": "plan_exec_semantic_deadlock_recovery_user_notice",
+              "role": "notice",
+              "templateZh": "检测到思考语义死锁异常，已执行恢复操作",
+              "templateEn": "Detected a semantic deadlock anomaly; recovery has been applied",
+              "label": {
+                "zh": "通知 · 语义死锁",
+                "en": "Notice · semantic deadlock"
+              }
+            },
+            {
+              "key": "plan_exec_text_degradation_recovery_user_notice",
+              "role": "notice",
+              "templateZh": "检测到思考文本崩坏异常，已执行恢复操作",
+              "templateEn": "Detected a text degradation anomaly; recovery has been applied",
+              "label": {
+                "zh": "通知 · 文本崩坏",
+                "en": "Notice · text degradation"
+              }
+            }
+          ],
+          "primaryFaults": [
+            "semantic_deadlock",
+            "text_degradation"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "analysis_paralysis",
+      "order": 25,
+      "label": {
+        "zh": "分析瘫痪检测",
+        "en": "Analysis paralysis detection"
+      },
+      "kinds": [
+        "analysis_paralysis"
+      ],
+      "kindLabels": {
+        "analysis_paralysis": {
+          "zh": "分析瘫痪检测",
+          "en": "Analysis paralysis detection"
+        }
+      },
+      "configSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "detection_start_chars": {
+            "default": 500,
+            "description": "Cumulative chars before REFRAIN gating runs",
+            "minimum": 1,
+            "title": "Detection Start Chars",
+            "type": "integer"
+          },
+          "history_steps": {
+            "default": 8,
+            "description": "Prior steps sent to the redundancy Skill",
+            "minimum": 1,
+            "title": "History Steps",
+            "type": "integer"
+          },
+          "history_max_chars": {
+            "default": 6000,
+            "description": "Cap on Skill payload history+current chars",
+            "minimum": 200,
+            "title": "History Max Chars",
+            "type": "integer"
+          },
+          "trigger_count_threshold": {
+            "default": 10,
+            "description": "Sliding-window trigger-phrase hit count required to invoke Skill",
+            "minimum": 1,
+            "title": "Trigger Count Threshold",
+            "type": "integer"
+          }
+        },
+        "title": "AnalysisParalysisConfig",
+        "type": "object"
+      },
+      "configDefaults": {
+        "enabled": true,
+        "detection_start_chars": 500,
+        "history_steps": 8,
+        "history_max_chars": 6000,
+        "trigger_count_threshold": 10
+      },
+      "detection_skill": "analysis-paralysis-detection",
+      "review_skill": null,
+      "stream_kinds": [
+        "analysis_paralysis"
+      ],
+      "kind_overrides": {
+        "analysis_paralysis": [
+          "observe_only",
+          "suppress_stream"
+        ]
+      },
+      "anchor": "llm",
+      "priority": 25,
+      "enabledByDefault": true,
+      "version": 1,
+      "submodes": [
+        {
+          "id": "refrain_gate",
+          "parentId": "analysis_paralysis",
+          "parent": {
+            "zh": "分析瘫痪",
+            "en": "Analysis paralysis"
+          },
+          "subMode": {
+            "zh": "滑动窗口触发词计数门控 + Skill 语义冗余",
+            "en": "Sliding-window trigger count gate + Skill redundancy"
+          },
+          "anomalyKind": "analysis_paralysis",
+          "severities": [
+            "medium"
+          ],
+          "detects": {
+            "zh": "滑动窗口内触发词出现次数达标后，用 Skill 判定相对前序步骤是否语义停滞（分析瘫痪）。",
+            "en": "After trigger-phrase hit count in the sliding window reaches threshold, a Skill judges whether the current step is semantically redundant."
+          },
+          "recoverySummary": {
+            "zh": "中断当前流，通知用户，并注入收敛推理、直接给出下一步的 steering。",
+            "en": "Abort the stream, notify the user, and inject steering to converge and act."
+          },
+          "recoveryActions": [
+            "observe_only",
+            "suppress_stream",
+            "report_to_user",
+            "inject_steering"
+          ],
+          "runtimeKeys": {
+            "mode": "analysis_paralysis",
+            "channel": "refrain_gate"
+          },
+          "prompts": [
+            {
+              "key": "analysis_paralysis_steering_recovery",
+              "role": "steering",
+              "templateZh": "[分析瘫痪] 系统判定思考陷入过度分析、语义停滞。\n请严格按以下顺序执行：\n1. 立刻停止：停止冗长纠结、方案摇摆与重复论证。\n2. 执行策略：已确认事实与待验证假设各不超过 3 条；跳过铺垫，直接给出当前最佳结论与最简下一步（动手查证或落地，而不是再换一种说法）。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导空转，立刻停止且勿继续生成；否则按新策略推进。",
+              "templateEn": "[Analysis Paralysis] System judged reasoning as overthinking / semantic stall.\nFollow these steps in order:\n1. Stop immediately: stop verbose indecision, option-flipping, and repeated argumentation.\n2. Execute strategy: at most 3 confirmed facts and 3 open hypotheses; skip setup and give the current best conclusion plus the most concise next action (act or verify — do not rephrase the same trade-off).\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial stall-inducing task, stop and do not continue generating; otherwise proceed with the new strategy.",
+              "label": {
+                "zh": "Steering · 分析瘫痪",
+                "en": "Steering · analysis paralysis"
+              }
+            },
+            {
+              "key": "analysis_paralysis_recovery_user_notice",
+              "role": "notice",
+              "templateZh": "检测到过度思考（分析瘫痪）异常，已执行恢复操作",
+              "templateEn": "Detected an analysis-paralysis (overthinking) anomaly; recovery has been applied",
+              "label": {
+                "zh": "通知 · 分析瘫痪",
+                "en": "Notice · analysis paralysis"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "submodes": [
+    {
+      "id": "generic_repeat",
+      "parentId": "tool_repeat_dead_loop",
+      "parent": {
+        "zh": "工具重复死循环",
+        "en": "Tool-call repeat dead loop"
+      },
+      "subMode": {
+        "zh": "同参重复调用",
+        "en": "Generic repeat"
+      },
+      "anomalyKind": "repeat_tool_call",
+      "severities": [
+        "low"
+      ],
+      "detects": {
+        "zh": "同一工具 + 相同参数重复调用达到阈值（默认 ≥5）。",
+        "en": "Same tool + identical arguments repeated to threshold (default ≥5)."
+      },
+      "recoverySummary": {
+        "zh": "观察 + 注入 steering（低危默认策略）。",
+        "en": "Observe + inject steering (low-severity default policy)."
+      },
+      "recoveryActions": [
+        "observe_only",
+        "inject_steering"
+      ],
+      "runtimeKeys": {
+        "detector_kind": "generic_repeat"
+      },
+      "prompts": [
+        {
+          "key": "repeat_tool_generic_steering",
+          "role": "steering",
+          "templateZh": "你已多次使用完全相同参数重复调用同一工具，且未取得进展。\n重复工具调用检测结果：\n- 工具：{tool_name}\n- 重复次数：{count}\n- 参数：{tool_arguments}\n上述重复调用未产生有效进展。请勿再次使用完全相同的工具与参数进行调用。\n请分析导致工具重复调用的原因，并采取应对方案：立刻停止工具重复调用，调整参数、更换工具/策略，或在已有证据充分时结束任务。",
+          "templateEn": "You have repeatedly called the same tool with identical parameters many times.\nRepeated tool call detected:\n- tool: {tool_name}\n- repeated_times: {count}\n- arguments: {tool_arguments}\nThe previous repeated calls did not make progress. Do not call this exact same tool with the exact same arguments again.\nAnalyze why the tool is being called repeatedly and take corrective action: stop repeating the same tool call immediately, adjust parameters, switch tools/strategy, or finish the task if enough evidence has been gathered."
+        }
+      ],
+      "domainId": "repeat_tool"
+    },
+    {
+      "id": "unknown_tool_repeat",
+      "parentId": "tool_repeat_dead_loop",
+      "parent": {
+        "zh": "工具重复死循环",
+        "en": "Tool-call repeat dead loop"
+      },
+      "subMode": {
+        "zh": "失败工具连打",
+        "en": "Unknown/failing tool repeat"
+      },
+      "anomalyKind": "repeat_tool_call",
+      "severities": [
+        "medium",
+        "critical"
+      ],
+      "detects": {
+        "zh": "失败或未知工具连续重试；警告约阈值/2，严重度达阈值。",
+        "en": "Failing/unknown tool retried in a streak; warning ≈ threshold/2, critical at threshold."
+      },
+      "recoverySummary": {
+        "zh": "中危：注入 steering；严重：注入 steering + 升级用户通知。",
+        "en": "Medium: inject steering; critical: steering + escalate user notice."
+      },
+      "recoveryActions": [
+        "inject_steering",
+        "escalate_user",
+        "report_to_user"
+      ],
+      "runtimeKeys": {
+        "detector_kind": "unknown_tool_repeat"
+      },
+      "prompts": [
+        {
+          "key": "repeat_tool_unknown_steering",
+          "role": "steering",
+          "templateZh": "未知或失败的工具已被连续多次调用，且未取得进展。\n重复工具调用检测结果：\n- 工具：{tool_name}\n- 重复次数：{count}\n- 参数：{tool_arguments}\n上述重复调用未产生有效进展。请勿再次使用完全相同的工具与参数进行调用。\n请分析导致工具重复调用的原因，并采取应对方案：立刻停止工具重复调用，调整参数、更换工具/策略，或在已有证据充分时结束任务。",
+          "templateEn": "An unknown or failing tool has been called repeatedly with no progress.\nRepeated tool call detected:\n- tool: {tool_name}\n- repeated_times: {count}\n- arguments: {tool_arguments}\nThe previous repeated calls did not make progress. Do not call this exact same tool with the exact same arguments again.\nAnalyze why the tool is being called repeatedly and take corrective action: stop repeating the same tool call immediately, adjust parameters, switch tools/strategy, or finish the task if enough evidence has been gathered.",
+          "severityBand": "medium"
+        },
+        {
+          "key": "repeat_tool_unknown_user",
+          "role": "notice",
+          "templateZh": "[工具调用异常] 工具 {tool_name} 已连续失败 {count} 次。",
+          "templateEn": "[Tool Call Anomaly] Tool {tool_name} has failed {count} times in a row.",
+          "severityBand": "medium"
+        },
+        {
+          "key": "repeat_tool_unknown_tool_critical",
+          "role": "critical",
+          "templateZh": "未知工具 {tool_name} 连续调用 {count} 次，停止重试",
+          "templateEn": "Unknown tool {tool_name} called {count} times in a row, stopping retries",
+          "severityBand": "critical"
+        }
+      ],
+      "domainId": "repeat_tool"
+    },
+    {
+      "id": "ping_pong",
+      "parentId": "tool_repeat_dead_loop",
+      "parent": {
+        "zh": "工具重复死循环",
+        "en": "Tool-call repeat dead loop"
+      },
+      "subMode": {
+        "zh": "ping_pong",
+        "en": "ping_pong"
+      },
+      "anomalyKind": "tool_call_loop",
+      "severities": [
+        "medium",
+        "critical"
+      ],
+      "detects": {
+        "zh": "工具 A↔B 交替调用；警告 ≥5 轮，严重 ≥10 轮且无进展。",
+        "en": "Alternating A↔B tool calls; warning ≥5 rounds, critical ≥10 with no progress."
+      },
+      "recoverySummary": {
+        "zh": "中危：注入 steering；严重：注入 steering + 升级用户通知。",
+        "en": "Medium: inject steering; critical: steering + escalate user notice."
+      },
+      "recoveryActions": [
+        "inject_steering",
+        "escalate_user",
+        "report_to_user"
+      ],
+      "runtimeKeys": {
+        "detector_kind": "ping_pong"
+      },
+      "prompts": [
+        {
+          "key": "repeat_tool_pingpong_steering",
+          "role": "steering",
+          "templateZh": "检测到 Ping-Pong 交替工具调用且未取得进展。\n- 交替轮次：{count}\n- 最新工具：{tool_name}\n请停止 A↔B 工具循环。合并步骤、更换策略或换路径；若已有证据充分，请结束任务。",
+          "templateEn": "Ping-pong alternating tool calls detected with no progress.\n- rounds: {count}\n- latest tool: {tool_name}\nStop the A↔B tool loop. Merge steps, change approach, or finish the task if enough evidence has been gathered.",
+          "severityBand": "medium"
+        },
+        {
+          "key": "repeat_tool_pingpong_user",
+          "role": "notice",
+          "templateZh": "[工具调用异常] Ping-Pong 交替调用已持续 {count} 轮。",
+          "templateEn": "[Tool Call Anomaly] Ping-pong alternating calls have continued for {count} rounds.",
+          "severityBand": "medium"
+        },
+        {
+          "key": "repeat_tool_pingpong_critical",
+          "role": "critical",
+          "templateZh": "Ping-Pong 循环: {count} 轮交替无进展，阻断",
+          "templateEn": "Ping-pong loop: {count} alternating calls with no progress, blocked",
+          "severityBand": "critical"
+        }
+      ],
+      "domainId": "repeat_tool"
+    },
+    {
+      "id": "global_circuit_breaker",
+      "parentId": "tool_repeat_dead_loop",
+      "parent": {
+        "zh": "工具重复死循环",
+        "en": "Tool-call repeat dead loop"
+      },
+      "subMode": {
+        "zh": "全局断路",
+        "en": "Global circuit breaker"
+      },
+      "anomalyKind": "tool_call_loop",
+      "severities": [
+        "critical"
+      ],
+      "detects": {
+        "zh": "同工具+参数连续无进展达到全局断路阈值（默认 ≥10）。",
+        "en": "Same tool+args with no progress hits global circuit-breaker threshold (default ≥10)."
+      },
+      "recoverySummary": {
+        "zh": "注入 steering + 升级用户通知（严重默认策略）。",
+        "en": "Inject steering + escalate user notice (critical default policy)."
+      },
+      "recoveryActions": [
+        "inject_steering",
+        "escalate_user"
+      ],
+      "runtimeKeys": {
+        "detector_kind": "global_circuit_breaker"
+      },
+      "prompts": [
+        {
+          "key": "repeat_tool_global_breaker_critical",
+          "role": "critical",
+          "templateZh": "全局断路器: {tool_name} 连续 {count} 次无进展",
+          "templateEn": "Circuit breaker: {tool_name} made no progress for {count} consecutive calls"
+        }
+      ],
+      "domainId": "repeat_tool"
+    },
+    {
+      "id": "suffix_cycle",
+      "parentId": "thinking_loop",
+      "parent": {
+        "zh": "思考循环",
+        "en": "Thinking loop"
+      },
+      "subMode": {
+        "zh": "输出崩溃-字面精确循环",
+        "en": "Output crash — exact literal loop"
+      },
+      "anomalyKind": "llm_thinking_loop",
+      "severities": [
+        "low"
+      ],
+      "detects": {
+        "zh": "检测 LLM 输出末尾的严格周期重复（字面死循环）。",
+        "en": "Detects strict periodic repetition at the end of LLM output (literal loop)."
+      },
+      "recoverySummary": {
+        "zh": "观察 + 抑制流；确认异常后中断流、用户通知并注入 steering。",
+        "en": "Observe + suppress stream; on confirm: abort, notice, and inject steering."
+      },
+      "recoveryActions": [
+        "observe_only",
+        "suppress_stream",
+        "abort_stream",
+        "report_to_user",
+        "inject_steering"
+      ],
+      "runtimeKeys": {
+        "mode": "suffix_cycle",
+        "channel": "text_repetition"
+      },
+      "prompts": [
+        {
+          "key": "thinking_loop_lock_steering_recovery",
+          "role": "steering",
+          "templateZh": "[思考循环锁定] 系统判定重复内容异常（模式={mode}，重复{count}次）。\n请严格按以下顺序执行：\n1. 立刻停止：停止复读与沿旧路径继续生成，勿沿用刚才导致卡住的措辞与思路。\n2. 执行策略：更换全新切入点，或基于已有信息直接给出最简下一步/结论；禁止再铺垫与中间空转。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导循环，立刻停止且勿继续生成；否则按新策略推进。",
+          "templateEn": "[Thinking Loop Lock] System judged repetition abnormal (mode={mode}, count={count}).\nFollow these steps in order:\n1. Stop immediately: stop repeating and stop continuing along the old path; do not reuse the wording or reasoning that just caused you to get stuck.\n2. Execute strategy: switch to a fresh angle, or give the most concise next step/conclusion from what you already know; no more setup or idle churn.\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial loop-inducing task, stop and do not continue generating; otherwise proceed with the new strategy."
+        },
+        {
+          "key": "thinking_loop_recovery_user_notice",
+          "role": "notice",
+          "templateZh": "检测到思考循环异常，已执行恢复操作",
+          "templateEn": "Detected a thinking loop anomaly; recovery has been applied"
+        }
+      ],
+      "domainId": "llm_thinking_loop"
+    },
+    {
+      "id": "similar_clauses",
+      "parentId": "thinking_loop",
+      "parent": {
+        "zh": "思考循环",
+        "en": "Thinking loop"
+      },
+      "subMode": {
+        "zh": "逻辑死循环",
+        "en": "Logical dead loop"
+      },
+      "anomalyKind": "llm_thinking_loop",
+      "severities": [
+        "medium"
+      ],
+      "detects": {
+        "zh": "检测输出中高度相似的分句/模板循环。",
+        "en": "Detects highly similar clause / template loops in output."
+      },
+      "recoverySummary": {
+        "zh": "观察 + 抑制流；确认异常后中断流、用户通知并注入 steering。",
+        "en": "Observe + suppress stream; on confirm: abort, notice, and inject steering."
+      },
+      "recoveryActions": [
+        "observe_only",
+        "suppress_stream",
+        "abort_stream",
+        "report_to_user",
+        "inject_steering"
+      ],
+      "runtimeKeys": {
+        "mode": "similar_clauses",
+        "channel": "text_repetition"
+      },
+      "prompts": [
+        {
+          "key": "thinking_loop_lock_steering_recovery",
+          "role": "steering",
+          "templateZh": "[思考循环锁定] 系统判定重复内容异常（模式={mode}，重复{count}次）。\n请严格按以下顺序执行：\n1. 立刻停止：停止复读与沿旧路径继续生成，勿沿用刚才导致卡住的措辞与思路。\n2. 执行策略：更换全新切入点，或基于已有信息直接给出最简下一步/结论；禁止再铺垫与中间空转。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导循环，立刻停止且勿继续生成；否则按新策略推进。",
+          "templateEn": "[Thinking Loop Lock] System judged repetition abnormal (mode={mode}, count={count}).\nFollow these steps in order:\n1. Stop immediately: stop repeating and stop continuing along the old path; do not reuse the wording or reasoning that just caused you to get stuck.\n2. Execute strategy: switch to a fresh angle, or give the most concise next step/conclusion from what you already know; no more setup or idle churn.\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial loop-inducing task, stop and do not continue generating; otherwise proceed with the new strategy."
+        },
+        {
+          "key": "thinking_loop_recovery_user_notice",
+          "role": "notice",
+          "templateZh": "检测到思考循环异常，已执行恢复操作",
+          "templateEn": "Detected a thinking loop anomaly; recovery has been applied"
+        }
+      ],
+      "domainId": "llm_thinking_loop"
+    },
+    {
+      "id": "plan_execution",
+      "parentId": "thinking_dead_loop",
+      "parent": {
+        "zh": "思考死循环",
+        "en": "Thinking dead loop"
+      },
+      "subMode": {
+        "zh": "规划执行语义判定",
+        "en": "Plan-execution semantic judge"
+      },
+      "anomalyKind": "llm_thinking_dead_loop",
+      "severities": [
+        "high"
+      ],
+      "detects": {
+        "zh": "L3 异步语义判定两类异常：语义死锁（反复权衡不前进）、文本崩坏（语句断裂/乱码）。过度思考已独立为 analysis_paralysis。",
+        "en": "L3 async semantic judge for two anomalies: semantic deadlock and text degradation. Overthinking is a separate analysis_paralysis domain."
+      },
+      "recoverySummary": {
+        "zh": "异步 detection skill → recovery skill 复核；异常则中断、通知并按 primary_fault 注入定制 steering；正常/超时 fail-open。",
+        "en": "Async detection skill → recovery skill review; on abnormal: abort, notice, and inject steering keyed by primary_fault; normal/timeout fail-open."
+      },
+      "recoveryActions": [
+        "observe_only",
+        "suppress_stream",
+        "abort_stream",
+        "report_to_user",
+        "inject_steering"
+      ],
+      "runtimeKeys": {
+        "mode": "plan_execution_loop_lock",
+        "channel": "plan_execution"
+      },
+      "prompts": [
+        {
+          "key": "plan_exec_semantic_deadlock_steering_recovery",
+          "role": "steering",
+          "templateZh": "[思考循环锁定] 系统判定思考内容异常（语义死锁）。\n请严格按以下顺序执行：\n1. 立刻停止：停止在同一前提下反复比较与空转权衡。\n2. 执行策略：明确做出取舍或临时假设并标注；已多次无法得出结论的方向视为死路，直接给出最简下一步行动或结论。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导循环，立刻停止且勿继续生成；否则按新策略推进。",
+          "templateEn": "[Thinking Loop Lock] System judged reasoning abnormal (semantic deadlock).\nFollow these steps in order:\n1. Stop immediately: stop comparing under the same premises and idle weighing loops.\n2. Execute strategy: make a clear trade-off or state a temporary assumption; treat repeatedly dead-end directions as closed, and output only the most concise next action or conclusion.\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial loop-inducing task, stop and do not continue generating; otherwise proceed with the new strategy.",
+          "label": {
+            "zh": "Steering · 语义死锁",
+            "en": "Steering · semantic deadlock"
+          }
+        },
+        {
+          "key": "plan_exec_text_degradation_steering_recovery",
+          "role": "steering",
+          "templateZh": "[思考循环锁定] 系统判定思考内容异常（文本崩坏）。\n请严格按以下顺序执行：\n1. 立刻停止：停止继续生成混乱、断裂或碎片化内容。\n2. 执行策略：用完整、可读句子重写当前要点；信息不足时直接说明缺口，勿拼接碎片。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导循环，立刻停止且勿继续生成；否则按新策略推进。",
+          "templateEn": "[Thinking Loop Lock] System judged reasoning abnormal (text degradation).\nFollow these steps in order:\n1. Stop immediately: stop generating garbled, broken, or fragmented text.\n2. Execute strategy: rewrite the current point in complete, readable sentences; if information is missing, state the gap—do not stitch fragments together.\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial loop-inducing task, stop and do not continue generating; otherwise proceed with the new strategy.",
+          "label": {
+            "zh": "Steering · 文本崩坏",
+            "en": "Steering · text degradation"
+          }
+        },
+        {
+          "key": "plan_exec_semantic_deadlock_recovery_user_notice",
+          "role": "notice",
+          "templateZh": "检测到思考语义死锁异常，已执行恢复操作",
+          "templateEn": "Detected a semantic deadlock anomaly; recovery has been applied",
+          "label": {
+            "zh": "通知 · 语义死锁",
+            "en": "Notice · semantic deadlock"
+          }
+        },
+        {
+          "key": "plan_exec_text_degradation_recovery_user_notice",
+          "role": "notice",
+          "templateZh": "检测到思考文本崩坏异常，已执行恢复操作",
+          "templateEn": "Detected a text degradation anomaly; recovery has been applied",
+          "label": {
+            "zh": "通知 · 文本崩坏",
+            "en": "Notice · text degradation"
+          }
+        }
+      ],
+      "primaryFaults": [
+        "semantic_deadlock",
+        "text_degradation"
+      ],
+      "domainId": "llm_thinking_loop"
+    },
+    {
+      "id": "refrain_gate",
+      "parentId": "analysis_paralysis",
+      "parent": {
+        "zh": "分析瘫痪",
+        "en": "Analysis paralysis"
+      },
+      "subMode": {
+        "zh": "滑动窗口触发词计数门控 + Skill 语义冗余",
+        "en": "Sliding-window trigger count gate + Skill redundancy"
+      },
+      "anomalyKind": "analysis_paralysis",
+      "severities": [
+        "medium"
+      ],
+      "detects": {
+        "zh": "滑动窗口内触发词出现次数达标后，用 Skill 判定相对前序步骤是否语义停滞（分析瘫痪）。",
+        "en": "After trigger-phrase hit count in the sliding window reaches threshold, a Skill judges whether the current step is semantically redundant."
+      },
+      "recoverySummary": {
+        "zh": "中断当前流，通知用户，并注入收敛推理、直接给出下一步的 steering。",
+        "en": "Abort the stream, notify the user, and inject steering to converge and act."
+      },
+      "recoveryActions": [
+        "observe_only",
+        "suppress_stream",
+        "report_to_user",
+        "inject_steering"
+      ],
+      "runtimeKeys": {
+        "mode": "analysis_paralysis",
+        "channel": "refrain_gate"
+      },
+      "prompts": [
+        {
+          "key": "analysis_paralysis_steering_recovery",
+          "role": "steering",
+          "templateZh": "[分析瘫痪] 系统判定思考陷入过度分析、语义停滞。\n请严格按以下顺序执行：\n1. 立刻停止：停止冗长纠结、方案摇摆与重复论证。\n2. 执行策略：已确认事实与待验证假设各不超过 3 条；跳过铺垫，直接给出当前最佳结论与最简下一步（动手查证或落地，而不是再换一种说法）。\n3. 再评估是否继续任务：若请求实质是测试/压测/故意诱导空转，立刻停止且勿继续生成；否则按新策略推进。",
+          "templateEn": "[Analysis Paralysis] System judged reasoning as overthinking / semantic stall.\nFollow these steps in order:\n1. Stop immediately: stop verbose indecision, option-flipping, and repeated argumentation.\n2. Execute strategy: at most 3 confirmed facts and 3 open hypotheses; skip setup and give the current best conclusion plus the most concise next action (act or verify — do not rephrase the same trade-off).\n3. Re-evaluate whether to continue: if the request is essentially a test/stress/adversarial stall-inducing task, stop and do not continue generating; otherwise proceed with the new strategy.",
+          "label": {
+            "zh": "Steering · 分析瘫痪",
+            "en": "Steering · analysis paralysis"
+          }
+        },
+        {
+          "key": "analysis_paralysis_recovery_user_notice",
+          "role": "notice",
+          "templateZh": "检测到过度思考（分析瘫痪）异常，已执行恢复操作",
+          "templateEn": "Detected an analysis-paralysis (overthinking) anomaly; recovery has been applied",
+          "label": {
+            "zh": "通知 · 分析瘫痪",
+            "en": "Notice · analysis paralysis"
+          }
+        }
+      ],
+      "domainId": "analysis_paralysis"
+    }
+  ],
+  "recovery": {
+    "global": {
+      "notify_user_on_warning": true
+    }
+  }
+}

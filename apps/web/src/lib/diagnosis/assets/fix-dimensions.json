@@ -1,0 +1,8 @@
+{
+  "skill": "Skill",
+  "harness": "Harness",
+  "tool": "工具",
+  "model": "模型与推理",
+  "input": "输入与任务",
+  "environment": "环境与依赖"
+}

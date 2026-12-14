@@ -1,12 +1,21 @@
 # AGENTS.md
 
-本文件是 **agent-insight** 仓库给 AI 编码助手（Claude Code / Codex / Cursor 等）的协作约束。所有 agent 在本仓库改动前都应先读这里。人类协作者也可参考。
+本分支按[前后端重构方案](design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md)搭建新平台。提交和评审必须遵守[模块接口与依赖规则](docs/zh/how-to/platform/refactor-module-boundaries.md)。
 
-> 项目简介：Agent Skill 评估与观测平台 —— 量化评估 Skills 在 Agent 上的实际运行效果。
-> 技术栈：Next.js (App Router) + Prisma + TypeScript + Tailwind。
-> 本地默认数据目录：`~/.agent-insight/data`；默认 SQLite 数据库：`~/.agent-insight/data/witty_insight.db`。WSL 场景下对应 `\\wsl.localhost\<发行版>\home\<user>\.agent-insight\data`。
+## 目录与迁移
 
-***
+- 新页面、REST 入口、设备客户端分别归入 `apps/web/`、`apps/server/` 和 `apps/client/`。业务接口和实现归入 `packages/core/`，可替换实现按类型登记在 `extensions/`。
+- Core 业务模块的公开服务和扩展契约放在 `interfaces/` 根层，内部存储和协作契约放在 `interfaces/internal/`，显式声明操作、输入和结果。`application/` 实现业务流程，`adapters/` 实现存储和外部接入。业务流程使用对应契约，适配器工厂的返回类型仅供实现内部推导。
+- 新增文件前核对所属模块、职责和现有目录，优先放入已定义的目录。代码评审核对每个新增文件的归属。
+- 需要在仓库结构中新增目录时（含子目录），在创建前说明拟用路径、职责以及现有目录为何不适用，经人工评审通过后再创建。目录方案可随需求设计一起评审。
+- 新增或调整部署配置时，独立的环境变量登记到根目录的 `.env.example`，结构化 YAML 示例按用途放到 `deploy/config-examples/`。开发和评审遵守[新增部署配置的归属](docs/zh/how-to/platform/refactor-module-boundaries.md#新增部署配置的归属)。
+- Agent 框架专用的采集与格式转换归 `extensions/observation/agent-runtimes/<框架>/`，本机导出命令归 `apps/client/cli/`。设备任务的执行编排归 `apps/client/src/capabilities/execution/`。
+- 历史实现通过 Git 历史查阅。功能的调用、实现和测试归入当前模块。运行与构建只使用当前目录结构。
+- 新 API 和数据模型的设计登记在 [design/](design/README.md)。开发或部署方式发生变化时同步更新 [docs/](docs/README.md)。有多种合理的跨模块方案时，先对齐职责边界。
+- 新增或调整页面、交互和用户可见文案时，同一改动必须同步更新 [中文词典](apps/web/src/i18n/zh.json) 与 [英文词典](apps/web/src/i18n/en.json)。界面通过文案键读取，保持两份词典的键和插值参数一致。代码评审核对中英文展示及布局。
+- 类型契约用 TypeScript 5.9.3 执行 `tsc -p tsconfig.contracts.json`。单元测试放 `test/UT/` 并按 Core、Server、Web 或设备的业务模块组织，使用 `npm test` 递归执行。系统测试按被测模块归入 `test/ST/<模块>/`，foundation 的系统测试归入 `test/ST/foundation/<子模块>/`。跨模块的核心 E2E 统一放 `test/ST/e2e/`。测试夹具、测试运行辅助代码及配套资源放 `test/support/`。功能迁入时增加对应验证，注明实际覆盖范围。
+- 已有功能变更直接扩展对应的现有 UT，优先更新已有用例的输入和断言。全新功能才按所属模块新增独立 UT。
+- 项目按需运行的开发、维护工具放 `tools/`，包括独立的数据库迁移、回填和校验工具。数据库版本迁移 SQL、维护接口及部署启动入口仍由对应的存储和部署模块负责。
 
 ## 1. 分支与 PR 流程
 
@@ -44,75 +53,6 @@ push 前先 `git remote -v` 确认 `origin` 仍指向 `gyctl/agent-insight`，�
 
 ⚠️ GitCode MR 页面默认 target 可能仍是源仓的 `master`，创建时必须确认 base repository 为 `openeuler/agent-insight`、base branch 为 `master`。
 
-## 4. 何时先聊一下再动手
-
-两个层级：
-
-- **必须写设计文档**：涉及数据模型变更（Prisma schema）或新增 API 路由。落到 [`design/<业务领域>/<topic>/`](design/)（按 `phase1 需求分析 / phase2 需求设计 / phase3 开发计划` 组织），并在 [需求清单](design/README.md) 追加一行，对齐后再动手。**Agent RAS 相关需求**写到 [`design/reliability/agent-ras/`](design/reliability/agent-ras/)，已有单篇保留单篇，新主题按需建目录；在 [RAS 导航](docs/zh/explanation/reliability/agent-ras/README.md) 与全仓 [需求清单](design/README.md) 同步登记。
-- **先讲思路对齐**（不一定写文档）：实现路径有多种合理选择、跨多个模块、需要引入新抽象、或自己感到"这事不止改几行"—— 先简述方案 + 列 trade-off，等用户确认再写代码。用户也会主动说"这是大需求"作为信号。
-
-小改动（bug fix、文案、单文件局部调整）直接动手，事后说明即可。
-
-**改完功能后，必须同步刷新对应指南。** 公开文档按 `docs/<语言>/<类别>/<业务领域>/` 组织：中文为权威源，英文跟随；类别为 tutorial、how-to、reference、explanation，业务领域为 observability、evaluation、diagnosis、optimization、reliability、platform。迁移遗留的翻译、拆分和内容问题见 [迁移审查清单](design/platform/docs-migration/migration-review.md)。
-
-- 改动影响**用户能感知的东西**（新功能 / 交互或流程变化 / 新增配置项 / 概念或术语调整）→ 更新 [教程](docs/zh/tutorial/README.md)、[操作指南](docs/zh/how-to/README.md)；参数与概念分别更新参考和解释。
-- 改动影响**架构 / 模块 / API 与契约 / 数据流 / 扩展方式** → 更新 [解释](docs/zh/explanation/README.md)、[参考](docs/zh/reference/README.md) 或开发操作指南（可先看 [开发者导航](docs/zh/explanation/platform/developer-index.md) 找页）。
-- 两边都影响就两边都改。判断口径很简单：**别人照旧文档去操作 / 理解会被带偏，就必须改。**
-
-**开发者指南索引保持稳定**：`docs/zh/explanation/platform/developer-index.md` 只维护目录导航和术语表。仅当指南页面增删、重命名、导航目标或术语本身变化时修改它；一般功能变更只更新对应指南页。不要在 INDEX 中记录 commit / 分支 / 日期、working-tree overlay 或逐次变更摘要。审查 MR 时按此规则检查 INDEX 的改动，不符合条件的改动请作者移回对应指南页。
-
-## 5. 改动验证
-
-完工前默认先跑测试：
-
-1. **跑测试**：`npm run test`（执行 `test/**/*.test.ts`）。
-2. **询问是否需要跑 dev 并验证 UI**：不要默认执行 `bash scripts/develop_start.sh`。先询问用户是否需要启动 dev server 并走一遍 golden path + 至少一个边界 case；仅在用户确认后执行。
-   - 如果 agent 自带浏览器自动化能力（Claude Code 的 `preview_*` MCP、Cursor browser MCP 等），用户确认后优先自己跑完，附截图/快照/console 错误给用户。
-   - 未执行浏览器验证时，明确告诉用户"未在浏览器中验证"，不要默认声称成功。
-
-类型检查 / lint 验证的是代码正确性，不是功能正确性。
-
-## 6. 项目内部约定
-
-### Storage Core 结构升级
-
-- **运行时只使用 Storage Core：事务库（SQLite / PostgreSQL / openGauss 三选一）＋ ClickHouse。** 兼容性的加表、加字段沿用 Core 的版本化迁移，字段允许为空或提供适用于旧记录的默认值。部署保留事务库、ClickHouse 和制品卷。Web 启动只做 Core 就绪检查，不得执行 `prisma db push` 或恢复旧单库模式；[`scripts/db_push.sh`](scripts/db_push.sh) 仅用于显式隔离的历史库准备。
-- **保留现有的数据丢失拦截。** 需要数据回填、转换或可能丢失数据的变更，先在设计中明确备份、迁移和回滚方案，按第 4 节对齐。不得通过默认开启 `--accept-data-loss` 或重置数据库来使升级通过。
-- **用旧库副本验证升级。** 修改 schema 或启动同步流程时，用含代表性历史记录的上一版本 SQLite 副本走实际部署入口，验证结构补齐、原有记录保留，以及再次启动可重复执行。涉及 Docker 时，用 Compose 验证。详见[升级与回滚指南](docs/zh/how-to/platform/upgrade-and-rollback.md)。
-
-### 设计系统：用共享令牌，别再造局部色板
-
-前端视觉规范见 [`docs/zh/reference/platform/design-system.md`](docs/zh/reference/platform/design-system.md)，机器可读令牌见 [`docs/zh/reference/platform/design-tokens.json`](docs/zh/reference/platform/design-tokens.json)。**唯一真源是** [`src/app/globals.css`](src/app/globals.css) 的 `:root` / `[data-theme='dark']`（中性灰阶 + 单一 indigo 主色 + 3 个语义状态色）。
-
-- 写新样式一律引用共享令牌（`var(--foreground*)` / `--color-*` / `--radius-*` / `--primary` …），优先复用 [`ui/*`](src/components/ui) 组件与 `globals.css` 里的 `.ai-*` 工具类。
-- **不要新建** `--<feature>-*` 局部色板（历史遗留的 `--sk-*` / `--ev-*` / `--sa-*` / `--gh-*` 是设计漂移，正在收敛，别再加）。主色只用于交互态，不要拿来做装饰。
-- 改了令牌或视觉规范 → 同步 `docs/zh/reference/platform/design-system.md` 与同目录 `design-tokens.json`。
-
-### Skill 用 `name` 而非 `id` 做对外 key
-
-- 前端路由：`/skill-opt/[name]/[version]` 走 name。
-- 新 API 路径用 `:name`（如 `/api/skills/:name/...`），不要用 `:id`。
-- DB 里仍有 `id` 字段，只在内部使用。
-- 代价：skill 重命名会断 URL —— 接受这个代价，rename 本来就该是大动作。
-
-## 7. 仓库的非标准目录
-
-标准 Next.js 结构（`src/app` / `src/components` / `src/lib` / `prisma/`）按常规理解即可。下列是项目特有的：
-
-- `skills/` —— 内置 Skill 定义，每个 skill 一个子目录，含 `SKILL.md`。
-- `examples/` —— 可运行的示例工程；当前 `coding-demo/` 是端到端 Coding 示例的工程、验收脚本与两版 patchCopilot Skill，随客户端发布包一起分发。
-- `docs/` —— 公开文档统一入口（[导航](docs/README.md)），按语言、四类用途和业务领域组织。只有 tutorial 正文用数字前缀，其余使用小写英文语义名；一个主题一份正文，跨分类通过链接关联。
-- `design/` —— 内部需求、设计、开发计划和历史资料（[需求清单](design/README.md)），按相同业务领域组织；实现完成后设计原地保留，当前行为同步到公开文档。
-- [Agent RAS 导航](docs/zh/explanation/reliability/agent-ras/README.md) 与 [故障注入导航](docs/zh/explanation/reliability/agent-fault-injection/README.md) —— 串联四类文档中 reliability 下的专题；内部设计在 `design/reliability/`，源码仍为仓根 `agent_ras/`、`agent_fault_injection/`。
-- `features/` —— 单 feature 的设计草稿（比 plan 更轻量）。
-- `scripts/develop_start.sh` —— 验证流程要用，不要换别的方式启 dev server。
-
-## 8. 代码风格（仅列反默认项）
-
-- **文件路径在沟通中** 用 markdown link 格式：`[name](relative/path:line)`，方便用户点击。
-- **注释默认不写**。只在 WHY 不明显时加一行（隐藏约束、反直觉的 workaround）。不要写"做了什么"或"给 X 调用方用"这种会过期的注释。
-- **不要主动创建文档文件**（`*.md` / README），除非用户明确要求。
-
 ## 9. 默认禁止 / 需要确认的操作
 
 未经用户授权不要：
@@ -122,19 +62,3 @@ push 前先 `git remote -v` 确认 `origin` 仍指向 `gyctl/agent-insight`，�
 - 升级/降级依赖、删除依赖。
 - 删除文件、目录、分支。
 - 改 git config。
-
-读取、跑测试、本地 dev、改 src 下的代码都可以自由进行。
-
-***
-
-如发现本文档与实际开发流程不一致，**改文档** 比"默默偏离"好。改完在 PR 描述里说明即可。
-
-<!-- BEGIN:nextjs-agent-rules -->
-
-## This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->

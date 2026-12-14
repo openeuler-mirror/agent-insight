@@ -1,0 +1,58 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight Artifact Upload REST",
+    "version": "1.0.0"
+  },
+  "x-implementation-status": "implemented",
+  "paths": {
+    "/v1/projects/{projectId}/artifacts": {
+      "post": {
+        "operationId": "uploadArtifact",
+        "summary": "上传已获授权的业务产物",
+        "description": "请求体为未压缩的文件字节，单次上传一个文件。通过同一资源凭据重试相同文件可取得原回执。回执中的 ID 由对应业务处理器分配。",
+        "security": [{ "ResourceBearer": [] }],
+        "parameters": [
+          { "name": "projectId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" } },
+          { "name": "X-Artifact-Purpose", "in": "header", "required": true, "schema": { "type": "string", "enum": ["benchmark.execution", "benchmark.evaluation"] } },
+          { "name": "X-Artifact-Resource", "in": "header", "required": true, "description": "执行运行或评分运行编号，须与凭据绑定的资源一致。", "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" } },
+          { "name": "X-Artifact-Name", "in": "header", "required": true, "schema": { "type": "string", "maxLength": 128 }, "example": "answer.txt" },
+          { "name": "X-Artifact-Sha256", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" } },
+          { "name": "X-Artifact-Kind", "in": "header", "description": "Benchmark 评分证据使用此字段，设备执行产物省略。", "schema": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$" } },
+          { "name": "Content-Length", "in": "header", "required": true, "description": "实际文件字节数。部署默认上限 4 MiB，由 EVALUATION_MAX_BODY_BYTES 配置，最高 16 MiB。", "schema": { "type": "integer", "minimum": 1, "maximum": 16777216 } }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Content-Type 使用文件的实际媒体类型，例如 text/plain 或 application/octet-stream。",
+          "content": { "*/*": { "schema": { "type": "string", "format": "binary" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "文件已保存并登记到指定业务资源。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["artifactId", "sha256", "size"],
+                  "properties": {
+                    "artifactId": { "type": "string" },
+                    "sha256": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+                    "size": { "type": "integer", "minimum": 1 }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "上传用途或文件元数据无效。" },
+          "401": { "description": "缺少有效的资源凭据。" },
+          "403": { "description": "凭据与请求中的项目或资源不匹配。" },
+          "404": { "description": "对应的业务资源不存在。" },
+          "409": { "description": "业务运行状态或该文件的已有记录与请求冲突。" },
+          "413": { "description": "文件超过单次大小上限或业务配额。" },
+          "422": { "description": "文件内容、摘要或声明大小不匹配。" }
+        }
+      }
+    }
+  },
+  "components": { "securitySchemes": { "ResourceBearer": { "type": "http", "scheme": "bearer" } } }
+}

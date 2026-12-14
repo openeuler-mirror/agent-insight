@@ -1,0 +1,242 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 个人快速开始引导 API",
+    "version": "0.1.0",
+    "description": "读取和更新当前会话用户的快速开始进度。"
+  },
+  "security": [
+    {
+      "accountSession": []
+    },
+    {
+      "projectSession": []
+    },
+    {
+      "projectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/platform/guide": {
+      "get": {
+        "operationId": "readQuickstartGuide",
+        "summary": "读取当前用户的引导进度",
+        "description": "按项目和认证主体保存进度，同一用户可从不同平台实例读回。",
+        "responses": {
+          "200": {
+            "description": "当前引导状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickstartGuideState"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "updateQuickstartGuide",
+        "summary": "更新个人引导的步骤、完成状态或显示偏好",
+        "description": "按项目和认证主体保存进度，同一用户可从不同平台实例读回。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickstartGuideUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的个人引导状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickstartGuideState"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "accountSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ai_account_session"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "QuickstartGuideState": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "guideDisabled": {
+            "type": "boolean"
+          },
+          "currentStep": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completedSteps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "skippedSteps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "lastShownAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "dismissedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "guideDisabled",
+          "currentStep",
+          "completedSteps",
+          "skippedSteps",
+          "lastShownAt",
+          "dismissedAt"
+        ]
+      },
+      "QuickstartGuideUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "guideDisabled": {
+            "type": "boolean"
+          },
+          "currentStep": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completedSteps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "skippedSteps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "lastShownAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "dismissedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "minProperties": 1
+      },
+      "ApiError": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ]
+      }
+    }
+  }
+}

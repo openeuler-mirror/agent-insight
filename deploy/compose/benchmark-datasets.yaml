@@ -1,0 +1,11 @@
+services:
+  api:
+    environment:
+      EVALUATION_HARBOR_IMPORTS: /config/benchmark-datasets.yaml
+    volumes:
+      - type: bind
+        source: ./config
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false

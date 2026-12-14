@@ -1,0 +1,33 @@
+services:
+  api:
+    environment:
+      EVALUATION_SKILL_RUNNER_URL: http://skill-runner:8095
+      EVALUATION_SKILL_RUNNER_TOKEN: ${EVALUATION_SKILL_RUNNER_TOKEN:?Set an evaluator Skill runner token}
+    networks: [default, skill-runner]
+    depends_on:
+      skill-runner:
+        condition: service_healthy
+
+  skill-runner:
+    image: ${EVALUATION_SKILL_RUNNER_IMAGE:-agent-insight-skill-runner:local}
+    environment:
+      DOCKER_HOST: unix:///run/insight-skill/docker.sock
+      EVALUATION_SKILL_RUNNER_TOKEN: ${EVALUATION_SKILL_RUNNER_TOKEN:?Set an evaluator Skill runner token}
+    networks: [skill-runner]
+    volumes:
+      - type: bind
+        source: ${EVALUATION_SKILL_RUNNER_DOCKER_SOCKET:?Set the dedicated rootless Docker socket path}
+        target: /run/insight-skill/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8095/health').then(r=>{if(!r.ok) process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+networks:
+  skill-runner:
+    internal: true
