@@ -21,7 +21,7 @@ const skillBody = markdown => markdown.replace(/^---\s*\n[\s\S]*?\n---/, '').tri
 async function verifyDraftDiff({ page, poll }) {
   await page.getByRole('button', { name: '优化记录', exact: true }).click();
   const diff = page.getByRole('region', { name: 'SKILL.md 的文件差异' });
-  for (const mode of ['inline', 'split']) {
+  for (const mode of ['inline', 'split', 'inline']) {
     await diff.locator(`[data-candidate-diff-mode="${mode}"]`).click();
     // A collapsed editor still has text in the DOM. Check the visible pane and its clipping bounds.
     const editor = diff.locator('.monaco-diff-editor');

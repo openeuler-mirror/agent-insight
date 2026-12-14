@@ -18,6 +18,7 @@
 
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { loader, type Monaco } from '@monaco-editor/react';
+import type { editor as MonacoEditor } from 'monaco-editor';
 import { useI18n } from '@/i18n/provider';
 
 function detectDiffLanguage(path: string): string {
@@ -46,7 +47,8 @@ export function MonacoDiffEditor({
 }) {
   const { t } = useI18n();
   const container = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<ReturnType<Monaco['editor']['createDiffEditor']> | null>(null);
+  const editorRef = useRef<MonacoEditor.IStandaloneDiffEditor | null>(null);
+  const previousMode = useRef(mode);
   const [monaco, setMonaco] = useState<Monaco>();
   const options = useMemo(() => ({
     fontSize: 12,
@@ -92,8 +94,25 @@ export function MonacoDiffEditor({
   }, [monaco, path, before, after]);
 
   useLayoutEffect(() => {
-    editorRef.current?.updateOptions(options);
-  }, [options]);
+    const editor = editorRef.current;
+    const switching = previousMode.current !== mode;
+    previousMode.current = mode;
+    if (!editor) return;
+
+    // Wrapping changes the scroll offset of a diff when the pane width changes.
+    const modified = editor.getModifiedEditor();
+    const visible = switching ? modified.getVisibleRanges() : [];
+    const anchor = switching && editor.getLineChanges()?.find(change =>
+      visible.some(range => range.startLineNumber <= change.modifiedStartLineNumber
+        && change.modifiedStartLineNumber <= range.endLineNumber));
+    editor.updateOptions(options);
+    if (!anchor) return;
+
+    const frame = requestAnimationFrame(() => {
+      if (editorRef.current === editor) modified.revealLineInCenter(anchor.modifiedStartLineNumber);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [mode, options]);
 
   return monaco ? <div ref={container} className="h-[324px] w-full" /> : fallback;
 }
