@@ -68,3 +68,19 @@ test('the execution readback keeps recorded anchors and links only results for t
     [undefined, [], []],
   ]);
 });
+
+import { executionReliabilityMarkers } from '../../../../packages/core/observation/application/execution-reliability-markers';
+
+test('terminal actions correlate by anomaly even when delivery is inverted on a reused part', () => {
+  const row = (id: string, type: string, ms: number, anomaly?: string) => ({
+    row: { id, type, taskId: 's', ts: new Date(ms).toISOString() } as any,
+    payload: { anomaly_id: anomaly, message: 'm', part: '0', channel: 'llm_output', level: 'L1',
+      phase: type === 'anomaly' ? 'anomaly' : 'notified', action: id, ok: true },
+  });
+  const markers = executionReliabilityMarkers([row('a','anomaly',100,'x'), row('b','anomaly',200,'y'),
+    row('late','action_result',300,'x'), row('early','action_result',10,'y')]);
+  assert.deepEqual(markers.map(m => m.results.map(r => r.action)), [['late'], ['early']]);
+  const [legacy] = executionReliabilityMarkers([row('a','anomaly',100), row('early','action_result',30)]);
+  assert.equal(legacy.anchor?.partId, 'm:text:0');
+  assert.equal(legacy.results.length, 1);
+});

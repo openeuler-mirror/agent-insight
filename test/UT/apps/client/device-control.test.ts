@@ -204,6 +204,7 @@ test('terminal bridge binds proofs and sanitized observations to the device', { 
     assert.equal(events[0].taskId, 'ses_1');
     assert.doesNotMatch(JSON.stringify(events), /private-thought/);
     assert.equal((events[0].payload as any).channel, 'llm_output');
+    assert.deepEqual((events[0].payload as any).trace_anchor, { message_id: 'm', part_id: 'p', channel: 'llm_output' });
     const payload = events[0].payload as any;
     if (payload.level === 'L1' || payload.level === 'L2') {
       assert.equal(events[0].severity, payload.level === 'L1' ? 'low' : 'medium');

@@ -90,7 +90,7 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
       if (d.assistantMessageID !== message || !Number.isInteger(d.ordinal) || typeof d.delta !== 'string') return;
       if (type !== 'session.reasoning.delta' && type !== 'session.text.delta') return;
       const channel = type === 'session.text.delta' ? 'llm_output' : 'llm_reasoning';
-      sink.push({ channel, session: id, message, part: String(d.ordinal), text: d.delta });
+      sink.push({ channel, session: id, message, part: [message, type.split('.')[1], d.ordinal].join(':'), text: d.delta });
     } else if (type === 'message.part.updated' && p?.messageID === message && p.id &&
         (p.type === 'reasoning' || p.type === 'text') && !p.synthetic && !p.ignored) {
       if (p.time?.end) { step.parts.delete(p.id); return; }

@@ -8,7 +8,7 @@ import type { Finding, TerminalPhase } from '../capabilities/ras/terminal-thinki
 export type TerminalSnapshot = { receipt: LocalRasReceipt; config: unknown };
 export type TerminalConfig = TerminalSnapshot | { pending: true };
 export type TerminalRequest = { op: 'config' } | { op: 'loaded'; receipt: LocalRasReceipt }
-  | { op: 'event'; receipt: LocalRasReceipt; finding: Finding; phase: TerminalPhase };
+  | { op: 'event'; receipt: LocalRasReceipt; finding: Finding; phase: TerminalPhase; occurredAt?: string };
 type Result = TerminalConfig | void | string;
 type Frame = { ok: true; result?: Result } | { ok: false; error: 'TERMINAL_RAS_UNAVAILABLE' };
 

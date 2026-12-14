@@ -156,7 +156,7 @@ test('one attempt keeps independent semantic counters and judge inputs even with
 
 test('v1 and v2 only accept actual assistant output for the active step', () => {
   const chunks: string[] = [];
-  const sink = { reset() {}, push(c: { channel: string; text: string }) { chunks.push(c.channel + ':' + c.text); } };
+  const sink = { reset() {}, push(c: { channel: string; text: string; part: string }) { chunks.push(c.channel + ':' + c.text + ':' + c.part); } };
   const v1 = openCodeTerminal({ client: { session: {} } }, false, sink);
   const part = (type: string, messageID: string, extra = {}) => v1.event({ type: 'message.part.updated',
     properties: { part: { sessionID: 's', messageID, id: 'p', type, ...extra } } });
@@ -171,7 +171,7 @@ test('v1 and v2 only accept actual assistant output for the active step', () => 
   const data = { sessionID: 's', assistantMessageID: 'm', ordinal: 0, delta: 'delta' };
   for (const type of ['session.step.started', 'session.reasoning.delta', 'session.text.delta',
     'session.tool.called', 'session.text.delta']) v2.event({ type, data });
-  assert.deepEqual(chunks, ['llm_output:answer', 'llm_reasoning:delta', 'llm_output:delta']);
+  assert.deepEqual(chunks, ['llm_output:answer:p', 'llm_reasoning:delta:m:reasoning:0', 'llm_output:delta:m:text:0']);
 });
 
 const localConfig = { enabled: true, detectors: { llm_thinking_loop: {

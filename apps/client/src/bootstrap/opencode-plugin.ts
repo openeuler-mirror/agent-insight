@@ -89,7 +89,7 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
       const actions: TerminalActions = {
         judge: adapter.judge,
         record(finding, phase) {
-          const saved = terminalRequest(path, { op: 'event', receipt, finding, phase })
+          const saved = terminalRequest(path, { op: 'event', receipt, finding, phase, occurredAt: new Date().toISOString() })
             .then(() => true, () => { if (observer === next) suspend(); warn(); return false; });
           if (phase === 'anomaly') accepted.set(finding, saved);
         },

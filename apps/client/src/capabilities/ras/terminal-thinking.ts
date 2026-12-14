@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { createThinkingLoopDetector } from './opencode-thinking-loop.mjs';
 
 type Channel = 'llm_reasoning' | 'llm_output';
 export type ReasoningChunk = { channel: Channel; session: string; message: string; part: string; text: string; snapshot?: boolean };
-export type Finding = { channel: Channel; session: string; message: string; part: string; start: number; end: number;
+export type Finding = { anomalyId?: string; channel: Channel; session: string; message: string; part: string; start: number; end: number;
   level: 'L1' | 'L2' | 'L3'; fault: string;
   mode?: 'suffix_cycle' | 'similar_clauses'; count?: number; threshold?: number; period?: number };
 export const terminalPhases = ['judge_started', 'judge_normal', 'judge_timeout', 'judge_failed', 'judge_expired',
@@ -83,6 +84,7 @@ export function createTerminalThinking(config: any, actions: TerminalActions) {
       if (!current() || attempt.hit) return;
       attempt.hit = true;
       attempt.streams.forEach(discard);
+      finding.anomalyId = randomUUID();
       actions.record(finding, 'anomaly');
       void actions.recover(finding, current).catch(() => actions.record(finding, 'action_failed'));
     }
