@@ -70,7 +70,7 @@ export async function serveTerminalRas(directory: string, signal: AbortSignal, h
     };
     void receive(socket).then(raw => {
       if (!raw || typeof raw !== 'object' || !('op' in raw) ||
-          !['config', 'loaded', 'event'].includes(String(raw.op)) ||
+          typeof raw.op !== 'string' || !['config', 'loaded', 'event'].includes(raw.op) ||
           (raw.op !== 'config' && !('receipt' in raw)) ||
           (raw.op === 'event' && (!('finding' in raw) || !('phase' in raw)))) throw invalid();
       return handle(raw as TerminalRequest);

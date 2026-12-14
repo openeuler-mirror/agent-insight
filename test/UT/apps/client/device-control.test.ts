@@ -218,6 +218,7 @@ test('terminal bridge binds proofs and sanitized observations to the device', { 
   ready = true;
   assert.deepEqual((await terminalRequest(socket, { op: 'config' })).receipt, receipt);
   await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt: { ...receipt, clientId: 'foreign' } }));
+  await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt: { ...receipt, checksum: 'changed' } }));
   await terminalRequest(socket, { op: 'loaded', receipt });
   assert.equal(loaded, 1);
   const { createConnection } = await import('node:net');

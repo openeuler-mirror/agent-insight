@@ -14,7 +14,7 @@ export function attachTerminal(directory: string, signal: AbortSignal, load: () 
     if (!snapshot) throw Error('MISSING_CONFIGURATION');
     const { receipt, config } = snapshot;
     if (value.op === 'config') return { receipt, config };
-    if (!Object.entries(receipt).every(([key, expected]) => value.receipt?.[key] === expected)) throw Error('INVALID_RECEIPT');
+    if (!(Object.keys(receipt) as (keyof LocalRasReceipt)[]).every(key => value.receipt?.[key] === receipt[key])) throw Error('INVALID_RECEIPT');
     if (value.op === 'loaded') return loaded(receipt);
     const { session, message, part, level, fault, start, end, channel = 'llm_reasoning' } = value.finding;
     const { phase, occurredAt } = value;
