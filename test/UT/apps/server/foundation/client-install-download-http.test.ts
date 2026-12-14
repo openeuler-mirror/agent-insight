@@ -365,3 +365,45 @@ test('require authentication and reject invalid keys, combinations, and file par
     assert.equal((await response.json()).request_id, 'download-test');
   }
 });
+
+test('OpenCode upgrade reverts failed probes, recovers after interruption and retires old releases', t => {
+  const home = mkdtempSync(join(tmpdir(), 'opencode-upgrade-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, '.agent-insight');
+  const config = join(home, 'config');
+  const binary = join(home, 'version');
+  writeFileSync(binary, '#!/bin/sh\necho 1.19.6\n', { mode: 0o700 });
+  const plugin = join(config, 'plugins', 'opencode-collector.js');
+  const install = (entry: string, damaged = false) => spawnSync(process.execPath, ['-'], { encoding: 'utf8',
+    env: { ...process.env, HOME: home, DEVICE_OPENCODE_BINARY: binary, OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: root },
+    input: `
+      const install = require('./apps/client/src/install/opencode-upgrade.cjs');
+      const asset = text => ({data: Buffer.from(text).toString('base64'),
+        digest: require('node:crypto').createHash('sha256').update(text).digest('hex')});
+      const candidate = asset(${JSON.stringify(entry)});
+      if (${damaged}) candidate.digest='invalid';
+      install({ origin:'https://platform.example', key:'fixture', 1:candidate, uploader:asset('// uploader') });
+    ` });
+  const entry = (body: string) => 'export default Object.assign(function(){},{insightCheck({live}){if(live){' + body + '}}});';
+  const first = entry('return 1');
+  assert.equal(install(first).status, 0);
+  assert.equal(install(first).status, 0);
+  assert.notEqual(install(entry('return 2'), true).status, 0);
+  assert.notEqual(install(entry('throw Error("failed")')).status, 0);
+  assert.equal(readFileSync(plugin, 'utf8'), first);
+  if (process.platform === 'linux') {
+    assert.equal(install(entry('process.kill(process.ppid,"SIGKILL")')).signal, 'SIGKILL');
+    assert.ok(readdirSync(root).includes('opencode-upgrade.json'));
+    assert.notEqual(install(entry('throw Error("failed")')).status, 0);
+    assert.equal(readFileSync(plugin, 'utf8'), first);
+  }
+  for (const version of [2, 3]) {
+    const next = entry('return ' + version);
+    assert.equal(install(next).status, 0);
+    assert.equal(readFileSync(plugin, 'utf8'), next);
+    assert.deepEqual(readdirSync(root).sort(), ['.env', 'opencode-release.json', 'opencode-uploader.cjs']);
+  }
+  writeFileSync(plugin, '// unrelated plugin');
+  assert.notEqual(install(first).status, 0);
+  assert.equal(readFileSync(plugin, 'utf8'), '// unrelated plugin');
+});
