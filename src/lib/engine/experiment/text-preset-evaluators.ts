@@ -167,8 +167,10 @@ async function runRouge(generatedText: string, referenceText: string): Promise<E
   });
   const score = to100(result.score);
   const [rouge1, rouge2, rougeL] = points.map((point) => point.score ?? 0);
+  // 超长文本只取前段参与计算，必须显式告知，否则得分会被误读为全文口径。
+  const truncated = result.reason.truncated === true;
   return normalizeEvaluatorOutput({
-    summary: `ROUGE 综合得分 ${score}；单词重叠 ROUGE-1（unigram）${rouge1}、双词连贯 ROUGE-2（bigram）${rouge2}、最长公共子序列 ROUGE-L（LCS）${rougeL}。`,
+    summary: `ROUGE 综合得分 ${score}；单词重叠 ROUGE-1（unigram）${rouge1}、双词连贯 ROUGE-2（bigram）${rouge2}、最长公共子序列 ROUGE-L（LCS）${rougeL}。${truncated ? '（文本过长，仅按前段截断内容计算）' : ''}`,
     score,
     points,
     evidence: {
@@ -179,6 +181,7 @@ async function runRouge(generatedText: string, referenceText: string): Promise<E
         tokenizer: result.reason.tokenizer,
         generatedTokenCount: result.reason.generatedTokenCount,
         referenceTokenCount: result.reason.referenceTokenCount,
+        ...(truncated ? { truncated: true } : {}),
       },
     },
   });
