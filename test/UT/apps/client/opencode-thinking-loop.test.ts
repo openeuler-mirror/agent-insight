@@ -49,7 +49,13 @@ test('only deltas from the same message and reasoning segment contribute to a ma
   assert.equal(observe(reasoning(clauses[0] + clauses[1])), undefined);
   assert.equal(observe(reasoning(clauses[2], 'assistant-2')), undefined);
   assert.equal(observe(reasoning(clauses[2], 'assistant-1', 1)), undefined);
-  assert.equal(observe({ type: 'session.text.delta', data: { delta: clauses[2] } }), undefined);
+  const output = (delta: string) => ({ ...reasoning(delta), type: 'session.text.delta' });
+  assert.equal(observe(output(clauses[0] + clauses[1])), undefined);
+  assert.equal(observe(reasoning(clauses[2])), undefined);
+  assert.deepEqual(observe(output(clauses[2])), { kind: 'llm_thinking_loop', count: 3 });
+  observe({ type: 'session.tool.called', data: {} });
+  assert.equal(observe(output(clauses[2])), undefined);
+  assert.equal(observe(reasoning(clauses[0] + clauses[1])), undefined);
   assert.deepEqual(observe(reasoning(clauses[2])), { kind: 'llm_thinking_loop', count: 3 });
 });
 

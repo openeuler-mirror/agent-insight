@@ -68,20 +68,26 @@ export function createThinkingLoopDetector(config) {
   };
 }
 
-/** Observe one OpenCode session, isolating reasoning segments within each model attempt. */
+/** Observe one OpenCode session, isolating reasoning and output segments within each model attempt. */
 export function createReasoningObserver(config) {
   const detectors = new Map();
+  let currentMessage;
   return ({ type, data }) => {
     // A retry can reuse the same assistant message and segment ordinal.
     if (type === 'session.step.started' || type === 'session.step.ended' ||
-        type === 'session.step.failed' || type === 'session.tool.called') {
+        type === 'session.step.failed' || type === 'session.tool.called' || type === 'session.tool.input.started' ||
+        type === 'session.idle' || type.startsWith('session.execution.')) {
       detectors.clear();
       return;
     }
-    if (type !== 'session.reasoning.delta' || typeof data.delta !== 'string' ||
+    if ((type !== 'session.reasoning.delta' && type !== 'session.text.delta') || typeof data.delta !== 'string' ||
         typeof data.assistantMessageID !== 'string' || !data.assistantMessageID ||
         !Number.isSafeInteger(data.ordinal)) return;
-    const part = `${data.assistantMessageID}:${data.ordinal}`;
+    if (currentMessage !== data.assistantMessageID) {
+      detectors.clear();
+      currentMessage = data.assistantMessageID;
+    }
+    const part = `${type}:${data.ordinal}`;
     if (!detectors.has(part)) {
       if (detectors.size >= 128) throw new Error('OPENCODE_FAULT_REASONING_PARTS_TOO_LARGE');
       detectors.set(part, createThinkingLoopDetector(config));
