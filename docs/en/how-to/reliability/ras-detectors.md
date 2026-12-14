@@ -38,21 +38,25 @@ node --input-type=module - <<'JS'
 import assert from 'node:assert/strict';
 import { createThinkingLoopDetector } from './apps/client/src/capabilities/ras/opencode-thinking-loop.mjs';
 const config = { enabled: true, detectors: { llm_thinking_loop: {
-  enabled: true, detection_start_chars: 200, window_max_chars: 400,
-  loop_repeat_threshold: 3, similar_clause_sim_threshold: 0.95
+  enabled: true, detection_start_chars: 1, window_max_chars: 100,
+  loop_repeat_threshold: 5, similar_clause_sim_threshold: 0.95
 } } };
 const scan = createThinkingLoopDetector(config);
-const sentence = 'Please verify all order items before confirming the full delivery address. ';
-assert.equal(scan(sentence.repeat(2)), undefined);
-assert.deepEqual(scan(sentence), { kind: 'llm_thinking_loop', count: 3 });
-const disabled = createThinkingLoopDetector({ ...config, enabled: false });
-assert.equal(disabled(sentence.repeat(3)), undefined);
+const half = 'abcdefghij'.repeat(5);
+assert.equal(scan(half), undefined);
+assert.deepEqual(scan(half), { kind: 'llm_thinking_loop', level: 'L1',
+  mode: 'suffix_cycle', count: 5, threshold: 5, period: 10, start: 0, end: 100 });
+const steps = Array.from({ length: 5 }, (_, i) => 'Step ' + i + ': check order').join('\n');
+const sample = steps.padEnd(100, ' ');
+assert.deepEqual(createThinkingLoopDetector(config)(sample), { kind: 'llm_thinking_loop',
+  level: 'L2', mode: 'similar_clauses', count: 5, threshold: 5, start: 0, end: 100 });
+assert.equal(createThinkingLoopDetector({ ...config, enabled: false })(sample), undefined);
 JS
 ```
 
 These are test values. The [detector](../../../../apps/client/src/capabilities/ras/opencode-thinking-loop.mjs) requires both switches to be booleans. When enabled, the start threshold is a positive integer, the window is at least 100 characters with an effective cap of 65,536, repetitions start at two and similarity ranges from zero to one.
 
-The [OpenCode runner](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs) consumes `session.reasoning.delta` and `session.text.delta` and separates buffers by model attempt, assistant message, channel and part ordinal. A local scan requires both the start threshold and a full window. It repeats after each additional window. L1 (suffix_cycle) checks periods of 10 to 150 characters within the last 600 characters of the window, without requiring punctuation. L2 (similar_clauses) excludes fenced code and compares clauses with over five lexical characters using the SequenceMatcher ratio. It counts the largest connected group. Both layers use the configured repeat threshold. The terminal checks L1, then L2, before scheduling L3 on the same delta. Scenario numbers do not determine alert levels.
+The [OpenCode runner](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs) consumes `session.reasoning.delta` and `session.text.delta` and separates buffers by model attempt, assistant message, channel and part ordinal. A local scan requires both the start threshold and a full window. It repeats after each additional window. L1 (suffix_cycle) checks periods of 10 to 150 characters within the last 600 characters of the window, without requiring punctuation. L2 (similar_clauses) excludes fenced code and compares clauses with over five lexical characters using the SequenceMatcher ratio. It reports the confirmed group size at the first hit. Both layers use the configured repeat threshold. The terminal checks L1, then L2, before scheduling L3 on the same delta. Scenario numbers do not determine alert levels.
 
 ## Extend and verify
 
@@ -72,6 +76,8 @@ Sync OpenCode settings for the device before opening the terminal. A pending fir
 
 L3 first runs at detection_start_chars and requires semantic_eval_chars additional characters between checks. It examines up to 16384 contiguous characters of one assistant part in one channel. Each plugin allows one in-flight judge with a 30 second timeout. Tool boundaries invalidate outstanding decisions. Reports include message and part identifiers, character offsets, decisions and action status. Each session allows one automatic intervention. Verify the v1 toast and v2 in-session guidance separately. judge_started, anomaly, notified, interrupted and recovery_sent record distinct stages. Check subsequent messages to establish actual task recovery.
 
-Repeat the original command to upgrade. The installer checks digests, entry compatibility and device communication. On failure it restores the plugin, uploader, settings and release manifest. Rerun after a crash to recover an unfinished transaction. Success removes the RAS rollback snapshot and preserves unrelated plugins and historical traces. Avoid editing managed files during installation.
+Repeat the original command to upgrade. The installer checks digests and entry compatibility. On validation failure it restores the plugin, uploader, settings and release manifest. Rerun after a crash to recover an unfinished transaction. Success removes the RAS rollback snapshot and preserves unrelated plugins and historical traces. Avoid editing managed files during installation.
 
 Terminal events use payload.channel values `llm_output` for answers and `llm_reasoning` for reasoning. Each channel counts and evaluates independently. With a threshold of 1000, a 600-character thought and a 600-character answer trigger neither check. Tool calls, retries and step completion clear both channels.
+
+Collection remains available while the device is offline or configuration is pending. Check the resident service and settings sync, then reopen OpenCode. The plugin briefly retries pending settings. If it cannot verify the current policy it cancels outstanding judge calls and pauses automatic intervention. When a managed plugin differs from the recorded digest, save your edits and restore the managed file before upgrading. Internal judge sessions are excluded from ordinary traces. Events share an anomaly_id and trace_anchor identifies the original message and part.
