@@ -929,7 +929,7 @@
   "login.usernamePlaceholder": "Enter your username or email",
   "login.passwordLabel": "Password",
   "login.passwordPlaceholder": "Enter your password",
-  "login.passwordHint": "Use the activation credential provided by your administrator. You must change it after signing in.",
+  "login.passwordHint": "Sign in with your existing password. If you received a one-time activation password, use it to sign in and set a new password when prompted.",
   "login.tooManyAttempts": "Too many failed attempts. Please try again later.",
   "login.invalidCredentials": "Invalid username or password",
   "login.signIn": "Sign In",
