@@ -152,5 +152,5 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
     const result = await api.promptAsync({ path: { id }, body: { parts: [{ type: 'text', text }] } });
     return !result.error && result.response?.ok === true;
   }
-  return { event, judge, notify, stop, steer };
+  return { event, judge, notify, stop, steer, invalidate: () => active.clear() };
 }

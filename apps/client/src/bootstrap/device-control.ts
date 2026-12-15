@@ -48,6 +48,8 @@ export async function startDeviceControl(options: {
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const pending = new Map<string, Reference>();
   let generation = 0;
+  let heartbeatSeconds = 30;
+  let connected: AbortSignal | undefined;
   let published: number | undefined;
   let initialized = false;
   let unsupported = false;
@@ -60,7 +62,7 @@ export async function startDeviceControl(options: {
     return next;
   }
 
-  async function publishReadiness(current: number, active: AbortSignal, seconds = 30) {
+  async function publishReadiness(current: number, active: AbortSignal, seconds = heartbeatSeconds) {
     if (!readiness) return;
     const temporary = readiness.path + '.' + randomUUID() + '.tmp';
     try {
@@ -70,7 +72,7 @@ export async function startDeviceControl(options: {
         ? { ras: { pid: process.pid, expires: Date.now() + seconds * 2000, receipt } }
         : { rasOutboxAvailable: false }) };
       await writeFile(temporary, JSON.stringify(status) + '\n', { mode: 0o600, flag: 'wx' });
-      if (generation !== current || active.aborted) return;
+      if (generation !== current || active.aborted || connected?.aborted) return;
       renameSync(temporary, readiness.path);
       published = current;
     } finally {
@@ -134,7 +136,8 @@ export async function startDeviceControl(options: {
         if (readiness && accepted?.acceptedRevision !== revision) throw new Error('DEVICE_CONTROL_CAPABILITIES_UNCONFIRMED');
       }
       if (generation !== current || active.aborted) return;
-      await publishReadiness(current, active, receipt.nextHeartbeatSeconds);
+      heartbeatSeconds = receipt.nextHeartbeatSeconds!;
+      await publishReadiness(current, active);
       if (generation !== current || active.aborted) return;
       next = receipt.nextHeartbeatSeconds!;
       initialized = true;
@@ -170,9 +173,13 @@ export async function startDeviceControl(options: {
     if (unsupported || signal.aborted) return;
     clearReadiness(generation);
     initialized = false;
+    connected = connection;
     const current = ++generation;
     clearTimeout(timer);
-    connection?.addEventListener('abort', () => clearReadiness(current), { once: true });
+    connection?.addEventListener('abort', () => {
+      if (generation === current) initialized = false;
+      clearReadiness(current);
+    }, { once: true });
     void run(() => pulse(current, true, connection)).catch(() => undefined);
   });
 

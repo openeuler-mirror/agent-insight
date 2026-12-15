@@ -1,3 +1,4 @@
+import { watch, type FSWatcher } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -96,4 +97,28 @@ export async function openDeviceSpool<StoredRecord extends { readonly command: {
       await flushDirectory();
     },
   };
+}
+
+/** Watch directory entries (atomic rename), coalescing bursts. Poll also covers missed notifications. */
+export function watchDeviceFiles(directory: string, matches: (name: string) => boolean, scan: () => void, signal: AbortSignal) {
+  let watcher: FSWatcher | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  function listen() {
+    if (signal.aborted || watcher) return;
+    try {
+      watcher = watch(directory, { persistent: false }, (_, name) => {
+        if (signal.aborted || timer || (name && !matches(name))) return;
+        timer = setTimeout(() => { timer = undefined; scan(); }, 25).unref();
+      });
+      watcher.once('error', () => { watcher?.close(); watcher = undefined; });
+    } catch { /* A configuration directory may not exist before the first snapshot. */ }
+  }
+  if (signal.aborted) return;
+  listen();
+  const fallback = setInterval(() => { listen(); scan(); }, 1000).unref();
+  signal.addEventListener('abort', () => {
+    clearInterval(fallback);
+    clearTimeout(timer);
+    watcher?.close();
+  }, { once: true });
 }

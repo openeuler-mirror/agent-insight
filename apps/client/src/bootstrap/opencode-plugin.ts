@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { watchDeviceFiles } from '../communication/device-spool';
 import { terminalEvent } from './terminal-ras';
 import { terminalSnapshot, enqueueTerminal } from '../communication/terminal-ras';
 import { createRecovery, createTerminalThinking, type TerminalActions } from '../capabilities/ras/terminal-thinking';
@@ -59,13 +60,19 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
   const warn = () => console.warn('Agent Insight RAS: device communication or configuration unavailable');
   /** Invalidate both live streams and outstanding judge requests when policy cannot be confirmed. */
   function suspend() {
+    adapter.invalidate();
     observer?.close();
     observer = undefined;
     loaded = '';
   }
-  async function refresh() {
+  /** Invalidate all active steps on change. Only a new step may activate the replacement. */
+  async function refresh(checkOnly = false) {
     try {
       let snapshot = await terminalSnapshot(path);
+      if (checkOnly) {
+        if (!snapshot || loaded !== JSON.stringify(snapshot.receipt)) suspend();
+        return;
+      }
       if (!snapshot) {
         suspend();
         for (const delay of [50, 150, 300]) {
@@ -99,13 +106,22 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
         },
       };
       const next = createTerminalThinking(config, actions);
-      await enqueueTerminal(path, receipt);
+      try { await enqueueTerminal(path, receipt); } catch (error) { next.close(); throw error; }
       observer = next;
       loaded = version;
     } catch { suspend(); warn(); }
   }
   await refresh();
   let pending = Promise.resolve();
+  const abort = new AbortController();
+  let checking = false;
+  function check() {
+    if (!observer || checking || abort.signal.aborted) return;
+    checking = true;
+    pending = pending.then(() => refresh(true)).finally(() => { checking = false; });
+  }
+  watchDeviceFiles(path, name => name.startsWith('ready-') || name === 'service.json', check, abort.signal);
+  watchDeviceFiles(join(path, 'ras-config'), name => name.startsWith('opencode.'), check, abort.signal);
   function consume(event: any) {
     if (judges.excludes(event)) return Promise.resolve();
     pending = pending.then(async () => {
@@ -117,10 +133,9 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
   if (!native) return { ...hooks, async event(input: any) {
     await Promise.all([consume(input.event), hooks?.event?.(input)]);
   } };
-  const abort = new AbortController();
   void (async () => {
     for await (const event of context.event.subscribe({ signal: abort.signal })) await consume(event);
-  })().finally(suspend).catch(() => { if (!abort.signal.aborted) warn(); });
+  })().finally(() => { abort.abort(); suspend(); }).catch(() => { if (!abort.signal.aborted) warn(); });
   return async () => { abort.abort(); observer?.close(); await hooks?.(); };
 }
 export default Object.assign(__NATIVE_V2__ ? { id: 'agent-insight.trace', setup: start } : start, { insightCheck });

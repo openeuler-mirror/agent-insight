@@ -230,3 +230,25 @@ test('terminal persists only bounded evidence with the installed device proof, i
   assert.equal(records.length, 3);
   assert.doesNotMatch(JSON.stringify(records), /private-thought/);
 });
+
+test('stale device state, unconfirmed writes and checksum mismatch cannot authorize a detector', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ras-ready-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const startId = randomUUID(), clientId = 'device-seven';
+  const save = (name: string, value: unknown) => writeFile(join(root, name), JSON.stringify(value), { mode: 0o600 });
+  await save('service.json', { startId, stateDirectory: root });
+  const text = '{}';
+  const receipt = await writeRasConfig(join(root, 'ras-config'), { text, receipt: { clientId, platform: 'opencode',
+    configRef: 'ref', configVersion: 'ras-config@1-1-ref', checksum: 'sha256:' + createHash('sha256').update(text).digest('hex') } });
+  const mark = (overrides: object) => save('ready-' + startId + '.json', { startId, clientId,
+    ras: { receipt, pid: process.pid, expires: Date.now() + 30000, ...overrides } });
+  for (const state of [{ expires: 0 }, { pid: -1 }, { receipt: { ...receipt, configVersion: 'old' } }]) {
+    await mark(state);
+    await assert.rejects(terminalSnapshot(root));
+  }
+  await mark({ receipt: undefined });
+  assert.equal(await terminalSnapshot(root), undefined);
+  await mark({});
+  await save('ras-config/opencode.json', { invalid: true });
+  await assert.rejects(terminalSnapshot(root), /CHECKSUM/);
+});
