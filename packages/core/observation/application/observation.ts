@@ -12,14 +12,14 @@ import { buildNativeCollaboration } from './native-collaboration';
 import type { RelatedLogTrace } from '../interfaces/internal/native-collaboration';
 import { deepSeekHarnessSession, frameworkLogTraceId, structureClaudeSubagents } from '../adapters/framework-otlp-logs';
 import { frameworkCompletion } from './stored-framework-intake';
-import type { AcceptedBatch, BatchRow, JiuwenStructure, MatchSkillVersions, ObservationOperations, SkillContent } from '../interfaces/internal/storage-operations';
+import type { AcceptedBatch, BatchRow, JiuwenStructure, ReadActiveSkillVersions, ObservationOperations } from '../interfaces/internal/storage-operations';
 import { indexedExecutionTrace, traceRunStatus } from './indexed-observation';
 export { traceRunStatus } from './indexed-observation';
 import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { jiuwenSkillEvidence, jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
+import { jiuwenSkillForSnapshot, jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
@@ -132,14 +132,10 @@ function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: strin
   return evidence;
 }
 
-function skillKey(skill: SkillContent) {
-  return skill.name + ':' + skill.contentSha256;
-}
-
 export function createObservation(
   transactional: TransactionalStore<ObservationOperations>, analytical: Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>,
   artifacts: ArtifactStore, errors: ErrorReporter, logger: Logger, instanceId: string, leaseMs: number,
-  prepareSummary?: PrepareIndexedSummary, matchSkillVersions?: MatchSkillVersions,
+  prepareSummary?: PrepareIndexedSummary, readActiveSkillVersions?: ReadActiveSkillVersions,
 ): ObservationService & NormalizedTraceIntake & OtlpTraceIntake & {
   workOnce(context: WorkspaceContext): Promise<boolean>;
   listIndexedTraceDetails(context: WorkspaceContext, page: {
@@ -176,15 +172,15 @@ export function createObservation(
   ) {
     // Resolve against the submitting account once. Worker retries must not follow later catalog changes.
     let skillBindings: AcceptedBatch['raw']['skillBindings'];
-    if (source === 'otlp' && matchSkillVersions) {
-      const requests = new Map<string, SkillContent>();
+    if (source === 'otlp' && readActiveSkillVersions) {
+      const names = new Set<string>();
       for (const span of spans) {
-        const skill = jiuwenSkillEvidence(span);
-        if (skill) requests.set(skillKey(skill), skill);
+        const name = jiuwenSkillForSnapshot(span);
+        if (name) names.add(name);
       }
-      if (requests.size) {
+      if (names.size) {
         try {
-          skillBindings = await matchSkillVersions(context, [...requests.values()]);
+          skillBindings = await readActiveSkillVersions(context, [...names]);
         } catch (error) {
           context.signal?.throwIfAborted();
           errors.capture(error, { requestId: context.requestId, instanceId, module: 'observation' });
@@ -397,14 +393,13 @@ export function createObservation(
         return masks.has('') ? [] : withoutDeletedSpans(spans, masks);
       });
       const { captureUsername, skillBindings } = artifact;
-      const bindings = new Map(skillBindings?.map(skill => [skillKey(skill), skill]));
+      const bindings = new Map(skillBindings?.map(skill => [skill.name, skill]));
       const spans = captureUsername || bindings.size ? active.map(span => {
-        const evidence = bindings.size ? jiuwenSkillEvidence(span) : undefined;
-        const skill = evidence && bindings.get(skillKey(evidence));
+        const name = bindings.size ? jiuwenSkillForSnapshot(span) : undefined;
+        const skill = name && bindings.get(name);
         if (!skill && !captureUsername) return span;
         return { ...span, attributes: { ...span.attributes, ...(captureUsername && { traceUser: captureUsername }),
-          ...(skill && { 'skill.version': skill.version, 'skill.digest': skill.digest,
-            'agent_insight.skill.content_sha256': skill.contentSha256 }) } };
+          ...(skill && { 'skill.version': skill.version, 'skill.digest': skill.digest }) } };
       }) : active;
       await untilStored(() => analytical.append('observation.project-spans', context, {
         spans, receiptId: batch.receipt_id, sequenceId: batch.sequence_id, contentDigest: 'sha256:' + batch.content_digest,

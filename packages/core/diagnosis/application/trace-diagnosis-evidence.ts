@@ -103,7 +103,7 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
     if (loads.length && root) {
       if (loads.every(span => {
         const [record] = collectDiagnosisSkills([span]);
-        return record?.digest && record.contentSha256 && span.attributes['agent_insight.skill.binding_unverified'] !== true;
+        return record && span.attributes['agent_insight.skill.binding_unverified'] !== true;
       })) {
         skill = identifySkill([root, ...loads]);
       }

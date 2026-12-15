@@ -4,17 +4,13 @@ import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/a
 import type { StorageOperation } from '../../../foundation/storage';
 import type { SummaryBasis } from './trace-summary-projection';
 
-export interface SkillContent {
+export interface SkillBinding {
   readonly name: string;
-  readonly contentSha256: string;
-}
-
-export interface SkillBinding extends SkillContent {
   readonly version: number;
   readonly digest: string;
 }
 
-export type MatchSkillVersions = (context: WorkspaceContext, requests: readonly SkillContent[]) =>
+export type ReadActiveSkillVersions = (context: WorkspaceContext, names: readonly string[]) =>
   Promise<readonly SkillBinding[]>;
 
 export interface AcceptedBatch {

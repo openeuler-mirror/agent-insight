@@ -37,12 +37,11 @@ test('produces findings and timeline anchors from actual indexed execution evide
   assert.throws(() => findDebugEvidence(trace, traceId + ':' + tool, [], executionProjection), /Execution not found/);
 });
 
-test('Skills review accepts a unique verified Jiuwen load only for the execution that owns it', () => {
+test('Skills review accepts a Jiuwen version snapshot only for the execution that owns it', () => {
   const digest = 'sha256:' + 'c'.repeat(64);
-  const contentSha256 = 'd'.repeat(64);
   const fields = { kind: 'skill', 'gen_ai.tool.name': 'skill_tool', 'skill.name': 'xlsx', 'skill.version': 2,
-    'skill.digest': digest, 'agent_insight.skill.content_sha256': contentSha256 };
-  const expected = { name: 'xlsx', version: 2, digest, contentSha256 };
+    'skill.digest': digest };
+  const expected = { name: 'xlsx', version: 2, digest };
   const agent = span(root, 'main', '10', undefined, { kind: 'agent' });
   const subagent = span(child, 'member', '20', root, { kind: 'agent' });
   const load = span(tool, 'skill_tool', '30', root, { ...fields, 'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}',

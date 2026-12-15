@@ -6,7 +6,7 @@ import { createObservationTelemetryMock } from '../../packages/core/observation/
 import { indexedExecutions } from '../../packages/core/observation/application/indexed-observation';
 import { createObservation } from '../../packages/core/observation/application/observation';
 import type {
-  AcceptedBatch, BatchRow, MatchSkillVersions, ObservationOperations,
+  AcceptedBatch, BatchRow, ReadActiveSkillVersions, ObservationOperations,
 } from '../../packages/core/observation/interfaces/internal/storage-operations';
 import { createTelemetryIngestion } from '../../packages/core/observation/application/telemetry-ingestion';
 import type { ObservationSpan, OtlpWireFormat } from '../../packages/core/observation/interfaces/trace-service';
@@ -14,7 +14,7 @@ import type { ObservationSpan, OtlpWireFormat } from '../../packages/core/observ
 const context = { projectId: 'fixture', workspaceId: 'fixture', principalId: 'collector-fixture', requestId: 'collector-replay' };
 const jsonWire: OtlpWireFormat = { media: 'json', compression: 'identity', maxBytes: 16 * 1024 * 1024 };
 
-export function createCollectorReplay(options?: Parameters<typeof createTelemetryIngestion>[3], matchSkills?: MatchSkillVersions) {
+export function createCollectorReplay(options?: Parameters<typeof createTelemetryIngestion>[3], readActiveSkills?: ReadActiveSkillVersions) {
   const raw = new Map<string, Buffer>();
   const batches: { row: BatchRow; traceIds: readonly string[] }[] = [];
   const projected = new Map<string, readonly ObservationSpan[]>();
@@ -89,7 +89,7 @@ export function createCollectorReplay(options?: Parameters<typeof createTelemetr
     },
   } as Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>;
   const logger = { log() {} };
-  const observation = createObservation(transactional, analytical, artifacts, createErrorReporter(logger), logger, 'collector-replay', 60_000, undefined, matchSkills);
+  const observation = createObservation(transactional, analytical, artifacts, createErrorReporter(logger), logger, 'collector-replay', 60_000, undefined, readActiveSkills);
   const telemetry = createTelemetryIngestion(observation, createObservationTelemetryMock(), observation, options);
 
   return {

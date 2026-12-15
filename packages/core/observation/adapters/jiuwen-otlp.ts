@@ -244,29 +244,28 @@ function jiuwenSkillName(span: ObservationSpan) {
   if (fields[toolName] !== 'skill_tool' || !isJiuwenSpan(span) ||
       (fields[recordKind] != null && fields[recordKind] !== 'tool') ||
       (fields[operation] != null && fields[operation] !== 'execute_tool' && fields[operation] !== 'execute_skill')) return;
-  const args = toolJson(fields['gen_ai.tool.call.arguments'] ?? fields['gen_ai.tool.input'] ?? fields.input);
+  const raw = fields['gen_ai.tool.call.arguments'] ?? fields['gen_ai.tool.input'] ?? fields.input;
+  const args = toolJson(raw);
   // Older Jiuwen exporters serialize [positional arguments, keyword arguments].
   const input = Array.isArray(args) && Array.isArray(args[0]) ? args[0][0] : args;
-  const name = objectFields(input)?.skill_name;
+  const name = args === undefined && typeof raw === 'string'
+    ? /["']skill_name["']\s*:\s*["']([^"']+)["']/.exec(raw)?.[1] : objectFields(input)?.skill_name;
   if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,127}$/u.test(name.trim())) return;
   return name.trim();
 }
 
-export function jiuwenSkillEvidence(span: ObservationSpan) {
+export function jiuwenSkillForSnapshot(span: ObservationSpan) {
   const fields = span.attributes;
-  const name = jiuwenSkillName(span);
-  if (!name || name !== fields['skill.name'] || fields['otel.status_code'] === 'ERROR' || fields['error.type'] ||
+  if (fields.kind !== 'skill' || fields[toolName] !== 'skill_tool' || !isJiuwenSpan(span) ||
+      fields['otel.status_code'] === 'ERROR' || fields['error.type'] || fields['agent_insight.skill.binding_unverified'] === true ||
       fields['skill.version'] != null || fields.skillVersion != null || fields['skill.digest'] != null ||
-      fields['agent_insight.skill.digest'] != null || fields['agent_insight.skill.binding_unverified'] === true) return;
+      fields['agent_insight.skill.digest'] != null || fields['agent_insight.skill.content_sha256'] != null) return;
+  const name = text(fields, 'skill.name');
+  if (!name || jiuwenSkillName(span) !== name) return;
   const result = objectFields(toolJson(fields[jiuwenToolResult] ?? fields['gen_ai.tool.output'] ?? fields.output));
-  const data = objectFields(result?.data);
-  const content = data?.skill_content;
-  if (result?.success !== true || result.error || data?.truncated || data?.skill_content_truncated ||
-      (data?.skill_name != null && data.skill_name !== name) || typeof content !== 'string' || !content.trim() ||
-      Buffer.byteLength(content) > 256 * 1024) return;
-  const contentSha256 = createHash('sha256').update(content).digest('hex');
-  const reported = fields['agent_insight.skill.content_sha256'];
-  if (reported == null || reported === contentSha256) return { name, contentSha256 };
+  const reported = objectFields(result?.data)?.skill_name;
+  if (result?.success === false || result?.error || (reported != null && reported !== name)) return;
+  return name;
 }
 
 export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): ObservationSpan {

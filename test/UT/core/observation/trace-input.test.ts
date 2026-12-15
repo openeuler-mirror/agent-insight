@@ -361,7 +361,6 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
 
 test('Jiuwen skill_tool survives indexing as a named Skill without requiring team projection', async () => {
   const content = '---\nname: xlsx\nversion: 1.0.0\n---\nread a workbook\n';
-  const hash = createHash('sha256').update(content).digest('hex');
   const digest = 'sha256:' + 'c'.repeat(64);
   const tool = (id: string, args: unknown, extra: Record<string, string> = {}) => ({
     ...span, spanId: id.repeat(16), name: 'execute_tool skill_tool',
@@ -371,15 +370,18 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
       'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_content: content } }), ...extra }),
   });
   const args = { skill_name: 'xlsx' };
-  const calls = [tool('1', args), tool('2', [[args], { session: 'x' }])];
+  const calls = [
+    tool('1', args), tool('2', [[args], { session: 'x' }]),
+    tool('8', args, { 'gen_ai.tool.call.result': '{"success":true}' }),
+    tool('a', args, { 'gen_ai.tool.call.arguments': "[[{'skill_name':'xlsx'}],{}]",
+      'gen_ai.tool.call.result': '{"success":true,"data":{"skill_content":"different","truncated":true}}' }),
+  ];
   const others = [
     tool('4', args, { 'gen_ai.tool.name': 'read_file' }),
     tool('5', args, { 'service.name': 'another-runtime' }),
     tool('6', { nested: args }),
     tool('7', args, { 'gen_ai.tool.call.result': '{"success":false}' }),
-    tool('8', args, { 'gen_ai.tool.call.result': '{"success":true,"data":' }),
     { ...tool('9', args), status: { code: 2 } },
-    tool('a', args, { 'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_content: content, truncated: true } }) }),
     tool('b', args, { 'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_name: 'other', skill_content: content } }) }),
     tool('c', args, { 'gen_ai.operation.name': 'chat', 'openjiuwen.trajectory.record.kind': 'inference' }),
     tool('d', args, { 'agent_insight.skill.content_sha256': '0'.repeat(64) }),
@@ -391,15 +393,15 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
   const raw = parseOtlp(input);
   assert.equal(raw[0].attributes['skill.name'], 'xlsx');
   assert.equal(raw[1].attributes.kind, 'skill');
-  for (const item of raw.slice(2, 5)) assert.equal(item.attributes['skill.name'], undefined);
+  for (const item of raw.slice(calls.length, calls.length + 3)) assert.equal(item.attributes['skill.name'], undefined);
   assert.deepEqual(collectDiagnosisSkills(raw), []);
 
   let lookups = 0;
   const replay = createCollectorReplay(undefined, async (context, requests) => {
     assert.equal(context.principalId, 'collector-fixture');
-    assert.deepEqual(requests, [{ name: 'xlsx', contentSha256: hash }]);
+    assert.deepEqual(requests, ['xlsx']);
     lookups++;
-    return [{ name: 'xlsx', contentSha256: hash, version: 7, digest }];
+    return [{ name: 'xlsx', version: 7, digest }];
   });
   await replay.ingest('traces', input);
   assert.equal(lookups, 1);
@@ -411,10 +413,15 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
     assert.equal(item.attributes['skill.version'], loaded ? 7 : undefined);
     if (loaded) {
       assert.equal(item.attributes['gen_ai.tool.name'], 'skill_tool');
-      assert.equal(item.attributes['gen_ai.tool.call.result'], raw[0].attributes['gen_ai.tool.call.result']);
+      assert.equal(item.attributes['agent_insight.skill.content_sha256'], undefined);
+      assert.equal(item.attributes['gen_ai.tool.call.result'],
+        raw.find(span => span.spanId === item.spanId)?.attributes['gen_ai.tool.call.result']);
     }
   }
-  assert.deepEqual(collectDiagnosisSkills(detail.spans), [{ name: 'xlsx', version: 7, contentSha256: hash, digest }]);
+  assert.deepEqual(collectDiagnosisSkills(detail.spans), [{ name: 'xlsx', version: 7, digest }]);
+  const explicit = createCollectorReplay(undefined, async () => { throw new Error('Unexpected lookup'); });
+  await explicit.ingest('traces', packet([root, tool('e', args, { 'skill.name': 'xlsx', 'skill.version': '3' })]));
+  assert.equal(collectDiagnosisSkills((await explicit.read())[0].detail.spans)[0]?.version, 3);
   const page = await replay.readSpanPage(span.traceId, 20);
   assert.equal(page.spans.find(item => item.spanId === calls[0].spanId)?.attributes['skill.version'], 7);
 });
