@@ -109,6 +109,8 @@ function extractTaskChildSessionId(part) {
     state.sessionID,
     state.sessionId,
     state.session_id,
+    state.metadata?.sessionID,
+    state.metadata?.sessionId,
     state.output?.sessionID,
     state.output?.sessionId,
     state.output?.session_id,
