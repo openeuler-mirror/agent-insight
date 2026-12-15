@@ -63,7 +63,9 @@ export function createPersonalInstallers(distribution: ClientInstallDownloadServ
       async function prepare(framework: string): Promise<InstallStep | undefined> {
         if (!frameworks.some(available => available === framework)) return;
         if (framework === 'opencode' && collector && uploader) {
-          return { framework, kind: 'script', artifact: opencodeInstallScript(platform, origin, key, collector.bytes, uploader.bytes).bytes.toString('base64') };
+          const v1 = await asset(context, 'opencode-v1');
+          const script = opencodeInstallScript(platform, origin, key, collector.bytes, uploader.bytes, v1?.bytes);
+          return { framework, kind: 'script', artifact: script.bytes.toString('base64') };
         }
         if (framework === 'claude') return { framework, kind: 'claude' };
         if (framework === 'dify') {

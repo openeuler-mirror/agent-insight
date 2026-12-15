@@ -360,6 +360,7 @@
                 "opencode-offline-fix",
                 "opencode-tui",
                 "opencode-uploader",
+                "opencode-v1",
                 "pi-agent.assets",
                 "qoder-desktop-vsix",
                 "qoder-jetbrains-plugin",

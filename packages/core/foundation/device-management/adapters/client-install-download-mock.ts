@@ -66,6 +66,7 @@ const assetNames = {
   'mcts-xgovernor.assets': ['mcts-xgovernor-collector.zip'],
   'openclaw-watcher': 'openclaw-watcher.js',
   opencode: 'opencode-collector.js',
+  'opencode-v1': 'opencode-v1-collector.js',
   'opencode-commands.si-optimizer': 'si-optimizer.md',
   'opencode-offline-fix': 'opencode-offline-fix.sh',
   'opencode-tui': 'opencode-tui.ts',

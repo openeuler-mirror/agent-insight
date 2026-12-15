@@ -49,6 +49,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 
 ## 4. 安装脚本写了什么
 
+OpenCode Trace 采集支持 1.x 和 2.x。安装脚本在当前用户的环境中运行 `opencode --version`，只安装对应主版本的插件。未识别出版本时会提示并默认安装 v2。切换主版本或遇到版本识别提示时，先确认当前终端的 `opencode --version`，再重新安装采集器并重启 OpenCode。
+
 | 默认位置 | 内容与配置 |
 | --- | --- |
 | `~/.agent-insight/` | 可用 `AGENT_INSIGHT_HOME` 指定。OpenCode 在此保存 `.env` 和 `opencode-uploader.cjs` |
@@ -94,7 +96,7 @@ exec node "$(dirname "$1")/device-client.cjs" "$1"
 | 用户名直连返回 403 `INSTALL_ACCOUNT_DISABLED` | 账号被禁用 | 先启用账号 |
 | 返回 400 `INSTALL_ACCOUNT_VARIANT_UNSUPPORTED` | 用了 `standard`/`auto` 之外的安装器 | 改用 `standard` 或 `auto` |
 | 安装后插件未生效 | 未重启 Agent | 重启 opencode；使用常驻服务时按提示执行 `opencode service restart` |
-| 日志报 `must default export an object with server()` | opencode 版本与插件不匹配 | 换成产品配套的 opencode 版本 |
+| 日志报 `must default export an object with server()` | OpenCode 版本与插件不匹配 | 核对安装和运行时使用的 OpenCode 主版本，在运行环境中重装采集器 |
 | 平台看不到 Trace | 普通账号只看自己的；也可能上报失败 | 用管理员确认，检查 `~/.agent-insight/.env` 与上传日志 |
 
 ## 6. 相关文档

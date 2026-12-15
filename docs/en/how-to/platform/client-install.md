@@ -16,6 +16,8 @@
 
 ## Paths and framework setup
 
+OpenCode Trace collection supports 1.x and 2.x. The installer runs `opencode --version` in the current user's environment and installs one matching plugin. If it cannot detect the version, it warns and defaults to v2. After changing major versions or seeing a detection warning, check `opencode --version` in the runtime environment, reinstall the collector and restart OpenCode.
+
 - `AGENT_INSIGHT_HOME` defaults to `~/.agent-insight`. It contains OpenCode uploader settings and the platform-specific `device-client/<origin hash>/` directory. Keep `identity.json` private. `service.json` contains absolute paths.
 - OpenCode loads `plugins/opencode-collector.js` under `OPENCODE_CONFIG_DIR` or the default `~/.config/opencode`. The default respects `XDG_CONFIG_HOME`. For OpenCode or Qoder, [enable request correlation](../observability/inference-gateway.md) separately.
 - JiuwenSwarm loads `extensions/agent-insight-observability` under `JIUWENSWARM_DATA_DIR` (default `~/.jiuwenswarm`). Restart AgentServer. The installer refreshes an existing enterprise copy under `application_plugins`.

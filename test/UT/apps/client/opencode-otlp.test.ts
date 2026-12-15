@@ -116,6 +116,16 @@ test('OpenCode uses the same trace and span identities during execution and at c
   assert.equal(child.parentSpanId, task.spanId);
   assert.equal(task.attributes['tool.status'], 'completed');
   assert.equal(child.attributes['otel.status_code'], undefined);
+  // OpenCode 1.18 reports the child in metadata.sessionId, while v2 uses sessionID.
+  const [user, main, delegate] = run.interactions;
+  const part = main.parts![0];
+  const v1Part = { ...part, state: { ...part.state, metadata: { parentSessionId: 'ses_main', sessionId: 'ses_child' } } };
+  const v1 = { ...run, interactions: [user, { ...main, parts: [v1Part] }, delegate] };
+  const v1Spans = parseOtlp(encodeOpenCodeRun({ ...v1, endedAt: start + 6, status: 'success' }));
+  const v1Task = v1Spans.find(span => span.name === 'task')!;
+  assert.equal(v1Task.attributes['agent.insight.tool.child.session.id'], 'ses_child');
+  assert.equal(v1Spans.find(span => span.name === 'invoke_agent general')?.parentSpanId, v1Task.spanId);
+  assert.equal(v1Spans.find(span => span.attributes['gen_ai.message.id'] === 'msg_child')?.parentSpanId, child.spanId);
   for (const span of live) assert.deepEqual(terminal.find(candidate => candidate.spanId === span.spanId), span);
   assert.notEqual(parseOtlp(encodeOpenCodeRun({ ...run, turnId: 'msg_next' }))[0].traceId, root.traceId);
 
