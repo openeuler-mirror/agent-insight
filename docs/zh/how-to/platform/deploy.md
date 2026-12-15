@@ -115,7 +115,14 @@ bash deploy.sh status
 
 **维护构建依赖**　AMD64 使用 openEuler x86 执行机，ARM64 使用 GitCode 托管 ARM 执行机。两者需 Git、Bash、GNU tar、curl、xz、gzip 和 Python 3.8+，无需 Docker 守护进程。源码编译访问 Node.js、npm 和 Python 包源。离线包使用 Dockerfile 的独立 `offline-runtime` 阶段，常规构建继续使用原有的 `runtime` 阶段。上海一公开 SWR 快照含 UBI9、Harbor、Python、PostgreSQL 和 ClickHouse。若快照缺少选中的 MariaDB 或 openGauss，构建会从 `mirror.gcr.io` 按架构及固定摘要下载。源不可用或校验失败会中止，不会静默省略镜像。
 
-镜像依赖升级或外部源不稳时，在可信的联网维护机上运行 `python3 deploy/images/prepare_offline_deps.py amd64 --extra`，再对 `arm64` 执行一次。需要 Docker Buildx 和目标架构的原生或模拟执行能力。`--extra` 将两种可选数据库一并放入快照。脚本只生成本地镜像。核对镜像只含第三方依赖后由维护者推送到 `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-build-deps`，确认可匿名拉取，按架构把推送返回的清单摘要更新到 [BUNDLES](../../../../deploy/images/offline_images.py)。日常打包无需 SWR 登录。若 Dockerfile 或 .dockerignore 变化，先核对两种构建的运行时、文件范围和启动参数，更新打包脚本及对应 SHA-256 校验，再重新验证两种架构。
+镜像依赖升级或外部源不稳时，维护者可在可信的联网维护机上使用[依赖快照工具](../../../../tools/prepare_offline_deps.py)。维护机需要 Docker Buildx 和目标架构的原生或模拟执行能力。在仓库根目录按需执行以下命令。
+
+```bash
+python3 tools/prepare_offline_deps.py amd64 --extra
+python3 tools/prepare_offline_deps.py arm64 --extra
+```
+
+`--extra` 将 MariaDB 和 openGauss 一并放入快照。脚本只生成本地镜像。核对镜像只含第三方依赖后由维护者推送到 `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-build-deps`，确认可匿名拉取，按架构把推送返回的清单摘要更新到 [BUNDLES](../../../../deploy/images/offline_images.py)。日常打包无需 SWR 登录。若 Dockerfile 或 .dockerignore 变化，先核对两种构建的运行时、文件范围和启动参数，更新打包脚本及对应 SHA-256 校验，再重新验证两种架构。
 
 ### 离线导出和启动
 

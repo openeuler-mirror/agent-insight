@@ -6,14 +6,18 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
+IMAGES_DIR = Path(__file__).resolve().parents[1] / "deploy" / "images"
+sys.path.insert(0, str(IMAGES_DIR))
+
 from offline_images import (DATABASES, DEPS, REPOSITORY, SWR, hex_id, read,
                             registry, require, sha)
 
-DOCKERFILE = Path(__file__).resolve().with_name("Dockerfile")
+DOCKERFILE = IMAGES_DIR / "Dockerfile"
 
 
 def pinned_ubi(arch):

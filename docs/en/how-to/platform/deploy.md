@@ -111,7 +111,14 @@ The installer saves the first available Web port from 4311 through 4330. An expl
 
 **Maintaining dependencies**  The openEuler x86 and GitCode hosted ARM runners need Git, Bash, GNU tar, curl, xz, gzip and Python 3.8+. No Docker daemon is required. Builds use Node.js, npm and Python package sources. Offline bundles use the separate `offline-runtime` stage in the Dockerfile. Regular builds still use the `runtime` stage. The public Shanghai SWR snapshot contains UBI9, Harbor, Python, PostgreSQL and ClickHouse. Missing optional MariaDB and openGauss layers are downloaded by pinned platform digest from `mirror.gcr.io` when selected. Download or checksum failures stop the build.
 
-To refresh dependencies or reduce reliance on external mirrors, run `python3 deploy/images/prepare_offline_deps.py amd64 --extra`, then repeat for `arm64` on a trusted online Docker Buildx host with native or emulated architecture support. The optional flag includes both additional database images. The script creates a local snapshot only. Inspect it for third-party content only, push it to `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-build-deps`, verify anonymous access and update the per-architecture manifest digests in [BUNDLES](../../../../deploy/images/offline_images.py). Regular builds require no SWR credentials. When the Dockerfile or .dockerignore changes, review runtime, file selection and entry points before updating the packaging script and SHA-256 checks. Test both architectures again.
+To refresh dependencies or reduce reliance on external mirrors, use the [snapshot tool](../../../../tools/prepare_offline_deps.py) on a trusted online host with Docker Buildx and native or emulated support for the target architecture. Run the command for each required architecture from the repository root.
+
+```bash
+python3 tools/prepare_offline_deps.py amd64 --extra
+python3 tools/prepare_offline_deps.py arm64 --extra
+```
+
+The optional `--extra` flag includes MariaDB and openGauss. The script creates a local snapshot only. Inspect it for third-party content only, push it to `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-build-deps`, verify anonymous access and update the per-architecture manifest digests in [BUNDLES](../../../../deploy/images/offline_images.py). Regular builds require no SWR credentials. When the Dockerfile or .dockerignore changes, review runtime, file selection and entry points before updating the packaging script and SHA-256 checks. Test both architectures again.
 
 ### Offline deployment
 

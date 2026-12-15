@@ -77,6 +77,9 @@ esac
 test('manual offline packaging validates database selections before downloads and generates local credentials', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'insight-offline-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  const prepareDeps = join(script, '../../tools/prepare_offline_deps.py');
+  const { stdout: help } = await exec('python3', ['-I', '-B', prepareDeps, '--help'], { cwd: directory });
+  assert.match(help, /--extra/);
   const packaging = join(script, '..', 'package-offline.sh');
   const workflow = await readFile(join(script, '../../.atomgit/workflows/package-offline.yml'), 'utf8');
   const build = await readFile(packaging, 'utf8');
