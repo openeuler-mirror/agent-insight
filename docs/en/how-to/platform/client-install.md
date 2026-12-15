@@ -19,6 +19,8 @@
 - `AGENT_INSIGHT_HOME` defaults to `~/.agent-insight`. It contains OpenCode uploader settings and the platform-specific `device-client/<origin hash>/` directory. Keep `identity.json` private. `service.json` contains absolute paths.
 - OpenCode loads `plugins/opencode-collector.js` under `OPENCODE_CONFIG_DIR` or the default `~/.config/opencode`. The default respects `XDG_CONFIG_HOME`. For OpenCode or Qoder, [enable request correlation](../observability/inference-gateway.md) separately.
 - JiuwenSwarm loads `extensions/agent-insight-observability` under `JIUWENSWARM_DATA_DIR` (default `~/.jiuwenswarm`). Restart AgentServer. The installer refreshes an existing enterprise copy under `application_plugins`.
+  - In Enterprise, keep the existing HTTP instrumentation setting (`OPENJIUWEN_OTEL_GLOBAL_INSTRUMENT_ENABLE`). After upgrading the platform, reinstall the collector in the data directory used by AgentServer and restart AgentServer. Send two prompts in a new session. Look for one session in the Trace list and both turns and model calls in the detail view. Standalone HTTP requests are filtered out. HTTP calls within an execution can still appear as child spans.
+  - The platform rebuilds historical summaries during upgrade. Previously separate Trace IDs stay separate. If an experiment times out waiting for a Trace, verify that the collector and experiment belong to the same account. Match the session and request IDs in the device receipt to a completed main Agent turn. An Agent name or HTTP call alone cannot confirm the match.
 - Enable global Hooks and local automatic execution in Trae. Restart the configured Gateway for OpenClaw.
 
 ## Containers and persistent volumes

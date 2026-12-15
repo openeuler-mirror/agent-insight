@@ -129,6 +129,22 @@ with patch.dict(sys.modules, {sdk.__name__: sdk, api.__name__: api}):
                    for rows in ([second,child2],[child],[first],[second,child2])]
         with open(os.environ["COLLECTOR_TEST_OTLP_OUTPUT"],"w") as out:
             json.dump(packets,out)
+    transport = span(30, 10, 0, 1000)
+    wrapped = span(30, 11, 10, 950, "s", transport.context)
+    nested = span(30, 12, 20, 850, parent=wrapped.context)
+    model = span(30, 13, 30, 800, parent=nested.context)
+    sibling = span(30, 14, 960, 990, parent=transport.context)
+    independent = span(30, 15, 1000, 1200, "other", transport.context)
+    for item in (transport, wrapped, nested, model, sibling, independent):
+        traces.start(item)
+    [projected_model] = traces.project([model])
+    parent, parallel, turn, step, separate = traces.project([transport, sibling, wrapped, nested, independent])
+    assert parent is transport and parallel is sibling
+    assert turn.parent is None and turn.attributes["agent_insight.session_turn"] is True
+    assert wrapped.parent == transport.context
+    assert turn.context.trace_id == first.context.trace_id == projected_model.context.trace_id
+    assert projected_model.parent == step.context and step.parent == turn.context
+    assert separate.parent is None and separate.context.trace_id != turn.context.trace_id
     other = span(30, 4, 0, 1, "other")
     fresh.start(other)
     assert fresh.project([other])[0].context.trace_id != first.context.trace_id

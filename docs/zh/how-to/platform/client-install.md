@@ -79,6 +79,8 @@ exec node "$(dirname "$1")/device-client.cjs" "$1"
 ## 5. 验证与排查
 
 - **JiuwenSwarm** 重启 AgentServer，检查加载的扩展目录。企业版若已有 `application_plugins/agent-insight-observability`，安装器同时更新已有副本。
+  - 企业版可以保留现有的 HTTP 自动采集设置（`OPENJIUWEN_OTEL_GLOBAL_INSTRUMENT_ENABLE`）。升级平台后，在 AgentServer 实际使用的数据目录重新安装采集器并重启 AgentServer。用新会话连续提问两次，确认列表只出现一条会话，详情中能看到两轮输入和模型调用。独立 HTTP 请求不会单列为 Agent 会话，执行过程内仍可能看到 HTTP 子节点。
+  - 平台升级时会重建历史摘要。已分成不同 Trace ID 的旧会话不会自动合并。若实验等待 Trace 超时，先核对采集器与实验的所属账号，再核对回执与主 Agent 已完成轮次的会话 ID 和请求 ID。仅看到同名 Agent 或接口调用不能确认关联成功。
 - **Trae** 启用全局 Hooks 并在设置中允许本地自动运行。用新会话核对多轮消息和工具节点。
 - **OpenClaw** 核对 Gateway 所用的配置和插件，重启同一个 Gateway。
 - **Python 框架** 按当前选项复制应用注册代码或环境变量，重新启动 Python 进程。安装依赖后仍需触发一次真实调用。
