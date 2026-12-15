@@ -179,7 +179,10 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       toolCallCount: measure(a.toolCallCount) ?? toolSpans.length,
       toolCallErrorCount: measure(a.toolCallErrorCount) ?? tools.filter(item => item.failed).length,
       llmCalls: measure(a.llmCallCount) ?? modelSpans.length,
-      skills: [...new Set([...strings(a.skills), ...[a['skill.name']].flatMap(item => text(item) ?? [])])], agents: relatedAgents,
+      skills: [...new Set([...strings(a.skills), ...[a['skill.name']].flatMap(item => text(item) ?? []),
+        ...(groups.get(span.spanId) ?? []).flatMap(item => item.attributes.kind === 'skill'
+          ? text(item.attributes['skill.name']) ?? [] : [])])],
+      agents: relatedAgents,
       subagentName: text(a.subagentName), subagentType: text(a.subagentType),
       modelCalls: models, toolCalls: tools,
       faultType: text(a.faultType),

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -35,6 +36,21 @@ async function prepare(t: TestContext, generate: (prompt: string) => string | Pr
     async run(key: string) { return (await generator.start(context, session.id, 'Generate the Skill.', key)).completion; },
   };
 }
+
+test('matches only a unique exact SKILL.md in the reporting owner’s catalog, even when inactive', async t => {
+  const { catalog } = await prepare(t, () => '');
+  const candidate = { name: 'fixture', contentSha256: createHash('sha256').update(markdown).digest('hex') };
+  const match = () => catalog.matchSkillVersions(context, [candidate]);
+  assert.deepEqual(await match(), []);
+  await catalog.storeSkill(context, 'fixture', { 'SKILL.md': markdown, [scriptPath]: 'v1' }, true);
+  const first = await catalog.getVersion(context, 'fixture', 1, false);
+  await catalog.storeSkill(context, 'fixture', { 'SKILL.md': markdown + 'changed' }, true);
+  assert.deepEqual(await match(), [{ ...candidate, version: 1, digest: first.skill.digest }]);
+  assert.deepEqual(await catalog.matchSkillVersions({ ...context, principalId: 'other' }, [candidate]), []);
+  assert.deepEqual(await catalog.matchSkillVersions(context, [{ ...candidate, contentSha256: '0'.repeat(64) }]), []);
+  await catalog.storeSkill(context, 'fixture', { 'SKILL.md': markdown, [scriptPath]: 'v3' }, true);
+  assert.deepEqual(await match(), [], 'identical Markdown with different bundled files is ambiguous');
+});
 
 test('generates an editable multi-file draft from a model response and copies the complete uploaded script', async t => {
   const bytes = Buffer.from('\ufeff# ' + 'a'.repeat(3000) + '\r\nprint("中文")\r\n');

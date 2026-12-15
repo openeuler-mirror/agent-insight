@@ -230,6 +230,45 @@ export function jiuwenTeamCompletion(spans: readonly ObservationSpan[], root: Ob
   }).sort((a, b) => Number(BigInt(b.endTimeUnixNano!) - BigInt(a.endTimeUnixNano!)))[0];
 }
 
+function toolJson(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return undefined; }
+}
+
+function objectFields(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function jiuwenSkillName(span: ObservationSpan) {
+  const fields = span.attributes;
+  if (fields[toolName] !== 'skill_tool' || !isJiuwenSpan(span) ||
+      (fields[recordKind] != null && fields[recordKind] !== 'tool') ||
+      (fields[operation] != null && fields[operation] !== 'execute_tool' && fields[operation] !== 'execute_skill')) return;
+  const args = toolJson(fields['gen_ai.tool.call.arguments'] ?? fields['gen_ai.tool.input'] ?? fields.input);
+  // Older Jiuwen exporters serialize [positional arguments, keyword arguments].
+  const input = Array.isArray(args) && Array.isArray(args[0]) ? args[0][0] : args;
+  const name = objectFields(input)?.skill_name;
+  if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,127}$/u.test(name.trim())) return;
+  return name.trim();
+}
+
+export function jiuwenSkillEvidence(span: ObservationSpan) {
+  const fields = span.attributes;
+  const name = jiuwenSkillName(span);
+  if (!name || name !== fields['skill.name'] || fields['otel.status_code'] === 'ERROR' || fields['error.type'] ||
+      fields['skill.version'] != null || fields.skillVersion != null || fields['skill.digest'] != null ||
+      fields['agent_insight.skill.digest'] != null || fields['agent_insight.skill.binding_unverified'] === true) return;
+  const result = objectFields(toolJson(fields[jiuwenToolResult] ?? fields['gen_ai.tool.output'] ?? fields.output));
+  const data = objectFields(result?.data);
+  const content = data?.skill_content;
+  if (result?.success !== true || result.error || data?.truncated || data?.skill_content_truncated ||
+      (data?.skill_name != null && data.skill_name !== name) || typeof content !== 'string' || !content.trim() ||
+      Buffer.byteLength(content) > 256 * 1024) return;
+  const contentSha256 = createHash('sha256').update(content).digest('hex');
+  const reported = fields['agent_insight.skill.content_sha256'];
+  if (reported == null || reported === contentSha256) return { name, contentSha256 };
+}
+
 export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): ObservationSpan {
   // Accept native roots indexed before their service name was recognized.
   let span = reported.attributes['service.name'] === 'jiuwenswarm-agent' ? normalizeJiuwenRoot(reported) : reported;
@@ -247,6 +286,16 @@ export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): Observ
     const attributes = { ...fields, [operation]: fields[operation] ?? 'chat' };
     normalizeTokenUsage(attributes);
     return { ...span, attributes };
+  }
+  const skill = jiuwenSkillName(span);
+  if (skill && (fields['skill.name'] ?? fields.skillName ?? fields.skill ?? skill) === skill) {
+    // A detached version number is not evidence that this loader executed that catalog version.
+    if ((fields['skill.version'] != null || fields.skillVersion != null) &&
+        !(fields['skill.name'] ?? fields.skillName ?? fields.skill)) {
+      return { ...span, attributes: { ...fields, kind: 'skill', [operation]: fields[operation] ?? 'execute_tool' } };
+    }
+    return { ...span, attributes: { ...fields, kind: 'skill', 'skill.name': skill,
+      [operation]: fields[operation] ?? 'execute_tool' } };
   }
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;

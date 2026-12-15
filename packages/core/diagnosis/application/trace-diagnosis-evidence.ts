@@ -19,7 +19,7 @@ export function debugDigest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function orderedSpans(trace: ObservationTraceDetail, spanId?: string) {
+function orderedSpans(trace: ObservationTraceDetail, spanId?: string, excluded?: ReadonlySet<string>) {
   const children = new Map<string, ObservationSpan[]>();
   for (const span of trace.spans) {
     const parent = span.parentSpanId ?? '';
@@ -33,7 +33,7 @@ function orderedSpans(trace: ObservationTraceDetail, spanId?: string) {
     const queue = [...selected];
     for (const span of queue) {
       for (const child of children.get(span.spanId) ?? []) {
-        if (included.has(child.spanId)) continue;
+        if (included.has(child.spanId) || excluded?.has(child.spanId)) continue;
         included.set(child.spanId, child);
         queue.push(child);
       }
@@ -67,7 +67,7 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   const steps = available.map((span, index): EvidenceStep => {
     const attributes = span.attributes;
     const kind = attributes.kind ?? attributes['gen_ai.operation.name'];
-    const module = kind === 'tool' || kind === 'execute_tool' ? 'action' : kind === 'llm' || kind === 'chat' ? 'reflection' : 'system';
+    const module = kind === 'tool' || kind === 'execute_tool' || kind === 'skill' ? 'action' : kind === 'llm' || kind === 'chat' ? 'reflection' : 'system';
     const rawStatus = attributes['otel.status_code'] ?? attributes.status ?? attributes.executionStatus ?? attributes.execution_status;
     const status = typeof rawStatus === 'string' ? rawStatus.toLowerCase() : '';
     const failed = ['error', 'failed', 'timeout', 'timed_out', 'interrupted', 'status_code_error'].includes(status)
@@ -88,9 +88,23 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   const root = selector.spanId ? spans.find(span => span.spanId === selector.spanId) : spans.find(span => span.spanId === trace.rootSpanId);
   let skill: RecordedDiagnosisSkill | undefined;
   if (root?.attributes['agent_insight.skill.binding_unverified'] !== true) {
-    skill = includeWorkflow && selector.spanId && root
-      ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
-      : identifySkill(selector.spanId ? spans : spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId));
+    const loader = (span: ObservationSpan) => span.attributes.kind === 'skill' && span.attributes['gen_ai.tool.name'] === 'skill_tool';
+    const loads = root && spans.some(loader)
+      ? orderedSpans(trace, root.spanId, new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : []))).filter(loader)
+      : [];
+    if (loads.length && root) {
+      // A loader belongs to the nearest execution, never to every ancestor in a team.
+      if (loads.every(span => {
+        const [record] = collectDiagnosisSkills([span]);
+        return record?.digest && record.contentSha256 && span.attributes['agent_insight.skill.binding_unverified'] !== true;
+      })) {
+        skill = identifySkill([root, ...loads]);
+      }
+    } else {
+      skill = includeWorkflow && selector.spanId && root
+        ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
+        : identifySkill(selector.spanId ? spans : spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId));
+    }
   }
   const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;
   const delegations = includeWorkflow && rootSpanId ? recordedWorkflowDelegations(available,

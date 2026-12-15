@@ -12,14 +12,14 @@ import { buildNativeCollaboration } from './native-collaboration';
 import type { RelatedLogTrace } from '../interfaces/internal/native-collaboration';
 import { deepSeekHarnessSession, frameworkLogTraceId, structureClaudeSubagents } from '../adapters/framework-otlp-logs';
 import { frameworkCompletion } from './stored-framework-intake';
-import type { BatchRow, JiuwenStructure, ObservationOperations } from '../interfaces/internal/storage-operations';
+import type { AcceptedBatch, BatchRow, JiuwenStructure, MatchSkillVersions, ObservationOperations, SkillContent } from '../interfaces/internal/storage-operations';
 import { indexedExecutionTrace, traceRunStatus } from './indexed-observation';
 export { traceRunStatus } from './indexed-observation';
 import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
+import { jiuwenSkillEvidence, jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
@@ -132,10 +132,14 @@ function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: strin
   return evidence;
 }
 
+function skillKey(skill: SkillContent) {
+  return skill.name + ':' + skill.contentSha256;
+}
+
 export function createObservation(
   transactional: TransactionalStore<ObservationOperations>, analytical: Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>,
   artifacts: ArtifactStore, errors: ErrorReporter, logger: Logger, instanceId: string, leaseMs: number,
-  prepareSummary?: PrepareIndexedSummary,
+  prepareSummary?: PrepareIndexedSummary, matchSkillVersions?: MatchSkillVersions,
 ): ObservationService & NormalizedTraceIntake & OtlpTraceIntake & {
   workOnce(context: WorkspaceContext): Promise<boolean>;
   listIndexedTraceDetails(context: WorkspaceContext, page: {
@@ -170,12 +174,30 @@ export function createObservation(
   async function persistBatch(context: WorkspaceContext, bytes: Uint8Array, source: BatchRow['source'], spans: readonly ObservationSpan[],
     options?: OtlpIntakeMetadata & { key?: string; wire?: OtlpWireFormat; namespace?: string },
   ) {
+    // Resolve against the submitting account once. Worker retries must not follow later catalog changes.
+    let skillBindings: AcceptedBatch['raw']['skillBindings'];
+    if (source === 'otlp' && matchSkillVersions) {
+      const requests = new Map<string, SkillContent>();
+      for (const span of spans) {
+        const skill = jiuwenSkillEvidence(span);
+        if (skill) requests.set(skillKey(skill), skill);
+      }
+      if (requests.size) {
+        try {
+          skillBindings = await matchSkillVersions(context, [...requests.values()]);
+        } catch (error) {
+          context.signal?.throwIfAborted();
+          errors.capture(error, { requestId: context.requestId, instanceId, module: 'observation' });
+        }
+      }
+    }
     async function* content() { yield bytes; }
     const raw = await untilStored(() => artifacts.put(context, content()), 'TRACE_ARTIFACT_UNAVAILABLE');
     const digest = raw.digest.slice(7);
     const key = options?.key ?? (options?.namespace ? options.namespace + ':' + digest : digest);
     const row = await untilStored(() => transactional.transaction('observation.accept', context, {
       receiptId: randomUUID(), source, key, raw: { ...raw, ...(options?.wire && { otlpWire: options.wire }),
+        ...(skillBindings?.length && { skillBindings }),
         ...(options?.observedIp && { observedIp: options.observedIp }),
         ...(options?.captureUsername && { captureUsername: options.captureUsername }) },
       traceIds: [...new Set(spans.map(span => span.traceId))],
@@ -361,7 +383,7 @@ export function createObservation(
     let result: { errorId?: string; retryMs?: number; summaryBasis?: SummaryBasis } = {};
     try {
       const raw = await readArtifact(context, batch);
-      const artifact = JSON.parse(batch.artifact_ref) as { otlpWire?: OtlpWireFormat; captureUsername?: string };
+      const artifact = JSON.parse(batch.artifact_ref) as AcceptedBatch['raw'];
       const decoded = decode(raw, batch.source, { wire: artifact.otlpWire, digest: batch.content_digest });
       const grouped = new Map<string, ObservationSpan[]>();
       for (const span of decoded.spans) {
@@ -374,10 +396,16 @@ export function createObservation(
         const masks = deleted.get(traceId) ?? new Set<string>();
         return masks.has('') ? [] : withoutDeletedSpans(spans, masks);
       });
-      const { captureUsername } = artifact;
-      const spans = captureUsername ? active.map(span => ({
-        ...span, attributes: { ...span.attributes, traceUser: captureUsername },
-      })) : active;
+      const { captureUsername, skillBindings } = artifact;
+      const bindings = new Map(skillBindings?.map(skill => [skillKey(skill), skill]));
+      const spans = captureUsername || bindings.size ? active.map(span => {
+        const evidence = bindings.size ? jiuwenSkillEvidence(span) : undefined;
+        const skill = evidence && bindings.get(skillKey(evidence));
+        if (!skill && !captureUsername) return span;
+        return { ...span, attributes: { ...span.attributes, ...(captureUsername && { traceUser: captureUsername }),
+          ...(skill && { 'skill.version': skill.version, 'skill.digest': skill.digest,
+            'agent_insight.skill.content_sha256': skill.contentSha256 }) } };
+      }) : active;
       await untilStored(() => analytical.append('observation.project-spans', context, {
         spans, receiptId: batch.receipt_id, sequenceId: batch.sequence_id, contentDigest: 'sha256:' + batch.content_digest,
       }), 'TRACE_ANALYTICAL_UNAVAILABLE');

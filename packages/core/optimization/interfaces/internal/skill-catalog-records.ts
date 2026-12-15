@@ -6,6 +6,8 @@ export type PublishOptimizationDraft = (db: WriteSession, context: CallContext, 
     files: SkillFiles, changeLog: string, requireExternalVerification?: boolean) => Promise<SkillPublication>;
 
 export interface SkillCatalogRecords extends SkillCatalogService {
+  matchSkillVersions(context: CallContext, requests: readonly { name: string; contentSha256: string }[]):
+    Promise<readonly { name: string; contentSha256: string; version: number; digest: string }[]>;
   storeEnterpriseSkill(context: CallContext, name: string, files: SkillFiles, operationKey: string,
     guard: (db: WriteSession) => Promise<void>): Promise<SkillVersionReceipt>;
   publishFilesForExternalVerification(context: CallContext, name: string, files: SkillFiles, operationKey?: string): Promise<SkillVersionSummary>;

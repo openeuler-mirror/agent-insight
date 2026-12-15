@@ -96,6 +96,16 @@ const readVersions = sql<'read', { ids: readonly string[] }, VersionRow>(
   ' FROM optimization_skill_versions WHERE skill_id=ANY($1::varchar[]) ORDER BY version DESC',
   input => [input.ids],
 );
+type SkillContentRow = Pick<FullVersionRow, 'version' | 'files_json' | 'content_digest'> & { name: string };
+const skillContentPageSize = 8;
+const readSkillContents = sql<'read', Scope & { names: readonly string[]; offset: number }, SkillContentRow>(
+  'read', 'optimization.match-skill-contents',
+  'SELECT s.name, v.version, v.files_json, v.content_digest FROM optimization_skills s ' +
+  'JOIN optimization_skill_versions v ON v.skill_id=s.skill_id ' +
+  'WHERE s.project_id=$1 AND s.workspace_id=$2 AND s.owner_id=$3 AND s.name=ANY($4::varchar[]) ' +
+  'ORDER BY s.skill_id, v.version LIMIT $5 OFFSET $6',
+  input => [...scopeValues(input), input.names, skillContentPageSize, input.offset],
+);
 const readVersion = sql<'read', VersionKey, FullVersionRow>(
   'read', 'optimization.read-skill-version',
   'SELECT * FROM optimization_skill_versions WHERE skill_id=$1 AND version=$2', versionValues,
@@ -149,7 +159,7 @@ const saveReceipt = sql<'write', OperationKey & { digest: string; receipt: Skill
   input => [...operationValues(input), input.digest, JSON.stringify(input.receipt)],
 );
 
-function filesOf(row: FullVersionRow): SkillFiles {
+function filesOf(row: Pick<FullVersionRow, 'files_json'>): SkillFiles {
   return JSON.parse(row.files_json) as SkillFiles;
 }
 
@@ -244,6 +254,28 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
     const files = skillFiles({ ...filesOf(active), 'SKILL.md': input.renderContent(head.latest_version + 1) });
     const { version } = await appendVersion(db, head, files, false, 'not_required', input.changeLog);
     return { name: head.name, version, isUploaded: head.enabled };
+  });
+  const runMatchSkillVersions = operations.snapshot('match-skill-versions', async (
+    db, context, requests: Parameters<SkillCatalogRecords['matchSkillVersions']>[1],
+  ) => {
+    if (!requests.length) return [];
+    const names = [...new Set(requests.map(request => request.name))];
+    const wanted = new Set(requests.map(request => request.name + ':' + request.contentSha256));
+    const matches = new Map<string, { name: string; contentSha256: string; version: number; digest: string } | null>();
+    for (let offset = 0; ; offset += skillContentPageSize) {
+      const rows = await db.query(readSkillContents, { ...scope(context), names, offset });
+      for (const row of rows) {
+        const contentSha256 = createHash('sha256').update(filesOf(row)['SKILL.md']).digest('hex');
+        const key = row.name + ':' + contentSha256;
+        if (!wanted.has(key)) continue;
+        // Equal SKILL.md files can belong to versions with different scripts or other assets.
+        matches.set(key, matches.has(key) ? null : {
+          name: row.name, contentSha256, version: row.version, digest: row.content_digest,
+        });
+      }
+      if (rows.length < skillContentPageSize) break;
+    }
+    return [...matches.values()].filter(match => match !== null);
   });
   const runResolveVersion = operations.snapshot('resolve-version', async (db, context, reference: SkillReference, version: number) => {
     const [head] = await db.query(byReference, { ...scope(context), id: reference.id });
@@ -468,6 +500,7 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
         source: query.source === 'all' ? undefined : query.source };
       return runListSkills(context, selector, offset, query, pageSize);
     },
+    matchSkillVersions: (input, requests) => runMatchSkillVersions(contextOf(input), requests),
     getSkill: (input, name, previewVersion) => runGetSkill(contextOf(input), name, previewVersion),
     async versionStatistics(input, name) {
       const context = contextOf(input);

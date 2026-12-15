@@ -274,6 +274,8 @@ OpenCode、JiuwenSwarm、Codex、Pi Agent、Qoder CLI、xiaoO、Hermes、QwenPaw
 
 通过安装页更新 JiuwenSwarm 采集器并重启 AgentServer 后，同一主 Agent 会话的连续对话在一条 Trace 下按轮展示。主 Agent 下的 USER 节点显示实际提问，保留请求原名与下层模型、工具调用。诊断使用用户输入，忽略模型上下文中重复的历史提问。摘要显示首轮输入、最新输出和执行区间合计耗时，扣除轮间等待。两轮使用相同模型时仍可按该模型筛选。需要 Jiuwen SDK 提供导出扩展接口，旧版 SDK 按原生 Trace 展示。
 
+九问通过 `skill_tool` 加载技能时，Trace 根据参数 `skill_name` 识别技能并保留原始工具调用。直接读取 `SKILL.md` 不计为技能调用。对新上报的 OTLP，平台只在加载成功、返回的完整正文与上报账号下同名技能的某个登记版本逐字节一致且匹配唯一时，自动关联版本。未登记、正文缺失或多个版本共用相同正文时，仍显示调用，不按当前激活版本猜测。步骤核验需要能确定执行版本，生成优化计划还需要可追溯的诊断证据和技能修复建议。
+
 在 JiuwenSwarm 的普通 Trace 和团队 Trace 详情中，模型和工具调用按执行主体显示在对应的 Agent 分支。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下。直接打开某个调用可定位到对应分支。只有 HTTP 健康检查 Span 的 JiuwenSwarm Trace 不会建立索引，同批上报的 Agent Trace 仍可查询。
 
 Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。有正耗时的短 Span 保留可见时间条，亚毫秒耗时显示小数。JiuwenSwarm 的任务迭代显示为同一 Agent 的步骤，子 Agent 根据上报的执行主体和委托关系关联。
