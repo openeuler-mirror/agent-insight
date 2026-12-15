@@ -350,6 +350,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       throw observationError('TRACE_STORAGE_UNAVAILABLE', 'unavailable', '观测存储暂时不可用。请稍后重试。', true, cause);
     }
   }
+  /** Merge RAS events for visible tasks after pagination, even when no anomaly filter was requested. */
   async function addFaultDetails(context: WorkspaceContext, rows: ObservedExecution[]) {
     const taskIds = [...new Set(rows.flatMap(row => row.taskId ? [row.taskId] : []))];
     if (!taskIds.length) return rows;
@@ -586,7 +587,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       const end = visible.at(-1);
       const numericSort = query.sort !== 'status' && query.sort !== 'agent';
       const items = visible.map(item => item.row);
-      return { items: query.anomaly ? await addFaultDetails(context, items) : items, ...(end && result.length > query.limit && {
+      return { items: await addFaultDetails(context, items), ...(end && result.length > query.limit && {
         nextCursor: signature + '.' + Buffer.from(JSON.stringify([numericSort ? Number(end.value) : end.value,end.row.executionId])).toString('base64url'),
       }) };
     },

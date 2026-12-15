@@ -12,6 +12,7 @@ const checkpoint = { epoch: '4', generation: 'generation' };
 const traceId = '00000000000000000000000000000001';
 const fact = {
   trace_key: traceId, execution_key: traceId, timestamp_ms: 100, page_value: 100,
+  task_key: 'task-1', trace_status: 'success', anomaly: 'normal',
   summary_revision: 'storage-revision', visibility_trace_revision: 'projected-revision', visibility_observed_ip: '192.0.2.1',
 };
 
@@ -25,6 +26,10 @@ function fixture(visibility: TraceVisibilityReader, owner: string | undefined, p
       return work({
         async query<P,R>(statement: Statement<'read',P,R>): Promise<readonly R[]> {
           statements.push(statement.name);
+          if (statement.name === 'observation.browser.fault-events') {
+            const event = { taskId: 'task-1', type: 'anomaly', anomalyKind: 'llm_thinking_loop', severity: 'low', payloadJson: '{}' };
+            return [{ event_json: JSON.stringify(event) }] as unknown as R[];
+          }
           return (statement.name === 'observation.browser.published'
             ? [{ trace_id: traceId, receipt_id: 'receipt', observed_ip: '192.0.2.2' }]
             : []) as unknown as R[];
@@ -56,6 +61,9 @@ test('verified owner visibility serves list and aggregates from the projected re
   const page = await data.index.page(context, filter);
   assert.equal(page.items[0].traceRevision, 'projected-revision');
   assert.equal(page.items[0].observedIp, '192.0.2.1');
+  assert.equal(page.items[0].traceStatus, 'success');
+  assert.equal(page.items[0].anomaly, 'abnormal');
+  assert.equal(page.items[0].faultType, 'llm_thinking_loop');
   assert.equal((await data.index.statistics(context, filter)).total, 1);
   assert.deepEqual(await data.index.facetValues(context, filter, 'agentName'), [{ value: 'owner', count: 1 }]);
   assert.equal(data.queries.length, 3);
@@ -65,7 +73,7 @@ test('verified owner visibility serves list and aggregates from the projected re
     assert.equal(query.params.visibility_owner, 'bound-account');
     assert.equal(query.params.visibility_generation, checkpoint.generation);
   }
-  assert.deepEqual([...new Set(data.statements)], ['observation.browser.overlays','observation.browser.tags']);
+  assert.deepEqual([...new Set(data.statements)], ['observation.browser.overlays','observation.browser.tags','observation.browser.fault-events']);
 });
 
 test('agent filtering uses the identity of the experiment that produced the Trace', async () => {
