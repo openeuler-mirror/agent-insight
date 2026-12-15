@@ -7,6 +7,7 @@ A single host uses **SQLite** for transactions by default. **ClickHouse is requi
 | Environment | Choose | Requirements |
 | --- | --- | --- |
 | Docker, online, no database | [Images](#image-installation) | Docker Engine, Compose v2 and matching API and Web images. The script can start bundled ClickHouse |
+| Offline host without Compose | [Standalone bundle](#build-a-standalone-offline-bundle-in-gitcode) | Linux and Docker Engine. Includes PostgreSQL and ClickHouse by default |
 | Offline server | [Offline deployment](#offline-deployment) | Matching platform images, release scripts and configuration, plus a ClickHouse image or accessible service |
 | Build from source | [Source](#source-installation) | Node.js, npm, Bash, accessible ClickHouse and installer build dependencies |
 | Existing databases | [Database selection](#database-selection) | Both methods support external databases. Configure connections before startup |
@@ -78,6 +79,39 @@ The script loads both images locally, verifies their architecture and prints siz
 Web includes the Next.js standalone output, static assets and the Node.js runtime for dynamic pages, redirects and proxying `/install` and `/v1`. API includes server code, production dependencies, built-in Skills, the Harbor runtime and prebuilt client installers. BuildKit manages the build cache.
 
 By default each architecture gets one `.tar.gz` archive containing API and Web. The script writes `MD5SUMS` in `dist/images-<version>-<architecture or all>-<UTC timestamp>/`. Set `--output` to select a new directory or use `--load-only` to skip export. The build host needs gzip and either md5sum or md5. Pass the compressed file directly to `docker load -i`.
+
+### Build a standalone offline bundle in GitCode
+
+The target Linux host needs Docker Engine and can run without Compose or Internet access. The builder needs network access. Merge the [workflow YAML](../../../../.atomgit/workflows/package-offline.yml) and packaging scripts together into the default branch `master` to register the [manual workflow](https://docs.gitcode.com/docs/help/home/org_project/pipeline/running-pipelines/manually-trigger-pipeline/).
+
+1. Open **Actions → Agent Insight 离线镜像 → Run** and select `master`. When the job starts, it checks out the latest commit on the current repository's `master` branch. Check the exact revision in the log or the artifact's `source-commit`. Builds are manual and queued one at a time.
+2. Select `amd64` for x86_64 or `arm64` for aarch64. PostgreSQL and ClickHouse are checked by default. Uncheck PostgreSQL before selecting MariaDB or openGauss. Multiple transactional databases are rejected before downloads. The plan-only checkbox validates inputs and trigger permissions without producing artifacts.
+3. Download the ZIP from the completed run's artifacts. Retention is set to seven days. Check repository download permissions and save a copy before expiration. Keep credentials and customer files out of artifacts.
+4. Extract the ZIP and transfer its contents into an empty directory on the target. Follow `INSTALL.txt`. This procedure supports one standalone installation per host. Back up the corresponding `.env` and data volumes together.
+
+| Selection | Images | Configuration |
+|---|---|---|
+| One transactional database and ClickHouse | Web, API, both databases | Credentials and tables are initialized locally |
+| ClickHouse only | Web, API, ClickHouse | SQLite on the API volume |
+| One transactional database only | Web, API, selected database | Configure external ClickHouse |
+| None | Web, API | SQLite by default, external ClickHouse required |
+
+```bash
+sha256sum -c SHA256SUMS && md5sum -c MD5SUMS
+# Continue only if both checks pass, in a directory containing this bundle only.
+tar -xf agent-insight-*.tar
+cd agent-insight-*/
+bash deploy.sh init
+# Edit .env as needed before starting the services.
+bash deploy.sh install
+bash deploy.sh status
+```
+
+The installer saves the first available Web port from 4311 through 4330. An explicit `WEB_PORT` must be free. API and database ports are unpublished by default. Optional mappings are `API_PUBLISH_PORT`, `POSTGRES_PUBLISH_PORT` (use `TRANSACTIONAL_PUBLISH_PORT` for other transactional databases), `CLICKHOUSE_HTTP_PUBLISH_PORT` and `CLICKHOUSE_TCP_PUBLISH_PORT`. These bind to loopback by default. Without a bundled ClickHouse, set a container-accessible `CLICKHOUSE_URL`, database name and credentials before installation. Use `bash deploy.sh restart` after port changes. The separate custom evaluator script runner is outside this bundle.
+
+**Maintaining dependencies**  The openEuler x86 and GitCode hosted ARM runners need Git, Bash, GNU tar, curl, xz, gzip and Python 3.8+. No Docker daemon is required. Builds use Node.js, npm and Python package sources. Offline bundles use the separate `offline-runtime` stage in the Dockerfile. Regular builds still use the `runtime` stage. The public Shanghai SWR snapshot contains UBI9, Harbor, Python, PostgreSQL and ClickHouse. Missing optional MariaDB and openGauss layers are downloaded by pinned platform digest from `mirror.gcr.io` when selected. Download or checksum failures stop the build.
+
+To refresh dependencies or reduce reliance on external mirrors, run `python3 deploy/images/prepare_offline_deps.py amd64 --extra`, then repeat for `arm64` on a trusted online Docker Buildx host with native or emulated architecture support. The optional flag includes both additional database images. The script creates a local snapshot only. Inspect it for third-party content only, push it to `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-build-deps`, verify anonymous access and update the per-architecture manifest digests in [BUNDLES](../../../../deploy/images/offline_images.py). Regular builds require no SWR credentials. When the Dockerfile or .dockerignore changes, review runtime, file selection and entry points before updating the packaging script and SHA-256 checks. Test both architectures again.
 
 ### Offline deployment
 
