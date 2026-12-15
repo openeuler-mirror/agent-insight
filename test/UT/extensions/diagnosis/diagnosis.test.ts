@@ -111,6 +111,43 @@ test('imported nested tool calls survive normalization and native projected tool
   assert.equal(native.executions[1].session.interactions.flatMap(i=>i.tool_calls??[]).length,1);
 });
 
+test('Jiuwen skill_tool stays a named call on its owning agent in both diagnosis bundles', () => {
+  const root = { ...spans[0], attributes: { kind: 'agent' } };
+  const member = { ...spans[1], attributes: { kind: 'agent' } };
+  const model = { ...spans[2], parentSpanId: member.spanId, attributes: { kind: 'llm', output: 'answer' } };
+  const loader = { ...spans[3], parentSpanId: model.spanId, name: 'execute_tool skill_tool', attributes: {
+    kind: 'skill', 'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.id': 'load-1',
+    'gen_ai.tool.input': '[[{"skill_name":"xlsx"}],{}]', 'gen_ai.tool.output': 'Workbook instructions',
+    'skill.name': 'xlsx', 'skill.version': 2,
+  } };
+  const ordinary = { ...loader, spanId: 'read', name: 'read_file', attributes: { kind: 'tool', 'gen_ai.tool.name': 'read_file' } };
+  const independent = { ...loader, spanId: 'standalone', name: 'other', attributes: { kind: 'skill' } };
+  for (const project of [coreBundle, spanBundle]) {
+    for (const agents of [[member], [root, member]]) {
+      const bundle = project(traceId, [...agents, model, loader, ordinary, independent]);
+      assert.deepEqual(bundle.executions.map(e => e.execution.taskId), [...agents.map(a => a.spanId), independent.spanId]);
+      const owner = bundle.executions.find(e => e.execution.taskId === member.spanId)!;
+      assert.equal(owner.execution.llmCallCount, 1);
+      const row = owner.session.interactions.find(i => i.spanId === loader.spanId)!;
+      assert.equal(row.trace_kind, 'tool');
+      assert.deepEqual(row.tool_calls, [{ id: 'load-1', type: 'function', state: 'success',
+        function: { name: 'skill_tool', arguments: loader.attributes['gen_ai.tool.input'] },
+        output: 'Workbook instructions', skill: { name: 'xlsx', version: 2 } }]);
+      assert.equal(owner.session.interactions.filter(i => i.tool_calls).length, 2);
+      assert.equal(bundle.executions.flatMap(e => e.session.interactions).filter(i => i.spanId === loader.spanId).length, 1);
+    }
+    const simple = project(traceId, [root, { ...loader, parentSpanId: root.spanId, attributes: {
+      kind: 'skill', 'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}',
+      'gen_ai.tool.call.result': 'loaded', 'skill.name': 'xlsx',
+    } }]);
+    assert.equal(simple.executions.length, 1);
+    assert.equal(simple.executions[0].execution.llmCallCount, 0);
+    assert.deepEqual(simple.executions[0].session.interactions[0].tool_calls, [{ id: loader.spanId, type: 'function',
+      state: 'success', function: { name: 'skill_tool', arguments: '{"skill_name":"xlsx"}' }, output: 'loaded', skill: { name: 'xlsx' } }]);
+  }
+  assert.equal(loader.attributes.kind, 'skill');
+});
+
 test('diagnosis commands reject CLI abbreviations, inline output paths and alternate library roots',()=>{
   assert.equal(validDiagnosisCommand('trajectory.js',['trajectory.json','node','--index','2']),true);
   assert.equal(validDiagnosisCommand('fault_modes.js',['show','plan.req_omission','--json']),true);

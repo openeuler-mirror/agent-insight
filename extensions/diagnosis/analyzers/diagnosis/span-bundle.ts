@@ -9,12 +9,17 @@ const pick = (a: ObservationSpan['attributes'], keys: string[]) => {
 const isUser = (a: ObservationSpan['attributes']) => a.role === 'user' || a.role === 'human' ||
   a.kind === 'user' || a.trace_kind === 'user' || a['openjiuwen.trajectory.record.kind'] === 'turn';
 
+// A Jiuwen Skill load is a call by the current agent, not an independent execution.
+const isSkillLoader = (a: ObservationSpan['attributes']) => a.kind === 'skill' && a['gen_ai.tool.name'] === 'skill_tool';
+const interactionKind = (a: ObservationSpan['attributes']) =>
+  isSkillLoader(a) ? 'tool' : String(a.kind ?? a['gen_ai.operation.name'] ?? '');
+
 export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
   const ordered = [...spans].sort((a, b) => a.startTimeUnixNano.length - b.startTimeUnixNano.length ||
     a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) || a.spanId.localeCompare(b.spanId));
   const byId = new Map(ordered.map(s => [s.spanId, s]));
   const agents = new Map(ordered.filter(s => ['agent', 'execute_agent', 'invoke_agent', 'skill', 'execute_skill'].includes(
-    String(s.attributes.kind ?? s.attributes['gen_ai.operation.name'])) || typeof s.attributes.executionId === 'string' && !s.attributes.role).map(s => [s.spanId, s]));
+    interactionKind(s.attributes)) || typeof s.attributes.executionId === 'string' && !s.attributes.role && !isSkillLoader(s.attributes)).map(s => [s.spanId, s]));
   const fallback = ordered.find(s => !s.parentSpanId) ?? ordered[0];
   if (fallback) agents.set(fallback.spanId, fallback);
   const owner = (span: ObservationSpan): ObservationSpan => {
@@ -46,11 +51,12 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
       reasoning.set(parentSpanId, chunks);
     }
     const hasUserEvents = group.some(span => isUser(span.attributes));
-    const projectedCalls = new Set(group.filter(s => ['tool','execute_tool'].includes(String(s.attributes.kind ?? s.attributes['gen_ai.operation.name'])))
+    const projectedCalls = new Set(group.filter(s => ['tool','execute_tool'].includes(interactionKind(s.attributes)))
       .flatMap(s => typeof s.attributes['gen_ai.tool.call.id'] === 'string' ? [s.attributes['gen_ai.tool.call.id']] : []));
     for (const span of group) {
       const a = span.attributes;
-      const kind = String(a.kind ?? a['gen_ai.operation.name'] ?? '');
+      const kind = interactionKind(a);
+      const loader = isSkillLoader(a);
       const input = pick(a, ['gen_ai.input.messages', 'llm.input_messages', 'requestMessages', 'input', 'input.value', 'query']);
       const output = pick(a, ['gen_ai.output.messages', 'output', 'output.value', 'content', 'gen_ai.tool.call.result']);
       const rawStatus = pick(a, ['otel.status_code', 'status', 'executionStatus', 'traceStatus']);
@@ -60,7 +66,7 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
         agent: agent.name, name: span.name, trace_kind: modelIds.has(span.spanId) ? 'llm' : kind,
         modelID: modelIds.has(span.spanId) ? text(a['gen_ai.response.model'] ?? a['gen_ai.request.model'] ?? a.model) || undefined : undefined, status: failed ? 'error' : 'success', error: error || undefined };
       const original = record(a.interaction);
-      if (Object.keys(original).length) {
+      if (!loader && Object.keys(original).length) {
         if (a.role === 'tool' && projectedCalls.has(String(original.tool_call_id))) continue;
         const calls = Array.isArray(original.tool_calls) ? original.tool_calls.filter(call => !projectedCalls.has(String(record(call).id))) : undefined;
         const parts = Array.isArray(original.parts) ? original.parts.filter(part => record(part).type !== 'tool' || !projectedCalls.has(String(record(part).callID))) : undefined;
@@ -69,12 +75,17 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
         continue;
       }
       if (kind === 'tool' || kind === 'execute_tool') {
+        const skill = loader && a['skill.name'] ? { name: a['skill.name'],
+          ...(a['skill.version'] != null && { version: a['skill.version'] }) } : undefined;
         interactions.push({ ...source, role: 'assistant', content: '',
           reasoning_content: text(a.reasoning_content ?? a['gen_ai.reasoning']), tool_calls: [{
           id: text(a['gen_ai.tool.call.id'] ?? span.spanId), type: 'function',
           function: { name: text(a['gen_ai.tool.name'] ?? a.toolName ?? span.name),
-            arguments: text(pick(a, ['gen_ai.tool.call.arguments', 'arguments', 'input', 'input.value'])) },
-          state: failed ? 'error' : 'success', output: text(output) || error,
+            arguments: text(loader ? a['gen_ai.tool.call.arguments'] ?? a['gen_ai.tool.input'] ?? a.input ?? a['input.value']
+              : pick(a, ['gen_ai.tool.call.arguments', 'arguments', 'input', 'input.value'])) },
+          ...(skill && { skill }),
+          state: failed ? 'error' : 'success',
+          output: text(loader ? a['gen_ai.tool.call.result'] ?? a['gen_ai.tool.output'] ?? output : output) || error,
         }] });
         continue;
       }
