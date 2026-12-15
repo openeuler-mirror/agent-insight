@@ -71,7 +71,9 @@ test('publishes readiness only after the live connection confirms the requested 
   assert.notEqual(inventory[2].revision, inventory[1].revision);
   inventory[2].accept({ acceptedRevision: inventory[2].revision });
   await wait(() => existsSync(path), 'current generation marker');
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { clientId, startId });
+  const marker = JSON.parse(await readFile(path, "utf8"));
+  assert.deepEqual(marker, { clientId, startId, ras: { pid: process.pid, expires: marker.ras.expires } });
+  assert.ok(marker.ras.expires > Date.now());
   reconnected.abort();
   assert.equal(existsSync(path), false);
   control.close();
@@ -188,55 +190,43 @@ test('a fixed ordinary-device credential disables only the control task after th
   assert.deepEqual(calls, ['device.heartbeat']);
 });
 
-import { attachTerminal } from '../../../../apps/client/src/bootstrap/terminal-ras';
-import { terminalRequest } from '../../../../apps/client/src/communication/terminal-ras';
+import { terminalEvent } from '../../../../apps/client/src/bootstrap/terminal-ras';
+import { enqueueTerminal, terminalSnapshot, rasScope } from '../../../../apps/client/src/communication/terminal-ras';
+import { openDeviceSpool } from '../../../../apps/client/src/communication/device-spool';
+import { writeRasConfig } from '../../../../apps/client/src/capabilities/ras/ras-config';
+import { writeFile } from 'node:fs/promises';
 
-test('terminal bridge binds proofs and sanitized observations to the device', { skip: process.platform === 'win32' }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'ras-'));
-  const controller = new AbortController();
-  t.after(() => { controller.abort(); return rm(dir, { recursive: true, force: true }); });
-  const socket = join(dir, 'ras.sock');
-  const receipt = { platform: 'opencode' as const, clientId: 'registered-device', configRef: 'ref',
-    configVersion: 'ras-config@1-1-ref', checksum: 'sha256:' + 'a'.repeat(64) };
-  let loaded = 0;
-  let ready = false;
-  await attachTerminal(dir, controller.signal, async () => ready ? { receipt, config: {} } : undefined, async () => { loaded++; }, async events => {
-    assert.equal(events[0].taskId, 'ses_1');
-    assert.doesNotMatch(JSON.stringify(events), /private-thought/);
-    assert.equal((events[0].payload as any).channel, 'llm_output');
-    assert.deepEqual((events[0].payload as any).trace_anchor, { message_id: 'm', part_id: 'p', channel: 'llm_output' });
-    const payload = events[0].payload as any;
-    if (payload.level === 'L1' || payload.level === 'L2') {
-      assert.equal(events[0].severity, payload.level === 'L1' ? 'low' : 'medium');
-      assert.equal(payload.mode, payload.level === 'L1' ? 'suffix_cycle' : 'similar_clauses');
-      assert.equal(payload.count, 5);
-    }
-    return 'accepted';
-  });
-  assert.deepEqual(await terminalRequest(socket, { op: 'config' }), { pending: true });
-  await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt }));
-  ready = true;
-  assert.deepEqual((await terminalRequest(socket, { op: 'config' })).receipt, receipt);
-  await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt: { ...receipt, clientId: 'foreign' } }));
-  await assert.rejects(terminalRequest(socket, { op: 'loaded', receipt: { ...receipt, checksum: 'changed' } }));
-  await terminalRequest(socket, { op: 'loaded', receipt });
-  assert.equal(loaded, 1);
-  const { createConnection } = await import('node:net');
-  for (const bad of ['{broken}\n', 'x'.repeat(132000)]) {
-    await new Promise<void>(resolve => {
-      const sock = createConnection(socket, () => sock.write(bad));
-      sock.on('error', () => {}).on('close', () => resolve()).resume();
-    });
+test('terminal persists only bounded evidence with the installed device proof, including long paths', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ras-' + 'x'.repeat(110)));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const clientId = 'registered-device', startId = randomUUID(), text = '{}';
+  const receipt = { platform: 'opencode' as const, clientId, configRef: 'ref',
+    configVersion: 'ras-config@1-1-ref', checksum: 'sha256:' + createHash('sha256').update(text).digest('hex') };
+  await writeRasConfig(join(root, 'ras-config'), { receipt, text });
+  await writeFile(join(root, 'service.json'), JSON.stringify({ startId, stateDirectory: root }), { mode: 0o600 });
+  const ready = (proof?: typeof receipt) => writeFile(join(root, 'ready-' + startId + '.json'),
+    JSON.stringify({ clientId, startId, ras: { pid: process.pid, expires: Date.now() + 60000, receipt: proof } }), { mode: 0o600 });
+  await ready();
+  assert.equal(await terminalSnapshot(root), undefined);
+  await assert.rejects(enqueueTerminal(root, receipt));
+  await ready(receipt);
+  assert.deepEqual((await terminalSnapshot(root))?.receipt, receipt);
+  await assert.rejects(enqueueTerminal(root, { ...receipt, clientId: 'foreign' }));
+  await enqueueTerminal(root, receipt);
+  const finding = { session: 'ses_1', message: 'm', part: 'p', start: 0, end: 200, level: 'L3',
+    fault: 'normal', channel: 'llm_output', text: 'private-thought' } as const;
+  assert.throws(() => terminalEvent(finding, 'unknown' as never, receipt.configVersion));
+  assert.throws(() => terminalEvent({ ...finding, channel: 'user' as never }, 'judge_normal', receipt.configVersion));
+  for (const rule of [{ level: 'L1', mode: 'suffix_cycle', period: 12 }, { level: 'L2', mode: 'similar_clauses' }] as const) {
+    const local = { ...finding, ...rule, fault: 'text_repetition', threshold: 5, count: 5 } as const;
+    assert.throws(() => terminalEvent({ ...local, count: 4 }, 'anomaly', receipt.configVersion));
+    const event = terminalEvent(local, 'anomaly', receipt.configVersion);
+    assert.equal(event.severity, rule.level === 'L1' ? 'low' : 'medium');
+    assert.deepEqual((event.payload as any).trace_anchor, { message_id: 'm', part_id: 'p', channel: 'llm_output' });
+    await enqueueTerminal(root, receipt, event);
   }
-  assert.deepEqual((await terminalRequest(socket, { op: 'config' })).receipt, receipt);
-  const finding = { session: 'ses_1', message: 'm', part: 'p', start: 0, end: 200, level: 'L3', fault: 'normal', channel: 'llm_output', text: 'private-thought' };
-  assert.equal(await terminalRequest(socket, { op: 'event', receipt, finding, phase: 'judge_normal' }), 'accepted');
-  await assert.rejects(terminalRequest(socket, { op: 'event', receipt, finding, phase: 'unknown' }));
-  await assert.rejects(terminalRequest(socket, { op: 'event', receipt, finding: { ...finding, channel: 'user' }, phase: 'judge_normal' }));
-  const local = { ...finding, fault: 'text_repetition', threshold: 5, count: 5 };
-  const event = { op: 'event', receipt, phase: 'anomaly' };
-  for (const rule of [{ level: 'L1', mode: 'suffix_cycle', period: 12 }, { level: 'L2', mode: 'similar_clauses' }]) {
-    assert.equal(await terminalRequest(socket, { ...event, finding: { ...local, ...rule } }), 'accepted');
-    await assert.rejects(terminalRequest(socket, { ...event, finding: { ...local, ...rule, count: 4 } }));
-  }
+  const queue = await openDeviceSpool(root, rasScope(clientId));
+  const records = await queue.pending();
+  assert.equal(records.length, 3);
+  assert.doesNotMatch(JSON.stringify(records), /private-thought/);
 });

@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { terminalRequest } from '../communication/terminal-ras';
+import { terminalEvent } from './terminal-ras';
+import { terminalSnapshot, enqueueTerminal } from '../communication/terminal-ras';
 import { createRecovery, createTerminalThinking, type TerminalActions } from '../capabilities/ras/terminal-thinking';
 import { openCodeTerminal, internalJudges } from '../../../../extensions/observation/agent-runtimes/opencode/terminal';
 import collect, { setupOpenCodeV2 } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
@@ -10,26 +11,22 @@ declare const __NATIVE_V2__: boolean;
 const home = process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight');
 function endpoint(scope: string) {
   if (!/^[a-f0-9]{24}$/.test(scope)) throw Error('INVALID_DEVICE_SCOPE');
-  return join(home, 'device-client', scope, 'ras.sock');
+  return join(home, 'device-client', scope);
 }
 
 /** Validate a bundled entry without registering hooks or acknowledging a configuration. */
 async function insightCheck({ scope, live }: { scope: string; live: boolean }) {
-  const socket = endpoint(scope);
+  const root = endpoint(scope);
   const stub: TerminalActions = { async judge() { return ''; }, record() {}, async recover() {} };
   createTerminalThinking({ enabled: false, detectors: { llm_thinking_loop: { enabled: false } } }, stub).close();
   if (!live) return;
-  if (!existsSync(socket)) {
+  if (!existsSync(root)) {
     console.warn('Collector only. RAS requires an online device and synchronized configuration.');
     return;
   }
-  const snapshot = await terminalRequest(socket, { op: 'config' }).catch(() => undefined);
+  const snapshot = await terminalSnapshot(root).catch(() => undefined);
   if (!snapshot) {
     console.warn('Collector only. Check device connectivity and restart OpenCode to retry RAS.');
-    return;
-  }
-  if ('pending' in snapshot) {
-    console.warn('RAS pending. Synchronize OpenCode settings in Insight before use.');
     return;
   }
   createTerminalThinking(snapshot.config, stub).close();
@@ -52,7 +49,7 @@ async function start(context: any) {
 async function attachRas(context: any, native: boolean, hooks: any, judges: ReturnType<typeof internalJudges>) {
   const { scope } = JSON.parse(readFileSync(join(home, 'opencode-release.json'), 'utf8'));
   const path = endpoint(scope);
-  if (!existsSync(path) && !existsSync(join(home, 'device-client', scope, 'service.json'))) return hooks;
+  if (!existsSync(join(path, 'service.json'))) return hooks;
   let observer: ReturnType<typeof createTerminalThinking> | undefined;
   let loaded = '';
   const adapter = openCodeTerminal(context, native, {
@@ -68,15 +65,15 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
   }
   async function refresh() {
     try {
-      let snapshot = await terminalRequest(path, { op: 'config' });
-      if ('pending' in snapshot) {
+      let snapshot = await terminalSnapshot(path);
+      if (!snapshot) {
         suspend();
         for (const delay of [50, 150, 300]) {
           await new Promise(resolve => setTimeout(resolve, delay));
-          snapshot = await terminalRequest(path, { op: 'config' });
-          if (!('pending' in snapshot)) break;
+          snapshot = await terminalSnapshot(path);
+          if (snapshot) break;
         }
-        if ('pending' in snapshot) {
+        if (!snapshot) {
           console.warn('Agent Insight RAS pending. Automatic intervention paused until configuration is available.');
           return;
         }
@@ -89,12 +86,12 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
       const actions: TerminalActions = {
         judge: adapter.judge,
         record(finding, phase) {
-          const saved = terminalRequest(path, { op: 'event', receipt, finding, phase, occurredAt: new Date().toISOString() })
+          const saved = enqueueTerminal(path, receipt, terminalEvent(finding, phase, receipt.configVersion))
             .then(() => true, () => { if (observer === next) suspend(); warn(); return false; });
           if (phase === 'anomaly') accepted.set(finding, saved);
         },
         async recover(finding, current) {
-          // Only intervene after the resident device accepts this policy and persists the anomaly.
+          // Require durable enqueue under the active policy before any intervention.
           if (!await accepted.get(finding) || observer !== next || !current()) return;
           const settings = config as { recovery?: { notify_user_on_warning?: boolean } };
           await recovery(finding, current, actions.record, settings.recovery?.notify_user_on_warning !== false,
@@ -102,7 +99,7 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
         },
       };
       const next = createTerminalThinking(config, actions);
-      await terminalRequest(path, { op: 'loaded', receipt });
+      await enqueueTerminal(path, receipt);
       observer = next;
       loaded = version;
     } catch { suspend(); warn(); }

@@ -1,24 +1,17 @@
-import { attachTerminal } from './terminal-ras';
+import { maxBytes, rasScope, type Envelope, type NativeRasEvent } from '../communication/terminal-ras';
 import { createHash, randomUUID } from 'node:crypto';
 import { renameSync, rmSync } from 'node:fs';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DevicePlatformReport } from '../../../../packages/core/foundation/device-management/device-lifecycle-service';
-import type { RasEventInput } from '../../../../packages/core/observation/interfaces/observation-ras-service';
 import { createThinkingLoopDetector } from '../capabilities/ras/opencode-thinking-loop.mjs';
 import { configReference, readRasConfig, verifyRasSnapshot, writeRasConfig, type LocalRasReceipt } from '../capabilities/ras/ras-config';
 import { DeviceRequestError, deviceIdPattern } from '../communication/device-request';
 import { openDeviceSpool } from '../communication/device-spool';
 import type { DeviceCommandSocket } from '../communication/evaluation-websocket';
 
-type NativeRasEvent = Omit<RasEventInput, 'ts'> & { readonly ts?: number | string };
-type Envelope = { command: { messageId: string } } & (
-  | { operation: 'ras.events'; payload: { events: readonly NativeRasEvent[] } }
-  | { operation: 'ras.config.ack'; payload: LocalRasReceipt & { status: 'loaded' } }
-);
 type Reference = Omit<LocalRasReceipt, 'clientId'>;
-const maxBytes = 128 * 1024;
 const startIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const rasOutboxUnavailable = 'DEVICE_RAS_OUTBOX_UNAVAILABLE';
 
@@ -43,7 +36,7 @@ export async function startDeviceControl(options: {
     if (!parent?.isDirectory() || (parent.mode & 0o077) !== 0) throw invalid();
   }
   const directory = resolve(options.configDirectory ?? join(stateDirectory, 'ras-config'));
-  const scope = 'ras-outbox-' + createHash('sha256').update(clientId).digest('hex').slice(0, 32);
+  const scope = rasScope(clientId);
   const spool = await openDeviceSpool<Envelope>(stateDirectory, scope, maxBytes + 1024).catch(cause => {
     onError?.(new Error(rasOutboxUnavailable, { cause }));
     return undefined;
@@ -67,11 +60,15 @@ export async function startDeviceControl(options: {
     return next;
   }
 
-  async function publishReadiness(current: number, active: AbortSignal) {
+  async function publishReadiness(current: number, active: AbortSignal, seconds = 30) {
     if (!readiness) return;
     const temporary = readiness.path + '.' + randomUUID() + '.tmp';
     try {
-      const status = { clientId, startId: readiness.startId, ...(!spool && { rasOutboxAvailable: false }) };
+      const receipt = spool && !pending.has('opencode')
+        ? await readRasConfig(directory, 'opencode', clientId).then(s => s.receipt, () => undefined) : undefined;
+      const status = { clientId, startId: readiness.startId, ...(spool
+        ? { ras: { pid: process.pid, expires: Date.now() + seconds * 2000, receipt } }
+        : { rasOutboxAvailable: false }) };
       await writeFile(temporary, JSON.stringify(status) + '\n', { mode: 0o600, flag: 'wx' });
       if (generation !== current || active.aborted) return;
       renameSync(temporary, readiness.path);
@@ -137,7 +134,7 @@ export async function startDeviceControl(options: {
         if (readiness && accepted?.acceptedRevision !== revision) throw new Error('DEVICE_CONTROL_CAPABILITIES_UNCONFIRMED');
       }
       if (generation !== current || active.aborted) return;
-      if (initial) await publishReadiness(current, active);
+      await publishReadiness(current, active, receipt.nextHeartbeatSeconds);
       if (generation !== current || active.aborted) return;
       next = receipt.nextHeartbeatSeconds!;
       initialized = true;
@@ -160,10 +157,13 @@ export async function startDeviceControl(options: {
     if (event.operation !== 'ras.config' || event.version !== '1' || signal.aborted || unsupported) return;
     void run(async () => {
       const snapshot = verifyRasSnapshot(event.payload, clientId);
+      pending.set(snapshot.receipt.platform, snapshot.receipt);
+      if (published === generation) await publishReadiness(generation, signal);
       const receipt = await writeRasConfig(directory, snapshot);
       const result = await channel.request('ras.config.ack', { ...receipt, status: 'written' }, signal) as { deliveryStatus?: string };
       if (result?.deliveryStatus !== 'written' && result?.deliveryStatus !== 'ras_loaded') throw new Error('DEVICE_CONFIGURATION_WRITE_UNCONFIRMED');
       pending.delete(receipt.platform);
+      if (published === generation) await publishReadiness(generation, signal);
     }).catch(() => undefined);
   });
   const unsubscribeConnection = channel.onConnected(connection => {
@@ -238,20 +238,5 @@ export async function startDeviceControl(options: {
       }
     },
   };
-  if (readiness && spool && process.platform !== 'win32' && !signal.aborted) {
-    await attachTerminal(stateDirectory, signal, async () => {
-      if (unsupported) throw Error('DEVICE_CONFIGURATION_UNAVAILABLE');
-      if (!initialized || pending.has('opencode')) return undefined;
-      try { return await readRasConfig(directory, 'opencode', clientId); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT' &&
-            !await stat(join(directory, 'opencode.receipt.json')).catch(() => undefined)) return undefined;
-        throw error;
-      }
-    }, async receipt => {
-      await spool.save({ command: { messageId: randomUUID() }, operation: 'ras.config.ack', payload: { ...receipt, status: 'loaded' } });
-      void run(flush).catch(() => undefined);
-    }, control.publishRasEvents).catch(error => onError?.(error));
-  }
   return control;
 }
