@@ -375,7 +375,9 @@ for (const [name, explicitInventory, runsEvaluations, sandbox] of [
       assert.deepEqual(observed.filter(frame => frame !== 'READY'), ['device.heartbeat', 'device.capabilities']);
       assert.equal(observed.filter(frame => frame === 'READY').length, 1);
       for (let attempt = 0; attempt < 30 && !existsSync(readyPath); attempt++) await delay(20);
-      assert.deepEqual(JSON.parse(await readFile(readyPath, 'utf8')), { clientId: 'test-device', startId });
+      const marker = JSON.parse(await readFile(readyPath, 'utf8'));
+      assert.deepEqual(marker, { clientId: 'test-device', startId, ras: { pid: child.pid, expires: marker.ras.expires } });
+      assert.ok(marker.ras.expires > Date.now());
       assert.equal((await stat(readyPath)).mode & 0o777, 0o600);
     } finally {
       child.kill('SIGTERM');

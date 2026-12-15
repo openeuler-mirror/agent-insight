@@ -279,9 +279,47 @@ test('the sole consumer quarantines malformed files without blocking legitimate 
   const valid = { command: { messageId: 'real' }, operation: 'ras.events',
     payload: { events: [{ taskId: 'session', deliveryId: 'unique', type: 'anomaly' }] } };
   await queue.save({ ...valid, clientId: 'another', command: { messageId: 'foreign' } });
+  await writeFile(join(root, scope, 'public.json'), JSON.stringify({ ...valid, command: { messageId: 'public' } }));
+  await chmod(join(root, scope, 'public.json'), 0o644);
+  await queue.save({ command: { messageId: 'forged' }, operation: 'ras.events', payload: {
+    events: [{ ...valid.payload.events[0], payload: { level: 'L1', text: 'raw thought' } }],
+  } });
+  const receipt = await writeRasConfig(join(root, 'ras-config'), { text: '{}', receipt: {
+    platform: 'opencode', clientId, configRef: 'new', configVersion: 'ras-config@1-2-new',
+    checksum: 'sha256:' + createHash('sha256').update('{}').digest('hex'),
+  } });
+  await queue.save({ command: { messageId: 'obsolete' }, operation: 'ras.config.ack',
+    payload: { ...receipt, configRef: 'old', configVersion: 'ras-config@1-1-old', status: 'loaded' } });
   await queue.save(valid);
-  for (let i = 0; i < 150 && (errors.length < 3 || !seen.length); ++i) await delay(10);
+  for (let i = 0; i < 150 && (errors.length < 6 || !seen.length); ++i) await delay(10);
   assert.deepEqual(seen, ['ras.events']);
-  assert.equal(errors.length, 3);
-  assert.ok(existsSync(join(root, scope, 'damaged.json.rejected')));
+  assert.equal(errors.length, 6);
+  for (const id of ['damaged', 'public', 'obsolete', 'forged', 'wrong', 'foreign']) {
+    assert.ok(existsSync(join(root, scope, id + '.json.rejected')));
+  }
+});
+
+test('a missed outbox notification is compensated within two seconds and shutdown stops scans', async t => {
+  const { watchDeviceFiles } = await import('../../../../apps/client/src/communication/device-spool');
+  const dir = await mkdtemp(join(tmpdir(), 'ras-missed-'));
+  const controller = new AbortController();
+  t.after(() => { controller.abort(); return rm(dir, { recursive: true, force: true }); });
+  const queue = await openDeviceSpool(dir, 'outbox');
+  const start = performance.now();
+  let scans = 0;
+  const detected = new Promise<void>(resolve => {
+    watchDeviceFiles(join(dir, 'outbox'), () => false, () => {
+      scans++;
+      if (existsSync(join(dir, 'outbox', 'missed.json'))) resolve();
+    }, controller.signal);
+  });
+  await queue.save({ command: { messageId: 'missed' } });
+  await Promise.race([detected, delay(2000)]);
+  controller.abort();
+  const elapsed = performance.now() - start;
+  assert.equal(scans, 1);
+  assert.ok(elapsed < 2000);
+  t.diagnostic('missed notification recovered after ' + Math.round(elapsed) + 'ms');
+  await delay(1050);
+  assert.equal(scans, 1);
 });
