@@ -917,7 +917,15 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.deepEqual([sessionRows[0].input, sessionRows[0].output, sessionRows[0].latencyMs, sessionRows[0].tokens],
     ['prompt 0', 'answer 1', 5000, 34]);
   assert.equal((await turnRows('>', 5000)).items.length, 0);
-  const probeResponse = await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([probe(probeTraceId)])), nativeOptions);
+  const transportId = randomUUID().replaceAll('-', '');
+  const forced = [{ key: 'openjiuwen.span.forced_close', value: { boolValue: true } },
+    attr('openjiuwen.span.forced_close.reason', 'flush_child_spans')];
+  const transport = [
+    { ...span(rootSpanId, 'POST /api/v1/chat/completions', undefined, 1_000_000, [attr('http.method', 'POST'), ...forced]), traceId: transportId },
+    { ...span(childSpanId, 'POST /api/v1/chat/completions http receive', rootSpanId, 0, forced), traceId: transportId },
+  ];
+  const probeResponse = await assertNativeJson(first, 'traces',
+    JSON.stringify(jiuwenPacket([probe(probeTraceId), ...transport])), nativeOptions);
   assert.equal(probeResponse.get('X-Agent-Insight-Trace-Id'), null);
   const mixedAgent = { ...span(rootSpanId, 'jiuwen probe regression Agent', undefined, 3_000_000, [
     attr('gen_ai.operation.name', 'invoke_agent'), attr('gen_ai.agent.name', 'regression-agent'),
@@ -941,7 +949,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
     if (attempt === 49) assert.fail('The Agent Trace from the mixed export must be indexed.');
     await delay(100);
   }
-  for (const id of [probeTraceId, mixedProbeId]) {
+  for (const id of [probeTraceId, mixedProbeId, transportId]) {
     assert.equal((await json(second, '/traces/' + id))[0], 404);
     assert.deepEqual((await read(second, '/observation-data?traceId=' + id)).items, []);
   }
@@ -1203,6 +1211,20 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const expectedTaskTraces = taskTraces.filter(item => !item.expectedInput).map(item => item.traceId).sort();
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
 
+  // Simulate a pre-upgrade HTTP-only trace with a published summary and an indexed receipt.
+  const oldHttp = randomUUID().replaceAll('-', '');
+  const legacy = { ...transport[0], traceId: oldHttp, name: 'legacy transport', attributes: forced };
+  await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([legacy])), nativeOptions);
+  const legacyPath = '/observation-data?traceId=' + oldHttp;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    if ((await read(second, legacyPath)).items.length) break;
+    await delay(100);
+  }
+  assert.equal((await read(second, legacyPath)).items.length, 1);
+  compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `ALTER TABLE observation_spans
+    UPDATE span_json=replaceAll(span_json,'legacy transport','POST /api/v1/chat/completions')
+    WHERE trace_id='${oldHttp}' SETTINGS mutations_sync=1`);
+
   // Reproduce summaries written before task input extraction while retaining the original spans.
   compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
     SELECT * REPLACE(span_name AS input_text, toNullable(toFloat64(0)) AS tokens) FROM observation_trace_summaries FINAL
@@ -1210,6 +1232,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.deepEqual((await read(second, taskSearch)).items, []);
   await promisify(execFile)('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
+  assert.deepEqual((await read(second, legacyPath)).items, []);
   const personalTrace = taskTraces.find(item => item.personal);
   const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: personalTrace.traceId, scope: 'subagent', fields: 'light' });
   assert.deepEqual((await read(second, storedSteps)).items.map(row => row.spanId), ['88'.repeat(8)]);
