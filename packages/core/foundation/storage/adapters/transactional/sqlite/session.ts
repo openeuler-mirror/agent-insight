@@ -52,7 +52,7 @@ function rowResult(row: SqliteRow, operation: string) {
     if (key === 'sequence_id' && value !== null) return [key, String(value)];
     if (typeof value !== 'string') return [key, value];
     if (operation.startsWith('fault.') && key === 'payload_json') return [key, JSON.parse(value)];
-    if ((operation.startsWith('access.') || operation.startsWith('task-model.')) && timestamps.has(key)) return [key, new Date(value)];
+    if (operation.startsWith('access.') && timestamps.has(key)) return [key, new Date(value)];
     return [key, value];
   }));
 }

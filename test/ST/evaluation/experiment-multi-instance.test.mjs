@@ -1860,29 +1860,33 @@ test('experiment execution and scores are reproducible across two platform insta
     const replay = await pushedCommand(recovered.socket, 44_000);
     assert.deepEqual(replay, { ...first, attempt: 2 });
 
-    async function deviceWrite(origin, route, method, body) {
-      const response = await fetch(origin + route, { method,
-        headers: { Authorization: 'Bearer ' + deviceToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
-      return [response.status, await response.json()];
+    const peer = openDeviceSocket(t, b, commandsPath, deviceToken);
+    assert.equal(await peer.status, 101);
+    async function receipt(socket, type, delivery, fields) {
+      const requestId = randomUUID();
+      const reply = once(socket, 'message', { signal: AbortSignal.timeout(8000) });
+      socket.send(JSON.stringify({ type, requestId, commandType: delivery.type, version: delivery.version,
+        messageId: delivery.messageId, attempt: delivery.attempt, ...fields }));
+      const frame = JSON.parse((await reply)[0].toString());
+      assert.equal(frame.type, 'RECEIPT');
+      assert.equal(frame.requestId, requestId);
+      return frame;
     }
-    const ackPath = commandsPath + '/' + command.messageId + '/ack';
-    const acknowledged = { messageId: command.messageId, attempt: replay.attempt, receivedDigest: payload.digest };
-    const [staleStatus, stale] = await deviceWrite(b, ackPath, 'PUT', { ...acknowledged, attempt: first.attempt });
-    assert.equal(staleStatus, 409);
-    assert.equal(stale.code, 'DEVICE_COMMAND_ATTEMPT_STALE');
-    const received = { messageId: command.messageId, state: 'received' };
-    assert.deepEqual(await Promise.all([deviceWrite(a, ackPath, 'PUT', acknowledged), deviceWrite(b, ackPath, 'PUT', acknowledged)]),
-      [[200, received], [200, received]]);
-    assert.deepEqual(await ok(b, receiptPath, 200), received);
+    const ack = (socket, delivery) => receipt(socket, 'ACK', delivery, { receivedDigest: payload.digest });
+    const stale = await ack(peer.socket, first);
+    assert.deepEqual(stale.error, { status: 409, code: 'DEVICE_COMMAND_ATTEMPT_STALE' });
+    const received = await Promise.all([ack(recovered.socket, replay), ack(peer.socket, replay)]);
+    assert.deepEqual(received.map(frame => frame.state), ['received', 'received']);
+    assert.deepEqual(await ok(b, receiptPath, 200), { messageId: command.messageId, state: 'received' });
 
     const failure = { code: 'FIXTURE_TERMINAL_RESULT', message: 'A terminal fixture result.', error_id: randomUUID(),
       request_id: randomUUID(), retryable: false };
     const outcome = { messageId: command.messageId, attempt: replay.attempt, outcome: 'failed', error: failure };
     const result = { messageId: command.messageId, state: 'failed', error: failure };
-    assert.deepEqual(await deviceWrite(b, devicePath + '/inbox', 'POST', outcome), [200, result]);
-    assert.deepEqual(await deviceWrite(a, devicePath + '/inbox', 'POST', outcome), [200, result]);
-    assert.deepEqual(await deviceWrite(b, ackPath, 'PUT', acknowledged), [200, result]);
+    for (const socket of [peer.socket, recovered.socket]) {
+      assert.equal((await receipt(socket, 'RESULT', replay, { result: outcome })).state, 'failed');
+    }
+    assert.equal((await ack(peer.socket, replay)).state, 'failed');
     await assert.rejects(pushedCommand(recovered.socket, 1250), { name: 'AbortError' });
     assert.deepEqual(await ok(a, receiptPath, 200), result);
   });

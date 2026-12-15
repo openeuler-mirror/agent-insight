@@ -117,3 +117,10 @@ export function harborVerifierArchive(item: BenchmarkCaseResult) {
   return item.evidenceArtifacts.find(artifact => artifact.name === 'verifier.zip') ??
     item.evidenceArtifacts.find(artifact => artifact.kind === 'verifier' && artifact.mediaType === 'application/zip');
 }
+
+export function harborCaseEvidence(item: BenchmarkCaseResult) {
+  const archive = harborVerifierArchive(item);
+  const reliabilityArtifacts = item.reliability ? item.evidenceArtifacts.filter(artifact =>
+    (artifact.kind === 'reliability' || artifact.kind === 'agent') && artifact.artifactId !== archive?.artifactId) : [];
+  return { archive, reliabilityArtifacts };
+}

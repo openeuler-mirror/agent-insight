@@ -14,15 +14,13 @@ interface Registration {
   client: PlatformClient;
   capabilityRevision?: string;
   lastSeen: number;
-  disconnected: boolean;
 }
 
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex');
 const authNeeded = () => deviceManagementError('DEVICE_CREDENTIAL_REQUIRED', 'unauthenticated', 'Valid device credentials are required.');
-const missing = () => deviceManagementError('DEVICE_REGISTRATION_NOT_FOUND', 'not-found', 'Device registration not found.');
 
 function statusOf(state: Registration, now: number): PlatformClient['status'] {
-  return !state.disconnected && now - state.lastSeen < 90_000 ? 'online' : 'offline';
+  return now - state.lastSeen < 90_000 ? 'online' : 'offline';
 }
 
 export function createDeviceLifecycleMock(now = Date.now): DeviceLifecycleService {
@@ -38,7 +36,6 @@ export function createDeviceLifecycleMock(now = Date.now): DeviceLifecycleServic
   }
 
   function note(device: Registration) {
-    device.disconnected = false;
     device.lastSeen = now();
     device.client.lastSeenAt = stamp();
   }
@@ -76,7 +73,7 @@ export function createDeviceLifecycleMock(now = Date.now): DeviceLifecycleServic
       }
       const clientId = 'registered-mock-' + randomUUID();
       const deviceCredential = 'device-mock.' + randomBytes(32).toString('base64url');
-      const device: Registration = { projectId, user: installation.principalId, lastSeen: now(), disconnected: false, client: {
+      const device: Registration = { projectId, user: installation.principalId, lastSeen: now(), client: {
         id: clientId, name: input.name ?? input.hostname ?? clientId, hostname: input.hostname ?? null, platforms: structuredClone(platforms),
         status: 'online', agentVersion: input.agentVersion, lastSeenAt: stamp(),
       } };
@@ -117,17 +114,6 @@ export function createDeviceLifecycleMock(now = Date.now): DeviceLifecycleServic
     async listRegistered(context) {
       return [...devices.values()].filter(item => item.projectId === context.projectId && item.user === context.principalId)
         .map(item => ({ ...structuredClone(item.client), status: statusOf(item, now()) }));
-    },
-    async authorizeControl(projectId, clientId, credential) {
-      const device = authenticate(projectId, credential);
-      if (device.client.id !== clientId) throw authNeeded();
-      return { clientId, user: device.user };
-    },
-    async updatePresence(projectId, clientId, connected) {
-      const device = devices.get(clientId);
-      if (!device || device.projectId !== projectId) throw missing();
-      if (!connected) device.disconnected = true;
-      else note(device);
     },
   };
 }

@@ -132,8 +132,14 @@ export function RegisteredModelEditor({ projectId, model, preset, finished, clos
       } else if (!model && provider === 'custom') throw invalid(t('platform.registeredModelEditor.aServiceUrlIsRequiredForACustom'));
       const seconds = Number(value('timeout'));
       if (!Number.isInteger(seconds) || seconds < 10 || seconds > 300) throw invalid(t('platform.registeredModelEditor.theConnectionTestTimeoutMustBeBetween10'));
-      const config: ModelConnectionInput = { provider, protocol, model: modelId, testTimeoutMs: seconds * 1000,
-        maxOutputTokens: Number(value('maxOutputTokens')) };
+      const config: ModelConnectionInput = { provider, protocol, model: modelId, testTimeoutMs: seconds * 1000 };
+      if (provider === 'custom' && value('maxTokens')) {
+        const maxTokens = Number(value('maxTokens'));
+        if (!Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768) {
+          throw invalid(t('platform.registeredModelEditor.invalidMaxTokens'));
+        }
+        config.maxTokens = maxTokens;
+      }
       if (baseUrl) config.baseUrl = baseUrl;
       const apiKey = value('apiKey');
       const headerNames = form.getAll('headerName');
@@ -206,12 +212,6 @@ export function RegisteredModelEditor({ projectId, model, preset, finished, clos
               aria-pressed={modelName === id} onClick={() => setModelName(id)}>{id}</button>)}
           </div>}
         </div>
-        <label className="space-y-1 text-sm">
-          <span>{t('platform.registeredModelEditor.maxOutputTokens')}</span>
-          <Input name="maxOutputTokens" type="number" min={1} max={32768} step={1}
-            defaultValue={model?.maxOutputTokens ?? 4096} required />
-          <span className="block text-xs text-foreground-muted">{t('platform.registeredModelEditor.outputLimitHelp')}</span>
-        </label>
         <div className="space-y-2 sm:col-span-2">
           <label className="block space-y-1 text-sm"><span>{t('platform.registeredModelEditor.optionalApiKey')}</span>
             <Input name="apiKey" type="password" autoComplete="new-password" disabled={removingApiKey}
@@ -261,6 +261,13 @@ export function RegisteredModelEditor({ projectId, model, preset, finished, clos
               </select>
               <span className="block text-xs text-foreground-muted">{t('platform.registeredModelEditor.protocolHelp')}</span>
             </label>
+            {provider === 'custom' && <label className="space-y-1 text-sm">
+              <span>{t('platform.registeredModelEditor.maxTokens')}</span>
+              <Input name="maxTokens" type="number" min={1} max={32768} step={1} defaultValue={model?.maxTokens}
+                placeholder={protocol === 'anthropic' ? '16384' : t('platform.registeredModelEditor.providerDefault')}
+                onInvalid={event => { const advanced = event.currentTarget.closest('details'); if (advanced) advanced.open = true; }} />
+              <span className="block text-xs text-foreground-muted">{t('platform.registeredModelEditor.maxTokensHelp')}</span>
+            </label>}
             <label className="space-y-1 text-sm">
               <span>{t('platform.registeredModelEditor.connectionTestTimeoutSeconds')}</span>
               <Input name="timeout" type="number" min={10} max={300} defaultValue={Math.round((model?.testTimeoutMs ?? 60000) / 1000)} required

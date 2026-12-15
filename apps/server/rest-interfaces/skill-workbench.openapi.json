@@ -537,6 +537,7 @@
                       "type": "string"
                     },
                     "maxOutputTokens": {
+                      "description": "本次请求指定的输出上限。由模型服务商决定时省略。",
                       "type": "integer",
                       "minimum": 0
                     },
@@ -564,7 +565,6 @@
                   "required": [
                     "model",
                     "result",
-                    "maxOutputTokens",
                     "durationMs"
                   ]
                 }

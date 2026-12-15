@@ -60,7 +60,7 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
     installers: origin => createPersonalInstallers(distribution, origin),
   } : undefined, platformOrigin);
   const lifecycle = createDeviceLifecycleController(createDeviceLifecycleMock(now), authorize, 'mock-project',
-    64 * 1024, undefined, undefined, captureKeys, installKeys);
+    64 * 1024, undefined, captureKeys, installKeys);
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://local');
     void controller(req, res, url, 'download-test').then(async handled => {

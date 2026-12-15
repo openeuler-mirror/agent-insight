@@ -1,12 +1,12 @@
 import type { CallContext } from '../common/context/call-context';
-import type { ModelProtocolPath, ModelProxyReply, ModelProxySummary, TaskModelRequest } from '../task-model/task-model-service';
 
 export interface ModelConnection {
   provider: string;
   model: string;
   protocol: 'openai-compatible' | 'anthropic';
   testTimeoutMs: number;
-  maxOutputTokens?: number;
+  /** Optional ceiling chosen for a custom model. */
+  maxTokens?: number;
   baseUrl?: string;
   apiKey?: string | null;
   headers?: Record<string, string> | null;
@@ -33,7 +33,7 @@ export interface ModelCallMetadata {
 }
 export interface ModelCompletionOptions extends ModelCallMetadata {
   system?: string;
-  useProviderDefaultOutputLimit?: boolean;
+  retryOnTruncation?: boolean;
   timeoutMs?: number;
   maxOutputTokens?: number;
   json?: boolean;
@@ -49,7 +49,7 @@ export type ModelSettingsChange =
   | { action: 'activateModel'; configId: string }
   | { action: 'setSearch'; provider: SearchProvider; apiKey?: string | null };
 
-export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'maxOutputTokens' | 'baseUrl'> {
+export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'maxTokens' | 'baseUrl'> {
   id: string;
   name: string;
   credentialConfigured: boolean;
@@ -113,19 +113,42 @@ export interface ModelGenerationService {
   search(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
 }
 
+export type ModelProtocolPath = 'v1/chat/completions' | 'v1/messages';
+
+export interface ModelForwardRequest {
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly model?: string;
+  readonly inputTokens: number;
+  readonly maxTokens?: number;
+  readonly stream: boolean;
+  readonly includeUsage: boolean;
+}
+
+export type ModelProxyReply =
+  | { readonly kind: 'json'; readonly body: Record<string, unknown>; readonly totalTokens: number }
+  | { readonly kind: 'stream'; readonly chunks: AsyncIterable<Uint8Array> };
+
+export interface ModelProxySummary {
+  finishReason?: string;
+  reasoningTokens?: number;
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
 export interface ModelForwardOptions extends ModelCallMetadata {
   readonly maxOutputTokens?: number;
   readonly timeoutMs?: number;
-  readonly useProviderDefaultOutputLimit?: boolean;
 }
 
 export interface BoundModelForwarder {
   forwardBoundRequest(context: CallContext, binding: { configId: string; revision: string }, path: ModelProtocolPath,
-    input: TaskModelRequest, options?: ModelForwardOptions): Promise<ModelProxyReply>;
+    input: ModelForwardRequest, options?: ModelForwardOptions): Promise<ModelProxyReply>;
 }
 
 export interface ModelRequestForwarder {
-  forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,
+  forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: ModelForwardRequest,
     onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions): Promise<ModelProxyReply>;
 }
 
@@ -133,8 +156,7 @@ export interface ModelTextRequest extends ModelCallMetadata {
   readonly system: string;
   readonly user: string;
   readonly temperature: number;
-  readonly maxOutputTokens: number;
-  readonly useProviderDefaultOutputLimit: boolean;
+  readonly maxOutputTokens?: number;
   readonly seed: number;
   readonly topP: number;
   readonly preferNonReasoning: boolean;
@@ -142,7 +164,6 @@ export interface ModelTextRequest extends ModelCallMetadata {
 }
 
 export interface ModelTextForwarder {
-  readonly maxOutputTokens?: number;
   (context: CallContext, request: ModelTextRequest): Promise<{
     readonly text: string;
     readonly finishReason?: string;

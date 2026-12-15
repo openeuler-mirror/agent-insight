@@ -100,7 +100,9 @@ function RepairStatus({ task, session, draft, onCancel, onRetry, onCompare, onRe
       <div className="max-h-48 space-y-2 overflow-y-auto break-words pt-1 [overflow-wrap:anywhere]">
         {p?.calls.map((call, i) => <div key={i} className="border-t border-border pt-1 tabular-nums">
           <p className="font-medium">{i + 1} · {call.model} · {call.finishReason ?? t(copy + call.result)}</p>
-          <p>{t(copy + 'limit', { limit: count(call.maxOutputTokens), ms: count(call.durationMs) })}</p>
+          <p>{call.maxOutputTokens === undefined
+            ? t(copy + 'providerLimit', { ms: count(call.durationMs) })
+            : t(copy + 'limit', { limit: count(call.maxOutputTokens), ms: count(call.durationMs) })}</p>
           <p>{t(copy + 'tokens', { input: count(call.inputTokens), output: count(call.outputTokens),
             reasoning: count(call.reasoningTokens), total: count(call.totalTokens) })}</p>
         </div>)}

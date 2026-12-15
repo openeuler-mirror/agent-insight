@@ -1,9 +1,13 @@
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, sep } from 'node:path';
-import { ApplicationError } from '../../common/errors/runtime';
-import { taskModelError } from '../task-model-input';
-import type { DocumentParser } from '../task-model-service';
+import { ApplicationError } from './errors/runtime';
+import type { ErrorCategory } from './errors/error-code';
+import type { DocumentParser } from './shared-interfaces/document-parser';
+
+export function documentError(code: string, category: ErrorCategory, safeMessage: string) {
+  return new ApplicationError({ code, category, safeMessage, retryable: false });
+}
 
 async function extractEmbeddedPdf(data: Uint8Array, maxCharacters: number, signal?: AbortSignal) {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -31,7 +35,7 @@ async function extractEmbeddedPdf(data: Uint8Array, maxCharacters: number, signa
       page.cleanup();
       length += text.length + 1;
       if (length > maxCharacters + 1) {
-        throw taskModelError('DOCUMENT_TEXT_TOO_LARGE', 'payload-too-large', 'The extracted text exceeds the size limit.');
+        throw documentError('DOCUMENT_TEXT_TOO_LARGE', 'payload-too-large', 'The extracted text exceeds the size limit.');
       }
       if (text) pages.push(text);
     }
@@ -44,8 +48,8 @@ async function extractEmbeddedPdf(data: Uint8Array, maxCharacters: number, signa
 
 export function createDocumentParser(pdfExecutable?: string, embeddedPdfMaxCharacters?: number): DocumentParser {
   if (pdfExecutable && !isAbsolute(pdfExecutable)) throw new Error('PLATFORM_PDFTOTEXT_BINARY must be an absolute path');
-  const invalid = () => taskModelError('DOCUMENT_TEXT_INVALID', 'invalid-content', 'The upload is not valid UTF-8 text.');
-  const pdfInvalid = () => taskModelError('DOCUMENT_PDF_INVALID', 'invalid-content', 'Text could not be extracted from the PDF.');
+  const invalid = () => documentError('DOCUMENT_TEXT_INVALID', 'invalid-content', 'The upload is not valid UTF-8 text.');
+  const pdfInvalid = () => documentError('DOCUMENT_PDF_INVALID', 'invalid-content', 'Text could not be extracted from the PDF.');
   const limit = 8 * 1024 ** 2;
   return {
     async parse(context, { filename, mediaType, bytes }) {
@@ -64,7 +68,7 @@ export function createDocumentParser(pdfExecutable?: string, embeddedPdfMaxChara
             throw pdfInvalid();
           }
         }
-        if (!pdfExecutable) throw taskModelError('DOCUMENT_PDF_PARSER_UNAVAILABLE', 'unavailable', 'The PDF parser is unavailable.');
+        if (!pdfExecutable) throw documentError('DOCUMENT_PDF_PARSER_UNAVAILABLE', 'unavailable', 'The PDF parser is unavailable.');
         return new Promise((resolve, reject) => {
           const signal = AbortSignal.timeout(15_000);
           const child = spawn(pdfExecutable, ['-enc', 'UTF-8', '-nopgbrk', '-', '-'], {
@@ -80,7 +84,7 @@ export function createDocumentParser(pdfExecutable?: string, embeddedPdfMaxChara
           });
           child.stdin.on('error', () => {});
           child.once('error', error => reject('code' in error && error.code === 'ENOENT' ?
-            taskModelError('DOCUMENT_PDF_PARSER_UNAVAILABLE', 'unavailable', 'The PDF parser is unavailable.') : pdfInvalid()));
+            documentError('DOCUMENT_PDF_PARSER_UNAVAILABLE', 'unavailable', 'The PDF parser is unavailable.') : pdfInvalid()));
           child.once('close', status => {
             if (status === 0 && size <= limit) resolve({ content: Buffer.concat(chunks).toString('utf8') });
             else reject(pdfInvalid());

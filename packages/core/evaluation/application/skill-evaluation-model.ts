@@ -1,7 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { checkModelFinish, modelOutputLimit } from '../../foundation/model-config/model-configuration-input';
-import type { ModelConfigurationService, ModelRequestForwarder } from '../../foundation/model-config/model-configuration-service';
-import type { ModelProtocolPath } from '../../foundation/task-model/task-model-service';
+import type { ModelConfigurationService, ModelProtocolPath, ModelRequestForwarder } from '../../foundation/model-config/model-configuration-service';
 import { requestError } from '../validation/evaluation-request-input';
 
 export function modelResultJson(raw: string) {
@@ -40,7 +39,7 @@ export function createSkillTriggerModel(models?: Pick<ModelConfigurationService,
       const maxTokens = modelOutputLimit(configured);
       const payload = anthropic ? { system: guidance, messages, max_tokens: maxTokens,
         tools: [{ name: tool.name, description: tool.description, input_schema: schema }], tool_choice: { type: 'auto' } }
-        : { messages: [{ role: 'system', content: guidance }, ...messages], max_tokens: maxTokens,
+        : { messages: [{ role: 'system', content: guidance }, ...messages],
           tools: [{ type: 'function', function: tool }], tool_choice: 'auto' };
       const timeout = AbortSignal.timeout(input.timeoutMs);
       const signal = context.signal ? AbortSignal.any([context.signal, timeout]) : timeout;

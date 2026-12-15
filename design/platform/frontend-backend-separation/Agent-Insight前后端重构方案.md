@@ -41,7 +41,7 @@ flowchart TB
     API -->|"启动实验"| EVAL
     API --> DIAG
     API --> OPT
-    API -->|"设备领取、确认、回传结果"| INFRA
+    API -->|"设备连接、推送、确认与回传"| INFRA
     API --> AUTH
     EVAL --> ENTRY["评测作业接口 EvaluationRequestService"]
     ENTRY -->|"首期实现"| SCHED["本地执行与评测调度"]
@@ -76,7 +76,7 @@ flowchart TB
 | E4 设备命令 | 持久登记发给设备的命令。平台从共享记录分配命令，并通过 WebSocket 发送给持有设备连接的进程。按命令编号保存收件确认和执行结果，设备重连后补投未确认命令，客户端按编号去重。 | `foundation/device-commands/` |
 | E5 项目与鉴权 | 负责 IAM 登录和外部账号绑定。Controller 处理跳转和回调，认证适配器验证外部身份，模块按提供方和稳定账号标识找到同一个平台用户。登录时无需选项目，访问项目时再由 `AccessService.authorize()` 检查成员权限。 | `project-auth/` |
 
-`foundation/` 集中放平台共用的能力，包括设备命令、设备管理与协议、故障注入、模型配置、任务模型转发、平台设置、用量、快速开始、存储、日志与内置 Agent 运行时。
+`foundation/` 集中放平台共用的能力，包括设备命令、设备管理与协议、故障注入、模型配置与内部调用、文档解析、平台设置、用量、快速开始、存储、日志与内置 Agent 运行时。
 
 ### 2.2 各目录分别放什么
 
@@ -87,7 +87,7 @@ flowchart TB
 | `apps/client/` | `src/communication/` 负责与平台可靠收发，`src/handlers/` 分派平台命令。`cli/` 提供安装、运行和本机导出等入口，`src/capabilities/` 提供设备执行及可靠性能力。 |
 | `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权、Coding Agent 示例六个业务模块，以及平台通用能力 foundation。六个业务模块的公开服务、扩展接口及其输入输出放在各自的 `interfaces/` 根层。内部存储和协作契约放在 `interfaces/internal/`。业务流程实现在 `application/`，共用入参校验放 `validation/`，格式转换和存储接入实现在 `adapters/`。 |
 | `packages/core/foundation/storage/` | 稳定存储接口、数据库及文件和缓存实现、表结构迁移。从本包 `index.ts` 导入。 |
-| `packages/core/foundation/` | 设备、运行时、模型、配置和存储等子模块按职责独立维护。`common/` 提供上下文、分页、产物引用、错误和日志。 |
+| `packages/core/foundation/` | 设备、运行时、模型、配置和存储等子模块按职责独立维护。`common/` 提供上下文、分页、产物引用、文档解析、错误和日志。 |
 | `extensions/` | 一级按所属模块划分，二级按扩展类型划分。每一类在自己的 registry.json 登记实现。框架专用采集、解析和 OTLP 转换随框架扩展维护，诊断、评测、优化的内置 Skill 随各自模块交付。 |
 | [`example/`](../../../example/) | 面向用户和开发者的示例应用。每个应用单独放一个子目录，说明如何运行，以及在平台上能看到什么。 |
 | `test/` | 测试用例和测试专用支撑。单测按模块归入 `UT/`，系统测试按被测模块归入 `ST/`，跨模块核心 E2E 集中在 `ST/e2e/`。夹具、测试运行辅助代码和配套资源归入 `support/`。 |
@@ -253,9 +253,8 @@ agent-insight/
 │           │   ├── application/             # 任务生命周期、并发、工作区和交互编排
 │           │   └── adapters/opencode/        # OpenCode 运行时适配
 │           ├── fault-injection/             # 故障目录、试验与结果
-│           ├── model-config/                 # 模型配置、凭据和连接校验
+│           ├── model-config/                 # 模型配置、凭据、连接校验和内部模型调用
 │           ├── settings/                     # 平台设置及持久化
-│           ├── task-model/                   # 设备任务与模型转发的关联
 │           ├── usage/                        # 平台用量统计
 │           ├── storage/                    # 仓内的公共存储模块，由数据库重构专项维护
 │           │   ├── index.ts                # 存储契约的统一导出入口
@@ -285,7 +284,8 @@ agent-insight/
 │           │       └── analytical/clickhouse/upgrades/
 │           └── common/                         # 各业务模块共同使用的能力
 │               ├── context/call-context.ts      # 当前身份、项目、请求编号、取消信号
-│               ├── shared-interfaces/{pagination,artifact-ref}.ts
+│               ├── shared-interfaces/{pagination,artifact-ref,document-parser}.ts
+│               ├── document-parser.ts         # 平台和评测共用的文档解析
 │               ├── errors/{app-error,error-code,safe-error}.ts
 │               └── logging/{logger,redaction,rotation}.ts
 ├── extensions/                     # 模块 / 扩展类型 / 具体实现
@@ -303,10 +303,13 @@ agent-insight/
 ├── deploy/                         # 平台及采集器的构建和部署
 │   ├── collectors/build-client-install.mjs
 │   ├── images/Dockerfile           # API 与 Web 镜像的多阶段构建
-│   └── compose/
-│       ├── platform.yaml           # 平台镜像部署
-│       └── observation-acceptance.yaml # 系统测试使用的隔离数据库
-├── scripts/{prepare-deployment-env,start-source,start-image}.sh
+│   ├── compose/
+│   │   ├── platform.yaml           # Docker Compose 部署
+│   │   └── observation-acceptance.yaml # 系统测试使用的隔离数据库
+│   └── kubernetes/
+│       ├── base/                   # 应用、ClickHouse、服务及持久卷声明
+│       └── overlays/openshift/      # HTTPS Route
+├── scripts/{prepare-deployment-env,start-source,build-images,start-image,start-openshift}.sh
 ├── tools/                          # 按需运行的项目开发和维护工具
 │   └── skills/                     # Benchmark 接入、PR 自检
 ├── docs/                           # 面向使用者、部署人员和开发者的公开文档
@@ -771,7 +774,7 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 
 ### 5.3 多架构镜像和部署文件放在哪里
 
-`deploy/images/` 和 `deploy/compose/` 统一管理。同一发布标签支持 AMD64 / ARM64；后续 Kubernetes 放 `deploy/kubernetes/base/`，OpenShift 差异放 `overlays/openshift/`。
+`deploy/images/Dockerfile` 统一构建 UBI9 API 和 Web 运行镜像。每个版本分别生成 AMD64、ARM64 两组标签，Docker Compose 和 OpenShift 复用同一架构的镜像。迁移任务使用 API 镜像。Compose 编排放在 `deploy/compose/`，Kubernetes 通用资源放在 `deploy/kubernetes/base/`，OpenShift Route 放在 `deploy/kubernetes/overlays/openshift/`。OpenShift 启动脚本按项目复用 Secret、注入公开地址和镜像引用。SQLite 与产物共用应用卷，ClickHouse 单独挂卷。两者均按单副本重建。
 
 集群中各平台副本连接同一事务库，并能读取同一份原始 Trace、附件和报告。部署时由单个进程执行迁移，再完成首次管理员初始化。新增副本以 `GET /health` 检查进程，以 `GET /ready` 检查两库及必要表是否可读，再接收业务流量。已有任务按第 3.6 节的领取有效期判断是否接管。（见部署专项《Agent Insight 多实例部署改造分析》）
 
@@ -796,7 +799,7 @@ Agent 概览的「评测版本」由评测模块提供。首次读取显示初�
 | 操作 | 协议保证 |
 | --- | --- |
 | 创建 / 启动 | 按契约携带 Idempotency-Key；同项目、身份、操作下，用相同的键和参数重试会得到首次提交的结果。沿用同一个键却改了参数，返回 409。202 表示任务已保存，执行进度需另行查询。 |
-| 设备消息 | 设备领取命令后，平台仍等待确认。设备将命令保存到本地，再发 ACK，带上消息编号和内容校验值。执行结束后另行上报结果，用 correlationId 对应到原命令。 |
+| 设备消息 | 平台经已认证的 WebSocket 推送完整命令。设备持久化后发送 ACK，在同一连接上用 RESULT 回传结果。平台按 messageId 和 attempt 校验投递，按 requestId 返回回执。 |
 | 评分与取消 | score_only 按 Case ID 找到指定版本的运行数据并评分。execute_then_score 将测试输入发给指定执行端，参考答案只供评分使用。取消后查询最终状态。 |
 | 断线与重试 | 按来源和消息编号识别重复消息，重发未确认的消息。平台恢复后按执行编号核对任务状态，避免重复启动。 |
 | 查询与错误 | 分页以各操作契约为准。ApiError 包含错误码与定位编号；400 参数、401 身份、403 权限、404 不可见、409 冲突、429/503 暂不可受理。 |

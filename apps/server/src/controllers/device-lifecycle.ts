@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { deviceCollectorInstallPrefix, type DeviceLifecycleService, type DevicePlatformReport } from '../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import type { DeviceManagementService } from '../../../../packages/core/foundation/device-management/device-management-service';
@@ -25,7 +24,6 @@ function text(value: unknown, max = 256): string {
 const maybe = (value: unknown) => value === undefined ? undefined : text(value);
 const bearer = (authorization: unknown) =>
   (typeof authorization === 'string' && /^Bearer ([^\s]+)$/i.exec(authorization)?.[1]) || '';
-const digest = (credential: string) => createHash('sha256').update(credential).digest();
 
 export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
   if (!Array.isArray(value) || value.length > 100) invalid();
@@ -57,10 +55,9 @@ export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
 }
 
 export function createDeviceLifecycleController(
-  service: DeviceLifecycleService, authorize: ProjectRequest, defaultProject: string, maxBytes: number, controlToken?: string, config?: DeviceManagementService,
+  service: DeviceLifecycleService, authorize: ProjectRequest, defaultProject: string, maxBytes: number, config?: DeviceManagementService,
   captureKeys?: Pick<AccountCaptureKeys, 'issue'>, deviceInstallKeys?: Pick<AccountScopedKeys, 'verify'>,
 ) {
-  const controlDigest = controlToken ? digest(controlToken) : undefined;
   async function installerCaptureKey(owner: string) {
     const key = await captureKeys?.issue(owner);
     if (!key) throw deviceManagementError('DEVICE_INSTALL_CAPTURE_FORBIDDEN', 'forbidden', 'Sign in to an account that can install collectors.');
@@ -101,15 +98,12 @@ export function createDeviceLifecycleController(
       }
       return true;
     }
-    const match = /^\/v1\/projects\/([A-Za-z0-9_-]+)\/platform\/reliability\/clients\/(register|heartbeat|capabilities|config-loads|control-auth|control-presence)$/.exec(url.pathname);
+    const match = /^\/v1\/projects\/([A-Za-z0-9_-]+)\/platform\/reliability\/clients\/(register|heartbeat|config-loads)$/.exec(url.pathname);
     if (!match) return false;
     const [, projectId, operation] = match;
     if (operation === 'config-loads' && !config) return false;
-    if (operation === 'capabilities' ? req.method !== 'PUT' : req.method !== 'POST') return false;
+    if (req.method !== 'POST') return false;
     const credential = bearer(req.headers.authorization);
-    if (operation.startsWith('control-') && (!controlDigest || !timingSafeEqual(controlDigest, digest(credential)))) {
-      throw deviceManagementError('DEVICE_CONTROL_FORBIDDEN', 'forbidden', 'The control service is not authorized.');
-    }
     const input = object(await readJsonBody(req, maxBytes, 'DEVICE_LIFECYCLE'));
     if (operation === 'register') {
       const client = object(input.client);
@@ -138,20 +132,12 @@ export function createDeviceLifecycleController(
         const pendingConfigs = await config.pendingConfigs({ projectId, principalId: device.principalId, requestId }, device.clientId);
         json(res, 200, { ...pulse, pendingConfigs });
       } else json(res, 200, pulse);
-    } else if (operation === 'capabilities') {
-      json(res, 200, await service.reportCapabilities(projectId, credential, text(input.revision), parseDevicePlatforms(input.platforms)));
     } else if (operation === 'config-loads' && config) {
       const device = await service.resolveDevice(projectId, credential);
       const status = input.status;
       if (status !== 'written' && status !== 'loaded' && status !== 'failed' && status !== 'version_mismatch') invalid();
       json(res, 200, await config.recordConfigLoad({ projectId, principalId: device.principalId, requestId },
         device.clientId, rasPlatform(input.platform), { status, configVersion: text(input.configVersion), checksum: maybe(input.checksum) }));
-    } else if (operation === 'control-auth') {
-      json(res, 200, await service.authorizeControl(projectId, text(input.clientId), bearer(input.authorization)));
-    } else {
-      if (typeof input.connected !== 'boolean') invalid();
-      await service.updatePresence(projectId, text(input.clientId), input.connected);
-      json(res, 200, { ok: true });
     }
     return true;
   };

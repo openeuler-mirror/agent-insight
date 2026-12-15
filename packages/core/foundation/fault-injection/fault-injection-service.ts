@@ -39,7 +39,6 @@ export interface WorkerPlatform {
 export interface WorkerHeartbeat {
   hostname?: string; version?: string;
   inventory?: Record<string, WorkerPlatform>;
-  active?: readonly { runId: string; leaseToken: string }[];
 }
 export interface FaultRasReportEvent {
   deliveryId: string;
@@ -102,9 +101,6 @@ export interface FaultInjectionService {
   rerunTask(context: CallContext, id: string, timeoutSeconds?: number): Promise<{ task: FaultTaskSummary; needsWorker: boolean }>;
   stopTasks(context: CallContext, ids: readonly string[]): Promise<number>;
   deleteTasks(context: CallContext, ids: readonly string[]): Promise<number>;
-  heartbeat(context: WorkerContext, input: WorkerHeartbeat): Promise<{ ok: true; workerId: string; lastSeenAt: string; renewed?: string[] }>;
-  commands(context: WorkerContext): Promise<WorkerStop[]>;
-  collect(context: WorkerContext, runId: string, progress: FaultProgress): Promise<{ ok: true; status: FaultStatus; runId: string }>;
   trace(context: CallContext, runId: string): Promise<{
     taskId: string; taskKey: string; taskName: string; framework: string; fault: string; submode: string | null;
     model: string | null; runId: string; status: FaultStatus; error: string | null;

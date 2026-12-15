@@ -44,7 +44,6 @@ export interface FaultLifecycleRecords {
   update<Result>(context: FaultActor, key: { taskId: string } | { runId: string; owned?: boolean },
     update: (task: FaultTask) => Result): Promise<Result>;
   changeTasks(context: CallContext, ids: readonly string[], update: (tasks: readonly FaultTask[]) => { remove: boolean; affected: number }): Promise<number>;
-  stops(context: FaultActor, workerId: string): Promise<{ type: 'stop'; runId: string }[]>;
   readyWorkers(context: FaultActor, workers: readonly string[], now: number): Promise<readonly string[]>;
   claimDevice<Result>(context: FaultActor, workerId: string, now: number,
     update: (worker: FaultWorker, active: number, tasks: readonly FaultTask[]) => Result): Promise<Result | null>;
@@ -156,8 +155,6 @@ export function createFaultLifecycle(options: {
   const { records, now = Date.now, leaseMs } = options;
   const onlineWorkers = async (context: FaultActor) => (await records.workers(context))
     .filter(worker => worker.device?.owner === context.principalId && Date.parse(worker.lastSeenAt) > now() - 60_000);
-  const actor = (context: { projectId: string; workerId: string; requestId: string }): FaultActor =>
-    ({ projectId: context.projectId, principalId: 'fault-worker:' + context.workerId, requestId: context.requestId });
   const has = (inventory: WorkerHeartbeat['inventory'], platform: string) => inventory && Object.hasOwn(inventory, platform);
   function canExecute(worker: FaultWorker, task: FaultTask) {
     const { platform, agent, model } = task.draft;
@@ -360,38 +357,6 @@ export function createFaultLifecycle(options: {
       return records.changeTasks(context, ids, tasks => {
         if (tasks.some(task => !taskTerminal(summarize(task).status))) throw conflict('Stop active trials before deletion.');
         return { remove: true, affected: tasks.length };
-      });
-    },
-    async heartbeat(context, input) {
-      const worker = { ...input, id: context.workerId, lastSeenAt: time(now()) };
-      await records.heartbeat(actor(context), worker);
-      const renewed: string[] = [];
-      for (const ref of input.active ?? []) {
-        try {
-          const accepted = await records.update(actor(context), { runId: ref.runId }, task => {
-            const run = task.runs[ref.runId];
-            const current = now();
-            if (run.worker !== context.workerId || run.lease !== ref.leaseToken || taskTerminal(run.status) ||
-              (run.leaseUntil ?? 0) <= current) return false;
-            run.leaseUntil = current + leaseMs;
-            if (run.status === 'collecting') transition(task, run, 'running', current);
-            return true;
-          });
-          if (accepted) renewed.push(ref.runId);
-        } catch (error) {
-          if (!(error instanceof ApplicationError) || error.definition.code !== 'FAULT_NOT_FOUND') throw error;
-        }
-      }
-      return { ok: true, workerId: context.workerId, lastSeenAt: worker.lastSeenAt, renewed };
-    },
-    commands(context) { return records.stops(actor(context), context.workerId); },
-    collect(context, id, input) {
-      return records.update(actor(context), { runId: id }, task => {
-        const run = task.runs[id];
-        if (run.worker !== context.workerId || !input.leaseToken || run.lease !== input.leaseToken) {
-          throw faultError('LEASE_INVALID', 'conflict', 'This run is no longer assigned to that worker lease.');
-        }
-        return recordResult(task, id, input, now(), leaseMs);
       });
     },
     async trace(context, id) {

@@ -124,5 +124,6 @@ test('web UI components preserve timeoutSeconds upper bound 3600 and reliability
 
   const caseDetail = readWeb('components/evaluation/HarborExperimentCaseDetail.tsx');
   assert.match(caseDetail, /<ReliabilityEvidenceCard reliability=\{item\.reliability\} \/>/);
-  assert.match(caseDetail, /artifact\.kind === 'reliability' \|\| artifact\.kind === 'agent'/);
+  assert.match(caseDetail, /harborCaseEvidence\(item\)/);
+  assert.match(caseDetail, /reliabilityArtifacts\.map\(/);
 });

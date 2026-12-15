@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
-import type { DocumentParser } from '../../../../packages/core/foundation/task-model/task-model-service';
+import type { DocumentParser } from '../../../../packages/core/foundation/common/shared-interfaces/document-parser';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
   evaluationOperationKey, invalidEvaluationRequest, requestError, requestItems, requestObject, requestText,

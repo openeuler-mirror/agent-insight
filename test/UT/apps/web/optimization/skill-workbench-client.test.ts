@@ -9,7 +9,8 @@ test('uses the common project-scoped Workbench list and the selected session det
   const detail = { ...row, files: { 'SKILL.md': '# Example' }, messages: [], tasks: [
     { id: 'repair', type: 'optimization', status: 'running', repairProgress: {
       stage: 'editing', attempt: 2, batch: 1, batches: 2, recovery: 'length', issueCount: 2,
-      calls: [{ maxOutputTokens: 16384, model: 'fixture', result: 'truncated', finishReason: 'length', durationMs: 10 }],
+      calls: [{ maxOutputTokens: 16384, model: 'fixture', result: 'truncated', finishReason: 'length', durationMs: 10 },
+        { model: 'fixture', result: 'completed', finishReason: 'stop', durationMs: 15 }],
     } },
   ] };
   const calls: string[] = [];

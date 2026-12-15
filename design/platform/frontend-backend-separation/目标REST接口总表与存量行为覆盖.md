@@ -14,7 +14,7 @@ Goal Plus 的专用观测、快照上报和安装变体已停用。通用 Trace�
 
 页面按**业务归属**找入口。项目资源使用 `/v1/projects/{projectId}/{模块}/{资源}`；全局管理资源使用 `/v1/{模块}/{资源}`，按原调用方权限与资源归属授权。模块名为 observation、evaluation、diagnosis、optimization、platform、access。例：实验列表为 `GET /v1/projects/{projectId}/evaluation/experiments`，即使页面同时展示 Trace，列表仍归评测。URL 表达公开能力，数据库、Controller 名和所用运行时由实现选择。
 
-登录与 OAuth 回调归 /v1/auth。采集器、设备和第三方也使用新版 URL。项目级操作带 projectId，平台按调用方凭据核验项目访问权。平台下发命令和设备领取命令共享 clients 资源。外部系统主动使用平台的新版评测接口时，与页面使用同一个 evaluation 命名空间。旧地址和源码见总表第三列。
+登录与 OAuth 回调归 /v1/auth。采集器、设备和第三方也使用新版 URL。项目级操作带 projectId，平台按调用方凭据核验项目访问权。平台持久化命令后，经双向 WebSocket 推送到已认证的设备。外部系统主动使用平台的新版评测接口时，与页面使用同一个 evaluation 命名空间。旧地址和源码见总表第三列。
 
 客户端的日常管理从本机 CLI 进入。停止采集、启停 RAS 和修改本机 RAS 配置直接调用设备上的客户端。表中的平台配置接口用于可选的集中管理，设备本地设置优先；任务下发、状态上报和结果回传仍使用设备通信接口。
 
@@ -349,7 +349,7 @@ flowchart TD
 
 </details>
 
-<details><summary>7 · 设备：下发任务 → 领取 → 确认 → 回传</summary>
+<details><summary>7 · 设备：登记任务 → 推送 → 确认 → 回传</summary>
 
 **平台登记待发命令**
 
@@ -367,50 +367,22 @@ flowchart TD
 | --- | --- | --- | --- |
 | 202 | id | 是 | 已登记命令的编号 |
 
-**设备领取命令**
+**设备建立双向 WebSocket**
 
 **GET** `/v1/projects/{projectId}/clients/{clientId}/commands`
 
-| 输入位置 | 字段 | 类型 | 必填 | 含义 |
-| --- | --- | --- | --- | --- |
-| 路径 | projectId | 字符串 | 是 | 所属项目编号 |
-| 路径 | clientId | 字符串 | 是 | 目标设备编号 |
-| 查询参数 | waitSeconds | 整数 | 否 | 等待命令的最长秒数，默认 25，最多 30 |
+设备携带注册凭据发起 WebSocket 升级，服务端校验项目和设备归属，握手成功返回 101。普通 GET 不再领取任务。完整消息见[设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json)。
 
-| HTTP 状态 | 输出字段 | 必返 | 含义 |
-| --- | --- | --- | --- |
-| 200 | items | 是 | 待处理消息列表 |
+| 消息 | 用途 |
+| --- | --- |
+| `REQUEST` | 通过 `device.heartbeat` 和 `device.capabilities` 上报在线状态、能力版本及清单 |
+| `READY` / `COMMAND` | 设备声明可接收任务，平台推送完整命令 |
+| `ACK` | 设备持久保存命令后确认消息编号、投递次数和摘要 |
+| `PROGRESS` / `RESULT` | 按命令协议回传进度或结果，平台校验消息编号和投递次数 |
+| `CANCEL` | 平台通知设备停止对应的执行 |
+| `RECEIPT` | 平台返回相同 `requestId`、状态或错误，重复回执幂等处理，拒绝已过期的投递 |
 
-**设备确认已保存命令**
-
-**PUT** `/v1/projects/{projectId}/clients/{clientId}/commands/{messageId}/ack`
-
-| 输入位置 | 字段 | 类型 | 必填 | 含义 |
-| --- | --- | --- | --- | --- |
-| 路径 | projectId | 字符串 | 是 | 所属项目编号 |
-| 路径 | clientId | 字符串 | 是 | 目标设备编号 |
-| 路径 | messageId | 字符串 | 是 | 设备消息编号 |
-| 请求体 | messageId | 字符串 | 是 | 与路径中的消息编号一致 |
-| 请求体 | receivedDigest | 字符串 | 是 | 设备已保存的消息内容的校验值 |
-
-| HTTP 状态 | 输出字段 | 必返 | 含义 |
-| --- | --- | --- | --- |
-| 200 | messageId、receivedDigest | 是 | 接收方返回消息编号和内容校验值，发送方据此确认消息已保存 |
-
-**设备上报消息**
-
-**POST** `/v1/projects/{projectId}/clients/{clientId}/inbox`
-
-| 输入位置 | 字段 | 类型 | 必填 | 含义 |
-| --- | --- | --- | --- | --- |
-| 路径 | projectId | 字符串 | 是 | 所属项目编号 |
-| 路径 | clientId | 字符串 | 是 | 目标设备编号 |
-| 请求体 | messageId、type、version、correlationId、payload | 各类设备消息共用的字段 | 是 | messageId 标识这条消息，type 和 version 用来选择处理函数，correlationId 把结果与原命令关联，payload 指向具体内容 |
-| 请求体 | attempt / sequence | 非负整数 | 否 | 重试序号及消息顺序 |
-
-| HTTP 状态 | 输出字段 | 必返 | 含义 |
-| --- | --- | --- | --- |
-| 200 | messageId、receivedDigest | 是 | 接收方返回消息编号和内容校验值，发送方据此确认消息已保存 |
+普通实验、故障试验和 Benchmark 共用连接。独立 RAS 同步保留 HTTP 心跳、配置快照和加载回执。首次注册、OTLP 上报和产物上传继续通过 HTTP 完成。
 
 **查询消息处理状态**
 
@@ -428,7 +400,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A["平台登记命令"] --> B["设备领取并持久保存"]
+  A["平台登记命令"] --> B["WebSocket 推送，设备持久保存"]
   B --> C["设备通知平台已保存命令（ACK）"]
   C --> D["按 type 和 version 调用 handler"]
   D --> E["上报进度、成功或失败；关联原命令"]
@@ -507,9 +479,9 @@ flowchart TD
 
 ### 平台模型配置与观测接入
 
-模型注册、编辑、默认模型和联网搜索使用项目级 `GET /v1/projects/{projectId}/platform/model-config` 与 `POST /v1/projects/{projectId}/platform/model-config`。连通性测试使用 `POST /v1/projects/{projectId}/platform/model-config/test`。用 `view=registry` 读取注册面板摘要。每个模型可保存整数 `maxOutputTokens`（1 至 32768）。Skill 生成、优化、评估、触发检测及实验评判按实际使用的注册模型设置单次输出上限。调用方可请求更小的上限。旧配置未指定上限且调用方未指定时沿用 4096。生成遇到输出截断时，使用原始输入和同一模型配置版本，在原任务期限内精简重试一次。未完成的响应不得保存为草稿。Skill 静态评估及候选复测使用绑定的模型版本，AI 修复和优化对话使用本次选中的模型配置。旧客户端编辑时省略该字段会保留已保存值。页面和调用方随接口一起切换，旧评测命名空间中的设置入口停用。
+模型注册、编辑、默认模型和联网搜索使用项目级 `GET /v1/projects/{projectId}/platform/model-config` 与 `POST /v1/projects/{projectId}/platform/model-config`。连通性测试使用 `POST /v1/projects/{projectId}/platform/model-config/test`。用 `view=registry` 读取注册面板摘要。自定义模型可在连接测试和保存请求中提供可选的 `config.maxTokens`（1 至 32768 的整数），模型摘要回显该值，省略后保存即清除。上限变更会更新模型配置版本。服务端忽略旧客户端提交和历史配置中的 `maxOutputTokens`，再次保存该模型时移除旧字段。模型和调用方都指定上限时取较小值，只有一方指定时使用该值。OpenAI 兼容请求（含流式请求）未指定上限时省略 `max_tokens` 和 `max_completion_tokens`，由服务商决定上限。Anthropic Messages 未指定时补 16384 Token。工作台修复记录仅在实际发送上限时返回 `maxOutputTokens`。生成遇到输出截断时，使用原始输入和同一模型配置版本，在原任务期限内精简重试一次。未完成的响应不得保存为草稿。Skill 静态评估及候选复测使用绑定的模型版本，AI 修复和优化对话使用本次选中的模型配置。页面和调用方随接口一起切换，旧评测命名空间中的设置入口停用。
 
-对外的通用观测模型代理已停用。评测、诊断、优化等业务在 Core 使用模型配置服务。设备任务模型代理继续按任务授权并归档调用。Trace 采集和 Skill 同步沿用现有接入入口。
+对外的通用模型代理和任务模型代理均已下线。评测、诊断、优化等业务通过 Core 内部模型配置服务调用模型。客户端本地网关、OTLP 上报和 Skill 同步保持独立。历史迁移保留原表及校验和，服务不再读写任务代理会话与调用记录。
 
 ## 页面迁移进度
 
@@ -538,6 +510,8 @@ flowchart TD
 | 接入配置 | `/accessconfig`、`/accessconfig/channels`、`/accessconfig/health`、`/accessconfig/install`、`/accessconfig/webhooks` | 安装器和资产、一次性令牌、按框架配置和 OTLP、LlamaIndex、Dify、Langfuse 接入说明。渠道、健康和 Webhook 保留旧预告状态 | 核对安装脚本、外部采集和设备协议的真实交付 |
 | 模型配置 | `/modelconfig`、`/modelconfig/registry`、`/modelconfig/web-search` | 模型配置增删改、连通性测试、默认切换、单价编辑、联网搜索启停 | 核对实验向导的运行时模板、权限和环境准备 |
 | 项目与账号 | `/config/accounts`、`/config/password` | 账号列表、新建、批量导入、停用、重置、首次设置与修改密码 | 核对成员查询、权限校验和登录身份来源 |
+
+以下分步迁移记录及数量反映当时的验收范围。现行对外接口以 OpenAPI 为准，已下线的接口在新旧接口覆盖总表中标明。
 
 ### 第 1 步覆盖核对
 
@@ -746,9 +720,9 @@ flowchart LR
   A["33 个旧安装与下载操作"] --> I["生成安装器"]
   A --> F["按登记键下载资源"]
   S["生成、优化、工作台会话列表"] --> L["按 kind 查询会话"]
-  C["设备领取命令"] --> P["通用领取"]
-  R["旧状态上报 / 控制服务回执"] --> K["通用 ACK：已持久收件"]
-  R --> B["通用 inbox：进度、成功、失败"]
+  C["平台登记命令"] --> P["WebSocket 推送"]
+  R["旧状态上报 / 控制服务回执"] --> K["WebSocket ACK 确认已持久保存"]
+  R --> B["WebSocket PROGRESS 和 RESULT"]
   E["旧实验删除"] --> D["草稿回滚"]
   E --> T["停止执行后删除"]
   O["已有 OTLP 上报能力"] --> H["项目的观测上报接口"]
@@ -979,7 +953,7 @@ flowchart LR
 | 页面/平台 · 平台基础服务 | `GET /v1/platform/fault-injection/health` [契约](../../../apps/server/rest-interfaces/fault-injection.openapi.json) | `GET /api/fault-injection/platforms` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/platforms/route.ts#L23) | 合并 · 平台就绪、Worker 清单和可用标识来自同一库存快照 |
 | 页面/平台 · 平台基础服务 | `GET /v1/platform/fault-injection/platforms/{platform}/agents` | `GET /api/fault-injection/platforms/[platform]/agents` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/platforms/%5Bplatform%5D/agents/route.ts#L36) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/fault-injection.openapi.json) |
 | 页面/平台 · 平台基础服务 | `GET /v1/platform/fault-injection/platforms/{platform}/models` | `GET /api/fault-injection/platforms/[platform]/models` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/platforms/%5Bplatform%5D/models/route.ts#L35) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/fault-injection.openapi.json) |
-| 页面/平台 · 平台基础服务 | `POST /v1/platform/fault-injection/runs/{runId}/collect-result` | `POST /api/fault-injection/runs/[runId]/collect-result` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/runs/%5BrunId%5D/collect-result/route.ts#L34) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/fault-injection.openapi.json) |
+| 页面/平台 · 平台基础服务 | WebSocket | `POST /api/fault-injection/runs/[runId]/collect-result` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/runs/%5BrunId%5D/collect-result/route.ts#L34) | 通过 fault.execute 的 RESULT 上报结果 · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
 | 页面/平台 · 平台基础服务 | — | `POST /api/fault-injection/runs/[runId]/rejudge` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/runs/%5BrunId%5D/rejudge/route.ts#L23) | 旧能力已停用 · 旧接口仅返回 410 FI_JUDGE_REMOVED。独立评判已停用，选择评估器并从实验入口发起 |
 | 页面/平台 · 平台基础服务 | `GET /v1/platform/fault-injection/runs/{runId}/trace` | `GET /api/fault-injection/runs/[runId]/trace` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/runs/%5BrunId%5D/trace/route.ts#L114) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/fault-injection.openapi.json) |
 | 页面/平台 · 平台基础服务 | `GET /v1/platform/fault-injection/setup` | `GET /api/fault-injection/setup` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/setup/route.ts#L32) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/fault-injection.openapi.json) |
@@ -1023,8 +997,8 @@ flowchart LR
 | 页面/平台 · 身份与权限 | `POST /v1/projects/{projectId}/access/access-checks` | 新增能力 | 契约稿 · AccessService_authorize · 200 · [已有实现](../../../apps/server/rest-interfaces/access.openapi.json) |
 | 页面/平台 · 身份与权限 | `GET /v1/projects/{projectId}/access/identity` | 新增能力 | 契约稿 · AccessService_identity · 200 · [已有实现](../../../apps/server/rest-interfaces/access.openapi.json) |
 | 页面/平台 · 身份与权限 | `GET /v1/projects/{projectId}/access/members` | 新增能力 | 契约稿 · AccessService_members · 200 · [已有实现](../../../apps/server/rest-interfaces/access.openapi.json) |
-| 设备/外部 · 观测 | `OPTIONS /v1/projects/{projectId}/observation/ingest/claude/context` | `OPTIONS /api/ingest/claude/context` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/claude/context/route.ts#L75) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json) |
-| 设备/外部 · 观测 | `POST /v1/projects/{projectId}/observation/ingest/claude/context` | `POST /api/ingest/claude/context` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/claude/context/route.ts#L36) | 持久保存并去重。对应会话已上报时，可在 Trace 详情查看补充项。 · [真实实现](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json) |
+| 设备/外部 · 观测 | OTLP Logs | `OPTIONS /api/ingest/claude/context` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/claude/context/route.ts#L75) | Claude 上下文通过 OTLP Logs 事件 agent_insight.claude.context 上报 · [OTLP 契约](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json) |
+| 设备/外部 · 观测 | OTLP Logs | `POST /api/ingest/claude/context` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/claude/context/route.ts#L36) | Claude 上下文通过 OTLP Logs 事件 agent_insight.claude.context 上报 · [OTLP 契约](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json) |
 | 设备/外部 · 观测 | `OPTIONS /v1/projects/{projectId}/observation/ingest/collaborations/events` | `OPTIONS /api/ingest/collaborations/events` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/collaborations/events/route.ts#L23) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json) |
 | 设备/外部 · 观测 | `POST /v1/projects/{projectId}/observation/ingest/collaborations/events` | `POST /api/ingest/collaborations/events` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/collaborations/events/route.ts#L21) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json) |
 | 设备/外部 · 观测 | `POST /v1/projects/{projectId}/observation/ingest/collaborations/sessions` | `POST /api/ingest/collaborations/sessions` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/collaborations/sessions/route.ts#L20) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json) |
@@ -1060,24 +1034,24 @@ flowchart LR
 | 设备/外部 · 优化 | `POST /v1/projects/{projectId}/optimization/skills/{name}/activate` [契约](../../../apps/server/rest-interfaces/skill-library-writes.openapi.json) | `POST /api/skills/automation/push` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/automation/push/route.ts#L21) | 合并 · 执行激活时声明 sync=true，核对外部验证结果并登记同步 |
 | 设备/外部 · 平台基础服务 | `GET /v1/platform/execution-targets` | `GET /api/benchmark/v1/execution-targets` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/benchmark/v1/execution-targets/route.ts#L42) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/benchmark.openapi.json) |
 | 设备/外部 · 平台基础服务 | 设备命令 WebSocket（`fault.execute`） | `POST /api/fault-injection/worker/claim` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/worker/claim/route.ts#L27) | 登记设备通过长连接接收完整任务 · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
-| 设备/外部 · 平台基础服务 | `GET /v1/platform/fault-injection/worker/commands` | `GET /api/fault-injection/worker/commands` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/worker/commands/route.ts#L26) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/fault-injection.openapi.json) |
-| 设备/外部 · 平台基础服务 | `POST /v1/platform/fault-injection/worker/heartbeat` | `POST /api/fault-injection/worker/heartbeat` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/worker/heartbeat/route.ts#L27) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/fault-injection.openapi.json) |
-| 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/document-parsing` | `POST /api/ingest/parse-document` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/parse-document/route.ts#L23) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/task-model-proxy.openapi.json) |
-| 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/task-proxy/{taskId}/end` | `POST /api/ingest/proxy/[taskId]/end` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/proxy/%5BtaskId%5D/end/route.ts#L193) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/task-model-proxy.openapi.json) |
-| 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/task-proxy/{taskId}/start` | `POST /api/ingest/proxy/[taskId]/start` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/proxy/%5BtaskId%5D/start/route.ts#L22) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/task-model-proxy.openapi.json) |
-| 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/task-proxy/{taskId}/{path}` | `POST /api/ingest/proxy/[taskId]/[...path]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/proxy/%5BtaskId%5D/%5B...path%5D/route.ts#L51) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/task-model-proxy.openapi.json) |
+| 设备/外部 · 平台基础服务 | WebSocket | `GET /api/fault-injection/worker/commands` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/worker/commands/route.ts#L26) | 通过 CANCEL 下发停止命令 · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
+| 设备/外部 · 平台基础服务 | WebSocket | `POST /api/fault-injection/worker/heartbeat` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/fault-injection/worker/heartbeat/route.ts#L27) | 通过设备注册及连接刷新运行状态 · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
+| 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/document-parsing` | `POST /api/ingest/parse-document` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/parse-document/route.ts#L23) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/document-parsing.openapi.json) |
+| 设备/外部 · 平台基础服务 | — | `POST /api/ingest/proxy/[taskId]/end` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/proxy/%5BtaskId%5D/end/route.ts#L193) | 已下线，设备通过 OTLP 上报 Trace |
+| 设备/外部 · 平台基础服务 | — | `POST /api/ingest/proxy/[taskId]/start` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/proxy/%5BtaskId%5D/start/route.ts#L22) | 已下线，设备通过 OTLP 上报 Trace |
+| 设备/外部 · 平台基础服务 | — | `POST /api/ingest/proxy/[taskId]/[...path]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/proxy/%5BtaskId%5D/%5B...path%5D/route.ts#L51) | 已下线，设备通过 OTLP 上报 Trace |
 | 设备/外部 · 平台基础服务 | `GET /v1/projects/{projectId}/platform/ras-config` | `GET /api/ingest/ras-config` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/ras-config/route.ts#L29) | 可选的集中配置；验证本机明确设置的项优先，设备日常启停从本机 CLI 操作 · [已有实现](../../../apps/server/rest-interfaces/ras-capabilities.openapi.json) |
 | 设备/外部 · 平台基础服务 | `GET /v1/platform/installers/{installerKey}` | `GET /api/ingest/setup` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/route.ts#L2616) installerKey=standard<br>`GET /api/ingest/setup/auto` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/auto/route.ts#L69) installerKey=auto<br>`GET /api/ingest/setup/codex` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/codex/route.ts#L39) installerKey=codex<br>`GET /api/ingest/setup/deepseek-harness` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/deepseek-harness/route.ts#L39) installerKey=deepseek-harness<br>`GET /api/ingest/setup/mcts-xgovernor` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/mcts-xgovernor/route.ts#L32) installerKey=mcts-xgovernor<br>`GET /api/ingest/setup/pi-agent` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/pi-agent/route.ts#L39) installerKey=pi-agent<br>`GET /api/ingest/setup/ras-client` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/ras-client/route.ts#L39) installerKey=ras-client | 契约稿 · GetInstaller · 200；生成安装脚本，参数因安装器和平台而异 · [已有实现](../../../apps/server/rest-interfaces/client-install.openapi.json) |
 | 设备/外部 · 平台基础服务 | `GET /v1/platform/install-assets/{assetKey}` | `GET /api/ingest/setup/bundle` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/bundle/route.ts#L89) assetKey=bundle<br>`GET /api/ingest/setup/claude` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/claude/route.ts#L22) assetKey=claude<br>`GET /api/ingest/setup/claude-context-uploader` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/claude-context-uploader/route.ts#L22) assetKey=claude-context-uploader<br>`GET /api/ingest/setup/codex/assets/[asset]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/codex/assets/%5Basset%5D/route.ts#L85) assetKey=codex.assets; file 取原路径变量，file 取原路径变量<br>`GET /api/ingest/setup/deepseek-harness/assets/[asset]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/deepseek-harness/assets/%5Basset%5D/route.ts#L21) assetKey=deepseek-harness.assets; file 取原路径变量，file 取原路径变量<br>`GET /api/ingest/setup/example-messages` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/example-messages/route.ts#L25) assetKey=example-messages<br>`GET /api/ingest/setup/hermes-plugin` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/hermes-plugin/route.ts#L22) assetKey=hermes-plugin<br>`GET /api/ingest/setup/jiuwen-extension` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/jiuwen-extension/route.ts#L26) assetKey=jiuwen-extension<br>`GET /api/ingest/setup/llamaindex-collector` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/llamaindex-collector/route.ts#L23) assetKey=llamaindex-collector<br>`GET /api/ingest/setup/llamaindex-collector/[archive]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/llamaindex-collector/route.ts#L23) assetKey=llamaindex-collector; file 取原路径变量，file 取原路径变量<br>`GET /api/ingest/setup/mcts-xgovernor/assets/[asset]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/mcts-xgovernor/assets/%5Basset%5D/route.ts#L21) assetKey=mcts-xgovernor.assets; file 取原路径变量，file 取原路径变量<br>`GET /api/ingest/setup/openclaw-watcher` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/openclaw-watcher/route.ts#L21) assetKey=openclaw-watcher<br>`GET /api/ingest/setup/opencode` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/opencode/route.ts#L30) assetKey=opencode<br>`GET /api/ingest/setup/opencode-commands/si-optimizer` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/opencode-commands/si-optimizer/route.ts#L21) assetKey=opencode-commands.si-optimizer<br>`GET /api/ingest/setup/opencode-offline-fix` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/opencode-offline-fix/route.ts#L24) assetKey=opencode-offline-fix<br>`GET /api/ingest/setup/opencode-tui` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/opencode-tui/route.ts#L21) assetKey=opencode-tui<br>`GET /api/ingest/setup/opencode-uploader` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/opencode-uploader/route.ts#L21) assetKey=opencode-uploader<br>`GET /api/ingest/setup/pi-agent/assets/[asset]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/pi-agent/assets/%5Basset%5D/route.ts#L38) assetKey=pi-agent.assets; file 取原路径变量，file 取原路径变量<br>`GET /api/ingest/setup/qoder-desktop-vsix` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/qoder-desktop-vsix/route.ts#L21) assetKey=qoder-desktop-vsix<br>`GET /api/ingest/setup/qoder-jetbrains-plugin` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/qoder-jetbrains-plugin/route.ts#L21) assetKey=qoder-jetbrains-plugin<br>`GET /api/ingest/setup/qwencode-collector/[file]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/qwencode-collector/%5Bfile%5D/route.ts#L29) assetKey=qwencode-collector; file 取原路径变量，file 取原路径变量<br>`GET /api/ingest/setup/qwenpaw-collector` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/qwenpaw-collector/route.ts#L23) assetKey=qwenpaw-collector<br>`GET /api/ingest/setup/trae` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/trae/route.ts#L22) assetKey=trae<br>`GET /api/ingest/setup/workbuddy-collector/[file]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/ingest/setup/workbuddy-collector/%5Bfile%5D/route.ts#L32) assetKey=workbuddy-collector; file 取原路径变量，file 取原路径变量 | 契约稿 · GetInstallAsset · 200；登记资源及版本，可附文件选择，逐变体验 MIME 和授权 · [已有实现](../../../apps/server/rest-interfaces/client-install.openapi.json) |
-| 设备/外部 · 平台基础服务 | — | `POST /api/proxy/v1/chat/completions` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/proxy/v1/chat/completions/route.ts#L25) | 旧能力已停用 · 旧接口仅返回 410。该停用入口不再登记；有任务证据采集需求时使用平台 task-proxy |
-| 设备/外部 · 平台基础服务 | `PUT /v1/projects/{projectId}/platform/reliability/clients/capabilities` | `PUT /api/reliability/client/v1/capabilities` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/capabilities/route.ts#L26) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) |
+| 设备/外部 · 平台基础服务 | — | `POST /api/proxy/v1/chat/completions` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/proxy/v1/chat/completions/route.ts#L25) | 旧能力已停用 · 旧接口仅返回 410。该停用入口不再登记，设备通过 OTLP 上报 Trace |
+| 设备/外部 · 平台基础服务 | WebSocket | `PUT /api/reliability/client/v1/capabilities` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/capabilities/route.ts#L26) | 通过 device.capabilities 上报能力清单 · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
 | 设备/外部 · 平台基础服务 | `GET /v1/projects/{projectId}/clients/{clientId}/commands` | `GET /api/reliability/client/v1/commands/next` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/commands/next/route.ts#L29) | 升级同一路径的 WebSocket，由平台推送完整命令 · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
-| 设备/外部 · 平台基础服务 | `PUT /v1/projects/{projectId}/clients/{clientId}/commands/{messageId}/ack` | `POST /api/reliability/client/v1/commands/[commandId]/status` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/commands/%5BcommandId%5D/status/route.ts#L26)<br>`POST /api/reliability/client/v1/control-receipt` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/control-receipt/route.ts#L29) | 契约稿 · DeviceTransport_ack · 200 · [已有实现](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
-| 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/clients/{clientId}/inbox` | `POST /api/reliability/client/v1/commands/[commandId]/status` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/commands/%5BcommandId%5D/status/route.ts#L26)<br>`POST /api/reliability/client/v1/control-receipt` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/control-receipt/route.ts#L29) | 契约稿 · DeviceTransport_upload · 200 · [已有实现](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
+| 设备/外部 · 平台基础服务 | WebSocket | `POST /api/reliability/client/v1/commands/[commandId]/status` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/commands/%5BcommandId%5D/status/route.ts#L26)<br>`POST /api/reliability/client/v1/control-receipt` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/control-receipt/route.ts#L29) | 设备持久保存命令后发送 ACK · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
+| 设备/外部 · 平台基础服务 | WebSocket | `POST /api/reliability/client/v1/commands/[commandId]/status` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/commands/%5BcommandId%5D/status/route.ts#L26)<br>`POST /api/reliability/client/v1/control-receipt` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/control-receipt/route.ts#L29) | 按命令协议回传 PROGRESS 或 RESULT · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
 | 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/reliability/clients/config-loads` | `POST /api/reliability/client/v1/config-loads` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/config-loads/route.ts#L26) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) |
 | 设备/外部 · 平台基础服务 | `GET /v1/projects/{projectId}/platform/reliability/clients/config-snapshots/{configRef}` | `GET /api/reliability/client/v1/config-snapshots/[configRef]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/config-snapshots/%5BconfigRef%5D/route.ts#L29) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) |
-| 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/reliability/clients/control-auth` | `POST /api/reliability/client/v1/control-auth` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/control-auth/route.ts#L29) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) |
-| 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/reliability/clients/control-presence` | `POST /api/reliability/client/v1/control-presence` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/control-presence/route.ts#L27) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) |
+| 设备/外部 · 平台基础服务 | WebSocket | `POST /api/reliability/client/v1/control-auth` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/control-auth/route.ts#L29) | 设备连接时校验注册凭据与设备归属 · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
+| 设备/外部 · 平台基础服务 | WebSocket | `POST /api/reliability/client/v1/control-presence` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/control-presence/route.ts#L27) | 设备在线状态由心跳维护 · [设备执行契约](../../../apps/server/rest-interfaces/device-execution.openapi.json) |
 | 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/reliability/clients/heartbeat` | `POST /api/reliability/client/v1/heartbeat` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/heartbeat/route.ts#L26) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) |
 | 设备/外部 · 平台基础服务 | `POST /v1/projects/{projectId}/platform/reliability/clients/register` | `POST /api/reliability/client/v1/register` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/reliability/client/v1/register/route.ts#L39) | 使用新版地址验证鉴权、请求及返回结果 · [已有实现](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) |
 | 平台 · 诊断 | — | `DELETE /api/debug/history` 未静态定位 · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/debug/history/route.ts#L83) | 旧入口固定返回 501，建议省略；按 ID 删除保留。 |

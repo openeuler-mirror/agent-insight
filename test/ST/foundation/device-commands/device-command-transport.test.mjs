@@ -205,12 +205,20 @@ test('both device command kinds share one WebSocket across replicas and reject s
 
   const [device, foreign] = await Promise.all([register(ownerCookie, admin), register(otherCookie, other)]);
   const headers = { Authorization: 'Bearer ' + device.deviceCredential };
-  const removedClaims = [
+  const removedRoutes = [
     [base + '/clients/' + device.clientId + '/commands', 'GET'],
     [base + '/evaluation/benchmark/devices/' + device.clientId + '/commands', 'GET'],
     [faults + '/worker/claim', 'POST'],
+    [base + '/clients/' + device.clientId + '/commands/example/ack', 'PUT'],
+    [base + '/clients/' + device.clientId + '/inbox', 'POST'],
+    [base + '/platform/reliability/clients/capabilities', 'PUT'],
+    [base + '/platform/reliability/clients/control-auth', 'POST'],
+    [base + '/platform/reliability/clients/control-presence', 'POST'],
+    [faults + '/worker/heartbeat', 'POST'],
+    [faults + '/worker/commands', 'GET'],
+    [faults + '/runs/example/collect-result', 'POST'],
   ];
-  for (const [path, method] of removedClaims) {
+  for (const [path, method] of removedRoutes) {
     const response = await fetch(b + path, { method, headers, signal: AbortSignal.timeout(5000) });
     assert.equal(response.status, 404, method + ' ' + path);
   }

@@ -1,7 +1,6 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type {
-  FaultInjectionService, FaultProgress, FaultRasReportEvent, FaultStatus, FaultTaskDraft, WorkerContext, WorkerPlatform,
+  FaultInjectionService, FaultProgress, FaultRasReportEvent, FaultStatus, FaultTaskDraft, WorkerPlatform,
 } from '../../../../packages/core/foundation/fault-injection/fault-injection-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
@@ -9,9 +8,8 @@ import { json, readJsonPayload, type ProjectRequest } from '../http/project-requ
 type JsonObject = Record<string, unknown>;
 const prefix = '/v1/platform/fault-injection';
 const statuses: FaultStatus[] = ['queued', 'collecting', 'running', 'completed', 'failed', 'stopped'];
-const digest = (value: string) => createHash('sha256').update(value).digest();
 
-function routeError(code: string, category: 'invalid-input' | 'unauthenticated' | 'forbidden' | 'unsupported-media' | 'payload-too-large', message: string) {
+function routeError(code: string, category: 'invalid-input' | 'unsupported-media' | 'payload-too-large', message: string) {
   return new ApplicationError({ code: 'FAULT_' + code, category, safeMessage: message, retryable: false });
 }
 const invalid = (field: string) => routeError('INVALID_REQUEST', 'invalid-input', 'Invalid reliability request field: ' + field);
@@ -107,55 +105,34 @@ export function parseFaultInventory(value: unknown): Record<string, WorkerPlatfo
   }));
 }
 
-function parseProgress(body: JsonObject, managed: boolean): FaultProgress {
+export function parseFaultDeviceResult(raw: unknown): FaultProgress {
+  const body = object(raw);
   for (const field of ['interactions', 'markers']) if (body[field] !== undefined &&
       (!Array.isArray(body[field]) || body[field].length > 128)) throw invalid(field);
   const judge = body.judge === undefined ? undefined : object(body.judge);
   return {
-    taskId: managed ? undefined : optionalText(body.taskId, 'taskId'), fault: optionalText(body.fault, 'fault'),
+    fault: optionalText(body.fault, 'fault'),
     framework: optionalText(body.framework, 'framework'), allowPartial: optionalBoolean(body.allowPartial, 'allowPartial'),
     stopped: optionalBoolean(body.stopped, 'stopped'), failed: optionalText(body.error, 'error', 8192) !== undefined,
-    ...(managed && {
-      leaseToken: optionalText(body.leaseToken, 'leaseToken', 64),
-      sessionId: optionalText(body.sessionTaskId ?? body.taskId, 'sessionTaskId'),
-      sessionAligned: optionalBoolean(body.sessionAligned, 'sessionAligned'),
-      faultActivated: optionalBoolean(body.faultActivated, 'faultActivated'),
-      interactions: (body.interactions as unknown[] | undefined)?.map(input => {
-        const row = object(input);
-        return { role: text(row.role, 'role', 64), content: text(row.content, 'content', 16_384) };
-      }),
-      markers: (body.markers as unknown[] | undefined)?.map(object),
-      rasEvents: parseRasEvents(body.rasEvents),
-      judge: judge ? { outcome: text(judge.outcome, 'outcome'), faultContainmentStatus: text(judge.faultContainmentStatus, 'faultContainmentStatus'),
-        reason: text(judge.reason, 'reason', 4096) } : undefined,
+    leaseToken: optionalText(body.leaseToken, 'leaseToken', 64),
+    sessionId: optionalText(body.sessionTaskId ?? body.taskId, 'sessionTaskId'),
+    sessionAligned: optionalBoolean(body.sessionAligned, 'sessionAligned'),
+    faultActivated: optionalBoolean(body.faultActivated, 'faultActivated'),
+    interactions: (body.interactions as unknown[] | undefined)?.map(input => {
+      const row = object(input);
+      return { role: text(row.role, 'role', 64), content: text(row.content, 'content', 16_384) };
     }),
+    markers: (body.markers as unknown[] | undefined)?.map(object),
+    rasEvents: parseRasEvents(body.rasEvents),
+    judge: judge ? { outcome: text(judge.outcome, 'outcome'), faultContainmentStatus: text(judge.faultContainmentStatus, 'faultContainmentStatus'),
+      reason: text(judge.reason, 'reason', 4096) } : undefined,
   };
 }
 
-export function parseFaultDeviceResult(raw: unknown): FaultProgress {
-  return parseProgress(object(raw), true);
-}
-
 export function createFaultInjectionController(service: FaultInjectionService, authorize: ProjectRequest, maxBodyBytes: number,
-  config: { projectId: string; worker?: { id: string; token: string }; managed?: boolean },
+  config: { projectId: string; managed?: boolean },
 ) {
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(config.projectId) || config.worker &&
-    (!/^[a-zA-Z0-9_-]{1,128}$/.test(config.worker.id) || !/^[!-~]{24,512}$/.test(config.worker.token))) {
-    throw new Error('Invalid reliability worker configuration');
-  }
-  const workerKey = config.worker ? digest(config.worker.token) : undefined;
-  function authenticateWorker(req: IncomingMessage, requestId: string): WorkerContext {
-    const credential = /^Bearer ([!-~]{24,512})$/i.exec(req.headers.authorization ?? '')?.[1];
-    if (!config.worker || !workerKey || !credential || !timingSafeEqual(digest(credential), workerKey)) {
-      throw routeError('WORKER_UNAUTHORIZED', 'unauthenticated', 'A dedicated reliability worker credential is required.');
-    }
-    return { projectId: config.projectId, workerId: config.worker.id, requestId };
-  }
-  function verifyWorker(context: WorkerContext, value: unknown) {
-    if (value !== null && value !== undefined && value !== context.workerId) {
-      throw routeError('WORKER_FORBIDDEN', 'forbidden', 'The worker identity does not match the credential.');
-    }
-  }
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(config.projectId)) throw new Error('Invalid reliability project ID');
   async function read(req: IncomingMessage, optional = false) {
     if (optional && !req.headers['content-type'] && !req.headers['transfer-encoding'] &&
         Number(req.headers['content-length'] ?? 0) === 0) return {};
@@ -174,32 +151,6 @@ export function createFaultInjectionController(service: FaultInjectionService, a
     if (!url.pathname.startsWith(prefix + '/')) return false;
     const path = url.pathname.slice(prefix.length);
     const { method } = req;
-    const collect = /^\/runs\/([^/]+)\/collect-result$/.exec(path);
-    if ((method === 'POST' && (path === '/worker/heartbeat' || collect)) ||
-        (method === 'GET' && path === '/worker/commands')) {
-      const context = authenticateWorker(req, requestId);
-      if (path === '/worker/commands') {
-        verifyWorker(context, url.searchParams.get('workerId'));
-        json(res, 200, { commands: await service.commands(context) });
-      } else {
-        const body = await read(req, true);
-        verifyWorker(context, body.workerId);
-        if (path === '/worker/heartbeat') {
-          if (body.active !== undefined && (!Array.isArray(body.active) || body.active.length > 16)) throw invalid('active');
-          const active = (body.active as unknown[] | undefined)?.map(ref => {
-            const item = object(ref);
-            return { runId: text(item.runId, 'runId', 64), leaseToken: text(item.leaseToken, 'leaseToken', 64) };
-          });
-          json(res, 200, await service.heartbeat(context, {
-            hostname: optionalText(body.hostname, 'hostname'), version: optionalText(body.version, 'version'),
-            ...(config.managed && { active, inventory: parseFaultInventory(body.inventory) }),
-          }));
-        } else if (collect) {
-          json(res, 200, await service.collect(context, decode(collect[1]), parseProgress(body, config.managed === true)));
-        }
-      }
-      return true;
-    }
     const skill = /^\/faults\/([^/]+)\/skill$/.exec(path);
     const inventory = /^\/platforms\/([^/]+)\/(agents|models)$/.exec(path);
     const task = /^\/task\/([^/]+)$/.exec(path);

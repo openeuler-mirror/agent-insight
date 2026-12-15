@@ -1,6 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import WebSocket from 'ws';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
@@ -137,6 +139,18 @@ test('native platform settings and fault catalog are available without Mock', { 
   assert.deepEqual(await request(second, path + '/' + dataset.id + '?revision=1', 200), dataset);
 
   const settings='/v1/projects/' + projectId + '/platform/model-config';
+  const contract = JSON.parse(await readFile(join(root, 'apps/server/rest-interfaces/model-config.openapi.json'), 'utf8'));
+  const { ModelConnectionInput, ModelRegistration, ModelSummary } = contract.components.schemas;
+  for (const input of [ModelConnectionInput, ModelRegistration]) {
+    assert.equal(input.additionalProperties, false);
+    assert.ok(!input.required.includes('maxOutputTokens'));
+    const limit = input.properties.maxOutputTokens;
+    assert.equal(limit.deprecated, true);
+    assert.equal(limit.type, 'integer');
+    assert.equal(limit.minimum, 1);
+    assert.equal(limit.maximum, 32768);
+  }
+  assert.ok(!Object.hasOwn(ModelSummary.properties, 'maxOutputTokens'));
   assert.deepEqual((await request(first, settings, 200)).configs, []);
   const retiredSettings = '/v1/projects/' + projectId + '/evaluation/settings';
   await request(first, retiredSettings, 404);
@@ -148,18 +162,34 @@ test('native platform settings and fault catalog are available without Mock', { 
   assert.equal(probe.success, true);
   assert.equal(modelRequests[0].auth, undefined);
   assert.equal(modelRequests[0].url, '/v1/chat/completions');
+  const legacyDraft = { ...draft, maxOutputTokens: 4096 };
+  const legacyProbe = await request(first, settings + '/test', 200, { method: 'POST', body: { config: legacyDraft } });
+  assert.equal(legacyProbe.success, true);
+  assert.deepEqual(modelRequests.at(-1), modelRequests[0]);
   const savedSettings = await request(second, settings, 200, { method: 'POST', body: {
-    action: 'saveModel', config: { ...draft, name: 'Durable connection', apiKey: 'provider-test-token',
+    action: 'saveModel', config: { ...legacyDraft, name: 'Durable connection', apiKey: 'provider-test-token',
       headers: { 'X-Test-Provider': 'provider-test-header' } },
   } });
   const modelId = savedSettings.activeConfigId;
+  assert.ok(!Object.hasOwn(savedSettings.configs[0], 'maxOutputTokens'));
   const publicDoc = await request(restarted, settings, 200);
   assert.equal(publicDoc.configs[0].id, modelId);
+  assert.ok(!Object.hasOwn(publicDoc.configs[0], 'maxOutputTokens'));
   assert.equal(publicDoc.configs[0].credentialConfigured, true);
   assert.ok(!JSON.stringify(publicDoc).includes('provider-test'));
   await request(restarted, settings+'/test', 200, { method: 'POST', body: { configId: modelId } });
   assert.equal(modelRequests.at(-1).auth, 'Bearer provider-test-token');
   assert.equal(modelRequests.at(-1).custom, 'provider-test-header');
+  const customConfig = { ...draft, name: 'Durable connection', maxTokens: 8192 };
+  await request(first, settings + '/test', 200, { method: 'POST', body: { configId: modelId, config: { ...draft, maxTokens: 8192 } } });
+  await request(first, settings, 200, { method: 'POST', body: { action: 'saveModel', configId: modelId, config: customConfig } });
+  const reread = await request(second, settings + '?view=registry', 200);
+  assert.equal(reread.configs[0].maxTokens, 8192);
+  assert.equal(reread.configs[0].apiKeyConfigured, true);
+  await request(second, settings, 200, { method: 'POST', body: {
+    action: 'saveModel', configId: modelId, config: { ...draft, name: customConfig.name },
+  } });
+  assert.ok(!Object.hasOwn((await request(first, settings + '?view=registry', 200)).configs[0], 'maxTokens'));
   const callCount = modelRequests.length;
   const invalid = await request(first, settings+'/test', 400, { method: 'POST', body: {
     configId: modelId, config: { ...draft, baseUrl: providerOrigin + '/v1?invalid=query' },
@@ -169,6 +199,7 @@ test('native platform settings and fault catalog are available without Mock', { 
   const stored = compose('exec', '-T', 'postgresql', 'psql', '-U', 'omm', '-d', 'postgres',
     '-At', '-c', "select payload_json from platform_setting_documents where setting_key='model-settings'");
   assert.ok(stored.includes('Durable connection'));
+  assert.ok(!stored.includes('maxOutputTokens'));
   assert.ok(!stored.includes('provider-test'));
   const pricing='/v1/platform/modelconfig/pricing';
   await request(first, pricing, 200, { method: 'PUT', body: { custom: { 'example-model': {
@@ -188,14 +219,29 @@ test('native platform settings and fault catalog are available without Mock', { 
   await request(restarted, clientPath + '/heartbeat', 200, {
     token: device.deviceCredential, method: 'POST', body: { agentVersion: '2.0' },
   });
-  const capabilities = { token: device.deviceCredential, method: 'PUT', body: {
-    revision: '1', platforms: [{ id: 'opencode', models: ['example-model'] }],
-  } };
-  assert.equal((await request(first, clientPath + '/capabilities', 200, capabilities)).acceptedRevision, '1');
-  const conflict = await request(second, clientPath+'/capabilities', 409, {
-    ...capabilities, body: { revision: '1', platforms: [{ id: 'xiaoo' }] },
-  });
-  assert.equal(conflict.code, 'DEVICE_CAPABILITY_REVISION_CONFLICT');
+  async function reportCapabilities(instance, platforms) {
+    const socket = new WebSocket(instance.origin.replace(/^http/, 'ws') +
+      '/v1/projects/' + projectId + '/clients/' + device.clientId + '/commands', {
+      headers: { Authorization: 'Bearer ' + device.deviceCredential }, handshakeTimeout: 5000,
+    });
+    try {
+      await once(socket, 'open');
+      const requestId = randomUUID();
+      const reply = once(socket, 'message', { signal: AbortSignal.timeout(5000) });
+      socket.send(JSON.stringify({ type: 'REQUEST', requestId, operation: 'device.capabilities',
+        version: '1', payload: { revision: '1', platforms } }));
+      const frame = JSON.parse((await reply)[0].toString());
+      assert.equal(frame.type, 'RECEIPT');
+      assert.equal(frame.requestId, requestId);
+      return frame;
+    } finally {
+      socket.terminate();
+    }
+  }
+  const reported = await reportCapabilities(first, [{ id: 'opencode', models: ['example-model'] }]);
+  assert.equal(reported.data?.acceptedRevision, '1', JSON.stringify(reported));
+  const conflict = await reportCapabilities(second, [{ id: 'xiaoo' }]);
+  assert.deepEqual(conflict.error, { status: 409, code: 'DEVICE_CAPABILITY_REVISION_CONFLICT' });
   const clients = await request(first, '/v1/platform/reliability/clients', 200);
   assert.equal(clients.items[0].id, device.clientId);
   assert.equal(clients.items[0].status, 'online');

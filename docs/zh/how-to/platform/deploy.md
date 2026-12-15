@@ -7,11 +7,14 @@
 | 现场条件 | 选择 | 需要准备 |
 | --- | --- | --- |
 | 有 Docker，可联网，没有数据库 | [镜像安装](#镜像安装) | Docker Engine、Compose v2 和一对 API、Web 镜像。启动脚本可拉起配套 ClickHouse |
+| OpenShift | [部署到 OpenShift](#部署到-openshift) | 已有项目、镜像仓库、默认存储类和 Route |
 | 离线服务器 | [离线导出和启动](#离线导出和启动) | 同架构平台镜像、同版本部署脚本和配置文件，另备 ClickHouse 镜像或服务 |
 | 从源码构建 | [源码安装](#源码安装) | Node.js、npm、Bash、可连接的 ClickHouse 及安装包构建依赖 |
 | 已有数据库 | [选择数据库](#选择数据库) | 两种方式都可使用外置数据库。先填连接信息再启动 |
 
 ## 选择部署目录和环境文件
+
+以下目录和环境文件设置用于源码和 Docker Compose。OpenShift 使用项目内的 Secret。
 
 第一个参数是部署目录，省略时使用当前目录。默认读取部署目录的 `.env`。文件不存在时，启动脚本根据 [.env.example](../../../../.env.example) 生成配置、管理员初始密码、引导令牌和加密密钥。已有文件请保留，勿用空白模板覆盖。
 
@@ -69,7 +72,9 @@ bash scripts/start-image.sh
 
 ### 构建平台镜像
 
-构建机需要 Docker Buildx 和基础镜像、npm、Debian、Python 依赖的下载权限。用 `docker buildx inspect --bootstrap` 核对支持的架构。按目标平台选择一条命令。
+Docker 和 OpenShift 共用 UBI9 Node.js 22 的 API、Web 运行镜像。Docker 默认使用 UID 1000、GID 0，OpenShift 可分配任意非零 UID。ClickHouse 使用独立的上游镜像，可用 `CLICKHOUSE_IMAGE` 指定内网副本。
+
+构建机需要 Docker Buildx，能拉取 Docker Hub、GHCR、`registry.access.redhat.com` 的基础镜像并下载 UBI RPM、npm、Debian 和 Python 依赖。构建工具阶段保留 Debian。用 `docker buildx inspect --bootstrap` 核对支持的架构。按目标平台选择一条命令。
 
 ```sh
 bash scripts/build-images.sh amd64  # Linux x86-64
@@ -100,6 +105,88 @@ AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:v1-amd64 \
 ```
 
 上述镜像名只对本次启动生效。后续沿用该版本时，将两个镜像名写入所选环境文件。
+
+### 部署到 OpenShift
+
+先用上面的构建命令生成对应架构的镜像。以下示例使用 `v1-amd64`，ARM 节点改用 `v1-arm64`。`all` 在本机生成两组独立标签。脚本根据标签尾缀限定节点架构，使用自定义无尾缀标签或摘要时，确保镜像覆盖所有候选节点。
+
+准备 Bash、OpenSSL 和支持 Kustomize 的 `oc`，登录集群，选用已有项目和节点可拉取的镜像仓库。配置好仓库推送权限及项目拉取凭据。项目需要 HTTPS Route、默认存储类以及两个支持非特权用户写入的 ReadWriteOnce 卷，应用 5 GiB，ClickHouse 20 GiB。无需授予 `anyuid`。
+
+**1. 登录并确认目标项目。** 以下示例使用支持网页登录的 `oc`。从控制台的「复制登录命令」获取 API 地址。把项目名、标签和 API 地址换成实际值。个人 Sandbox 请用已分配的项目，确认已有资源没有重名，并核对配额。共享集群还可查看 `oc -n "$NS" get appliedclusterresourcequota`。
+
+```bash
+NS=agent-insight
+TAG=v1-amd64
+oc login --web --server=https://api.example.com:6443
+oc whoami
+oc get project "$NS"
+oc -n "$NS" get deployments,services,pvc,routes
+oc -n "$NS" get resourcequota,limitrange
+```
+
+**2. 推送到项目镜像仓库。** 镜像在本机 Docker 中可用后，以下命令使用集群提供的外部仓库地址推送，临时凭据随子 shell 退出清理。Docker Desktop 使用当前引擎连接。`oc` 4.22 的 `registry info` 会打印弃用提示。如果没有返回地址，改用管理员提供的仓库地址。确认两次推送均返回 digest，并在项目中看到两个镜像流及目标标签。镜像已经就绪时跳过这一步。
+
+```bash
+(
+  set -eu
+  push_registry=$(oc -n "$NS" registry info --public)
+  : "${push_registry:?Missing registry route}"
+  auth_dir=$(mktemp -d)
+  trap 'rm -rf -- "$auth_dir"' EXIT
+  oc registry login --registry="$push_registry" --to="$auth_dir/config.json"
+  engine=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+  for component in api web; do
+    image="agent-insight-${component}:${TAG}"
+    docker tag "$image" "$push_registry/$NS/$image"
+    docker --host "$engine" --config "$auth_dir" push "$push_registry/$NS/$image"
+  done
+)
+oc -n "$NS" get imagestreams
+```
+
+**3. 部署同一项目中的镜像。** Pod 通过集群内部地址拉取。使用客户自有镜像仓库或集群没有开放仓库 Route 时，在外部仓库按相同名称推送，配置项目拉取凭据，并将下方前两行换成 `REGISTRY=registry.example.com/team`。
+
+```bash
+pull_registry=$(oc -n "$NS" registry info --internal)
+REGISTRY="${pull_registry:?Missing internal registry}/$NS"
+export AGENT_INSIGHT_API_IMAGE="$REGISTRY/agent-insight-api:$TAG"
+export AGENT_INSIGHT_WEB_IMAGE="$REGISTRY/agent-insight-web:$TAG"
+bash scripts/start-openshift.sh "$NS"
+oc -n "$NS" get pods,pvc,route
+```
+
+集群还需要单独拉取 `clickhouse/clickhouse-server:26.8`。如果节点无法访问 Docker Hub，在运行脚本前用 `export CLICKHOUSE_IMAGE=registry.example.com/team/clickhouse-server:26.8` 指向同架构的内网副本。
+
+脚本读取当前 shell 导出的镜像变量。首次部署会生成 `agent-insight-ocp-secret`，按 Route 配置公开地址，等待 ClickHouse 就绪后再启动应用。迁移容器使用同一个 API 镜像。通过脚本输出的 HTTPS 地址以 `admin` 登录，在可信终端读取初始密码。
+
+```sh
+oc -n "$NS" get secret agent-insight-ocp-secret -o jsonpath='{.data.PLATFORM_LOCAL_ACCOUNT_PASSWORD}' | base64 -d
+echo
+```
+
+也可以在 OpenShift 控制台的项目中打开 **工作负载 → Secrets → agent-insight-ocp-secret**，仅查看 `PLATFORM_LOCAL_ACCOUNT_PASSWORD`。请勿把完整 Secret 或安装命令发给其他人。
+
+**4. 验收部署。** 应用 Pod 的迁移退出码应为 0，API 和 Web 都应就绪。ClickHouse 应就绪，两个卷都应处于 `Bound`，登录页应返回 HTTP 200。受限项目可核对 SCC 和非零 UID。
+
+```bash
+oc -n "$NS" get pods -o custom-columns='NAME:.metadata.name,SCC:.metadata.annotations.openshift\.io/scc,UID:.spec.containers[*].securityContext.runAsUser,MIGRATION:.status.initContainerStatuses[*].state.terminated.exitCode,READY:.status.containerStatuses[*].ready'
+oc -n "$NS" get pvc
+host=$(oc -n "$NS" get route agent-insight-ocp -o jsonpath='{.spec.host}')
+curl -fsS -o /dev/null -w '%{http_code}\n' "https://$host/login"
+```
+
+登录后打开仪表盘和链路追踪，按[客户端安装指南](client-install.md)在运行 Agent 的设备上安装 OpenCode 采集器。检查安装命令中的域名与 Route 一致。确认客户端在线，执行一条新任务，核对 Trace 详情中的输入、输出和调用树。普通 Trace 上报走 HTTPS，设备上线需要反向代理支持 WebSocket。两项分开验收。
+
+如果 Pod 未就绪，先查看 `oc -n "$NS" get events --sort-by=.metadata.creationTimestamp`。镜像拉取失败时检查镜像标签、内部地址和拉取权限。卷长期 Pending 时检查默认存储类及配额。迁移报错时查看 `oc -n "$NS" logs deployment/agent-insight-ocp -c migrate`。若 Route 已分配但登录页不可达，请核对 DNS、证书及 Route 的 Admitted 状态。
+
+**5. 重复部署与升级。** 重复执行同版本命令会复用 Secret 和卷。升级前备份 Secret 和两个卷。使用新的版本标签重新运行脚本，保留原 Secret 和卷。应用和数据库均为单副本，重建时会短暂中断。原卷存在但密钥丢失时，先从备份恢复 Secret。
+
+升级时重新执行第 2、3 步，包括重新导出两个镜像变量。仅修改 `TAG` 不会更新已导出的值。核对下列输出中 API、Web 的 `imageID` 与仓库中目标架构的镜像摘要，确认两个卷的 `VOLUME` 与升级前一致。用原账号登录，打开先前的 Trace，检查原设备是否自动重连、最近心跳是否刷新。
+
+```bash
+oc -n "$NS" get pods -l app.kubernetes.io/name=agent-insight-ocp -o custom-columns='POD:.metadata.name,IMAGES:.status.containerStatuses[*].imageID'
+oc -n "$NS" get pvc -o custom-columns='NAME:.metadata.name,VOLUME:.spec.volumeName'
+```
 
 ## 源码安装
 

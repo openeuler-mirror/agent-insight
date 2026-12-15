@@ -1,7 +1,8 @@
 import { ApplicationError } from '../../common/errors/runtime';
 import { checkModelFinish, modelConfigError, modelOutputLimit } from '../model-configuration-input';
-import type { ModelConnection, ModelCompletionOptions, ModelForwardOptions } from '../model-configuration-service';
-import type { ModelProtocolPath, ModelProxySummary, TaskModelRequest } from '../../task-model/task-model-service';
+import type {
+  ModelCompletionOptions, ModelConnection, ModelForwardOptions, ModelForwardRequest, ModelProtocolPath, ModelProxySummary,
+} from '../model-configuration-service';
 import { forwardModelRequest, reportedTokens } from './model-proxy-forward';
 
 const builtInUrls: Record<string, string> = {
@@ -80,7 +81,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
 
   return {
     target,
-    async forward(config: ModelConnection, path: ModelProtocolPath, input: TaskModelRequest, signal?: AbortSignal,
+    async forward(config: ModelConnection, path: ModelProtocolPath, input: ModelForwardRequest, signal?: AbortSignal,
       onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions) {
       const url = target(config);
       const timeoutMs = options?.timeoutMs ?? 120_000;
@@ -134,9 +135,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         config.provider === 'deepseek-official' && url.origin === builtInUrls['deepseek-official'] &&
         /^deepseek-(?:v4-(?:flash|pro)|flash)$/.test(config.model);
       const started = performance.now();
-      const providerDefault = options.useProviderDefaultOutputLimit && config.protocol === 'openai-compatible' &&
-        config.maxOutputTokens === undefined && options.maxOutputTokens === undefined;
-      const maxTokens = providerDefault ? undefined : modelOutputLimit(config, options.maxOutputTokens);
+      const maxTokens = modelOutputLimit(config, options.maxOutputTokens);
       let reported = false;
       const report = (reason?: unknown, usage?: unknown, valid = false) => {
         reported = true;
@@ -157,7 +156,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
             ...(options.json && config.protocol === 'openai-compatible' && { response_format: { type: 'json_object' } }) }, signal);
         const reason = data?.stop_reason ?? data?.choices?.[0]?.finish_reason;
         if (reason !== (config.protocol === 'anthropic' ? 'end_turn' : 'stop')) report(reason, data?.usage);
-        checkModelFinish(reason, maxTokens, options.useProviderDefaultOutputLimit);
+        checkModelFinish(reason, maxTokens, options.retryOnTruncation);
         if (config.protocol === 'anthropic') {
           if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) throw new Error('Incomplete model content');
           const text = data.content.filter((item: { type?: string }) => item?.type === 'text')

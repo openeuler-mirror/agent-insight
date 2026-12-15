@@ -16,7 +16,7 @@ async function setup(t: TestContext) {
   });
   const service = createFaultInjectionMock();
   const controller = createFaultInjectionController(service, authorize, 512 * 1024, {
-    projectId: 'sample', worker: { id: workerId, token },
+    projectId: 'sample',
   });
   const server = createServer((req, res) => {
     void controller(req, res, new URL(req.url!, 'http://local'), 'test').then(handled => {
@@ -42,16 +42,20 @@ async function setup(t: TestContext) {
     assert.equal(res.status, status, path + ' ' + (res.status === status ? '' : await res.text()));
     return path === '/setup' ? res.text() : res.json();
   };
-  return { call, claimFixture: () => service.claim({ projectId: 'sample', workerId, requestId: 'test' }, 1) };
+  const worker = { projectId: 'sample', workerId, requestId: 'test' };
+  return { call, service, worker, claimFixture: () => service.claim(worker, 1) };
 }
 
-test('retired HTTP fault worker claim is not exposed', async t => {
+test('retired HTTP fault worker endpoints are not exposed', async t => {
   const { call } = await setup(t);
-  await call('/worker/claim', { body: { workerId }, worker: true, status: 404 });
+  for (const path of ['/worker/claim', '/worker/heartbeat', '/runs/example/collect-result']) {
+    await call(path, { body: { workerId }, worker: true, status: 404 });
+  }
+  await call('/worker/commands', { worker: true, status: 404 });
 });
 
 test('offline fixture workers claim, report progress and complete only the owned synthetic task', async t => {
-  const { call, claimFixture } = await setup(t);
+  const { call, claimFixture, service, worker } = await setup(t);
   const { faults } = await call('/faults?platform=mock');
   assert.equal(faults[0].id, 'mock-status-notification');
   assert.match((await call('/faults/mock-status-notification/skill')).content, /synthetic/);
@@ -61,9 +65,7 @@ test('offline fixture workers claim, report progress and complete only the owned
   const { task } = await call('/tasks', { body });
   assert.equal(task.status, 'queued');
   assert.equal((await call('/tasks', { user: 'other' })).tasks.length, 0);
-  await call('/worker/heartbeat', { body: { workerId }, status: 401 });
-  await call('/worker/heartbeat', { body: { workerId: 'another' }, worker: true, status: 403 });
-  await call('/worker/heartbeat', { body: { workerId }, worker: true });
+  await service.heartbeat(worker, {});
   assert.equal((await call('/health')).needsWorker, false);
   assert.equal((await call('/platforms/mock/agents')).agents[0].id, 'mock-reliability-agent');
   assert.equal((await call('/platforms/mock/models')).models[0].id, 'mock-model');
@@ -72,27 +74,27 @@ test('offline fixture workers claim, report progress and complete only the owned
   assert.equal(run.platform, 'mock');
   assert.equal(run.prompt, 'fixture-only');
   const address = '/runs/' + run.runId;
-  await call(address + '/collect-result', { body: { taskId: task.id, allowPartial: true }, worker: true });
+  await service.collect(worker, run.runId, { taskId: task.id, allowPartial: true });
   assert.equal((await call(address + '/trace')).status, 'collecting');
   await call(address + '/trace', { user: 'other', status: 404 });
-  const complete = await call(address + '/collect-result', { body: { taskId: task.id }, worker: true });
+  const complete = await service.collect(worker, run.runId, { taskId: task.id });
   assert.equal(complete.status, 'completed');
-  assert.deepEqual(await call(address + '/collect-result', { body: { taskId: task.id }, worker: true }), complete);
+  assert.deepEqual(await service.collect(worker, run.runId, { taskId: task.id }), complete);
   assert.equal((await call('/task/' + task.id)).task.progress.completed, 1);
   assert.ok((await call(address + '/trace')).markers.length);
   assert.match(await call('/setup'), /No worker will be installed/);
 });
 
 test('stop and rerun retain per-project audit state and reject active deletion', async t => {
-  const { call, claimFixture } = await setup(t);
+  const { call, claimFixture, service, worker } = await setup(t);
   const input = { platform: 'mock', agent: 'mock-reliability-agent', items: [{ fault: 'mock-status-notification' }] };
   const { task } = await call('/tasks', { body: input });
   await call('/tasks/delete', { body: { taskIds: [task.id] }, status: 409 });
-  await call('/worker/heartbeat', { body: { workerId }, worker: true });
+  await service.heartbeat(worker, {});
   const run = (await claimFixture()).runs[0];
   assert.equal((await call('/tasks/stop', { body: { taskIds: [task.id] } })).count, 1);
-  assert.deepEqual((await call('/worker/commands?workerId=' + workerId, { worker: true })).commands, [{ type: 'stop', runId: run.runId }]);
-  await call('/runs/' + run.runId + '/collect-result', { body: { taskId: task.id, stopped: true }, worker: true });
+  assert.deepEqual(await service.commands(worker), [{ type: 'stop', runId: run.runId }]);
+  await service.collect(worker, run.runId, { taskId: task.id, stopped: true });
   assert.equal((await call('/tasks?status=stopped')).tasks[0].id, task.id);
   const rerun = await call('/task/' + task.id + '/rerun', { body: {} });
   assert.notEqual(rerun.task.id, task.id);

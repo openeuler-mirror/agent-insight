@@ -1,24 +1,25 @@
 import { ApplicationError } from '../common/errors/runtime';
 import type { ErrorCategory } from '../common/errors/error-code';
-import type { ModelConnection, ModelPrice, ModelSettingsChange } from './model-configuration-service';
+import type { ModelConnection, ModelForwardRequest, ModelPrice, ModelSettingsChange } from './model-configuration-service';
 
 export function modelConfigError(code: string, category: ErrorCategory, safeMessage: string, retryable = false) {
   return new ApplicationError({ code, category, safeMessage, retryable });
 }
 
-const maximumOutputTokens = 32_768;
-function validOutputLimit(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= maximumOutputTokens;
+export function validOutputLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 32_768;
 }
 
-/** A caller can narrow the registered limit. Legacy configurations retain the original default. */
-export function modelOutputLimit(model: Pick<ModelConnection, 'maxOutputTokens'>, requested?: number) {
-  const registered = model.maxOutputTokens;
-  if ((registered !== undefined && !validOutputLimit(registered)) || (requested !== undefined && !validOutputLimit(requested))) {
+type OutputLimitConfig = Pick<ModelConnection, 'provider' | 'protocol' | 'maxTokens'>;
+export function modelOutputLimit(config: OutputLimitConfig, requested: number): number;
+export function modelOutputLimit(config: OutputLimitConfig, requested?: number): number | undefined;
+export function modelOutputLimit(config: OutputLimitConfig, requested?: number) {
+  const ceiling = config.provider === 'custom' ? config.maxTokens : undefined;
+  if ((requested !== undefined && !validOutputLimit(requested)) || (ceiling !== undefined && !validOutputLimit(ceiling))) {
     throw modelConfigError('MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
   }
-  if (registered === undefined) return requested ?? 4_096;
-  return requested === undefined ? registered : Math.min(registered, requested);
+  if (ceiling !== undefined) return requested === undefined ? ceiling : Math.min(ceiling, requested);
+  return requested ?? (config.protocol === 'anthropic' ? 16_384 : undefined);
 }
 
 export function checkModelFinish(reason: unknown, limit: number | undefined, retryable = false) {
@@ -49,16 +50,16 @@ function optionalKey(value: unknown) {
 }
 
 function modelConnection(input: unknown, allowName: boolean): ModelConnection {
-  const fields = ['baseUrl', 'provider', 'model', 'protocol', 'testTimeoutMs', 'maxOutputTokens', 'apiKey', 'headers'];
+  // Older clients still send maxOutputTokens on connection tests and saves. Discard it during parsing.
+  const fields = ['baseUrl', 'provider', 'model', 'protocol', 'testTimeoutMs', 'maxTokens', 'maxOutputTokens', 'apiKey', 'headers'];
   const data = record(input, allowName ? [...fields, 'name'] : fields);
   const { protocol, testTimeoutMs } = data;
   if (protocol !== 'openai-compatible' && protocol !== 'anthropic') invalid();
   if (typeof testTimeoutMs !== 'number' || !Number.isInteger(testTimeoutMs) || testTimeoutMs < 10_000 || testTimeoutMs > 300_000) invalid();
   const config: ModelConnection = { provider: text(data.provider, 120), model: text(data.model, 200), protocol, testTimeoutMs };
-  if (data.maxOutputTokens !== undefined) {
-    const limit = data.maxOutputTokens;
-    if (!validOutputLimit(limit)) invalid();
-    config.maxOutputTokens = limit;
+  if (data.maxTokens !== undefined) {
+    if (config.provider !== 'custom' || !validOutputLimit(data.maxTokens)) invalid();
+    config.maxTokens = data.maxTokens;
   }
   if (data.baseUrl !== undefined) {
     const inputUrl = text(data.baseUrl, 2000);
@@ -145,4 +146,33 @@ export function registryBaseUrl(value?: string): string | undefined {
     return url.toString();
   }
   return undefined;
+}
+
+function invalidModelRequest() {
+  return modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'Provide a valid model request.');
+}
+
+function modelRequestObject(input: unknown): Record<string, unknown> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw invalidModelRequest();
+  return input as Record<string, unknown>;
+}
+
+export function parseModelForwardRequest(input: unknown): ModelForwardRequest {
+  const payload = modelRequestObject(input);
+  const { messages, model, stream, max_tokens, temperature, top_p, tools, stream_options } = payload;
+  if (!Array.isArray(messages) ||
+      (model !== undefined && (typeof model !== 'string' || !model.trim())) ||
+      (stream !== undefined && typeof stream !== 'boolean') ||
+      (max_tokens !== undefined && (typeof max_tokens !== 'number' || !Number.isSafeInteger(max_tokens) || max_tokens < 1)) ||
+      [temperature, top_p].some(value => value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) ||
+      (tools !== undefined && !Array.isArray(tools))) throw invalidModelRequest();
+  for (const message of messages) {
+    const { role } = modelRequestObject(message);
+    if (typeof role !== 'string' || !role.trim()) throw invalidModelRequest();
+  }
+  for (const tool of tools ?? []) modelRequestObject(tool);
+  let messageBytes: number;
+  try { messageBytes = Buffer.byteLength(JSON.stringify(messages)); } catch { throw invalidModelRequest(); }
+  const includeUsage = stream_options === undefined ? false : modelRequestObject(stream_options).include_usage === true;
+  return { payload, model, stream: stream === true, includeUsage, maxTokens: max_tokens, inputTokens: Math.ceil(messageBytes / 4) };
 }

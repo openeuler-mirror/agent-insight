@@ -1655,7 +1655,7 @@
         }
       },
       "get": {
-        "operationId": "DeviceTransport_poll",
+        "operationId": "DeviceTransport_connect",
         "tags": [
           "客户端"
         ],
@@ -1677,29 +1677,11 @@
               "type": "string",
               "minLength": 1
             }
-          },
-          {
-            "name": "waitSeconds",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 30,
-              "default": 25
-            }
           }
         ],
         "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Messages"
-                }
-              }
-            }
+          "101": {
+            "description": "已升级到双向 WebSocket。"
           },
           "default": {
             "description": "分类错误及唯一定位编号",
@@ -1785,7 +1767,14 @@
         "x-source-operations": [
           "GET /api/reliability/client/v1/commands/next"
         ],
-        "x-migration-review": "设备身份须绑定目标 clientId；控制服务回调按内部身份验证。验收旧命令 ID、状态、摘要、幂等与结果关联。"
+        "x-migration-review": "核对设备归属、断线补发、重复回执、过期投递拒绝与结果关联。",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "设备使用注册凭据连接。平台推送命令，设备在同一连接上确认收件、上报能力、进度及执行结果。",
+        "x-websocket-contract": "../../../apps/server/rest-interfaces/device-execution.openapi.json"
       }
     },
     "/v1/projects/{projectId}/clients/{clientId}/messages/{messageId}": {
@@ -1915,285 +1904,6 @@
             }
           }
         }
-      }
-    },
-    "/v1/projects/{projectId}/clients/{clientId}/inbox": {
-      "post": {
-        "operationId": "DeviceTransport_upload",
-        "tags": [
-          "客户端"
-        ],
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "clientId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ack"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "分类错误及唯一定位编号",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "字段或契约无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "权限不足",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不可见或不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "幂等或状态冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "限流",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "暂不可受理",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Envelope"
-              }
-            }
-          }
-        },
-        "x-source-operations": [
-          "POST /api/reliability/client/v1/commands/[commandId]/status",
-          "POST /api/reliability/client/v1/control-receipt"
-        ],
-        "x-migration-review": "设备身份须绑定目标 clientId；控制服务回调按内部身份验证。验收旧命令 ID、状态、摘要、幂等与结果关联。"
-      }
-    },
-    "/v1/projects/{projectId}/clients/{clientId}/commands/{messageId}/ack": {
-      "put": {
-        "operationId": "DeviceTransport_ack",
-        "tags": [
-          "客户端"
-        ],
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "clientId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "messageId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ack"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "分类错误及唯一定位编号",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "字段或契约无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "权限不足",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不可见或不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "幂等或状态冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "限流",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "暂不可受理",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Ack"
-              }
-            }
-          }
-        },
-        "x-source-operations": [
-          "POST /api/reliability/client/v1/commands/[commandId]/status",
-          "POST /api/reliability/client/v1/control-receipt"
-        ],
-        "x-migration-review": "设备身份须绑定目标 clientId；控制服务回调按内部身份验证。验收旧命令 ID、状态、摘要、幂等与结果关联。"
       }
     },
     "/v1/projects/{projectId}/access/identity": {

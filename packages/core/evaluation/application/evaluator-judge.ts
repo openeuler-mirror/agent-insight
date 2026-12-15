@@ -2,7 +2,7 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { BuiltinEvaluatorJudge } from '../interfaces/evaluator-judge';
 import type { EvaluatorJudgeDependencies } from '../interfaces/internal/evaluator-judge';
 
-const defaultOutputTokens = 4096;
+const rasOutputLimit = 4096;
 
 export function createEvaluatorJudge({ resolveModel, runAgent, runWorkspace }: EvaluatorJudgeDependencies): BuiltinEvaluatorJudge {
   return async (context, request) => {
@@ -21,12 +21,9 @@ export function createEvaluatorJudge({ resolveModel, runAgent, runWorkspace }: E
       const validLimit = typeof explicitLimit === 'number' && Number.isSafeInteger(explicitLimit) && explicitLimit > 0
         ? explicitLimit : undefined;
       const preserveLimit = request.outputLimit === 'platform-default';
-      const limit = model.maxOutputTokens ?? defaultOutputTokens;
-      const requested = validLimit ?? limit;
-      const maxOutputTokens = preserveLimit || model.maxOutputTokens !== undefined ? Math.min(requested, limit) : requested;
+      const maxOutputTokens = preserveLimit ? Math.min(validLimit ?? rasOutputLimit, rasOutputLimit) : validLimit;
       const reply = await model(scoped, { system: request.system, user, temperature, maxOutputTokens,
         operation: 'experiment-judge', taskId: scoped.requestId,
-        useProviderDefaultOutputLimit: !preserveLimit && explicitLimit === undefined && model.maxOutputTokens === undefined,
         seed: 42, topP: 1, preferNonReasoning: request.samplingProfile === 'canonical-trajectory',
         includeStreamFlag: request.samplingProfile === 'trajectory-quality' });
       if (!preserveLimit && (reply.finishReason === 'length' || reply.finishReason === 'max_tokens')) {
