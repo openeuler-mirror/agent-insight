@@ -555,11 +555,12 @@ test('JiuwenSwarm team spans follow their declared subject across OTLP batches',
   assert.equal(legacyTrace.executions[0].modelCalls?.length, 2);
   assert.equal(legacyTrace.executions[0].tokens, 10);
   const replay = createCollectorReplay();
+  const loadId = 'f'.repeat(16);
   await replay.ingest('traces', exportPacket([
     event(claim, leaderModel, 'tool', 'b', 'team_member', { 'gen_ai.tool.name': 'claim_task' }),
     event(modelA, undefined, 'inference', undefined, undefined, { 'gen_ai.agent.id': 'runtime-a' }),
     event(browserTool, browserB, 'tool', undefined, undefined, { 'gen_ai.tool.name': 'browser_navigate' }),
-    event('f'.repeat(16), browserB, 'tool', undefined, undefined, {
+    event(loadId, browserB, 'tool', undefined, undefined, {
       'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.input': '{"skill_name":"xlsx"}',
     }),
     event(toolOnly, leaderModel, 'tool', 'tool-only', 'team_member', { 'gen_ai.tool.name': 'read_file' }),
@@ -588,7 +589,11 @@ test('JiuwenSwarm team spans follow their declared subject across OTLP batches',
   assert.equal(byId.get(browserA)?.parentSpanId, dispatchA);
   assert.equal(byId.get(browserB)?.parentSpanId, dispatchB);
   assert.equal(byId.get(browserTool)?.parentSpanId, browserB);
-  assert.equal(byId.get('f'.repeat(16))?.attributes['skill.name'], 'xlsx');
+  assert.equal(byId.get(loadId)?.attributes['skill.name'], 'xlsx');
+  assert.equal(byId.get(loadId)?.parentSpanId, browserB);
+  const skillPage = await replay.readSpanPage(detail.traceId, 1, loadId);
+  assert.equal(skillPage.spans.find(item => item.spanId === loadId)?.parentSpanId, browserB);
+  assert.equal(skillPage.spans.find(item => item.spanId === browserB)?.parentSpanId, dispatchB);
   assert.deepEqual(executions.filter(item => item.skills?.includes('xlsx')).map(item => item.spanId), [browserB]);
   assert.deepEqual([browserA, browserB].map(id => byId.get(id)?.attributes.kind), ['agent', 'agent']);
   assert.deepEqual([dispatchA, dispatchB].map(id => byId.get(id)?.attributes.kind), ['task', 'task']);

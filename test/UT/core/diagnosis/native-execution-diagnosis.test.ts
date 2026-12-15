@@ -45,12 +45,23 @@ test('Skills review accepts a unique verified Jiuwen load only for the execution
   const expected = { name: 'xlsx', version: 2, digest, contentSha256 };
   const agent = span(root, 'main', '10', undefined, { kind: 'agent' });
   const subagent = span(child, 'member', '20', root, { kind: 'agent' });
-  const load = span(tool, 'skill_tool', '30', root, fields);
+  const load = span(tool, 'skill_tool', '30', root, { ...fields, 'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}',
+    'gen_ai.tool.call.result': '{"success":true}' });
   const single = { ...trace, spans: [agent, load] };
-  assert.deepEqual(findDebugEvidence(single, traceId, [], executionProjection).skill, expected);
+  const evidence = findDebugEvidence(single, traceId, [], executionProjection);
+  assert.deepEqual(evidence.skill, expected);
+  assert.equal(evidence.steps[1].inputContext, '{"skill_name":"xlsx"}');
+  const findings = parseModelFindings(JSON.stringify({ findings: [
+    { spanId: tool, severity: 'low', summary: 'Loaded workbook instructions.', guidance: 'Check the selected sheet.' },
+  ] }), evidence);
+  assert.equal(findings[0].evidence, '{"success":true}');
   const team = { ...trace, spans: [agent, subagent, { ...load, parentSpanId: child }] };
   assert.equal(findDebugEvidence(team, traceId, [], executionProjection).skill, undefined);
   assert.deepEqual(findDebugEvidence(team, traceId + ':' + child, [], executionProjection).skill, expected);
+  const nested = span('a4'.repeat(8), 'member', '25', child, { kind: 'agent' });
+  const deep = { ...trace, spans: [agent, subagent, nested, { ...load, parentSpanId: nested.spanId }] };
+  assert.equal(findDebugEvidence(deep, traceId + ':' + child, [], executionProjection).skill, undefined);
+  assert.deepEqual(findDebugEvidence(deep, traceId + ':' + nested.spanId, [], executionProjection).skill, expected);
   const second = span('a5'.repeat(8), 'skill_tool', '40', root, { ...fields, 'skill.version': 3 });
   assert.equal(findDebugEvidence({ ...trace, spans: [agent, load, second] }, traceId, [], executionProjection).skill, undefined);
 });
