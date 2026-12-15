@@ -38,6 +38,7 @@
 # misc
 .DS_Store
 *.pem
+/.obsidian/
 
 # debug
 npm-debug.log*
@@ -50,6 +51,7 @@ yarn-error.log*
 .env.local
 .env
 /config/**/*.local.yaml
+/config/benchmark-datasets.yaml
 
 # custom model config (copy from custom-models.example.json)
 custom-models.json
@@ -108,7 +110,6 @@ exclude/
 .claude/
 
 # IDE configurations
-/.obsidian/
 .idea
 .vscode
 .cursor
@@ -146,14 +147,5 @@ agent_fault_injection/*.egg-info/
 # Generated standalone Trace dataset Worker
 generated/trace-datasets/
 
-# Private project storage configuration
-config/storage.local.json
-**/config/storage.local.json
-# AutoGen Trace build and validation output
-public/autogen/packages/
-scripts/autogen_trace/build/
-scripts/autogen_trace/dist/
-scripts/autogen_trace/*.egg-info/
-.tmp/
-
-examples/coding-demo/test/acceptance.result.json
+# Local offline image exports
+/dist/images-*/

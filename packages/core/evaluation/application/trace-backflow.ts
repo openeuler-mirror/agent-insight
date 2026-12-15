@@ -1,0 +1,133 @@
+import { createHash } from 'node:crypto';
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { DatasetCase, DatasetField, DatasetService, DatasetValue } from '../interfaces/dataset-service';
+import type { DatasetBackflowReceipt, DatasetBackflowRequest, EvaluationRequestService, TraceBackflowSource, TraceCaseDraft } from '../interfaces/evaluation-requests-service';
+import { serializeDatasetDocument } from '../validation/dataset-input';
+import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
+import { traceValues } from './evaluation-requests';
+import type {
+  DatasetBackflowJournal, SelectBackflowExecutionTrace, DatasetBackflowPlan, Changes,
+} from '../interfaces/internal/trace-backflow';
+
+const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
+
+function text(value: DatasetValue | undefined) {
+  return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
+}
+
+function firstMappedValue(
+  values: Record<string, DatasetValue>,
+  mappings: DatasetBackflowRequest['fieldMappings'],
+  source: 'input' | 'output' | 'trace',
+) {
+  const mapping = mappings.find(item => item.source === source && Object.hasOwn(values, item.key));
+  return mapping ? values[mapping.key] : undefined;
+}
+
+function mergeFields(existing: readonly DatasetField[], additions: readonly DatasetField[]) {
+  const byKey = new Map(existing.map(item => [item.key, item]));
+  for (const field of additions) {
+    const found = byKey.get(field.key);
+    if (found && (found.type !== field.type || found.label !== field.label)) throw invalidEvaluationRequest();
+    byKey.set(field.key, field);
+  }
+  return [...byKey.values()];
+}
+
+export function createTraceBackflow(
+  readTrace: (context: WorkspaceContext, id: string) => Promise<ObservationTraceDetail>,
+  datasets: DatasetService,
+  journal?: DatasetBackflowJournal,
+  selectExecutionTrace?: SelectBackflowExecutionTrace,
+  maxDocumentBytes?: number,
+): Pick<EvaluationRequestService, 'prepareTraceDraft' | 'saveBackflow'> {
+  async function prepareSource(context: WorkspaceContext, source: TraceBackflowSource): Promise<{ draft: TraceCaseDraft; taskId: string }> {
+    const trace = await readTrace(context, source.traceId);
+    if (source.revision !== undefined && trace.revision !== source.revision) {
+      throw requestError('EVALUATION_TRACE_CHANGED', 'conflict', 'Trace 已更新，请先读取当前版本。');
+    }
+    const scoped = source.spanId === undefined ? trace : selectExecutionTrace?.(trace, source.spanId);
+    const selected = source.spanId === undefined ? undefined : scoped?.spans.find(span => span.spanId === source.spanId);
+    if (!scoped || (source.spanId !== undefined && !selected)) {
+      throw requestError('EVALUATION_TRACE_SPAN_NOT_FOUND', 'not-found', 'Trace 中没有找到指定的子 Agent 执行。');
+    }
+    const extracted = traceValues(scoped);
+    const values = selected ? { ...extracted,
+      input: (selected.attributes.query ?? selected.attributes.input ?? selected.attributes['input.value'] ?? extracted.input) as DatasetValue,
+      output: (selected.attributes.finalResult ?? selected.attributes.output ?? selected.attributes['output.value'] ?? null) as DatasetValue,
+    } : extracted;
+    const root = selected ?? scoped.spans.find(item => item.spanId === scoped.rootSpanId);
+    const identifier = root?.attributes['task.id'] ?? root?.attributes.task_id;
+    const taskId = typeof identifier === 'string' && identifier.trim() ? identifier :
+      selected ? trace.traceId + ':' + selected.spanId : trace.traceId;
+    return { taskId, draft: { source: { traceId: trace.traceId, revision: trace.revision, ...(selected && { spanId: selected.spanId }) }, values,
+      warnings: values.output === null ? ['TRACE_OUTPUT_MISSING'] : [] } };
+  }
+
+  async function prepare(context: WorkspaceContext, input: DatasetBackflowRequest): Promise<DatasetBackflowPlan> {
+    const { target } = input;
+    const original = target.mode === 'existing' ? await datasets.get(context, target.datasetId, target.revision) : undefined;
+    const fields = mergeFields(original?.fields ?? [], target.mode === 'new' ? target.fields : target.newFields ?? []);
+    const byKey = new Map(fields.map(field => [field.key, field]));
+    const mappings = new Map(input.fieldMappings.map(item => [item.key, item.source]));
+    if (mappings.size !== input.fieldMappings.length || [...mappings.keys()].some(key => !byKey.has(key))) throw invalidEvaluationRequest();
+    const cases = new Map<string, DatasetCase>((original?.cases ?? []).map(item => [item.id, item]));
+    const taskIds = new Set([...cases.values()].map(item => item.traceSource?.taskId));
+    const caseIds: string[] = [];
+    for (const row of input.cases) {
+      const { draft, taskId } = await prepareSource(context, row.source);
+      const id = 'trace-' + hash(draft.source).slice(0, 32);
+      if (cases.has(id) || taskIds.has(taskId)) continue;
+      taskIds.add(taskId);
+      if (Object.keys(row.values).some(key => !byKey.has(key))) throw invalidEvaluationRequest();
+      const values = Object.fromEntries(fields.flatMap(field => {
+        const source = mappings.get(field.key);
+        const value = Object.hasOwn(row.values, field.key) ? row.values[field.key] :
+          source && source !== 'none' ? draft.values[source] : undefined;
+        if (value === undefined || (value === null && field.type !== 'json')) return [];
+        return [[field.key, field.type === 'text' ? text(value) : value]];
+      }));
+      const inputValue = firstMappedValue(values, input.fieldMappings, 'input');
+      const outputValue = firstMappedValue(values, input.fieldMappings, 'output');
+      cases.set(id, { id, traceSource: { taskId, ...draft.source }, input: text(inputValue ?? draft.values.input) || draft.source.traceId,
+        expectedOutput: text(outputValue === undefined ? draft.values.output : outputValue),
+        trajectory: text(firstMappedValue(values, input.fieldMappings, 'trace')), evaluationFocus: '', tags: [], values });
+      caseIds.push(id);
+    }
+    const changes: Changes = { caseIds, inserted: caseIds.length, skippedDuplicates: input.cases.length - caseIds.length,
+      addedFields: fields.length - (original?.fields.length ?? 0) };
+    const document = {
+      name: original?.name ?? (target.mode === 'new' ? target.name : ''),
+      description: original?.description ?? (target.mode === 'new' ? target.description : undefined),
+      targetAgent: original?.targetAgent, targetSkill: original?.targetSkill, datasetKind: original?.datasetKind,
+      tags: original?.tags, fields, cases: [...cases.values()],
+    };
+    serializeDatasetDocument(document, maxDocumentBytes);
+    if (target.mode === 'new') return { kind: 'create', document, ...changes };
+    const dataset = { datasetId: target.datasetId, revision: target.revision };
+    if (!changes.inserted && !changes.addedFields) return { kind: 'none', ...dataset, ...changes };
+    return { kind: 'replace', ...dataset, document, ...changes };
+  }
+
+  async function apply(context: WorkspaceContext, plan: DatasetBackflowPlan, key: string): Promise<DatasetBackflowReceipt> {
+    const changes = { caseIds: plan.caseIds, inserted: plan.inserted, skippedDuplicates: plan.skippedDuplicates, addedFields: plan.addedFields };
+    if (plan.kind === 'none') return { ...changes, datasetId: plan.datasetId, revision: plan.revision };
+    const datasetKey = 'backflow:' + hash(key);
+    const dataset = plan.kind === 'create' ? await datasets.create(context, plan.document, datasetKey)
+      : await datasets.replace(context, plan.datasetId, plan.revision, plan.document, datasetKey);
+    return { ...changes, datasetId: dataset.id, revision: dataset.revision };
+  }
+
+  return {
+    prepareTraceDraft: async (context, source) => (await prepareSource(context, source)).draft,
+    async saveBackflow(context, input, key) {
+      evaluationOperationKey(key);
+      if (!journal) return apply(context, await prepare(context, input), key);
+      const digest = hash(input);
+      const saved = (await journal.read(context, key)) ?? await journal.reserve(context, key, { digest, plan: await prepare(context, input) });
+      if (saved.digest !== digest) throw requestError('EVALUATION_REQUEST_CONFLICT', 'conflict', '幂等键已用于其他请求。');
+      return apply(context, saved.plan, key);
+    },
+  };
+}

@@ -1,38 +1,24 @@
-# Copyright (c) 2026 Huawei Technologies Co., Ltd.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
-**
-!Dockerfile
-!scripts/
-!scripts/docker-entrypoint.sh
-!services/
-!packages/
-!packages/benchmark-protocol/
-!packages/benchmark-protocol/artifact-path.cjs
-!benchmarks/
-!benchmarks/**
-!generated/
-!generated/benchmark-catalog/
-!packages/
-!packages/project-config/
-!packages/project-config/**
-!config/
-!config/benchmark/
-!config/benchmark/platform.yaml
-!config/benchmark/executor.yaml
-
-# Private project storage configuration
-config/storage.local.json
-**/config/storage.local.json
-**/config/deployment/storage.ini
+.git
+**/node_modules
+**/.next
+**/.env*
+!extensions/optimization/skills/skill-optimizer/.env.example
+**/*.log
+**/__pycache__
+**/*.pyc
+**/.venv
+**/.DS_Store
+**/*.tsbuildinfo
+apps/web/public/sync_skills.ts
+apps/web/public/brand/README.md
+apps/web/public/file.svg
+apps/web/public/globe.svg
+apps/web/public/next.svg
+apps/web/public/vercel.svg
+apps/web/public/window.svg
+extensions/optimization/skills/skill-optimizer/tests
+data
+logs
+exclude
+tools/skills
+dist

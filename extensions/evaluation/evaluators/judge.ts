@@ -1,0 +1,43 @@
+import type { EvaluationValue, EvaluatorRef, EvaluatorResult } from '../../../packages/core/evaluation/interfaces/evaluation-service';
+import type { CallContext } from '../../../packages/core/foundation/common/context/call-context';
+import type { BuiltinJudgeRequest } from '../../../packages/core/evaluation/interfaces/evaluator-judge';
+export type { BuiltinEvaluatorJudge, BuiltinJudgeRequest } from '../../../packages/core/evaluation/interfaces/evaluator-judge';
+
+export type PresetJudge = (request: BuiltinJudgeRequest) => Promise<string>;
+
+export type BuiltinEvaluatorSearch = (context: CallContext, query: string) =>
+  Promise<readonly { title: string; url: string; content: string }[] | undefined>;
+
+export interface BuiltinPresetOutput {
+  readonly score?: number;
+  readonly summary?: string;
+  readonly verdict?: string;
+  readonly points?: readonly unknown[];
+  readonly evidence?: Readonly<Record<string, unknown>>;
+}
+
+export function asEvaluatorResult(evaluator: EvaluatorRef, caseId: string, result: BuiltinPresetOutput): EvaluatorResult {
+  const { key, version } = evaluator;
+  const evidence = {
+    ...result.evidence,
+    ...(result.summary && { summary: result.summary }),
+    ...(result.verdict && { verdict: result.verdict }),
+    ...(result.points?.length && { points: result.points }),
+  };
+  const fields = { caseId, evaluator: { key, version }, ...(Object.keys(evidence).length && { evidence }) };
+  return typeof result.score === 'number' && Number.isFinite(result.score) && result.score >= 0 && result.score <= 100
+    ? { ...fields, status: 'scored', score: result.score, minimum: 0, maximum: 100 }
+    : { ...fields, status: 'unscored', reason: result.summary || '当前证据不足，无法评分。' };
+}
+
+export function evidenceText(value: EvaluationValue | undefined, limit?: number): string {
+  const text = value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
+  return limit === undefined ? text : text.slice(0, limit);
+}
+
+export class JudgeOutputParseError extends Error {
+  constructor(message: string, public readonly rawText: string) {
+    super(message);
+    this.name = 'JudgeOutputParseError';
+  }
+}

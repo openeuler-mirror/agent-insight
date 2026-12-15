@@ -1,0 +1,869 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 路由与效果评测配置 REST",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/config": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "get": {
+        "operationId": "listEvaluationConfigs",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "默认持久化手工配置与上传文本；EVALUATION_CONFIGURATION_MOCK=1 可显式选择隔离联调实现。真实自动提取需要已接通的模型能力。",
+        "summary": "列出评测配置",
+        "x-legacy-operation": "GET /api/eval/config",
+        "description": "读取当前项目中调用者可见的路由、效果及综合评测配置，区分共享配置与当前操作者可修改的配置。",
+        "responses": {
+          "200": {
+            "description": "列出评测配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EvaluationConfig"
+                      }
+                    },
+                    "canBackfillAll": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "canBackfillAll"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "replaceOwnEvaluationConfigs",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "默认持久化手工配置与上传文本；EVALUATION_CONFIGURATION_MOCK=1 可显式选择隔离联调实现。真实自动提取需要已接通的模型能力。",
+        "summary": "批量替换评测配置",
+        "x-legacy-operation": "POST /api/eval/config",
+        "description": "在同一事务中验证并替换当前操作者在当前项目内的配置，空数组清空其配置。共享配置和其他用户配置保留。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "configs": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ConfigImport"
+                    }
+                  }
+                },
+                "required": [
+                  "configs"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "批量替换评测配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/config/create": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "post": {
+        "operationId": "createEvaluationConfig",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "默认持久化手工配置与上传文本；EVALUATION_CONFIGURATION_MOCK=1 可显式选择隔离联调实现。真实自动提取需要已接通的模型能力。",
+        "summary": "创建并解析评测配置",
+        "x-legacy-operation": "POST /api/eval/config/create",
+        "description": "路由配置需要问题以及预期 Skill 或目标 Skill。效果或综合配置需要目标 Skill，以及标准答案、文档内容或上传文件。验证重复配置，然后登记异步解析，最终状态由详情接口读取。 Multipart 文档支持可提取文本的 PDF 和 UTF-8 文本。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigCreate"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigDocumentUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "创建并解析评测配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationConfig"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "已存在相同类型和问题的配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/config/reparse": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "post": {
+        "operationId": "reparseEvaluationConfig",
+        "x-implementation-status": "implemented",
+        "summary": "重新解析已有配置",
+        "x-legacy-operation": "POST /api/eval/config/reparse",
+        "description": "异步重新解析当前账号的配置，使用已配置的模型提取路由签名、标准答案和评测点。效果与综合评测可读取已保存的 Skill 流程。通过配置详情查看进度和错误编号。相同幂等键不会重复登记。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "重新解析已有配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/config/backfill-routing": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "post": {
+        "operationId": "backfillEvaluationConfigRouting",
+        "x-implementation-status": "implemented",
+        "summary": "补全路由意图和锚点",
+        "x-legacy-operation": "POST /api/eval/config/backfill-routing",
+        "description": "使用调用者配置的模型补齐当前项目工作区的路由意图和锚点。默认处理当前账号的配置。allUsers 需要项目管理员权限。每个配置分别返回成功或失败。相同幂等键完成后返回已保存的结果。处理中的并发请求返回可重试的 409。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 10
+                  },
+                  "concurrency": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4,
+                    "default": 3
+                  },
+                  "includeCompleted": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "allUsers": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "补全路由意图和锚点",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingBackfill"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/configs/{configId}/status": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        },
+        {
+          "name": "configId",
+          "in": "path",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": true
+        }
+      ],
+      "get": {
+        "operationId": "getEvaluationConfigStatus",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "默认持久化手工配置与上传文本；EVALUATION_CONFIGURATION_MOCK=1 可显式选择隔离联调实现。真实自动提取需要已接通的模型能力。",
+        "summary": "读取配置详情和解析进度",
+        "x-legacy-operation": "GET /api/eval/config/status",
+        "description": "按配置 ID 返回参考答案、预期 Skill、路由锚点、关键动作和解析进度。旧接口 check_login 与 check_org 分支由 GET /v1/auth/login-mode 提供。",
+        "responses": {
+          "200": {
+            "description": "读取配置详情和解析进度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationConfig"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "schemas": {
+      "ExpectedSkill": {
+        "type": "object",
+        "properties": {
+          "skill": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          }
+        },
+        "required": [
+          "skill",
+          "version"
+        ]
+      },
+      "WeightedPoint": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "content",
+          "weight"
+        ]
+      },
+      "ConfigCreate": {
+        "type": "object",
+        "properties": {
+          "datasetType": {
+            "type": "string",
+            "enum": [
+              "routing",
+              "outcome",
+              "combined"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          },
+          "skill": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "expectedSkills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExpectedSkill"
+            }
+          },
+          "standardAnswer": {
+            "type": "string"
+          },
+          "documentContent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "datasetType"
+        ]
+      },
+      "ConfigDocumentUpload": {
+        "type": "object",
+        "properties": {
+          "datasetType": {
+            "type": "string",
+            "enum": [
+              "routing",
+              "outcome",
+              "combined"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          },
+          "skill": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "expectedSkills": {
+            "type": "string",
+            "description": "JSON 编码的预期 Skill 数组。"
+          },
+          "standardAnswer": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string",
+            "format": "binary",
+            "description": "UTF-8 文本或含文本层的 PDF。"
+          }
+        },
+        "required": [
+          "datasetType",
+          "document"
+        ]
+      },
+      "ConfigImport": {
+        "type": "object",
+        "properties": {
+          "datasetType": {
+            "type": "string",
+            "enum": [
+              "routing",
+              "outcome",
+              "combined"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          },
+          "skill": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "expectedSkills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExpectedSkill"
+            }
+          },
+          "standardAnswer": {
+            "type": "string"
+          },
+          "routingIntent": {
+            "type": "string",
+            "nullable": true
+          },
+          "routingAnchors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rootCauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WeightedPoint"
+            }
+          },
+          "keyActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WeightedPoint"
+            }
+          }
+        },
+        "required": [
+          "datasetType"
+        ]
+      },
+      "EvaluationConfig": {
+        "type": "object",
+        "properties": {
+          "datasetType": {
+            "type": "string",
+            "enum": [
+              "routing",
+              "outcome",
+              "combined"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          },
+          "skill": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "expectedSkills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExpectedSkill"
+            }
+          },
+          "standardAnswer": {
+            "type": "string"
+          },
+          "routingIntent": {
+            "type": "string",
+            "nullable": true
+          },
+          "routingAnchors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rootCauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WeightedPoint"
+            }
+          },
+          "keyActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WeightedPoint"
+            }
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "parseStatus": {
+            "type": "string",
+            "enum": [
+              "parsing",
+              "completed",
+              "failed"
+            ]
+          },
+          "error": {
+            "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+          },
+          "extractedKeyActions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "weight": {
+                  "type": "number"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "controlFlowType": {
+                  "type": "string"
+                },
+                "condition": {
+                  "type": "string"
+                },
+                "branchLabel": {
+                  "type": "string"
+                },
+                "loopCondition": {
+                  "type": "string"
+                },
+                "expectedMinCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "expectedMaxCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "skillSource": {
+                  "type": "string"
+                },
+                "groupId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "content",
+                "weight",
+                "controlFlowType"
+              ]
+            },
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "datasetType",
+          "standardAnswer",
+          "parseStatus",
+          "editable"
+        ]
+      },
+      "RoutingBackfill": {
+        "type": "object",
+        "properties": {
+          "processed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remainingEstimate": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "updated"
+                      ]
+                    },
+                    "intent": {
+                      "type": "string"
+                    },
+                    "anchors": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "query",
+                    "status",
+                    "intent",
+                    "anchors"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "failed"
+                      ]
+                    },
+                    "error": {
+                      "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "query",
+                    "status",
+                    "error"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "processed",
+          "updated",
+          "failed",
+          "remainingEstimate",
+          "results"
+        ]
+      }
+    }
+  }
+}

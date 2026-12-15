@@ -1,0 +1,7 @@
+{
+  "input": { "label": "输入", "subcategories": ["input", "mem"] },
+  "tool": { "label": "工具", "subcategories": ["tool"] },
+  "context": { "label": "上下文", "subcategories": ["ctx"] },
+  "planning": { "label": "规划", "subcategories": ["plan"] },
+  "execution": { "label": "执行", "subcategories": ["sense", "judge", "exec"] }
+}

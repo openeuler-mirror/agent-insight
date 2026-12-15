@@ -1,0 +1,696 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 客户端安装 API",
+    "version": "0.1.0",
+    "description": "下载安装脚本和资产，获取固定安装 Key，并生成常驻客户端的一次性注册令牌。"
+  },
+  "paths": {
+    "/install": {
+      "get": {
+        "operationId": "downloadClientBootstrap",
+        "summary": "下载 Linux 和 macOS 的共用客户端安装脚本",
+        "description": "脚本识别操作系统并连接部署配置的公开源地址。普通 Agent 一键安装传入固定设备安装 Key，由脚本申请一次性注册令牌。仅采集时传入个人上报 Key。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "含部署源地址的 Bash 脚本。返回 Cache-Control: no-store。",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/installers/{installerKey}": {
+      "get": {
+        "operationId": "downloadClientInstaller",
+        "summary": "下载指定操作系统及框架的客户端安装脚本",
+        "description": "独立账号可使用个人上报 Key 下载组合安装器。固定安装 Key 可下载 standard 或 auto 采集器脚本，脚本内使用当前账号的个人上报 Key。独立账号模式可通过 PLATFORM_USERNAME_INSTALL_ENABLED=true 启用用户名免登录下载，默认关闭。",
+        "security": [
+          {
+            "ProjectSession": []
+          },
+          {
+            "ProjectBearer": []
+          },
+          {
+            "AccountSession": []
+          },
+          {
+            "DeviceInstallBearer": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "installerKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "auto",
+                "codex",
+                "deepseek-harness",
+                "mcts-xgovernor",
+                "pi-agent",
+                "ras-client"
+              ]
+            },
+            "description": "设备选择。Linux 和 macOS 支持所有变体。Windows 支持 standard, auto, codex, pi-agent。"
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "linux",
+                "macos",
+                "windows"
+              ]
+            }
+          },
+          {
+            "name": "frameworks",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              }
+            },
+            "description": "standard 至少提交一个框架。auto 可在下载后由终端选择。专用安装器忽略此参数。Windows 禁用 Dify 和 MCTS 组合。"
+          },
+          {
+            "name": "username",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "用户名免登录下载。仅启用该功能的独立账号模式及 standard、auto 安装器支持。用户名不存在时创建无密码账号并签发该账号的采集 Key。管理员账号返回 409，禁用账号返回 403。携带 Bearer 时按其凭据处理。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "安装脚本。Windows 使用 PowerShell，其余系统使用 Bash。",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "附件文件名。"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "安装器、平台、框架组合或用户名无效。包含 INSTALLER_UNSUPPORTED、INSTALLER_FRAMEWORKS_INVALID、INSTALL_ACCOUNT_VARIANT_UNSUPPORTED、ACCOUNT_USERNAME_INVALID。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "用户名对应的账号已被禁用（INSTALL_ACCOUNT_DISABLED），或当前账号不支持个人采集。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "用户名对应管理员账号，不允许免登录安装（INSTALL_ACCOUNT_FORBIDDEN）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "用户名免登录安装未开启、未使用独立账号模式，或账号无法签发采集 Key（INSTALL_ACCOUNT_UNAVAILABLE）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "不支持所选框架组合、没有读取权限或暂时无法提供脚本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "issuePersonalCollectorInstallAccess",
+        "summary": "获取当前账号的客户端安装权限和可用资产",
+        "description": "独立账号登录后发起。个人上报 Key 用于下载采集器和上报 OTLP。固定设备安装 Key 用于换取注册令牌和下载采集器。响应禁止缓存。",
+        "security": [
+          {
+            "AccountSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "installerKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "auto",
+                "codex",
+                "deepseek-harness",
+                "mcts-xgovernor",
+                "pi-agent",
+                "ras-client"
+              ]
+            },
+            "description": "设备选择。Linux 和 macOS 支持所有变体。Windows 支持 standard, auto, codex, pi-agent。"
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "linux",
+                "macos",
+                "windows"
+              ]
+            }
+          },
+          {
+            "name": "frameworks",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              }
+            },
+            "description": "standard 至少提交一个框架。auto 可在下载后由终端选择。专用安装器忽略此参数。Windows 禁用 Dify 和 MCTS 组合。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前账号的个人上报 Key、固定设备安装 Key 和资产状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "apiKey",
+                    "frameworks"
+                  ],
+                  "properties": {
+                    "apiKey": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "frameworks": {
+                      "type": "object",
+                      "required": [
+                        "linux",
+                        "windows"
+                      ],
+                      "properties": {
+                        "linux": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "windows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "macos": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "autoGen": {
+                      "type": "object",
+                      "required": [
+                        "filename"
+                      ],
+                      "properties": {
+                        "filename": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "deviceInstallKey": {
+                      "type": "string",
+                      "description": "账号凭据版本和平台签名配置有效期间可复用的设备安装 Key。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "当前账号不支持个人采集"
+          }
+        }
+      }
+    },
+    "/v1/platform/install-assets/{assetKey}": {
+      "get": {
+        "operationId": "downloadPlatformInstallAsset",
+        "summary": "下载已注册的安装资产或采集器资源",
+        "description": "仅可下载构建目录中与资产目录白名单匹配的制品。资产内容和跳转地址不包含凭据。",
+        "parameters": [
+          {
+            "name": "assetKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "bundle",
+                "claude",
+                "claude-context-uploader",
+                "codex.assets",
+                "deepseek-harness.assets",
+                "example-messages",
+                "hermes-plugin",
+                "jiuwen-extension",
+                "llamaindex-collector",
+                "mcts-xgovernor.assets",
+                "openclaw-watcher",
+                "opencode",
+                "opencode-commands.si-optimizer",
+                "opencode-offline-fix",
+                "opencode-tui",
+                "opencode-uploader",
+                "pi-agent.assets",
+                "qoder-desktop-vsix",
+                "qoder-jetbrains-plugin",
+                "qwencode-collector",
+                "qwenpaw-collector",
+                "trae",
+                "workbuddy-collector"
+              ]
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$"
+            },
+            "description": "file 仅为当前资产的已登记文件标识。禁止路径、任意文件读取或目录遍历。所需文件标识 bundle = ras, client; codex.assets = codex-collector-bundle.zip, install-modules.cjs, trace-transport.cjs, codex-trace-core.cjs, config-core.cjs, hook-handler.cjs, relay.cjs, install.cjs, uninstall.cjs, self-check.cjs, build-vsix.cjs, extension-package.json, extension.cjs, ide-trace-core.cjs, extension.vsixmanifest, Content_Types.xml; deepseek-harness.assets = package.json, index.js, cordis.patch.yml, process-lock.mjs, dsh-context-source.mjs, dsh-context-details.mjs, replay-compat.mjs; mcts-xgovernor.assets = mcts-xgovernor-collector.zip; pi-agent.assets = pi-agent-bundle.zip, package.json, pi-agent-insight.ts, pi-trace-core.cjs, self-check.cjs, uninstall.cjs, install.cjs, trace-transport.cjs, install-modules.cjs, pi-trace-helpers.cjs, collaboration-transport.cjs; qwencode-collector = configure.mjs, install.mjs; workbuddy-collector = workbuddy_setup.mjs, collector.mjs, session-registry.mjs, mapper.cjs, sdk-log.cjs, trace-transport.cjs。"
+          }
+        ],
+        "security": [
+          {
+            "ProjectSession": []
+          },
+          {
+            "ProjectBearer": []
+          },
+          {
+            "AccountSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件内容。返回已注册资产的实际媒体类型，附件文件名由平台生成。",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-tar": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/yaml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-yaml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/xml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/javascript": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/javascript": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/x-python": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/x-shellscript": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/yaml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/reliability/install-tokens": {
+      "post": {
+        "operationId": "createClientInstallToken",
+        "summary": "为当前账号生成短时一次性安装令牌",
+        "description": "登录会话或客户端的固定设备安装 Key 可获取与项目、账号和用途绑定的一次性令牌。令牌可通过 HTTP 或 HTTPS 申请，注册或重装成功后失效。",
+        "security": [
+          {
+            "ProjectSession": []
+          },
+          {
+            "ProjectBearer": []
+          },
+          {
+            "AccountSession": []
+          },
+          {
+            "DeviceInstallBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "platform"
+                ],
+                "properties": {
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "linux",
+                      "macos"
+                    ]
+                  },
+                  "installCollectors": {
+                    "type": "boolean",
+                    "description": "生成含采集安装权限的设备令牌。此方式要求当前账号支持个人采集 Key。"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "可选客户端显示名称。"
+                  },
+                  "expiresInSeconds": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 3600,
+                    "default": 600
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "本次生成的安装令牌和到期时间",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "installToken",
+                    "expiresAt"
+                  ],
+                  "properties": {
+                    "installToken": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "AccountSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ai_account_session",
+        "description": "已登录的账号会话。服务端验证账号属于请求的部署范围。"
+      },
+      "DeviceInstallBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "固定设备安装 Key，限普通采集安装脚本和一次性设备注册令牌入口。"
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

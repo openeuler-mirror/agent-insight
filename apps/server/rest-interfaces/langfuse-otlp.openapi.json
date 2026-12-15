@@ -1,0 +1,586 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight Langfuse OTLP Trace 兼容 API",
+    "version": "0.1.0",
+    "description": "保持 Langfuse SDK 在基础地址后追加的路径，兼容旧 POST、OPTIONS /api/public/otel/v1/traces。SDK 基础地址为 /v1/projects/{projectId}/observation/langfuse。"
+  },
+  "x-implementation-status": "contract-only",
+  "components": {
+    "securitySchemes": {
+      "LangfuseBasic": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "用户名对应该账号的上报身份，密码为该账号的 Agent Insight API Key。只接受 HTTPS。"
+      },
+      "LangfusePublicKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-langfuse-public-key"
+      },
+      "LangfuseSecretKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-langfuse-secret-key"
+      }
+    },
+    "schemas": {
+      "OtlpTraceExport": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "resourceSpans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OtlpResourceSpans"
+            }
+          }
+        },
+        "required": [
+          "resourceSpans"
+        ]
+      },
+      "OtlpResourceSpans": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "resource": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "attributes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OtlpAttribute"
+                }
+              }
+            }
+          },
+          "scopeSpans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OtlpScopeSpans"
+            }
+          }
+        },
+        "required": [
+          "scopeSpans"
+        ]
+      },
+      "OtlpScopeSpans": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "scope": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "attributes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OtlpAttribute"
+                }
+              }
+            }
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OtlpSpan"
+            }
+          }
+        },
+        "required": [
+          "spans"
+        ]
+      },
+      "OtlpSpan": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "traceId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{32}$"
+          },
+          "spanId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{16}$"
+          },
+          "parentSpanId": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-fA-F]{16})?$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "SPAN_KIND_UNSPECIFIED",
+                  "SPAN_KIND_INTERNAL",
+                  "SPAN_KIND_SERVER",
+                  "SPAN_KIND_CLIENT",
+                  "SPAN_KIND_PRODUCER",
+                  "SPAN_KIND_CONSUMER"
+                ]
+              }
+            ]
+          },
+          "startTimeUnixNano": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              {
+                "type": "integer",
+                "minimum": 0
+              }
+            ]
+          },
+          "endTimeUnixNano": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              {
+                "type": "integer",
+                "minimum": 0
+              }
+            ]
+          },
+          "attributes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OtlpAttribute"
+            }
+          }
+        },
+        "required": [
+          "traceId",
+          "spanId",
+          "name",
+          "startTimeUnixNano",
+          "endTimeUnixNano"
+        ]
+      },
+      "OtlpAttribute": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/OtlpValue"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ]
+      },
+      "OtlpValue": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "stringValue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "stringValue"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "boolValue": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "boolValue"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "intValue": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?[0-9]+$"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "intValue"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "doubleValue": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "doubleValue"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "bytesValue": {
+                "type": "string",
+                "format": "byte"
+              }
+            },
+            "required": [
+              "bytesValue"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "arrayValue": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/OtlpValue"
+                    }
+                  }
+                },
+                "required": [
+                  "values"
+                ]
+              }
+            },
+            "required": [
+              "arrayValue"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kvlistValue": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/OtlpAttribute"
+                    }
+                  }
+                },
+                "required": [
+                  "values"
+                ]
+              }
+            },
+            "required": [
+              "kvlistValue"
+            ]
+          }
+        ]
+      },
+      "LangfuseTraceReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "partial"
+            ]
+          },
+          "received": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "persisted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deduplicated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rejected": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "events": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "events",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "status",
+          "received",
+          "sessions"
+        ]
+      },
+      "ApiError": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/v1/projects/{projectId}/observation/langfuse/api/public/otel/v1/traces": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      ],
+      "options": {
+        "operationId": "preflightLangfuseTraceExport",
+        "x-implementation-status": "implemented",
+        "summary": "查询 Langfuse Trace 上报的跨域预检规则",
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "预检通过",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "POST, OPTIONS"
+                  ]
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "至少包含 Content-Type、Content-Encoding、Authorization、x-langfuse-public-key 和 x-langfuse-secret-key。"
+              }
+            }
+          },
+          "default": {
+            "description": "认证、项目权限、格式或受理失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "acceptLangfuseTraceExport",
+        "x-implementation-status": "implemented",
+        "summary": "受理 Langfuse SDK 的项目 Trace",
+        "description": "验证凭据与账号的绑定关系以及其项目上报权限。Span 声明的用户和项目不能改变已认证的归属。服务端从标准 OTLP 中提取 Span，响应保持旧 SDK 可接受的 HTTP 200 格式。",
+        "security": [
+          {
+            "LangfuseBasic": []
+          },
+          {
+            "LangfusePublicKey": [],
+            "LangfuseSecretKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Content-Encoding",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "gzip"
+              ],
+              "default": "identity"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtlpTraceExport"
+              }
+            },
+            "application/x-protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "OpenTelemetry ExportTraceServiceRequest 的 protobuf 二进制表示。"
+              }
+            },
+            "application/protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "OpenTelemetry ExportTraceServiceRequest 的 protobuf 二进制表示。"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已通过认证并受理 Trace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LangfuseTraceReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、项目权限、格式或受理失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、项目权限、格式或受理失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "认证、项目权限、格式或受理失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "认证、项目权限、格式或受理失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "批次超出上限时返回标准错误。部分已受理时返回已受理、持久化和拒绝的计数，客户端按旧 SDK 错误路径处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LangfuseTraceReceipt"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

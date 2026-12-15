@@ -1,0 +1,355 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import test, { type TestContext } from 'node:test';
+import { gunzipSync } from 'node:zlib';
+import { createDeviceLifecycleController } from '../../../../../apps/server/src/controllers/device-lifecycle';
+import { createDeviceLifecycleMock } from '../../../../../packages/core/foundation/device-management/adapters/device-lifecycle-mock';
+import { createClientInstallDownloadController } from '../../../../../apps/server/src/controllers/client-install-download';
+import { json, type ProjectRequest } from '../../../../../apps/server/src/http/project-request';
+import { createClientInstallApi, installAssets, installerVariants } from '../../../../../apps/web/src/lib/api/client-install';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
+import { createClientInstallDownloadMock } from '../../../../../packages/core/foundation/device-management/adapters/client-install-download-mock';
+import { createPersonalInstallers } from '../../../../../packages/core/foundation/device-management/adapters/personal-installers';
+import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
+
+const prefix = '/v1/platform';
+const token = 'local-download-test-credential';
+async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now, autoOrigin = false) {
+  const authorize: ProjectRequest = async (req, projectId, requestId) => {
+    if (req.headers.authorization !== 'Bearer ' + token) {
+      throw new ApplicationError({
+        code: 'PROJECT_SESSION_REQUIRED', category: 'unauthenticated', safeMessage: 'Sign in to continue.', retryable: false,
+      });
+    }
+    assert.equal(projectId, 'mock-project');
+    return { projectId, workspaceId: projectId, requestId, principalId: 'fixture' };
+  };
+  const platformOrigin = autoOrigin ? undefined : 'https://platform.example';
+  const fixtures = createClientInstallDownloadMock();
+  const distribution = bootstrap ? {
+    ...fixtures,
+    async getInstaller(...args: Parameters<typeof fixtures.getInstaller>) {
+      if (args[1].variant !== 'ras-client') return fixtures.getInstaller(...args);
+      return {
+        filename: 'device-client-install.sh', mediaType: 'application/octet-stream',
+        bytes: Buffer.from('#!/bin/bash\nconst origin = "__AGENT_INSIGHT_INSTALL_ORIGIN__";\n'),
+      };
+    },
+  } : fixtures;
+  const account = async (id: string) => id === 'fixture' ? { username: 'fixture', revision: 1 } : undefined;
+  const captureKeys = createAccountCaptureKeys('fixture-signing-secret', 'mock-project', account);
+  const installKeys = createAccountDeviceInstallKeys('fixture-signing-secret', 'mock-project', account);
+  const controller = createClientInstallDownloadController(distribution, authorize, 'mock-project', personal ? {
+    keys: captureKeys,
+    installKeys,
+    installers: origin => createPersonalInstallers(distribution, origin),
+  } : undefined, platformOrigin);
+  const lifecycle = createDeviceLifecycleController(createDeviceLifecycleMock(now), authorize, 'mock-project',
+    64 * 1024, undefined, captureKeys, installKeys);
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, 'http://local');
+    void controller(req, res, url, 'download-test').then(async handled => {
+      handled ||= await lifecycle(req, res, url, 'download-test');
+      if (!handled) json(res, 404, { code: 'ROUTE_NOT_FOUND' });
+    }).catch(error => {
+      if (error instanceof ApplicationError) json(res, httpStatusForError(error.definition.category), {
+        code: error.definition.code, message: error.definition.safeMessage,
+        retryable: error.definition.retryable, error_id: 'fixture-error', request_id: 'download-test',
+      });
+      else json(res, 500, { code: 'TEST_ERROR', message: error.message });
+    });
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const origin = 'http://127.0.0.1:' + address.port;
+  const client = createClientInstallApi(async (input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set('Authorization', 'Bearer ' + token);
+    return fetch(origin + String(input), { ...init, headers });
+  });
+  return { origin, client };
+}
+
+test('the short bootstrap is public and embeds only its configured platform origin', async t => {
+  const { origin } = await setup(t, false, true);
+  const response = await fetch(origin + '/install', { headers: { Host: 'untrusted.example' } });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const script = await response.text();
+  assert.match(script, /const origin = "https:\/\/platform\.example"/);
+  assert.doesNotMatch(script, /untrusted.example|__AGENT_INSIGHT_INSTALL_ORIGIN__|local-download-test-credential/);
+  assert.equal((await fetch(origin + '/install?origin=https://untrusted.example')).status, 400);
+
+  const direct = await setup(t, true, true, Date.now, true);
+  const port = process.env.WEB_PORT || '4311';
+  for (const host of ['127.0.0.1', '192.0.2.40', '[::1]', 'localhost']) {
+    const address = host + ':' + port;
+    const artifact = await fetch(direct.origin + '/install', { headers: { 'x-forwarded-host': address } });
+    assert.equal(artifact.status, 200);
+    assert.ok((await artifact.text()).includes(JSON.stringify(new URL('http://' + address).origin)));
+  }
+  for (const address of ['untrusted.example', '127.0.0.1:0', '127.0.0.1:70000', '127.0.0.1,localhost', '127.0.0.1/path']) {
+    assert.equal((await fetch(direct.origin + '/install', { headers: { 'x-forwarded-host': address } })).status, 403);
+  }
+});
+
+test('a signed-in user prepares a personal installer and the resulting Key is scoped to collector installation', async t => {
+  let now = Date.now();
+  const { origin } = await setup(t, true, false, () => now);
+  const path = origin + prefix + '/installers/standard?platform=macos&frameworks=opencode';
+  const session = { Authorization: 'Bearer ' + token };
+  assert.equal((await fetch(path, { method: 'POST', headers: { ...session, Origin: 'https://unrelated.example' } })).status, 403);
+  const issued = await fetch(path, { method: 'POST', headers: { ...session, Origin: 'https://platform.example' } });
+  assert.equal(issued.status, 200);
+  assert.equal(issued.headers.get('cache-control'), 'no-store');
+  const { apiKey, deviceInstallKey } = await issued.json();
+  const headers = { Authorization: 'Bearer ' + apiKey };
+  const artifact = await fetch(path, { headers });
+  assert.equal(artifact.status, 200);
+  const script = await artifact.text();
+  assert.ok(script.includes('AGENT_INSIGHT_API_KEY:'));
+  assert.ok(script.includes(apiKey));
+  assert.ok(!script.includes(token));
+  assert.equal((await fetch(path, { method: 'POST', headers: { ...headers, Origin: 'https://platform.example' } })).status, 401);
+  assert.equal((await fetch(origin + prefix + '/installers/ras-client?platform=macos', { headers })).status, 403);
+
+  const durableHeaders = { Authorization: 'Bearer ' + deviceInstallKey };
+  const fallback = await fetch(path, { headers: durableHeaders });
+  assert.equal(fallback.status, 200);
+  const fallbackScript = await fallback.text();
+  assert.ok(fallbackScript.includes(apiKey));
+  assert.ok(!fallbackScript.includes(deviceInstallKey));
+  assert.equal((await fetch(origin + prefix + '/installers/ras-client?platform=macos', { headers: durableHeaders })).status, 401);
+  const tokenPath = origin + prefix + '/reliability/install-tokens';
+  const enroll = (authorization: string) => fetch(tokenPath, { method: 'POST',
+    headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ platform: 'linux', installCollectors: true }) });
+  assert.equal((await enroll(headers.Authorization)).status, 401);
+  const renew = async () => {
+    const response = await enroll(durableHeaders.Authorization);
+    assert.equal(response.status, 201);
+    return (await response.json()).installToken as string;
+  };
+  const register = (installToken: string, existing?: { clientId: string; deviceCredential: string }) =>
+    fetch(origin + '/v1/projects/mock-project/platform/reliability/clients/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(existing && { Authorization: 'Bearer ' + existing.deviceCredential }) },
+      body: JSON.stringify({ installToken, client: { hostname: 'fixture-device' }, installCollectors: true,
+        ...(existing && { existingClientId: existing.clientId }) }),
+    });
+  const firstToken = await renew();
+  const first = await register(firstToken);
+  assert.equal(first.status, 201);
+  const registered = await first.json();
+  assert.equal(registered.captureKey, apiKey);
+  assert.equal((await register(firstToken)).status, 401);
+  const unused = await renew();
+  now += 24 * 60 * 60_000;
+  assert.equal((await register(unused)).status, 401);
+  const reread = await fetch(path, { method: 'POST', headers: { ...session, Origin: 'https://platform.example' } });
+  assert.equal((await reread.json()).deviceInstallKey, deviceInstallKey);
+  const nextToken = await renew();
+  const reinstalled = await register(nextToken, registered);
+  assert.equal(reinstalled.status, 201);
+  const reused = await reinstalled.json();
+  assert.equal(reused.clientId, registered.clientId);
+  assert.equal(reused.deviceCredential, registered.deviceCredential);
+  const another = await register(await renew());
+  assert.equal(another.status, 201);
+  assert.notEqual((await another.json()).clientId, registered.clientId);
+});
+
+test('one Bash command installs OpenCode and configures Claude with the same Key', async t => {
+  const { origin } = await setup(t, true);
+  const autoPath = origin + prefix + '/installers/auto?platform=linux';
+  const issued = await fetch(autoPath, { method: 'POST', headers: {
+    Authorization: 'Bearer ' + token, Origin: 'https://platform.example',
+  } });
+  assert.equal(issued.status, 200);
+  const { apiKey, frameworks } = await issued.json();
+  assert.ok(frameworks.linux.includes('claude'));
+  const headers = { Authorization: 'Bearer ' + apiKey };
+  const installer = await fetch(origin + prefix + '/installers/standard?platform=linux&frameworks=opencode%2Cclaude', { headers });
+  assert.equal(installer.status, 200);
+  const folder = mkdtempSync(join(tmpdir(), 'insight-combined-install-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const insight = join(folder, 'insight');
+  const config = join(folder, 'opencode');
+  const plugins = join(config, 'plugins');
+  const legacyPlugin = 'Witty-Skill-Insight.ts';
+  const legacySource = 'const uploader = "opencode_uploader_client.js"; export default { id: "agent-insight.trace" };';
+  const customSource = 'export default { id: "my-plugin" };';
+  mkdirSync(insight);
+  mkdirSync(plugins, { recursive: true });
+  writeFileSync(join(plugins, legacyPlugin), legacySource);
+  writeFileSync(join(plugins, 'custom.js'), customSource);
+  writeFileSync(join(insight, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(insight, '.env'), 'export AGENT_INSIGHT_OPENCODE_UPLOADER=/old/uploader.js\nUNRELATED_SETTING=preserved\n');
+  const claudeHome = join(folder, 'claude');
+  const claudeSettings = join(claudeHome, 'settings.json');
+  const claudeContextHook = { hooks: [{ type: 'command', command: 'node "/home/fixture/.agent-insight/claude_context_uploader.cjs" --enqueue' }] };
+  const wrapper = join(insight, 'claude_otel_env.sh');
+  const wrappedClaude = '_skill_insight_claude_load_env() { :; }\nclaude() { OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://old.example/api/ingest/otel/v1/logs command claude "$@"; }\n';
+  mkdirSync(claudeHome);
+  writeFileSync(claudeSettings, JSON.stringify({ hooks: { Stop: [claudeContextHook] }, env: { USER_SETTING: 'preserved' } }));
+  writeFileSync(wrapper, wrappedClaude);
+  const script = await installer.text();
+  const install = () => execFileSync('bash', [], { input: script, env: {
+    ...process.env, AGENT_INSIGHT_HOME: insight, OPENCODE_CONFIG_DIR: config, CLAUDE_CONFIG_DIR: claudeHome,
+  }, stdio: ['pipe', 'pipe', 'pipe'] });
+  install();
+  install();
+  assert.deepEqual(readdirSync(plugins).sort(), ['custom.js', 'opencode-collector.js']);
+  assert.equal(readFileSync(join(plugins, 'custom.js'), 'utf8'), customSource);
+  const backups = readdirSync(config).filter(name => name.startsWith('.agent-insight-legacy-'));
+  assert.equal(backups.length, 1);
+  assert.equal(readFileSync(join(config, backups[0], legacyPlugin), 'utf8'), legacySource);
+  assert.ok(readFileSync(join(plugins, 'opencode-collector.js'), 'utf8').includes('Agent Insight Mock'));
+  const installedEnv = readFileSync(join(insight, '.env'), 'utf8');
+  assert.match(installedEnv, /^UNRELATED_SETTING=preserved$/m);
+  assert.doesNotMatch(installedEnv, /AGENT_INSIGHT_OPENCODE_UPLOADER/);
+  assert.ok(readFileSync(join(insight, 'opencode-uploader.cjs'), 'utf8').includes('Agent Insight Mock'));
+  const claude = JSON.parse(readFileSync(claudeSettings, 'utf8'));
+  assert.ok(claude.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT.endsWith('/v1/projects/mock-project/observation/otlp/v1/logs'));
+  assert.equal(claude.env.OTEL_EXPORTER_OTLP_LOGS_HEADERS, 'Authorization=Bearer%20' + apiKey);
+  assert.equal(claude.env.USER_SETTING, 'preserved');
+  assert.deepEqual(claude.hooks.Stop, [claudeContextHook]);
+  const claudeBackups = readdirSync(insight).filter(name => name.startsWith('claude_otel_env.sh.legacy-'));
+  assert.equal(claudeBackups.length, 1);
+  assert.equal(readFileSync(join(insight, claudeBackups[0]), 'utf8'), wrappedClaude);
+  execFileSync('bash', ['-c', '. "$1"; ! declare -F claude', 'bash', wrapper]);
+  const mac = origin + prefix + '/installers/standard?platform=macos&frameworks=';
+  assert.equal((await fetch(mac + 'actrail', { headers })).status, 404);
+  const partial = await fetch(mac + 'actrail,claude,opencode', { headers });
+  assert.equal(partial.status, 200);
+  const secondHome = join(folder, 'partial');
+  mkdirSync(secondHome);
+  writeFileSync(claudeSettings, 'not valid JSON');
+  const result = spawnSync('bash', [], { input: await partial.text(), encoding: 'utf8', env: {
+    ...process.env, HOME: secondHome, AGENT_INSIGHT_HOME: secondHome, OPENCODE_CONFIG_DIR: join(secondHome, 'opencode'),
+    CLAUDE_CONFIG_DIR: claudeHome,
+  } });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Failed collectors: actrail, claude/);
+  assert.ok(!result.stderr.includes(apiKey));
+  assert.equal(readFileSync(claudeSettings, 'utf8'), 'not valid JSON');
+  assert.match(readFileSync(join(secondHome, 'opencode/plugins/opencode-collector.js'), 'utf8'), /Agent Insight Mock/);
+  assert.equal((await fetch(autoPath, { headers })).status, 200);
+});
+
+test('migrated installer client downloads harmless Bash and PowerShell artifacts for allowed variants', async t => {
+  const { client, origin } = await setup(t);
+  for (const variant of Object.keys(installerVariants) as (keyof typeof installerVariants)[]) {
+    for (const platform of installerVariants[variant].platforms) {
+      const frameworks = variant === 'standard' ? ['opencode', 'codex'] : [];
+      const artifact = await client.downloadVariant(variant, platform, frameworks);
+      assert.equal(artifact.type, 'application/octet-stream');
+      const script = await artifact.text();
+      assert.match(script, platform === 'windows' ? /^Write-Output /m : /^#!\/usr\/bin\/env bash/m);
+      assert.match(script, /Agent Insight Mock/);
+      assert.match(script, /exit 1/);
+      assert.ok(!script.includes(token));
+    }
+  }
+  const res = await fetch(origin + prefix + '/installers/standard?platform=linux&frameworks=opencode', {
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  assert.equal(res.headers.get('content-disposition'), 'attachment; filename="agent-insight-standard-setup.sh"');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+});
+
+test('migrated asset client gets a real gzip archive and typed message fixture', async t => {
+  const { client } = await setup(t);
+  for (const kind of ['ras', 'client']) {
+    const bundle = await client.downloadAsset('bundle', kind);
+    assert.equal(bundle.type, 'application/gzip');
+    const tar = gunzipSync(Buffer.from(await bundle.arrayBuffer()));
+    assert.equal(tar.subarray(0, 100).toString('ascii').replace(/\0.*$/, ''), 'README.txt');
+    assert.equal(tar.subarray(257, 262).toString('ascii'), 'ustar');
+    assert.match(tar.subarray(512, 1024).toString(), new RegExp('Mock.*' + kind));
+    assert.equal(tar.readUInt32BE(1024), 0);
+  }
+  const samples = JSON.parse(await (await client.downloadAsset('example-messages')).text());
+  assert.equal(samples.mock, true);
+  assert.equal(samples.message.type, 'evaluation.execute');
+  assert.equal(samples.ack.messageId, samples.message.messageId);
+  assert.equal(samples.ack.receivedDigest, samples.message.payload.digest);
+  assert.equal(samples.message.payload.sizeBytes, Buffer.byteLength(JSON.stringify(samples.examplePayload)));
+  const collector = await (await client.downloadAsset('opencode')).text();
+  assert.match(collector, /^\/\* Agent Insight Mock/);
+  const archive = await client.downloadAsset('codex.assets', 'codex-collector-bundle.zip');
+  assert.equal(archive.type, 'application/zip');
+  const zip = Buffer.from(await archive.arrayBuffer());
+  assert.equal(zip.readUInt32LE(0), 0x04034b50);
+  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
+  assert.match(zip.toString(), /README\.txt.*Mock/s);
+  const metadata = JSON.parse(await (await client.downloadAsset('pi-agent.assets', 'package.json')).text());
+  assert.equal(metadata.private, true);
+  assert.match(metadata.description, /Mock/);
+  await assert.rejects(client.downloadAsset('qoder-desktop-vsix'), failure => {
+    assert.ok(failure instanceof ApiRequestError);
+    assert.equal(failure.status, 404);
+    assert.equal(failure.details.code, 'INSTALL_ASSET_MOCK_UNAVAILABLE');
+    return true;
+  });
+
+});
+
+test('all visible asset selections provide safe fixtures or a coded scope error', async t => {
+  const { client } = await setup(t);
+  const unsupportedAssets = new Set(['qoder-desktop-vsix', 'trae']);
+  const unsupportedFiles = new Set(['Content_Types.xml', 'extension.vsixmanifest']);
+  const choices = Object.keys(installAssets) as (keyof typeof installAssets)[];
+  for (const key of choices) {
+    const asset = installAssets[key];
+    const files = 'files' in asset ? [...asset.files] : [undefined];
+    for (const file of files) {
+      if (unsupportedAssets.has(key) || (file && unsupportedFiles.has(file))) {
+        await assert.rejects(client.downloadAsset(key, file), failure =>
+          failure instanceof ApiRequestError && failure.details.code === 'INSTALL_ASSET_MOCK_UNAVAILABLE');
+      } else {
+        const artifact = await client.downloadAsset(key, file);
+        assert.ok(artifact.size > 0, key + '/' + (file ?? ''));
+      }
+    }
+  }
+});
+
+test('require authentication and reject invalid keys, combinations, and file parameters', async t => {
+  const { origin } = await setup(t);
+  const unauthorized = await fetch(origin + prefix + '/install-assets/example-messages');
+  assert.equal(unauthorized.status, 401);
+  const headers = { Authorization: 'Bearer ' + token };
+  const retiredAsset = await fetch(origin + prefix + '/install-assets/goal-plus.assets?file=goal-plus-collector.zip', { headers });
+  assert.equal(retiredAsset.status, 404);
+  assert.equal((await retiredAsset.json()).code, 'INSTALL_ARTIFACT_NOT_AVAILABLE');
+  const invalid = [
+    '/installers/%2Fbad?platform=linux',
+    '/installers/unregistered?platform=linux',
+    '/installers/goal-plus?platform=linux',
+    '/installers/standard?platform=linux',
+    '/installers/standard?platform=linux&frameworks=unknown',
+    '/installers/standard?platform=windows&frameworks=dify',
+    '/installers/standard?platform=macos&frameworks=opencode,opencode',
+    '/installers/standard?platform=linux&platform=macos&frameworks=opencode',
+    '/installers/ras-client?platform=windows',
+    '/install-assets/bundle?file=../secret',
+    '/install-assets/bundle?file=ras&file=client',
+    '/install-assets/codex.assets?file=unregistered.cjs',
+    '/install-assets/example-messages?file=secret',
+  ];
+  for (const path of invalid) {
+    const response = await fetch(origin + prefix + path, { headers });
+    assert.equal(response.status, 400, path);
+    assert.equal((await response.json()).request_id, 'download-test');
+  }
+});
