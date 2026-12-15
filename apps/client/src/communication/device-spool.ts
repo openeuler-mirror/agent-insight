@@ -1,6 +1,6 @@
-import { watch, type FSWatcher } from 'node:fs';
+import { constants, watch, type FSWatcher } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { lockEvaluationSpool } from './evaluation-spool-lock';
 
@@ -43,10 +43,19 @@ export async function openDeviceSpool<StoredRecord extends { readonly command: {
     const target = path(messageId);
     try {
       const stat = await lstat(target);
-      if (!stat.isFile() || stat.size > maximumRecordBytes || (stat.mode & 0o077)) {
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > maximumRecordBytes || (stat.mode & 0o077) ||
+          (process.getuid && stat.uid !== process.getuid())) {
         throw new Error('DEVICE_CLIENT_SPOOL_INVALID');
       }
-      const record = JSON.parse(await readFile(target, 'utf8')) as StoredRecord;
+      const handle = await open(target, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK));
+      let record: StoredRecord;
+      try {
+        const current = await handle.stat();
+        if (current.ino !== stat.ino || current.dev !== stat.dev || current.size !== stat.size) throw new Error('DEVICE_CLIENT_SPOOL_INVALID');
+        const data = Buffer.alloc(stat.size + 1);
+        if ((await handle.read(data)).bytesRead !== stat.size) throw new Error('DEVICE_CLIENT_SPOOL_INVALID');
+        record = JSON.parse(data.toString('utf8', 0, stat.size)) as StoredRecord;
+      } finally { await handle.close(); }
       if (record.command.messageId !== messageId) throw new Error('DEVICE_CLIENT_SPOOL_INVALID');
       return record;
     } catch (error) {
@@ -59,12 +68,18 @@ export async function openDeviceSpool<StoredRecord extends { readonly command: {
     lock: () => lockEvaluationSpool(join(directory, '.lock')),
     read,
     workspace(messageId: string) { return path(messageId) + '.work'; },
-    async pending(): Promise<StoredRecord[]> {
+    async pending(reject?: (id: string, error: unknown) => Promise<void>): Promise<StoredRecord[]> {
       const files = (await readdir(directory)).filter(name => filename.test(name)).sort();
       const records: StoredRecord[] = [];
       for (const name of files) {
-        const record = await read(name.slice(0, -5));
-        if (record) records.push(record);
+        const id = name.slice(0, -5);
+        try {
+          const record = await read(id);
+          if (record) records.push(record);
+        } catch (error) {
+          if (!reject || (error instanceof Error && 'code' in error)) throw error;
+          await reject(id, new Error('DEVICE_CLIENT_SPOOL_INVALID'));
+        }
       }
       return records;
     },

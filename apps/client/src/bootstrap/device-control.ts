@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { validateEvent } from './terminal-ras';
 import { maxBytes, rasScope, type Envelope, type NativeRasEvent } from '../communication/terminal-ras';
 import { createHash, randomUUID } from 'node:crypto';
 import { renameSync, rmSync } from 'node:fs';
@@ -8,7 +10,7 @@ import type { DevicePlatformReport } from '../../../../packages/core/foundation/
 import { createThinkingLoopDetector } from '../capabilities/ras/opencode-thinking-loop.mjs';
 import { configReference, readRasConfig, verifyRasSnapshot, writeRasConfig, type LocalRasReceipt } from '../capabilities/ras/ras-config';
 import { DeviceRequestError, deviceIdPattern } from '../communication/device-request';
-import { openDeviceSpool } from '../communication/device-spool';
+import { openDeviceSpool, watchDeviceFiles } from '../communication/device-spool';
 import type { DeviceCommandSocket } from '../communication/evaluation-websocket';
 
 type Reference = Omit<LocalRasReceipt, 'clientId'>;
@@ -87,9 +89,35 @@ export async function startDeviceControl(options: {
     catch (error) { onError?.(error); }
   }
 
+  const invalidRecord = () => new Error('DEVICE_RAS_RECORD_INVALID');
+
   async function flush() {
     if (!spool) return;
-    for (const record of await spool.pending()) {
+    const rejected = async (id: string, error: unknown) => {
+      await spool.archive(id);
+      onError?.(error);
+    };
+    for (const record of await spool.pending(rejected)) {
+      if (!initialized || connected?.aborted || unsupported) return;
+      try {
+        if (record.clientId !== undefined && record.clientId !== clientId) throw invalidRecord();
+        if (record.operation === 'ras.config.ack') {
+          if (!configReference(record.payload) || record.payload.clientId !== clientId ||
+              record.payload.platform !== 'opencode') throw invalidRecord();
+          const active = await readRasConfig(directory, 'opencode', clientId);
+          const next = pending.get('opencode');
+          if (next && (next.configVersion !== record.payload.configVersion || next.checksum !== record.payload.checksum)) throw invalidRecord();
+          if (!isDeepStrictEqual(record.payload, { ...active.receipt, status: 'loaded' })) throw invalidRecord();
+        } else if (record.operation === 'ras.events') {
+          const { events } = record.payload;
+          if (!Array.isArray(events) || !events.length || events.length > 32 ||
+              Object.keys(record.payload).length !== 1 || Buffer.byteLength(JSON.stringify(events)) > maxBytes) throw invalidRecord();
+          events.forEach(validateEvent);
+        } else throw invalidRecord();
+      } catch {
+        await rejected(record.command.messageId, invalidRecord());
+        continue;
+      }
       signal.throwIfAborted();
       try {
         const result = await channel.request(record.operation, record.payload, signal) as { ids?: unknown; deliveryStatus?: string };
@@ -245,5 +273,20 @@ export async function startDeviceControl(options: {
       }
     },
   };
+  // Only the resident device consumes. A burst during delivery requests one more serial pass.
+  if (spool && readiness) {
+    let scheduled = false;
+    let dirty = false;
+    function wake() {
+      if (!initialized || unsupported || signal.aborted || connected?.aborted) return;
+      if (scheduled) { dirty = true; return; }
+      scheduled = true;
+      void run(flush).catch(() => undefined).finally(() => {
+        scheduled = false;
+        if (dirty) { dirty = false; wake(); }
+      });
+    }
+    watchDeviceFiles(join(stateDirectory, scope), name => name.endsWith('.json'), wake, signal);
+  }
   return control;
 }

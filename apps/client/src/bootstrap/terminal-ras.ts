@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { NativeRasEvent } from '../communication/terminal-ras';
 import { randomUUID } from 'node:crypto';
 import type { RasEventInput } from '../../../../packages/core/observation/interfaces/observation-ras-service';
 import { terminalPhases as phases, type Finding, type TerminalPhase } from '../capabilities/ras/terminal-thinking';
@@ -31,4 +33,22 @@ export function terminalEvent(finding: Finding, phase: TerminalPhase, configVers
       ...(anomalyId && { anomaly_id: anomalyId }), configVersion,
       ...(local && { mode, count, threshold, ...(level === 'L1' && { period }) }),
       ...(!judge && !anomaly && { action, ok: !phase.endsWith('failed') }) } };
+}
+
+/** Rebuild the allowed projection before forwarding disk records, including offline evidence. */
+export function validateEvent(event: NativeRasEvent) {
+  if (![event.taskId, event.deliveryId].every(id => typeof id === 'string' && /^[\w.:-]{1,180}$/.test(id)) ||
+      !['anomaly', 'observation', 'action_result'].includes(event.type) ||
+      (event.ts !== undefined && (typeof event.ts !== 'number' && typeof event.ts !== 'string' ||
+        !Number.isFinite(+new Date(event.ts))))) throw Error('INVALID_EVENT');
+  if (!event.payload && !event.rasSessionKey && Object.keys(event).every(key =>
+    ['type', 'taskId', 'deliveryId', 'framework', 'ts'].includes(key)) &&
+    (!event.framework || event.framework === 'opencode')) return;
+  const data = event.payload as unknown as Finding & { configVersion: string; phase: TerminalPhase;
+    primary_fault: Finding['fault']; anomaly_id?: string };
+  if (typeof data.configVersion !== 'string' || !/^[A-Za-z0-9@._-]{1,256}$/.test(data.configVersion) ||
+      typeof event.ts !== 'string') throw Error('INVALID_EVENT');
+  const canonical = terminalEvent({ ...data, session: event.taskId, fault: data.primary_fault, anomalyId: data.anomaly_id },
+    data.phase, data.configVersion, event.ts, event.deliveryId);
+  if (!isDeepStrictEqual(canonical, event)) throw Error('INVALID_EVENT');
 }

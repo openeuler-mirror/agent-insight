@@ -252,3 +252,35 @@ test('stale device state, unconfirmed writes and checksum mismatch cannot author
   await save('ras-config/opencode.json', { invalid: true });
   await assert.rejects(terminalSnapshot(root), /CHECKSUM/);
 });
+
+test('the sole consumer quarantines malformed files without blocking legitimate delivery', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ras-watch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const clientId = 'device-reader', scope = rasScope(clientId), startId = randomUUID();
+  const queue = await openDeviceSpool<any>(root, scope);
+  const seen: string[] = [];
+  const errors: unknown[] = [];
+  const control = await startDeviceControl({ clientId, stateDirectory: root, readiness: { path: join(root, 'ready'), startId },
+    onError: error => errors.push(error), channel: {
+      subscribe: () => () => {}, onConnected(fn) { fn(); return () => {}; },
+      async request(op, payload) {
+        if (op === 'device.heartbeat') return { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] };
+        seen.push(op);
+        return { ids: [(payload as any).events[0].deliveryId] };
+      },
+    } });
+  t.after(control.close);
+  const timeout = AbortSignal.timeout(2000);
+  while (!existsSync(join(root, 'ready'))) await delay(10, undefined, { signal: timeout });
+  await delay(50);
+  await writeFile(join(root, scope, 'damaged.json'), '{', { mode: 0o600 });
+  await queue.save({ command: { messageId: 'wrong' }, operation: 'device.heartbeat', payload: {} });
+  const valid = { command: { messageId: 'real' }, operation: 'ras.events',
+    payload: { events: [{ taskId: 'session', deliveryId: 'unique', type: 'anomaly' }] } };
+  await queue.save({ ...valid, clientId: 'another', command: { messageId: 'foreign' } });
+  await queue.save(valid);
+  for (let i = 0; i < 150 && (errors.length < 3 || !seen.length); ++i) await delay(10);
+  assert.deepEqual(seen, ['ras.events']);
+  assert.equal(errors.length, 3);
+  assert.ok(existsSync(join(root, scope, 'damaged.json.rejected')));
+});

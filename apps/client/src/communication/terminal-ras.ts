@@ -8,7 +8,7 @@ import { openDeviceSpool } from './device-spool';
 import type { RasEventInput } from '../../../../packages/core/observation/interfaces/observation-ras-service';
 
 export type NativeRasEvent = Omit<RasEventInput, 'ts'> & { readonly ts?: number | string };
-export type Envelope = { command: { messageId: string } } & (
+export type Envelope = { clientId?: string; command: { messageId: string } } & (
   | { operation: 'ras.events'; payload: { events: readonly NativeRasEvent[] } }
   | { operation: 'ras.config.ack'; payload: LocalRasReceipt & { status: 'loaded' } }
 );
@@ -38,6 +38,7 @@ export async function enqueueTerminal(root: string, receipt: LocalRasReceipt, ev
   if (!isDeepStrictEqual((await terminalSnapshot(root))?.receipt, receipt)) throw invalid();
   const queue = await openDeviceSpool<Envelope>(root, rasScope(receipt.clientId), maxBytes + 1024);
   const command = { messageId: randomUUID() };
-  await queue.save(event ? { command, operation: 'ras.events', payload: { events: [event] } }
-    : { command, operation: 'ras.config.ack', payload: { ...receipt, status: 'loaded' } });
+  const clientId = receipt.clientId;
+  await queue.save(event ? { clientId, command, operation: 'ras.events', payload: { events: [event] } }
+    : { clientId, command, operation: 'ras.config.ack', payload: { ...receipt, status: 'loaded' } });
 }
