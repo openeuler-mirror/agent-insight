@@ -191,7 +191,7 @@ test('a fixed ordinary-device credential disables only the control task after th
 });
 
 import { terminalEvent } from '../../../../apps/client/src/bootstrap/terminal-ras';
-import { enqueueTerminal, terminalSnapshot, rasScope } from '../../../../apps/client/src/communication/terminal-ras';
+import { enqueueTerminal, terminalSnapshot, rasScope, probeTerminal } from '../../../../apps/client/src/communication/terminal-ras';
 import { openDeviceSpool } from '../../../../apps/client/src/communication/device-spool';
 import { writeRasConfig } from '../../../../apps/client/src/capabilities/ras/ras-config';
 import { writeFile } from 'node:fs/promises';
@@ -226,6 +226,7 @@ test('terminal persists only bounded evidence with the installed device proof, i
     await enqueueTerminal(root, receipt, event);
   }
   const queue = await openDeviceSpool(root, rasScope(clientId));
+  assert.ok(await probeTerminal(root));
   const records = await queue.pending();
   assert.equal(records.length, 3);
   assert.doesNotMatch(JSON.stringify(records), /private-thought/);

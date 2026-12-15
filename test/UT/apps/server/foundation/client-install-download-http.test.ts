@@ -436,6 +436,7 @@ test('bundled OpenCode entry selects the major and isolates offline RAS from col
         "if (process.env.MAJOR === '1') assert.deepEqual(result, {});",
       ].join('\n') });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stderr, /Collector only/);
+    assert.match(result.stderr, /Collector only.*device version/);
+    assert.doesNotMatch(source, /ras\.sock/);
   }
 });

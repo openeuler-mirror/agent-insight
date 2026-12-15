@@ -1,3 +1,4 @@
+import { open, unlink } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -41,4 +42,15 @@ export async function enqueueTerminal(root: string, receipt: LocalRasReceipt, ev
   const clientId = receipt.clientId;
   await queue.save(event ? { clientId, command, operation: 'ras.events', payload: { events: [event] } }
     : { clientId, command, operation: 'ras.config.ack', payload: { ...receipt, status: 'loaded' } });
+}
+
+/** Probe the installed outbox without emitting a delivery or a configuration acknowledgment. */
+export async function probeTerminal(root: string) {
+  const snapshot = await terminalSnapshot(root);
+  if (!snapshot) return;
+  const path = join(root, rasScope(snapshot.receipt.clientId), '.' + randomUUID() + '.probe');
+  const file = await open(path, 'wx', 0o600);
+  try { await file.writeFile('ok'); await file.sync(); }
+  finally { await file.close(); await unlink(path); }
+  return snapshot;
 }

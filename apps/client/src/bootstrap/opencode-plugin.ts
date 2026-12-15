@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { watchDeviceFiles } from '../communication/device-spool';
 import { terminalEvent } from './terminal-ras';
-import { terminalSnapshot, enqueueTerminal } from '../communication/terminal-ras';
+import { terminalSnapshot, enqueueTerminal, probeTerminal } from '../communication/terminal-ras';
 import { createRecovery, createTerminalThinking, type TerminalActions } from '../capabilities/ras/terminal-thinking';
 import { openCodeTerminal, internalJudges } from '../../../../extensions/observation/agent-runtimes/opencode/terminal';
 import collect, { setupOpenCodeV2 } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
@@ -25,9 +25,9 @@ async function insightCheck({ scope, live }: { scope: string; live: boolean }) {
     console.warn('Collector only. RAS requires an online device and synchronized configuration.');
     return;
   }
-  const snapshot = await terminalSnapshot(root).catch(() => undefined);
+  const snapshot = await probeTerminal(root).catch(() => undefined);
   if (!snapshot) {
-    console.warn('Collector only. Check device connectivity and restart OpenCode to retry RAS.');
+    console.warn('Collector only. RAS unavailable. Check device version, synchronized policy and queue permissions.');
     return;
   }
   createTerminalThinking(snapshot.config, stub).close();
@@ -57,7 +57,7 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
     reset: id => observer?.reset(id), push: chunk => observer?.push(chunk),
   }, judges);
   const recovery = createRecovery(adapter);
-  const warn = () => console.warn('Agent Insight RAS: device communication or configuration unavailable');
+  const warn = () => console.warn('Agent Insight RAS unavailable. Check device version, connectivity and configuration.');
   /** Invalidate both live streams and outstanding judge requests when policy cannot be confirmed. */
   function suspend() {
     adapter.invalidate();
