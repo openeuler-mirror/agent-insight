@@ -7,7 +7,7 @@ const maximumEventSize = 1024 * 1024;
 
 export function startOpenCode(binary, workspace, signal) {
   const password = randomBytes(32).toString('hex');
-  const env = { ...process.env, OPENCODE_SERVER_USERNAME: 'opencode', OPENCODE_SERVER_PASSWORD: password };
+  const env = { ...process.env, AGENT_INSIGHT_OPENCODE_FAULT_TRIAL: '1', OPENCODE_SERVER_USERNAME: 'opencode', OPENCODE_SERVER_PASSWORD: password };
   for (const key of Object.keys(env)) {
     if (/^(?:FAULT_WORKER_|DEVICE_CLIENT_|OPEN_CODE_FAULT_)/.test(key)) delete env[key];
   }

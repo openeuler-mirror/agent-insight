@@ -38,7 +38,9 @@ async function start(context: any) {
   const native = __NATIVE_V2__;
   const judges = internalJudges();
   const hooks: any = native ? await setupOpenCodeV2(context, judges.excludes) : await collect(context, judges.excludes);
-  if (process.env.AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL || !existsSync(join(home, 'opencode-release.json'))) return hooks;
+  // Trial processes retain collection but the runner alone owns the fixed detection snapshot.
+  if (process.env.AGENT_INSIGHT_OPENCODE_FAULT_TRIAL === '1' || process.env.AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL ||
+      !existsSync(join(home, 'opencode-release.json'))) return hooks;
   try { return await attachRas(context, native, hooks, judges); }
   catch {
     console.warn('Agent Insight RAS unavailable. Collector only. Check the release manifest and device configuration.');
