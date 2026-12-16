@@ -377,6 +377,65 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
   assert.equal(tool.attributes['otel.status_code'], 'ERROR');
 });
 
+function jiuwenWorkbookCall(id: string, result: string, extra: Record<string, string> = {}) {
+  return { ...span, spanId: id.repeat(16), name: 'execute_tool skill_tool', attributes: otlpTextAttributes({
+    'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'skill_tool',
+    'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}', 'gen_ai.tool.call.result': result, ...extra,
+  }) };
+}
+
+test('Jiuwen explicit version cannot bind a different Skill returned by skill_tool', async t => {
+  const content = '---\nname: xlsx\n---\nRead a workbook.\n';
+  const hash = createHash('sha256').update(content).digest('hex');
+  for (const digest of [undefined, 'sha256:' + 'c'.repeat(64)]) {
+    await t.test(digest ? 'with explicit digest' : 'without explicit digest', () => {
+      const pin = { 'skill.name': 'xlsx', 'skill.version': 'v2', ...(digest && { 'skill.digest': digest }) };
+      const result = (skill_name: string, skill_content: string, truncated = false) =>
+        JSON.stringify({ success: true, data: { skill_name, skill_content, truncated } });
+      const response = result('pptx', '---\nname: pptx\n---\nCreate slides.\n');
+      const [mismatch, match, partial] = parseOtlp(packet([
+        jiuwenWorkbookCall('4', response, pin),
+        jiuwenWorkbookCall('5', result('xlsx', content), pin),
+        jiuwenWorkbookCall('6', result('xlsx', content.slice(0, 12), true), pin),
+      ]));
+      assert.deepEqual(collectDiagnosisSkills([match]), [{ name: 'xlsx', version: 2, digest, contentSha256: hash }]);
+      assert.deepEqual(collectDiagnosisSkills([partial]), [{ name: 'xlsx', version: 2, digest }]);
+      assert.equal(mismatch.attributes['gen_ai.tool.call.arguments'], '{"skill_name":"xlsx"}');
+      assert.equal(mismatch.attributes['gen_ai.tool.call.result'], response);
+      assert.deepEqual(collectDiagnosisSkills([mismatch]), []);
+      assert.equal(mismatch.attributes['agent_insight.skill.binding_unverified'], true);
+    });
+  }
+});
+
+test('Jiuwen rebatching keeps an unregistered call unbound after registering the same Skill', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'jiuwen-unregistered-'));
+  const db = join(dir, 'trace.db');
+  const schema = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
+  await migrateSqlite(db, schema);
+  const runner = createSqliteRunner(db, schema);
+  t.after(async () => { await runner.close(); await rm(dir, { recursive: true, force: true }); });
+  const digest = 'sha256:' + 'c'.repeat(64);
+  let registered = false;
+  const replay = createCollectorReplay(undefined, async () => registered ? [{ name: 'xlsx', version: 9, digest }] : [],
+    createObservationTransactions(runner, 'fixture'));
+  const root = { ...span, name: 'main', spanId: span.parentSpanId, parentSpanId: undefined,
+    attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'invoke_agent' }) };
+  const first = jiuwenWorkbookCall('4', '{"success":true}');
+  const fresh = jiuwenWorkbookCall('5', '{"success":true}');
+  await replay.ingest('traces', packet([root, first]));
+  assert.deepEqual(collectDiagnosisSkills((await replay.read())[0].detail.spans), []);
+  registered = true;
+  await replay.ingest('traces', packet([first, fresh]));
+  const [{ detail }] = await replay.read();
+  const original = detail.spans.find(item => item.spanId === first.spanId)!;
+  const added = detail.spans.find(item => item.spanId === fresh.spanId)!;
+  assert.deepEqual(collectDiagnosisSkills([added]), [{ name: 'xlsx', version: 9, digest }]);
+  assert.equal(original.attributes['skill.version'], undefined);
+  assert.equal(original.attributes['skill.digest'], undefined);
+  assert.deepEqual(collectDiagnosisSkills([original]), []);
+});
+
 test('Jiuwen skill_tool survives indexing as a named Skill without requiring team projection', async t => {
   const content = '---\nname: xlsx\nversion: 1.0.0\n---\nread a workbook\n';
   const digest = 'sha256:' + 'c'.repeat(64);

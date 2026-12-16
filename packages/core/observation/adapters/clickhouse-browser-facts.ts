@@ -183,8 +183,7 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         arrayMap(s -> tuple(${subjectId('s.6')}, ifNull(${attributePresent('gen_ai.agent.id','s.6')},''),
           if(${jiuwenFrameworkSql('s.6')}, ${attribute('openjiuwen.execution.subject.kind','s.6')}, '')),
           if((length(execution_spans)>1 OR ${attribute('openjiuwen.execution.subject.kind','root_span.6')}='team_leader')
-            AND arrayExists(load -> empty(load.2), trace_skill_loads)
-            AND arrayExists(id -> notEmpty(id), execution_subjects), trace_spans, [])) AS skill_nodes
+            AND arrayExists(load -> empty(load.2), trace_skill_loads), trace_spans, [])) AS skill_nodes
       FROM grouped
     ),
     skill_paths AS (
@@ -199,16 +198,17 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         arrayMap(a -> a.1,skill_aliases) AS alias_keys,
         -- Only a unique runtime alias can replace a missing subject. Stop at the nearest such ancestor.
         arrayMap((n,i) -> if(notEmpty(n.1), n.1,
-          if(i>0 AND alias_keys[i-1]!=n.2 AND alias_keys[i+1]!=n.2, skill_aliases[i].2, '')),
+          if(project_skills AND i>0 AND alias_keys[i-1]!=n.2 AND alias_keys[i+1]!=n.2, skill_aliases[i].2, '')),
           skill_nodes, arrayMap(n -> ${lookup}(alias_keys,n.2),skill_nodes)) AS skill_subjects,
         arrayMap((id,i) -> if(notEmpty(id),toUInt64(i),parent_indices[i]),
           skill_subjects,arrayEnumerate(skill_subjects)) AS skill_parents,
         arrayFold((indices, step) -> ${jump},
           range(toUInt64(ceil(log2(greatest(length(skill_subjects),1))))), skill_parents) AS skill_ancestors,
-        arrayMap(load -> tuple(load.1, if(project_skills, skill_subjects[skill_ancestors[load.3]],load.2),
+        arrayMap(load -> tuple(load.1, if(notEmpty(skill_nodes), skill_subjects[skill_ancestors[load.3]],load.2),
           owners[load.3], empty(trace_spans[load.3].2)), trace_skill_loads) AS resolved_skill_loads,
         arrayMap(load -> tuple(load.1,
-          if(notEmpty(load.2) AND (length(execution_subjects) > 1 OR notEmpty(execution_subjects[1])),
+          if(notEmpty(load.2) AND (length(execution_subjects) > 1 OR notEmpty(execution_subjects[1])
+              OR ${attribute('openjiuwen.execution.subject.kind','root_span.6')}='team_leader'),
             if(countEqual(execution_subjects, load.2) = 1, execution_spans[indexOf(execution_subjects, load.2)].1, ''),
             if(load.3 = 0 AND load.4 AND length(execution_spans) = 1, root_key, span_keys[load.3]))),
           resolved_skill_loads) AS skill_owners

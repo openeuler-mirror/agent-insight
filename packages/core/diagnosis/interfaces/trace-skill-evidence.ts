@@ -7,7 +7,7 @@ export interface RecordedDiagnosisSkill extends DiagnosisSkillBaseline {
 
 export function recordedSkill(span: ObservationSpan): RecordedDiagnosisSkill | undefined {
   const attrs = span.attributes;
-  if (attrs['agent_insight.skill.binding_unverified'] === true) return;
+  if (attrs['agent_insight.skill.binding_unverified'] === true || attrs['agent_insight.skill.owner_unresolved'] === true) return;
   const name = attrs['skill.name'] ?? attrs.skillName ?? attrs.skill;
   const rawVersion = attrs['skill.version'] ?? attrs.skillVersion;
   const version = typeof rawVersion === 'number' ? rawVersion : typeof rawVersion === 'string' && /^v?\d+$/.test(rawVersion)

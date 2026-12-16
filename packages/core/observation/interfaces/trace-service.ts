@@ -217,7 +217,7 @@ export function isJiuwenSkillLoader(span: Pick<ObservationSpan, 'attributes'>) {
 }
 
 export function belongsToJiuwenAgent(load: ObservationSpan, agent: ObservationSpan, single: boolean, linked = true) {
-  if (!single && !linked) return false;
+  if (load.attributes['agent_insight.skill.owner_unresolved'] === true || (!single && !linked)) return false;
   const subject = load.attributes['openjiuwen.execution.subject.id'];
   const owner = agent.attributes['openjiuwen.execution.subject.id'];
   // A member's load may be linked to the leader before the member itself arrives.

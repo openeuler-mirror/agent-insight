@@ -182,6 +182,78 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
   }
 });
 
+test('ClickHouse rejects ambiguous or pending Jiuwen Skill owners', { timeout: 60_000 }, async t => {
+  const { executionFactsSql } = loadTs('../../../packages/core/observation/adapters/clickhouse-browser-facts.ts', import.meta.url);
+  const { parseOtlp } = loadTs('../../../packages/core/observation/application/trace-input.ts', import.meta.url);
+  const { createCollectorReplay } = loadTs('../../support/observation-collector.ts', import.meta.url);
+  const { findDebugEvidence } = loadTs('../../../packages/core/diagnosis/application/trace-diagnosis-evidence.ts', import.meta.url);
+  const { executionProjection } = loadTs('../../../packages/core/observation/application/indexed-observation.ts', import.meta.url);
+  const member = { 'openjiuwen.execution.subject.kind': 'team_member', 'openjiuwen.execution.subject.id': 'm' };
+  const span = (id, parent, name, attributes) => ({
+    spanId: id.repeat(16), parentSpanId: parent?.repeat(16), name,
+    startTimeUnixNano: '179444160000000000' + id, endTimeUnixNano: '1794441600150000000',
+    attributes: Object.entries(attributes).map(([key, stringValue]) => ({ key, value: { stringValue } })),
+  });
+  const leader = withId => span('1', undefined, 'Leader', { 'gen_ai.operation.name': 'invoke_agent',
+    'openjiuwen.execution.subject.kind': 'team_leader', ...(withId && { 'openjiuwen.execution.subject.id': 'leader' }) });
+  const agent = id => span(id, '1', 'Member ' + id, { 'gen_ai.operation.name': 'invoke_agent', ...member });
+  const load = (parent, subject) => span('4', parent, 'execute_tool skill_tool', {
+    'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'skill_tool', ...subject,
+    'skill.name': 'xlsx', 'skill.version': 'v2',
+    'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}', 'gen_ai.tool.call.result': '{"success":true}',
+  });
+  const cases = [
+    ['duplicate member ID', [leader(true), agent('2'), agent('3'), load('1', member)], [[], [], []]],
+    ['missing member execution', [leader(false), load('1', member)], [[]]],
+    ['unresolved ancestor', [leader(false), span('2', '1', 'step', { kind: 'chain', ...member }), load('2')], [[]]],
+    ['unknown subject above loader', [leader(true), agent('2'),
+      span('3', '1', 'step', { kind: 'chain', 'openjiuwen.execution.subject.id': 'unknown' }), load('3')], [[], []]],
+    ['member arrived before leader ID', [leader(false), agent('2'), load('1', member)], [[], ['xlsx']]],
+    ['unique member', [leader(true), agent('2'), load('1', member)], [[], ['xlsx']]],
+  ].map(([name, spans, skills], i) => ({ name, spans, skills, traceId: String(i + 1).repeat(32) }));
+  const packet = { resourceSpans: [{ resource: { attributes: [
+    { key: 'service.name', value: { stringValue: 'jiuwenswarm-agent' } },
+  ] }, scopeSpans: [{ spans: cases.flatMap(({ spans, traceId }) => spans.map(item => ({ ...item, traceId }))) }] }] };
+  const replay = createCollectorReplay();
+  await replay.ingest('traces', packet);
+  const results = await replay.read();
+  const executions = results.flatMap(result => result.executions);
+  const rows = parseOtlp(packet).map(item =>
+    `('${item.traceId}','${item.spanId}',base64Decode('${Buffer.from(JSON.stringify(item)).toString('base64')}'))`);
+  const sql = `
+    CREATE TABLE observation_spans (project_id String DEFAULT 'fixture', trace_id String, receipt_id String DEFAULT 'batch',
+      sequence_id UInt64 DEFAULT 1, span_id String, span_json String) ENGINE=Memory;
+    CREATE TABLE published (trace_id String, receipt_id String) ENGINE=Memory;
+    CREATE TABLE deletions (trace_id String, span_id String) ENGINE=Memory;
+    CREATE TABLE overlays (execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String),
+      state Nullable(String), score Nullable(Float64)) ENGINE=Memory;
+    CREATE TABLE ras_faults (task_id String) ENGINE=Memory;
+    INSERT INTO published VALUES ${cases.map(({ traceId }) => "('" + traceId + "', 'batch')").join(',')};
+    INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
+    ${executionFactsSql(true)}
+    SELECT execution_key, skills FROM facts ORDER BY execution_key FORMAT JSONEachRow;`;
+  const output = execFileSync('docker', ['run', '--rm', '--network', 'none', '-i', '--entrypoint', 'clickhouse',
+    process.env.TEST_CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.8', 'local', '--max_threads=1', '--param_project=fixture',
+    '--multiquery'], { input: sql, encoding: 'utf8', timeout: 55_000 });
+  const facts = output.trim().split('\n').map(line => JSON.parse(line));
+  for (const { name, skills, traceId } of cases) {
+    const expected = skills.map((list, i) => [i ? traceId + ':' + String(i + 1).repeat(16) : traceId, list]);
+    await t.test(name + ' in ClickHouse', () => {
+      assert.deepEqual(facts.filter(row => row.execution_key.startsWith(traceId)).map(row => [row.execution_key, row.skills]), expected);
+    });
+    await t.test(name + ' in Skill verification', () => {
+      const { detail } = results.find(row => row.detail.traceId === traceId);
+      for (const [executionId, names] of expected) {
+        const evidence = findDebugEvidence(detail, executionId, [], executionProjection);
+        assert.deepEqual(evidence.skill, names.length ? { name: 'xlsx', version: 2 } : undefined);
+      }
+    });
+    await t.test(name + ' in detail', () => {
+      assert.deepEqual(executions.filter(row => row.executionId.startsWith(traceId)).map(row => [row.executionId, row.skills]).sort(), expected);
+    });
+  }
+});
+
 test('real observation search, shared tags and measured fleet data work on PostgreSQL and ClickHouse', { timeout: 160_000 }, async t => {
   const project = 'default';
   const stack = 'observation-indexed-' + randomUUID().slice(0, 12);

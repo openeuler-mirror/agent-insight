@@ -19,7 +19,7 @@ import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { canonicalObservationJson, parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { jiuwenSkillForSnapshot, jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
+import { jiuwenSkillForSnapshot, jiuwenSkillProjection, jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
@@ -112,8 +112,9 @@ function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string 
   if (logged) return logged;
   const jiuwenSpans = jiuwenStructure?.spans.map(normalizeJiuwenTrajectorySpan);
   const jiuwen = projectJiuwenAgents(jiuwenSpans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
-  if (!jiuwen) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId).map(presentJiuwenProcessRoot), added: 0 };
-  const apply = (span: ObservationSpan) => presentJiuwenProcessRoot(jiuwen.apply(span));
+  const project = jiuwenSkillProjection(jiuwenSpans ?? rows, jiuwen);
+  const apply = (span: ObservationSpan) => presentJiuwenProcessRoot(project(span));
+  if (!jiuwen) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId).map(apply), added: 0 };
   const visible = new Map(rows.map(span => [span.spanId, apply(span)]));
   const context = new Map([...jiuwen.synthetic, ...(jiuwenSpans ?? []).map(apply)].map(span => [span.spanId, span]));
   const include = (id: string | undefined) => {

@@ -266,7 +266,7 @@ export function jiuwenSkillForSnapshot(span: ObservationSpan) {
   const call = jiuwenSkillInput(span);
   if (!name || call?.name !== name) return;
   const result = jiuwenSkillResult(span, name);
-  return result && { ...call, ...result };
+  return result && !result.identityConflict ? { ...call, ...result } : undefined;
 }
 
 function jiuwenSkillResult(span: ObservationSpan, name: string) {
@@ -275,7 +275,8 @@ function jiuwenSkillResult(span: ObservationSpan, name: string) {
   const result = objectFields(toolJson(rawResult));
   if (rawResult != null && rawResult !== '' && !result) return;
   const data = objectFields(result?.data);
-  if (isFailedJiuwenSkillLoad(span, result) || (data?.skill_name != null && data.skill_name !== name)) return;
+  if (isFailedJiuwenSkillLoad(span, result)) return;
+  if (data?.skill_name != null && data.skill_name !== name) return { identityConflict: true };
   const content = data?.skill_content;
   const output = snapshotValue(rawResult, result);
   if (typeof content === 'string' && content.trim() && !data?.truncated && !data?.skill_content_truncated && !result?.truncated) {
@@ -297,9 +298,13 @@ export function normalizeJiuwenSkillLoad(span: ObservationSpan, source: 'input' 
     [operation]: fields[operation] ?? 'execute_tool' } };
   // Indexed calls may already have a verified catalog pin. A reported pin still needs the body check.
   const pinned = fields['skill.digest'] ?? fields['agent_insight.skill.digest'];
-  if (version != null && (source === 'input' || pinned == null)) {
-    const content = jiuwenSkillResult(load, skill)?.content;
-    if (content) {
+  if (version != null) {
+    const result = jiuwenSkillResult(load, skill);
+    if (result?.identityConflict) {
+      return { ...load, attributes: { ...load.attributes, 'agent_insight.skill.binding_unverified': true } };
+    }
+    const content = result?.content;
+    if (content && (source === 'input' || pinned == null)) {
       const hash = createHash('sha256').update(content).digest('hex');
       const recorded = fields['agent_insight.skill.content_sha256'];
       return { ...load, attributes: { ...load.attributes, ...(recorded != null && recorded !== hash
@@ -405,6 +410,35 @@ function syntheticAgent(subject: string, source: ObservationSpan, usedIds: Set<s
     traceId: source.traceId, spanId, name: leader ? rootName ?? name : name, startTimeUnixNano: source.startTimeUnixNano,
     attributes: { [framework]: 'jiuwen', kind: 'agent', 'agent.name': name, [agentName]: name, [subjectId]: subject,
       [subjectKind]: roleOf(source), ...(session && { 'gen_ai.conversation.id': session }), ...(traceUser && { traceUser }) },
+  };
+}
+
+export function jiuwenSkillProjection(spans: readonly ObservationSpan[], team: ReturnType<typeof projectJiuwenAgents>) {
+  const project = team?.apply ?? ((span: ObservationSpan) => span);
+  if (!spans.some(isJiuwenSkillLoader) || !spans.some(span => teamRoles.has(roleOf(span)))) return project;
+  const byId = new Map(spans.map(span => [span.spanId, span]));
+  const executions = new Map<string, string | null>();
+  for (const span of spans) {
+    if (isAgent(span)) addAlias(executions, text(span.attributes, subjectId)?.trim(), span.spanId);
+  }
+  // A synthetic member or the first of several matching executions cannot establish Skill ownership.
+  return (span: ObservationSpan) => {
+    const projected = project(span);
+    if (!isJiuwenSkillLoader(span)) return projected;
+    let cursor = projected;
+    let subject = text(cursor.attributes, subjectId)?.trim();
+    const seen = new Set<string>();
+    while (cursor.parentSpanId && !isAgent(cursor) && !seen.has(cursor.spanId)) {
+      seen.add(cursor.spanId);
+      const parent = byId.get(cursor.parentSpanId);
+      if (!parent) break;
+      cursor = project(parent);
+      subject ??= text(cursor.attributes, subjectId)?.trim();
+    }
+    if (!subject) return projected;
+    const owner = executions.get(subject);
+    if (!owner) return { ...span, attributes: { ...span.attributes, 'agent_insight.skill.owner_unresolved': true } };
+    return cursor.spanId === owner ? projected : { ...projected, parentSpanId: owner };
   };
 }
 
