@@ -195,17 +195,37 @@ export function isJiuwenSpan({ attributes }: Pick<ObservationSpan, 'attributes'>
   });
 }
 
-export function isJiuwenSkillLoader(span: Pick<ObservationSpan, 'attributes'>) {
-  return span.attributes.kind === 'skill' && span.attributes['gen_ai.tool.name'] === 'skill_tool' && isJiuwenSpan(span);
+export function isAgentOperation(span: Pick<ObservationSpan, 'attributes'>) {
+  const operation = span.attributes['gen_ai.operation.name'];
+  return operation === 'invoke_agent' || operation === 'execute_agent' || operation === 'create_agent';
 }
 
-export function belongsToSingleJiuwenAgent(load: ObservationSpan, agent: ObservationSpan, linked: boolean) {
+export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
+  const fields = span.attributes;
+  const subject = fields['openjiuwen.execution.subject.id'];
+  return !!span.parentSpanId && fields['openjiuwen.trace.root'] !== true &&
+    (fields['openjiuwen.execution.subject.kind'] === 'main_agent' ||
+      (typeof subject === 'string' && !!subject.trim() && fields['deepagent.task.iteration'] != null));
+}
+
+export function isJiuwenSkillTool(span: Pick<ObservationSpan, 'attributes'>) {
+  return span.attributes['gen_ai.tool.name'] === 'skill_tool' && isJiuwenSpan(span);
+}
+
+export function isJiuwenSkillLoader(span: Pick<ObservationSpan, 'attributes'>) {
+  return span.attributes.kind === 'skill' && isJiuwenSkillTool(span);
+}
+
+export function belongsToJiuwenAgent(load: ObservationSpan, agent: ObservationSpan, single: boolean, linked = true) {
+  if (!single && !linked) return false;
   const subject = load.attributes['openjiuwen.execution.subject.id'];
   const owner = agent.attributes['openjiuwen.execution.subject.id'];
-  if (typeof subject === 'string' && subject.trim() && typeof owner === 'string' && owner.trim()) {
-    return subject.trim() === owner.trim();
+  // A member's load may be linked to the leader before the member itself arrives.
+  if (typeof subject === 'string' && subject.trim()) {
+    if (typeof owner === 'string' && owner.trim()) return subject.trim() === owner.trim();
+    if (!single) return false;
   }
-  // Older reports omit the parent. A supplied parent can arrive in a later batch.
+  // Older single-agent reports omit the parent. A supplied parent can arrive in a later batch.
   return linked || !load.parentSpanId;
 }
 

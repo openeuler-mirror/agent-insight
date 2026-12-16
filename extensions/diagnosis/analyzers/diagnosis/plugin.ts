@@ -7,7 +7,7 @@ import type { DiagnosisJson, DiagnosisOptions, DiagnosisPlugin, DiagnosisPluginD
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { DiagnosisSkillBaseline } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import type { TraceSourceRef } from '../../../../packages/core/diagnosis/interfaces/diagnosis-report';
-import { belongsToSingleJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, matchesJiuwenSkillLoad, type ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
+import { belongsToJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, isJiuwenSkillTool, matchesJiuwenSkillLoad, type ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../../../packages/core/observation/interfaces/observation-browser-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { spanBundle } from './span-bundle';
@@ -15,7 +15,8 @@ import { optimizationFindings } from './plugin-findings';
 const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as DiagnosisJson;
 
 function jiuwenSkillScope(source: ReturnType<typeof spanBundle>, spans: ObservationSpan[], selected?: string) {
-  if (!spans.some(isJiuwenSkillLoader)) return;
+  const calls = spans.filter(isJiuwenSkillTool);
+  if (!calls.length) return;
   const owner = source.executions.find(({ execution }) => selected
     ? execution.taskId === selected : execution.id === source.rootExecutionId);
   const agent = spans.find(span => span.spanId === owner?.execution.taskId);
@@ -30,16 +31,18 @@ function jiuwenSkillScope(source: ReturnType<typeof spanBundle>, spans: Observat
   }
   const ids = new Set(agent && !isJiuwenSkillLoader(agent) ? [agent.spanId] : []);
   for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child);
-  if (agent && !selected && agents.size === 1) {
+  if (agent) {
+    const single = !selected && agents.size === 1;
     for (const span of spans) {
-      if (isJiuwenSkillLoader(span) && ids.has(span.spanId) && !belongsToSingleJiuwenAgent(span, agent, true)) ids.delete(span.spanId);
+      if (isJiuwenSkillLoader(span) && ids.has(span.spanId) && !belongsToJiuwenAgent(span, agent, single)) ids.delete(span.spanId);
     }
   }
   const loads = spans.filter(span => ids.has(span.spanId) && isJiuwenSkillLoader(span));
   const loaded = loads.filter(span => !isFailedJiuwenSkillLoad(span));
   const candidates = !agent || !ids.size || agent.attributes['agent_insight.skill.binding_unverified'] === true ||
     (loads.length && !loaded.length) ? [] : [agent, ...loaded];
-  const byId = new Map(loads.map(span => [span.spanId, span]));
+  // An unresolved skill_tool remains visible as a tool but cannot support a Skill recommendation.
+  const byId = new Map(calls.map(span => [span.spanId, span]));
   const versioned = (span: ObservationSpan) => (span.attributes['skill.version'] ?? span.attributes.skillVersion) != null;
   const contents = new Set(candidates.filter(versioned).map(span => span.attributes['agent_insight.skill.content_sha256']));
   function accepts(sources: TraceSourceRef[][], skill: DiagnosisSkillBaseline) {

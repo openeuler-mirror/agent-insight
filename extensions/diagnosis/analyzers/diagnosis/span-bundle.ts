@@ -1,4 +1,4 @@
-import { isFailedJiuwenSkillLoad, isJiuwenSkillLoader, type ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
+import { isAgentOperation, isFailedJiuwenSkillLoad, isJiuwenInternalAgentSpan, isJiuwenSkillLoader, type ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string => value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
@@ -17,8 +17,15 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
   const ordered = [...spans].sort((a, b) => a.startTimeUnixNano.length - b.startTimeUnixNano.length ||
     a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) || a.spanId.localeCompare(b.spanId));
   const byId = new Map(ordered.map(s => [s.spanId, s]));
-  const agents = new Map(ordered.filter(s => ['agent', 'execute_agent', 'invoke_agent', 'skill', 'execute_skill'].includes(
-    interactionKind(s)) || typeof s.attributes.executionId === 'string' && !s.attributes.role && !isJiuwenSkillLoader(s)).map(s => [s.spanId, s]));
+  const hasJiuwenLoad = ordered.some(isJiuwenSkillLoader);
+  const agents = new Map(ordered.filter(span => {
+    if (isJiuwenSkillLoader(span)) return false;
+    const kind = interactionKind(span);
+    if (kind === 'skill' || kind === 'execute_skill') return true;
+    if (hasJiuwenLoad && isJiuwenInternalAgentSpan(span)) return false;
+    return ['agent', 'execute_agent', 'invoke_agent'].includes(kind) || (hasJiuwenLoad && isAgentOperation(span)) ||
+      (typeof span.attributes.executionId === 'string' && !span.attributes.role);
+  }).map(s => [s.spanId, s]));
   const fallback = ordered.find(s => !s.parentSpanId) ?? ordered[0];
   if (fallback) agents.set(fallback.spanId, fallback);
   const owner = (span: ObservationSpan): ObservationSpan => {

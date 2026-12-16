@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { TraceDiagnosisReport, DebugFinding, DebugSeverity, SkillsReview } from '../interfaces/execution-diagnosis-service';
 import type { ExecutionArchiveReliability } from '../../observation/interfaces/execution-archive-service';
-import { belongsToSingleJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, matchesJiuwenSkillLoad, type ObservationSpan, type ObservationTraceDetail, type ObservationValue } from '../../observation/interfaces/trace-service';
+import { belongsToJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, isJiuwenSkillTool, matchesJiuwenSkillLoad, type ObservationSpan, type ObservationTraceDetail, type ObservationValue } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
 import type { ArchivedDebugEvidence, EvidenceStep } from '../interfaces/internal/debug-evidence';
 import type { RecordedDiagnosisSkill } from '../interfaces/internal/trace-diagnostics';
@@ -75,9 +75,10 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   const subagents = new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : []));
   // Keep the whole timeline, but restrict version selection and finding anchors to this execution.
   let owned = root && subagents.size ? orderedSpans(trace, root.spanId, subagents) : spans;
-  if (root && !subagents.size && spans.some(isJiuwenSkillLoader)) {
-    const linked = new Set(orderedSpans(trace, root.spanId).map(span => span.spanId));
-    owned = spans.filter(span => !isJiuwenSkillLoader(span) || belongsToSingleJiuwenAgent(span, root, linked.has(span.spanId)));
+  if (root && owned.some(isJiuwenSkillLoader)) {
+    const linked = subagents.size ? undefined : new Set(orderedSpans(trace, root.spanId).map(span => span.spanId));
+    owned = owned.filter(span => !isJiuwenSkillLoader(span) ||
+      belongsToJiuwenAgent(span, root, !subagents.size, linked?.has(span.spanId)));
   }
   const ownedIds = new Set(owned.map(span => span.spanId));
   const available = spans.slice(0, maxSteps);
@@ -126,7 +127,7 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   // Failed attempts stay visible, but only a matching retry can support this Skill's findings.
   if (skill) {
     for (const [index, span] of available.entries()) {
-      if (isJiuwenSkillLoader(span) && !matchesJiuwenSkillLoad(span, skill)) steps[index].outsideSkill = true;
+      if (isJiuwenSkillTool(span) && !matchesJiuwenSkillLoad(span, skill)) steps[index].outsideSkill = true;
     }
   }
   const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;

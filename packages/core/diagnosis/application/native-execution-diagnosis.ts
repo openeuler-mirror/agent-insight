@@ -146,8 +146,11 @@ export function createNativeTraceDiagnosis(options: NativeTraceDiagnosisOptions)
         'native-execution-diagnosis:' + debugDigest([executionId, evidence.revision]));
     } else {
       if (!evidence.skill) throw missingSkill();
-      input.skillContent = (await readSkill(context, evidence.skill.name, evidence.skill.version)).content;
-      if (!matchesRecordedSkillContent(input.skillContent, evidence.skill.contentSha256)) throw changedSkill();
+      const { name, version, digest, contentSha256 } = evidence.skill;
+      const recorded = await readSkill(context, name, version);
+      if (!matchesRecordedSkillContent(recorded.content, contentSha256) ||
+          (digest && digest !== (recorded.skill?.digest ?? await readSkillDigest?.(context, name, version, contentSha256)))) throw changedSkill();
+      input.skillContent = recorded.content;
       if (Buffer.byteLength(input.skillContent) > 10_000) throw diagnosisError('TRACE_DIAGNOSIS_SKILL_TOO_LARGE', 'payload-too-large', 'The selected Skill is too large for trace review.');
     }
     return records.submit(context, kind, {

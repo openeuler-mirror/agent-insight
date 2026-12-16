@@ -1089,7 +1089,7 @@ const workbench = workbenchMockEnabled ? createWorkbenchEvaluationMock({
   readSkillVersion: (context, name, version) => readSkillForWorkflow(context, name, version),
   listTraces: async context => (await service.listTraces(workspaceContext(context), { cursor: '', limit: 100 })).items,
 }) : workbenchNativeService;
-async function readSkillForWorkflow(context: CallContext, name: string, version?: number): Promise<{ content: string }> {
+async function readSkillForWorkflow(context: CallContext, name: string, version?: number): Promise<{ content: string; skill: { digest: string } }> {
   if (workbenchMockEnabled && workbench && name === workbenchMockSkillName) return workbench.getSkillVersion(context, name, version ?? 1, false);
   const selected = version ?? (await skillCatalog.getSkill(context, name)).activeVersion;
   return skillCatalog.getVersion(context, name, selected, false);

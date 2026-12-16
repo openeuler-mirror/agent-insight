@@ -194,8 +194,23 @@ test('default diagnosis keeps the root cause and all quoted evidence with the se
   const main = { ...root, attributes: { ...root.attributes, [subject]: 'main' } };
   const other = { ...rootLoad, attributes: { ...rootLoad.attributes, [subject]: 'other' } };
   assert.equal(await diagnose([main, ...spans.slice(1), other]), undefined);
+  assert.equal(await diagnose([main, ...spans.slice(1), child, other]), undefined);
+  assert.deepEqual(await diagnose([main, ...spans.slice(1), child, rootLoad]), baseline);
   assert.equal(await diagnose([main, ...spans.slice(1), { ...rootLoad, parentSpanId: '9'.repeat(16) }]), undefined);
   assert.equal(await diagnose([root, ...spans.slice(1), child, childLoad]), undefined);
+  for (const operation of ['create_agent', 'invoke_agent', 'execute_agent']) {
+    const agent = { ...child, attributes: { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': operation,
+      ...(operation === 'invoke_agent' && { kind: 'chain' }) } };
+    const team = [root, ...spans.slice(1), agent, childLoad];
+    for (const project of [coreBundle, spanBundle]) {
+      const member = project(traceId, team).executions.find(row => row.execution.taskId === child.spanId);
+      assert.ok(member?.session.interactions.some(row => row.spanId === childLoad.spanId), operation);
+    }
+    assert.equal(await diagnose(team), undefined, operation);
+  }
+  const internal = { ...child, attributes: { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'invoke_agent',
+    'openjiuwen.execution.subject.kind': 'main_agent' } };
+  assert.deepEqual(await diagnose([root, ...spans.slice(1), internal, childLoad]), baseline);
   assert.equal(await diagnose([root, ...spans.slice(1), childLoad]), undefined);
   assert.equal(await diagnose([root, spans[1], { ...spans[2], parentSpanId: child.spanId }, spans[3], child, rootLoad]), undefined);
   assert.deepEqual(await diagnose([root, ...spans.slice(1), child, rootLoad, load('6', child.spanId, 'pptx', true)]), baseline);
@@ -209,6 +224,15 @@ test('default diagnosis allows a matching retry but rejects another Skill or an 
   const loaded = load('6', root.spanId, 'xlsx', true);
   const failed = load('2', root.spanId, 'pptx', false, false);
   const replay = (first: ObservationSpan, quote = 'not found') => diagnose([root, first, ...spans.slice(2), loaded], quote);
+  const unresolved = { ...failed, attributes: { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{}',
+    'gen_ai.tool.call.result': '{"success":false,"error":"pptx not found"}' } };
+  assert.equal(await replay(unresolved), undefined);
+  assert.equal(await diagnose([spans[0], unresolved, ...spans.slice(2)], 'not found'), undefined);
+  assert.equal(await replay({ ...unresolved, attributes: { ...unresolved.attributes,
+    'gen_ai.tool.call.arguments': '{"skill_name":"pptx"}', 'skill.name': 'xlsx' } }), undefined);
+  assert.deepEqual(await replay({ ...unresolved, attributes: { ...unresolved.attributes, 'gen_ai.tool.name': 'read_file' } }), baseline);
+  assert.deepEqual(await replay({ ...unresolved, attributes: { ...unresolved.attributes, 'service.name': 'other-runtime' } }), baseline);
   assert.equal(await replay(failed), undefined);
   assert.equal(await replay(load('2', root.spanId, 'pptx', true, false), 'pptx'), undefined);
   assert.equal(await replay(load('2', root.spanId, 'pptx', true), 'pptx'), undefined);

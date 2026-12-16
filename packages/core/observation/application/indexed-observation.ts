@@ -1,6 +1,5 @@
-import { isJiuwenInternalAgentSpan, isJiuwenSkillLoader } from '../adapters/jiuwen-otlp';
 import type { ObservedExecution, ObservationExecutionProjection } from '../interfaces/observation-browser-service';
-import { belongsToSingleJiuwenAgent, type ObservationSpan, type ObservationTraceDetail, type ObservationValue, type TraceStatus } from '../interfaces/trace-service';
+import { belongsToJiuwenAgent, isAgentOperation, isJiuwenInternalAgentSpan, isJiuwenSkillLoader, type ObservationSpan, type ObservationTraceDetail, type ObservationValue, type TraceStatus } from '../interfaces/trace-service';
 import { benchmarkModelPrompt } from '../adapters/harbor-benchmark-otlp';
 import { frameworkCompletion } from './stored-framework-intake';
 
@@ -59,7 +58,7 @@ function isTool(span: ObservationSpan) {
 function isAgent(span: ObservationSpan) {
   if (isJiuwenInternalAgentSpan(span)) return false;
   return typeof span.attributes.executionId === 'string' || span.attributes.kind === 'agent' ||
-    ['invoke_agent', 'create_agent', 'execute_agent'].some(name => name === operation(span));
+    isAgentOperation(span);
 }
 function agentName(span: ObservationSpan) {
   return text(span.attributes.subagentName, span.attributes.agentName, span.attributes['agent.name'], span.attributes['gen_ai.agent.name'], span.attributes['service.name']);
@@ -114,8 +113,8 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
     }
     const resolved = parent && members.has(parent) ? parent : parent && owners.get(parent);
     for (const id of path) owners.set(id, resolved);
-    if (isJiuwenSkillLoader(span) && !(agents.length ? resolved : belongsToSingleJiuwenAgent(span, root, !!resolved))) continue;
     const owner = resolved || root.spanId;
+    if (isJiuwenSkillLoader(span) && !belongsToJiuwenAgent(span, byId.get(owner)!, !agents.length, !!resolved)) continue;
     const group = groups.get(owner) ?? [];
     group.push(span);
     groups.set(owner, group);
@@ -133,6 +132,10 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
     const modelCalls = modelCandidates.filter(call => call.attributes['agent_insight.model.aggregate'] !== true);
     const modelSpans = modelCalls.length ? modelCalls : modelCandidates;
     const toolSpans = children.filter(isTool);
+    const reportedTools = measure(a.toolCallCount);
+    const reportedErrors = measure(a.toolCallErrorCount);
+    // A partial total may include Skill loads that are excluded from ordinary tool spans.
+    const deriveToolCounts = (reportedTools === undefined) !== (reportedErrors === undefined) && children.some(isJiuwenSkillLoader);
     const models = modelSpans.flatMap(call => {
       const name = modelName(call);
       return name ? [{ name, durationMs: duration(call),
@@ -179,8 +182,8 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       tokens: measure(a.tokens, a['gen_ai.usage.total_tokens']) ?? total([inputTokens, outputTokens]),
       inputTokens, outputTokens,
       cost: measure(a.cost, a['gen_ai.usage.cost']) ?? total(modelSpans.map(call => measure(call.attributes.cost, call.attributes['gen_ai.usage.cost']))),
-      toolCallCount: measure(a.toolCallCount) ?? toolSpans.length,
-      toolCallErrorCount: measure(a.toolCallErrorCount) ?? tools.filter(item => item.failed).length,
+      toolCallCount: deriveToolCounts || reportedTools === undefined ? toolSpans.length : reportedTools,
+      toolCallErrorCount: deriveToolCounts || reportedErrors === undefined ? tools.filter(item => item.failed).length : reportedErrors,
       llmCalls: measure(a.llmCallCount) ?? modelSpans.length,
       skills: pendingLoad ? [] : [...new Set([...strings(a.skills), ...[a['skill.name']].flatMap(item => text(item) ?? []),
         ...(groups.get(span.spanId) ?? []).flatMap(item => isJiuwenSkillLoader(item) ? text(item.attributes['skill.name']) ?? [] : [])])],

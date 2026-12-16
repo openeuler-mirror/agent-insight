@@ -6,7 +6,7 @@ import { normalizeDifyOtlpAttributes } from '../adapters/dify-otlp';
 import { normalizeAcTrailOtlpAttributes } from '../adapters/actrail-otlp';
 import { declaredOtlpFramework, normalizeCollectorOtlpAttributes } from '../adapters/collector-otlp-attributes';
 import { normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
-import { normalizeJiuwenRoot, normalizeJiuwenTrajectorySpan, withoutJiuwenHttpTraces } from '../adapters/jiuwen-otlp';
+import { normalizeJiuwenRoot, normalizeJiuwenSkillLoad, normalizeJiuwenTrajectorySpan, withoutJiuwenHttpTraces } from '../adapters/jiuwen-otlp';
 import type { ObservationSpan, ObservationValue, TraceImportResult } from '../interfaces/trace-service';
 import { normalizedTraceBundleVersion, traceBundleFormat } from './trace-bundle';
 
@@ -217,7 +217,8 @@ function parseNormalizedBundle(bundle: RecordValue, seed: string) {
     if (span.traceId !== sourceId) throw new TypeError('Bundle spans must belong to the same trace');
     if (spanIds.has(span.spanId)) throw new TypeError('Bundle span IDs must be unique');
     spanIds.add(span.spanId);
-    return { ...span, traceId };
+    // Older v2 exports stored Jiuwen Skill loads as ordinary tools.
+    return { ...(normalizeJiuwenSkillLoad(span) ?? span), traceId };
   });
   if (!spans.length) throw new TypeError('Bundle contains no spans');
   return { spans, summary: { rootExecutionId: traceId, spanCount: spans.length } };

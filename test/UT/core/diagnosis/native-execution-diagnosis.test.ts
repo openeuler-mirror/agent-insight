@@ -69,6 +69,18 @@ test('Skills review accepts a Jiuwen version snapshot only for the execution tha
     assert.deepEqual(findDebugEvidence(declared, traceId, [], executionProjection).skill, owner === 'main' ? expected : undefined);
     assert.deepEqual(executionProjection.summarize(declared)[0].skills, owner === 'main' ? ['xlsx'] : []);
   }
+  const main = { ...agent, attributes: { ...agent.attributes, [subject]: 'main' } };
+  const memberLoad = { ...load, attributes: { ...load.attributes, [subject]: 'B' } };
+  const incomplete = { ...trace, spans: [main, subagent, memberLoad] };
+  const before = findDebugEvidence(incomplete, traceId, [], executionProjection);
+  assert.equal(before.skill, undefined);
+  assert.equal(before.steps.find(step => step.spanId === tool)?.outsideExecution, true);
+  assert.deepEqual(executionProjection.summarize(incomplete).map(row => row.skills), [[], []]);
+  const member = span('a7'.repeat(8), 'B', '25', root, { kind: 'agent', [subject]: 'B' });
+  const complete = { ...trace, spans: [main, subagent, member, { ...memberLoad, parentSpanId: member.spanId }] };
+  assert.equal(findDebugEvidence(complete, traceId, [], executionProjection).skill, undefined);
+  assert.deepEqual(findDebugEvidence(complete, traceId + ':' + member.spanId, [], executionProjection).skill, expected);
+  assert.deepEqual(executionProjection.summarize(complete).map(row => row.skills), [[], [], ['xlsx']]);
   const lone = { ...pending, rootSpanId: tool, spans: pending.spans.slice(1) };
   assert.equal(findDebugEvidence(lone, traceId, [], executionProjection).skill, undefined);
   assert.deepEqual(executionProjection.summarize(lone)[0].skills, []);
@@ -146,6 +158,8 @@ test('import keeps errors on the timeline but links only the matching Skill of t
   assert.equal(diagnosisRunCapabilities(member).skillOptimization.available, true);
 
   for (const [fields, linked] of [
+    [{ kind: 'tool', 'otel.status_code': 'ERROR', 'gen_ai.tool.call.arguments': '{}' }, false],
+    [{ kind: 'tool', 'otel.status_code': 'ERROR', 'skill.name': 'xlsx', 'gen_ai.tool.call.arguments': '{"skill_name":"pptx"}' }, false],
     [{ 'skill.name': 'pptx' }, false],
     [{ 'skill.name': 'xlsx' }, true],
     [{ 'skill.name': 'xlsx', 'skill.version': 1 }, false],
@@ -213,6 +227,7 @@ test('Agent Debug verifies an attested SKILL.md before binding the archived run 
   const content = '---\nname: checkout\nversion: 4\n---\n\nCheck the order.\n';
   const contentHash = createHash('sha256').update(content).digest('hex');
   let recordedHash: string | undefined = contentHash;
+  let recordedDigest: string | undefined;
   let catalogContent = content + 'Changed locally.';
   const jobs: StoredNativeDebugJob[] = [];
   const methods = {
@@ -227,10 +242,17 @@ test('Agent Debug verifies an attested SKILL.md before binding the archived run 
   const catalogDigest = 'sha256:' + 'a'.repeat(64);
   const service = createNativeTraceDiagnosis({ records: methods as TraceDiagnosisRecords, executionProjection,
     observation: {
-      async getTraceDetail() { return { ...trace, spans: trace.spans.map(item => item.spanId === root ? { ...item, attributes: {
-        ...item.attributes, 'skill.name': 'checkout', 'skill.version': 4,
-        ...(recordedHash && { 'agent_insight.skill.content_sha256': recordedHash }),
-      } } : item) }; },
+      async getTraceDetail() {
+        if (recordedDigest) return { ...trace, spans: [
+          span(root, 'main', '10', undefined, { kind: 'agent' }),
+          span(tool, 'skill_tool', '20', root, { kind: 'skill', 'service.name': 'jiuwenswarm-agent',
+            'gen_ai.tool.name': 'skill_tool', 'skill.name': 'checkout', 'skill.version': 4, 'skill.digest': recordedDigest }),
+        ] };
+        return { ...trace, spans: trace.spans.map(item => item.spanId === root ? { ...item, attributes: {
+          ...item.attributes, 'skill.name': 'checkout', 'skill.version': 4,
+          ...(recordedHash && { 'agent_insight.skill.content_sha256': recordedHash }),
+        } } : item) };
+      },
       async freeze() { return { traceId, revision: trace.revision, artifact: archived }; },
     } as Parameters<typeof createNativeTraceDiagnosis>[0]['observation'],
     archive: { async reliability() { return { faults: [] }; } } as Parameters<typeof createNativeTraceDiagnosis>[0]['archive'],
@@ -238,9 +260,10 @@ test('Agent Debug verifies an attested SKILL.md before binding the archived run 
     async readSkill(_context, name, version) {
       assert.equal(name, 'checkout');
       assert.equal(version, 4);
-      return { content: catalogContent };
+      return { content: catalogContent, skill: { digest: catalogDigest } };
     },
     async readSkillDigest(_context, _name, _version, expectedHash) {
+      assert.equal(recordedDigest, undefined, 'Review should use the digest returned with the catalog content');
       return createHash('sha256').update(catalogContent).digest('hex') === expectedHash ? catalogDigest : undefined;
     },
     reportError(failure) { throw failure; },
@@ -258,6 +281,14 @@ test('Agent Debug verifies an attested SKILL.md before binding the archived run 
   recordedHash = undefined;
   await service.submitSkills(context, traceId, options);
   assert.equal((jobs[3].input as { skillContent?: string }).skillContent, content);
+
+  recordedDigest = 'sha256:' + 'b'.repeat(64);
+  await assert.rejects(service.submitSkills(context, traceId, options), error =>
+    (error as { definition?: { code?: string } }).definition?.code === 'TRACE_DIAGNOSIS_SKILL_CONTENT_MISMATCH');
+  assert.equal(jobs.length, 4, 'A different version snapshot cannot be reviewed even when SKILL.md is unchanged');
+  recordedDigest = catalogDigest;
+  await service.submitSkills(context, traceId, options);
+  assert.equal((jobs[4].input as { skillContent?: string }).skillContent, content);
 });
 
 

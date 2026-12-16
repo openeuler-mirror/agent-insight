@@ -235,6 +235,10 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
     ),
     timing AS (
       SELECT *,
+        ${numeric('toolCallCount')} AS reported_tool_count,
+        ${numeric('toolCallErrorCount')} AS reported_tool_errors,
+        isNull(reported_tool_count) != isNull(reported_tool_errors)
+          AND if(is_subagent,notEmpty(skill_loads),notEmpty(trace_skill_loads)) AS derive_tool_counts,
         notEmpty(session_turns) AS has_turns,
         arrayFold((a,s) -> tuple(greatest(a.1,ifNull(s.4,s.3)),
           a.2 + greatest(toInt128(0),toInt128(ifNull(s.4,s.3))-toInt128(greatest(a.1,s.3)))),
@@ -307,8 +311,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         latency_ms, ${sumKnown(modelSpans,spanDuration('s'))} AS model_ms, ${sumKnown(toolSpans,spanDuration('s'))} AS tool_ms,
         input_tokens, output_tokens, coalesce(harbor_tokens, ${number('tokens','gen_ai.usage.total_tokens')},
           if(input_tokens IS NULL AND output_tokens IS NULL,NULL,coalesce(input_tokens,0)+coalesce(output_tokens,0))) AS tokens,
-        total_cost, coalesce(${numeric('toolCallCount')}, toFloat64(length(${toolSpans}))) AS tool_count,
-        coalesce(${numeric('toolCallErrorCount')},arrayCount(s -> ${attribute('otel.status_code','s.6')}='ERROR'
+        total_cost, coalesce(if(derive_tool_counts,NULL,reported_tool_count), toFloat64(length(${toolSpans}))) AS tool_count,
+        coalesce(if(derive_tool_counts,NULL,reported_tool_errors),arrayCount(s -> ${attribute('otel.status_code','s.6')}='ERROR'
           OR ${attribute('status','s.6')}='error', ${toolSpans})) AS tool_error_count,
         coalesce(${numeric('llmCallCount')},toFloat64(length(${modelSpans}))) AS llm_count,
         if(notEmpty(current_span.2) AND ${jiuwenSkillLoaderSql('attributes')} AND ${lookup}(span_keys,current_span.2) = 0,

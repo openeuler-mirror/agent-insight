@@ -1,6 +1,6 @@
 import { normalizeTokenUsage } from './collector-otlp-attributes';
 import { createHash } from 'node:crypto';
-import { isFailedJiuwenSkillLoad, isJiuwenSpan, isJiuwenSkillLoader, jiuwenFrameworkKeys, jiuwenFrameworks, type ObservationSpan, type ObservationValue } from '../interfaces/trace-service';
+import { isAgentOperation, isJiuwenInternalAgentSpan, isFailedJiuwenSkillLoad, isJiuwenSpan, isJiuwenSkillLoader, jiuwenFrameworkKeys, jiuwenFrameworks, type ObservationSpan, type ObservationValue } from '../interfaces/trace-service';
 
 const subjectId = 'openjiuwen.execution.subject.id';
 const subjectKind = 'openjiuwen.execution.subject.kind';
@@ -14,9 +14,8 @@ const operation = 'gen_ai.operation.name';
 const toolName = 'gen_ai.tool.name';
 export const jiuwenToolResult = 'gen_ai.tool.call.result';
 const framework = 'agent_insight.framework';
-export { isJiuwenSpan, isJiuwenSkillLoader };
+export { isJiuwenSpan, isJiuwenSkillLoader, isJiuwenInternalAgentSpan };
 const teamRoles = new Set(['team_leader', 'team_member', 'subagent']);
-const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
 const trajectoryOperations: Readonly<Record<string, string>> = {
   agent: 'invoke_agent', inference: 'chat', tool: 'execute_tool',
 };
@@ -162,12 +161,6 @@ export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields 
     ...(name && { [agentName]: name }), ...(input !== undefined && { input }), ...(output !== undefined && { output }) } };
 }
 
-export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
-  const fields = span.attributes;
-  return !!span.parentSpanId && fields['openjiuwen.trace.root'] !== true &&
-    (fields[subjectKind] === 'main_agent' || Boolean(text(fields, subjectId) && fields['deepagent.task.iteration'] != null));
-}
-
 // Tokenize quoted strings before converting Python literals. A quoted field name
 // or event in model text must never become a member of the completion envelope.
 function parseTeamMessageRepr(text: string): unknown {
@@ -261,6 +254,11 @@ export function jiuwenSkillForSnapshot(span: ObservationSpan) {
       fields['agent_insight.skill.digest'] != null || fields['agent_insight.skill.content_sha256'] != null) return;
   const name = text(fields, 'skill.name');
   if (!name || jiuwenSkillName(span) !== name) return;
+  return jiuwenSkillResult(span, name);
+}
+
+function jiuwenSkillResult(span: ObservationSpan, name: string) {
+  const fields = span.attributes;
   const rawResult = fields[jiuwenToolResult] ?? fields['gen_ai.tool.output'] ?? fields.output;
   const result = objectFields(toolJson(rawResult));
   if (rawResult != null && rawResult !== '' && !result) return;
@@ -271,6 +269,27 @@ export function jiuwenSkillForSnapshot(span: ObservationSpan) {
     return { name, content };
   }
   return { name };
+}
+
+export function normalizeJiuwenSkillLoad(span: ObservationSpan): ObservationSpan | undefined {
+  const fields = span.attributes;
+  const skill = jiuwenSkillName(span);
+  if (!skill || (fields['skill.name'] ?? fields.skillName ?? fields.skill ?? skill) !== skill) return;
+  // A detached version number is not evidence that this loader executed that catalog version.
+  const version = fields['skill.version'] ?? fields.skillVersion;
+  if (version != null && !(fields['skill.name'] ?? fields.skillName ?? fields.skill)) {
+    return { ...span, attributes: { ...fields, kind: 'skill', [operation]: fields[operation] ?? 'execute_tool' } };
+  }
+  const load = { ...span, attributes: { ...fields, kind: 'skill', 'skill.name': skill,
+    [operation]: fields[operation] ?? 'execute_tool' } };
+  // Explicit versions bypass the catalog snapshot. Preserve the complete body as evidence for later verification.
+  if (version != null && fields['skill.digest'] == null && fields['agent_insight.skill.digest'] == null &&
+      fields['agent_insight.skill.content_sha256'] == null) {
+    const content = jiuwenSkillResult(load, skill)?.content;
+    if (content) return { ...load, attributes: { ...load.attributes,
+      'agent_insight.skill.content_sha256': createHash('sha256').update(content).digest('hex') } };
+  }
+  return load;
 }
 
 export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): ObservationSpan {
@@ -291,16 +310,8 @@ export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): Observ
     normalizeTokenUsage(attributes);
     return { ...span, attributes };
   }
-  const skill = jiuwenSkillName(span);
-  if (skill && (fields['skill.name'] ?? fields.skillName ?? fields.skill ?? skill) === skill) {
-    // A detached version number is not evidence that this loader executed that catalog version.
-    if ((fields['skill.version'] != null || fields.skillVersion != null) &&
-        !(fields['skill.name'] ?? fields.skillName ?? fields.skill)) {
-      return { ...span, attributes: { ...fields, kind: 'skill', [operation]: fields[operation] ?? 'execute_tool' } };
-    }
-    return { ...span, attributes: { ...fields, kind: 'skill', 'skill.name': skill,
-      [operation]: fields[operation] ?? 'execute_tool' } };
-  }
+  const load = normalizeJiuwenSkillLoad(span);
+  if (load) return load;
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;
   const processStep = kind === 'agent' && span.parentSpanId && (
@@ -322,7 +333,7 @@ function isAgent(span: ObservationSpan) {
   if (isJiuwenInternalAgentSpan(span)) return false;
   const fields = span.attributes;
   const kind = text(fields, recordKind);
-  return kind ? kind === 'agent' : fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');
+  return kind ? kind === 'agent' : fields.kind === 'agent' || isAgentOperation(span);
 }
 
 function compareSpans(left: ObservationSpan, right: ObservationSpan) {
@@ -477,7 +488,7 @@ export function projectJiuwenAgents(input: readonly ObservationSpan[], originalR
     const parentSpanId = parent?.dispatch?.spanId ?? (parent && subjects.get(parent.subject)?.span.spanId);
     const attributes = subject.span.attributes;
     changes.set(subject.span.spanId, { parentSpanId, attributes: { kind: 'agent',
-      [operation]: agentOperations.has(text(attributes, operation) ?? '') ? attributes[operation] : 'invoke_agent' } });
+      [operation]: isAgentOperation(subject.span) ? attributes[operation] : 'invoke_agent' } });
     if (parent?.dispatch) delegations.add(parent.dispatch);
   }
 
