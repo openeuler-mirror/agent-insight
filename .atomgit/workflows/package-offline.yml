@@ -1,0 +1,110 @@
+name: Agent Insight 离线镜像
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: Linux 目标架构
+        type: choice
+        options: [amd64, arm64]
+        default: amd64
+        required: true
+      postgresql:
+        description: PostgreSQL（事务库最多选一项，均不选默认使用 SQLite）
+        type: boolean
+        default: true
+      mariadb:
+        description: MariaDB（事务库）
+        type: boolean
+        default: false
+      opengauss:
+        description: openGauss（事务库）
+        type: boolean
+        default: false
+      clickhouse:
+        description: ClickHouse（取消后需在安装时配置外部 ClickHouse）
+        type: boolean
+        default: true
+      plan_only:
+        description: 仅校验选项和触发权限，不构建
+        type: boolean
+        default: false
+
+permissions:
+  repository: read
+  action: read
+  project: none
+  pr: none
+  issue: none
+  note: none
+
+concurrency:
+  enable: true
+  max: 1
+  exceed-action: QUEUE
+  preemption:
+    enable: false
+
+env:
+  WITH_POSTGRESQL: ${{ inputs.postgresql }}
+  WITH_MARIADB: ${{ inputs.mariadb }}
+  WITH_OPENGAUSS: ${{ inputs.opengauss }}
+  WITH_CLICKHOUSE: ${{ inputs.clickhouse }}
+
+jobs:
+  amd64:
+    if: ${{ inputs.architecture == 'amd64' }}
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    timeout-minutes: 90
+    steps:
+      - name: 检出 master 最新代码
+        uses: checkout
+        with:
+          ref: master
+          fetch-depth: 1
+      - name: 确认源码版本和数据库组合
+        shell: bash
+        run: |
+          set -eu
+          git rev-parse HEAD
+          bash scripts/package-offline.sh amd64 --plan
+      - name: 编译并生成离线包
+        if: ${{ inputs.plan_only != 'true' && inputs.plan_only != true }}
+        shell: bash
+        run: bash scripts/package-offline.sh amd64 out
+      - name: 上传 amd64 离线部署包
+        if: ${{ inputs.plan_only != 'true' && inputs.plan_only != true }}
+        uses: upload-artifact
+        with:
+          name: agent-insight-linux-amd64
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  arm64:
+    if: ${{ inputs.architecture == 'arm64' }}
+    runs-on: [ubuntu-latest, arm64, medium]
+    timeout-minutes: 90
+    steps:
+      - name: 检出 master 最新代码
+        uses: checkout
+        with:
+          ref: master
+          fetch-depth: 1
+      - name: 确认源码版本和数据库组合
+        shell: bash
+        run: |
+          set -eu
+          git rev-parse HEAD
+          bash scripts/package-offline.sh arm64 --plan
+      - name: 编译并生成离线包
+        if: ${{ inputs.plan_only != 'true' && inputs.plan_only != true }}
+        shell: bash
+        run: bash scripts/package-offline.sh arm64 out
+      - name: 上传 arm64 离线部署包
+        if: ${{ inputs.plan_only != 'true' && inputs.plan_only != true }}
+        uses: upload-artifact
+        with:
+          name: agent-insight-linux-arm64
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
