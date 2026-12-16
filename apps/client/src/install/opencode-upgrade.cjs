@@ -14,6 +14,13 @@ const lock = path.join(insight, 'opencode-upgrade.lock');
 const files = [path.join(plugins, 'opencode-collector.js'), path.join(insight, 'opencode-uploader.cjs'),
   path.join(insight, '.env'), path.join(insight, 'opencode-release.json')];
 
+// GitCode !802 (77faad041), built at repository root with the locked esbuild version.
+// These collectors predate the release manifest. A text marker cannot prove ownership.
+const legacyDigests = new Set([
+  'c12291e13971fbb8f970e545e13445164ba9867af1039f45babf1b0e20b40311', // v1
+  '81699fea5ff35642f4495222993ae5b23cb3aeb2bbc87b99ce152870aee306b9', // v2
+]);
+
 function read(file) {
   try {
     if (!fs.lstatSync(file).isFile()) throw Error('Unsafe installation target');
@@ -81,9 +88,8 @@ function upgrade(release) {
   const uploader = verified(release.uploader);
   const previous = files.map(read);
   const prior = previous[3] && JSON.parse(previous[3]);
-  // A marker is only a legacy migration hint. Never bypass an installed digest.
   if (previous[0] && previous[3] && hash(previous[0]) !== prior?.digest) throw Error('Modified OpenCode plugin');
-  if (previous[0] && !previous[3] && !previous[0].includes('agent-insight.trace')) throw Error('Unmanaged OpenCode plugin');
+  if (previous[0] && !previous[3] && !legacyDigests.has(hash(previous[0]))) throw Error('Unmanaged OpenCode plugin');
   if (prior && previous[1] && hash(previous[1]) !== prior.uploader) throw Error('Modified uploader');
   const settings = (previous[2]?.toString() || '').split(/\r?\n/).filter(line =>
     !/^\s*(?:export\s+)?(?:AGENT_INSIGHT_PLATFORM_URL|AGENT_INSIGHT_CAPTURE_TOKEN|AGENT_INSIGHT_API_KEY|AGENT_INSIGHT_OPENCODE_UPLOADER|PROJECT_ID)\s*=/.test(line));

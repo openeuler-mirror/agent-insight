@@ -483,3 +483,42 @@ test('bundled OpenCode entry selects the major and isolates offline RAS from col
     assert.doesNotMatch(source, /ras\.sock/);
   }
 });
+
+test('published !802 collectors upgrade only when their original content is intact', async t => {
+  const revision = '77faad041f455dc2455a28b8af72f6ee02f39acb';
+  if (spawnSync('git', ['cat-file', '-e', revision]).status !== 0) return t.skip('requires !802 history');
+  const home = mkdtempSync(join(tmpdir(), 'opencode-legacy-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const source = 'extensions/observation/agent-runtimes/opencode';
+  const common = 'packages/core/foundation/common/context/deployment-project.ts';
+  for (const name of ['collector-v1', 'collector-v2', 'collector', 'export-settings', 'skill-evidence', 'deployment-project']) {
+    const file = name === 'deployment-project' ? common : source + '/' + name + '.ts';
+    mkdirSync(join(home, file, '..'), { recursive: true });
+    writeFileSync(join(home, file), execFileSync('git', ['show', revision + ':' + file]));
+  }
+  const release = join(home, 'release');
+  execFileSync(process.execPath, ['deploy/collectors/build-opencode.mjs', release]);
+  const service = createPersonalInstallers(createFilesystemInstallDownloads(release), 'http://127.0.0.1:4311');
+  const script = await service.installer({ projectId: 'default', principalId: 'fixture', requestId: 'test' },
+    { variant: 'standard', platform: 'linux', frameworks: ['opencode'] }, token);
+  for (const major of [1, 2]) {
+    const config = join(home, 'v' + major);
+    const file = join(config, 'plugins', 'opencode-collector.js');
+    mkdirSync(join(config, 'plugins'), { recursive: true });
+    execFileSync(join(process.cwd(), 'node_modules/esbuild/bin/esbuild'), [source + '/collector-v' + major + '.ts',
+      '--bundle', '--platform=node', '--target=node20', '--format=esm', '--outfile=' + file], { cwd: home });
+    const original = readFileSync(file);
+    writeFileSync(join(home, 'opencode'), '#!/bin/sh\necho ' + major + '.0.0\n', { mode: 0o755 });
+    const install = () => spawnSync('bash', [], { input: script.bytes, encoding: 'utf8', env: {
+      HOME: home, PATH: home + ':' + process.env.PATH, OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: join(config, 'insight'),
+    } });
+    const modified = original + '\n// agent-insight.trace custom';
+    writeFileSync(file, modified);
+    assert.match(install().stderr, /Unmanaged OpenCode plugin/);
+    assert.equal(readFileSync(file, 'utf8'), modified);
+    writeFileSync(file, original);
+    const result = install();
+    assert.equal(result.status, 0, result.stderr);
+    assert.notDeepEqual(readFileSync(file), original);
+  }
+});
