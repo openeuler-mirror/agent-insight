@@ -17,6 +17,7 @@ const isModel = (span: string) => `(${attribute('kind', span)} = 'llm' OR ${attr
   IN ('chat','generate_content','text_completion','embeddings'))`;
 const isTool = (span: string) => `(${attribute('kind', span)} = 'tool' OR
   (${attribute('gen_ai.operation.name', span)} = 'execute_tool' AND NOT ${jiuwenSkillLoaderSql(span)}))`;
+const subjectId = (fields: string) => `trimBoth(${attribute('openjiuwen.execution.subject.id', fields)})`;
 const names = ['subagentName', 'agentName', 'agent.name', 'gen_ai.agent.name', 'service.name'];
 const children = 'measured_spans';
 const modelSpans = 'language_spans';
@@ -172,6 +173,14 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         ${parentIndices('if(s.7 OR s.1=root_key,s.1,s.2)')} AS parent_indices,
         arrayFold((indices, step) -> ${jump},
           range(toUInt64(ceil(log2(length(trace_spans))))), parent_indices) AS owners,
+        arrayMap(s -> ${subjectId('s.6')}, execution_spans) AS execution_subjects,
+        arrayMap(s -> tuple(${attribute('skill.name','s.6')}, ${subjectId('s.6')}, owners[${lookup}(span_keys,s.1)]),
+          arrayFilter(s -> ${jiuwenSkillLoaderSql('s.6')}, trace_spans)) AS trace_skill_loads,
+        arrayMap(load -> tuple(load.1,
+          if(notEmpty(load.2) AND (length(execution_subjects) > 1 OR notEmpty(execution_subjects[1])),
+            if(countEqual(execution_subjects, load.2) = 1, execution_spans[indexOf(execution_subjects, load.2)].1, ''),
+            if(load.3 = 0 AND length(execution_spans) = 1, root_key, span_keys[load.3]))),
+          trace_skill_loads) AS skill_owners,
         if(JSONExtractBool(root_span.6,'agent_insight.framework.intake'),
           arrayFilter(s -> s.2 = root_key AND JSONExtractBool(s.6,'agent_insight.framework.completed'), trace_spans), []) AS completions,
         arrayFilter(s -> JSONType(s.6,'agent_insight.framework.output') = 'String', trace_spans) AS reported_outputs
@@ -187,8 +196,7 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         if(empty(direct_model_calls), model_candidates, direct_model_calls) AS language_spans,
         arrayFilter(s -> ${isModel('s.6')} OR ${attribute('role','s.6')} IN ('user','assistant'), measured_spans) AS agent_messages,
         arrayFilter(s -> ${isTool('s.6')}, measured_spans) AS tool_spans,
-        arrayFilter((s, owner) -> (owner = ${lookup}(span_keys,current_span.1) OR (owner = 0 AND NOT is_subagent))
-          AND ${jiuwenSkillLoaderSql('s.6')}, trace_spans, owners) AS skill_loads,
+        arrayFilter(load -> load.2 = current_span.1, skill_owners) AS skill_loads,
         intDiv(if(is_subagent,current_span.3,trace_start),1000000) AS timestamp_ms,
         current_span.6 AS attributes,
         root_span.6 AS root_attributes,
@@ -277,7 +285,7 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         coalesce(${numeric('llmCallCount')},toFloat64(length(${modelSpans}))) AS llm_count,
         arrayDistinct(arrayFilter(s -> NOT empty(trimBoth(s)),
           arrayConcat(JSONExtract(attributes,'skills','Array(String)'),[${attribute('skill.name')}],
-            arrayMap(s -> ${attribute('skill.name','s.6')},skill_loads)))) AS skills,
+            arrayMap(load -> load.1,skill_loads)))) AS skills,
         arrayDistinct(arrayFilter(s -> NOT empty(s),
           if(is_subagent, [ifNull(${text(...names)},'')],arrayMap(s -> ifNull(${selectString(...names)},''),execution_spans)))) AS agents,
         arrayMap(s -> tuple(assumeNotNull(${selectString(...model)}),${spanDuration('s')},
