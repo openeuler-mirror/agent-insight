@@ -468,13 +468,19 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
   const runner = createSqliteRunner(db, schema);
   t.after(async () => { await runner.close(); await rm(dir, { recursive: true, force: true }); });
   const receipts = createObservationTransactions(runner, replay.context.projectId);
-  let active = 2;
-  const rebatch = createCollectorReplay(undefined, async () => active ? [{ name: 'xlsx', version: active, digest }] : [], receipts);
+  let active: number | undefined = 2;
+  const rebatch = createCollectorReplay(undefined, async () => {
+    if (active === undefined) throw Error('Catalog temporarily unavailable');
+    return active ? [{ name: 'xlsx', version: active, digest, contentSha256: createHash('sha256').update(content).digest('hex') }] : [];
+  }, receipts);
   const first = tool('1', args, { 'gen_ai.tool.call.result': '{"success":true}' });
   const fresh = tool('2', args, { 'gen_ai.tool.call.result': '{"success":true}' });
   await rebatch.ingest('traces', packet([root, first]));
   active = 3;
-  await rebatch.ingest('traces', packet([first, fresh]));
+  const enriched = (spans: unknown[]) => ({ resourceSpans: [{
+    resource: { attributes: otlpTextAttributes({ 'deployment.environment.name': 'test' }) }, scopeSpans: [{ spans }],
+  }] });
+  await rebatch.ingest('traces', enriched([first, fresh]));
   const versions = async () => (await rebatch.read())[0].detail.spans.filter(s => s.attributes['skill.name'])
     .sort((a, b) => a.spanId.localeCompare(b.spanId)).map(s => s.attributes['skill.version']);
   assert.deepEqual(await versions(), [2, 3]);
@@ -484,6 +490,31 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
   active = 4;
   await rebatch.ingest('traces', packet([tool('1', args, { 'gen_ai.tool.call.result': '{"success":false}' })]));
   assert.deepEqual(await versions(), [undefined, 3]);
+
+  const missing = tool('5', args, { 'gen_ai.tool.call.result': '{"success":true}' });
+  const unregistered = tool('6', args);
+  const unavailable = tool('7', args);
+  active = 0;
+  await rebatch.ingest('traces', packet([missing, unregistered]));
+  active = undefined;
+  await rebatch.ingest('traces', packet([unavailable]));
+  active = 5;
+  await rebatch.ingest('traces', packet([missing, unregistered, unavailable, tool('8', args)]));
+  assert.deepEqual(await versions(), [undefined, 3, undefined, undefined, undefined, 5]);
+  await rebatch.ingest('traces', packet([tool('5', args)]));
+  assert.deepEqual(await versions(), [undefined, 3, 5, undefined, undefined, 5]);
+  const byCallId = (id: string) => tool('9', { ...args, action: 'open' }, { 'gen_ai.tool.call.id': id });
+  await rebatch.ingest('traces', packet([byCallId('first')]));
+  active = 6;
+  await rebatch.ingest('traces', packet([tool('9', { action: 'open', ...args }, {
+    'gen_ai.tool.call.id': 'first',
+    'gen_ai.tool.call.result': ' ' + JSON.stringify({ data: { skill_content: content }, success: true }) + ' ',
+  })]));
+  assert.equal((await versions()).at(-1), 5);
+  const noResult = tool('a', args);
+  noResult.attributes = noResult.attributes.filter(field => field.key !== 'gen_ai.tool.call.result');
+  await rebatch.ingest('traces', packet([byCallId('next'), noResult]));
+  assert.deepEqual((await versions()).slice(-2), [6, 6]);
 
   const explicit = createCollectorReplay(undefined, async () => { throw new Error('Unexpected lookup'); });
   await explicit.ingest('traces', packet([root, tool('e', args, { 'skill.name': 'xlsx', 'skill.version': '3' })]));

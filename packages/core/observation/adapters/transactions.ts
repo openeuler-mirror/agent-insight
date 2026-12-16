@@ -8,7 +8,7 @@ import { defineStatement as statement } from '../../foundation/storage/runtime/s
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import type { OperationArgs, OperationResult, StorageOperation } from '../../foundation/storage/interfaces/operations';
 import type { ReadSession, TransactionHandlers, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { AcceptedBatch, BatchRow, SkillBinding, ObservationOperations as Catalog, ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
+import type { AcceptedBatch, BatchRow, SkillSnapshot, ObservationOperations as Catalog, ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
 import type { TraceEvidence } from '../interfaces/trace-service';
 import { lockTraceMutations, readTraceDeletions, receiptContainsDeleted } from './trace-deletion-records';
 import { readSummaryInputs } from './trace-summary-versions';
@@ -36,18 +36,21 @@ async function pinSkillCalls(session: ReadSession, context: WorkspaceContext, ba
   const traceIds = [...new Set(calls.map(call => call.traceId))];
   const history = await session.query(priorSkillReceipts, { projectId: context.projectId, principalId: context.principalId, traceIds });
   const active = new Map(batch.raw.skillBindings?.map(binding => [binding.name, binding]));
-  const pending = new Set(calls.map(call => call.spanKey));
-  const previous = new Map<string, SkillBinding>();
+  const legacy = new Map(calls.map(call => [call.spanKey, call.callKey]));
+  const pending = new Set(legacy.values());
+  const previous = new Map<string, SkillSnapshot>();
   for (const row of history) {
     const raw = JSON.parse(row.artifact_ref) as AcceptedBatch['raw'];
     for (const binding of raw.skillBindings ?? []) {
-      if (binding.spanKey && pending.delete(binding.spanKey)) previous.set(binding.spanKey, binding);
+      const key = binding.callKey ?? (binding.spanKey && legacy.get(binding.spanKey));
+      if (key && pending.delete(key)) previous.set(key, binding);
     }
     if (!pending.size) break;
   }
-  const skillBindings = calls.flatMap(({ spanKey, name }) => {
-    const binding = previous.get(spanKey) ?? active.get(name);
-    return binding ? [{ ...binding, spanKey }] : [];
+  const skillBindings = calls.map(({ spanKey, callKey, name }): SkillSnapshot => {
+    // A later registration cannot establish which version ran before the first receipt.
+    const binding = previous.get(callKey) ?? active.get(name);
+    return binding ? { ...binding, spanKey, callKey } : { name, spanKey, callKey, unbound: true };
   });
   return { ...batch.raw, skillBindings };
 }

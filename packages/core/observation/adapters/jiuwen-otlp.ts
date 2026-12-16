@@ -232,7 +232,7 @@ function objectFields(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
-function jiuwenSkillName(span: ObservationSpan) {
+function jiuwenSkillInput(span: ObservationSpan) {
   const fields = span.attributes;
   if (fields[toolName] !== 'skill_tool' || !isJiuwenSpan(span) ||
       (fields[recordKind] != null && fields[recordKind] !== 'tool') ||
@@ -244,7 +244,7 @@ function jiuwenSkillName(span: ObservationSpan) {
   const name = args === undefined && typeof raw === 'string'
     ? /^\s*(?:\[\s*\[\s*)?\{\s*["']skill_name["']\s*:\s*["']([^"']+)["']/.exec(raw)?.[1] : objectFields(input)?.skill_name;
   if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,127}$/u.test(name.trim())) return;
-  return name.trim();
+  return { name: name.trim(), input: args ?? raw };
 }
 
 export function jiuwenSkillForSnapshot(span: ObservationSpan) {
@@ -253,8 +253,10 @@ export function jiuwenSkillForSnapshot(span: ObservationSpan) {
       fields['skill.version'] != null || fields.skillVersion != null || fields['skill.digest'] != null ||
       fields['agent_insight.skill.digest'] != null || fields['agent_insight.skill.content_sha256'] != null) return;
   const name = text(fields, 'skill.name');
-  if (!name || jiuwenSkillName(span) !== name) return;
-  return jiuwenSkillResult(span, name);
+  const call = jiuwenSkillInput(span);
+  if (!name || call?.name !== name) return;
+  const result = jiuwenSkillResult(span, name);
+  return result && { ...call, ...result };
 }
 
 function jiuwenSkillResult(span: ObservationSpan, name: string) {
@@ -266,14 +268,14 @@ function jiuwenSkillResult(span: ObservationSpan, name: string) {
   if (isFailedJiuwenSkillLoad(span, result) || (data?.skill_name != null && data.skill_name !== name)) return;
   const content = data?.skill_content;
   if (typeof content === 'string' && content.trim() && !data?.truncated && !data?.skill_content_truncated && !result?.truncated) {
-    return { name, content };
+    return { content, output: result };
   }
-  return { name };
+  return { output: result ?? rawResult };
 }
 
 export function normalizeJiuwenSkillLoad(span: ObservationSpan): ObservationSpan | undefined {
   const fields = span.attributes;
-  const skill = jiuwenSkillName(span);
+  const skill = jiuwenSkillInput(span)?.name;
   if (!skill || (fields['skill.name'] ?? fields.skillName ?? fields.skill ?? skill) !== skill) return;
   // A detached version number is not evidence that this loader executed that catalog version.
   const version = fields['skill.version'] ?? fields.skillVersion;

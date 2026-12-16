@@ -42,8 +42,8 @@ function hash(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function skillSpanKey(span: ObservationSpan) {
-  return createHash('sha256').update(canonicalObservationJson(span)).digest('hex');
+function skillSnapshotKey(value: unknown) {
+  return createHash('sha256').update(canonicalObservationJson(value)).digest('hex');
 }
 
 function decode(raw: Uint8Array, format: BatchRow['source'],
@@ -175,7 +175,7 @@ export function createObservation(
     options?: OtlpIntakeMetadata & { key?: string; wire?: OtlpWireFormat; namespace?: string },
   ) {
     // Resolve against the submitting account once. Worker retries must not follow later catalog changes.
-    const skillCalls: { traceId: string; name: string; spanKey: string }[] = [];
+    const skillCalls: { traceId: string; name: string; spanKey: string; callKey: string }[] = [];
     let skillBindings: AcceptedBatch['raw']['skillBindings'];
     if (source === 'otlp' && readActiveSkillVersions) {
       const names = new Set<string>();
@@ -183,7 +183,10 @@ export function createObservation(
       for (const span of spans) {
         const request = jiuwenSkillForSnapshot(span);
         if (!request) continue;
-        skillCalls.push({ traceId: span.traceId, name: request.name, spanKey: skillSpanKey(span) });
+        // Resource enrichment can change the stored span without changing the call.
+        const callKey = skillSnapshotKey([span.traceId, span.spanId, span.attributes['gen_ai.tool.call.id'],
+          request.name, request.input, request.output]);
+        skillCalls.push({ traceId: span.traceId, name: request.name, spanKey: skillSnapshotKey(span), callKey });
         names.add(request.name);
         if (request.content) verify.add(request.name);
       }
@@ -408,7 +411,8 @@ export function createObservation(
       const bindings = new Map(skillBindings?.map(skill => [skill.spanKey ?? skill.name, skill]));
       const spans = captureUsername || bindings.size ? active.map(span => {
         const request = bindings.size ? jiuwenSkillForSnapshot(span) : undefined;
-        const skill = request && bindings.get(bySpan ? skillSpanKey(span) : request.name);
+        const snapshot = request && bindings.get(bySpan ? skillSnapshotKey(span) : request.name);
+        const skill = snapshot && 'version' in snapshot ? snapshot : undefined;
         if (!skill && !captureUsername) return span;
         // Calls with the same name in one receipt may have loaded different versions.
         const conflict = request?.content && createHash('sha256').update(request.content).digest('hex') !== skill?.contentSha256;
