@@ -26,7 +26,9 @@ This product serves solely as a workflow orchestration tool and does not embed a
 
 ## Overview
 
-**Agent Insight** is an open-source reliability platform for production agents. It brings observability, evaluation, diagnosis, and optimization into one workflow. Developers can spot issues in execution traces, use diagnostic evidence to identify the cause, and rerun the same test cases to verify that a Skill change works.
+As agents are deployed at scale, their reliability directly affects business continuity and user experience. When execution is hard to trace and teams lack quantitative reliability metrics and continuous monitoring, declines in quality can go unnoticed. When failures occur, developers need to identify the cause, fix the defect, and run regression tests to verify the fix.
+
+**Agent Insight** is an open-source agent reliability platform that brings observation → evaluation → diagnosis → optimization into a continuous workflow. It helps teams observe, measure, and govern agent behavior in production. Teams can see how agents execute tasks, evaluate quality across multiple dimensions, diagnose failures accurately, and keep services running reliably. Ongoing validation helps teams verify and build on each improvement.
 
 <p align="center"><img src="docs/images/reliability-loop.en.png" alt="Reliability Loop" /></p>
 
