@@ -121,6 +121,46 @@ test('v1 abort notification precedes idle, only the matching idle permits steeri
 
 import { createRecovery } from '../../../../apps/client/src/capabilities/ras/terminal-thinking';
 
+test('a newer OpenCode call revokes pending steering even after the interruption event', async () => {
+  for (const native of [true, false]) {
+    for (const order of ['before', 'after', 'during-refresh', 'other-session', 'no-restart']) {
+      const phases: string[] = [];
+      const prompts: string[] = [];
+      let finish!: () => void;
+      const interrupt = () => new Promise(resolve => {
+        finish = () => resolve(native ? { interrupted: true } : { data: true });
+      });
+      const adapter = openCodeTerminal(native ? { location: {}, session: {
+        interrupt, prompt: async ({ sessionID }: any) => { prompts.push(sessionID); return { id: 'sent' }; },
+      } } : { client: { session: {
+        abort: interrupt, promptAsync: async ({ path }: any) => { prompts.push(path.id); return { response: { ok: true } }; },
+      } } }, native, { reset() {}, push() {} });
+      const start = (sessionID: string, message: string) => native
+        ? { type: 'session.step.started', data: { sessionID, assistantMessageID: message } }
+        : { type: 'message.part.updated', properties: { part: { sessionID, messageID: message, type: 'step-start' } } };
+      adapter.event(start('s', 'm1'));
+      const done = createRecovery(adapter)({ session: 's', message: 'm1', part: 'p', channel: 'llm_output',
+        start: 0, end: 120, level: 'L1', fault: 'text_repetition' }, () => true, (_, phase) => phases.push(phase), false);
+      if (order === 'before') adapter.event(start('s', 'm2'));
+      adapter.event(native ? { type: 'session.execution.interrupted', data: { sessionID: 's' } }
+        : { type: 'session.idle', properties: { sessionID: 's' } });
+      if (order === 'after') adapter.event(start('s', 'm2'));
+      if (order === 'other-session') adapter.event(start('other', 'm2'));
+      let resume!: () => void;
+      const refreshing = order === 'during-refresh'
+        ? adapter.event(start('s', 'm2'), () => new Promise<void>(resolve => { resume = resolve; })) : undefined;
+      finish();
+      await done;
+      resume?.();
+      await refreshing;
+      const allowed = order === 'other-session' || order === 'no-restart';
+      assert.deepEqual(prompts, allowed ? ['s'] : [], String(native) + '/' + order);
+      assert.equal(phases.includes('recovery_sent'), allowed);
+      if (allowed) assert.deepEqual(phases, ['interrupted', 'recovery_sent']);
+    }
+  }
+});
+
 test('recovery only sends one follow-up after confirmed interruption', async () => {
   const phases: string[] = [];
   const recovery = createRecovery({ notify: async () => true, stop: async id => id === 's', steer: async () => true });

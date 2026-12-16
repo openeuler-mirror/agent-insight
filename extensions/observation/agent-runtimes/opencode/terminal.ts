@@ -46,13 +46,24 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
   const active = new Map<string, { message: string; parts: Map<string, Channel> }>();
   const models = new Map<string, { providerID: string; id: string }>();
   const waiting = new Map<string, (ok: boolean) => void>();
+  // An interruption event may settle the waiter before the RPC returns. Keep the
+  // one-shot permission to steer separately so the next call can still revoke it.
+  const pendingSteers = new Set<string>();
   const seen = new Set<string>();
   const directory = native ? context.location.directory : context.directory;
   function boundary(id: string) {
     active.delete(id);
     sink.reset(id);
   }
-  function event(input: any) {
+  /** Install the model after refresh, which can invalidate the previous policy and clear cached models. */
+  function rememberModel(id: string, providerID?: string, modelID?: string) {
+    models.delete(id);
+    if (!providerID || !modelID) return;
+    models.set(id, { providerID, id: modelID });
+    if (models.size > 64) models.delete(models.keys().next().value!);
+  }
+  /** Retire the previous call before awaiting a policy refresh for the next one. */
+  function event(input: any, refresh?: () => Promise<void>) {
     const { type } = input;
     const d = native ? input.data : input.properties;
     const p = d?.part;
@@ -64,15 +75,24 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
       seen.add(input.id);
       if (seen.size > 4096) seen.delete(seen.values().next().value!);
     }
-    const model = native && type === 'session.step.started' ? d.model :
-      !native && type === 'message.updated' && d.info?.role === 'assistant' ? d.info : undefined;
-    const modelId = native ? model?.id : model?.modelID;
-    if ((native && type === 'session.step.started') || model) models.delete(id);
-    if (model?.providerID && modelId) {
-      models.set(id, { providerID: model.providerID, id: modelId });
-      if (models.size > 64) models.delete(models.keys().next().value!);
+    if (!native && type === 'message.updated' && d.info?.role === 'assistant') {
+      rememberModel(id, d.info.providerID, d.info.modelID);
     }
-    if (type === 'session.idle' || type === 'session.error' || type === 'session.deleted' ||
+    if (type === 'session.execution.started' || type === 'session.step.started' || p?.type === 'step-start' ||
+        type === 'session.deleted') {
+      pendingSteers.delete(id);
+      waiting.get(id)?.(false);
+      boundary(id);
+      if (type === 'session.execution.started') return;
+      if (type === 'session.deleted') { models.delete(id); return; }
+      const message = native ? d.assistantMessageID : p.messageID;
+      const begin = () => {
+        if (native) rememberModel(id, d.model?.providerID, d.model?.id);
+        if (message && active.size < 64 && d.agent !== 'ras-judge') active.set(id, { message, parts: new Map() });
+      };
+      return refresh ? refresh().then(begin) : begin();
+    }
+    if (type === 'session.idle' || type === 'session.error' ||
         /^session\.execution\.(interrupted|succeeded|failed)$/.test(type)) {
       models.delete(id);
       // V1 emits MessageAbortedError before idle. Only idle confirms readiness to accept steering.
@@ -80,13 +100,6 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
         waiting.get(id)?.(native ? type === 'session.execution.interrupted' : type === 'session.idle');
       }
       boundary(id);
-      return;
-    }
-    if (type === 'session.step.started' || p?.type === 'step-start') {
-      waiting.get(id)?.(false);
-      boundary(id);
-      const message = native ? d.assistantMessageID : p.messageID;
-      if (message && active.size < 64 && d.agent !== 'ras-judge') active.set(id, { message, parts: new Map() });
       return;
     }
     if (/^session\.(step\.(ended|failed)|tool\.(input.started|called))$/.test(type) ||
@@ -164,13 +177,23 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
       waiting.set(id, resolve);
       timer = setTimeout(() => resolve(false), 6000);
     });
-    try { return await interrupt(id) && await done; }
-    finally { clearTimeout(timer!); waiting.delete(id); }
+    pendingSteers.add(id);
+    let confirmed = false;
+    try {
+      confirmed = await interrupt(id) && await done;
+      return confirmed;
+    } finally {
+      clearTimeout(timer!);
+      waiting.delete(id);
+      if (!confirmed) pendingSteers.delete(id);
+    }
   }
+  /** Consume permission synchronously with dispatch, even if the newer step has already ended. */
   async function steer(id: string, text: string) {
+    if (!pendingSteers.delete(id)) return false;
     if (native) return !!(await api.prompt({ sessionID: id, text, resume: true }))?.id;
     const result = await api.promptAsync({ path: { id }, body: { parts: [{ type: 'text', text }] } });
     return !result.error && result.response?.ok === true;
   }
-  return { event, judge, notify, stop, steer, invalidate() { active.clear(); models.clear(); } };
+  return { event, judge, notify, stop, steer, invalidate() { active.clear(); models.clear(); pendingSteers.clear(); } };
 }

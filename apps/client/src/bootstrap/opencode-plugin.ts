@@ -135,10 +135,7 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
   watchDeviceFiles(join(path, 'ras-config'), name => name.startsWith('opencode.'), check, abort.signal);
   function consume(event: any) {
     if (judges.excludes(event)) return Promise.resolve();
-    pending = pending.then(async () => {
-      if (event.type === 'session.step.started' || event.properties?.part?.type === 'step-start') await refresh();
-      adapter.event(event);
-    }).catch(warn);
+    pending = pending.then(() => adapter.event(event, refresh)).catch(warn);
     return pending;
   }
   if (!native) return { ...hooks, async event(input: any) {
