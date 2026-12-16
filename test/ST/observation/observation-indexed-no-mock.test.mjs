@@ -68,6 +68,56 @@ async function start(t, env) {
   throw new Error('The platform did not become healthy\n' + output);
 }
 
+test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeout: 60_000 }, async () => {
+  const { executionFactsSql } = loadTs('../../../packages/core/observation/adapters/clickhouse-browser-facts.ts', import.meta.url);
+  const { createCollectorReplay } = loadTs('../../support/observation-collector.ts', import.meta.url);
+  const traceId = 'a'.repeat(32);
+  const span = (id, parent, name, fields) => ({
+    traceId, spanId: id.repeat(16), parentSpanId: parent?.repeat(16), name,
+    startTimeUnixNano: '179444160000000000' + id, endTimeUnixNano: '1794441600150000000',
+    attributes: Object.entries({ 'service.name': 'jiuwenswarm-agent', ...fields }).map(([key, stringValue]) => ({ key, value: { stringValue } })),
+  });
+  const loader = (id, parent, skill) => span(id, parent, 'execute_tool skill_tool', {
+    'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'skill_tool',
+    'gen_ai.tool.call.arguments': JSON.stringify({ skill_name: skill }), 'gen_ai.tool.call.result': '{"success":true}',
+  });
+  const replay = createCollectorReplay();
+  await replay.ingest('traces', { resourceSpans: [{ scopeSpans: [{ spans: [
+    span('1', undefined, 'main', { 'gen_ai.operation.name': 'invoke_agent' }), loader('2', '1', 'xlsx'),
+    span('3', '1', 'member', { 'gen_ai.operation.name': 'invoke_agent' }), span('4', '3', 'step', { kind: 'chain' }),
+    loader('5', '4', 'annual report'), loader('6', '4', 'annual report'),
+    span('7', '4', 'download', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'download' }),
+  ] }] }] });
+  const [{ detail, executions }] = await replay.read();
+  const rows = detail.spans.map(item => `('${item.spanId}',base64Decode('${Buffer.from(JSON.stringify(item)).toString('base64')}'))`);
+  const sql = `
+    CREATE TABLE observation_spans (project_id String DEFAULT 'fixture', trace_id String DEFAULT '${traceId}',
+      receipt_id String DEFAULT 'batch', sequence_id UInt64 DEFAULT 1, span_id String, span_json String) ENGINE=Memory;
+    CREATE TABLE published (trace_id String, receipt_id String) ENGINE=Memory;
+    CREATE TABLE deletions (trace_id String, span_id String) ENGINE=Memory;
+    CREATE TABLE overlays (execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String),
+      state Nullable(String), score Nullable(Float64)) ENGINE=Memory;
+    CREATE TABLE ras_faults (task_id String) ENGINE=Memory;
+    INSERT INTO published VALUES ('${traceId}', 'batch');
+    INSERT INTO observation_spans (span_id, span_json) VALUES ${rows.join(',')};
+    ${executionFactsSql(true)}
+    SELECT execution_key, skills, has(skills,'xlsx') AS workbook, has(skills,'annual report') AS annual,
+      toUInt32(tool_count) AS tools_count FROM facts ORDER BY execution_key FORMAT JSONEachRow;`;
+  const output = execFileSync('docker', ['run', '--rm', '--network', 'none', '-i', '--entrypoint', 'clickhouse',
+    process.env.TEST_CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.8', 'local', '--max_threads=1', '--param_project=fixture',
+    '--multiquery'], { input: sql, encoding: 'utf8', timeout: 55_000 });
+  const facts = output.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(facts, [
+    { execution_key: traceId, skills: ['xlsx'], workbook: 1, annual: 0, tools_count: 1 },
+    { execution_key: traceId + ':' + '3'.repeat(16), skills: ['annual report'], workbook: 0, annual: 1, tools_count: 1 },
+  ]);
+  for (const fact of facts) {
+    const execution = executions.find(row => row.executionId === fact.execution_key);
+    assert.deepEqual(fact.skills, execution.skills);
+    assert.equal(fact.tools_count, execution.toolCallCount);
+  }
+});
+
 test('real observation search, shared tags and measured fleet data work on PostgreSQL and ClickHouse', { timeout: 160_000 }, async t => {
   const project = 'default';
   const stack = 'observation-indexed-' + randomUUID().slice(0, 12);

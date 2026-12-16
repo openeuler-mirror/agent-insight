@@ -8,9 +8,10 @@ export interface SkillBinding {
   readonly name: string;
   readonly version: number;
   readonly digest: string;
+  readonly contentSha256?: string;
 }
 
-export type ReadActiveSkillVersions = (context: WorkspaceContext, names: readonly string[]) =>
+export type ReadActiveSkillVersions = (context: WorkspaceContext, names: readonly string[], verify: readonly string[]) =>
   Promise<readonly SkillBinding[]>;
 
 export interface AcceptedBatch {

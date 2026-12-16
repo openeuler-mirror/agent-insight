@@ -1,5 +1,5 @@
 import { logTimingPolicies, logTraceSource } from '../application/log-trace-timing';
-import { jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql } from './jiuwen-otlp';
+import { jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql } from './jiuwen-otlp';
 
 const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
 const attributePresent = (key: string, span = 'attributes') =>
@@ -15,7 +15,8 @@ const number = (...keys: string[]) => `coalesce(${keys.map(key => numeric(key)).
 const model = ['gen_ai.response.model', 'gen_ai.request.model', 'model'];
 const isModel = (span: string) => `(${attribute('kind', span)} = 'llm' OR ${attribute('gen_ai.operation.name', span)}
   IN ('chat','generate_content','text_completion','embeddings'))`;
-const isTool = (span: string) => `(${attribute('kind', span)} = 'tool' OR ${attribute('gen_ai.operation.name', span)} = 'execute_tool')`;
+const isTool = (span: string) => `(${attribute('kind', span)} = 'tool' OR
+  (${attribute('gen_ai.operation.name', span)} = 'execute_tool' AND NOT ${jiuwenSkillLoaderSql(span)}))`;
 const names = ['subagentName', 'agentName', 'agent.name', 'gen_ai.agent.name', 'service.name'];
 const children = 'measured_spans';
 const modelSpans = 'language_spans';
@@ -168,9 +169,9 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
           range(if(empty(team_candidates),toUInt64(0),toUInt64(ceil(log2(length(trace_spans)))))),team_parents) AS team_roots,
         arraySort(s -> s.4,arrayFilter(s -> JSONExtractBool(s.6,'openjiuwen.trace.root') OR (empty(root_span.2)
           AND team_roots[${lookup}(span_keys,s.2)] = ${lookup}(span_keys,root_key)),team_candidates)) AS completed_teams,
-        ${includeSubagents ? `${parentIndices('if(s.7 OR s.1=root_key,s.1,s.2)')} AS parent_indices,
+        ${parentIndices('if(s.7 OR s.1=root_key,s.1,s.2)')} AS parent_indices,
         arrayFold((indices, step) -> ${jump},
-          range(toUInt64(ceil(log2(length(trace_spans))))), parent_indices) AS owners,` : ''}
+          range(toUInt64(ceil(log2(length(trace_spans))))), parent_indices) AS owners,
         if(JSONExtractBool(root_span.6,'agent_insight.framework.intake'),
           arrayFilter(s -> s.2 = root_key AND JSONExtractBool(s.6,'agent_insight.framework.completed'), trace_spans), []) AS completions,
         arrayFilter(s -> JSONType(s.6,'agent_insight.framework.output') = 'String', trace_spans) AS reported_outputs
@@ -186,6 +187,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         if(empty(direct_model_calls), model_candidates, direct_model_calls) AS language_spans,
         arrayFilter(s -> ${isModel('s.6')} OR ${attribute('role','s.6')} IN ('user','assistant'), measured_spans) AS agent_messages,
         arrayFilter(s -> ${isTool('s.6')}, measured_spans) AS tool_spans,
+        arrayFilter((s, owner) -> (owner = ${lookup}(span_keys,current_span.1) OR (owner = 0 AND NOT is_subagent))
+          AND ${jiuwenSkillLoaderSql('s.6')}, trace_spans, owners) AS skill_loads,
         intDiv(if(is_subagent,current_span.3,trace_start),1000000) AS timestamp_ms,
         current_span.6 AS attributes,
         root_span.6 AS root_attributes,
@@ -273,7 +276,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
           OR ${attribute('status','s.6')}='error', ${toolSpans})) AS tool_error_count,
         coalesce(${numeric('llmCallCount')},toFloat64(length(${modelSpans}))) AS llm_count,
         arrayDistinct(arrayFilter(s -> NOT empty(trimBoth(s)),
-          arrayConcat(JSONExtract(attributes,'skills','Array(String)'),[${attribute('skill.name')}])) ) AS skills,
+          arrayConcat(JSONExtract(attributes,'skills','Array(String)'),[${attribute('skill.name')}],
+            arrayMap(s -> ${attribute('skill.name','s.6')},skill_loads)))) AS skills,
         arrayDistinct(arrayFilter(s -> NOT empty(s),
           if(is_subagent, [ifNull(${text(...names)},'')],arrayMap(s -> ifNull(${selectString(...names)},''),execution_spans)))) AS agents,
         arrayMap(s -> tuple(assumeNotNull(${selectString(...model)}),${spanDuration('s')},

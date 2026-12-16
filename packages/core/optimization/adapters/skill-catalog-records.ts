@@ -96,12 +96,14 @@ const readVersions = sql<'read', { ids: readonly string[] }, VersionRow>(
   ' FROM optimization_skill_versions WHERE skill_id=ANY($1::varchar[]) ORDER BY version DESC',
   input => [input.ids],
 );
-const readActiveSkills = sql<'read', Scope & { names: readonly string[] }, { name: string; version: number; digest: string }>(
+type ActiveSkillLookup = { names: readonly string[]; verify: readonly string[] };
+const readActiveSkills = sql<'read', Scope & ActiveSkillLookup, { name: string; version: number; digest: string; files_json: string | null }>(
   'read', 'optimization.read-active-skills',
-  'SELECT s.name, v.version, v.content_digest AS digest FROM optimization_skills s ' +
+  'SELECT s.name, v.version, v.content_digest AS digest, ' +
+  'CASE WHEN s.name=ANY($5::varchar[]) THEN v.files_json END AS files_json FROM optimization_skills s ' +
   'JOIN optimization_skill_versions v ON v.skill_id=s.skill_id AND v.version=s.active_version ' +
   'WHERE s.project_id=$1 AND s.workspace_id=$2 AND s.owner_id=$3 AND s.name=ANY($4::varchar[])',
-  input => [...scopeValues(input), input.names],
+  input => [...scopeValues(input), input.names, input.verify],
 );
 const readVersion = sql<'read', VersionKey, FullVersionRow>(
   'read', 'optimization.read-skill-version',
@@ -252,8 +254,12 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
     const { version } = await appendVersion(db, head, files, false, 'not_required', input.changeLog);
     return { name: head.name, version, isUploaded: head.enabled };
   });
-  const runActiveSkills = operations.snapshot('read-active-skills', async (db, context, names: readonly string[]) =>
-    names.length ? db.query(readActiveSkills, { ...scope(context), names }) : []);
+  const runActiveSkills = operations.snapshot('read-active-skills', async (db, context, lookup: ActiveSkillLookup) => {
+    if (!lookup.names.length) return [];
+    const rows = await db.query(readActiveSkills, { ...scope(context), ...lookup });
+    return rows.map(row => ({ name: row.name, version: row.version, digest: row.digest,
+      ...(row.files_json && { contentSha256: createHash('sha256').update(JSON.parse(row.files_json)['SKILL.md']).digest('hex') }) }));
+  });
   const runResolveVersion = operations.snapshot('resolve-version', async (db, context, reference: SkillReference, version: number) => {
     const [head] = await db.query(byReference, { ...scope(context), id: reference.id });
     if (!head) throw missing();
@@ -477,7 +483,7 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
         source: query.source === 'all' ? undefined : query.source };
       return runListSkills(context, selector, offset, query, pageSize);
     },
-    activeSkillVersions: (input, names) => runActiveSkills(contextOf(input), names),
+    activeSkillVersions: (input, names, verify = names) => runActiveSkills(contextOf(input), { names, verify }),
     getSkill: (input, name, previewVersion) => runGetSkill(contextOf(input), name, previewVersion),
     async versionStatistics(input, name) {
       const context = contextOf(input);

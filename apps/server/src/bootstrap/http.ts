@@ -352,7 +352,7 @@ const traceSummaries = createTraceSummaryProjection(runner, projector);
 const traceVisibility = createTraceVisibilityProjection(runner, projector);
 const service = createObservation(createObservationTransactions(runner, projectId, traceReadPrincipal), createObservationProjection(projector, projectId),
   artifacts, reporter, logger, instanceId, leaseMs, traceSummaries.prepare,
-  (context, names) => skillRecords.activeSkillVersions(context, names));
+  (context, names, verify) => skillRecords.activeSkillVersions(context, names, verify));
 const membership = localAccount?.membership ?? (process.env.PLATFORM_PROJECT_MEMBERS_MOCK === '1'
   ? createProjectMembershipMock(principal => projectAdmin(principal) ? 'admin' : 'member')
   : undefined);

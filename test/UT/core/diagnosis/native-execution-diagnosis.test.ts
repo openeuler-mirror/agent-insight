@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { findDebugEvidence, makeTraceDiagnosisReport, parseModelFindings, parseSkillReview } from '../../../../packages/core/diagnosis/application/trace-diagnosis-evidence';
 import { createNativeTraceDiagnosis } from '../../../../packages/core/diagnosis/application/native-execution-diagnosis';
+import { diagnosisRunCapabilities } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
+import type { DiagnosisRun } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import type { TraceDiagnosisRecords, StoredNativeDebugJob } from '../../../../packages/core/diagnosis/interfaces/internal/trace-diagnosis-records';
 import type { ObservationSpan, ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
@@ -63,6 +65,55 @@ test('Skills review accepts a Jiuwen version snapshot only for the execution tha
   assert.deepEqual(findDebugEvidence(deep, traceId + ':' + nested.spanId, [], executionProjection).skill, expected);
   const second = span('a5'.repeat(8), 'skill_tool', '40', root, { ...fields, 'skill.version': 3 });
   assert.equal(findDebugEvidence({ ...trace, spans: [agent, load, second] }, traceId, [], executionProjection).skill, undefined);
+  const failed = span('a6'.repeat(8), 'skill_tool', '21', child, { kind: 'skill', 'gen_ai.tool.name': 'skill_tool',
+    'skill.name': 'xlsx', 'otel.status_code': 'ERROR', 'gen_ai.tool.call.result': '{"success":false}' });
+  const retry = { ...team, spans: [...team.spans, failed] };
+  const retried = findDebugEvidence(retry, traceId + ':' + child, [], executionProjection);
+  assert.equal(retried.steps[1].errorType, 'TOOL_EXECUTION_ERROR');
+  assert.deepEqual(retried.skill, expected);
+  const conflict = { ...retry, spans: [...retry.spans, { ...second, parentSpanId: child }] };
+  assert.equal(findDebugEvidence(conflict, traceId + ':' + child, [], executionProjection).skill, undefined);
+  const failedOnly = { ...trace, spans: [agent, subagent, { ...failed, attributes: { ...fields, 'gen_ai.tool.call.result': '{"success":false}' } }] };
+  assert.equal(findDebugEvidence(failedOnly, traceId + ':' + child, [], executionProjection).skill, undefined);
+});
+
+test('import keeps child errors on the timeline but links only the owning Agent’s Skill', async () => {
+  const digest = 'sha256:' + 'c'.repeat(64);
+  const loader = (id: string, parent: string, name: string) => span(id.repeat(8), 'skill_tool', '30', parent, {
+    kind: 'skill', 'gen_ai.tool.name': 'skill_tool', 'skill.name': name, 'skill.version': 2, 'skill.digest': digest,
+  });
+  const team = { ...trace, spans: [
+    span(root, 'main', '10', undefined, { kind: 'agent' }), loader('b1', root, 'xlsx'),
+    span(child, 'member', '20', root, { kind: 'agent' }), loader('b2', child, 'pptx'),
+    span(tool, 'download', '40', child, { kind: 'tool', 'otel.status_code': 'ERROR', output: 'timeout' }),
+  ] };
+  const context = { projectId: 'p', workspaceId: 'w', principalId: 'owner', requestId: 'r' };
+  const artifact = { projectId: 'p', id: 'archive', revision: '1', digest, sizeBytes: 1 };
+  async function imported(id: string) {
+    const evidence = findDebugEvidence(team, id, [], executionProjection);
+    const report = makeTraceDiagnosisReport(evidence, new Date(0).toISOString(), 17);
+    assert.equal(report.issues[0].spanId, tool);
+    let run: DiagnosisRun | undefined;
+    const methods: Pick<TraceDiagnosisRecords, 'latest' | 'save'> = {
+      async latest() {
+        return { id: 'debug', status: 'done', input: { evidence, snapshot: { artifact } }, result: { report, artifact } } as StoredNativeDebugJob;
+      },
+      async save(_context, _kind, _id, _subject, body) { run = body as DiagnosisRun; return body; },
+    };
+    const service = createNativeTraceDiagnosis({
+      records: methods as TraceDiagnosisRecords, executionProjection,
+    } as Parameters<typeof createNativeTraceDiagnosis>[0]);
+    await service.importReport(context, id, report.generatedAt);
+    assert.ok(run);
+    return run;
+  }
+  const main = await imported(traceId);
+  assert.equal(main.skills?.[0].name, 'xlsx');
+  assert.equal(main.findings?.[0].skill, undefined);
+  assert.equal(diagnosisRunCapabilities(main).skillOptimization.available, false);
+  const member = await imported(traceId + ':' + child);
+  assert.equal(member.findings?.[0].skill?.name, 'pptx');
+  assert.equal(diagnosisRunCapabilities(member).skillOptimization.available, true);
 });
 
 test('an ambiguous native subagent cannot derive a formal Skill from one tool span', () => {

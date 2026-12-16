@@ -397,11 +397,12 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
   assert.deepEqual(collectDiagnosisSkills(raw), []);
 
   let lookups = 0;
-  const replay = createCollectorReplay(undefined, async (context, requests) => {
+  const replay = createCollectorReplay(undefined, async (context, requests, verify) => {
     assert.equal(context.principalId, 'collector-fixture');
     assert.deepEqual(requests, ['xlsx']);
+    assert.deepEqual(verify, ['xlsx']);
     lookups++;
-    return [{ name: 'xlsx', version: 7, digest }];
+    return [{ name: 'xlsx', version: 7, digest, contentSha256: createHash('sha256').update(content).digest('hex') }];
   });
   await replay.ingest('traces', input);
   assert.equal(lookups, 1);
@@ -424,6 +425,27 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
   assert.equal(collectDiagnosisSkills((await explicit.read())[0].detail.spans)[0]?.version, 3);
   const page = await replay.readSpanPage(span.traceId, 20);
   assert.equal(page.spans.find(item => item.spanId === calls[0].spanId)?.attributes['skill.version'], 7);
+
+  const activeContent = content.replace('read a workbook', 'write a workbook');
+  const changed = createCollectorReplay(undefined, async (_, names) => names.map(name => ({
+    name, version: 2, digest, contentSha256: createHash('sha256').update(activeContent).digest('hex'),
+  })));
+  await changed.ingest('traces', packet([root, tool('1', args), tool('2', args, {
+    'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_content: activeContent } }),
+  }), tool('4', { skill_name: 'annual report' }, { 'gen_ai.tool.call.result': '{"success":true}' }),
+  tool('5', { skill_name: '../bad' })]));
+  const [indexed] = await changed.read();
+  const attrs = (id: string) => indexed.detail.spans.find(item => item.spanId === id.repeat(16))!.attributes;
+  assert.equal(attrs('1')['skill.name'], 'xlsx');
+  assert.equal(attrs('1')['skill.version'], undefined);
+  assert.equal(attrs('1')['skill.digest'], undefined);
+  assert.equal(attrs('1')['agent_insight.skill.binding_unverified'], true);
+  assert.equal(attrs('2')['skill.version'], 2);
+  assert.equal(attrs('4')['skill.name'], 'annual report');
+  assert.equal(attrs('4')['skill.version'], 2);
+  assert.equal(attrs('5')['skill.name'], undefined);
+  assert.deepEqual(indexed.executions[0].skills, ['xlsx', 'annual report']);
+  assert.equal(indexed.executions[0].toolCallCount, 1);
 });
 
 test('JiuwenSwarm personal and enterprise trajectory wrappers do not count as Agents or model calls', async () => {

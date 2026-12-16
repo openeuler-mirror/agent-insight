@@ -47,6 +47,20 @@ function isSkillLoader(span: ObservationSpan) {
   return span.attributes.kind === 'skill' && span.attributes['gen_ai.tool.name'] === 'skill_tool';
 }
 
+function failedStep(span: ObservationSpan) {
+  const a = span.attributes;
+  const status = a['otel.status_code'] ?? a.status ?? a.executionStatus ?? a.execution_status;
+  if (status === 2 || (typeof status === 'string' &&
+    ['error', 'failed', 'timeout', 'timed_out', 'interrupted', 'status_code_error'].includes(status.toLowerCase()))) return true;
+  if (!isSkillLoader(span)) return false;
+  if (a['error.type']) return true;
+  let result: unknown = a['gen_ai.tool.call.result'] ?? a['gen_ai.tool.output'] ?? a.output;
+  if (typeof result === 'string') {
+    try { result = JSON.parse(result); } catch { return false; }
+  }
+  return isObject(result) && (result.success === false || !!result.error);
+}
+
 function identifySkill(spans: readonly ObservationSpan[]) {
   const skills = collectDiagnosisSkills(spans);
   const [first] = skills;
@@ -67,6 +81,11 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   }
   if (trace.indexing) throw diagnosisError('TRACE_DIAGNOSIS_TRACE_INDEXING', 'conflict', 'Wait for Trace indexing before running Diagnosis.');
   const spans = orderedSpans(trace, selector.spanId);
+  const root = spans.find(span => span.spanId === (selector.spanId ?? trace.rootSpanId));
+  const subagents = new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : []));
+  // Keep the whole timeline, but restrict version selection and finding anchors to this execution.
+  const owned = root && subagents.size ? orderedSpans(trace, root.spanId, subagents) : spans;
+  const ownedIds = new Set(owned.map(span => span.spanId));
   const available = spans.slice(0, maxSteps);
   const steps = available.map((span, index): EvidenceStep => {
     const attributes = span.attributes;
@@ -74,15 +93,14 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
     const loader = isSkillLoader(span);
     const module = kind === 'tool' || kind === 'execute_tool' || loader ? 'action' : kind === 'llm' || kind === 'chat' ? 'reflection' : 'system';
     const rawStatus = attributes['otel.status_code'] ?? attributes.status ?? attributes.executionStatus ?? attributes.execution_status;
-    const status = typeof rawStatus === 'string' ? rawStatus.toLowerCase() : '';
-    const failed = ['error', 'failed', 'timeout', 'timed_out', 'interrupted', 'status_code_error'].includes(status)
-      || attributes['otel.status_code'] === 2;
+    const failed = failedStep(span);
     const output = brief(attributes.output ?? attributes['output.value'] ?? attributes.content ??
       (includeWorkflow || loader ? attributes['gen_ai.tool.call.result'] : undefined) ??
       (loader ? attributes['gen_ai.tool.output'] : undefined));
     const error = brief(attributes['exception.message'] ?? attributes.errorMessage ?? attributes.error ?? attributes['otel.status_message']);
     return {
       step: index + 1, spanId: span.spanId, title: span.name.slice(0, 240), module,
+      ...(!ownedIds.has(span.spanId) && { outsideExecution: true }),
       inputContext: brief(attributes.query ?? attributes.input ?? attributes['input.value'] ?? attributes.arguments ??
         (includeWorkflow || loader ? attributes['gen_ai.tool.call.arguments'] : undefined) ??
         (loader ? attributes['gen_ai.tool.input'] : undefined)),
@@ -92,20 +110,16 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
         errorEvidence: error || output || 'Recorded status: ' + String(rawStatus ?? 2) }),
     };
   });
-  const root = selector.spanId ? spans.find(span => span.spanId === selector.spanId) : spans.find(span => span.spanId === trace.rootSpanId);
   let skill: RecordedDiagnosisSkill | undefined;
   if (root?.attributes['agent_insight.skill.binding_unverified'] !== true) {
-    // Keep descendants on the timeline, but never inherit their loader as this execution’s Skill.
-    const owned = root && spans.some(isSkillLoader)
-      ? orderedSpans(trace, root.spanId, new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : [])))
-      : spans;
     const loads = owned.filter(isSkillLoader);
     if (loads.length && root) {
-      if (loads.every(span => {
+      const loaded = loads.filter(span => !failedStep(span));
+      if (loaded.length && loaded.every(span => {
         const [record] = collectDiagnosisSkills([span]);
         return record && span.attributes['agent_insight.skill.binding_unverified'] !== true;
       })) {
-        skill = identifySkill([root, ...loads]);
+        skill = identifySkill([root, ...loaded]);
       }
     } else {
       skill = includeWorkflow && selector.spanId && root
@@ -114,8 +128,7 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
     }
   }
   const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;
-  const delegations = includeWorkflow && rootSpanId ? recordedWorkflowDelegations(available,
-    new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : [])), rootSpanId) : undefined;
+  const delegations = includeWorkflow && rootSpanId ? recordedWorkflowDelegations(available, subagents, rootSpanId) : undefined;
   return { executionId, traceId: trace.traceId, revision: trace.revision, totalSteps: spans.length, steps, skill,
     ...(delegations && { delegations }),
     faults: faults.slice(0, 20).map(fault => ({ ...fault, summary: fault.summary?.slice(0, 1000) ?? null, timeline: fault.timeline.slice(0, 5) })) };

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -42,12 +43,16 @@ test('snapshots the reporting owner’s active Skill version without scanning hi
   assert.deepEqual(await snapshot(), []);
   await catalog.storeSkill(context, 'fixture', { 'SKILL.md': markdown, [scriptPath]: 'v1' }, true);
   const first = await catalog.getVersion(context, 'fixture', 1, false);
-  await catalog.storeSkill(context, 'fixture', { 'SKILL.md': markdown, [scriptPath]: 'v2' }, false);
-  assert.deepEqual(await snapshot(), [{ name: 'fixture', version: 1, digest: first.skill.digest }]);
+  const updated = markdown + 'Changed instructions.';
+  await catalog.storeSkill(context, 'fixture', { 'SKILL.md': updated, [scriptPath]: 'v2' }, false);
+  assert.deepEqual(await snapshot(), [{ name: 'fixture', version: 1, digest: first.skill.digest,
+    contentSha256: createHash('sha256').update(markdown).digest('hex') }]);
   assert.deepEqual(await catalog.activeSkillVersions({ ...context, principalId: 'other' }, ['fixture']), []);
   await catalog.activateVersion(context, 'fixture', 2);
   const second = await catalog.getVersion(context, 'fixture', 2, false);
-  assert.deepEqual(await snapshot(), [{ name: 'fixture', version: 2, digest: second.skill.digest }]);
+  assert.deepEqual(await catalog.activeSkillVersions(context, ['fixture'], []), [{ name: 'fixture', version: 2, digest: second.skill.digest }]);
+  assert.deepEqual(await snapshot(), [{ name: 'fixture', version: 2, digest: second.skill.digest,
+    contentSha256: createHash('sha256').update(updated).digest('hex') }]);
 });
 
 test('generates an editable multi-file draft from a model response and copies the complete uploaded script', async t => {

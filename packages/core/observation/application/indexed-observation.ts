@@ -1,4 +1,4 @@
-import { isJiuwenInternalAgentSpan, isJiuwenSpan } from '../adapters/jiuwen-otlp';
+import { isJiuwenInternalAgentSpan, isJiuwenSkillLoader } from '../adapters/jiuwen-otlp';
 import type { ObservedExecution, ObservationExecutionProjection } from '../interfaces/observation-browser-service';
 import type { ObservationSpan, ObservationTraceDetail, ObservationValue, TraceStatus } from '../interfaces/trace-service';
 import { benchmarkModelPrompt } from '../adapters/harbor-benchmark-otlp';
@@ -54,7 +54,7 @@ function isModel(span: ObservationSpan) {
     operation(span) === 'text_completion' || operation(span) === 'embeddings';
 }
 function isTool(span: ObservationSpan) {
-  return span.attributes.kind === 'tool' || operation(span) === 'execute_tool';
+  return span.attributes.kind === 'tool' || (operation(span) === 'execute_tool' && !isJiuwenSkillLoader(span));
 }
 function isAgent(span: ObservationSpan) {
   if (isJiuwenInternalAgentSpan(span)) return false;
@@ -180,8 +180,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       toolCallErrorCount: measure(a.toolCallErrorCount) ?? tools.filter(item => item.failed).length,
       llmCalls: measure(a.llmCallCount) ?? modelSpans.length,
       skills: [...new Set([...strings(a.skills), ...[a['skill.name']].flatMap(item => text(item) ?? []),
-        ...(groups.get(span.spanId) ?? []).flatMap(item => item.attributes.kind === 'skill' &&
-          item.attributes['gen_ai.tool.name'] === 'skill_tool' && isJiuwenSpan(item) ? text(item.attributes['skill.name']) ?? [] : [])])],
+        ...(groups.get(span.spanId) ?? []).flatMap(item => isJiuwenSkillLoader(item) ? text(item.attributes['skill.name']) ?? [] : [])])],
       agents: relatedAgents,
       subagentName: text(a.subagentName), subagentType: text(a.subagentType),
       modelCalls: models, toolCalls: tools,

@@ -174,13 +174,15 @@ export function createObservation(
     let skillBindings: AcceptedBatch['raw']['skillBindings'];
     if (source === 'otlp' && readActiveSkillVersions) {
       const names = new Set<string>();
+      const verify = new Set<string>();
       for (const span of spans) {
-        const name = jiuwenSkillForSnapshot(span);
-        if (name) names.add(name);
+        const request = jiuwenSkillForSnapshot(span);
+        if (request) names.add(request.name);
+        if (request?.content) verify.add(request.name);
       }
       if (names.size) {
         try {
-          skillBindings = await readActiveSkillVersions(context, [...names]);
+          skillBindings = await readActiveSkillVersions(context, [...names], [...verify]);
         } catch (error) {
           context.signal?.throwIfAborted();
           errors.capture(error, { requestId: context.requestId, instanceId, module: 'observation' });
@@ -395,11 +397,14 @@ export function createObservation(
       const { captureUsername, skillBindings } = artifact;
       const bindings = new Map(skillBindings?.map(skill => [skill.name, skill]));
       const spans = captureUsername || bindings.size ? active.map(span => {
-        const name = bindings.size ? jiuwenSkillForSnapshot(span) : undefined;
-        const skill = name && bindings.get(name);
+        const request = bindings.size ? jiuwenSkillForSnapshot(span) : undefined;
+        const skill = request && bindings.get(request.name);
         if (!skill && !captureUsername) return span;
+        // Calls with the same name in one receipt may have loaded different versions.
+        const conflict = request?.content && createHash('sha256').update(request.content).digest('hex') !== skill?.contentSha256;
         return { ...span, attributes: { ...span.attributes, ...(captureUsername && { traceUser: captureUsername }),
-          ...(skill && { 'skill.version': skill.version, 'skill.digest': skill.digest }) } };
+          ...(skill && (conflict ? { 'agent_insight.skill.binding_unverified': true }
+            : { 'skill.version': skill.version, 'skill.digest': skill.digest })) } };
       }) : active;
       await untilStored(() => analytical.append('observation.project-spans', context, {
         spans, receiptId: batch.receipt_id, sequenceId: batch.sequence_id, contentDigest: 'sha256:' + batch.content_digest,

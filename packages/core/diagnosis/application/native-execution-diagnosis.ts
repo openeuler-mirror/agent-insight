@@ -275,7 +275,8 @@ export function createNativeTraceDiagnosis(options: NativeTraceDiagnosisOptions)
       const input = row.input as DebugInput;
       const evidence = input.snapshot ? [{ artifact: input.snapshot.artifact, traceId: input.evidence.traceId }] : [];
       const skill = input.evidence.skill;
-      const eligibleSteps = new Set(input.evidence.steps.filter(step => step.module === 'action' || step.module === 'reflection').map(step => step.spanId));
+      const eligibleSteps = new Set(input.evidence.steps.filter(step => !step.outsideExecution &&
+        (step.module === 'action' || step.module === 'reflection')).map(step => step.spanId));
       const body: StoredImportedDiagnosis = {
         id: runId, state: 'completed', analyzer: { key: 'indexed-trace-diagnosis', version: '1' },
         report: saved.artifact, evidence, debugProgress: taskState(row).progress ?? undefined,

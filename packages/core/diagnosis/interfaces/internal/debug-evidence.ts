@@ -8,6 +8,7 @@ export type WorkflowDelegation = { anchorSpanId: string; spanIds: string[]; agen
 export interface EvidenceStep {
   step: number;
   spanId: string;
+  outsideExecution?: true;
   title: string;
   module: string;
   inputContext: string;
