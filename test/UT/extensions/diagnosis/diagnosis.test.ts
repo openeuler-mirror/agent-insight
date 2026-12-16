@@ -167,7 +167,7 @@ const load = (id: string, parentSpanId: string, name: string, success: boolean, 
     'gen_ai.tool.call.result': JSON.stringify(success ? { success } : { success, error: 'not found' }),
     'skill.name': name, ...(pinned && { 'skill.version': baseline.version, 'skill.digest': baseline.digest }) },
 });
-async function diagnose(source: ObservationSpan[], quote = 'Use only the first page.', spanId?: string) {
+async function diagnose(source: ObservationSpan[], quote = 'Use only the first page.', spanId?: string, verifyBody = false) {
   const model = protocolModel('finding');
   const runtime = createToolAgentRuntime({ logger, instanceId: 'unit', async complete(ctx, prompt) {
     const response = await model.complete(ctx, prompt);
@@ -175,7 +175,9 @@ async function diagnose(source: ObservationSpan[], quote = 'Use only the first p
   } });
   const plugin = adaptTraceDiagnosisAnalyzer(createTraceDiagnosisAnalyzer({ logger, instanceId: 'unit', runtime }),
     () => ({ traceId, spanId }), async (ctx, selected) => (await Promise.all(collectDiagnosisSkills(selected)
-      .map(skill => resolveDiagnosisSkill(ctx, skill)))).filter(skill => skill !== undefined));
+      .map(skill => resolveDiagnosisSkill(ctx, skill, verifyBody
+        ? async (_ctx, _name, _version, hash) => hash === undefined || hash === 'c'.repeat(64) ? baseline.digest : undefined
+        : undefined)))).filter(skill => skill !== undefined));
   const result = await plugin.analyze(context, { protocolVersion: 1, executionId: spanId ? traceId + ':' + spanId : traceId, options: {},
     evidence: [{ traceId, artifact: { id: 'trace', revision: '1', digest: baseline.digest } }] }, {
     async readEvidence() { return { format: 'agent-insight.trace-bundle', version: 2, traceId, spans: source }; },
@@ -241,6 +243,15 @@ test('default diagnosis allows a matching retry but rejects another Skill or an 
   assert.deepEqual(await replay(same, 'xlsx'), baseline);
   assert.equal(await replay({ ...same, attributes: { ...same.attributes,
     'agent_insight.skill.content_sha256': 'b'.repeat(64) } }, 'xlsx'), undefined);
+  const explicit = (call: ObservationSpan, hash?: string) => {
+    const { 'skill.digest': _digest, ...attributes } = call.attributes;
+    return { ...call, attributes: { ...attributes, ...(hash && { 'agent_insight.skill.content_sha256': hash }) } };
+  };
+  for (const valid of [true, false]) {
+    const first = explicit(same, (valid ? 'c' : 'd').repeat(64));
+    const finding = await diagnose([root, first, ...spans.slice(2), explicit(loaded)], 'xlsx', undefined, true);
+    assert.deepEqual(finding, valid ? baseline : undefined);
+  }
   const retry = load('2', root.spanId, 'xlsx', false, false);
   assert.deepEqual(await replay(retry), baseline);
   assert.equal(await replay({ ...retry, attributes: { ...retry.attributes, 'skill.version': 1 } }), undefined);

@@ -39,8 +39,15 @@ function jiuwenSkillScope(source: ReturnType<typeof spanBundle>, spans: Observat
   }
   const loads = spans.filter(span => ids.has(span.spanId) && isJiuwenSkillLoader(span));
   const loaded = loads.filter(span => !isFailedJiuwenSkillLoad(span));
+  // For identical retries, verify the full body. A truncated retry must never bypass a failed verification.
+  const hasBody = (span: ObservationSpan) => span.attributes['agent_insight.skill.content_sha256'] !== undefined;
+  const key = ({ attributes: a }: ObservationSpan) => JSON.stringify([
+    a['skill.name'] ?? a.skillName ?? a.skill, a['skill.version'] ?? a.skillVersion, a['skill.digest'] ?? a['agent_insight.skill.digest'],
+  ]);
+  const withBody = new Set(loaded.filter(hasBody).map(key));
+  const baselines = withBody.size ? loaded.filter(span => hasBody(span) || !withBody.has(key(span))) : loaded;
   const candidates = !agent || !ids.size || agent.attributes['agent_insight.skill.binding_unverified'] === true ||
-    (loads.length && !loaded.length) ? [] : [agent, ...loaded];
+    (loads.length && !loaded.length) ? [] : [agent, ...baselines];
   // An unresolved skill_tool remains visible as a tool but cannot support a Skill recommendation.
   const byId = new Map(calls.map(span => [span.spanId, span]));
   const versioned = (span: ObservationSpan) => (span.attributes['skill.version'] ?? span.attributes.skillVersion) != null;
