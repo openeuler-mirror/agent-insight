@@ -80,7 +80,7 @@ node --import tsx --test test/UT/apps/client/opencode-thinking-loop.test.ts test
 
 安装器在 OpenCode 配置目录的 `agents/ras-judge.md` 创建隐藏裁判，限制为两步并禁用所有工具。已有裁判配置会保留。安装器不会指定供应商、写入模型密钥或创建服务账号。
 
-新装的裁判默认复用本次业务调用的模型和认证。无法取得模型标识时由 OpenCode 选择默认模型。自定义裁判由 OpenCode 读取原配置。需要独立选择裁判时，在启动 OpenCode 的进程环境设置 `AGENT_INSIGHT_RAS_JUDGE_MODEL=provider/model`，替换为本机已有模型的完整标识。该选项优先于裁判配置，取消后重启即可恢复。L3 会向所选模型提交待判定的片段并产生额外模型调用。
+L3 调用时检查 OpenCode 已加载的 `ras-judge`。已有裁判指定了模型时沿用原配置，否则使用当前业务会话的模型。无法取得会话模型标识时，由 OpenCode 选择默认模型。L3 会向所选模型提交待判定的片段并产生额外模型调用。
 
 `loaded` 表示检测配置已加载。开启语义检测后，检查满足起检长度的请求是否产生 `judge_started`，随后出现 `judge_normal` 或 L3 异常。若出现 `judge_failed` 或 `judge_timeout`，检查裁判定义、模型访问权限与连接。裁判调用失败时仍可使用 L1、L2 和 Trace 采集。故障试验仅使用试验固定快照，终端插件只采集 Trace。
 

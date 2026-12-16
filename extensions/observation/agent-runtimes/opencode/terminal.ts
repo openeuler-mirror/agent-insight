@@ -39,7 +39,7 @@ export function internalJudges() {
 }
 
 /** Accept only assistant parts anchored to the current step. Unknown deltas, tool arguments and judge sessions never enter detection. */
-export function openCodeTerminal(context: any, native: boolean, sink: Sink, judges = internalJudges(), inheritModel = false) {
+export function openCodeTerminal(context: any, native: boolean, sink: Sink, judges = internalJudges()) {
   const api = native ? context.session : context.client.session;
   type Channel = 'llm_reasoning' | 'llm_output';
   const active = new Map<string, { message: string; parts: Map<string, Channel> }>();
@@ -66,6 +66,7 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
     const model = native && type === 'session.step.started' ? d.model :
       !native && type === 'message.updated' && d.info?.role === 'assistant' ? d.info : undefined;
     const modelId = native ? model?.id : model?.modelID;
+    if ((native && type === 'session.step.started') || model) models.delete(id);
     if (model?.providerID && modelId) {
       models.set(id, { providerID: model.providerID, id: modelId });
       if (models.size > 64) models.delete(models.keys().next().value!);
@@ -113,14 +114,15 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
     }
   }
 
-  /** Prefer an explicit override. Only our unmodified judge inherits the active session model.
-   * Omitting model lets OpenCode resolve the user's agent settings and default provider.
+  /** Resolve the live agent after OpenCode finishes loading plugins and user definitions.
+   * Omit the model when the judge has its own selection or the session model is unknown.
    */
   async function judge(text: string, signal: AbortSignal, session: string) {
-    const override = process.env.AGENT_INSIGHT_RAS_JUDGE_MODEL?.trim();
-    const selected = override && /^([^/\s]+)\/(\S+)$/.exec(override);
-    if (override && !selected) throw Error('INVALID_RAS_JUDGE_MODEL');
-    const model = selected ? { providerID: selected[1], id: selected[2] } : inheritModel ? models.get(session) : undefined;
+    const catalog = native ? await context.agent.list({}, { signal }) : await context.client.app.agents({ signal });
+    const definition = catalog.data?.find((agent: any) => (native ? agent.id : agent.name) === 'ras-judge');
+    if (!definition) throw Error('RAS_JUDGE_UNAVAILABLE');
+    signal.throwIfAborted();
+    const model = definition.model ? undefined : models.get(session);
     const id = await judges.create(async title => native ? api.create({ agent: 'ras-judge', title, ...(model && { model }) }, { signal })
       : (await api.create({ body: { title }, signal })).data);
     const stop = () => { void interrupt(id).catch(() => {}); };

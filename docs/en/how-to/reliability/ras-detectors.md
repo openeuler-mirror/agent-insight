@@ -80,7 +80,7 @@ Sync OpenCode settings for the device before opening the terminal. A pending fir
 
 The installer creates a hidden judge in `agents/ras-judge.md` under the OpenCode configuration directory. It limits the judge to two steps and denies all tools. Existing judge definitions are preserved. The installer does not select a provider, write model credentials or provision a service account.
 
-A newly installed judge uses the active request's model and credentials. OpenCode chooses the default model if the request does not expose a model ID. OpenCode resolves custom judges from their existing configuration. To override either selection, set `AGENT_INSIGHT_RAS_JUDGE_MODEL=provider/model` in the environment of the OpenCode process using an available model ID. Unset the variable and restart to restore the previous behavior. L3 sends the sample to the selected model and incurs additional model calls.
+L3 checks the active OpenCode `ras-judge` definition. It respects an existing model selection and otherwise follows the current session model. OpenCode chooses the default when no session model ID is available. L3 sends the sample to the selected model and incurs additional model calls.
 
 `loaded` confirms that the detector initialized. Enable semantic detection and look for `judge_started` followed by `judge_normal` or an L3 anomaly after a request reaches the detection threshold. For `judge_failed` or `judge_timeout`, check the judge definition, model access and connectivity. L1, L2 and Trace collection continue if judging fails. During fault trials the plugin only collects traces. The trial runner applies its fixed snapshot.
 
