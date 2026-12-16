@@ -9,6 +9,7 @@ export interface EvidenceStep {
   step: number;
   spanId: string;
   outsideExecution?: true;
+  outsideSkill?: true;
   title: string;
   module: string;
   inputContext: string;

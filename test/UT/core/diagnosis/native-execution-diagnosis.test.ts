@@ -77,7 +77,7 @@ test('Skills review accepts a Jiuwen version snapshot only for the execution tha
   assert.equal(findDebugEvidence(failedOnly, traceId + ':' + child, [], executionProjection).skill, undefined);
 });
 
-test('import keeps child errors on the timeline but links only the owning Agentâ€™s Skill', async () => {
+test('import keeps errors on the timeline but links only the matching Skill of the owning Agent', async () => {
   const digest = 'sha256:' + 'c'.repeat(64);
   const loader = (id: string, parent: string, name: string) => span(id.repeat(8), 'skill_tool', '30', parent, {
     kind: 'skill', 'gen_ai.tool.name': 'skill_tool', 'skill.name': name, 'skill.version': 2, 'skill.digest': digest,
@@ -89,8 +89,8 @@ test('import keeps child errors on the timeline but links only the owning Agentâ
   ] };
   const context = { projectId: 'p', workspaceId: 'w', principalId: 'owner', requestId: 'r' };
   const artifact = { projectId: 'p', id: 'archive', revision: '1', digest, sizeBytes: 1 };
-  async function imported(id: string) {
-    const evidence = findDebugEvidence(team, id, [], executionProjection);
+  async function imported(id: string, source: ObservationTraceDetail = team) {
+    const evidence = findDebugEvidence(source, id, [], executionProjection);
     const report = makeTraceDiagnosisReport(evidence, new Date(0).toISOString(), 17);
     assert.equal(report.issues[0].spanId, tool);
     let run: DiagnosisRun | undefined;
@@ -114,6 +114,24 @@ test('import keeps child errors on the timeline but links only the owning Agentâ
   const member = await imported(traceId + ':' + child);
   assert.equal(member.findings?.[0].skill?.name, 'pptx');
   assert.equal(diagnosisRunCapabilities(member).skillOptimization.available, true);
+
+  for (const [fields, linked] of [
+    [{ 'skill.name': 'pptx' }, false],
+    [{ 'skill.name': 'xlsx' }, true],
+    [{ 'skill.name': 'xlsx', 'skill.version': 1 }, false],
+    [{ 'skill.name': 'xlsx', 'skill.digest': 'sha256:' + 'd'.repeat(64) }, false],
+    [{}, false],
+  ] as const) {
+    const failed = span(tool, 'skill_tool', '20', root, {
+      kind: 'skill', 'gen_ai.tool.name': 'skill_tool', ...fields,
+      'gen_ai.tool.call.result': '{"success":false,"error":"not found"}',
+    });
+    const run = await imported(traceId, { ...trace, spans: [team.spans[0], failed, loader('b1', root, 'xlsx')] });
+    assert.deepEqual(run.skills, [{ name: 'xlsx', version: 2, digest }]);
+    assert.equal(run.findings?.length, 1);
+    assert.deepEqual(run.findings[0].skill, linked ? run.skills[0] : undefined, JSON.stringify(fields));
+    assert.equal(diagnosisRunCapabilities(run).skillOptimization.available, linked);
+  }
 });
 
 test('an ambiguous native subagent cannot derive a formal Skill from one tool span', () => {

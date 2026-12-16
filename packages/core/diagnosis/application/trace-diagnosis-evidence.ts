@@ -47,6 +47,16 @@ function isSkillLoader(span: ObservationSpan) {
   return span.attributes.kind === 'skill' && span.attributes['gen_ai.tool.name'] === 'skill_tool';
 }
 
+function matchesSkillLoad(span: ObservationSpan, skill: RecordedDiagnosisSkill) {
+  const a = span.attributes;
+  if (a['agent_insight.skill.binding_unverified'] === true || (a['skill.name'] ?? a.skillName ?? a.skill) !== skill.name) return false;
+  const version = a['skill.version'] ?? a.skillVersion;
+  if (version != null && collectDiagnosisSkills([span])[0]?.version !== skill.version) return false;
+  const digest = a['skill.digest'] ?? a['agent_insight.skill.digest'];
+  const content = a['agent_insight.skill.content_sha256'];
+  return (digest == null || digest === skill.digest) && (content == null || content === skill.contentSha256);
+}
+
 function failedStep(span: ObservationSpan) {
   const a = span.attributes;
   const status = a['otel.status_code'] ?? a.status ?? a.executionStatus ?? a.execution_status;
@@ -125,6 +135,12 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
       skill = includeWorkflow && selector.spanId && root
         ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
         : identifySkill(selector.spanId ? owned : spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId));
+    }
+  }
+  // Failed attempts stay visible, but only a matching retry can support this Skill's findings.
+  if (skill) {
+    for (const [index, span] of available.entries()) {
+      if (isSkillLoader(span) && !matchesSkillLoad(span, skill)) steps[index].outsideSkill = true;
     }
   }
   const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;
