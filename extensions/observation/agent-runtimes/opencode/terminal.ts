@@ -1,3 +1,4 @@
+import { requestToast } from './toast';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 
@@ -147,7 +148,8 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
     return native ? (await api.interrupt({ sessionID: id, resume: false })).interrupted === true :
       (await api.abort({ path: { id } })).data === true;
   }
-  async function notify(message: string) {
+  async function notify(message: string, session: string) {
+    if (native && !context.tui?.showToast) return requestToast(session, message);
     const tui = native ? context.tui : context.client.tui;
     if (!tui?.showToast) return false;
     const body = { title: 'Agent Insight RAS', message, variant: 'warning', duration: 10000 };

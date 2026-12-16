@@ -1,3 +1,4 @@
+import { watchToasts } from '../../../../extensions/observation/agent-runtimes/opencode/toast';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -148,4 +149,4 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
   })().finally(() => { abort.abort(); suspend(); }).catch(() => { if (!abort.signal.aborted) warn(); });
   return async () => { abort.abort(); observer?.close(); await hooks?.(); };
 }
-export default Object.assign(__NATIVE_V2__ ? { id: 'agent-insight.trace', setup: start } : start, { insightCheck });
+export default Object.assign(__NATIVE_V2__ ? { id: 'agent-insight.trace', setup: start, tui: { id: 'agent-insight.ras-toast', setup: watchToasts } } : start, { insightCheck });

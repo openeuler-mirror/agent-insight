@@ -38,11 +38,49 @@ function save(file, data) {
   } finally { fs.rmSync(temp, { force: true }); }
 }
 
+// OpenCode v2 discovers a TUI entry only for a directory with a server entry.
+// Keep the executable code in the verified collector. These shims never start a second collector.
+const toastDir = path.join(plugins, 'agent-insight-ras-toast');
+const entries = {
+  'server.js': "export default { id: 'agent-insight.ras-toast', setup() {} };\n",
+  'tui.js': "import collector from '../opencode-collector.js'; export default collector.tui;\n",
+};
+
+/** Refuse to replace or remove a user-modified directory. */
+function hasToast() {
+  let stat;
+  try { stat = fs.lstatSync(toastDir); }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  if (!stat.isDirectory() || fs.readdirSync(toastDir).length !== Object.keys(entries).length ||
+      Object.entries(entries).some(([name, data]) => read(path.join(toastDir, name))?.toString() !== data)) {
+    throw Error('Modified OpenCode toast plugin');
+  }
+  return true;
+}
+
+/** Publish or retire the paired entry points together, outside the discovery path while staging. */
+function setToast(enabled) {
+  if (enabled === hasToast()) return;
+  const stage = fs.mkdtempSync(path.join(config, '.insight-toast-'));
+  try {
+    if (enabled) {
+      for (const [name, data] of Object.entries(entries)) save(path.join(stage, name), data);
+      fs.renameSync(stage, toastDir);
+    } else {
+      fs.renameSync(toastDir, path.join(stage, 'retired'));
+      for (const name of Object.keys(entries)) fs.unlinkSync(path.join(stage, 'retired', name));
+      fs.rmdirSync(path.join(stage, 'retired'));
+    }
+  } finally {
+    if (fs.existsSync(stage)) fs.rmdirSync(stage);
+  }
+}
+
 /** Never use paths from the journal as write destinations. */
 function recover() {
   const raw = read(journal);
   if (!raw) return;
-  const { target, before, after } = JSON.parse(raw);
+  const { target, before, after, toast } = JSON.parse(raw);
   if (target !== files[0] || ![4, files.length].includes(before.length) || after.length !== before.length) throw Error('Installation scope mismatch');
   for (const [i, file] of files.slice(0, before.length).entries()) {
     const current = read(file);
@@ -51,6 +89,7 @@ function recover() {
     if (before[i] === null) fs.unlinkSync(file);
     else save(file, Buffer.from(before[i], 'base64'));
   }
+  if (typeof toast === 'boolean') setToast(toast);
   fs.unlinkSync(journal);
 }
 
@@ -135,12 +174,15 @@ function upgrade(release) {
   const data = [collector, uploader, Buffer.from(settings.join('\n').trimStart() + '\n'), Buffer.from(JSON.stringify(manifest)), judge];
   probe(collector, major, scope, false);
   const changed = data.map((bytes, i) => bytes !== undefined && !previous[i]?.equals(bytes));
+  const toast = hasToast();
+  const enableToast = major === '2';
+  const installing = changed.some(Boolean) || toast !== enableToast;
   const archives = [];
   try {
-    if (changed.some(Boolean)) {
+    if (installing) {
       // Never copy a user-owned agent into the rollback journal.
       const size = changed[4] ? 5 : 4;
-      save(journal, JSON.stringify({ target: files[0],
+      save(journal, JSON.stringify({ target: files[0], toast,
         before: previous.slice(0, size).map(b => b?.toString('base64') ?? null),
         after: data.slice(0, size).map(hash) }));
       if (changed[4]) {
@@ -150,6 +192,7 @@ function upgrade(release) {
         else throw Error('OpenCode judge changed during installation');
       }
       for (const i of [1, 2, 3, 0]) if (changed[i]) save(files[i], data[i]);
+      setToast(enableToast);
     }
     const installed = read(files[0]);
     if (hash(installed) !== manifest.digest || hash(read(files[1])) !== manifest.uploader) throw Error('Installed artifact mismatch');
@@ -163,7 +206,7 @@ function upgrade(release) {
       fs.renameSync(legacy, archived);
       archives.push([legacy, archived]);
     }
-    if (changed.some(Boolean)) fs.unlinkSync(journal);
+    if (installing) fs.unlinkSync(journal);
   } catch (error) {
     for (const [legacy, archived] of archives) fs.renameSync(archived, legacy);
     recover();

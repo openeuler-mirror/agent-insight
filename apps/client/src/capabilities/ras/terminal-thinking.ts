@@ -121,7 +121,7 @@ export function createTerminalThinking(config: any, actions: TerminalActions) {
 
 /** Bound automatic intervention to one per session, including the recovery prompt. */
 export function createRecovery(adapter: {
-  notify(message: string): Promise<boolean>;
+  notify(message: string, session: string): Promise<boolean>;
   stop(session: string): Promise<boolean>;
   steer(session: string, text: string): Promise<boolean>;
 }) {
@@ -133,7 +133,7 @@ export function createRecovery(adapter: {
     if (alerted.size > 256) alerted.delete(alerted.values().next().value!);
     if (notify) {
       const label = finding.channel === 'llm_output' ? '回答生成异常' : '思考循环';
-      const ok = await adapter.notify(finding.level + ' 检测到' + label + '，正在中断当前调用。').catch(() => false);
+      const ok = await adapter.notify(finding.level + ' 检测到' + label + '，正在中断当前调用。', id).catch(() => false);
       record(finding, ok ? 'notified' : 'notify_failed');
     }
     if (!authorized() || !current() || !await adapter.stop(id)) { record(finding, 'action_failed'); return; }

@@ -84,7 +84,7 @@ L3 调用时检查 OpenCode 已加载的 `ras-judge`。已有裁判指定了模�
 
 `loaded` 表示检测配置已加载。开启语义检测后，检查满足起检长度的请求是否产生 `judge_started`，随后出现 `judge_normal` 或 L3 异常。若出现 `judge_failed` 或 `judge_timeout`，检查裁判定义、模型访问权限与连接。裁判调用失败时仍可使用 L1、L2 和 Trace 采集。故障试验仅使用试验固定快照，终端插件只采集 Trace。
 
-终端的 L3 从 detection_start_chars 开始，每新增 semantic_eval_chars 个字符才可再次判定，取同一通道内同一片段最近 16384 个字符。每个插件实例同时最多一次判定，超时 30 秒，工具边界使旧判定失效。终端只上传消息、推理段、字符范围及判定和动作结果。每个会话最多自动干预一次。v1 原生弹窗和 v2 会话内恢复提示需分别验收。judge_started、anomaly、notified、interrupted、recovery_sent 分别代表开始判定、命中、通知请求成功、中断确认、恢复请求送达。确认任务恢复还要检查后续消息。
+终端的 L3 从 detection_start_chars 开始，每新增 semantic_eval_chars 个字符才可再次判定，取同一通道内同一片段最近 16384 个字符。每个插件实例同时最多一次判定，超时 30 秒，工具边界使旧判定失效。终端只上传消息、推理段、字符范围及判定和动作结果。每个会话最多自动干预一次。v1 直接请求原生弹窗。v2 安装器还会写入 `plugins/agent-insight-ras-toast/`，由当前会话的交互终端显示原生弹窗。服务与终端需共享本机状态目录（`XDG_STATE_HOME`，默认 `~/.local/state`）。无交互终端、切换到其他会话或未及时收到弹窗回执时会记录 `notify_failed`，仍会尝试中断与恢复。judge_started、anomaly、notified、interrupted、recovery_sent 分别代表开始判定、命中、通知请求成功、中断确认、恢复请求送达。确认任务恢复还要检查后续消息。
 
 用原命令升级。安装时校验摘要及入口，校验失败则恢复原插件、上报程序、环境设置和版本清单。进程意外退出后重新执行命令以恢复未完成的事务。切换成功后自动清理旧 RAS 快照。保留用户插件和历史轨迹。升级期间不要手动改写安装文件。
 

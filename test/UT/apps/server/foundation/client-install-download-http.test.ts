@@ -280,7 +280,9 @@ test('the published installer switches between single-export OpenCode v1 and v2 
   ] as const) {
     const result = install(version);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(readdirSync(plugins), ['opencode-collector.js']);
+    assert.deepEqual(readdirSync(plugins).sort(), expected === 1 ? ['opencode-collector.js'] :
+      ['agent-insight-ras-toast', 'opencode-collector.js']);
+    if (expected === 2) assert.deepEqual(readdirSync(join(plugins, 'agent-insight-ras-toast')).sort(), ['server.js', 'tui.js']);
     const judge = readFileSync(join(config, 'agents', 'ras-judge.md'), 'utf8');
     assert.match(judge, /mode: subagent\nhidden: true\nsteps: 2/);
     assert.doesNotMatch(judge, /model:|apiKey/);
@@ -302,6 +304,10 @@ test('the published installer switches between single-export OpenCode v1 and v2 
   assert.equal(install('1.18.14', oldRelease).status, 1);
   assert.deepEqual(readFileSync(plugin), previous);
   assert.equal(install('2.0.32', oldRelease).status, 0);
+  const tui = join(plugins, 'agent-insight-ras-toast', 'tui.js');
+  writeFileSync(tui, '// local edit');
+  assert.notEqual(install('1.19.6').status, 0);
+  assert.equal(readFileSync(tui, 'utf8'), '// local edit');
 });
 
 test('migrated installer client downloads harmless Bash and PowerShell artifacts for allowed variants', async t => {
