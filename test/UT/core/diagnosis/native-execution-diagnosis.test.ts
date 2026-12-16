@@ -41,7 +41,7 @@ test('produces findings and timeline anchors from actual indexed execution evide
 
 test('Skills review accepts a Jiuwen version snapshot only for the execution that owns it', () => {
   const digest = 'sha256:' + 'c'.repeat(64);
-  const fields = { kind: 'skill', 'gen_ai.tool.name': 'skill_tool', 'skill.name': 'xlsx', 'skill.version': 2,
+  const fields = { kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool', 'skill.name': 'xlsx', 'skill.version': 2,
     'skill.digest': digest };
   const expected = { name: 'xlsx', version: 2, digest };
   const agent = span(root, 'main', '10', undefined, { kind: 'agent' });
@@ -65,7 +65,11 @@ test('Skills review accepts a Jiuwen version snapshot only for the execution tha
   assert.deepEqual(findDebugEvidence(deep, traceId + ':' + nested.spanId, [], executionProjection).skill, expected);
   const second = span('a5'.repeat(8), 'skill_tool', '40', root, { ...fields, 'skill.version': 3 });
   assert.equal(findDebugEvidence({ ...trace, spans: [agent, load, second] }, traceId, [], executionProjection).skill, undefined);
-  const failed = span('a6'.repeat(8), 'skill_tool', '21', child, { kind: 'skill', 'gen_ai.tool.name': 'skill_tool',
+  const other = { ...load, attributes: { ...load.attributes, 'service.name': 'other', 'gen_ai.operation.name': 'execute_skill', executionId: 'independent' } };
+  assert.equal(findDebugEvidence({ ...trace, spans: [agent, other] }, traceId, [], executionProjection).skill, undefined);
+  const changedDigest = { ...second, attributes: { ...fields, 'skill.digest': 'sha256:' + 'd'.repeat(64) } };
+  assert.equal(findDebugEvidence({ ...trace, spans: [agent, load, changedDigest] }, traceId, [], executionProjection).skill, undefined);
+  const failed = span('a6'.repeat(8), 'skill_tool', '21', child, { kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool',
     'skill.name': 'xlsx', 'otel.status_code': 'ERROR', 'gen_ai.tool.call.result': '{"success":false}' });
   const retry = { ...team, spans: [...team.spans, failed] };
   const retried = findDebugEvidence(retry, traceId + ':' + child, [], executionProjection);
@@ -80,7 +84,7 @@ test('Skills review accepts a Jiuwen version snapshot only for the execution tha
 test('import keeps errors on the timeline but links only the matching Skill of the owning Agent', async () => {
   const digest = 'sha256:' + 'c'.repeat(64);
   const loader = (id: string, parent: string, name: string) => span(id.repeat(8), 'skill_tool', '30', parent, {
-    kind: 'skill', 'gen_ai.tool.name': 'skill_tool', 'skill.name': name, 'skill.version': 2, 'skill.digest': digest,
+    kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool', 'skill.name': name, 'skill.version': 2, 'skill.digest': digest,
   });
   const team = { ...trace, spans: [
     span(root, 'main', '10', undefined, { kind: 'agent' }), loader('b1', root, 'xlsx'),
@@ -123,7 +127,7 @@ test('import keeps errors on the timeline but links only the matching Skill of t
     [{}, false],
   ] as const) {
     const failed = span(tool, 'skill_tool', '20', root, {
-      kind: 'skill', 'gen_ai.tool.name': 'skill_tool', ...fields,
+      kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool', ...fields,
       'gen_ai.tool.call.result': '{"success":false,"error":"not found"}',
     });
     const run = await imported(traceId, { ...trace, spans: [team.spans[0], failed, loader('b1', root, 'xlsx')] });

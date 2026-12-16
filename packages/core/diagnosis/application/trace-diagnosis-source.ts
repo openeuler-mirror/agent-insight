@@ -1,4 +1,4 @@
-import type { ObservationSpan } from '../../observation/interfaces/trace-service';
+import { isFailedJiuwenSkillLoad, isJiuwenSkillLoader, type ObservationSpan } from '../../observation/interfaces/trace-service';
 
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string => value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
@@ -10,16 +10,15 @@ const isUser = (a: ObservationSpan['attributes']) => a.role === 'user' || a.role
   a.kind === 'user' || a.trace_kind === 'user' || a['openjiuwen.trajectory.record.kind'] === 'turn';
 
 // A Jiuwen Skill load is a call by the current agent, not an independent execution.
-const isSkillLoader = (a: ObservationSpan['attributes']) => a.kind === 'skill' && a['gen_ai.tool.name'] === 'skill_tool';
-const interactionKind = (a: ObservationSpan['attributes']) =>
-  isSkillLoader(a) ? 'tool' : String(a.kind ?? a['gen_ai.operation.name'] ?? '');
+const interactionKind = (span: ObservationSpan) =>
+  isJiuwenSkillLoader(span) ? 'tool' : String(span.attributes.kind ?? span.attributes['gen_ai.operation.name'] ?? '');
 
 export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
   const ordered = [...spans].sort((a, b) => a.startTimeUnixNano.length - b.startTimeUnixNano.length ||
     a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) || a.spanId.localeCompare(b.spanId));
   const byId = new Map(ordered.map(s => [s.spanId, s]));
   const agents = new Map(ordered.filter(s => ['agent', 'execute_agent', 'invoke_agent', 'skill', 'execute_skill'].includes(
-    interactionKind(s.attributes)) || typeof s.attributes.executionId === 'string' && !s.attributes.role && !isSkillLoader(s.attributes)).map(s => [s.spanId, s]));
+    interactionKind(s)) || typeof s.attributes.executionId === 'string' && !s.attributes.role && !isJiuwenSkillLoader(s)).map(s => [s.spanId, s]));
   const fallback = ordered.find(s => !s.parentSpanId) ?? ordered[0];
   if (fallback) agents.set(fallback.spanId, fallback);
   const owner = (span: ObservationSpan): ObservationSpan => {
@@ -51,17 +50,17 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
       reasoning.set(parentSpanId, chunks);
     }
     const hasUserEvents = group.some(span => isUser(span.attributes));
-    const projectedCalls = new Set(group.filter(s => ['tool','execute_tool'].includes(interactionKind(s.attributes)))
+    const projectedCalls = new Set(group.filter(s => ['tool','execute_tool'].includes(interactionKind(s)))
       .flatMap(s => typeof s.attributes['gen_ai.tool.call.id'] === 'string' ? [s.attributes['gen_ai.tool.call.id']] : []));
     for (const span of group) {
       const a = span.attributes;
-      const kind = interactionKind(a);
-      const loader = isSkillLoader(a);
+      const kind = interactionKind(span);
+      const loader = isJiuwenSkillLoader(span);
       const input = pick(a, ['gen_ai.input.messages', 'llm.input_messages', 'requestMessages', 'input', 'input.value', 'query']);
       const output = pick(a, ['gen_ai.output.messages', 'output', 'output.value', 'content', 'gen_ai.tool.call.result']);
       const rawStatus = pick(a, ['otel.status_code', 'status', 'executionStatus', 'traceStatus']);
       const error = text(pick(a, ['exception.message', 'errorMessage', 'error', 'otel.status_message']));
-      const failed = rawStatus === 2 || /^(ERROR|error|failed|failure|timeout|timed_out|interrupted)$/.test(String(rawStatus));
+      const failed = (loader && isFailedJiuwenSkillLoad(span)) || rawStatus === 2 || /^(ERROR|error|failed|failure|timeout|timed_out|interrupted)$/.test(String(rawStatus));
       const source = { _source_span: span.spanId, spanId: span.spanId, timestamp: new Date(Number(BigInt(span.startTimeUnixNano) / 1_000_000n)).toISOString(),
         agent: agent.name, name: span.name, trace_kind: modelIds.has(span.spanId) ? 'llm' : kind,
         modelID: modelIds.has(span.spanId) ? text(a['gen_ai.response.model'] ?? a['gen_ai.request.model'] ?? a.model) || undefined : undefined, status: failed ? 'error' : 'success', error: error || undefined };

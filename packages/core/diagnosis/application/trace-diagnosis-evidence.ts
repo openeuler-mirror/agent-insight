@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { TraceDiagnosisReport, DebugFinding, DebugSeverity, SkillsReview } from '../interfaces/execution-diagnosis-service';
 import type { ExecutionArchiveReliability } from '../../observation/interfaces/execution-archive-service';
-import type { ObservationSpan, ObservationTraceDetail, ObservationValue } from '../../observation/interfaces/trace-service';
+import { isFailedJiuwenSkillLoad, isJiuwenSkillLoader, matchesJiuwenSkillLoad, type ObservationSpan, type ObservationTraceDetail, type ObservationValue } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
 import type { ArchivedDebugEvidence, EvidenceStep } from '../interfaces/internal/debug-evidence';
 import type { RecordedDiagnosisSkill } from '../interfaces/internal/trace-diagnostics';
@@ -43,32 +43,12 @@ function orderedSpans(trace: ObservationTraceDetail, spanId?: string, excluded?:
     a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) || a.spanId.localeCompare(b.spanId));
 }
 
-function isSkillLoader(span: ObservationSpan) {
-  return span.attributes.kind === 'skill' && span.attributes['gen_ai.tool.name'] === 'skill_tool';
-}
-
-function matchesSkillLoad(span: ObservationSpan, skill: RecordedDiagnosisSkill) {
-  const a = span.attributes;
-  if (a['agent_insight.skill.binding_unverified'] === true || (a['skill.name'] ?? a.skillName ?? a.skill) !== skill.name) return false;
-  const version = a['skill.version'] ?? a.skillVersion;
-  if (version != null && collectDiagnosisSkills([span])[0]?.version !== skill.version) return false;
-  const digest = a['skill.digest'] ?? a['agent_insight.skill.digest'];
-  const content = a['agent_insight.skill.content_sha256'];
-  return (digest == null || digest === skill.digest) && (content == null || content === skill.contentSha256);
-}
-
 function failedStep(span: ObservationSpan) {
   const a = span.attributes;
   const status = a['otel.status_code'] ?? a.status ?? a.executionStatus ?? a.execution_status;
   if (status === 2 || (typeof status === 'string' &&
     ['error', 'failed', 'timeout', 'timed_out', 'interrupted', 'status_code_error'].includes(status.toLowerCase()))) return true;
-  if (!isSkillLoader(span)) return false;
-  if (a['error.type']) return true;
-  let result: unknown = a['gen_ai.tool.call.result'] ?? a['gen_ai.tool.output'] ?? a.output;
-  if (typeof result === 'string') {
-    try { result = JSON.parse(result); } catch { return false; }
-  }
-  return isObject(result) && (result.success === false || !!result.error);
+  return isFailedJiuwenSkillLoad(span);
 }
 
 function identifySkill(spans: readonly ObservationSpan[]) {
@@ -77,7 +57,7 @@ function identifySkill(spans: readonly ObservationSpan[]) {
   if (!first || !skills.every(skill => skill.name === first.name && skill.version === first.version)) return;
   const digests = [...new Set(skills.flatMap(skill => skill.digest ? [skill.digest] : []))];
   const contentHashes = [...new Set(skills.flatMap(skill => skill.contentSha256 === undefined ? [] : [skill.contentSha256]))];
-  if (contentHashes.length > 1 || (contentHashes.length && digests.length > 1)) return;
+  if (contentHashes.length > 1 || (digests.length > 1 && (contentHashes.length || spans.some(isJiuwenSkillLoader)))) return;
   return { name: first.name, version: first.version, ...(digests.length === 1 && { digest: digests[0] }),
     ...(contentHashes.length === 1 && { contentSha256: contentHashes[0] }) };
 }
@@ -100,7 +80,7 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   const steps = available.map((span, index): EvidenceStep => {
     const attributes = span.attributes;
     const kind = attributes.kind ?? attributes['gen_ai.operation.name'];
-    const loader = isSkillLoader(span);
+    const loader = isJiuwenSkillLoader(span);
     const module = kind === 'tool' || kind === 'execute_tool' || loader ? 'action' : kind === 'llm' || kind === 'chat' ? 'reflection' : 'system';
     const rawStatus = attributes['otel.status_code'] ?? attributes.status ?? attributes.executionStatus ?? attributes.execution_status;
     const failed = failedStep(span);
@@ -122,7 +102,7 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   });
   let skill: RecordedDiagnosisSkill | undefined;
   if (root?.attributes['agent_insight.skill.binding_unverified'] !== true) {
-    const loads = owned.filter(isSkillLoader);
+    const loads = owned.filter(isJiuwenSkillLoader);
     if (loads.length && root) {
       const loaded = loads.filter(span => !failedStep(span));
       if (loaded.length && loaded.every(span => {
@@ -140,7 +120,7 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   // Failed attempts stay visible, but only a matching retry can support this Skill's findings.
   if (skill) {
     for (const [index, span] of available.entries()) {
-      if (isSkillLoader(span) && !matchesSkillLoad(span, skill)) steps[index].outsideSkill = true;
+      if (isJiuwenSkillLoader(span) && !matchesJiuwenSkillLoad(span, skill)) steps[index].outsideSkill = true;
     }
   }
   const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;

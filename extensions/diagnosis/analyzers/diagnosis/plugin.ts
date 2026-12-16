@@ -6,12 +6,52 @@ import type { TraceDiagnosisAnalyzer, TraceDiagnosisPhase } from '../../../../pa
 import type { DiagnosisJson, DiagnosisOptions, DiagnosisPlugin, DiagnosisPluginDescriptor } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { DiagnosisSkillBaseline } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
-import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
+import type { TraceSourceRef } from '../../../../packages/core/diagnosis/interfaces/diagnosis-report';
+import { isFailedJiuwenSkillLoad, isJiuwenSkillLoader, matchesJiuwenSkillLoad, type ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../../../packages/core/observation/interfaces/observation-browser-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { spanBundle } from './span-bundle';
 import { optimizationFindings } from './plugin-findings';
 const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as DiagnosisJson;
+
+function jiuwenSkillScope(source: ReturnType<typeof spanBundle>, spans: ObservationSpan[], selected?: string) {
+  if (!spans.some(isJiuwenSkillLoader)) return;
+  const owner = source.executions.find(({ execution }) => selected
+    ? execution.taskId === selected : execution.id === source.rootExecutionId);
+  const agent = spans.find(span => span.spanId === owner?.execution.taskId);
+  // The timeline groups orphan events under the root. Only follow recorded parent links for attribution.
+  const agents = new Set(source.executions.map(row => row.execution.taskId));
+  const children = new Map<string, string[]>();
+  for (const { spanId, parentSpanId } of spans) {
+    if (!parentSpanId || agents.has(spanId)) continue;
+    const siblings = children.get(parentSpanId) ?? [];
+    siblings.push(spanId);
+    children.set(parentSpanId, siblings);
+  }
+  const ids = new Set(agent && !isJiuwenSkillLoader(agent) ? [agent.spanId] : []);
+  for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child);
+  const loads = spans.filter(span => ids.has(span.spanId) && isJiuwenSkillLoader(span));
+  const loaded = loads.filter(span => !isFailedJiuwenSkillLoad(span));
+  const candidates = !agent || !ids.size || agent.attributes['agent_insight.skill.binding_unverified'] === true ||
+    (loads.length && !loaded.length) ? [] : [agent, ...loaded];
+  const byId = new Map(loads.map(span => [span.spanId, span]));
+  const versioned = (span: ObservationSpan) => (span.attributes['skill.version'] ?? span.attributes.skillVersion) != null;
+  const contents = new Set(candidates.filter(versioned).map(span => span.attributes['agent_insight.skill.content_sha256']));
+  function accepts(sources: TraceSourceRef[][], skill: DiagnosisSkillBaseline) {
+    if (!candidates.length || contents.size > 1) return false;
+    const [content] = contents;
+    const observed = typeof content === 'string' ? { ...skill, contentSha256: content } : skill;
+    // A failed retry may omit its version. Every successful load must have a confirmed baseline.
+    if (!loaded.every(span => versioned(span) && matchesJiuwenSkillLoad(span, observed))) return false;
+    return sources.every(refs => refs.length && refs.every(ref => {
+      if (ref.executionId !== owner?.execution.id || !ref.spanId || !ids.has(ref.spanId)) return false;
+      const load = byId.get(ref.spanId);
+      return !load || matchesJiuwenSkillLoad(load, observed);
+    }));
+  }
+  return { candidates, accepts };
+}
+
 export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, identify: ObservationExecutionProjection['identify'], resolveSkills?: (context: WorkspaceContext, spans: readonly ObservationSpan[]) => Promise<DiagnosisSkillBaseline[]>): DiagnosisPlugin {
   const digest=createHash('sha256').update(analyzer.digest);
   for(const name of ['index.ts','plugin.ts','span-bundle.ts','plugin-findings.ts'])digest.update(name).update(readFileSync(join(__dirname,name)));
@@ -28,13 +68,15 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
     if(input.executionId&&(!selection||selection.traceId!==bundle.traceId))throw new ApplicationError({code:'TRACE_DIAGNOSIS_EXECUTION_NOT_FOUND',category:'not-found',safeMessage:'Execution not found.',retryable:false});
     if(selection?.spanId){const ids=new Set([selection.spanId]);for(let old=-1;old!==ids.size;){old=ids.size;for(const span of spans)if(span.parentSpanId&&ids.has(span.parentSpanId))ids.add(span.spanId);}spans=spans.filter(s=>ids.has(s.spanId));}
     if(!spans.length)throw new ApplicationError({code:'TRACE_DIAGNOSIS_EXECUTION_NOT_FOUND',category:'not-found',safeMessage:'Execution not found.',retryable:false});
-    const skills=await resolveSkills?.(context,spans)??[];
+    const source = spanBundle(bundle.traceId, spans);
+    const scope = jiuwenSkillScope(source, spans, selection?.spanId);
+    const skills=await resolveSkills?.(context,scope?.candidates ?? spans)??[];
     let active='portrait';let lastPhase:TraceDiagnosisPhase='prepare';const titles={portrait:'Trace portrait',scan:'Anomaly analysis',review:'Root cause diagnosis'};
     const details=(phase:TraceDiagnosisPhase):DiagnosisOptions=>({phase,anchors:input.options.anchors??[],executionId:input.executionId??bundle.traceId});
     await host.publish({type:'stage',stageId:active,title:titles.portrait,state:'running',details:details('prepare')});
     const catalog=await analyzer.catalog();
     await host.publish({type:'artifact',stageId:active,key:'catalog',content:json(catalog),visibility:'progress',schema:{type:'trace-diagnosis-mode-catalog',version:'1'}});
-    await host.publish({type:'artifact',stageId:active,key:'source',content:json(spanBundle(bundle.traceId,spans)),visibility:'progress'});
+    await host.publish({type:'artifact',stageId:active,key:'source',content:json(source),visibility:'progress'});
     const result=await analyzer.analyze(context,{traceId:bundle.traceId,spans,modelKey:input.modelKey,anchors:(input.options.anchors??[]) as number[],evaluation:readCaseDiagnosisContext(input),savedScan:input.savedScan,
       async activity(event){await host.publish({type:'activity',stageId:active,message:event.message,details:json(event) as DiagnosisOptions});},
       async publish(phase,data){
@@ -50,7 +92,11 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
     if(!result.artifacts.validation?.passed)throw new ApplicationError({code:'TRACE_DIAGNOSIS_OUTPUT_INVALID',category:'upstream-failure',safeMessage:'The diagnosis report did not pass verification.',retryable:false});
     await host.publish({type:'stage',stageId:active,title:titles[active as keyof typeof titles],state:'completed',details:details('verify')});
     const output=optimizationFindings(result.artifacts);
-    const findings=output.findings.map(f=>({code:f.id,explanation:[f.summary,f.evidence,f.correctionGuidance].join('\n'),evidence:input.evidence,...(!output.eligibility[f.id]&&skills.length===1&&skills[0].digest&&{skill:skills[0]})}));
+    const skill = skills.length === 1 && skills[0].digest ? skills[0] : undefined;
+    const findings = output.findings.map(f => ({
+      code: f.id, explanation: [f.summary, f.evidence, f.correctionGuidance].join('\n'), evidence: input.evidence,
+      ...(!output.eligibility[f.id] && skill && (!scope || scope.accepts(f.sources, skill)) && { skill }),
+    }));
     const modes=[...new Set(output.findings.map(f=>f.mode))];
     const root=spans.find(s=>!s.parentSpanId)||spans[0];
     return {summary:`${findings.length} fault(s) confirmed.`,findings,skills,report:{...descriptor.report,sections:[{type:'metrics',title:'Diagnosis results',values:[{label:'Confirmed faults',value:findings.length}]}],payload:json({phase:'verify',anchors:input.options.anchors??[],summary:{modeNames:catalog,title:String(root.attributes.label||root.attributes.query||root.name).slice(0,240),findingCount:findings.length,modes,trace:{timestamp:new Date(Number(BigInt(root.startTimeUnixNano)/1000000n)).toISOString(),agent:String(root.attributes.agentName||root.name),platform:String(root.attributes.framework||root.attributes['agent_insight.framework']||'')}}}) as DiagnosisOptions}};
