@@ -9,7 +9,8 @@ import type { StoredNativeDebugJob } from '../interfaces/internal/trace-diagnosi
 import type { ArchivedDebugEvidence } from '../interfaces/internal/debug-evidence';
 import type { NativeTraceDiagnosisOptions } from '../interfaces/internal/native-debug';
 import {
-  checkRecordedTrace, debugDigest, findDebugEvidence, makeTraceDiagnosisReport, parseModelFindings, parseSkillReview, promptEvidence,
+  belongsToReviewedSkill, checkRecordedTrace, debugDigest, findDebugEvidence, makeTraceDiagnosisReport, parseModelFindings,
+  parseSkillReview, promptEvidence, sampleSkillEvidence,
 } from './trace-diagnosis-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
 import { createNativeDebugWorker } from './native-debug-worker';
@@ -166,7 +167,7 @@ export function createNativeTraceDiagnosis(options: NativeTraceDiagnosisOptions)
         'Return a JSON object with summary (up to 1200 characters), steps, and suggestions. Use the language of the Skill for the review.',
         'Include up to 20 actionable steps with actionContent, coverage (covered, partial, missing, not_applicable), guidance, and one listed spanId for covered or partial actions. Do not invent citations.',
         'Include up to 8 Skill improvement suggestions with category, severity (low, medium, high), summary, improvementSuggestion, and steps (1 to 5 one-based positions in the steps array). Each suggestion must refer to at least one partial or missing step. Use an empty suggestions array if no changes are supported.',
-        'Skill:', input.skillContent ?? '', 'Archived observations:', promptEvidence(input.evidence),
+        'Skill:', input.skillContent ?? '', 'Archived observations:', JSON.stringify(sampleSkillEvidence(input.evidence)),
       ].join('\n'));
       if (!model) throw missingModel();
       return parseSkillReview(model.text, input.evidence, new Date().toISOString());
@@ -278,7 +279,7 @@ export function createNativeTraceDiagnosis(options: NativeTraceDiagnosisOptions)
       const input = row.input as DebugInput;
       const evidence = input.snapshot ? [{ artifact: input.snapshot.artifact, traceId: input.evidence.traceId }] : [];
       const skill = input.evidence.skill;
-      const eligibleSteps = new Set(input.evidence.steps.filter(step => !step.outsideExecution && !step.outsideSkill &&
+      const eligibleSteps = new Set(input.evidence.steps.filter(step => belongsToReviewedSkill(step) &&
         (step.module === 'action' || step.module === 'reflection')).map(step => step.spanId));
       const body: StoredImportedDiagnosis = {
         id: runId, state: 'completed', analyzer: { key: 'indexed-trace-diagnosis', version: '1' },

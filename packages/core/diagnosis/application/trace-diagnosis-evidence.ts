@@ -4,9 +4,8 @@ import type { ExecutionArchiveReliability } from '../../observation/interfaces/e
 import { belongsToJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, isJiuwenSkillTool, matchesJiuwenSkillLoad, type ObservationSpan, type ObservationTraceDetail, type ObservationValue } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
 import type { ArchivedDebugEvidence, EvidenceStep } from '../interfaces/internal/debug-evidence';
-import type { RecordedDiagnosisSkill } from '../interfaces/internal/trace-diagnostics';
+import { identifySkill, executionSkillEvidence, type RecordedDiagnosisSkill } from '../interfaces/trace-skill-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { collectDiagnosisSkills } from './analyze-trace';
 import { recordedWorkflowDelegations, skillFromParentDelegation } from './workflow-delegation';
 
 const maxSteps = 200;
@@ -49,17 +48,6 @@ function failedStep(span: ObservationSpan) {
   if (status === 2 || (typeof status === 'string' &&
     ['error', 'failed', 'timeout', 'timed_out', 'interrupted', 'status_code_error'].includes(status.toLowerCase()))) return true;
   return isFailedJiuwenSkillLoad(span);
-}
-
-function identifySkill(spans: readonly ObservationSpan[]) {
-  const skills = collectDiagnosisSkills(spans);
-  const [first] = skills;
-  if (!first || !skills.every(skill => skill.name === first.name && skill.version === first.version)) return;
-  const digests = [...new Set(skills.flatMap(skill => skill.digest ? [skill.digest] : []))];
-  const contentHashes = [...new Set(skills.flatMap(skill => skill.contentSha256 === undefined ? [] : [skill.contentSha256]))];
-  if (contentHashes.length > 1 || (digests.length > 1 && (contentHashes.length || spans.some(isJiuwenSkillLoader)))) return;
-  return { name: first.name, version: first.version, ...(digests.length === 1 && { digest: digests[0] }),
-    ...(contentHashes.length === 1 && { contentSha256: contentHashes[0] }) };
 }
 
 export function findDebugEvidence(trace: ObservationTraceDetail, executionId: string, faults: ArchivedDebugEvidence['faults'], projection: ObservationExecutionProjection,
@@ -108,15 +96,8 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   let skill: RecordedDiagnosisSkill | undefined;
   const pendingLoad = root?.parentSpanId && isJiuwenSkillLoader(root) && !trace.spans.some(span => span.spanId === root.parentSpanId);
   if (!pendingLoad && root?.attributes['agent_insight.skill.binding_unverified'] !== true) {
-    const loads = owned.filter(isJiuwenSkillLoader);
-    if (loads.length && root) {
-      const loaded = loads.filter(span => !failedStep(span));
-      if (loaded.length && loaded.every(span => {
-        const [record] = collectDiagnosisSkills([span]);
-        return record && span.attributes['agent_insight.skill.binding_unverified'] !== true;
-      })) {
-        skill = identifySkill([root, ...loaded]);
-      }
+    if (root && owned.some(isJiuwenSkillLoader)) {
+      skill = executionSkillEvidence(root, owned)?.skill;
     } else {
       skill = includeWorkflow && selector.spanId && root
         ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
@@ -233,6 +214,14 @@ export function promptEvidence(evidence: ArchivedDebugEvidence) {
   return JSON.stringify(sampleTraceEvidence(evidence));
 }
 
+export function belongsToReviewedSkill(step: EvidenceStep) {
+  return !step.outsideExecution && !step.outsideSkill;
+}
+
+export function sampleSkillEvidence(evidence: ArchivedDebugEvidence) {
+  return sampleTraceEvidence({ ...evidence, steps: evidence.steps.filter(belongsToReviewedSkill) });
+}
+
 export function parseSkillReview(raw: string, evidence: ArchivedDebugEvidence, at: string): SkillsReview {
   let decoded: unknown;
   try { decoded = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw errorResult(); }
@@ -240,7 +229,7 @@ export function parseSkillReview(raw: string, evidence: ArchivedDebugEvidence, a
   if (!isObject(report) || !Array.isArray(report.steps) || report.steps.length > 20 ||
       !Array.isArray(report.suggestions) || report.suggestions.length > 8 ||
       (report.summary !== undefined && !readText(report.summary, 1200))) throw errorResult();
-  const observed = new Map(evidence.steps.map(step => [step.spanId, step]));
+  const observed = new Map(sampleSkillEvidence(evidence).map(step => [step.spanId, step]));
   const keyActionResults = report.steps.map((item, index): SkillsReview['keyActionResults'][number] => {
     if (!isObject(item) || !readText(item.actionContent, 500) || !readText(item.guidance, 750) ||
       !['covered', 'partial', 'missing', 'not_applicable'].includes(String(item.coverage))) throw errorResult();

@@ -119,7 +119,7 @@ test('Skills review accepts a Jiuwen version snapshot only for the execution tha
   assert.equal(findDebugEvidence(failedOnly, traceId + ':' + child, [], executionProjection).skill, undefined);
 });
 
-test('import keeps errors on the timeline but links only the matching Skill of the owning Agent', async () => {
+test('Skill review and import keep the timeline but use only the matching Skill of the owning Agent', async () => {
   const digest = 'sha256:' + 'c'.repeat(64);
   const loader = (id: string, parent: string, name: string) => span(id.repeat(8), 'skill_tool', '30', parent, {
     kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool', 'skill.name': name, 'skill.version': 2, 'skill.digest': digest,
@@ -157,6 +157,34 @@ test('import keeps errors on the timeline but links only the matching Skill of t
   assert.equal(member.findings?.[0].skill?.name, 'pptx');
   assert.equal(diagnosisRunCapabilities(member).skillOptimization.available, true);
 
+  const citation = (spanId: string) => JSON.stringify([
+    { actionContent: 'Download file', coverage: 'partial', guidance: 'Retry the download.', spanId },
+  ]);
+  async function review(id: string, spanId: string, source: ObservationTraceDetail = team) {
+    const evidence = findDebugEvidence(source, id, [], executionProjection);
+    const methods: Pick<TraceDiagnosisRecords, 'claim' | 'settle'> = {
+      async claim() { return { kind: 'skills', input: { evidence } } as StoredNativeDebugJob; },
+      async settle() { return true; },
+    };
+    let prompt = '';
+    const service = createNativeTraceDiagnosis({
+      records: methods as TraceDiagnosisRecords, executionProjection,
+      async complete(_context, text) { prompt = text; return { text: citation(spanId) }; },
+      reportError(error) { throw error; },
+    } as Parameters<typeof createNativeTraceDiagnosis>[0]);
+    assert.equal(await service.workOnce(context), true);
+    return prompt;
+  }
+  await assert.rejects(review(traceId, tool), /invalid or ungrounded/);
+  const parentLoad = team.spans[1].spanId;
+  const parentPrompt = await review(traceId, parentLoad);
+  assert.ok(!parentPrompt.includes(child) && !parentPrompt.includes(tool) && !parentPrompt.includes(team.spans[3].spanId));
+  assert.ok((await review(traceId + ':' + child, tool)).includes(tool));
+  const noisy = (owner: string) => ({ ...team, spans: [...team.spans, ...Array.from({ length: 24 }, (_, index) =>
+    span(String(index + 1).padStart(16, '0'), 'details', '25', owner, { kind: 'tool', output: 'x'.repeat(400) }))] });
+  assert.ok((await review(traceId, parentLoad, noisy(child))).includes(parentLoad));
+  await assert.rejects(review(traceId, parentLoad, noisy(root)), /invalid or ungrounded/);
+
   for (const [fields, linked] of [
     [{ kind: 'tool', 'otel.status_code': 'ERROR', 'gen_ai.tool.call.arguments': '{}' }, false],
     [{ kind: 'tool', 'otel.status_code': 'ERROR', 'skill.name': 'xlsx', 'gen_ai.tool.call.arguments': '{"skill_name":"pptx"}' }, false],
@@ -170,7 +198,11 @@ test('import keeps errors on the timeline but links only the matching Skill of t
       kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool', ...fields,
       'gen_ai.tool.call.result': '{"success":false,"error":"not found"}',
     });
-    const run = await imported(traceId, { ...trace, spans: [team.spans[0], failed, loader('b1', root, 'xlsx')] });
+    const source = { ...trace, spans: [team.spans[0], failed, loader('b1', root, 'xlsx')] };
+    const run = await imported(traceId, source);
+    assert.equal((await review(traceId, source.spans[2].spanId, source)).includes(tool), linked);
+    if (linked) await review(traceId, tool, source);
+    else await assert.rejects(review(traceId, tool, source), /invalid or ungrounded/);
     assert.deepEqual(run.skills, [{ name: 'xlsx', version: 2, digest }]);
     assert.equal(run.findings?.length, 1);
     assert.deepEqual(run.findings[0].skill, linked ? run.skills[0] : undefined, JSON.stringify(fields));

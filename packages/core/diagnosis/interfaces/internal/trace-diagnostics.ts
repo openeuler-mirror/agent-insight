@@ -4,10 +4,8 @@ import type { CaseDiagnosisSnapshot, CaseDiagnosisTarget } from '../case-diagnos
 import type { DiagnosisEvidence, DiagnosisInput, DiagnosisRunService, DiagnosisSkillBaseline } from '../diagnosis-service';
 import type { CaseDiagnosisRecords } from './case-diagnosis-records';
 import type { TraceDiagnosisRun as DiagnosisRun, DiagnosisModule } from '../trace-diagnosis-run-service';
-
-export interface RecordedDiagnosisSkill extends DiagnosisSkillBaseline {
-  contentSha256?: string;
-}
+import type { RecordedDiagnosisSkill } from '../trace-skill-evidence';
+export type { RecordedDiagnosisSkill } from '../trace-skill-evidence';
 
 export type TraceDiagnosisFinding = NonNullable<DiagnosisRun['findings']>[number];
 

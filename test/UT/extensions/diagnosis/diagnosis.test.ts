@@ -167,7 +167,8 @@ const load = (id: string, parentSpanId: string, name: string, success: boolean, 
     'gen_ai.tool.call.result': JSON.stringify(success ? { success } : { success, error: 'not found' }),
     'skill.name': name, ...(pinned && { 'skill.version': baseline.version, 'skill.digest': baseline.digest }) },
 });
-async function diagnose(source: ObservationSpan[], quote = 'Use only the first page.', spanId?: string, verifyBody = false) {
+async function diagnose(source: ObservationSpan[], quote = 'Use only the first page.', spanId?: string,
+  readDigest?: (modelCalls: number) => string) {
   const model = protocolModel('finding');
   const runtime = createToolAgentRuntime({ logger, instanceId: 'unit', async complete(ctx, prompt) {
     const response = await model.complete(ctx, prompt);
@@ -175,8 +176,8 @@ async function diagnose(source: ObservationSpan[], quote = 'Use only the first p
   } });
   const plugin = adaptTraceDiagnosisAnalyzer(createTraceDiagnosisAnalyzer({ logger, instanceId: 'unit', runtime }),
     () => ({ traceId, spanId }), async (ctx, selected) => (await Promise.all(collectDiagnosisSkills(selected)
-      .map(skill => resolveDiagnosisSkill(ctx, skill, verifyBody
-        ? async (_ctx, _name, _version, hash) => hash === undefined || hash === 'c'.repeat(64) ? baseline.digest : undefined
+      .map(skill => resolveDiagnosisSkill(ctx, skill, readDigest
+        ? async (_ctx, _name, _version, hash) => hash === undefined || hash === 'c'.repeat(64) ? readDigest(model.calls) : undefined
         : undefined)))).filter(skill => skill !== undefined));
   const result = await plugin.analyze(context, { protocolVersion: 1, executionId: spanId ? traceId + ':' + spanId : traceId, options: {},
     evidence: [{ traceId, artifact: { id: 'trace', revision: '1', digest: baseline.digest } }] }, {
@@ -202,6 +203,20 @@ test('default diagnosis keeps the root cause and all quoted evidence with the se
     'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{}', 'gen_ai.tool.call.result': '{"success":false,"error":"not found"}' } };
   assert.deepEqual(await diagnose([...members, ...own]), baseline);
   assert.deepEqual(await diagnose([...members, ...own, unbound]), baseline);
+  const { 'skill.digest': _digest, ...versionOnly } = independent.attributes;
+  const snapshot = await diagnose([host, { ...independent, attributes: versionOnly }, child, ...own, unbound],
+    undefined, undefined, calls => calls ? 'sha256:' + 'b'.repeat(64) : baseline.digest);
+  assert.deepEqual(snapshot, baseline, 'resolve the standalone Skill before model calls');
+  const nested = (name: string, version: number, selected?: string) => {
+    const inner = load('6', independent.spanId, name, true);
+    return diagnose([host, independent, ...own, { ...inner, attributes: { ...inner.attributes, 'skill.version': version } }],
+      undefined, selected);
+  };
+  for (const selected of [undefined, independent.spanId]) {
+    assert.equal(await nested('xlsx', 1, selected), undefined, selected ?? 'whole trace');
+    assert.equal(await nested('pdf', 1, selected), undefined, selected ?? 'whole trace');
+    assert.deepEqual(await nested('xlsx', 2, selected), baseline, selected ?? 'whole trace');
+  }
   const split = [own[0], ...own.slice(1).map(s => ({ ...s, parentSpanId: child.spanId }))];
   assert.equal(await diagnose([...members, ...split, unbound]), undefined);
   const secondSkill = { ...child, attributes: { ...independent.attributes, requestMessages: [] } };
@@ -265,15 +280,22 @@ test('default diagnosis allows a matching retry but rejects another Skill or an 
   const full = explicit(same, 'c'.repeat(64), '1');
   const automatic = { ...loaded, attributes: { ...loaded.attributes, 'skill.version': 1 } };
   const mixed = (first: ObservationSpan, second: ObservationSpan) =>
-    diagnose([root, first, ...spans.slice(2), second], 'xlsx', undefined, true);
+    diagnose([root, first, ...spans.slice(2), second], 'xlsx', undefined, () => baseline.digest);
   for (const second of [explicit(loaded, undefined, 'v1'), automatic]) {
     assert.deepEqual(await mixed(full, second), { ...baseline, version: 1 });
     assert.equal(await mixed(explicit(same, 'd'.repeat(64), '1'), second), undefined);
   }
-  assert.equal(await mixed(full, { ...automatic, attributes: { ...automatic.attributes, 'skill.digest': 'sha256:' + 'b'.repeat(64) } }), undefined);
+  const conflict = { ...automatic, attributes: { ...automatic.attributes, 'skill.digest': 'sha256:' + 'b'.repeat(64) } };
+  assert.equal(await mixed(full, conflict), undefined);
+  const truncated = explicit({ ...same, attributes: { ...same.attributes,
+    'gen_ai.tool.call.result': '{"success":true,"truncated":true}' } }, undefined, '1');
+  assert.deepEqual(await mixed(truncated, automatic), { ...baseline, version: 1 });
+  assert.deepEqual(await mixed({ ...same, attributes: automatic.attributes }, { ...loaded, attributes: truncated.attributes }),
+    { ...baseline, version: 1 });
+  assert.equal(await mixed(truncated, conflict), undefined);
   for (const valid of [true, false]) {
     const first = explicit(same, (valid ? 'c' : 'd').repeat(64));
-    const finding = await diagnose([root, first, ...spans.slice(2), explicit(loaded)], 'xlsx', undefined, true);
+    const finding = await mixed(first, explicit(loaded));
     assert.deepEqual(finding, valid ? baseline : undefined);
   }
   const retry = load('2', root.spanId, 'xlsx', false, false);
