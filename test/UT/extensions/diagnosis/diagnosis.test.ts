@@ -192,6 +192,21 @@ test('default diagnosis keeps the root cause and all quoted evidence with the se
     startTimeUnixNano: '1700000000500000000', endTimeUnixNano: '1700000003900000000' };
   const childLoad = load('6', child.spanId, 'xlsx', true);
   const rootLoad = load('7', root.spanId, 'xlsx', true);
+  const independent = { ...child, spanId: '7'.repeat(16), name: 'execute_skill xlsx', startTimeUnixNano: '1700000000100000000',
+    attributes: { kind: 'skill', 'gen_ai.operation.name': 'execute_skill', requestMessages: root.attributes.requestMessages,
+      'skill.name': baseline.name, 'skill.version': baseline.version, 'skill.digest': baseline.digest } };
+  const host = { ...root, attributes: { kind: 'agent' } };
+  const members = [host, independent, child];
+  const own = spans.slice(1).map(span => ({ ...span, parentSpanId: independent.spanId }));
+  const unbound = { ...childLoad, attributes: { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{}', 'gen_ai.tool.call.result': '{"success":false,"error":"not found"}' } };
+  assert.deepEqual(await diagnose([...members, ...own]), baseline);
+  assert.deepEqual(await diagnose([...members, ...own, unbound]), baseline);
+  const split = [own[0], ...own.slice(1).map(s => ({ ...s, parentSpanId: child.spanId }))];
+  assert.equal(await diagnose([...members, ...split, unbound]), undefined);
+  const secondSkill = { ...child, attributes: { ...independent.attributes, requestMessages: [] } };
+  assert.equal(await diagnose([host, independent, secondSkill, ...split, unbound]), undefined);
+  assert.equal(await diagnose([...members, { ...own[0], attributes: unbound.attributes }, ...own.slice(1)], 'not found'), undefined);
   const subject = 'openjiuwen.execution.subject.id';
   const main = { ...root, attributes: { ...root.attributes, [subject]: 'main' } };
   const other = { ...rootLoad, attributes: { ...rootLoad.attributes, [subject]: 'other' } };
@@ -243,10 +258,19 @@ test('default diagnosis allows a matching retry but rejects another Skill or an 
   assert.deepEqual(await replay(same, 'xlsx'), baseline);
   assert.equal(await replay({ ...same, attributes: { ...same.attributes,
     'agent_insight.skill.content_sha256': 'b'.repeat(64) } }, 'xlsx'), undefined);
-  const explicit = (call: ObservationSpan, hash?: string) => {
+  const explicit = (call: ObservationSpan, hash?: string, version: string | number = baseline.version) => {
     const { 'skill.digest': _digest, ...attributes } = call.attributes;
-    return { ...call, attributes: { ...attributes, ...(hash && { 'agent_insight.skill.content_sha256': hash }) } };
+    return { ...call, attributes: { ...attributes, 'skill.version': version, ...(hash && { 'agent_insight.skill.content_sha256': hash }) } };
   };
+  const full = explicit(same, 'c'.repeat(64), '1');
+  const automatic = { ...loaded, attributes: { ...loaded.attributes, 'skill.version': 1 } };
+  const mixed = (first: ObservationSpan, second: ObservationSpan) =>
+    diagnose([root, first, ...spans.slice(2), second], 'xlsx', undefined, true);
+  for (const second of [explicit(loaded, undefined, 'v1'), automatic]) {
+    assert.deepEqual(await mixed(full, second), { ...baseline, version: 1 });
+    assert.equal(await mixed(explicit(same, 'd'.repeat(64), '1'), second), undefined);
+  }
+  assert.equal(await mixed(full, { ...automatic, attributes: { ...automatic.attributes, 'skill.digest': 'sha256:' + 'b'.repeat(64) } }), undefined);
   for (const valid of [true, false]) {
     const first = explicit(same, (valid ? 'c' : 'd').repeat(64));
     const finding = await diagnose([root, first, ...spans.slice(2), explicit(loaded)], 'xlsx', undefined, true);

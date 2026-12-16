@@ -21,7 +21,7 @@ function jiuwenSkillScope(source: ReturnType<typeof spanBundle>, spans: Observat
     ? execution.taskId === selected : execution.id === source.rootExecutionId);
   const agent = spans.find(span => span.spanId === owner?.execution.taskId);
   // The timeline groups orphan events under the root. Only follow recorded parent links for attribution.
-  const agents = new Set(source.executions.map(row => row.execution.taskId));
+  const agents = new Map(source.executions.map(({ execution }) => [execution.taskId, execution.id]));
   const children = new Map<string, string[]>();
   for (const { spanId, parentSpanId } of spans) {
     if (!parentSpanId || agents.has(spanId)) continue;
@@ -39,11 +39,13 @@ function jiuwenSkillScope(source: ReturnType<typeof spanBundle>, spans: Observat
   }
   const loads = spans.filter(span => ids.has(span.spanId) && isJiuwenSkillLoader(span));
   const loaded = loads.filter(span => !isFailedJiuwenSkillLoad(span));
-  // For identical retries, verify the full body. A truncated retry must never bypass a failed verification.
+  // Verify the full body first. Every retry's digest is still checked against that resolved version below.
   const hasBody = (span: ObservationSpan) => span.attributes['agent_insight.skill.content_sha256'] !== undefined;
-  const key = ({ attributes: a }: ObservationSpan) => JSON.stringify([
-    a['skill.name'] ?? a.skillName ?? a.skill, a['skill.version'] ?? a.skillVersion, a['skill.digest'] ?? a['agent_insight.skill.digest'],
-  ]);
+  const key = ({ attributes: a }: ObservationSpan) => {
+    const raw = a['skill.version'] ?? a.skillVersion;
+    const version = typeof raw === 'string' && /^v?\d+$/.test(raw) ? Number(raw.replace(/^v/, '')) : raw;
+    return JSON.stringify([a['skill.name'] ?? a.skillName ?? a.skill, version]);
+  };
   const withBody = new Set(loaded.filter(hasBody).map(key));
   const baselines = withBody.size ? loaded.filter(span => hasBody(span) || !withBody.has(key(span))) : loaded;
   const candidates = !agent || !ids.size || agent.attributes['agent_insight.skill.binding_unverified'] === true ||
@@ -64,7 +66,24 @@ function jiuwenSkillScope(source: ReturnType<typeof spanBundle>, spans: Observat
       return !load || matchesJiuwenSkillLoad(load, observed);
     }));
   }
-  return { candidates, accepts };
+  // A standalone Skill owns its own events. Only consider executions directly linked to this Agent.
+  const independent = new Map<string, ObservationSpan>();
+  for (const span of spans) {
+    const executionId = agents.get(span.spanId);
+    if (!executionId || !agent || !span.parentSpanId || !ids.has(span.parentSpanId)) continue;
+    const kind = span.attributes.kind ?? span.attributes['gen_ai.operation.name'];
+    if ((kind === 'skill' || kind === 'execute_skill') && !isJiuwenSkillTool(span) && belongsToJiuwenAgent(span, agent, false) &&
+        span.attributes['agent_insight.skill.binding_unverified'] !== true && versioned(span)) {
+      independent.set(executionId, span);
+    }
+  }
+  function standalone(sources: TraceSourceRef[][]) {
+    const id = sources[0]?.[0]?.executionId;
+    if (!id || !independent.has(id) || !sources.every(refs => refs.length && refs.every(ref =>
+      ref.executionId === id && ref.spanId && !byId.has(ref.spanId)))) return;
+    return independent.get(id);
+  }
+  return { candidates, accepts, standalone };
 }
 
 export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, identify: ObservationExecutionProjection['identify'], resolveSkills?: (context: WorkspaceContext, spans: readonly ObservationSpan[]) => Promise<DiagnosisSkillBaseline[]>): DiagnosisPlugin {
@@ -108,10 +127,20 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
     await host.publish({type:'stage',stageId:active,title:titles[active as keyof typeof titles],state:'completed',details:details('verify')});
     const output=optimizationFindings(result.artifacts);
     const skill = skills.length === 1 && skills[0].digest ? skills[0] : undefined;
-    const findings = output.findings.map(f => ({
-      code: f.id, explanation: [f.summary, f.evidence, f.correctionGuidance].join('\n'), evidence: input.evidence,
-      ...(!output.eligibility[f.id] && skill && (!scope || scope.accepts(f.sources, skill)) && { skill }),
-    }));
+    const independent = new Map<ObservationSpan, DiagnosisSkillBaseline | undefined>();
+    const findings = [];
+    for (const f of output.findings) {
+      let bound: DiagnosisSkillBaseline | undefined;
+      if (!output.eligibility[f.id]) {
+        const span = scope?.standalone(f.sources);
+        if (span && resolveSkills) {
+          if (!independent.has(span)) independent.set(span, (await resolveSkills(context, [span]))[0]);
+          bound = independent.get(span);
+        } else if (skill && (!scope || scope.accepts(f.sources, skill))) bound = skill;
+      }
+      findings.push({ code: f.id, explanation: [f.summary, f.evidence, f.correctionGuidance].join('\n'), evidence: input.evidence,
+        ...(bound?.digest && { skill: bound }) });
+    }
     const modes=[...new Set(output.findings.map(f=>f.mode))];
     const root=spans.find(s=>!s.parentSpanId)||spans[0];
     return {summary:`${findings.length} fault(s) confirmed.`,findings,skills,report:{...descriptor.report,sections:[{type:'metrics',title:'Diagnosis results',values:[{label:'Confirmed faults',value:findings.length}]}],payload:json({phase:'verify',anchors:input.options.anchors??[],summary:{modeNames:catalog,title:String(root.attributes.label||root.attributes.query||root.name).slice(0,240),findingCount:findings.length,modes,trace:{timestamp:new Date(Number(BigInt(root.startTimeUnixNano)/1000000n)).toISOString(),agent:String(root.attributes.agentName||root.name),platform:String(root.attributes.framework||root.attributes['agent_insight.framework']||'')}}}) as DiagnosisOptions}};
