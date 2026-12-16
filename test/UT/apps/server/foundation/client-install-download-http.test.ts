@@ -281,6 +281,10 @@ test('the published installer switches between single-export OpenCode v1 and v2 
     const result = install(version);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(readdirSync(plugins), ['opencode-collector.js']);
+    const judge = readFileSync(join(config, 'agents', 'ras-judge.md'), 'utf8');
+    assert.match(judge, /mode: subagent\nhidden: true\nsteps: 2/);
+    assert.doesNotMatch(judge, /model:|apiKey/);
+    assert.match(judge, expected === 1 ? /permission:\n  "\*": deny/ : /permissions:[\s\S]*effect: deny/);
     const exports = await import('data:text/javascript;base64,' + readFileSync(plugin).toString('base64'));
     assert.deepEqual(Object.keys(exports), ['default']);
     if (version === 'unknown') assert.match(result.stderr, /Could not detect OpenCode version/);
@@ -428,7 +432,15 @@ test('OpenCode upgrade reverts failed probes, recovers after interruption and re
       install({ origin:'https://platform.example', key:'fixture', 1:candidate, uploader:asset('// uploader') });
     ` });
   const entry = (body: string) => 'export default Object.assign(function(){},{insightCheck({live}){if(live){' + body + '}}});';
+  const judgeFile = join(config, 'agents', 'ras-judge.md');
   const first = entry('return 1');
+  assert.notEqual(install(entry('throw Error("probe failed")')).status, 0);
+  assert.deepEqual(readdirSync(join(config, 'agents')), []);
+  writeFileSync(join(config, 'opencode.jsonc'), '// custom judge\n{"agent":{"ras-judge":{"model":"custom/first"}}}');
+  assert.equal(install(first).status, 0);
+  assert.deepEqual(readdirSync(join(config, 'agents')), []);
+  const custom = '---\nmodel: custom/second\n---\n';
+  writeFileSync(judgeFile, custom);
   assert.equal(install(first).status, 0);
   assert.equal(install(first).status, 0);
   assert.notEqual(install(entry('return 2'), true).status, 0);
@@ -446,6 +458,7 @@ test('OpenCode upgrade reverts failed probes, recovers after interruption and re
     assert.equal(readFileSync(plugin, 'utf8'), next);
     assert.deepEqual(readdirSync(root).sort(), ['.env', 'opencode-release.json', 'opencode-uploader.cjs']);
   }
+  assert.equal(readFileSync(judgeFile, 'utf8'), custom);
   const modified = readFileSync(plugin, 'utf8') + '\n// agent-insight.trace\n// local customization';
   writeFileSync(plugin, modified);
   assert.notEqual(install(first).status, 0);

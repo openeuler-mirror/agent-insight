@@ -76,7 +76,13 @@ node --import tsx --test test/UT/apps/client/opencode-thinking-loop.test.ts test
 
 配置切换会撤销当前调用中的旧检测规则，下一次模型调用使用新配置。设备断线期间暂停自动干预，已持久化的事件在重连后补报。可在配置页核对实际加载版本，在对应 Trace 中查看告警、中断与恢复记录。
 
-在客户端配置页向该设备同步 OpenCode 设置。首次安装若提示等待配置，先同步再打开终端。已打开的终端在下一次模型调用开始时检查配置版本。只有插件真实初始化检测器并提交匹配的凭据后，设备才发送 loaded。升级后重启 OpenCode，v2 后台服务在任务完成后执行 `opencode service restart`。保留已配置的隐藏子代理 `ras-judge`，使用可用模型、禁用全部工具并限制步骤。安装不会覆盖模型或创建推理服务凭据。
+在客户端配置页向该设备同步 OpenCode 设置。首次安装若提示等待配置，先同步再打开终端。已打开的终端在下一次模型调用开始时检查配置版本。只有插件真实初始化检测器并提交匹配的凭据后，设备才发送 loaded。升级后重启 OpenCode，v2 后台服务在任务完成后执行 `opencode service restart`。
+
+安装器在 OpenCode 配置目录的 `agents/ras-judge.md` 创建隐藏裁判，限制为两步并禁用所有工具。已有裁判配置会保留。安装器不会指定供应商、写入模型密钥或创建服务账号。
+
+新装的裁判默认复用本次业务调用的模型和认证。无法取得模型标识时由 OpenCode 选择默认模型。自定义裁判由 OpenCode 读取原配置。需要独立选择裁判时，在启动 OpenCode 的进程环境设置 `AGENT_INSIGHT_RAS_JUDGE_MODEL=provider/model`，替换为本机已有模型的完整标识。该选项优先于裁判配置，取消后重启即可恢复。L3 会向所选模型提交待判定的片段并产生额外模型调用。
+
+`loaded` 表示检测配置已加载。开启语义检测后，检查满足起检长度的请求是否产生 `judge_started`，随后出现 `judge_normal` 或 L3 异常。若出现 `judge_failed` 或 `judge_timeout`，检查裁判定义、模型访问权限与连接。裁判调用失败时仍可使用 L1、L2 和 Trace 采集。故障试验仅使用试验固定快照，终端插件只采集 Trace。
 
 终端的 L3 从 detection_start_chars 开始，每新增 semantic_eval_chars 个字符才可再次判定，取同一通道内同一片段最近 16384 个字符。每个插件实例同时最多一次判定，超时 30 秒，工具边界使旧判定失效。终端只上传消息、推理段、字符范围及判定和动作结果。每个会话最多自动干预一次。v1 原生弹窗和 v2 会话内恢复提示需分别验收。judge_started、anomaly、notified、interrupted、recovery_sent 分别代表开始判定、命中、通知请求成功、中断确认、恢复请求送达。确认任务恢复还要检查后续消息。
 

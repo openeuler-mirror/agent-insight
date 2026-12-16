@@ -11,8 +11,9 @@ const plugins = path.join(config, 'plugins');
 const hash = data => createHash('sha256').update(data).digest('hex');
 const journal = path.join(insight, 'opencode-upgrade.json');
 const lock = path.join(insight, 'opencode-upgrade.lock');
+const judgeFile = path.join(config, 'agents', 'ras-judge.md');
 const files = [path.join(plugins, 'opencode-collector.js'), path.join(insight, 'opencode-uploader.cjs'),
-  path.join(insight, '.env'), path.join(insight, 'opencode-release.json')];
+  path.join(insight, '.env'), path.join(insight, 'opencode-release.json'), judgeFile];
 
 // GitCode !802 (77faad041), built at repository root with the locked esbuild version.
 // These collectors predate the release manifest. A text marker cannot prove ownership.
@@ -42,8 +43,8 @@ function recover() {
   const raw = read(journal);
   if (!raw) return;
   const { target, before, after } = JSON.parse(raw);
-  if (target !== files[0] || before.length !== files.length || after.length !== files.length) throw Error('Installation scope mismatch');
-  for (const [i, file] of files.entries()) {
+  if (target !== files[0] || ![4, files.length].includes(before.length) || after.length !== before.length) throw Error('Installation scope mismatch');
+  for (const [i, file] of files.slice(0, before.length).entries()) {
     const current = read(file);
     if ((current?.toString('base64') ?? null) === before[i]) continue;
     if (!current || hash(current) !== after[i]) throw Error('Concurrent edit, refusing rollback: ' + file);
@@ -74,12 +75,44 @@ function verified(asset) {
   return bytes;
 }
 
+/** Generate only the hidden role and permission policy. OpenCode supplies credentials and the runtime model. */
+function judgeDefinition(major) {
+  const policy = major === '1'
+    ? ['temperature: 0.1', 'permission:', '  "*": deny']
+    : ['request:', '  body:', '    temperature: 0.1', 'permissions:', '  - action: "*"', '    resource: "*"', '    effect: deny'];
+  return Buffer.from(['---', 'description: Agent Insight RAS semantic judge', 'mode: subagent', 'hidden: true',
+    'steps: 2', ...policy, '---', ''].join('\n'));
+}
+
+/** Respect separate agent files and inline definitions, including JSON with comments. */
+function hasCustomJudge() {
+  const inline = /["']ras-judge["']\s*:/;
+  if (inline.test(process.env.OPENCODE_CONFIG_CONTENT || '')) return true;
+  const roots = new Set([config, path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode'),
+    path.join(home, '.opencode')]);
+  for (const root of roots) {
+    for (const dir of ['agent', 'agents']) {
+      const file = path.join(root, dir, 'ras-judge.md');
+      if (file !== judgeFile && fs.existsSync(file)) return true;
+    }
+    for (const name of ['config.json', 'opencode.json', 'opencode.jsonc']) {
+      const file = path.join(root, name);
+      if (fs.existsSync(file) && inline.test(fs.readFileSync(file, 'utf8'))) return true;
+    }
+  }
+  const extra = process.env.OPENCODE_CONFIG;
+  return !!extra && fs.existsSync(extra) && inline.test(fs.readFileSync(extra, 'utf8'));
+}
+
 /** A successful probe commits the transaction by removing the only rollback snapshot. */
 function upgrade(release) {
+  const judgeDir = path.dirname(judgeFile);
+  if (fs.existsSync(judgeDir) && !fs.lstatSync(judgeDir).isDirectory()) throw Error('Unsafe OpenCode agent directory');
   recover();
   const binary = process.env.DEVICE_OPENCODE_BINARY || 'opencode';
-  const version = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
-  const detected = version.status === 0 ? /^(?:opencode\s+)?v?(\d+)\./i.exec(version.stdout.trim())?.[1] : undefined;
+  const probeVersion = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+  const version = probeVersion.status === 0 ? probeVersion.stdout.trim() : '';
+  const detected = /^(?:opencode\s+)?v?(\d+)\./i.exec(version)?.[1];
   if (detected && detected !== '1' && detected !== '2') throw Error('Unsupported OpenCode version: ' + detected);
   if (!detected) console.warn('Could not detect OpenCode version. Installing the v2 collector by default.');
   const major = detected ?? '2';
@@ -94,14 +127,28 @@ function upgrade(release) {
   const settings = (previous[2]?.toString() || '').split(/\r?\n/).filter(line =>
     !/^\s*(?:export\s+)?(?:AGENT_INSIGHT_PLATFORM_URL|AGENT_INSIGHT_CAPTURE_TOKEN|AGENT_INSIGHT_API_KEY|AGENT_INSIGHT_OPENCODE_UPLOADER|PROJECT_ID)\s*=/.test(line));
   settings.push('AGENT_INSIGHT_PLATFORM_URL=' + release.origin, 'AGENT_INSIGHT_API_KEY=' + release.key);
-  const manifest = { version, scope, digest: hash(collector), uploader: hash(uploader) };
-  const data = [collector, uploader, Buffer.from(settings.join('\n').trimStart() + '\n'), Buffer.from(JSON.stringify(manifest))];
+  const owned = previous[4] && prior?.judgeDigest === hash(previous[4]);
+  const manageJudge = (!previous[4] || owned) && !hasCustomJudge();
+  const judge = manageJudge ? judgeDefinition(major) : previous[4];
+  const manifest = { version, scope, digest: hash(collector), uploader: hash(uploader),
+    ...(manageJudge && { judgeDigest: hash(judge) }) };
+  const data = [collector, uploader, Buffer.from(settings.join('\n').trimStart() + '\n'), Buffer.from(JSON.stringify(manifest)), judge];
   probe(collector, major, scope, false);
-  const changed = data.map((bytes, i) => !previous[i]?.equals(bytes));
+  const changed = data.map((bytes, i) => bytes !== undefined && !previous[i]?.equals(bytes));
   const archives = [];
   try {
     if (changed.some(Boolean)) {
-      save(journal, JSON.stringify({ target: files[0], before: previous.map(b => b?.toString('base64') ?? null), after: data.map(hash) }));
+      // Never copy a user-owned agent into the rollback journal.
+      const size = changed[4] ? 5 : 4;
+      save(journal, JSON.stringify({ target: files[0],
+        before: previous.slice(0, size).map(b => b?.toString('base64') ?? null),
+        after: data.slice(0, size).map(hash) }));
+      if (changed[4]) {
+        fs.mkdirSync(judgeDir, { recursive: true, mode: 0o700 });
+        if (!previous[4]) fs.writeFileSync(judgeFile, judge, { flag: 'wx', mode: 0o600 });
+        else if (read(judgeFile)?.equals(previous[4])) save(judgeFile, judge);
+        else throw Error('OpenCode judge changed during installation');
+      }
       for (const i of [1, 2, 3, 0]) if (changed[i]) save(files[i], data[i]);
     }
     const installed = read(files[0]);
