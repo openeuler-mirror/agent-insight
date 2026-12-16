@@ -20,8 +20,9 @@ export interface AcceptedBatch {
   key: string;
   raw: ArtifactRef & OtlpIntakeMetadata & {
     readonly otlpWire?: OtlpWireFormat;
-    readonly skillBindings?: readonly SkillBinding[];
+    readonly skillBindings?: readonly (SkillBinding & { readonly spanKey?: string })[];
   };
+  skillCalls?: readonly { traceId: string; name: string; spanKey: string }[];
   traceIds: readonly string[];
 }
 

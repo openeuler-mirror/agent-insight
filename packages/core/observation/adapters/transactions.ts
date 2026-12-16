@@ -8,7 +8,7 @@ import { defineStatement as statement } from '../../foundation/storage/runtime/s
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import type { OperationArgs, OperationResult, StorageOperation } from '../../foundation/storage/interfaces/operations';
 import type { ReadSession, TransactionHandlers, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import type { AcceptedBatch, BatchRow, ObservationOperations as Catalog, ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
+import type { AcceptedBatch, BatchRow, SkillBinding, ObservationOperations as Catalog, ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
 import type { TraceEvidence } from '../interfaces/trace-service';
 import { lockTraceMutations, readTraceDeletions, receiptContainsDeleted } from './trace-deletion-records';
 import { readSummaryInputs } from './trace-summary-versions';
@@ -20,6 +20,37 @@ type PersistenceOperations = Catalog & {
   'observation.find-duplicate-batch': StorageOperation<'snapshot', 'workspace', AcceptedBatch, BatchRow | undefined>;
 };
 type SnapshotEvidence = TraceEvidence & { readonly receiptOwner?: string };
+
+const priorSkillReceipts = statement<'read', { projectId: string; principalId: string; traceIds: string[] }, { artifact_ref: string }>(
+  'read', 'observation.prior-skill-receipts', `SELECT b.artifact_ref FROM (
+      SELECT DISTINCT receipt_id FROM observation_trace_batches WHERE project_id=$1 AND trace_id=ANY($2::varchar[])
+    ) AS t JOIN observation_batches b ON b.receipt_id=t.receipt_id
+    WHERE b.project_id=$1 AND b.principal_id=$3 AND b.source='otlp' AND b.artifact_ref LIKE '%"spanKey":%'
+    ORDER BY b.sequence_id`,
+  input => [input.projectId, input.traceIds, input.principalId],
+);
+
+async function pinSkillCalls(session: ReadSession, context: WorkspaceContext, batch: AcceptedBatch) {
+  const calls = batch.skillCalls;
+  if (!calls?.length) return batch.raw;
+  const traceIds = [...new Set(calls.map(call => call.traceId))];
+  const history = await session.query(priorSkillReceipts, { projectId: context.projectId, principalId: context.principalId, traceIds });
+  const active = new Map(batch.raw.skillBindings?.map(binding => [binding.name, binding]));
+  const pending = new Set(calls.map(call => call.spanKey));
+  const previous = new Map<string, SkillBinding>();
+  for (const row of history) {
+    const raw = JSON.parse(row.artifact_ref) as AcceptedBatch['raw'];
+    for (const binding of raw.skillBindings ?? []) {
+      if (binding.spanKey && pending.delete(binding.spanKey)) previous.set(binding.spanKey, binding);
+    }
+    if (!pending.size) break;
+  }
+  const skillBindings = calls.flatMap(({ spanKey, name }) => {
+    const binding = previous.get(spanKey) ?? active.get(name);
+    return binding ? [{ ...binding, spanKey }] : [];
+  });
+  return { ...batch.raw, skillBindings };
+}
 
 const insertBatch = statement<'write', QueryInput<'observation.accept'> & { principalId: string }, BatchRow>(
   'write', 'observation.insert-batch', `INSERT INTO observation_batches
@@ -132,7 +163,9 @@ const handlers = {
         throw new ApplicationError({ code: 'OBSERVATION_TRACE_DELETED', category: 'conflict',
           safeMessage: 'A Trace in this batch was previously deleted.', retryable: false });
       }
-      const inserted = await session.execute(insertBatch, { ...input, projectId: context.projectId, principalId: context.principalId });
+      // The trace lock also covers concurrent re-batching before the first receipt is indexed.
+      const raw = await pinSkillCalls(session, context, input);
+      const inserted = await session.execute(insertBatch, { ...input, raw, projectId: context.projectId, principalId: context.principalId });
       await session.execute(linkBatch, { projectId: context.projectId, batch: input });
       await notifyWork(session, 'trace-index');
       return inserted.rows[0];

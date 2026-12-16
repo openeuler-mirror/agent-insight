@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { migrateSqlite } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
+import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
+import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
+import { createObservationTransactions } from '../../../../packages/core/observation/adapters/transactions';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { collectDiagnosisSkills } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import { parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
@@ -359,7 +366,7 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
   assert.equal(tool.attributes['otel.status_code'], 'ERROR');
 });
 
-test('Jiuwen skill_tool survives indexing as a named Skill without requiring team projection', async () => {
+test('Jiuwen skill_tool survives indexing as a named Skill without requiring team projection', async t => {
   const content = '---\nname: xlsx\nversion: 1.0.0\n---\nread a workbook\n';
   const digest = 'sha256:' + 'c'.repeat(64);
   const tool = (id: string, args: unknown, extra: Record<string, string> = {}) => ({
@@ -420,6 +427,40 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
     }
   }
   assert.deepEqual(collectDiagnosisSkills(detail.spans), [{ name: 'xlsx', version: 7, digest }]);
+  const malformed = createCollectorReplay(undefined, async () => [{ name: 'xlsx', version: 7, digest }]);
+  await malformed.ingest('traces', packet([root,
+    tool('1', args, { 'gen_ai.tool.call.arguments': "{'metadata':{'skill_name':'xlsx'}}" }),
+    tool('2', args, { 'gen_ai.tool.call.result': "{'success': False, 'error':'not found'}" }),
+    tool('5', args, { status: 'failed', 'gen_ai.tool.call.result': '{"success":true}' }),
+    tool('4', args, { executionStatus: 'timeout', 'gen_ai.tool.call.result': '{"success":true}' }),
+  ]));
+  const [invalid] = await malformed.read();
+  assert.deepEqual(collectDiagnosisSkills(invalid.detail.spans), []);
+  assert.equal(invalid.executions[0].toolCallCount, 1);
+  const dir = await mkdtemp(join(tmpdir(), 'jiuwen-snapshot-'));
+  const db = join(dir, 'trace.db');
+  const schema = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
+  await migrateSqlite(db, schema);
+  const runner = createSqliteRunner(db, schema);
+  t.after(async () => { await runner.close(); await rm(dir, { recursive: true, force: true }); });
+  const receipts = createObservationTransactions(runner, replay.context.projectId);
+  let active = 2;
+  const rebatch = createCollectorReplay(undefined, async () => active ? [{ name: 'xlsx', version: active, digest }] : [], receipts);
+  const first = tool('1', args, { 'gen_ai.tool.call.result': '{"success":true}' });
+  const fresh = tool('2', args, { 'gen_ai.tool.call.result': '{"success":true}' });
+  await rebatch.ingest('traces', packet([root, first]));
+  active = 3;
+  await rebatch.ingest('traces', packet([first, fresh]));
+  const versions = async () => (await rebatch.read())[0].detail.spans.filter(s => s.attributes['skill.name'])
+    .sort((a, b) => a.spanId.localeCompare(b.spanId)).map(s => s.attributes['skill.version']);
+  assert.deepEqual(await versions(), [2, 3]);
+  active = 0;
+  await rebatch.ingest('traces', packet([first, others[0]]));
+  assert.deepEqual(await versions(), [2, 3]);
+  active = 4;
+  await rebatch.ingest('traces', packet([tool('1', args, { 'gen_ai.tool.call.result': '{"success":false}' })]));
+  assert.deepEqual(await versions(), [undefined, 3]);
+
   const explicit = createCollectorReplay(undefined, async () => { throw new Error('Unexpected lookup'); });
   await explicit.ingest('traces', packet([root, tool('e', args, { 'skill.name': 'xlsx', 'skill.version': '3' })]));
   assert.equal(collectDiagnosisSkills((await explicit.read())[0].detail.spans)[0]?.version, 3);

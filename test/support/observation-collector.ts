@@ -14,7 +14,8 @@ import type { ObservationSpan, OtlpWireFormat } from '../../packages/core/observ
 const context = { projectId: 'fixture', workspaceId: 'fixture', principalId: 'collector-fixture', requestId: 'collector-replay' };
 const jsonWire: OtlpWireFormat = { media: 'json', compression: 'identity', maxBytes: 16 * 1024 * 1024 };
 
-export function createCollectorReplay(options?: Parameters<typeof createTelemetryIngestion>[3], readActiveSkills?: ReadActiveSkillVersions) {
+export function createCollectorReplay(options?: Parameters<typeof createTelemetryIngestion>[3], readActiveSkills?: ReadActiveSkillVersions,
+  receipts?: Pick<TransactionalStore<ObservationOperations>, 'transaction'>) {
   const raw = new Map<string, Buffer>();
   const batches: { row: BatchRow; traceIds: readonly string[] }[] = [];
   const projected = new Map<string, readonly ObservationSpan[]>();
@@ -39,7 +40,8 @@ export function createCollectorReplay(options?: Parameters<typeof createTelemetr
       assert.deepEqual(who, context);
       if (operation === 'observation.accept') {
         const accepted = input as AcceptedBatch;
-        const row: BatchRow = { receipt_id: accepted.receiptId, sequence_id: String(batches.length + 1),
+        const row: BatchRow = receipts ? await receipts.transaction('observation.accept', context, accepted) : {
+          receipt_id: accepted.receiptId, sequence_id: String(batches.length + 1),
           source: accepted.source, artifact_ref: JSON.stringify(accepted.raw), content_digest: accepted.raw.digest.slice(7),
           state: 'accepted', lease_token: null, attempts: 0, error_id: null };
         batches.push({ row, traceIds: accepted.traceIds });

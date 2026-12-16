@@ -17,7 +17,7 @@ import { indexedExecutionTrace, traceRunStatus } from './indexed-observation';
 export { traceRunStatus } from './indexed-observation';
 import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
-import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
+import { canonicalObservationJson, parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
 import { jiuwenSkillForSnapshot, jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
@@ -40,6 +40,10 @@ async function untilStored<T>(action: () => Promise<T>, code = 'TRACE_STORAGE_UN
 
 function hash(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function skillSpanKey(span: ObservationSpan) {
+  return createHash('sha256').update(canonicalObservationJson(span)).digest('hex');
 }
 
 function decode(raw: Uint8Array, format: BatchRow['source'],
@@ -171,14 +175,17 @@ export function createObservation(
     options?: OtlpIntakeMetadata & { key?: string; wire?: OtlpWireFormat; namespace?: string },
   ) {
     // Resolve against the submitting account once. Worker retries must not follow later catalog changes.
+    const skillCalls: { traceId: string; name: string; spanKey: string }[] = [];
     let skillBindings: AcceptedBatch['raw']['skillBindings'];
     if (source === 'otlp' && readActiveSkillVersions) {
       const names = new Set<string>();
       const verify = new Set<string>();
       for (const span of spans) {
         const request = jiuwenSkillForSnapshot(span);
-        if (request) names.add(request.name);
-        if (request?.content) verify.add(request.name);
+        if (!request) continue;
+        skillCalls.push({ traceId: span.traceId, name: request.name, spanKey: skillSpanKey(span) });
+        names.add(request.name);
+        if (request.content) verify.add(request.name);
       }
       if (names.size) {
         try {
@@ -194,7 +201,8 @@ export function createObservation(
     const digest = raw.digest.slice(7);
     const key = options?.key ?? (options?.namespace ? options.namespace + ':' + digest : digest);
     const row = await untilStored(() => transactional.transaction('observation.accept', context, {
-      receiptId: randomUUID(), source, key, raw: { ...raw, ...(options?.wire && { otlpWire: options.wire }),
+      receiptId: randomUUID(), source, key, ...(skillCalls.length && { skillCalls }),
+      raw: { ...raw, ...(options?.wire && { otlpWire: options.wire }),
         ...(skillBindings?.length && { skillBindings }),
         ...(options?.observedIp && { observedIp: options.observedIp }),
         ...(options?.captureUsername && { captureUsername: options.captureUsername }) },
@@ -395,10 +403,12 @@ export function createObservation(
         return masks.has('') ? [] : withoutDeletedSpans(spans, masks);
       });
       const { captureUsername, skillBindings } = artifact;
-      const bindings = new Map(skillBindings?.map(skill => [skill.name, skill]));
+      // Receipts accepted before per-call snapshots are keyed by Skill name.
+      const bySpan = skillBindings?.[0]?.spanKey !== undefined;
+      const bindings = new Map(skillBindings?.map(skill => [skill.spanKey ?? skill.name, skill]));
       const spans = captureUsername || bindings.size ? active.map(span => {
         const request = bindings.size ? jiuwenSkillForSnapshot(span) : undefined;
-        const skill = request && bindings.get(request.name);
+        const skill = request && bindings.get(bySpan ? skillSpanKey(span) : request.name);
         if (!skill && !captureUsername) return span;
         // Calls with the same name in one receipt may have loaded different versions.
         const conflict = request?.content && createHash('sha256').update(request.content).digest('hex') !== skill?.contentSha256;
