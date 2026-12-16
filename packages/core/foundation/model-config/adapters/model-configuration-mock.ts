@@ -63,6 +63,10 @@ export function createModelConfigurationMock(canWritePrices: (context: CallConte
       return view(settings(context), selectedView === 'registry');
     },
     async updateSettings(context, change) {
+      if (!canWritePrices(context)) {
+        throw modelConfigError('MODEL_CONFIGURATION_FORBIDDEN', 'forbidden',
+          'Project administrator permission is required to change model configuration.');
+      }
       const state = settings(context);
       if (change.action === 'setSearch') {
         state.searchProvider = change.provider;
@@ -92,6 +96,10 @@ export function createModelConfigurationMock(canWritePrices: (context: CallConte
       return view(state);
     },
     async testConnection(context, { configId, config }) {
+      if (!canWritePrices(context)) {
+        throw modelConfigError('MODEL_CONFIGURATION_FORBIDDEN', 'forbidden',
+          'Project administrator permission is required to change model configuration.');
+      }
       const before = configId === undefined ? undefined : requireModel(settings(context), configId);
       const baseUrl = config?.baseUrl ?? (config === undefined ||
         (before?.summary.provider === config.provider && before.summary.protocol === config.protocol) ? before?.baseUrl : undefined);

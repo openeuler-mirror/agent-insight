@@ -142,6 +142,10 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
     },
     async readSettings(context, view) { return publicSettings(await state.read(context), view === 'registry' ? context : undefined); },
     async updateSettings(context, change) {
+      if (!options.canWritePrices(context)) {
+        throw modelConfigError('MODEL_CONFIGURATION_FORBIDDEN', 'forbidden',
+          'Project administrator permission is required to change model configuration.');
+      }
       return publicSettings(await state.update(context, current => {
         if (change.action === 'setSearch') {
           const searchKey = change.apiKey === undefined ? current.searchKey :
@@ -171,6 +175,10 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       }));
     },
     async testConnection(context, { configId, config }) {
+      if (!options.canWritePrices(context)) {
+        throw modelConfigError('MODEL_CONFIGURATION_FORBIDDEN', 'forbidden',
+          'Project administrator permission is required to change model configuration.');
+      }
       const before = configId === undefined ? undefined : requireModel(await state.read(context), configId);
       const draft: ModelConnection | undefined = config ?? before;
       if (!draft) throw modelConfigError('MODEL_CONFIGURATION_TARGET_REQUIRED', 'invalid-input', 'Select a model to test.');
