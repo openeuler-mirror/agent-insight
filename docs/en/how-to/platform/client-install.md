@@ -12,8 +12,6 @@
 4. Check each installation result separately. Linux uses user systemd when available and a detached process otherwise. macOS uses a LaunchAgent. The installer waits for WebSocket readiness. A collector can still report if the resident process fails.
 5. Restart the Agent and run a new task. Find the trace under **Trace Analysis**. Check device status and advertised capabilities under **Client Config**. Reinstall with the same platform, account, user and state directory to reuse the device.
 
-In a minimal Linux container, first run `test -x /usr/bin/flock`. For example, in a UBI9 Minimal client image, run `microdnf install -y util-linux-core` during the build and switch back to the original non-root user. Without `flock`, the collector can still upload but the resident client reports that it cannot lock the installation. Install the dependency and rerun the same command as the original user.
-
 ![Select a collector, with the command hidden](../../../images/install.en.png)
 
 ## Paths and framework setup

@@ -303,13 +303,10 @@ agent-insight/
 ├── deploy/                         # 平台及采集器的构建和部署
 │   ├── collectors/build-client-install.mjs
 │   ├── images/Dockerfile           # API 与 Web 镜像的多阶段构建
-│   ├── compose/
-│   │   ├── platform.yaml           # Docker Compose 部署
-│   │   └── observation-acceptance.yaml # 系统测试使用的隔离数据库
-│   └── kubernetes/
-│       ├── base/                   # 应用、ClickHouse、服务及持久卷声明
-│       └── overlays/openshift/      # HTTPS Route
-├── scripts/{prepare-deployment-env,start-source,build-images,start-image,start-openshift}.sh
+│   └── compose/
+│       ├── platform.yaml           # 平台镜像部署
+│       └── observation-acceptance.yaml # 系统测试使用的隔离数据库
+├── scripts/{prepare-deployment-env,start-source,start-image}.sh
 ├── tools/                          # 按需运行的项目开发和维护工具
 │   └── skills/                     # Benchmark 接入、PR 自检
 ├── docs/                           # 面向使用者、部署人员和开发者的公开文档
@@ -773,7 +770,7 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 
 ### 5.3 多架构镜像和部署文件放在哪里
 
-`deploy/images/Dockerfile` 统一构建 UBI9 API 和 Web 运行镜像。每个版本分别生成 AMD64、ARM64 两组标签，Docker Compose 和 OpenShift 复用同一架构的镜像。迁移任务使用 API 镜像。Compose 编排放在 `deploy/compose/`，Kubernetes 通用资源放在 `deploy/kubernetes/base/`，OpenShift Route 放在 `deploy/kubernetes/overlays/openshift/`。OpenShift 启动脚本按项目复用 Secret、注入公开地址和镜像引用。SQLite 与产物共用应用卷，ClickHouse 单独挂卷。两者均按单副本重建。
+`deploy/images/` 和 `deploy/compose/` 统一管理。同一发布标签支持 AMD64 / ARM64；后续 Kubernetes 放 `deploy/kubernetes/base/`，OpenShift 差异放 `overlays/openshift/`。
 
 集群中各平台副本连接同一事务库，并能读取同一份原始 Trace、附件和报告。部署时由单个进程执行迁移，再完成首次管理员初始化。新增副本以 `GET /health` 检查进程，以 `GET /ready` 检查两库及必要表是否可读，再接收业务流量。已有任务按第 3.6 节的领取有效期判断是否接管。（见部署专项《Agent Insight 多实例部署改造分析》）
 

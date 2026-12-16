@@ -10,8 +10,6 @@
 - 标准部署已准备安装产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 时保持目录内的清单、采集器和客户端与发布版本一致。
 - 常驻客户端需要 Node.js 20.3 或更高。Linux 还要有 `/usr/bin/flock`，macOS 使用 `/usr/bin/lockf`。在运行 Agent 的用户及环境下安装。Windows 请按框架使用页面提供的 PowerShell 步骤。
 
-精简 Linux 容器内先执行 `test -x /usr/bin/flock`。例如在 UBI9 Minimal 的客户端镜像构建阶段使用 `microdnf install -y util-linux-core`，再切回原来的非特权用户。缺少 `flock` 时采集器仍可上报，常驻客户端会提示无法锁定安装。补齐依赖后，以原用户重新执行同一条安装命令。
-
 ## 2. 网页登录安装
 
 1. 以数据所属账号登录，打开 **配置 → 客户端安装**（`/accessconfig/install`）。普通 Agent 可以多选。LangChain / LangGraph、LlamaIndex、AutoGen 单独选择，再点一次收起。

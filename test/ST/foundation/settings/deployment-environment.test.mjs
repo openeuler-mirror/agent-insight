@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -29,14 +29,14 @@ test('image builds pair Web and API by architecture and only export verified pai
 echo "$*" >> "$CALLS"
 case "$*" in
   "buildx build "*) exit 0 ;;
-  "image inspect "*amd64) echo "linux/amd64 1048576 ubi9/nodejs-22-minimal 1000:0" ;;
-  "image inspect "*arm64) echo "$ARM_PLATFORM 1048576 $RUNTIME" ;;
+  "image inspect "*amd64) echo "linux/amd64 1048576" ;;
+  "image inspect "*arm64) echo "$ARM_PLATFORM 1048576" ;;
   "save "*) echo "$*" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
-  const build = (args, platform = 'linux/arm64', runtime = 'ubi9/nodejs-22-minimal 1000:0') => exec('bash', [buildImages, ...args], {
-    cwd, env: { ...env, PATH: cwd + ':' + env.PATH, CALLS: calls, ARM_PLATFORM: platform, RUNTIME: runtime },
+  const build = (args, platform = 'linux/arm64') => exec('bash', [buildImages, ...args], {
+    cwd, env: { ...env, PATH: cwd + ':' + env.PATH, CALLS: calls, ARM_PLATFORM: platform },
   });
   const exportArgs = ['--version', 'v1', '--output', 'images'];
   await assert.rejects(build(['other']), /amd64/);
@@ -52,8 +52,6 @@ esac
   assert.doesNotMatch(await readFile(calls, 'utf8'), /arm64|^save /m);
   await assert.rejects(build(['amd64', '--load-only', ...exportArgs]), /Usage/);
   await assert.rejects(build(['arm64', ...exportArgs], 'linux/amd64'), /linux\/arm64/);
-  await assert.rejects(build(['arm64', ...exportArgs], 'linux/arm64', 'debian 1000:0'), /Expected UBI9/);
-  await assert.rejects(build(['arm64', ...exportArgs], 'linux/arm64', 'ubi9/nodejs-22-minimal 0'), /Expected UBI9/);
   await assert.rejects(stat(join(cwd, 'images')), { code: 'ENOENT' });
   await writeFile(calls, '');
   await build(['all', ...exportArgs]);
@@ -74,52 +72,6 @@ esac
   }
   await assert.rejects(build(['amd64', ...exportArgs]), /already exists/);
   assert.equal(await readFile(join(cwd, 'images', 'MD5SUMS'), 'utf8'), checksums);
-});
-
-test('OpenShift selects matching API and Web images and preserves the deployment secret', async t => {
-  const start = fileURLToPath(new URL('../../../../scripts/start-openshift.sh', import.meta.url));
-  const cwd = await mkdtemp(join(tmpdir(), 'insight-oc-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  const calls = join(cwd, 'calls');
-  await writeFile(join(cwd, 'oc'), `#!/bin/sh
-set -eu
-[ "$1" = "-n" ] && [ "$2" = "qa" ] || exit 1
-shift 2
-echo "$*" >> "$CALLS"
-case "$1 $2" in
-  "get secret") echo "$EXISTING" ;;
-  "get pvc") echo "pvc/agent-insight-ocp" ;;
-  "get route") echo "test.example.org" ;;
-  "apply -f") grep -q 'kind: Route' "$3" ;;
-  "apply -k") cat "$3/kustomization.yaml" >> "$CALLS" ;;
-  "rollout status") exit 0 ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o755 });
-  const deploy = (api, web, secret = 'secret/agent-insight-ocp-secret') => exec('bash', [start, 'qa'], {
-    cwd, env: {
-      ...env, PATH: cwd + ':' + env.PATH, CALLS: calls, EXISTING: secret,
-      AGENT_INSIGHT_API_IMAGE: 'registry.example.org:5000/team/api:' + api,
-      AGENT_INSIGHT_WEB_IMAGE: 'registry.example.org:5000/team/web:' + web,
-      CLICKHOUSE_IMAGE: 'clickhouse/clickhouse-server:26.8',
-    },
-  });
-  await assert.rejects(deploy('v1-amd64', 'v1-arm64'), /Conflicting image architectures/);
-  await assert.rejects(stat(calls), { code: 'ENOENT' });
-  await assert.rejects(deploy('v1', 'v1', ''), /Restore the original Secret/);
-  for (const tag of ['v1-amd64', 'v1-arm64', 'v1']) {
-    await writeFile(calls, '');
-    await deploy(tag, tag);
-    const commands = await readFile(calls, 'utf8');
-    for (const target of ['api', 'web']) {
-      assert.ok(commands.includes(`newName: 'registry.example.org:5000/team/${target}'\n    newTag: '${tag}'`));
-    }
-    assert.ok(commands.includes('value: https://test.example.org'));
-    assert.doesNotMatch(commands, /create secret/);
-    if (tag === 'v1') assert.doesNotMatch(commands, /nodeSelector/);
-    else assert.ok(commands.includes('kubernetes.io~1arch\n        value: ' + tag.slice(3)));
-    assert.match(commands, /rollout status deployment\/agent-insight-clickhouse[\s\S]*rollout status deployment\/agent-insight-ocp/);
-  }
 });
 
 test('manual offline packaging validates database selections before downloads and generates local credentials', async t => {
@@ -238,8 +190,7 @@ test('upgrades fill an omitted or empty key without rotating existing credential
   const updated = old.replace('OBS_TOKEN', 'PLATFORM_BOOTSTRAP_TOKEN');
   const source = join(directory, 'existing.env');
   const link = join(directory, 'selected.env');
-  await writeFile(source, old);
-  await chmod(source, 0o640);
+  await writeFile(source, old, { mode: 0o640 });
   await symlink('existing.env', link);
   await Promise.all(Array.from({ length: 4 }, () => prepare(link, 'source')));
   const filled = await readFile(source, 'utf8');
