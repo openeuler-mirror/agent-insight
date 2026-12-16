@@ -112,13 +112,21 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 将 `all` 改为逗号分隔的场景编号可单独复验。可通过 `CORE_E2E_CHROME_PATH` 和 `CORE_E2E_OPENCODE_BINARY` 指定工具路径，通过 `CORE_E2E_ARTIFACTS` 指定证据目录。执行时生产编译 Web，逐例启动独立 SQLite、ClickHouse 和 API。模型 HTTP 响应来自本地协议夹具，浏览器、OpenCode 工具和 Trace 上报实际执行。报告记录源码提交、工作区状态和各阶段结果。缺少产品能力或部署依赖的用例记录为 `BLOCKED`，整轮以非零状态退出。
 
 
-AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。两个目标共用同一个门禁，运行 Harbor Python 回归、完整 UT、Web 生产编译和核心 E2E 001–005。PR 的流水线页可查看每项结果。
+AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。在 PR 的 Actions 页打开对应运行，可以分别查看 8 个 Job。
+
+1. **生产编译**固定测试提交，编译一次 Web，上传 `e2e-build`。Next.js 的接口转发地址在编译时确定，5 个隔离容器各自在相同端口启动自己的后端。
+2. **UT** 和 **001–005** 在编译成功后可并行执行。UT 包括 Harbor Python、流水线契约检查和完整 Node UT。每个 E2E Job 下载并校验这次编译产物，只跑自己的场景。实际并发数取决于可用执行机。
+3. **汇总与门禁**在前置任务失败时仍会运行。7 个前置任务必须都成功，报告中的提交、运行、重跑轮次和编译产物必须匹配。缺少报告、缺少必要步骤、阻塞或跳过整个 Job 都不能通过。需要重跑时，请重跑整条流水线。
+
+每个 Job 有摘要和分阶段制品。最终制品 `pr-e2e` 包含 `summary.md`、`report.html` 和 `report.json`。Node 和 Python 的跳过项单独计数。PR 校验只有读取权限。
+
+独立的 `PR Result Comment` 从受信任的 `master` 每 5 分钟扫描最近 24 小时的 PR 运行。它核对当前 PR 最新提交、平台任务和汇总报告，通过 `action-bot` 在目标为 `master` 的 PR 下创建或更新一条结果评论。执行机排队会延后评论。评论异常不改变门禁结果。需要排查时，可在该工作流选择 `master`，填写 `pr_number`，勾选 `dry_run` 预览。指定 `run_id` 时仍须对应当前提交的最新运行。
 
 流水线通过版本标签引用 Linux AMD64 镜像。镜像预装 Node.js、Chromium、OpenCode 和 ClickHouse。门禁与平台 API 复用同一个 Harbor 构建阶段。门禁使用 `/opt/harbor/bin/python`（Python 3.12）、`/opt/harbor/bin/uv`（0.9.26）和 Harbor 0.27.0，无需在运行时下载 Python 依赖。Node.js 依赖仍按仓库锁文件安装。
 
-维护者从仓库根目录执行 `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`，其中 `CI_IMAGE` 使用 SWR 仓库中未占用的新标签。在挂载源码的容器中用 `--init --network none` 执行工作流的 Harbor 测试步骤，确保测试进程的 PID 大于 1，验证通过后推送并确认可匿名拉取，再更新 `.atomgit/workflows/pr-e2e.yml` 的 `container.image`。保留旧标签供回退。
+维护者从仓库根目录执行 `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`，其中 `CI_IMAGE` 使用 SWR 仓库中未占用的新标签。在挂载源码的容器中用 `--init --network none` 执行工作流的 Harbor 测试步骤，确保测试进程的 PID 大于 1，验证通过后推送并确认可匿名拉取，再同步更新 `.atomgit/workflows/pr-e2e.yml` 和 `pr-result-comment.yml` 的所有 `container.image`。保留旧标签供回退。
 
-CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。核心 E2E 失败时，流水线上传 `core-e2e-failure` 制品，记录场景、阶段、耗时和错误类别。
+CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。各场景的 `e2e-result-001` 至 `e2e-result-005` 制品只记录阶段状态、耗时、错误类别和本次构建标识，不上传原始请求、Trace 或账号凭据。
 
 新代码的引用在当前目录结构内闭合，历史实现可在 Git 历史中查阅。
 
