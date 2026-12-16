@@ -1,6 +1,6 @@
 import { isJiuwenInternalAgentSpan, isJiuwenSkillLoader } from '../adapters/jiuwen-otlp';
 import type { ObservedExecution, ObservationExecutionProjection } from '../interfaces/observation-browser-service';
-import type { ObservationSpan, ObservationTraceDetail, ObservationValue, TraceStatus } from '../interfaces/trace-service';
+import { belongsToSingleJiuwenAgent, type ObservationSpan, type ObservationTraceDetail, type ObservationValue, type TraceStatus } from '../interfaces/trace-service';
 import { benchmarkModelPrompt } from '../adapters/harbor-benchmark-otlp';
 import { frameworkCompletion } from './stored-framework-intake';
 
@@ -104,7 +104,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
   const agents = trace.spans.filter(span => span !== root && isAgent(span));
   const members = new Set([root.spanId, ...agents.map(span => span.spanId)]);
   const groups = new Map<string, ObservationSpan[]>();
-  const owners = new Map<string, string>();
+  const owners = new Map<string, string | undefined>();
   for (const span of trace.spans) {
     const path = new Set<string>();
     let parent: string | undefined = span.spanId;
@@ -112,8 +112,10 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       path.add(parent);
       parent = byId.get(parent)?.parentSpanId;
     }
-    const owner = parent && members.has(parent) ? parent : (parent && owners.get(parent)) || root.spanId;
-    for (const id of path) owners.set(id, owner);
+    const resolved = parent && members.has(parent) ? parent : parent && owners.get(parent);
+    for (const id of path) owners.set(id, resolved);
+    if (isJiuwenSkillLoader(span) && !(agents.length ? resolved : belongsToSingleJiuwenAgent(span, root, !!resolved))) continue;
+    const owner = resolved || root.spanId;
     const group = groups.get(owner) ?? [];
     group.push(span);
     groups.set(owner, group);
@@ -124,6 +126,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
     .reduce<ObservationSpan | undefined>((last, item) => !last || BigInt(item.startTimeUnixNano) > BigInt(last.startTimeUnixNano) ? item : last, undefined);
   const make = (span: ObservationSpan, children: readonly ObservationSpan[], isSubagent: boolean): ObservedExecution => {
     const a = span.attributes;
+    const pendingLoad = span.parentSpanId && !byId.has(span.parentSpanId) && isJiuwenSkillLoader(span);
     const framework = text(a.framework, a['agent_insight.framework'], a['agent.framework'], root.attributes.framework);
     const selected = isSubagent ? agentValues(span, children) : undefined;
     const modelCandidates = children.filter(isModel);
@@ -179,7 +182,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       toolCallCount: measure(a.toolCallCount) ?? toolSpans.length,
       toolCallErrorCount: measure(a.toolCallErrorCount) ?? tools.filter(item => item.failed).length,
       llmCalls: measure(a.llmCallCount) ?? modelSpans.length,
-      skills: [...new Set([...strings(a.skills), ...[a['skill.name']].flatMap(item => text(item) ?? []),
+      skills: pendingLoad ? [] : [...new Set([...strings(a.skills), ...[a['skill.name']].flatMap(item => text(item) ?? []),
         ...(groups.get(span.spanId) ?? []).flatMap(item => isJiuwenSkillLoader(item) ? text(item.attributes['skill.name']) ?? [] : [])])],
       agents: relatedAgents,
       subagentName: text(a.subagentName), subagentType: text(a.subagentType),

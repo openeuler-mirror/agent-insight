@@ -190,6 +190,11 @@ test('default diagnosis keeps the root cause and all quoted evidence with the se
     startTimeUnixNano: '1700000000500000000', endTimeUnixNano: '1700000003900000000' };
   const childLoad = load('6', child.spanId, 'xlsx', true);
   const rootLoad = load('7', root.spanId, 'xlsx', true);
+  const subject = 'openjiuwen.execution.subject.id';
+  const main = { ...root, attributes: { ...root.attributes, [subject]: 'main' } };
+  const other = { ...rootLoad, attributes: { ...rootLoad.attributes, [subject]: 'other' } };
+  assert.equal(await diagnose([main, ...spans.slice(1), other]), undefined);
+  assert.equal(await diagnose([main, ...spans.slice(1), { ...rootLoad, parentSpanId: '9'.repeat(16) }]), undefined);
   assert.equal(await diagnose([root, ...spans.slice(1), child, childLoad]), undefined);
   assert.equal(await diagnose([root, ...spans.slice(1), childLoad]), undefined);
   assert.equal(await diagnose([root, spans[1], { ...spans[2], parentSpanId: child.spanId }, spans[3], child, rootLoad]), undefined);

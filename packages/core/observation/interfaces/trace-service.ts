@@ -199,6 +199,16 @@ export function isJiuwenSkillLoader(span: Pick<ObservationSpan, 'attributes'>) {
   return span.attributes.kind === 'skill' && span.attributes['gen_ai.tool.name'] === 'skill_tool' && isJiuwenSpan(span);
 }
 
+export function belongsToSingleJiuwenAgent(load: ObservationSpan, agent: ObservationSpan, linked: boolean) {
+  const subject = load.attributes['openjiuwen.execution.subject.id'];
+  const owner = agent.attributes['openjiuwen.execution.subject.id'];
+  if (typeof subject === 'string' && subject.trim() && typeof owner === 'string' && owner.trim()) {
+    return subject.trim() === owner.trim();
+  }
+  // Older reports omit the parent. A supplied parent can arrive in a later batch.
+  return linked || !load.parentSpanId;
+}
+
 export function isFailedJiuwenSkillLoad(span: Pick<ObservationSpan, 'attributes'>, parsedResult?: Record<string, unknown>) {
   if (!isJiuwenSkillLoader(span)) return false;
   const a = span.attributes;

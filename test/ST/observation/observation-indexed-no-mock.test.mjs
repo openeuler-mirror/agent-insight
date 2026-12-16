@@ -76,6 +76,8 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
   const teamId = 'b'.repeat(32);
   const partialId = 'c'.repeat(32);
   const subagentId = 'd'.repeat(32);
+  const pendingId = 'e'.repeat(32);
+  const loneId = 'f'.repeat(32);
   const span = (id, parent, name, fields) => ({
     traceId, spanId: id.repeat(16), parentSpanId: parent?.repeat(16), name,
     startTimeUnixNano: '179444160000000000' + id, endTimeUnixNano: '1794441600150000000',
@@ -122,6 +124,13 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     loader('5', '4', 'annual report'), loader('6', '4', 'annual report'),
     span('7', '4', 'download', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'download' }),
     ...team, ...partial, ...subagent,
+    ...[
+      span('1', undefined, 'main', { 'gen_ai.operation.name': 'invoke_agent' }),
+      loader('2', '9', 'missing parent'), span('3', '9', 'step', { kind: 'chain' }),
+      loader('4', '3', 'missing ancestor'), loader('5', '1', 'connected'),
+      span('6', '9', 'read_file', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'read_file' }),
+    ].map(item => ({ ...item, traceId: pendingId })),
+    { ...loader('2', '9', 'waiting for root'), traceId: loneId },
   ] }] }] };
   await replay.ingest('traces', packet);
   const executions = (await replay.read()).flatMap(result => result.executions);
@@ -136,7 +145,7 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     CREATE TABLE overlays (execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String),
       state Nullable(String), score Nullable(Float64)) ENGINE=Memory;
     CREATE TABLE ras_faults (task_id String) ENGINE=Memory;
-    INSERT INTO published VALUES ('${traceId}', 'batch'), ('${teamId}', 'batch'), ('${partialId}', 'batch'), ('${subagentId}', 'batch');
+    INSERT INTO published VALUES ${[traceId, teamId, partialId, subagentId, pendingId, loneId].map(id => "('" + id + "', 'batch')").join(',')};
     INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
     ${executionFactsSql(true)}
     SELECT execution_key, skills, has(skills,'xlsx') AS workbook, has(skills,'annual report') AS annual,
@@ -153,6 +162,8 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     { execution_key: partialId, skills: ['annual report'], workbook: 0, annual: 1, tools_count: 0 },
     { execution_key: subagentId, skills: [], workbook: 0, annual: 0, tools_count: 0 },
     { execution_key: subagentId + ':' + '2'.repeat(16), skills: ['xlsx'], workbook: 1, annual: 0, tools_count: 0 },
+    { execution_key: pendingId, skills: ['connected'], workbook: 0, annual: 0, tools_count: 1 },
+    { execution_key: loneId, skills: [], workbook: 0, annual: 0, tools_count: 0 },
   ]);
   for (const fact of facts) {
     const execution = executions.find(row => row.executionId === fact.execution_key);

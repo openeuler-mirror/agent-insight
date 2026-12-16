@@ -206,11 +206,11 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         arrayFold((indices, step) -> ${jump},
           range(toUInt64(ceil(log2(greatest(length(skill_subjects),1))))), skill_parents) AS skill_ancestors,
         arrayMap(load -> tuple(load.1, if(project_skills, skill_subjects[skill_ancestors[load.3]],load.2),
-          owners[load.3]), trace_skill_loads) AS resolved_skill_loads,
+          owners[load.3], empty(trace_spans[load.3].2)), trace_skill_loads) AS resolved_skill_loads,
         arrayMap(load -> tuple(load.1,
           if(notEmpty(load.2) AND (length(execution_subjects) > 1 OR notEmpty(execution_subjects[1])),
             if(countEqual(execution_subjects, load.2) = 1, execution_spans[indexOf(execution_subjects, load.2)].1, ''),
-            if(load.3 = 0 AND length(execution_spans) = 1, root_key, span_keys[load.3]))),
+            if(load.3 = 0 AND load.4 AND length(execution_spans) = 1, root_key, span_keys[load.3]))),
           resolved_skill_loads) AS skill_owners
       FROM paths
     ),
@@ -311,9 +311,10 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         coalesce(${numeric('toolCallErrorCount')},arrayCount(s -> ${attribute('otel.status_code','s.6')}='ERROR'
           OR ${attribute('status','s.6')}='error', ${toolSpans})) AS tool_error_count,
         coalesce(${numeric('llmCallCount')},toFloat64(length(${modelSpans}))) AS llm_count,
-        arrayDistinct(arrayFilter(s -> NOT empty(trimBoth(s)),
+        if(notEmpty(current_span.2) AND ${jiuwenSkillLoaderSql('attributes')} AND ${lookup}(span_keys,current_span.2) = 0,
+          [], arrayDistinct(arrayFilter(s -> NOT empty(trimBoth(s)),
           arrayConcat(JSONExtract(attributes,'skills','Array(String)'),[${attribute('skill.name')}],
-            arrayMap(load -> load.1,skill_loads)))) AS skills,
+            arrayMap(load -> load.1,skill_loads))))) AS skills,
         arrayDistinct(arrayFilter(s -> NOT empty(s),
           if(is_subagent, [ifNull(${text(...names)},'')],arrayMap(s -> ifNull(${selectString(...names)},''),execution_spans)))) AS agents,
         arrayMap(s -> tuple(assumeNotNull(${selectString(...model)}),${spanDuration('s')},

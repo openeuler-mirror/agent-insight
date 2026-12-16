@@ -49,6 +49,32 @@ test('Skills review accepts a Jiuwen version snapshot only for the execution tha
   const load = span(tool, 'skill_tool', '30', root, { ...fields, 'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}',
     'gen_ai.tool.call.result': '{"success":true}' });
   const single = { ...trace, spans: [agent, load] };
+  const pending = { ...trace, spans: [agent, { ...load, parentSpanId: child }] };
+  const pendingEvidence = findDebugEvidence(pending, traceId, [], executionProjection);
+  assert.equal(pendingEvidence.skill, undefined);
+  assert.equal(pendingEvidence.steps[1].outsideExecution, true);
+  assert.deepEqual(executionProjection.summarize(pending)[0].skills, []);
+  const legacy = { ...trace, spans: [agent, { ...load, parentSpanId: undefined }] };
+  const legacyEvidence = findDebugEvidence(legacy, traceId, [], executionProjection);
+  assert.deepEqual(legacyEvidence.skill, expected);
+  assert.equal(legacyEvidence.steps[1].outsideExecution, undefined);
+  const failedLegacy = { ...legacy, spans: [agent, { ...legacy.spans[1], attributes: { ...fields, 'otel.status_code': 'ERROR' } }] };
+  assert.equal(findDebugEvidence(failedLegacy, traceId, [], executionProjection).skill, undefined);
+  const subject = 'openjiuwen.execution.subject.id';
+  for (const owner of ['main', 'other']) {
+    const declared = { ...pending, spans: [
+      { ...agent, attributes: { ...agent.attributes, [subject]: 'main' } },
+      { ...pending.spans[1], attributes: { ...fields, [subject]: owner } },
+    ] };
+    assert.deepEqual(findDebugEvidence(declared, traceId, [], executionProjection).skill, owner === 'main' ? expected : undefined);
+    assert.deepEqual(executionProjection.summarize(declared)[0].skills, owner === 'main' ? ['xlsx'] : []);
+  }
+  const lone = { ...pending, rootSpanId: tool, spans: pending.spans.slice(1) };
+  assert.equal(findDebugEvidence(lone, traceId, [], executionProjection).skill, undefined);
+  assert.deepEqual(executionProjection.summarize(lone)[0].skills, []);
+  const connected = { ...pending, spans: [...pending.spans, span(child, 'step', '20', root, { kind: 'chain' })] };
+  assert.deepEqual(findDebugEvidence(connected, traceId, [], executionProjection).skill, expected);
+  assert.deepEqual(executionProjection.summarize(connected)[0].skills, ['xlsx']);
   const evidence = findDebugEvidence(single, traceId, [], executionProjection);
   assert.deepEqual(evidence.skill, expected);
   assert.equal(evidence.steps[1].inputContext, '{"skill_name":"xlsx"}');
