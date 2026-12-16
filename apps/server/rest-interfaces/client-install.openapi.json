@@ -359,6 +359,7 @@
                 "opencode-commands.si-optimizer",
                 "opencode-offline-fix",
                 "opencode-tui",
+                "opencode-upgrade",
                 "opencode-uploader",
                 "opencode-v1",
                 "pi-agent.assets",
