@@ -14,7 +14,11 @@ export interface SkillBinding {
 export type ReadActiveSkillVersions = (context: WorkspaceContext, names: readonly string[], verify: readonly string[]) =>
   Promise<readonly SkillBinding[]>;
 
-export type SkillSnapshot = (SkillBinding | { readonly name: string; readonly unbound: true }) & {
+export type SkillSnapshot = (SkillBinding | {
+  readonly name: string;
+  readonly unbound: true;
+  readonly reason?: 'no_active_version' | 'lookup_failed';
+}) & {
   readonly spanKey?: string;
   readonly callKey?: string;
 };

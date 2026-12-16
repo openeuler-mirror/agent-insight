@@ -408,6 +408,16 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
     attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'invoke_agent' }) };
   const input = packet([...calls, ...others, root]);
   assert.deepEqual(collectDiagnosisSkills(parseOtlp(packet([tool('e', args, { 'skill.version': '77' })]))), []);
+  const pin = { 'skill.name': 'xlsx', 'skill.version': '7', 'skill.digest': digest };
+  const [pinned, inconsistent, partialPin] = parseOtlp(packet([
+    tool('1', args, pin),
+    tool('2', args, { ...pin, 'agent_insight.skill.content_sha256': '0'.repeat(64) }),
+    tool('4', args, { ...pin, 'gen_ai.tool.call.result': '{"success":true,"data":{"skill_content":"partial","truncated":true}}' }),
+  ]));
+  assert.equal(pinned.attributes['agent_insight.skill.content_sha256'], createHash('sha256').update(content).digest('hex'));
+  assert.equal(inconsistent.attributes['agent_insight.skill.binding_unverified'], true);
+  assert.deepEqual(collectDiagnosisSkills([inconsistent]), []);
+  assert.equal(partialPin.attributes['agent_insight.skill.content_sha256'], undefined);
   const raw = parseOtlp(input);
   assert.equal(raw[0].attributes['skill.name'], 'xlsx');
   assert.equal(raw[1].attributes.kind, 'skill');
@@ -501,6 +511,11 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
   active = 5;
   await rebatch.ingest('traces', packet([missing, unregistered, unavailable, tool('8', args)]));
   assert.deepEqual(await versions(), [undefined, 3, undefined, undefined, undefined, 5]);
+  const latest = (await receipts.read('observation.trace-batches', rebatch.context, { traceId: span.traceId })).at(-1)!;
+  const row = await receipts.read('observation.receipt', rebatch.context, { id: latest.receipt_id });
+  const snapshots = JSON.parse(row!.artifact_ref).skillBindings;
+  assert.deepEqual(snapshots.map((item: { reason?: string }) => item.reason),
+    ['no_active_version', 'no_active_version', 'lookup_failed', undefined]);
   await rebatch.ingest('traces', packet([tool('5', args)]));
   assert.deepEqual(await versions(), [undefined, 3, 5, undefined, undefined, 5]);
   const byCallId = (id: string) => tool('9', { ...args, action: 'open' }, { 'gen_ai.tool.call.id': id });
@@ -515,6 +530,22 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
   noResult.attributes = noResult.attributes.filter(field => field.key !== 'gen_ai.tool.call.result');
   await rebatch.ingest('traces', packet([byCallId('next'), noResult]));
   assert.deepEqual((await versions()).slice(-2), [6, 6]);
+
+  const replayIds = (id: string, field: string) => [
+    tool('b', args, { 'gen_ai.tool.call.arguments': `{"skill_name":"xlsx","file_id":${id}}` }),
+    tool('c', args, { 'gen_ai.tool.call.result': `{"success":true,"data":{"request_id":${id}}}` }),
+    tool('d', args, { 'gen_ai.tool.id': id }),
+    tool('e', args, { [field]: 'same-call' }),
+  ];
+  await rebatch.ingest('traces', packet(replayIds('1987654321234567890', 'gen_ai.tool.id')));
+  active = 7;
+  await rebatch.ingest('traces', packet(replayIds('1987654321234567891', 'gen_ai.tool.call.id')));
+  assert.deepEqual((await versions()).slice(-4), [7, 7, 7, 6]);
+  const deep = '['.repeat(10000) + '0' + ']'.repeat(10000);
+  await rebatch.ingest('traces', packet([tool('f', args, {
+    'gen_ai.tool.call.result': `{"success":true,"data":{"meta":${deep}}}`,
+  })]));
+  assert.equal((await versions()).at(-1), 7);
 
   const explicit = createCollectorReplay(undefined, async () => { throw new Error('Unexpected lookup'); });
   await explicit.ingest('traces', packet([root, tool('e', args, { 'skill.name': 'xlsx', 'skill.version': '3' })]));

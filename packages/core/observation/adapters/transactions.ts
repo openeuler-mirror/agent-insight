@@ -36,13 +36,13 @@ async function pinSkillCalls(session: ReadSession, context: WorkspaceContext, ba
   const traceIds = [...new Set(calls.map(call => call.traceId))];
   const history = await session.query(priorSkillReceipts, { projectId: context.projectId, principalId: context.principalId, traceIds });
   const active = new Map(batch.raw.skillBindings?.map(binding => [binding.name, binding]));
-  const legacy = new Map(calls.map(call => [call.spanKey, call.callKey]));
-  const pending = new Set(legacy.values());
+  const exact = new Map(calls.map(call => [call.spanKey, call.callKey]));
+  const pending = new Set(exact.values());
   const previous = new Map<string, SkillSnapshot>();
   for (const row of history) {
     const raw = JSON.parse(row.artifact_ref) as AcceptedBatch['raw'];
     for (const binding of raw.skillBindings ?? []) {
-      const key = binding.callKey ?? (binding.spanKey && legacy.get(binding.spanKey));
+      const key = (binding.spanKey && exact.get(binding.spanKey)) ?? binding.callKey;
       if (key && pending.delete(key)) previous.set(key, binding);
     }
     if (!pending.size) break;
@@ -50,7 +50,9 @@ async function pinSkillCalls(session: ReadSession, context: WorkspaceContext, ba
   const skillBindings = calls.map(({ spanKey, callKey, name }): SkillSnapshot => {
     // A later registration cannot establish which version ran before the first receipt.
     const binding = previous.get(callKey) ?? active.get(name);
-    return binding ? { ...binding, spanKey, callKey } : { name, spanKey, callKey, unbound: true };
+    if (binding) return { ...binding, spanKey, callKey };
+    // A successful lookup with no active version returns an empty list.
+    return { name, spanKey, callKey, unbound: true, reason: batch.raw.skillBindings ? 'no_active_version' : 'lookup_failed' };
   });
   return { ...batch.raw, skillBindings };
 }

@@ -228,6 +228,16 @@ function toolJson(value: unknown): unknown {
   try { return JSON.parse(value); } catch { return undefined; }
 }
 
+function snapshotValue(raw: unknown, parsed: unknown) {
+  // Preserve wire text when canonical JSON would round an ID or recurse too deeply.
+  function safe(value: unknown, depth: number): boolean {
+    if (typeof value === 'number') return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+    if (!value || typeof value !== 'object') return true;
+    return depth < 32 && Object.values(value).every(item => safe(item, depth + 1));
+  }
+  return typeof raw === 'string' && !safe(parsed, 0) ? raw : parsed ?? raw;
+}
+
 function objectFields(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
@@ -244,7 +254,7 @@ function jiuwenSkillInput(span: ObservationSpan) {
   const name = args === undefined && typeof raw === 'string'
     ? /^\s*(?:\[\s*\[\s*)?\{\s*["']skill_name["']\s*:\s*["']([^"']+)["']/.exec(raw)?.[1] : objectFields(input)?.skill_name;
   if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,127}$/u.test(name.trim())) return;
-  return { name: name.trim(), input: args ?? raw };
+  return { name: name.trim(), input: snapshotValue(raw, args) };
 }
 
 export function jiuwenSkillForSnapshot(span: ObservationSpan) {
@@ -267,13 +277,14 @@ function jiuwenSkillResult(span: ObservationSpan, name: string) {
   const data = objectFields(result?.data);
   if (isFailedJiuwenSkillLoad(span, result) || (data?.skill_name != null && data.skill_name !== name)) return;
   const content = data?.skill_content;
+  const output = snapshotValue(rawResult, result);
   if (typeof content === 'string' && content.trim() && !data?.truncated && !data?.skill_content_truncated && !result?.truncated) {
-    return { content, output: result };
+    return { content, output };
   }
-  return { output: result ?? rawResult };
+  return { output };
 }
 
-export function normalizeJiuwenSkillLoad(span: ObservationSpan): ObservationSpan | undefined {
+export function normalizeJiuwenSkillLoad(span: ObservationSpan, source: 'input' | 'indexed' = 'input'): ObservationSpan | undefined {
   const fields = span.attributes;
   const skill = jiuwenSkillInput(span)?.name;
   if (!skill || (fields['skill.name'] ?? fields.skillName ?? fields.skill ?? skill) !== skill) return;
@@ -284,17 +295,29 @@ export function normalizeJiuwenSkillLoad(span: ObservationSpan): ObservationSpan
   }
   const load = { ...span, attributes: { ...fields, kind: 'skill', 'skill.name': skill,
     [operation]: fields[operation] ?? 'execute_tool' } };
-  // Explicit versions bypass the catalog snapshot. Preserve the complete body as evidence for later verification.
-  if (version != null && fields['skill.digest'] == null && fields['agent_insight.skill.digest'] == null &&
-      fields['agent_insight.skill.content_sha256'] == null) {
+  // Indexed calls may already have a verified catalog pin. A reported pin still needs the body check.
+  const pinned = fields['skill.digest'] ?? fields['agent_insight.skill.digest'];
+  if (version != null && (source === 'input' || pinned == null)) {
     const content = jiuwenSkillResult(load, skill)?.content;
-    if (content) return { ...load, attributes: { ...load.attributes,
-      'agent_insight.skill.content_sha256': createHash('sha256').update(content).digest('hex') } };
+    if (content) {
+      const hash = createHash('sha256').update(content).digest('hex');
+      const recorded = fields['agent_insight.skill.content_sha256'];
+      return { ...load, attributes: { ...load.attributes, ...(recorded != null && recorded !== hash
+        ? { 'agent_insight.skill.binding_unverified': true } : { 'agent_insight.skill.content_sha256': hash }) } };
+    }
   }
   return load;
 }
 
-export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): ObservationSpan {
+export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan) {
+  return normalizeTrajectory(reported, 'indexed');
+}
+
+export function normalizeReportedJiuwenSpan(reported: ObservationSpan) {
+  return normalizeTrajectory(reported, 'input');
+}
+
+function normalizeTrajectory(reported: ObservationSpan, source: 'input' | 'indexed'): ObservationSpan {
   // Accept native roots indexed before their service name was recognized.
   let span = reported.attributes['service.name'] === 'jiuwenswarm-agent' ? normalizeJiuwenRoot(reported) : reported;
   if ('agent_insight.jiuwen_team_completed' in span.attributes) {
@@ -312,7 +335,7 @@ export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): Observ
     normalizeTokenUsage(attributes);
     return { ...span, attributes };
   }
-  const load = normalizeJiuwenSkillLoad(span);
+  const load = normalizeJiuwenSkillLoad(span, source);
   if (load) return load;
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;

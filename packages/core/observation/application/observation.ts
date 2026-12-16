@@ -184,8 +184,8 @@ export function createObservation(
         const request = jiuwenSkillForSnapshot(span);
         if (!request) continue;
         // Resource enrichment can change the stored span without changing the call.
-        const callKey = skillSnapshotKey([span.traceId, span.spanId, span.attributes['gen_ai.tool.call.id'],
-          request.name, request.input, request.output]);
+        const callId = span.attributes['gen_ai.tool.call.id'] ?? span.attributes['gen_ai.tool.id'];
+        const callKey = skillSnapshotKey([span.traceId, span.spanId, callId, request.name, request.input, request.output]);
         skillCalls.push({ traceId: span.traceId, name: request.name, spanKey: skillSnapshotKey(span), callKey });
         names.add(request.name);
         if (request.content) verify.add(request.name);
@@ -206,7 +206,7 @@ export function createObservation(
     const row = await untilStored(() => transactional.transaction('observation.accept', context, {
       receiptId: randomUUID(), source, key, ...(skillCalls.length && { skillCalls }),
       raw: { ...raw, ...(options?.wire && { otlpWire: options.wire }),
-        ...(skillBindings?.length && { skillBindings }),
+        ...(skillBindings && { skillBindings }),
         ...(options?.observedIp && { observedIp: options.observedIp }),
         ...(options?.captureUsername && { captureUsername: options.captureUsername }) },
       traceIds: [...new Set(spans.map(span => span.traceId))],
