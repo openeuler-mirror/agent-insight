@@ -1,5 +1,5 @@
 import { logTimingPolicies, logTraceSource } from '../application/log-trace-timing';
-import { jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql } from './jiuwen-otlp';
+import { jiuwenFrameworkSql, jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql } from './jiuwen-otlp';
 
 const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
 const attributePresent = (key: string, span = 'attributes') =>
@@ -173,18 +173,46 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         ${parentIndices('if(s.7 OR s.1=root_key,s.1,s.2)')} AS parent_indices,
         arrayFold((indices, step) -> ${jump},
           range(toUInt64(ceil(log2(length(trace_spans))))), parent_indices) AS owners,
-        arrayMap(s -> ${subjectId('s.6')}, execution_spans) AS execution_subjects,
-        arrayMap(s -> tuple(${attribute('skill.name','s.6')}, ${subjectId('s.6')}, owners[${lookup}(span_keys,s.1)]),
+        if(JSONExtractBool(root_span.6,'agent_insight.framework.intake'),
+          arrayFilter(s -> s.2 = root_key AND JSONExtractBool(s.6,'agent_insight.framework.completed'), trace_spans), []) AS completions,
+        arrayFilter(s -> JSONType(s.6,'agent_insight.framework.output') = 'String', trace_spans) AS reported_outputs,
+        arrayMap(s -> tuple(${attribute('skill.name','s.6')}, ${subjectId('s.6')}, ${lookup}(span_keys,s.1)),
           arrayFilter(s -> ${jiuwenSkillLoaderSql('s.6')}, trace_spans)) AS trace_skill_loads,
+        arrayMap(s -> ${subjectId('s.6')}, if(empty(trace_skill_loads),[],execution_spans)) AS execution_subjects,
+        -- A team may have declared members before their execution spans arrive.
+        arrayMap(s -> tuple(${subjectId('s.6')}, ifNull(${attributePresent('gen_ai.agent.id','s.6')},''),
+          if(${jiuwenFrameworkSql('s.6')}, ${attribute('openjiuwen.execution.subject.kind','s.6')}, '')),
+          if((length(execution_spans)>1 OR ${attribute('openjiuwen.execution.subject.kind','root_span.6')}='team_leader')
+            AND arrayExists(load -> empty(load.2), trace_skill_loads)
+            AND arrayExists(id -> notEmpty(id), execution_subjects), trace_spans, [])) AS skill_nodes
+      FROM grouped
+    ),
+    skill_paths AS (
+      SELECT *,
+        skill_nodes[${lookup}(span_keys,root_key)] AS skill_root,
+        arrayDistinct(arrayMap(n -> n.1, arrayFilter(n -> n.3='team_leader' AND notEmpty(n.1),skill_nodes))) AS skill_leaders,
+        if(notEmpty(skill_leaders), length(skill_leaders)=1 AND arrayExists(n -> n.3='team_member' AND notEmpty(n.1),skill_nodes),
+          skill_root.3='main_agent' AND notEmpty(skill_root.1) AND arrayExists(n -> n.3='subagent',skill_nodes)) AS project_skills,
+        arraySort(arrayDistinct(arrayMap(n -> tuple(n.2,n.1), arrayFilter(n -> notEmpty(n.1) AND notEmpty(n.2)
+          AND (n.3='subagent' OR if(notEmpty(skill_leaders), n.3 IN ('team_member','team_leader'),
+            n.3='main_agent' AND n.1=skill_root.1)), skill_nodes)))) AS skill_aliases,
+        arrayMap(a -> a.1,skill_aliases) AS alias_keys,
+        -- Only a unique runtime alias can replace a missing subject. Stop at the nearest such ancestor.
+        arrayMap((n,i) -> if(notEmpty(n.1), n.1,
+          if(i>0 AND alias_keys[i-1]!=n.2 AND alias_keys[i+1]!=n.2, skill_aliases[i].2, '')),
+          skill_nodes, arrayMap(n -> ${lookup}(alias_keys,n.2),skill_nodes)) AS skill_subjects,
+        arrayMap((id,i) -> if(notEmpty(id),toUInt64(i),parent_indices[i]),
+          skill_subjects,arrayEnumerate(skill_subjects)) AS skill_parents,
+        arrayFold((indices, step) -> ${jump},
+          range(toUInt64(ceil(log2(greatest(length(skill_subjects),1))))), skill_parents) AS skill_ancestors,
+        arrayMap(load -> tuple(load.1, if(project_skills, skill_subjects[skill_ancestors[load.3]],load.2),
+          owners[load.3]), trace_skill_loads) AS resolved_skill_loads,
         arrayMap(load -> tuple(load.1,
           if(notEmpty(load.2) AND (length(execution_subjects) > 1 OR notEmpty(execution_subjects[1])),
             if(countEqual(execution_subjects, load.2) = 1, execution_spans[indexOf(execution_subjects, load.2)].1, ''),
             if(load.3 = 0 AND length(execution_spans) = 1, root_key, span_keys[load.3]))),
-          trace_skill_loads) AS skill_owners,
-        if(JSONExtractBool(root_span.6,'agent_insight.framework.intake'),
-          arrayFilter(s -> s.2 = root_key AND JSONExtractBool(s.6,'agent_insight.framework.completed'), trace_spans), []) AS completions,
-        arrayFilter(s -> JSONType(s.6,'agent_insight.framework.output') = 'String', trace_spans) AS reported_outputs
-      FROM grouped
+          resolved_skill_loads) AS skill_owners
+      FROM paths
     ),
     owned AS (
       SELECT *, ${includeSubagents ? 'arrayJoin(execution_spans)' : 'root_span'} AS current_span, current_span.1 != root_key AS is_subagent,
@@ -203,7 +231,7 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         if(NOT is_subagent AND JSONExtractBool(root_span.6,'agent_insight.session_root'),
           arraySort(s -> (s.3,s.1),arrayFilter(s -> s.2=root_key AND JSONExtractBool(s.6,'agent_insight.session_turn'),trace_spans)),
           []) AS session_turns
-      FROM paths
+      FROM skill_paths
     ),
     timing AS (
       SELECT *,
