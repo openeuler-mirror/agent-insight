@@ -51,14 +51,14 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
         FROM facts f ALL INNER JOIN summary_versions v ON v.trace_id=f.trace_key`, scope, undefined, tables);
     }
   });
-  const candidates = analytics.query('jiuwen-subagent-page', async (context, after: string) => {
+  const candidates = analytics.query('jiuwen-cleanup-page', async (context, after: string) => {
     const rows = await client.execute(`SELECT DISTINCT trace_key FROM observation_trace_summaries
       WHERE project_id={project:String} AND trace_key>{after:String}
-        AND is_subagent AND framework='jiuwen' AND source_kind='otlp'
+        AND (is_subagent OR empty(task_key)) AND framework='jiuwen' AND source_kind='otlp'
       ORDER BY trace_key LIMIT 64 FORMAT JSONEachRow`, { project: context.projectId, after });
     return rows.trim().split('\n').filter(Boolean).map(line => (JSON.parse(line) as { trace_key: string }).trace_key);
   });
-  const clean = analytics.remove('obsolete-jiuwen-subagents', async (context, input: Awaited<ReturnType<typeof read>>) => {
+  const clean = analytics.remove('obsolete-jiuwen-executions', async (context, input: Awaited<ReturnType<typeof read>>) => {
     for (const view of groupedSummaryViews(input.receipts)) {
       if (!view.length) continue;
       const scope = { project: context.projectId };
@@ -66,7 +66,7 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
       // ReplacingMergeTree replaces existing keys but retains executions removed by a new projection.
       const obsolete = await client.execute(`${executionFactsSql(true)}
         SELECT concat(trace_key,'/',toString(summary_revision),'/',execution_key) AS summary_key
-        FROM observation_trace_summaries FINAL WHERE project_id={project:String} AND is_subagent
+        FROM observation_trace_summaries FINAL WHERE project_id={project:String} AND (is_subagent OR empty(task_key))
           AND framework='jiuwen' AND source_kind='otlp'
           AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)
           AND (trace_key,execution_key) NOT IN (SELECT trace_key,execution_key FROM facts)

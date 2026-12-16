@@ -12,7 +12,7 @@ interface MessagePart {
   id?: string;
   state?: {
     status?: string; input?: unknown; output?: unknown; error?: unknown; sessionID?: string;
-    metadata?: { sessionID?: string }; time?: { start?: number; end?: number }; skillEvidence?: OpenCodeSkillEvidence;
+    metadata?: { sessionID?: string; sessionId?: string }; time?: { start?: number; end?: number }; skillEvidence?: OpenCodeSkillEvidence;
   };
 }
 interface InferenceAttempt {

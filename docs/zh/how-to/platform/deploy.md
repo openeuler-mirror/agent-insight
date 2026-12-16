@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 有 Docker，可联网，没有数据库 | [镜像安装](#镜像安装) | Docker Engine、Compose v2 和一对 API、Web 镜像。启动脚本可拉起配套 ClickHouse |
 | OpenShift | [部署到 OpenShift](#部署到-openshift) | 已有项目、镜像仓库、默认存储类和 Route |
+| 单机离线，未安装 Compose | [用 GitCode 手动生成单机离线包](#用-gitcode-手动生成单机离线包) | Linux 和 Docker Engine，默认包含 PostgreSQL 与 ClickHouse |
 | 离线服务器 | [离线导出和启动](#离线导出和启动) | 同架构平台镜像、同版本部署脚本和配置文件，另备 ClickHouse 镜像或服务 |
 | 从源码构建 | [源码安装](#源码安装) | Node.js、npm、Bash、可连接的 ClickHouse 及安装包构建依赖 |
 | 已有数据库 | [选择数据库](#选择数据库) | 两种方式都可使用外置数据库。先填连接信息再启动 |
@@ -87,6 +88,46 @@ bash scripts/build-images.sh all    # 依次构建以上两种架构
 Web 镜像交付 Next.js standalone 生产产物、静态资源和 Node.js 运行时。动态页面、登录跳转、`/install` 和 `/v1` 转发都依赖该运行时。API 镜像包含服务端代码、生产依赖、内置 Skill、Harbor 运行环境和预先生成的客户端安装包。构建缓存由 BuildKit 管理。
 
 默认按架构导出一个包含 API 和 Web 的 `.tar.gz` 压缩包，并生成 `MD5SUMS`。输出目录默认为 `dist/images-<版本>-<架构或 all>-<UTC 时间>/`，可用 `--output` 指定新目录。只在本机构建并加载时加 `--load-only`。构建机需要 gzip 和 md5sum 或 md5。安装机可直接用 `docker load -i` 导入压缩包，无需手动解压。
+
+### 用 GitCode 手动生成单机离线包
+
+目标机需要 Linux 和 Docker Engine，无需 Compose 或外网。构建机需要联网。将[工作流 YAML](../../../../.atomgit/workflows/package-offline.yml) 和打包脚本一起合入默认分支 `master`，即可在 Actions 中使用[手动工作流](https://docs.gitcode.com/docs/help/home/org_project/pipeline/running-pipelines/manually-trigger-pipeline/)。
+
+1. 进入 **Actions → Agent Insight 离线镜像 → 运行**，选择 `master`。执行机开始构建时检出当前仓库 `master` 的最新提交。日志和制品内的 `source-commit` 记录实际提交。只有手动运行会打包，同一流水线最多同时执行一次，其他请求排队。
+2. 选择目标架构，`x86_64` 选 `amd64`，`aarch64` 选 `arm64`。PostgreSQL 和 ClickHouse 默认勾选。换用 MariaDB 或 openGauss 时先取消 PostgreSQL。同选多个事务库会在下载前终止。勾选「仅校验选项和触发权限」只检查参数，不产生制品。
+3. 运行成功后从运行详情的制品区下载 ZIP。保存期设为 7 天，请及时转存并核对仓库的下载权限。不要把客户密码、模型密钥或现有部署目录放进制品。
+4. 解压 ZIP，把全部文件传到目标机空目录，按 `INSTALL.txt` 校验、解包和安装。每台主机支持一套此类部署，适用于新装。备份和恢复必须同时保留对应的 `.env` 和数据卷。
+
+| 勾选项 | 随包镜像 | 安装前要做的事 |
+|---|---|---|
+| PostgreSQL 或另一种事务库，以及 ClickHouse | Web、API、选中的事务库、ClickHouse | 默认生成本机密码并初始化数据库 |
+| 仅 ClickHouse | Web、API、ClickHouse | 使用 API 卷中的 SQLite |
+| 仅一种事务库 | Web、API、选中的事务库 | 配置外部 ClickHouse |
+| 全不选 | Web、API | 默认 SQLite，仍需配置外部 ClickHouse |
+
+```bash
+sha256sum -c SHA256SUMS && md5sum -c MD5SUMS
+# 校验通过后，在只含本次制品的目录中执行
+tar -xf agent-insight-*.tar
+cd agent-insight-*/
+bash deploy.sh init
+# 按需编辑 .env，再启动
+bash deploy.sh install
+bash deploy.sh status
+```
+
+默认 Web 端口按 4311 至 4330 依次尝试并写回 `.env`。指定 `WEB_PORT` 后占用会报错。后端、数据库默认不发布端口。需要时配置 `API_PUBLISH_PORT`、`POSTGRES_PUBLISH_PORT`（其他事务库用 `TRANSACTIONAL_PUBLISH_PORT`）、`CLICKHOUSE_HTTP_PUBLISH_PORT` 和 `CLICKHOUSE_TCP_PUBLISH_PORT`。后端和数据库映射默认只监听本机回环地址。未打包 ClickHouse 时在启动前填写容器可达的 `CLICKHOUSE_URL`、数据库名及凭据。运行 `bash deploy.sh restart` 应用端口变更。离线包不包含独立的自定义评估脚本执行服务。
+
+**维护构建依赖**　AMD64 使用 openEuler x86 执行机，ARM64 使用 GitCode 托管 ARM 执行机。两者需 Git、Bash、GNU tar、curl、xz、gzip 和 Python 3.8+，无需 Docker 守护进程。源码编译访问 Node.js、npm 和 Python 包源。离线包使用 Dockerfile 的独立 `offline-runtime` 阶段，常规构建继续使用原有的 `runtime` 阶段。上海一公开 SWR 快照含 UBI9、Harbor、Python、PostgreSQL 和 ClickHouse。若快照缺少选中的 MariaDB 或 openGauss，构建会从 `mirror.gcr.io` 按架构及固定摘要下载。源不可用或校验失败会中止，不会静默省略镜像。
+
+镜像依赖升级或外部源不稳时，维护者可在可信的联网维护机上使用[依赖快照工具](../../../../tools/prepare_offline_deps.py)。维护机需要 Docker Buildx 和目标架构的原生或模拟执行能力。在仓库根目录按需执行以下命令。
+
+```bash
+python3 tools/prepare_offline_deps.py amd64 --extra
+python3 tools/prepare_offline_deps.py arm64 --extra
+```
+
+`--extra` 将 MariaDB 和 openGauss 一并放入快照。脚本只生成本地镜像。核对镜像只含第三方依赖后由维护者推送到 `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-build-deps`，确认可匿名拉取，按架构把推送返回的清单摘要更新到 [BUNDLES](../../../../deploy/images/offline_images.py)。日常打包无需 SWR 登录。若 Dockerfile 或 .dockerignore 变化，先核对两种构建的运行时、文件范围和启动参数，更新打包脚本及对应 SHA-256 校验，再重新验证两种架构。
 
 ### 离线导出和启动
 

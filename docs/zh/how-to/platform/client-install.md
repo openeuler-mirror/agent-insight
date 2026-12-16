@@ -51,6 +51,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 
 ## 4. 安装脚本写了什么
 
+OpenCode Trace 采集支持 1.x 和 2.x。安装脚本在当前用户的环境中运行 `opencode --version`，只安装对应主版本的插件。未识别出版本时会提示并默认安装 v2。切换主版本或遇到版本识别提示时，先确认当前终端的 `opencode --version`，再重新安装采集器并重启 OpenCode。
+
 | 默认位置 | 内容与配置 |
 | --- | --- |
 | `~/.agent-insight/` | 可用 `AGENT_INSIGHT_HOME` 指定。OpenCode 在此保存 `.env` 和 `opencode-uploader.cjs` |
@@ -81,6 +83,8 @@ exec node "$(dirname "$1")/device-client.cjs" "$1"
 ## 5. 验证与排查
 
 - **JiuwenSwarm** 重启 AgentServer，检查加载的扩展目录。企业版若已有 `application_plugins/agent-insight-observability`，安装器同时更新已有副本。
+  - 企业版可以保留现有的 HTTP 自动采集设置（`OPENJIUWEN_OTEL_GLOBAL_INSTRUMENT_ENABLE`）。升级平台后，在 AgentServer 实际使用的数据目录重新安装采集器并重启 AgentServer。用新会话连续提问两次，确认列表只出现一条会话，详情中能看到两轮输入和模型调用。独立 HTTP 请求不会单列为 Agent 会话，执行过程内仍可能看到 HTTP 子节点。
+  - 平台升级时会重建历史摘要。已分成不同 Trace ID 的旧会话不会自动合并。若实验等待 Trace 超时，先核对采集器与实验的所属账号，再核对回执与主 Agent 已完成轮次的会话 ID 和请求 ID。仅看到同名 Agent 或接口调用不能确认关联成功。
 - **Trae** 启用全局 Hooks 并在设置中允许本地自动运行。用新会话核对多轮消息和工具节点。
 - **OpenClaw** 核对 Gateway 所用的配置和插件，重启同一个 Gateway。
 - **Python 框架** 按当前选项复制应用注册代码或环境变量，重新启动 Python 进程。安装依赖后仍需触发一次真实调用。
@@ -94,7 +98,7 @@ exec node "$(dirname "$1")/device-client.cjs" "$1"
 | 用户名直连返回 403 `INSTALL_ACCOUNT_DISABLED` | 账号被禁用 | 先启用账号 |
 | 返回 400 `INSTALL_ACCOUNT_VARIANT_UNSUPPORTED` | 用了 `standard`/`auto` 之外的安装器 | 改用 `standard` 或 `auto` |
 | 安装后插件未生效 | 未重启 Agent | 重启 opencode；使用常驻服务时按提示执行 `opencode service restart` |
-| 日志报 `must default export an object with server()` | opencode 版本与插件不匹配 | 换成产品配套的 opencode 版本 |
+| 日志报 `must default export an object with server()` | OpenCode 版本与插件不匹配 | 核对安装和运行时使用的 OpenCode 主版本，在运行环境中重装采集器 |
 | 平台看不到 Trace | 普通账号只看自己的；也可能上报失败 | 用管理员确认，检查 `~/.agent-insight/.env` 与上传日志 |
 
 ## 6. 相关文档

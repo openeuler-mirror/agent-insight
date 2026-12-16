@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const home = require('node:os').homedir();
 const insight = path.resolve(process.env.AGENT_INSIGHT_HOME || path.join(home, '.agent-insight'));
@@ -71,9 +71,11 @@ function verified(asset) {
 function upgrade(release) {
   recover();
   const binary = process.env.DEVICE_OPENCODE_BINARY || 'opencode';
-  const version = execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000 }).trim();
-  const major = /^(?:opencode\s+)?v?([12])\./i.exec(version)?.[1];
-  if (!major) throw Error('Unsupported OpenCode version: ' + version);
+  const version = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+  const detected = version.status === 0 ? /^(?:opencode\s+)?v?(\d+)\./i.exec(version.stdout.trim())?.[1] : undefined;
+  if (detected && detected !== '1' && detected !== '2') throw Error('Unsupported OpenCode version: ' + detected);
+  if (!detected) console.warn('Could not detect OpenCode version. Installing the v2 collector by default.');
+  const major = detected ?? '2';
   const scope = hash(release.origin).slice(0, 24);
   const collector = verified(release[major]);
   const uploader = verified(release.uploader);

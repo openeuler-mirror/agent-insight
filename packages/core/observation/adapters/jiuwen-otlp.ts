@@ -46,31 +46,71 @@ export function isJiuwenSpan(span: ObservationSpan) {
   return jiuwenFrameworkKeys.some(key => jiuwenFrameworks.includes(text(span.attributes, key)?.toLowerCase() ?? ''));
 }
 
-const httpSpanName = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)\s+(\/\S*|https?:\/\/\S+)/i;
-const healthRoute = /(?:^|\/)(?:health(?:z|[-_]?check)?|readyz?|readiness|livez?|liveness)\/?$/i;
-const httpRouteAttributes = ['http.route', 'url.path', 'http.target', 'url.full', 'http.url'];
+const httpSpanName = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) +(?:\/|https?:\/\/)/i;
+const agentSpanName = /^(?:agent[.]|team[.]|tool[.]|llm[.]|chat\b|execute_tool\b)/i;
+const transportMarkers = ['openjiuwen.span.forced_close', 'openjiuwen.span.forced_close.reason'];
 
 function isJiuwenHttpTelemetry(span: ObservationSpan) {
   if (!isJiuwenSpan(span)) return false;
   const keys = Object.keys(span.attributes);
-  const hasAgentEvidence = keys.some(key => key.startsWith('gen_ai.') || key.startsWith('openjiuwen.') || key.startsWith('agentteam.')) ||
-    /^(?:agent\.|team\.|tool\.|llm\.|chat\b|execute_tool\b)/i.test(span.name);
+  const hasAgentEvidence = agentSpanName.test(span.name) || keys.some(key => key.startsWith('gen_ai.') ||
+    key.startsWith('agentteam.') || (key.startsWith('openjiuwen.') && !transportMarkers.includes(key)) ||
+    key === 'agent_insight.original_trace_id');
   return !hasAgentEvidence && (httpSpanName.test(span.name) || keys.some(key => key.startsWith('http.')) ||
     text(span.attributes, 'asgi.event.type')?.startsWith('http.') === true);
 }
 
-export function withoutJiuwenHealthTraces(spans: ObservationSpan[]): ObservationSpan[] {
-  const probes = new Set<string>();
+export function withoutJiuwenHttpTraces(spans: ObservationSpan[]) {
+  let transport = false;
+  const evidence = new Set<string>();
   for (const span of spans) {
-    if (!isJiuwenHttpTelemetry(span)) continue;
-    const paths = [httpSpanName.exec(span.name)?.[1], ...httpRouteAttributes.map(key => text(span.attributes, key))];
-    if (paths.some(path => path && healthRoute.test(path.split(/[?#]/, 1)[0]))) probes.add(span.traceId);
+    if (isJiuwenHttpTelemetry(span)) transport = true;
+    else evidence.add(span.traceId);
   }
-  if (!probes.size) return spans;
-  for (const span of spans) {
-    if (probes.has(span.traceId) && !isJiuwenHttpTelemetry(span)) probes.delete(span.traceId);
-  }
-  return spans.filter(span => !probes.has(span.traceId));
+  return transport ? spans.filter(span => evidence.has(span.traceId)) : spans;
+}
+
+function nativeMainTurn(span: ObservationSpan) {
+  const a = span.attributes;
+  return a['openjiuwen.trace.root'] === true && a[recordKind] === 'turn' && a[subjectKind] === 'main_agent'
+    && a['agent_insight.session_turn'] !== true && !!text(a, 'gen_ai.conversation.id') && isJiuwenSpan(span);
+}
+
+// Native exporters can wrap a turn in an HTTP server span. Keep its children and
+// move the transport envelope under the turn only in the read projection.
+export function projectJiuwenRoot(spans: ObservationSpan[], indexedRoot?: string) {
+  const turn = indexedRoot ? undefined : spans.filter(nativeMainTurn).sort(compareSpans)[0];
+  const id = indexedRoot ?? turn?.spanId;
+  if (!id || (!indexedRoot && !turn?.parentSpanId)) return spans;
+  return spans.map(span => {
+    if (span.spanId === id && span.parentSpanId && nativeMainTurn(span)) {
+      return { ...span, parentSpanId: undefined, attributes: { ...span.attributes, kind: 'agent', [operation]: 'invoke_agent' } };
+    }
+    if (span.spanId !== id && !span.parentSpanId && isJiuwenHttpTelemetry(span)) return { ...span, parentSpanId: id };
+    return span;
+  });
+}
+
+function jiuwenFrameworkSql(fields: string) {
+  const frameworks = jiuwenFrameworkKeys.map(key => `lowerUTF8(JSONExtractString(${fields}, '${key}'))`).join(',');
+  return `hasAny([${frameworks}], [${jiuwenFrameworks.map(value => `'${value}'`).join(',')}])`;
+}
+
+export function jiuwenHttpSpanSql(fields: string, name: string) {
+  const pattern = (re: RegExp) => `match(${name}, '(?i)${re.source.replaceAll('\\', '\\\\')}')`;
+  return `(JSONExtractString(${fields},'agent_insight.source')='otlp' AND ${jiuwenFrameworkSql(fields)}
+    AND (${pattern(httpSpanName)} OR arrayExists(k -> startsWith(k,'http.'), JSONExtractKeys(${fields}))
+      OR startsWith(JSONExtractString(${fields},'asgi.event.type'),'http.'))
+    AND NOT ${pattern(agentSpanName)}
+    AND NOT arrayExists(k -> startsWith(k,'gen_ai.') OR startsWith(k,'agentteam.') OR k='agent_insight.original_trace_id'
+      OR (startsWith(k,'openjiuwen.') AND k NOT IN ('${transportMarkers.join("','")}')), JSONExtractKeys(${fields})))`;
+}
+
+export function jiuwenNativeMainTurnSql(fields: string) {
+  return `(JSONExtractBool(${fields},'openjiuwen.trace.root')
+    AND JSONExtractString(${fields},'${recordKind}')='turn' AND JSONExtractString(${fields},'${subjectKind}')='main_agent'
+    AND NOT JSONExtractBool(${fields},'agent_insight.session_turn')
+    AND notEmpty(trimBoth(JSONExtractString(${fields},'gen_ai.conversation.id'))) AND ${jiuwenFrameworkSql(fields)})`;
 }
 
 function isJiuwenProcessMain(fields: SpanFields) {
@@ -78,11 +118,10 @@ function isJiuwenProcessMain(fields: SpanFields) {
 }
 
 export function jiuwenProcessAgentStepSql(fields: string, name: string, parent: string) {
-  const frameworks = jiuwenFrameworkKeys.map(key => `lowerUTF8(JSONExtractString(${fields}, '${key}'))`).join(',');
   return `(notEmpty(${parent}) AND JSONExtractString(${fields}, '${subjectKind}')='main_agent'
     AND startsWith(JSONExtractString(${fields}, '${subjectSession}'), '${processSessionPrefix}')
     AND JSONExtractString(${fields}, '${recordKind}')='agent' AND match(${name}, '${processAgentStep}')
-    AND hasAny([${frameworks}], [${jiuwenFrameworks.map(value => `'${value}'`).join(',')}]))`;
+    AND ${jiuwenFrameworkSql(fields)})`;
 }
 
 export function presentJiuwenProcessRoot(span: ObservationSpan): ObservationSpan {

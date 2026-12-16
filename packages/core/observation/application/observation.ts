@@ -19,7 +19,7 @@ import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
-import { jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents } from '../adapters/jiuwen-otlp';
+import { jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
@@ -211,7 +211,7 @@ export function createObservation(
     ]);
     const mask = deleted.get(traceId) ?? new Set<string>();
     if (mask.has('')) throw observationError('TRACE_NOT_FOUND', 'not-found', '未找到该 Trace。');
-    const available = projectSession(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(indexed, mask)).map(normalizeJiuwenTrajectorySpan));
+    const available = projectSession(projectJiuwenRoot(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(indexed, mask)).map(normalizeJiuwenTrajectorySpan)));
     const rawSummary = summarize(traceId, available, traceRevision(receiptIds, [...mask]));
     const { spans, rootSpanId, added } = presentTraceSpans(available, rawSummary.rootSpanId);
     const summary = { ...rawSummary, rootSpanId, spanCount: rawSummary.spanCount + added };
@@ -252,7 +252,7 @@ export function createObservation(
     const window = result.spans.slice(0, page.limit);
     const stored = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
     const benchmarkRows = normalizeLegacyBenchmarkSpans(stored);
-    const rows = projectSession(benchmarkRows.map(normalizeJiuwenTrajectorySpan), result.sessionTurns);
+    const rows = projectSession(projectJiuwenRoot(benchmarkRows.map(normalizeJiuwenTrajectorySpan), result.root), result.sessionTurns);
     const rawSummary = { ...summarize(traceId, rows, revision, !page.cursor && result.count <= window.length),
       ...(result.latencyMs !== undefined && { latencyMs: result.latencyMs }),
       ...(result.status && { status: result.status }), ...(result.root && { rootSpanId: result.root }),
@@ -337,7 +337,7 @@ export function createObservation(
     return { items: traceIds.flatMap(id => {
       const mask = deleted.get(id) ?? new Set<string>();
       if (mask.has('')) return [];
-      const spans = projectSession(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(byTrace.get(id) ?? [], mask)).map(normalizeJiuwenTrajectorySpan));
+      const spans = projectSession(projectJiuwenRoot(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(byTrace.get(id) ?? [], mask)).map(normalizeJiuwenTrajectorySpan)));
       const trace = summarize(id, spans, traceRevision(groups.get(id)!, [...mask]));
       return [{ trace, spans }];
     }),

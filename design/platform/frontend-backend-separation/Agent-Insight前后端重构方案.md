@@ -293,7 +293,7 @@ agent-insight/
 │   │   ├── agent-runtimes/         # 框架扩展和 registry.json
 │   │   │   ├── openclaw/{setup.mjs,openclaw-session-trace.ts}
 │   │   │   ├── workbuddy/local-trace.ts
-│   │   │   └── opencode/collector-v2.ts
+│   │   │   └── opencode/collector-v1.ts、collector-v2.ts
 │   │   └── processors/             # 上报数据处理实现
 │   ├── evaluation/{evaluators,benchmarks,datasets,skills}/
 │   ├── diagnosis/{analyzers,skills}/
@@ -991,6 +991,8 @@ Benchmark 在同一连接使用 `PROGRESS` 回报进度，并通过 `RESULT` 引
 Dify 原生 OTLP 使用同一个项目入口。观测适配器保留 Span 标识、父子关系和原始字段，从 Dify 的模型节点、工具节点、输入输出和用量字段生成平台统一字段。Langfuse 的入口负责专用凭据校验，读取统一受理接口返回的 Span 数和 Trace ID 生成响应。 Dify Agent 的独立轨迹导出也使用同一项目入口。平台按 OTLP 自带的 Trace ID 和父子关系展示轨迹，Dify 自带的租户、应用和节点执行 ID 作为业务属性保留。
 
 已有 Agent Insight 采集器可将 OTLP 目的地址和凭据指向此入口。观测层识别采集器声明的框架，将其会话、模型、Token、工具及输入输出字段映射到平台统一字段。显式上报的 GenAI 字段优先，原始属性仍可在 Trace 详情查看。
+
+OpenCode 采集器的发布资产 `opencode` 保留 v2 插件，`opencode-v1` 提供仅默认导出插件工厂的 v1 插件。安装脚本根据本机主版本选择其一，两个入口共用 `opencode-uploader`，将工具调用和子 Agent 会话关联到同一条 Trace。
 
 Claude Code、CodeAgent 和 DeepSeek Harness 在统一 Logs 入口归档事件。含有效会话标识和时间的事件按已鉴权的项目、工作区、上报者、框架及会话生成稳定 Trace ID，并生成可重复提交的事件 Span。原生日志中的模型、工具、用量和输入输出用于统一观测页面，原始日志保留在归档。OpenCode 和 Trae 在客户端生成 OTLP Span。OpenCode 通过调用和会话 ID 还原工具、模型和子 Agent。Trae 沿用本地 Hook 与队列，把多轮消息、工具和子 Agent 归到同一个根会话。同一平台和个人 Key 升级时沿用原队列目录，断线和追加事件保持 Trace 与 Span 标识。Claude Code 用原生日志中的提示和 Agent 来源关联子 Agent。DeepSeek Harness 用父会话 ID 连接同一上报者的 Trace。OpenClaw 可以使用原生 Span，旧版也可从指定本机会话导出模型、工具和子 Agent。存在实际模型调用时用实际调用统计 Token，只有用量汇总时保留汇总值。
 

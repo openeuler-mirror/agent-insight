@@ -84,9 +84,9 @@ function openDeviceSocket(t, origin, route, credential) {
   return { socket, status };
 }
 
-async function pushedCommand(socket, timeout) {
+async function pushedCommand(socket, timeout, capabilities) {
   const received = once(socket, 'message', { signal: AbortSignal.timeout(timeout) });
-  socket.send(JSON.stringify({ type: 'READY' }));
+  socket.send(JSON.stringify({ type: 'READY', capabilities }));
   const [data] = await received;
   const frame = JSON.parse(data.toString());
   assert.equal(frame.type, 'COMMAND');
@@ -1107,6 +1107,17 @@ test('experiment execution and scores are reproducible across two platform insta
     } })).autoWatch, false);
   });
 
+  async function receipt(socket, type, delivery, fields) {
+    const requestId = randomUUID();
+    const reply = once(socket, 'message', { signal: AbortSignal.timeout(8000) });
+    socket.send(JSON.stringify({ type, requestId, commandType: delivery.type, version: delivery.version,
+      messageId: delivery.messageId, attempt: delivery.attempt, ...fields }));
+    const frame = JSON.parse((await reply)[0].toString());
+    assert.equal(frame.type, 'RECEIPT');
+    assert.equal(frame.requestId, requestId);
+    return frame;
+  }
+
   async function complete(id) {
     const reportPath = path + '/' + id + '/report';
     for (let i = 0; i < 160; i++) {
@@ -1862,16 +1873,6 @@ test('experiment execution and scores are reproducible across two platform insta
 
     const peer = openDeviceSocket(t, b, commandsPath, deviceToken);
     assert.equal(await peer.status, 101);
-    async function receipt(socket, type, delivery, fields) {
-      const requestId = randomUUID();
-      const reply = once(socket, 'message', { signal: AbortSignal.timeout(8000) });
-      socket.send(JSON.stringify({ type, requestId, commandType: delivery.type, version: delivery.version,
-        messageId: delivery.messageId, attempt: delivery.attempt, ...fields }));
-      const frame = JSON.parse((await reply)[0].toString());
-      assert.equal(frame.type, 'RECEIPT');
-      assert.equal(frame.requestId, requestId);
-      return frame;
-    }
     const ack = (socket, delivery) => receipt(socket, 'ACK', delivery, { receivedDigest: payload.digest });
     const stale = await ack(peer.socket, first);
     assert.deepEqual(stale.error, { status: 409, code: 'DEVICE_COMMAND_ATTEMPT_STALE' });
@@ -1952,6 +1953,57 @@ test('experiment execution and scores are reproducible across two platform insta
     } finally {
       await store.end();
     }
+  });
+
+  await t.test('associates an enterprise Jiuwen turn inside HTTP with the registered device receipt and scores it', async t => {
+    const agent = 'jiuwen-ee-' + 'b'.repeat(32);
+    const installation = await ok(a, '/v1/platform/reliability/install-tokens', 201, { method: 'POST', body: { platform: 'linux' } });
+    const { clientId, deviceCredential } = await ok(b, base + '/platform/reliability/clients/register', 201, {
+      method: 'POST', authorized: false, body: { installToken: installation.installToken, client: { name: 'Jiuwen enterprise' },
+        capabilities: { platforms: [{ id: 'openjiuwen', models: ['fixture'], evaluationAgents: [{ id: agent, label: 'Orders', models: ['fixture'] }] }] } },
+    });
+    const connection = openDeviceSocket(t, b, base + '/clients/' + clientId + '/commands', deviceCredential);
+    assert.equal(await connection.status, 101);
+    const deviceSelection = { clientId, platform: 'openjiuwen', agent, model: 'fixture' };
+    const saved = await ok(a, path, 201, { method: 'POST', key: 'jiuwen-enterprise', body: { name: 'Order lookup',
+      plan: { ...assets, mode: 'device_execute_then_score', executionTarget: 'registered-device', deviceSelection } } });
+    await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'jiuwen-start' });
+    const command = await pushedCommand(connection.socket, 8000, [{ type: 'evaluation.execute', version: '2' }]);
+    const { messageId, attempt, input } = command;
+    assert.equal(input.runtime.agent, agent);
+    assert.equal((await receipt(connection.socket, 'ACK', command, { receivedDigest: command.payload.digest })).state, 'received');
+    const sessionId = 'web_' + randomUUID();
+    const requestId = agent + '_' + randomUUID();
+    const result = { messageId, attempt, outcome: 'processed', nativeTrace: { sessionId, requestId, text: 'Shipped' } };
+    assert.equal((await receipt(connection.socket, 'RESULT', command, { result })).state, 'processed');
+
+    const start = BigInt(Date.now()) * 1_000_000n;
+    const upload = async (id, wrapped) => {
+      const traceId = randomUUID().replaceAll('-', '');
+      const span = (name, spanId, parentSpanId, fields) => ({ traceId, spanId, parentSpanId, name,
+        startTimeUnixNano: String(start), endTimeUnixNano: String(start + 100_000_000n),
+        attributes: Object.entries(fields).map(([key, value]) =>
+          ({ key, value: typeof value === 'boolean' ? { boolValue: value } : { stringValue: value } })) });
+      const http = span('POST /api/v1/execute', 'a'.repeat(16), undefined, { 'http.request.method': 'POST' });
+      const turn = span('agent.agent.web', 'b'.repeat(16), wrapped ? http.spanId : undefined, {
+        'gen_ai.conversation.id': sessionId, 'openjiuwen.request.id': id, 'openjiuwen.trace.root': true,
+        'openjiuwen.trace.complete': true, 'openjiuwen.trajectory.record.kind': 'turn',
+        'openjiuwen.execution.subject.kind': 'main_agent', 'openjiuwen.span.input': input.prompt, 'openjiuwen.span.output': 'Shipped',
+      });
+      await ok(a, base + '/observation/otlp/v1/traces', 200, { method: 'POST', body: { resourceSpans: [{
+        resource: { attributes: [{ key: 'service.name', value: { stringValue: 'jiuwenswarm' } }] },
+        scopeSpans: [{ spans: wrapped ? [http, turn] : [turn] }],
+      }] } });
+      return traceId;
+    };
+    await upload(agent + '_' + randomUUID(), false);
+    const expected = await upload(requestId, true);
+    const report = await complete(saved.id);
+    assert.equal(report.results[0].traceId, expected);
+    assert.equal(report.results[0].score, 100);
+    const detail = await ok(b, base + '/observation/traces/' + expected + '?spanLimit=1', 200);
+    assert.equal(detail.rootSpanId, 'b'.repeat(16));
+    assert.equal(detail.spans.find(s => s.spanId === detail.rootSpanId).attributes['openjiuwen.request.id'], requestId);
   });
 
   await t.test('pushes a registered device task through WebSocket and archives its native OpenCode Trace', { skip: !runtime }, async t => {

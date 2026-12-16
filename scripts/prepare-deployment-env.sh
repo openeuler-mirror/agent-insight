@@ -160,6 +160,12 @@ random_secret() {
   od -An -N24 -tx1 /dev/urandom | tr -d '[:space:]'
 }
 
+offline_db=''
+if grep -q '^DB_ADMIN_PASSWORD=$' "$template"; then
+  offline_db=$(awk -F= '$1=="STORAGE_TRANSACTIONAL_ADAPTER"{print $2}' "$template")
+  app_password="Db7!$(random_secret | cut -c1-22)"
+  admin_password="Db8!$(random_secret | cut -c1-22)"
+fi
 token=$(random_secret)
 password=$(random_secret)
 clickhouse_user=''
@@ -180,6 +186,21 @@ fi
     case "$line" in
       PLATFORM_BOOTSTRAP_TOKEN=) printf 'PLATFORM_BOOTSTRAP_TOKEN=%s\n' "$token" ;;
       PLATFORM_LOCAL_ACCOUNT_PASSWORD=) printf 'PLATFORM_LOCAL_ACCOUNT_PASSWORD=%s\n' "$password" ;;
+      POSTGRES_ADMIN_PASSWORD=) printf 'POSTGRES_ADMIN_PASSWORD=%s\n' "$(random_secret)" ;;
+      POSTGRESQL_URL=)
+        if grep -q '^POSTGRES_ADMIN_PASSWORD=$' "$template"; then
+          printf 'POSTGRESQL_URL=postgresql://agent_insight:%s@postgresql:5432/agent_insight\n' "$(random_secret)"
+        else printf '%s\n' "$line"; fi ;;
+      DB_ADMIN_PASSWORD=) printf 'DB_ADMIN_PASSWORD=%s\n' "$admin_password" ;;
+      DB_APP_PASSWORD=) printf 'DB_APP_PASSWORD=%s\n' "$app_password" ;;
+      MARIADB_URL=)
+        if [[ $offline_db == mariadb ]]; then
+          printf 'MARIADB_URL=mariadb://agent_insight:%s@mariadb:3306/agent_insight?sslmode=disable\n' "$app_password"
+        else printf '%s\n' "$line"; fi ;;
+      OPENGAUSS_URL=)
+        if [[ $offline_db == opengauss ]]; then
+          printf 'OPENGAUSS_URL=postgresql://agent_insight:%s@opengauss:5432/agent_insight\n' "$app_password"
+        else printf '%s\n' "$line"; fi ;;
       CLICKHOUSE_USER=) printf 'CLICKHOUSE_USER=%s\n' "$clickhouse_user" ;;
       CLICKHOUSE_PASSWORD=) printf 'CLICKHOUSE_PASSWORD=%s\n' "$clickhouse_password" ;;
       *) printf '%s\n' "$line" ;;

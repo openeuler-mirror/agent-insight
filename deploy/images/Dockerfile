@@ -33,6 +33,37 @@ RUN --mount=type=cache,id=agent-insight-uv,target=/root/.cache/uv \
     UV_CONCURRENT_DOWNLOADS=4 UV_HTTP_TIMEOUT=120 \
     uv pip install --link-mode=copy --python /opt/harbor/bin/python 'harbor==0.27.0'
 
+FROM swr.cn-north-4.myhuaweicloud.com/agent-insight/agent-insight-e2e@sha256:125fbbffbd9a8267c8206bed530dea3b5bf94e6ec2d4b91a7070715a2a06812f AS pr-ci
+COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
+COPY --from=harbor-platform /opt/harbor /opt/harbor
+COPY --from=harbor-uv /uv /opt/harbor/bin/uv
+RUN --network=none /opt/harbor/bin/uv --offline pip check --python /opt/harbor/bin/python \
+    && /opt/harbor/bin/python -B -c 'import sys, importlib.metadata as m; assert sys.version_info[:2] == (3, 12) and m.version("harbor") == "0.27.0"'
+
+# The offline packager exports only third-party layers from this target.
+FROM ${UBI_RUNTIME} AS offline-runtime
+USER 0
+ENTRYPOINT []
+RUN microdnf install -y --setopt=install_weak_deps=0 --setopt=tsflags=nodocs \
+      vim-minimal procps-ng gzip less findutils unzip which \
+    && microdnf clean all
+WORKDIR /app
+RUN mkdir -p /data /tmp/agent-insight \
+    && chown 1000:0 /data /tmp/agent-insight \
+    && chmod 0770 /data /tmp/agent-insight
+ENV HOME=/tmp/agent-insight \
+    XDG_CACHE_HOME=/tmp/agent-insight/.cache \
+    XDG_CONFIG_HOME=/tmp/agent-insight/.config \
+    XDG_DATA_HOME=/tmp/agent-insight/.local/share \
+    XDG_STATE_HOME=/tmp/agent-insight/.local/state \
+    NPM_CONFIG_CACHE=/tmp/agent-insight/.npm \
+    NPM_CONFIG_PREFIX=/tmp/agent-insight/.npm-global
+USER 1000:0
+
+FROM offline-runtime AS offline-deps
+COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
+COPY --from=harbor-platform /opt/harbor /opt/harbor
+
 FROM collector-tools AS release
 WORKDIR /app
 COPY --from=api-deps /app/node_modules ./node_modules

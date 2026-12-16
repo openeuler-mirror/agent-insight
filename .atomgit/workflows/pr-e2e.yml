@@ -22,7 +22,7 @@ jobs:
     name: 汇总与门禁
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-north-4.myhuaweicloud.com/agent-insight/agent-insight-e2e@sha256:125fbbffbd9a8267c8206bed530dea3b5bf94e6ec2d4b91a7070715a2a06812f
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
     timeout-minutes: 40
     steps:
       - name: Checkout pinned source
@@ -46,25 +46,17 @@ jobs:
       - name: Run Harbor 0.27.0 Python tests
         shell: bash
         env:
-          HARBOR_TEST_TEMP: ${{ runner.temp }}
           INSIGHT_TEST_OPENCODE_V2: /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode
           PYTHONDONTWRITEBYTECODE: '1'
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
         run: |
           set -euo pipefail
-          harbor_env="$HARBOR_TEST_TEMP/insight-harbor-tests"
-          uv_bin="$(command -v uv || true)"
-          if [ -z "$uv_bin" ]; then
-            python3 -m venv "$HARBOR_TEST_TEMP/insight-test-uv"
-            "$HARBOR_TEST_TEMP/insight-test-uv/bin/python" -m pip install 'uv==0.9.26'
-            uv_bin="$HARBOR_TEST_TEMP/insight-test-uv/bin/uv"
-          fi
-          "$uv_bin" venv --python 3.12 "$harbor_env"
-          "$uv_bin" pip install --python "$harbor_env/bin/python" 'harbor==0.27.0'
           test -x "$INSIGHT_TEST_OPENCODE_V2"
-          "$harbor_env/bin/python" -m unittest discover -s test/UT/extensions/evaluation/harbor -p '*_test.py'
+          /opt/harbor/bin/uv --version
+          /opt/harbor/bin/python -c 'import sys, importlib.metadata as m; print(sys.version, m.version("harbor")); assert sys.version_info[:2] == (3, 12) and m.version("harbor") == "0.27.0"'
+          /opt/harbor/bin/python -m unittest discover -s test/UT/extensions/evaluation/harbor -p '*_test.py'
 
-      - name: Run UT, build Web, and run core E2E 001–005
+      - name: Run UT, build Web, and run core E2E 001-005
         shell: bash
         env:
           CORE_E2E_ARTIFACTS: ${{ runner.temp }}/agent-insight-core-e2e
@@ -74,7 +66,8 @@ jobs:
         run: |
           set -euo pipefail
           test_status=0
-          npm test || test_status=1
+          # Limit concurrent test files so device subprocesses can meet their heartbeat deadlines.
+          node_modules/.bin/tsx --test --test-concurrency=2 "test/UT/**/*.test.ts" || test_status=1
           if ! node --test test/ST/e2e/core-e2e.test.mjs; then
             test_status=1
             node test/support/core-e2e/ci-failure-summary.mjs "$CORE_E2E_ARTIFACTS"
@@ -82,7 +75,7 @@ jobs:
           exit "$test_status"
 
       - name: Upload E2E failure summary
-        if: ${{ failure() }}
+        if: ${{ always() }}
         uses: upload-artifact
         with:
           name: core-e2e-failure

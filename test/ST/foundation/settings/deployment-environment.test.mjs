@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
+import { parse } from 'yaml';
 
 const exec = promisify(execFile);
 const script = fileURLToPath(new URL('../../../../scripts/prepare-deployment-env.sh', import.meta.url));
@@ -118,6 +119,82 @@ esac
     if (tag === 'v1') assert.doesNotMatch(commands, /nodeSelector/);
     else assert.ok(commands.includes('kubernetes.io~1arch\n        value: ' + tag.slice(3)));
     assert.match(commands, /rollout status deployment\/agent-insight-clickhouse[\s\S]*rollout status deployment\/agent-insight-ocp/);
+  }
+});
+
+test('manual offline packaging validates database selections before downloads and generates local credentials', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-offline-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const prepareDeps = join(script, '../../tools/prepare_offline_deps.py');
+  const { stdout: help } = await exec('python3', ['-I', '-B', prepareDeps, '--help'], { cwd: directory });
+  assert.match(help, /--extra/);
+  const packaging = join(script, '..', 'package-offline.sh');
+  const workflow = await readFile(join(script, '../../.atomgit/workflows/package-offline.yml'), 'utf8');
+  const build = await readFile(packaging, 'utf8');
+  for (const path of ['deploy/images/Dockerfile', '.dockerignore']) {
+    const contents = await readFile(join(script, '../..', path));
+    const digest = createHash('sha256').update(contents).digest('hex');
+    assert.ok(build.includes(digest + '  source/' + path), 'Review offline build inputs for ' + path);
+  }
+  const { on, jobs, concurrency } = parse(workflow);
+  assert.deepEqual(Object.keys(on), ['workflow_dispatch']);
+  assert.equal(concurrency.max, 1);
+  assert.equal(concurrency['exceed-action'], 'QUEUE');
+  assert.doesNotMatch(workflow, /gyctl|ComputingActionTest/);
+  const { inputs } = on.workflow_dispatch;
+  assert.deepEqual(inputs.architecture.options, ['amd64', 'arm64']);
+  assert.deepEqual(Object.keys(jobs), inputs.architecture.options);
+  for (const [arch, job] of Object.entries(jobs)) {
+    assert.equal(job.steps.find(step => step.uses === 'checkout').with.ref, 'master');
+    const upload = job.steps.find(step => step.uses === 'upload-artifact');
+    assert.equal(upload.with['retention-days'], 7);
+    assert.ok(upload.with.name.endsWith(arch));
+    assert.match(upload.if, /inputs.plan_only/);
+  }
+  const options = ['postgresql', 'mariadb', 'opengauss', 'clickhouse'];
+  assert.deepEqual(options.map(name => inputs[name].default), [true, false, false, true]);
+  const clean = { ...env };
+  for (const name of options) delete clean['WITH_' + name.toUpperCase()];
+  const plan = (arch, selections = {}) => exec('bash', [packaging, arch, '--plan'], {
+    cwd: directory, env: { ...clean, ...selections },
+  });
+  assert.match((await plan('amd64')).stdout, /transaction=postgresql .*analytics=clickhouse .*images=4/);
+  await assert.rejects(plan('invalid'));
+  await assert.rejects(plan('amd64', { WITH_POSTGRESQL: 'yes' }), /Invalid checkbox/);
+  for (const arch of ['amd64', 'arm64']) {
+    for (let mask = 0; mask < 16; mask++) {
+      const selected = options.filter((_, i) => mask & (1 << i));
+      const selections = Object.fromEntries(options.map(name => ['WITH_' + name.toUpperCase(), String(selected.includes(name))]));
+      const transactional = selected.filter(name => name !== 'clickhouse');
+      if (transactional.length > 1) {
+        await assert.rejects(plan(arch, selections), /最多勾选一种/);
+        continue;
+      }
+      const tx = transactional[0] ?? 'sqlite';
+      const ck = selected.includes('clickhouse') ? 'clickhouse' : 'external';
+      assert.equal((await plan(arch, selections)).stdout.trim(),
+        `linux/${arch} | transaction=${tx} | analytics=${ck} | images=${selected.length + 2}`);
+    }
+  }
+  for (const tx of options.slice(0, 3)) {
+    const template = join(directory, tx + '.template');
+    const output = join(directory, tx + '.env');
+    const admin = tx === 'postgresql' ? 'POSTGRES_ADMIN_PASSWORD' : 'DB_ADMIN_PASSWORD';
+    await writeFile(template, [
+      'STORAGE_TRANSACTIONAL_ADAPTER=' + tx, tx.toUpperCase() + '_URL=', admin + '=',
+      ...(tx === 'postgresql' ? [] : ['DB_APP_PASSWORD=']), '',
+    ].join('\n'));
+    const init = () => exec('bash', [script, output, 'image', template], { env });
+    const { stdout } = await init();
+    const first = await readFile(output, 'utf8');
+    const values = Object.fromEntries(first.trim().split('\n').map(line => line.split(/=(.*)/)));
+    const url = new URL(values[tx.toUpperCase() + '_URL']);
+    assert.equal(url.hostname, tx);
+    assert.ok(url.password && values[admin] && values[admin] !== url.password);
+    if (tx !== 'postgresql') assert.equal(url.password, values.DB_APP_PASSWORD);
+    assert.ok(!stdout.includes(url.password) && !stdout.includes(values[admin]));
+    await init();
+    assert.equal(await readFile(output, 'utf8'), first);
   }
 });
 
