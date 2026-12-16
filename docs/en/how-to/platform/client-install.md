@@ -12,15 +12,17 @@
 4. Check each installation result separately. Linux uses user systemd when available and a detached process otherwise. macOS uses a LaunchAgent. The installer waits for WebSocket readiness. A collector can still report if the resident process fails.
 5. Restart the Agent and run a new task. Find the trace under **Trace Analysis**. Check device status and advertised capabilities under **Client Config**. Reinstall with the same platform, account, user and state directory to reuse the device.
 
-In a minimal Linux container, first run `test -x /usr/bin/flock`. For example, in a UBI9 Minimal client image, run `microdnf install -y util-linux-core` during the build and switch back to the original non-root user. Without `flock`, the collector can still upload but the resident client reports that it cannot lock the installation. Install the dependency and rerun the same command as the original user.
-
 ![Select a collector, with the command hidden](../../../images/install.en.png)
 
 ## Paths and framework setup
 
+OpenCode Trace collection supports 1.x and 2.x. The installer runs `opencode --version` in the current user's environment and installs one matching plugin. If it cannot detect the version, it warns and defaults to v2. After changing major versions or seeing a detection warning, check `opencode --version` in the runtime environment, reinstall the collector and restart OpenCode.
+
 - `AGENT_INSIGHT_HOME` defaults to `~/.agent-insight`. It contains OpenCode uploader settings and the platform-specific `device-client/<origin hash>/` directory. Keep `identity.json` private. `service.json` contains absolute paths.
 - OpenCode loads `plugins/opencode-collector.js` under `OPENCODE_CONFIG_DIR` or the default `~/.config/opencode`. The default respects `XDG_CONFIG_HOME`. For OpenCode or Qoder, [enable request correlation](../observability/inference-gateway.md) separately.
 - JiuwenSwarm loads `extensions/agent-insight-observability` under `JIUWENSWARM_DATA_DIR` (default `~/.jiuwenswarm`). Restart AgentServer. The installer refreshes an existing enterprise copy under `application_plugins`.
+  - In Enterprise, keep the existing HTTP instrumentation setting (`OPENJIUWEN_OTEL_GLOBAL_INSTRUMENT_ENABLE`). After upgrading the platform, reinstall the collector in the data directory used by AgentServer and restart AgentServer. Send two prompts in a new session. Look for one session in the Trace list and both turns and model calls in the detail view. Standalone HTTP requests are filtered out. HTTP calls within an execution can still appear as child spans.
+  - The platform rebuilds historical summaries during upgrade. Previously separate Trace IDs stay separate. If an experiment times out waiting for a Trace, verify that the collector and experiment belong to the same account. Match the session and request IDs in the device receipt to a completed main Agent turn. An Agent name or HTTP call alone cannot confirm the match.
 - Enable global Hooks and local automatic execution in Trae. Restart the configured Gateway for OpenClaw.
 
 ## Containers and persistent volumes

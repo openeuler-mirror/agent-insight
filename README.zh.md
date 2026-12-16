@@ -6,9 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>让每一个 Agent 可靠运行、行为可观测、故障可定位、质量可度量、能力可进化。</strong>
-  <br/>
-  <em>面向 Agent 全生命周期的开源 AgentOps 平台 — 观测 · 评测 · 诊断 · 优化 · 可靠性 一体化</em>
+  <strong>让每一个 Agent 行为可观测、故障可定位、质量可度量、能力可进化。</strong>
 </p>
 
 <p align="center">
@@ -32,53 +30,46 @@
 
 ## 📖 简介
 
-在订单助手的回答里，`111` 可能看起来合理。打开 Trace，发现它使用了正确的 Skill，却少扣了 8 元优惠。用同一条订单再次评测，就能检验改动是否真的解决了问题。
+****Agent Insight** 是面向生产环境的开源 Agent 可靠性平台，帮助开发者在同一平台完成观测、评测、诊断与优化。开发者可以通过运行轨迹发现问题，依据诊断证据定位原因，再用相同用例验证 Skill 改进效果。
 
-**Agent Insight** 把 Agent 的执行记录、评测结果、诊断证据和 Skill 版本关联起来。已有 Agent 的用户可以从[接入第一条 Trace](docs/zh/tutorial/README.md) 开始。还没有模型的用户也可以先[导入本地示例](example/README.md)。
+<p align="center"><img src="docs/images/reliability-loop.png" alt="可靠性闭环" /></p>
 
 ---
 
 ## ✨ 功能特性
 
-- 🔭 **链路追踪**　从 Agent 概览定位会话，展开主 Agent、子 Agent、模型、工具和 Skill 调用，查看输入、输出、耗时和 Token。
-- 🛠️ **评测实验**　给已有 Trace 评分，或向在线设备下发任务。用评测集、评估器和 Benchmark 比较不同版本。
-- 🧠 **故障诊断**　从 Trace 或实验用例回看执行步骤，核对异常信号及其证据。
-- 🔁 **Skill 优化**　生成或导入 Skill，检查静态质量，做触发分析、用例分析和 A/B 测试，下载优化草稿验证。
-- 🛡️ **可靠性**　在客户端查看 RAS 能力和事件，在隔离设备上执行故障试验。
+- 🔭 **观测** ：查看 Agent 的执行轨迹，追踪模型请求、工具与 Skill 调用、子 Agent 的执行过程，以及受支持框架上报的异常事件。
+
+- 🛠️ **评测** ：支持 Benchmark、结果评测、轨迹评测和可靠性试验。可对已有轨迹评分，也可在受支持的设备上重跑任务，并使用内置或自定义评估器比较结果。
+
+- 🧠 **诊断**：关联执行轨迹、运行上下文和异常事件，定位失败环节并查看诊断依据。
+
+- 🔁 **优化**：根据诊断结论生成 Skill 优化草稿，检查文件差异，通过用例复测或 A/B 测试验证改进效果。
+
+- 🔌**生态**：通过插件、Hook 或 OTLP 接入 JiuwenSwarm、xiaoO、OpenCode、DeepSeek Harness 等 Agent 框架和工具。
+
+- 🏠 **部署**：支持在本机或服务器上通过源码或容器部署。需要模型推理的功能使用用户配置的模型服务。
+
+<p align="center"><img src="docs/images/logic-arch.png" alt="Agent Insight逻辑架构" /></p>
 
 ---
 
 ## 🏗️ 架构简介
 
-浏览器通过 Web 访问 API。设备端采集器负责上报，常驻客户端负责接收任务和回传执行状态。平台内的 Core 模块处理业务，扩展提供框架适配和评估器等能力。
+Agent Insight 采用前后端分离架构。Web 前端提供控制台，并将业务请求转发给后端 REST API，由后端调用 Core 业务服务。Agent 采集器通过 OTLP 上报运行轨迹，设备客户端通过 WebSocket 接收平台任务，在本地执行并回传进度和结果。
 
-```mermaid
-flowchart LR
-  UI["浏览器"] --> Web["Web · Next.js"]
-  Web -->|REST| API["API · TypeScript"]
-  Agent["Agent 采集器"] -->|OTLP| Web
-  Device["常驻客户端"] <-->|WebSocket| Web
-  Device -->|注册与产物上传| Web
-  Web <-->|设备通道| API
-  API --> Core["Core 业务模块"]
-  Core --> Ext["评估器、诊断与优化扩展"]
-  Core --> Tx["事务库 · 默认 SQLite"]
-  Core --> CH["ClickHouse"]
-  Core --> Files["文件存储"]
-```
-
-事务数据库默认使用 SQLite，也可以选择 PostgreSQL、openGauss 或 MariaDB。**ClickHouse 必需**，用于存储和查询 Trace 等分析数据。详见[架构与数据流](docs/zh/README.md)。
+<p align="center"><img src="docs/images/impl-arch.png" alt="Agent Insight实现架构" /></p>
 
 ---
 
 ## 🔌 支持平台
 
-| 安装页选项 | 接入方式 |
-| --- | --- |
-| OpenCode、Claude Code、CodeAgent、OpenClaw、Hermes、xiaoO、JiuwenSwarm | 选择对应的采集器，在 Agent 运行环境执行命令 |
-| Qoder CN、Trae IDE、AcTrail、Pi Agent、Qwen Code、Codex、DeepSeek Harness、QwenPaw、MCTS（xGovernor）、WorkBuddy | 按平台提示配置插件、Hook 或会话采集 |
-| Dify | 配置原生 OTLP 上报 |
-| LangChain / LangGraph、LlamaIndex、AutoGen | 单独选择框架，按说明配置 Python 应用 |
+| 安装页选项                                                                                                 | 接入方式                      |
+| ----------------------------------------------------------------------------------------------------- | ------------------------- |
+| OpenCode、Claude Code、CodeAgent、OpenClaw、Hermes、xiaoO、JiuwenSwarm                                      | 选择对应的采集器，在 Agent 运行环境执行命令 |
+| Qoder CN、Trae IDE、AcTrail、Pi Agent、Qwen Code、Codex、DeepSeek Harness、QwenPaw、MCTS（xGovernor）、WorkBuddy | 按平台提示配置插件、Hook 或会话采集      |
+| Dify                                                                                                  | 配置原生 OTLP 上报              |
+| LangChain / LangGraph、LlamaIndex、AutoGen                                                              | 单独选择框架，按说明配置 Python 应用    |
 
 支持采集的框架范围大于可下发任务的范围。操作系统和安装包以[客户端安装页](docs/zh/how-to/platform/client-install.md)为准，实验能否执行请查看目标设备上报的能力。
 
@@ -170,26 +161,26 @@ bash scripts/start-source.sh
 
 跟随[订单优惠实战](docs/zh/tutorial/order-workflow.md)核对每个环节。需要完整代码工程时，可跟做[内置 Coding Agent 示例](docs/zh/how-to/platform/coding-demo.md)。
 
-| 步骤 | 操作 | 验收依据 |
-| --- | --- | --- |
-| 00 | [准备环境](docs/zh/tutorial/README.md) | 采集器生效，能打开 Trace |
-| 01 | [观察执行](docs/zh/how-to/observability/view-traces.md) | 找到 Skill 与脚本调用 |
-| 02 | [检查诊断](docs/zh/how-to/diagnosis/diagnosis.md) | 区分执行异常和业务答案错误 |
-| 03 | [修复并下载](docs/zh/how-to/optimization/skills.md) | 核对实际修改文件 |
-| 04 | [评测新结果](docs/zh/how-to/evaluation/experiments.md) | 固定用例和评估器，检查实际输出 |
-| 05 | [比较版本](docs/zh/how-to/evaluation/skill-experiments.md) | A、B 两组分别核对分数和 Trace |
+| 步骤  | 操作                                                     | 验收依据                |
+| --- | ------------------------------------------------------ | ------------------- |
+| 00  | [准备环境](docs/zh/tutorial/README.md)                     | 采集器生效，能打开 Trace     |
+| 01  | [观察执行](docs/zh/how-to/observability/view-traces.md)    | 找到 Skill 与脚本调用      |
+| 02  | [检查诊断](docs/zh/how-to/diagnosis/diagnosis.md)          | 区分执行异常和业务答案错误       |
+| 03  | [修复并下载](docs/zh/how-to/optimization/skills.md)         | 核对实际修改文件            |
+| 04  | [评测新结果](docs/zh/how-to/evaluation/experiments.md)      | 固定用例和评估器，检查实际输出     |
+| 05  | [比较版本](docs/zh/how-to/evaluation/skill-experiments.md) | A、B 两组分别核对分数和 Trace |
 
 ---
 
 ## 📚 文档
 
-| 入口 | 内容 |
-| --- | --- |
-| [文档中心](docs/README.md) · [入门教程](docs/zh/tutorial/README.md) | 中英文指南和首次接入 |
-| [操作指南](docs/zh/how-to/README.md) | 部署、账号、模型、观测、实验、诊断、优化及可靠性 |
-| [参考文档](docs/zh/reference/README.md) | 配置、REST 契约、OTLP 和设备通信 |
-| [概念与原理](docs/zh/README.md) | 执行身份、数据流和开发导航 |
-| [内部需求与设计](design/README.md) | 模块设计及演进记录 |
+| 入口                                                          | 内容                       |
+| ----------------------------------------------------------- | ------------------------ |
+| [文档中心](docs/README.md) · [入门教程](docs/zh/tutorial/README.md) | 中英文指南和首次接入               |
+| [操作指南](docs/zh/how-to/README.md)                            | 部署、账号、模型、观测、实验、诊断、优化及可靠性 |
+| [参考文档](docs/zh/reference/README.md)                         | 配置、REST 契约、OTLP 和设备通信    |
+| [概念与原理](docs/zh/README.md)                                  | 执行身份、数据流和开发导航            |
+| [内部需求与设计](design/README.md)                                 | 模块设计及演进记录                |
 
 ---
 

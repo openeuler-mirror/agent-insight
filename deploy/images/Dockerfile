@@ -33,6 +33,37 @@ RUN --mount=type=cache,id=agent-insight-uv,target=/root/.cache/uv \
     UV_CONCURRENT_DOWNLOADS=4 UV_HTTP_TIMEOUT=120 \
     uv pip install --link-mode=copy --python /opt/harbor/bin/python 'harbor==0.27.0'
 
+FROM swr.cn-north-4.myhuaweicloud.com/agent-insight/agent-insight-e2e@sha256:125fbbffbd9a8267c8206bed530dea3b5bf94e6ec2d4b91a7070715a2a06812f AS pr-ci
+COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
+COPY --from=harbor-platform /opt/harbor /opt/harbor
+COPY --from=harbor-uv /uv /opt/harbor/bin/uv
+RUN --network=none /opt/harbor/bin/uv --offline pip check --python /opt/harbor/bin/python \
+    && /opt/harbor/bin/python -B -c 'import sys, importlib.metadata as m; assert sys.version_info[:2] == (3, 12) and m.version("harbor") == "0.27.0"'
+
+# The offline packager exports only third-party layers from this target.
+FROM ${UBI_RUNTIME} AS offline-runtime
+USER 0
+ENTRYPOINT []
+RUN microdnf install -y --setopt=install_weak_deps=0 --setopt=tsflags=nodocs \
+      vim-minimal procps-ng gzip less findutils unzip which \
+    && microdnf clean all
+WORKDIR /app
+RUN mkdir -p /data /tmp/agent-insight \
+    && chown 1000:0 /data /tmp/agent-insight \
+    && chmod 0770 /data /tmp/agent-insight
+ENV HOME=/tmp/agent-insight \
+    XDG_CACHE_HOME=/tmp/agent-insight/.cache \
+    XDG_CONFIG_HOME=/tmp/agent-insight/.config \
+    XDG_DATA_HOME=/tmp/agent-insight/.local/share \
+    XDG_STATE_HOME=/tmp/agent-insight/.local/state \
+    NPM_CONFIG_CACHE=/tmp/agent-insight/.npm \
+    NPM_CONFIG_PREFIX=/tmp/agent-insight/.npm-global
+USER 1000:0
+
+FROM offline-runtime AS offline-deps
+COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
+COPY --from=harbor-platform /opt/harbor /opt/harbor
+
 FROM collector-tools AS release
 WORKDIR /app
 COPY --from=api-deps /app/node_modules ./node_modules
@@ -45,28 +76,18 @@ COPY packages ./packages
 RUN --mount=type=cache,id=agent-insight-pip,target=/root/.cache/pip \
     node deploy/collectors/build-client-install.mjs /client-installers
 
-FROM ${UBI_RUNTIME} AS runtime
-USER 0
-ENTRYPOINT []
-RUN microdnf install -y --setopt=install_weak_deps=0 --setopt=tsflags=nodocs \
-      vim-minimal procps-ng gzip less findutils unzip which \
-    && microdnf clean all
+FROM debian:bookworm-slim AS runtime
+COPY --from=node-base /usr/local/bin/node /usr/local/bin/node
+RUN node --version && groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
 WORKDIR /app
-# Keep UID 1000 for existing Compose volumes. OpenShift assigns a UID in group 0.
-RUN mkdir -p /data /tmp/agent-insight \
-    && chown 1000:0 /data /tmp/agent-insight \
-    && chmod 0770 /data /tmp/agent-insight
-ENV HOME=/tmp/agent-insight \
-    XDG_CACHE_HOME=/tmp/agent-insight/.cache \
-    XDG_CONFIG_HOME=/tmp/agent-insight/.config \
-    XDG_DATA_HOME=/tmp/agent-insight/.local/share \
-    XDG_STATE_HOME=/tmp/agent-insight/.local/state \
-    NPM_CONFIG_CACHE=/tmp/agent-insight/.npm \
-    NPM_CONFIG_PREFIX=/tmp/agent-insight/.npm-global
 
 FROM runtime AS api
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /data && chown node:node /data
 COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
 COPY --from=harbor-platform /opt/harbor /opt/harbor
+RUN /opt/harbor/bin/python -B -c 'import tomllib' \
+    && PYTHONDONTWRITEBYTECODE=1 LITELLM_LOCAL_MODEL_COST_MAP=True /opt/harbor/bin/harbor --version
 COPY --from=api-deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY LICENSE ./LICENSE
@@ -83,20 +104,14 @@ ENV EVALUATION_SKILL_RUNNER_REQUIRED=1
 ENV PLATFORM_INSTALL_ARTIFACT_DIRECTORY=/app/client-installers
 ENV PLATFORM_ARTIFACT_DIRECTORY=/data/artifacts
 ENV SQLITE_PATH=/data/platform.sqlite3
-USER 1000:0
-# Probes must not leave caches owned by the build-time UID in the runtime HOME.
-RUN --mount=type=tmpfs,target=/tmp \
-    node -e "require('node:sqlite')" \
-    && node_modules/.bin/opencode --version \
-    && PYTHONDONTWRITEBYTECODE=1 LITELLM_LOCAL_MODEL_COST_MAP=True /opt/harbor/bin/harbor --version
+USER node
+RUN node_modules/.bin/opencode --version
 EXPOSE 4310
 CMD ["node", "--import", "tsx", "apps/server/src/bootstrap/http.ts"]
 
 FROM docker:29-cli AS skill-docker-cli
 
-FROM runtime AS skill-runner
-COPY --from=api-deps /app/node_modules ./node_modules
-COPY package.json ./
+FROM api-deps AS skill-runner
 COPY --from=skill-docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY apps/server ./apps/server
 COPY packages ./packages
@@ -127,11 +142,9 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV HOSTNAME=0.0.0.0
 ENV PORT=4311
-COPY --from=web-build --chown=0:0 /app/apps/web/.next/standalone/ ./
-COPY --from=web-build --chown=0:0 /app/apps/web/public ./apps/web/public
-COPY --from=web-build --chown=0:0 /app/apps/web/.next/static ./apps/web/.next/static
-RUN --mount=type=tmpfs,target=/tmp mkdir -p apps/web/.next/cache \
-    && chown 1000:0 apps/web/.next/cache && chmod 0770 apps/web/.next/cache
-USER 1000:0
+COPY --from=web-build --chown=node:node /app/apps/web/.next/standalone/ ./
+COPY --from=web-build --chown=node:node /app/apps/web/public ./apps/web/public
+COPY --from=web-build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
+USER node
 EXPOSE 4311
 CMD ["node", "apps/web/server.js"]

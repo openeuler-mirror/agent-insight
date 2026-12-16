@@ -31,7 +31,7 @@ test('summary publication keeps owner-specific receipt revisions separate', () =
   assert.equal(summaryVersions(receipts, deletions)[1].summary_revision, current[1].summary_revision);
 });
 
-test('backfill checks obsolete executions only for traces with Jiuwen subagent summaries', async t => {
+test('backfill checks obsolete executions only for Jiuwen subagents and possible standalone transport summaries', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'summary-backfill-'));
   const path = join(directory, 'history.sqlite');
   const schema = readSchemaPlan(resolve(__dirname, '../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
@@ -54,6 +54,7 @@ test('backfill checks obsolete executions only for traces with Jiuwen subagent s
     let lookups = 0;
     const projection = createTraceSummaryProjection(runner, { async execute(sql, args = {}, _rows, tables) {
       if (sql.startsWith('SELECT DISTINCT trace_key')) {
+        assert.match(sql, /is_subagent OR empty\(task_key\)/);
         lookups++;
         return candidates.filter(id => id > args.after).slice(0, 64).map(trace_key => JSON.stringify({ trace_key })).join('\n');
       }

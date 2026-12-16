@@ -36,13 +36,11 @@ while (( $# )); do
   shift 2
 done
 
-revision=$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo local)
-if [[ $revision != local ]] && ! git -C "$repo" diff --quiet HEAD --; then
-  revision="$revision-dirty"
-fi
 if [[ -z $version ]]; then
   version=$(git -C "$repo" rev-parse --short=12 HEAD 2>/dev/null || echo local)
-  if [[ $revision == *-dirty ]]; then version="$version-dirty"; fi
+  if [[ $version != local ]] && ! git -C "$repo" diff --quiet HEAD --; then
+    version="$version-dirty"
+  fi
 fi
 if [[ ! $version =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,121}$ ]]; then
   echo 'Invalid image version (maximum 122 characters).' >&2
@@ -72,19 +70,13 @@ if [[ $load_only == false ]]; then
 fi
 
 build_image() {
-  local arch=$1 target=$2 image=$3 started=$SECONDS metadata platform bytes base user
+  local arch=$1 target=$2 image=$3 started=$SECONDS metadata platform bytes
   docker buildx build --platform "linux/$arch" --load \
-    --label "org.opencontainers.image.revision=$revision" \
-    --label "org.opencontainers.image.source=https://gitcode.com/openeuler/agent-insight" \
     --file "$repo/deploy/images/Dockerfile" --target "$target" --tag "$image" "$repo"
-  metadata=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Size}} {{index .Config.Labels "name"}} {{.Config.User}}' "$image")
-  read -r platform bytes base user <<< "$metadata"
+  metadata=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Size}}' "$image")
+  read -r platform bytes <<< "$metadata"
   if [[ $platform != "linux/$arch" ]]; then
     echo "Expected linux/$arch for $image, found $platform" >&2
-    exit 1
-  fi
-  if [[ $base != ubi9/* || $user != 1000:0 ]]; then
-    printf 'Expected UBI9 and UID 1000/GID 0 for %s, found %s and %s\n' "$image" "$base" "$user" >&2
     exit 1
   fi
   printf '%s  %s  %d MiB  %ds\n' "$image" "$platform" "$((bytes / 1048576))" "$((SECONDS - started))"

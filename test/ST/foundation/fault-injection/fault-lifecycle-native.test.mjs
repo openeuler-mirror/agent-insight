@@ -1,7 +1,10 @@
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { modelFixture, nativeConfig } from '../../../support/core-e2e/harness.mjs';
 import { strict as assert } from 'node:assert';
-import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -268,4 +271,62 @@ test('registered reliability workers receive, acknowledge, report and rerun over
   await pollTask(pending.id, 'stopped');
   assert.equal((await call(a, '/tasks/delete', { method: 'POST', data: { taskIds: [pending.id] } })).deleted, 1);
   await call(b, '/task/' + pending.id, { code: 404 });
+});
+
+test('OpenCode fault trials use only the fixed detector while the installed plugin still captures the session', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'opencode-fixed-'));
+  const model = await modelFixture();
+  t.after(async () => { await model.close(); await rm(home, { recursive: true, force: true }); });
+  const scope = 'b'.repeat(24), startId = randomUUID(), clientId = 'fixture';
+  const device = join(home, 'device-client', scope), snapshots = join(device, 'ras-config');
+  const config = join(home, '.config', 'opencode');
+  const settings = start => ({ enabled: true, detectors: { llm_thinking_loop: {
+    enabled: true, detection_start_chars: start, window_max_chars: 100, loop_repeat_threshold: 4,
+    similar_clause_sim_threshold: .95, semantic_content_enabled: false,
+  } } });
+  const save = (path, value) => writeFile(path, JSON.stringify(value), { mode: 0o600 });
+  await mkdir(snapshots, { recursive: true });
+  await mkdir(join(config, 'plugins'), { recursive: true });
+  await save(join(config, 'opencode.json'), nativeConfig(model.origin));
+  await save(join(home, 'opencode-release.json'), { scope });
+  await save(join(device, 'service.json'), { startId, stateDirectory: device });
+  const receipt = { clientId, platform: 'opencode', configRef: 'trial', configVersion: 'ras-config@1-1-trial',
+    checksum: 'sha256:' + createHash('sha256').update(JSON.stringify(settings(100))).digest('hex') };
+  await save(join(snapshots, 'opencode.json'), settings(100));
+  await save(join(snapshots, 'opencode.receipt.json'), receipt);
+  await save(join(device, 'ready-' + startId + '.json'), { startId, clientId,
+    ras: { receipt, pid: process.pid, expires: Date.now() + 120000 } });
+  execFileSync(process.execPath, ['deploy/collectors/build-opencode.mjs', join(home, 'release')], { cwd: root });
+  await copyFile(join(home, 'release', 'opencode-collector.js'), join(config, 'plugins', 'opencode-collector.js'));
+  await writeFile(join(home, '.env'), 'AGENT_INSIGHT_PLATFORM_URL=http://127.0.0.1:1\nAGENT_INSIGHT_API_KEY=fixture\n');
+  const prompt = 'Summarize the latest report.';
+  const requests = [];
+  model.setHandler(input => {
+    requests.push(input.messages);
+    if (input.messages.at(-1)?.content !== prompt) return 'Title';
+    return { finishReason: 'stop', deltas: (async function* () {
+      yield { role: 'assistant', content: 'abcdefghij'.repeat(12) };
+      await delay(700);
+    })() };
+  });
+  const binary = fileURLToPath(new URL('node_modules/.bin/opencode', root));
+  for (const threshold of [5000, 100]) {
+    const code = `import { runOpenCodeFault } from './apps/client/src/capabilities/ras/opencode-reliability.mjs';
+      const result = await runOpenCodeFault(${JSON.stringify({ binary, workspace: home, agent: 'build', prompt,
+        model: 'fixture/fixture-model' })}, ${JSON.stringify(settings(threshold))}, 'fixture', AbortSignal.timeout(20000));
+      console.log(JSON.stringify(result));`;
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code], {
+      cwd: root, timeout: 30000, env: { HOME: home, PATH: process.env.PATH, AGENT_INSIGHT_HOME: home,
+        OPENCODE_CONFIG_DIR: config, OPENCODE_DISABLE_MODELS_FETCH: 'true', OPENCODE_DISABLE_AUTOUPDATE: 'true' },
+    });
+    const result = JSON.parse(stdout);
+    assert.equal(result.faultActivated, threshold === 100);
+    assert.equal(result.rasEvents?.length ?? 0, threshold === 100 ? 2 : 0);
+    const paths = (await readdir(home, { recursive: true })).filter(name => /opencode-otel-.*\.jsonl$/.test(name));
+    const traces = await Promise.all(paths.map(name => readFile(join(home, name), 'utf8')));
+    assert.ok(traces.some(text => text.includes(result.sessionTaskId)), 'missing collected session');
+    assert.ok(!(await readdir(device)).some(name => name.startsWith('ras-outbox-')));
+  }
+  assert.equal(requests.filter(messages => messages.at(-1).role === 'user' && messages.at(-1).content === prompt).length, 2);
+  assert.doesNotMatch(JSON.stringify(requests), /Agent Insight RAS/);
 });

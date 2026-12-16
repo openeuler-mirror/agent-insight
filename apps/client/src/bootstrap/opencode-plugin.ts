@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -38,7 +39,9 @@ async function start(context: any) {
   const native = __NATIVE_V2__;
   const judges = internalJudges();
   const hooks: any = native ? await setupOpenCodeV2(context, judges.excludes) : await collect(context, judges.excludes);
-  if (process.env.AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL || !existsSync(join(home, 'opencode-release.json'))) return hooks;
+  // Trial processes retain collection but the runner alone owns the fixed detection snapshot.
+  if (process.env.AGENT_INSIGHT_OPENCODE_FAULT_TRIAL === '1' || process.env.AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL ||
+      !existsSync(join(home, 'opencode-release.json'))) return hooks;
   try { return await attachRas(context, native, hooks, judges); }
   catch {
     console.warn('Agent Insight RAS unavailable. Collector only. Check the release manifest and device configuration.');
@@ -48,14 +51,21 @@ async function start(context: any) {
 
 /** Keep collector hooks usable even if optional RAS initialization fails. */
 async function attachRas(context: any, native: boolean, hooks: any, judges: ReturnType<typeof internalJudges>) {
-  const { scope } = JSON.parse(readFileSync(join(home, 'opencode-release.json'), 'utf8'));
+  const { scope, judgeDigest } = JSON.parse(readFileSync(join(home, 'opencode-release.json'), 'utf8'));
   const path = endpoint(scope);
   if (!existsSync(join(path, 'service.json'))) return hooks;
   let observer: ReturnType<typeof createTerminalThinking> | undefined;
   let loaded = '';
+  const configRoot = process.env.OPENCODE_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode');
+  const judgeFile = join(configRoot, 'agents', 'ras-judge.md');
+  let inheritModel = false;
+  if (judgeDigest) {
+    try { inheritModel = createHash('sha256').update(readFileSync(judgeFile)).digest('hex') === judgeDigest; }
+    catch { console.warn('Agent Insight L3 judge missing. Reinstall the OpenCode collector.'); }
+  }
   const adapter = openCodeTerminal(context, native, {
     reset: id => observer?.reset(id), push: chunk => observer?.push(chunk),
-  }, judges);
+  }, judges, inheritModel);
   const recovery = createRecovery(adapter);
   const warn = () => console.warn('Agent Insight RAS unavailable. Check device version, connectivity and configuration.');
   /** Invalidate both live streams and outstanding judge requests when policy cannot be confirmed. */
@@ -93,6 +103,9 @@ async function attachRas(context: any, native: boolean, hooks: any, judges: Retu
       const actions: TerminalActions = {
         judge: adapter.judge,
         record(finding, phase) {
+          if (phase === 'judge_failed' || phase === 'judge_timeout') {
+            console.warn('Agent Insight L3 unavailable. Check ras-judge, model access and provider connectivity.');
+          }
           const saved = enqueueTerminal(path, receipt, terminalEvent(finding, phase, receipt.configVersion))
             .then(() => true, () => { if (observer === next) suspend(); warn(); return false; });
           if (phase === 'anomaly') accepted.set(finding, saved);

@@ -16,6 +16,7 @@ import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createClientInstallDownloadMock } from '../../../../../packages/core/foundation/device-management/adapters/client-install-download-mock';
 import { createPersonalInstallers } from '../../../../../packages/core/foundation/device-management/adapters/personal-installers';
+import { createFilesystemInstallDownloads } from '../../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
 
 const prefix = '/v1/platform';
@@ -257,6 +258,52 @@ test('one Bash command installs OpenCode and configures Claude with the same Key
   assert.equal((await fetch(autoPath, { headers })).status, 200);
 });
 
+test('the published installer switches between single-export OpenCode v1 and v2 plugins in place', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'insight-opencode-installer-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const release = join(home, 'release');
+  execFileSync(process.execPath, ['deploy/collectors/build-opencode.mjs', release], { stdio: 'pipe' });
+  const service = createPersonalInstallers(createFilesystemInstallDownloads(release), 'http://127.0.0.1:4311');
+  const context = { projectId: 'default', principalId: 'fixture', requestId: 'test' };
+  const selection = { variant: 'standard', platform: 'macos', frameworks: ['opencode'] } as const;
+  const script = (await service.installer(context, selection, token)).bytes;
+  const config = join(home, 'config');
+  const plugins = join(config, 'plugins');
+  const plugin = join(plugins, 'opencode-collector.js');
+  const install = (version: string, input = script) => {
+    writeFileSync(join(home, 'opencode'), '#!/bin/sh\ntest "$1" = --version || exit 1\necho "' + version + '"\n', { mode: 0o755 });
+    return spawnSync('bash', [], { input, encoding: 'utf8', env: { HOME: home, PATH: home + ':' + process.env.PATH,
+      OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: join(home, 'insight') } });
+  };
+  for (const [version, expected] of [
+    ['1.18.14', 1], ['opencode v2.0.32', 2], ['opencode v1.19.0', 1], ['2.0.32', 2], ['unknown', 2],
+  ] as const) {
+    const result = install(version);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(plugins), ['opencode-collector.js']);
+    const judge = readFileSync(join(config, 'agents', 'ras-judge.md'), 'utf8');
+    assert.match(judge, /mode: subagent\nhidden: true\nsteps: 2/);
+    assert.doesNotMatch(judge, /model:|apiKey/);
+    assert.match(judge, expected === 1 ? /permission:\n  "\*": deny/ : /permissions:[\s\S]*effect: deny/);
+    const exports = await import('data:text/javascript;base64,' + readFileSync(plugin).toString('base64'));
+    assert.deepEqual(Object.keys(exports), ['default']);
+    if (version === 'unknown') assert.match(result.stderr, /Could not detect OpenCode version/);
+    if (expected === 1) assert.equal(typeof exports.default, 'function');
+    else assert.equal(typeof exports.default.setup, 'function');
+  }
+  const previous = readFileSync(plugin);
+  assert.equal(install('3.0.0').status, 1);
+  assert.deepEqual(readFileSync(plugin), previous);
+  const manifest = join(release, 'manifest.json');
+  const catalog = JSON.parse(readFileSync(manifest, 'utf8'));
+  catalog.assets = catalog.assets.filter((item: { key: string }) => item.key !== 'opencode-v1');
+  writeFileSync(manifest, JSON.stringify(catalog));
+  const oldRelease = (await service.installer(context, selection, token)).bytes;
+  assert.equal(install('1.18.14', oldRelease).status, 1);
+  assert.deepEqual(readFileSync(plugin), previous);
+  assert.equal(install('2.0.32', oldRelease).status, 0);
+});
+
 test('migrated installer client downloads harmless Bash and PowerShell artifacts for allowed variants', async t => {
   const { client, origin } = await setup(t);
   for (const variant of Object.keys(installerVariants) as (keyof typeof installerVariants)[]) {
@@ -385,7 +432,15 @@ test('OpenCode upgrade reverts failed probes, recovers after interruption and re
       install({ origin:'https://platform.example', key:'fixture', 1:candidate, uploader:asset('// uploader') });
     ` });
   const entry = (body: string) => 'export default Object.assign(function(){},{insightCheck({live}){if(live){' + body + '}}});';
+  const judgeFile = join(config, 'agents', 'ras-judge.md');
   const first = entry('return 1');
+  assert.notEqual(install(entry('throw Error("probe failed")')).status, 0);
+  assert.deepEqual(readdirSync(join(config, 'agents')), []);
+  writeFileSync(join(config, 'opencode.jsonc'), '// custom judge\n{"agent":{"ras-judge":{"model":"custom/first"}}}');
+  assert.equal(install(first).status, 0);
+  assert.deepEqual(readdirSync(join(config, 'agents')), []);
+  const custom = '---\nmodel: custom/second\n---\n';
+  writeFileSync(judgeFile, custom);
   assert.equal(install(first).status, 0);
   assert.equal(install(first).status, 0);
   assert.notEqual(install(entry('return 2'), true).status, 0);
@@ -403,6 +458,7 @@ test('OpenCode upgrade reverts failed probes, recovers after interruption and re
     assert.equal(readFileSync(plugin, 'utf8'), next);
     assert.deepEqual(readdirSync(root).sort(), ['.env', 'opencode-release.json', 'opencode-uploader.cjs']);
   }
+  assert.equal(readFileSync(judgeFile, 'utf8'), custom);
   const modified = readFileSync(plugin, 'utf8') + '\n// agent-insight.trace\n// local customization';
   writeFileSync(plugin, modified);
   assert.notEqual(install(first).status, 0);
@@ -438,5 +494,44 @@ test('bundled OpenCode entry selects the major and isolates offline RAS from col
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /Collector only.*device version/);
     assert.doesNotMatch(source, /ras\.sock/);
+  }
+});
+
+test('published !802 collectors upgrade only when their original content is intact', async t => {
+  const revision = '77faad041f455dc2455a28b8af72f6ee02f39acb';
+  if (spawnSync('git', ['cat-file', '-e', revision]).status !== 0) return t.skip('requires !802 history');
+  const home = mkdtempSync(join(tmpdir(), 'opencode-legacy-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const source = 'extensions/observation/agent-runtimes/opencode';
+  const common = 'packages/core/foundation/common/context/deployment-project.ts';
+  for (const name of ['collector-v1', 'collector-v2', 'collector', 'export-settings', 'skill-evidence', 'deployment-project']) {
+    const file = name === 'deployment-project' ? common : source + '/' + name + '.ts';
+    mkdirSync(join(home, file, '..'), { recursive: true });
+    writeFileSync(join(home, file), execFileSync('git', ['show', revision + ':' + file]));
+  }
+  const release = join(home, 'release');
+  execFileSync(process.execPath, ['deploy/collectors/build-opencode.mjs', release]);
+  const service = createPersonalInstallers(createFilesystemInstallDownloads(release), 'http://127.0.0.1:4311');
+  const script = await service.installer({ projectId: 'default', principalId: 'fixture', requestId: 'test' },
+    { variant: 'standard', platform: 'linux', frameworks: ['opencode'] }, token);
+  for (const major of [1, 2]) {
+    const config = join(home, 'v' + major);
+    const file = join(config, 'plugins', 'opencode-collector.js');
+    mkdirSync(join(config, 'plugins'), { recursive: true });
+    execFileSync(join(process.cwd(), 'node_modules/esbuild/bin/esbuild'), [source + '/collector-v' + major + '.ts',
+      '--bundle', '--platform=node', '--target=node20', '--format=esm', '--outfile=' + file], { cwd: home });
+    const original = readFileSync(file);
+    writeFileSync(join(home, 'opencode'), '#!/bin/sh\necho ' + major + '.0.0\n', { mode: 0o755 });
+    const install = () => spawnSync('bash', [], { input: script.bytes, encoding: 'utf8', env: {
+      HOME: home, PATH: home + ':' + process.env.PATH, OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: join(config, 'insight'),
+    } });
+    const modified = original + '\n// agent-insight.trace custom';
+    writeFileSync(file, modified);
+    assert.match(install().stderr, /Unmanaged OpenCode plugin/);
+    assert.equal(readFileSync(file, 'utf8'), modified);
+    writeFileSync(file, original);
+    const result = install();
+    assert.equal(result.status, 0, result.stderr);
+    assert.notDeepEqual(readFileSync(file), original);
   }
 });

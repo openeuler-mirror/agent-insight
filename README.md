@@ -6,8 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>Observe, evaluate, diagnose, and improve Agent execution.</strong><br/>
-  An open-source AgentOps platform for the Agent lifecycle.
+  <strong>Observe, evaluate, diagnose, and improve Agent execution.</strong>
 </p>
 
 <p align="center">
@@ -27,47 +26,40 @@ This product serves solely as a workflow orchestration tool and does not embed a
 
 ## Overview
 
-An order assistant returns `111`. A trace shows that the right Skill ran, but its script ignored an eight-unit discount. Can you prove the fix worked on the same order?
+**Agent Insight** is an open-source reliability platform for production agents. It brings observability, evaluation, diagnosis, and optimization into one workflow. Developers can spot issues in execution traces, use diagnostic evidence to identify the cause, and rerun the same test cases to verify that a Skill change works.
 
-**Agent Insight** connects Agent execution traces, experiment scores, diagnostic evidence and Skill versions. [Connect an Agent](docs/en/tutorial/README.md) or try the [local example](docs/en/tutorial/README.md#try-a-local-import) without a model.
+<p align="center"><img src="docs/images/reliability-loop.en.png" alt="Reliability Loop" /></p>
 
 ## Features
 
-- **Observe** a session down to its subagents, model requests, tools, Skill calls, timing and tokens.
-- **Evaluate** recorded traces or send new tasks to online devices. Compare results using datasets, evaluators and benchmarks.
-- **Diagnose** a trace or an experiment case and review the steps behind each finding.
-- **Improve Skills** with static checks, trigger analysis, case analysis, A/B testing and downloadable drafts.
-- **Check reliability** with device RAS events and fault experiments on isolated machines.
+- 🔭Observe · model requests, tool and Skill calls, subagent activity, and anomalies reported by supported frameworks.
+
+- 🛠️Evaluate agent outputs, execution traces, and reliability, and run benchmarks. Score existing traces or rerun tasks on supported devices, then compare results using built-in or custom evaluators.
+
+- 🧠Diagnose failures by correlating execution traces, runtime context, and anomaly events. Review the evidence behind each finding.
+
+- 🔁Optimize Skills by generating draft changes from diagnostic findings, reviewing file diffs, and validating improvements by rerunning test cases or running A/B tests.
+
+- 🔌Connect JiuwenSwarm, xiaoO, OpenCode, DeepSeek Harness, and other agent frameworks and tools through plugins, hooks, or OTLP.
+
+- 🏠Deploy locally or on your own server, from source or with containers. Features that require model inference use a model service you configure.
+
+  <p align="center"><img src="docs/images/logic-arch.en.png" alt="Agent Insight Logic Architecture" /></p>
 
 ## Architecture Overview
 
-The browser connects to the Web app, which routes requests to the API. Collectors report telemetry independently of the device client that receives jobs and returns status.
+Agent Insight separates the web frontend from the backend. The frontend serves the web console and forwards requests to the backend REST API, which calls Core services. Agent collectors report execution traces over OTLP. Device clients receive tasks over WebSocket, execute them locally, and report progress and results over the same connection.
 
-```mermaid
-flowchart LR
-  UI["Browser"] --> Web["Web · Next.js"]
-  Web -->|REST| API["API · TypeScript"]
-  Agent["Agent collector"] -->|OTLP| Web
-  Device["Device client"] <-->|WebSocket| Web
-  Device -->|Registration and artifacts| Web
-  Web <-->|Device channel| API
-  API --> Core["Core services"]
-  Core --> Ext["Evaluation, diagnosis and optimization extensions"]
-  Core --> Tx["Transactional DB · SQLite by default"]
-  Core --> CH["ClickHouse"]
-  Core --> Files["File storage"]
-```
-
-SQLite is the default transactional database. PostgreSQL, openGauss and MariaDB are alternatives. **ClickHouse is required** for analytical data. See [architecture and data flow](docs/en/README.md).
+<p align="center"><img src="docs/images/impl-arch.en.png" alt="Agent Insight Implementation Architecture" /></p>
 
 ## Supported Platforms
 
-| Installation page option | How to connect |
-| --- | --- |
-| OpenCode, Claude Code, CodeAgent, OpenClaw, Hermes, xiaoO, JiuwenSwarm | Install the selected collector where the Agent runs |
+| Installation page option                                                                                        | How to connect                                                      |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| OpenCode, Claude Code, CodeAgent, OpenClaw, Hermes, xiaoO, JiuwenSwarm                                          | Install the selected collector where the Agent runs                 |
 | Qoder CN, Trae IDE, AcTrail, Pi Agent, Qwen Code, Codex, DeepSeek Harness, QwenPaw, MCTS (xGovernor), WorkBuddy | Follow the framework’s plugin, hook or session capture instructions |
-| Dify | Configure native OTLP |
-| LangChain / LangGraph, LlamaIndex, AutoGen | Select one framework and follow its Python setup |
+| Dify                                                                                                            | Configure native OTLP                                               |
+| LangChain / LangGraph, LlamaIndex, AutoGen                                                                      | Select one framework and follow its Python setup                    |
 
 Check [Client Installation](docs/en/how-to/platform/client-install.md) for packages on your OS. Some integrations only collect traces. The experiment wizard shows which Agents can run on connected devices.
 
@@ -146,24 +138,24 @@ Select a working version and describe the change in Skill Copilot. Inspect the m
 
 Follow the [order discount walkthrough](docs/en/tutorial/order-workflow.md) or use the [Coding Agent demo](docs/en/how-to/platform/coding-demo.md) for a full project.
 
-| Step | Action | Check |
-| --- | --- | --- |
-| 00 | [Set up](docs/en/tutorial/README.md) | A trace opens |
-| 01 | [Observe](docs/en/how-to/observability/view-traces.md) | Find the Skill and script calls |
-| 02 | [Diagnose](docs/en/how-to/diagnosis/diagnosis.md) | Separate execution errors from incorrect answers |
-| 03 | [Fix](docs/en/how-to/optimization/skills.md) | Inspect the draft files |
-| 04 | [Evaluate](docs/en/how-to/evaluation/experiments.md) | Keep the input and evaluator fixed |
-| 05 | [Compare](docs/en/how-to/evaluation/skill-experiments.md) | Check both scores and both traces |
+| Step | Action                                                    | Check                                            |
+| ---- | --------------------------------------------------------- | ------------------------------------------------ |
+| 00   | [Set up](docs/en/tutorial/README.md)                      | A trace opens                                    |
+| 01   | [Observe](docs/en/how-to/observability/view-traces.md)    | Find the Skill and script calls                  |
+| 02   | [Diagnose](docs/en/how-to/diagnosis/diagnosis.md)         | Separate execution errors from incorrect answers |
+| 03   | [Fix](docs/en/how-to/optimization/skills.md)              | Inspect the draft files                          |
+| 04   | [Evaluate](docs/en/how-to/evaluation/experiments.md)      | Keep the input and evaluator fixed               |
+| 05   | [Compare](docs/en/how-to/evaluation/skill-experiments.md) | Check both scores and both traces                |
 
 ## Documentation
 
-| Guide | Contents |
-| --- | --- |
-| [Documentation](docs/README.md) · [Tutorial](docs/en/tutorial/README.md) | Language index and first trace |
-| [How-to guides](docs/en/how-to/README.md) | Operations, setup and workflows |
-| [Reference](docs/en/reference/README.md) | Configuration, REST, OTLP and device communication |
-| [Explanation](docs/en/README.md) | Execution identity, data flow and development |
-| [Designs](design/README.md) | Module design and decisions |
+| Guide                                                                    | Contents                                           |
+| ------------------------------------------------------------------------ | -------------------------------------------------- |
+| [Documentation](docs/README.md) · [Tutorial](docs/en/tutorial/README.md) | Language index and first trace                     |
+| [How-to guides](docs/en/how-to/README.md)                                | Operations, setup and workflows                    |
+| [Reference](docs/en/reference/README.md)                                 | Configuration, REST, OTLP and device communication |
+| [Explanation](docs/en/README.md)                                         | Execution identity, data flow and development      |
+| [Designs](design/README.md)                                              | Module design and decisions                        |
 
 ## Project Lifecycle
 

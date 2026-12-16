@@ -16,9 +16,16 @@ export function summarizeRasEvents(events: readonly RasEventWithPayload[]): RasT
   const actionTypes = [...new Set(events.flatMap(event => parseActions(event.row.actionTypes)))];
   const recoveryStarted = actionTypes.length > 0 || events.some(event => event.row.type === 'actions');
   const results = events.filter(event => event.row.type === 'action_result' && event.payload && typeof event.payload === 'object');
-  const outputs = results.map(event => event.payload as Record<string, unknown>);
+  // Notification delivery is diagnostic. An interrupt or a queued prompt cannot prove task recovery.
+  const outputs = results.flatMap(event => {
+    const output = event.payload as Record<string, unknown>;
+    const action = output.action ?? event.row.actionTypes;
+    if (action === 'notify_user' || output.phase === 'notify_failed' || output.phase === 'notified') return [];
+    return [output];
+  });
   const failure = outputs.some(output => output.ok === false || output.success === false || output.status === 'failed');
-  const success = outputs.some(output => output.ok === true || output.success === true || output.status === 'success');
+  const success = outputs.some(output => output.phase !== 'interrupted' && output.phase !== 'recovery_sent' &&
+    (output.ok === true || output.success === true || output.status === 'success'));
   const severity = anomalies.flatMap(({ row }) => row.severity ? [row.severity] : []);
   return {
     count: events.length,

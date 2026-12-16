@@ -236,16 +236,23 @@ class _SessionTraces:
     def start(self, span):
         a = span.attributes or {}
         session = a.get("gen_ai.conversation.id")
-        if (span.parent or not a.get("openjiuwen.trace.root")
-                or a.get("openjiuwen.trajectory.record.kind") != "turn"
-                or a.get("openjiuwen.execution.subject.kind") != "main_agent"
-                or not isinstance(session, str) or not session.strip() or session.startswith("process_cli_")):
+        turn = (a.get("openjiuwen.trace.root")
+                and a.get("openjiuwen.trajectory.record.kind") == "turn"
+                and a.get("openjiuwen.execution.subject.kind") == "main_agent"
+                and isinstance(session, str) and session.strip() and not session.startswith("process_cli_"))
+        if turn:
+            digest = hashlib.sha256(f"jiuwenswarm:{self.namespace}:{session}".encode()).digest()
+            run = (int.from_bytes(digest[:16], "big"), span.context.span_id)
+        elif not span.parent:
             return
-        digest = hashlib.sha256(f"jiuwenswarm:{self.namespace}:{session}".encode()).digest()
+        # HTTP instrumentation can put unrelated requests and multiple turns in one native trace.
         with self.lock:
-            self.runs[span.context.trace_id] = (int.from_bytes(digest[:16], "big"),
-                                                span.context.span_id)
-            if len(self.runs) > 4096:
+            if not turn:
+                run = self.runs.get((span.parent.trace_id, span.parent.span_id))
+                if not run:
+                    return
+            self.runs[(span.context.trace_id, span.context.span_id)] = run
+            if len(self.runs) > 65536:
                 self.runs.popitem(last=False)
 
     def project(self, spans):
@@ -256,7 +263,9 @@ class _SessionTraces:
         for span in spans:
             original = span.context
             with self.lock:
-                run = self.runs.get(original.trace_id)
+                run = self.runs.get((original.trace_id, original.span_id))
+                if not run and span.parent:
+                    run = self.runs.get((span.parent.trace_id, span.parent.span_id))
             if not run:
                 result.append(span)
                 continue
@@ -270,6 +279,7 @@ class _SessionTraces:
             name = span.name
             parent = context(span.parent.span_id) if span.parent else None
             if original.span_id == turn_id:
+                parent = None
                 attrs["agent_insight.session_turn"] = True
             result.append(ReadableSpan(name=name, context=context(original.span_id), parent=parent,
                                        attributes=attrs, resource=span.resource, events=span.events,

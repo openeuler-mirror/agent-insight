@@ -459,8 +459,10 @@ async function exerciseTerminalFiles(t, { directory, device, api, origin, cookie
     }
     // Each independent plugin process owns its UUIDs. Only the device consumes.
     const producer = `
-      import { terminalSnapshot, enqueueTerminal } from './apps/client/src/communication/terminal-ras.ts';
-      import { terminalEvent } from './apps/client/src/bootstrap/terminal-ras.ts';
+      import { createRequire } from 'node:module';
+      const require = createRequire(import.meta.url);
+      const { terminalSnapshot, enqueueTerminal } = require('./apps/client/src/communication/terminal-ras.ts');
+      const { terminalEvent } = require('./apps/client/src/bootstrap/terminal-ras.ts');
       import { setTimeout as delay } from 'node:timers/promises';
       const dir = process.argv[1];
       const { receipt } = await terminalSnapshot(dir);

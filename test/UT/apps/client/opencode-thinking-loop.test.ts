@@ -281,3 +281,43 @@ test('L2 retains evidence outside the last 128 clauses and beyond 512 characters
   const long = Array.from('甲乙丙丁戊', c => '相同的段落开头'.repeat(85) + c.repeat(150)).join('。');
   assert.equal(check(long + '。这是一个独立的结尾'), undefined);
 });
+
+test('only managed judges inherit the matching session model and an explicit override takes priority', async t => {
+  const old = process.env.AGENT_INSIGHT_RAS_JUDGE_MODEL;
+  t.after(() => {
+    if (old === undefined) delete process.env.AGENT_INSIGHT_RAS_JUDGE_MODEL;
+    else process.env.AGENT_INSIGHT_RAS_JUDGE_MODEL = old;
+  });
+  for (const native of [false, true]) {
+    const calls: any[] = [];
+    const api = {
+      create: async (request: any) => {
+        if (native) calls.push(request);
+        return native ? { id: 'judge' } : { data: { id: 'judge' } };
+      },
+      prompt: async (request: any) => {
+        if (!native) calls.push(request.body);
+        return { data: { parts: [] } };
+      },
+      wait: async () => {}, context: async () => [],
+    };
+    const context = { session: api, client: { session: api }, location: {} };
+    for (const managed of [false, true]) {
+      delete process.env.AGENT_INSIGHT_RAS_JUDGE_MODEL;
+      const adapter = openCodeTerminal(context, native, { reset() {}, push() {} }, internalJudges(), managed);
+      const signal = new AbortController().signal;
+      for (const id of ['first', 'second']) {
+        adapter.event(native ? { type: 'session.step.started', data: { sessionID: id, assistantMessageID: id,
+          model: { providerID: 'fixture', id } } } : { type: 'message.updated', properties: {
+          info: { role: 'assistant', sessionID: id, providerID: 'fixture', modelID: id } } });
+      }
+      await adapter.judge('sample', signal, 'first');
+      assert.deepEqual(calls.pop().model, managed ? { providerID: 'fixture', [native ? 'id' : 'modelID']: 'first' } : undefined);
+      await adapter.judge('sample', signal, 'missing');
+      assert.equal(calls.pop().model, undefined);
+      process.env.AGENT_INSIGHT_RAS_JUDGE_MODEL = 'other/custom';
+      await adapter.judge('sample', signal, 'second');
+      assert.deepEqual(calls.pop().model, { providerID: 'other', [native ? 'id' : 'modelID']: 'custom' });
+    }
+  }
+});

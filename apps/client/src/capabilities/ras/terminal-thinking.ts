@@ -10,7 +10,7 @@ export const terminalPhases = ['judge_started', 'judge_normal', 'judge_timeout',
   'anomaly', 'notified', 'notify_failed', 'interrupted', 'action_failed', 'recovery_sent', 'recovery_failed'] as const;
 export type TerminalPhase = typeof terminalPhases[number];
 export type TerminalActions = {
-  judge(prompt: string, signal: AbortSignal): Promise<string>;
+  judge(prompt: string, signal: AbortSignal, session: string): Promise<string>;
   record(finding: Finding, phase: TerminalPhase): void;
   recover(finding: Finding, current: () => boolean): Promise<void>;
 };
@@ -101,7 +101,7 @@ export function createTerminalThinking(config: any, actions: TerminalActions) {
       const finding: Finding = { ...evidence, level: 'L3', fault: 'unknown' };
       actions.record(finding, 'judge_started');
       try {
-        const response = await actions.judge(instruction + JSON.stringify(sample), signal);
+        const response = await actions.judge(instruction + JSON.stringify(sample), signal, session);
         signal.throwIfAborted();
         if (!current() || attempt.hit) return;
         const fault = JSON.parse(response.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/g, '')).primary_fault;

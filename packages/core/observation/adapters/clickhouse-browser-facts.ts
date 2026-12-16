@@ -1,5 +1,5 @@
 import { logTimingPolicies, logTraceSource } from '../application/log-trace-timing';
-import { jiuwenProcessAgentStepSql } from './jiuwen-otlp';
+import { jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql } from './jiuwen-otlp';
 
 const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
 const attributePresent = (key: string, span = 'attributes') =>
@@ -142,8 +142,9 @@ export function executionFactsSql(includeSubagents: boolean) {
       SELECT trace_key,
         arraySort(s -> s.1, groupArray(tuple(span_key, parent_key, start_ns, end_ns, span_name, attributes, is_agent))) AS trace_spans,
         min(start_ns) AS trace_start,
-        argMin(span_key, tuple(parent_key != '', parent_key != '' AND span_name != 'execution.started', start_ns, span_key)) AS root_key
+        argMin(span_key, tuple(NOT ${jiuwenNativeMainTurnSql('attributes')}, parent_key != '', parent_key != '' AND span_name != 'execution.started', start_ns, span_key)) AS root_key
       FROM spans GROUP BY trace_key
+      HAVING countIf(NOT ${jiuwenHttpSpanSql('attributes', 'span_name')}) > 0
     ),
     paths AS (
       SELECT trace_key, trace_spans, trace_start, root_key,

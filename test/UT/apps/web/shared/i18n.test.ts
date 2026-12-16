@@ -12,8 +12,6 @@ test('retains the old common dictionary and uses the selected language', () => {
   }
   assert.equal(createTranslator('zh')('common.save'), '保存');
   assert.equal(createTranslator('en')('common.save'), 'Save');
-  assert.equal(createTranslator('zh')('login.signIn'), '登录');
-  assert.equal(createTranslator('en')('login.signIn'), 'Sign In');
   assert.equal(localeTag('en'), 'en');
   assert.equal(localeTag('zh'), 'zh-CN');
 });

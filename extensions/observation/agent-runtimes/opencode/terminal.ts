@@ -39,10 +39,11 @@ export function internalJudges() {
 }
 
 /** Accept only assistant parts anchored to the current step. Unknown deltas, tool arguments and judge sessions never enter detection. */
-export function openCodeTerminal(context: any, native: boolean, sink: Sink, judges = internalJudges()) {
+export function openCodeTerminal(context: any, native: boolean, sink: Sink, judges = internalJudges(), inheritModel = false) {
   const api = native ? context.session : context.client.session;
   type Channel = 'llm_reasoning' | 'llm_output';
   const active = new Map<string, { message: string; parts: Map<string, Channel> }>();
+  const models = new Map<string, { providerID: string; id: string }>();
   const waiting = new Map<string, (ok: boolean) => void>();
   const seen = new Set<string>();
   const directory = native ? context.location.directory : context.directory;
@@ -62,8 +63,16 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
       seen.add(input.id);
       if (seen.size > 4096) seen.delete(seen.values().next().value!);
     }
+    const model = native && type === 'session.step.started' ? d.model :
+      !native && type === 'message.updated' && d.info?.role === 'assistant' ? d.info : undefined;
+    const modelId = native ? model?.id : model?.modelID;
+    if (model?.providerID && modelId) {
+      models.set(id, { providerID: model.providerID, id: modelId });
+      if (models.size > 64) models.delete(models.keys().next().value!);
+    }
     if (type === 'session.idle' || type === 'session.error' || type === 'session.deleted' ||
         /^session\.execution\.(interrupted|succeeded|failed)$/.test(type)) {
+      models.delete(id);
       // V1 emits MessageAbortedError before idle. Only idle confirms readiness to accept steering.
       if (native || type !== 'session.error' || d.error?.name !== 'MessageAbortedError') {
         waiting.get(id)?.(native ? type === 'session.execution.interrupted' : type === 'session.idle');
@@ -104,9 +113,15 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
     }
   }
 
-  /** Use the configured hidden judge. Cancel its session when the source attempt expires. */
-  async function judge(text: string, signal: AbortSignal) {
-    const id = await judges.create(async title => native ? api.create({ agent: 'ras-judge', title }, { signal })
+  /** Prefer an explicit override. Only our unmodified judge inherits the active session model.
+   * Omitting model lets OpenCode resolve the user's agent settings and default provider.
+   */
+  async function judge(text: string, signal: AbortSignal, session: string) {
+    const override = process.env.AGENT_INSIGHT_RAS_JUDGE_MODEL?.trim();
+    const selected = override && /^([^/\s]+)\/(\S+)$/.exec(override);
+    if (override && !selected) throw Error('INVALID_RAS_JUDGE_MODEL');
+    const model = selected ? { providerID: selected[1], id: selected[2] } : inheritModel ? models.get(session) : undefined;
+    const id = await judges.create(async title => native ? api.create({ agent: 'ras-judge', title, ...(model && { model }) }, { signal })
       : (await api.create({ body: { title }, signal })).data);
     const stop = () => { void interrupt(id).catch(() => {}); };
     signal.addEventListener('abort', stop, { once: true });
@@ -119,7 +134,8 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
         const messages = await api.context({ sessionID: id }, { signal });
         response = messages.filter((m: any) => m.type === 'assistant').at(-1)?.content;
       } else {
-        const result = await api.prompt({ path: { id }, body: { agent: 'ras-judge', parts: [{ type: 'text', text }] }, signal });
+        const result = await api.prompt({ path: { id }, body: { agent: 'ras-judge',
+          ...(model && { model: { providerID: model.providerID, modelID: model.id } }), parts: [{ type: 'text', text }] }, signal });
         response = result.data?.parts;
       }
       return response?.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('') || '';
@@ -152,5 +168,5 @@ export function openCodeTerminal(context: any, native: boolean, sink: Sink, judg
     const result = await api.promptAsync({ path: { id }, body: { parts: [{ type: 'text', text }] } });
     return !result.error && result.response?.ok === true;
   }
-  return { event, judge, notify, stop, steer, invalidate: () => active.clear() };
+  return { event, judge, notify, stop, steer, invalidate() { active.clear(); models.clear(); } };
 }

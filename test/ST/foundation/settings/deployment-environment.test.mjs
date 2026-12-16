@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
+import { parse } from 'yaml';
 
 const exec = promisify(execFile);
 const script = fileURLToPath(new URL('../../../../scripts/prepare-deployment-env.sh', import.meta.url));
@@ -28,14 +29,14 @@ test('image builds pair Web and API by architecture and only export verified pai
 echo "$*" >> "$CALLS"
 case "$*" in
   "buildx build "*) exit 0 ;;
-  "image inspect "*amd64) echo "linux/amd64 1048576 ubi9/nodejs-22-minimal 1000:0" ;;
-  "image inspect "*arm64) echo "$ARM_PLATFORM 1048576 $RUNTIME" ;;
+  "image inspect "*amd64) echo "linux/amd64 1048576" ;;
+  "image inspect "*arm64) echo "$ARM_PLATFORM 1048576" ;;
   "save "*) echo "$*" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
-  const build = (args, platform = 'linux/arm64', runtime = 'ubi9/nodejs-22-minimal 1000:0') => exec('bash', [buildImages, ...args], {
-    cwd, env: { ...env, PATH: cwd + ':' + env.PATH, CALLS: calls, ARM_PLATFORM: platform, RUNTIME: runtime },
+  const build = (args, platform = 'linux/arm64') => exec('bash', [buildImages, ...args], {
+    cwd, env: { ...env, PATH: cwd + ':' + env.PATH, CALLS: calls, ARM_PLATFORM: platform },
   });
   const exportArgs = ['--version', 'v1', '--output', 'images'];
   await assert.rejects(build(['other']), /amd64/);
@@ -51,8 +52,6 @@ esac
   assert.doesNotMatch(await readFile(calls, 'utf8'), /arm64|^save /m);
   await assert.rejects(build(['amd64', '--load-only', ...exportArgs]), /Usage/);
   await assert.rejects(build(['arm64', ...exportArgs], 'linux/amd64'), /linux\/arm64/);
-  await assert.rejects(build(['arm64', ...exportArgs], 'linux/arm64', 'debian 1000:0'), /Expected UBI9/);
-  await assert.rejects(build(['arm64', ...exportArgs], 'linux/arm64', 'ubi9/nodejs-22-minimal 0'), /Expected UBI9/);
   await assert.rejects(stat(join(cwd, 'images')), { code: 'ENOENT' });
   await writeFile(calls, '');
   await build(['all', ...exportArgs]);
@@ -75,49 +74,79 @@ esac
   assert.equal(await readFile(join(cwd, 'images', 'MD5SUMS'), 'utf8'), checksums);
 });
 
-test('OpenShift selects matching API and Web images and preserves the deployment secret', async t => {
-  const start = fileURLToPath(new URL('../../../../scripts/start-openshift.sh', import.meta.url));
-  const cwd = await mkdtemp(join(tmpdir(), 'insight-oc-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  const calls = join(cwd, 'calls');
-  await writeFile(join(cwd, 'oc'), `#!/bin/sh
-set -eu
-[ "$1" = "-n" ] && [ "$2" = "qa" ] || exit 1
-shift 2
-echo "$*" >> "$CALLS"
-case "$1 $2" in
-  "get secret") echo "$EXISTING" ;;
-  "get pvc") echo "pvc/agent-insight-ocp" ;;
-  "get route") echo "test.example.org" ;;
-  "apply -f") grep -q 'kind: Route' "$3" ;;
-  "apply -k") cat "$3/kustomization.yaml" >> "$CALLS" ;;
-  "rollout status") exit 0 ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o755 });
-  const deploy = (api, web, secret = 'secret/agent-insight-ocp-secret') => exec('bash', [start, 'qa'], {
-    cwd, env: {
-      ...env, PATH: cwd + ':' + env.PATH, CALLS: calls, EXISTING: secret,
-      AGENT_INSIGHT_API_IMAGE: 'registry.example.org:5000/team/api:' + api,
-      AGENT_INSIGHT_WEB_IMAGE: 'registry.example.org:5000/team/web:' + web,
-      CLICKHOUSE_IMAGE: 'clickhouse/clickhouse-server:26.8',
-    },
+test('manual offline packaging validates database selections before downloads and generates local credentials', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-offline-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const prepareDeps = join(script, '../../tools/prepare_offline_deps.py');
+  const { stdout: help } = await exec('python3', ['-I', '-B', prepareDeps, '--help'], { cwd: directory });
+  assert.match(help, /--extra/);
+  const packaging = join(script, '..', 'package-offline.sh');
+  const workflow = await readFile(join(script, '../../.atomgit/workflows/package-offline.yml'), 'utf8');
+  const build = await readFile(packaging, 'utf8');
+  for (const path of ['deploy/images/Dockerfile', '.dockerignore']) {
+    const contents = await readFile(join(script, '../..', path));
+    const digest = createHash('sha256').update(contents).digest('hex');
+    assert.ok(build.includes(digest + '  source/' + path), 'Review offline build inputs for ' + path);
+  }
+  const { on, jobs, concurrency } = parse(workflow);
+  assert.deepEqual(Object.keys(on), ['workflow_dispatch']);
+  assert.equal(concurrency.max, 1);
+  assert.equal(concurrency['exceed-action'], 'QUEUE');
+  assert.doesNotMatch(workflow, /gyctl|ComputingActionTest/);
+  const { inputs } = on.workflow_dispatch;
+  assert.deepEqual(inputs.architecture.options, ['amd64', 'arm64']);
+  assert.deepEqual(Object.keys(jobs), inputs.architecture.options);
+  for (const [arch, job] of Object.entries(jobs)) {
+    assert.equal(job.steps.find(step => step.uses === 'checkout').with.ref, 'master');
+    const upload = job.steps.find(step => step.uses === 'upload-artifact');
+    assert.equal(upload.with['retention-days'], 7);
+    assert.ok(upload.with.name.endsWith(arch));
+    assert.match(upload.if, /inputs.plan_only/);
+  }
+  const options = ['postgresql', 'mariadb', 'opengauss', 'clickhouse'];
+  assert.deepEqual(options.map(name => inputs[name].default), [true, false, false, true]);
+  const clean = { ...env };
+  for (const name of options) delete clean['WITH_' + name.toUpperCase()];
+  const plan = (arch, selections = {}) => exec('bash', [packaging, arch, '--plan'], {
+    cwd: directory, env: { ...clean, ...selections },
   });
-  await assert.rejects(deploy('v1-amd64', 'v1-arm64'), /Conflicting image architectures/);
-  await assert.rejects(stat(calls), { code: 'ENOENT' });
-  await assert.rejects(deploy('v1', 'v1', ''), /Restore the original Secret/);
-  for (const tag of ['v1-amd64', 'v1-arm64', 'v1']) {
-    await writeFile(calls, '');
-    await deploy(tag, tag);
-    const commands = await readFile(calls, 'utf8');
-    for (const target of ['api', 'web']) {
-      assert.ok(commands.includes(`newName: 'registry.example.org:5000/team/${target}'\n    newTag: '${tag}'`));
+  assert.match((await plan('amd64')).stdout, /transaction=postgresql .*analytics=clickhouse .*images=4/);
+  await assert.rejects(plan('invalid'));
+  await assert.rejects(plan('amd64', { WITH_POSTGRESQL: 'yes' }), /Invalid checkbox/);
+  for (const arch of ['amd64', 'arm64']) {
+    for (let mask = 0; mask < 16; mask++) {
+      const selected = options.filter((_, i) => mask & (1 << i));
+      const selections = Object.fromEntries(options.map(name => ['WITH_' + name.toUpperCase(), String(selected.includes(name))]));
+      const transactional = selected.filter(name => name !== 'clickhouse');
+      if (transactional.length > 1) {
+        await assert.rejects(plan(arch, selections), /最多勾选一种/);
+        continue;
+      }
+      const tx = transactional[0] ?? 'sqlite';
+      const ck = selected.includes('clickhouse') ? 'clickhouse' : 'external';
+      assert.equal((await plan(arch, selections)).stdout.trim(),
+        `linux/${arch} | transaction=${tx} | analytics=${ck} | images=${selected.length + 2}`);
     }
-    assert.ok(commands.includes('value: https://test.example.org'));
-    assert.doesNotMatch(commands, /create secret/);
-    if (tag === 'v1') assert.doesNotMatch(commands, /nodeSelector/);
-    else assert.ok(commands.includes('kubernetes.io~1arch\n        value: ' + tag.slice(3)));
-    assert.match(commands, /rollout status deployment\/agent-insight-clickhouse[\s\S]*rollout status deployment\/agent-insight-ocp/);
+  }
+  for (const tx of options.slice(0, 3)) {
+    const template = join(directory, tx + '.template');
+    const output = join(directory, tx + '.env');
+    const admin = tx === 'postgresql' ? 'POSTGRES_ADMIN_PASSWORD' : 'DB_ADMIN_PASSWORD';
+    await writeFile(template, [
+      'STORAGE_TRANSACTIONAL_ADAPTER=' + tx, tx.toUpperCase() + '_URL=', admin + '=',
+      ...(tx === 'postgresql' ? [] : ['DB_APP_PASSWORD=']), '',
+    ].join('\n'));
+    const init = () => exec('bash', [script, output, 'image', template], { env });
+    const { stdout } = await init();
+    const first = await readFile(output, 'utf8');
+    const values = Object.fromEntries(first.trim().split('\n').map(line => line.split(/=(.*)/)));
+    const url = new URL(values[tx.toUpperCase() + '_URL']);
+    assert.equal(url.hostname, tx);
+    assert.ok(url.password && values[admin] && values[admin] !== url.password);
+    if (tx !== 'postgresql') assert.equal(url.password, values.DB_APP_PASSWORD);
+    assert.ok(!stdout.includes(url.password) && !stdout.includes(values[admin]));
+    await init();
+    assert.equal(await readFile(output, 'utf8'), first);
   }
 });
 
@@ -161,8 +190,7 @@ test('upgrades fill an omitted or empty key without rotating existing credential
   const updated = old.replace('OBS_TOKEN', 'PLATFORM_BOOTSTRAP_TOKEN');
   const source = join(directory, 'existing.env');
   const link = join(directory, 'selected.env');
-  await writeFile(source, old);
-  await chmod(source, 0o640);
+  await writeFile(source, old, { mode: 0o640 });
   await symlink('existing.env', link);
   await Promise.all(Array.from({ length: 4 }, () => prepare(link, 'source')));
   const filled = await readFile(source, 'utf8');

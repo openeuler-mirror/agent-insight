@@ -7,14 +7,12 @@ A single host uses **SQLite** for transactions by default. **ClickHouse is requi
 | Environment | Choose | Requirements |
 | --- | --- | --- |
 | Docker, online, no database | [Images](#image-installation) | Docker Engine, Compose v2 and matching API and Web images. The script can start bundled ClickHouse |
-| OpenShift | [Deploy to OpenShift](#deploy-to-openshift) | An existing project, image registry, default storage class and Route |
+| Offline host without Compose | [Standalone bundle](#build-a-standalone-offline-bundle-in-gitcode) | Linux and Docker Engine. Includes PostgreSQL and ClickHouse by default |
 | Offline server | [Offline deployment](#offline-deployment) | Matching platform images, release scripts and configuration, plus a ClickHouse image or accessible service |
 | Build from source | [Source](#source-installation) | Node.js, npm, Bash, accessible ClickHouse and installer build dependencies |
 | Existing databases | [Database selection](#database-selection) | Both methods support external databases. Configure connections before startup |
 
 ## Deployment directory and environment file
-
-These settings apply to source and Docker Compose deployments. OpenShift uses a Secret in the project.
 
 The first argument selects the deployment directory, defaulting to the current directory. Both scripts read `.env` in that directory. If missing, the script uses [.env.example](../../../../.env.example) to generate settings, the initial admin password, a bootstrap token and an encryption key. Keep existing files intact.
 
@@ -68,9 +66,7 @@ With `CLICKHOUSE_URL` blank, the script enables bundled ClickHouse. Compose atte
 
 ### Build platform images
 
-Docker and OpenShift share the same UBI9 Node.js 22 API and Web runtime images. Docker defaults to UID 1000 and GID 0. OpenShift can assign a nonzero UID. ClickHouse uses a separate upstream image. Set `CLICKHOUSE_IMAGE` to use an internal mirror.
-
-The build host needs Docker Buildx, access to Docker Hub, GHCR and `registry.access.redhat.com`, and downloads of UBI RPMs, npm, Debian and Python packages. Build tools still use Debian. Check supported architectures with `docker buildx inspect --bootstrap`. Choose one command.
+The build host needs Docker Buildx and access to base images and npm, Debian and Python packages. Check supported architectures with `docker buildx inspect --bootstrap`. Choose one command.
 
 ```sh
 bash scripts/build-images.sh amd64  # Linux x86-64
@@ -83,6 +79,46 @@ The script loads both images locally, verifies their architecture and prints siz
 Web includes the Next.js standalone output, static assets and the Node.js runtime for dynamic pages, redirects and proxying `/install` and `/v1`. API includes server code, production dependencies, built-in Skills, the Harbor runtime and prebuilt client installers. BuildKit manages the build cache.
 
 By default each architecture gets one `.tar.gz` archive containing API and Web. The script writes `MD5SUMS` in `dist/images-<version>-<architecture or all>-<UTC timestamp>/`. Set `--output` to select a new directory or use `--load-only` to skip export. The build host needs gzip and either md5sum or md5. Pass the compressed file directly to `docker load -i`.
+
+### Build a standalone offline bundle in GitCode
+
+The target Linux host needs Docker Engine and can run without Compose or Internet access. The builder needs network access. Merge the [workflow YAML](../../../../.atomgit/workflows/package-offline.yml) and packaging scripts together into the default branch `master` to register the [manual workflow](https://docs.gitcode.com/docs/help/home/org_project/pipeline/running-pipelines/manually-trigger-pipeline/).
+
+1. Open **Actions → Agent Insight 离线镜像 → Run** and select `master`. When the job starts, it checks out the latest commit on the current repository's `master` branch. Check the exact revision in the log or the artifact's `source-commit`. Builds are manual and queued one at a time.
+2. Select `amd64` for x86_64 or `arm64` for aarch64. PostgreSQL and ClickHouse are checked by default. Uncheck PostgreSQL before selecting MariaDB or openGauss. Multiple transactional databases are rejected before downloads. The plan-only checkbox validates inputs and trigger permissions without producing artifacts.
+3. Download the ZIP from the completed run's artifacts. Retention is set to seven days. Check repository download permissions and save a copy before expiration. Keep credentials and customer files out of artifacts.
+4. Extract the ZIP and transfer its contents into an empty directory on the target. Follow `INSTALL.txt`. This procedure supports one standalone installation per host. Back up the corresponding `.env` and data volumes together.
+
+| Selection | Images | Configuration |
+|---|---|---|
+| One transactional database and ClickHouse | Web, API, both databases | Credentials and tables are initialized locally |
+| ClickHouse only | Web, API, ClickHouse | SQLite on the API volume |
+| One transactional database only | Web, API, selected database | Configure external ClickHouse |
+| None | Web, API | SQLite by default, external ClickHouse required |
+
+```bash
+sha256sum -c SHA256SUMS && md5sum -c MD5SUMS
+# Continue only if both checks pass, in a directory containing this bundle only.
+tar -xf agent-insight-*.tar
+cd agent-insight-*/
+bash deploy.sh init
+# Edit .env as needed before starting the services.
+bash deploy.sh install
+bash deploy.sh status
+```
+
+The installer saves the first available Web port from 4311 through 4330. An explicit `WEB_PORT` must be free. API and database ports are unpublished by default. Optional mappings are `API_PUBLISH_PORT`, `POSTGRES_PUBLISH_PORT` (use `TRANSACTIONAL_PUBLISH_PORT` for other transactional databases), `CLICKHOUSE_HTTP_PUBLISH_PORT` and `CLICKHOUSE_TCP_PUBLISH_PORT`. These bind to loopback by default. Without a bundled ClickHouse, set a container-accessible `CLICKHOUSE_URL`, database name and credentials before installation. Use `bash deploy.sh restart` after port changes. The separate custom evaluator script runner is outside this bundle.
+
+**Maintaining dependencies**  The openEuler x86 and GitCode hosted ARM runners need Git, Bash, GNU tar, curl, xz, gzip and Python 3.8+. No Docker daemon is required. Builds use Node.js, npm and Python package sources. Offline bundles use the separate `offline-runtime` stage in the Dockerfile. Regular builds still use the `runtime` stage. The public Shanghai SWR snapshot contains UBI9, Harbor, Python, PostgreSQL and ClickHouse. Missing optional MariaDB and openGauss layers are downloaded by pinned platform digest from `mirror.gcr.io` when selected. Download or checksum failures stop the build.
+
+To refresh dependencies or reduce reliance on external mirrors, use the [snapshot tool](../../../../tools/prepare_offline_deps.py) on a trusted online host with Docker Buildx and native or emulated support for the target architecture. Run the command for each required architecture from the repository root.
+
+```bash
+python3 tools/prepare_offline_deps.py amd64 --extra
+python3 tools/prepare_offline_deps.py arm64 --extra
+```
+
+The optional `--extra` flag includes MariaDB and openGauss. The script creates a local snapshot only. Inspect it for third-party content only, push it to `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-build-deps`, verify anonymous access and update the per-architecture manifest digests in [BUNDLES](../../../../deploy/images/offline_images.py). Regular builds require no SWR credentials. When the Dockerfile or .dockerignore changes, review runtime, file selection and entry points before updating the packaging script and SHA-256 checks. Test both architectures again.
 
 ### Offline deployment
 
@@ -101,88 +137,6 @@ AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:v1-amd64 \
 ```
 
 These image overrides apply to this invocation. Save both tags in the selected environment file to reuse them on restart.
-
-### Deploy to OpenShift
-
-Build the matching images first. This example uses `v1-amd64`. Use `v1-arm64` for ARM nodes. The `all` option produces two separate pairs of local tags. The script uses the tag suffix to select nodes. If you use unsuffixed tags or digests, ensure the images support all eligible nodes.
-
-Install Bash, OpenSSL and `oc` with Kustomize support. Log in to the cluster. Use an existing project and a registry accessible to the nodes. Configure push access and project pull credentials. The project needs an HTTPS Route, a default storage class and two ReadWriteOnce volumes writable by unprivileged users, 5 GiB for the app and 20 GiB for ClickHouse. No `anyuid` grant is required.
-
-**1. Sign in and check the target project.** Use an `oc` version with browser login. Find the API address under “Copy login command” in the console. Replace the example project, tag and server. On Developer Sandbox, use the assigned project. Check for name collisions and available quota. On shared clusters also check `oc -n "$NS" get appliedclusterresourcequota`.
-
-```bash
-NS=agent-insight
-TAG=v1-amd64
-oc login --web --server=https://api.example.com:6443
-oc whoami
-oc get project "$NS"
-oc -n "$NS" get deployments,services,pvc,routes
-oc -n "$NS" get resourcequota,limitrange
-```
-
-**2. Push to the project registry.** With the images loaded locally, use the public registry endpoint for pushes. The subshell removes its temporary credentials on exit. Docker Desktop uses the current engine connection. In `oc` 4.22, `registry info` displays a deprecation warning. If no address is returned, use the registry endpoint from your administrator. Verify both digests and the tags in the project image streams. Skip this step if both images are already available.
-
-```bash
-(
-  set -eu
-  push_registry=$(oc -n "$NS" registry info --public)
-  : "${push_registry:?Missing registry route}"
-  auth_dir=$(mktemp -d)
-  trap 'rm -rf -- "$auth_dir"' EXIT
-  oc registry login --registry="$push_registry" --to="$auth_dir/config.json"
-  engine=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
-  for component in api web; do
-    image="agent-insight-${component}:${TAG}"
-    docker tag "$image" "$push_registry/$NS/$image"
-    docker --host "$engine" --config "$auth_dir" push "$push_registry/$NS/$image"
-  done
-)
-oc -n "$NS" get imagestreams
-```
-
-**3. Deploy from the same project.** Pods pull from the internal endpoint. For a separate registry or a cluster without an exposed registry Route, push under the same names to the external registry and configure project pull credentials. Replace the first two lines below with `REGISTRY=registry.example.com/team`.
-
-```bash
-pull_registry=$(oc -n "$NS" registry info --internal)
-REGISTRY="${pull_registry:?Missing internal registry}/$NS"
-export AGENT_INSIGHT_API_IMAGE="$REGISTRY/agent-insight-api:$TAG"
-export AGENT_INSIGHT_WEB_IMAGE="$REGISTRY/agent-insight-web:$TAG"
-bash scripts/start-openshift.sh "$NS"
-oc -n "$NS" get pods,pvc,route
-```
-
-Nodes also pull `clickhouse/clickhouse-server:26.8`. If they cannot reach Docker Hub, run `export CLICKHOUSE_IMAGE=registry.example.com/team/clickhouse-server:26.8` before deployment, using a local mirror for the target architecture.
-
-The script reads exported image variables from your shell. On first deployment it creates `agent-insight-ocp-secret`, configures the public URL from the Route and waits for ClickHouse before starting the application. Migrations reuse the API image. Sign in as `admin` at the HTTPS URL printed by the script. Retrieve the initial password in a trusted terminal.
-
-```sh
-oc -n "$NS" get secret agent-insight-ocp-secret -o jsonpath='{.data.PLATFORM_LOCAL_ACCOUNT_PASSWORD}' | base64 -d
-echo
-```
-
-Alternatively, in your OpenShift project open **Workloads → Secrets → agent-insight-ocp-secret** and reveal only `PLATFORM_LOCAL_ACCOUNT_PASSWORD`. Keep the complete Secret and installation commands private.
-
-**4. Verify the deployment.** Expect the migration to exit with 0, both API and Web containers and ClickHouse to be ready, both claims to be `Bound` and the login page to return HTTP 200. In restricted projects check the SCC and nonzero UID.
-
-```bash
-oc -n "$NS" get pods -o custom-columns='NAME:.metadata.name,SCC:.metadata.annotations.openshift\.io/scc,UID:.spec.containers[*].securityContext.runAsUser,MIGRATION:.status.initContainerStatuses[*].state.terminated.exitCode,READY:.status.containerStatuses[*].ready'
-oc -n "$NS" get pvc
-host=$(oc -n "$NS" get route agent-insight-ocp -o jsonpath='{.spec.host}')
-curl -fsS -o /dev/null -w '%{http_code}\n' "https://$host/login"
-```
-
-Sign in and open the dashboard and trace list. Follow the [client installation guide](client-install.md) on the device that runs OpenCode. Verify that the generated command uses the Route host. Check that the device is online, run a new task and verify its input, output and call tree in Trace details. Test both HTTPS Trace delivery and WebSocket connectivity for the device.
-
-For pending or failed Pods, run `oc -n "$NS" get events --sort-by=.metadata.creationTimestamp`. Check tags, the internal registry address and pull permissions for image failures. Check the default storage class and quotas for pending volumes. For migration errors use `oc -n "$NS" logs deployment/agent-insight-ocp -c migrate`. If the login page is unreachable, check DNS, the certificate and the Route's Admitted condition.
-
-**5. Reapply and upgrade.** Reapplying the same version reuses the Secret and volumes. Back up the Secret and both volumes before upgrades. Rerun the script with new image tags and keep the original Secret and volumes. Each deployment uses one replica, so replacement briefly interrupts service. If a volume exists but the Secret is missing, restore it from backup first.
-
-Repeat steps 2 and 3 for the new release, including both image exports. Changing `TAG` alone leaves previously exported values unchanged. Compare the API and Web `imageID` values below with the registry digests for the target architecture. Check that both `VOLUME` values match the pre-upgrade values. Sign in with the original account, open an earlier Trace and check that the same device reconnects and sends a fresh heartbeat.
-
-```bash
-oc -n "$NS" get pods -l app.kubernetes.io/name=agent-insight-ocp -o custom-columns='POD:.metadata.name,IMAGES:.status.containerStatuses[*].imageID'
-oc -n "$NS" get pvc -o custom-columns='NAME:.metadata.name,VOLUME:.spec.volumeName'
-```
 
 ## Source installation
 
