@@ -110,7 +110,17 @@ export const latestSpanSql = `argMax(span_json,tuple(
       JSONExtractString(span_json,'attributes','traceStatus') != 'running'),
     tuple(toUInt64(0), true)), sequence_id))`;
 
-export function executionFactsSql(includeSubagents: boolean) {
+export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' | 'indexOfAssumeSorted' = 'indexOf') {
+  // On 24.8 a lambda capturing an array copies it once per span. Number the unique
+  // keys first, then look up all parents together. Unknown keys get ranks > N.
+  const parentIndices = (key: string) => lookup === 'indexOfAssumeSorted'
+    ? `arrayMap(s -> indexOfAssumeSorted(span_keys,${key}),trace_spans)`
+    : `arrayMap(i -> if(i > length(span_keys),toUInt32(0),i),
+        arraySlice(arrayEnumerateDense(arrayConcat(span_keys,arrayMap(s -> ${key},trace_spans))),length(span_keys)+1))`;
+  // One-element ranges gather indices[indices[i]] without capturing indices.
+  // A missing parent (position zero) has an empty range and stays zero.
+  const jump = lookup === 'indexOfAssumeSorted' ? 'arrayMap(i -> indices[i],indices)'
+    : "arrayReduceInRanges('any',arrayMap(i -> tuple(toInt64(i),toUInt64(i!=0)),indices),indices)";
   return `WITH
     committed AS (
       SELECT toString(trace_id) AS trace_key, toString(span_id) AS span_key,
@@ -152,14 +162,14 @@ export function executionFactsSql(includeSubagents: boolean) {
         arrayFirst(s -> s.1 = root_key,trace_spans) AS root_span,
         arrayMap(s -> s.1,trace_spans) AS span_keys,
         arrayFilter(s -> startsWith(s.5,'team.') AND isNotNull(s.4) AND JSONExtractBool(s.6,'agent_insight.jiuwen_team_completed'),trace_spans) AS team_candidates,
-        if(empty(team_candidates),[],arrayMap(s -> multiIf(startsWith(s.5,'team.') OR JSONExtractBool(s.6,'openjiuwen.trace.root'),toUInt64(0),
-          empty(s.2),indexOfAssumeSorted(span_keys,s.1),indexOfAssumeSorted(span_keys,s.2)),trace_spans)) AS team_parents,
-        arrayFold((indices, step) -> arrayMap(i -> indices[i],indices),
+        if(empty(team_candidates),[],${parentIndices(`multiIf(startsWith(s.5,'team.') OR JSONExtractBool(s.6,'openjiuwen.trace.root'),'',
+          empty(s.2),s.1,s.2)`)}) AS team_parents,
+        arrayFold((indices, step) -> ${jump},
           range(if(empty(team_candidates),toUInt64(0),toUInt64(ceil(log2(length(trace_spans)))))),team_parents) AS team_roots,
         arraySort(s -> s.4,arrayFilter(s -> JSONExtractBool(s.6,'openjiuwen.trace.root') OR (empty(root_span.2)
-          AND team_roots[indexOfAssumeSorted(span_keys,s.2)] = indexOfAssumeSorted(span_keys,root_key)),team_candidates)) AS completed_teams,
-        ${includeSubagents ? `arrayMap(s -> indexOfAssumeSorted(span_keys, if(s.7 OR s.1=root_key,s.1,s.2)),trace_spans) AS parent_indices,
-        arrayFold((indices, step) -> arrayMap(i -> indices[i],indices),
+          AND team_roots[${lookup}(span_keys,s.2)] = ${lookup}(span_keys,root_key)),team_candidates)) AS completed_teams,
+        ${includeSubagents ? `${parentIndices('if(s.7 OR s.1=root_key,s.1,s.2)')} AS parent_indices,
+        arrayFold((indices, step) -> ${jump},
           range(toUInt64(ceil(log2(length(trace_spans))))), parent_indices) AS owners,` : ''}
         if(JSONExtractBool(root_span.6,'agent_insight.framework.intake'),
           arrayFilter(s -> s.2 = root_key AND JSONExtractBool(s.6,'agent_insight.framework.completed'), trace_spans), []) AS completions,
@@ -169,7 +179,7 @@ export function executionFactsSql(includeSubagents: boolean) {
     owned AS (
       SELECT *, ${includeSubagents ? 'arrayJoin(execution_spans)' : 'root_span'} AS current_span, current_span.1 != root_key AS is_subagent,
         if(is_subagent, concat(trace_key,':',current_span.1),trace_key) AS execution_key,
-        ${includeSubagents ? `if(is_subagent, arrayFilter((s, owner) -> owner = indexOfAssumeSorted(span_keys,current_span.1),
+        ${includeSubagents ? `if(is_subagent, arrayFilter((s, owner) -> owner = ${lookup}(span_keys,current_span.1),
           trace_spans,owners),trace_spans)` : 'trace_spans'} AS measured_spans,
         arrayFilter(s -> ${isModel('s.6')}, measured_spans) AS model_candidates,
         arrayFilter(s -> NOT JSONExtractBool(s.6,'agent_insight.model.aggregate'), model_candidates) AS direct_model_calls,
@@ -258,10 +268,10 @@ export function executionFactsSql(includeSubagents: boolean) {
         latency_ms, ${sumKnown(modelSpans,spanDuration('s'))} AS model_ms, ${sumKnown(toolSpans,spanDuration('s'))} AS tool_ms,
         input_tokens, output_tokens, coalesce(harbor_tokens, ${number('tokens','gen_ai.usage.total_tokens')},
           if(input_tokens IS NULL AND output_tokens IS NULL,NULL,coalesce(input_tokens,0)+coalesce(output_tokens,0))) AS tokens,
-        total_cost, coalesce(${numeric('toolCallCount')}, length(${toolSpans})) AS tool_count,
+        total_cost, coalesce(${numeric('toolCallCount')}, toFloat64(length(${toolSpans}))) AS tool_count,
         coalesce(${numeric('toolCallErrorCount')},arrayCount(s -> ${attribute('otel.status_code','s.6')}='ERROR'
           OR ${attribute('status','s.6')}='error', ${toolSpans})) AS tool_error_count,
-        coalesce(${numeric('llmCallCount')},length(${modelSpans})) AS llm_count,
+        coalesce(${numeric('llmCallCount')},toFloat64(length(${modelSpans}))) AS llm_count,
         arrayDistinct(arrayFilter(s -> NOT empty(trimBoth(s)),
           arrayConcat(JSONExtract(attributes,'skills','Array(String)'),[${attribute('skill.name')}])) ) AS skills,
         arrayDistinct(arrayFilter(s -> NOT empty(s),
