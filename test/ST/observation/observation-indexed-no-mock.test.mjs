@@ -1116,6 +1116,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const fastApiChildren = id => [
     { ...span(childSpanId, 'fastapi.dependencies', rootSpanId, 400_000, []), traceId: id },
     { ...span('cd'.repeat(8), 'fastapi.endpoint', rootSpanId, 900_000, []), traceId: id },
+    { ...span('ce'.repeat(8), 'fastapi.test_internal', rootSpanId, 800_000, []), traceId: id },
   ];
   const projects = { ...span(rootSpanId, 'GET /api/v1/projects', undefined, 1_000_000, []), traceId: browseId };
   const probeResponse = await assertNativeJson(first, 'traces',
@@ -1147,6 +1148,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.equal((await json(second, '/traces/' + id))[0], 404);
     assert.deepEqual((await read(second, '/observation-data?traceId=' + id)).items, []);
   }
+  assert.deepEqual(await read(second, '/observation-data?summary=statistics&scope=main&traceId=' + browseId),
+    { total: 0, failedCount: 0, avgLatencyMs: 0, toolErrorRate: 0 });
 
   const difyTraceId = 'df'.repeat(16);
   const difySpans = [

@@ -328,10 +328,13 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
   const browse = [projects, dependencies, endpoint];
   assert.deepEqual(parseOtlp({ resourceSpans: [resource(browse)] }), []);
   assert.deepEqual(parseOtlp({ resourceSpans: [resource([endpoint])] }), []);
+  const sessions = { ...projects, name: 'GET /api/v1/projects/{project_id}/sessions' };
+  const internal = { ...endpoint, name: 'FastAPI.test_internal' };
+  assert.deepEqual(parseOtlp({ resourceSpans: [resource([sessions, internal])] }), []);
   assert.equal(parseOtlp({ resourceSpans: [resource(browse, 'other-service')] }).length, 3);
   for (const business of [
-    { ...endpoint, name: 'fastapi.order.submit' },
-    { ...endpoint, attributes: otlpTextAttributes({ 'gen_ai.operation.name': 'execute_tool' }) },
+    { ...endpoint, name: 'fastapiXendpoint' },
+    { ...internal, attributes: otlpTextAttributes({ 'gen_ai.operation.name': 'execute_tool' }) },
     { ...endpoint, attributes: otlpTextAttributes({ 'openjiuwen.trajectory.record.kind': 'agent' }) },
   ]) {
     assert.equal(parseOtlp({ resourceSpans: [resource([projects, dependencies, business])] }).length, 3);

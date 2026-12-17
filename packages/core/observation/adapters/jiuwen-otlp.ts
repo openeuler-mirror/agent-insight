@@ -41,8 +41,8 @@ function text(fields: SpanFields, key: string) {
 }
 
 const httpSpanName = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) +(?:\/|https?:\/\/)/i;
-// FastAPI emits these request spans without HTTP attributes. Other fastapi.* names may be application spans.
-const fastApiSpanName = /^fastapi[.](?:dependencies|endpoint)$/i;
+// FastAPI's request spans can lack HTTP attributes even when the enclosing request is instrumented.
+const fastApiSpanName = /^fastapi[.]/i;
 const agentSpanName = /^(?:agent[.]|team[.]|tool[.]|llm[.]|chat\b|execute_tool\b)/i;
 const transportMarkers = ['openjiuwen.span.forced_close', 'openjiuwen.span.forced_close.reason'];
 

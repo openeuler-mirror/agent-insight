@@ -290,7 +290,7 @@ OpenCode、JiuwenSwarm、Codex、Pi Agent、Qoder CLI、xiaoO、Hermes、QwenPaw
 
 在 JiuwenSwarm 的普通 Trace 和团队 Trace 详情中，模型和工具调用按执行主体显示在对应的 Agent 分支。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下。直接打开某个调用可定位到对应分支。
 
-JiuwenSwarm 通过 OTLP 上报时，健康检查、项目列表和会话查询等纯 HTTP 请求不会生成 Agent 执行记录。没有 Agent 执行证据的 `fastapi.dependencies` 和 `fastapi.endpoint` 也按 HTTP 请求处理。同一批次中，包含业务调用的 Trace 会保留完整调用链。若先收到纯 HTTP 批次，后续上报的 Agent 调用仍可正常建立索引，已过滤的 HTTP 节点不会自动补回。
+JiuwenSwarm 通过 OTLP 上报时，健康检查、项目列表和会话查询等纯 HTTP 请求不会生成 Agent 执行记录，也不会进入诊断候选。名称以 `fastapi.` 开头且没有 Agent 执行证据的节点（如 `fastapi.dependencies` 和 `fastapi.endpoint`）按 HTTP 请求处理。同一批次中，包含业务调用的 Trace 会保留完整调用链。若先收到纯 HTTP 批次，后续上报的 Agent 调用仍可正常建立索引，已过滤的 HTTP 节点不会自动补回。
 
 Trace 调用树的 Agent 时间条覆盖该 Agent 及其已加载的下级 Span，从最早开始到最晚结束。加载后续页时，时间条随已加载的调用范围更新。有正耗时的短 Span 保留可见时间条，亚毫秒耗时显示小数。JiuwenSwarm 的任务迭代显示为同一 Agent 的步骤，子 Agent 根据上报的执行主体和委托关系关联。
 
