@@ -515,7 +515,15 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       });
       assert.equal((await fetch(apiA.base + '/health')).status, 200);
       const id = '2'.repeat(32);
-      const bytes = packet([span(id, 'a'.repeat(16))]);
+      const root = span(id, 'f'.repeat(16));
+      root.attributes = [{ key: 'toolCallCount', value: { intValue: '6' } }, { key: 'llmCallCount', value: { intValue: '4' } }];
+      const child = span(id, 'c'.repeat(16), root.spanId);
+      child.attributes = [{ key: 'gen_ai.operation.name', value: { stringValue: 'invoke_agent' } }];
+      const model = span(id, 'b'.repeat(16), child.spanId);
+      model.attributes = [{ key: 'gen_ai.operation.name', value: { stringValue: 'chat' } }];
+      const tool = span(id, 'a'.repeat(16), model.spanId);
+      tool.attributes = [{ key: 'gen_ai.operation.name', value: { stringValue: 'execute_tool' } }];
+      const bytes = packet([root, child, model, tool]);
       const receipt = await accept(apiA.base, 'analytics-outage', bytes);
       assert.equal((await receiptAt(apiA.base, receipt.receiptId)).state, 'accepted');
       await assertRaw(apiA.base, receipt, bytes);
@@ -535,7 +543,10 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       await waitIndexed(apiB.base, receipt);
       await assertRaw(apiB.base, receipt, bytes);
       const detail = await json(await request(apiB.base, '/traces/' + id), 200);
-      assert.equal(detail.spans.length, 1);
+      assert.equal(detail.spans.length, 4);
+      const summaries = await json(await request(apiB.base, '/observation-data?scope=all&traceId=' + id), 200);
+      assert.deepEqual(summaries.items.map(row => [row.executionId, row.spanCount, row.toolCallCount, row.llmCalls])
+        .sort(([a], [b]) => a.localeCompare(b)), [[id, 4, 6, 4], [id + ':' + child.spanId, 3, 1, 1]]);
     });
 
     await t.test('old worker cannot publish after a newer worker takes its expired lease', async () => {
