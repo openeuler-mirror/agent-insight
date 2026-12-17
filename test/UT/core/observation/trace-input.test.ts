@@ -322,6 +322,20 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
   assert.equal(parseOtlp({ resourceSpans: [resource([healthSpan], 'other-service')] }).length, 1);
   const request = { ...healthSpan, spanId: rootId, name: 'POST /api/v1/sessions',
     attributes: otlpTextAttributes({ 'http.request.method': 'POST', 'url.path': '/api/v1/sessions' }) };
+  const projects = { ...request, name: 'GET /api/v1/projects', attributes: otlpTextAttributes({ 'http.request.method': 'GET' }) };
+  const dependencies = { ...projects, spanId: 'b'.repeat(16), parentSpanId: rootId, name: 'fastapi.dependencies', attributes: [] };
+  const endpoint = { ...dependencies, spanId: 'c'.repeat(16), name: 'fastapi.endpoint' };
+  const browse = [projects, dependencies, endpoint];
+  assert.deepEqual(parseOtlp({ resourceSpans: [resource(browse)] }), []);
+  assert.deepEqual(parseOtlp({ resourceSpans: [resource([endpoint])] }), []);
+  assert.equal(parseOtlp({ resourceSpans: [resource(browse, 'other-service')] }).length, 3);
+  for (const business of [
+    { ...endpoint, name: 'fastapi.order.submit' },
+    { ...endpoint, attributes: otlpTextAttributes({ 'gen_ai.operation.name': 'execute_tool' }) },
+    { ...endpoint, attributes: otlpTextAttributes({ 'openjiuwen.trajectory.record.kind': 'agent' }) },
+  ]) {
+    assert.equal(parseOtlp({ resourceSpans: [resource([projects, dependencies, business])] }).length, 3);
+  }
   const forced = { key: 'openjiuwen.span.forced_close', value: { boolValue: true } };
   const receive = { ...healthSend, name: 'POST /api/v1/chat/completions http receive', attributes: [forced] };
   assert.deepEqual(parseOtlp({ resourceSpans: [resource([{ ...request, attributes: [...request.attributes, forced] }, receive])] }), []);
@@ -337,6 +351,20 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
   assert.equal(wrapped.detail.spans.find(item => item.spanId === rootId)?.parentSpanId, turn.spanId);
   assert.equal(wrapped.executions[0].taskId, 'web_1');
   assert.equal(wrapped.executions[0].input, 'Order');
+
+  const replay = createCollectorReplay();
+  const envelope = [request, dependencies, endpoint];
+  assert.equal(await replay.ingest('traces', { resourceSpans: [resource(envelope)] }), undefined);
+  assert.deepEqual(await replay.read(), []);
+  await replay.ingest('traces', { resourceSpans: [resource([turn])] });
+  const [late] = await replay.read();
+  assert.deepEqual(late.executions.map(row => row.taskId), ['web_1']);
+  await replay.ingest('traces', { resourceSpans: [resource([...envelope, turn])] });
+  const [complete] = await replay.read();
+  assert.deepEqual(complete.executions.map(row => row.taskId), ['web_1']);
+  assert.deepEqual(complete.detail.spans.map(item => item.spanId).sort(), [turn.spanId, rootId, dependencies.spanId, endpoint.spanId].sort());
+  assert.equal(complete.detail.rootSpanId, turn.spanId);
+
   const mixed = { resourceSpans: [resource([
       { ...span, spanId: rootId, parentSpanId: undefined, name: 'invoke_agent order-agent', attributes: otlpTextAttributes({
         'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'order-agent', 'session.id': 'jiuwen-order-session',

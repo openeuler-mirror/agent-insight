@@ -41,6 +41,8 @@ function text(fields: SpanFields, key: string) {
 }
 
 const httpSpanName = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) +(?:\/|https?:\/\/)/i;
+// FastAPI emits these request spans without HTTP attributes. Other fastapi.* names may be application spans.
+const fastApiSpanName = /^fastapi[.](?:dependencies|endpoint)$/i;
 const agentSpanName = /^(?:agent[.]|team[.]|tool[.]|llm[.]|chat\b|execute_tool\b)/i;
 const transportMarkers = ['openjiuwen.span.forced_close', 'openjiuwen.span.forced_close.reason'];
 
@@ -50,7 +52,8 @@ function isJiuwenHttpTelemetry(span: ObservationSpan) {
   const hasAgentEvidence = agentSpanName.test(span.name) || keys.some(key => key.startsWith('gen_ai.') ||
     key.startsWith('agentteam.') || (key.startsWith('openjiuwen.') && !transportMarkers.includes(key)) ||
     key === 'agent_insight.original_trace_id');
-  return !hasAgentEvidence && (httpSpanName.test(span.name) || keys.some(key => key.startsWith('http.')) ||
+  return !hasAgentEvidence && (httpSpanName.test(span.name) || fastApiSpanName.test(span.name) ||
+    keys.some(key => key.startsWith('http.')) ||
     text(span.attributes, 'asgi.event.type')?.startsWith('http.') === true);
 }
 
@@ -98,7 +101,8 @@ export function jiuwenSkillLoaderSql(fields: string) {
 export function jiuwenHttpSpanSql(fields: string, name: string) {
   const pattern = (re: RegExp) => `match(${name}, '(?i)${re.source.replaceAll('\\', '\\\\')}')`;
   return `(JSONExtractString(${fields},'agent_insight.source')='otlp' AND ${jiuwenFrameworkSql(fields)}
-    AND (${pattern(httpSpanName)} OR arrayExists(k -> startsWith(k,'http.'), JSONExtractKeys(${fields}))
+    AND (${pattern(httpSpanName)} OR ${pattern(fastApiSpanName)}
+      OR arrayExists(k -> startsWith(k,'http.'), JSONExtractKeys(${fields}))
       OR startsWith(JSONExtractString(${fields},'asgi.event.type'),'http.'))
     AND NOT ${pattern(agentSpanName)}
     AND NOT arrayExists(k -> startsWith(k,'gen_ai.') OR startsWith(k,'agentteam.') OR k='agent_insight.original_trace_id'

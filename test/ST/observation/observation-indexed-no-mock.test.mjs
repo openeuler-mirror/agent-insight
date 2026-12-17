@@ -1112,8 +1112,14 @@ test('real observation search, shared tags and measured fleet data work on Postg
     { ...span(rootSpanId, 'POST /api/v1/chat/completions', undefined, 1_000_000, [attr('http.method', 'POST'), ...forced]), traceId: transportId },
     { ...span(childSpanId, 'POST /api/v1/chat/completions http receive', rootSpanId, 0, forced), traceId: transportId },
   ];
+  const browseId = randomUUID().replaceAll('-', '');
+  const fastApiChildren = id => [
+    { ...span(childSpanId, 'fastapi.dependencies', rootSpanId, 400_000, []), traceId: id },
+    { ...span('cd'.repeat(8), 'fastapi.endpoint', rootSpanId, 900_000, []), traceId: id },
+  ];
+  const projects = { ...span(rootSpanId, 'GET /api/v1/projects', undefined, 1_000_000, []), traceId: browseId };
   const probeResponse = await assertNativeJson(first, 'traces',
-    JSON.stringify(jiuwenPacket([probe(probeTraceId), ...transport])), nativeOptions);
+    JSON.stringify(jiuwenPacket([probe(probeTraceId), ...transport, projects, ...fastApiChildren(browseId)])), nativeOptions);
   assert.equal(probeResponse.get('X-Agent-Insight-Trace-Id'), null);
   const mixedAgent = { ...span(rootSpanId, 'jiuwen probe regression Agent', undefined, 3_000_000, [
     attr('gen_ai.operation.name', 'invoke_agent'), attr('gen_ai.agent.name', 'regression-agent'),
@@ -1137,7 +1143,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
     if (attempt === 49) assert.fail('The Agent Trace from the mixed export must be indexed.');
     await delay(100);
   }
-  for (const id of [probeTraceId, mixedProbeId, transportId]) {
+  for (const id of [probeTraceId, mixedProbeId, transportId, browseId]) {
     assert.equal((await json(second, '/traces/' + id))[0], 404);
     assert.deepEqual((await read(second, '/observation-data?traceId=' + id)).items, []);
   }
@@ -1402,7 +1408,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   // Simulate a pre-upgrade HTTP-only trace with a published summary and an indexed receipt.
   const oldHttp = randomUUID().replaceAll('-', '');
   const legacy = { ...transport[0], traceId: oldHttp, name: 'legacy transport', attributes: forced };
-  await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([legacy])), nativeOptions);
+  await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([legacy, ...fastApiChildren(oldHttp)])), nativeOptions);
   const legacyPath = '/observation-data?traceId=' + oldHttp;
   for (let attempt = 0; attempt < 60; attempt++) {
     if ((await read(second, legacyPath)).items.length) break;
