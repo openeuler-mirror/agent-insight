@@ -17,9 +17,50 @@ concurrency:
   preemption:
     enable: false
 
+env:
+  CORE_E2E_CHROME_CHANNEL: chromium
+  CORE_E2E_OPENCODE_BINARY: /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode
+
 jobs:
-  collect:
-    name: 汇总与门禁
+  build:
+    name: 生产编译
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    container:
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+    timeout-minutes: 30
+    outputs:
+      tested_sha: ${{ steps.phase.outputs.tested_sha }}
+    steps:
+      - name: Checkout pinned source
+        uses: checkout
+        with:
+          ref: ${{ atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
+          fetch-depth: 1
+      - name: 生产编译
+        id: phase
+        shell: bash
+        run: node test/support/core-e2e/ci-job.mjs build "${{ runner.temp }}/core-ci"
+      - name: Upload production Web build
+        uses: upload-artifact
+        with:
+          name: e2e-build
+          overwrite: true
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ runner.temp }}/core-ci/build
+      - name: Upload sanitized report
+        if: ${{ always() }}
+        uses: upload-artifact
+        with:
+          name: e2e-result-build
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/core-ci/public
+
+  ut:
+    name: UT
+    needs: [build]
+    if: ${{ always() && jobs.build.result == 'success' }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
       image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
@@ -28,56 +69,257 @@ jobs:
       - name: Checkout pinned source
         uses: checkout
         with:
-          ref: ${{ atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
+          ref: ${{ jobs.build.outputs.tested_sha || atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
           fetch-depth: 1
-
-      - name: Install locked dependencies
+      - name: UT
+        id: phase
         shell: bash
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-        run: |
-          set -euo pipefail
-          git rev-parse HEAD
-          node --version
-          npm ci --no-audit --no-fund
-          npm ci --no-audit --no-fund --prefix apps/web
-          npm ci --no-audit --no-fund --prefix test/support/core-e2e
-
-      - name: Run Harbor 0.27.0 Python tests
-        shell: bash
-        env:
-          INSIGHT_TEST_OPENCODE_V2: /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode
-          PYTHONDONTWRITEBYTECODE: '1'
-          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
-        run: |
-          set -euo pipefail
-          test -x "$INSIGHT_TEST_OPENCODE_V2"
-          /opt/harbor/bin/uv --version
-          /opt/harbor/bin/python -c 'import sys, importlib.metadata as m; print(sys.version, m.version("harbor")); assert sys.version_info[:2] == (3, 12) and m.version("harbor") == "0.27.0"'
-          /opt/harbor/bin/python -m unittest discover -s test/UT/extensions/evaluation/harbor -p '*_test.py'
-
-      - name: Run UT, build Web, and run core E2E 001-005
-        shell: bash
-        env:
-          CORE_E2E_ARTIFACTS: ${{ runner.temp }}/agent-insight-core-e2e
-          CORE_E2E_CASES: all
-          CORE_E2E_CHROME_CHANNEL: chromium
-          CORE_E2E_OPENCODE_BINARY: /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode
-        run: |
-          set -euo pipefail
-          test_status=0
-          # Limit concurrent test files so device subprocesses can meet their heartbeat deadlines.
-          node_modules/.bin/tsx --test --test-concurrency=2 "test/UT/**/*.test.ts" || test_status=1
-          if ! node --test test/ST/e2e/core-e2e.test.mjs; then
-            test_status=1
-            node test/support/core-e2e/ci-failure-summary.mjs "$CORE_E2E_ARTIFACTS"
-          fi
-          exit "$test_status"
-
-      - name: Upload E2E failure summary
+        run: node test/support/core-e2e/ci-job.mjs ut "${{ runner.temp }}/core-ci"
+      - name: Upload sanitized report
         if: ${{ always() }}
         uses: upload-artifact
         with:
-          name: core-e2e-failure
-          if-no-files-found: ignore
-          path: ${{ runner.temp }}/agent-insight-core-e2e/failure-summary.json
+          name: e2e-result-ut
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/core-ci/public
+
+  case_001:
+    name: 001 准备与配置
+    needs: [build]
+    if: ${{ always() && jobs.build.result == 'success' }}
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    container:
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pinned source
+        uses: checkout
+        with:
+          ref: ${{ jobs.build.outputs.tested_sha || atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
+          fetch-depth: 1
+      - name: Download e2e-build
+        uses: download-artifact
+        with:
+          name: e2e-build
+          path: ${{ runner.temp }}/core-ci/build
+      - name: 001 准备与配置
+        id: phase
+        shell: bash
+        run: node test/support/core-e2e/ci-job.mjs 001 "${{ runner.temp }}/core-ci"
+      - name: Upload sanitized report
+        if: ${{ always() }}
+        uses: upload-artifact
+        with:
+          name: e2e-result-001
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/core-ci/public
+
+  case_002:
+    name: 002 上报与观测
+    needs: [build]
+    if: ${{ always() && jobs.build.result == 'success' }}
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    container:
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pinned source
+        uses: checkout
+        with:
+          ref: ${{ jobs.build.outputs.tested_sha || atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
+          fetch-depth: 1
+      - name: Download e2e-build
+        uses: download-artifact
+        with:
+          name: e2e-build
+          path: ${{ runner.temp }}/core-ci/build
+      - name: 002 上报与观测
+        id: phase
+        shell: bash
+        run: node test/support/core-e2e/ci-job.mjs 002 "${{ runner.temp }}/core-ci"
+      - name: Upload sanitized report
+        if: ${{ always() }}
+        uses: upload-artifact
+        with:
+          name: e2e-result-002
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/core-ci/public
+
+  case_003:
+    name: 003 Skill 与数据集
+    needs: [build]
+    if: ${{ always() && jobs.build.result == 'success' }}
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    container:
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pinned source
+        uses: checkout
+        with:
+          ref: ${{ jobs.build.outputs.tested_sha || atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
+          fetch-depth: 1
+      - name: Download e2e-build
+        uses: download-artifact
+        with:
+          name: e2e-build
+          path: ${{ runner.temp }}/core-ci/build
+      - name: 003 Skill 与数据集
+        id: phase
+        shell: bash
+        run: node test/support/core-e2e/ci-job.mjs 003 "${{ runner.temp }}/core-ci"
+      - name: Upload sanitized report
+        if: ${{ always() }}
+        uses: upload-artifact
+        with:
+          name: e2e-result-003
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/core-ci/public
+
+  case_004:
+    name: 004 Trace 评测
+    needs: [build]
+    if: ${{ always() && jobs.build.result == 'success' }}
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    container:
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pinned source
+        uses: checkout
+        with:
+          ref: ${{ jobs.build.outputs.tested_sha || atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
+          fetch-depth: 1
+      - name: Download e2e-build
+        uses: download-artifact
+        with:
+          name: e2e-build
+          path: ${{ runner.temp }}/core-ci/build
+      - name: 004 Trace 评测
+        id: phase
+        shell: bash
+        run: node test/support/core-e2e/ci-job.mjs 004 "${{ runner.temp }}/core-ci"
+      - name: Upload sanitized report
+        if: ${{ always() }}
+        uses: upload-artifact
+        with:
+          name: e2e-result-004
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/core-ci/public
+
+  case_005:
+    name: 005 故障检测恢复
+    needs: [build]
+    if: ${{ always() && jobs.build.result == 'success' }}
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    container:
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pinned source
+        uses: checkout
+        with:
+          ref: ${{ jobs.build.outputs.tested_sha || atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
+          fetch-depth: 1
+      - name: Download e2e-build
+        uses: download-artifact
+        with:
+          name: e2e-build
+          path: ${{ runner.temp }}/core-ci/build
+      - name: 005 故障检测恢复
+        id: phase
+        shell: bash
+        run: node test/support/core-e2e/ci-job.mjs 005 "${{ runner.temp }}/core-ci"
+      - name: Upload sanitized report
+        if: ${{ always() }}
+        uses: upload-artifact
+        with:
+          name: e2e-result-005
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/core-ci/public
+
+  collect:
+    name: 汇总与门禁
+    needs: [build, ut, case_001, case_002, case_003, case_004, case_005]
+    if: ${{ always() }}
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    container:
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+    timeout-minutes: 15
+    steps:
+      - name: Checkout pinned source
+        uses: checkout
+        with:
+          ref: ${{ jobs.build.outputs.tested_sha || atomgit.event.pull_request.merge_commit_sha || atomgit.sha }}
+          fetch-depth: 1
+      - name: Download e2e-result-build
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: download-artifact
+        with:
+          name: e2e-result-build
+          path: ${{ runner.temp }}/core-ci/inputs/build
+      - name: Download e2e-result-ut
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: download-artifact
+        with:
+          name: e2e-result-ut
+          path: ${{ runner.temp }}/core-ci/inputs/ut
+      - name: Download e2e-result-001
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: download-artifact
+        with:
+          name: e2e-result-001
+          path: ${{ runner.temp }}/core-ci/inputs/001
+      - name: Download e2e-result-002
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: download-artifact
+        with:
+          name: e2e-result-002
+          path: ${{ runner.temp }}/core-ci/inputs/002
+      - name: Download e2e-result-003
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: download-artifact
+        with:
+          name: e2e-result-003
+          path: ${{ runner.temp }}/core-ci/inputs/003
+      - name: Download e2e-result-004
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: download-artifact
+        with:
+          name: e2e-result-004
+          path: ${{ runner.temp }}/core-ci/inputs/004
+      - name: Download e2e-result-005
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: download-artifact
+        with:
+          name: e2e-result-005
+          path: ${{ runner.temp }}/core-ci/inputs/005
+      - name: 汇总与门禁
+        id: phase
+        shell: bash
+        if: ${{ always() }}
+        env:
+          E2E_JOB_RESULTS_JSON: >-
+            {"build":"${{ jobs.build.result }}","ut":"${{ jobs.ut.result }}","001":"${{ jobs.case_001.result }}","002":"${{ jobs.case_002.result }}","003":"${{ jobs.case_003.result }}","004":"${{ jobs.case_004.result }}","005":"${{ jobs.case_005.result }}"}
+        run: node test/support/core-e2e/ci-job.mjs collect "${{ runner.temp }}/core-ci"
+      - name: Upload sanitized report
+        if: ${{ always() }}
+        uses: upload-artifact
+        with:
+          name: pr-e2e
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/core-ci/public

@@ -1,7 +1,30 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const caseIds = ['001', '002', '003', '004', '005'];
+export const requiredStages = {
+  '001': [
+    'login', 'model', 'client-install',
+  ],
+  '002': [
+    'client-install', 'native-execution', 'trace', 'continued-session',
+    'trace-ui', 'agent-ui',
+  ],
+  '003': [
+    'skill-upload', 'skill-generation', 'static-assessment-and-baseline', 'private-dataset',
+    'install-opencode', 'baseline-opencode', 'baseline-trace-ui', 'baseline-experiment',
+    'diagnosis', 'optimize-skill', 'candidate-opencode', 'candidate-retest',
+    'publish-verify-and-activate',
+  ],
+  '004': [
+    'trace-fixture', 'baseline-run', 'baseline-evaluation', 'diagnosis',
+    'formal-skill-binding', 'optimization', 'candidate-run', 'candidate-evaluation',
+    'persistence', 'unreviewed-execution-query', 'benchmark-artifact-diagnosis',
+  ],
+  '005': [
+    'ras-config', 'shared-device-connection', 'native-fault-interruption', 'same-device-recovery',
+    'interrupted-trace-ui', 'reliability-evaluation',
+  ],
+};
 const resultStatuses = new Set(['PASS', 'FAIL', 'BLOCKED']);
 const stageStatuses = new Set([...resultStatuses, 'RUNNING']);
 
@@ -34,22 +57,21 @@ async function readCase(run, id) {
     stageStatuses.has(stage.status)).map(({ name, status, elapsedMs }) => ({
     name, status, elapsedMs: Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 ? elapsedMs : undefined,
   }));
-  const status = resultStatuses.has(result?.result) ? result.result : stages.length ? 'INCOMPLETE' : 'NOT_RUN';
+  const status = result?.id === id && resultStatuses.has(result?.result) ? result.result : stages.length ? 'INCOMPLETE' : 'NOT_RUN';
   return { id, status, stages, errorCategory: errorCategory(status, result?.error, stages) };
 }
 
-const directory = process.argv[2];
-if (!directory) throw new Error('Pass the core E2E evidence directory.');
-await mkdir(directory, { recursive: true, mode: 0o700 });
-const entries = await readdir(directory, { withFileTypes: true });
-const runs = await Promise.all(entries.filter(entry => entry.isDirectory() && entry.name.startsWith('run-')).map(async entry => {
-  const run = join(directory, entry.name);
-  const metadata = await readJson(join(run, 'run.json'));
-  const revision = typeof metadata?.revision === 'string' && /^[0-9a-f]{40}$/.test(metadata.revision) ? metadata.revision : undefined;
-  const cases = await Promise.all(caseIds.map(id => readCase(run, id)));
-  return { revision, cases };
-}));
-const suiteError = runs.every(run => run.cases.every(item => item.status === 'NOT_RUN')) ? 'SUITE_SETUP_FAILED' : undefined;
-await writeFile(join(directory, 'failure-summary.json'), JSON.stringify({
-  result: 'FAIL', errorCategory: suiteError, runs,
-}, null, 2) + '\n', { mode: 0o600 });
+// The private evidence contains model requests, account data and Trace bodies.
+// Only publish the bounded stage projection and a diagnostic category.
+export async function readCaseSummary(directory, id, revision) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const runs = entries.filter(entry => entry.isDirectory() && entry.name.startsWith('run-'));
+  if (runs.length === 1) {
+    const path = join(directory, runs[0].name);
+    const metadata = await readJson(join(path, 'run.json'));
+    if (metadata?.revision === revision && metadata.modelMode === 'local-protocol-fixture') {
+      return readCase(path, id);
+    }
+  }
+  return { id, status: 'INCOMPLETE', stages: [], errorCategory: 'SUITE_SETUP_FAILED' };
+}
