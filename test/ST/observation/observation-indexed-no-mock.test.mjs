@@ -16,6 +16,8 @@ import protobuf from 'protobufjs';
 import { require as loadTs } from 'tsx/cjs/api';
 import otlpSchema from '../../../packages/core/observation/adapters/otlp-schema.json' with { type: 'json' };
 
+const clickHouseImage = process.env.TEST_CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.8';
+const summarySettings = /:24\.8(?:[.@-]|$)/.test(clickHouseImage) ? ' SETTINGS enable_analyzer=0' : '';
 const otlp = protobuf.Root.fromJSON(otlpSchema);
 const { encodeTraeTrace } = loadTs('../../../extensions/observation/agent-runtimes/trae/src/uploader/otlp.ts', import.meta.url);
 const { SpoolReader } = loadTs('../../../extensions/observation/agent-runtimes/trae/src/uploader/spool.ts', import.meta.url);
@@ -156,9 +158,9 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
     ${executionFactsSql(true)}
     SELECT execution_key, skills, has(skills,'xlsx') AS workbook, has(skills,'annual report') AS annual,
-      toUInt32(tool_count) AS tools_count, toUInt32(tool_error_count) AS errors FROM facts ORDER BY execution_key FORMAT JSONEachRow;`;
+      toUInt32(tool_count) AS tools_count, toUInt32(tool_error_count) AS errors FROM facts ORDER BY execution_key${summarySettings} FORMAT JSONEachRow;`;
   const output = execFileSync('docker', ['run', '--rm', '--network', 'none', '-i', '--entrypoint', 'clickhouse',
-    process.env.TEST_CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.8', 'local', '--max_threads=1', '--param_project=fixture',
+    clickHouseImage, 'local', '--max_threads=1', '--param_project=fixture',
     '--multiquery'], { input: sql, encoding: 'utf8', timeout: 55_000 });
   const facts = output.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(facts.filter(row => row.execution_key.startsWith(countsId))
@@ -231,9 +233,9 @@ test('ClickHouse rejects ambiguous or pending Jiuwen Skill owners', { timeout: 6
     INSERT INTO published VALUES ${cases.map(({ traceId }) => "('" + traceId + "', 'batch')").join(',')};
     INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
     ${executionFactsSql(true)}
-    SELECT execution_key, skills FROM facts ORDER BY execution_key FORMAT JSONEachRow;`;
+    SELECT execution_key, skills FROM facts ORDER BY execution_key${summarySettings} FORMAT JSONEachRow;`;
   const output = execFileSync('docker', ['run', '--rm', '--network', 'none', '-i', '--entrypoint', 'clickhouse',
-    process.env.TEST_CLICKHOUSE_IMAGE ?? 'clickhouse/clickhouse-server:26.8', 'local', '--max_threads=1', '--param_project=fixture',
+    clickHouseImage, 'local', '--max_threads=1', '--param_project=fixture',
     '--multiquery'], { input: sql, encoding: 'utf8', timeout: 55_000 });
   const facts = output.trim().split('\n').map(line => JSON.parse(line));
   for (const { name, skills, traceId } of cases) {

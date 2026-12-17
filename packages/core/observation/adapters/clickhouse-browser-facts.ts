@@ -186,12 +186,17 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
             AND arrayExists(load -> empty(load.2), trace_skill_loads), trace_spans, [])) AS skill_nodes
       FROM grouped
     ),
-    skill_paths AS (
+    -- The 24.8 legacy analyzer can drop member aliases if leader detection and alias lookup share a SELECT.
+    skill_context AS (
       SELECT *,
         skill_nodes[${lookup}(span_keys,root_key)] AS skill_root,
         arrayDistinct(arrayMap(n -> n.1, arrayFilter(n -> n.3='team_leader' AND notEmpty(n.1),skill_nodes))) AS skill_leaders,
         if(notEmpty(skill_leaders), length(skill_leaders)=1 AND arrayExists(n -> n.3='team_member' AND notEmpty(n.1),skill_nodes),
-          skill_root.3='main_agent' AND notEmpty(skill_root.1) AND arrayExists(n -> n.3='subagent',skill_nodes)) AS project_skills,
+          skill_root.3='main_agent' AND notEmpty(skill_root.1) AND arrayExists(n -> n.3='subagent',skill_nodes)) AS project_skills
+      FROM paths
+    ),
+    skill_paths AS (
+      SELECT *,
         arraySort(arrayDistinct(arrayMap(n -> tuple(n.2,n.1), arrayFilter(n -> notEmpty(n.1) AND notEmpty(n.2)
           AND (n.3='subagent' OR if(notEmpty(skill_leaders), n.3 IN ('team_member','team_leader'),
             n.3='main_agent' AND n.1=skill_root.1)), skill_nodes)))) AS skill_aliases,
@@ -212,7 +217,7 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
             if(countEqual(execution_subjects, load.2) = 1, execution_spans[indexOf(execution_subjects, load.2)].1, ''),
             if(load.3 = 0 AND load.4 AND length(execution_spans) = 1, root_key, span_keys[load.3]))),
           resolved_skill_loads) AS skill_owners
-      FROM paths
+      FROM skill_context
     ),
     owned AS (
       SELECT *, ${includeSubagents ? 'arrayJoin(execution_spans)' : 'root_span'} AS current_span, current_span.1 != root_key AS is_subagent,
