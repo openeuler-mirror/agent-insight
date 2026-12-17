@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { accessSync, constants, createWriteStream } from 'node:fs';
-import { copyFile, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { accessSync, constants, createReadStream, createWriteStream } from 'node:fs';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -202,7 +202,42 @@ export function nativeConfig(modelOrigin) {
   };
 }
 
-async function prepareWeb(workspace, apiUrl, log) {
+async function sha256(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+// Next writes /install and /v1 rewrites at build time. Every isolated job
+// must start its own backend on the port used by this exact production build.
+export async function compileWeb(directory, context) {
+  const workspace = await mkdtemp(join(tmpdir(), 'agent-insight-web-build-'));
+  try {
+    const port = await freePort();
+    const web = await prepareWeb(workspace, 'http://127.0.0.1:' + port, join(workspace, 'build.log'));
+    await mkdir(directory, { recursive: true });
+    const archive = join(directory, 'compiled.tar.gz');
+    await run('tar', ['-czf', archive, '--exclude=.next/cache', '-C', web, '.next']);
+    const buildId = (await readFile(join(web, '.next/BUILD_ID'), 'utf8')).trim();
+    assert.match(buildId, /^[a-zA-Z0-9_-]{1,128}$/);
+    const build = { ...context, port, buildId, digest: await sha256(archive) };
+    await writeJson(join(directory, 'context.json'), build);
+    return build;
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
+
+export async function verifyWeb(directory, context) {
+  const build = JSON.parse(await readFile(join(directory, 'context.json'), 'utf8'));
+  for (const key of ['revision', 'runId', 'attempt']) assert.equal(build[key], context[key], 'Wrong build ' + key);
+  assert.ok(Number.isInteger(build.port) && build.port >= 1024 && build.port <= 65535);
+  const archive = join(directory, 'compiled.tar.gz');
+  assert.equal(await sha256(archive), build.digest, 'Corrupt Web archive');
+  return { ...build, archive };
+}
+
+async function prepareWeb(workspace, apiUrl, log, prebuilt) {
   const trackedPaths = (...flags) => execFileSync('git',
     ['ls-files', '-z', ...flags, '--', 'apps/web', 'packages', 'package.json', 'package-lock.json'],
     { cwd: projectRoot, encoding: 'utf8' }).split('\0').filter(Boolean);
@@ -215,6 +250,12 @@ async function prepareWeb(workspace, apiUrl, log) {
     await copyFile(join(projectRoot, path), target);
   }
   const web = join(source, 'apps/web');
+  if (prebuilt) {
+    await symlink(join(projectRoot, 'apps/web/node_modules'), join(web, 'node_modules'), 'junction');
+    await run('tar', ['-xzf', prebuilt.archive, '-C', web]);
+    assert.equal((await readFile(join(web, '.next/BUILD_ID'), 'utf8')).trim(), prebuilt.buildId);
+    return web;
+  }
   await cp(join(projectRoot, 'apps/web/node_modules'), join(web, 'node_modules'),
     { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
   const process = serverProcess(['node_modules/next/dist/bin/next', 'build'], web,
@@ -248,7 +289,10 @@ export async function createCoreSuite(t) {
       finally { await rm(workspace, { recursive: true, force: true }); }
     }
   });
-  const backendPort = await freePort();
+  const prebuilt = process.env.CORE_E2E_WEB_BUILD && await verifyWeb(process.env.CORE_E2E_WEB_BUILD, {
+    revision: git('rev-parse', 'HEAD'), runId: process.env.ATOMGIT_RUN_ID, attempt: Number(process.env.ATOMGIT_RUN_ATTEMPT || 1),
+  });
+  const backendPort = prebuilt?.port ?? await freePort();
   const webPort = await freePort();
   const apiUrl = 'http://127.0.0.1:' + backendPort;
   const origin = 'http://127.0.0.1:' + webPort;
@@ -259,7 +303,7 @@ export async function createCoreSuite(t) {
   const release = join(workspace, 'installers');
   await mkdir(release);
   await run(process.execPath, ['deploy/collectors/build-opencode.mjs', release], { cwd: projectRoot, timeout: 35_000 });
-  const web = await prepareWeb(workspace, apiUrl, join(artifacts, 'web-build.log'));
+  const web = await prepareWeb(workspace, apiUrl, join(artifacts, 'web-build.log'), prebuilt);
   webService = serverProcess(['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(webPort)],
     web, { ...safeEnv, AGENT_INSIGHT_API_URL: apiUrl, NEXT_TELEMETRY_DISABLED: '1' }, join(artifacts, 'web.log'));
   await healthy(origin + '/login', webService);

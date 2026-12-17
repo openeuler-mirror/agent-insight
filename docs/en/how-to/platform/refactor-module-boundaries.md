@@ -68,13 +68,21 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 Replace `all` with comma-separated scenario IDs to run selected cases. Set `CORE_E2E_CHROME_PATH` or `CORE_E2E_OPENCODE_BINARY` to use a specific executable. The suite builds Web for production and runs each case with isolated SQLite, ClickHouse, and API instances. A local model protocol fixture supplies model responses while the browser, native tools, and Trace ingestion run normally. Set `CORE_E2E_ARTIFACTS` to keep the reports at a chosen path. A blocked case records which capability or dependency is missing and makes the suite exit nonzero.
 
 
-The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Both targets use the same check for the Harbor Python regression suite, all unit tests, the Web production build, and core E2E scenarios 001–005. Check the PR pipeline page for results.
+The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Open the run in Actions to see eight jobs.
+
+1. **Production build** pins the test commit, builds Web once and uploads `e2e-build`. Next.js embeds the API route at build time, so each isolated scenario container starts its own backend on the same port.
+2. **UT** and **001–005** can run in parallel once the build succeeds. UT runs Harbor Python tests, CI contract checks and the full Node unit suite. Each E2E job verifies the shared build and runs its own scenario. Available runners determine actual parallelism.
+3. **Summary and gate** runs even if a dependency fails. All seven jobs must succeed with matching commit, run, attempt and build evidence. Missing reports or required steps, blocked scenarios and skipped jobs fail the gate. Rerun the entire workflow to retry.
+
+Each job provides its own summary and artifact. The final `pr-e2e` artifact contains `summary.md`, `report.html` and `report.json`. Skipped Node and Python tests are counted separately. PR checks have read-only permissions.
+
+Every five minutes the separate `PR Result Comment` workflow runs from trusted `master`, scanning PR runs from the last 24 hours. It checks the latest PR head, job states and final report, then uses `action-bot` to create or update one result comment on PRs targeting `master`. Runner queues may delay publication. Comment failures do not affect the gate. To preview, select `master`, enter `pr_number` and enable `dry_run`. An optional `run_id` must still match the latest run for the current head.
 
 The workflow references a versioned Linux AMD64 image tag. The image includes Node.js, Chromium, OpenCode, and ClickHouse. CI and the platform API share the Harbor build stage. CI uses Python 3.12 at `/opt/harbor/bin/python`, uv 0.9.26 at `/opt/harbor/bin/uv`, and Harbor 0.27.0 without downloading Python dependencies at runtime. Node.js dependencies still come from the repository lockfiles.
 
-From the repository root, maintainers build a new, unused SWR tag with `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`. Mount the checkout and run the Harbor workflow step with `--init --network none` so the test process has a PID greater than 1. Push the image and verify anonymous pulls before updating `container.image` in `.atomgit/workflows/pr-e2e.yml`. Keep the previous tag for rollback.
+From the repository root, maintainers build a new, unused SWR tag with `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`. Mount the checkout and run the Harbor workflow step with `--init --network none` so the test process has a PID greater than 1. Push the image and verify anonymous pulls before updating every `container.image` in `.atomgit/workflows/pr-e2e.yml` and `pr-result-comment.yml`. Keep the previous tag for rollback.
 
-CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. When core E2E fails, the pipeline uploads the `core-e2e-failure` artifact with scenario and stage results, durations, and error categories.
+CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. The `e2e-result-001` through `e2e-result-005` artifacts include stage outcomes, durations, error categories and build identifiers. Raw requests, Trace payloads and credentials stay out of the reports.
 
 ## Run the priority Mock workflows
 
