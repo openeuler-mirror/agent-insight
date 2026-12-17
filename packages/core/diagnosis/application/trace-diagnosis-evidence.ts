@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { TraceDiagnosisReport, DebugFinding, DebugSeverity, SkillsReview } from '../interfaces/execution-diagnosis-service';
 import type { ExecutionArchiveReliability } from '../../observation/interfaces/execution-archive-service';
-import { belongsToJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, isJiuwenSkillTool, matchesJiuwenSkillLoad, type ObservationSpan, type ObservationTraceDetail, type ObservationValue } from '../../observation/interfaces/trace-service';
+import { belongsToJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, isJiuwenSkillTool, isJiuwenSpan, matchesJiuwenSkillLoad, type ObservationSpan, type ObservationTraceDetail, type ObservationValue } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
 import type { ArchivedDebugEvidence, EvidenceStep } from '../interfaces/internal/debug-evidence';
 import { identifySkill, executionSkillEvidence, type RecordedDiagnosisSkill } from '../interfaces/trace-skill-evidence';
@@ -63,14 +63,28 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   const subagents = new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : []));
   // Keep the whole timeline, but restrict version selection and finding anchors to this execution.
   let owned = root && subagents.size ? orderedSpans(trace, root.spanId, subagents) : spans;
-  if (root && owned.some(isJiuwenSkillLoader)) {
-    const linked = subagents.size ? undefined : new Set(orderedSpans(trace, root.spanId).map(span => span.spanId));
-    owned = owned.filter(span => !isJiuwenSkillLoader(span) ||
-      belongsToJiuwenAgent(span, root, !subagents.size, linked?.has(span.spanId)));
+  const jiuwen = root && (isJiuwenSpan(root) || owned.some(isJiuwenSkillLoader));
+  const loads: ObservationSpan[] = [];
+  if (root && jiuwen) {
+    // Check every load of this execution before pruning branches that cannot be cited.
+    const attached = subagents.size ? undefined : new Set(orderedSpans(trace, root.spanId).map(span => span.spanId));
+    const excluded = new Set(subagents);
+    for (const span of owned) {
+      const loader = isJiuwenSkillLoader(span);
+      if (!belongsToJiuwenAgent(span, root, loader && !subagents.size, attached?.has(span.spanId))) excluded.add(span.spanId);
+      else if (loader) loads.push(span);
+    }
+    const linked = attached && !excluded.size ? attached
+      : new Set(orderedSpans(trace, root.spanId, excluded).map(span => span.spanId));
+    // Preserve accepted single-agent loads without a parent chain, including legacy reports.
+    if (attached) {
+      for (const load of loads) if (!attached.has(load.spanId)) linked.add(load.spanId);
+    }
+    owned = owned.filter(span => linked.has(span.spanId));
   }
   const ownedIds = new Set(owned.map(span => span.spanId));
   const available = spans.slice(0, maxSteps);
-  const steps = available.map((span, index): EvidenceStep => {
+  const toStep = (span: ObservationSpan, index: number): EvidenceStep => {
     const attributes = span.attributes;
     const kind = attributes.kind ?? attributes['gen_ai.operation.name'];
     const loader = isJiuwenSkillLoader(span);
@@ -92,12 +106,13 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
       ...(failed && { errorType: module === 'action' ? 'TOOL_EXECUTION_ERROR' : 'RECORDED_SPAN_ERROR',
         errorEvidence: error || output || 'Recorded status: ' + String(rawStatus ?? 2) }),
     };
-  });
+  };
+  const steps = available.map(toStep);
   let skill: RecordedDiagnosisSkill | undefined;
   const pendingLoad = root?.parentSpanId && isJiuwenSkillLoader(root) && !trace.spans.some(span => span.spanId === root.parentSpanId);
   if (!pendingLoad && root?.attributes['agent_insight.skill.binding_unverified'] !== true) {
-    if (root && owned.some(isJiuwenSkillLoader)) {
-      skill = executionSkillEvidence(root, owned)?.skill;
+    if (root && loads.length) {
+      skill = executionSkillEvidence(root, loads)?.skill;
     } else {
       skill = includeWorkflow && selector.spanId && root
         ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
@@ -106,14 +121,21 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
     }
   }
   // Failed attempts stay visible, but only a matching retry can support this Skill's findings.
+  let skillSample: ArchivedDebugEvidence['skillSample'];
   if (skill) {
+    const matches = (span: ObservationSpan) => !isJiuwenSkillTool(span) || matchesJiuwenSkillLoad(span, skill);
     for (const [index, span] of available.entries()) {
-      if (isJiuwenSkillTool(span) && !matchesJiuwenSkillLoad(span, skill)) steps[index].outsideSkill = true;
+      if (!matches(span)) steps[index].outsideSkill = true;
+    }
+    if (jiuwen && spans.length > maxSteps) {
+      // Freeze a bounded review sample independently of the diagnostic timeline.
+      skillSample = sampleTraceEvidence({ steps: owned.filter(matches).slice(0, maxSteps).map(toStep) });
     }
   }
   const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;
   const delegations = includeWorkflow && rootSpanId ? recordedWorkflowDelegations(available, subagents, rootSpanId) : undefined;
   return { executionId, traceId: trace.traceId, revision: trace.revision, totalSteps: spans.length, steps, skill,
+    ...(skillSample && { skillSample }),
     ...(delegations && { delegations }),
     faults: faults.slice(0, 20).map(fault => ({ ...fault, summary: fault.summary?.slice(0, 1000) ?? null, timeline: fault.timeline.slice(0, 5) })) };
 }
@@ -193,7 +215,7 @@ export function makeTraceDiagnosisReport(
   };
 }
 
-export function sampleTraceEvidence(evidence: ArchivedDebugEvidence) {
+export function sampleTraceEvidence(evidence: Pick<ArchivedDebugEvidence, 'steps'>) {
   const list: ReturnType<typeof traceStepSample>[] = [];
   let size = 0;
   for (const step of evidence.steps) {
@@ -219,7 +241,7 @@ export function belongsToReviewedSkill(step: EvidenceStep) {
 }
 
 export function sampleSkillEvidence(evidence: ArchivedDebugEvidence) {
-  return sampleTraceEvidence({ ...evidence, steps: evidence.steps.filter(belongsToReviewedSkill) });
+  return evidence.skillSample ?? sampleTraceEvidence({ steps: evidence.steps.filter(belongsToReviewedSkill) });
 }
 
 export function parseSkillReview(raw: string, evidence: ArchivedDebugEvidence, at: string): SkillsReview {

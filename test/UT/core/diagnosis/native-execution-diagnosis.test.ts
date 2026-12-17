@@ -119,7 +119,7 @@ test('Skills review accepts a Jiuwen version snapshot only for the execution tha
   assert.equal(findDebugEvidence(failedOnly, traceId + ':' + child, [], executionProjection).skill, undefined);
 });
 
-test('Skill review and import keep the timeline but use only the matching Skill of the owning Agent', async () => {
+test('Skill review and import keep the timeline but use only the matching Skill of the owning Agent', async t => {
   const digest = 'sha256:' + 'c'.repeat(64);
   const loader = (id: string, parent: string, name: string) => span(id.repeat(8), 'skill_tool', '30', parent, {
     kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool', 'skill.name': name, 'skill.version': 2, 'skill.digest': digest,
@@ -184,6 +184,82 @@ test('Skill review and import keep the timeline but use only the matching Skill 
     span(String(index + 1).padStart(16, '0'), 'details', '25', owner, { kind: 'tool', output: 'x'.repeat(400) }))] });
   assert.ok((await review(traceId, parentLoad, noisy(child))).includes(parentLoad));
   await assert.rejects(review(traceId, parentLoad, noisy(root)), /invalid or ungrounded/);
+
+  const subject = 'openjiuwen.execution.subject.id';
+  const leader = span(root, 'leader', '10', undefined, { kind: 'agent', [subject]: 'main' });
+  const memberAgent = span(child, 'member', '20', root, { kind: 'agent', [subject]: 'B' });
+  const action = (parent: string, owner?: string, kind = 'tool') => span(tool, 'read_file', '40', parent,
+    { kind, 'otel.status_code': 'ERROR', output: 'timeout', ...(owner && { [subject]: owner }) });
+  const batch = (...items: ObservationSpan[]) => ({ ...trace, spans: [leader, team.spans[1], ...items] });
+  async function checkOwner(source: ObservationTraceDetail, allowed: boolean) {
+    const prompt = await review(traceId, parentLoad, source);
+    assert.equal(prompt.includes(tool), allowed);
+    if (allowed) await review(traceId, tool, source);
+    else await assert.rejects(review(traceId, tool, source), /invalid or ungrounded/);
+    const run = await imported(traceId, source);
+    assert.equal(run.findings?.[0].skill?.name, allowed ? 'xlsx' : undefined);
+    assert.equal(diagnosisRunCapabilities(run).skillOptimization.available, allowed);
+  }
+  await t.test('pending tools stay on the timeline but cannot support the leader before or after the member arrives', async () => {
+    const pending = action(child, 'B');
+    await checkOwner(batch(pending), false);
+    await checkOwner(batch(pending, memberAgent), false);
+    await checkOwner(batch(action(child)), false);
+    await checkOwner(batch(action(child), span(child, 'wrapper', '20', root)), true);
+  });
+  await t.test('a conflicting subject excludes ordinary tools, model calls and their descendants', async () => {
+    await checkOwner(batch(action(root, 'B')), false);
+    await checkOwner(batch(action(root, 'B', 'llm')), false);
+    await checkOwner(batch(action(child), span(child, 'wrapper', '20', root, { [subject]: 'B' })), false);
+    await checkOwner(batch(action(root, 'main')), true);
+  });
+  await t.test('a foreign wrapper cannot hide a leader load when an unrelated member arrives', async () => {
+    const wrapper = span(child, 'wrapper', '20', root, { [subject]: 'B' });
+    const unrelated = span('a7'.repeat(8), 'C', '25', root, { kind: 'agent', [subject]: 'C' });
+    const retry = loader('b3', child, 'xlsx');
+    const load = { ...retry, attributes: { ...retry.attributes, [subject]: 'main' } };
+    const conflict = { ...load, attributes: { ...load.attributes, 'skill.version': 3 } };
+    for (const members of [[], [unrelated]]) {
+      const source = batch(wrapper, conflict, action(root, 'main'), ...members);
+      assert.equal(findDebugEvidence(source, traceId, [], executionProjection).skill, undefined);
+      assert.equal(diagnosisRunCapabilities(await imported(traceId, source)).skillOptimization.available, false);
+      const single = { ...trace, spans: [leader, wrapper, load, action(root, 'main'), ...members] };
+      const prompt = await review(traceId, tool, single);
+      assert.ok(!prompt.includes(wrapper.spanId) && !prompt.includes(load.spanId));
+      assert.equal((await imported(traceId, single)).findings?.[0].skill?.version, 2);
+      await checkOwner(batch(wrapper, load, action(root, 'main'), ...members), true);
+      await checkOwner(batch(wrapper, load, action(child), ...members), false);
+    }
+  });
+  await t.test('only matching steps consume the 200-step Jiuwen review budget', async () => {
+    for (const count of [197, 198, 1000]) {
+      const calls = Array.from({ length: count }, (_, i) =>
+        span(String(i + 1).padStart(16, '0'), 'read', '25', child, { kind: 'tool' }));
+      const source = batch(memberAgent, ...calls);
+      const evidence = findDebugEvidence(source, traceId, [], executionProjection);
+      assert.equal(evidence.totalSteps, count + 3);
+      assert.equal(evidence.steps.length, 200);
+      assert.equal(evidence.steps.some(step => step.spanId === parentLoad), count === 197);
+      const prompt = await review(traceId, parentLoad, source);
+      assert.ok(prompt.includes(parentLoad) && !prompt.includes(calls[0].spanId));
+      await assert.rejects(review(traceId, calls[0].spanId, source), /invalid or ungrounded/);
+    }
+    const other = loader('b3', root, 'pptx');
+    const failedLoads = Array.from({ length: 200 }, (_, i) => span(String(i + 1).padStart(16, '0'),
+      other.name, '25', root, { ...other.attributes, 'otel.status_code': 'ERROR' }));
+    const late = batch(...failedLoads);
+    assert.ok(!(await review(traceId, parentLoad, late)).includes(failedLoads[0].spanId));
+    await assert.rejects(review(traceId, failedLoads[0].spanId, late), /invalid or ungrounded/);
+  });
+  await t.test('a Jiuwen child does not switch its OpenCode parent to Jiuwen review rules', async () => {
+    const parent = span(root, 'main', '10', undefined, { kind: 'agent', 'service.name': 'opencode',
+      'skill.name': 'xlsx', 'skill.version': 2, 'skill.digest': digest });
+    const foreign = { ...team, spans: [parent, memberAgent, team.spans[3], action(root)] };
+    assert.ok((await review(traceId, tool, foreign)).includes(tool));
+    assert.equal((await imported(traceId, foreign)).findings?.[0].skill?.name, 'xlsx');
+    const extra = Array.from({ length: 200 }, (_, i) => span(String(i + 1).padStart(16, '0'), 'read', '25', child));
+    assert.equal(findDebugEvidence({ ...foreign, spans: [...foreign.spans, ...extra] }, traceId, [], executionProjection).skillSample, undefined);
+  });
 
   for (const [fields, linked] of [
     [{ kind: 'tool', 'otel.status_code': 'ERROR', 'gen_ai.tool.call.arguments': '{}' }, false],

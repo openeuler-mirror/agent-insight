@@ -224,6 +224,21 @@ test('default diagnosis keeps the root cause and all quoted evidence with the se
   assert.equal(await diagnose([...members, { ...own[0], attributes: unbound.attributes }, ...own.slice(1)], 'not found'), undefined);
   const subject = 'openjiuwen.execution.subject.id';
   const main = { ...root, attributes: { ...root.attributes, [subject]: 'main' } };
+  const modelCall = (owner: string) => ({ ...spans[1], attributes: { ...spans[1].attributes, [subject]: owner } });
+  assert.equal(await diagnose([main, modelCall('other'), ...spans.slice(2), rootLoad]), undefined);
+  assert.deepEqual(await diagnose([main, modelCall('main'), ...spans.slice(2), rootLoad]), baseline);
+  const wrapper = { ...child, spanId: '8'.repeat(16), name: 'wrapper', attributes: { kind: 'chain', [subject]: 'B' } };
+  const retry = { ...childLoad, parentSpanId: wrapper.spanId, attributes: { ...childLoad.attributes, [subject]: 'main' } };
+  const conflict = { ...retry, attributes: { ...retry.attributes, 'skill.version': 3 } };
+  const unrelated = { ...child, attributes: { ...child.attributes, [subject]: 'C' } };
+  for (const members of [[], [unrelated]]) {
+    const source = [main, ...spans.slice(1), wrapper, ...members];
+    assert.equal(await diagnose([...source, rootLoad, conflict]), undefined);
+    assert.deepEqual(await diagnose([...source, rootLoad, retry]), baseline);
+    assert.deepEqual(await diagnose([...source, retry]), baseline);
+    assert.equal(await diagnose([main, { ...spans[1], parentSpanId: wrapper.spanId }, ...spans.slice(2),
+      wrapper, retry, ...members]), undefined);
+  }
   const other = { ...rootLoad, attributes: { ...rootLoad.attributes, [subject]: 'other' } };
   assert.equal(await diagnose([main, ...spans.slice(1), other]), undefined);
   assert.equal(await diagnose([main, ...spans.slice(1), child, other]), undefined);

@@ -38,16 +38,21 @@ async function diagnosisSkills(source: ReturnType<typeof spanBundle>, spans: Obs
   const cache = new Map<string, DiagnosisSkillBaseline | undefined>();
   async function capture(root: ObservationSpan, executionId: string) {
     const ids = new Set([root.spanId]);
-    const owned = [root];
-    for (const id of ids) {
+    const visited = new Set([root.spanId]);
+    const loads: ObservationSpan[] = [];
+    for (const id of visited) {
       for (const span of children.get(id) ?? []) {
-        if (ids.has(span.spanId) || (isJiuwenSkillLoader(span) &&
-            !belongsToJiuwenAgent(span, root, !selected && agents.size === 1))) continue;
-        ids.add(span.spanId);
-        owned.push(span);
+        if (visited.has(span.spanId)) continue;
+        const loader = isJiuwenSkillLoader(span);
+        const matches = belongsToJiuwenAgent(span, root, loader && !selected && agents.size === 1);
+        if (loader && !matches) continue;
+        // A foreign wrapper blocks citations, but may contain a load declared by this Agent.
+        visited.add(span.spanId);
+        if (ids.has(id) && matches) ids.add(span.spanId);
+        if (loader) loads.push(span);
       }
     }
-    const evidence = executionSkillEvidence(root, owned);
+    const evidence = executionSkillEvidence(root, loads);
     if (evidence) {
       const { skill, lookup } = evidence;
       const key = JSON.stringify(recordedSkill(lookup));

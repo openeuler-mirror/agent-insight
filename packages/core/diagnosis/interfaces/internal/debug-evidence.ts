@@ -25,6 +25,7 @@ export interface ArchivedDebugEvidence {
   revision: string;
   totalSteps: number;
   steps: EvidenceStep[];
+  skillSample?: { spanId: string; title: string; status?: string; input: string; output: string }[];
   faults: ExecutionArchiveReliability['faults'];
   skill?: RecordedDiagnosisSkill;
   delegations?: WorkflowDelegation[];
