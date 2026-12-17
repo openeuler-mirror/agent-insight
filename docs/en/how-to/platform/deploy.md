@@ -48,8 +48,8 @@ Leave `PLATFORM_PUBLIC_URL` blank for direct HTTP access by IP. Restrict access 
 
 ## Database selection
 
-- **SQLite** suits one host. Leave external transactional URLs blank. Import the old `master` database `witty_insight.db` separately. Its schema differs from `platform.sqlite3`.
-- **PostgreSQL, openGauss or MariaDB** require a provisioned database and migration privileges. Set just one of `POSTGRESQL_URL`, `OPENGAUSS_URL` or `MARIADB_URL`. Changing a URL does not move data. See [Examples and MariaDB requirements](../../reference/platform/configuration.md#databases).
+- **SQLite** suits one host. Leave external transactional URLs and MariaDB fields blank. Import the old `master` database `witty_insight.db` separately. Its schema differs from `platform.sqlite3`.
+- **PostgreSQL, openGauss or MariaDB** require a provisioned database and migration privileges. Set just one of `POSTGRESQL_URL`, `OPENGAUSS_URL` or `MARIADB_URL`. For MariaDB you can also leave the URL blank and inject the host, port, database, username and raw password separately into the API and migration job. Changing a URL does not move data. See [Examples and MariaDB requirements](../../reference/platform/configuration.md#databases).
 - **Existing ClickHouse** requires `CLICKHOUSE_URL`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD` as applicable. For images, use an address reachable from the container. An external database connection failure stops initialization.
 
 For a legacy import with `tools/data-migration/direct_witty.py`, `--sample 1` writes real data. It checks names and renamed accounts against the full source directory and processes only the selected owners. Use `--verify-report /path/to/apply.jsonl` with the same snapshot to recheck the identities of created and reused accounts. Missing accounts and changed identities fail verification. Trace verification reads 100 spans per page and checks content, attributes, timing and parent links. For older reports the tool rebuilds missing span digests from the snapshot.

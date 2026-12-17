@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { databaseConfig } from '../../../../../apps/server/src/bootstrap/config';
+import { mariaOptions } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/database';
 import { readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
 import { createSqliteRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
 import { migrationTable } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/database';
@@ -29,6 +30,56 @@ test('database configuration defaults to a persistent SQLite file and keeps exte
   assert.throws(() => databaseConfig({ ...environment, STORAGE_TRANSACTIONAL_ADAPTER: 'mariadb' }), /URL is required/);
   assert.throws(() => databaseConfig({ ...environment, POSTGRESQL_URL: 'postgresql://db/platform',
     OPENGAUSS_URL: 'postgresql://gauss/platform' }), /conflict/i);
+});
+
+const splitMaria = {
+  CLICKHOUSE_URL: 'http://localhost:8123', MARIADB_URL: '',
+  MARIADB_HOST: 'db.example.invalid', MARIADB_PORT: '4404', MARIADB_DATABASE: 'insight',
+  MARIADB_RUNTIME_USER: 'app@local', MARIADB_RUNTIME_PASSWORD: 'demo:/?#@%3D+] 中文',
+};
+
+test('split MariaDB credentials reach the driver unchanged with TLS verification enabled', () => {
+  const config = databaseConfig({ ...splitMaria, STORAGE_TRANSACTIONAL_ADAPTER: 'mariadb' }).transactional;
+  assert.equal(config.adapter, 'mariadb');
+  const options = mariaOptions(config.connectionString!);
+  assert.equal(options.host, 'db.example.invalid');
+  assert.equal(options.port, 4404);
+  assert.equal(options.database, 'insight');
+  assert.equal(options.user, 'app@local');
+  assert.equal(options.password, splitMaria.MARIADB_RUNTIME_PASSWORD);
+  assert.deepEqual(options.ssl, { rejectUnauthorized: true });
+});
+
+test('MariaDB URL takes precedence over split variables and preserves escaping and options', () => {
+  const url = 'mariadb://app:pass%2540@primary/insight?sslmode=verify-full&connect_timeout=5';
+  assert.deepEqual(databaseConfig({ ...splitMaria, MARIADB_URL: url, MARIADB_PORT: 'invalid' }).transactional,
+    { adapter: 'mariadb', connectionString: url });
+});
+
+test('split MariaDB settings infer the adapter, support IPv6 and default to port 3306', () => {
+  for (const host of ['::1', '[::1]']) {
+    const config = databaseConfig({ ...splitMaria, MARIADB_HOST: host, MARIADB_PORT: '' }).transactional;
+    assert.equal(config.adapter, 'mariadb');
+    const options = mariaOptions(config.connectionString!);
+    assert.equal(options.host, '::1');
+    assert.equal(options.port, 3306);
+  }
+});
+
+test('incomplete or conflicting MariaDB settings fail without disclosing credentials', () => {
+  for (const key of ['MARIADB_HOST', 'MARIADB_DATABASE', 'MARIADB_RUNTIME_USER', 'MARIADB_RUNTIME_PASSWORD']) {
+    assert.throws(() => databaseConfig({ ...splitMaria, [key]: '' }), { message: key + ' is required' });
+  }
+  for (const port of ['0', '65536', '33.5', '1e3', '3306/path']) {
+    assert.throws(() => databaseConfig({ ...splitMaria, MARIADB_PORT: port }), { message: 'Invalid MARIADB_PORT' });
+  }
+  for (const host of ['db:3306', 'db/path', 'db@other', 'db?sslmode=disable', 'db#fragment']) {
+    assert.throws(() => databaseConfig({ ...splitMaria, MARIADB_HOST: host }), { message: 'Invalid MARIADB_HOST' });
+  }
+  for (const conflict of [{ POSTGRESQL_URL: 'postgresql://db/platform' }, { OPENGAUSS_URL: 'postgresql://gauss/platform' },
+    { STORAGE_TRANSACTIONAL_ADAPTER: 'sqlite' }]) {
+    assert.throws(() => databaseConfig({ ...splitMaria, ...conflict }), /conflict/i);
+  }
 });
 
 test('SQLite migrates, commits, rolls back, and reopens the same database', async t => {

@@ -49,9 +49,21 @@ API 启动时读取 `AGENT_RUNTIME_MAX_CONCURRENCY`，默认值为 `2`。如设�
 | `CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` | 默认库 `default`。镜像首次生成配置时使用 `agent_insight` 和随机密码。外置库填写实际账号 |
 | `CLICKHOUSE_PORT` | 仅控制配套 ClickHouse 发布到宿主机回环地址的端口，默认 `8123` |
 
-外置事务库连接串最多选一个，全留空使用 SQLite。切换连接不会自动迁移数据。`STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 通常留空，显式指定事务库适配器时须与连接串一致。
+最多配置一个外置事务库。连接串与 MariaDB 分项配置全部留空时使用 SQLite。切换连接不会自动迁移数据。`STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 通常留空，显式指定事务库适配器时须与所选数据库一致。
 
 ### MariaDB 部署条件
+
+API 与数据库迁移进程优先使用完整的 `MARIADB_URL`，保留原有编码和连接参数。若密钥服务单独注入密码，请将 `MARIADB_URL` 留空，分别为两个进程提供以下环境变量，按各自权限配置账号。
+
+| 环境变量 | 取值 |
+| --- | --- |
+| `MARIADB_HOST` | 主机名或 IP 地址，例如 `db.example.invalid` |
+| `MARIADB_PORT` | 可选，默认为 `3306`，范围为 1 到 65535 |
+| `MARIADB_DATABASE` | 目标库名，例如 `agent_insight` |
+| `MARIADB_RUNTIME_USER` | 连接账号 |
+| `MARIADB_RUNTIME_PASSWORD` | 密钥服务注入的原始密码，无需 URL 编码。例如密码中的 `%40` 会保留为三个字符 |
+
+分项配置会校验 TLS 证书和主机名。需要指定 `sslrootcert`、连接超时等参数时，使用完整连接串。分项配置缺少必填值会阻止启动或迁移。
 
 首次使用空库，InnoDB 须支持 3072 字节索引键。迁移账号需要表、索引和触发器的创建、升级及读写权限。升级至 066 前授予目标库 `CREATE ROUTINE` 和 `EXECUTE` 权限。启用二进制日志时使用 ROW 或 MIXED 格式。默认校验证书及主机名，自签 CA 可通过 `sslrootcert` 指向 API 和迁移进程都能读取的证书。仅在本机隔离测试中使用 `sslmode=disable`。
 
