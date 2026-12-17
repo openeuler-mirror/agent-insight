@@ -1150,6 +1150,19 @@ test('real observation search, shared tags and measured fleet data work on Postg
   }
   assert.deepEqual(await read(second, '/observation-data?summary=statistics&scope=main&traceId=' + browseId),
     { total: 0, failedCount: 0, avgLatencyMs: 0, toolErrorRate: 0 });
+  for (const marker of [attr('kind', 'agent'), attr('executionId', 'order-run')]) {
+    const id = randomUUID().replaceAll('-', '');
+    const endpoint = { ...span(rootSpanId, 'fastapi.endpoint', undefined, 1_000_000, [
+      marker, attr('agent.name', 'order'), attr('input', 'check'), attr('output', 'ok'),
+    ]), traceId: id };
+    const response = await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([endpoint])), nativeOptions);
+    assert.equal(response.get('X-Agent-Insight-Trace-Id'), id);
+    const path = '/observation-data?traceId=' + id;
+    for (let attempt = 0; attempt < 50 && !(await read(second, path)).items.length; attempt++) await delay(100);
+    assert.deepEqual((await read(second, path)).items.map(row => row.traceId), [id]);
+    const detail = await read(second, '/traces/' + id);
+    assert.equal(detail.spans[0].attributes[marker.key], marker.value.stringValue);
+  }
 
   const difyTraceId = 'df'.repeat(16);
   const difySpans = [

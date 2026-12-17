@@ -48,6 +48,7 @@ const transportMarkers = ['openjiuwen.span.forced_close', 'openjiuwen.span.force
 
 function isJiuwenHttpTelemetry(span: ObservationSpan) {
   if (!isJiuwenSpan(span)) return false;
+  if (span.attributes.kind === 'agent' || typeof span.attributes.executionId === 'string') return false;
   const keys = Object.keys(span.attributes);
   const hasAgentEvidence = agentSpanName.test(span.name) || keys.some(key => key.startsWith('gen_ai.') ||
     key.startsWith('agentteam.') || (key.startsWith('openjiuwen.') && !transportMarkers.includes(key)) ||
@@ -105,6 +106,7 @@ export function jiuwenHttpSpanSql(fields: string, name: string) {
       OR arrayExists(k -> startsWith(k,'http.'), JSONExtractKeys(${fields}))
       OR startsWith(JSONExtractString(${fields},'asgi.event.type'),'http.'))
     AND NOT ${pattern(agentSpanName)}
+    AND JSONExtractString(${fields},'kind') != 'agent' AND JSONType(${fields},'executionId') != 'String'
     AND NOT arrayExists(k -> startsWith(k,'gen_ai.') OR startsWith(k,'agentteam.') OR k='agent_insight.original_trace_id'
       OR (startsWith(k,'openjiuwen.') AND k NOT IN ('${transportMarkers.join("','")}')), JSONExtractKeys(${fields})))`;
 }
