@@ -13,6 +13,34 @@ const isUser = (a: ObservationSpan['attributes']) => a.role === 'user' || a.role
 const interactionKind = (span: ObservationSpan) =>
   isJiuwenSkillLoader(span) ? 'tool' : String(span.attributes.kind ?? span.attributes['gen_ai.operation.name'] ?? '');
 
+// A load may name its owner even when its branch cannot supply finding anchors.
+export function jiuwenVersionLoads(root: ObservationSpan, byId: ReadonlyMap<string, ObservationSpan>,
+  executions: ReadonlySet<string>, linked: ReadonlySet<string>) {
+  const subject = (span: ObservationSpan) => {
+    const id = span.attributes['openjiuwen.execution.subject.id'];
+    return typeof id === 'string' ? id.trim() : '';
+  };
+  const owner = subject(root);
+  const loads: ObservationSpan[] = [];
+  for (const span of byId.values()) {
+    if (!isJiuwenSkillLoader(span) || span.attributes['agent_insight.skill.owner_unresolved'] === true) continue;
+    if (linked.has(span.spanId)) {
+      loads.push(span);
+      continue;
+    }
+    if (!owner || subject(span) !== owner) continue;
+    // A shared subject ID must not cross an independent execution boundary.
+    let parent = span.parentSpanId;
+    const seen = new Set<string>();
+    while (parent && parent !== root.spanId && !executions.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      parent = byId.get(parent)?.parentSpanId;
+    }
+    if (!parent || parent === root.spanId) loads.push(span);
+  }
+  return loads;
+}
+
 export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
   const ordered = [...spans].sort((a, b) => a.startTimeUnixNano.length - b.startTimeUnixNano.length ||
     a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) || a.spanId.localeCompare(b.spanId));

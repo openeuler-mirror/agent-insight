@@ -231,6 +231,38 @@ test('Skill review and import keep the timeline but use only the matching Skill 
       await checkOwner(batch(wrapper, load, action(child), ...members), false);
     }
   });
+  await t.test('an undeclared Jiuwen load follows its parent branch for version selection', async () => {
+    const wrapper = span(child, 'wrapper', '20', root, { [subject]: 'B' });
+    const inner = span('a6'.repeat(8), 'inner', '21', child);
+    const load = loader('b3', inner.spanId, 'xlsx');
+    for (const owner of [undefined, 'main', 'B']) {
+      const call = owner ? { ...load, attributes: { ...load.attributes, [subject]: owner } } : load;
+      const source = { ...trace, spans: [leader, wrapper, inner, call, action(root, 'main')] };
+      const evidence = findDebugEvidence(source, traceId, [], executionProjection);
+      assert.equal(evidence.skill?.name, owner === 'main' ? 'xlsx' : undefined);
+      assert.equal(evidence.steps.find(step => step.spanId === load.spanId)?.outsideExecution, true);
+      assert.equal(diagnosisRunCapabilities(await imported(traceId, source)).skillOptimization.available, owner === 'main');
+    }
+    const local = { ...wrapper, attributes: { [subject]: 'main' } };
+    const own = { ...trace, spans: [leader, local, inner, load, action(root, 'main')] };
+    assert.ok((await review(traceId, load.spanId, own)).includes(load.spanId));
+  });
+  await t.test('a delayed or nested declared Jiuwen load participates in version conflicts', async () => {
+    const load = loader('b3', child, 'xlsx');
+    const conflict = { ...load, attributes: { ...load.attributes, [subject]: 'main', 'skill.version': 3,
+      'skill.digest': 'sha256:' + 'b'.repeat(64) } };
+    const foreign = loader('a3', root, 'pptx');
+    const unrelated = span('a7'.repeat(8), 'C', '25', root, { kind: 'agent', [subject]: 'C' });
+    for (const parents of [[], [unrelated], [span(child, 'wrapper', '20', root, { [subject]: 'main' })],
+      [{ ...foreign, attributes: { ...foreign.attributes, [subject]: 'B' } }]]) {
+      const source = batch(conflict, action(root, 'main'), ...parents);
+      assert.equal(findDebugEvidence(source, traceId, [], executionProjection).skill, undefined);
+      assert.equal(diagnosisRunCapabilities(await imported(traceId, source)).skillOptimization.available, false);
+    }
+    await checkOwner(batch({ ...conflict, attributes: { ...conflict.attributes, [subject]: 'B' } }, action(root)), true);
+    await checkOwner(batch({ ...load, attributes: { ...load.attributes, [subject]: 'main' } }, action(root)), true);
+    await checkOwner(batch(conflict, span(child, 'independent', '20', root, { kind: 'agent' }), action(root)), true);
+  });
   await t.test('only matching steps consume the 200-step Jiuwen review budget', async () => {
     for (const count of [197, 198, 1000]) {
       const calls = Array.from({ length: count }, (_, i) =>

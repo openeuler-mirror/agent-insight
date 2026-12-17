@@ -4,7 +4,7 @@ import type { ExecutionArchiveReliability } from '../../observation/interfaces/e
 import { belongsToJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, isJiuwenSkillTool, isJiuwenSpan, matchesJiuwenSkillLoad, type ObservationSpan, type ObservationTraceDetail, type ObservationValue } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
 import type { ArchivedDebugEvidence, EvidenceStep } from '../interfaces/internal/debug-evidence';
-import { identifySkill, executionSkillEvidence, type RecordedDiagnosisSkill } from '../interfaces/trace-skill-evidence';
+import { identifySkill, executionSkillEvidence, jiuwenVersionLoads, type RecordedDiagnosisSkill } from '../interfaces/trace-skill-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
 import { recordedWorkflowDelegations, skillFromParentDelegation } from './workflow-delegation';
 
@@ -64,22 +64,21 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   // Keep the whole timeline, but restrict version selection and finding anchors to this execution.
   let owned = root && subagents.size ? orderedSpans(trace, root.spanId, subagents) : spans;
   const jiuwen = root && (isJiuwenSpan(root) || owned.some(isJiuwenSkillLoader));
-  const loads: ObservationSpan[] = [];
+  let loads: ObservationSpan[] = [];
   if (root && jiuwen) {
-    // Check every load of this execution before pruning branches that cannot be cited.
     const attached = subagents.size ? undefined : new Set(orderedSpans(trace, root.spanId).map(span => span.spanId));
     const excluded = new Set(subagents);
+    const detached: string[] = [];
     for (const span of owned) {
       const loader = isJiuwenSkillLoader(span);
       if (!belongsToJiuwenAgent(span, root, loader && !subagents.size, attached?.has(span.spanId))) excluded.add(span.spanId);
-      else if (loader) loads.push(span);
+      else if (loader && attached && !attached.has(span.spanId)) detached.push(span.spanId);
     }
     const linked = attached && !excluded.size ? attached
       : new Set(orderedSpans(trace, root.spanId, excluded).map(span => span.spanId));
     // Preserve accepted single-agent loads without a parent chain, including legacy reports.
-    if (attached) {
-      for (const load of loads) if (!attached.has(load.spanId)) linked.add(load.spanId);
-    }
+    for (const id of detached) linked.add(id);
+    loads = jiuwenVersionLoads(root, new Map(spans.map(span => [span.spanId, span])), subagents, linked);
     owned = owned.filter(span => linked.has(span.spanId));
   }
   const ownedIds = new Set(owned.map(span => span.spanId));

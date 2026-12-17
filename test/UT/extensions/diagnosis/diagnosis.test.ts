@@ -5,6 +5,7 @@ import { spanBundle as coreBundle } from '../../../../packages/core/diagnosis/ap
 import { spanBundle } from '../../../../extensions/diagnosis/analyzers/diagnosis/span-bundle';
 import { adaptTraceDiagnosisAnalyzer } from '../../../../extensions/diagnosis/analyzers/diagnosis/plugin';
 import { collectDiagnosisSkills, resolveDiagnosisSkill } from '../../../../packages/core/diagnosis/application/analyze-trace';
+import { diagnosisRunCapabilities } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createToolAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/tool-agent';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
@@ -167,7 +168,7 @@ const load = (id: string, parentSpanId: string, name: string, success: boolean, 
     'gen_ai.tool.call.result': JSON.stringify(success ? { success } : { success, error: 'not found' }),
     'skill.name': name, ...(pinned && { 'skill.version': baseline.version, 'skill.digest': baseline.digest }) },
 });
-async function diagnose(source: ObservationSpan[], quote = 'Use only the first page.', spanId?: string,
+async function diagnoseRun(source: ObservationSpan[], quote = 'Use only the first page.', spanId?: string,
   readDigest?: (modelCalls: number) => string) {
   const model = protocolModel('finding');
   const runtime = createToolAgentRuntime({ logger, instanceId: 'unit', async complete(ctx, prompt) {
@@ -185,7 +186,10 @@ async function diagnose(source: ObservationSpan[], quote = 'Use only the first p
     async publish() {},
   });
   assert.equal(result.findings.length, 1);
-  return result.findings[0].skill;
+  return result;
+}
+async function diagnose(...args: Parameters<typeof diagnoseRun>) {
+  return (await diagnoseRun(...args)).findings[0].skill;
 }
 
 test('default diagnosis keeps the root cause and all quoted evidence with the selected Agent', async () => {
@@ -265,6 +269,40 @@ test('default diagnosis keeps the root cause and all quoted evidence with the se
   assert.deepEqual(await diagnose([parent, { ...root, parentSpanId: parent.spanId }, ...spans.slice(1), rootLoad],
     undefined, root.spanId), baseline);
   assert.deepEqual(await diagnose(spans), { name: 'exporter', version: 2, digest: spans[0].attributes['skill.digest'] });
+});
+
+test('default diagnosis checks Jiuwen version ownership independently of finding anchors', async t => {
+  const subject = 'openjiuwen.execution.subject.id';
+  const main = { ...root, attributes: { ...root.attributes, [subject]: 'main' } };
+  const wrapper = { ...spans[1], spanId: '8'.repeat(16), attributes: { kind: 'chain', [subject]: 'B' } };
+  const first = load('7', main.spanId, 'xlsx', true);
+  const nested = load('6', wrapper.spanId, 'xlsx', true);
+  const retry = { ...nested, attributes: { ...nested.attributes, [subject]: 'main' } };
+  const conflict = { ...retry, attributes: { ...retry.attributes, 'skill.version': 3, 'skill.digest': 'sha256:' + 'b'.repeat(64) } };
+  async function check(allowed: boolean, ...extra: ObservationSpan[]) {
+    const result = await diagnoseRun([main, ...spans.slice(1), ...extra]);
+    assert.deepEqual(result.skills, allowed ? [baseline] : []);
+    assert.deepEqual(result.findings[0].skill, allowed ? baseline : undefined);
+    const run = { id: 'run', state: 'completed' as const, findings: result.findings, skills: result.skills };
+    assert.equal(diagnosisRunCapabilities(run).skillOptimization.available, allowed);
+  }
+  await t.test('an undeclared load cannot inherit ownership through a foreign wrapper', async () => {
+    await check(false, wrapper, nested);
+    await check(true, wrapper, retry);
+    await check(false, wrapper, { ...nested, attributes: { ...nested.attributes, [subject]: 'B' } });
+    await check(true, { ...wrapper, attributes: { ...wrapper.attributes, [subject]: 'main' } }, nested);
+  });
+  await t.test('a declared conflict blocks optimization before and after its parent arrives', async () => {
+    await check(false, first, conflict);
+    await check(false, first, conflict, { ...wrapper, attributes: { ...wrapper.attributes, [subject]: 'main' } });
+    await check(true, first, { ...conflict, attributes: { ...conflict.attributes, [subject]: 'B' } });
+    await check(true, first, retry);
+  });
+  await t.test('a foreign Skill cannot hide a nested conflict', async () => {
+    const foreign = load('8', main.spanId, 'pptx', true);
+    await check(false, first, { ...foreign, attributes: { ...foreign.attributes, [subject]: 'B' } }, conflict);
+    await check(true, first, { ...wrapper, attributes: { kind: 'agent', 'service.name': 'opencode' } }, conflict);
+  });
 });
 
 test('default diagnosis allows a matching retry but rejects another Skill or an unverified load', async () => {

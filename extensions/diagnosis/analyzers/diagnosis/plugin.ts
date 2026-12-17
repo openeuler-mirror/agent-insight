@@ -6,7 +6,7 @@ import type { TraceDiagnosisAnalyzer, TraceDiagnosisPhase } from '../../../../pa
 import type { DiagnosisJson, DiagnosisOptions, DiagnosisPlugin, DiagnosisPluginDescriptor } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { DiagnosisSkillBaseline } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
-import { executionSkillEvidence, recordedSkill } from '../../../../packages/core/diagnosis/interfaces/trace-skill-evidence';
+import { executionSkillEvidence, jiuwenVersionLoads, recordedSkill } from '../../../../packages/core/diagnosis/interfaces/trace-skill-evidence';
 import type { TraceSourceRef } from '../../../../packages/core/diagnosis/interfaces/diagnosis-report';
 import { belongsToJiuwenAgent, isJiuwenSkillLoader, isJiuwenSkillTool, matchesJiuwenSkillLoad, type ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../../../packages/core/observation/interfaces/observation-browser-service';
@@ -22,6 +22,7 @@ async function diagnosisSkills(source: ReturnType<typeof spanBundle>, spans: Obs
     return { skills, forFinding: () => skills.length === 1 ? skills[0] : undefined };
   }
   const agents = new Map(source.executions.map(({ execution }) => [execution.taskId, execution.id]));
+  const executionIds = new Set(agents.keys());
   const byId = new Map(spans.map(span => [span.spanId, span]));
   const owner = source.executions.find(({ execution }) => selected
     ? execution.taskId === selected : execution.id === source.rootExecutionId);
@@ -38,20 +39,13 @@ async function diagnosisSkills(source: ReturnType<typeof spanBundle>, spans: Obs
   const cache = new Map<string, DiagnosisSkillBaseline | undefined>();
   async function capture(root: ObservationSpan, executionId: string) {
     const ids = new Set([root.spanId]);
-    const visited = new Set([root.spanId]);
-    const loads: ObservationSpan[] = [];
-    for (const id of visited) {
+    for (const id of ids) {
       for (const span of children.get(id) ?? []) {
-        if (visited.has(span.spanId)) continue;
         const loader = isJiuwenSkillLoader(span);
-        const matches = belongsToJiuwenAgent(span, root, loader && !selected && agents.size === 1);
-        if (loader && !matches) continue;
-        // A foreign wrapper blocks citations, but may contain a load declared by this Agent.
-        visited.add(span.spanId);
-        if (ids.has(id) && matches) ids.add(span.spanId);
-        if (loader) loads.push(span);
+        if (belongsToJiuwenAgent(span, root, loader && !selected && agents.size === 1)) ids.add(span.spanId);
       }
     }
+    const loads = jiuwenVersionLoads(root, byId, executionIds, ids);
     const evidence = executionSkillEvidence(root, loads);
     if (evidence) {
       const { skill, lookup } = evidence;

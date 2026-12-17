@@ -1,5 +1,6 @@
 import { isFailedJiuwenSkillLoad, isJiuwenSkillLoader, matchesJiuwenSkillLoad, type ObservationSpan } from '../../observation/interfaces/trace-service';
 import type { DiagnosisSkillBaseline } from './diagnosis-service';
+export { jiuwenVersionLoads } from '../application/trace-diagnosis-source';
 
 export interface RecordedDiagnosisSkill extends DiagnosisSkillBaseline {
   contentSha256?: string;
