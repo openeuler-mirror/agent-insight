@@ -1,0 +1,45 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "计划低效"
+silent_fault = "always"
+signals = []
+definition = "计划理论上能完成，但极度低效、冗长或绕远路，导致超出步数/时间预算。"
+observes = [
+    "存在明显更短路径却规划绕远",
+    "计划冗长且步骤重复",
+]
+
+[diagnosis]
+method = '''
+对照 goal 与计划步数：有没有明显更短的路径（更少的工具调用、更直接的数据通路）；
+有则回看规划步。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 首次选择该低效路径的规划步。
+'''
+example = '''
+一次聚合查询就能得到统计结果，计划却写成逐文件循环读取——定计划的节点即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 首次选择绕远、冗长路径的规划步；后果（超出步数/时间预算）在后续显现。
+'''
+example = '''
+计划共 30 步，其中 12 步是重复的探索。
+'''
+
+[[bounds]]
+fm = "plan.infeasible"
+distinguish = "计划跑不通"
+
+[[bounds]]
+fm = "exec.loop_tool"
+distinguish = "反复重试同一动作"
+
+[[bounds]]
+fm = "exec.no_progress"
+distinguish = "单步内横跳"

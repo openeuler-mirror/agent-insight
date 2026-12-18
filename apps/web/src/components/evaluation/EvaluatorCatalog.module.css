@@ -1,0 +1,71 @@
+.catalog {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.filters {
+  max-height: min(36dvh, 260px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.results {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.scrollPane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 0;
+  container: preset-evaluator-results / inline-size;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.pagination {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  background: var(--background);
+}
+
+@media (min-width: 48rem) {
+  .catalog {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+
+  .filters {
+    max-height: none;
+    padding-right: 18px;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .scrollPane {
+    padding: 16px;
+  }
+
+  .pagination {
+    padding-inline: 16px;
+  }
+}
+
+@container preset-evaluator-results (min-width: 652px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(320px, 1fr));
+  }
+}

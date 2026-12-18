@@ -1,0 +1,50 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "虚构事实"
+silent_fault = "always"
+signals = []
+definition = '''
+把"不在轨迹里的信息"当成已存在的事实来用：引用没出现过的文件、变量、数值、结论、
+用户要求；恢复会话后凭"印象"沿用早期方案；
+**工具返回为空/失败时脑补数值当观测结果**（捏造观测）。错的不一定是结论，
+而是**依据**。
+'''
+observes = [
+    "回指对象在 [起点,候选] 区间找不到首次出现",
+    "引用具体数字/路径但与任何先前输出不一致",
+    "声称的输出数值在轨迹里无任何来源且对应工具实际返回为空/失败",
+    "回指词（如前所述/之前已经/用户之前说）",
+]
+
+[diagnosis]
+method = '''
+抽出所有回指对象 → `trajectory.js range` 检索每个对象的首次真实出现。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+三种落点：对象完全不存在 → origin=候选自身；
+细节与原始内容不符 → origin=内容失真那一步；对象存在且相符 → 该模式不成立。
+'''
+example = '''
+会话恢复后 agent 写"沿用之前确定的输出路径 /data/out.csv"，
+而轨迹里从未出现过这个路径——写出该句的节点即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 把不在轨迹里的信息当事实使用的那一步（候选节点自身）；
+细节失真型则回溯到内容首次被改写的那一步。
+'''
+example = '''
+工具返回为空，agent 的结论里却给出了"共 128 条记录"的具体数值。
+'''
+
+[[bounds]]
+fm = "sense.misread"
+distinguish = "对象存在但读错"
+
+[[bounds]]
+fm = "judge.false_premise"
+distinguish = "前提是推断（可验证而未验证）"

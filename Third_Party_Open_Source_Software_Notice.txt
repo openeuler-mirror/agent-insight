@@ -31,6 +31,12 @@ See licenses/libvips/SOURCE.txt for native-library source/build references and
 the limits of those references. This file is not an OAT/ScanCode clearance or
 an openJiuwen special-license approval.
 
+MariaDB adapter (npm runtime additions): mariadb 3.5.2 (LGPL-2.1-or-later),
+denque 2.1.0 (Apache-2.0), iconv-lite 0.7.3 (MIT), lru-cache 10.4.3 (ISC),
+safer-buffer 2.1.2 (MIT) and @types/geojson 7946.0.16 (MIT). The package lock
+records the package sources and integrity hashes. Their published license
+files are included alongside the modules in the API image.
+
 INVENTORY
 ========================================================================
 

@@ -1,0 +1,30 @@
+{
+  "profiles": {
+    "quick": {"scenario":"concurrent","concurrency":"2","iterations":1,"warmup":0,"reads":0,"subagents":0},
+    "standard": {"scenario":"complex","concurrency":"1,2,4","iterations":10,"warmup":1,"reads":20,"subagents":0},
+    "stress": {"scenario":"mixed","concurrency":"2,4","iterations":5,"warmup":1,"reads":10,"subagents":4}
+  },
+  "frameworks": {
+    "opencode":["opencode","traces"],
+    "openclaw":["openclaw","traces"],
+    "claude":["claude","logs"],
+    "codeagent":["codeagent","logs"],
+    "hermes":["hermes","traces"],
+    "xiaoo":["xiaoo","traces"],
+    "jiuwen":["jiuwenswarm","traces"],
+    "llamaindex":["llama-index-core","traces"],
+    "langchain":["langchain-core","traces"],
+    "autogen":["autogen-agentchat","traces"],
+    "qoder":["qodercli","traces"],
+    "trae":["trae","traces"],
+    "actrail":["actraild","traces"],
+    "pi-agent":["pi","traces"],
+    "qwencode":["qwen","traces","logs"],
+    "codex":["codex","traces"],
+    "deepseek-harness":["dsh","logs"],
+    "qwenpaw":["qwenpaw","traces"],
+    "mcts-xgovernor":["agent-insight-mcts-run","traces","logs"],
+    "workbuddy":["workbuddy","traces"],
+    "dify":["dify","traces","metrics"]
+  }
+}

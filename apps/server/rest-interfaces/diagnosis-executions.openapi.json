@@ -1,0 +1,395 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "implemented",
+  "info": {
+    "title": "Diagnosis execution candidates",
+    "version": "1.0.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/diagnosis/executions": {
+      "get": {
+        "operationId": "DiagnosisExecutionQueryService_list",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "light"
+              ]
+            }
+          },
+          {
+            "name": "executionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "skill",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "从 1 开始的页码，与 cursor 互斥。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Opaque nextCursor from the preceding response. For diagnosis=unreviewed it pins the first page’s diagnosis membership version, so diagnosis state changes do not invalidate subsequent pages. Keep other filters and limit unchanged; omit cursor to start a fresh snapshot."
+          },
+          {
+            "name": "traceId",
+            "in": "query",
+            "description": "与 Canonical Trace 关联的根执行查询。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "搜索任务标识、输入摘要和执行标识。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "timeFrom",
+            "in": "query",
+            "description": "执行开始时间下界，包含边界。",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "timeTo",
+            "in": "query",
+            "description": "执行开始时间上界，不含边界。",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "tagIds",
+            "in": "query",
+            "description": "逗号分隔的版本或业务标签编号。必须包含所选标签。",
+            "schema": {
+              "type": "string",
+              "maxLength": 1500
+            }
+          },
+          {
+            "name": "framework",
+            "in": "query",
+            "description": "框架或平台。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "agentName",
+            "in": "query",
+            "description": "Agent 名称。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "sourceKind",
+            "in": "query",
+            "description": "上报来源类型。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "traceUser",
+            "in": "query",
+            "description": "Trace 记录中的上报用户，用于过滤调用者本就有权看到的数据。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "ownership",
+            "in": "query",
+            "description": "执行归属。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "user",
+                "system"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "筛选主 Agent 或子 Agent。all 包含两种层级。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "main",
+                "subagent",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Trace 执行状态。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "running",
+                "success",
+                "failed",
+                "interrupted",
+                "timed_out"
+              ]
+            }
+          },
+          {
+            "name": "anomaly",
+            "in": "query",
+            "description": "可靠性异常类型。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "abnormal",
+                "detecting",
+                "normal"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段。默认 timestamp。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "status",
+                "tokens",
+                "timestamp"
+              ]
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "description": "排序方向。默认 desc。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "filters",
+            "in": "query",
+            "description": "JSON 高级过滤器。按 AND 组合，字段、运算符和取值类型须符合列定义。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "fault-history.openapi.json#/components/schemas/TraceFilterClause"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "experiment"
+              ]
+            },
+            "description": "用于选实验 Trace，补充执行结果和当前可读取的 Trace 版本。"
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "按执行模型筛选。"
+          },
+          {
+            "name": "ok",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "按记录中的执行健康状态筛选。"
+          },
+          {
+            "name": "diagnosis",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "unreviewed"
+              ],
+              "default": "all"
+            },
+            "description": "unreviewed excludes this identity’s pending, running and successful tasks for registered methods; failed/cancelled and retired reports do not exclude executions."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized execution rows and total after diagnosis filtering, before pagination.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "items",
+                    "total"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "fault-history.openapi.json#/components/schemas/ObservedExecution"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "nextCursor": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Project access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    }
+  }
+}

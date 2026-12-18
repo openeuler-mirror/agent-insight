@@ -1,71 +1,91 @@
----
-title: "运行配置参考"
-description: "平台运行目录、端口、数据库、模型与评测配置入口。"
-keywords: ["Agent Insight", "运行配置", "环境变量", "数据库"]
-changefreq: "monthly"
----
+# 平台部署配置参考
 
-本页集中说明平台运行目录、端口、数据库与常用配置入口。各独立客户端和 Evaluator 是不同进程，平台的 `.env` 不会自动应用到它们。完整候选项以所安装版本随附的 `.env.example` 为准；不要把历史文档中的变量直接复制到当前部署。
+[安装部署](../../how-to/platform/deploy.md) · [环境变量升级](../../how-to/platform/upgrade-and-rollback.md) · [English](../../../en/reference/platform/configuration.md)
 
-## 配置文件与优先级
+[.env.example](../../../../.env.example) 列出通用配置。以下默认值适用于启动脚本新建的环境文件。`AGENT_INSIGHT_ENV_FILE` 在启动前由 Shell 指定，默认读取部署目录的 `.env`，相对路径从部署目录解析。客户端的 `~/.agent-insight/.env` 单独管理。
 
-平台先从启动环境确定 `AGENT_INSIGHT_HOME`，默认是当前运行用户的 `~/.agent-insight`，然后读取该目录下的 `.env`。`AGENT_INSIGHT_HOME` 应在启动命令、systemd 或 Docker 环境中指定，不能靠运行根内的 `.env` 选择运行根自身。
+## 网络与访问地址
 
-通过 npm CLI 启动时，平台端口优先级为 `--port`、进程环境 `AGENT_INSIGHT_PORT`、运行根 `.env`、默认 `3000`；SQLite 地址优先使用进程环境中的 `DATABASE_URL`，其次为运行根 `.env`，空值使用默认路径。源码 `scripts/start.sh` 也保留这些显式启动覆盖。其他配置按各读取点处理，不把这一顺序泛化成所有独立服务的统一约定。
-
-`.env.example` 是模板。首次启动可据此创建运行配置；修改模板不会改变已存在的运行根 `.env`。平台配置修改后通常需重启，前端构建变量还需重新构建。热更新例外见下方评测配置。
-
-## 核心变量
-
-| 变量 | 作用与默认值 | 设置位置与注意事项 |
+| 配置 | 源码部署 | 镜像部署 |
 | --- | --- | --- |
-| `AGENT_INSIGHT_HOME` | 平台运行根，默认 `~/.agent-insight` | 启动环境；建议绝对路径，包含 `.env` 和 `data/`，不等于仓库目录 |
-| `AGENT_INSIGHT_PORT` | 平台 HTTP 端口，默认 `3000` | 平台配置或启动环境；整数 `1`～`65535`，`--port` 可覆盖 |
-| `DATABASE_URL` | SQLite 地址；空值默认运行根下 `data/witty_insight.db` | 平台配置或启动环境；显式 SQLite 地址使用 `file:/绝对路径`，迁移运行根时检查旧绝对路径 |
-| `DB_HOST` | 可选 OpenGauss 主机，无默认值 | 仅在采用该数据库部署方案时设置；与端口、库名和凭据一起核对 |
-| `DB_PORT` | OpenGauss 端口 | 建议显式设置：平台默认 `5432`，初始化脚本默认 `26000`，需与实例一致 |
-| `DB_NAME` / `DB_USER` / `DB_PASSWORD` | OpenGauss 库名、用户、密码；模板说明默认库名 `postgres`、用户 `omm`，密码无默认值 | 仅在实际部署配置保存凭据；不能通过复制 SQLite 文件完成该数据库备份 |
-| `AGENT_INSIGHT_CONFIG_DIR` | Benchmark 配置目录；空值使用安装目录的 `config/benchmark/` | 指定时使用绝对路径；不是平台运行根，也不替代运行根 `.env` |
-| `NEXT_PUBLIC_URL_PREFIX` | 前端 URL 前缀 | 修改后须重新构建。源码启动使用构建产物中的前缀探测页面是否就绪。 |
+| `WEB_HOST`、`WEB_PORT` | Web 监听 `0.0.0.0:4311` | 宿主机发布地址和端口，默认 `0.0.0.0:4311`，映射到容器的 4311 |
+| `API_HOST`、`API_PORT` | 默认 `127.0.0.1:4310`，构建 Web 时确定转发目标 | 固定为共享网络的 `127.0.0.1:4310`，不对外发布 |
+| `PLATFORM_PUBLIC_URL` | 默认留空，支持 IP 或 localhost 直连 | 同左 |
+| `AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN` | 可选，Trace 详情的推理分析跳转地址 | 同左 |
 
-旧 `AGENT_INSIGHT_DATA_DIR` 已移除，应改名为 `AGENT_INSIGHT_HOME` 并保留原根路径。旧通用 `PORT` 已移除，按进程改用平台或 Evaluator 专用端口变量。
+`PLATFORM_PUBLIC_URL` 留空时，独立账号使用 HTTP 直连的 IPv4、IPv6 或 localhost 和端口校验请求来源，安装脚本也采用这个地址。从其他设备安装客户端时，请用该设备能访问的服务器 IP 打开安装页。仅允许本机访问时设置 `WEB_HOST=127.0.0.1`。HTTP 不加密登录和安装凭据，应限制网络访问范围。
 
-## 模型与客户端
+使用域名、HTTPS 或反向代理时，将 `PLATFORM_PUBLIC_URL` 设为浏览器实际打开的源，例如 `https://insight.example.invalid`，不带路径、查询参数或片段。代理需同时转发 HTTP 和设备 WebSocket。此时对外端口可以与 `WEB_PORT` 不同。协议、主机或端口不匹配时登录和生成个人安装命令会被拒绝，检查浏览器地址和该配置是否一致。
 
-默认模型使用 `DEFAULT_MODEL_<N>_<FIELD>` 连续编号，从 `1` 开始；某组缺少 `NAME` 或 `PROVIDER` 时，不再读取后续组。建议同时明确填写 `BASE_URL` 和 `MODEL`，不要假定各调用路径会按提供商自动选择相同默认地址。`API_KEY` 可留空，留空不发送默认鉴权头；可选 `PROTOCOL` 为 `openai-compatible` / `anthropic`，缺省保留历史行为；可选 `HEADERS` 为自定义请求头 JSON，例如 `{"X-Tenant":"example"}`，同名头覆盖标准鉴权。由环境定义的模型在界面中只读，界面新增模型仍按[模型注册](../../how-to/platform/settings/model-registry.md)处理。
+## 账号和密钥
 
-客户端的服务地址、API Key 和安装配置见[客户端安装](../../how-to/platform/settings/access-control.md)。每台客户端有自己的运行环境；不要把多台机器的运行根映射为同一个共享目录。需要多个平台实例时，每个实例使用独立运行根、数据库和端口。
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `PLATFORM_LOCAL_ACCOUNT` | `1`，启用独立账号 |
+| `PLATFORM_LOCAL_ACCOUNT_ADMIN`、`PLATFORM_LOCAL_ACCOUNT_PASSWORD` | 初始管理员 `admin`，创建文件时生成随机密码 |
+| `PLATFORM_USERNAME_INSTALL_ENABLED` | `false`。仅受控内网可考虑设为 `true`，启用后能访问入口的调用方可凭用户名获取个人采集 Key |
+| `PLATFORM_BOOTSTRAP_TOKEN` | 随机生成的平台引导令牌，勿分发给客户端 |
+| `PLATFORM_SETTINGS_ENCRYPTION_KEY` | 模型凭据加密密钥。缺失或为空时自动生成，共用事务库的实例须使用同一密钥。恢复数据时必须找回原值 |
 
-## 内置 Agent 运行时
+## 平台 OpenCode
 
-平台内置功能会探测服务部署环境中的 Agent 运行时。可执行文件查找顺序为：显式环境变量 → 安装根下的 bundled 路径 → `PATH`；显式配置的路径不存在时不会回落到其他来源。
+默认使用内置可执行文件。运行时读取任务所属账号在「模型注册」激活的模型、协议、地址及已配置的鉴权信息，自动生成仅本次执行可读的临时配置，结束后清理。无需在环境文件中填写模型密钥。备份和多实例部署须保留相同的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。
 
-| 变量 | 作用与默认值 | 设置位置与注意事项 |
-| --- | --- | --- |
-| `OPENCODE_BIN` | OpenCode 可执行文件路径；留空依次查找安装根 `node_modules/.bin/opencode` 与 `PATH` | 平台配置或启动环境；容器部署通常由镜像指向随包安装的可执行文件 |
-| `AGENT_RUNTIME_PI_BIN` | Pi 可执行文件路径；留空依次查找安装根 `node_modules/.bin/pi` 与 `PATH` | 当前版本仅探测 Pi，尚未提供执行适配器 |
+API 启动时读取 `AGENT_RUNTIME_MAX_CONCURRENCY`，默认值为 `2`。如设置该变量，必须填写正整数，留空、零、负数或小数会导致 API 启动失败。每个 API 进程单独计数，所有账号的普通执行、工具会话和 Skill 工作区执行共享名额。内置和手动指定的 OpenCode 均受此限制。子 Agent 不单独计数，该配置不限制 CPU 或内存。
 
-探测只读取服务进程可访问的文件系统，不调用模型、不安装或升级依赖。页面入口与能力边界见[Agent 运行时](../../how-to/platform/settings/agent-runtimes.md)。
+名额用满时，调用按到达该进程的顺序等待。等待期间可以取消，不创建 OpenCode 进程或临时工作区。获得名额后才开始计算 OpenCode 执行超时，业务任务自身的截止时间和租约仍然有效。调用结束并完成清理后，下一项才能使用该名额。
 
-## 评测服务与业务配置
+仅在需要固定外部运行时时同时设置 `EVALUATION_OPENCODE_BINARY`、`EVALUATION_OPENCODE_CONFIG` 和 `EVALUATION_OPENCODE_MODEL`，依次为可执行文件绝对路径、OpenCode v2 配置文件绝对路径和 `provider/model`。该模式覆盖账号模型选择。镜像部署时路径须在容器内可用。恢复默认模式请删除这三项，留空也会触发配置校验。
 
-| 配置 | 范围 | 生效方式 |
-| --- | --- | --- |
-| `AGENT_INSIGHT_EVALUATOR_PORT` | Evaluator 端口或部署脚本的宿主机映射端口，默认 `3001` | 独立服务配置；Docker 的容器内监听端口需按对应部署文件核对，不能直接等同宿主机端口 |
-| `AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL` | 平台连接独立 Evaluator 的基础地址，默认空 | 平台启动兜底配置；本机示例 `http://127.0.0.1:3001` |
-| `AGENT_INSIGHT_BENCHMARK_EVALUATOR_ALLOW_INSECURE_HTTP` | 是否允许非回环 HTTP，默认 `true` | 依赖部署网络隔离；设为 `false` 时非回环地址要求 HTTPS |
-| `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | 旧版本地执行器回调地址覆盖，默认空 | 默认从请求地址推导；不要用于替代独立 Evaluator 地址 |
-| `data/config/benchmark-evaluator.env` | 平台运行根下的上述三项评测连接配置 | 可在运行后热更新，无需重启平台 |
-| `platform.yaml` / `platform.local.yaml` | Benchmark 配置目录中的默认业务配置与本机覆盖 | 数据来源、自动导入等以此配置为准，详见 Benchmark 部署指南 |
+## 数据库
 
-SWE-bench 和 ZSoft 的自动导入可分别通过对应 `dataset.autoImport` 配置关闭。旧数据来源环境变量不应替代当前 YAML 配置。服务启动、依赖与联通检查见[Benchmark 通用服务部署](../../how-to/evaluation/benchmarks/deploy-services.md)。
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `SQLITE_PATH` | 默认使用源码数据目录的 `platform.sqlite3` 或容器的 `/data/platform.sqlite3`。容器内自定义路径应位于持久卷内 |
+| `POSTGRESQL_URL` | 例如 `postgresql://platform@example.invalid:5432/agent_insight` |
+| `OPENGAUSS_URL` | 例如 `postgresql://platform@example.invalid:5432/agent_insight`，使用 PostgreSQL 协议 |
+| `MARIADB_URL` | MariaDB 11.4+，例如 `mariadb://platform:example@example.invalid:3306/agent_insight?sslmode=verify-full` |
+| `CLICKHOUSE_URL` | HTTP 接口地址。留空时源码使用 `http://127.0.0.1:8123`，镜像使用配套服务 `http://clickhouse:8123` |
+| `CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` | 默认库 `default`。镜像首次生成配置时使用 `agent_insight` 和随机密码。外置库填写实际账号 |
+| `CLICKHOUSE_PORT` | 仅控制配套 ClickHouse 发布到宿主机回环地址的端口，默认 `8123` |
 
-## 运维入口
+最多配置一个外置事务库。连接串与 MariaDB 分项配置全部留空时使用 SQLite。切换连接不会自动迁移数据。`STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 通常留空，显式指定事务库适配器时须与所选数据库一致。
 
-- [常见问题](../../how-to/platform/faq.md)：路径、权限、端口及启动问题。
-- [备份与恢复](../../how-to/platform/backup-and-restore.md)：平台、外部存储和客户端的备份边界。
-- [升级与回滚](../../how-to/platform/upgrade-and-rollback.md)：安装时数据库同步和版本配套要求。
+### MariaDB 部署条件
 
-本页未穷举所有采集器、性能与诊断参数；应使用对应功能指南以及当前安装版本的配置模板，不要把未列出解释为已废弃。
+API 与数据库迁移进程优先使用完整的 `MARIADB_URL`，保留原有编码和连接参数。若密钥服务单独注入密码，请将 `MARIADB_URL` 留空，分别为两个进程提供以下环境变量，按各自权限配置账号。
 
-[English](../../../en/reference/platform/configuration.md)
+| 环境变量 | 取值 |
+| --- | --- |
+| `MARIADB_HOST` | 主机名或 IP 地址，例如 `db.example.invalid` |
+| `MARIADB_PORT` | 可选，默认为 `3306`，范围为 1 到 65535 |
+| `MARIADB_DATABASE` | 目标库名，例如 `agent_insight` |
+| `MARIADB_RUNTIME_USER` | 连接账号 |
+| `MARIADB_RUNTIME_PASSWORD` | 密钥服务注入的原始密码，无需 URL 编码。例如密码中的 `%40` 会保留为三个字符 |
+
+分项配置会校验 TLS 证书和主机名。需要指定 `sslrootcert`、连接超时等参数时，使用完整连接串。分项配置缺少必填值会阻止启动或迁移。
+
+首次使用空库，InnoDB 须支持 3072 字节索引键。迁移账号需要表、索引和触发器的创建、升级及读写权限。升级至 066 前授予目标库 `CREATE ROUTINE` 和 `EXECUTE` 权限。启用二进制日志时使用 ROW 或 MIXED 格式。默认校验证书及主机名，自签 CA 可通过 `sslrootcert` 指向 API 和迁移进程都能读取的证书。仅在本机隔离测试中使用 `sslmode=disable`。
+
+## 文件、镜像和日志
+
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `PLATFORM_DATA_DIRECTORY`、`PLATFORM_ARTIFACT_DIRECTORY` | 源码默认 `./data` 及其 `artifacts/` 子目录。镜像将 `platform-data` 挂到 `/data`，产物在 `/data/artifacts` |
+| `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` | 源码可指定预构建的完整客户端安装包目录。镜像固定为 `/app/client-installers` |
+| `AGENT_INSIGHT_API_IMAGE`、`AGENT_INSIGHT_WEB_IMAGE` | 默认 `agent-insight-api:local`、`agent-insight-web:local`。使用构建脚本时填它打印的配套标签 |
+| `CLICKHOUSE_IMAGE` | 配套镜像默认 `clickhouse/clickhouse-server:26.8` |
+| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error` |
+| `LOG_MAX_FILE_BYTES`、`LOG_MAX_TOTAL_BYTES`、`LOG_RETENTION_DAYS` | 文件日志默认单文件 8 MiB、合计 128 MiB、保留 7 天 |
+
+## 后台任务和请求限制
+
+| 配置 | 默认值与范围 |
+| --- | --- |
+| `API_INSTANCE_ID` | 默认随机生成，多实例需各自唯一 |
+| `WORKER_LEASE_MS` | 任务租约 20000 ms，范围 1000–300000 |
+| `WORKER_FALLBACK_MS` | 兜底扫描间隔 10000 ms，范围 100–60000 |
+| `OBSERVATION_MAX_BODY_BYTES` | 观测请求默认 32 MiB，范围 1 KiB–128 MiB |
+| `EVALUATION_MAX_DATASET_BYTES` | 评测集文档默认 64 MiB，范围 1 KiB–64 MiB |
+
+Trace 回流、创建评测集和保存草稿共用文档上限。回流请求体上限为 64 MiB，入口代理可允许 65 MiB。外置 MariaDB 的 `max_allowed_packet` 也须容纳整份文档。

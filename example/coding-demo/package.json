@@ -1,0 +1,12 @@
+{
+  "name": "agent-insight-coding-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Agent Insight 端到端 Coding 示例：订单/库存服务与验收脚本",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/acceptance.test.js"
+  }
+}

@@ -1,0 +1,3024 @@
+{
+  "meta": {
+    "framework": "opencode",
+    "model": "controlled",
+    "scenario": "mixed",
+    "profile": "quick",
+    "iterations": 10,
+    "warmup": 1,
+    "widths": [
+      2,
+      4
+    ],
+    "subagents": 4,
+    "reads": 10,
+    "cores": 12,
+    "interval": 50,
+    "timeout": 120,
+    "ack_timeout": 10,
+    "quiet": 0.3,
+    "memoryMiB": 24576.0,
+    "system": "macOS-26.5.2-arm64-arm-64bit",
+    "target": "127.0.0.1",
+    "version": "2.4.5",
+    "collectorSha256": "81699fea5ff35642f4495222993ae5b23cb3aeb2bbc87b99ce152870aee306b9",
+    "uploaderSha256": "f8c656bf1b19d834ec6350921a86157ffcf7c1ec4ce5339bdec2584fca6b83c5"
+  },
+  "state": "failed",
+  "waves": [
+    {
+      "width": 2,
+      "round": 1,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1303.059125006257,
+            "firstTextMs": 919.4232920053764,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1581.719667003199,
+            "firstTextMs": 1246.8183340024552,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.8901390000028186,
+        "cpuMs": 3177.3444160000004,
+        "cpuPct": 14.00842484774604,
+        "rssMiB": 965.765625,
+        "memoryPct": 3.9297103881835938,
+        "diskMiB": 37.82092094421387,
+        "diskPct": 0.003987091766110035,
+        "observations": 37,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1762.6815830008127,
+            "firstTextMs": 1172.803458000999,
+            "tailMs": 486.69737500313204,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 60741,
+            "received": {
+              "traces": 428
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1939.865042004385,
+            "firstTextMs": 1351.449333000346,
+            "tailMs": 480.7729159947485,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 64053,
+            "received": {
+              "traces": 443
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.733293582998158,
+        "cpuMs": 4490.685149,
+        "cpuPct": 13.691312369239876,
+        "rssMiB": 1307.703125,
+        "memoryPct": 5.321057637532552,
+        "diskMiB": 38.530317306518555,
+        "diskPct": 0.0040618765234464674,
+        "observations": 53,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 2,
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1511.9219169937423,
+            "firstTextMs": 987.5726669997675,
+            "tailMs": 472.5286250031786,
+            "success": true,
+            "error": null,
+            "uploadRequests": 5,
+            "acknowledged": 5,
+            "uploadBytes": 37294,
+            "received": {
+              "traces": 249
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1954.4824580007116,
+            "firstTextMs": 1525.9520420004264,
+            "tailMs": 15.961416997015476,
+            "success": true,
+            "error": null,
+            "uploadRequests": 3,
+            "acknowledged": 3,
+            "uploadBytes": 20585,
+            "received": {
+              "traces": 131
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.28674045799562,
+        "cpuMs": 4217.7637429999995,
+        "cpuPct": 15.37036311609876,
+        "rssMiB": 1341.015625,
+        "memoryPct": 5.456606547037761,
+        "diskMiB": 37.81318378448486,
+        "diskPct": 0.003986276112628352,
+        "observations": 44,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1599.4319160017767,
+            "firstTextMs": 1249.0294579984038,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1301.3416250032606,
+            "firstTextMs": 913.3113750067423,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.9075445840062457,
+        "cpuMs": 3204.6866680000003,
+        "cpuPct": 14.000051404956258,
+        "rssMiB": 952.5,
+        "memoryPct": 3.875732421875,
+        "diskMiB": 38.15884971618652,
+        "diskPct": 0.004022716309104405,
+        "observations": 38,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 3,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1474.5939999993425,
+            "firstTextMs": 1064.6114999981364,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1615.7087910032715,
+            "firstTextMs": 1241.508833001717,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.924572875002923,
+        "cpuMs": 3341.006268,
+        "cpuPct": 14.466440456279274,
+        "rssMiB": 1021.671875,
+        "memoryPct": 4.157193501790364,
+        "diskMiB": 38.29725456237793,
+        "diskPct": 0.004037306985609968,
+        "observations": 38,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1723.5419580028974,
+            "firstTextMs": 1125.4342920001363,
+            "tailMs": 465.20916699955706,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 61405,
+            "received": {
+              "traces": 431
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2071.361665999575,
+            "firstTextMs": 1512.4418329942273,
+            "tailMs": 0,
+            "success": true,
+            "error": null,
+            "uploadRequests": 5,
+            "acknowledged": 5,
+            "uploadBytes": 37308,
+            "received": {
+              "traces": 249
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.4953492499989807,
+        "cpuMs": 4419.004912,
+        "cpuPct": 14.757469694211494,
+        "rssMiB": 1249.625,
+        "memoryPct": 5.084737141927083,
+        "diskMiB": 39.87726879119873,
+        "diskPct": 0.004203872515078702,
+        "observations": 49,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 4,
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1721.415749998414,
+            "firstTextMs": 1138.4326249972219,
+            "tailMs": 479.85529199650045,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 60886,
+            "received": {
+              "traces": 429
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1934.1221670038067,
+            "firstTextMs": 1342.493458003446,
+            "tailMs": 480.42879100103164,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 50335,
+            "received": {
+              "traces": 342
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.723826666995592,
+        "cpuMs": 4590.548997,
+        "cpuPct": 14.044423398349052,
+        "rssMiB": 1344.03125,
+        "memoryPct": 5.4688771565755205,
+        "diskMiB": 39.32690143585205,
+        "diskPct": 0.004145852638881737,
+        "observations": 53,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1310.4725000011967,
+            "firstTextMs": 931.5252500018687,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1591.1432499997318,
+            "firstTextMs": 1262.6064170035534,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.8996578750011395,
+        "cpuMs": 3146.200928,
+        "cpuPct": 13.801612075359065,
+        "rssMiB": 906.578125,
+        "memoryPct": 3.6888758341471353,
+        "diskMiB": 37.43195915222168,
+        "diskPct": 0.00394608730827383,
+        "observations": 37,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 5,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1312.244415996247,
+            "firstTextMs": 922.0243329982623,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1613.8732499966864,
+            "firstTextMs": 1262.275374996534,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.922719500005769,
+        "cpuMs": 3347.7951620000003,
+        "cpuPct": 14.509809161753942,
+        "rssMiB": 926.9375,
+        "memoryPct": 3.7717183430989585,
+        "diskMiB": 37.67556571960449,
+        "diskPct": 0.003971768378822455,
+        "observations": 38,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1900.4578749954817,
+            "firstTextMs": 1336.8533749962808,
+            "tailMs": 492.92441699799383,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 50844,
+            "received": {
+              "traces": 349
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1619.6341249960824,
+            "firstTextMs": 992.4172079990967,
+            "tailMs": 465.8053750026738,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 66836,
+            "received": {
+              "traces": 458
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.7033058750021155,
+        "cpuMs": 4424.884201,
+        "cpuPct": 13.640348785282939,
+        "rssMiB": 1174.28125,
+        "memoryPct": 4.7781626383463545,
+        "diskMiB": 40.79901313781738,
+        "diskPct": 0.004301043054640192,
+        "observations": 52,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 6,
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1840.0180829994497,
+            "firstTextMs": 1315.8492079965072,
+            "tailMs": 489.9369580016355,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 51091,
+            "received": {
+              "traces": 349
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1592.5193750008475,
+            "firstTextMs": 990.0210839987267,
+            "tailMs": 484.7253339976305,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 50553,
+            "received": {
+              "traces": 343
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.6405757920001633,
+        "cpuMs": 4421.189579,
+        "cpuPct": 13.952732053094723,
+        "rssMiB": 1227.28125,
+        "memoryPct": 4.9938201904296875,
+        "diskMiB": 40.53175067901611,
+        "diskPct": 0.0042728681735882835,
+        "observations": 51,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1601.5780830057338,
+            "firstTextMs": 1262.477916003263,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1313.4006670006784,
+            "firstTextMs": 921.4874169992981,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.9140367500003777,
+        "cpuMs": 3194.327436,
+        "cpuPct": 13.907463009785339,
+        "rssMiB": 915.90625,
+        "memoryPct": 3.726832071940104,
+        "diskMiB": 37.57736015319824,
+        "diskPct": 0.003961415521318481,
+        "observations": 38,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 7,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1620.5753339963849,
+            "firstTextMs": 1274.0465419992688,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1335.383167002874,
+            "firstTextMs": 922.125708006206,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.927366791998793,
+        "cpuMs": 3405.865184,
+        "cpuPct": 14.725899597570965,
+        "rssMiB": 929.78125,
+        "memoryPct": 3.783289591471354,
+        "diskMiB": 37.082265853881836,
+        "diskPct": 0.003909222545712093,
+        "observations": 38,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1607.27641700214,
+            "firstTextMs": 994.8571670029196,
+            "tailMs": 477.1145419945242,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 63767,
+            "received": {
+              "traces": 444
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1900.6271670004935,
+            "firstTextMs": 1340.2352499979315,
+            "tailMs": 483.44799999904353,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 52923,
+            "received": {
+              "traces": 352
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.6963889170001494,
+        "cpuMs": 4297.782879,
+        "cpuPct": 13.282526529906376,
+        "rssMiB": 1121.4375,
+        "memoryPct": 4.563140869140625,
+        "diskMiB": 40.612582206726074,
+        "diskPct": 0.004281389455210427,
+        "observations": 52,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 8,
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1890.7312090013875,
+            "firstTextMs": 1354.3140420006239,
+            "tailMs": 477.8464580012951,
+            "success": true,
+            "error": null,
+            "uploadRequests": 5,
+            "acknowledged": 5,
+            "uploadBytes": 47461,
+            "received": {
+              "traces": 332
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1631.9629999998142,
+            "firstTextMs": 1022.0179999960237,
+            "tailMs": 467.99820799787994,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 66719,
+            "received": {
+              "traces": 454
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.6795080410010996,
+        "cpuMs": 4305.141189999999,
+        "cpuPct": 13.389090845918682,
+        "rssMiB": 1201.953125,
+        "memoryPct": 4.890759785970052,
+        "diskMiB": 41.048648834228516,
+        "diskPct": 0.0043273597176097705,
+        "observations": 52,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1768.3980000001611,
+            "firstTextMs": 1376.7221250018338,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1930.450917003327,
+            "firstTextMs": 1572.904833999928,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.237122416998318,
+        "cpuMs": 3238.1993319999997,
+        "cpuPct": 12.062368258568847,
+        "rssMiB": 946.15625,
+        "memoryPct": 3.849919637044271,
+        "diskMiB": 37.98205280303955,
+        "diskPct": 0.004004078330464972,
+        "observations": 44,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 9,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1319.0064170048572,
+            "firstTextMs": 922.8745420041378,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1614.9842500017257,
+            "firstTextMs": 1258.3979580012965,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.9225211669981945,
+        "cpuMs": 3256.3374679999997,
+        "cpuPct": 14.114874796950494,
+        "rssMiB": 946.578125,
+        "memoryPct": 3.8516362508138022,
+        "diskMiB": 38.28156089782715,
+        "diskPct": 0.004035652555227302,
+        "observations": 38,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1721.1363750029705,
+            "firstTextMs": 1182.338874998095,
+            "tailMs": 479.1918330010958,
+            "success": true,
+            "error": null,
+            "uploadRequests": 5,
+            "acknowledged": 5,
+            "uploadBytes": 47128,
+            "received": {
+              "traces": 330
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1878.5178329999326,
+            "firstTextMs": 1357.7720829998725,
+            "tailMs": 493.5982079987298,
+            "success": true,
+            "error": null,
+            "uploadRequests": 5,
+            "acknowledged": 5,
+            "uploadBytes": 47179,
+            "received": {
+              "traces": 332
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.685037500006729,
+        "cpuMs": 4377.109474,
+        "cpuPct": 13.584880018711814,
+        "rssMiB": 1222.015625,
+        "memoryPct": 4.972394307454427,
+        "diskMiB": 38.99440383911133,
+        "diskPct": 0.0041108006518565735,
+        "observations": 52,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 2,
+      "round": 10,
+      "full": {
+        "arm": "full",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1998.8009170047008,
+            "firstTextMs": 1563.6675839996315,
+            "tailMs": 18.760375001875218,
+            "success": true,
+            "error": null,
+            "uploadRequests": 5,
+            "acknowledged": 5,
+            "uploadBytes": 26109,
+            "received": {
+              "traces": 156
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1559.1140830001677,
+            "firstTextMs": 994.2433329997584,
+            "tailMs": 470.9071249963017,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 51339,
+            "received": {
+              "traces": 351
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.3383975839969935,
+        "cpuMs": 4182.721592,
+        "cpuPct": 14.90593965081324,
+        "rssMiB": 1243.28125,
+        "memoryPct": 5.0589243570963545,
+        "diskMiB": 38.48042392730713,
+        "diskPct": 0.004056616749848392,
+        "observations": 46,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 2,
+        "samples": [
+          {
+            "durationMs": 1613.4477090017754,
+            "firstTextMs": 1267.7165839995723,
+            "tailMs": null,
+            "success": false,
+            "error": "output",
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": null,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1320.8303749997867,
+            "firstTextMs": 935.1655829959782,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 1.9208413329979521,
+        "cpuMs": 3233.47772,
+        "cpuPct": 14.02804448434648,
+        "rssMiB": 935.421875,
+        "memoryPct": 3.8062413533528647,
+        "diskMiB": 36.87011528015137,
+        "diskPct": 0.003886857574564407,
+        "observations": 38,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 1,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 1954.8037499989732,
+            "firstTextMs": 1506.797916998039,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2428.54170800274,
+            "firstTextMs": 2020.777707999514,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2743.8204169957316,
+            "firstTextMs": 2395.579457996064,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2263.7297500041313,
+            "firstTextMs": 1827.5924580011633,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.053478374997212,
+        "cpuMs": 6699.88443,
+        "cpuPct": 18.2848422006758,
+        "rssMiB": 1636.359375,
+        "memoryPct": 6.658363342285156,
+        "diskMiB": 71.91886329650879,
+        "diskPct": 0.007581706117110618,
+        "observations": 58,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 3161.324084001535,
+            "firstTextMs": 2482.3783749961876,
+            "tailMs": 19.753874999878462,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 52951,
+            "received": {
+              "traces": 350
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3257.0751250023022,
+            "firstTextMs": 2597.5404999990133,
+            "tailMs": 19.660124999063555,
+            "success": true,
+            "error": null,
+            "uploadRequests": 5,
+            "acknowledged": 5,
+            "uploadBytes": 46944,
+            "received": {
+              "traces": 325
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2223.94599999825,
+            "firstTextMs": 1557.3590420026449,
+            "tailMs": 473.8018749994808,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 62831,
+            "received": {
+              "traces": 446
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2702.6864999934332,
+            "firstTextMs": 1890.3982499978156,
+            "tailMs": 454.70566600124585,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 63163,
+            "received": {
+              "traces": 433
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.5934143339982256,
+        "cpuMs": 9465.097031000001,
+        "cpuPct": 21.95010128539929,
+        "rssMiB": 1931.21875,
+        "memoryPct": 7.8581492106119795,
+        "diskMiB": 75.58157348632812,
+        "diskPct": 0.007967830020889069,
+        "observations": 69,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 2,
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 3024.502583000867,
+            "firstTextMs": 2125.2838330037775,
+            "tailMs": 474.39341700373916,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 54894,
+            "received": {
+              "traces": 392
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3339.5377909982926,
+            "firstTextMs": 2688.636666003731,
+            "tailMs": 484.0975840052124,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 51713,
+            "received": {
+              "traces": 338
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2663.988499996776,
+            "firstTextMs": 1796.534207998775,
+            "tailMs": 436.5947500045877,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 76375,
+            "received": {
+              "traces": 536
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3199.5276669986197,
+            "firstTextMs": 2397.1721670022816,
+            "tailMs": 468.79516699846135,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 58198,
+            "received": {
+              "traces": 415
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 4.143338791000133,
+        "cpuMs": 9895.826831999999,
+        "cpuPct": 19.903084869411384,
+        "rssMiB": 2195.546875,
+        "memoryPct": 8.933703104654947,
+        "diskMiB": 76.52335453033447,
+        "diskPct": 0.008067112834535378,
+        "observations": 80,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 1956.9327079952927,
+            "firstTextMs": 1509.3571249963134,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2452.405000003637,
+            "firstTextMs": 2035.05912500259,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2568.663291996927,
+            "firstTextMs": 2196.8674169984297,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2263.6004159940057,
+            "firstTextMs": 1823.0320410002605,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.8820994999987306,
+        "cpuMs": 6943.648752,
+        "cpuPct": 20.076940299953378,
+        "rssMiB": 1634.03125,
+        "memoryPct": 6.6488901774088545,
+        "diskMiB": 72.02473545074463,
+        "diskPct": 0.007592867188387456,
+        "observations": 55,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 3,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 1921.1962499975925,
+            "firstTextMs": 1517.3309999954654,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2600.331207999261,
+            "firstTextMs": 2204.454500002612,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2285.1702089974424,
+            "firstTextMs": 1840.0392499970621,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2483.913208001468,
+            "firstTextMs": 2041.3723750025383,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.912571792003291,
+        "cpuMs": 6960.705706,
+        "cpuPct": 19.915691363417483,
+        "rssMiB": 1606.171875,
+        "memoryPct": 6.535530090332031,
+        "diskMiB": 72.49228096008301,
+        "diskPct": 0.0076421559630662755,
+        "observations": 55,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 3104.739459005941,
+            "firstTextMs": 2421.2880000050063,
+            "tailMs": 488.8517500003218,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 50402,
+            "received": {
+              "traces": 329
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2995.443415995396,
+            "firstTextMs": 2159.4322499950067,
+            "tailMs": 480.34012500284007,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 54787,
+            "received": {
+              "traces": 401
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2802.890832994308,
+            "firstTextMs": 1954.5480829983717,
+            "tailMs": 456.8957080045948,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 59291,
+            "received": {
+              "traces": 421
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2330.7529160010745,
+            "firstTextMs": 1580.5903329965076,
+            "tailMs": 494.59154199576005,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 60245,
+            "received": {
+              "traces": 419
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.9056162080014474,
+        "cpuMs": 9888.198127000001,
+        "cpuPct": 21.098245877184972,
+        "rssMiB": 2146.796875,
+        "memoryPct": 8.735338846842447,
+        "diskMiB": 76.96745109558105,
+        "diskPct": 0.008113929615154341,
+        "observations": 74,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 4,
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2347.627916999045,
+            "firstTextMs": 1551.3212500009104,
+            "tailMs": 467.9562080054893,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 74045,
+            "received": {
+              "traces": 524
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2827.6516670011915,
+            "firstTextMs": 1927.6736250030808,
+            "tailMs": 459.5495000030496,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 71888,
+            "received": {
+              "traces": 510
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3126.0402919942862,
+            "firstTextMs": 2448.292583998409,
+            "tailMs": 482.4279580061557,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 46684,
+            "received": {
+              "traces": 319
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3030.229584001063,
+            "firstTextMs": 2222.931250005786,
+            "tailMs": 485.3580410053837,
+            "success": true,
+            "error": null,
+            "uploadRequests": 9,
+            "acknowledged": 9,
+            "uploadBytes": 75514,
+            "received": {
+              "traces": 535
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.921325290997629,
+        "cpuMs": 10149.419884,
+        "cpuPct": 21.56885561815139,
+        "rssMiB": 2430.984375,
+        "memoryPct": 9.891700744628906,
+        "diskMiB": 76.73118591308594,
+        "diskPct": 0.008089022475396052,
+        "observations": 74,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2450.5649999991874,
+            "firstTextMs": 2040.3594589952263,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2611.089167003229,
+            "firstTextMs": 2232.1368749981048,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2295.5249170045136,
+            "firstTextMs": 1853.5377500011236,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1956.4734999948996,
+            "firstTextMs": 1525.382374995388,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.920083999997587,
+        "cpuMs": 6928.4628060000005,
+        "cpuPct": 19.772441494850053,
+        "rssMiB": 1597.40625,
+        "memoryPct": 6.4998626708984375,
+        "diskMiB": 73.34097194671631,
+        "diskPct": 0.007731625197561347,
+        "observations": 56,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 5,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2480.1167499972507,
+            "firstTextMs": 2058.178792001854,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2585.4525830000057,
+            "firstTextMs": 2219.6311250008876,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2271.8549579949467,
+            "firstTextMs": 1836.7082909971941,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1925.223541999003,
+            "firstTextMs": 1508.3292499984964,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.895423124995432,
+        "cpuMs": 6887.158603999999,
+        "cpuPct": 19.821969325038534,
+        "rssMiB": 1620.984375,
+        "memoryPct": 6.595802307128906,
+        "diskMiB": 73.8596420288086,
+        "diskPct": 0.007786303538596142,
+        "observations": 55,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2317.461332997482,
+            "firstTextMs": 1578.6691250032163,
+            "tailMs": 481.6083330006222,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 64328,
+            "received": {
+              "traces": 442
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2772.624042001553,
+            "firstTextMs": 1941.2888340011705,
+            "tailMs": 466.21412500098813,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 43897,
+            "received": {
+              "traces": 308
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2934.4671669969102,
+            "firstTextMs": 2189.927291998174,
+            "tailMs": 489.40204200334847,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 58720,
+            "received": {
+              "traces": 425
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3038.757624999562,
+            "firstTextMs": 2413.4418750036275,
+            "tailMs": 494.44983300054446,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 58683,
+            "received": {
+              "traces": 409
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.848110333994555,
+        "cpuMs": 9802.091224,
+        "cpuPct": 21.227066389372638,
+        "rssMiB": 2208.359375,
+        "memoryPct": 8.98583730061849,
+        "diskMiB": 76.26174449920654,
+        "diskPct": 0.00803953383394519,
+        "observations": 73,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 6,
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2880.1978749979753,
+            "firstTextMs": 2083.2666659989627,
+            "tailMs": 474.38879100081977,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 55839,
+            "received": {
+              "traces": 406
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2219.462624998414,
+            "firstTextMs": 1576.9080000027316,
+            "tailMs": 447.18058400030714,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 51288,
+            "received": {
+              "traces": 354
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3019.615249999333,
+            "firstTextMs": 2316.2594579989673,
+            "tailMs": 484.10920800233725,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 49550,
+            "received": {
+              "traces": 333
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3181.3762499950826,
+            "firstTextMs": 2534.5235829954618,
+            "tailMs": 477.13379200286,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 66599,
+            "received": {
+              "traces": 452
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.9733071249938803,
+        "cpuMs": 9518.448185000001,
+        "cpuPct": 19.96331998669467,
+        "rssMiB": 1921.859375,
+        "memoryPct": 7.820065816243489,
+        "diskMiB": 76.8219404220581,
+        "diskPct": 0.00809858984040004,
+        "observations": 76,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 1930.4785830026958,
+            "firstTextMs": 1507.9747500058147,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2586.116040998604,
+            "firstTextMs": 2206.381957999838,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2272.0017499959795,
+            "firstTextMs": 1833.7274169971352,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2444.677415995102,
+            "firstTextMs": 2028.2965000005788,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.8973451249985374,
+        "cpuMs": 6879.3401699999995,
+        "cpuPct": 19.786332755242245,
+        "rssMiB": 1633.9375,
+        "memoryPct": 6.648508707682292,
+        "diskMiB": 73.02666568756104,
+        "diskPct": 0.0076984909462890615,
+        "observations": 55,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 7,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2320.863040993572,
+            "firstTextMs": 1843.9325409999583,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2781.1588340046,
+            "firstTextMs": 2373.975000002247,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2649.1927089955425,
+            "firstTextMs": 2179.5809169998392,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3023.368958994979,
+            "firstTextMs": 2655.134458997054,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.334162541999831,
+        "cpuMs": 7126.796034,
+        "cpuPct": 17.812558986514766,
+        "rssMiB": 1623.078125,
+        "memoryPct": 6.604321797688802,
+        "diskMiB": 72.9102087020874,
+        "diskPct": 0.007686214019226053,
+        "observations": 63,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2407.588875001238,
+            "firstTextMs": 1578.0550000054063,
+            "tailMs": 442.179457997554,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 75953,
+            "received": {
+              "traces": 533
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2781.165082997177,
+            "firstTextMs": 1879.9263749970123,
+            "tailMs": 480.9450000029756,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 72039,
+            "received": {
+              "traces": 515
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2986.13145800482,
+            "firstTextMs": 2180.3520000030403,
+            "tailMs": 483.6958749947371,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 62585,
+            "received": {
+              "traces": 446
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3145.077000001038,
+            "firstTextMs": 2449.182791999192,
+            "tailMs": 479.1577919968404,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 59071,
+            "received": {
+              "traces": 416
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.942058749998978,
+        "cpuMs": 10257.407152,
+        "cpuPct": 21.683693307045584,
+        "rssMiB": 2151.8125,
+        "memoryPct": 8.755747477213541,
+        "diskMiB": 75.67281818389893,
+        "diskPct": 0.007977449061708363,
+        "observations": 75,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 8,
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2985.798000001523,
+            "firstTextMs": 2181.4737079985207,
+            "tailMs": 465.67716599383857,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 57838,
+            "received": {
+              "traces": 416
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3111.9794999976875,
+            "firstTextMs": 2420.8075829956215,
+            "tailMs": 488.5872079976252,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 75699,
+            "received": {
+              "traces": 527
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2418.9471670033527,
+            "firstTextMs": 1583.5427080019144,
+            "tailMs": 439.9150000026566,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 62288,
+            "received": {
+              "traces": 435
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2730.011708001257,
+            "firstTextMs": 1909.8766250026529,
+            "tailMs": 481.24312500294764,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 54374,
+            "received": {
+              "traces": 390
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.909416583002894,
+        "cpuMs": 10111.709249,
+        "cpuPct": 21.55417360943964,
+        "rssMiB": 2318.25,
+        "memoryPct": 9.4329833984375,
+        "diskMiB": 77.10337734222412,
+        "diskPct": 0.008128258997021805,
+        "observations": 75,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2231.2387920028414,
+            "firstTextMs": 1830.081332998816,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2757.693957995798,
+            "firstTextMs": 2386.099750001449,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2584.180958001525,
+            "firstTextMs": 2206.2873329996364,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1956.0822499988717,
+            "firstTextMs": 1530.5755000008503,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.06642962499609,
+        "cpuMs": 6565.811604,
+        "cpuPct": 17.84325857472427,
+        "rssMiB": 1479.390625,
+        "memoryPct": 6.019655863444011,
+        "diskMiB": 71.97567081451416,
+        "diskPct": 0.007587694781099696,
+        "observations": 58,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 9,
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 2636.176792002516,
+            "firstTextMs": 2201.7372499976773,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 1867.315041999973,
+            "firstTextMs": 1511.638749994745,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2762.0634579943726,
+            "firstTextMs": 2395.3300419962034,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2443.9358330055256,
+            "firstTextMs": 2008.4233750021667,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.0753419999964535,
+        "cpuMs": 6664.773252,
+        "cpuPct": 18.05970753823934,
+        "rssMiB": 1385.21875,
+        "memoryPct": 5.6364695231119795,
+        "diskMiB": 72.07345008850098,
+        "diskPct": 0.007598002698740942,
+        "observations": 58,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 3107.350624995888,
+            "firstTextMs": 2237.795916997129,
+            "tailMs": 476.007583005412,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 68803,
+            "received": {
+              "traces": 499
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2689.333958005591,
+            "firstTextMs": 1876.7173330052174,
+            "tailMs": 464.37437499844236,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 60144,
+            "received": {
+              "traces": 420
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3422.930999993696,
+            "firstTextMs": 2795.0636249952368,
+            "tailMs": 493.8454590010224,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 51575,
+            "received": {
+              "traces": 339
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 3272.5881669975934,
+            "firstTextMs": 2493.4728750013164,
+            "tailMs": 484.1913750060485,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 44731,
+            "received": {
+              "traces": 320
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 4.231051624999964,
+        "cpuMs": 9992.895689,
+        "cpuPct": 19.68166265087049,
+        "rssMiB": 2189.625,
+        "memoryPct": 8.90960693359375,
+        "diskMiB": 77.03108787536621,
+        "diskPct": 0.008120638221776517,
+        "observations": 80,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    },
+    {
+      "width": 4,
+      "round": 10,
+      "full": {
+        "arm": "full",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 3103.323208997608,
+            "firstTextMs": 2459.1859169959207,
+            "tailMs": 497.7625829997123,
+            "success": true,
+            "error": null,
+            "uploadRequests": 8,
+            "acknowledged": 8,
+            "uploadBytes": 76487,
+            "received": {
+              "traces": 534
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2341.96270800021,
+            "firstTextMs": 1588.8764160044957,
+            "tailMs": 439.80266700236825,
+            "success": true,
+            "error": null,
+            "uploadRequests": 7,
+            "acknowledged": 7,
+            "uploadBytes": 64886,
+            "received": {
+              "traces": 448
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2723.123208001198,
+            "firstTextMs": 1908.661542001937,
+            "tailMs": 457.61487500567455,
+            "success": true,
+            "error": null,
+            "uploadRequests": 5,
+            "acknowledged": 5,
+            "uploadBytes": 41260,
+            "received": {
+              "traces": 296
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2904.2510419967584,
+            "firstTextMs": 2172.293167001044,
+            "tailMs": 478.5443330038106,
+            "success": true,
+            "error": null,
+            "uploadRequests": 6,
+            "acknowledged": 6,
+            "uploadBytes": 45614,
+            "received": {
+              "traces": 328
+            },
+            "http": 200,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 4,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 3.9137683330045547,
+        "cpuMs": 9937.399344,
+        "cpuPct": 21.159060566169597,
+        "rssMiB": 2235.125,
+        "memoryPct": 9.094746907552084,
+        "diskMiB": 76.68927955627441,
+        "diskPct": 0.00808460469587034,
+        "observations": 75,
+        "readBytes": null,
+        "writeBytes": null
+      },
+      "baseline": {
+        "arm": "baseline",
+        "concurrency": 4,
+        "samples": [
+          {
+            "durationMs": 1942.5605829965207,
+            "firstTextMs": 1520.1377080011298,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2527.7777500014054,
+            "firstTextMs": 2132.34520900005,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2658.758082994609,
+            "firstTextMs": 2297.252040996682,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          },
+          {
+            "durationMs": 2264.5073749954463,
+            "firstTextMs": 1821.3794170005713,
+            "tailMs": null,
+            "success": true,
+            "error": null,
+            "uploadRequests": 0,
+            "acknowledged": 0,
+            "uploadBytes": 0,
+            "received": {},
+            "http": null,
+            "reads": 40,
+            "children": 4,
+            "childSpans": 0,
+            "overlappingChildCalls": 4,
+            "relayErrors": []
+          }
+        ],
+        "windowSec": 2.9690437500030384,
+        "cpuMs": 6737.223873999999,
+        "cpuPct": 18.909634552631932,
+        "rssMiB": 1530.78125,
+        "memoryPct": 6.2287648518880205,
+        "diskMiB": 71.62022304534912,
+        "diskPct": 0.0075502233806594345,
+        "observations": 57,
+        "readBytes": null,
+        "writeBytes": null
+      }
+    }
+  ],
+  "summary": {
+    "2": {
+      "attempts": 20,
+      "paired": 19,
+      "pairedWaves": 9,
+      "metrics": [
+        {
+          "metric": "平均执行时延 (ms)",
+          "baseline": 1501.4839868435,
+          "full": 1776.9151622633217,
+          "delta": 275.4311754198218,
+          "changePct": 18.343930260544965
+        },
+        {
+          "metric": "P95 执行时延 (ms)",
+          "baseline": null,
+          "full": null,
+          "delta": null,
+          "changePct": null
+        },
+        {
+          "metric": "首次文本输出 (ms)",
+          "baseline": 1129.4387785275926,
+          "full": 1212.4999648938108,
+          "delta": 83.06118636621818,
+          "changePct": 7.354199974831921
+        },
+        {
+          "metric": "平均 CPU (%)",
+          "baseline": 13.955215956552246,
+          "full": 13.968127423423745,
+          "delta": 0.012911466871498689,
+          "changePct": 0.09252072423455764
+        },
+        {
+          "metric": "峰值内存 (%)",
+          "baseline": 4.157193501790364,
+          "full": 5.4688771565755205,
+          "delta": 1.3116836547851562,
+          "changePct": 31.552143392417456
+        },
+        {
+          "metric": "磁盘新增占用 (%)",
+          "baseline": 0.004037306985609968,
+          "full": 0.0043273597176097705,
+          "delta": 0.00029005273199980263,
+          "changePct": 7.184312043489075
+        },
+        {
+          "metric": "任务成功率 (%)",
+          "baseline": 95.0,
+          "full": 100.0,
+          "delta": 5.0,
+          "changePct": 5.2631578947368425
+        }
+      ]
+    },
+    "4": {
+      "attempts": 40,
+      "paired": 40,
+      "pairedWaves": 10,
+      "metrics": [
+        {
+          "metric": "平均执行时延 (ms)",
+          "baseline": 2378.488913498768,
+          "full": 2865.8372302241332,
+          "delta": 487.3483167253653,
+          "changePct": 20.489829233993515
+        },
+        {
+          "metric": "P95 执行时延 (ms)",
+          "baseline": 2762.0634579943726,
+          "full": 3272.5881669975934,
+          "delta": 510.5247090032208,
+          "changePct": 18.483453286548674
+        },
+        {
+          "metric": "首次文本输出 (ms)",
+          "baseline": 1966.5703885242692,
+          "full": 2103.773720800382,
+          "delta": 137.20333227611263,
+          "changePct": 6.976782172494276
+        },
+        {
+          "metric": "平均 CPU (%)",
+          "baseline": 19.02833770912878,
+          "full": 20.978926415973966,
+          "delta": 1.9505887068451848,
+          "changePct": 10.25096746054384
+        },
+        {
+          "metric": "峰值内存 (%)",
+          "baseline": 6.658363342285156,
+          "full": 9.891700744628906,
+          "delta": 3.23333740234375,
+          "changePct": 48.560543126414395
+        },
+        {
+          "metric": "磁盘新增占用 (%)",
+          "baseline": 0.007786303538596142,
+          "full": 0.008128258997021805,
+          "delta": 0.00034195545842566257,
+          "changePct": 4.3917560718075555
+        },
+        {
+          "metric": "任务成功率 (%)",
+          "baseline": 100.0,
+          "full": 100.0,
+          "delta": 0.0,
+          "changePct": 0.0
+        }
+      ]
+    }
+  }
+}

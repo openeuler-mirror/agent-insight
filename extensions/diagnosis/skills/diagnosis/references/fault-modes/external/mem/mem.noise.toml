@@ -1,0 +1,45 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "记忆噪声干扰"
+silent_fault = "always"
+signals = []
+definition = '''
+长程对话记忆中无关、冲突或碎片化的内容在检索时混入上下文。成因：存储碎片化、
+检索无去噪与冲突消解、无 token 预算控制。
+'''
+observes = [
+    "引用的早期信息与实际记录冲突或无关",
+    "同一对象前后引用不一致",
+    "恢复/压缩后使用摘要无支撑的细节",
+]
+
+[diagnosis]
+method = '''
+抽出引用对象 → 与早期记录对照。
+'''
+
+[diagnosis.root_cause]
+desc = "能核对时锚定无关或冲突信息进入上下文的来源节点。确认已有记忆污染但无法定位来源时填 null。"
+example = "上下文恢复时将另一个任务的结论写入本任务摘要。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 引用了与早期记录冲突、无关或前后不一致的信息的那一步；
+噪声在更早的节点混入上下文。
+'''
+example = '''
+agent 写"沿用之前确定的阈值 0.5"，而早期记录里从未出现过这个数。
+'''
+
+[[bounds]]
+fm = "mem.loss"
+distinguish = "信息**不在**记忆里"
+
+[[bounds]]
+fm = "sense.misread"
+distinguish = "信息被读错"
+
+[[bounds]]
+fm = "sense.hallucination"
+distinguish = "想象出来的"

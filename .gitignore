@@ -38,6 +38,7 @@
 # misc
 .DS_Store
 *.pem
+/.obsidian/
 
 # debug
 npm-debug.log*
@@ -50,6 +51,7 @@ yarn-error.log*
 .env.local
 .env
 /config/**/*.local.yaml
+/config/benchmark-datasets.yaml
 
 # custom model config (copy from custom-models.example.json)
 custom-models.json
@@ -144,3 +146,6 @@ agent_fault_injection/*.egg-info/
 
 # Generated standalone Trace dataset Worker
 generated/trace-datasets/
+
+# Local offline image exports
+/dist/images-*/

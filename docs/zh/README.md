@@ -1,26 +1,42 @@
----
-title: "Agent Insight 中文文档"
-description: "提供 Agent Insight 中文文档入口，按教程、操作指南、参考与解释组织平台各业务领域的资料。"
-keywords: ["Agent Insight", "中文文档", "入门教程", "操作指南"]
-changefreq: "monthly"
----
-
 # Agent Insight 中文文档
 
-中文为权威源。文档按用途分类，再按观测、评测、诊断、优化、可靠性和平台公共组织；源码模块位置以当前代码为准。
+[文档中心](../README.md) · [English](../en/README.md)
 
-- [入门教程](./tutorial/navigation.md)：跟着步骤完成任务。
-- [操作指南](./how-to/navigation.md)：安装、配置、使用与扩展。
-- [参考文档](./reference/navigation.md)：接口、协议、配置与数据字段。
-- [概念与原理](./explanation/navigation.md)：概念、架构与职责边界。
+[第一次使用](tutorial/README.md) · [订单实战](tutorial/order-workflow.md) · [操作指南](how-to/README.md) · [参考](reference/README.md) · [开发者导航](explanation/platform/developer-index.md)
 
-## 按角色开始
+## 架构与数据流
 
-- 初次使用：[快速开始](./tutorial/platform/01-quick-start.md) → [第一次评测](./tutorial/evaluation/01-first-experiment.md)。
-- 部署与运维：[Docker 部署](./how-to/platform/deploy-docker.md) · [OpenShift 部署](./how-to/platform/deploy-openshift.md) · [Benchmark 服务部署](./how-to/evaluation/benchmarks/deploy-services.md)。
-- 开发与集成：[开发者导航](./explanation/platform/developer-index.md) · [HTTP 接口](./reference/platform/http-api.md) · [内部契约](./reference/platform/api-and-contracts.md)。
-- 可靠性：[Agent RAS](./explanation/reliability/agent-ras/navigation.md) · [故障注入](./explanation/reliability/agent-fault-injection/navigation.md)。
+| 组件 | 职责 | 对照代码 |
+| --- | --- | --- |
+| Web | 页面、登录、安装脚本入口和 API 转发 | [页面路由](../../apps/web/src/app/) |
+| API | 鉴权、参数校验、业务服务装配 | [REST 契约](../../apps/server/rest-interfaces/) |
+| 设备 | 注册、WebSocket、任务执行和本地状态 | [客户端](../../apps/client/) |
+| Core | 观测、评测、诊断、优化和公共基础能力 | [业务模块](../../packages/core/) |
+| 扩展 | 采集转换、评估器、诊断分析器和内置 Skill | [扩展](../../extensions/) |
 
-内部需求、方案、开发计划在仓根 [design/](https://gitcode.com/openeuler/agent-insight/blob/master/design/README.md)。历史文档并不代表当前已实现能力；本轮保留正文，待核实项见[迁移审查清单](https://gitcode.com/openeuler/agent-insight/blob/master/design/platform/docs-migration/migration-review.md)。
+**从输入到报表**　框架插件把事件转成 OTLP。平台接收后建立索引，列表、筛选和统计使用执行摘要。详情按需加载 Span。事务数据库保存账号、配置和任务等状态，ClickHouse 保存分析数据，文件存储保存产物。备份需要[同时覆盖这些数据](how-to/platform/backup-and-restore.md)。
 
-[English documentation](../en/navigation.md) · [文档总入口](https://gitcode.com/openeuler/agent-insight/blob/master/docs/README.md)
+**从实验到报告**　已有 Trace 可以直接用于评测。生成 Trace 时，平台保存任务并向设备下发命令。设备接单后执行，回传进度和结果。评测器根据输入、输出或执行证据评分。诊断引用来源证据，优化生成单独的候选版本。
+
+## 如何区分几个 ID
+
+一次 OpenCode 会话可以包含两个用户问题。采集器支持多轮合并时，两轮可以共享一个 Trace。每次模型请求仍有独立的调用记录。
+
+```text
+会话 S1 · Trace T1
+└─ build（主 Agent）
+   ├─ user  查询订单
+   ├─ 模型调用 M1
+   ├─ 委派给查询助手
+   │  └─ 子 Agent → lookup_order
+   ├─ user  再查一次
+   └─ 模型调用 M2
+```
+
+- **Session ID** 由框架标识会话。不同框架对子会话的处理不同。
+- **Trace ID** 标识这组链路数据。**Span ID** 在同一 Trace 中标识具体节点，父 ID 连接到调用者。子 Agent 可以作为执行记录单独检索，仍可与主 Agent 共享 Trace ID。
+- **请求 ID** 用于定位一次请求。Agent 请求、模型网关转发和平台 API 的请求编号各有来源。排查时保留对应的 ID 类型和执行时间。
+
+## 扩展与测试
+
+开发扩展先看[采集器与构建](how-to/observability/develop-collector.md)、[内置评估器](how-to/evaluation/develop-evaluator.md)和[诊断分析器](how-to/diagnosis/develop-analyzer.md)。接口归属参考[模块边界](how-to/platform/refactor-module-boundaries.md)。运行 `npm run check:types` 和 `npm test`。核心 E2E 的 001–005 分别覆盖接入、观测、生成与评测、诊断优化、故障恢复，执行条件见[测试入口](../../test/ST/e2e/core-e2e.test.mjs)和[环境准备代码](../../test/support/core-e2e/harness.mjs)。

@@ -1,0 +1,69 @@
+Agent Insight 单机离线部署（Linux，Docker Engine，无需 Compose）
+版本 @SOURCE@
+事务库 @TX@，分析库 @CK@。随包镜像和 ID 见 images.list。
+
+一、准备和安装
+将流水线制品 ZIP 在传输机上解压，把 tar、MD5SUMS、SHA256SUMS 一起传至目标服务器的空目录。需有权限管理本机 Docker、Bash、tar、awk、grep 和 coreutils。核对 uname -m 与 docker version。建议预留至少 10 GiB 用于安装，业务数据、日志和备份另计。仅面向新装；新建数据卷不会迁移其他平台的历史数据。每步如有报错请停止排查。
+
+    sha256sum -c SHA256SUMS
+    md5sum -c MD5SUMS
+    tar -xf @PACKAGE@.tar
+    cd @PACKAGE@
+    bash deploy.sh init
+
+init 生成本机独立 .env。按下文设置端口和数据库后执行以下命令。选了默认 PostgreSQL 和 ClickHouse 时无需手动修改 .env。
+
+    bash deploy.sh install
+    bash deploy.sh status
+    grep -E '^(WEB_PORT|PLATFORM_LOCAL_ACCOUNT_ADMIN|PLATFORM_LOCAL_ACCOUNT_PASSWORD)=' .env
+
+脚本自动导入 images.tar.gz、初始化所选数据库和建表。容器 healthy 后浏览器访问 http://服务器IP:实际Web端口/login 。请保管好随机初始密码，登录后及时修改。HTTP 仅用于可信内网。首次新装也可跳过 init 直接 install（使用外部库时必须先 init 配置）。平台镜像之外的用户 Agent、内网模型等另行准备。
+
+二、数据库
+只会打包勾选的数据库镜像。事务数据库至多选择一种，未选时默认 SQLite，包含在 API 内，无需额外镜像。全部不选时仅有 API 和 Web。
+分析库为 external 时必须在安装前配置容器可达的外部 ClickHouse。分析库为 clickhouse 时可直接使用内置库。也可以修改 .env 中现有的以下各行切换到外置库，脚本将跳过启动内置 ClickHouse。
+    CLICKHOUSE_URL=http://192.168.1.21:8123
+    CLICKHOUSE_DATABASE=agent_insight
+    CLICKHOUSE_USER=app_user
+    CLICKHOUSE_PASSWORD=REPLACE_ME
+请替换为真实地址及凭据，授权建库、建表、变更和读写。不要用 localhost 指代宿主机。若使用外置 PostgreSQL，请先创建目标库并授权应用用户在 public 建表和读写，设置 STORAGE_TRANSACTIONAL_ADAPTER=postgresql 和 POSTGRESQL_URL=postgresql://app_user:REPLACE_ME@192.168.1.20:5432/agent_insight。密码的特殊字符须做 URL 编码。连接串只能设置一种事务库。请勿把外部数据库的密码填入流水线参数。
+
+三、端口
+默认 WEB_PORT=auto，优先选用 4311，遇到占用顺延至 4330，选中后写回 .env。前端使用 WEB_HOST=0.0.0.0。只需开放实际 Web 端口即可登录和上报。API 后端和数据库仅在容器网络内可用，默认不映射到宿主机。WEB_PORT 指定数字时如被占用会直接报错，脚本不会关闭其他应用。各端口应不同。
+
+需要固定端口时用 vi .env 替换同名行。完整示例如下，未使用的映射留空。
+    WEB_HOST=0.0.0.0
+    WEB_PORT=14311
+    API_PUBLISH_HOST=127.0.0.1
+    API_PUBLISH_PORT=14310
+    DB_PUBLISH_HOST=127.0.0.1
+    POSTGRES_PUBLISH_PORT=15432
+    CLICKHOUSE_HTTP_PUBLISH_PORT=18123
+    CLICKHOUSE_TCP_PUBLISH_PORT=19000
+
+POSTGRES_PUBLISH_PORT 仅用于内置 PostgreSQL。若选择 MariaDB 或 openGauss，请清空该项，用 TRANSACTIONAL_PUBLISH_PORT 指定宿主机端口。外部数据库或 SQLite 不填写对应的映射。原生端口分别为 PostgreSQL 5432、MariaDB 3306、openGauss 5432、ClickHouse HTTP 8123 和 TCP 9000。
+示例中的后端和数据库映射仅供本机使用。如需内网访问，将对应 PUBLISH_HOST 改为宿主机实际内网 IP 并限制防火墙来源。勿将数据库暴露到公网。前端容器通过共享网络访问 API 的 127.0.0.1:4310，4311 在 API 容器上发布是正常现象。勿修改内部 API_PORT 或将数据库映射端口写入内置库的连接串。直接访问 IP 时 PLATFORM_PUBLIC_URL 留空，若指定了公开域名则使用固定 WEB_PORT 并同步域名和代理配置。
+
+    curl -fsS -o /dev/null http://127.0.0.1:14311/login
+    curl -fsS http://127.0.0.1:14310/ready
+    curl -fsS http://127.0.0.1:18123/ping
+    docker port agent-insight-offline-api
+    docker port agent-insight-offline-postgresql
+    docker port agent-insight-offline-clickhouse
+
+直连测试只适用于已启用对应端口的服务。请按实际端口调整示例。
+
+四、维护
+始终使用同一个解包目录。已安装时调整端口，请先备份 .env，再编辑并执行 restart 使新映射生效，期间会短暂中断访问。首次安装未成功时修正后重新执行 install。
+    cp -p .env ".env.bak.$(date +%Y%m%d%H%M%S)"
+    vi .env
+    bash deploy.sh restart
+    bash deploy.sh status
+    bash deploy.sh logs api
+    bash deploy.sh logs web
+    bash deploy.sh logs postgresql
+    bash deploy.sh logs clickhouse
+    bash deploy.sh stop
+    bash deploy.sh start
+
+stop 移除本包容器并保留卷。备份前 stop，连同 .env 备份 agent-insight-offline-data、实际使用的 agent-insight-offline-数据库名-data 卷和外部库。切勿删除卷、重新生成 .env、公开密钥或随意更改内置数据库密码。遇到 Illegal instruction、Operation not permitted 或 cannot start thread 请检查 lscpu、内核、docker version 和 runc 版本。

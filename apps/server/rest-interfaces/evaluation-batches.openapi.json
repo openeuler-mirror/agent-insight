@@ -1,0 +1,666 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 批量评测 API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/diagnosis/batch-tasks": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createEvaluationBatchTask",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "可创建已归档 Trace 或评测集批次。创建评测集批次时固定用例和执行端版本。",
+        "summary": "创建批量评测任务",
+        "responses": {
+          "201": {
+            "description": "创建批量评测任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchTask"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "config": {
+                    "$ref": "#/components/schemas/BatchConfig"
+                  }
+                },
+                "required": [
+                  "taskName",
+                  "config"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "description": "固定评估器版本；评测集模式额外固定评测集版本、摘要和执行目标。"
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/batch-tasks/{taskId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "taskId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getEvaluationBatchTask",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "返回批次和用例的持久状态。执行后保留输出供单独评测。",
+        "summary": "读取批次与逐用例状态",
+        "responses": {
+          "200": {
+            "description": "读取批次与逐用例状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchTaskDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "renameEvaluationBatchTask",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "在事务库中更新调用者的批次名称。",
+        "summary": "更新批次名称",
+        "responses": {
+          "200": {
+            "description": "更新批次名称",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchTask"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "required": [
+                  "taskName"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "runEvaluationBatchAction",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "支持指定评测集用例的执行、自动评分、重新执行和使用已保存输出重评，以及已归档 Trace 的评分。取消终止当前批次并阻止迟到结果覆盖已保存状态。",
+        "summary": "提交评测、终止或重试",
+        "description": "已归档 Trace 会按指定版本领取并评分。依赖参考答案的评估器缺少 reference 时，该用例返回 EVALUATION_BATCH_REFERENCE_REQUIRED，且不产生分数。pass 表示评估已完成，分数可以为 0。数据集执行在真实模式下返回 EVALUATION_BATCH_DATASET_UNAVAILABLE。",
+        "responses": {
+          "202": {
+            "description": "执行、评分、终止或重试",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "cancelled"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchAction"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "description": "start 执行指定评测集用例。evaluate 固定并使用选中 Trace 的版本。单行重试只影响指定用例和执行阶段。"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "BatchConfig": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "sourceMode": {
+                "type": "string",
+                "enum": [
+                  "trace"
+                ]
+              },
+              "evaluators": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "version"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "sourceMode",
+              "evaluators"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sourceMode": {
+                "type": "string",
+                "enum": [
+                  "dataset"
+                ]
+              },
+              "dataset": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string"
+                  },
+                  "digest": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "digest"
+                ]
+              },
+              "executionTarget": {
+                "type": "string"
+              },
+              "autoEval": {
+                "type": "boolean"
+              },
+              "evaluators": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "version"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "sourceMode",
+              "dataset",
+              "executionTarget",
+              "autoEval",
+              "evaluators"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "BatchTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "batch"
+            ]
+          },
+          "taskName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "config": {
+            "$ref": "#/components/schemas/BatchConfig"
+          },
+          "activeRun": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "evaluating"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state"
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "taskName",
+          "createdAt",
+          "config",
+          "activeRun"
+        ]
+      },
+      "BatchTaskDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "batch"
+            ]
+          },
+          "taskName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "config": {
+            "$ref": "#/components/schemas/BatchConfig"
+          },
+          "activeRun": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "evaluating"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state"
+            ],
+            "nullable": true
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "input": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "running",
+                    "executed",
+                    "evaluating",
+                    "pass",
+                    "fail"
+                  ]
+                },
+                "score": {
+                  "type": "number"
+                },
+                "traceId": {
+                  "type": "string"
+                },
+                "canEvaluate": {
+                  "type": "boolean",
+                  "description": "该评测集用例已有保存的执行输出，可单独发起评分。"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "errorId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "errorId"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "input",
+                "status"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "taskName",
+          "createdAt",
+          "config",
+          "activeRun",
+          "rows"
+        ]
+      },
+      "BatchAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "start"
+                ]
+              },
+              "caseIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "action",
+              "caseIds"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "evaluate"
+                ]
+              },
+              "traces": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "traceId": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "reference": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096,
+                      "description": "用户输入的参考答案。选用依赖参考答案的评估器时，本字段必须提供。"
+                    }
+                  },
+                  "required": [
+                    "traceId",
+                    "revision"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 100
+              }
+            },
+            "required": [
+              "action",
+              "traces"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "abort"
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "retry-execute",
+                  "retry-evaluate"
+                ]
+              },
+              "caseIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1,
+                "maxItems": 1
+              }
+            },
+            "required": [
+              "action",
+              "caseIds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "x-implementation-status": "implemented"
+}
