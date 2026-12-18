@@ -49,9 +49,21 @@ For a fixed external runtime only, set `EVALUATION_OPENCODE_BINARY`, `EVALUATION
 | `CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | Database `default`. Image setup generates `agent_insight` and a random password. Supply actual credentials for external services |
 | `CLICKHOUSE_PORT` | Host loopback port for bundled ClickHouse only, default `8123` |
 
-Set at most one external transactional URL. Leaving all three blank selects SQLite. Changing the URL does not move data. Normally leave `STORAGE_TRANSACTIONAL_ADAPTER`, `STORAGE_ANALYTICAL_ADAPTER`, `STORAGE_ARTIFACT_ADAPTER` and `STORAGE_CACHE_ADAPTER` unset. An explicit transactional adapter must match the URL.
+Configure at most one external transaction database. Leave the transaction database URLs and MariaDB fields empty to use SQLite. Changing the URL does not move data. Normally leave `STORAGE_TRANSACTIONAL_ADAPTER`, `STORAGE_ANALYTICAL_ADAPTER`, `STORAGE_ARTIFACT_ADAPTER` and `STORAGE_CACHE_ADAPTER` unset. An explicit transactional adapter must match the selected database.
 
 ### MariaDB requirements
+
+The API and migration job give a nonempty `MARIADB_URL` precedence and preserve its encoding and options. To inject the password separately, leave `MARIADB_URL` empty and supply these fields to each process using an account with the appropriate privileges.
+
+| Environment variable | Value |
+| --- | --- |
+| `MARIADB_HOST` | Hostname or IP address, e.g. `db.example.invalid` |
+| `MARIADB_PORT` | Optional, 1 to 65535, defaults to `3306` |
+| `MARIADB_DATABASE` | Target database, e.g. `agent_insight` |
+| `MARIADB_RUNTIME_USER` | Database username |
+| `MARIADB_RUNTIME_PASSWORD` | Inject the raw password from the secret store without URL encoding. A literal `%40` stays three characters |
+
+Split settings verify the TLS certificate and hostname. Use a full URL for options such as `sslrootcert` or a custom connection timeout. Missing required fields stop startup or migration.
 
 Start with an empty database and support for 3072-byte InnoDB index keys. Grant the migration account permissions to read, write and manage tables, indexes and triggers. Grant `CREATE ROUTINE` and `EXECUTE` on the target database before migration 066. Use ROW or MIXED for binary logging. Certificate and hostname checks are enabled by default. Use `sslrootcert` for a private CA readable by both migration and API processes. Reserve `sslmode=disable` for isolated local tests.
 
