@@ -6,34 +6,14 @@ import type { ObservationService, ObservationSpan } from '../../observation/inte
 import type { DiagnosisEvidence, DiagnosisSkillBaseline } from '../interfaces/diagnosis-service';
 import type { AnalyzeTrace, ReadDiagnosisSkillDigest, RecordedDiagnosisSkill, TraceDiagnosisFinding } from '../interfaces/internal/trace-diagnostics';
 import { diagnosisError } from '../validation/diagnosis-input';
+import { collectDiagnosisSkills, recordedSkill } from '../interfaces/trace-skill-evidence';
+export { collectDiagnosisSkills } from '../interfaces/trace-skill-evidence';
 
 const maxTraceBytes = 32 * 1024 ** 2;
 const maxDiagnosisBytes = 64 * 1024 ** 2;
 export const traceDiagnosticsAnalyzer = { key: 'trace-integrity', version: '1' } as const;
 export function matchesRecordedSkillContent(content: string, contentSha256?: string) {
   return contentSha256 === undefined || createHash('sha256').update(content).digest('hex') === contentSha256;
-}
-
-function recordedSkill(span: ObservationSpan): RecordedDiagnosisSkill | undefined {
-  const attrs = span.attributes;
-  const name = attrs['skill.name'] ?? attrs.skillName ?? attrs.skill;
-  const rawVersion = attrs['skill.version'] ?? attrs.skillVersion;
-  const version = typeof rawVersion === 'number' ? rawVersion : typeof rawVersion === 'string' && /^v?\d+$/.test(rawVersion)
-    ? Number(rawVersion.replace(/^v/, '')) : 0;
-  if (typeof name !== 'string' || !name.trim() || name.length > 200 || !Number.isSafeInteger(version) || version <= 0) return;
-  const rawDigest = attrs['skill.digest'] ?? attrs['agent_insight.skill.digest'];
-  const digest = typeof rawDigest === 'string' && /^sha256:[a-f0-9]{64}$/.test(rawDigest) ? rawDigest : undefined;
-  const contentSha256 = attrs['agent_insight.skill.content_sha256'];
-  return { name, version, digest, ...(contentSha256 !== undefined && { contentSha256: typeof contentSha256 === 'string' ? contentSha256 : '' }) };
-}
-
-export function collectDiagnosisSkills(spans: readonly ObservationSpan[]): RecordedDiagnosisSkill[] {
-  const skills = new Map<string, RecordedDiagnosisSkill>();
-  for (const span of spans) {
-    const skill = recordedSkill(span);
-    if (skill) skills.set(JSON.stringify(skill), skill);
-  }
-  return [...skills.values()];
 }
 
 export async function resolveDiagnosisSkill(context: WorkspaceContext, observed: RecordedDiagnosisSkill,

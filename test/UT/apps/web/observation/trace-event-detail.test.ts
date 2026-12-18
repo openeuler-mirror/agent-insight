@@ -10,6 +10,19 @@ function span(spanId: string, attributes: ObservationSpan['attributes'], parentS
   return { traceId, spanId, parentSpanId, name: spanId, startTimeUnixNano: '0', endTimeUnixNano: '20000000', attributes };
 }
 
+test('a normalized Jiuwen Skill keeps its tool evidence and counts once in the Trace tree', () => {
+  const root = span('main', { kind: 'agent' });
+  const load = span('load', { kind: 'skill', 'skill.name': 'xlsx', 'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}',
+    'gen_ai.tool.call.result': '{"success":true}' }, root.spanId);
+  const tree = indexTraceSpans([root, load], root.spanId);
+  assert.equal(tree.items.filter(item => item.kind === 'skill').length, 1);
+  assert.equal(tree.items.filter(item => item.kind === 'tool').length, 0);
+  assert.equal(traceSpanName(load), 'xlsx');
+  assert.deepEqual(traceEventDetail(load).input, { skill_name: 'xlsx' });
+  assert.equal(traceEventDetail(load).output, '{"success":true}');
+});
+
 test('shows the original instruction in the Harbor ATIF root details', () => {
   const root = span('opencode', { 'service.name': 'harbor', 'atif.schema_version': 'ATIF-v1.7',
     'agent.name': 'build', 'gen_ai.operation.name': 'invoke_agent', 'input.value': 'Inspect files' });

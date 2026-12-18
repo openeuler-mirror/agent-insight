@@ -4,11 +4,34 @@ import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/a
 import type { StorageOperation } from '../../../foundation/storage';
 import type { SummaryBasis } from './trace-summary-projection';
 
+export interface SkillBinding {
+  readonly name: string;
+  readonly version: number;
+  readonly digest: string;
+  readonly contentSha256?: string;
+}
+
+export type ReadActiveSkillVersions = (context: WorkspaceContext, names: readonly string[], verify: readonly string[]) =>
+  Promise<readonly SkillBinding[]>;
+
+export type SkillSnapshot = (SkillBinding | {
+  readonly name: string;
+  readonly unbound: true;
+  readonly reason?: 'no_active_version' | 'lookup_failed';
+}) & {
+  readonly spanKey?: string;
+  readonly callKey?: string;
+};
+
 export interface AcceptedBatch {
   receiptId: string;
   source: 'otlp' | 'bundle';
   key: string;
-  raw: ArtifactRef & OtlpIntakeMetadata & { readonly otlpWire?: OtlpWireFormat };
+  raw: ArtifactRef & OtlpIntakeMetadata & {
+    readonly otlpWire?: OtlpWireFormat;
+    readonly skillBindings?: readonly SkillSnapshot[];
+  };
+  skillCalls?: readonly { traceId: string; name: string; spanKey: string; callKey: string }[];
   traceIds: readonly string[];
 }
 

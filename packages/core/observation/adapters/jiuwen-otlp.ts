@@ -1,6 +1,6 @@
 import { normalizeTokenUsage } from './collector-otlp-attributes';
 import { createHash } from 'node:crypto';
-import type { ObservationSpan, ObservationValue } from '../interfaces/trace-service';
+import { isAgentOperation, isJiuwenInternalAgentSpan, isFailedJiuwenSkillLoad, isJiuwenSpan, isJiuwenSkillLoader, jiuwenFrameworkKeys, jiuwenFrameworks, type ObservationSpan, type ObservationValue } from '../interfaces/trace-service';
 
 const subjectId = 'openjiuwen.execution.subject.id';
 const subjectKind = 'openjiuwen.execution.subject.kind';
@@ -14,10 +14,8 @@ const operation = 'gen_ai.operation.name';
 const toolName = 'gen_ai.tool.name';
 export const jiuwenToolResult = 'gen_ai.tool.call.result';
 const framework = 'agent_insight.framework';
-const jiuwenFrameworkKeys = [framework, 'agent.framework', 'agent.insight.framework', 'service.name'];
-const jiuwenFrameworks = ['jiuwen', 'jiuwenswarm', 'jiuwenswarm-agent', 'openjiuwen'];
+export { isJiuwenSpan, isJiuwenSkillLoader, isJiuwenInternalAgentSpan };
 const teamRoles = new Set(['team_leader', 'team_member', 'subagent']);
-const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
 const trajectoryOperations: Readonly<Record<string, string>> = {
   agent: 'invoke_agent', inference: 'chat', tool: 'execute_tool',
 };
@@ -40,10 +38,6 @@ type SpanChange = { parentSpanId: string | undefined; attributes?: Record<string
 function text(fields: SpanFields, key: string) {
   const value = fields[key];
   return typeof value === 'string' && value.trim() ? value : undefined;
-}
-
-export function isJiuwenSpan(span: ObservationSpan) {
-  return jiuwenFrameworkKeys.some(key => jiuwenFrameworks.includes(text(span.attributes, key)?.toLowerCase() ?? ''));
 }
 
 const httpSpanName = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) +(?:\/|https?:\/\/)/i;
@@ -91,9 +85,14 @@ export function projectJiuwenRoot(spans: ObservationSpan[], indexedRoot?: string
   });
 }
 
-function jiuwenFrameworkSql(fields: string) {
+export function jiuwenFrameworkSql(fields: string) {
   const frameworks = jiuwenFrameworkKeys.map(key => `lowerUTF8(JSONExtractString(${fields}, '${key}'))`).join(',');
   return `hasAny([${frameworks}], [${jiuwenFrameworks.map(value => `'${value}'`).join(',')}])`;
+}
+
+export function jiuwenSkillLoaderSql(fields: string) {
+  return `(JSONExtractString(${fields},'kind') = 'skill' AND JSONExtractString(${fields},'gen_ai.tool.name') = 'skill_tool'
+    AND ${jiuwenFrameworkSql(fields)})`;
 }
 
 export function jiuwenHttpSpanSql(fields: string, name: string) {
@@ -162,12 +161,6 @@ export function normalizeJiuwenRoot(span: ObservationSpan, resource: SpanFields 
     ...(name && { [agentName]: name }), ...(input !== undefined && { input }), ...(output !== undefined && { output }) } };
 }
 
-export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
-  const fields = span.attributes;
-  return !!span.parentSpanId && fields['openjiuwen.trace.root'] !== true &&
-    (fields[subjectKind] === 'main_agent' || Boolean(text(fields, subjectId) && fields['deepagent.task.iteration'] != null));
-}
-
 // Tokenize quoted strings before converting Python literals. A quoted field name
 // or event in model text must never become a member of the completion envelope.
 function parseTeamMessageRepr(text: string): unknown {
@@ -230,7 +223,106 @@ export function jiuwenTeamCompletion(spans: readonly ObservationSpan[], root: Ob
   }).sort((a, b) => Number(BigInt(b.endTimeUnixNano!) - BigInt(a.endTimeUnixNano!)))[0];
 }
 
-export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): ObservationSpan {
+function toolJson(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return undefined; }
+}
+
+function snapshotValue(raw: unknown, parsed: unknown) {
+  // Preserve wire text when canonical JSON would round an ID or recurse too deeply.
+  function safe(value: unknown, depth: number): boolean {
+    if (typeof value === 'number') return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+    if (!value || typeof value !== 'object') return true;
+    return depth < 32 && Object.values(value).every(item => safe(item, depth + 1));
+  }
+  return typeof raw === 'string' && !safe(parsed, 0) ? raw : parsed ?? raw;
+}
+
+function objectFields(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function jiuwenSkillInput(span: ObservationSpan) {
+  const fields = span.attributes;
+  if (fields[toolName] !== 'skill_tool' || !isJiuwenSpan(span) ||
+      (fields[recordKind] != null && fields[recordKind] !== 'tool') ||
+      (fields[operation] != null && fields[operation] !== 'execute_tool' && fields[operation] !== 'execute_skill')) return;
+  const raw = fields['gen_ai.tool.call.arguments'] ?? fields['gen_ai.tool.input'] ?? fields.input;
+  const args = toolJson(raw);
+  // Older Jiuwen exporters serialize [positional arguments, keyword arguments].
+  const input = Array.isArray(args) && Array.isArray(args[0]) ? args[0][0] : args;
+  const name = args === undefined && typeof raw === 'string'
+    ? /^\s*(?:\[\s*\[\s*)?\{\s*["']skill_name["']\s*:\s*["']([^"']+)["']/.exec(raw)?.[1] : objectFields(input)?.skill_name;
+  if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,127}$/u.test(name.trim())) return;
+  return { name: name.trim(), input: snapshotValue(raw, args) };
+}
+
+export function jiuwenSkillForSnapshot(span: ObservationSpan) {
+  const fields = span.attributes;
+  if (!isJiuwenSkillLoader(span) || fields['agent_insight.skill.binding_unverified'] === true ||
+      fields['skill.version'] != null || fields.skillVersion != null || fields['skill.digest'] != null ||
+      fields['agent_insight.skill.digest'] != null || fields['agent_insight.skill.content_sha256'] != null) return;
+  const name = text(fields, 'skill.name');
+  const call = jiuwenSkillInput(span);
+  if (!name || call?.name !== name) return;
+  const result = jiuwenSkillResult(span, name);
+  return result && !result.identityConflict ? { ...call, ...result } : undefined;
+}
+
+function jiuwenSkillResult(span: ObservationSpan, name: string) {
+  const fields = span.attributes;
+  const rawResult = fields[jiuwenToolResult] ?? fields['gen_ai.tool.output'] ?? fields.output;
+  const result = objectFields(toolJson(rawResult));
+  if (rawResult != null && rawResult !== '' && !result) return;
+  const data = objectFields(result?.data);
+  if (isFailedJiuwenSkillLoad(span, result)) return;
+  if (data?.skill_name != null && data.skill_name !== name) return { identityConflict: true };
+  const content = data?.skill_content;
+  const output = snapshotValue(rawResult, result);
+  if (typeof content === 'string' && content.trim() && !data?.truncated && !data?.skill_content_truncated && !result?.truncated) {
+    return { content, output };
+  }
+  return { output };
+}
+
+export function normalizeJiuwenSkillLoad(span: ObservationSpan, source: 'input' | 'indexed' = 'input'): ObservationSpan | undefined {
+  const fields = span.attributes;
+  const skill = jiuwenSkillInput(span)?.name;
+  if (!skill || (fields['skill.name'] ?? fields.skillName ?? fields.skill ?? skill) !== skill) return;
+  // A detached version number is not evidence that this loader executed that catalog version.
+  const version = fields['skill.version'] ?? fields.skillVersion;
+  if (version != null && !(fields['skill.name'] ?? fields.skillName ?? fields.skill)) {
+    return { ...span, attributes: { ...fields, kind: 'skill', [operation]: fields[operation] ?? 'execute_tool' } };
+  }
+  const load = { ...span, attributes: { ...fields, kind: 'skill', 'skill.name': skill,
+    [operation]: fields[operation] ?? 'execute_tool' } };
+  // Indexed calls may already have a verified catalog pin. A reported pin still needs the body check.
+  const pinned = fields['skill.digest'] ?? fields['agent_insight.skill.digest'];
+  if (version != null) {
+    const result = jiuwenSkillResult(load, skill);
+    if (result?.identityConflict) {
+      return { ...load, attributes: { ...load.attributes, 'agent_insight.skill.binding_unverified': true } };
+    }
+    const content = result?.content;
+    if (content && (source === 'input' || pinned == null)) {
+      const hash = createHash('sha256').update(content).digest('hex');
+      const recorded = fields['agent_insight.skill.content_sha256'];
+      return { ...load, attributes: { ...load.attributes, ...(recorded != null && recorded !== hash
+        ? { 'agent_insight.skill.binding_unverified': true } : { 'agent_insight.skill.content_sha256': hash }) } };
+    }
+  }
+  return load;
+}
+
+export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan) {
+  return normalizeTrajectory(reported, 'indexed');
+}
+
+export function normalizeReportedJiuwenSpan(reported: ObservationSpan) {
+  return normalizeTrajectory(reported, 'input');
+}
+
+function normalizeTrajectory(reported: ObservationSpan, source: 'input' | 'indexed'): ObservationSpan {
   // Accept native roots indexed before their service name was recognized.
   let span = reported.attributes['service.name'] === 'jiuwenswarm-agent' ? normalizeJiuwenRoot(reported) : reported;
   if ('agent_insight.jiuwen_team_completed' in span.attributes) {
@@ -248,6 +340,8 @@ export function normalizeJiuwenTrajectorySpan(reported: ObservationSpan): Observ
     normalizeTokenUsage(attributes);
     return { ...span, attributes };
   }
+  const load = normalizeJiuwenSkillLoad(span, source);
+  if (load) return load;
   const kind = text(fields, recordKind);
   if (!kind || !isJiuwenSpan(span)) return span;
   const processStep = kind === 'agent' && span.parentSpanId && (
@@ -269,7 +363,7 @@ function isAgent(span: ObservationSpan) {
   if (isJiuwenInternalAgentSpan(span)) return false;
   const fields = span.attributes;
   const kind = text(fields, recordKind);
-  return kind ? kind === 'agent' : fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');
+  return kind ? kind === 'agent' : fields.kind === 'agent' || isAgentOperation(span);
 }
 
 function compareSpans(left: ObservationSpan, right: ObservationSpan) {
@@ -316,6 +410,35 @@ function syntheticAgent(subject: string, source: ObservationSpan, usedIds: Set<s
     traceId: source.traceId, spanId, name: leader ? rootName ?? name : name, startTimeUnixNano: source.startTimeUnixNano,
     attributes: { [framework]: 'jiuwen', kind: 'agent', 'agent.name': name, [agentName]: name, [subjectId]: subject,
       [subjectKind]: roleOf(source), ...(session && { 'gen_ai.conversation.id': session }), ...(traceUser && { traceUser }) },
+  };
+}
+
+export function jiuwenSkillProjection(spans: readonly ObservationSpan[], team: ReturnType<typeof projectJiuwenAgents>) {
+  const project = team?.apply ?? ((span: ObservationSpan) => span);
+  if (!spans.some(isJiuwenSkillLoader) || !spans.some(span => teamRoles.has(roleOf(span)))) return project;
+  const byId = new Map(spans.map(span => [span.spanId, span]));
+  const executions = new Map<string, string | null>();
+  for (const span of spans) {
+    if (isAgent(span)) addAlias(executions, text(span.attributes, subjectId)?.trim(), span.spanId);
+  }
+  // A synthetic member or the first of several matching executions cannot establish Skill ownership.
+  return (span: ObservationSpan) => {
+    const projected = project(span);
+    if (!isJiuwenSkillLoader(span)) return projected;
+    let cursor = projected;
+    let subject = text(cursor.attributes, subjectId)?.trim();
+    const seen = new Set<string>();
+    while (cursor.parentSpanId && !isAgent(cursor) && !seen.has(cursor.spanId)) {
+      seen.add(cursor.spanId);
+      const parent = byId.get(cursor.parentSpanId);
+      if (!parent) break;
+      cursor = project(parent);
+      subject ??= text(cursor.attributes, subjectId)?.trim();
+    }
+    if (!subject) return projected;
+    const owner = executions.get(subject);
+    if (!owner) return { ...span, attributes: { ...span.attributes, 'agent_insight.skill.owner_unresolved': true } };
+    return cursor.spanId === owner ? projected : { ...projected, parentSpanId: owner };
   };
 }
 
@@ -424,7 +547,7 @@ export function projectJiuwenAgents(input: readonly ObservationSpan[], originalR
     const parentSpanId = parent?.dispatch?.spanId ?? (parent && subjects.get(parent.subject)?.span.spanId);
     const attributes = subject.span.attributes;
     changes.set(subject.span.spanId, { parentSpanId, attributes: { kind: 'agent',
-      [operation]: agentOperations.has(text(attributes, operation) ?? '') ? attributes[operation] : 'invoke_agent' } });
+      [operation]: isAgentOperation(subject.span) ? attributes[operation] : 'invoke_agent' } });
     if (parent?.dispatch) delegations.add(parent.dispatch);
   }
 
@@ -434,9 +557,7 @@ export function projectJiuwenAgents(input: readonly ObservationSpan[], originalR
     const parent = span.parentSpanId ? byId.get(span.parentSpanId) : undefined;
     const ancestor = actor && subjects.get(actor);
     const parentSpanId = ancestor && owner(parent) !== actor ? ancestor.span.spanId : span.parentSpanId;
-    if (ancestor && span.attributes[toolName] === 'skill_tool') {
-      changes.set(span.spanId, { parentSpanId, attributes: { kind: 'skill' } });
-    } else if (parentSpanId !== span.parentSpanId) changes.set(span.spanId, { parentSpanId });
+    if (parentSpanId !== span.parentSpanId) changes.set(span.spanId, { parentSpanId });
   }
   for (const dispatch of delegations) {
     changes.set(dispatch.spanId, { parentSpanId: changes.get(dispatch.spanId)?.parentSpanId ?? dispatch.parentSpanId, attributes: { kind: 'task' } });

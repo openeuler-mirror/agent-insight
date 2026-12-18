@@ -185,6 +185,77 @@ export type ObservationValue =
   | readonly ObservationValue[]
   | { readonly [key: string]: ObservationValue };
 
+export const jiuwenFrameworkKeys = ['agent_insight.framework', 'agent.framework', 'agent.insight.framework', 'service.name'] as const;
+export const jiuwenFrameworks: readonly string[] = ['jiuwen', 'jiuwenswarm', 'jiuwenswarm-agent', 'openjiuwen'];
+
+export function isJiuwenSpan({ attributes }: Pick<ObservationSpan, 'attributes'>) {
+  return jiuwenFrameworkKeys.some(key => {
+    const value = attributes[key];
+    return typeof value === 'string' && jiuwenFrameworks.includes(value.toLowerCase());
+  });
+}
+
+export function isAgentOperation(span: Pick<ObservationSpan, 'attributes'>) {
+  const operation = span.attributes['gen_ai.operation.name'];
+  return operation === 'invoke_agent' || operation === 'execute_agent' || operation === 'create_agent';
+}
+
+export function isJiuwenInternalAgentSpan(span: ObservationSpan) {
+  const fields = span.attributes;
+  const subject = fields['openjiuwen.execution.subject.id'];
+  return !!span.parentSpanId && fields['openjiuwen.trace.root'] !== true &&
+    (fields['openjiuwen.execution.subject.kind'] === 'main_agent' ||
+      (typeof subject === 'string' && !!subject.trim() && fields['deepagent.task.iteration'] != null));
+}
+
+export function isJiuwenSkillTool(span: Pick<ObservationSpan, 'attributes'>) {
+  return span.attributes['gen_ai.tool.name'] === 'skill_tool' && isJiuwenSpan(span);
+}
+
+export function isJiuwenSkillLoader(span: Pick<ObservationSpan, 'attributes'>) {
+  return span.attributes.kind === 'skill' && isJiuwenSkillTool(span);
+}
+
+export function belongsToJiuwenAgent(load: ObservationSpan, agent: ObservationSpan, single: boolean, linked = true) {
+  if (load.attributes['agent_insight.skill.owner_unresolved'] === true || (!single && !linked)) return false;
+  const subject = load.attributes['openjiuwen.execution.subject.id'];
+  const owner = agent.attributes['openjiuwen.execution.subject.id'];
+  // A member's load may be linked to the leader before the member itself arrives.
+  if (typeof subject === 'string' && subject.trim()) {
+    if (typeof owner === 'string' && owner.trim()) return subject.trim() === owner.trim();
+    if (!single) return false;
+  }
+  // Older single-agent reports omit the parent. A supplied parent can arrive in a later batch.
+  return linked || !load.parentSpanId;
+}
+
+export function isFailedJiuwenSkillLoad(span: Pick<ObservationSpan, 'attributes'>, parsedResult?: Record<string, unknown>) {
+  if (!isJiuwenSkillLoader(span)) return false;
+  const a = span.attributes;
+  const status = a['otel.status_code'] ?? a.status ?? a.executionStatus ?? a.execution_status;
+  if (a['error.type'] || status === 2 || /^(error|failed|failure|timeout|timed_out|interrupted|status_code_error)$/i.test(String(status))) return true;
+  let result: unknown = parsedResult ?? a['gen_ai.tool.call.result'] ?? a['gen_ai.tool.output'] ?? a.output;
+  if (typeof result === 'string') {
+    try { result = JSON.parse(result); } catch { return false; }
+  }
+  return !!result && typeof result === 'object' &&
+    (('success' in result && result.success === false) || ('error' in result && !!result.error));
+}
+
+export function matchesJiuwenSkillLoad(span: ObservationSpan, skill: {
+  readonly name: string; readonly version: number; readonly digest?: string; readonly contentSha256?: string;
+}) {
+  const a = span.attributes;
+  if (!isJiuwenSkillLoader(span) || a['agent_insight.skill.binding_unverified'] === true ||
+      (a['skill.name'] ?? a.skillName ?? a.skill) !== skill.name) return false;
+  const version = a['skill.version'] ?? a.skillVersion;
+  if (version != null && version !== skill.version &&
+      !(typeof version === 'string' && /^v?\d+$/.test(version) && Number(version.replace(/^v/, '')) === skill.version)) return false;
+  const digest = a['skill.digest'] ?? a['agent_insight.skill.digest'];
+  const content = a['agent_insight.skill.content_sha256'];
+  return (digest == null || digest === skill.digest) && (content == null || content === skill.contentSha256);
+}
+
 /** 宿主读取已授权的原始批次，将输入流交给扩展。 */
 export interface ObservationAdapterInput extends TraceBatch {
   readonly mediaType: string;

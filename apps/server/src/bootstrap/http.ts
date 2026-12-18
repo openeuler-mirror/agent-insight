@@ -351,7 +351,8 @@ const traceReadPrincipal = (context: WorkspaceContext) => projectAdmin(context.p
 const traceSummaries = createTraceSummaryProjection(runner, projector);
 const traceVisibility = createTraceVisibilityProjection(runner, projector);
 const service = createObservation(createObservationTransactions(runner, projectId, traceReadPrincipal), createObservationProjection(projector, projectId),
-  artifacts, reporter, logger, instanceId, leaseMs, traceSummaries.prepare);
+  artifacts, reporter, logger, instanceId, leaseMs, traceSummaries.prepare,
+  (context, names, verify) => skillRecords.activeSkillVersions(context, names, verify));
 const membership = localAccount?.membership ?? (process.env.PLATFORM_PROJECT_MEMBERS_MOCK === '1'
   ? createProjectMembershipMock(principal => projectAdmin(principal) ? 'admin' : 'member')
   : undefined);
@@ -1088,7 +1089,7 @@ const workbench = workbenchMockEnabled ? createWorkbenchEvaluationMock({
   readSkillVersion: (context, name, version) => readSkillForWorkflow(context, name, version),
   listTraces: async context => (await service.listTraces(workspaceContext(context), { cursor: '', limit: 100 })).items,
 }) : workbenchNativeService;
-async function readSkillForWorkflow(context: CallContext, name: string, version?: number): Promise<{ content: string }> {
+async function readSkillForWorkflow(context: CallContext, name: string, version?: number): Promise<{ content: string; skill: { digest: string } }> {
   if (workbenchMockEnabled && workbench && name === workbenchMockSkillName) return workbench.getSkillVersion(context, name, version ?? 1, false);
   const selected = version ?? (await skillCatalog.getSkill(context, name)).activeVersion;
   return skillCatalog.getVersion(context, name, selected, false);

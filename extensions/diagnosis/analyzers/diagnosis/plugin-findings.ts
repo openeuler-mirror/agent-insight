@@ -1,5 +1,5 @@
 interface DiagnosisOptimizationFinding { id: string; severity: 'high' | 'medium' | 'low'; summary: string; evidence: string; correctionGuidance: string }
-import type { Artifacts, Finding, DevelopmentNode } from '../../../../packages/core/diagnosis/interfaces/diagnosis-report';
+import type { Artifacts, Finding, DevelopmentNode, TraceSourceRef } from '../../../../packages/core/diagnosis/interfaces/diagnosis-report';
 export function publishedFindings(output: Artifacts['output']): { step: number; f: Finding }[] {
   return (output ?? []).flatMap(({ step_index: step, fm_list }) => fm_list.flatMap(({ development, ...finding }) => {
     if (!Array.isArray(development)) return [{ step, f: { ...finding, development } }];
@@ -21,6 +21,7 @@ type PublishedFinding = DiagnosisOptimizationFinding & {
   step: number;
   rootStep: number | null;
   confidence: Finding['confidence'];
+  sources: TraceSourceRef[][];
 };
 
 export function optimizationFindings(data: Artifacts) {
@@ -42,8 +43,10 @@ export function optimizationFindings(data: Artifacts) {
       : f.fm_type.startsWith('tool.') ? '外部工具故障不直接进入 Skill 修改'
       : !skillActions.length ? '没有 Skill 修复建议' : null;
     if (root) quotes.unshift(`[步骤 ${root.step_index}] ${root.note}`);
+    const anchors = new Set([root?.event_id, f.development.manifestation.event_id, ...f.evidence.map(ref => ref.event_id)]);
     return {
       id, severity, summary: f.name, mode: f.fm_type, step, rootStep: root?.step_index ?? null, confidence: f.confidence,
+      sources: [...anchors].map(eventId => eventId ? events.get(eventId)?.meta?.source_refs ?? [] : []),
       evidence: quotes.join('\n'),
       correctionGuidance: skillActions.length ? [...skillActions, f.fix.verification].join('\n') : '',
     };

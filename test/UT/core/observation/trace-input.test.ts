@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { migrateSqlite } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
+import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
+import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
+import { createObservationTransactions } from '../../../../packages/core/observation/adapters/transactions';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
+import { collectDiagnosisSkills } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import { parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
 import { buildNativeCollaboration } from '../../../../packages/core/observation/application/native-collaboration';
 import { createIndexedExecutionArchive } from '../../../../packages/core/observation/application/indexed-execution-archive';
@@ -57,6 +65,17 @@ test('round trips a published Trace snapshot with exact span fields and a new tr
   assert.equal(restored.summary.spanCount, 2);
   assert.deepEqual(restored.spans, spans.map(value => ({ ...value, traceId: restored.summary.rootExecutionId })));
   assert.equal(parseTraceImport(bundle, 'archive').summary.rootExecutionId, restored.summary.rootExecutionId);
+
+  const oldCall = { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}' };
+  const archived = [oldCall, { ...oldCall, 'service.name': 'opencode' }, { ...oldCall, 'gen_ai.tool.name': 'read_file' },
+    { ...oldCall, kind: 'skill', 'skill.name': 'xlsx', 'skill.version': 5 }];
+  const calls = archived.map((attributes, i) => ({ ...spans[0], spanId: String(i + 4).repeat(16), attributes }));
+  const legacy = JSON.parse(new TextDecoder().decode(serializeTraceBundle(span.traceId, [spans[1], ...calls])));
+  const imported = parseTraceImport(legacy, 'legacy').spans;
+  assert.deepEqual(imported[1].attributes, { ...oldCall, kind: 'skill', 'skill.name': 'xlsx' });
+  assert.equal(imported[1].parentSpanId, spans[1].spanId);
+  assert.deepEqual(imported.slice(2).map(item => item.attributes), archived.slice(1));
 });
 
 test('normalized import rejects mixed traces, duplicate span IDs and invalid timings', () => {
@@ -358,6 +377,268 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
   assert.equal(tool.attributes['otel.status_code'], 'ERROR');
 });
 
+function jiuwenWorkbookCall(id: string, result: string, extra: Record<string, string> = {}) {
+  return { ...span, spanId: id.repeat(16), name: 'execute_tool skill_tool', attributes: otlpTextAttributes({
+    'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'skill_tool',
+    'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}', 'gen_ai.tool.call.result': result, ...extra,
+  }) };
+}
+
+test('Jiuwen explicit version cannot bind a different Skill returned by skill_tool', async t => {
+  const content = '---\nname: xlsx\n---\nRead a workbook.\n';
+  const hash = createHash('sha256').update(content).digest('hex');
+  for (const digest of [undefined, 'sha256:' + 'c'.repeat(64)]) {
+    await t.test(digest ? 'with explicit digest' : 'without explicit digest', () => {
+      const pin = { 'skill.name': 'xlsx', 'skill.version': 'v2', ...(digest && { 'skill.digest': digest }) };
+      const result = (skill_name: string, skill_content: string, truncated = false) =>
+        JSON.stringify({ success: true, data: { skill_name, skill_content, truncated } });
+      const response = result('pptx', '---\nname: pptx\n---\nCreate slides.\n');
+      const [mismatch, match, partial] = parseOtlp(packet([
+        jiuwenWorkbookCall('4', response, pin),
+        jiuwenWorkbookCall('5', result('xlsx', content), pin),
+        jiuwenWorkbookCall('6', result('xlsx', content.slice(0, 12), true), pin),
+      ]));
+      assert.deepEqual(collectDiagnosisSkills([match]), [{ name: 'xlsx', version: 2, digest, contentSha256: hash }]);
+      assert.deepEqual(collectDiagnosisSkills([partial]), [{ name: 'xlsx', version: 2, digest }]);
+      assert.equal(mismatch.attributes['gen_ai.tool.call.arguments'], '{"skill_name":"xlsx"}');
+      assert.equal(mismatch.attributes['gen_ai.tool.call.result'], response);
+      assert.deepEqual(collectDiagnosisSkills([mismatch]), []);
+      assert.equal(mismatch.attributes['agent_insight.skill.binding_unverified'], true);
+    });
+  }
+});
+
+test('Jiuwen rebatching keeps an unregistered call unbound after registering the same Skill', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'jiuwen-unregistered-'));
+  const db = join(dir, 'trace.db');
+  const schema = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
+  await migrateSqlite(db, schema);
+  const runner = createSqliteRunner(db, schema);
+  t.after(async () => { await runner.close(); await rm(dir, { recursive: true, force: true }); });
+  const digest = 'sha256:' + 'c'.repeat(64);
+  let registered = false;
+  const replay = createCollectorReplay(undefined, async () => registered ? [{ name: 'xlsx', version: 9, digest }] : [],
+    createObservationTransactions(runner, 'fixture'));
+  const root = { ...span, name: 'main', spanId: span.parentSpanId, parentSpanId: undefined,
+    attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'invoke_agent' }) };
+  const first = jiuwenWorkbookCall('4', '{"success":true}');
+  const fresh = jiuwenWorkbookCall('5', '{"success":true}');
+  await replay.ingest('traces', packet([root, first]));
+  assert.deepEqual(collectDiagnosisSkills((await replay.read())[0].detail.spans), []);
+  registered = true;
+  await replay.ingest('traces', packet([first, fresh]));
+  const [{ detail }] = await replay.read();
+  const original = detail.spans.find(item => item.spanId === first.spanId)!;
+  const added = detail.spans.find(item => item.spanId === fresh.spanId)!;
+  assert.deepEqual(collectDiagnosisSkills([added]), [{ name: 'xlsx', version: 9, digest }]);
+  assert.equal(original.attributes['skill.version'], undefined);
+  assert.equal(original.attributes['skill.digest'], undefined);
+  assert.deepEqual(collectDiagnosisSkills([original]), []);
+});
+
+test('Jiuwen skill_tool survives indexing as a named Skill without requiring team projection', async t => {
+  const content = '---\nname: xlsx\nversion: 1.0.0\n---\nread a workbook\n';
+  const digest = 'sha256:' + 'c'.repeat(64);
+  const tool = (id: string, args: unknown, extra: Record<string, string> = {}) => ({
+    ...span, spanId: id.repeat(16), name: 'execute_tool skill_tool',
+    attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm-agent', 'openjiuwen.execution.subject.kind': 'main_agent',
+      'openjiuwen.trajectory.record.kind': 'tool', 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'skill_tool',
+      'gen_ai.tool.call.arguments': JSON.stringify(args),
+      'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_content: content } }), ...extra }),
+  });
+  const args = { skill_name: 'xlsx' };
+  const calls = [
+    tool('1', args), tool('2', [[args], { session: 'x' }]),
+    tool('8', args, { 'gen_ai.tool.call.result': '{"success":true}' }),
+    tool('a', args, { 'gen_ai.tool.call.arguments': "[[{'skill_name':'xlsx'}],{}]",
+      'gen_ai.tool.call.result': '{"success":true,"data":{"skill_content":"different","truncated":true}}' }),
+  ];
+  const others = [
+    tool('4', args, { 'gen_ai.tool.name': 'read_file' }),
+    tool('5', args, { 'service.name': 'another-runtime' }),
+    tool('6', { nested: args }),
+    tool('7', args, { 'gen_ai.tool.call.result': '{"success":false}' }),
+    { ...tool('9', args), status: { code: 2 } },
+    tool('b', args, { 'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_name: 'other', skill_content: content } }) }),
+    tool('c', args, { 'gen_ai.operation.name': 'chat', 'openjiuwen.trajectory.record.kind': 'inference' }),
+    tool('d', args, { 'agent_insight.skill.content_sha256': '0'.repeat(64) }),
+  ];
+  const root = { ...span, name: 'main', spanId: span.parentSpanId, parentSpanId: undefined,
+    attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'invoke_agent' }) };
+  const input = packet([...calls, ...others, root]);
+  assert.deepEqual(collectDiagnosisSkills(parseOtlp(packet([tool('e', args, { 'skill.version': '77' })]))), []);
+  const pin = { 'skill.name': 'xlsx', 'skill.version': '7', 'skill.digest': digest };
+  const [pinned, inconsistent, partialPin] = parseOtlp(packet([
+    tool('1', args, pin),
+    tool('2', args, { ...pin, 'agent_insight.skill.content_sha256': '0'.repeat(64) }),
+    tool('4', args, { ...pin, 'gen_ai.tool.call.result': '{"success":true,"data":{"skill_content":"partial","truncated":true}}' }),
+  ]));
+  assert.equal(pinned.attributes['agent_insight.skill.content_sha256'], createHash('sha256').update(content).digest('hex'));
+  assert.equal(inconsistent.attributes['agent_insight.skill.binding_unverified'], true);
+  assert.deepEqual(collectDiagnosisSkills([inconsistent]), []);
+  assert.equal(partialPin.attributes['agent_insight.skill.content_sha256'], undefined);
+  const raw = parseOtlp(input);
+  assert.equal(raw[0].attributes['skill.name'], 'xlsx');
+  assert.equal(raw[1].attributes.kind, 'skill');
+  for (const item of raw.slice(calls.length, calls.length + 3)) assert.equal(item.attributes['skill.name'], undefined);
+  assert.deepEqual(collectDiagnosisSkills(raw), []);
+
+  let lookups = 0;
+  const replay = createCollectorReplay(undefined, async (context, requests, verify) => {
+    assert.equal(context.principalId, 'collector-fixture');
+    assert.deepEqual(requests, ['xlsx']);
+    assert.deepEqual(verify, ['xlsx']);
+    lookups++;
+    return [{ name: 'xlsx', version: 7, digest, contentSha256: createHash('sha256').update(content).digest('hex') }];
+  });
+  await replay.ingest('traces', input);
+  assert.equal(lookups, 1);
+  const [{ detail, executions }] = await replay.read();
+  assert.deepEqual(executions[0].skills, ['xlsx']);
+  assert.equal(lookups, 1, 'indexing must use the accepted binding, not look up the current version again');
+  for (const item of detail.spans) {
+    const loaded = calls.some(call => call.spanId === item.spanId);
+    assert.equal(item.attributes['skill.version'], loaded ? 7 : undefined);
+    if (loaded) {
+      assert.equal(item.attributes['gen_ai.tool.name'], 'skill_tool');
+      assert.equal(item.attributes['agent_insight.skill.content_sha256'], undefined);
+      assert.equal(item.attributes['gen_ai.tool.call.result'],
+        raw.find(span => span.spanId === item.spanId)?.attributes['gen_ai.tool.call.result']);
+    }
+  }
+  assert.deepEqual(collectDiagnosisSkills(detail.spans), [{ name: 'xlsx', version: 7, digest }]);
+  const failed = { status: { code: 2 } };
+  const lookup = { ...tool('4', args, { 'gen_ai.tool.name': 'lookup' }), ...failed };
+  const load = { ...tool('5', args, { 'gen_ai.tool.call.result': '{"success":false}' }), ...failed };
+  const counts = async (reported: Record<string, string>, withSkill = true) => {
+    const { executions: [row] } = await replayCollectorTrace(packet([
+      { ...root, attributes: [...root.attributes, ...otlpTextAttributes(reported)] }, lookup, ...(withSkill ? [load] : []),
+    ]));
+    return [row.toolCallCount, row.toolCallErrorCount];
+  };
+  assert.deepEqual(await counts({ toolCallErrorCount: '2' }), [1, 1]);
+  assert.deepEqual(await counts({ toolCallCount: '2' }), [1, 1]);
+  assert.deepEqual(await counts({ toolCallCount: '2', toolCallErrorCount: '2' }), [2, 2]);
+  assert.deepEqual(await counts({ toolCallCount: '8' }, false), [8, 1]);
+  const malformed = createCollectorReplay(undefined, async () => [{ name: 'xlsx', version: 7, digest }]);
+  await malformed.ingest('traces', packet([root,
+    tool('1', args, { 'gen_ai.tool.call.arguments': "{'metadata':{'skill_name':'xlsx'}}" }),
+    tool('2', args, { 'gen_ai.tool.call.result': "{'success': False, 'error':'not found'}" }),
+    tool('5', args, { status: 'failed', 'gen_ai.tool.call.result': '{"success":true}' }),
+    tool('4', args, { executionStatus: 'timeout', 'gen_ai.tool.call.result': '{"success":true}' }),
+  ]));
+  const [invalid] = await malformed.read();
+  assert.deepEqual(collectDiagnosisSkills(invalid.detail.spans), []);
+  assert.equal(invalid.executions[0].toolCallCount, 1);
+  const dir = await mkdtemp(join(tmpdir(), 'jiuwen-snapshot-'));
+  const db = join(dir, 'trace.db');
+  const schema = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
+  await migrateSqlite(db, schema);
+  const runner = createSqliteRunner(db, schema);
+  t.after(async () => { await runner.close(); await rm(dir, { recursive: true, force: true }); });
+  const receipts = createObservationTransactions(runner, replay.context.projectId);
+  let active: number | undefined = 2;
+  const rebatch = createCollectorReplay(undefined, async () => {
+    if (active === undefined) throw Error('Catalog temporarily unavailable');
+    return active ? [{ name: 'xlsx', version: active, digest, contentSha256: createHash('sha256').update(content).digest('hex') }] : [];
+  }, receipts);
+  const first = tool('1', args, { 'gen_ai.tool.call.result': '{"success":true}' });
+  const fresh = tool('2', args, { 'gen_ai.tool.call.result': '{"success":true}' });
+  await rebatch.ingest('traces', packet([root, first]));
+  active = 3;
+  const enriched = (spans: unknown[]) => ({ resourceSpans: [{
+    resource: { attributes: otlpTextAttributes({ 'deployment.environment.name': 'test' }) }, scopeSpans: [{ spans }],
+  }] });
+  await rebatch.ingest('traces', enriched([first, fresh]));
+  const versions = async () => (await rebatch.read())[0].detail.spans.filter(s => s.attributes['skill.name'])
+    .sort((a, b) => a.spanId.localeCompare(b.spanId)).map(s => s.attributes['skill.version']);
+  assert.deepEqual(await versions(), [2, 3]);
+  active = 0;
+  await rebatch.ingest('traces', packet([first, others[0]]));
+  assert.deepEqual(await versions(), [2, 3]);
+  active = 4;
+  await rebatch.ingest('traces', packet([tool('1', args, { 'gen_ai.tool.call.result': '{"success":false}' })]));
+  assert.deepEqual(await versions(), [undefined, 3]);
+
+  const missing = tool('5', args, { 'gen_ai.tool.call.result': '{"success":true}' });
+  const unregistered = tool('6', args);
+  const unavailable = tool('7', args);
+  active = 0;
+  await rebatch.ingest('traces', packet([missing, unregistered]));
+  active = undefined;
+  await rebatch.ingest('traces', packet([unavailable]));
+  active = 5;
+  await rebatch.ingest('traces', packet([missing, unregistered, unavailable, tool('8', args)]));
+  assert.deepEqual(await versions(), [undefined, 3, undefined, undefined, undefined, 5]);
+  const latest = (await receipts.read('observation.trace-batches', rebatch.context, { traceId: span.traceId })).at(-1)!;
+  const row = await receipts.read('observation.receipt', rebatch.context, { id: latest.receipt_id });
+  const snapshots = JSON.parse(row!.artifact_ref).skillBindings;
+  assert.deepEqual(snapshots.map((item: { reason?: string }) => item.reason),
+    ['no_active_version', 'no_active_version', 'lookup_failed', undefined]);
+  await rebatch.ingest('traces', packet([tool('5', args)]));
+  assert.deepEqual(await versions(), [undefined, 3, 5, undefined, undefined, 5]);
+  const byCallId = (id: string) => tool('9', { ...args, action: 'open' }, { 'gen_ai.tool.call.id': id });
+  await rebatch.ingest('traces', packet([byCallId('first')]));
+  active = 6;
+  await rebatch.ingest('traces', packet([tool('9', { action: 'open', ...args }, {
+    'gen_ai.tool.call.id': 'first',
+    'gen_ai.tool.call.result': ' ' + JSON.stringify({ data: { skill_content: content }, success: true }) + ' ',
+  })]));
+  assert.equal((await versions()).at(-1), 5);
+  const noResult = tool('a', args);
+  noResult.attributes = noResult.attributes.filter(field => field.key !== 'gen_ai.tool.call.result');
+  await rebatch.ingest('traces', packet([byCallId('next'), noResult]));
+  assert.deepEqual((await versions()).slice(-2), [6, 6]);
+
+  const replayIds = (id: string, field: string) => [
+    tool('b', args, { 'gen_ai.tool.call.arguments': `{"skill_name":"xlsx","file_id":${id}}` }),
+    tool('c', args, { 'gen_ai.tool.call.result': `{"success":true,"data":{"request_id":${id}}}` }),
+    tool('d', args, { 'gen_ai.tool.id': id }),
+    tool('e', args, { [field]: 'same-call' }),
+  ];
+  await rebatch.ingest('traces', packet(replayIds('1987654321234567890', 'gen_ai.tool.id')));
+  active = 7;
+  await rebatch.ingest('traces', packet(replayIds('1987654321234567891', 'gen_ai.tool.call.id')));
+  assert.deepEqual((await versions()).slice(-4), [7, 7, 7, 6]);
+  const deep = '['.repeat(10000) + '0' + ']'.repeat(10000);
+  await rebatch.ingest('traces', packet([tool('f', args, {
+    'gen_ai.tool.call.result': `{"success":true,"data":{"meta":${deep}}}`,
+  })]));
+  assert.equal((await versions()).at(-1), 7);
+
+  const explicit = createCollectorReplay(undefined, async () => { throw new Error('Unexpected lookup'); });
+  await explicit.ingest('traces', packet([root, tool('e', args, { 'skill.name': 'xlsx', 'skill.version': '3' })]));
+  const [declared] = collectDiagnosisSkills((await explicit.read())[0].detail.spans);
+  assert.equal(declared.version, 3);
+  assert.equal(declared.contentSha256, createHash('sha256').update(content).digest('hex'));
+  const truncated = tool('e', args, { 'skill.name': 'xlsx', 'skill.version': '3',
+    'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_content: content, truncated: true } }) });
+  assert.equal(collectDiagnosisSkills(parseOtlp(packet([truncated])))[0]?.contentSha256, undefined);
+  const page = await replay.readSpanPage(span.traceId, 20);
+  assert.equal(page.spans.find(item => item.spanId === calls[0].spanId)?.attributes['skill.version'], 7);
+
+  const activeContent = content.replace('read a workbook', 'write a workbook');
+  const changed = createCollectorReplay(undefined, async (_, names) => names.map(name => ({
+    name, version: 2, digest, contentSha256: createHash('sha256').update(activeContent).digest('hex'),
+  })));
+  await changed.ingest('traces', packet([root, tool('1', args), tool('2', args, {
+    'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_content: activeContent } }),
+  }), tool('4', { skill_name: 'annual report' }, { 'gen_ai.tool.call.result': '{"success":true}' }),
+  tool('5', { skill_name: '../bad' })]));
+  const [indexed] = await changed.read();
+  const attrs = (id: string) => indexed.detail.spans.find(item => item.spanId === id.repeat(16))!.attributes;
+  assert.equal(attrs('1')['skill.name'], 'xlsx');
+  assert.equal(attrs('1')['skill.version'], undefined);
+  assert.equal(attrs('1')['skill.digest'], undefined);
+  assert.equal(attrs('1')['agent_insight.skill.binding_unverified'], true);
+  assert.equal(attrs('2')['skill.version'], 2);
+  assert.equal(attrs('4')['skill.name'], 'annual report');
+  assert.equal(attrs('4')['skill.version'], 2);
+  assert.equal(attrs('5')['skill.name'], undefined);
+  assert.deepEqual(indexed.executions[0].skills, ['xlsx', 'annual report']);
+  assert.equal(indexed.executions[0].toolCallCount, 1);
+});
+
 test('JiuwenSwarm personal and enterprise trajectory wrappers do not count as Agents or model calls', async () => {
   const rootId = 'a'.repeat(16), stepId = 'b'.repeat(16), modelId = 'c'.repeat(16);
   const invokeId = '1'.repeat(16), iterationId = '2'.repeat(16);
@@ -494,10 +775,14 @@ test('JiuwenSwarm team spans follow their declared subject across OTLP batches',
   assert.equal(legacyTrace.executions[0].modelCalls?.length, 2);
   assert.equal(legacyTrace.executions[0].tokens, 10);
   const replay = createCollectorReplay();
+  const loadId = 'f'.repeat(16);
   await replay.ingest('traces', exportPacket([
     event(claim, leaderModel, 'tool', 'b', 'team_member', { 'gen_ai.tool.name': 'claim_task' }),
     event(modelA, undefined, 'inference', undefined, undefined, { 'gen_ai.agent.id': 'runtime-a' }),
     event(browserTool, browserB, 'tool', undefined, undefined, { 'gen_ai.tool.name': 'browser_navigate' }),
+    event(loadId, browserB, 'tool', undefined, undefined, {
+      'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.input': '{"skill_name":"xlsx"}',
+    }),
     event(toolOnly, leaderModel, 'tool', 'tool-only', 'team_member', { 'gen_ai.tool.name': 'read_file' }),
   ]));
   await replay.ingest('traces', exportPacket([
@@ -524,6 +809,12 @@ test('JiuwenSwarm team spans follow their declared subject across OTLP batches',
   assert.equal(byId.get(browserA)?.parentSpanId, dispatchA);
   assert.equal(byId.get(browserB)?.parentSpanId, dispatchB);
   assert.equal(byId.get(browserTool)?.parentSpanId, browserB);
+  assert.equal(byId.get(loadId)?.attributes['skill.name'], 'xlsx');
+  assert.equal(byId.get(loadId)?.parentSpanId, browserB);
+  const skillPage = await replay.readSpanPage(detail.traceId, 1, loadId);
+  assert.equal(skillPage.spans.find(item => item.spanId === loadId)?.parentSpanId, browserB);
+  assert.equal(skillPage.spans.find(item => item.spanId === browserB)?.parentSpanId, dispatchB);
+  assert.deepEqual(executions.filter(item => item.skills?.includes('xlsx')).map(item => item.spanId), [browserB]);
   assert.deepEqual([browserA, browserB].map(id => byId.get(id)?.attributes.kind), ['agent', 'agent']);
   assert.deepEqual([dispatchA, dispatchB].map(id => byId.get(id)?.attributes.kind), ['task', 'task']);
   assert.deepEqual(executions.filter(item => item.agentName === 'expert').map(item => item.spanId).sort(), [expertA, expertB]);
