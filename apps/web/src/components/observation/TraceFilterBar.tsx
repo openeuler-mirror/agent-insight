@@ -417,7 +417,7 @@ export function TraceFilterBar({ projectId, filters, clauses, choices: available
         </div>}
       </div>}
     </div>
-    <div className="@container mb-2 flex items-start gap-1.5">
+    <div className="@container relative mb-2 flex items-start gap-1.5 has-[details[open]]:z-30">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[92rem]:gap-2">
         <Button type="button" size="sm" variant="outline" className="h-7 gap-1.5 text-xs" aria-expanded={showFilters}
           aria-controls="trace-filters" onClick={onToggle}>
