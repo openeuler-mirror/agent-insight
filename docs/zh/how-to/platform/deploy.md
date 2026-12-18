@@ -48,11 +48,11 @@ HTTP 直连 IP 时 `PLATFORM_PUBLIC_URL` 留空。请限制明文 HTTP 的访问
 
 ## 选择数据库
 
-- **SQLite** 适合单机。留空全部外置事务库连接串即可。旧 `master` 的 `witty_insight.db` 需要单独导入，不能直接用作 `platform.sqlite3`。
-- **PostgreSQL、openGauss、MariaDB** 先创建目标库并授权，然后只填写 `POSTGRESQL_URL`、`OPENGAUSS_URL`、`MARIADB_URL` 中的一项。更换连接串不会搬迁数据。参见[连接示例及 MariaDB 要求](../../reference/platform/configuration.md#数据库)。
+- **SQLite** 适合单机。留空全部外置事务库连接串和 MariaDB 分项配置即可。旧 `master` 的 `witty_insight.db` 需要单独导入，不能直接用作 `platform.sqlite3`。
+- **PostgreSQL、openGauss、MariaDB** 先创建目标库并授权，然后只填写 `POSTGRESQL_URL`、`OPENGAUSS_URL`、`MARIADB_URL` 中适用的一项。MariaDB 也可以留空连接串，向 API 和迁移进程分别注入主机、端口、库名、账号和原始密码。更换连接串不会搬迁数据。参见[连接示例及 MariaDB 要求](../../reference/platform/configuration.md#数据库)。
 - **已有 ClickHouse** 填写 `CLICKHOUSE_URL`、`CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER` 和 `CLICKHOUSE_PASSWORD`。镜像部署请使用容器可达的地址。外置库连接失败时启动会停止。
 
-连接串按 `协议://用户名:密码@主机:端口/库名` 填写。上表的数据库用户名是 `demo_user`，原始密码是 `demo_mima`，目标库名是 `agent_insight`。填写自己的数据库密码时，对其中的特殊字符做 URL 编码，例如 `@` 写成 `%40`、`#` 写成 `%23`、`%` 写成 `%25`。末尾的 `?sslmode=verify-full` 表示客户端要验证数据库的 TLS 证书和主机名。
+连接串按 `协议://用户名:密码@主机:端口/库名` 填写。上表的数据库用户名是 `demo_user`，原始密码是 `demo_mima`，目标库名是 `agent_insight`。将密码写入连接串时，对其中的特殊字符做 URL 编码，例如 `@` 写成 `%40`、`#` 写成 `%23`、`%` 写成 `%25`。末尾的 `?sslmode=verify-full` 表示客户端要验证数据库的 TLS 证书和主机名。
 
 主机和端口取决于哪里发起连接。以名为 `postgresql` 的容器、端口映射 `127.0.0.1:15432:5432` 为例，同一 Docker 自定义网络内的 API 容器填写 `postgresql:5432`，在宿主机上运行的程序填写 `127.0.0.1:15432`。数据库部署在另一台服务器时，填写连接方可访问的数据库域名或 IP 及其监听端口。
 
