@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, lstat, mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname, tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { installerFrameworks } from '../../../packages/core/foundation/device-management/client-install-input';
@@ -12,6 +11,7 @@ import {
   deviceInstallOrigin, isInstalledIdentity, isInstalledService, readPrivateJson, safeText, tokenPattern, writeAtomicFile,
   type InstalledIdentity, type InstalledService,
 } from '../src/install/device-client-files';
+import { findOpenCode, previousService } from '../src/install/opencode-version';
 import { DeviceServiceManagerError, startManagedDeviceService } from '../src/install/managed-device-service';
 
 declare const __AGENT_INSIGHT_DEVICE_VERSION__: string;
@@ -121,17 +121,7 @@ async function installCollectors(origin: string, platform: 'linux' | 'macos', ke
   try {
     const script = join(temporary, 'collectors.sh');
     await writeAtomicFile(script, payload);
-    // Capture-only and failed enrollment paths also need the device's saved executable.
-    let binary: string | undefined;
-    if (includesOpenCode && !major && !process.env.DEVICE_OPENCODE_BINARY && !process.env.OPENCODE_BIN) {
-      const directory = deviceDirectory(sha256(origin).slice(0, 24));
-      const prior = await previousService(join(directory, 'service.json'));
-      if (prior?.stateDirectory === directory && prior.opencodeBinary) {
-        binary = await findOpenCode(process.env.PATH ?? '/usr/bin:/bin', prior.opencodeBinary);
-      }
-    }
     const env = { ...process.env,
-      ...(binary && { DEVICE_OPENCODE_BINARY: binary }),
       ...(options['dify-endpoint'] && { AGENT_INSIGHT_DIFY_ENDPOINT: options['dify-endpoint'] }),
       ...(options['mcts-repo'] && { AGENT_INSIGHT_MCTS_REPO_DIR: options['mcts-repo'] }),
     };
@@ -177,25 +167,6 @@ async function enroll(origin: string, token: string, prior?: InstalledIdentity):
     throw new InstallError('The platform returned invalid credentials for the registered device.');
   }
   return identity;
-}
-
-async function findOpenCode(path: string, previous?: string) {
-  const choices = [process.env.DEVICE_OPENCODE_BINARY,
-    ...path.split(delimiter).filter(isAbsolute).map(directory => join(directory, 'opencode')),
-    previous];
-  for (const file of choices) {
-    if (!file || !isAbsolute(file) || !safeText(file)) continue;
-    try {
-      if (!(await stat(file)).isFile()) continue;
-      await access(file, constants.X_OK);
-      return file;
-    } catch { continue; }
-  }
-}
-
-async function previousService(path: string) {
-  const value = await readPrivateJson(path).catch(() => undefined);
-  return isInstalledService(value) ? value : undefined;
 }
 
 async function waitForDevice(settings: InstalledService, clientId: string) {
@@ -272,13 +243,14 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
   identity: InstalledIdentity, options: NonNullable<ReturnType<typeof input>>) {
   const worker = join(directory, 'device-client.cjs');
   const configuration = join(directory, 'service.json');
-  const prior = await previousService(configuration);
+  const prior = await previousService(directory);
   const workingPath = resolve(options['work-dir'] ?? process.env.DEVICE_OPENCODE_WORKING_DIRECTORY ?? prior?.workingDirectory ?? homedir());
   const workingDirectory = await realpath(workingPath).catch(() => workingPath);
   const workStat = await stat(workingDirectory).catch(() => undefined);
   if (!workStat?.isDirectory()) throw new InstallError('The OpenCode working directory does not exist: ' + workingPath);
   const path = process.env.PATH ?? '/usr/bin:/bin';
-  const opencodeBinary = await findOpenCode(path, prior?.opencodeBinary);
+  const autoDetect = !options['opencode-major'] && (options.select || options.frameworks.includes('opencode'));
+  const opencodeBinary = findOpenCode(prior?.opencodeBinary, autoDetect)?.binary;
   const opencodeConfig = process.env.DEVICE_OPENCODE_CONFIG || prior?.opencodeConfig;
   const benchmarkRuntime = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME || prior?.benchmarkRuntime;
   const xiaooConfig = process.env.XIAOO_CONFIG || prior?.xiaooConfig;

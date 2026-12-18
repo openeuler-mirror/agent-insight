@@ -54,7 +54,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 [选中 OpenCode 并指定 1.x 的示例（浅色）](../../../images/install-opencode-zh-light.png) · [深色示例](../../../images/install-opencode-zh-dark.png)
 
 - Linux 和 macOS 可在复制的命令末尾加 `--opencode-major 1` 或 `--opencode-major 2`。Windows、用户名直连和直接下载脚本时，在安装器 URL 后追加 `&opencode-major=1` 或 `&opencode-major=2`。终端选择框架时也会保留指定值，未选 OpenCode 时忽略。
-- 指定版本优先。自动识别依次尝试 `OPENCODE_BIN`、`DEVICE_OPENCODE_BINARY` 和 PATH 中的 `opencode`，读取各自的 `--version`。重装设备时可复用同一平台保存的可执行文件。无法探测时沿用托管插件的主版本，首次安装默认 1.x。切换主版本后请重新安装。
+- 指定版本优先。自动识别依次尝试 `OPENCODE_BIN`、`DEVICE_OPENCODE_BINARY`、PATH 中的各个 `opencode` 和同一平台保存的设备路径。遇到失效路径或无法识别的输出会继续尝试，识别到不支持的主版本会停止安装。全部探测失败时沿用托管插件的主版本，首次安装默认 1.x。切换主版本后请重新安装。
+- 添加或撤销自定义 `ras-judge` 后，请使用与宿主相同的配置目录重新安装并重启 OpenCode。v2 建议在 `opencode.json` 或 `opencode.jsonc` 中配置，默认不读取旧的 `config.json`。安装器仅移除能确认归属且未被修改的默认裁判。若提示有多个定义，请检查 `agents/ras-judge.md` 和宿主实际加载的模型、步数及权限。
 - 如果宿主的 PATH 中没有 Node.js，可在宿主环境或 `~/.agent-insight/.env` 中设置 `AGENT_INSIGHT_NODE_BIN` 为可执行文件的绝对路径，例如 `C:\ucode\runtime\node.exe`。宿主环境优先，安装命令本身仍需 Node.js。支持改名的 Node.js 和 Bun。重启后检查 `~/.agent-insight/logs/opencode_plugin.log`。出现 `uploaderRuntime.fallback` 表示已尝试自动查找，`runtimeUnavailable=1` 表示需修正路径或权限。
 
 | 默认位置 | 内容与配置 |

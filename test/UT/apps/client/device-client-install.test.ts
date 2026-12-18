@@ -11,6 +11,8 @@ import { delimiter, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
+import { createPersonalInstallers } from '../../../../packages/core/foundation/device-management/adapters/personal-installers';
+import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { detectDevicePlatforms, resolveHarborJiuwenModel, resolveHarborOpenCodeModel, resolveMountedHarborOpenCode, resolveOpenCodeAgent } from '../../../../apps/client/src/capabilities/execution/device-platforms';
 import { createHarborPreparation } from '../../../../apps/client/src/capabilities/execution/harbor-preparation';
 import { detectHarborRuntime } from '../../../../apps/client/src/capabilities/execution/harbor-runtime';
@@ -261,6 +263,7 @@ test('one curl body installs collectors only with a key and preserves device ide
   let installTokenCount = 0;
   let tokenServiceAvailable = true;
   let workerScript = '// fixture worker';
+  let collectorScript: Buffer | undefined;
   const requests: Array<{ url: string; auth?: string; body: string }> = [];
   const platform = createServer(async (req, res) => {
     let body = '';
@@ -288,6 +291,7 @@ test('one curl body installs collectors only with a key and preserves device ide
         const [scope] = await readdir(base).catch(() => []);
         identityAvailable = !!scope && (await stat(join(base, scope, 'identity.json'))).mode % 0o1000 === 0o600;
       }
+      if (collectorScript) return res.writeHead(200).end(collectorScript);
       res.writeHead(200).end(
         'printf "%s|%s|%s" "${AGENT_INSIGHT_DIFY_ENDPOINT:-}" "${AGENT_INSIGHT_MCTS_REPO_DIR:-}" "${DEVICE_OPENCODE_BINARY:-}" >> "$TEST_COLLECTOR_MARKER"\n' +
         'exit "${TEST_COLLECTOR_EXIT_STATUS:-0}"',
@@ -350,7 +354,7 @@ process.exitCode=process.argv[2]==='print'?1:0;
   await symlink(process.execPath, join(shims, 'node'));
   const opencodeShims = join(root, 'opencode-bin');
   await mkdir(opencodeShims);
-  await writeFile(join(opencodeShims, 'opencode'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o700 });
+  await writeFile(join(opencodeShims, 'opencode'), '#!/bin/sh\necho 2.0.32\n', { mode: 0o700 });
   const env = { HOME: home, AGENT_INSIGHT_HOME: insight, XDG_CONFIG_HOME: join(root, 'xdg'),
     PATH: shims + ':' + opencodeShims + ':' + process.env.PATH, TEST_COLLECTOR_MARKER: collectorMarker };
   const body = script.replace(marker, () => JSON.stringify(origin));
@@ -437,11 +441,8 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(restarted.jiuwenWsUrl, jiuwenWsUrl);
   // Only service.json knows the binary on the second installation.
   const cleanPath = [shims, ...process.env.PATH!.split(delimiter).filter(dir => dir && !existsSync(join(dir, 'opencode')))].join(delimiter);
-  const collectorOutput = await readFile(collectorMarker, 'utf8');
   const withoutOpenCodeOnPath = await start(args, { PATH: cleanPath });
   assert.equal(withoutOpenCodeOnPath.code, 0, withoutOpenCodeOnPath.stderr);
-  const collected = (await readFile(collectorMarker, 'utf8')).slice(collectorOutput.length).split('|');
-  assert.equal(collected[2], join(opencodeShims, 'opencode'));
   assert.equal(JSON.parse(await readFile(service, 'utf8')).opencodeBinary, join(opencodeShims, 'opencode'));
   const next = await start(['--token', freshEnrollment, '--select']);
   assert.equal(next.code, 0, next.stderr);
@@ -509,14 +510,27 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert(stableRegisters.every(request => JSON.parse(request.body).existingClientId === 'device-fixture'));
   assert(!((await readFile(identity, 'utf8')).includes(durableInstallKey)));
   tokenServiceAvailable = false;
-  const offset = (await readFile(collectorMarker, 'utf8')).length;
-  const withoutEnrollment = await start(savedCommand, { PATH: cleanPath });
-  assert.notEqual(withoutEnrollment.code, 0);
-  assert.match(withoutEnrollment.stdout, /Collectors configured/);
-  assert.equal(requests.at(-1)?.auth, 'Bearer ' + durableInstallKey);
-  const collectorsOnly = await start(['--key', captureKey], { PATH: cleanPath });
-  assert.equal(collectorsOnly.code, 0, collectorsOnly.stderr);
-  assert.equal((await readFile(collectorMarker, 'utf8')).slice(offset), ('||' + settings.opencodeBinary).repeat(2));
+  // Run the published collector as well as the bootstrap. A previous manifest must not mask a missed probe.
+  const release = join(root, 'collectors');
+  const built = await command(process.execPath, ['deploy/collectors/build-opencode.mjs', release], {});
+  assert.equal(built.code, 0, built.stderr);
+  const distribution = createPersonalInstallers(createFilesystemInstallDownloads(release), origin);
+  collectorScript = (await distribution.installer({ projectId: 'default', principalId: 'test', requestId: 'test' },
+    { variant: 'standard', platform: platformName, frameworks: ['opencode'] }, captureKey)).bytes;
+  const broken = join(root, 'broken');
+  await mkdir(broken);
+  await writeFile(join(broken, 'opencode'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const invalid = { PATH: broken + delimiter + cleanPath, OPENCODE_BIN: join(root, 'gone'), DEVICE_OPENCODE_BINARY: join(root, 'missing') };
+  for (const installArgs of [savedCommand, ['--key', captureKey], ['--token', freshEnrollment]]) {
+    const result = await start(installArgs, invalid);
+    assert.equal(result.code, installArgs === savedCommand ? 1 : 0, result.stderr);
+    assert.match(result.stdout, /Collectors configured/);
+    if (installArgs === savedCommand) assert.equal(requests.at(-1)?.auth, 'Bearer ' + durableInstallKey);
+    assert.doesNotMatch(result.stderr, /Could not detect OpenCode/);
+    assert.equal(JSON.parse(await readFile(join(insight, 'opencode-release.json'), 'utf8')).major, '2');
+    assert.equal(JSON.parse(await readFile(service, 'utf8')).opencodeBinary, settings.opencodeBinary);
+  }
+  collectorScript = undefined;
 
   if (platformName === 'linux') {
     tokenServiceAvailable = true;
