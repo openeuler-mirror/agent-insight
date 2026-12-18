@@ -153,6 +153,10 @@ export async function modelFixture() {
           res.write('data: ' + JSON.stringify({ id: 'core-e2e-model', object: 'chat.completion.chunk',
             model: input.model, choices: [{ index: 0, delta, finish_reason: null }] }) + '\n\n');
         }
+        if (!res.destroyed && reply.finishReason) {
+          res.write('data: ' + JSON.stringify({ id: 'core-e2e-model', object: 'chat.completion.chunk',
+            model: input.model, choices: [{ index: 0, delta: {}, finish_reason: reply.finishReason }] }) + '\n\n');
+        }
         if (!res.destroyed) res.end('data: [DONE]\n\n');
         return;
       }
@@ -188,7 +192,7 @@ export async function modelFixture() {
   };
 }
 
-function nativeConfig(modelOrigin) {
+export function nativeConfig(modelOrigin) {
   const baseURL = modelOrigin + '/v1';
   const models = { [fixtureModel]: { name: fixtureModel, limit: { context: 96_000, output: 8_192 } } };
   return {

@@ -531,8 +531,9 @@ export function createInferenceCorrelation(context: any, record: (event: any) =>
   }
 }
 
-export default async function WittySkillInsightOtelPlugin(context: any = {}) {
-  return createOpenCodeCollector(context)
+type ExcludeSession = (input: any) => boolean
+export default async function WittySkillInsightOtelPlugin(context: any = {}, exclude?: ExcludeSession) {
+  return createOpenCodeCollector(context, undefined, typeof exclude === 'function' ? exclude : undefined)
 }
 
 /**
@@ -577,7 +578,7 @@ export function extractFinalUsageRecords(messages: any[] | null | undefined): Ar
   return out
 }
 
-async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (record: any) => void, close?: () => Promise<void> }) {
+async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (record: any) => void, close?: () => Promise<void> }, exclude?: ExcludeSession) {
   const env = loadSkillInsightEnv()
   const evaluationSpool = process.env.AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL
   if (evaluationSpool && !path.isAbsolute(evaluationSpool)) throw new Error('OPENCODE_EVALUATION_SPOOL_INVALID')
@@ -594,7 +595,11 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
   const maxEventString = asInt(env.AGENT_INSIGHT_MAX_EVENT_STRING, 20000)
   const outFile = buildOutFile(spoolDir)
   // Persist lifecycle events before the OpenCode process can exit.
-  const writer = createWriter(outFile)
+  const output = createWriter(outFile)
+  // Cover auxiliary records (hydration and inference correlation) as well as event hooks.
+  const writer = { close: () => output.close(), enqueue(record: any) {
+    if (!exclude?.(record)) output.enqueue(record)
+  } }
   const managedProviders = new Set<string>()
   const managedEndpoints = new Set<string>()
   let prepareManagedRequest: ((url: string) => Promise<unknown>) | undefined
@@ -919,6 +924,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
     "chat.headers": inference.headers,
     "experimental.chat.system.transform": async (input: any, output: any) => {
       try {
+        if (exclude?.(input)) return
         recordSession(input?.sessionID)
         const system = Array.isArray(output?.system) ? output.system.map((x: any) => String(x)) : []
         const joined = system.join("\n")
@@ -935,6 +941,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
     },
     "chat.message": async (input: any, output: any) => {
       try {
+        if (exclude?.(input)) return
         recordSession(input?.sessionID)
         const text = output?.message?.content || extractTextFromParts(output?.parts) || ""
         writer.enqueue({
@@ -958,6 +965,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
     },
     "experimental.text.complete": async (input: any, output: any) => {
       try {
+        if (exclude?.(input)) return
         recordSession(input?.sessionID)
         const text = output?.text ?? ""
         writer.enqueue({
@@ -971,7 +979,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
     },
     event: async ({ event }: any) => {
       try {
-        if (!event) return
+        if (!event || exclude?.(event)) return
         const type = String(event.type || "unknown")
         const sessionID = event.properties?.sessionID || event.sessionID || event.session?.id || event.session?.sessionID
         recordSession(sessionID)
@@ -1223,7 +1231,9 @@ export function createOpenCodeV2Adapter(context: any, record: (value: any) => vo
       void startSnapshot(sid)
       const attemptId = crypto.randomUUID()
       const headers = new Headers(input.request.headers)
-      for (const key of [...headers.keys()]) if (key.startsWith('x-agent-insight-')) headers.delete(key)
+      const managed: string[] = []
+      headers.forEach((_, key) => { if (key.startsWith('x-agent-insight-')) managed.push(key) })
+      for (const key of managed) headers.delete(key)
       headers.set('x-agent-insight-session-id', sid)
       headers.set('x-agent-insight-request-id', request.requestId)
       headers.set('x-agent-insight-attempt-id', attemptId)
@@ -1249,9 +1259,9 @@ export function createOpenCodeV2Adapter(context: any, record: (value: any) => vo
   }
 }
 
-export async function setupOpenCodeV2(context: any) {
+export async function setupOpenCodeV2(context: any, exclude?: ExcludeSession) {
   const lifecycle: { emit?: (record: any) => void, close?: () => Promise<void> } = {}
-  const hooks = await createOpenCodeCollector({ directory: context.location.directory }, lifecycle)
+  const hooks = await createOpenCodeCollector({ directory: context.location.directory }, lifecycle, exclude)
   if (!lifecycle.emit || !hooks.event) return
   const insightDir = getExistingInsightDir()
   const managedProviders = new Set<string>()
@@ -1266,7 +1276,7 @@ export async function setupOpenCodeV2(context: any) {
   const events = (async () => {
     try {
       for await (const event of context.event.subscribe({ signal: abort.signal })) {
-        try { await adapter.event(event) } catch (error) { streamError = error; report(error) }
+        try { if (!exclude?.(event)) await adapter.event(event) } catch (error) { streamError = error; report(error) }
       }
       if (!abort.signal.aborted) { streamError = new Error('Event stream ended'); report(streamError) }
     } catch (error) { if (!abort.signal.aborted) { streamError = error; report(error) } }
@@ -1283,7 +1293,7 @@ export async function setupOpenCodeV2(context: any) {
   try {
     for (const kind of ['context', 'compaction', 'generate', 'title']) {
       await context.session.hook(kind, async (input: any) => {
-        try { await adapter.context(input) } catch (error) { report(error) }
+        try { if (!exclude?.(input)) await adapter.context(input) } catch (error) { report(error) }
       })
     }
     let installation: any

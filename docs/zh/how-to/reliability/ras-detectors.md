@@ -38,21 +38,25 @@ node --input-type=module - <<'JS'
 import assert from 'node:assert/strict';
 import { createThinkingLoopDetector } from './apps/client/src/capabilities/ras/opencode-thinking-loop.mjs';
 const config = { enabled: true, detectors: { llm_thinking_loop: {
-  enabled: true, detection_start_chars: 200, window_max_chars: 400,
-  loop_repeat_threshold: 3, similar_clause_sim_threshold: 0.95
+  enabled: true, detection_start_chars: 1, window_max_chars: 100,
+  loop_repeat_threshold: 5, similar_clause_sim_threshold: 0.95
 } } };
 const scan = createThinkingLoopDetector(config);
-const sentence = 'Please verify all order items before confirming the full delivery address. ';
-assert.equal(scan(sentence.repeat(2)), undefined);
-assert.deepEqual(scan(sentence), { kind: 'llm_thinking_loop', count: 3 });
-const disabled = createThinkingLoopDetector({ ...config, enabled: false });
-assert.equal(disabled(sentence.repeat(3)), undefined);
+const half = 'abcdefghij'.repeat(5);
+assert.equal(scan(half), undefined);
+assert.deepEqual(scan(half), { kind: 'llm_thinking_loop', level: 'L1',
+  mode: 'suffix_cycle', count: 5, threshold: 5, period: 10, start: 0, end: 100 });
+const steps = Array.from({ length: 5 }, (_, i) => 'Step ' + i + ': check order').join('\n');
+const sample = steps.padEnd(100, ' ');
+assert.deepEqual(createThinkingLoopDetector(config)(sample), { kind: 'llm_thinking_loop',
+  level: 'L2', mode: 'similar_clauses', count: 5, threshold: 5, start: 0, end: 100 });
+assert.equal(createThinkingLoopDetector({ ...config, enabled: false })(sample), undefined);
 JS
 ```
 
 示例参数用于测试。[检测器](../../../../apps/client/src/capabilities/ras/opencode-thinking-loop.mjs)要求两个开关为布尔值，开启后起检字符数为正整数，窗口至少 100 字符，有效窗口最多 65,536 字符，重复阈值至少 2，近似度在 0 到 1 之间。
 
-[OpenCode 执行器](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs)消费 `session.reasoning.delta`，按助手消息与推理段序号隔离缓冲区。完整分句经规范化、去标点后，长度至少 12 且不同字符至少 6 才参加比较。检测使用编辑距离比较最近的有效分句。短语、未闭合的最后一句、普通回答或分属不同推理流的相似文本都不能直接作为循环证据。
+[OpenCode 执行器](../../../../apps/client/src/capabilities/ras/opencode-reliability.mjs)消费 `session.reasoning.delta` 和 `session.text.delta`，按模型调用、助手消息、通道和片段序号隔离缓冲区。累计达到起检阈值并填满窗口后，每新增一个窗口扫描一次。L1（suffix_cycle）在窗口末尾最多 600 字内检查长度为 10 至 150 的连续重复周期，无需句末标点。L2（similar_clauses）过滤代码块并提取超过 5 个有效字符的子句，用 SequenceMatcher 相似度聚合相似子句，达到阈值时返回已确认的组内数量。两者使用相同的重复次数阈值。终端同一增量先查 L1，再查 L2，均未命中时才考虑 L3。场景编号不决定告警层级。
 
 ## 扩展与验收
 
@@ -63,3 +67,27 @@ JS
 ```sh
 node --import tsx --test test/UT/apps/client/opencode-thinking-loop.test.ts test/UT/apps/client/device-control.test.ts test/UT/core/foundation/device-management/ras-config-receipts.test.ts test/UT/core/observation/observation-ras-events.test.ts
 ```
+
+## OpenCode 交互终端
+
+在 Linux 或 macOS 安装页选择 OpenCode，复制标准命令，在运行 OpenCode 的同一用户环境执行。安装器根据本机二进制的主版本选择 v1 或 v2 插件。若机器上有多个版本，先用 DEVICE_OPENCODE_BINARY 指定实际使用的程序。插件和设备进程使用同一个 AGENT_INSIGHT_HOME。单独安装采集器或使用 Windows 采集脚本不会启动本机 RAS 通道。
+
+终端插件直接读取同一设备的配置快照，通过已有持久化队列提交加载回执和异常事件。常驻客户端监听文件变化，按秒补扫，并通过设备 WebSocket 上报。安装探测不会发送加载回执。升级时请同时更新设备客户端和插件，随后重启 OpenCode。若仅采集可用，请检查客户端版本、设备在线状态、配置同步结果以及设备目录权限。
+
+配置切换会撤销当前调用中的旧检测规则，下一次模型调用使用新配置。设备断线期间暂停自动干预，已持久化的事件在重连后补报。可在配置页核对实际加载版本，在对应 Trace 中查看告警、中断与恢复记录。
+
+在客户端配置页向该设备同步 OpenCode 设置。首次安装若提示等待配置，先同步再打开终端。已打开的终端在下一次模型调用开始时检查配置版本。只有插件真实初始化检测器并提交匹配的凭据后，设备才发送 loaded。升级后重启 OpenCode，v2 后台服务在任务完成后执行 `opencode service restart`。
+
+安装器在 OpenCode 配置目录的 `agents/ras-judge.md` 创建隐藏裁判，限制为两步并禁用所有工具。已有裁判配置会保留。安装器不会指定供应商、写入模型密钥或创建服务账号。
+
+L3 调用时检查 OpenCode 已加载的 `ras-judge`。已有裁判指定了模型时沿用原配置，否则使用当前业务会话的模型。无法取得会话模型标识时，由 OpenCode 选择默认模型。L3 会向所选模型提交待判定的片段并产生额外模型调用。
+
+`loaded` 表示检测配置已加载。开启语义检测后，检查满足起检长度的请求是否产生 `judge_started`，随后出现 `judge_normal` 或 L3 异常。若出现 `judge_failed` 或 `judge_timeout`，检查裁判定义、模型访问权限与连接。裁判调用失败时仍可使用 L1、L2 和 Trace 采集。故障试验仅使用试验固定快照，终端插件只采集 Trace。
+
+终端的 L3 从 detection_start_chars 开始，每新增 semantic_eval_chars 个字符才可再次判定，取同一通道内同一片段最近 16384 个字符。每个插件实例同时最多一次判定，超时 30 秒，工具边界使旧判定失效。终端只上传消息、推理段、字符范围及判定和动作结果。每个会话最多自动干预一次。v1 直接请求原生弹窗。v2 安装器还会写入 `plugins/agent-insight-ras-toast/`，由当前会话的交互终端显示原生弹窗。服务与终端需共享本机状态目录（`XDG_STATE_HOME`，默认 `~/.local/state`）。无交互终端、切换到其他会话或未及时收到弹窗回执时会记录 `notify_failed`，仍会尝试中断与恢复。judge_started、anomaly、notified、interrupted、recovery_sent 分别代表开始判定、命中、通知请求成功、中断确认、恢复请求送达。确认任务恢复还要检查后续消息。
+
+用原命令升级。安装时校验摘要及入口，校验失败则恢复原插件、上报程序、环境设置和版本清单。进程意外退出后重新执行命令以恢复未完成的事务。切换成功后自动清理旧 RAS 快照。保留用户插件和历史轨迹。升级期间不要手动改写安装文件。
+
+终端事件 payload.channel 使用 `llm_output` 标识回答，使用 `llm_reasoning` 标识思考。两个通道独立累计并分别执行重复规则和语义判定。若门槛为 1000 字，同一调用内 600 字思考和 600 字回答均不触发检测。调用结束、工具调用及重试时清空两者。
+
+设备离线或配置待同步时仍保留采集器。检查常驻设备服务及配置同步状态，恢复后重新打开 OpenCode。配置待同步时插件会短暂重试，无法确认当前策略时会暂停自动干预并撤销未决裁判。插件摘要与现有清单不符时安装器停止覆盖，请先保存本地修改并恢复托管文件。内部裁判会话不进入普通用户轨迹。异常和动作通过 anomaly_id 关联，trace_anchor 标识实际消息和片段。

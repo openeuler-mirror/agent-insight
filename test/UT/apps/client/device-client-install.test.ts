@@ -951,7 +951,9 @@ with TemporaryDirectory() as work:
   const hooks = JSON.parse(await readFile(join(harbor, 'xiaoo-trace-collector/hooks.json'), 'utf8'));
   assert.ok(Array.isArray(hooks) && hooks.length > 0);
   await assert.rejects(stat(join(root, 'benchmark-runtime')), { code: 'ENOENT' });
-  assert.deepEqual(JSON.parse(await readFile(readyFile, 'utf8')), { clientId: 'device-bundle', startId });
+  const marker = JSON.parse(await readFile(readyFile, 'utf8'));
+  assert.deepEqual(marker, { clientId: 'device-bundle', startId, ras: { pid: marker.ras.pid, expires: marker.ras.expires } });
+  assert.ok(marker.ras.pid > 0 && marker.ras.expires > Date.now());
   assert.equal((await stat(readyFile)).mode & 0o777, 0o600);
   worker.kill('SIGTERM');
   await finished;

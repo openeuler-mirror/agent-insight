@@ -1,23 +1,19 @@
+import { isDeepStrictEqual } from 'node:util';
+import { validateEvent } from './terminal-ras';
+import { maxBytes, rasScope, type Envelope, type NativeRasEvent } from '../communication/terminal-ras';
 import { createHash, randomUUID } from 'node:crypto';
 import { renameSync, rmSync } from 'node:fs';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DevicePlatformReport } from '../../../../packages/core/foundation/device-management/device-lifecycle-service';
-import type { RasEventInput } from '../../../../packages/core/observation/interfaces/observation-ras-service';
 import { createThinkingLoopDetector } from '../capabilities/ras/opencode-thinking-loop.mjs';
 import { configReference, readRasConfig, verifyRasSnapshot, writeRasConfig, type LocalRasReceipt } from '../capabilities/ras/ras-config';
 import { DeviceRequestError, deviceIdPattern } from '../communication/device-request';
-import { openDeviceSpool } from '../communication/device-spool';
+import { openDeviceSpool, watchDeviceFiles } from '../communication/device-spool';
 import type { DeviceCommandSocket } from '../communication/evaluation-websocket';
 
-type NativeRasEvent = Omit<RasEventInput, 'ts'> & { readonly ts?: number | string };
-type Envelope = { command: { messageId: string } } & (
-  | { operation: 'ras.events'; payload: { events: readonly NativeRasEvent[] } }
-  | { operation: 'ras.config.ack'; payload: LocalRasReceipt & { status: 'loaded' } }
-);
 type Reference = Omit<LocalRasReceipt, 'clientId'>;
-const maxBytes = 128 * 1024;
 const startIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const rasOutboxUnavailable = 'DEVICE_RAS_OUTBOX_UNAVAILABLE';
 
@@ -42,7 +38,7 @@ export async function startDeviceControl(options: {
     if (!parent?.isDirectory() || (parent.mode & 0o077) !== 0) throw invalid();
   }
   const directory = resolve(options.configDirectory ?? join(stateDirectory, 'ras-config'));
-  const scope = 'ras-outbox-' + createHash('sha256').update(clientId).digest('hex').slice(0, 32);
+  const scope = rasScope(clientId);
   const spool = await openDeviceSpool<Envelope>(stateDirectory, scope, maxBytes + 1024).catch(cause => {
     onError?.(new Error(rasOutboxUnavailable, { cause }));
     return undefined;
@@ -54,6 +50,8 @@ export async function startDeviceControl(options: {
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const pending = new Map<string, Reference>();
   let generation = 0;
+  let heartbeatSeconds = 30;
+  let connected: AbortSignal | undefined;
   let published: number | undefined;
   let initialized = false;
   let unsupported = false;
@@ -66,13 +64,17 @@ export async function startDeviceControl(options: {
     return next;
   }
 
-  async function publishReadiness(current: number, active: AbortSignal) {
+  async function publishReadiness(current: number, active: AbortSignal, seconds = heartbeatSeconds) {
     if (!readiness) return;
     const temporary = readiness.path + '.' + randomUUID() + '.tmp';
     try {
-      const status = { clientId, startId: readiness.startId, ...(!spool && { rasOutboxAvailable: false }) };
+      const receipt = spool && !pending.has('opencode')
+        ? await readRasConfig(directory, 'opencode', clientId).then(s => s.receipt, () => undefined) : undefined;
+      const status = { clientId, startId: readiness.startId, ...(spool
+        ? { ras: { pid: process.pid, expires: Date.now() + seconds * 2000, receipt } }
+        : { rasOutboxAvailable: false }) };
       await writeFile(temporary, JSON.stringify(status) + '\n', { mode: 0o600, flag: 'wx' });
-      if (generation !== current || active.aborted) return;
+      if (generation !== current || active.aborted || connected?.aborted) return;
       renameSync(temporary, readiness.path);
       published = current;
     } finally {
@@ -87,9 +89,35 @@ export async function startDeviceControl(options: {
     catch (error) { onError?.(error); }
   }
 
+  const invalidRecord = () => new Error('DEVICE_RAS_RECORD_INVALID');
+
   async function flush() {
     if (!spool) return;
-    for (const record of await spool.pending()) {
+    const rejected = async (id: string, error: unknown) => {
+      await spool.archive(id);
+      onError?.(error);
+    };
+    for (const record of await spool.pending(rejected)) {
+      if (!initialized || connected?.aborted || unsupported) return;
+      try {
+        if (record.clientId !== undefined && record.clientId !== clientId) throw invalidRecord();
+        if (record.operation === 'ras.config.ack') {
+          if (!configReference(record.payload) || record.payload.clientId !== clientId ||
+              record.payload.platform !== 'opencode') throw invalidRecord();
+          const active = await readRasConfig(directory, 'opencode', clientId);
+          const next = pending.get('opencode');
+          if (next && (next.configVersion !== record.payload.configVersion || next.checksum !== record.payload.checksum)) throw invalidRecord();
+          if (!isDeepStrictEqual(record.payload, { ...active.receipt, status: 'loaded' })) throw invalidRecord();
+        } else if (record.operation === 'ras.events') {
+          const { events } = record.payload;
+          if (!Array.isArray(events) || !events.length || events.length > 32 ||
+              Object.keys(record.payload).length !== 1 || Buffer.byteLength(JSON.stringify(events)) > maxBytes) throw invalidRecord();
+          events.forEach(validateEvent);
+        } else throw invalidRecord();
+      } catch {
+        await rejected(record.command.messageId, invalidRecord());
+        continue;
+      }
       signal.throwIfAborted();
       try {
         const result = await channel.request(record.operation, record.payload, signal) as { ids?: unknown; deliveryStatus?: string };
@@ -136,7 +164,8 @@ export async function startDeviceControl(options: {
         if (readiness && accepted?.acceptedRevision !== revision) throw new Error('DEVICE_CONTROL_CAPABILITIES_UNCONFIRMED');
       }
       if (generation !== current || active.aborted) return;
-      if (initial) await publishReadiness(current, active);
+      heartbeatSeconds = receipt.nextHeartbeatSeconds!;
+      await publishReadiness(current, active);
       if (generation !== current || active.aborted) return;
       next = receipt.nextHeartbeatSeconds!;
       initialized = true;
@@ -159,19 +188,26 @@ export async function startDeviceControl(options: {
     if (event.operation !== 'ras.config' || event.version !== '1' || signal.aborted || unsupported) return;
     void run(async () => {
       const snapshot = verifyRasSnapshot(event.payload, clientId);
+      pending.set(snapshot.receipt.platform, snapshot.receipt);
+      if (published === generation) await publishReadiness(generation, signal);
       const receipt = await writeRasConfig(directory, snapshot);
       const result = await channel.request('ras.config.ack', { ...receipt, status: 'written' }, signal) as { deliveryStatus?: string };
       if (result?.deliveryStatus !== 'written' && result?.deliveryStatus !== 'ras_loaded') throw new Error('DEVICE_CONFIGURATION_WRITE_UNCONFIRMED');
       pending.delete(receipt.platform);
+      if (published === generation) await publishReadiness(generation, signal);
     }).catch(() => undefined);
   });
   const unsubscribeConnection = channel.onConnected(connection => {
     if (unsupported || signal.aborted) return;
     clearReadiness(generation);
     initialized = false;
+    connected = connection;
     const current = ++generation;
     clearTimeout(timer);
-    connection?.addEventListener('abort', () => clearReadiness(current), { once: true });
+    connection?.addEventListener('abort', () => {
+      if (generation === current) initialized = false;
+      clearReadiness(current);
+    }, { once: true });
     void run(() => pulse(current, true, connection)).catch(() => undefined);
   });
 
@@ -186,7 +222,7 @@ export async function startDeviceControl(options: {
   if (signal.aborted) close();
   else options.signal?.addEventListener('abort', close, { once: true });
 
-  return {
+  const control = {
     close,
     async publishRasEvents(events: readonly NativeRasEvent[]) {
       if (unsupported) throw new Error('DEVICE_CONTROL_FORBIDDEN');
@@ -237,4 +273,20 @@ export async function startDeviceControl(options: {
       }
     },
   };
+  // Only the resident device consumes. A burst during delivery requests one more serial pass.
+  if (spool && readiness) {
+    let scheduled = false;
+    let dirty = false;
+    function wake() {
+      if (!initialized || unsupported || signal.aborted || connected?.aborted) return;
+      if (scheduled) { dirty = true; return; }
+      scheduled = true;
+      void run(flush).catch(() => undefined).finally(() => {
+        scheduled = false;
+        if (dirty) { dirty = false; wake(); }
+      });
+    }
+    watchDeviceFiles(join(stateDirectory, scope), name => name.endsWith('.json'), wake, signal);
+  }
+  return control;
 }

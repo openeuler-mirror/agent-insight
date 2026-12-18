@@ -243,8 +243,8 @@ async function installEnrolledDevice(origin: string, platform: 'linux' | 'macos'
     const token = options.installKey ? await requestInstallToken(origin, platform, options.installKey) : options.token!;
     const identity = await enroll(origin, token, prior);
     if (identity !== prior) await writeAtomicFile(identityPath, JSON.stringify(identity) + '\n');
-    await configureCollectors(identity.captureKey);
-    await installService(origin, platform, scope, directory, identity, options);
+    try { await installService(origin, platform, scope, directory, identity, options); }
+    finally { await configureCollectors(identity.captureKey); }
   } finally {
     await lock.release();
   }

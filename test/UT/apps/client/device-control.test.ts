@@ -71,7 +71,9 @@ test('publishes readiness only after the live connection confirms the requested 
   assert.notEqual(inventory[2].revision, inventory[1].revision);
   inventory[2].accept({ acceptedRevision: inventory[2].revision });
   await wait(() => existsSync(path), 'current generation marker');
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { clientId, startId });
+  const marker = JSON.parse(await readFile(path, "utf8"));
+  assert.deepEqual(marker, { clientId, startId, ras: { pid: process.pid, expires: marker.ras.expires } });
+  assert.ok(marker.ras.expires > Date.now());
   reconnected.abort();
   assert.equal(existsSync(path), false);
   control.close();
@@ -186,4 +188,138 @@ test('a fixed ordinary-device credential disables only the control task after th
   online?.();
   await assert.rejects(control.publishRasEvents([{ type: 'anomaly', taskId: 'test', deliveryId: 'test' }]), /DEVICE_CONTROL_FORBIDDEN/);
   assert.deepEqual(calls, ['device.heartbeat']);
+});
+
+import { terminalEvent } from '../../../../apps/client/src/bootstrap/terminal-ras';
+import { enqueueTerminal, terminalSnapshot, rasScope, probeTerminal } from '../../../../apps/client/src/communication/terminal-ras';
+import { openDeviceSpool } from '../../../../apps/client/src/communication/device-spool';
+import { writeRasConfig } from '../../../../apps/client/src/capabilities/ras/ras-config';
+import { writeFile } from 'node:fs/promises';
+
+test('terminal persists only bounded evidence with the installed device proof, including long paths', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ras-' + 'x'.repeat(110)));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const clientId = 'registered-device', startId = randomUUID(), text = '{}';
+  const receipt = { platform: 'opencode' as const, clientId, configRef: 'ref',
+    configVersion: 'ras-config@1-1-ref', checksum: 'sha256:' + createHash('sha256').update(text).digest('hex') };
+  await writeRasConfig(join(root, 'ras-config'), { receipt, text });
+  await writeFile(join(root, 'service.json'), JSON.stringify({ startId, stateDirectory: root }), { mode: 0o600 });
+  const ready = (proof?: typeof receipt) => writeFile(join(root, 'ready-' + startId + '.json'),
+    JSON.stringify({ clientId, startId, ras: { pid: process.pid, expires: Date.now() + 60000, receipt: proof } }), { mode: 0o600 });
+  await ready();
+  assert.equal(await terminalSnapshot(root), undefined);
+  await assert.rejects(enqueueTerminal(root, receipt));
+  await ready(receipt);
+  assert.deepEqual((await terminalSnapshot(root))?.receipt, receipt);
+  await assert.rejects(enqueueTerminal(root, { ...receipt, clientId: 'foreign' }));
+  await enqueueTerminal(root, receipt);
+  const finding = { session: 'ses_1', message: 'm', part: 'p', start: 0, end: 200, level: 'L3',
+    fault: 'normal', channel: 'llm_output', text: 'private-thought' } as const;
+  assert.throws(() => terminalEvent(finding, 'unknown' as never, receipt.configVersion));
+  assert.throws(() => terminalEvent({ ...finding, channel: 'user' as never }, 'judge_normal', receipt.configVersion));
+  for (const rule of [{ level: 'L1', mode: 'suffix_cycle', period: 12 }, { level: 'L2', mode: 'similar_clauses' }] as const) {
+    const local = { ...finding, ...rule, fault: 'text_repetition', threshold: 5, count: 5 } as const;
+    assert.throws(() => terminalEvent({ ...local, count: 4 }, 'anomaly', receipt.configVersion));
+    const event = terminalEvent(local, 'anomaly', receipt.configVersion);
+    assert.equal(event.severity, rule.level === 'L1' ? 'low' : 'medium');
+    assert.deepEqual((event.payload as any).trace_anchor, { message_id: 'm', part_id: 'p', channel: 'llm_output' });
+    await enqueueTerminal(root, receipt, event);
+  }
+  const queue = await openDeviceSpool(root, rasScope(clientId));
+  assert.ok(await probeTerminal(root));
+  const records = await queue.pending();
+  assert.equal(records.length, 3);
+  assert.doesNotMatch(JSON.stringify(records), /private-thought/);
+});
+
+test('stale device state, unconfirmed writes and checksum mismatch cannot authorize a detector', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ras-ready-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const startId = randomUUID(), clientId = 'device-seven';
+  const save = (name: string, value: unknown) => writeFile(join(root, name), JSON.stringify(value), { mode: 0o600 });
+  await save('service.json', { startId, stateDirectory: root });
+  const text = '{}';
+  const receipt = await writeRasConfig(join(root, 'ras-config'), { text, receipt: { clientId, platform: 'opencode',
+    configRef: 'ref', configVersion: 'ras-config@1-1-ref', checksum: 'sha256:' + createHash('sha256').update(text).digest('hex') } });
+  const mark = (overrides: object) => save('ready-' + startId + '.json', { startId, clientId,
+    ras: { receipt, pid: process.pid, expires: Date.now() + 30000, ...overrides } });
+  for (const state of [{ expires: 0 }, { pid: -1 }, { receipt: { ...receipt, configVersion: 'old' } }]) {
+    await mark(state);
+    await assert.rejects(terminalSnapshot(root));
+  }
+  await mark({ receipt: undefined });
+  assert.equal(await terminalSnapshot(root), undefined);
+  await mark({});
+  await save('ras-config/opencode.json', { invalid: true });
+  await assert.rejects(terminalSnapshot(root), /CHECKSUM/);
+});
+
+test('the sole consumer quarantines malformed files without blocking legitimate delivery', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ras-watch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const clientId = 'device-reader', scope = rasScope(clientId), startId = randomUUID();
+  const queue = await openDeviceSpool<any>(root, scope);
+  const seen: string[] = [];
+  const errors: unknown[] = [];
+  const control = await startDeviceControl({ clientId, stateDirectory: root, readiness: { path: join(root, 'ready'), startId },
+    onError: error => errors.push(error), channel: {
+      subscribe: () => () => {}, onConnected(fn) { fn(); return () => {}; },
+      async request(op, payload) {
+        if (op === 'device.heartbeat') return { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] };
+        seen.push(op);
+        return { ids: [(payload as any).events[0].deliveryId] };
+      },
+    } });
+  t.after(control.close);
+  const timeout = AbortSignal.timeout(2000);
+  while (!existsSync(join(root, 'ready'))) await delay(10, undefined, { signal: timeout });
+  await delay(50);
+  await writeFile(join(root, scope, 'damaged.json'), '{', { mode: 0o600 });
+  await queue.save({ command: { messageId: 'wrong' }, operation: 'device.heartbeat', payload: {} });
+  const valid = { command: { messageId: 'real' }, operation: 'ras.events',
+    payload: { events: [{ taskId: 'session', deliveryId: 'unique', type: 'anomaly' }] } };
+  await queue.save({ ...valid, clientId: 'another', command: { messageId: 'foreign' } });
+  await writeFile(join(root, scope, 'public.json'), JSON.stringify({ ...valid, command: { messageId: 'public' } }));
+  await chmod(join(root, scope, 'public.json'), 0o644);
+  await queue.save({ command: { messageId: 'forged' }, operation: 'ras.events', payload: {
+    events: [{ ...valid.payload.events[0], payload: { level: 'L1', text: 'raw thought' } }],
+  } });
+  const receipt = await writeRasConfig(join(root, 'ras-config'), { text: '{}', receipt: {
+    platform: 'opencode', clientId, configRef: 'new', configVersion: 'ras-config@1-2-new',
+    checksum: 'sha256:' + createHash('sha256').update('{}').digest('hex'),
+  } });
+  await queue.save({ command: { messageId: 'obsolete' }, operation: 'ras.config.ack',
+    payload: { ...receipt, configRef: 'old', configVersion: 'ras-config@1-1-old', status: 'loaded' } });
+  await queue.save(valid);
+  for (let i = 0; i < 150 && (errors.length < 6 || !seen.length); ++i) await delay(10);
+  assert.deepEqual(seen, ['ras.events']);
+  assert.equal(errors.length, 6);
+  for (const id of ['damaged', 'public', 'obsolete', 'forged', 'wrong', 'foreign']) {
+    assert.ok(existsSync(join(root, scope, id + '.json.rejected')));
+  }
+});
+
+test('a missed outbox notification is compensated within two seconds and shutdown stops scans', async t => {
+  const { watchDeviceFiles } = await import('../../../../apps/client/src/communication/device-spool');
+  const dir = await mkdtemp(join(tmpdir(), 'ras-missed-'));
+  const controller = new AbortController();
+  t.after(() => { controller.abort(); return rm(dir, { recursive: true, force: true }); });
+  const queue = await openDeviceSpool(dir, 'outbox');
+  const start = performance.now();
+  let scans = 0;
+  const detected = new Promise<void>(resolve => {
+    watchDeviceFiles(join(dir, 'outbox'), () => false, () => {
+      scans++;
+      if (existsSync(join(dir, 'outbox', 'missed.json'))) resolve();
+    }, controller.signal);
+  });
+  await queue.save({ command: { messageId: 'missed' } });
+  await Promise.race([detected, delay(2000)]);
+  controller.abort();
+  const elapsed = performance.now() - start;
+  assert.equal(scans, 1);
+  assert.ok(elapsed < 2000);
+  t.diagnostic('missed notification recovered after ' + Math.round(elapsed) + 'ms');
+  await delay(1050);
+  assert.equal(scans, 1);
 });

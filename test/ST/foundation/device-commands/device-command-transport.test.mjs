@@ -375,8 +375,158 @@ test('both device command kinds share one WebSocket across replicas and reject s
   assert.equal(report.results[0].score, report.results[0].maximum);
   assert.equal(outsider.events.filter(event => event.frame.type === 'COMMAND').length, 0);
   assert.equal(recovery.events.filter(event => event.frame.type === 'COMMAND').length, 1);
+  await exerciseTerminalFiles(t, { directory, device: await register(ownerCookie, admin), api, origin: a, cookie: ownerCookie });
   t.diagnostic(JSON.stringify({ replicas: { creation: 'A', originalSocket: 'B', recoverySocket: 'A', reportReadBack: 'B' },
     fallbackMs, leaseMs, evaluationPushMs: Math.round(evaluationPush.at - evaluationQueuedAt), faultPushMs: Math.round(faultPush.at - faultQueuedAt),
     reconnectMs: Math.round(recoveredAt - faultPush.at), replayMs: Math.round(recoveryPush.at - recoveredAt), oldAttempt: first.attempt, newAttempt: replay.attempt,
     faultRunId: replay.messageId, staleAck: oldAck.error.code, wrongOwnerAck: wrongOwner.error.code, executionEvidence: 'synthetic' }));
 });
+
+/** Measure the file handoff separately from inference, against the real device transport. */
+async function exerciseTerminalFiles(t, { directory, device, api, origin, cookie }) {
+  const { register } = await import('tsx/esm/api');
+  const unregister = register();
+  const { startDeviceControl } = await import('../../../../apps/client/src/bootstrap/device-control.ts');
+  const { createDeviceCommandWebSocket, deviceCommandSocketUrl } = await import('../../../../apps/client/src/communication/evaluation-websocket.ts');
+  const { terminalSnapshot, enqueueTerminal, rasScope } = await import('../../../../apps/client/src/communication/terminal-ras.ts');
+  const { openDeviceSpool, watchDeviceFiles } = await import('../../../../apps/client/src/communication/device-spool.ts');
+  const { createThinkingLoopDetector } = await import('../../../../apps/client/src/capabilities/ras/opencode-thinking-loop.mjs');
+  const { stat, readdir } = await import('node:fs/promises');
+  const { clientId, deviceCredential: token } = device;
+  const dir = join(directory, 'terminal-' + 'x'.repeat(105));
+  const startId = randomUUID(), path = join(dir, 'ready-' + startId + '.json');
+  await mkdir(dir, { mode: 0o700 });
+  await writeFile(join(dir, 'service.json'), JSON.stringify({ stateDirectory: dir, startId }), { mode: 0o600 });
+  const url = deviceCommandSocketUrl({ url: origin, clientId, token, projectId: 'default' });
+  const channel = createDeviceCommandWebSocket(url, token, 'default', ready.capabilities);
+  const sent = new Map(), accepted = new Map(), received = new Map(), loaded = new Map();
+  let replayRecord, firstReceipt;
+  const sockets = new Set(), errors = [], abort = new AbortController();
+  const times = { file: [], detect: [], loaded: [], send: [], confirmed: [] };
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data, ...args) {
+    if (this.url === url.href) sockets.add(this);
+    return send.call(this, data, ...args);
+  };
+  const request = channel.request.bind(channel);
+  channel.request = async (operation, payload, signal) => {
+    const id = payload.events?.[0].deliveryId;
+    if (id) sent.set(id, Date.now());
+    const response = await request(operation, payload, signal);
+    if (id && response.ids?.length === 1) {
+      accepted.set(id, Date.now());
+      replayRecord = { command: { messageId: randomUUID() }, clientId, operation, payload };
+      firstReceipt = response.ids[0];
+    }
+    if (operation === 'ras.config.ack' && payload.status === 'loaded' && response.deliveryStatus === 'ras_loaded') {
+      loaded.set(payload.configRef, Date.now());
+    }
+    return response;
+  };
+  channel.subscribe(event => {
+    if (event.operation === 'ras.config') received.set(event.payload.configRef, Date.now());
+  });
+  try {
+    await startDeviceControl({ channel, clientId, stateDirectory: dir, readiness: { path, startId },
+      signal: abort.signal, platforms: [{ id: 'opencode', models: [nativeModel] }], onError: error => errors.push(error.message) });
+    void channel.receive().catch(() => {});
+    await until(() => stat(path).catch(() => undefined), Boolean);
+    const configPath = '/v1/platform/reliability/clients/' + clientId + '/config?platform=opencode';
+    let { value: previous } = await api(origin, configPath, { cookie });
+    const sensed = new Map();
+    watchDeviceFiles(dir, name => name.startsWith('ready-'), () => {
+      void terminalSnapshot(dir).then(snapshot => {
+        const key = snapshot?.receipt.configRef;
+        if (key && !sensed.has(key)) sensed.set(key, { snapshot, at: Date.now() });
+      }).catch(() => {});
+    }, abort.signal);
+    for (let i = 0; i < 20; i++) {
+      const threshold = 3 + i % 2;
+      const { value } = await api(origin, configPath, { method: 'PUT', cookie, body: {
+        expectedRevision: previous.revision, sync: true, overrideDiff: { 'detectors.llm_thinking_loop.loop_repeat_threshold': threshold },
+      } });
+      previous = value;
+      const key = value.configRef;
+      const { snapshot, at } = await until(() => sensed.get(key), Boolean);
+      const written = Math.round((await stat(path)).mtimeMs);
+      assert.equal(snapshot.config.detectors.llm_thinking_loop.loop_repeat_threshold, threshold);
+      times.file.push(Math.max(0, written - received.get(key)));
+      times.detect.push(Math.max(0, at - written));
+      createThinkingLoopDetector(snapshot.config);
+      const initialized = Date.now();
+      await enqueueTerminal(dir, snapshot.receipt);
+      times.loaded.push((await until(() => loaded.get(key), Boolean)) - initialized);
+    }
+    // Each independent plugin process owns its UUIDs. Only the device consumes.
+    const producer = `
+      import { createRequire } from 'node:module';
+      const require = createRequire(import.meta.url);
+      const { terminalSnapshot, enqueueTerminal } = require('./apps/client/src/communication/terminal-ras.ts');
+      const { terminalEvent } = require('./apps/client/src/bootstrap/terminal-ras.ts');
+      import { setTimeout as delay } from 'node:timers/promises';
+      const dir = process.argv[1];
+      const { receipt } = await terminalSnapshot(dir);
+      for (let i = 0; i < 25; i++) {
+        const event = terminalEvent({ session: 'ses_' + process.pid, message: 'm', part: 'p', channel: 'llm_output',
+          level: 'L1', start: 0, end: 500, fault: 'text_repetition', count: 5, period: 12, threshold: 4,
+          mode: 'suffix_cycle' }, 'anomaly', receipt.configVersion);
+        await enqueueTerminal(dir, receipt, event);
+        console.log(event.deliveryId, Date.now());
+        await delay(40);
+      }`;
+    const produced = await Promise.all(Array.from({ length: 4 }, async () => {
+      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', producer, dir], { cwd: root });
+      let out = '', err = '';
+      child.stdout.on('data', bytes => { out += bytes; });
+      child.stderr.on('data', bytes => { err += bytes; });
+      const [code] = await once(child, 'close');
+      assert.equal(code, 0, err);
+      return out.trim().split('\n');
+    }));
+    await until(() => accepted.size, count => count === 100, 15000);
+    for (const line of produced.flat()) {
+      const [id, at] = line.split(' ');
+      times.send.push(Math.max(0, sent.get(id) - Number(at)));
+      times.confirmed.push(accepted.get(id) - Number(at));
+    }
+    assert.equal(sockets.size, 1);
+    assert.deepEqual(errors, []);
+    await until(() => readdir(join(dir, rasScope(clientId))), files => files.length === 0);
+    const metrics = {};
+    for (const [name, values] of Object.entries(times)) {
+      values.sort((a, b) => a - b);
+      assert.ok(values.every(Number.isFinite));
+      metrics[name] = { n: values.length, mean: values.reduce((a, b) => a + b) / values.length,
+        p95: values[Math.ceil(values.length * .95) - 1], max: values.at(-1) };
+    }
+    t.diagnostic(JSON.stringify({ terminalMs: metrics, sockets: sockets.size }));
+    // A crash after the server commits but before the consumer unlinks must be idempotent.
+    abort.abort();
+    channel.close();
+    const queue = await openDeviceSpool(dir, rasScope(clientId));
+    await queue.save(replayRecord);
+    const restarted = createDeviceCommandWebSocket(url, token, 'default', ready.capabilities);
+    const resend = restarted.request.bind(restarted);
+    const receipts = [];
+    restarted.request = async (...args) => {
+      const reply = await resend(...args);
+      if (args[0] === 'ras.events') receipts.push(...reply.ids);
+      return reply;
+    };
+    const retry = new AbortController();
+    try {
+      await startDeviceControl({ channel: restarted, clientId, stateDirectory: dir, signal: retry.signal });
+      void restarted.receive().catch(() => {});
+      await until(() => queue.pending(), records => !records.length);
+      assert.deepEqual(receipts, [firstReceipt]);
+    } finally {
+      retry.abort();
+      restarted.close();
+    }
+  } finally {
+    abort.abort();
+    channel.close();
+    WebSocket.prototype.send = send;
+    unregister();
+  }
+}

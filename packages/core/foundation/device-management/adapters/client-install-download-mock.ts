@@ -66,10 +66,11 @@ const assetNames = {
   'mcts-xgovernor.assets': ['mcts-xgovernor-collector.zip'],
   'openclaw-watcher': 'openclaw-watcher.js',
   opencode: 'opencode-collector.js',
-  'opencode-v1': 'opencode-v1-collector.js',
   'opencode-commands.si-optimizer': 'si-optimizer.md',
   'opencode-offline-fix': 'opencode-offline-fix.sh',
   'opencode-tui': 'opencode-tui.ts',
+  'opencode-upgrade': 'opencode-upgrade.cjs',
+  'opencode-v1': 'opencode-v1-collector.js',
   'opencode-uploader': 'opencode-uploader.cjs',
   'pi-agent.assets': [
     'pi-agent-bundle.zip', 'package.json', 'pi-agent-insight.ts', 'pi-trace-core.cjs', 'self-check.cjs', 'uninstall.cjs',
@@ -90,6 +91,8 @@ const unavailable = () =>
   deviceManagementError('INSTALL_ASSET_MOCK_UNAVAILABLE', 'not-found', 'This file is unavailable in the download Mock.');
 
 function assetFixture(filename: string): InstallDownload {
+  if (filename === 'opencode-upgrade.cjs') return text(filename, 'application/javascript',
+    'module.exports = () => console.log(' + JSON.stringify(fixtureNotice) + ');\n');
   if (filename === 'example-messages.json') return exampleMessages();
   const suffix = filename.slice(filename.lastIndexOf('.') + 1);
   switch (suffix) {

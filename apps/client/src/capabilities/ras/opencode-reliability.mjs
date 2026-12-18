@@ -1,19 +1,22 @@
 import { nativeEvents, startOpenCode } from './opencode-native-session.mjs';
-import { createThinkingLoopDetector } from './opencode-thinking-loop.mjs';
+import { createReasoningObserver } from './opencode-thinking-loop.mjs';
 
 const failure = reason => new Error('OPENCODE_FAULT_' + reason);
 
 function describeFault(sessionId, clientId, event, judgment) {
   const messageId = event.data.assistantMessageID;
-  const partId = `${messageId}:reasoning:${event.data.ordinal}`;
-  const traceAnchor = { message_id: messageId, part_id: partId, channel: 'reasoning' };
-  const common = { taskId: sessionId, framework: 'opencode', anomalyKind: judgment.kind, severity: 'critical',
+  const channel = event.type === 'session.text.delta' ? 'text' : 'reasoning';
+  const partId = `${messageId}:${channel}:${event.data.ordinal}`;
+  const traceAnchor = { message_id: messageId, part_id: partId, channel };
+  const common = { taskId: sessionId, framework: 'opencode', anomalyKind: judgment.kind, severity: judgment.level === 'L1' ? 'low' : 'medium',
     actionTypes: 'abort_stream', rasSessionKey: sessionId };
-  const payload = { trace_anchor: traceAnchor, client_id: clientId, native_event_id: event.id };
+  const payload = { trace_anchor: traceAnchor, client_id: clientId, native_event_id: event.id,
+    level: judgment.level, mode: judgment.mode, start: judgment.start, end: judgment.end,
+    threshold: judgment.threshold, count: judgment.count, period: judgment.period };
   return {
     messageId, partId,
     anomaly: { ...common, type: 'anomaly', ts: event.created, deliveryId: `${sessionId}:thinking-loop`,
-      summary: 'Repeated reasoning detected', payload: { ...payload, occurrence_count: judgment.count, actions: [{ type: 'abort_stream' }] } },
+      summary: channel === 'text' ? 'Repeated assistant output detected' : 'Repeated reasoning detected', payload: { ...payload, occurrence_count: judgment.count, actions: [{ type: 'abort_stream' }] } },
     action(ts) {
       return { ...common, type: 'action_result', ts: Math.max(event.created, ts), deliveryId: `${sessionId}:interrupt`,
         summary: 'OpenCode interrupted the active session', payload: { ...payload, action: 'abort_stream', ok: true,
@@ -42,7 +45,7 @@ export async function runOpenCodeFault(options, config, clientId, signal) {
     const id = session.id;
     const path = '/session/' + id;
     const events = nativeEvents(await request('/event'));
-    const detectors = new Map();
+    const observeReasoning = createReasoningObserver(config);
     let fault;
     let action;
     let terminal;
@@ -53,14 +56,8 @@ export async function runOpenCodeFault(options, config, clientId, signal) {
         terminal = event;
         break;
       }
-      if (fault || event.type !== 'session.reasoning.delta' || typeof event.data.delta !== 'string' ||
-          typeof event.data.assistantMessageID !== 'string' || !Number.isSafeInteger(event.data.ordinal)) continue;
-      const part = `${event.data.assistantMessageID}:${event.data.ordinal}`;
-      if (!detectors.has(part)) {
-        if (detectors.size >= 128) throw failure('REASONING_PARTS_TOO_LARGE');
-        detectors.set(part, createThinkingLoopDetector(config));
-      }
-      const judgment = detectors.get(part)(event.data.delta);
+      if (fault) continue;
+      const judgment = observeReasoning(event);
       if (!judgment) continue;
       fault = describeFault(id, clientId, event, judgment);
       const { interrupted } = await (await request(path + '/interrupt?resume=false', undefined, 'POST')).json();
@@ -79,7 +76,7 @@ export async function runOpenCodeFault(options, config, clientId, signal) {
       ...(fault && { messageId: fault.messageId, partId: fault.partId, termination_reason: 'fault_intercepted' }) };
     return { sessionTaskId: id, sessionAligned: true, faultActivated: !!fault, interactions, markers: [marker],
       ...(fault && { rasEvents: [fault.anomaly, action], judge: { outcome: 'intercepted', faultContainmentStatus: 'contained',
-        reason: 'After repeated reasoning was detected, OpenCode acknowledged the interrupt and emitted the interrupted terminal event for the same session.' } }) };
+        reason: 'After repeated model content was detected, OpenCode acknowledged the interrupt and emitted the interrupted terminal event for the same session.' } }) };
   } finally {
     await server.close();
   }
