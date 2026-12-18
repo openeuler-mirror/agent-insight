@@ -10,7 +10,6 @@ import hashlib
 import http.client
 import importlib.metadata
 import json
-import math
 import os
 import platform
 import re
@@ -482,7 +481,7 @@ class Lane:
         self.child_done = set()
         self.child_windows = {}
         self.lock = threading.Lock()
-        self.http = self.first = self.last_ack = self.last_io = self.proc = self.end = None
+        self.http = self.last_ack = self.last_io = self.proc = self.end = None
         self.invalid = False
         self.text = ""
         self.helper = None
@@ -598,7 +597,6 @@ class Lane:
                     )
 
             if text:
-                self.first = self.first or CLOCK()
                 self.text = (self.text + text)[-16384:]
 
     def watch(self):
@@ -643,7 +641,7 @@ class Lane:
             reported = d.get("children", [])
             if (
                 not d
-                or not self.first
+                or not self.text
                 or type(d.get("reads", 0)) is not int
                 or d.get("reads", 0) < self.reads * max(1, self.children)
                 or not isinstance(reported, list)
@@ -692,7 +690,6 @@ class Lane:
         parallel = max((sum(l <= s < r for l, r in intervals) for s, _ in intervals), default=0)
         return {
             "durationMs": (self.end - self.start) * 1000 if self.end else None,
-            "firstTextMs": (self.first - self.start) * 1000 if self.first else None,
             "tailMs": max(0, self.last_ack - self.end) * 1000 if self.last_ack and self.end else None,
             "success": not failure,
             "error": failure,
@@ -882,11 +879,11 @@ def args():
   AGENT_INSIGHT_CAPTURE_TOKEN  当前账号在「配置 → 客户端安装」获取的个人上报 Key
 
 在仓库根目录运行示例
-  python3 tools/collector_performance.py --framework opencode --profile quick --interval 50 --quiet 1
-  python3 tools/collector_performance.py --framework opencode --profile standard
-  python3 tools/collector_performance.py --framework opencode --profile stress --iterations 10 --interval 50
+  python3 tools/collector_performance/collector_performance.py --framework opencode --profile quick --interval 50 --quiet 1
+  python3 tools/collector_performance/collector_performance.py --framework opencode --profile standard
+  python3 tools/collector_performance/collector_performance.py --framework opencode --profile stress --iterations 10 --interval 50
 
-框架限制、参数组合和排错见 tools/collector_performance.md。""",
+框架限制、参数组合和排错见 tools/collector_performance/README.md。""",
     )
     basic = parser.add_argument_group("框架与报告")
     basic.add_argument("-h", "--help", action="help", help="显示帮助并退出")
@@ -1085,12 +1082,9 @@ def args():
 
 METRICS = {
     "durationMs": ("平均执行时延", "ms"),
-    "p95Ms": ("P95 执行时延", "ms"),
-    "firstTextMs": ("首次文本输出", "ms"),
     "cpuPct": ("平均 CPU", "%"),
     "memoryPct": ("峰值内存", "%"),
     "diskPct": ("磁盘新增占用", "%"),
-    "successPct": ("任务成功率", "%"),
 }
 
 
@@ -1100,7 +1094,6 @@ def mean(items):
 
 def summary(groups):
     """Pair tasks by lane. Shared resources are paired at whole-wave granularity."""
-    counts = {k: 0 for k in ARMS}
     pairs = {k: [] for k in ARMS}
     resources = {k: [] for k in ARMS}
     total = 0
@@ -1108,8 +1101,6 @@ def summary(groups):
         valid = True
         for left, right in zip(*(wave[k]["samples"] for k in ARMS), strict=True):
             total += 1
-            for k, s in zip(ARMS, (left, right)):
-                counts[k] += int(s["success"])
             if left["success"] and right["success"]:
                 pairs["baseline"].append(left)
                 pairs["full"].append(right)
@@ -1120,16 +1111,11 @@ def summary(groups):
                 resources[k].append(wave[k])
 
     def values(k):
-        times = sorted(s["durationMs"] for s in pairs[k])
-        first = mean([s["firstTextMs"] for s in pairs[k]])
         windows = resources[k]
         result = {
-            "durationMs": mean(times),
-            "p95Ms": times[math.ceil(0.95 * len(times)) - 1] if len(times) >= 20 else None,
-            "firstTextMs": first,
-            "successPct": 100 * counts[k] / total,
+            "durationMs": mean([s["durationMs"] for s in pairs[k]]),
+            "cpuPct": mean([w["cpuPct"] for w in windows]),
         }
-        result["cpuPct"] = mean([w["cpuPct"] for w in windows])
         for name in ("memoryPct", "diskPct"):
             vals = [w[name] for w in windows]
             result[name] = max(vals) if vals and None not in vals else None
@@ -1200,7 +1186,7 @@ def report(out, meta, waves, state):
         "",
         f"{state} · {meta['scenario']} · {meta['model']} · {meta['system']} · {meta['cores']} 核 · {meta['memoryMiB']:.0f} MiB",
         "",
-        "时延使用成功配对样本。资源按整轮配对，CPU 为各轮均值，内存、磁盘取峰值。百分比指标的变化量为百分点。P95 至少需要 20 对。",
+        "时延使用成功配对样本。资源按整轮配对，CPU 为各轮均值，内存、磁盘取峰值。百分比指标的变化量为百分点。",
         "",
     ]
     lines.extend(
@@ -1210,7 +1196,7 @@ def report(out, meta, waves, state):
         ]
     )
     if meta["model"] == "collector-replay":
-        lines.extend(["仅回放合成事件，未启动框架。首次文本为回放程序输出，不能推断真实用户时延。", ""])
+        lines.extend(["仅回放合成事件，未启动框架。回放耗时仅反映合成任务的处理开销。", ""])
 
     def fmt(x, unit):
         if x is None:

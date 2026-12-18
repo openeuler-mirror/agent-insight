@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RUNTIMES = Path(
-    os.getenv("INSIGHT_RUNTIME_ROOT", HERE.parent / "extensions/observation/agent-runtimes")
+    os.getenv("INSIGHT_RUNTIME_ROOT", HERE.parents[1] / "extensions/observation/agent-runtimes")
 ).resolve()
 SDK = {
     "langchain": "langchain-core",

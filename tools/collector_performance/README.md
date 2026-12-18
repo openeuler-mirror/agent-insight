@@ -1,6 +1,6 @@
 # Agent Insight 采集器性能压测操作手册
 
-在运行 Agent 的机器上执行 [collector_performance.py](collector_performance.py)，比较同一批任务在**未加载采集器**和**加载采集器并完整上报**时的时延、资源占用和成功率。结果写入本地报告。平台的「运行观测 → 链路追踪」用于核对上报数据，无需在网页上创建实验。
+在运行 Agent 的机器上执行 [collector_performance.py](collector_performance.py)，比较同一批任务在**未加载采集器**和**加载采集器并完整上报**时的平均执行时延、平均 CPU 使用率、峰值内存使用率和磁盘新增占用率。结果写入本地报告。平台的「运行观测 → 链路追踪」用于核对上报数据，无需在网页上创建实验。
 
 **第一次使用 OpenCode**，在同一终端依次[准备环境](#2-准备运行环境)、[配置平台和个人 Key](#3-配置平台个人凭据和插件路径)、[检测框架](#4-检查框架支持范围)、[运行快速验证](#51-快速验证)。确认上报成功后再加压。
 
@@ -32,9 +32,9 @@
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
-ls tools/collector_performance.py tools/collector_performance.json
+ls tools/collector_performance/collector_performance.py tools/collector_performance/collector_performance.json
 python3 --version
-python3 -B tools/collector_performance.py --help
+python3 -B tools/collector_performance/collector_performance.py --help
 ```
 
 看到脚本、配置文件以及中文帮助后继续。请保留整个仓库，脚本会加载同目录的 [框架适配](collector_targets.py)、[任务执行](collector_workload.py)、[回放程序](collector_replay.mjs) 和所选框架的运行时文件。
@@ -68,13 +68,13 @@ python3 -c 'import sys, psutil, opentelemetry.proto; print(sys.executable, psuti
 
 ```bash
 uv run --python 3.12 --with psutil --with opentelemetry-proto \
-  python -B tools/collector_performance.py --framework opencode --profile quick --interval 50 --quiet 1
+  python -B tools/collector_performance/collector_performance.py --framework opencode --profile quick --interval 50 --quiet 1
 ```
 
 ### 2.3 确认平台与插件
 
 1. 用**测试数据所属账号**在浏览器打开自己的平台，输入用户名、密码登录。如果无法登录，先联系部署管理员确认实例和账号。
-2. 打开「配置 → 客户端安装」，选择 Agent 所在机器的系统和 OpenCode。尚未安装时，按[客户端安装指南](../docs/zh/how-to/platform/client-install.md)在该机器执行页面给出的完整安装命令。命令含凭据，不要转发。已经装好插件可直接检查。
+2. 打开「配置 → 客户端安装」，选择 Agent 所在机器的系统和 OpenCode。尚未安装时，按[客户端安装指南](../../docs/zh/how-to/platform/client-install.md)在该机器执行页面给出的完整安装命令。命令含凭据，不要转发。已经装好插件可直接检查。
 3. 重启 OpenCode，发起一个新会话，回到「运行观测 → 链路追踪」确认能看到该账号的任务。压测时脚本会单独启动框架，无需手动保持这个会话运行。
 4. 在同一账号的「客户端安装」页找到**个人上报 Key**，第 3 节需要粘贴它。
 
@@ -148,8 +148,8 @@ if test -n "$AGENT_INSIGHT_CAPTURE_TOKEN"; then echo 'Key 已配置'; else echo 
 ## 4. 检查框架支持范围
 
 ```bash
-python3 -B tools/collector_performance.py --list-frameworks
-python3 -B tools/collector_performance.py --detect
+python3 -B tools/collector_performance/collector_performance.py --list-frameworks
+python3 -B tools/collector_performance/collector_performance.py --detect
 ```
 
 `--list-frameworks` 读取[本地配置表](collector_performance.json)，列出 21 个目标。`--detect` 额外查找当前 PATH 中的可执行文件或当前 Python 环境的包版本。两条命令均不连接服务，也不验证插件、登录或上报。下面是两行检测结果示例。
@@ -198,7 +198,7 @@ hermes      external driver  replay  traces    not detected
 在仓库根目录执行。以下示例都在本机启动任务，使用第 3 节设置的平台和个人 Key。
 
 ```bash
-python3 -B tools/collector_performance.py --framework opencode --profile quick --interval 50 --quiet 1 \
+python3 -B tools/collector_performance/collector_performance.py --framework opencode --profile quick --interval 50 --quiet 1 \
   --output "$HOME/agent-insight-reports/quick-$(date +%Y%m%d-%H%M%S)"
 ```
 
@@ -209,7 +209,7 @@ opencode 2 1 baseline ok
 opencode 2 1 full ok
 ```
 
-按第 7 节打开报告，确认两组均成功、未加载组没有上报、完整组的请求和确认数相等且大于零，再到平台检查账号归属。如果出现错误列表，先按第 9 节排查。只有 2 对样本时不计算 P95。
+按第 7 节打开报告，确认两组均成功、未加载组没有上报、完整组的请求和确认数相等且大于零，再到平台检查账号归属。如果出现错误列表，先按第 9 节排查。
 
 ### 5.2 按需求选择预设
 
@@ -224,16 +224,16 @@ opencode 2 1 full ok
 标准测试用来观察多轮文件读取下的性能。
 
 ```bash
-python3 -B tools/collector_performance.py --framework opencode --profile standard
+python3 -B tools/collector_performance/collector_performance.py --framework opencode --profile standard
 ```
 
 压力测试同时使用主任务并发、子 Agent 和文件读取。先按默认压力运行，有余量再增加并发或轮数。
 
 ```bash
-python3 -B tools/collector_performance.py --framework opencode --profile stress
+python3 -B tools/collector_performance/collector_performance.py --framework opencode --profile stress
 ```
 
-**只增加轮数**可增加样本量，**提高并发数**会增加同时运行的任务数。要让 2 并发也有机会得到 P95，至少需要 10 轮且 20 对全部成功。正式对照建议使用第 10 节示例。
+**只增加轮数**可增加样本量，**提高并发数**会增加同时运行的任务数。正式对照建议使用第 10 节示例。
 
 ### 5.3 分别测试复杂任务、子 Agent 和混合负载
 
@@ -241,15 +241,15 @@ python3 -B tools/collector_performance.py --framework opencode --profile stress
 
 ```bash
 # 复杂任务，主任务自己调用文件读取工具
-python3 -B tools/collector_performance.py --framework opencode \
+python3 -B tools/collector_performance/collector_performance.py --framework opencode \
   --scenario complex --concurrency 2 --reads 10 --iterations 3
 
 # 子 Agent 委派，1 个主任务调用 2 个子 Agent，每个子 Agent 读 2 个文件
-python3 -B tools/collector_performance.py --framework opencode \
+python3 -B tools/collector_performance/collector_performance.py --framework opencode \
   --scenario subagent --concurrency 1 --subagents 2 --reads 2 --iterations 3
 
 # 混合负载，增加主任务并发和每个子 Agent 的读取量
-python3 -B tools/collector_performance.py --framework opencode \
+python3 -B tools/collector_performance/collector_performance.py --framework opencode \
   --scenario mixed --concurrency 2,4 --subagents 4 --reads 10 --iterations 3
 ```
 
@@ -262,7 +262,7 @@ OpenCode 的 `subagent` 和 `mixed` 都执行真实委派，通过参数改变�
 ```bash
 for framework in opencode pi-agent
 do
-  python3 -B tools/collector_performance.py --framework "$framework" --profile quick || break
+  python3 -B tools/collector_performance/collector_performance.py --framework "$framework" --profile quick || break
 done
 ```
 
@@ -270,7 +270,7 @@ done
 
 ## 6. 命令行参数详解
 
-运行 `python3 -B tools/collector_performance.py --help` 或 `-h` 可查看帮助。以下 24 个选项都以 `--` 开头。开关直接添加，默认不启用。带值的选项在后面空一格填写值。除表中注明的特定模式外，均可省略。
+运行 `python3 -B tools/collector_performance/collector_performance.py --help` 或 `-h` 可查看帮助。以下 24 个选项都以 `--` 开头。开关直接添加，默认不启用。带值的选项在后面空一格填写值。除表中注明的特定模式外，均可省略。
 
 ### 6.1 框架、模式和输出
 
@@ -370,7 +370,7 @@ cat "$report_dir/report.md"
 ```
 
 - **`report.md`** 先看 `completed`、`failed`、`running` 或 `interrupted`，再看每档的配对数和有效资源轮次，最后比较指标。即使有报告文件也可能有失败。
-- **`summary.csv`** 每档每指标一行，用于表格对比。`changePct` 中的 `15` 表示 `15%`。导入表格后不要再将该值直接套用乘百的百分数格式。
+- **`summary.csv`** 每档 4 行，每个指标一行，用于表格对比。`changePct` 中的 `15` 表示 `15%`。导入表格后不要再将该值直接套用乘百的百分数格式。
 - **`samples.json`** 查看 `meta` 中的预设、实际参数、系统和版本，OpenCode 还记录插件及上传器哈希。`waves` 记录每档每轮、每组每个任务的证据，`summary` 存放汇总值。预热数据不写入正式样本。
 
 读取失败任务的诊断字段。使用上面设置的 `report_dir`，输出为空表示已记录的样本中未发现失败，还要核对报告状态与轮数。
@@ -402,12 +402,10 @@ PY
 
 | 指标 | 口径 |
 |---|---|
-| 平均执行时延、P95 | 从创建任务进程到进程退出，含框架启动及同步刷新。P95 取排序后第 ceil(0.95 × n) 个值，每档至少 20 对有效样本 |
-| 首次文本输出 | 从创建进程到解析到第一段助手可见文字。仅提供最终消息的 CLI 或 SDK 以最终文字事件为准。回放仅记录程序输出时间 |
+| 平均执行时延 | 对有效配对任务分别计算两组平均耗时。从创建任务进程到进程退出，含框架启动及同步刷新 |
 | 平均 CPU 使用率 | 每轮所跟踪进程的用户态和内核态 CPU 秒数之和除以采样窗口秒数和逻辑核数，取各有效轮平均。窗口包含退出后的上报等待和静默期 |
 | 峰值内存使用率 | 各采样点进程树 RSS 总和的峰值除以物理内存，同时给出 MiB。共享页可能重复计算 |
 | 磁盘新增占用率 | 本轮临时目录相对准备完毕时的逻辑文件大小增长峰值除以所在卷总容量，排除 node_modules、.npm 和符号链接。磁盘忙碌时间和写带宽不在此指标内 |
-| 任务成功率 | 每组成功任务数除以全部正式任务数，含失败和超时。时间仅用两边都成功的配对，资源仅用整轮都成功的配对 |
 
 **有效样本决定哪些数值可以比较。** 同一并发档位按轮次和任务位置配对。两组对应任务都成功才计入时延，整轮所有配对都成功才计入资源汇总。没有有效资源轮次时，资源指标显示 `—`。组别说明仍列出观测到的 RSS 和磁盘峰值，可能包含失败轮次。短命进程可能在两次采样之间退出。
 
@@ -418,18 +416,18 @@ PY
 | 平均执行时延 | 1000 ms | 1200 ms | 200 ms | 20% |
 | 平均 CPU | 10% | 12% | 2 个百分点 | 20% |
 | 峰值内存 | 5% | 6% | 1 个百分点 | 20% |
-| 任务成功率 | 100% | 95% | -5 个百分点 | -5% |
+| 磁盘新增占用 | 0.004% | 0.005% | 0.001 个百分点 | 25% |
 
-- 样本不足或分母为零时，无法计算的值在 Markdown 中显示 `—`，CSV 留空，JSON 写入 `null`。2 并发、10 轮只有 19 对成功时，P95 会留空。计算 P95 时每组分开取分位数，再计算差值。
+- 样本不足或分母为零时，无法计算的值在 Markdown 中显示 `—`，CSV 留空，JSON 写入 `null`。
 - `tailMs` 记录框架退出后到最后一次上报确认的额外等待，不计入进程执行时延。平台轨迹时长与脚本统计窗口不同，不能直接互换。
-- 先核对成功率、丢失确认和配对数量。再看平均时延、P95、首次文本和各项资源的绝对增量。磁盘基数很小时相对变化容易放大，可同时比较 MiB。重复多批后再判断是否超出自己的性能预算。
+- 先核对错误记录、上报确认数和配对数量，再看平均执行时延和各项资源的绝对增量。磁盘基数很小时相对变化容易放大，可同时比较 MiB。重复多批后再判断是否超出自己的性能预算。
 - 调整 `--quiet` 会改变资源采样窗口。对比两次运行时保持相同设置。对已结束进程，较长的静默期可能降低整轮平均 CPU。
 
 ## 9. 常见问题与排查顺序
 
 | 现象或错误 | 如何处理 |
 |---|---|
-| `can't open file` 或 `No such file or directory` | 若终端当前目录是 `collector-opencode-...`，先执行 `cd "$(git rev-parse --show-toplevel)"`。若结果在仓库外，先返回克隆仓库的实际路径。用 `ls tools/collector_performance.py` 验证 |
+| `can't open file` 或 `No such file or directory` | 若终端当前目录是 `collector-opencode-...`，先执行 `cd "$(git rev-parse --show-toplevel)"`。若结果在仓库外，先返回克隆仓库的实际路径。用 `ls tools/collector_performance/collector_performance.py` 验证 |
 | `No module named psutil` 或 `opentelemetry` | 执行 `python3 -c 'import sys; print(sys.executable)'`，在该解释器对应环境中按第 2 节安装依赖。`--detect` 成功不代表依赖齐全 |
 | `framework CLI missing` 或 `SDK missing` | 检查 `command -v opencode`、`--detect`、虚拟环境和 PATH。需要时指定 `--binary` |
 | `OpenCode collector or uploader missing` | 按第 3.2 节检查两个文件，确认自定义变量指向目录且没有沿用旧版本的路径 |
@@ -444,7 +442,7 @@ PY
 | `upload` | 按第 7.2 节查看失败任务。0 次请求时检查插件是否加载。有请求时比较请求数、确认数、主信号、`http` 和 `relayErrors`。`http` 只保留最后一次状态，即使为 200 也可能有未确认请求。保留原报告，尝试 `--quiet 1 --ack-timeout 20` 复测并核对平台索引 |
 | `driver_evidence` | 检查驱动是否逐行刷新 JSON、返回期望 ID、足够的读取证据及互不重复的子会话 ID |
 | `timeout` 或 `exit_数字` | 缩小并发、读取量和子任务数，检查框架是否能独立启动。任务确实较慢时增大 `--timeout`，上报等待由 `--ack-timeout` 控制 |
-| P95 或资源显示 `—` | 检查有效配对是否达到 20 对，以及是否有整轮成功。只增加失败轮次不能补齐有效样本 |
+| 时延或资源显示 `—` | 时延至少需要一对有效样本，资源至少需要一整轮全部任务通过。先检查失败任务的错误码 |
 | 上报已确认，平台没有数据 | 核对 Web 地址、账号、时间范围、框架及主子任务筛选，检查后台批次索引状态和服务日志 |
 
 ## 10. 完整复测示例
@@ -454,7 +452,7 @@ PY
 ```bash
 cd "$(git rev-parse --show-toplevel)"
 report_dir="$HOME/agent-insight-reports/opencode-$(date +%Y%m%d-%H%M%S)"
-python3 -B tools/collector_performance.py \
+python3 -B tools/collector_performance/collector_performance.py \
   --framework opencode --profile stress --scenario mixed \
   --concurrency 2,4 --iterations 10 --warmup 1 \
   --reads 10 --subagents 4 --interval 50 \
@@ -490,18 +488,18 @@ if test -f "$report_dir/report.md"; then cat "$report_dir/report.md"; fi
 配置好三个变量，再用小规模请求验证。
 
 ```bash
-python3 -B tools/collector_performance.py --framework opencode \
+python3 -B tools/collector_performance/collector_performance.py --framework opencode \
   --model real --scenario concurrent --concurrency 1 --iterations 1
 ```
 
-真实模型测试关闭工具调用，先缓冲模型响应再交给框架，因此首次可见文本时间包含缓冲时间，无法反映服务商的流式首 token 延迟。
+真实模型测试关闭工具调用，先缓冲模型响应再交给框架。平均执行时延包含模型请求和响应缓冲的耗时。
 
 ### 11.2 事件回放
 
 用于暂时无法运行完整宿主的场景。以下示例回放 Qoder 的采集事件，无需启动 IDE，仍需 Node.js、仓库中的采集器、有效的平台地址及上报 Key。
 
 ```bash
-python3 -B tools/collector_performance.py --framework qoder --replay \
+python3 -B tools/collector_performance/collector_performance.py --framework qoder --replay \
   --scenario complex --concurrency 2 --reads 5 --iterations 2 --interval 20
 ```
 
@@ -513,14 +511,14 @@ python3 -B tools/collector_performance.py --framework qoder --replay \
 
 驱动读取 `BENCH_FRAMEWORK`、`BENCH_VARIANT`（baseline/full）、`BENCH_SCENARIO`、`BENCH_ID`、`BENCH_PROMPT`、`BENCH_CHILDREN`、`BENCH_READS`、`BENCH_WORKSPACE` 和 `BENCH_RUNTIME`（仓库运行时路径提示，Dify 无对应源码目录）。完整组的上报地址和一次性凭据指向本机中转。子进程只接触本轮临时 Key。容器内的 127.0.0.1 指向容器自身，驱动与框架须能访问相同回环地址。
 
-驱动收到首段用户可见文字时即向标准输出写一行 JSON 并刷新，完成后再输出一行证据。示例中的 id 替换为 BENCH_ID 的值，reads 和 children 必须取自实际完成的读取与子会话。
+驱动须向标准输出写入至少一条非空的 `text` 事件，任务完成后再写入一条 `complete` 事件作为执行证据。每条事件为一行 JSON。示例中的 id 替换为 BENCH_ID 的值，reads 和 children 必须取自实际完成的读取与子会话。
 
 ```jsonl
 {"event":"text","text":"正在核对依赖"}
 {"event":"complete","id":"PERF_OK_example","reads":10,"children":["child-a","child-b"]}
 ```
 
-简单 CLI 也可用 `--command-json '["/path/to/cli","{prompt}"]'`。仅适用于 concurrent，替换独立参数后直接运行，不经过 shell。要求 CLI 单独一行输出提示中的完成标记。此时按该行出现时间计首文本。外部模式依赖驱动如实报告工作量，不具备 OpenCode 内置的子会话交叉校验。
+简单 CLI 也可用 `--command-json '["/path/to/cli","{prompt}"]'`。仅适用于 concurrent，替换独立参数后直接运行，不经过 shell。要求 CLI 单独一行输出提示中的完成标记。外部模式依赖驱动如实报告工作量，不具备 OpenCode 内置的子会话交叉校验。
 
 不要通过 `--pass-env` 传递个人上报 Key。已存在的隔离环境变量以及 `AGENT_INSIGHT_`、`OTEL_`、`BENCH_`、`OTLP_` 前缀的变量由脚本管理。传递变量时只写已导出的变量名，不写值。
 
