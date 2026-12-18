@@ -17,9 +17,9 @@ const files = [path.join(plugins, 'opencode-collector.js'), path.join(insight, '
 
 // GitCode !802 (77faad041), built at repository root with the locked esbuild version.
 // These collectors predate the release manifest. A text marker cannot prove ownership.
-const legacyDigests = new Set([
-  'c12291e13971fbb8f970e545e13445164ba9867af1039f45babf1b0e20b40311', // v1
-  '81699fea5ff35642f4495222993ae5b23cb3aeb2bbc87b99ce152870aee306b9', // v2
+const legacyDigests = new Map([
+  ['c12291e13971fbb8f970e545e13445164ba9867af1039f45babf1b0e20b40311', '1'],
+  ['81699fea5ff35642f4495222993ae5b23cb3aeb2bbc87b99ce152870aee306b9', '2'],
 ]);
 
 function read(file) {
@@ -123,10 +123,22 @@ function judgeDefinition(major) {
     'steps: 2', ...policy, '---', ''].join('\n'));
 }
 
+function inlineJudge(source) {
+  // Preserve quoted strings (including URLs) when stripping JSONC comments and trailing commas.
+  const json = source.trim().replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    token => token.startsWith('"') ? token : ' ');
+  try {
+    const settings = JSON.parse(json.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, token => token === ',' ? '' : token));
+    return ['agent', 'agents'].some(key => Object.hasOwn(settings?.[key] ?? {}, 'ras-judge'));
+  } catch {
+    // Preserve possible user definitions in configuration formats we cannot parse.
+    return /["']ras-judge["']\s*:/.test(json);
+  }
+}
+
 /** Respect separate agent files and inline definitions, including JSON with comments. */
 function hasCustomJudge() {
-  const inline = /["']ras-judge["']\s*:/;
-  if (inline.test(process.env.OPENCODE_CONFIG_CONTENT || '')) return true;
+  if (process.env.OPENCODE_CONFIG_CONTENT && inlineJudge(process.env.OPENCODE_CONFIG_CONTENT)) return true;
   const roots = new Set([config, path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode'),
     path.join(home, '.opencode')]);
   for (const root of roots) {
@@ -136,11 +148,38 @@ function hasCustomJudge() {
     }
     for (const name of ['config.json', 'opencode.json', 'opencode.jsonc']) {
       const file = path.join(root, name);
-      if (fs.existsSync(file) && inline.test(fs.readFileSync(file, 'utf8'))) return true;
+      if (fs.existsSync(file) && inlineJudge(fs.readFileSync(file, 'utf8'))) return true;
     }
   }
   const extra = process.env.OPENCODE_CONFIG;
-  return !!extra && fs.existsSync(extra) && inline.test(fs.readFileSync(extra, 'utf8'));
+  return !!extra && fs.existsSync(extra) && inlineJudge(fs.readFileSync(extra, 'utf8'));
+}
+
+function versionMajor(version) {
+  return /^(?:opencode\s+)?v?(\d+)\./i.exec(version)?.[1];
+}
+
+function selectVersion(requested, prior, installed) {
+  if (requested) {
+    if (requested !== '1' && requested !== '2') throw Error('Unsupported OpenCode major version');
+    return { major: requested, version: '' };
+  }
+  for (const binary of new Set([process.env.OPENCODE_BIN, process.env.DEVICE_OPENCODE_BINARY, 'opencode'])) {
+    if (!binary) continue;
+    const result = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+    if (result.status !== 0) continue;
+    const version = result.stdout.trim();
+    const major = versionMajor(version);
+    if (!major) continue;
+    if (major !== '1' && major !== '2') throw Error('Unsupported OpenCode version: ' + major);
+    return { major, version };
+  }
+  // Earlier managed releases recorded only the probe output and used v2 for unknown versions.
+  const saved = prior ? prior.major ?? versionMajor(prior.version) ?? '2' : installed && legacyDigests.get(hash(installed));
+  const major = saved === '2' ? '2' : '1';
+  console.warn('Could not detect OpenCode version. ' + (saved ? 'Keeping v' + major : 'Installing v1 by default') +
+    '. Use --opencode-major 1 or --opencode-major 2 to select the host version.');
+  return { major, version: prior?.version ?? '' };
 }
 
 /** A successful probe commits the transaction by removing the only rollback snapshot. */
@@ -148,28 +187,22 @@ function upgrade(release) {
   const judgeDir = path.dirname(judgeFile);
   if (fs.existsSync(judgeDir) && !fs.lstatSync(judgeDir).isDirectory()) throw Error('Unsafe OpenCode agent directory');
   recover();
-  const binary = process.env.DEVICE_OPENCODE_BINARY || 'opencode';
-  const probeVersion = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
-  const version = probeVersion.status === 0 ? probeVersion.stdout.trim() : '';
-  const detected = /^(?:opencode\s+)?v?(\d+)\./i.exec(version)?.[1];
-  if (detected && detected !== '1' && detected !== '2') throw Error('Unsupported OpenCode version: ' + detected);
-  if (!detected) console.warn('Could not detect OpenCode version. Installing the v2 collector by default.');
-  const major = detected ?? '2';
-  const scope = hash(release.origin).slice(0, 24);
-  const collector = verified(release[major]);
-  const uploader = verified(release.uploader);
   const previous = files.map(read);
   const prior = previous[3] && JSON.parse(previous[3]);
   if (previous[0] && previous[3] && hash(previous[0]) !== prior?.digest) throw Error('Modified OpenCode plugin');
   if (previous[0] && !previous[3] && !legacyDigests.has(hash(previous[0]))) throw Error('Unmanaged OpenCode plugin');
   if (prior && previous[1] && hash(previous[1]) !== prior.uploader) throw Error('Modified uploader');
+  const { major, version } = selectVersion(release.opencodeMajor, prior, previous[0]);
+  const scope = hash(release.origin).slice(0, 24);
+  const collector = verified(release[major]);
+  const uploader = verified(release.uploader);
   const settings = (previous[2]?.toString() || '').split(/\r?\n/).filter(line =>
     !/^\s*(?:export\s+)?(?:AGENT_INSIGHT_PLATFORM_URL|AGENT_INSIGHT_CAPTURE_TOKEN|AGENT_INSIGHT_API_KEY|AGENT_INSIGHT_OPENCODE_UPLOADER|PROJECT_ID)\s*=/.test(line));
   settings.push('AGENT_INSIGHT_PLATFORM_URL=' + release.origin, 'AGENT_INSIGHT_API_KEY=' + release.key);
   const owned = previous[4] && prior?.judgeDigest === hash(previous[4]);
   const manageJudge = (!previous[4] || owned) && !hasCustomJudge();
   const judge = manageJudge ? judgeDefinition(major) : previous[4];
-  const manifest = { version, scope, digest: hash(collector), uploader: hash(uploader),
+  const manifest = { major, version, scope, digest: hash(collector), uploader: hash(uploader),
     ...(manageJudge && { judgeDigest: hash(judge) }) };
   const data = [collector, uploader, Buffer.from(settings.join('\n').trimStart() + '\n'), Buffer.from(JSON.stringify(manifest)), judge];
   probe(collector, major, scope, false);

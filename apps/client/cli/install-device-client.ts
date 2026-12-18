@@ -23,7 +23,7 @@ const installTokenPattern = /^device-install(?:-mock)?\.(?:collectors\.)?[A-Za-z
 const installKeyPattern = /^aii1_[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{43}$/;
 const supportedFrameworks = new Set<string>(installerFrameworks);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-const usage = 'Usage: bash -s -- (--install-key <install-key> | --token <enrollment-token> | --key <capture-key>) [--agents opencode,... | --select] [--dify-endpoint URL] [--mcts-repo DIR] [--work-dir DIR] [--opencode-model MODEL]';
+const usage = 'Usage: bash -s -- (--install-key <install-key> | --token <enrollment-token> | --key <capture-key>) [--agents opencode,... | --select] [--dify-endpoint URL] [--mcts-repo DIR] [--work-dir DIR] [--opencode-model MODEL] [--opencode-major 1|2]';
 
 class InstallError extends Error {}
 
@@ -33,12 +33,13 @@ function input(args: string[]) {
     ({ values } = parseArgs({ args, strict: true, options: {
       'install-key': { type: 'string' }, token: { type: 'string' }, key: { type: 'string' }, agents: { type: 'string' }, select: { type: 'boolean' },
       'dify-endpoint': { type: 'string' }, 'mcts-repo': { type: 'string' }, 'work-dir': { type: 'string' },
-      'opencode-model': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      'opencode-model': { type: 'string' }, 'opencode-major': { type: 'string' }, help: { type: 'boolean', short: 'h' },
     } }));
   } catch { throw new InstallError(usage); }
   if (values.help) return;
   const installKey = values['install-key'];
   if ((!installKey && !values.token && !values.key) || (installKey !== undefined && (!installKeyPattern.test(installKey) || values.token !== undefined)) ||
+      (values['opencode-major'] !== undefined && !['1', '2'].includes(values['opencode-major'])) ||
       (values.token !== undefined && !installTokenPattern.test(values.token)) ||
       (values.key !== undefined && !tokenPattern.test(values.key)) || (values.select && values.agents !== undefined)) {
     throw new InstallError(usage);
@@ -104,16 +105,33 @@ async function requestInstallToken(origin: string, platform: 'linux' | 'macos', 
   return result.installToken;
 }
 
+function deviceDirectory(scope: string) {
+  return resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'), 'device-client', scope);
+}
+
 async function installCollectors(origin: string, platform: 'linux' | 'macos', key: string, options: NonNullable<ReturnType<typeof input>>) {
   const url = new URL('/v1/platform/installers/' + (options.select ? 'auto' : 'standard'), origin);
   url.search = new URLSearchParams({ platform, ...(!options.select && { frameworks: options.frameworks.join(',') }) }).toString();
+  const includesOpenCode = options.select || options.frameworks.includes('opencode');
+  const major = options['opencode-major'];
+  if (includesOpenCode && major) url.searchParams.set('opencode-major', major);
   const response = await download(url, { headers: bearer(key) }, 'Could not download the collectors. Check the capture key and selected frameworks');
   const payload = await bytes(response, 128 * 1024 ** 2);
   const temporary = await mkdtemp(join(tmpdir(), 'agent-insight-device-collectors-'));
   try {
     const script = join(temporary, 'collectors.sh');
     await writeAtomicFile(script, payload);
+    // Capture-only and failed enrollment paths also need the device's saved executable.
+    let binary: string | undefined;
+    if (includesOpenCode && !major && !process.env.DEVICE_OPENCODE_BINARY && !process.env.OPENCODE_BIN) {
+      const directory = deviceDirectory(sha256(origin).slice(0, 24));
+      const prior = await previousService(join(directory, 'service.json'));
+      if (prior?.stateDirectory === directory && prior.opencodeBinary) {
+        binary = await findOpenCode(process.env.PATH ?? '/usr/bin:/bin', prior.opencodeBinary);
+      }
+    }
     const env = { ...process.env,
+      ...(binary && { DEVICE_OPENCODE_BINARY: binary }),
       ...(options['dify-endpoint'] && { AGENT_INSIGHT_DIFY_ENDPOINT: options['dify-endpoint'] }),
       ...(options['mcts-repo'] && { AGENT_INSIGHT_MCTS_REPO_DIR: options['mcts-repo'] }),
     };
@@ -230,7 +248,7 @@ async function main() {
 async function installEnrolledDevice(origin: string, platform: 'linux' | 'macos',
   options: NonNullable<ReturnType<typeof input>>, configureCollectors: (key: string) => Promise<void>) {
   const scope = sha256(origin).slice(0, 24);
-  const directory = resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'), 'device-client', scope);
+  const directory = deviceDirectory(scope);
   await ensureStateDirectory(directory);
   const lockPath = join(directory, 'install.lock');
   await (await open(lockPath, 'a', 0o600)).close();

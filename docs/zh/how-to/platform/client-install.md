@@ -49,7 +49,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 
 ## 4. 安装脚本写了什么
 
-OpenCode Trace 采集支持 1.x 和 2.x。安装脚本在当前用户的环境中运行 `opencode --version`，只安装对应主版本的插件。未识别出版本时会提示并默认安装 v2。切换主版本或遇到版本识别提示时，先确认当前终端的 `opencode --version`，再重新安装采集器并重启 OpenCode。
+**OpenCode 主版本**。在客户端安装页选择自动识别、1.x 或 2.x。对于内置 OpenCode 的宿主（如 ucode），请按宿主实际版本选择，重启宿主后发起新任务验证。
+
+[选中 OpenCode 并指定 1.x 的示例（浅色）](../../../images/install-opencode-zh-light.png) · [深色示例](../../../images/install-opencode-zh-dark.png)
+
+- Linux 和 macOS 可在复制的命令末尾加 `--opencode-major 1` 或 `--opencode-major 2`。Windows、用户名直连和直接下载脚本时，在安装器 URL 后追加 `&opencode-major=1` 或 `&opencode-major=2`。终端选择框架时也会保留指定值，未选 OpenCode 时忽略。
+- 指定版本优先。自动识别依次尝试 `OPENCODE_BIN`、`DEVICE_OPENCODE_BINARY` 和 PATH 中的 `opencode`，读取各自的 `--version`。重装设备时可复用同一平台保存的可执行文件。无法探测时沿用托管插件的主版本，首次安装默认 1.x。切换主版本后请重新安装。
+- 如果宿主的 PATH 中没有 Node.js，可在宿主环境或 `~/.agent-insight/.env` 中设置 `AGENT_INSIGHT_NODE_BIN` 为可执行文件的绝对路径，例如 `C:\ucode\runtime\node.exe`。宿主环境优先，安装命令本身仍需 Node.js。支持改名的 Node.js 和 Bun。重启后检查 `~/.agent-insight/logs/opencode_plugin.log`。出现 `uploaderRuntime.fallback` 表示已尝试自动查找，`runtimeUnavailable=1` 表示需修正路径或权限。
 
 | 默认位置 | 内容与配置 |
 | --- | --- |

@@ -63,7 +63,7 @@ export function createPersonalInstallers(distribution: ClientInstallDownloadServ
       async function prepare(framework: string): Promise<InstallStep | undefined> {
         if (!frameworks.some(available => available === framework)) return;
         if (framework === 'opencode' && collector && upgrade && uploader) {
-          return { framework, kind: 'script', artifact: opencodeInstallScript(platform, origin, key, collector.bytes, uploader.bytes, upgrade.bytes, v1?.bytes).bytes.toString('base64') };
+          return { framework, kind: 'script', artifact: opencodeInstallScript(platform, origin, key, collector.bytes, uploader.bytes, upgrade.bytes, v1?.bytes, selection.opencodeMajor).bytes.toString('base64') };
         }
         if (framework === 'claude') return { framework, kind: 'claude' };
         if (framework === 'dify') {
@@ -84,7 +84,7 @@ export function createPersonalInstallers(distribution: ClientInstallDownloadServ
       }
       const prepareGateway = steps.some(step => step.kind !== 'unavailable' && gatewayFrameworks.has(step.framework));
       const gateway = prepareGateway ? await asset(context, 'llm-gateway-bundle').catch(() => undefined) : undefined;
-      const settings = { origin, projectId: context.projectId, key, platform, steps, available: auto ? frameworks : [],
+      const settings = { origin, projectId: context.projectId, key, platform, steps, opencodeMajor: selection.opencodeMajor, available: auto ? frameworks : [],
         gateway: prepareGateway ? gateway?.bytes.toString('base64') ?? null : undefined };
       const source = 'const install = ' + JSON.stringify(settings) + ';\n' + runner;
       const windows = platform === 'windows';
@@ -279,6 +279,7 @@ async function main() {
     }
     const download = new URL('/v1/platform/installers/standard', install.origin);
     download.search = new URLSearchParams({ platform: install.platform, frameworks: supported.join(',') });
+    if (install.opencodeMajor && supported.includes('opencode')) download.searchParams.set('opencode-major', install.opencodeMajor);
     const result = await fetch(download, { headers: { Authorization: 'Bearer ' + install.key }, redirect: 'error' });
     if (!result.ok) throw new Error('Selected installers could not be downloaded (HTTP ' + result.status + ').');
     runScript(Buffer.from(await result.arrayBuffer()));

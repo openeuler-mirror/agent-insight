@@ -418,7 +418,9 @@ export async function createCoreSuite(t) {
         const script = await request(path, { headers: { Authorization: 'Bearer ' + apiKey } });
         const installer = join(root, 'install-opencode.sh');
         await writeFile(installer, script, { mode: 0o600 });
-        await run('bash', [installer], { env: runtimeEnv, cwd: workingDirectory, timeout: 20_000 });
+        // 安装脚本靠 PATH 或 DEVICE_OPENCODE_BINARY 判断 OpenCode 主版本。测试用绝对路径
+        // 运行 2.x 且 PATH 里没有 opencode，不传这个路径就会探测失败装成 1.x 插件。
+        await run('bash', [installer], { env: { ...runtimeEnv, DEVICE_OPENCODE_BINARY: binary }, cwd: workingDirectory, timeout: 20_000 });
         const local = await readFile(join(runtimeEnv.AGENT_INSIGHT_HOME, '.env'), 'utf8');
         assert.ok(local.includes('AGENT_INSIGHT_API_KEY=' + apiKey) && local.includes('AGENT_INSIGHT_PLATFORM_URL=' + origin));
         await stat(join(configDir, 'plugins', 'opencode-collector.js'));

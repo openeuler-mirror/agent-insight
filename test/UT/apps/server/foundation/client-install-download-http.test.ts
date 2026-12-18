@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,10 +37,7 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
     const key = args[1].key;
     if (key === 'opencode-upgrade') return { filename: key, mediaType: 'application/javascript',
       bytes: readFileSync('apps/client/src/install/opencode-upgrade.cjs') };
-    const file = await mock.getAsset(...args);
-    if (key !== 'opencode-v1' && key !== 'opencode') return file;
-    const entry = key === 'opencode' ? '{setup(){}}' : 'function(){}';
-    return { ...file, bytes: Buffer.from(file.bytes + 'export default Object.assign(' + entry + ',{insightCheck(){}});') };
+    return mock.getAsset(...args);
   } };
   const distribution = bootstrap ? {
     ...fixtures,
@@ -275,8 +272,13 @@ test('the published installer switches between single-export OpenCode v1 and v2 
     return spawnSync('bash', [], { input, encoding: 'utf8', env: { HOME: home, PATH: home + ':' + process.env.PATH,
       OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: join(home, 'insight') } });
   };
+  mkdirSync(config, { recursive: true });
+  writeFileSync(join(config, 'opencode.jsonc'), [
+    '// "ras-judge": {"model":"ignored"}',
+    '{"url":"https://example.org/a/*b*/","agent":{/* "ras-judge": {} */},"other":{"ras-judge":{}},}',
+  ].join('\n'));
   for (const [version, expected] of [
-    ['1.18.14', 1], ['opencode v2.0.32', 2], ['opencode v1.19.0', 1], ['2.0.32', 2], ['unknown', 2],
+    ['unknown', 1], ['1.18.14', 1], ['opencode v2.0.32', 2], ['opencode v1.19.0', 1], ['2.0.32', 2], ['unknown', 2],
   ] as const) {
     const result = install(version);
     assert.equal(result.status, 0, result.stderr);
@@ -292,6 +294,15 @@ test('the published installer switches between single-export OpenCode v1 and v2 
     if (version === 'unknown') assert.match(result.stderr, /Could not detect OpenCode version/);
     if (expected === 1) assert.equal(typeof exports.default, 'function');
     else assert.equal(typeof exports.default.setup, 'function');
+  }
+  for (const major of ['1', '2'] as const) {
+    const forced = (await service.installer(context, { ...selection, opencodeMajor: major }, token)).bytes;
+    const result = install(major === '1' ? '2.0.32' : '1.19.6', forced);
+    assert.equal(result.status, 0, result.stderr);
+    const expected = readFileSync(join(release, major === '1' ? 'opencode-v1-collector.js' : 'opencode-collector.js'));
+    assert.deepEqual(readFileSync(plugin), expected);
+    assert.equal(install('unknown').status, 0);
+    assert.deepEqual(readFileSync(plugin), expected);
   }
   const previous = readFileSync(plugin);
   assert.equal(install('3.0.0').status, 1);
@@ -351,6 +362,13 @@ test('migrated asset client gets a real gzip archive and typed message fixture',
   assert.equal(samples.message.payload.sizeBytes, Buffer.byteLength(JSON.stringify(samples.examplePayload)));
   const collector = await (await client.downloadAsset('opencode')).text();
   assert.match(collector, /^\/\* Agent Insight Mock/);
+  for (const key of ['opencode', 'opencode-v1'] as const) {
+    const bytes = (await createClientInstallDownloadMock().getAsset(
+      { projectId: 'default', principalId: 'test', requestId: 'test' }, { key })).bytes;
+    const entry = (await import('data:text/javascript;base64,' + bytes.toString('base64'))).default;
+    assert.equal(typeof (key === 'opencode' ? entry.setup : entry), 'function');
+    assert.equal(typeof entry.insightCheck, 'function');
+  }
   const archive = await client.downloadAsset('codex.assets', 'codex-collector-bundle.zip');
   assert.equal(archive.type, 'application/zip');
   const zip = Buffer.from(await archive.arrayBuffer());
@@ -540,4 +558,45 @@ test('published !802 collectors upgrade only when their original content is inta
     assert.equal(result.status, 0, result.stderr);
     assert.notDeepEqual(readFileSync(file), original);
   }
+});
+
+test('the installation command carries the requested OpenCode major version into the collector script', async t => {
+  const { origin } = await setup(t, true, false, Date.now, true);
+  const path = origin + prefix + '/installers/standard?platform=linux&frameworks=opencode&opencode-major=1';
+  const issued = await fetch(path, { method: 'POST', headers: { Authorization: 'Bearer ' + token, Origin: origin } });
+  assert.equal(issued.status, 200);
+  const { apiKey } = await issued.json();
+  const artifact = await fetch(path, { headers: { Authorization: 'Bearer ' + apiKey } });
+  assert.equal(artifact.status, 200);
+  const script = await artifact.text();
+  const step = JSON.parse(/const install = (\{.*?\});/s.exec(script)?.[1] ?? '{}') as {
+    opencodeMajor?: string;
+    steps?: { framework: string; artifact?: string }[];
+  };
+  assert.equal(step.opencodeMajor, '1');
+  const collector = Buffer.from(step.steps?.find(item => item.framework === 'opencode')?.artifact ?? '', 'base64').toString('utf8');
+  assert.match(collector, /"opencodeMajor":"1"/);
+
+  // Exercise the real second request, with a conflicting version visible on the device.
+  const auto = await fetch(origin + prefix + '/installers/auto?platform=linux&opencode-major=1',
+    { headers: { Authorization: 'Bearer ' + apiKey } });
+  assert.equal(auto.status, 200);
+  const home = mkdtempSync(join(tmpdir(), 'insight-auto-install-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const binary = join(home, 'private-opencode');
+  writeFileSync(binary, '#!/bin/sh\necho 2.0.32\n', { mode: 0o700 });
+  const child = spawn('bash', [], { env: {
+    HOME: home, PATH: process.env.PATH, AGENT_INSIGHT_HOME: home, OPENCODE_BIN: binary, AGENT_INSIGHT_INSTALL_FRAMEWORKS: 'opencode',
+  }, timeout: 15000 });
+  const closed = once(child, 'close');
+  let error = '';
+  child.stderr.on('data', chunk => { error += chunk; });
+  child.stdin.end(await auto.text());
+  assert.equal((await closed)[0], 0, error);
+  assert.equal(JSON.parse(readFileSync(join(home, 'opencode-release.json'), 'utf8')).major, '1');
+
+  const rejected = await fetch(origin + prefix + '/installers/standard?platform=linux&frameworks=opencode&opencode-major=3',
+    { headers: { Authorization: 'Bearer ' + apiKey } });
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json()).code, 'INSTALLER_OPENCODE_MAJOR_INVALID');
 });

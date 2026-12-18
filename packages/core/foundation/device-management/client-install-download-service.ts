@@ -8,6 +8,8 @@ export interface InstallerSelection {
   variant: InstallerVariant;
   platform: InstallerPlatform;
   frameworks: readonly string[];
+  /** Overrides version detection on the device. */
+  opencodeMajor?: '1' | '2';
 }
 
 export interface InstallDownload {

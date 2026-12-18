@@ -91,6 +91,12 @@ const unavailable = () =>
   deviceManagementError('INSTALL_ASSET_MOCK_UNAVAILABLE', 'not-found', 'This file is unavailable in the download Mock.');
 
 function assetFixture(filename: string): InstallDownload {
+  if (filename === 'opencode-collector.js' || filename === 'opencode-v1-collector.js') {
+    const entry = filename === 'opencode-collector.js'
+      ? 'export default { id: "agent-insight.trace", setup() {}, insightCheck() {} };'
+      : 'export default Object.assign(function WittySkillInsightOtelPlugin() { return {}; }, { insightCheck() {} });';
+    return text(filename, 'application/javascript', '/* ' + fixtureNotice + ' */\n' + entry + '\n');
+  }
   if (filename === 'opencode-upgrade.cjs') return text(filename, 'application/javascript',
     'module.exports = () => console.log(' + JSON.stringify(fixtureNotice) + ');\n');
   if (filename === 'example-messages.json') return exampleMessages();
