@@ -45,8 +45,8 @@ function putSession(res: ServerResponse, login: AccountLogin,
   { extraCookies = [], secure = true }: { extraCookies?: string[]; secure?: boolean } = {},
 ) {
   res.setHeader('Set-Cookie', [
-    cookie(setupName, login.state === 'password_setup' ? login.session : '', passwordPath, login.state === 'password_setup' ? 600 : 0, 'Strict', secure),
-    cookie(sessionName, login.state === 'authenticated' ? login.session : '', '/', login.state === 'authenticated' ? 28_800 : 0, 'Strict', secure),
+    cookie(setupName, login.state === 'password_setup' ? login.session : '', passwordPath, login.state === 'password_setup' ? login.maxAgeSeconds : 0, 'Strict', secure),
+    cookie(sessionName, login.state === 'authenticated' ? login.session : '', '/', login.state === 'authenticated' ? login.maxAgeSeconds : 0, 'Strict', secure),
     cookie('obs_session', '', '/', 0, 'Strict', secure),
     ...extraCookies,
   ]);
@@ -235,6 +235,18 @@ export function createAccountsController(
     if (method === 'GET' && path === '/v1/auth/login-mode') {
       const mode = native?.service.mode ?? (fixture && external ? external.mode : accounts ? 'standalone' : 'project');
       json(res, 200, { mode });
+      return true;
+    }
+    if (path === '/v1/auth/session' && (method === 'GET' || method === 'POST')) {
+      const service = native?.service ?? accounts;
+      if (!service || readSessionCookie(req, 'obs_session')) {
+        noContent(res);
+        return true;
+      }
+      const renew = method === 'POST';
+      if (renew) requireSameOrigin(req, native?.service.origin ?? configuredOrigin ?? directPlatformOrigin(req));
+      const remainingMs = await service.sessionRemainingMs(session(req), renew);
+      json(res, 200, { remainingMs, idleSeconds: service.sessionPolicy.idleSeconds });
       return true;
     }
     if (nativeRoutes && await nativeRoutes(req, res, url, requestId)) return true;

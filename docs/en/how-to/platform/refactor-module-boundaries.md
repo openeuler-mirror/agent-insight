@@ -516,7 +516,7 @@ In a standalone account deployment, sign in with your username or email and pass
 
 Choose **Change password** from the personal menu. A regular change requires the current password. After signing in with an activation password, enter and confirm the new password. If saving fails, the form shows the error and keeps your entries so you can correct them.
 
-Opening a protected page such as Experiments, Debug Workbench, or Traces while signed out or after your session expires takes you to the sign-in page. After signing in, you return to the original link with its query parameters.
+A protected page opens the sign-in page when you are signed out or your session expires during use. After signing in, you return to the original link with its query parameters. Only a 401 with `AUTH_REQUIRED` from a workspace API triggers this redirect. See [Sign in and verify](deploy.md#sign-in-and-verify).
 
 Read and update model registration and web search settings at `/v1/projects/{projectId}/platform/model-config`. Test provider connectivity at `/test` under the same path. Saved model configurations are scoped by project and account. Evaluation, diagnosis, and optimization use these models through their own workflows.
 

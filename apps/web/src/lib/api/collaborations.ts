@@ -65,7 +65,7 @@ export function createCollaborationsClient(transport: typeof fetch = fetch) {
       const detail = body as Partial<ApiError> | undefined;
       if (typeof detail?.code === 'string' && typeof detail.message === 'string' &&
           typeof detail.error_id === 'string' && typeof detail.request_id === 'string' && typeof detail.retryable === 'boolean') {
-        throw new ApiRequestError(response.status, detail as ApiError);
+        throw ApiRequestError.fromResponse(response.status, detail as ApiError, signal);
       }
       throw createUiError("web.errors.collaborations.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
     }

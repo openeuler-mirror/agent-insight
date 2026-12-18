@@ -1,5 +1,5 @@
 import type { ProjectIdentity } from './access-service';
-import type { AccountLogin } from './account-session-service';
+import type { AccountLogin, AccountSessionLifetime } from './account-session-service';
 
 export type ExternalLoginMode = 'organization' | 'idaas_oauth';
 
@@ -15,7 +15,7 @@ export interface ExternalLoginFixtureService {
   restore(session?: string): AccountLogin;
 }
 
-export interface NativeExternalIdentityService {
+export interface NativeExternalIdentityService extends AccountSessionLifetime {
   readonly mode: ExternalLoginMode;
   readonly origin: string;
   readonly organizationCookie?: string;

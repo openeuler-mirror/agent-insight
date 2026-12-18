@@ -152,6 +152,10 @@ Complete installers are cached in `data/client-installers/<Git revision>/`. A ne
 
 ## Sign in and verify
 
+Local, organization and IDaaS sessions expire after 8 hours without user input or 7 days from sign-in, whichever comes first. Clicks, keystrokes and scrolling can extend the session. Polling and switching tabs do not. When the session expires, the workspace opens the sign-in page and returns to the original link after sign-in. Unsaved form entries are lost.
+
+For source and image deployments, set `PLATFORM_SESSION_IDLE_SECONDS` (default `28800`) and `PLATFORM_SESSION_MAX_SECONDS` (default `604800`) in the selected environment file. Both take whole seconds from 1 to 31536000. The idle limit cannot exceed the maximum. The API checks both values at startup and rejects invalid settings. Use the same values on all instances. Run the usual database migration on upgrade. Existing sessions retain their original expiry. New sessions support renewal. The 10-minute password setup window and project tokens are unaffected.
+
 1. Open `http://SERVER-IP:4311` or your configured public address. Use `admin` and the initial `PLATFORM_LOCAL_ACCOUNT_PASSWORD` from the selected file for the first login.
 2. Open Traces and Client Installation. Before copying a command for a remote device, check that the address is reachable from that device.
 3. For source, inspect `logs/server.log` and `logs/web.log`. For images, this example reads logs using the default environment file at the repository root.

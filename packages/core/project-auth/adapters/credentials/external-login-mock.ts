@@ -30,7 +30,7 @@ interface Attempt {
 }
 
 export function createExternalLoginFixture(
-  accounts: Pick<AccountSessionService, 'login'> & { authenticate(session: string, projectId: string): ProjectIdentity },
+  accounts: Pick<AccountSessionService, 'login' | 'sessionPolicy'> & { authenticate(session: string, projectId: string): ProjectIdentity },
   projectId: string, now: () => number = Date.now,
 ): ExternalLoginFixtureService {
   const attempts = new Map<string, Attempt>();
@@ -53,7 +53,7 @@ export function createExternalLoginFixture(
   function restore(session?: string): AccountLogin {
     if (!session) throw invalidState();
     accounts.authenticate(session, projectId);
-    return { state: 'authenticated', session };
+    return { state: 'authenticated', session, maxAgeSeconds: accounts.sessionPolicy.maxSeconds };
   }
 
   return {

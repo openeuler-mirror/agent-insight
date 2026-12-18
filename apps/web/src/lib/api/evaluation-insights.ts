@@ -154,7 +154,7 @@ export function createEvaluationInsightsApi(transport: typeof fetch = fetch) {
       const error: Partial<ApiError> | undefined = body;
       if (typeof error?.code === 'string' && typeof error.error_id === 'string' &&
           typeof error.request_id === 'string' && typeof error.message === 'string') {
-        throw new ApiRequestError(response.status, error as ApiError);
+        throw ApiRequestError.fromResponse(response.status, error as ApiError, signal);
       }
       throw createUiError('web.errors.evaluation-insights.httpFailure', 'WEB_API_RESPONSE_ERROR', { status: response.status });
     }

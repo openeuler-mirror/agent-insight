@@ -91,3 +91,16 @@ test('login errors follow the selected mode and language and retain identifiers'
   const limited = new ApiRequestError(429, { ...error.details, code: 'RATE_LIMITED' });
   assert.match(formatLoginError(limited, createTranslator('zh'), 'standalone'), /^登录失败次数过多/);
 });
+
+test('expired sessions return to the current workspace link without login loops', async () => {
+  const { expiredLoginPath } = await import('../../../../../apps/web/src/lib/api/login');
+  const location = (path: string) => new URL(path, 'https://platform.example');
+  const original = '/trace/abc?spanId=def&page=2#selected';
+  const login = location(expiredLoginPath(location(original))!);
+  assert.equal(login.pathname, '/login');
+  assert.equal(login.searchParams.get('returnTo'), original);
+  assert.equal(login.searchParams.get('expired'), '1');
+  assert.equal(expiredLoginPath(location('/login?expired=1')), undefined);
+  const setup = location(expiredLoginPath(location('/config/password?returnTo=%2Fexperiments%3Fpage%3D2'))!);
+  assert.equal(setup.searchParams.get('returnTo'), '/experiments?page=2');
+});

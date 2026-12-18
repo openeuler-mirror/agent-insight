@@ -114,3 +114,21 @@ test('fixture attempts and completion tickets expire independently', async () =>
   now += 240_000;
   await assert.rejects(fixture.identify('idaas_oauth', { ...delayed, username, password }), /expired/);
 });
+
+test('account activity requires a same-origin request and never replaces the login cookie', () => run('organization', async (api, accounts) => {
+  const { session } = await accounts.login(username, password);
+  const path = '/v1/auth/session';
+  const headers = { cookie: 'ai_account_session=' + session, origin };
+  const status = await api(path, { headers });
+  assert.equal(status.status, 200);
+  assert.ok((await status.json()).remainingMs > 0);
+  assert.equal((await api(path, { method: 'POST', headers: { ...headers, origin: 'https://other.example' } })).status, 403);
+  assert.equal((await api(path, { method: 'POST', headers: { origin } })).status, 401);
+  assert.equal((await api(path, { headers: { cookie: 'obs_session=project-token' } })).status, 204);
+  const renewed = await api(path, { method: 'POST', headers });
+  assert.equal(renewed.status, 200);
+  assert.equal(renewed.headers.has('set-cookie'), false);
+  const data = await renewed.json();
+  assert.ok(data.remainingMs <= 28_800_000 && data.remainingMs > 28_790_000);
+  assert.equal(data.idleSeconds, 28_800);
+}));

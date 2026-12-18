@@ -17,7 +17,6 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { useRouter } from 'next/navigation';
 import {
     Globe,
     Save,
@@ -34,12 +33,11 @@ import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { createModelConfigClient, type ModelSettings } from '@/lib/api/model-config';
-import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
+import { errorMessage } from '@/lib/errors/api-request';
 
 const api = createModelConfigClient();
 type Provider = ModelSettings['searchProvider'];
 type Status = { type: 'info' | 'success' | 'error'; msg: string };
-const loginPath = '/login?' + new URLSearchParams({ returnTo: '/modelconfig/web-search' });
 
 export function WebSearchSettings({ projectId }: { projectId: string }) {
     const { t } = useI18n();
@@ -51,7 +49,6 @@ export function WebSearchSettings({ projectId }: { projectId: string }) {
 
 function WebSearchConfig({ projectId }: { projectId: string }) {
     const { t } = useI18n();
-    const router = useRouter();
     const [snapshot, setSnapshot] = useState<ModelSettings>();
     const [provider, setProvider] = useState<Provider>('none');
     const [apiKey, setApiKey] = useState('');
@@ -68,11 +65,10 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
             setProvider(data.searchProvider);
         }, failure => {
             if (controller.signal.aborted) return;
-            if (failure instanceof ApiRequestError && failure.status === 401) router.replace(loginPath);
-            else setStatus({ type: 'error', msg: errorMessage(failure) });
+            setStatus({ type: 'error', msg: errorMessage(failure) });
         });
         return () => controller.abort();
-    }, [projectId, revision, router]);
+    }, [projectId, revision]);
 
     useEffect(() => () => write.current?.abort(), []);
 
@@ -100,8 +96,7 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
             setStatus({ type: 'success', msg: t('platform.modelConfiguration.savedTheseSettingsApplyToTheNextSkill') });
         } catch (failure) {
             if (request.signal.aborted) return;
-            if (failure instanceof ApiRequestError && failure.status === 401) router.replace(loginPath);
-            else setStatus({ type: 'error', msg: errorMessage(failure) });
+            setStatus({ type: 'error', msg: errorMessage(failure) });
         } finally {
             write.current = undefined;
         }

@@ -214,7 +214,7 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
       const details = body as Partial<ApiError> | undefined;
       if (typeof details?.code === 'string' && typeof details.error_id === 'string' &&
           typeof details.request_id === 'string' && typeof details.message === 'string') {
-        throw new ApiRequestError(response.status, details as ApiError);
+        throw ApiRequestError.fromResponse(response.status, details as ApiError, init.signal);
       }
       throw createUiError("web.errors.evaluation.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
     }

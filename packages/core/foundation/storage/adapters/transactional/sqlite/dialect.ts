@@ -72,6 +72,7 @@ export function sqliteStatement(name: string, source: string): string {
     .replace(/([\w.]+|COUNT\([^()]+\)|COALESCE\(MAX\(position\),0\))::(?:varchar|text)(\s+AS\s+\w+)/gi, 'CAST($1 AS TEXT)$2')
     .replace(/\bOFFSET (\$\d+) LIMIT (\$\d+)/gi, 'LIMIT $2 OFFSET $1')
     .replace(/\bCOLLATE "C"/g, 'COLLATE BINARY')
+    .replace(/\bLEAST\(/gi, 'min(')
     .replace(/\bGREATEST\(/gi, 'max(')
     .replace(/\bbool_and\(/gi, 'min(')
     .replace(/date_trunc\('minute',\s*storage_time\(0\)\)/gi, "strftime('%Y-%m-%dT%H:%M:00.000Z','now')")
