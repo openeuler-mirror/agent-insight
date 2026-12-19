@@ -63,21 +63,40 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
   } : undefined, platformOrigin);
   const lifecycle = createDeviceLifecycleController(createDeviceLifecycleMock(now), authorize, 'mock-project',
     64 * 1024, undefined, captureKeys, installKeys);
+  const requests: Promise<void>[] = [];
+  const streamErrors: unknown[] = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://local');
-    void controller(req, res, url, 'download-test').then(async handled => {
+    const request = controller(req, res, url, 'download-test').then(async handled => {
       handled ||= await lifecycle(req, res, url, 'download-test');
       if (!handled) json(res, 404, { code: 'ROUTE_NOT_FOUND' });
     }).catch(error => {
+      if (res.headersSent || res.destroyed) {
+        streamErrors.push(error);
+        res.destroy();
+        return;
+      }
       if (error instanceof ApplicationError) json(res, httpStatusForError(error.definition.category), {
         code: error.definition.code, message: error.definition.safeMessage,
         retryable: error.definition.retryable, error_id: 'fixture-error', request_id: 'download-test',
       });
       else json(res, 500, { code: 'TEST_ERROR', message: error.message });
     });
+    requests.push(request);
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { server.close(); server.closeAllConnections(); });
+  t.after(async () => {
+    const closed = once(server, 'close');
+    server.close();
+    // fetch can read Content-Length bytes before the server's pipeline finishes.
+    try {
+      await Promise.all(requests);
+    } finally {
+      server.closeAllConnections();
+      await closed;
+    }
+    if (streamErrors.length) throw new AggregateError(streamErrors, 'Download stream failed');
+  });
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const origin = 'http://127.0.0.1:' + address.port;
