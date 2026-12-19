@@ -1,6 +1,12 @@
-# 自定义评估器 Skill 脚本执行服务
+# 自定义评估器与 Skill 脚本
 
-平台沿用 Core 的 `RunEvaluatorSkillTool` 契约。API 负责解析评估器绑定的 Skill 快照、读取附件，以及把脚本输出作为工具观察交回评分流程。镜像部署通过 HTTP 调用独立执行服务。执行服务接收指定脚本所需的文件和输入，持有专用 rootless Docker socket。
+## Harbor 评分沙箱
+
+普通实验、Skill 实验、Benchmark 追加评分和录制轨迹的自定义评估器共用评分镜像内的 OpenCode 可执行文件和随 API 只读注入的 [OpenCode 评分逻辑](../../extensions/evaluation/evaluators/opencode-judge.ts)。同一 Case 的各项评分共用一个 Harbor Trial，每次判分使用独立会话。Core 提供提示、工具契约和判分校验。OpenCode 负责模型轮次和工具调度，最终文本沿用原有评分解析规则。
+
+- API 按评估器绑定模型，保留服务地址、凭据和用量记录。容器内的回环接口仅接收本次会话令牌，模型请求经 Harbor 管道转发，每次判分最多 12 次请求。
+- 仅对已绑定快照开放 `read_skill`、`run_skill`，总计最多调用 8 次。脚本仍走评分容器的 Seccomp 和资源限制，禁止通用 Shell、宿主文件及外网访问。
+- API 核验 Trial 结果后，将 OpenCode 会话事件和对应模型请求交给 [OpenCode Trace 编码器](../../extensions/observation/agent-runtimes/opencode/runtime-trace.ts)，通过现有 OTLP 入口写入。每项评分通过 `evaluationTraceId` 关联模型输入输出、用量和工具参数、返回值。被测 Agent 的 `traceId` 保持独立。
 
 ## 普通实验的评分输入与版本
 
@@ -16,11 +22,13 @@ Skill 文件夹最多 256 个文件和 10 MiB。暂存标识保留 24 小时。�
 
 普通实验和轨迹入口在执行带 Skill 的评估器时，向脚本提供当前 Case 的实际任务输入、输出和可用的执行轨迹。数据集题面与参考答案只在评估器显式引用对应变量时提供。此类判分要求模型返回 `verdict`、`summary` 和 `score`。轨迹入口保存判分证据和评估器 Trace。评估器失败时保留已完成的评分，轨迹实验的 Case 重试复用这些评分。
 
-## 内部协议
+## 独立脚本执行服务的内部协议
+
+以下 HTTP 服务供独立调用方使用，Harbor 评分不依赖它。
 
 `POST /v1/evaluator-skill-runs` 使用独立的 Bearer 凭据和 JSON 请求。请求字段为 `files`（相对路径和 Base64 文件内容组成的数组）、`path`（`scripts/` 下的入口）和 `input`（用例 JSON 字符串，传入 stdin）。服务按入口扩展名选择平台指定的解释器。成功返回 UTF-8 标准输出，限制为 16 KiB。失败返回 HTTP 错误，脚本错误正文不返回给调用方。API 根据原评估器流程将失败记录为评估失败。
 
-## 执行与清理
+### 独立服务的执行与清理
 
 执行服务使用停止状态的中转容器，通过 Docker 的文件复制接口写入每次请求专属的临时卷。脚本容器只读挂载该卷，禁用网络，以非 root 用户运行，设定 CPU、内存、进程数、输出和超时限制。执行结束、超时或 API 取消时，服务清理容器和卷。镜像由执行机提前准备。API 容器通过内部网络访问服务，执行 socket 只挂载到脚本执行服务。
 

@@ -9,17 +9,17 @@ import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promi
 import { test, type TestContext } from 'node:test';
 import WebSocket from 'ws';
 import { createConcurrentWorkTrigger } from '../../../../../apps/server/src/http/work-trigger';
-import { createDeviceExecutionAuthorizer } from '../../../../../apps/server/src/controllers/device-execution';
+import { createDeviceExecutionAuthorizer, parseDeviceEvaluationResult } from '../../../../../apps/server/src/controllers/device-execution';
 import { createDeviceExecutionSocket } from '../../../../../apps/server/src/controllers/device-execution-socket';
-import { nativeDeviceEvaluationVersion, type DeviceEvaluationCommand } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { evaluationCapabilities, harborDeviceEvaluationVersion, type DeviceEvaluationCommand } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 
 const projectId = 'default';
 const clientId = 'registered-client';
 const token = 'registered-device-token-01';
-const input = { runId: 'run-1', caseId: 'case-1', prompt: 'Execute the complete prompt.',
+const input = { executionMode: 'harbor' as const, runId: 'run-1', caseId: 'case-1', prompt: 'Execute the complete prompt.',
   timeoutMs: 60_000, traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) };
-const command: DeviceEvaluationCommand = { type: 'evaluation.execute', version: '1', messageId: 'command-1',
+const command: DeviceEvaluationCommand = { type: 'evaluation.execute', version: harborDeviceEvaluationVersion, messageId: 'command-1',
   correlationId: input.runId, payload: { id: 'stored', digest: 'sha256:' + 'a'.repeat(64),
     projectId, revision: '001', sizeBytes: 100 }, attempt: 1, input };
 
@@ -82,7 +82,7 @@ test('refreshes Harbor on the running client when its local runtime appears and 
   const app = await fixture(t, {
     authorize: authenticate,
     handlers: [
-      { type: command.type, version: nativeDeviceEvaluationVersion, async claim() { return null; },
+      { type: command.type, version: harborDeviceEvaluationVersion, async claim() { return null; },
         async acknowledge() { return 'received'; }, async complete() { return 'processed'; } },
       { type: 'benchmark.execute', version: '1', harborLane: true,
         async register(_, device, inventory) {
@@ -129,10 +129,11 @@ test('refreshes Harbor on the running client when its local runtime appears and 
     await writeFile(join(bin, 'python'), executable, { mode: 0o700 });
     await writeFile(harbor, executable, { mode: 0o700 });
     await waitFor(() => changes.length === 1);
-    assert.deepEqual(changes, [{ harborJob: true, harborPreparation: true }]);
+    const inventory = { harborJob: true, harborPreparation: true, harborAgentSkill: true, harborSkillGroups: true };
+    assert.deepEqual(changes, [inventory]);
     await chmod(harbor, 0o600);
     await waitFor(() => changes.length === 2);
-    assert.deepEqual(changes, [{ harborJob: true, harborPreparation: true }, 'withdrawn']);
+    assert.deepEqual(changes, [inventory, 'withdrawn']);
     assert.equal(connections, 1);
   } catch (error) {
     t.diagnostic(JSON.stringify({ heartbeats, changes, connections, stderr }));
@@ -144,13 +145,46 @@ test('refreshes Harbor on the running client when its local runtime appears and 
   }
 });
 
+test('a fixed device can receive evaluations when it also advertises an owner-only command', { timeout: 5000 }, async t => {
+  let registrations = 0;
+  const handler = {
+    async acknowledge() { return 'received' as const; },
+    async complete() { return 'processed' as const; },
+  };
+  const app = await fixture(t, {
+    authorize: authenticate,
+    acceptsCapability: (context, capability) => !!context.ownerId || capability.type === command.type,
+    handlers: [
+      { ...handler, type: 'benchmark.execute', version: '1', async register() { registrations++; }, async claim() { return null; } },
+      { ...handler, type: command.type, version: command.version, async claim() { return command; } },
+    ],
+  });
+  const socket = connect(t, app.ws, token);
+  await once(socket, 'open');
+  const delivery = once(socket, 'message');
+  socket.send(JSON.stringify({ type: 'READY', capabilities: [
+    { type: 'benchmark.execute', version: '1' }, { type: command.type, version: command.version },
+  ] }));
+  assert.deepEqual(JSON.parse(String((await delivery)[0])), { type: 'COMMAND', command });
+  assert.equal(registrations, 0);
+});
+
 test('reports advertised capabilities through the persistence hook', { timeout: 5000 }, async t => {
+  const ref = { sessionId: 'session', requestId: 'request', text: 'answer' };
+  const processed = { messageId: 'message', attempt: 1, outcome: 'processed' };
+  const evidence = { name: 'order-status', version: 7, contentSha256: 'a'.repeat(64) };
+  for (const skillEvidence of [null, evidence]) {
+    const receipt = { ...processed, nativeTrace: { ...ref, skillEvidence } };
+    assert.deepEqual(parseDeviceEvaluationResult(receipt), receipt);
+  }
+  assert.throws(() => parseDeviceEvaluationResult({ ...processed, nativeTrace: {
+    ...ref, skillEvidence: { ...evidence, contentSha256: 'wrong' } } }));
   const reported: { clientId: string; capabilities: readonly { type: string; version: string }[] }[] = [];
   const app = await fixture(t, {
     authorize: authenticate,
     onCapabilities: async (_context, device, capabilities) => { reported.push({ clientId: device, capabilities }); },
     handlers: [
-      { type: command.type, version: command.version, async claim() { return null; },
+      { type: command.type, version: command.version, publicInventory: evaluationCapabilities, async claim() { return null; },
         async acknowledge() { return 'received' as const; }, async complete() { return 'processed' as const; } },
       { type: 'coding-demo.run', version: '1', async claim() { return null; },
         async acknowledge() { return 'received' as const; }, async complete() { return 'processed' as const; } },
@@ -159,12 +193,21 @@ test('reports advertised capabilities through the persistence hook', { timeout: 
   const socket = connect(t, app.ws, token);
   await once(socket, 'open');
   socket.send(JSON.stringify({ type: 'READY', capabilities: [
-    { type: command.type, version: command.version }, { type: 'coding-demo.run', version: '1' },
+    { type: command.type, version: command.version, inventory: { multiTurn: true, skillSnapshot: 'true', jiuwenSkillSnapshot: 1, xiaooSkillSnapshot: 'true', ignored: 'private' } }, { type: 'coding-demo.run', version: '1' },
   ] }));
   for (let attempt = 0; attempt < 50 && !reported.length; attempt++) await delay(10);
   assert.deepEqual(reported, [{ clientId, capabilities: [
-    { type: 'coding-demo.run', version: '1' }, { type: command.type, version: command.version },
+    { type: 'coding-demo.run', version: '1' },
+    { type: command.type, version: command.version, inventory: { skillSnapshot: false, multiTurn: true } },
   ] }]);
+  socket.send(JSON.stringify({ type: 'READY', capabilities: [
+    { type: command.type, version: command.version, inventory: { skillSnapshot: true, xiaooSkillSnapshot: true, jiuwenSkillSnapshot: true } },
+    { type: 'coding-demo.run', version: '1' },
+  ] }));
+  for (let attempt = 0; attempt < 50 && reported.length < 2; attempt++) await delay(10);
+  assert.deepEqual(reported[1].capabilities[1], {
+    type: command.type, version: command.version, inventory: { skillSnapshot: true, multiTurn: false, xiaooSkillSnapshot: true, jiuwenSkillSnapshot: true },
+  });
 });
 
 test('device controls and command progress can share a socket with a pending command receiver', { timeout: 5000 }, async t => {
@@ -470,4 +513,41 @@ test('a single wake drains queued experiments up to the configured limit without
       await worker.close();
     }
   }
+});
+
+test('a slow ordinary RESULT allows another READY and ACK but preserves replay ordering', { timeout: 5000 }, async t => {
+  const hold = Promise.withResolvers<void>();
+  const uploading = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const next = { ...command, messageId: 'command-2' };
+  const app = await fixture(t, {
+    authorize: authenticate,
+    handlers: [{
+      type: command.type, version: command.version, independentResults: true,
+      async claim() { return next; },
+      async acknowledge(_, _device, frame) { calls.push(frame.messageId); return 'received'; },
+      async complete(_, _device, frame) {
+        calls.push(frame.messageId);
+        uploading.resolve();
+        await hold.promise;
+        return 'processed';
+      },
+    }],
+  });
+  const socket = connect(t, app.ws, token);
+  await once(socket, 'open');
+  const header = { commandType: command.type, version: command.version, messageId: command.messageId, attempt: 1 };
+  const sendResult = (requestId: string) => socket.send(JSON.stringify({ ...header, type: 'RESULT', result: {}, requestId }));
+  try {
+    sendResult('first');
+    await uploading.promise;
+    sendResult('replay');
+    assert.equal((await ready(socket)).command.messageId, next.messageId);
+    const ack = once(socket, 'message');
+    socket.send(JSON.stringify({ ...header, messageId: next.messageId, type: 'ACK', receivedDigest: next.payload.digest, requestId: 'next' }));
+    assert.equal(JSON.parse(String((await ack)[0])).requestId, 'next');
+    assert.deepEqual(calls, [command.messageId, next.messageId]);
+  } finally { hold.resolve(); }
+  for (let i = 0; i < 50 && calls.length < 3; i++) await delay(10);
+  assert.deepEqual(calls, [command.messageId, next.messageId, command.messageId]);
 });

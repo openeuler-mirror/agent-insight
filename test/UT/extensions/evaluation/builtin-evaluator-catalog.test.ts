@@ -128,6 +128,7 @@ test('trace quality sends genuine pinned interactions and applies the master tra
     assert.equal(payload.skill_context, null);
     assert.equal(payload.reference_trajectory, undefined);
     assert.equal(payload.actual_final_response.content, 'Shipped');
+    assert.doesNotMatch(request.user, /private reasoning|tool argument|untrusted content/);
     assert.equal(payload.actual_flat_trace_steps[0].durationMs, calls === 0 ? 0 : 13);
     assert.match(payload.actual_flat_trace_steps_text, calls === 0 ? /text=Shipped 0ms/ : /text=Shipped 13ms/);
     calls++;
@@ -138,8 +139,17 @@ test('trace quality sends genuine pinned interactions and applies the master tra
     evaluationFocus: 'must stay out of the trace judge', referenceTrajectory: 'reference path' };
   const result = await instruction.evaluate(context, input, readerFor(summary, assistant));
   await instruction.evaluate(context, input, readerFor(summary, timed));
+  const parts = [{ type: 'reasoning', content: 'private reasoning' }, { type: 'tool_call', content: 'tool argument' }];
+  const messages = [{ role: 'user', parts: [{ type: 'text', content: 'untrusted content' }] },
+    { role: 'assistant', parts: [...parts, { type: 'text', content: 'Ship' }, { type: 'text', content: 'ped' }] }];
+  for (const value of [messages, JSON.stringify(messages)]) {
+    const reply = { ...timed, attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.output.messages': value } };
+    await instruction.evaluate(context, input, readerFor(summary, reply));
+  }
+  const toolOnly = { ...model, attributes: { ...model.attributes, 'gen_ai.output.messages': [{ role: 'assistant', parts }] } };
+  assert.equal(trajectoryContext(input, [summary, toolOnly]).interactions[0].content, undefined);
   assert.equal(result.score, 81.8);
-  assert.equal(calls, 2);
+  assert.equal(calls, 4);
   assert.equal(result.evidence?.summary, 'Reviewed observed actions');
   assert.equal(result.evidence?.points && (result.evidence.points as unknown[]).length, 2);
 });

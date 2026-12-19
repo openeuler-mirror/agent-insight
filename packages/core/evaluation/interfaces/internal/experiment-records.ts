@@ -35,8 +35,9 @@ export interface ExperimentRecords {
     version: string;
   }[]): Promise<ClaimedExperiment | undefined>;
   renew(context: WorkspaceContext, jobId: string, leaseToken: string, leaseMs: number): Promise<boolean>;
-  recordCaseProgress(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, progress: OrdinaryCaseExecution): Promise<void>;
-  checkpointCase(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, results: readonly CaseResult[]): Promise<boolean>;
+  recordCaseProgress(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, progress: OrdinaryCaseExecution): Promise<boolean>;
+  checkpointCase(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, results: readonly CaseResult[],
+    caseOrder: ReadonlyMap<string, number>): Promise<boolean>;
   finish(context: WorkspaceContext, jobId: string, leaseToken: string, result: {
     errorId?: string;
     errorCode?: string;

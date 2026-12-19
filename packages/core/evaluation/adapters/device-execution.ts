@@ -1,3 +1,4 @@
+import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ExperimentDeviceSelection } from '../interfaces/experiment-service';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -5,8 +6,8 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { DeviceCommandDeliveryService, DeviceCommandService } from '../../foundation/device-commands/device-command-service';
 import type { Ack } from '../../foundation/device-protocol';
-import { deviceExecutionFailures, conversationDeviceEvaluationVersion, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, jiuwenNoExecutionNodeCode, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
-  type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace } from '../../foundation/device-protocol/evaluation-execution';
+import { harborHarness, harborPreparationTimeoutMs, deviceExecutionFailures, harborDeviceEvaluationVersion, isOpenCodeAgentId, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, jiuwenNoExecutionNodeCode, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
+  type DeviceSourceTrial, type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace } from '../../foundation/device-protocol/evaluation-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService, ObservationSpan } from '../../observation/interfaces/trace-service';
 import { experimentError } from '../validation/experiment-input';
@@ -117,23 +118,57 @@ function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: s
   return output;
 }
 
+function verifySource(input: DeviceEvaluationInput, source: DeviceSourceTrial | undefined, text: string) {
+  if (!source || input.executionMode !== 'harbor' || !text.trim() ||
+    Buffer.byteLength(JSON.stringify(source)) > 64 * 1024 || source.answerSha256 !== createHash('sha256').update(text).digest('hex')) throw invalid();
+  const result = record(source.result);
+  const config = record(result.config);
+  const agent = record(config.agent);
+  const options = record(agent.kwargs);
+  const answer = list(source.manifest).map(record).filter(entry => entry.source === '/tmp/answer.txt');
+  // Fixed devices resolve their configured OpenCode agent locally.
+  const ref = input.runtime ?? { platform: 'opencode', agent: options.native_agent };
+  if (ref.platform === 'opencode' && (typeof ref.agent !== 'string' || !isOpenCodeAgentId(ref.agent))) throw invalid();
+  const harness = ref.platform !== 'openjiuwen' ? harborHarness[ref.platform]
+    : isEnterpriseEvaluationAgent(ref.agent) ? harborHarness.enterprise : harborHarness.jiuwen;
+  if (typeof result.id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(result.id) ||
+    result.task_name !== 'task' || result.exception_info || result.verifier_result || !result.agent_execution ||
+    record(config.environment).import_path !== 'insight_native:NativeEnvironment' || record(config.verifier).disable !== true ||
+    agent.import_path !== harness || (input.model && agent.model_name !== input.model) ||
+    (ref.platform === 'opencode' ? options.native_agent : options.device_agent) !== ref.agent ||
+    answer.length !== 1 || answer[0].status !== 'ok' || answer[0].type !== 'file' ||
+    answer[0].destination !== 'artifacts/tmp/answer.txt' || answer[0].service) throw invalid();
+}
+
 interface Options {
+  resumeDispatched?: boolean;
+  traceWaitMs?: number;
   clientId?: string;
   artifacts: ArtifactStore;
   commands: DeviceCommandService & DeviceCommandDeliveryService;
   observation: Pick<ObservationService, 'acceptOtlp' | 'getReceipt' | 'getRaw'>;
-  validateTarget?: (context: WorkspaceContext, runId: string, selection: ExperimentDeviceSelection, requireSkillSnapshot: boolean, requireConversation: boolean) => Promise<boolean>;
+  validateTarget?: (context: WorkspaceContext, runId: string, selection: ExperimentDeviceSelection, requireSkillSnapshot: boolean, requireConversation: boolean, requireParallelSkill: boolean) => Promise<boolean>;
   traceOwner?: (context: WorkspaceContext, runId: string) => Promise<string | undefined>;
+  traceUsername?: (owner: WorkspaceContext) => Promise<string | undefined>;
+  isRunCancelled?: (context: WorkspaceContext, runId: string) => Promise<boolean>;
   resolveNativeTrace?: (context: WorkspaceContext, reference: NativeEvaluationTrace, enterprise: boolean) => Promise<{ traceId: string; text: string } | undefined>;
 }
 
-interface ArchivedDeviceTrace {
+interface SourceArchive {
+  sourceTrial?: DeviceSourceTrial;
+  answer?: string;
+  receivedAt?: number;
+}
+
+interface ArchivedDeviceTrace extends SourceArchive {
   receiptId: string;
   traceId: string;
   ownerPrincipalId?: string;
 }
 
-export function createDeviceEvaluation({ clientId, artifacts, commands, observation, traceOwner, resolveNativeTrace, validateTarget }: Options) {
+export function createDeviceEvaluation({ resumeDispatched, traceWaitMs = 120_000, clientId, artifacts, commands, observation,
+  traceOwner, traceUsername, isRunCancelled, resolveNativeTrace, validateTarget }: Options) {
+  if (!Number.isInteger(traceWaitMs) || traceWaitMs < 0 || traceWaitMs > 3_600_000) throw new Error('Invalid Trace deadline');
   function put(context: WorkspaceContext, value: unknown) {
     async function* content() { yield Buffer.from(JSON.stringify(value)); }
     return artifacts.put(context, content());
@@ -152,8 +187,9 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) as T;
   }
 
-  function checkKind(command: { type: string; version: string }) {
-    if (command.type !== deviceEvaluationKind || (command.version !== '1' && command.version !== nativeDeviceEvaluationVersion && command.version !== skillDeviceEvaluationVersion && command.version !== conversationDeviceEvaluationVersion)) {
+  function checkKind(command: { type: string; version: string }, receiptOnly = false) {
+    if (command.type !== deviceEvaluationKind || (command.version !== harborDeviceEvaluationVersion &&
+        !(receiptOnly && /^[1-4]$/.test(command.version)))) {
       throw experimentError('DEVICE_COMMAND_KIND_UNSUPPORTED', 'unsupported-operation', '当前设备入口只处理实验执行命令。');
     }
   }
@@ -162,32 +198,43 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
     key: clientId ? 'device' : 'registered-device',
     version: '1.0.0',
     requiresDeviceSelection: !clientId,
-    async executeCase(context, { runId, caseId, prompt, timeoutMs, parallelCases, waitingForTrace, deviceSelection, skillExecution, conversation }) {
+    async executeCase(context, { runId, caseId, prompt, timeoutMs, parallelCases, needsTrace = true, onAnswered, waitingForTrace, deviceSelection, skillExecution, conversation }) {
       const target = clientId ?? deviceSelection?.clientId;
       const selectedAgent = deviceSelection && { platform: deviceSelection.platform, agent: deviceSelection.agent };
       const native = !clientId && isNativeEvaluationAgent(selectedAgent) ? selectedAgent : undefined;
       if (conversation && (native?.platform !== 'opencode' || !isExecutionConversation(conversation) || conversation.turns[0].input !== prompt || skillExecution)) throw invalid();
-      if (skillExecution && (native?.platform !== 'opencode' || !isDeviceSkillExecution(skillExecution))) throw invalid();
+      if (skillExecution && (!native || !isDeviceSkillExecution(skillExecution))) throw invalid();
       if (!target || deviceSelection && (deviceSelection.clientId !== target ||
-          (!native && !(deviceSelection.platform === 'opencode' && deviceSelection.agent === 'opencode')) ||
-          validateTarget && !await validateTarget(context, runId, deviceSelection, Boolean(skillExecution), Boolean(conversation)))) {
+          (!native && !(deviceSelection.platform === 'opencode' && deviceSelection.agent === 'opencode')))) {
         throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备或 Agent 当前不可用于实验执行。');
       }
       const messageId = createHash('sha256').update(JSON.stringify([context.projectId, runId, caseId])).digest('hex');
       const traceId = messageId.slice(0, 32);
       const spanId = messageId.slice(32, 48);
       const model = deviceSelection?.model;
+      // The command ID pins routing across reconnects, lease transfers and client upgrades.
+      const previous = resumeDispatched && await commands.getReceipt(context, target, messageId).catch(error => {
+        if (!(error instanceof ApplicationError) || error.definition.code !== 'DEVICE_COMMAND_NOT_FOUND') throw error;
+      });
+      const available = previous || !deviceSelection || !validateTarget ||
+        await validateTarget(context, runId, deviceSelection, Boolean(skillExecution), Boolean(conversation), Boolean(skillExecution && parallelCases));
+      if (!available) throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备或 Agent 当前不可用于实验执行。');
       const input: DeviceEvaluationInput = { runId, caseId, prompt, timeoutMs, traceId, spanId, ...(parallelCases && { parallelCases }), ...(model && { model }),
-        ...(conversation && { conversation }), ...(native && { runtime: native }), ...(skillExecution && { skillExecution }) };
-      const payload = await put(context, input);
-      await commands.enqueue(context, target, { messageId, correlationId: runId, payload, type: deviceEvaluationKind,
-        version: conversation ? conversationDeviceEvaluationVersion : skillExecution ? skillDeviceEvaluationVersion : native ? nativeDeviceEvaluationVersion : '1' }, messageId);
-
-      const deadline = performance.now() + timeoutMs + 150_000;
+        executionMode: 'harbor', ...(onAnswered && { reportAnswerSaved: true }), ...(conversation && { conversation }), ...(native && { runtime: native }), ...(skillExecution && { skillExecution }) };
+      if (!previous) {
+        const payload = await put(context, input);
+        await commands.enqueue(context, target, { messageId, correlationId: runId, payload, type: deviceEvaluationKind,
+          version: harborDeviceEvaluationVersion }, messageId);
+      }
+      let deadline = performance.now() + timeoutMs + 150_000 + harborPreparationTimeoutMs;
       let awaitingTrace = false;
       while (performance.now() < deadline) {
         context.signal?.throwIfAborted();
         const delivery = await commands.getReceipt(context, target, messageId);
+        if (onAnswered && (delivery.state === 'processed' || (delivery.state === 'received' && delivery.resultSaved))) {
+          onAnswered();
+          onAnswered = undefined;
+        }
         if (delivery.state === 'failed') {
           const cause = { deviceCode: delivery.error.code, deviceErrorId: delivery.error.error_id };
           if (delivery.error.code === jiuwenNoExecutionNodeCode && native?.platform === 'openjiuwen' && isEnterpriseEvaluationAgent(native.agent)) {
@@ -196,7 +243,8 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
           const code = delivery.error.code;
           const platform = native?.platform ?? 'opencode';
           if (Object.hasOwn(deviceExecutionFailures, code) &&
-              ((platform === 'opencode' && code.startsWith('DEVICE_OPENCODE_')) ||
+              (code.startsWith('DEVICE_HARBOR_') || code === 'DEVICE_SKILL_NOT_VERIFIED' ||
+               (platform === 'opencode' && code.startsWith('DEVICE_OPENCODE_')) ||
                (platform === 'openjiuwen' && code.startsWith('DEVICE_JIUWEN_')) ||
                (['opencode', 'openjiuwen'].includes(platform) && code.startsWith('DEVICE_MODEL_')))) {
             throw experimentError(code, 'upstream-failure', deviceExecutionFailures[code as keyof typeof deviceExecutionFailures], false, cause);
@@ -205,29 +253,47 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
             cause);
         }
         if (delivery.state === 'processed') {
-          if (!awaitingTrace) {
+          if (needsTrace && !awaitingTrace) {
             await waitingForTrace?.();
             awaitingTrace = true;
           }
           if (!delivery.result) throw invalid();
-          const archived = await read<ArchivedDeviceTrace | { nativeTrace: NativeEvaluationTrace; ownerPrincipalId?: string }>(context, delivery.result);
+          const archived = await read<ArchivedDeviceTrace | (SourceArchive & { nativeTrace: NativeEvaluationTrace; ownerPrincipalId?: string })>(context, delivery.result);
+          const sourceTrial = archived.sourceTrial && delivery.result;
+          const unavailable = () => ({ text: archived.answer!, artifacts: [delivery.result!], sourceTrial,
+            ...(!('nativeTrace' in archived) && { traceId }), traceUnavailable: true });
+          // Even after a lease transfer or a zero wait budget, use evidence already indexed.
+          let expired = false;
+          if (sourceTrial && archived.answer && archived.receivedAt) {
+            const remaining = archived.receivedAt + traceWaitMs - Date.now();
+            expired = remaining <= 0;
+            deadline = performance.now() + remaining + 2000;
+          }
           if ('nativeTrace' in archived) {
             if (native?.platform !== 'openjiuwen' || !resolveNativeTrace) throw invalid();
             const scope = { ...context, principalId: archived.ownerPrincipalId ?? context.principalId };
-            const resolved = await resolveNativeTrace(scope, archived.nativeTrace, isEnterpriseEvaluationAgent(native.agent));
-            if (resolved) return { ...resolved, artifacts: [delivery.result] };
+            const resolved = await resolveNativeTrace(scope, archived.nativeTrace, isEnterpriseEvaluationAgent(native.agent))
+              .catch(error => {
+                // A temporary index outage must not discard a validated answer.
+                if (sourceTrial && error instanceof ApplicationError && error.definition.category === 'unavailable') return;
+                throw error;
+              });
+            if (resolved) return { ...resolved, artifacts: [delivery.result], ...(sourceTrial && { sourceTrial, text: archived.answer! }) };
+            if (sourceTrial && (!needsTrace || expired)) return unavailable();
             await delay(1_000, undefined, { signal: context.signal });
             continue;
           }
           if (archived.traceId !== traceId || typeof archived.receiptId !== 'string') throw invalid();
           const traceContext = { ...context, principalId: archived.ownerPrincipalId ?? 'device:' + target };
           const receipt = await observation.getReceipt(traceContext, archived.receiptId);
+          if (sourceTrial && (receipt.state === 'failed' || ((!needsTrace || expired) && receipt.state !== 'indexed'))) return unavailable();
           if (receipt.state === 'failed') throw experimentError('EXPERIMENT_DEVICE_TRACE_FAILED', 'unavailable', '设备 Trace 归档失败。');
           if (receipt.state === 'indexed') {
             const bytes = await observation.getRaw(traceContext, archived.receiptId);
             const packet: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
             const output = checkTrace(packet, input, target);
-            return { text: output, traceId, artifacts: [delivery.result] };
+            if (sourceTrial && output !== archived.answer) throw invalid();
+            return { text: output, traceId, artifacts: [delivery.result], ...(sourceTrial && { sourceTrial }) };
           }
         }
         await delay(200, undefined, { signal: context.signal });
@@ -238,9 +304,27 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
 
   return {
     executor,
+    async resolveSourceTrace(context: WorkspaceContext, source: ArtifactRef) {
+      if (source.projectId !== context.projectId) throw invalid();
+      const archived = await read<SourceArchive & { nativeTrace?: NativeEvaluationTrace; ownerPrincipalId?: string }>(context, source);
+      const { nativeTrace, sourceTrial } = archived;
+      if (!resolveNativeTrace || !nativeTrace || !sourceTrial) return;
+      if (archived.ownerPrincipalId && archived.ownerPrincipalId !== context.principalId) throw invalid();
+      const harness = record(record(record(sourceTrial.result).config).agent).import_path;
+      if (harness !== harborHarness.enterprise && harness !== harborHarness.jiuwen) throw invalid();
+      const resolved = await resolveNativeTrace(context, nativeTrace, harness === harborHarness.enterprise);
+      return resolved?.traceId;
+    },
     gateway: {
-      async claim(context: WorkspaceContext, device: string, version = '1'): Promise<DeviceEvaluationCommand | null> {
-        const command = await commands.claimNext(context, device, { type: deviceEvaluationKind, version });
+      async stops(context: WorkspaceContext, device: string, active: { messageId: string; attempt: number }) {
+        if (!isRunCancelled) return [];
+        const command = await commands.getCommand(context, device, active.messageId);
+        checkKind(command, true);
+        if (command.attempt !== active.attempt || command.version !== harborDeviceEvaluationVersion) return [];
+        return await isRunCancelled(context, command.correlationId) ? [active] : [];
+      },
+      async claim(context: WorkspaceContext, device: string): Promise<DeviceEvaluationCommand | null> {
+        const command = await commands.claimNext(context, device, { type: deviceEvaluationKind, version: harborDeviceEvaluationVersion });
         if (!command) return null;
         checkKind(command);
         return { ...command, input: await read<DeviceEvaluationInput>(context, command.payload) };
@@ -248,10 +332,18 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
       async acknowledge(context: WorkspaceContext, device: string, id: string, input: Ack & { attempt: number }) {
         return commands.acknowledge(context, device, id, input);
       },
+      async answerSaved(context: WorkspaceContext, device: string, id: string, attempt: number, progress: unknown) {
+        if (progress !== 'answer_saved') throw invalid();
+        const command = await commands.getCommand(context, device, id);
+        checkKind(command);
+        return commands.acknowledge(context, device, id, {
+          messageId: id, receivedDigest: command.payload.digest, attempt, resultSaved: true,
+        });
+      },
       async complete(context: WorkspaceContext, device: string, result: DeviceEvaluationResult) {
         const { messageId, attempt } = result;
         const command = await commands.getCommand(context, device, messageId);
-        checkKind(command);
+        checkKind(command, true);
         if (command.attempt !== attempt) throw stale();
         if (result.outcome === 'failed') return commands.complete(context, device, messageId, result);
 
@@ -260,21 +352,39 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
           throw experimentError('DEVICE_COMMAND_NOT_RECEIVED', 'conflict', '设备尚未确认收到该命令，或命令已执行失败。');
         }
         const input = await read<DeviceEvaluationInput>(context, command.payload);
+        if ((command.version === harborDeviceEvaluationVersion) !== (input.executionMode === 'harbor')) throw invalid();
         if ('nativeTrace' in result) {
-          if (input.runtime?.platform !== 'openjiuwen' || command.version !== nativeDeviceEvaluationVersion ||
+          const evidence = result.nativeTrace.skillEvidence;
+          const snapshot = input.skillExecution?.skill;
+          if (snapshot ? !evidence || evidence.name !== snapshot.name || evidence.version !== snapshot.version ||
+              evidence.contentSha256 !== createHash('sha256').update(snapshot.files['SKILL.md']).digest('hex')
+            : evidence !== snapshot) throw invalid();
+        } else if (input.runtime?.platform === 'openjiuwen' && input.skillExecution) throw invalid();
+        const answer = 'nativeTrace' in result ? result.nativeTrace.text : checkTrace(result.trace, input, device);
+        if (command.version === harborDeviceEvaluationVersion) verifySource(input, result.sourceTrial, answer);
+        else if (result.sourceTrial) throw invalid();
+        const archive = result.sourceTrial && { sourceTrial: result.sourceTrial, answer, receivedAt: Date.now() };
+        if (before.state === 'processed' && before.result && archive) {
+          const previous = await read<SourceArchive>(context, before.result);
+          if (previous.sourceTrial?.result.id !== archive.sourceTrial.result.id || previous.answer !== answer) throw invalid();
+          return before;
+        }
+        if ('nativeTrace' in result) {
+          if (input.runtime?.platform !== 'openjiuwen' || command.version !== '2' && command.version !== harborDeviceEvaluationVersion ||
               (isEnterpriseEvaluationAgent(input.runtime.agent) && !result.nativeTrace.requestId)) throw invalid();
           const ownerPrincipalId = await traceOwner?.(context, input.runId);
-          const archived = await put(context, { nativeTrace: result.nativeTrace, ...(ownerPrincipalId && { ownerPrincipalId }) });
+          const archived = await put(context, { ...archive, nativeTrace: result.nativeTrace, ...(ownerPrincipalId && { ownerPrincipalId }) });
           return commands.complete(context, device, messageId, { messageId, attempt, outcome: 'processed', result: archived });
         }
         if (input.runtime?.platform === 'openjiuwen') throw invalid();
-        checkTrace(result.trace, input, device);
         const content = Buffer.from(JSON.stringify(result.trace));
         const prior = before.state === 'processed' && before.result ? await read<ArchivedDeviceTrace>(context, before.result) : undefined;
         const ownerPrincipalId = prior ? prior.ownerPrincipalId : await traceOwner?.(context, input.runId);
         const traceContext = { ...context, principalId: ownerPrincipalId ?? context.principalId };
-        const receipt = await observation.acceptOtlp(traceContext, content, 'device-execution:' + messageId);
-        const archived = await put(context, { receiptId: receipt.receiptId, traceId: input.traceId, ...(ownerPrincipalId && { ownerPrincipalId }) });
+        const captureUsername = ownerPrincipalId ? await traceUsername?.(traceContext) : undefined;
+        const receipt = await observation.acceptOtlp(traceContext, content, 'device-execution:' + messageId, undefined,
+          captureUsername ? { captureUsername } : undefined);
+        const archived = await put(context, { ...archive, receiptId: receipt.receiptId, traceId: input.traceId, ...(ownerPrincipalId && { ownerPrincipalId }) });
         return commands.complete(context, device, messageId, { messageId, attempt, outcome: 'processed', result: archived });
       },
     },

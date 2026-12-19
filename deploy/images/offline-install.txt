@@ -1,6 +1,6 @@
 Agent Insight 单机离线部署（Linux，Docker Engine，无需 Compose）
 版本 @SOURCE@
-事务库 @TX@，分析库 @CK@。随包镜像和 ID 见 images.list。
+事务库 @TX@，分析库 @CK@，包含 Harbor 评测沙箱 @VERIFIER@。images.list 依次记录配置摘要、镜像标签、清单摘要。
 
 一、准备和安装
 将流水线制品 ZIP 在传输机上解压，把 tar、MD5SUMS、SHA256SUMS 一起传至目标服务器的空目录。需有权限管理本机 Docker、Bash、tar、awk、grep 和 coreutils。核对 uname -m 与 docker version。建议预留至少 10 GiB 用于安装，业务数据、日志和备份另计。仅面向新装；新建数据卷不会迁移其他平台的历史数据。每步如有报错请停止排查。
@@ -20,7 +20,7 @@ init 生成本机独立 .env。按下文设置端口和数据库后执行以下�
 脚本自动导入 images.tar.gz、初始化所选数据库和建表。容器 healthy 后浏览器访问 http://服务器IP:实际Web端口/login 。请保管好随机初始密码，登录后及时修改。HTTP 仅用于可信内网。首次新装也可跳过 init 直接 install（使用外部库时必须先 init 配置）。平台镜像之外的用户 Agent、内网模型等另行准备。
 
 二、数据库
-只会打包勾选的数据库镜像。事务数据库至多选择一种，未选时默认 SQLite，包含在 API 内，无需额外镜像。全部不选时仅有 API 和 Web。
+只会打包勾选的数据库镜像。事务数据库至多选择一种，未选时默认 SQLite，包含在 API 内，无需额外镜像。Web 和 API 始终打包。Harbor 评测沙箱单独勾选。
 分析库为 external 时必须在安装前配置容器可达的外部 ClickHouse。分析库为 clickhouse 时可直接使用内置库。也可以修改 .env 中现有的以下各行切换到外置库，脚本将跳过启动内置 ClickHouse。
     CLICKHOUSE_URL=http://192.168.1.21:8123
     CLICKHOUSE_DATABASE=agent_insight
@@ -53,7 +53,16 @@ POSTGRES_PUBLISH_PORT 仅用于内置 PostgreSQL。若选择 MariaDB 或 openGau
 
 直连测试只适用于已启用对应端口的服务。请按实际端口调整示例。
 
-四、维护
+四、服务端评分（可选）
+未勾选评测沙箱时，本包不包含评分镜像。安装时跳过评分自检，API 不挂载 Docker 套接字。依赖沙箱的评分不可用，不会改在宿主机执行。
+
+勾选评测沙箱时，评分镜像使用独立标签 agent-insight-verifier:<运行环境版本>-ubi9-<架构>，install 一次导入到部署平台的 Docker。评分镜像仅包含运行环境。API 为每题启动临时评分容器，将随 API 交付的评分程序和安全脚本以只读方式挂载到 /app，无需额外配置 Docker 或联网拉取镜像。
+
+离线包不会联网拉取评分镜像。check 和首次评分前的环境检查会校验脚本的 Seccomp 限制、资源配置和 API 对同一 Docker 的访问权限。请使用本机 Unix 套接字和匹配主机架构的镜像。自检失败时先检查套接字权限和主机隔离能力。
+
+启用评分时只有 API 挂载 Docker 套接字，因而能管理本机 Docker 上的容器。请使用可信 API 镜像。评分容器不挂载套接字，以非 root 用户运行，根文件系统只读且禁网。
+
+五、维护
 始终使用同一个解包目录。已安装时调整端口，请先备份 .env，再编辑并执行 restart 使新映射生效，期间会短暂中断访问。首次安装未成功时修正后重新执行 install。
     cp -p .env ".env.bak.$(date +%Y%m%d%H%M%S)"
     vi .env

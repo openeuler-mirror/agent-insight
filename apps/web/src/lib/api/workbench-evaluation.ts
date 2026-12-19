@@ -1,7 +1,7 @@
 import { createUiError } from '../../i18n/client-message';
-import type { BenchmarkAgentOptions, BenchmarkRuntimeDefinition } from './benchmark';
+import type { BenchmarkAgentOptions, BenchmarkRuntimeDefinition, BenchmarkSelection } from './benchmark';
 import type { EvaluatorAttemptOptions, EvaluatorConfiguration, EvaluatorExecutionConfiguration } from './workbench-run-options';
-import type { EvaluatorRef, ExperimentEvidence } from './evaluation';
+import { createEvaluationClient, type EvaluatorRef, type ExperimentEvidence } from './evaluation';
 import { requestJson, requestResponse } from './json-request';
 import type { WorkbenchTask } from './skill-workbench';
 
@@ -57,6 +57,7 @@ export type WorkbenchDatasetRef = { id: string; revision: string; digest: string
 export type WorkbenchDataset = WorkbenchDatasetRef & {
   name: string;
   caseCount: number;
+  datasetKind?: 'ideal_output' | 'benchmark';
   eligiblePresets: WorkbenchPreset[];
 };
 
@@ -107,6 +108,24 @@ interface WorkbenchExperimentConfiguration {
   compareVersion?: number;
   versionAEnabled?: boolean;
   versionBEnabled?: boolean;
+}
+
+type AgentSkill = NonNullable<BenchmarkSelection['agentSkill']>;
+export type WorkbenchSkillGroups = NonNullable<AgentSkill['groups']>;
+
+export function workbenchSkillGroups(version: number, versions: number[], draft?: WorkbenchExperimentConfiguration,
+  benchmark?: AgentSkill): WorkbenchSkillGroups {
+  if (benchmark?.compare) return benchmark.groups ?? { control: null, skill: benchmark.version };
+  const other = versions.find(candidate => candidate !== version);
+  const control = draft?.versionAEnabled === false ? null : version;
+  const skill = draft?.versionBEnabled === false ? null : draft?.compareVersion ?? other;
+  return skill === undefined ? { control: null, skill: version } : { control, skill };
+}
+
+export function workbenchBenchmarkSkill(name: string, version: number, groups?: WorkbenchSkillGroups): AgentSkill {
+  // Keep the original wire format for the historical no-Skill vs current version pairing.
+  return { name, version, compare: !!groups,
+    ...(groups && (groups.control !== null || groups.skill !== version) && { groups }) };
 }
 
 type ExecutionOptions = {
@@ -169,6 +188,15 @@ export function createWorkbenchEvaluationApi(transport: typeof fetch = fetch) {
       if (!body || !['running', 'done', 'failed'].includes(body.kind) || typeof body.reused !== 'boolean') responseError();
       if (body.overview) staticEvaluationBody(body.overview, asset);
       return body;
+    },
+    async reusableBenchmarkPlan(projectId: string, asset: WorkbenchAsset, item: WorkbenchExperiment, signal?: AbortSignal) {
+      const { experiment } = await createEvaluationClient(transport).getExperimentReport(projectId, item.id, signal);
+      const plan = experiment.plan;
+      if (experiment.id !== item.id || plan.mode !== 'benchmark' || plan.agentSkill?.name !== asset.name ||
+          plan.agentSkill.version !== asset.version || item.preset !== (plan.agentSkill.compare ? 'skill-ab' : 'use-case')) {
+        throw createUiError('skillWorkbench.workbenchExperiments.configurationUnavailable');
+      }
+      return plan;
     },
     async experiments(projectId: string, asset: WorkbenchAsset, signal?: AbortSignal, reuseFromExperimentId?: string) {
       const query = new URLSearchParams({ version: String(asset.version) });

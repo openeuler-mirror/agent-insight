@@ -73,22 +73,31 @@ Check [Client Installation](docs/en/how-to/platform/client-install.md) for packa
 
 From this branch’s repository root, choose one method. See [deployment](docs/en/how-to/platform/deploy.md) for prebuilt images and offline installation.
 
-**Container images.** With Docker, Compose v2 and Buildx, build matching API and Web images locally. On ARM64, replace all three occurrences of `amd64` with `arm64`. Unless you supply an external ClickHouse URL, Compose starts ClickHouse alongside the platform.
+**Container images.** With Docker, Compose v2, Buildx and Python 3, build matching API, Web and verifier images locally. The API gets control of the deployment Docker daemon through its socket to start grading containers on demand. On ARM64, replace all occurrences of `amd64` with `arm64`. Unless you supply an external ClickHouse URL, Compose starts ClickHouse alongside the platform.
 
 ```bash
 bash scripts/build-images.sh amd64 --version demo --load-only
 AGENT_INSIGHT_API_IMAGE=agent-insight-api:demo-amd64 \
 AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:demo-amd64 \
+EVALUATION_HARBOR_VERIFIER_IMAGE="agent-insight-verifier:$(python3 -IB deploy/images/verifier_version.py)-amd64" \
 bash scripts/start-image.sh
 ```
 
 **Source.** Prepare Node.js 22.13+, npm, Bash, Python 3.11+, pip and a running ClickHouse server. The default URL is `http://127.0.0.1:8123`. Install ClickHouse separately.
+
+Source startup checks the server Harbor grading API and dataset export command. It reuses a compatible installation or installs Harbor using uv or Python 3.12 with venv and pip. Startup stops if setup fails.
+
+Source startup skips verifier image builds. The API pulls missing images from `95gyc/agent-insight-verifier` by default, using the verifier version and API architecture. Set `EVALUATION_HARBOR_VERIFIER_IMAGE` to select another repository or a local image.
 
 ```bash
 bash scripts/start-source.sh
 ```
 
 **Stopping the server.** Press Ctrl+C in the source startup terminal. For containers, use Compose `stop` with the same deployment directory and environment file. See [backup and restore](docs/en/how-to/platform/backup-and-restore.md). Preserve the volumes.
+
+> **Docker requirements for experiments**
+> - **Server** — Ordinary experiments, grading recorded traces or Skill experiments, and additional Benchmark evaluators require a running Docker daemon. Give the API access to Docker and [prepare the verifier image](docs/en/how-to/platform/deploy.md#prepare-the-verifier-image). This also applies to source deployments.
+> - **Execution device** — Running a [Harbor Benchmark](docs/en/how-to/platform/harbor-benchmark.md) also requires Docker on the device. Collecting traces or generating answers locally for ordinary experiments does not.
 
 ### 2. Open the dashboard and connect an Agent
 

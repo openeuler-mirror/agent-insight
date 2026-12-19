@@ -3,10 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, lstat, mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname, tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { installerFrameworks } from '../../../packages/core/foundation/device-management/client-install-input';
+import { installHarbor } from '../src/install/harbor';
 import { lockEvaluationSpool } from '../src/communication/evaluation-spool-lock';
 import {
   deviceInstallOrigin, isInstalledIdentity, isInstalledService, readPrivateJson, safeText, tokenPattern, writeAtomicFile,
@@ -243,6 +244,11 @@ async function installEnrolledDevice(origin: string, platform: 'linux' | 'macos'
     const token = options.installKey ? await requestInstallToken(origin, platform, options.installKey) : options.token!;
     const identity = await enroll(origin, token, prior);
     if (identity !== prior) await writeAtomicFile(identityPath, JSON.stringify(identity) + '\n');
+    // Reinstalling a routed device must never turn it into the shared default collector.
+    const priorService = await previousService(join(directory, 'service.json'));
+    if (process.env.AGENT_INSIGHT_JIUWEN_TRACE_ROUTING === undefined && priorService?.jiuwenTraceRouting) {
+      process.env.AGENT_INSIGHT_JIUWEN_TRACE_ROUTING = '1';
+    }
     try { await installService(origin, platform, scope, directory, identity, options); }
     finally { await configureCollectors(identity.captureKey); }
   } finally {
@@ -266,22 +272,47 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
   const xiaooConfig = process.env.XIAOO_CONFIG || prior?.xiaooConfig;
   const jiuwenEnterpriseConfig = process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG || prior?.jiuwenEnterpriseConfig;
   const startId = randomUUID();
+  const insightHome = resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'));
   const settings: InstalledService = {
     version: 1, agentVersion: __AGENT_INSIGHT_DEVICE_VERSION__, workingDirectory, path, startId,
     stateDirectory: directory, readyFile: join(directory, 'ready-' + startId + '.json'), opencodeBinary,
     opencodeConfig: opencodeConfig ? resolve(opencodeConfig) : undefined,
     opencodeModel: options['opencode-model'] ?? process.env.DEVICE_OPENCODE_MODEL ?? prior?.opencodeModel,
     benchmarkRuntime: benchmarkRuntime ? resolve(benchmarkRuntime) : undefined,
-    insightHome: resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight')),
+    insightHome,
     xdgConfigHome: resolve(process.env.XDG_CONFIG_HOME || join(homedir(), '.config')),
     xiaooConfig: xiaooConfig ? resolve(xiaooConfig) : undefined,
     jiuwenEnterpriseConfig: jiuwenEnterpriseConfig ? resolve(jiuwenEnterpriseConfig) : undefined,
     jiuwenWsUrl: process.env.AGENT_INSIGHT_JIUWEN_WS_URL || prior?.jiuwenWsUrl,
+    jiuwenTraceRouting: process.env.AGENT_INSIGHT_JIUWEN_TRACE_ROUTING === '1',
   };
   if (!isInstalledService(settings)) throw new InstallError('Invalid local device service configuration.');
   const response = await download(new URL(releasePath, origin), { headers: bearer(identity.captureKey) },
     'Could not download the device runtime. Check that the platform provides device installation artifacts and the capture key remains valid');
   await writeAtomicFile(worker, await bytes(response, 8 * 1024 ** 2));
+  const runtimeDirectory = join(directory, 'benchmark-runtime');
+  const legacyDirectory = join(insightHome, 'client', 'benchmark-runtime');
+  // Prefer the user's tool over an automatically saved per-platform installation.
+  const cached = !process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME && [runtimeDirectory, legacyDirectory].some(
+    root => settings.benchmarkRuntime === root || settings.benchmarkRuntime?.startsWith(root + '/'));
+  try {
+    const runtime = await installHarbor({
+      directory: runtimeDirectory, legacyDirectory, configured: cached ? undefined : settings.benchmarkRuntime,
+      origin, key: identity.captureKey, platform, arch: process.arch,
+    }, AbortSignal.timeout(15 * 60_000));
+    settings.benchmarkRuntime = dirname(dirname(runtime.binary));
+    process.stdout.write('Harbor ready.\n');
+  } catch (error) {
+    const code = error instanceof Error ? error.message : '';
+    const hint = code === 'DEVICE_HARBOR_EXISTING_INCOMPATIBLE' || code === 'DEVICE_HARBOR_VERSION_UNSUPPORTED'
+      ? 'Harbor was found but the CLI, Python API or harbor-atif2otel check failed. ' +
+        'Check both packages in the same environment or set AGENT_INSIGHT_BENCHMARK_RUNTIME to a compatible environment.'
+      : code === 'DEVICE_HARBOR_BOOTSTRAP_UNAVAILABLE'
+        ? 'Install uv for online setup or provide an existing Harbor environment.'
+        : 'Check package access and local permissions.';
+    process.stderr.write('Agent Insight setup warning: Harbor setup failed. ' + hint +
+      ' Then rerun the installation. Collectors and the resident service can still run.\n');
+  }
   await writeAtomicFile(configuration, JSON.stringify(settings) + '\n');
   let status;
   try {

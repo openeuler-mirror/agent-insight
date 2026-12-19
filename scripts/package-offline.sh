@@ -5,8 +5,12 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 arch=${1:-}
 case "$arch" in
   amd64) machine=x86_64; node_arch=x64; cli=x64-baseline
+    docker_sha=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+    seccomp_sha=108fe67957ca7cf9ba51d801118a1b37d404bea7b6e365025cd00779e9eca38d
     node_sha=680d3f30b24a7ff24b98db5e96f294c0070f8f9078df658da1bce1b9c9873c88 ;;
   arm64) machine=aarch64; node_arch=arm64; cli=arm64
+    docker_sha=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f
+    seccomp_sha=be675cf3b7778d88e8f6156c501d32fcbe77636b3dcf18bf2bc7e5daf3dde256
     node_sha=e660365729b434af422bcd2e8e14228637ecf24a1de2cd7c916ad48f2a0521e1 ;;
   *) echo 'Usage: package-offline.sh amd64|arm64 [--plan|OUTPUT_DIRECTORY]' >&2; exit 2 ;;
 esac
@@ -32,10 +36,17 @@ select_db "${WITH_POSTGRESQL-true}" postgresql
 select_db "${WITH_MARIADB-false}" mariadb
 select_db "${WITH_OPENGAUSS-false}" opengauss
 select_db "${WITH_CLICKHOUSE-true}" clickhouse
-count=2
+verifier=${WITH_VERIFIER-true}
+targets=(api web)
+case "$verifier" in
+  true) targets+=(verifier); verifier_version=$(python3 -IB "$root/deploy/images/verifier_version.py") ;;
+  false) ;;
+  *) echo 'Invalid checkbox for verifier' >&2; exit 2 ;;
+esac
+count=${#targets[@]}
 if [[ $tx != sqlite ]]; then count=$((count+1)); fi
 if [[ $ck != external ]]; then count=$((count+1)); fi
-echo "linux/$arch | transaction=$tx | analytics=$ck | images=$count"
+echo "linux/$arch | transaction=$tx | analytics=$ck | platform=$(IFS=,; echo "${targets[*]}") | images=$count"
 [[ ${2:-} != --plan ]] || exit 0
 out=${2:-out}
 [[ $out == /* ]] || out="$PWD/$out"
@@ -47,10 +58,11 @@ echo "Source revision $commit"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
+umask 022
 mkdir source
 git -C "$root" archive "$commit" | tar -xf - -C source
 # The daemonless build must be reviewed when the regular image build changes.
-echo 'bf883352678acf81eb92d2fc01d4742ebf1adce392dc5c4396dda092fc068be8  source/deploy/images/Dockerfile
+echo 'def13db6408a3425360dd915e72c8290c11b07434dc97f8af3531ac4fb41215e  source/deploy/images/Dockerfile
 04a83ce49d82c7ff381e40bbd2dae602dfcfa51a5799fae4a598cccdbb8c0115  source/.dockerignore' | sha256sum -c -
 tool=source/deploy/images/offline_images.py
 python3 "$tool" fetch "$arch" "$tx" "$ck"
@@ -79,6 +91,26 @@ mkdir frontend
   find . -type f -name '*.map' -delete
 )
 
+if [[ $verifier == true ]]; then
+  echo 'Preparing API Docker CLI and verifier runtime'
+  mkdir -p root-api/app root-api/usr/local/bin root-verifier/{app,usr/local/bin,usr/lib64,usr/share/doc/libseccomp2}
+  curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 -o docker.tgz \
+    "https://download.docker.com/linux/static/stable/$machine/docker-29.10.2.tgz"
+  echo "$docker_sha  docker.tgz" | sha256sum -c -
+  tar -xzf docker.tgz -C root-api/usr/local/bin --strip-components=1 docker/docker
+  root-api/usr/local/bin/docker --version
+  # The pinned UBI runtime lacks libseccomp. Extract only the shared library and its notice.
+  curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 -o seccomp.deb \
+    "https://deb.debian.org/debian/pool/main/libs/libseccomp/libseccomp2_2.5.4-1+deb12u1_$arch.deb"
+  echo "$seccomp_sha  seccomp.deb" | sha256sum -c -
+  ar p seccomp.deb data.tar.xz | tar -xJf - "./usr/lib/$machine-linux-gnu/libseccomp.so.2.5.4" ./usr/share/doc/libseccomp2/copyright
+  install -m 0644 "usr/lib/$machine-linux-gnu/libseccomp.so.2.5.4" root-verifier/usr/lib64/libseccomp.so.2
+  install -m 0644 usr/share/doc/libseccomp2/copyright root-verifier/usr/share/doc/libseccomp2/
+  python_bin=(python-runtime/opt/harbor-python/cpython-3.12.*/bin/python3.12)
+  [[ ${#python_bin[@]} == 1 && -x ${python_bin[0]} ]]
+  ln -s "${python_bin[0]#python-runtime}" root-verifier/usr/local/bin/python3
+fi
+
 echo 'Building API and collectors'
 mkdir backend
 (cd source; tar -cf - --exclude='extensions/optimization/skills/skill-optimizer/tests' \
@@ -91,13 +123,20 @@ mkdir backend
   rm -rf node_modules/@opencode/cli-* node_modules/@napi-rs/canvas-linux-*-musl
   node_modules/.bin/opencode --version
   find node_modules -type f \( -name '*.map' -o -name '*.d.ts' \) -delete
+  if [[ $verifier == true ]]; then
+    node_modules/.bin/esbuild extensions/evaluation/evaluators/harbor-verifier.ts \
+      --bundle --platform=node --format=esm --target=node22 --outfile=../root-api/app/verifier.mjs \
+      --banner:js="import {createRequire as makeRequire} from 'node:module'; const require=makeRequire(import.meta.url);"
+    install -m 0555 node_modules/@opencode/cli/bin/opencode.exe ../root-verifier/usr/local/bin/opencode
+    chmod 0444 ../root-api/app/verifier.mjs
+  fi
   export PIP_INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple PIP_DEFAULT_TIMEOUT=45
   node deploy/collectors/build-client-install.mjs "$PWD/../client-installers"
 )
 
 echo 'Assembling Linux images'
 mkdir -p root-api/app root-web/app/apps/web/.next root-api/app/client-installers
-(cd backend;tar cf - node_modules package.json LICENSE apps/server/src packages extensions/{diagnosis,evaluation,optimization} example/coding-demo) |tar xf - -C root-api/app
+(cd backend;tar cf - node_modules package.json LICENSE apps/server/src packages extensions/{diagnosis,evaluation,optimization,observation/agent-runtimes/opencode} example/coding-demo) |tar xf - -C root-api/app
 cp -a client-installers/. root-api/app/client-installers/
 cp -a frontend/apps/web/.next/standalone/. root-web/app/
 cp -a frontend/apps/web/public root-web/app/apps/web/
@@ -106,15 +145,32 @@ mkdir -p root-web/app/apps/web/.next/cache
 chmod 770 root-web/app/apps/web/.next/cache
 test -s root-api/app/client-installers/manifest.json
 test -s root-api/app/apps/server/src/bootstrap/http.ts
+test -s root-api/app/extensions/observation/agent-runtimes/opencode/runtime-trace.ts
 test -s root-web/app/apps/web/server.js
-for target in api web; do
+if [[ $verifier == true ]]; then
+  test -s root-api/app/verifier.mjs
+  test -s root-api/app/extensions/evaluation/evaluators/skill_guard.py
+  test -z "$(find root-verifier/app -mindepth 1 -print -quit)"
+  test -x root-verifier/usr/local/bin/opencode
+fi
+for target in "${targets[@]}"; do
   test -z "$(find "root-$target" -name .env -print -quit)"
-  tar --owner=0 --group=0 --format=gnu -cf "$target.tar" -C "root-$target" app
+  paths=(app)
+  if [[ $verifier == true && $target != web ]]; then paths+=(usr); fi
+  verifier_tar=()
+  if [[ $target == verifier ]]; then verifier_tar=(--sort=name --mtime=@0); fi
+  tar --owner=0 --group=0 --format=gnu "${verifier_tar[@]}" -cf "$target.tar" -C "root-$target" "${paths[@]}"
 done
 tar --owner=1000 --group=0 --format=gnu -cf cache.tar -C root-web app/apps/web/.next/cache
-python3 "$tool" assemble "$arch" "$tx" "$ck" "$commit"
+python3 "$tool" assemble "$arch" "$tx" "$ck" "$commit" --verifier "$verifier"
 test "$(wc -l < images.list)" -eq "$count"
 name=agent-insight-${commit:0:12}-$arch-$tx-$ck
+if [[ $verifier == true ]]; then
+  grep -F " agent-insight-verifier:$verifier_version-ubi9-$arch " images.list
+else
+  if grep -Fq ' agent-insight-verifier:' images.list; then exit 1; fi
+  name+=-no-verifier
+fi
 pack=$tmp/$name
 mkdir "$pack"
 src=$tmp/source
@@ -123,10 +179,12 @@ cp "$src"/{LICENSE,LICENSE-MIT-Historical,NOTICE,Third_Party_Open_Source_Softwar
 cp -R "$src/licenses" "$pack/licenses"
 cp "$src/scripts/deploy-offline.sh" "$pack/deploy.sh"
 cp "$src/scripts/prepare-deployment-env.sh" "$pack/"
+if [[ $verifier == true ]]; then cp "$src/scripts/prepare-verifier-docker.sh" "$pack/"; fi
 echo "$arch" > "$pack/architecture"
 echo "$commit" > "$pack/source-commit"
-awk -v tx="$tx" -v ck="$ck" '
+awk -v tx="$tx" -v ck="$ck" -v verifier="$verifier" '
   /^PLATFORM_(BOOTSTRAP_TOKEN|LOCAL_ACCOUNT|LOCAL_ACCOUNT_ADMIN|LOCAL_ACCOUNT_PASSWORD|SETTINGS_ENCRYPTION_KEY|PUBLIC_URL)=/ {print}
+  verifier=="true" && /^EVALUATION_HARBOR_(GRADING_CONCURRENCY|TRACE_WAIT_MS)=/ {print}
   /^(WEB_HOST|API_PUBLISH_HOST|API_PUBLISH_PORT|DB_PUBLISH_HOST|CLICKHOUSE_HTTP_PUBLISH_PORT|CLICKHOUSE_TCP_PUBLISH_PORT|POSTGRES_PUBLISH_PORT|TRANSACTIONAL_PUBLISH_PORT)=/ {print}
   END {
     print "WEB_PORT=auto"
@@ -141,7 +199,7 @@ awk -v tx="$tx" -v ck="$ck" '
     print "CLICKHOUSE_USER="
     print "CLICKHOUSE_PASSWORD="
   }' "$src/.env.example" > "$pack/env.template"
-sed -e "s/@PACKAGE@/$name/g" -e "s/@TX@/$tx/g" -e "s/@CK@/$ck/g" -e "s/@SOURCE@/$commit/g" \
+sed -e "s/@VERIFIER@/$verifier/g" -e "s/@PACKAGE@/$name/g" -e "s/@TX@/$tx/g" -e "s/@CK@/$ck/g" -e "s/@SOURCE@/$commit/g" \
   "$src/deploy/images/offline-install.txt" > "$pack/INSTALL.txt"
 gzip < images.tar -n -3 > "$pack/images.tar.gz"
 (

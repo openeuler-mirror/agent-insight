@@ -41,13 +41,10 @@ test('custom evaluator reads its frozen bundle and scores with output from the a
   const scored = await judgeCustomTrajectory(context, {
     id: 'rubric', name: 'Rubric', version: '1', systemPrompt: 'Check the pinned Skill.',
     skills: [{ name: 'checks', rubric: 'Use the script', bundle }],
-  }, { datasetInput: 'Order status', actualOutput: 'Shipped' }, async (_context, prompt) => {
-    if (!prompt.includes('Frozen attachment')) {
-      return '{"skillAction":"read","skill":"checks","path":"references/rules.txt"}';
-    }
-    if (!prompt.includes('Verified by script')) {
-      return '{"skillAction":"run","skill":"checks","path":"scripts/verify.py"}';
-    }
+  }, { datasetInput: 'Order status', actualOutput: 'Shipped' }, async (ctx, _prompt, _model, _system, tools) => {
+    const call = (i: number, path: string) => tools![i].invoke(ctx, { skill: 'checks', path }, { readOnly: false });
+    assert.equal((await call(0, 'references/rules.txt')).output, 'Frozen attachment');
+    assert.equal((await call(1, 'scripts/verify.py')).output, 'Verified by script\n');
     return '{"score":85,"reason":"Verified by script"}';
   }, tool);
   assert.equal(runs, 1);

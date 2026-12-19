@@ -167,8 +167,11 @@ function queryParameters(context: WorkspaceContext, request: TraceBrowserFindQue
   }
   if (q.status) { const status = param(q.status); terms.push(`(trace_status=${status} OR score_status=${status})`); }
   if (q.scope && q.scope !== 'all') terms.push(q.scope === 'main' ? 'NOT is_subagent' : 'is_subagent');
+  if (q.view === 'experiment') {
+    agentTerms.push("lowerUTF8(trimBoth(ifNull(framework,''))) != 'evaluator' AND lowerUTF8(trimBoth(ifNull(platform,''))) != 'evaluator'");
+  }
   if (q.view === 'experiment' && q.scope === 'subagent') {
-    if (agentTerms.length) terms.push(`trace_key IN (SELECT trace_key FROM facts WHERE NOT is_subagent AND ${agentTerms.join(' AND ')})`);
+    terms.push(`trace_key IN (SELECT trace_key FROM facts WHERE NOT is_subagent AND ${agentTerms.join(' AND ')})`);
   } else {
     terms.push(...agentTerms);
     if (q.view === 'experiment') terms.push('NOT is_subagent');

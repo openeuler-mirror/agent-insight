@@ -233,6 +233,19 @@ test('generation errors distinguish upstream rejection from token truncation wit
   const denied = createModelConnectionProbe(async () => new Response('private upstream details', { status: 503 }));
   await assert.rejects(denied.complete(config, 'Generate.'), error => error instanceof ApplicationError &&
     error.definition.code === 'MODEL_UPSTREAM_HTTP_ERROR' && /503/.test(error.message) && !error.message.includes('private'));
+  const malformed = createModelConnectionProbe(async () => new Response('not JSON'));
+  await assert.rejects(malformed.complete(config, 'Generate.', undefined, { onUsage: usage => observations.push(usage) }),
+    error => error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_INVALID_RESPONSE');
+  assert.equal(observations.at(-1)?.failureCode, 'MODEL_COMPLETION_INVALID_RESPONSE');
+  const network = createModelConnectionProbe(async () => { throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }); });
+  await assert.rejects(network.complete(config, 'Generate.', undefined, { onUsage: usage => observations.push(usage) }),
+    error => error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRANSPORT_ERROR' && error.definition.retryable);
+  assert.equal(observations.at(-1)?.transportCode, 'ECONNRESET');
+  assert.equal(observations.at(-1)?.failureCode, 'MODEL_COMPLETION_TRANSPORT_ERROR');
+  const empty = createModelConnectionProbe(async () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: '' } }] }));
+  await assert.rejects(empty.complete(config, 'Generate.', undefined, { onUsage: usage => observations.push(usage) }),
+    error => error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_EMPTY_RESPONSE');
+  assert.equal(observations.at(-1)?.finishReason, 'stop');
 });
 
 test('ordinary model calls do not infer reasoning or inject gateway fields, and explicit forwarded fields remain intact', async () => {

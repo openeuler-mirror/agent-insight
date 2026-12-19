@@ -29,7 +29,7 @@ function receipt(record: StoredDelivery): Delivery {
     if (record.result.outcome === 'failed') return { messageId, state: 'failed', error: record.result.error };
     return { messageId, state: 'processed', ...(record.result.result && { result: record.result.result }) };
   }
-  return { messageId, state: record.state };
+  return { messageId, state: record.state, ...(record.resultSaved && { resultSaved: true }) };
 }
 
 export function createDeviceCommands(

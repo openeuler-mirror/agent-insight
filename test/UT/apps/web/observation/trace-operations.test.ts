@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createTraceOperations, readTracePageFilters, resolveTracePageFilters, traceFilterParams, traceListSelectionId, tracePageFilterParams, traceProductSourceLabel } from '../../../../../apps/web/src/lib/api/trace-operations';
+import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
+import { createTraceOperations, readTracePageFilters, resolveTracePageFilters, traceAgentLabel, traceFilterParams, traceListSelectionId, tracePageFilterParams, traceProductSourceLabel } from '../../../../../apps/web/src/lib/api/trace-operations';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
 import { tracePageItems } from '../../../../../apps/web/src/lib/observation/trace-page-items';
 
@@ -137,6 +138,22 @@ test('reads counted candidates from the current project and hides protocol-only 
     return Response.json({ values: [{ value: 'otlp', count: 7 }, { value: 'ide', count: 3 }] });
   });
   assert.deepEqual(await api.facetValues('team', 'sourceKind', signal), [{ value: 'ide', count: 3 }]);
+});
+
+test('displays xiaoO default aliases as xiaoo without renaming other agents or changing trace filters', () => {
+  const row = { executionId: 'run', timestamp: '', status: 'success', framework: 'xiaoo', agentName: 'defaultagent' };
+  for (const locale of ['zh', 'en'] as const) {
+    const t = createTranslator(locale);
+    assert.equal(traceAgentLabel(row, t), 'xiaoo');
+    assert.equal(traceAgentLabel({ ...row, framework: 'unknown', platform: 'xiaoO', agentName: 'main' }, t), 'xiaoo');
+    assert.equal(traceAgentLabel({ ...row, agentName: undefined, agents: ['defaultagent'] }, t), 'xiaoo');
+    assert.equal(traceAgentLabel({ ...row, agentLabel: 'defaultagent' }, t), 'xiaoo');
+    assert.equal(traceAgentLabel({ ...row, agentLabel: 'Custom' }, t), 'Custom');
+    assert.equal(traceAgentLabel({ ...row, agentName: 'preset-result-answer' }, t), 'preset-result-answer');
+    assert.equal(traceAgentLabel({ ...row, framework: 'opencode' }, t), 'defaultagent');
+    assert.equal(traceAgentLabel({ ...row, framework: undefined }, t), 'defaultagent');
+  }
+  assert.equal(traceFilterParams({ agentName: row.agentName }).get('agentName'), 'defaultagent');
 });
 
 test('uses the legacy product source names for trace rows and hides transport-only values', () => {

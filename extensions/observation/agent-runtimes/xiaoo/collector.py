@@ -185,6 +185,9 @@ def collect(sessions, kind, payload, now, model):
             "gen_ai.tool.call.id": call_id, "input": text(call.get("input")), "output": text(raw_output),
             "tool.status": "success" if code == 1 else "error",
         })
+        # The display field is truncated. Preserve proof of the complete Skill output.
+        if name == "skill" and code == 1 and isinstance(raw_output, str):
+            values["agent_insight.skill.output_sha256"] = hashlib.sha256(raw_output.strip().encode()).hexdigest()
         if name == "spawn_subagent" and code == 1:
             try:
                 result = mapping(json.loads(raw_output)) if isinstance(raw_output, str) else mapping(raw_output)

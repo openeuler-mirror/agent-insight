@@ -1,0 +1,18 @@
+services:
+  api:
+    group_add:
+      - "${INSIGHT_DEPLOY_DOCKER_GID:?Run scripts/start-image.sh to detect the Docker socket group}"
+    environment:
+      DOCKER_CONTEXT: ""
+      DOCKER_HOST: unix:///run/insight-verifier/docker.sock
+      EVALUATION_HARBOR_VERIFIER_IMAGE: ${EVALUATION_HARBOR_VERIFIER_IMAGE:-}
+      EVALUATION_HARBOR_VERIFIER_PULL_POLICY: ${EVALUATION_HARBOR_VERIFIER_PULL_POLICY:-missing}
+      EVALUATION_HARBOR_GRADING_CONCURRENCY: ${EVALUATION_HARBOR_GRADING_CONCURRENCY:-4}
+      EVALUATION_HARBOR_TRACE_WAIT_MS: ${EVALUATION_HARBOR_TRACE_WAIT_MS:-120000}
+    volumes:
+      - type: bind
+        source: ${INSIGHT_DEPLOY_DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /run/insight-verifier/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false

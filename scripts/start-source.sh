@@ -51,6 +51,21 @@ web_host=$(read_env WEB_HOST)
 web_host=${web_host:-0.0.0.0}
 mkdir -p -- "$data" "$artifacts" "$logs"
 
+printf 'Checking server Harbor for grading and Benchmark imports...\n'
+harbor_python=$(read_env EVALUATION_HARBOR_PYTHON)
+harbor_cli=$(read_env EVALUATION_HARBOR_CLI)
+case "$harbor_python" in */*) harbor_python=$(path_at_deployment "$harbor_python");; esac
+case "$harbor_cli" in */*) harbor_cli=$(path_at_deployment "$harbor_cli");; esac
+if ! python3 -c 'import tomllib' >/dev/null 2>&1; then
+  printf 'Source deployment requires Python 3.11 or later to prepare server Harbor.\n' >&2
+  exit 1
+fi
+harbor_runtime=$(python3 -B "$repo/extensions/evaluation/benchmarks/harbor/platform_runtime.py" \
+  "$data" "$harbor_python" "$harbor_cli")
+IFS=$'\t' read -r EVALUATION_HARBOR_PYTHON EVALUATION_HARBOR_CLI <<< "$harbor_runtime"
+export EVALUATION_HARBOR_PYTHON EVALUATION_HARBOR_CLI
+printf 'Server Harbor ready. Python: %s, CLI: %s\n' "$EVALUATION_HARBOR_PYTHON" "$EVALUATION_HARBOR_CLI"
+
 export SQLITE_PATH=$(path_at_deployment "${sqlite:-$data/platform.sqlite3}")
 export CLICKHOUSE_URL=${clickhouse:-http://127.0.0.1:8123}
 export PLATFORM_ARTIFACT_DIRECTORY="$artifacts"

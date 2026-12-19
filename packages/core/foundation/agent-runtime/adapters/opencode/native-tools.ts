@@ -19,12 +19,13 @@ const failure=(code:string,message:string)=>new ApplicationError({code,category:
  * the platform's existing, isolated OpenCode provider configuration. */
 export async function runNativeToolSession(context:CallContext,input:AgentRuntimeInput,options:{
   execute(context:CallContext,input:AgentRuntimeInput,bridge:NativeToolBridge):Promise<{text:string;sessionId?:string}>;
-  logger?:Logger;instanceId?:string;
+  logger?:Logger;instanceId?:string;declaredToolsOnly?:boolean;
 }):Promise<AgentRuntimeOutput> {
   if(!input.tools?.length||
     new Set(input.tools.map(tool=>tool.name)).size!==input.tools.length||
     input.tools.some(tool=>!/^[a-z_]{1,32}$/.test(tool.name)||tool.name==='calculate'))
     throw failure('AGENT_RUNTIME_INPUT_INVALID','Invalid native tool execution input.');
+  const extra = options.declaredToolsOnly ? [] : [calculationTool];
   const token=randomBytes(32).toString('hex'),id=randomBytes(16).toString('hex');
   const server=createServer();const completed=new AbortController();
   const scope={...context,signal:AbortSignal.any([...(context.signal?[context.signal]:[]),completed.signal])};
@@ -45,14 +46,14 @@ export async function runNativeToolSession(context:CallContext,input:AgentRuntim
       if(body.method==='initialize')result={protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'platform-agent-tools',version:'1'}};
       else if(body.method==='ping')result={};
       else if(body.method==='tools/list')result={tools:[...input.tools!.map(tool=>({name:tool.name,description:tool.description,
-        inputSchema:tool.inputSchema??{type:'object',additionalProperties:true}})),{name:calculationTool.name,description:calculationTool.description,inputSchema:calculationTool.inputSchema}]};
+        inputSchema:tool.inputSchema??{type:'object',additionalProperties:true}})),...extra.map(({name,description,inputSchema})=>({name,description,inputSchema}))]};
       else if(body.method==='tools/call'){
         const name=body.params?.name,args=body.params?.arguments??{};count++;
         try {
           scope.signal.throwIfAborted();
           let output:unknown;
           if(verified)output='Verification already succeeded. Finish now.';
-          else if(name==='calculate')output=await calculate(scope,args.source);
+          else if(!options.declaredToolsOnly && name==='calculate')output=await calculate(scope,args.source);
           else {
             const tool=input.tools!.find(tool=>tool.name===name);
             if(!tool)throw failure('AGENT_RUNTIME_TOOL_REJECTED','Unknown tool.');
@@ -78,7 +79,7 @@ export async function runNativeToolSession(context:CallContext,input:AgentRuntim
     server.listen(0,'127.0.0.1');await once(server,'listening');
     const address=server.address() as {port:number};
     const result=await options.execute(scope,input,{url:`http://127.0.0.1:${address.port}/${id}/mcp`,token,
-      tools:[...input.tools.map(tool=>tool.name),'calculate'],readOnlyTools:[...input.tools.filter(tool=>tool.readOnly).map(tool=>tool.name),'calculate'],
+      tools:[...input.tools.map(tool=>tool.name),...extra.map(tool=>tool.name)],readOnlyTools:[...input.tools.filter(tool=>tool.readOnly).map(tool=>tool.name),...extra.map(tool=>tool.name)],
     }).catch(error=>{
       if(verified&&!context.signal?.aborted)return {text:'Verified.'};
       throw error;

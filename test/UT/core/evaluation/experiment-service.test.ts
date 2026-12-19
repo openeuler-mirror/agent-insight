@@ -9,6 +9,9 @@ import { pinnedCustomEvaluator } from '../../../../packages/core/evaluation/appl
 import { createEvaluatorTraceRecorder } from '../../../../packages/core/evaluation/adapters/evaluator-trace';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createExperimentRetries } from '../../../../packages/core/evaluation/application/experiment-retries';
+import { createManagedExperimentRecords } from '../../../../packages/core/evaluation/adapters/managed-experiment-postgresql';
+import { createExperimentTraceLinkRecords } from '../../../../packages/core/evaluation/adapters/experiment-trace-links';
+import { createExperimentTraceLinkWorker } from '../../../../packages/core/evaluation/application/experiment-trace-links';
 import { createExperimentRecords } from '../../../../packages/core/evaluation/adapters/experiment-records';
 import { createExperimentRetryRecords } from '../../../../packages/core/evaluation/adapters/experiment-retry-postgresql';
 import type { Evaluator } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
@@ -154,6 +157,7 @@ test('resumes ordinary cases with the frozen parallelism and timeout and checkpo
     let peak = 0;
     const timeouts: number[] = [];
     const checkpoints: string[] = [];
+    const thirdSaved = Promise.withResolvers<void>();
     const events = new Map<string, string[]>();
     const started: string[] = [];
     const runtime: ExperimentExecutor = { key: 'fixture', version: '1', async executeCase(_context, input) {
@@ -161,7 +165,7 @@ test('resumes ordinary cases with the frozen parallelism and timeout and checkpo
       timeouts.push(input.timeoutMs);
       assert.equal(input.parallelCases, settings.concurrency === 2 ? true : undefined);
       peak = Math.max(peak, ++active);
-      await new Promise(resolve => setTimeout(resolve, input.caseId === '1' ? 15 : 1));
+      if (input.caseId === '1' && settings.concurrency === 2) await thirdSaved.promise;
       active--;
       return { text: 'ok', artifacts: [] };
     } };
@@ -172,8 +176,9 @@ test('resumes ordinary cases with the frozen parallelism and timeout and checkpo
       } }; },
       async recordCaseProgress(_context: unknown, _job: string, _lease: string, id: string, progress: { phase: string }) {
         events.set(id, [...(events.get(id) ?? []), progress.phase]);
+        return true;
       },
-      async checkpointCase(_context: unknown, _id: string, _lease: string, caseId: string) { checkpoints.push(caseId); return true; },
+      async checkpointCase(_context: unknown, _id: string, _lease: string, caseId: string) { checkpoints.push(caseId); if (caseId === '3') thirdSaved.resolve(); return true; },
       async finish() { return true; },
     };
     const service = createExperimentService({ records, runtimes: [runtime], evaluators: {}, evidence: {}, leaseMs: 60_000,
@@ -187,7 +192,7 @@ test('resumes ordinary cases with the frozen parallelism and timeout and checkpo
     assert.equal(peak, settings.concurrency ?? 1);
     assert.deepEqual(started, ['1', '2', '3']);
     for (const id of started) assert.deepEqual(events.get(id), ['agent', 'evaluation', 'result']);
-    assert.deepEqual(checkpoints, settings.concurrency === 2 ? ['2', '1', '3'] : ['1', '2', '3']);
+    assert.deepEqual(checkpoints, settings.concurrency === 2 ? ['2', '3', '1'] : ['1', '2', '3']);
     assert.deepEqual(timeouts, Array(3).fill((settings.agentTimeoutSeconds ?? 120) * 1000));
   }
 });
@@ -209,15 +214,28 @@ test('lists online OpenCode devices in the calling owner scope', async () => {
     async listRegistered(subject) {
       assert.deepEqual(subject, context);
       return [
-        { ...device, id: 'mine', status: 'online', platforms: [{ id: 'opencode', models: ['local/main', 'local/main', 'invalid'] }] },
+        { ...device, id: 'mine', status: 'online', commands: [{ type: 'evaluation.execute', version: '5' }],
+          platforms: [{ id: 'opencode', models: ['local/main', 'local/main', 'invalid'] }] },
+        { ...device, id: 'old', status: 'online', commands: [{ type: 'evaluation.execute', version: '4' }],
+          platforms: [{ id: 'opencode' }] },
         { ...device, id: 'offline', status: 'offline', platforms: [{ id: 'opencode' }] },
+        ...['new','legacy'].map(id => ({ ...device, id, status: 'online' as const,
+          commands: [{ type: 'evaluation.execute', version: '5', inventory: id === 'new'
+            ? { xiaooSkillSnapshot: true, jiuwenSkillSnapshot: true, parallelSkillCases: true } : { skillSnapshot: true } }],
+          platforms: [{ id: 'xiaoo', evaluationAgents: [{ id: 'xiaoo', label: 'defaultagent', models: [] }] },
+            { id: 'openjiuwen', evaluationAgents: [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: [] }] }] })),
         { ...device, id: 'unsupported', status: 'online', platforms: [{ id: 'openjiuwen' }] },
       ];
     },
   }, { clientId: 'configured', canUse: () => false });
   const { agents } = await inventory(context);
-  assert.deepEqual(agents.map(agent => agent.name), ['opencode']);
-  assert.deepEqual(agents[0].targets, [{ targetKey: 'registered-device', clientId: 'mine', hostname: 'local-runner',
+  assert.deepEqual(agents.map(agent => agent.name).sort(), ['jiuwenswarm', 'opencode', 'xiaoo']);
+  assert.equal(agents.find(agent => agent.name === 'xiaoo')?.label, 'xiaoo');
+  for (const agent of agents.filter(agent => agent.name !== 'opencode')) {
+    assert.deepEqual(agent.targets.filter(target => target.supportsSkillSnapshot).map(target => target.clientId), ['new']);
+    assert.deepEqual(agent.targets.filter(target => target.supportsParallelSkillCases).map(target => target.clientId), ['new']);
+  }
+  assert.deepEqual(agents.find(agent => agent.name === 'opencode')?.targets, [{ targetKey: 'registered-device', clientId: 'mine', hostname: 'local-runner',
     platform: 'opencode', agent: 'opencode', models: [{ id: 'local/main', label: 'local/main' }],
     supportsGenericTrace: true, supportsFaultInjection: false }]);
 });
@@ -235,7 +253,7 @@ test('recovers enterprise Trace mappings from the owned device directory without
           platforms: [{ id: 'openjiuwen', evaluationAgents: [known(offline, 'Old offline name')] }] },
         { id: 'offline-recent', name: 'recent', status: 'offline', lastSeenAt: '2026-12-08T00:00:00Z',
           platforms: [{ id: 'openjiuwen', evaluationAgents: [known(active, 'Stale online name'), known(offline, 'History name')] }] },
-        { id: 'online-one', name: 'current', status: 'online', lastSeenAt: '2026-12-03T00:00:00Z',
+        { id: 'online-one', commands: [{ type: 'evaluation.execute', version: '5' }], name: 'current', status: 'online', lastSeenAt: '2026-12-03T00:00:00Z',
           platforms: [{ id: 'openjiuwen', evaluationAgents: [known(active, 'Current name')] }] },
       ];
     },
@@ -405,6 +423,8 @@ async function ordinaryRun(t: TestContext, plan: FrozenExperimentPlan, scorers: 
   await records.create(context, { id, key: 'create', name: 'ordinary', createdAt: new Date().toISOString(), plan, requestDigest: 'test' });
   await records.start(context, id, { runId: randomUUID(), key: 'start' });
   return {
+    runner, context, file, schema, id,
+    cancel: () => experiments.cancel(context, id),
     run: (signal?: AbortSignal) => experiments.workOnce({ ...context, signal }), report: () => experiments.report(context, id),
     summary: async () => (await experiments.list(context, [id]))[0].listSummary!,
     cases: (caseId?: string) => reader.readCases(context, id, caseId),
@@ -414,6 +434,84 @@ async function ordinaryRun(t: TestContext, plan: FrozenExperimentPlan, scorers: 
     workRetry: () => retries.workOnce(context),
   };
 }
+
+test('one answer slot keeps running through pending upload, Trace and grading, joining all scores before finish',
+  { timeout: 8000 }, async t => {
+    const release = Promise.withResolvers<void>();
+    const grading = Promise.withResolvers<void>();
+    const last = Promise.withResolvers<void>();
+    const answers: string[] = [];
+    const scores: string[] = [];
+    const ref = { key: 'test-output', version: '1.0.0' };
+    const runtime: ExperimentExecutor = { key: 'device', version: '1', async executeCase(_scope, input) {
+      answers.push(input.caseId);
+      if (input.caseId === 'upload') {
+        input.onAnswered!();
+        await release.promise;
+      }
+      if (input.caseId === 'trace') {
+        await input.waitingForTrace!();
+        await release.promise;
+      }
+      return { text: 'answer-' + input.caseId, artifacts: [] };
+    } };
+    const scorer: Evaluator = { ...ref, required: ['output'], async evaluate(_scope, input) {
+      scores.push(input.caseId);
+      assert.equal(input.output, 'answer-' + input.caseId);
+      if (input.caseId === 'slow') {
+        grading.resolve();
+        await release.promise;
+      }
+      if (input.caseId === 'last') last.resolve();
+      return { caseId: input.caseId, evaluator: ref, status: 'scored', score: 90, minimum: 0, maximum: 100 };
+    } };
+    const ids = ['upload', 'trace', 'slow', 'last'];
+    const run = await ordinaryRun(t, { mode: 'execute_then_score', dataset, executionTarget: runtime.key, runtimeVersion: runtime.version,
+      evaluators: [ref], concurrency: 1, cases: ids.map(id => ({ id, input: id, reference: '' })) }, [scorer], [runtime]);
+    const work = run.run();
+    try {
+      await Promise.all([last.promise, grading.promise]);
+      assert.deepEqual(answers, ids);
+      assert.deepEqual([...scores].sort(), ['last', 'slow']);
+      const report = await run.report();
+      assert.equal(report.job?.state, 'running');
+      assert.equal(report.job?.caseProgress?.trace.phase, 'trace');
+      assert.ok(!report.results.some(row => row.caseId !== 'last'));
+    } finally {
+      release.resolve();
+      await work;
+    }
+    assert.deepEqual(scores.sort(), [...ids].sort());
+    const final = await run.report();
+    assert.equal(final.job?.completedCases, ids.length);
+    assert.deepEqual(final.results.map(row => row.caseId), ids);
+  });
+
+test('cancellation during upload fences both late scoring and the next dispatch before the next lease renewal',
+  { timeout: 5000 }, async t => {
+    const saved = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const ref = { key: 'test-output', version: '1.0.0' };
+    const runtime: ExperimentExecutor = { key: 'device', version: '1', async executeCase(_scope, input) {
+      calls.push(input.caseId);
+      saved.resolve();
+      await release.promise;
+      input.onAnswered!();
+      return { text: 'late', artifacts: [] };
+    } };
+    const run = await ordinaryRun(t, { mode: 'execute_then_score', dataset, executionTarget: runtime.key, runtimeVersion: runtime.version,
+      evaluators: [ref], cases: ['first', 'second'].map(id => ({ id, input: id, reference: '' })) },
+      [{ ...ref, required: ['output'], async evaluate() { calls.push('score'); throw new Error('unexpected score'); } }], [runtime]);
+    const work = run.run();
+    await saved.promise;
+    try { await run.cancel(); }
+    finally { release.resolve(); await work; }
+    const report = await run.report();
+    assert.equal(report.job?.state, 'cancelled');
+    assert.deepEqual(report.results, []);
+    assert.deepEqual(calls, ['first']);
+  });
 
 test('device output and each score are visible while a case runs and resume after a lost lease', { timeout: 8000 }, async t => {
   const received = Promise.withResolvers<void>();
@@ -652,12 +750,16 @@ test('ordinary custom scoring keeps master evidence and retries malformed or inc
   let calls = 0;
   const traces: (readonly ObservationSpan[])[] = [];
   const recordTrace = createEvaluatorTraceRecorder({
-    async acceptSpans(scope, spans) {
+    async acceptSpans(scope, spans, _namespace, metadata) {
       assert.equal(scope.principalId, context.principalId);
+      assert.equal(metadata?.captureUsername, 'experiment-user');
       traces.push(spans);
       return { receiptId: 'trace-receipt', state: 'accepted', sha256: 'test' };
     },
-  }, { capture() { throw new Error('unexpected Trace persistence error'); } }, 'test');
+  }, { capture() { throw new Error('unexpected Trace persistence error'); } }, 'test', async owner => {
+    assert.equal(owner.principalId, context.principalId);
+    return 'experiment-user';
+  });
   const scorer = pinnedCustomEvaluator(definition, { resolve: async () => definition, recordTrace, judge: async (_, prompt, _model, system) => {
     calls++;
     assert.equal(system, 'Use ' + row.input);
@@ -671,15 +773,14 @@ test('ordinary custom scoring keeps master evidence and retries malformed or inc
   assert.equal(calls, 2);
   assert.equal(result.score, 80);
   assert.equal(traces.length, 1);
-  const [evaluatorRoot, modelStep] = traces[0];
+  const [evaluatorRoot] = traces[0];
   assert.equal(result.evaluationTraceId, evaluatorRoot.traceId);
   assert.equal(evaluatorRoot.attributes.output, 'Reviewed');
   assert.equal(evaluatorRoot.attributes['agent.name'], 'experiment-judge');
   assert.equal(evaluatorRoot.attributes['evaluation.evaluator.id'], definition.id);
   assert.equal(evaluatorRoot.attributes['evaluation.evaluator.name'], definition.name);
   assert.equal(evaluatorRoot.attributes['evaluation.evaluator.version'], definition.version);
-  assert.equal(modelStep.parentSpanId, evaluatorRoot.spanId);
-  assert.equal(modelStep.attributes['agent.name'], 'experiment-judge');
+  assert.equal(traces[0].length, 1, 'A stub judge without runtime events must not invent a model call');
   assert.deepEqual(result.evidence, { evaluatorName: 'Review', evaluatorCategory: 'res', md: 'overall', summary: 'Reviewed', reason: 'Reviewed',
     verdict: 'warn', points: [{ label: 'Free point', score: 100, maximum: 100, evidence: { json: { matches: true } } }], attempts: 2 });
   const [mismatch] = await evaluateExperimentCase(context, 'run', { ...row, datasetInput: 'another task' }, [scorer]);
@@ -706,10 +807,10 @@ test('ordinary custom scoring keeps master evidence and retries malformed or inc
   assert.equal(skillCalls, 2);
   assert.equal(skillResult.score, 85);
   assert.equal(skillResult.evidence?.attempts, 2);
-  const [skillRoot, skillModelStep] = traces[1];
+  const [skillRoot] = traces[1];
   assert.equal(skillResult.evaluationTraceId, skillRoot.traceId);
   assert.equal(skillRoot.attributes['agent.name'], withSkill.name);
-  assert.equal(skillModelStep.attributes['agent.name'], withSkill.name);
+  assert.equal(traces[1].length, 1, 'Binding a Skill alone does not prove that a model or tool ran');
 
   let malformedSkillCalls = 0;
   const malformedSkillScorer = pinnedCustomEvaluator(withSkill, {
@@ -763,4 +864,142 @@ test('ordinary custom evaluator receives the ordered tool sequence and failures 
     });
     assert.equal(result.score, 85);
   }
+});
+
+async function lateTraceRun(t: TestContext, ids = ['sample'], onRegrade?: () => Promise<void>) {
+  const calls = { answers: 0, grades: 0 };
+  const runtime: ExperimentExecutor = { key: 'registered-device', version: '1', async executeCase() {
+    const revision = String(++calls.answers).repeat(64);
+    return { text: 'answer', artifacts: [], traceUnavailable: true, sourceTrial: {
+      projectId: 'default', id: revision, revision, digest: 'sha256:' + revision, sizeBytes: 32,
+    } };
+  } };
+  const refs = ['one', 'two'].map(key => ({ key, version: '1' }));
+  const scorers: Evaluator[] = refs.map(ref => ({ ...ref, required: ['output'], async evaluate(_scope, input) {
+    if (++calls.grades > ids.length * refs.length) await onRegrade?.();
+    return { caseId: input.caseId, evaluator: ref, status: 'scored', score: 72, minimum: 0, maximum: 100 };
+  } }));
+  const run = await ordinaryRun(t, { mode: 'device_execute_then_score', dataset, executionTarget: runtime.key,
+    runtimeVersion: runtime.version, deviceSelection: { clientId: 'runner', platform: 'openjiuwen', agent: 'jiuwenswarm' },
+    evaluators: refs, cases: ids.map(id => ({ id, input: 'test', reference: 'answer' })) }, scorers, [runtime]);
+  await run.run();
+  return { ...run, calls };
+}
+
+test('late device Trace links after completion and a worker restart without executing or scoring again', async t => {
+  const run = await lateTraceRun(t);
+  const before = await run.report();
+  assert.equal(before.job?.state, 'completed');
+  assert.equal(before.traceLinksPending, true);
+  assert.equal(before.job?.caseProgress?.sample.traceLinkPending, true);
+  const context = { ...run.context, principalId: 'evaluation-worker' };
+  const first = createExperimentTraceLinkRecords(run.runner);
+  const start = Date.now();
+  const abandoned = (await first.claim(context, start))!;
+  const other = createSqliteRunner(run.file, run.schema);
+  t.after(() => other.close());
+  const restarted = createExperimentTraceLinkRecords(other);
+  let clock = start + 100;
+  let lookups = 0;
+  const errors: unknown[] = [];
+  const work = createExperimentTraceLinkWorker(restarted, async (scope, source) => {
+    assert.equal(scope.principalId, run.context.principalId);
+    assert.deepEqual(source, before.results[0].sourceTrial);
+    if (++lookups === 1) throw new Error('temporary outage');
+    return selection.traceId;
+  }, error => errors.push(error), () => clock);
+  assert.equal(await work(context), false);
+  clock += 16_000;
+  assert.equal(await work(context), true);
+  assert.equal(errors.length, 1);
+  await first.finish(context, abandoned, new Map([['sample', 'a'.repeat(32)]]), clock);
+  assert.equal((await run.report()).results[0].traceId, undefined);
+  clock += 4000;
+  assert.equal(await work(context), true);
+  assert.equal(await work(context), false);
+  const after = await run.report();
+  assert.equal(after.traceLinksPending, undefined);
+  assert.equal(after.job?.caseProgress?.sample.traceId, selection.traceId);
+  assert.equal(after.job?.caseProgress?.sample.traceUnavailable, false);
+  assert.equal(after.job?.caseProgress?.sample.traceLinkPending, undefined);
+  assert.deepEqual(after.results, before.results.map(row => ({ ...row, traceId: selection.traceId })));
+  assert.equal((await run.cases('sample')).cases[0].traceId, selection.traceId);
+  assert.deepEqual(run.calls, { answers: 1, grades: 2 });
+});
+
+test('replacing an answer invalidates its outstanding Trace claim, and the new answer expires independently', async t => {
+  const run = await lateTraceRun(t);
+  const records = createExperimentTraceLinkRecords(run.runner);
+  const old = (await records.claim(run.context, Date.now()))!;
+  await run.retryCase('sample');
+  await run.workRetry();
+  await records.finish(run.context, old, new Map([['sample', selection.traceId]]), Date.now());
+  const retry = await run.report();
+  assert.equal(retry.traceLinksPending, true);
+  assert.ok(retry.results.every(x => !x.traceId));
+  const work = createExperimentTraceLinkWorker(records, async () => assert.fail('expired'), () => assert.fail(), () => Date.now() + 121_000);
+  assert.equal(await work(run.context), true);
+  const after = await run.report();
+  assert.equal(after.traceLinksPending, undefined);
+  assert.deepEqual(after.results, retry.results);
+  assert.deepEqual(run.calls, { answers: 2, grades: 4 });
+});
+
+test('removing one case fences its outstanding Trace claim without losing the other case', async t => {
+  const run = await lateTraceRun(t, ['sample', 'other']);
+  const records = createExperimentTraceLinkRecords(run.runner);
+  const work = (await records.claim(run.context, Date.now()))!;
+  assert.equal(work.links.length, 2);
+  await createManagedExperimentRecords(run.runner).removeCase(run.context, run.id, 'sample');
+  await records.finish(run.context, work, new Map([['sample', 'a'.repeat(32)], ['other', selection.traceId]]), Date.now());
+  const report = await run.report();
+  assert.equal(report.traceLinksPending, undefined);
+  assert.equal(report.results.length, 2);
+  assert.ok(report.results.every(row => row.caseId === 'other' && row.traceId === selection.traceId));
+});
+
+test('a Trace linked during a single score retry survives the retry commit', async t => {
+  const run = await lateTraceRun(t, ['sample'], async () => {
+    const records = createExperimentTraceLinkRecords(run.runner);
+    const work = (await records.claim(run.context, Date.now()))!;
+    await records.finish(run.context, work, new Map([['sample', selection.traceId]]), Date.now());
+  });
+  await run.retryScore('sample', { key: 'one', version: '1' });
+  await run.workRetry();
+  const report = await run.report();
+  assert.equal(report.traceLinksPending, undefined);
+  assert.ok(report.results.every(row => row.traceId === selection.traceId && row.status === 'scored'));
+  assert.deepEqual(run.calls, { answers: 1, grades: 3 });
+});
+
+test('preset model spans keep per-call messages, token counts and failures separate from the case score', async () => {
+  const traces: (readonly ObservationSpan[])[] = [];
+  const record = createEvaluatorTraceRecorder({ async acceptSpans(_scope, spans) {
+    traces.push(spans);
+    return { receiptId: 'trace-receipt', state: 'accepted', sha256: 'test' };
+  } }, { capture() { assert.fail('unexpected Trace error'); } }, 'test');
+  const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'preset' };
+  const judge = { stage: 'coherence-rubric', system: 'Check', user: 'Sample', output: '{"rating":4}',
+    usage: { model: 'sample', durationMs: 1, result: 'completed' as const, inputTokens: 9, outputTokens: 0, totalTokens: 9 } };
+  const id = await record(context, { evaluator: { id: 'preset-result-answer', name: 'Answer', version: '1' },
+    input: 'Question', output: '90', steps: [
+      { name: 'coherence-rubric', kind: 'llm', startedAt: 1, endedAt: 2, judge },
+      { name: 'search', kind: 'tool', startedAt: 2, endedAt: 3 },
+      { name: 'judge', kind: 'llm', startedAt: 3, endedAt: 4, judge: { system: 'Check', user: 'Other' } },
+    ] });
+  const [root, first, tool, failed] = traces[0];
+  assert.equal(id, root.traceId);
+  assert.equal(root.attributes.output, '90');
+  assert.equal(first.parentSpanId, root.spanId);
+  const fields = first.attributes;
+  assert.equal(fields['evaluation.judge.stage'], judge.stage);
+  assert.equal(fields['gen_ai.request.model'], 'sample');
+  assert.equal(fields['gen_ai.usage.output_tokens'], 0);
+  assert.equal(fields['gen_ai.usage.total_tokens'], 9);
+  assert.deepEqual(JSON.parse(String(fields['gen_ai.input.messages'])), [
+    { role: 'system', content: 'Check' }, { role: 'user', content: 'Sample' }]);
+  assert.deepEqual(JSON.parse(String(fields['gen_ai.output.messages'])), [{ role: 'assistant', content: judge.output }]);
+  assert.equal(tool.attributes['gen_ai.input.messages'], undefined);
+  assert.equal(failed.attributes['gen_ai.output.messages'], undefined);
+  assert.equal(failed.attributes['otel.status_code'], 'ERROR');
 });

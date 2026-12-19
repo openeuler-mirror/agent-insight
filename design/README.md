@@ -15,6 +15,7 @@
 | 平台模型配置 | [模型配置接口与观测接入](platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#平台模型配置与观测接入) |
 | 数据集草稿与发布 | [接口与存储设计](platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#数据集编辑与发布) |
 | 评测数据集与逐轮执行 | [数据集兼容、历史版本映射与验收](evaluation/dataset-parity.md) |
+| Harbor 普通实验 | [自定义数据集、预置与自定义评估器接入方案](evaluation/harbor-custom-datasets-evaluators.md) |
 | 自定义评估器 Skill Runner | [脚本执行接口与镜像部署](evaluation/evaluator-skill-runner.md) |
 | 设备产物上传 | [统一 HTTP 入口与业务关联](platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#设备产物上传) |
 | Harbor Benchmark | [Job、Case、可靠性评测与现有协议的兼容接入](evaluation/harbor-job.md) |

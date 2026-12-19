@@ -19,7 +19,7 @@ test('the native Benchmark manifest validates immutable cases and prevents dupli
     /Invalid Benchmark manifest/);
 });
 
-test('Harbor exposes only reported OpenCode Agents while accepting the legacy runtime selection', async () => {
+test('Harbor only exposes and prepares named OpenCode Agents reported by the device', async () => {
   const context = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'targets' };
   const model = 'local/test-model';
   const benchmarkAgents: { id: string; models: string[] }[] = [];
@@ -52,7 +52,8 @@ test('Harbor exposes only reported OpenCode Agents while accepting the legacy ru
   for (const agent of ['build', 'plan', 'opencode']) {
     const preparation = await service.prepare(context, { mode: 'trigger', requestId: agent, datasetId: manifest.id,
       clientId: 'device', platform: 'opencode', agent, model, caseIds: ['case-1'], concurrency: 1 });
-    assert.equal(preparation.state, 'ready');
+    assert.equal(preparation.state, agent === 'opencode' ? 'needs_action' : 'ready');
+    if (agent === 'opencode') assert.equal(preparation.issues[0]?.code, 'DEVICE_HARBOR_OPENCODE_AGENT_UNAVAILABLE');
   }
 });
 

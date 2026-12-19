@@ -63,6 +63,8 @@ test('device command lifecycle across two services and real ' + engine, { timeou
     const ddl = await readFile(new URL(
       '../../../../packages/core/foundation/storage/schema/transactional/opengauss/upgrades/004-device-commands.sql', import.meta.url), 'utf8');
     await database.query(ddl);
+    await database.query(await readFile(new URL(
+      '../../../../packages/core/foundation/storage/schema/transactional/opengauss/upgrades/073-device-result-saved.sql', import.meta.url), 'utf8'));
   } finally {
     await database.end();
   }
@@ -91,7 +93,7 @@ test('device command lifecycle across two services and real ' + engine, { timeou
       assert.deepEqual(replies, [{ id: message.messageId }, { id: message.messageId }]);
       assert.deepEqual(await readyClients(context, ['device-A', 'device-A', 'device-B']), ['device-A']);
       assert.deepEqual(await readyClients(peerProject, ['device-A']), []);
-      const otherKind = { type: 'evaluation.execute', version: '1' };
+      const otherKind = { type: 'evaluation.execute', version: '5' };
       assert.deepEqual(await readyClients(context, ['device-A'], otherKind), []);
       assert.equal(await second.claimNext(context, 'device-A', otherKind), null);
       await assert.rejects(second.enqueue(context, 'device-A', { ...message, version: '2' }, 'idem'),
@@ -122,6 +124,9 @@ test('device command lifecycle across two services and real ' + engine, { timeou
         errorCode('DEVICE_COMMAND_ACK_CONFLICT'));
       assert.equal((await first.acknowledge(context, 'device-A', message.messageId, ack)).state, 'received');
       assert.equal((await second.acknowledge(context, 'device-A', message.messageId, { ...ack, attempt: 2 })).state, 'received');
+      await first.acknowledge(context, 'device-A', message.messageId, { ...ack, attempt: 2, resultSaved: true });
+      assert.deepEqual(await second.getReceipt(context, 'device-A', message.messageId),
+        { messageId: message.messageId, state: 'received', resultSaved: true });
       assert.equal(await second.claimNext(context, 'device-A'), null);
       assert.deepEqual(await readyClients(context, ['device-A']), []);
     });

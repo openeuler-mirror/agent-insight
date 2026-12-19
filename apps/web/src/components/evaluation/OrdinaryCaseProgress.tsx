@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '@/i18n/provider';
 import type { ExperimentCaseRow } from '@/lib/api/experiment-management';
 import type { EvaluatorDescriptor, EvaluatorRef, ExperimentResult } from '@/lib/api/evaluation';
-import { evaluatorFailureMessage, ordinaryCaseTimeline } from '@/lib/experiment-case-progress';
+import { caseExecutionFailure, evaluatorFailureMessage, ordinaryCaseTimeline } from '@/lib/experiment-case-progress';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { ExecutionFailureNotice } from './ExperimentCaseDetail';
 import { evaluatorLabels } from './EvaluatorCatalog';
@@ -79,7 +79,7 @@ export function OrdinaryCaseProgress({ row, results, evaluators, descriptors, ex
         {progress && <p className="text-xs text-foreground-muted">{t(copy + 'updated', { time: new Date(progress.updatedAt).toLocaleString(localeTag) })}</p>}
         {refreshError && <p role="alert" className="text-xs text-warning">{refreshError}</p>}
         {row.retry?.error ? <p role="alert" className="text-xs text-error">{errorMessage(new ApiRequestError(500, row.retry.error))}</p> :
-          state === 'failed' && !row.notStarted && !interrupted && <ExecutionFailureNotice failure={row.failure}
+          state === 'failed' && !row.notStarted && !interrupted && <ExecutionFailureNotice failure={caseExecutionFailure(row, savedResults)}
             label={failedEvaluation ? t(copy + 'evaluationFailed') : undefined} />}
       </div>
       <ol className="divide-y divide-border">{steps.map(step => {

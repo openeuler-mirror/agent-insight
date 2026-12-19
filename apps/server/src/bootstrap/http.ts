@@ -194,7 +194,7 @@ import { createTraceConversation, emptyTraceConversation } from '../../../../pac
 import { createTraceDiagnosisMock, mockTraceDiagnosisRoutes } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-mock';
 import { createTrajectoryEvaluationMock } from '../../../../packages/core/evaluation/adapters/trajectory-evaluation-mock';
 import { createDeviceEvaluation, matchesJiuwenExecution } from '../../../../packages/core/evaluation/adapters/device-execution';
-import { createDeviceTraceOwnerLookup } from '../../../../packages/core/evaluation/adapters/device-trace-owner';
+import { createDeviceRunCancellationLookup, createDeviceTraceOwnerLookup } from '../../../../packages/core/evaluation/adapters/device-trace-owner';
 import { createExperimentDeviceTargets } from '../../../../packages/core/evaluation/application/experiment-device-targets';
 import { createExperimentFeedbackMock } from '../../../../packages/core/evaluation/adapters/experiment-feedback-mock';
 import { createExperimentFeedback } from '../../../../packages/core/evaluation/application/experiment-feedback';
@@ -207,13 +207,18 @@ import { createEvaluationJobs, nativeEvaluationJobPrefix } from '../../../../pac
 import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
 import { createExperimentService } from '../../../../packages/core/evaluation/application/experiments';
 import { listPublishedExperimentEvaluators } from '../../../../packages/core/evaluation/application/experiment-custom-evaluators';
-import { createEvaluatorSkillTool } from '../../../../packages/core/evaluation/adapters/evaluator-skill-runtime';
+import { createExperimentTraceLinkRecords } from '../../../../packages/core/evaluation/adapters/experiment-trace-links';
+import { createExperimentTraceLinkWorker } from '../../../../packages/core/evaluation/application/experiment-trace-links';
 import { createExperimentRetries } from '../../../../packages/core/evaluation/application/experiment-retries';
 import { createExperimentRetryRecords } from '../../../../packages/core/evaluation/adapters/experiment-retry-postgresql';
 import { createExperimentRetryController } from '../controllers/experiment-retries';
 import { ordinaryExecutionLimits, type ExperimentExecutor } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 import { createDatasetReferencePointCache } from '../../../../packages/core/evaluation/adapters/dataset-reference-points';
-import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
+import { sandboxRegistry } from '../../../../packages/core/evaluation/application/sandbox-scoring';
+import { selectJudgeModel } from '../../../../extensions/evaluation/benchmarks/harbor/grading-model';
+import { resolveVerifierImage } from '../../../../extensions/evaluation/benchmarks/harbor/verifier-runtime';
+import { createHarborGradingSandbox } from '../../../../extensions/evaluation/benchmarks/harbor/grading';
+import { createBuiltinEvaluatorRegistry, type BuiltinEvaluatorDependencies } from '../../../../extensions/evaluation/evaluators';
 import { createTraceTagMock } from '../../../../packages/core/observation/adapters/trace-tags-mock';
 import { createTraceTagRecords } from '../../../../packages/core/observation/adapters/trace-tag-records';
 import { createExecutionResultUpdater } from '../../../../packages/core/observation/application/execution-annotations';
@@ -259,7 +264,7 @@ import { createHarborBenchmark } from '../../../../extensions/evaluation/benchma
 import { createHarborImports } from '../../../../extensions/evaluation/benchmarks/harbor/import-catalog';
 import { createConcurrentWorkTrigger, createWorkTrigger } from '../http/work-trigger';
 import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import { conversationDeviceEvaluationVersion, deviceEvaluationKind, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { harborDeviceEvaluationVersion, deviceEvaluationKind, evaluationCapabilities } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
 import { createObservedIpResolver } from '../http/observation-observed-ip';
 import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
@@ -426,15 +431,11 @@ const judgeEvaluator = createEvaluatorJudge({
     const config = settings.configs.find(item => item.id === settings.activeConfigId);
     return config && bindModelTextForwarder(storedModelConfiguration, config);
   },
-  runAgent: runtime && (async (scope, prompt, timeoutMs) =>
-    (await runtime.run(scope, { agentKey: runtime.key, prompt, timeoutMs })).text),
-  runWorkspace: runtime && (async (scope, input) =>
-    (await runtime.runWorkspace(scope, { ...input, writable: [], async onTool() {} })).text),
 });
 
-const evaluators = createBuiltinEvaluatorRegistry({
+const gradingDependencies: BuiltinEvaluatorDependencies = {
   referencePointCache: createDatasetReferencePointCache(runner, workspaceContext),
-  judge: (context, request) => judgeEvaluator(workspaceContext(context), request),
+  judge: (context, request, onCall) => judgeEvaluator(workspaceContext(context), request, onCall),
   async search(requestContext, query) {
     const context = workspaceContext(requestContext);
     const settings = await storedModelConfiguration?.readSettings(context);
@@ -448,11 +449,20 @@ const evaluators = createBuiltinEvaluatorRegistry({
     return executionId === traceId ? events : [];
   },
   readSkill: readEvaluatedSkill,
-  // Retrying a failed registry call through the same registered model is not an independent fallback.
-  taskCompletionFallback: configuredRuntime && (async (context, request) => (await configuredRuntime.run(context, {
-    agentKey: configuredRuntime.key, prompt: request.system + '\n\n' + request.user, timeoutMs: 180_000,
-  })).text),
+};
+const verifierImage = resolveVerifierImage(process.env.EVALUATION_HARBOR_VERIFIER_IMAGE);
+const gradingSandbox = createHarborGradingSandbox({
+  python: process.env.EVALUATION_HARBOR_PYTHON || 'python3',
+  image: verifierImage,
+  allowPull: (process.env.EVALUATION_HARBOR_VERIFIER_PULL_POLICY || 'missing') === 'missing' && verifierImage.includes('/'),
+  concurrency: Number(process.env.EVALUATION_HARBOR_GRADING_CONCURRENCY ?? 4),
+  artifacts, builtin: gradingDependencies,
+  custom: {
+    models: storedModelConfiguration,
+    recordTrace: (context, record) => customExperimentEvaluators.recordTrace(context, record),
+  },
 });
+const evaluators = sandboxRegistry(createBuiltinEvaluatorRegistry(gradingDependencies), gradingSandbox);
 const runtimes: ExperimentExecutor[] = [];
 if (runtime) {
   runtimes.push({
@@ -464,6 +474,10 @@ const deviceLifecycleMock = process.env.PLATFORM_DEVICE_LIFECYCLE_MOCK === '1';
 const deviceLifecycle = deviceLifecycleMock ? createDeviceLifecycleMock() : createStoredDeviceLifecycle(runner);
 const deviceConfigured = ['EVALUATION_DEVICE_ID', 'EVALUATION_DEVICE_TOKEN'].some(name => process.env[name] !== undefined);
 const deviceTraceOwner = createDeviceTraceOwnerLookup(runner);
+async function experimentTraceUsername(owner: WorkspaceContext) {
+  if (owner.projectId !== projectId || !localAccount) return;
+  return (await localAccount.captureAccount(owner.principalId))?.username;
+}
 let deviceCommandController: ReturnType<typeof createDeviceCommandController> | undefined;
 let fixedDeviceCredentials: { clientId: string; token: string } | undefined;
 if (deviceConfigured) {
@@ -480,7 +494,8 @@ if (deviceConfigured) {
     }
   }, 30_000);
   deviceCommandController = createDeviceCommandController(commands, authorize, 64 * 1024);
-  const device = createDeviceEvaluation({ clientId, artifacts, commands, observation: service, traceOwner: deviceTraceOwner });
+  const device = createDeviceEvaluation({ clientId, artifacts, commands, observation: service, traceOwner: deviceTraceOwner,
+    traceUsername: experimentTraceUsername, resumeDispatched: true });
   fixedDeviceCredentials = { clientId, token: deviceToken };
   runtimes.push(device.executor);
 }
@@ -509,16 +524,23 @@ async function resolveJiuwenTrace(context: WorkspaceContext, reference: { sessio
 const listExperimentTargets = createExperimentDeviceTargets(deviceLifecycle, fixedDeviceCredentials && {
   clientId: fixedDeviceCredentials.clientId, canUse: context => projectAdmin(context.principalId),
 });
-const registeredDevice = createDeviceEvaluation({ artifacts, commands: registeredCommands, observation: service,
+const registeredDevice = createDeviceEvaluation({
+  isRunCancelled: createDeviceRunCancellationLookup(runner),
+  resumeDispatched: true,
+  traceWaitMs: Number(process.env.EVALUATION_HARBOR_TRACE_WAIT_MS ?? '120000'),
+  artifacts, commands: registeredCommands, observation: service,
   traceOwner: deviceTraceOwner,
-  async validateTarget(context, runId, selection, requireSkillSnapshot, requireConversation) {
+  traceUsername: experimentTraceUsername,
+  async validateTarget(context, runId, selection, requireSkillSnapshot, requireConversation, requireParallelSkill) {
     const owner = await deviceTraceOwner(context, runId);
     if (requireSkillSnapshot && !owner) return false;
     const { agents } = await listExperimentTargets({ ...context, principalId: owner ?? context.principalId });
-    return agents.some(entry => entry.targets.some(target => target.clientId === selection.clientId &&
+    const selected = agents.flatMap(entry => entry.targets).find(target => target.clientId === selection.clientId &&
       target.platform === selection.platform && target.agent === selection.agent && target.supportsGenericTrace &&
-      (!requireSkillSnapshot || target.supportsSkillSnapshot) && (!requireConversation || target.supportsMultiTurn) &&
-      (!selection.model || target.models.some(model => model.id === selection.model))));
+      (!requireSkillSnapshot || target.supportsSkillSnapshot) && (!requireParallelSkill || target.supportsParallelSkillCases) &&
+      (!requireConversation || target.supportsMultiTurn) &&
+      (!selection.model || target.models.some(model => model.id === selection.model)));
+    return Boolean(selected);
   },
   async resolveNativeTrace(context, reference, enterprise) {
     const traceId = await resolveJiuwenTrace(context, reference, enterprise);
@@ -553,16 +575,9 @@ const traceBrowserIndex = createClickHouseTraceBrowserIndex(runner, projector, t
       .map(agent => [agent.name, agent.label]));
     return sources.map(source => ({ ...source, agentLabel: source.agentLabel ?? labels.get(source.agentId) }));
   });
-const evaluatorSkillTool = createEvaluatorSkillTool(artifacts, {
-  url: process.env.EVALUATION_SKILL_RUNNER_URL,
-  token: process.env.EVALUATION_SKILL_RUNNER_TOKEN,
-  requireRemote: process.env.EVALUATION_SKILL_RUNNER_REQUIRED === '1',
-});
 const customExperimentEvaluators = {
   resolve: (...args: Parameters<typeof resolveCustomTrajectoryEvaluator>) => resolveCustomTrajectoryEvaluator(...args),
-  judge: judgeTrajectory,
-  skillTool: evaluatorSkillTool,
-  recordTrace: createEvaluatorTraceRecorder(service, reporter, instanceId),
+  recordTrace: createEvaluatorTraceRecorder(service, reporter, instanceId, experimentTraceUsername),
 };
 const readTraceSources = (context: WorkspaceContext, traceIds: readonly string[]) =>
   traceBrowserIndex.find(context, { traceIds, scope: 'main', fields: 'light' });
@@ -710,6 +725,7 @@ const nativeBenchmark = !benchmarkMockEnabled && (benchmarkManifest || harborImp
     throw new Error('Benchmark signing, evaluator admission, and project credentials must be distinct.');
   }
   return createNativeBenchmark({
+    readAgentSkill: async (context, name, version) => (await nativeSkillCatalog.getVersion(context, name, version, true)).fileContents,
     records: createBenchmarkRecords(runner), artifacts, devices: deviceLifecycle, signingKey, faultModes: builtinFaultModes.list,
     deviceLeaseMs: positiveInt('EVALUATION_BENCHMARK_DEVICE_LEASE_MS', 30_000, 1000, 120_000),
     manifest: benchmarkManifest,
@@ -759,8 +775,8 @@ const nativeTrajectory = createNativeTrajectory({
   executionProjection,
   records: createTrajectoryRecords(runner), observation: service, datasets, reporter, leaseMs,
   resolveTasks: (context, ids) => indexedBrowser.findUniqueByTaskIds(context, ids),
-  customEvaluator: resolveCustomTrajectoryEvaluator, judge: judgeTrajectory, customEvaluatorSkillTool: evaluatorSkillTool,
-  recordEvaluatorTrace: customExperimentEvaluators.recordTrace,
+  gradingSandbox, customEvaluator: resolveCustomTrajectoryEvaluator,
+  judge: judgeTrajectory,
 });
 const trajectory = mockStandaloneTrajectory ? createTrajectoryEvaluationMock() : nativeTrajectory.standalone;
 const trajectoryController = createTrajectoryEvaluationController(trajectory, authorize, maxEvaluationBodyBytes);
@@ -804,6 +820,7 @@ const traceBackflowController = createTraceBackflowController(traceBackflow, aut
 const experimentRetries = createExperimentRetries({
   records: createExperimentRetryRecords(runner), evaluators, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
   customEvaluators: customExperimentEvaluators,
+  resolveSourceTrace: registeredDevice.resolveSourceTrace,
   scoreWatchCase: experimentWatch.scoreFrozenCase, readTrajectory: experimentEvidence.readTrajectory, readTrace: service.getTraceDetail,
 });
 const experimentRetryController = createExperimentRetryController(experimentRetries, authorize);
@@ -964,21 +981,12 @@ async function resolveWorkspaceCompletion(context: WorkspaceContext, configId?: 
   if (configId) throw new ApplicationError({ code: 'MODEL_CONFIGURATION_NOT_FOUND', category: 'not-found',
     safeMessage: 'The selected model configuration was not found.', retryable: false });
 }
-async function judgeTrajectory(context: WorkspaceContext, prompt: string, model?: string, system?: string, onModel?: (model: string) => void) {
+async function judgeTrajectory(context: WorkspaceContext, prompt: string, model?: string, system?: string) {
   if (storedModelConfiguration) {
-    const { activeConfigId, configs } = await storedModelConfiguration.readSettings(context);
-    const matching = model ? configs.filter(item => item.model === model) : [];
-    const configId = model ? configs.find(item => item.id === model)?.id
-      ?? matching.find(item => item.id === activeConfigId)?.id ?? (matching.length === 1 ? matching[0].id : null) : activeConfigId;
-    if (configId) {
-      const actual = configs.find(item => item.id === configId);
-      if (actual) onModel?.(actual.model);
-      return storedModelConfiguration.completeText(context, configId, prompt, { ...evaluationCompletionOptions, system });
+    const config = selectJudgeModel(await storedModelConfiguration.readSettings(context), model);
+    if (config) {
+      return storedModelConfiguration.completeText(context, config.id, prompt, { ...evaluationCompletionOptions, system });
     }
-  }
-  if (configuredRuntime && (!model || model === process.env.EVALUATION_OPENCODE_MODEL)) {
-    if (process.env.EVALUATION_OPENCODE_MODEL) onModel?.(process.env.EVALUATION_OPENCODE_MODEL);
-    return (await configuredRuntime.run(context, { agentKey: configuredRuntime.key, system, prompt, timeoutMs: 120_000 })).text;
   }
   throw new ApplicationError({ code: 'TRAJECTORY_MODEL_REQUIRED', category: 'unavailable',
     safeMessage: 'Configure a model before running trajectory evaluation.', retryable: false });
@@ -991,19 +999,22 @@ async function completeWorkspaceText(context: WorkspaceContext, prompt: string, 
   return { text, modelLabel: process.env.EVALUATION_OPENCODE_MODEL ?? configuredRuntime.key };
 }
 const nativeWorkbench = workbenchMockEnabled ? undefined : createNativeWorkbench({
-  records: nativeWorkbenchRecords, catalog: nativeSkillCatalog, datasets, evaluators,
+  records: nativeWorkbenchRecords, catalog: nativeSkillCatalog, datasets, evaluators, benchmark: nativeBenchmark,
   customEvaluators: { ...customExperimentEvaluators, list: context => listPublishedExperimentEvaluators(context, customEvaluator) },
   observation: service, evidence: createExperimentEvidence(service, artifacts), reporter, runtime,
   device: {
     async targets(context) {
       const { agents } = await listExperimentTargets(context);
       return agents.flatMap(entry => entry.targets.filter(target => target.supportsSkillSnapshot).map(target => ({
-        key: target.clientId + ':' + target.agent, version: skillDeviceEvaluationVersion, platform: target.platform,
+        key: target.clientId + ':' + (target.platform === 'opencode' ? '' : target.platform + ':') + target.agent,
+        version: harborDeviceEvaluationVersion, platform: target.platform,
         hostname: target.hostname || target.clientId, agent: target.agent, models: target.models.map(model => model.id),
-        supportsSkillSnapshot: true, supportsTriggerRouting: false, maxTimeoutSeconds: 300, maxConcurrency: 1,
+        supportsSkillSnapshot: true, supportsTriggerRouting: false, maxTimeoutSeconds: 300,
+        maxConcurrency: target.supportsParallelSkillCases ? ordinaryExecutionLimits.maxConcurrency : 1,
         selection: { clientId: target.clientId, platform: target.platform, agent: target.agent },
       })));
     },
+    resolveSourceTrace: registeredDevice.resolveSourceTrace,
     execute: (context, input) => registeredDevice.executor.executeCase({ ...context, principalId: 'evaluation-worker' }, input),
   },
   triggerActivity: createSkillTriggerModel(storedModelConfiguration),
@@ -1435,14 +1446,19 @@ const server = createServer((req, res) => {
   });
 });
 const workFallbackMs = positiveInt('WORKER_FALLBACK_MS', 10_000, 100, 60_000);
-const ordinaryDeviceCapability = { type: deviceEvaluationKind, version: '1' };
-const deviceHandlers: DeviceSocketHandler[] = [ordinaryDeviceCapability,
-  ...[nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion, conversationDeviceEvaluationVersion].map(version => ({ type: deviceEvaluationKind, version })),
-].map(capability => ({
-  ...capability,
+const ordinaryDeviceCapability = { type: deviceEvaluationKind, version: harborDeviceEvaluationVersion };
+const deviceHandlers: DeviceSocketHandler[] = [{
+  ...ordinaryDeviceCapability,
+  publicInventory: evaluationCapabilities,
   readyClients: (context, candidates) => registeredCommandRecords.readyClients(
-    context, candidates.map(({ clientId }) => clientId), capability),
-  claim: (context, clientId) => registeredDevice.gateway.claim(context, clientId, capability.version),
+    context, candidates.map(({ clientId }) => clientId), ordinaryDeviceCapability),
+  claim: (context, clientId) => registeredDevice.gateway.claim(context, clientId),
+  stops: registeredDevice.gateway.stops,
+  independentResults: true,
+  async progress(context, clientId, { messageId, attempt, progress }) {
+    const receipt = await registeredDevice.gateway.answerSaved(context, clientId, messageId, attempt, progress);
+    return { state: receipt.state === 'processed' || receipt.state === 'failed' ? receipt.state : 'received' };
+  },
   async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
     const receipt = await registeredDevice.gateway.acknowledge(context, clientId, messageId, { messageId, attempt, receivedDigest });
     return receipt.state === 'processed' || receipt.state === 'failed' ? receipt.state : 'received';
@@ -1455,7 +1471,7 @@ const deviceHandlers: DeviceSocketHandler[] = [ordinaryDeviceCapability,
     const receipt = await registeredDevice.gateway.complete(context, clientId, result);
     return receipt.state === 'failed' ? 'failed' : 'processed';
   },
-}));
+}];
 function requireRegisteredDevice(context: WorkspaceContext & { ownerId?: string }): void {
   if (!context.ownerId) throw commandError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '此命令需要已注册设备。');
 }
@@ -1503,14 +1519,21 @@ if (nativeBenchmark) deviceHandlers.push(createBenchmarkDeviceHandler(nativeBenc
 const deviceControl = createDeviceControl({ lifecycle: deviceLifecycle, config: deviceManagement, recordEvents: rasRecords.recordEvents });
 const deviceSocket = createDeviceExecutionSocket(server, {
   scanIntervalMs: workFallbackMs,
-  projectId, authorize: authorizeDeviceExecution, defaultCapability: ordinaryDeviceCapability, handlers: deviceHandlers,
+  projectId, authorize: authorizeDeviceExecution, handlers: deviceHandlers,
   ...deviceControl,
+  // Fixed credentials are only for ordinary evaluation, even if the client also discovers Docker.
+  acceptsCapability: (context, capability) => !!context.ownerId || capability.type === deviceEvaluationKind,
   onCapabilities: (context, clientId, capabilities) =>
     deviceLifecycle.reportCommandCapabilities(context, clientId, capabilities),
   onError: (error, requestId) => { reporter.capture(error, { requestId, module: 'device-commands', instanceId }); },
 });
 const port = positiveInt('API_PORT', 4310, 1, 65535);
 server.listen(port, listenHost);
+if (process.env.EVALUATION_HARBOR_VERIFIER_PULL_POLICY !== 'never') {
+  void gradingSandbox.warmup().catch(error => reporter.capture(error, {
+    requestId: randomUUID(), module: 'verifier-warmup', instanceId,
+  }));
+}
 
 let running = true;
 const shutdownSignal = new AbortController();
@@ -1526,7 +1549,12 @@ function wakeableWorker(name: string, workOnce: (context: WorkspaceContext) => P
 }
 
 const eventWorkers = new Map<WorkQueue, ReturnType<typeof wakeableWorker>>();
-const scheduledWorkers = [wakeableWorker('evaluation-experiment-watch-worker', experimentWatch.workOnce)];
+const scheduledWorkers = [
+  wakeableWorker('evaluation-experiment-watch-worker', experimentWatch.workOnce),
+  wakeableWorker('evaluation-experiment-trace-worker', createExperimentTraceLinkWorker(
+    createExperimentTraceLinkRecords(runner), registeredDevice.resolveSourceTrace,
+    (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'evaluation', instanceId }))),
+];
 function scheduleWorker(queue: WorkQueue, name: string, workOnce: (context: WorkspaceContext) => Promise<boolean>, scheduled = false) {
   const worker = wakeableWorker(name, workOnce);
   eventWorkers.set(queue, worker);

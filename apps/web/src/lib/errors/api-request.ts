@@ -16,6 +16,11 @@ export class ApiRequestError extends Error {
 }
 
 const serviceErrorLabels: Record<string, string> = {
+  VERIFIER_IMAGE_INVALID: 'evaluation.verifier.VERIFIER_IMAGE_INVALID',
+  VERIFIER_DOCKER_UNAVAILABLE: 'evaluation.verifier.VERIFIER_DOCKER_UNAVAILABLE',
+  VERIFIER_PULL_FAILED: 'evaluation.verifier.VERIFIER_PULL_FAILED',
+  VERIFIER_IMAGE_MISSING: 'evaluation.verifier.VERIFIER_IMAGE_MISSING',
+  VERIFIER_CHECK_FAILED: 'evaluation.verifier.VERIFIER_CHECK_FAILED',
   DIAGNOSIS_ARTIFACTS_UNREADABLE: 'diagnosis.artifacts.errors.DIAGNOSIS_ARTIFACTS_UNREADABLE',
   CASE_DIAGNOSIS_ARTIFACT_CHANGED: 'diagnosis.artifacts.errors.CASE_DIAGNOSIS_ARTIFACT_CHANGED',
   DIAGNOSIS_ARTIFACT_REPORT_INVALID: 'diagnosis.artifacts.errors.DIAGNOSIS_ARTIFACT_REPORT_INVALID',
@@ -42,6 +47,7 @@ const serviceErrorLabels: Record<string, string> = {
   EXPERIMENT_DEVICE_TARGET_UNAVAILABLE: 'web.errors.experimentManagement.deviceUnavailable',
   EXPERIMENT_TARGET_VIEW_INVALID: 'web.errors.experimentManagement.targetViewInvalid',
   EXPERIMENT_RUNTIME_UNAVAILABLE: 'web.errors.experimentManagement.runtimeUnavailable',
+  BENCHMARK_AGENT_SKILL_INVALID: 'evaluation.benchmarkSkill.invalid',
   BENCHMARK_ADDITIONAL_EVALUATOR_INVALID: 'evaluation.benchmarkExperimentForm.additionalEvaluatorInvalid',
   HARBOR_LEGACY_EVALUATOR_SNAPSHOT_MISSING: 'evaluation.harborReport.legacyEvaluatorSnapshotMissing',
   RUNTIME_INTERACTION_UNAVAILABLE: 'web.errors.agent-runtime.interactionUnavailable',
@@ -155,8 +161,12 @@ const serviceErrorLabels: Record<string, string> = {
   AGENT_EVALUATION_VERSION_INVALID: 'evaluation.agentVersions.invalid',
   AGENT_EVALUATION_VERSION_KEY_CONFLICT: 'evaluation.agentVersions.operationConflict',
   EXPERIMENT_AGENT_VERSION_UNAVAILABLE: 'evaluation.agentVersions.unavailable',
+  DEVICE_HARBOR_BOOTSTRAP_UNAVAILABLE: 'evaluation.ordinaryCaseProgress.failure.harborBootstrap',
+  DEVICE_HARBOR_INSTALL_FAILED: 'evaluation.ordinaryCaseProgress.failure.harborInstall',
+  DEVICE_HARBOR_PREPARATION_UNAVAILABLE: 'evaluation.ordinaryCaseProgress.failure.harborAssets',
   DEVICE_MODEL_TLS_FAILED: 'evaluation.ordinaryCaseProgress.failure.modelTls',
   DEVICE_MODEL_CONNECTION_FAILED: 'evaluation.ordinaryCaseProgress.failure.modelConnection',
+  DEVICE_SKILL_NOT_VERIFIED: 'evaluation.ordinaryCaseProgress.failure.skillNotVerified',
   DEVICE_JIUWEN_FAILED: 'evaluation.ordinaryCaseProgress.failure.jiuwenFailed',
   DEVICE_OPENCODE_AGENT_UNAVAILABLE: 'evaluation.ordinaryCaseProgress.failure.opencodeAgent',
   DEVICE_OPENCODE_FAILED: 'evaluation.ordinaryCaseProgress.failure.opencodeFailed',

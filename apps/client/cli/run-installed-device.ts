@@ -30,6 +30,7 @@ async function run() {
   }
   Object.assign(process.env, {
     PATH: settings.path,
+    AGENT_INSIGHT_JIUWEN_TRACE_ROUTING: settings.jiuwenTraceRouting ? '1' : '0',
     DEVICE_CLIENT_URL: identity.origin,
     DEVICE_CLIENT_PROJECT_ID: 'default',
     DEVICE_CLIENT_ID: identity.clientId,

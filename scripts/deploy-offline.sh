@@ -20,6 +20,7 @@ data=$prefix-data
 store=$prefix-clickhouse-data
 api_image=$(image_tag agent-insight-api)
 web_image=$(image_tag agent-insight-web)
+verifier_image=$(image_tag agent-insight-verifier)
 ck_image=$(image_tag clickhouse/clickhouse-server)
 common=(--pull=never --platform linux/$arch --label "$label=$prefix")
 service=("--restart=unless-stopped" --log-driver json-file --log-opt max-size=20m --log-opt max-file=3 --health-interval=5s --health-timeout=4s --health-retries=36)
@@ -36,10 +37,22 @@ guard(){
 verify(){
   sha256sum -c SHA256SUMS
 }
+matches_image(){
+  local tag=$1 digest=$2 manifest=$3 actual
+  actual=$(docker image inspect -f '{{.Os}}/{{.Architecture}} {{.Id}}' "$tag" 2>/dev/null) || return 1
+  [[ $actual == "linux/$arch $digest" || $actual == "linux/$arch $manifest" ]]
+}
 images(){
-  local digest tag
-  while read -r digest tag; do
-    [[ $(docker image inspect -f '{{.Os}}/{{.Architecture}} {{.Id}}' "$tag" 2>/dev/null) == "linux/$arch $digest" ]] || die "$tag 不匹配，请运行 bash deploy.sh install"
+  local digest tag manifest
+  [[ -n $api_image && -n $web_image ]] || die '缺少 API 或 Web 镜像'
+  while read -r digest tag manifest; do
+    if [[ $tag == "$verifier_image" && ${1:-} == start ]] && ! matches_image "$tag" "$digest" "$manifest"; then
+      echo "评分镜像缺失或与离线包不匹配。请重新导入离线镜像后再评分。" >&2
+      # Never run an unrelated image that has taken the release tag.
+      verifier_image=$digest
+      continue
+    fi
+    matches_image "$tag" "$digest" "$manifest" || die "$tag 不匹配，请运行 bash deploy.sh install"
   done < images.list
 }
 check(){
@@ -199,16 +212,25 @@ launch(){
 }
 start(){
   local n
-  images
+  images start
   prepare
   load_config
+  local apiargs=(-e API_PORT=4310 -e EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never) verifier_args
+  if [[ -n $verifier_image ]]; then
+    source ./prepare-verifier-docker.sh
+    prepare_verifier_docker "$api_image" "$verifier_image"
+    apiargs+=("${verifier_args[@]}")
+  else
+    echo '本包未包含 Harbor 评测沙箱，服务端沙箱评分不可用。'
+  fi
   ports
   if [[ $1 == restart ]]; then stop; fi
   if ! exists network "$net"; then docker network create --label "$label=$prefix" "$net" >/dev/null; fi
   for n in "${vols[@]}"; do
     if ! exists volume "$n"; then docker volume create --label "$label=$prefix" "$n" >/dev/null; fi
   done
-  local pgmaps=() ckmaps=() apiargs=(-p "$host:$port:4311" -e API_PORT=4310)
+  local pgmaps=() ckmaps=()
+  apiargs+=(-p "$host:$port:4311")
   local dbport=5432
   if [[ $tx == mariadb ]]; then dbport=3306; fi
   if [[ -n $pp ]]; then pgmaps+=(-p "$dbhost:$pp:$dbport"); fi
@@ -269,7 +291,12 @@ SQL
 case "${1:-help}" in
   init) prepare ;;
   install) verify; docker load -i images.tar.gz; check; start start ;;
-  check) check ;;
+  check)
+    check
+    if [[ -n $verifier_image ]]; then
+      source ./prepare-verifier-docker.sh
+      prepare_verifier_docker "$api_image" "$verifier_image" check
+    fi ;;
   start|restart) start "$1" ;;
   stop) stop ;;
   status) docker ps -a --filter "label=$label=$prefix" --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' ;;

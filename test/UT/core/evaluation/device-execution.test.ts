@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createDeviceEvaluation, matchesJiuwenExecution } from '../../../../packages/core/evaluation/adapters/device-execution';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
-import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type DeviceSourceTrial, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'request' };
 const deviceId = 'device-1';
@@ -31,11 +31,23 @@ const child = { ...root, spanId: childId, parentSpanId: rootId, name: 'invoke_ag
 const tool = { ...child, spanId: toolId, parentSpanId: childId, name: 'tool read' };
 const scope = (...spans: unknown[]) => ({ scopeSpans: [{ spans }] });
 
-function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution) {
-  const commandVersion = skillExecution ? '3' : runtime ? '2' : '1';
+const source: DeviceSourceTrial = {
+  answerSha256: createHash('sha256').update('agent final answer').digest('hex'),
+  manifest: [{ source: '/tmp/answer.txt', destination: 'artifacts/tmp/answer.txt', status: 'ok', type: 'file' }],
+  result: { id: 'a2056c1a-94d3-4f32-a7e1-c10df168d359', task_name: 'task', agent_execution: {}, config: {
+    environment: { import_path: 'insight_native:NativeEnvironment' }, verifier: { disable: true },
+    agent: { import_path: 'opencode_v2:OpenCodeMounted', model_name: selection.model, kwargs: { native_agent: 'build' } },
+  } },
+};
+
+function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution, storedVersion = '5', onAnswered?: () => void) {
+  const harbor = storedVersion === '5';
   const stored = new Map<string, Buffer>();
   const archived: unknown[] = [];
   let delivery: Delivery = { messageId, state: 'received' };
+  let indexed = true;
+  let unavailable = false;
+  let cancelled = false;
   let raw: Uint8Array | undefined;
   const create = async (body: AsyncIterable<Uint8Array>) => {
     const chunks: Uint8Array[] = [];
@@ -45,9 +57,16 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
     stored.set(id, bytes);
     return { id, projectId: context.projectId, revision: '1', digest: 'sha256:' + id, sizeBytes: bytes.length };
   };
-  const commandInput = { runId: input.runId, caseId: input.caseId, prompt: input.prompt, timeoutMs: input.timeoutMs,
+  const commandInput = { ...(onAnswered && { reportAnswerSaved: true }), ...(harbor && { executionMode: 'harbor' }), runId: input.runId, caseId: input.caseId, prompt: input.prompt, timeoutMs: input.timeoutMs,
     traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }), ...(skillExecution && { skillExecution }) };
   const subject = createDeviceEvaluation({
+    traceWaitMs: harbor ? 0 : undefined,
+    resumeDispatched: !harbor,
+    async isRunCancelled(ctx, runId) {
+      assert.equal(ctx.principalId, device.principalId);
+      assert.equal(runId, input.runId);
+      return cancelled;
+    },
     artifacts: {
       put: (_, body) => create(body),
       async read(_, artifact) {
@@ -61,7 +80,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       async enqueue(_, target, command) {
         assert.equal(target, deviceId);
         assert.equal(command.messageId, messageId);
-        assert.equal(command.version, commandVersion);
+        assert.equal(command.version, '5');
         assert.deepEqual(JSON.parse(stored.get(command.payload.id)!.toString()), commandInput);
         return { id: messageId };
       },
@@ -71,9 +90,15 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
         assert.equal(target, deviceId);
         assert.equal(commandId, messageId);
         const payload = await create((async function* () { yield Buffer.from(JSON.stringify(commandInput)); })());
-        return { messageId, attempt, correlationId: input.runId, type: deviceEvaluationKind, version: commandVersion, payload };
+        return { messageId, attempt, correlationId: input.runId, type: deviceEvaluationKind, version: storedVersion, payload };
       },
-      async acknowledge() { return { messageId, state: 'received' }; },
+      async acknowledge(_, target, id, ack) {
+        assert.equal(target, deviceId);
+        assert.equal(id, messageId);
+        assert.equal(ack.attempt, attempt);
+        assert.equal(ack.resultSaved, true);
+        return delivery = { messageId, state: 'received', resultSaved: true };
+      },
       async complete(_, target, commandId, result) {
         assert.equal(target, deviceId);
         assert.equal(commandId, messageId);
@@ -84,8 +109,9 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       },
     },
     observation: {
-      async acceptOtlp(owner, bytes, key) {
+      async acceptOtlp(owner, bytes, key, _wire, metadata) {
         assert.equal(owner.principalId, 'experiment-owner');
+        assert.equal(metadata?.captureUsername, 'experiment-user');
         assert.equal(key, 'device-execution:' + messageId);
         raw = bytes;
         archived.push(JSON.parse(Buffer.from(bytes).toString('utf8')));
@@ -94,7 +120,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       async getReceipt(owner, id) {
         assert.equal(owner.principalId, 'experiment-owner');
         assert.equal(id, receipt.receiptId);
-        return receipt;
+        return indexed ? receipt : { ...receipt, state: 'accepted' as const };
       },
       async getRaw(owner, id) {
         assert.equal(owner.principalId, 'experiment-owner');
@@ -113,9 +139,16 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       assert.equal(runId, input.runId);
       return 'experiment-owner';
     },
+    async traceUsername(owner) {
+      assert.equal(owner.principalId, 'experiment-owner');
+      return 'experiment-user';
+    },
     async resolveNativeTrace(owner, reference, enterprise) {
       assert.equal(owner.principalId, 'experiment-owner');
       assert.equal(enterprise, true);
+      if (unavailable) throw new ApplicationError({ code: 'TRACE_ANALYTICAL_UNAVAILABLE',
+        category: 'unavailable', safeMessage: 'temporarily unavailable', retryable: true });
+      if (!indexed) return;
       assert.equal(reference.sessionId, 'web_session');
       assert.equal(reference.requestId, 'request-identifier');
       return { traceId: 'c'.repeat(32), text: reference.text };
@@ -123,17 +156,25 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
   });
 
   return {
-    complete: (trace: unknown, deliveryAttempt = attempt) => subject.gateway.complete(device, deviceId, {
-      messageId, attempt: deliveryAttempt, outcome: 'processed', trace,
+    saved: (progress: string) => subject.gateway.answerSaved(device, deviceId, messageId, attempt, progress),
+    deferIndex: () => { indexed = false; },
+    cancel: () => { cancelled = true; },
+    stops: (deliveryAttempt = attempt) => subject.gateway.stops(device, deviceId, { messageId, attempt: deliveryAttempt }),
+    complete: (trace: unknown, deliveryAttempt = attempt, sourceTrial?: DeviceSourceTrial) => subject.gateway.complete(device, deviceId, {
+      messageId, attempt: deliveryAttempt, outcome: 'processed', trace, sourceTrial,
     }),
-    completeNative: (nativeTrace: NativeEvaluationTrace) => subject.gateway.complete(device, deviceId, {
-      messageId, attempt, outcome: 'processed', nativeTrace,
+    failIndex: () => { unavailable = true; },
+    restoreIndex: () => { indexed = true; unavailable = false; },
+    resolveSourceTrace: subject.resolveSourceTrace,
+    completeNative: (nativeTrace: NativeEvaluationTrace, sourceTrial?: DeviceSourceTrial) => subject.gateway.complete(device, deviceId, {
+      messageId, attempt, outcome: 'processed', nativeTrace, sourceTrial,
     }),
     fail: (code: string) => {
       delivery = { messageId, state: 'failed', error: { code, message: 'internal device message', error_id: 'device-error',
         request_id: 'device-request', retryable: false } };
     },
-    execute: () => subject.executor.executeCase(context, {
+    execute: (needsTrace = true) => subject.executor.executeCase(context, {
+      needsTrace, onAnswered,
       ...input, deviceSelection: { ...selection, ...runtime }, skillExecution,
     }),
     archived,
@@ -144,7 +185,8 @@ test('archives one complete device Trace across resources and scopes and returns
   const subject = fixture();
   const trace = { resourceSpans: [scope(tool), { scopeSpans: [{ spans: [child] }, { spans: [root] }] }] };
 
-  assert.equal((await subject.complete(trace)).state, 'processed');
+  await assert.rejects(subject.complete(trace));
+  assert.equal((await subject.complete(trace, attempt, source)).state, 'processed');
   assert.deepEqual(subject.archived, [trace]);
 
   const executed = await subject.execute();
@@ -153,13 +195,13 @@ test('archives one complete device Trace across resources and scopes and returns
 });
 
 test('keeps old single-span device results readable', async () => {
-  const subject = fixture();
+  const subject = fixture(undefined, true, undefined, '1');
   await subject.complete({ resourceSpans: [scope(root)] });
   assert.equal((await subject.execute()).text, 'agent final answer');
 });
 
-test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its own Trace resolves', async () => {
-  const subject = fixture({ platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) });
+test('restores a v2 Jiuwen enterprise run and scores the answer only when its own Trace resolves', async () => {
+  const subject = fixture({ platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) }, true, undefined, '2');
   const nativeTrace = { sessionId: 'web_session', text: 'real agent answer' };
   const ref = { sessionId: nativeTrace.sessionId, requestId: 'request-identifier' };
   const invocation = { traceId, spanId: childId, parentSpanId: rootId, name: 'native', startTimeUnixNano: '100',
@@ -199,11 +241,17 @@ test('preserves the Jiuwen capacity failure for an enterprise ordinary experimen
 
 test('dispatches the chosen OpenCode Agent and rejects replay when the pinned target is unavailable', async () => {
   const selected = { platform: 'opencode' as const, agent: 'build' };
+  const preparing = fixture(selected);
+  for (const code of ['DEVICE_HARBOR_BOOTSTRAP_UNAVAILABLE', 'DEVICE_HARBOR_INSTALL_FAILED', 'DEVICE_HARBOR_PREPARATION_UNAVAILABLE']) {
+    preparing.fail(code);
+    await assert.rejects(preparing.execute(), (error: ApplicationError) =>
+      error.definition.code === code && error.message.includes('Harbor'));
+  }
   const unavailable = fixture(selected);
   unavailable.fail('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   await assert.rejects(unavailable.execute(), (error: ApplicationError) => error.definition.code === 'DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   const ready = fixture(selected);
-  await ready.complete({ resourceSpans: [scope(root)] });
+  await ready.complete({ resourceSpans: [scope(root)] }, attempt, source);
   assert.equal((await ready.execute()).traceId, traceId);
   await assert.rejects(fixture(selected, false).execute(), /所选设备或 Agent 当前不可用于实验执行/);
   const skill = { name: 'order-status', version: 2, files: { 'SKILL.md': 'Skill content', 'scripts/status.sh': 'echo Shipped' } };
@@ -218,13 +266,35 @@ test('dispatches the chosen OpenCode Agent and rejects replay when the pinned ta
     ? { ...field, value: { intValue: '3' } } : field) };
   await assert.rejects(comparison.complete({ resourceSpans: [scope(root, wrong)] }), /设备提交的 Trace/);
   assert.deepEqual(comparison.archived, []);
-  await comparison.complete({ resourceSpans: [scope(root, loaded)] });
+  await comparison.complete({ resourceSpans: [scope(root, loaded)] }, attempt, source);
   assert.equal((await comparison.execute()).traceId, traceId);
 
   const control = fixture(selected, true, { skill: null });
   await assert.rejects(control.complete({ resourceSpans: [scope(root, loaded)] }), /设备提交的 Trace/);
-  await control.complete({ resourceSpans: [scope(root)] });
+  await control.complete({ resourceSpans: [scope(root)] }, attempt, source);
   assert.equal((await control.execute()).text, 'agent final answer');
+
+  function deviceSource(agent: string, import_path: string) {
+    return { ...source, result: { ...source.result, config: { ...source.result.config,
+      agent: { import_path, model_name: selection.model, kwargs: { device_agent: agent } } } } };
+  }
+  const xiaoo = fixture({ platform: 'xiaoo', agent: 'xiaoo' }, true, { skill });
+  await xiaoo.complete({ resourceSpans: [scope(root, loaded)] }, attempt, deviceSource('xiaoo', 'xiaoo_agent:XiaoO'));
+  assert.equal((await xiaoo.execute()).text, 'agent final answer');
+  const agent = 'jiuwen-ee-' + 'a'.repeat(32);
+  const gateway = fixture({ platform: 'openjiuwen', agent }, true, { skill });
+  const receipt = deviceSource(agent, 'jiuwen_enterprise_agent:JiuwenEnterprise');
+  const ref = { sessionId: 'web_session', requestId: 'request-identifier', text: 'agent final answer' };
+  const evidence = { name: skill.name, version: skill.version, contentSha256: createHash('sha256').update(skill.files['SKILL.md']).digest('hex') };
+  for (const skillEvidence of [undefined, null, { ...evidence, version: 1 }, { ...evidence, contentSha256: '0'.repeat(64) }]) {
+    await assert.rejects(gateway.completeNative({ ...ref, skillEvidence }, receipt), /设备提交的 Trace/);
+  }
+  await gateway.completeNative({ ...ref, skillEvidence: evidence }, receipt);
+  assert.equal((await gateway.execute()).text, ref.text);
+  const baseline = fixture({ platform: 'openjiuwen', agent }, true, { skill: null });
+  await assert.rejects(baseline.completeNative({ ...ref, skillEvidence: evidence }, receipt), /设备提交的 Trace/);
+  await baseline.completeNative({ ...ref, skillEvidence: null }, receipt);
+  assert.equal((await baseline.execute()).text, ref.text);
 
 });
 
@@ -256,4 +326,73 @@ test('rejects unrelated, disconnected, or malformed spans before archiving any b
   await assert.rejects(subject.complete({ resourceSpans: [scope(root)] }, attempt - 1),
     error => error instanceof ApplicationError && error.definition.code === 'DEVICE_COMMAND_ATTEMPT_STALE');
   assert.deepEqual(subject.archived, []);
+});
+
+test('only an explicitly cancelled Harbor run stops its current device delivery', async () => {
+  const runtime = { platform: 'opencode' as const, agent: 'build' };
+  const subject = fixture(runtime);
+  assert.deepEqual(await subject.stops(), []);
+  subject.cancel();
+  assert.deepEqual(await subject.stops(attempt - 1), []);
+  assert.deepEqual(await subject.stops(), [{ messageId, attempt }]);
+  const legacy = fixture(runtime, true, undefined, '2');
+  legacy.cancel();
+  assert.deepEqual(await legacy.stops(), []);
+});
+
+test('Harbor dispatch checks answer and agent identity, deduplicates receipts and expires missing Trace evidence', async () => {
+  const runtime = { platform: 'opencode' as const, agent: 'build' };
+  const subject = fixture(runtime);
+  const trace = { resourceSpans: [scope(root)] };
+  await assert.rejects(subject.complete(trace));
+  await assert.rejects(subject.complete(trace, attempt, { ...source, answerSha256: 'a'.repeat(64) }));
+  await assert.rejects(subject.complete(trace, attempt, { ...source, manifest: [{ ...source.manifest[0], destination: '../answer' }] }));
+  await assert.rejects(fixture({ ...runtime, agent: 'plan' }).complete(trace, attempt, source));
+  const done = await subject.complete(trace, attempt, source);
+  assert.deepEqual(await subject.complete(trace, attempt, source), done);
+  assert.equal(subject.archived.length, 1);
+  const immediate = await subject.execute(false);
+  assert.equal(immediate.text, 'agent final answer');
+  assert.ok(immediate.sourceTrial?.digest);
+  assert.equal((await subject.execute(true)).traceUnavailable, undefined);
+  subject.deferIndex();
+  const late = await subject.execute(true);
+  assert.equal(late.traceUnavailable, true);
+  assert.deepEqual(late.sourceTrial, immediate.sourceTrial);
+
+  const enterprise = fixture({ platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise' });
+  enterprise.deferIndex();
+  const result = structuredClone(source.result);
+  Object.assign(result.config as object, { agent: { import_path: 'jiuwen_enterprise_agent:JiuwenEnterprise',
+    model_name: selection.model, kwargs: { device_agent: 'jiuwenswarm-enterprise' } } });
+  await enterprise.completeNative({ sessionId: 'web_session', requestId: 'request-identifier', text: 'agent final answer' }, { ...source, result });
+  const waiting = await enterprise.execute();
+  assert.equal(waiting.traceUnavailable, true);
+  assert.ok(waiting.sourceTrial);
+  enterprise.failIndex();
+  const answer = await enterprise.execute(false);
+  assert.equal(answer.text, 'agent final answer');
+  assert.equal(answer.traceUnavailable, true);
+  assert.deepEqual(answer.sourceTrial, waiting.sourceTrial);
+  enterprise.restoreIndex();
+  await assert.rejects(enterprise.resolveSourceTrace(context, waiting.sourceTrial));
+  assert.equal(await enterprise.resolveSourceTrace({ ...context, principalId: 'experiment-owner' }, waiting.sourceTrial), 'c'.repeat(32));
+});
+
+test('saved progress frees one answer slot, but only a validated RESULT supplies the answer', { timeout: 5000 }, async () => {
+  const ready = Promise.withResolvers<void>();
+  let released = 0;
+  const subject = fixture({ platform: 'opencode', agent: 'build' }, true, undefined, '5', () => {
+    released++;
+    ready.resolve();
+  });
+  await assert.rejects(subject.saved('invalid'));
+  await subject.saved('answer_saved');
+  const output = subject.execute(false);
+  await ready.promise;
+  assert.equal(subject.archived.length, 0);
+  await subject.saved('answer_saved');
+  await subject.complete({ resourceSpans: [scope(root)] }, attempt, source);
+  assert.equal((await output).text, 'agent final answer');
+  assert.equal(released, 1);
 });

@@ -18,6 +18,13 @@ RUN if [ "$TARGETARCH" = amd64 ]; then \
     && node_modules/.bin/opencode --version \
     && find node_modules -type f \( -name '*.map' -o -name '*.d.ts' \) -delete
 
+FROM api-deps AS verifier-build
+COPY packages ./packages
+COPY extensions/evaluation ./extensions/evaluation
+RUN node_modules/.bin/esbuild extensions/evaluation/evaluators/harbor-verifier.ts \
+    --bundle --platform=node --format=esm --target=node22 --outfile=/app/verifier.mjs \
+    --banner:js="import {createRequire as makeRequire} from 'node:module'; const require=makeRequire(import.meta.url);"
+
 FROM node-base AS collector-tools
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3-venv && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /opt/collector-build
@@ -25,10 +32,12 @@ ENV PATH=/opt/collector-build/bin:$PATH
 
 FROM ghcr.io/astral-sh/uv:0.9.26 AS harbor-uv
 
-FROM node-base AS harbor-platform
+FROM node-base AS harbor-python
 COPY --from=harbor-uv /uv /usr/local/bin/uv
 ENV UV_PYTHON_INSTALL_DIR=/opt/harbor-python
 RUN uv venv --python 3.12 /opt/harbor
+
+FROM harbor-python AS harbor-platform
 RUN --mount=type=cache,id=agent-insight-uv,target=/root/.cache/uv \
     UV_CONCURRENT_DOWNLOADS=4 UV_HTTP_TIMEOUT=120 \
     uv pip install --link-mode=copy --python /opt/harbor/bin/python 'harbor==0.27.0'
@@ -81,10 +90,23 @@ COPY --from=node-base /usr/local/bin/node /usr/local/bin/node
 RUN node --version && groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
 WORKDIR /app
 
-FROM runtime AS api
+FROM docker:29-cli AS skill-docker-cli
+
+# Share the interpreter, keeping Harbor packages and Docker CLI in the API only.
+FROM runtime AS evaluation-runtime
+COPY --from=harbor-python /opt/harbor-python /opt/harbor-python
+RUN ln -s /opt/harbor-python/cpython-3.12.*/bin/python3.12 /usr/local/bin/python3 \
+    && python3 -I -B -c 'import ctypes, sys; assert sys.version_info[:2] == (3, 12); ctypes.CDLL("libseccomp.so.2")'
+
+FROM evaluation-runtime AS harbor-verifier
+COPY --chmod=0555 --from=api-deps /app/node_modules/@opencode/cli/bin/opencode.exe /usr/local/bin/opencode
+USER 1000:1000
+ENTRYPOINT ["node"]
+
+FROM evaluation-runtime AS api
+COPY --from=skill-docker-cli /usr/local/bin/docker /usr/local/bin/docker
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data && chown node:node /data
-COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
 COPY --from=harbor-platform /opt/harbor /opt/harbor
 RUN /opt/harbor/bin/python -B -c 'import tomllib' \
     && PYTHONDONTWRITEBYTECODE=1 LITELLM_LOCAL_MODEL_COST_MAP=True /opt/harbor/bin/harbor --version
@@ -96,8 +118,10 @@ COPY packages ./packages
 COPY extensions/diagnosis ./extensions/diagnosis
 COPY extensions/evaluation ./extensions/evaluation
 COPY extensions/optimization ./extensions/optimization
+COPY extensions/observation/agent-runtimes/opencode ./extensions/observation/agent-runtimes/opencode
 COPY example/coding-demo ./example/coding-demo
 COPY --from=release /client-installers /app/client-installers
+COPY --chmod=0444 --from=verifier-build /app/verifier.mjs ./
 ENV EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
 ENV EVALUATION_HARBOR_CLI=/opt/harbor/bin/harbor
 ENV EVALUATION_SKILL_RUNNER_REQUIRED=1
@@ -109,7 +133,6 @@ RUN node_modules/.bin/opencode --version
 EXPOSE 4310
 CMD ["node", "--import", "tsx", "apps/server/src/bootstrap/http.ts"]
 
-FROM docker:29-cli AS skill-docker-cli
 
 FROM api-deps AS skill-runner
 COPY --from=skill-docker-cli /usr/local/bin/docker /usr/local/bin/docker

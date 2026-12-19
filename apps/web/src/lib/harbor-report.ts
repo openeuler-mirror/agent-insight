@@ -1,7 +1,14 @@
 import { isTrajectoryExperimentScore } from './experiment-score';
-import type { BenchmarkCaseResult, BenchmarkCaseState } from './api/benchmark';
+import type { BenchmarkCaseResult, BenchmarkCaseState, BenchmarkReport } from './api/benchmark';
 import type { EvaluatorDescriptor, ExperimentResult } from './api/evaluation';
 import { experimentScoreValues } from './experiment-score';
+
+export function harborSkillGroup(summary: BenchmarkReport['agentSkill'], group: 'control' | 'skill') {
+  const snapshot = summary?.groups.find(item => item.group === group)?.snapshot;
+  // Older reports describe one version at the top level and an empty control.
+  if (snapshot !== undefined) return snapshot;
+  return group === 'skill' && summary ? { version: summary.version, contentSha256: summary.contentSha256 } : null;
+}
 
 const progressStage: Record<BenchmarkCaseState, number | null> = {
   pending: 0, dispatching: 0, dispatch_unknown: 0, dispatch_failed: 0, blocked: 1,
@@ -33,17 +40,33 @@ export function harborProgressSteps(status: BenchmarkCaseState, imported: boolea
   });
 }
 
-export function harborCaseProgress(item: Pick<BenchmarkCaseResult, 'runStatus' | 'trialStarted' | 'scoringStartedAt' | 'cancelledFrom' | 'execution' | 'evaluation'>) {
+type ProgressCase = Pick<BenchmarkCaseResult, 'runStatus' | 'additionalEvaluation'>;
+
+export function harborCaseInProgress(item: ProgressCase) {
+  return item.additionalEvaluation?.state === 'pending' ||
+    (item.runStatus !== 'evaluated' && !harborCaseFailed(item.runStatus) && item.runStatus !== 'cancelled');
+}
+
+export function harborCaseProgress(item: ProgressCase & Pick<BenchmarkCaseResult, 'trialStarted' | 'scoringStartedAt' | 'cancelledFrom' | 'execution' | 'evaluation'>) {
   const imported = item.execution.submissionSource === 'imported';
   const trackedScoring = !imported && item.scoringStartedAt !== undefined;
-  const label = harborCaseProgressLabel(item);
+  const additional = item.additionalEvaluation?.state;
+  const label = additional === 'pending' ? 'evaluation.harborReport.additionalRunning' : harborCaseProgressLabel(item);
   const waiting = label === 'evaluation.harborReport.trialWaiting';
   const cancelledFrom = !trackedScoring && item.cancelledFrom && harborCaseWaitingForStart(item.cancelledFrom, item.trialStarted) ? 'pending' :
     item.cancelledFrom ?? (item.evaluation ? 'submitted' : item.trialStarted || trackedScoring ? 'running_agent' : 'pending');
-  const steps = harborProgressSteps(waiting ? 'pending' : item.runStatus, imported, cancelledFrom).map((state, index) => ({
-    stage: progressStages[index], state,
-  }));
-  return { label, waiting, steps };
+  const states = harborProgressSteps(waiting ? 'pending' : item.runStatus, imported, cancelledFrom);
+  const steps: { stage: typeof progressStages[number] | 'additional'; state: typeof states[number] }[] =
+    states.map((state, index) => ({ stage: progressStages[index], state }));
+  if (additional) {
+    const summary = steps[steps.length - 1];
+    if (additional === 'pending') summary.state = 'pending';
+    if (additional === 'cancelled') summary.state = 'unreached';
+    steps.splice(-1, 0, { stage: 'additional', state: additional === 'pending' ? 'running' : additional });
+  }
+  const status = additional === 'cancelled' ? 'cancelled' : item.runStatus;
+  const active = harborCaseInProgress(item) && !waiting && status !== 'pending';
+  return { label, waiting, steps, active, status, complete: !active && status === 'evaluated', failed: !active && harborCaseFailed(status) };
 }
 
 export function isNativeBenchmarkExperiment(id: string) {
@@ -70,10 +93,11 @@ export function isHarborTrajectoryScore(result: ExperimentResult, descriptors: r
 export function harborCaseScores(
   item: BenchmarkCaseResult, results: readonly ExperimentResult[], evaluatorKey: string, descriptors: readonly EvaluatorDescriptor[],
 ) {
-  if (item.runStatus !== 'evaluated' && !harborCaseFailed(item.runStatus) && item.runStatus !== 'cancelled') {
+  const additional = results.filter(result => result.caseId === item.caseId && result.evaluator.key !== evaluatorKey);
+  // Case progress and evaluator results are polled independently.
+  if (harborCaseInProgress(item) || additional.length < (item.additionalEvaluation?.resultCount ?? 0)) {
     return { overall: undefined, result: undefined, trajectory: undefined };
   }
-  const additional = results.filter(result => result.caseId === item.caseId && result.evaluator.key !== evaluatorKey);
   const official = item.runStatus === 'evaluated'
     ? results.find(result => result.caseId === item.caseId && result.evaluator.key === evaluatorKey)?.humanScore ?? item.score ?? undefined
     : undefined;

@@ -112,15 +112,18 @@ function openCodeAgent(value: unknown): value is OpenCodeAgent {
     (agent.mode === 'all' || agent.mode === 'primary') && !agent.disabled;
 }
 
-async function openCodeAgents(binary: string, signal?: AbortSignal, includeHidden = false) {
+async function openCodeAgents(binary: string, signal?: AbortSignal, includeHidden = false, nativeBuild = false) {
   const catalog = await queryOpenCodeData(binary, ['api', 'agent.list'], signal);
   // Some standalone servers return an empty location catalog even though the CLI can run agents there.
   const debug = catalog?.length ? undefined : await queryOpenCodeData(binary, ['debug', 'agents'], signal);
+  // OpenCode v2 can run its built-in build agent even when the standalone API
+  // reports an empty catalog. Only the native Harness verifies version and Trace identity.
+  if (nativeBuild && catalog?.length === 0 && !debug?.length) return [{ id: 'build', mode: 'primary' } as OpenCodeAgent];
   return (debug?.length ? debug : catalog)?.filter(openCodeAgent).filter(agent => includeHidden || !agent.hidden);
 }
 
 export async function resolveOpenCodeAgent(binary: string | undefined, id: string, signal: AbortSignal) {
-  const agent = binary && (await openCodeAgents(binary, signal))?.find(row => row.id === id);
+  const agent = binary && (await openCodeAgents(binary, signal, false, id === 'build'))?.find(row => row.id === id);
   if (!agent) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   const definition = JSON.stringify(openCodeAgentDefinition(agent));
   if (Buffer.byteLength(definition) > 32 * 1024) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
@@ -132,15 +135,12 @@ function openCodeAgentDefinition({ system, description, mode, request, color, st
 }
 
 export async function resolveHarborOpenCodeModel(binary: string | undefined, model: string, signal: AbortSignal,
-  { mounted = false, verifyCatalog = false, entries }: { mounted?: boolean; verifyCatalog?: boolean; entries?: unknown[] } = {}) {
-  const overridden = !mounted && harborModelOverridden();
-  if (overridden && !verifyCatalog) return;
+  { verifyCatalog = false, entries }: { verifyCatalog?: boolean; entries?: unknown[] } = {}) {
   const missing = () => new Error('DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE');
   if (!binary) throw missing();
   const catalog = await openCodeModelCatalog(binary, signal, entries);
   const row = catalog.find(item => openCodeModelId(item) === model);
   if (!row) throw verifyCatalog ? new Error(selectionUnavailable) : missing();
-  if (overridden) return;
   return openCodeConnectionResolver(binary, signal)(row);
 }
 
@@ -302,20 +302,14 @@ export async function resolveMountedHarborOpenCode(binary: string | undefined, a
   ]);
   const [selectAgent, connection] = await Promise.all([
     readMountedOpenCodeProfile(binary, agents, entries, signal),
-    resolveHarborOpenCodeModel(binary, model, signal, { mounted: true, verifyCatalog, entries }),
+    resolveHarborOpenCodeModel(binary, model, signal, { verifyCatalog, entries }),
   ]);
-  if (!connection) throw openCodeProfileUnavailable();
   return { connection, ...selectAgent(agent) };
 }
 export async function checkHarborOpenCodeSelection(binary: string | undefined, configuredModel: string | undefined,
   agent: string, model: string, signal: AbortSignal) {
   if (!binary || configuredModel && !modelNames([configuredModel]).includes(model)) throw new Error(selectionUnavailable);
-  const options = { verifyCatalog: !configuredModel };
-  if (agent !== 'opencode') {
-    await resolveMountedHarborOpenCode(binary, agent.replace(/^opencode-host\./, ''), model, signal, options);
-  } else {
-    await resolveHarborOpenCodeModel(binary, model, signal, options);
-  }
+  await resolveMountedHarborOpenCode(binary, agent.replace(/^opencode-host\./, ''), model, signal, { verifyCatalog: !configuredModel });
 }
 
 async function xiaoOPlatform(script?: string, signal?: AbortSignal): Promise<DevicePlatformReport[number] | undefined> {

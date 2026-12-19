@@ -1,12 +1,14 @@
+import { harborHarness } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { modelConnectionError } from './model-connection-error';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { encodeOpenCodeRun, encodeOpenCodeSession } from '../../../../../extensions/observation/agent-runtimes/opencode/otlp';
+import { encodeOpenCodeRun, encodeOpenCodeSession, type OpenCodeRun } from '../../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import { openCodeSpoolFiles, readOpenCodeRuns } from '../../../../../extensions/observation/agent-runtimes/opencode/spool';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
+import { runNativeTrial, type NativeTrialRuntime } from './harbor-native-trial';
 import { prepareOpenCodeSkillWorkspace } from './opencode-skill-workspace';
 import type { DeviceEvaluationInput } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
@@ -17,7 +19,7 @@ type OpenCodeOptions = {
   cwd: string;
   configPath?: string;
   model?: string;
-  agent?: string;
+  harbor: (signal: AbortSignal) => Promise<NativeTrialRuntime>;
 };
 
 const processError = () => new ApplicationError({
@@ -33,15 +35,16 @@ const timedOut = () => new ApplicationError({
 });
 
 function runOpenCode(options: OpenCodeOptions, args: string[], prompt: string, env: NodeJS.ProcessEnv,
-  timeoutMs: number, signal?: AbortSignal): Promise<ApplicationError | undefined> {
+  sessionId: string, timeoutMs: number, signal: AbortSignal): Promise<{ modelError?: ApplicationError; exitCode: number }> {
   return new Promise((resolve, reject) => {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     const ownProcessGroup = process.platform !== 'win32';
     const child = spawn(options.binary, args, {
       cwd: options.cwd, env, detached: ownProcessGroup, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
     });
     let failure: unknown;
     let modelError: ApplicationError | undefined;
+    let onlyTransportErrors = true;
     // CLI events may include large tool output. Only inspect bounded error frames.
     let line = '';
     let oversized = false;
@@ -49,7 +52,12 @@ function runOpenCode(options: OpenCodeOptions, args: string[], prompt: string, e
       if (!oversized && line.includes('"error"')) {
         try {
           const event = JSON.parse(line);
-          if (event?.type === 'error') modelError = modelConnectionError(event.error) ?? modelError;
+          if (event?.type === 'error') {
+            const error = modelConnectionError(event.error);
+            if (event.sessionID !== sessionId || event.error?.type !== 'provider.transport' ||
+              error?.definition.code !== 'DEVICE_MODEL_CONNECTION_FAILED') onlyTransportErrors = false;
+            modelError = error ?? modelError;
+          }
         } catch { /* non-JSON CLI output */ }
       }
       line = '';
@@ -72,21 +80,46 @@ function runOpenCode(options: OpenCodeOptions, args: string[], prompt: string, e
         else child.kill('SIGKILL');
       } catch {}
     };
-    const abort = () => terminate(signal?.reason ?? processError());
+    const abort = () => terminate(signal.reason ?? processError());
     const timer = setTimeout(() => terminate(timedOut()), timeoutMs);
-    signal?.addEventListener('abort', abort, { once: true });
+    signal.addEventListener('abort', abort, { once: true });
     child.on('error', () => terminate(processError()));
     child.stdin.on('error', () => terminate(processError()));
     child.on('close', code => {
       clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
+      signal.removeEventListener('abort', abort);
       readEvent();
-      if (failure || code !== 0) reject(failure ?? modelError ?? processError());
-      else resolve(modelError);
+      // OpenCode 2.2 can exit 1 even after it successfully retries a broken response stream.
+      if (failure) reject(failure);
+      else if (code === 0 || (code === 1 && onlyTransportErrors && modelError)) resolve({ modelError, exitCode: code });
+      else reject(modelError ?? processError());
     });
-    if (signal?.aborted) abort();
+    if (signal.aborted) abort();
     else child.stdin.end(prompt);
   });
+}
+
+async function readSession(spool: string, sessionId: string, signal: AbortSignal) {
+  const files = openCodeSpoolFiles(spool);
+  let bytes = 0;
+  for (const file of files) {
+    bytes += (await stat(file)).size;
+    if (bytes > maximumSpoolBytes) {
+      throw new ApplicationError({ code: 'DEVICE_OPENCODE_TRACE_TOO_LARGE', category: 'payload-too-large',
+        safeMessage: '设备采集的 OpenCode Trace 超出大小限制。', retryable: false });
+    }
+  }
+  const { runs } = await readOpenCodeRuns(files, Infinity);
+  signal.throwIfAborted();
+  return runs.filter(item => item.sessionId === sessionId).sort((a, b) => a.startedAt - b.startedAt);
+}
+
+function recoveredAfterDisconnect(turn: OpenCodeRun | undefined) {
+  if (turn?.status !== 'success' || !turn.endedAt) return false;
+  const responses = turn.interactions.filter(message => message.role === 'assistant' && !message.subagent_session_id);
+  const last = responses.at(-1);
+  return last?.finish === 'stop' && last.status !== 'error' && !!last.timeInfo?.completed && !!last.content?.trim() &&
+    responses.slice(0, -1).some(message => message.finish === 'error' && message.status === 'error');
 }
 
 export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) {
@@ -100,55 +133,67 @@ export function createNativeOpenCodeEvaluationRuntime(options: OpenCodeOptions) 
       const sessionId = 'ses_' + randomBytes(13).toString('hex');
       try {
         const model = input.model || options.model;
-        const agent = input.runtime?.platform === 'opencode' ? input.runtime.agent : options.agent;
-        const args = ['run', '--standalone', '--format', 'json', '--session', sessionId, '--title', 'Evaluation case',
-          ...(agent ? ['--agent', agent] : []), ...(model ? ['--model', model] : [])];
+        if (input.runtime?.platform !== 'opencode') throw processError();
+        const agent = input.runtime.agent;
         const env: NodeJS.ProcessEnv = { ...process.env, PWD: options.cwd, AGENT_INSIGHT_OPENCODE_EVALUATION_SPOOL: spool,
           ...(options.configPath && { OPENCODE_CONFIG: options.configPath }) };
         delete env.DEVICE_CLIENT_TOKEN;
-        const isolated = input.skillExecution && agent
-          ? await prepareOpenCodeSkillWorkspace(options.binary, spool, agent, input.skillExecution, env, signal) : undefined;
-        const deadline = performance.now() + input.timeoutMs;
-        let reportedFailure: ApplicationError | undefined;
-        for (const prompt of input.conversation?.turns.map(turn => turn.input) ?? [input.prompt]) {
-          const remaining = Math.ceil(deadline - performance.now());
-          if (remaining <= 0) throw timedOut();
-          const error = await runOpenCode(isolated ? { ...options, cwd: isolated.cwd } : options, args, prompt, isolated?.env ?? env, remaining, signal);
-          reportedFailure ??= error;
-        }
-        signal?.throwIfAborted();
-        const files = openCodeSpoolFiles(spool);
-        let bytes = 0;
-        for (const file of files) {
-          bytes += (await stat(file)).size;
-          if (bytes > maximumSpoolBytes) {
-            throw new ApplicationError({ code: 'DEVICE_OPENCODE_TRACE_TOO_LARGE', category: 'payload-too-large',
-              safeMessage: '设备采集的 OpenCode Trace 超出大小限制。', retryable: false });
+        delete env.DEVICE_HARBOR_CAPTURE_KEY;
+        const execute = async (args: string[], cwd: string, instruction: string, signal: AbortSignal, skillsDir?: string) => {
+          const isolated = input.skillExecution && agent
+            ? await prepareOpenCodeSkillWorkspace(options.binary, cwd, skillsDir, agent, input.skillExecution, env, signal) : undefined;
+          env.PWD = cwd;
+          const deadline = performance.now() + input.timeoutMs;
+          let reportedFailure: ApplicationError | undefined;
+          const prompts = input.conversation?.turns.map(turn => turn.input) ?? [instruction];
+          let session: OpenCodeRun[] = [];
+          for (const [index, prompt] of prompts.entries()) {
+            const remaining = Math.ceil(deadline - performance.now());
+            if (remaining <= 0) throw timedOut();
+            const { exitCode, modelError } = await runOpenCode({ ...options, cwd }, args, prompt, isolated?.env ?? env,
+              sessionId, remaining, signal);
+            signal.throwIfAborted();
+            // Verify a nonzero exit before submitting another turn. A later answer cannot clear an earlier failure.
+            if (exitCode !== 0 || index === prompts.length - 1) session = await readSession(spool, sessionId, signal);
+            if (exitCode !== 0) {
+              if (session.length !== index + 1 || !recoveredAfterDisconnect(session[index])) throw modelError ?? processError();
+            } else reportedFailure ??= modelError;
           }
+          const run = session.at(-1);
+          if (!run || session.some(item => item.status !== 'success' || !item.endedAt)) throw reportedFailure ?? missingTrace();
+          if (input.conversation && (session.length !== input.conversation.turns.length || session.some((turn, i) =>
+            turn.interactions.find(message => !message.subagent_session_id && message.role === 'user')?.content !== input.conversation!.turns[i].input ||
+            !turn.interactions.some(message => !message.subagent_session_id && message.role === 'assistant' && message.content?.trim() &&
+              !['tool_calls', 'tool_use', 'length', 'error'].includes(message.finish ?? ''))))) throw missingTrace();
+          await isolated?.verify(run);
+          const trace = input.conversation ? encodeOpenCodeSession(session) : encodeOpenCodeRun(run);
+          const root = trace.resourceSpans[0].scopeSpans[0].spans.find(span => !span.parentSpanId);
+          if (input.conversation && root) root.attributes.push({ key: 'evaluation.completed_turn_ids',
+            value: { stringValue: JSON.stringify(input.conversation.turns.map(turn => turn.id)) } });
+          if (input.runtime?.platform === 'opencode') {
+            const identity = root?.attributes.find(attribute => attribute.key === 'agent.name')?.value;
+            if (!identity || !('stringValue' in identity) || identity.stringValue !== input.runtime.agent) throw missingTrace();
+          }
+          const output = root?.attributes.find(attribute => attribute.key === 'output')?.value;
+          const text = output && 'stringValue' in output ? output.stringValue : undefined;
+          if (!text?.trim()) throw missingTrace();
+          return { text, trace };
+        };
+        let deadline: AbortSignal | undefined;
+        try {
+          const runtime = await options.harbor(signal ?? new AbortController().signal);
+          deadline = AbortSignal.timeout(input.timeoutMs);
+          const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+          return await runNativeTrial(runtime, input, {
+            harness: harborHarness.opencode, options: { native_agent: agent, device_session: sessionId },
+            binary: options.binary, model,
+          }, execute, active);
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (deadline?.aborted) throw timedOut();
+          if (error instanceof ApplicationError) throw error;
+          throw processError();
         }
-        // The CLI has exited, so all events in this per-case spool have settled.
-        const { runs } = await readOpenCodeRuns(files, Infinity);
-        signal?.throwIfAborted();
-        const session = runs.filter(item => item.sessionId === sessionId).sort((a, b) => a.startedAt - b.startedAt);
-        const run = session.at(-1);
-        if (!run || session.some(item => item.status !== 'success' || !item.endedAt)) throw reportedFailure ?? missingTrace();
-        if (input.conversation && (session.length !== input.conversation.turns.length || session.some((turn, i) =>
-          turn.interactions.find(message => !message.subagent_session_id && message.role === 'user')?.content !== input.conversation!.turns[i].input ||
-          !turn.interactions.some(message => !message.subagent_session_id && message.role === 'assistant' && message.content?.trim() &&
-            !['tool_calls', 'tool_use', 'length', 'error'].includes(message.finish ?? ''))))) throw missingTrace();
-        await isolated?.verify(run);
-        const trace = input.conversation ? encodeOpenCodeSession(session) : encodeOpenCodeRun(run);
-        const root = trace.resourceSpans[0].scopeSpans[0].spans.find(span => !span.parentSpanId);
-        if (input.conversation && root) root.attributes.push({ key: 'evaluation.completed_turn_ids',
-          value: { stringValue: JSON.stringify(input.conversation.turns.map(turn => turn.id)) } });
-        if (input.runtime?.platform === 'opencode') {
-          const identity = root?.attributes.find(attribute => attribute.key === 'agent.name')?.value;
-          if (!identity || !('stringValue' in identity) || identity.stringValue !== input.runtime.agent) throw missingTrace();
-        }
-        const output = root?.attributes.find(attribute => attribute.key === 'output')?.value;
-        const text = output && 'stringValue' in output ? output.stringValue : undefined;
-        if (!text?.trim()) throw missingTrace();
-        return { text, trace };
       } finally {
         await rm(spool, { recursive: true, force: true });
       }

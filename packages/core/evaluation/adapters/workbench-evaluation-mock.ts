@@ -141,7 +141,7 @@ function sampleDataset(id: string, time: number, trigger: boolean) {
 
 function summarizeDataset(dataset: ReturnType<typeof sampleDataset> | (DatasetVersion & { eligiblePresets: readonly WorkbenchPreset[] })): WorkbenchDataset {
   const { id, revision, digest, name, caseCount, eligiblePresets } = dataset;
-  return { id, revision, digest, name, caseCount, eligiblePresets };
+  return { id, revision, digest, name, caseCount, eligiblePresets, datasetKind: 'ideal_output' };
 }
 
 export function createWorkbenchEvaluationMock(options: {

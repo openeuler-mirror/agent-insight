@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { archiveZip } from '../../common/archives/zip';
-import { deviceEvaluationKind, type DeviceEvaluationInput } from '../../device-protocol/evaluation-execution';
+import { deviceEvaluationKind, harborDeviceEvaluationVersion, type DeviceEvaluationInput } from '../../device-protocol/evaluation-execution';
 import type { Ack, Envelope, HandlerResult } from '../../device-protocol';
 import { deviceManagementError } from '../device-management-input';
 import type { ClientInstallDownloadService, InstallDownload } from '../client-install-download-service';
@@ -30,13 +30,13 @@ function gzipTarReadme(kind: 'ras' | 'client') {
 
 function exampleMessages(): InstallDownload {
   const examplePayload: DeviceEvaluationInput = {
-    runId: 'mock-run', caseId: 'mock-case', prompt: 'Describe the offline fixture.', timeoutMs: 30_000,
+    executionMode: 'harbor', runId: 'mock-run', caseId: 'mock-case', prompt: 'Describe the offline fixture.', timeoutMs: 30_000,
     traceId: '11111111111111111111111111111111', spanId: '2222222222222222',
   };
   const bytes = Buffer.from(JSON.stringify(examplePayload));
   const message: Envelope = {
-    messageId: 'mock-message', type: deviceEvaluationKind, version: '1',
-    correlationId: 'mock-correlation', sequence: 1,
+    messageId: 'mock-message', type: deviceEvaluationKind, version: harborDeviceEvaluationVersion,
+    correlationId: examplePayload.runId, sequence: 1,
     payload: {
       projectId: 'mock-project', id: 'mock-artifact', revision: '1', sizeBytes: bytes.length,
       digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),

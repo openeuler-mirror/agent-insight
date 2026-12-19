@@ -28,6 +28,23 @@ class OpenCodeMountedRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 })
                 self.assertEqual(options.binary_source, source)
 
+    async def test_mount_checks_the_selected_version_without_installing(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from opencode_v2 import OpenCodeMounted
+
+        with TemporaryDirectory() as directory:
+            agent = OpenCodeMounted(logs_dir=Path(directory), model_name="lab/m", native_agent="build",
+                                    version="2.0.32", binary_source="linux-release")
+            execute = AsyncMock(return_value=SimpleNamespace(return_code=0, stdout="opencode v2.0.32\n"))
+            await agent.install(SimpleNamespace(exec=execute))
+            execute.assert_awaited_once_with(command="/usr/local/bin/opencode --version")
+            self.assertEqual(agent.version(), "2.0.32")
+            execute.return_value.stdout = "opencode v2.2.0"
+            with self.assertRaisesRegex(RuntimeError, "版本与 2.0.32 不一致"):
+                await agent.install(SimpleNamespace(exec=execute))
+
     def test_host_choice_and_noninteractive_default(self):
         from opencode_v2 import configure_mounted_web_tools
 

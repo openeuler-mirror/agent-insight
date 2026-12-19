@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { createExperimentCatalog } from '../../../../packages/core/evaluation/application/experiment-catalog';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { ArtifactRef } from '../../../../packages/core/foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../../../packages/core/foundation/storage';
@@ -15,6 +16,7 @@ import type {
   BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords, NativeHarborPreparation,
   NativePreparationRecord,
 } from '../../../../packages/core/evaluation/interfaces/internal/benchmark-native-records';
+import { createHarborAdditionalWorker, queueHarborAdditionalEvaluation } from '../../../../packages/core/evaluation/application/harbor-additional-evaluation';
 import { createNativeBenchmark } from '../../../../packages/core/evaluation/application/benchmark-native';
 import { freezeReliabilityConfig, supportsHarborReliability } from '../../../../packages/core/evaluation/application/harbor-reliability-catalog';
 import { reliabilitySummary, type SlotRecord } from '../../../../packages/core/evaluation/application/harbor-reliability-metrics';
@@ -201,6 +203,7 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
     },
   };
 
+  const snapshots: unknown[] = [];
   const bundledTrials: unknown[] = [];
   const verifiedTrials: unknown[] = [];
   const harbor: HarborBenchmark = {
@@ -208,7 +211,8 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
     ...(options.taskBudgets !== false && {
       async taskBudgets() { return { requiredTimeoutSeconds: options.requiredTimeoutSeconds ?? 1320 }; },
     }),
-    async bundle(ctx, cases) {
+    async bundle(ctx, cases, settings) {
+      snapshots.push(settings.agentSkill);
       bundledTrials.push(...cases);
       return {
         artifact: await artifacts.put(ctx, (async function* () { yield Buffer.from('zip'); })()),
@@ -247,6 +251,10 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
     manifest,
     signingKey: '0123456789abcdef0123456789abcdef',
     harborPreflight: true,
+    async readAgentSkill(_ctx, name, version) {
+      if (name === 'example' && version === 4) return { 'SKILL.md': 'pinned-four' };
+      return name === 'example' && version === 3 ? { 'SKILL.md': 'pinned-secret-body', 'scripts/a.sh': 'echo hello' } : undefined;
+    },
     reliabilityMaxSlots: options.maxSlots,
     harbor,
     devices: {
@@ -254,6 +262,7 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
         return [
           {
             id: 'dev-1', name: 'Device 1', hostname: 'host-1', status: 'online', registeredAt: '', lastSeenAt: '',
+            commands: [{ type: 'benchmark.execute', version: '1', inventory: { harborAgentSkill: true, harborSkillGroups: true } }],
             platforms: [
               {
                 id: 'opencode', models: ['openai/gpt-5'],
@@ -277,7 +286,7 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
     },
   });
 
-  return { service, preparations, bundledTrials, verifiedTrials, records, artifacts, experiments, casesByExp };
+  return { service, preparations, snapshots, bundledTrials, verifiedTrials, records, artifacts, experiments, casesByExp };
 }
 
 test('reliabilitySummary matches fixture expectations across all scenarios', () => {
@@ -401,6 +410,181 @@ test('parseBenchmarkDraft keeps timeoutSeconds <= 3600 and parses reliability se
   }), (err: unknown) => err instanceof ApplicationError && err.definition.code === 'BENCHMARK_INVALID_INPUT');
 });
 
+test('Harbor agent Skill freezes one snapshot, pairs Trials and scores only complete pairs', async () => {
+  const { service, preparations, snapshots, bundledTrials, casesByExp, experiments, records, artifacts } = createMemoryHarness();
+  const dataset = await service.dataset(context);
+  const ref = { name: 'example', version: 3, compare: true };
+  const selection = { clientId: 'dev-1', platform: 'opencode', agent: 'build', model: 'openai/gpt-5',
+    concurrency: 2, caseIds: ['harbor-1', 'harbor-2'], agentSkill: ref };
+  async function prepareSkill(compare: boolean, groups?: { control: number | null; skill: number | null }) {
+    const requestId = groups ? 'skill-' + groups.control + '-' + groups.skill : 'skill-' + compare;
+    const prep = await service.prepare(context, { requestId, datasetId: dataset.id, mode: 'generate',
+      ...selection, agentSkill: { ...ref, compare, ...(groups && { groups }) } }) as BenchmarkEnvironment;
+    assert.equal(prep.state, 'checking');
+    const saved = preparations.get(prep.taskId)!;
+    Object.assign(saved.harbor!, { acknowledged: true, attempt: 1, offeredUntil: Date.now() + 60_000 });
+    await service.completeHarborPreparation(context, 'dev-1', prep.taskId, 1, { kind: 'harbor-prepare' });
+    return { taskId: prep.taskId, contextDigest: prep.contextDigest };
+  }
+  const environment = await prepareSkill(true);
+  const plan = { ...selection, mode: 'benchmark' as const, adapterKey: 'harbor', evaluatorKey: 'harbor',
+    dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest }, environment };
+  assert.deepEqual(parseBenchmarkDraft({ name: 'skill', plan }).plan.agentSkill, ref);
+  for (const agentSkill of [{ ...ref, version: -1 }, { ...ref, files: {} }, { ...ref, name: '../escape' }]) {
+    assert.throws(() => parseBenchmarkDraft({ name: 'bad', plan: { ...plan, agentSkill } }));
+  }
+  assert.throws(() => parseBenchmarkDraft({ name: 'mixed', plan: { ...plan, reliability: { classes: ['FAULT'] } } }));
+  await assert.rejects(() => service.create(context, { name: 'changed', plan: { ...plan,
+    agentSkill: { ...ref, compare: false } } }, 'changed'));
+  const created = await service.create(context, { name: 'paired', plan }, 'paired');
+  assert.ok(!JSON.stringify(created).includes('pinned-secret-body'));
+  await service.start(context, created.id, 'start-paired');
+  const command = await service.deviceSocket.claim(context, 'dev-1', true, false, 'harbor');
+  assert.ok(command);
+  assert.deepEqual(snapshots, [{ name: 'example', version: 3, files: {
+    'SKILL.md': 'pinned-secret-body', 'scripts/a.sh': 'echo hello',
+  } }]);
+  assert.deepEqual(bundledTrials.map(t => (t as { skillGroup: string }).skillGroup), ['control', 'skill', 'control', 'skill']);
+  const rows = casesByExp.get(created.id)!;
+  assert.equal(new Set(rows.map(row => row.result.caseId)).size, 4);
+  assert.equal((await service.report(context, created.id, {})).agentSkill?.delta, null);
+  [0, 1, 1].forEach((score, index) => Object.assign(rows[index].result, { score, runStatus: 'evaluated' }));
+  const report = await service.report(context, created.id, {});
+  assert.equal(report.progress.total, 4);
+  assert.equal(report.cases[0].canDelete, false);
+  assert.equal(report.cases[0].skillGroup, 'control');
+  assert.deepEqual(report.agentSkill?.groups, [
+    { group: 'control', scored: 2, mean: 0.5 }, { group: 'skill', scored: 1, mean: 1 },
+  ]);
+  assert.equal(report.agentSkill?.pairs, 1);
+  assert.equal(report.agentSkill?.delta, 1);
+  assert.ok(!JSON.stringify(report).includes('pinned-secret-body'));
+  const copy = await service.copy(context, created.id, environment, 'copy-paired');
+  assert.deepEqual(experiments.get(copy.id)?.pinnedAgentSkill, snapshots[0]);
+
+  const single = await service.create(context, { name: 'with skill only', plan: {
+    ...plan, environment: await prepareSkill(false), agentSkill: { ...ref, compare: false },
+  } }, 'single');
+  await service.start(context, single.id, 'start-single');
+  const singleReport = await service.report(context, single.id, {});
+  assert.deepEqual(singleReport.cases.map(item => item.caseId), selection.caseIds);
+  assert.ok(singleReport.cases.every(item => item.skillGroup === 'skill' && item.canDelete));
+  assert.deepEqual(singleReport.agentSkill?.groups, [{ group: 'skill', scored: 0, mean: null }]);
+  assert.deepEqual(snapshots.at(-1), snapshots[0]);
+
+  const catalog = createExperimentCatalog({ list: async () => [] }, service);
+  assert.deepEqual((await catalog.listExperiments(context)).items, []);
+  assert.deepEqual(await catalog.listExperiments(context, { offset: 0, limit: 1 }), { items: [], total: 0 });
+  assert.deepEqual((await service.listExperiments(context, undefined, ref)).map(item => item.id),
+    [created.id, copy.id, single.id]);
+
+  for (const groups of [{ control: 3, skill: 3 }, { control: null, skill: null }, { control: 4, skill: 3 },
+    { control: null }, { control: 3, skill: -1 }, { control: 3, skill: 4, extra: 1 }]) {
+    assert.throws(() => parseBenchmarkDraft({ name: 'bad', plan: { ...plan, agentSkill: { ...ref, groups } } }));
+  }
+  for (const groups of [{ control: 3, skill: 4 }, { control: 3, skill: null }, { control: null, skill: 4 }]) {
+    const agentSkill = { ...ref, groups };
+    const key = 'groups-' + groups.control + '-' + groups.skill;
+    const prepared = await prepareSkill(true, groups);
+    const draft = parseBenchmarkDraft({ name: key, plan: { ...plan, environment: prepared, agentSkill } });
+    assert.deepEqual(draft.plan.agentSkill, agentSkill);
+    await assert.rejects(() => service.create(context, { name: key, plan: { ...plan, agentSkill } }, key + '-stale'));
+    const paired = await service.create(context, draft, key);
+    await service.start(context, paired.id, key + '-start');
+    const frozen = { groups: { control: groups.control === null ? null : snapshots[0],
+      skill: groups.skill === null ? null : { name: 'example', version: 4, files: { 'SKILL.md': 'pinned-four' } } } };
+    assert.deepEqual(snapshots.at(-1), frozen);
+    const pairedRows = casesByExp.get(paired.id)!;
+    [90, 70].forEach((score, index) => Object.assign(pairedRows[index].result, { score, runStatus: 'evaluated' }));
+    const summary = (await service.report(context, paired.id, {})).agentSkill!;
+    assert.equal(summary.delta, -20);
+    assert.deepEqual(summary.groups.map(group => group.snapshot), [
+      groups.control === null ? null : { version: 3, contentSha256: createHash('sha256').update('pinned-secret-body').digest('hex') },
+      groups.skill === null ? null : { version: 4, contentSha256: createHash('sha256').update('pinned-four').digest('hex') },
+    ]);
+    const repeated = await service.copy(context, paired.id, prepared, key + '-copy');
+    assert.deepEqual(experiments.get(repeated.id)?.pinnedAgentSkill, frozen);
+    assert.deepEqual(snapshots.at(-1), frozen);
+  }
+
+  // Resume a partially scored Case using the original evidence, even if a grader was removed.
+  const row = casesByExp.get(single.id)![0];
+  const caseId = row.result.caseId;
+  const saved = { key: 'saved', version: '1' };
+  const refs = [saved, ...['first', 'removed', 'broken', 'last'].map(key => ({ key, version: '1' }))];
+  const singlePlan = experiments.get(single.id)!.experiment.plan;
+  singlePlan.additionalEvaluators = refs;
+  const traceId = 'a'.repeat(32);
+  row.result.execution.traceId = traceId;
+  const officialEnd = Date.now() - 47_000;
+  row.result.runStatus = 'evaluated';
+  row.result.score = 100;
+  row.result.timing = { startedAt: officialEnd - 85_000, stageStartedAt: officialEnd - 500, finishedAt: officialEnd };
+  queueHarborAdditionalEvaluation(row, singlePlan, officialEnd);
+  const artifact = await artifacts.put(context, (async function* () { yield Buffer.from(traceId); })());
+  const work = row.additionalEvaluation!;
+  work.evidence = { artifact, output: 'saved answer' };
+  work.results.push({ caseId, evaluator: saved, status: 'scored', minimum: 0, maximum: 100, score: 65, traceId });
+  const scoring = await service.report(context, single.id, {});
+  assert.equal(scoring.progress.completed, 0);
+  assert.equal((await service.overview(context, single.id)).job?.completedCases, 0);
+  assert.equal(scoring.cases[0].runStatus, 'evaluated');
+  assert.deepEqual(scoring.cases[0].additionalEvaluation, { state: 'pending', resultCount: 1 });
+  assert.equal(scoring.cases[0].timing?.stageStartedAt, officialEnd);
+  assert.equal(scoring.cases[0].timing?.finishedAt, undefined);
+  records.dueAdditional = async () => work.state === 'pending'
+    ? { context, id: row.result.execution.runId, experimentId: single.id, clientId: 'dev-1' } : undefined;
+  const calls: string[] = [];
+  let reads = 0;
+  const worker = createHarborAdditionalWorker(records, {
+    async freezeTrace() { throw new Error('Evidence already frozen'); },
+    async readTrajectory(_ctx, id, ref) {
+      reads++;
+      assert.deepEqual(ref, artifact);
+      return { trajectory: { traceId: id, artifact }, reader: { async read() { return { items: [] }; } } };
+    },
+    evaluators: {
+      list: () => [],
+      get: ref => ref.key === 'removed' ? undefined : { ...ref, required: ['trajectory'], async evaluate(_ctx, input) {
+        calls.push(ref.key);
+        if (ref.key === 'broken') throw new Error('isolated grader failure');
+        return { caseId: input.caseId, evaluator: ref, status: 'scored', minimum: 0, maximum: 100, score: 80 };
+      } },
+    },
+  });
+  assert.equal(await worker(context), true);
+  assert.equal(await worker(context), false);
+  assert.equal(reads, 1);
+  assert.deepEqual(calls, ['first', 'broken', 'last']);
+  assert.deepEqual(work.results.map(result => result.status === 'scored' ? result.score : result.reason),
+    [65, 80, 'BENCHMARK_ADDITIONAL_EVALUATOR_UNAVAILABLE', 'BENCHMARK_ADDITIONAL_EVALUATION_FAILED', 80]);
+  assert.ok(work.results.every(result => result.traceId === traceId && result.caseId === caseId));
+  const scored = await service.report(context, single.id, {});
+  assert.equal(scored.progress.completed, 1);
+  assert.equal((await service.overview(context, single.id)).job?.completedCases, 1);
+  assert.deepEqual(scored.cases[0].additionalEvaluation, { state: 'completed', resultCount: refs.length });
+  assert.ok(scored.cases[0].timing!.finishedAt! >= officialEnd + 47_000);
+  assert.equal(row.result.timing.finishedAt, officialEnd);
+
+  // A background Trace lookup alone must not hold up completion.
+  const other = casesByExp.get(single.id)![1];
+  other.result.runStatus = 'execution_failed';
+  other.enterpriseTrace = { sessionId: 's', requestId: 'r' };
+  queueHarborAdditionalEvaluation(other, { ...singlePlan, additionalEvaluators: [] }, Date.now());
+  assert.equal(other.additionalEvaluation?.state, 'pending');
+  const finished = await service.report(context, single.id, {});
+  assert.equal(finished.status, 'completed');
+  assert.equal(finished.progress.completed, 2);
+  assert.equal(finished.cases[1].additionalEvaluation, undefined);
+
+  work.state = 'pending';
+  work.finishedAt = undefined;
+  await service.cancel(context, single.id);
+  const cancelled = await service.report(context, single.id, {});
+  assert.equal(cancelled.cases[0].additionalEvaluation?.state, 'cancelled');
+  assert.ok(cancelled.cases[0].timing!.finishedAt! > officialEnd);
+});
+
 test('native Harbor reliability validates creation constraints, runs slots, persists evidence, filters, retries, copies, and rejects delete', async () => {
   const { service, preparations, bundledTrials, verifiedTrials, records, artifacts } = createMemoryHarness({
     requiredTimeoutSeconds: 1320,
@@ -458,17 +642,16 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
     },
   }, 'k-extra'), (err: unknown) => err instanceof ApplicationError && err.definition.code === 'RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED');
 
-  // 2. Non-mounted OpenCode rejected
-  const badAgentSel = { ...baseSelection, agent: 'opencode', reliability: { classes: ['FAULT'] } };
-  const badAgentEnv = await readyPrep('req-bad-agent', badAgentSel);
-  await assert.rejects(() => service.create(context, {
-    name: 'Bad agent',
-    plan: {
-      ...badAgentSel, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
-      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
-      environment: badAgentEnv,
-    },
-  }, 'k-bad-agent'), (err: unknown) => err instanceof ApplicationError && err.definition.code === 'RELIABILITY_AGENT_UNSUPPORTED');
+  // 2. Reject generic OpenCode before scheduling any device preparation.
+  for (const reliability of [undefined, { classes: ['FAULT'] }]) {
+    const rejected = await service.prepare(context, {
+      requestId: reliability ? 'req-bad-agent-rel' : 'req-bad-agent', datasetId: dataset.id,
+      mode: 'trigger', ...baseSelection, agent: 'opencode', reliability,
+    }) as BenchmarkEnvironment;
+    assert.equal(rejected.state, 'needs_action');
+    assert.equal(rejected.issues[0]?.code, 'DEVICE_HARBOR_OPENCODE_AGENT_UNAVAILABLE');
+    assert.equal(preparations.get(rejected.taskId)?.harbor, undefined);
+  }
 
   // 3. Slots exceeded rejected (2 cases * (2 + 4) = 12 > 8)
   const overSlotsSel = { ...baseSelection, reliability: { classes: ['FAULT', 'STRUCT'] } };

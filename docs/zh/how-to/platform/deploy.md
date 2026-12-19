@@ -6,11 +6,16 @@
 
 | 现场条件 | 选择 | 需要准备 |
 | --- | --- | --- |
-| 有 Docker，可联网，没有数据库 | [镜像安装](#镜像安装) | Docker Engine、Compose v2 和一对 API、Web 镜像。启动脚本可拉起配套 ClickHouse |
+| 有 Docker，可联网，没有数据库 | [镜像安装](#镜像安装) | Docker Engine、Compose v2 和配套的 API、Web 镜像。启动脚本可拉起配套 ClickHouse |
 | 单机离线，未安装 Compose | [用 GitCode 手动生成单机离线包](#用-gitcode-手动生成单机离线包) | Linux 和 Docker Engine，默认包含 PostgreSQL 与 ClickHouse |
 | 离线服务器 | [离线导出和启动](#离线导出和启动) | 同架构平台镜像、同版本部署脚本和配置文件，另备 ClickHouse 镜像或服务 |
-| 从源码构建 | [源码安装](#源码安装) | Node.js、npm、Bash、可连接的 ClickHouse 及安装包构建依赖 |
+| 从源码构建 | [源码安装](#源码安装) | Node.js、npm、Bash、Python 3.11+、可连接的 ClickHouse 及下述安装依赖 |
 | 已有数据库 | [选择数据库](#选择数据库) | 两种方式都可使用外置数据库。先填连接信息再启动 |
+
+**实验所需的 Docker 环境**
+
+- **服务端**执行普通实验、给已有 Trace 或 Skill 实验评分、运行 Benchmark 追加评估器时，需要启动 Docker，确保 API 能访问该 Docker 并已[准备评分镜像](#准备评分镜像)。源码部署也适用。仅使用 Benchmark 官方评分时，可省去服务端评分镜像。
+- **执行设备**运行 [Harbor Benchmark](harbor-benchmark.md) 时需要安装并启动 Docker。仅采集 Trace 或为普通实验在本机作答时，设备无需安装 Docker。
 
 ## 选择部署目录和环境文件
 
@@ -58,7 +63,9 @@ HTTP 直连 IP 时 `PLATFORM_PUBLIC_URL` 留空。请限制明文 HTTP 的访问
 
 ## 镜像安装
 
-准备 Docker Engine 和 Compose v2，选择与安装机架构匹配、版本一致的镜像。将配套的 API、Web 镜像名分别填入 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE`。默认使用 `agent-insight-api:local` 和 `agent-insight-web:local`。没有镜像时先[构建镜像](#构建平台镜像)。
+准备本机 Docker Engine、Compose v2 和配套的 API、Web 镜像。使用 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定镜像，默认分别为 `agent-insight-api:local` 和 `agent-insight-web:local`。需要服务端评分时，请同时[准备评分镜像](#准备评分镜像)。
+
+启动脚本通过本机 Unix 套接字复用部署用的 Docker，自动识别套接字所属组并验证 API 能访问同一个 Docker。**仅 API 获得 Docker 管理权限**，请使用可信 API 镜像。只读挂载仍允许调用 Docker 管理接口。评分容器按题创建，禁网且不挂载套接字。详见[服务端评分](harbor-benchmark.md#普通实验的服务端评分)。
 
 ```sh
 bash scripts/start-image.sh
@@ -67,6 +74,32 @@ bash scripts/start-image.sh
 `CLICKHOUSE_URL` 留空时，脚本启用配套 ClickHouse，Compose 会尝试拉取本机缺少的镜像。首次生成的镜像配置已包含数据库账号和随机密码。沿用已有文件时须填写 `CLICKHOUSE_USER` 和 `CLICKHOUSE_PASSWORD`。数据库就绪后先运行迁移容器，再启动 API 和 Web。SQLite 和文件产物使用 `platform-data` 卷，配套 ClickHouse 使用 `clickhouse-data` 卷。
 
 默认使用 Docker 命名卷。如需将数据保存到指定的宿主机目录，请在启动前完成[配置宿主机挂载目录](#配置宿主机挂载目录)。
+
+### 准备评分镜像
+
+源码和镜像部署都由 API 按需启动评分容器。请在 API 访问的 Docker 中准备镜像，无需单独启动评分服务。
+
+| 部署方式 | 准备步骤 |
+| --- | --- |
+| 在线部署（默认） | `EVALUATION_HARBOR_VERIFIER_IMAGE` 未设置或留空时，API 使用 Docker Hub 的 `95gyc/agent-insight-verifier`，自动补全版本和架构 |
+| 本地构建或导入 | 将 `EVALUATION_HARBOR_VERIFIER_IMAGE` 设为本地完整标签，如 `agent-insight-verifier:v1.0.0-amd64`。可[只构建评分镜像](harbor-benchmark.md#普通实验的服务端评分)，或导入 `build-images.sh` 导出的整包 |
+| 其他 Docker Hub 仓库或私有仓库 | 确认仓库已发布所需版本和架构的镜像，在部署目录的 `.env` 填写带命名空间的仓库名 |
+| GitCode 单机离线包 | 打包时勾选「Harbor 评测沙箱」。安装脚本导入对应的 UBI9 镜像，强制使用 `never`，无需配置仓库 |
+
+默认配置等效于下例，无需手动填写。使用私有仓库时，可将仓库名改为 `registry.example.com:5000/team/agent-insight-verifier`。
+
+```dotenv
+EVALUATION_HARBOR_VERIFIER_IMAGE=95gyc/agent-insight-verifier
+EVALUATION_HARBOR_VERIFIER_PULL_POLICY=missing
+```
+
+只填仓库名时，API 启动时读取[评分运行环境版本清单](../../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.json)的最后一个版本，并按 API 进程架构补全标签。例如版本为 `v1.0.0` 时，x86-64 使用 `95gyc/agent-insight-verifier:v1.0.0-amd64`，ARM64 使用 `95gyc/agent-insight-verifier:v1.0.0-arm64`。升级或回滚 API 时可沿用同一份配置。
+
+如果仓库使用自定义标签，或需要固定镜像，请显式填写 `:标签` 或 `@sha256:摘要`。API 会原样使用，包括显式指定的 `:latest`。修改配置后重新运行启动脚本。
+
+API 先对解析后的镜像名执行 `docker image inspect`，本地已有则直接复用。只有镜像名包含 `/`、策略为 `missing` 且本地缺失时，才会执行 `docker pull --quiet`。显式填写不含 `/` 的本地镜像名，或将拉取策略设为 `never`，即可禁止联网拉取评分镜像。
+
+启动时的后台拉取失败只记日志。需要评分的实验会在下发前按策略重试并自检。若拉取失败，检查镜像名、仓库访问权限及网络。私有仓库可由已登录的部署账号在同一 Docker 中提前执行 `docker pull <完整镜像名>`，再用 `docker image inspect <完整镜像名>` 确认，随后重试实验。若自检失败，检查架构、只读挂载和 seccomp 支持。
 
 ### 构建平台镜像
 
@@ -78,27 +111,40 @@ bash scripts/build-images.sh arm64  # Linux ARM64
 bash scripts/build-images.sh all    # 依次构建以上两种架构
 ```
 
-脚本以所在仓库为构建上下文，按架构将 API 和 Web 镜像载入本机 Docker，核对架构并打印大小、耗时及对应启动命令。标签格式为 `<版本>-<架构>`，默认版本取 Git 短提交号，已跟踪文件有修改时追加 `-dirty`，无 Git 信息时用 `local`。可用 `--version` 指定版本。正式发布请使用干净的源码并固定版本。
+脚本以所在仓库为构建上下文，按架构将 API、Web 和评分镜像载入本机 Docker，核对架构并打印大小、耗时及对应启动命令。评分镜像独立使用 `<运行环境版本>-<架构>`。构建前用 Python 3 校验版本清单。`--version` 只设置 API、Web 和导出包版本，默认版本取 Git 短提交号，已跟踪文件有修改时追加 `-dirty`，无 Git 信息时用 `local`。可用 `--version` 指定版本。正式发布请使用干净的源码并固定版本。
 
 Web 镜像交付 Next.js standalone 生产产物、静态资源和 Node.js 运行时。动态页面、登录跳转、`/install` 和 `/v1` 转发都依赖该运行时。API 镜像包含服务端代码、生产依赖、内置 Skill、Harbor 运行环境和预先生成的客户端安装包。构建缓存由 BuildKit 管理。
 
-默认按架构导出一个包含 API 和 Web 的 `.tar.gz` 压缩包，并生成 `MD5SUMS`。输出目录默认为 `dist/images-<版本>-<架构或 all>-<UTC 时间>/`，可用 `--output` 指定新目录。只在本机构建并加载时加 `--load-only`。构建机需要 gzip 和 md5sum 或 md5。安装机可直接用 `docker load -i` 导入压缩包，无需手动解压。
+默认按架构导出一个包含 API、Web 和评分镜像的 `.tar.gz` 压缩包，并生成 `MD5SUMS`。输出目录默认为 `dist/images-<版本>-<架构或 all>-<UTC 时间>/`，可用 `--output` 指定新目录。只在本机构建并加载时加 `--load-only`。构建机需要 gzip 和 md5sum 或 md5。安装机可直接用 `docker load -i` 导入压缩包，无需手动解压。
+
+### 发布评分镜像到仓库
+
+仅供维护者使用。`build-images.sh` 和 GitCode 离线打包流程都不会推送评分镜像。需要为联网部署提供下载时，在有发布权限的构建机上登录目标仓库，替换下方占位符。对已构建、自检通过且尚未发布的本地镜像，分别以 `amd64` 和 `arm64` 执行。
+
+```sh
+arch=amd64
+repo=docker.io/your-team/agent-insight-verifier
+version=$(python3 -IB deploy/images/verifier_version.py) &&
+docker tag "agent-insight-verifier:$version-$arch" "$repo:$version-$arch" &&
+docker push "$repo:$version-$arch"
+```
+
+记录推送返回的摘要，核对目标架构并验证部署端可拉取。已发布标签不可覆盖。基础镜像、OpenCode 或其他运行依赖变化时，按[版本规则](../../../../AGENTS.md#评测沙箱镜像版本管理)追加新版本。仅修改评分业务代码时更新 API 即可。
 
 ### 用 GitCode 手动生成单机离线包
 
 目标机需要 Linux 和 Docker Engine，无需 Compose 或外网。构建机需要联网。将[工作流 YAML](../../../../.atomgit/workflows/package-offline.yml) 和打包脚本一起合入默认分支 `master`，即可在 Actions 中使用[手动工作流](https://docs.gitcode.com/docs/help/home/org_project/pipeline/running-pipelines/manually-trigger-pipeline/)。
 
 1. 进入 **Actions → Agent Insight 离线镜像 → 运行**，选择 `master`。执行机开始构建时检出当前仓库 `master` 的最新提交。日志和制品内的 `source-commit` 记录实际提交。只有手动运行会打包，同一流水线最多同时执行一次，其他请求排队。
-2. 选择目标架构，`x86_64` 选 `amd64`，`aarch64` 选 `arm64`。PostgreSQL 和 ClickHouse 默认勾选。换用 MariaDB 或 openGauss 时先取消 PostgreSQL。同选多个事务库会在下载前终止。勾选「仅校验选项和触发权限」只检查参数，不产生制品。
+2. 选择目标架构，`x86_64` 选 `amd64`，`aarch64` 选 `arm64`。PostgreSQL、ClickHouse 和 Harbor 评测沙箱默认勾选。换用 MariaDB 或 openGauss 时先取消 PostgreSQL。同选多个事务库会在下载前终止。勾选「仅校验选项和触发权限」只检查参数，不产生制品。
 3. 运行成功后从运行详情的制品区下载 ZIP。保存期设为 7 天，请及时转存并核对仓库的下载权限。不要把客户密码、模型密钥或现有部署目录放进制品。
 4. 解压 ZIP，把全部文件传到目标机空目录，按 `INSTALL.txt` 校验、解包和安装。每台主机支持一套此类部署，适用于新装。备份和恢复必须同时保留对应的 `.env` 和数据卷。
 
-| 勾选项 | 随包镜像 | 安装前要做的事 |
-|---|---|---|
-| PostgreSQL 或另一种事务库，以及 ClickHouse | Web、API、选中的事务库、ClickHouse | 默认生成本机密码并初始化数据库 |
-| 仅 ClickHouse | Web、API、ClickHouse | 使用 API 卷中的 SQLite |
-| 仅一种事务库 | Web、API、选中的事务库 | 配置外部 ClickHouse |
-| 全不选 | Web、API | 默认 SQLite，仍需配置外部 ClickHouse |
+Web 和 API 始终打包。其余镜像按勾选项添加。
+
+- 默认打包 5 个镜像。只取消「Harbor 评测沙箱」时打包 4 个，平台可以正常启动，依赖沙箱的服务端评分不可用。
+- 事务库均不选时使用 API 卷中的 SQLite。取消 ClickHouse 时需在安装前配置外部 ClickHouse。全部取消时只打包 Web 和 API。
+- 在命令行运行 `WITH_VERIFIER=false bash scripts/package-offline.sh amd64 --plan` 可预览不含评测沙箱的组合。此类离线包的文件名带有 `-no-verifier` 后缀。
 
 ```bash
 sha256sum -c SHA256SUMS && md5sum -c MD5SUMS
@@ -111,9 +157,15 @@ bash deploy.sh install
 bash deploy.sh status
 ```
 
+**勾选评测沙箱时**，两种架构的离线包都包含 `agent-insight-verifier:<运行环境版本>-ubi9-<架构>`，与 API 共用 Node.js 和 Python 3.12 镜像层。评分按用例启动临时容器，无需单独构建。离线包禁止拉取评分镜像。安装时核对镜像摘要，`bash deploy.sh check` 可单独执行禁网评分自检。
+
+勾选时，安装脚本一次导入全部镜像，自动复用平台所在的 Docker，无需配置额外套接字。启动前检查 API 的 Docker 访问权限。运行 `bash deploy.sh check` 或首次评分前的环境检查时，才会验证评分容器的资源限制和 seccomp 支持。只有 API 挂载 Docker 套接字，具备管理该 Docker 的权限。更新已有容器的挂载时需执行 `bash deploy.sh restart`。
+
+**取消评测沙箱时**，安装和启动跳过评分自检，API 不挂载 Docker 套接字。评分不会回退到宿主机执行。
+
 默认 Web 端口按 4311 至 4330 依次尝试并写回 `.env`。指定 `WEB_PORT` 后占用会报错。后端、数据库默认不发布端口。需要时配置 `API_PUBLISH_PORT`、`POSTGRES_PUBLISH_PORT`（其他事务库用 `TRANSACTIONAL_PUBLISH_PORT`）、`CLICKHOUSE_HTTP_PUBLISH_PORT` 和 `CLICKHOUSE_TCP_PUBLISH_PORT`。后端和数据库映射默认只监听本机回环地址。未打包 ClickHouse 时在启动前填写容器可达的 `CLICKHOUSE_URL`、数据库名及凭据。运行 `bash deploy.sh restart` 应用端口变更。离线包不包含独立的自定义评估脚本执行服务。
 
-**维护构建依赖**　AMD64 使用 openEuler x86 执行机，ARM64 使用 GitCode 托管 ARM 执行机。两者需 Git、Bash、GNU tar、curl、xz、gzip 和 Python 3.8+，无需 Docker 守护进程。源码编译访问 Node.js、npm 和 Python 包源。离线包使用 Dockerfile 的独立 `offline-runtime` 阶段，常规构建继续使用原有的 `runtime` 阶段。上海一公开 SWR 快照含 UBI9、Harbor、Python、PostgreSQL 和 ClickHouse。若快照缺少选中的 MariaDB 或 openGauss，构建会从 `mirror.gcr.io` 按架构及固定摘要下载。源不可用或校验失败会中止，不会静默省略镜像。
+**维护构建依赖**　AMD64 使用 openEuler x86 执行机，ARM64 使用 GitCode 托管 ARM 执行机。两者需 Git、Bash、GNU tar、ar、curl、xz、gzip 和 Python 3.8+，无需 Docker 守护进程。源码编译访问 Node.js、npm 和 Python 包源。勾选评测沙箱时还会从 download.docker.com 和 deb.debian.org 下载按架构锁定 SHA-256 的 Docker CLI 和 libseccomp。离线包使用 Dockerfile 的独立 `offline-runtime` 阶段，常规构建继续使用原有的 `runtime` 阶段。上海一公开 SWR 快照含 UBI9、Harbor、Python、PostgreSQL 和 ClickHouse。若快照缺少选中的 MariaDB 或 openGauss，构建会从 `mirror.gcr.io` 按架构及固定摘要下载。源不可用或校验失败会中止，不会静默省略镜像。
 
 镜像依赖升级或外部源不稳时，维护者可在可信的联网维护机上使用[依赖快照工具](../../../../tools/prepare_offline_deps.py)。维护机需要 Docker Buildx 和目标架构的原生或模拟执行能力。在仓库根目录按需执行以下命令。
 
@@ -137,22 +189,27 @@ bash scripts/build-images.sh all --version v1 --output dist/images-v1
 docker load -i dist/images-v1/agent-insight-v1-amd64.tar.gz &&
 AGENT_INSIGHT_API_IMAGE=agent-insight-api:v1-amd64 \
 AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:v1-amd64 \
+EVALUATION_HARBOR_VERIFIER_IMAGE=agent-insight-verifier:v1.0.0-amd64 \
   bash scripts/start-image.sh
 ```
 
-上述镜像名只对本次启动生效。后续沿用该版本时，将两个镜像名写入所选环境文件。
+上述镜像名只对本次启动生效。后续沿用该版本时，将三个镜像名写入所选环境文件。
 
 ## 源码安装
 
-准备 Node.js 22.13 或以上、npm、Bash 和可连接的 ClickHouse。脚本不会安装 ClickHouse。地址留空时连接 `http://127.0.0.1:8123`。参见 [ClickHouse 安装指南](https://clickhouse.com/docs/install)。构建完整客户端安装包还需 Python 3.11 或以上及 pip。
+准备 Node.js 22.13 或以上、npm、Bash、Python 3.11 或以上和可连接的 ClickHouse。脚本不会安装 ClickHouse。地址留空时连接 `http://127.0.0.1:8123`。参见 [ClickHouse 安装指南](https://clickhouse.com/docs/install)。构建完整客户端安装包还需 pip。
 
 ```sh
 bash scripts/start-source.sh
 ```
 
-脚本安装平台和 Web 依赖，生成客户端安装包，构建 Web，执行数据库迁移，等待 API 的 `/ready` 通过后启动 Web。进程在前台运行。
+源码启动会检查服务端 Harbor 的评分接口和数据集导出命令。优先复用已有环境，缺失时通过 uv 或 Python 3.12 的 venv 和 pip 自动安装，安装失败会停止启动。自动安装的版本与 API 镜像一致（0.27.0），保存在部署数据目录的 `platform-runtime/` 下，重启时复用。离线部署可提前准备兼容环境，通过 `EVALUATION_HARBOR_PYTHON` 和 `EVALUATION_HARBOR_CLI` 指定解释器与命令路径。显式指定的路径校验失败时会提示修正。
 
-默认在 `data/client-installers/<Git 提交号>/` 缓存完整安装包。切换提交后会重新构建。安装包源码有本地改动或部署包没有 Git 信息时，每次启动重新构建。构建 AutoGen 安装包需要 pip 能获取构建依赖。离线部署可在构建机上生成同版本安装包，并将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。升级时一并更新这个自定义目录。离线源码部署还需准备 npm 和构建依赖。
+源码启动脚本不会构建评分镜像。启用服务端评分时，请确保 API 运行账号可使用 Docker CLI 访问部署用的 Docker，并按[准备评分镜像](#准备评分镜像)选择本地镜像或配置仓库。
+
+随后脚本安装平台和 Web 依赖，生成客户端安装包，构建 Web，执行数据库迁移，等待 API 的 `/ready` 通过后启动 Web。进程在前台运行。
+
+默认在 `data/client-installers/<Git 提交号>/` 缓存完整安装包。切换提交后会重新构建。安装包源码有本地改动或部署包没有 Git 信息时，每次启动重新构建。构建 AutoGen 安装包需要 pip 能获取构建依赖。构建 Linux 客户端的 [Harbor 离线包](harbor-benchmark.md) 需要访问 GitHub 发布文件和 files.pythonhosted.org，或已缓存锁文件指定的依赖。离线部署可在构建机上生成同版本安装包，并将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。升级时一并更新这个自定义目录。离线源码部署还需准备 npm 和构建依赖。
 
 ## 登录和验证
 
@@ -196,7 +253,15 @@ docker inspect --format '{{.Name}}  {{range .Mounts}}{{.Source}} -> {{.Destinati
 
 ## 运行自定义评估器的 Skill 脚本
 
-镜像部署使用独立的脚本执行服务。API 通过内部 HTTP 请求发送已固定的 Skill 文件、入口路径和用例 JSON，并将脚本标准输出交回评估器。只读取 Skill 附件时由 API 直接读取文件。
+首次切换到纯运行环境镜像时，请先升级 API 或将两者一起升级。旧版 API 依赖镜像内的评分文件。新版 API 随附评分程序和安全脚本，每次评分时将两者只读挂载到沙箱的 `/app`。以后只改评分逻辑时，更新并重启 API 即可。运行依赖变化时，请确认仓库已有对应版本的镜像。显式固定标签或摘要的部署还需更新配置。
+
+首次使用或镜像 ID 变化后，评分环境检查会验证代码注入、OpenCode、脚本限制和示例评分。自定义评估器使用[评分镜像](#准备评分镜像)内的 OpenCode，通过 API 调用已注册的模型，在禁网容器中执行绑定的 Skill 脚本。无需在设备上安装评分工具或向容器传入模型密钥。新评分的 Trace 包含模型和工具调用详情，历史记录保持原样。
+
+### 可选的独立脚本执行服务
+
+使用 Harbor 评分时跳过本节。以下步骤仅适用于单独部署脚本执行服务的场景。
+
+API 通过内部 HTTP 请求发送已固定的 Skill 文件、入口路径和用例 JSON，并将脚本标准输出交回评估器。只读取 Skill 附件时由 API 直接读取文件。
 
 1. 在 Docker 主机为执行服务准备专用的 rootless Docker daemon，使用 cgroup v2 和 systemd，并确认 CPU、内存和进程数控制器已授权。脚本使用 1 vCPU、256 MiB 内存、48 个进程的上限，单次执行超时为 15 秒。
 2. 在该 daemon 下提前拉取或导入 `python:3.11-slim` 和 `node:22-alpine`。构建同版本执行服务镜像，或用 `EVALUATION_SKILL_RUNNER_IMAGE` 指定已加载的镜像。
@@ -243,7 +308,7 @@ docker inspect --format '{{.Name}}  {{range .Mounts}}{{.Source}} -> {{.Destinati
 - 默认的 Trace 和用例诊断、产物诊断，以及调试工作台的单次和 A/B 执行。
 - Skill 工作台中面向平台运行时的快照任务和诊断优化草稿。选定在线设备的实验使用该设备的 Agent。诊断和实验候选的行为验证流程见[优化与交付](../optimization/skills.md#优化与交付)。
 
-仅对已有 Trace 评分、模型连接测试和普通模型评估可直接使用已有证据或模型接口。设备下发、Benchmark 沙箱及可选的远程交互服务有各自的执行环境。
+已有 Trace 可直接复用作答证据，评分时仍需[评分镜像](#准备评分镜像)。模型连接测试直接调用模型接口。设备下发、Benchmark 沙箱及可选的远程交互服务有各自的执行环境。
 
 未注册模型时平台仍可启动。需要模型的任务会提示缺少可用模型。多实例部署请共用事务库和设置加密密钥，详见 [配置参考](../../reference/platform/configuration.md)。
 

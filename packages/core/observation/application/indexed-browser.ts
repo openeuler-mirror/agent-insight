@@ -121,7 +121,7 @@ export function createIndexedObservationBrowser({
     let filter = query;
     if (query.view === 'experiment' && query.scope === 'subagent') {
       const { agentNames, agentName, agentHarnesses, view: _view, ...other } = query;
-      const roots = new Set(source.filter(row => !row.isSubagent && matchesExecution(row, { agentNames, agentName, agentHarnesses, limit: query.limit }))
+      const roots = new Set(source.filter(row => matchesExecution(row, { view: 'experiment', agentNames, agentName, agentHarnesses, limit: query.limit }))
         .map(row => row.traceId));
       selected = source.filter(row => roots.has(row.traceId));
       filter = other;

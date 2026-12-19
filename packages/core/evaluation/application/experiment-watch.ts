@@ -3,10 +3,11 @@ import { sameExperimentEvaluator } from './experiment-case-progress';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
-import type { EvaluatorRef } from '../interfaces/evaluation-service';
+import type { EvaluationValue, EvaluatorRef } from '../interfaces/evaluation-service';
 import { experimentError } from '../validation/experiment-input';
 import type { CaseResult, ExperimentCase } from '../interfaces/experiment-service';
-import { evaluateCapturedPreset, taskCompletion, trajectoryQuality } from './trajectory-judge';
+import { scoreCaseItems } from './sandbox-scoring';
+import { taskCompletion, trajectoryQuality } from './trajectory-judge';
 import { summarizeTrajectoryEvidence } from './trajectory-native';
 import type { ExperimentWatchDependencies, ScoreExperimentWatchCase, WatchEvaluatorProgress, ExperimentWatchClaim } from '../interfaces/internal/experiment-watch';
 
@@ -41,22 +42,24 @@ export function createExperimentWatch({ records, observation, projection, readFr
     spans: readonly ObservationSpan[], onEvaluator?: WatchEvaluatorProgress): Promise<CaseResult[]> {
     validateExperimentWatchEvaluators(refs);
     const rows: CaseResult[] = [];
-    for (const ref of refs) {
-      await onEvaluator?.(ref, 'running');
-      try {
-        const result = await evaluateCapturedPreset(context, evaluators, ref.key, { caseId: item.id,
-          allowMissingReference: true, taskInput: item.input, output: item.output, reference: item.reference, referencePoints: item.referencePoints,
-          referenceTrajectory: item.referenceTrajectory, trajectory: { artifact: item.artifact!, traceId: item.traceId } }, spans);
-        rows.push({ ...result, traceId: item.traceId });
-      } catch (error) {
-        context.signal?.throwIfAborted();
-        const { response } = reporter.capture(error, { module: 'evaluation-experiment-watch', requestId: context.requestId });
-        rows.push({ caseId: item.id, evaluator: ref, traceId: item.traceId, status: 'unscored',
-          reason: response.code, evidence: { errorId: response.error_id } });
-      }
-      const result = rows[rows.length - 1];
-      await onEvaluator?.(ref, result.status, result);
+    for (const ref of refs) await onEvaluator?.(ref, 'running');
+    try {
+      const jobs = refs.map(ref => {
+        const evaluator = evaluators.get(ref);
+        if (!evaluator) throw new Error('Unknown watch evaluator');
+        return { evaluator, input: { caseId: item.id, allowMissingReference: true, taskInput: item.input, output: item.output,
+          reference: item.reference, referencePoints: item.referencePoints, referenceTrajectory: item.referenceTrajectory,
+          trajectory: { artifact: item.artifact!, traceId: item.traceId } } };
+      });
+      const results = await scoreCaseItems(context, jobs, { read: async () => ({ items: spans as unknown as EvaluationValue[] }) });
+      for (const result of results) rows.push({ ...result, traceId: item.traceId });
+    } catch (error) {
+      context.signal?.throwIfAborted();
+      const { response } = reporter.capture(error, { module: 'evaluation-experiment-watch', requestId: context.requestId });
+      for (const ref of refs) rows.push({ caseId: item.id, evaluator: ref, traceId: item.traceId, status: 'unscored',
+        reason: response.code, evidence: { errorId: response.error_id } });
     }
+    for (const row of rows) await onEvaluator?.(row.evaluator, row.status, row);
     return rows;
   }
 

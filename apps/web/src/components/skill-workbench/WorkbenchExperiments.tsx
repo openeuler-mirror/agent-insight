@@ -5,6 +5,11 @@ import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { FlaskConical, GitCompareArrows, MousePointerClick, Plus, Rows3, Trash2 } from 'lucide-react';
+import { useBenchmarkExperiment } from '@/components/evaluation/BenchmarkExperimentForm';
+import { ExperimentListActions } from '@/components/evaluation/ExperimentListActions';
+import type { BenchmarkPlan } from '@/lib/api/benchmark';
+import { createUiError } from '@/i18n/client-message';
+import { isNativeBenchmarkExperiment } from '@/lib/harbor-report';
 import { ExperimentStepper, experimentSteps } from '@/components/evaluation/ExperimentStepper';
 import { ExperimentExecutionCases } from '@/components/evaluation/ExperimentExecutionCases';
 import { DatasetExpectedAnswers, TraceExpectedAnswers } from '@/components/evaluation/ExperimentExpectedAnswers';
@@ -20,12 +25,13 @@ import { createEvaluationClient, type DatasetVersion, type EvaluatorRef, type Ex
 import { createEvaluationRequests } from '@/lib/api/evaluation-requests';
 import { createObservationClient } from '@/lib/api/observation';
 import { experimentAgentChoices, experimentAgentKey } from '@/lib/experiment-agent-choices';
-import { evaluatorSelectionContext } from '@/lib/experiment-evaluator-selection';
+import { defaultExperimentName } from '@/lib/experiment-automatic';
+import { evaluatorSelectionContext, selectedEvaluatorIssue } from '@/lib/experiment-evaluator-selection';
+import { experimentTraceSelectionLimit } from '@/lib/experiment-trace-source';
 import { experimentSpanOutput } from '@/lib/experiment-reference-import';
-import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import { createModelConfigClient } from '@/lib/api/model-config';
 import { createSpecializedEvaluationApi } from '@/lib/api/specialized-evaluation';
-import { createWorkbenchEvaluationApi, type CreatedWorkbenchExperiment, type WorkbenchAsset, type WorkbenchDataset,
+import { createWorkbenchEvaluationApi, workbenchBenchmarkSkill, workbenchSkillGroups, type CreatedWorkbenchExperiment, type WorkbenchAsset, type WorkbenchDataset,
   type WorkbenchExperiment, type WorkbenchExperimentCatalog, type WorkbenchExperimentDraft, type WorkbenchPreset, type WorkbenchTraceInput } from '@/lib/api/workbench-evaluation';
 
 import { readWorkbenchEvaluatorConfiguration, readWorkbenchRuntimeOptions } from '@/lib/api/workbench-run-options';
@@ -41,7 +47,6 @@ const specialized = createSpecializedEvaluationApi();
 const requests = createEvaluationRequests();
 const observation = createObservationClient();
 const models = createModelConfigClient();
-const management = createExperimentManagementApi();
 const presets = (t: Translate): Record<WorkbenchPreset | 'retest', string> => ({ trigger: t('skillWorkbench.workbenchExperiments.triggerAnalysis'), 'use-case': t('skillWorkbench.workbenchExperiments.caseEvaluation'), 'skill-ab': t('skillWorkbench.workbenchExperiments.skillABComparison'), retest: t('optimization.skillCandidateRecords.retest') });
 const statuses = (t: Translate) => (new Map([['pending', t('skillWorkbench.workbenchExperiments.notStarted')], ['queued', t('skillWorkbench.skillWorkbench.waiting')], ['running', t('nav.statusRunning')], ['completed', t('tracePage.statusSuccess')],
   ['failed', t('tracePage.statusFailed')], ['cancelled', t('platform.modelConfiguration.cancelled')], ['draft', t('skillWorkbench.workbenchExperiments.notStarted')]]));
@@ -62,11 +67,16 @@ const experimentPresets = [
     action: 'skillWorkbench.workbenchExperiments.newVersionExperiment' },
 ] as const;
 
+type ExperimentSeed = { source: string } & (
+  | { draft: WorkbenchExperimentDraft; benchmark?: never }
+  | { benchmark: BenchmarkPlan; draft?: never }
+);
+
 function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog, preset, seed, close, onChanged, onCreated }: WorkbenchAsset & {
   projectId: string;
   catalog: WorkbenchExperimentCatalog;
   preset: WorkbenchPreset;
-  seed?: { source: string; draft: WorkbenchExperimentDraft };
+  seed?: ExperimentSeed;
   close: () => void;
   onChanged: () => void;
   onCreated: (experiment: CreatedWorkbenchExperiment) => void;
@@ -79,22 +89,27 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
   const [triggerEdits, setTriggerEdits] = useState<DatasetVersion['cases']>();
   const [triggerExpanded, setTriggerExpanded] = useState(false);
   const draft = seed?.draft;
-  const datasetSeed = draft && 'dataset' in draft ? draft.dataset : undefined;
+  const initialPlan = seed?.benchmark;
+  const datasetSeed = draft && 'dataset' in draft ? draft.dataset : initialPlan?.dataset;
   const evidenceSeed = draft && 'evidence' in draft ? draft.evidence : undefined;
   const traceSeed = draft && 'traces' in draft ? draft.traces : evidenceSeed?.map(item => ({ traceId: item.traceId, revision: item.revision }));
   const executionSeed = draft && 'executionTarget' in draft ? draft : undefined;
   const [step, setStep] = useState(1);
-  const [experimentName, setExperimentName] = useState(draft?.name ?? '');
-  const [agentId, setAgentId] = useState(() => {
+  const [editedName, setExperimentName] = useState<string>();
+  const [openedAt] = useState(() => new Date());
+  const experimentName = editedName ?? seed?.source ?? defaultExperimentName(t, openedAt);
+  const [agentChoice, setAgentChoice] = useState(() => {
+    if (initialPlan) return { name: initialPlan.agent, harness: initialPlan.platform };
     const target = catalog.executionTargets.find(item => item.key === executionSeed?.executionTarget);
-    return target?.agent ? experimentAgentKey(target.platform, target.agent) : '';
+    return target?.agent ? { name: target.agent, harness: target.platform } : undefined;
   });
+  const agentId = agentChoice ? experimentAgentKey(agentChoice.harness, agentChoice.name) : '';
   const [visited, setVisited] = useState(1);
-  const [source, setSource] = useState<'existing' | 'generate'>(draft?.traceSource ?? (preset === 'use-case' ? 'existing' : 'generate'));
+  const [ordinarySource, setSource] = useState<'existing' | 'generate'>(draft?.traceSource ?? (preset === 'use-case' ? 'existing' : 'generate'));
   const [datasetId, setDatasetId] = useState(datasetSeed?.id ?? '');
   const [generated, setGenerated] = useState<WorkbenchDataset>();
-  const [included, setIncluded] = useState(() => draft && 'caseIds' in draft ? draft.caseIds : undefined);
-  const [refs, setRefs] = useState<EvaluatorRef[]>(() => draft?.evaluators ??
+  const [included, setIncluded] = useState(() => draft && 'caseIds' in draft ? draft.caseIds : initialPlan?.caseIds);
+  const [refs, setRefs] = useState<EvaluatorRef[]>(() => initialPlan?.additionalEvaluators ?? draft?.evaluators ??
     (preset === 'trigger' ? catalog.evaluators.filter(item => item.key === 'preset-skill-trigger' && item.eligiblePresets.includes(preset))
       .map(({ key, version: evaluatorVersion }) => ({ key, version: evaluatorVersion })) : []));
   const [traces, setTraces] = useState<WorkbenchTraceInput[]>(traceSeed ?? []);
@@ -104,9 +119,10 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
   const [model, setModel] = useState(executionSeed?.model ?? '');
   const [seconds, setSeconds] = useState(String(executionSeed?.agentTimeoutSeconds ?? 300));
   const [concurrency, setConcurrency] = useState(String(executionSeed?.executionConcurrency ?? 1));
-  const [compareVersion, setCompareVersion] = useState(draft?.compareVersion?.toString() ?? catalog.versions.find(candidate => candidate !== version)?.toString() ?? '');
-  const [aEnabled, setAEnabled] = useState(draft?.versionAEnabled ?? true);
-  const [bEnabled, setBEnabled] = useState(draft?.versionBEnabled ?? true);
+  const [groups, setGroups] = useState(() => workbenchSkillGroups(version, catalog.versions, draft, initialPlan?.agentSkill));
+  const aEnabled = groups.control !== null;
+  const bEnabled = groups.skill !== null;
+  const groupLabel = (value: number | null) => value === null ? t('skillWorkbench.workbenchExperiments.withoutSkill') : 'v' + value;
   const [modelConfigId, setModelConfigId] = useState('');
   const [watchMode, setWatchMode] = useState(Boolean(draft && 'watchMode' in draft && draft.watchMode));
   const [created, setCreated] = useState<CreatedWorkbenchExperiment>();
@@ -115,11 +131,47 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
   const datasetOption = datasets.find(ref => ref.id === datasetId);
   const datasetRevision = included && datasetSeed?.id === datasetId ? datasetSeed.revision : datasetOption?.revision;
   const datasetDigest = included && datasetSeed?.id === datasetId ? datasetSeed.digest : datasetOption?.digest;
+  const harnessLabels = new Map([
+    ['opencode', t('skillWorkbench.workbenchExperiments.openCode')],
+    ['xiaoo', t('skillWorkbench.workbenchExperiments.xiaoO')],
+    ['openjiuwen', t('skillWorkbench.workbenchExperiments.jiuwen')],
+  ]);
+  const readDataset = useCallback(async (signal: AbortSignal) => {
+    const value = await evaluation.get(projectId, datasetId, datasetRevision, signal);
+    if (value.id !== datasetId || value.revision !== datasetRevision || value.digest !== datasetDigest) {
+      throw new Error(t('skillWorkbench.workbenchExperiments.theEvaluationDatasetVersionChangedRefreshAndSelect'));
+    }
+    return value;
+  }, [projectId, datasetId, datasetRevision, datasetDigest]);
+  const datasetResult = useInsightRead(readDataset, Boolean(datasetId && datasetRevision && datasetDigest));
+  const dataset = datasetResult?.data;
+  const isBenchmark = (dataset?.datasetKind ?? datasetOption?.datasetKind) === 'benchmark' ||
+    (!dataset && initialPlan?.dataset.id === datasetId);
+  const source = isBenchmark ? 'generate' : ordinarySource;
+  const benchmarkDescription = preset === 'skill-ab'
+    ? t('skillWorkbench.workbenchExperiments.benchmarkComparison', { a: groupLabel(groups.control), b: groupLabel(groups.skill) })
+    : t('skillWorkbench.workbenchExperiments.benchmarkRun', { name, version });
+  const allCases = dataset?.cases ?? [];
+  const selectedIds = new Set(included ?? (isBenchmark ? [] : allCases.map(item => item.id)));
+  const cases = allCases.filter(item => selectedIds.has(item.id));
+  const readEvaluators = useCallback(async (signal: AbortSignal) => (await evaluation.listEvaluators(projectId, signal, false, true)).items, [projectId]);
+  const evaluatorResult = useInsightRead(readEvaluators, step === 4);
+  const prepared = useCallback(() => {
+    setVisited(previous => Math.max(previous, 3));
+    setStep(3);
+  }, []);
+  const benchmark = useBenchmarkExperiment({
+    projectId, dataset: isBenchmark ? dataset : undefined, step, caseIds: selectedIds,
+    initialPlan: initialPlan?.dataset.id === datasetId ? initialPlan : undefined,
+    agent: agentChoice?.name ?? '', agentHarness: agentChoice?.harness,
+    agentSkill: isBenchmark ? workbenchBenchmarkSkill(name, version, preset === 'skill-ab' ? groups : undefined) : undefined,
+    evaluators: evaluatorResult?.data ?? [], onReady: prepared,
+  });
   const eligibleTargets = catalog.executionTargets.filter(target => target.supportsSkillSnapshot && (preset === 'trigger' ? target.supportsTriggerRouting : target.platform !== 'model'));
   const readAgents = useCallback((signal: AbortSignal) => requests.wizardAgents(projectId, signal), [projectId]);
   const agentResult = useInsightRead(readAgents, preset !== 'trigger');
-  const agents = experimentAgentChoices(agentResult?.data?.agents, false);
-  const deviceAgents = new Map<string, { name: string; harness: string; label: string; traceAgentName?: string }>(eligibleTargets.flatMap(item => item.agent
+  const agents = experimentAgentChoices(agentResult?.data?.agents, isBenchmark, benchmark.targets, { harbor: isBenchmark });
+  const deviceAgents = new Map<string, { name: string; harness: string; label: string; traceAgentName?: string }>(isBenchmark ? [] : eligibleTargets.flatMap(item => item.agent
     ? [[experimentAgentKey(item.platform, item.agent), { name: item.agent, harness: item.platform, label: item.agent, traceAgentName: undefined }] as const] : []));
   for (const agent of agents.filter(item => !item.disabled)) deviceAgents.set(agent.id, agent);
   const selectedAgent = agentId ? deviceAgents.get(agentId) : undefined;
@@ -128,8 +180,6 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
   const target = targets.find(item => item.key === destination) ?? targets[0];
   const targetKey = target?.key ?? '';
   const runtimeModel = target?.models.includes(model) ? model : '';
-  const readEvaluators = useCallback(async (signal: AbortSignal) => (await evaluation.listEvaluators(projectId, signal, false, true)).items, [projectId]);
-  const evaluatorResult = useInsightRead(readEvaluators, step === 4);
   const evaluatorCards = catalog.evaluators.filter(item => item.eligiblePresets.includes(preset)).map(item =>
     evaluatorResult?.data?.find(card => card.key === item.key && card.version === item.version) ?? { ...item, required: [] });
   const evaluatorOptions = catalog.evaluators.filter(item => item.eligiblePresets.includes(preset));
@@ -139,14 +189,6 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
   const maxTimeout = target?.maxTimeoutSeconds ?? 3600;
   const timeout = Math.min(Number(seconds), maxTimeout);
   const maxConcurrency = target?.maxConcurrency;
-  const readDataset = useCallback(async (signal: AbortSignal) => {
-    const value = await evaluation.get(projectId, datasetId, datasetRevision, signal);
-    if (value.id !== datasetId || value.revision !== datasetRevision || value.digest !== datasetDigest) {
-      throw new Error(t('skillWorkbench.workbenchExperiments.theEvaluationDatasetVersionChangedRefreshAndSelect'));
-    }
-    return value;
-  }, [projectId, datasetId, datasetRevision, datasetDigest]);
-  const datasetResult = useInsightRead(readDataset, Boolean(datasetId && datasetRevision && datasetDigest));
   const readModels = useCallback((signal: AbortSignal) => models.getSettings(projectId, signal), [projectId]);
   const modelSettings = useInsightRead(readModels, preset === 'trigger');
   const readReferenceDatasets = useCallback(async (signal: AbortSignal) => {
@@ -163,17 +205,17 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
     return items;
   }, [projectId]);
   const referenceDatasets = useInsightRead(readReferenceDatasets, step === 3 && preset === 'use-case' && source === 'existing');
-  const dataset = datasetResult?.data;
-  const allCases = dataset?.cases ?? [];
-  const selectedIds = new Set(included ?? allCases.map(item => item.id));
-  const cases = allCases.filter(item => selectedIds.has(item.id));
   const abExisting = preset === 'skill-ab' && source === 'existing';
-  const needsTarget = source === 'generate' || abExisting;
-  const acceptsDataset = !abExisting;
-  const caseCount = abExisting || !datasetId ? traces.length : cases.length;
-  const disabled = save.busy || start.busy || draftTrigger.busy || saveTrigger.busy;
-  const comparisonReady = preset !== 'skill-ab' || (aEnabled || bEnabled) &&
-    (!bEnabled || Boolean(compareVersion) && (!aEnabled || Number(compareVersion) !== version));
+  const needsTarget = !isBenchmark && (source === 'generate' || abExisting);
+  const editReferences = source === 'existing' && preset === 'use-case';
+  const linkedCases = editReferences
+    ? datasetId ? allCases.filter(item => mappings.has(item.id))
+      : [...mappings.keys()].map(id => ({ id, input: id, expectedOutput: '' }))
+    : [];
+  const caseCount = editReferences ? linkedCases.length : abExisting ? traces.length : cases.length;
+  const disabled = (benchmark.checking && !benchmark.error) || save.busy || start.busy || draftTrigger.busy || saveTrigger.busy;
+  const comparisonReady = preset !== 'skill-ab' || (groups.control !== groups.skill &&
+    (groups.skill === null || catalog.versions.includes(groups.skill)));
   const readTraceCases = useCallback(async (signal: AbortSignal) => {
     const rows: { id: string; input: string; expectedOutput: string }[] = [];
     for (const { traceId, revision } of traces) {
@@ -194,24 +236,21 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
   const referenceRows = abExisting ? traceCases?.data ?? [] : preset === 'trigger' ? cases.map(item => ({
     ...item, expectedOutput: t(item.values.should_trigger
       ? 'skillWorkbench.workbenchExperiments.shouldTrigger' : 'skillWorkbench.workbenchExperiments.shouldNotTrigger'),
-  })) : cases;
-  const editReferences = source === 'existing' && preset === 'use-case';
+  })) : editReferences ? linkedCases : cases;
   const triggerLabels = preset === 'trigger' ? dataset?.cases.map(item => item.values.should_trigger) : undefined;
   const invalidTriggerDataset = triggerLabels && (!triggerLabels.includes(true) || !triggerLabels.includes(false) ||
     triggerLabels.some(label => typeof label !== 'boolean'));
   const invalidTriggerSelection = preset === 'trigger' && (!cases.some(item => item.values.should_trigger === true) ||
     !cases.some(item => item.values.should_trigger === false));
-  const needsReferenceDataset = preset === 'use-case';
-  const hasAgent = Boolean(agentId || eligibleTargets.length || preset === 'trigger');
-  const designReady = hasAgent && comparisonReady && (abExisting || Boolean(dataset)) &&
+  const hasAgent = Boolean(selectedAgent || (!isBenchmark && (eligibleTargets.length || preset === 'trigger')));
+  const designReady = hasAgent && (!datasetId || Boolean(dataset)) && comparisonReady && (abExisting || (editReferences && !datasetId) || Boolean(dataset)) &&
     (preset !== 'trigger' || Boolean(triggerLabels && !invalidTriggerDataset && !triggerEdits));
-  const executionReady = !needsTarget || Boolean(target && (preset !== 'trigger' || runtimeModel) &&
+  const executionReady = isBenchmark ? benchmark.validExecution : !needsTarget || Boolean(target && (preset !== 'trigger' || runtimeModel) &&
     Number.isInteger(Number(seconds)) && timeout >= 30 && Number(seconds) <= maxTimeout &&
     Number.isInteger(Number(concurrency)) && Number(concurrency) >= 1 && (!maxConcurrency || Number(concurrency) <= maxConcurrency));
-  const traceReady = caseCount > 0 && !invalidTriggerSelection && executionReady &&
-    (!editReferences || referenceRows.every(item => mappings.has(item.id)));
-  const referencesReady = (!abExisting || referenceRows.length === traces.length && referenceRows.every(item => item.input.trim() && item.expectedOutput.trim())) &&
-    (!editReferences || referenceRows.every(item => Boolean((mappings.get(item.id)?.referenceOutput ?? item.expectedOutput).trim())));
+  const traceReady = caseCount > 0 && (!editReferences || caseCount <= experimentTraceSelectionLimit) && !invalidTriggerSelection && executionReady;
+  const referencesReady = !abExisting || referenceRows.length === traces.length &&
+    referenceRows.every(item => item.input.trim() && item.expectedOutput.trim());
   const stepReady = [designReady, traceReady, referencesReady];
   const firstIncomplete = stepReady.findIndex(ready => !ready);
   const availableThrough = Math.min(visited, firstIncomplete < 0 ? experimentSteps.length : firstIncomplete + 1);
@@ -221,14 +260,26 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
     allowTrajectory: false, datasetKind: dataset?.datasetKind, cases: referenceRows, mappings,
   });
 
+  const evaluatorBlocked = editReferences && (!evaluatorResult?.data ||
+    Boolean(selectedEvaluatorIssue(evaluatorCards, chosenEvaluators, evaluationContext)));
+
   function move(next: number) {
     setProblem('');
     setStep(next);
     setVisited(previous => Math.max(previous, next));
   }
 
+  function advance() {
+    if (!nextReady || (step === 2 && isBenchmark && !benchmark.continueAfterPreparation())) return;
+    move(step + 1);
+  }
+
   function chooseDataset(id: string) {
+    if (preset !== 'trigger') setRefs([]);
+    benchmark.resetDataset();
+    setVisited(1);
     setDatasetId(id);
+    if (!id && preset === 'use-case') setSource('existing');
     setTriggerEdits(undefined);
     setTriggerExpanded(false);
     setIncluded(undefined);
@@ -255,15 +306,41 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
     event.preventDefault();
     if (created || disabled) return;
     if (step < experimentSteps.length) {
-      if (nextReady) move(step + 1);
+      advance();
       return;
     }
-    if (!designReady || !traceReady || !referencesReady || !chosenEvaluators.length) return;
+    if (!designReady || !traceReady || !referencesReady) return;
+    if (isBenchmark) {
+      if (!dataset) return;
+      const title = experimentName.trim() || [name, 'v' + version, dataset.name].join(' · ').slice(0, 120);
+      let plan;
+      try {
+        plan = benchmark.makePlan(refs);
+      } catch (failure) {
+        setProblem(errorMessage(failure));
+        return;
+      }
+      const input = { name: title, plan };
+      setProblem('');
+      void save.run(JSON.stringify(input), async (signal, key) => {
+        const saved = await evaluation.createExperiment(projectId, input, key, signal);
+        if (signal.aborted) return;
+        const next: CreatedWorkbenchExperiment = {
+          experiment: { id: saved.id, name: saved.name, status: saved.state, preset, traceSource: 'generate',
+            caseCount: cases.length, createdAt: saved.createdAt },
+          selectedCaseIds: cases.map(item => item.id),
+        };
+        setCreated(next);
+        startCreated(next);
+      });
+      return;
+    }
+    if (evaluatorBlocked || !chosenEvaluators.length) return;
     const executionFields = event.currentTarget.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-workbench-step="4"] input, [data-workbench-step="4"] select');
     if (Array.from(executionFields).some(field => !field.reportValidity())) return;
     setProblem('');
     const data = new FormData(event.currentTarget);
-    const caseIds = (datasetId && acceptsDataset ? cases.map(item => item.id) : traces.map(item => item.traceId));
+    const caseIds = (editReferences ? linkedCases : cases).map(item => item.id);
     const datasetRef = datasetId && datasetRevision && datasetDigest ? { id: datasetId, revision: datasetRevision, digest: datasetDigest } : undefined;
     let advanced;
     try {
@@ -281,7 +358,7 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
       ...evaluatorConfiguration,
       name: experimentName.trim() || undefined,
       evaluators: chosenEvaluators.map(({ key, version: evaluatorVersion }) => ({ key, version: evaluatorVersion })),
-      ...(preset === 'skill-ab' ? { ...(bEnabled ? { compareVersion: Number(compareVersion) } : {}), versionAEnabled: aEnabled, versionBEnabled: bEnabled } : {}),
+      ...(preset === 'skill-ab' ? { ...(groups.skill !== null ? { compareVersion: groups.skill } : {}), versionAEnabled: aEnabled, versionBEnabled: bEnabled } : {}),
     };
     const execution = {
       executionTarget: targetKey, model: runtimeModel || undefined, agentOptions,
@@ -322,12 +399,13 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
       </div>
       <span className="ml-auto shrink-0 rounded-md bg-primary-subtle px-2 py-1 text-[11px] font-semibold text-primary">{presets(t)[preset]}</span>
     </div>
-    <ExperimentStepper currentStep={step} availableThrough={availableThrough} disabled={disabled || Boolean(created)} traceSourceLabel={t(traceSourceStep)}
+    <ExperimentStepper currentStep={step} benchmark={isBenchmark} availableThrough={isBenchmark ? Math.min(step, availableThrough) : availableThrough}
+      disabled={disabled || Boolean(created)} traceSourceLabel={isBenchmark ? undefined : t(traceSourceStep)}
       summaries={[
         [experimentName, datasetOption?.name].filter(Boolean).join(' · '),
         t(source === 'generate' ? 'skillWorkbench.workbenchExperiments.generateTraceCount' : 'skillWorkbench.workbenchExperiments.existingTraceCount', { count: caseCount }),
         referenceRows.length ? evaluationContext.referenceCount + ' / ' + referenceRows.length : '—',
-        t('evaluation.experimentParity.selectedEvaluators', { count: chosenEvaluators.length }),
+        t('evaluation.experimentParity.selectedEvaluators', { count: isBenchmark ? 1 + refs.length : chosenEvaluators.length }),
       ]} onNavigate={move} />
     <fieldset className="min-w-0 rounded-xl border border-border bg-card px-[15px] py-[13px]" disabled={disabled || Boolean(created)}>
       <fieldset className="space-y-4" hidden={step !== 1} data-workbench-step="1">
@@ -345,8 +423,9 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
           </div> : <div>
             <label className="block">
               <span className={wizardLabel}>{t('evaluation.experimentForm.requiredAgent')}</span>
-              <select className={selectClass} value={agentId} onChange={event => {
-                setAgentId(event.target.value);
+              <select className={selectClass} value={selectedAgent ? agentId : ''} onChange={event => {
+                setAgentChoice(deviceAgents.get(event.target.value));
+                benchmark.resetPreparation();
                 setDestination('');
                 setModel('');
                 setMappings(new Map());
@@ -354,17 +433,20 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
                 setVisited(1);
               }}>
                 <option value="">{t('evaluation.experimentForm.chooseAgent')}</option>
-                {[...deviceAgents].map(([key, item]) => <option key={key} value={key}>{item.label} · {item.harness}</option>)}
+                {[...deviceAgents].map(([key, item]) => <option key={key} value={key}>{item.label} · {harnessLabels.get(item.harness) ?? item.harness}</option>)}
               </select>
             </label>
-            <p className="mt-1 text-[10.5px] text-foreground-muted">{t('evaluation.experimentParity.agentHelp')}</p>
+            <p className="mt-1 min-h-[2lh] text-[10.5px] text-foreground-muted">{isBenchmark
+              ? benchmark.targetError || (!benchmark.targets ? t('common.loading') : t('skillWorkbench.workbenchExperiments.benchmarkAgentHelp'))
+              : t('evaluation.experimentParity.agentHelp')}</p>
           </div>}
         </div>
         <div>
-          <label htmlFor="workbench-experiment-dataset" className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.evaluationDataset')}</label>
+          <label htmlFor="workbench-experiment-dataset" className={wizardLabel}>{t(preset === 'use-case'
+            ? 'evaluation.experimentForm.optionalDataset' : 'skillWorkbench.workbenchExperiments.evaluationDataset')}</label>
           <div className="flex flex-wrap items-center gap-2">
             <select id="workbench-experiment-dataset" className={selectClass + ' min-w-44 flex-1'} value={datasetId} onChange={event => chooseDataset(event.target.value)}>
-              <option value="">{t('skillWorkbench.workbenchExperiments.selectEvaluationDataset')}</option>
+              <option value="">{t(preset === 'use-case' ? 'evaluation.experimentForm.noDataset' : 'skillWorkbench.workbenchExperiments.selectEvaluationDataset')}</option>
               {datasets.filter(item => item.eligiblePresets.includes(preset)).map(item => <option key={item.id} value={item.id}>
                 {item.name} · {item.caseCount} {t('skillWorkbench.workbenchExperiments.cases')}</option>)}
               {datasetId && datasetRevision && !datasetOption && <option value={datasetId}>{t('skillWorkbench.workbenchExperiments.originalExperimentDataset') + ' '}{datasetId}</option>}
@@ -376,8 +458,11 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
               chooseDataset(next.id);
             })}>{t(draftTrigger.busy ? 'common.loading' : 'skillWorkbench.workbenchExperiments.generateTriggerDataset')}</Button>}
           </div>
-          {needsReferenceDataset && <p className="mt-1 text-[10.5px] text-foreground-muted">{t('skillWorkbench.workbenchExperiments.referenceDatasetRequired')}</p>}
-          {datasetId && <InsightReadState state={datasetResult} loading={t('skillWorkbench.workbenchExperiments.loadingEvaluationCases')} />}
+          <div className={`mt-1 text-xs text-foreground-muted ${preset === 'use-case' ? 'min-h-[2lh]' : 'min-h-5'}`} aria-live="polite">
+            {datasetId && !dataset
+              ? <InsightReadState state={datasetResult} loading={t('skillWorkbench.workbenchExperiments.loadingEvaluationCases')} />
+              : preset === 'skill-ab' || isBenchmark ? benchmarkDescription : preset === 'use-case' && t('skillWorkbench.workbenchExperiments.datasetHelp')}
+          </div>
         </div>
         {preset === 'trigger' && <>
           {Boolean(modelSettings?.data?.configs.length) && <label className="block max-w-xs">
@@ -441,7 +526,7 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
                     void saveTrigger.run(JSON.stringify(payload), async (signal, key) => {
                       const saved = await evaluation.replace(projectId, dataset.id, dataset.revision, payload, key, signal);
                       if (signal.aborted) return;
-                      setGenerated({ ...saved, eligiblePresets: ['trigger'] });
+                      setGenerated({ ...saved, datasetKind: 'ideal_output', eligiblePresets: ['trigger'] });
                       setTriggerEdits(undefined);
                       setIncluded(undefined);
                     });
@@ -456,7 +541,7 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
         <div>
           <span className={wizardLabel}>{t('evaluation.experimentParity.experimentType')}</span>
           <span className="inline-flex rounded-lg border border-primary-subtle-border bg-primary-subtle px-3 py-1.5 text-xs font-semibold text-primary">
-            {preset === 'skill-ab' ? t('skillWorkbench.workbenchExperiments.versionComparison') : t('evaluation.experimentParity.singleGroup')}
+            {preset === 'skill-ab' ? presets(t)[preset] : t('evaluation.experimentParity.singleGroup')}
           </span>
         </div>
         {preset === 'skill-ab' && <div className={designGrid}>
@@ -464,13 +549,11 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
             <span className={wizardLabel}>{t('evaluation.grayscaleEvaluation.aControl')}</span>
             <select className={selectClass} value={aEnabled ? 'current' : 'none'} onChange={event => {
               const enabled = event.target.value === 'current';
-              setAEnabled(enabled);
-              if (enabled && compareVersion === String(version)) {
-                setCompareVersion(catalog.versions.find(item => item !== version)?.toString() ?? '');
-              } else if (!enabled && (!bEnabled || !compareVersion)) {
-                setBEnabled(true);
-                setCompareVersion(String(version));
-              }
+              const skill = enabled && groups.skill === version
+                ? catalog.versions.find(item => item !== version) ?? null
+                : !enabled && groups.skill === null ? version : groups.skill;
+              setGroups({ control: enabled ? version : null, skill });
+              benchmark.resetPreparation();
             }}>
               <option value="current">{t('skillWorkbench.workbenchExperiments.currentWorkVersion', { version })}</option>
               <option value="none">{t('skillWorkbench.workbenchExperiments.withoutSkill')}</option>
@@ -478,12 +561,12 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
           </label>
           <label className="block">
             <span className={wizardLabel}>{t('evaluation.grayscaleEvaluation.bTreatment')}</span>
-            <select className={selectClass} value={bEnabled ? compareVersion : 'none'} onChange={event => {
-              const value = event.target.value;
-              setBEnabled(value !== 'none');
-              setCompareVersion(value === 'none' ? '' : value);
+            <select className={selectClass} value={groups.skill ?? 'none'} onChange={event => {
+              setGroups({ ...groups, skill: event.target.value === 'none' ? null : Number(event.target.value) });
+              benchmark.resetPreparation();
             }}>
-              <option value="">{t('skillWorkbench.workbenchExperiments.selectVersion')}</option>
+              {groups.skill !== null && !catalog.versions.includes(groups.skill) &&
+                <option disabled value={groups.skill}>{t('skillWorkbench.workbenchExperiments.selectVersion')}</option>}
               {aEnabled && <option value="none">{t('skillWorkbench.workbenchExperiments.withoutSkill')}</option>}
               {catalog.versions.filter(item => !aEnabled || item !== version).map(item => <option key={item} value={item}>
                 {item === version ? t('skillWorkbench.workbenchExperiments.currentWorkVersion', { version: item }) : `v${item}`}
@@ -494,76 +577,78 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
         {!comparisonReady && <p className="text-xs text-warning">{t('skillWorkbench.workbenchExperiments.atLeastOneGroupMustUseASkill')}</p>}
       </fieldset>
       <fieldset className="space-y-3" hidden={step !== 2} data-workbench-step="2">
-        <div>
-          <h3 className={panelHeading}>{t('skillWorkbench.workbenchExperiments.chooseTraceSource')}</h3>
-          <p className={panelHelp}>{t(source === 'generate'
-            ? 'evaluation.experimentTraceSource.generateHelp' : 'evaluation.experimentTraceSource.chooseHelp')}</p>
-          <div className="inline-flex gap-1 rounded-[10px] border border-border p-1">
-            {(['existing', 'generate'] as const).filter(value => value !== 'existing' || preset !== 'trigger').map(value =>
-              <Button key={value} type="button" size="sm" className="h-[30px]" variant={source === value ? 'default' : 'ghost'}
-                aria-pressed={source === value} disabled={value === 'generate' && !dataset}
-                onClick={() => {
-                  if (value === source) return;
-                  setSource(value);
-                  setWatchMode(false);
-                  setMappings(new Map());
-                  setTraces([]);
-                }}>
-                {t(value === 'existing' ? 'evaluation.experimentTraceSource.choose' : 'skillWorkbench.workbenchExperiments.generateTrace')}
-              </Button>)}
+        {isBenchmark ? <>{benchmark.executionFields}{benchmark.preparationStatus}</> : <>
+          <div>
+            <h3 className={panelHeading}>{t('skillWorkbench.workbenchExperiments.chooseTraceSource')}</h3>
+            <p className={panelHelp}>{t(source === 'generate'
+              ? 'evaluation.experimentTraceSource.generateHelp' : 'evaluation.experimentTraceSource.chooseHelp')}</p>
+            <div className="inline-flex gap-1 rounded-[10px] border border-border p-1">
+              {(['existing', 'generate'] as const).filter(value => value !== 'existing' || preset !== 'trigger').map(value =>
+                <Button key={value} type="button" size="sm" className="h-[30px]" variant={source === value ? 'default' : 'ghost'}
+                  aria-pressed={source === value} disabled={value === 'generate' && !dataset}
+                  onClick={() => {
+                    if (value === source) return;
+                    setSource(value);
+                    setWatchMode(false);
+                    setMappings(new Map());
+                    setTraces([]);
+                  }}>
+                  {t(value === 'existing' ? 'evaluation.experimentTraceSource.choose' : 'skillWorkbench.workbenchExperiments.generateTrace')}
+                </Button>)}
+            </div>
           </div>
-        </div>
-        {preset === 'skill-ab' && <p className="rounded-lg bg-primary-subtle px-3 py-2 text-[11.5px] text-foreground-secondary">
-          <b className="text-primary">{t('skillWorkbench.workbenchExperiments.versionComparison')}</b>{' '}
-          {t('skillWorkbench.workbenchExperiments.comparisonTraceHelp')}
-        </p>}
-        {needsTarget && !target && <p className="rounded-[10px] border border-dashed border-border p-4 text-xs text-foreground-secondary" role="status">
-          {t(preset === 'trigger' ? 'skillWorkbench.workbenchExperiments.noTriggerModel' : 'skillWorkbench.workbenchExperiments.noSkillDevice')}
-        </p>}
-        {needsTarget && target && <div className={executionGrid}>
-          {preset !== 'trigger' && <label className="block">
-            <span className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.runHost')}</span>
-            <select className={selectClass} required value={targetKey} onChange={event => {
-              const next = targets.find(item => item.key === event.target.value);
-              setDestination(event.target.value);
-              setModel('');
-              if (next?.maxTimeoutSeconds && Number(seconds) > next.maxTimeoutSeconds) setSeconds(String(next.maxTimeoutSeconds));
-              if (next?.maxConcurrency && Number(concurrency) > next.maxConcurrency) setConcurrency(String(next.maxConcurrency));
-            }}>
-              {targets.map(item => <option key={item.key} value={item.key}>
-                {item.hostname ? [item.hostname, 'OpenCode', item.agent].filter(Boolean).join(' · ') : item.key + ' · ' + item.platform}
-              </option>)}
-            </select>
-          </label>}
-          <label className="block">
-            <span className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.agentRuntimeModel')}</span>
-            <select name="model" className={selectClass} value={runtimeModel} required={preset === 'trigger'} onChange={event => setModel(event.target.value)}>
-              <option value="">{t(preset === 'trigger' ? 'skillWorkbench.workbenchExperiments.selectModel'
-                : 'skillWorkbench.workbenchExperiments.useTheExecutionTargetSDefaultModel')}</option>
-              {target.models.map(id => {
-                const config = preset === 'trigger' && modelSettings?.data?.configs.find(item => item.id === id);
-                return <option key={id} value={id}>{config ? config.name + ' · ' + config.model : id}</option>;
-              })}
-            </select>
-          </label>
-          <label className="block">
-            <span className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.executionConcurrency')}</span>
-            <Input className="h-[34px]" name="concurrency" type="number" min={1} max={maxConcurrency} step={1} required
-              readOnly={maxConcurrency === 1} value={concurrency} onChange={event => setConcurrency(event.target.value)} />
-          </label>
-          <label className="block">
-            <span className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.executionTimeoutPerAttemptSeconds')}</span>
-            <Input className="h-[34px]" name="timeout" type="number" min={30} max={maxTimeout} step={1} required
-              value={seconds} onChange={event => setSeconds(event.target.value)} />
-          </label>
-        </div>}
-        {needsTarget && runtimeDefinitions.length > 0 &&
-          <WorkbenchAgentOptions key={targetKey} definitions={runtimeDefinitions} saved={executionSeed?.executionTarget === targetKey ? executionSeed.agentOptions : undefined} />}
-        {acceptsDataset && dataset && (source === 'generate' || step === 2) && <ExperimentExecutionCases key={dataset.digest}
-          cases={allCases} selected={selectedIds} reliability={false} onChange={change => {
+          {preset === 'skill-ab' && <p className="rounded-lg bg-primary-subtle px-3 py-2 text-[11.5px] text-foreground-secondary">
+            <b className="text-primary">{t('skillWorkbench.workbenchExperiments.versionComparison')}</b>{' '}
+            {t('skillWorkbench.workbenchExperiments.comparisonTraceHelp')}
+          </p>}
+          {needsTarget && !target && <p className="rounded-[10px] border border-dashed border-border p-4 text-xs text-foreground-secondary" role="status">
+            {t(preset === 'trigger' ? 'skillWorkbench.workbenchExperiments.noTriggerModel' : 'skillWorkbench.workbenchExperiments.noSkillDevice')}
+          </p>}
+          {needsTarget && target && <div className={executionGrid}>
+            {preset !== 'trigger' && <label className="block">
+              <span className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.runHost')}</span>
+              <select className={selectClass} required value={targetKey} onChange={event => {
+                const next = targets.find(item => item.key === event.target.value);
+                setDestination(event.target.value);
+                setModel('');
+                if (next?.maxTimeoutSeconds && Number(seconds) > next.maxTimeoutSeconds) setSeconds(String(next.maxTimeoutSeconds));
+                if (next?.maxConcurrency && Number(concurrency) > next.maxConcurrency) setConcurrency(String(next.maxConcurrency));
+              }}>
+                {targets.map(item => <option key={item.key} value={item.key}>
+                  {item.hostname ? [item.hostname, harnessLabels.get(item.platform) ?? item.platform, item.agent].filter(Boolean).join(' · ') : item.key + ' · ' + item.platform}
+                </option>)}
+              </select>
+            </label>}
+            <label className="block">
+              <span className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.agentRuntimeModel')}</span>
+              <select name="model" className={selectClass} value={runtimeModel} required={preset === 'trigger'} onChange={event => setModel(event.target.value)}>
+                <option value="">{t(preset === 'trigger' ? 'skillWorkbench.workbenchExperiments.selectModel'
+                  : 'skillWorkbench.workbenchExperiments.useTheExecutionTargetSDefaultModel')}</option>
+                {target.models.map(id => {
+                  const config = preset === 'trigger' && modelSettings?.data?.configs.find(item => item.id === id);
+                  return <option key={id} value={id}>{config ? config.name + ' · ' + config.model : id}</option>;
+                })}
+              </select>
+            </label>
+            <label className="block">
+              <span className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.executionConcurrency')}</span>
+              <Input className="h-[34px]" name="concurrency" type="number" min={1} max={maxConcurrency} step={1} required
+                readOnly={maxConcurrency === 1} value={concurrency} onChange={event => setConcurrency(event.target.value)} />
+            </label>
+            <label className="block">
+              <span className={wizardLabel}>{t('skillWorkbench.workbenchExperiments.executionTimeoutPerAttemptSeconds')}</span>
+              <Input className="h-[34px]" name="timeout" type="number" min={30} max={maxTimeout} step={1} required
+                value={seconds} onChange={event => setSeconds(event.target.value)} />
+            </label>
+          </div>}
+          {needsTarget && runtimeDefinitions.length > 0 &&
+            <WorkbenchAgentOptions key={targetKey} definitions={runtimeDefinitions} saved={executionSeed?.executionTarget === targetKey ? executionSeed.agentOptions : undefined} />}
+        </>}
+        {source === 'generate' && dataset && <ExperimentExecutionCases key={dataset.digest}
+          cases={allCases} benchmark={dataset.benchmark} selected={selectedIds} reliability={false} onChange={change => {
             const next = typeof change === 'function' ? change(selectedIds) : change;
+            if (isBenchmark) benchmark.resetPreparation();
             setIncluded([...next]);
-            setMappings(previous => new Map([...previous].filter(([id]) => next.has(id))));
           }}
           renderCaseMeta={preset === 'trigger' ? item => <span className="text-[11px] text-foreground-muted">
             {t(item.values.should_trigger ? 'skillWorkbench.workbenchExperiments.shouldTrigger' : 'skillWorkbench.workbenchExperiments.shouldNotTrigger')}
@@ -573,18 +658,18 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
             <input type="checkbox" className="accent-primary" checked={watchMode} onChange={event => setWatchMode(event.target.checked)} />
             {t('skillWorkbench.workbenchExperiments.evaluateMatchingTracesAsTheyArrive')}
           </label>}
-          {(!acceptsDataset || !datasetId || cases.length > 0) && <WorkbenchTraceSetup key={JSON.stringify([preset, datasetDigest, agentId])}
+          <WorkbenchTraceSetup key={JSON.stringify([preset, datasetDigest, agentId])}
             projectId={projectId} agent={{ agentName: selectedAgent?.name ?? '', agentHarness: selectedAgent?.harness, traceAgentName: selectedAgent?.traceAgentName }}
-            cases={acceptsDataset && datasetId ? cases : undefined} ab={abExisting} watch={watchMode}
+            cases={editReferences ? dataset?.cases : undefined} ab={abExisting} watch={watchMode}
             selectedTraces={traces} selectedEvidence={mappings} onTraces={setTraces} onEvidence={(caseId, evidence) => setMappings(value => {
               const next = new Map(value);
               if (evidence) next.set(caseId, evidence);
               else next.delete(caseId);
               return next;
-            })} />}
+            })} />
         </>}
-        {editReferences && caseCount > 0 && !traceReady && <p className="text-xs text-foreground-muted">
-          {t('skillWorkbench.workbenchExperiments.selectATraceAndOutputSpanForEvery')}
+        {editReferences && caseCount > experimentTraceSelectionLimit && <p role="alert" className="text-xs text-error">
+          {t('evaluation.experimentForm.tooManyTraces')}
         </p>}
         {invalidTriggerSelection && <p role="alert" className="text-xs text-error">
           {t('skillWorkbench.workbenchExperiments.theTriggerDatasetMustContainBothShouldTrigger')}
@@ -603,7 +688,21 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
           </>)}
       </fieldset>
       <fieldset className="space-y-3" hidden={step !== 4} data-workbench-step="4">
-        {step === 4 && <ExperimentEvaluatorPicker evaluators={evaluatorCards} selected={refs} onChange={setRefs} context={evaluationContext}
+        {step === 4 && editReferences && <InsightReadState state={evaluatorResult} loading={t('common.loading')} />}
+        {step === 4 && isBenchmark && dataset && <>
+          {benchmark.supportsAdditional && <InsightReadState state={evaluatorResult} loading={t('common.loading')} />}
+          {benchmark.customError && <p role="alert" className="text-xs text-error">{benchmark.customError}</p>}
+          <ExperimentEvaluatorPicker official={benchmark.official} selected={refs} onChange={setRefs}
+            evaluators={benchmark.supportsAdditional ? benchmark.evaluatorOptions : []}
+            names={new Map(benchmark.customOptions?.map(item => [item.key, item.name]))}
+            summary={[
+              [t('evaluation.experimentList.agent'), selectedAgent?.name ?? '—'],
+              [t('skillWorkbench.workbenchExperiments.evaluationDataset'), dataset.name],
+              [t('evaluation.experimentParity.hostAndModel'), [benchmark.target?.name, benchmark.model].join(' / ')],
+              [presets(t)[preset], preset === 'skill-ab' ? name + ' · ' + benchmarkDescription : benchmarkDescription],
+            ]} />
+        </>}
+        {step === 4 && !isBenchmark && <ExperimentEvaluatorPicker evaluators={evaluatorCards} selected={refs} onChange={setRefs} context={evaluationContext}
           summary={[
             [t('skillWorkbench.workbenchExperiments.experimentName'), experimentName || '—'],
             [t('evaluation.experimentList.agent'), target?.agent || selectedAgent?.name || (preset === 'trigger' ? t('skillWorkbench.workbenchExperiments.triggerModelExecution') : '—')],
@@ -617,21 +716,23 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
               [t('skillWorkbench.workbenchExperiments.executionTimeoutPerAttemptSeconds'), seconds] as [string, string],
             ] : []),
           ]} />}
-        {evaluatorOptionsSupported && <WorkbenchEvaluatorOptions key={preset} evaluators={chosenEvaluators}
+        {!isBenchmark && evaluatorOptionsSupported && <WorkbenchEvaluatorOptions key={preset} evaluators={chosenEvaluators}
           configs={draft?.evaluatorConfigs} execution={draft?.evaluatorExecutionConfig} />}
       </fieldset>
       <div className="mt-3.5 flex flex-wrap justify-end gap-2 border-t border-border pt-3">
         {step > 1 && <Button type="button" size="sm" variant="ghost" onClick={() => move(step - 1)}>{t('evaluation.experimentWizard.previous')}</Button>}
         {step < experimentSteps.length ? <Button key="next-step" type="button" size="sm" disabled={!nextReady} onClick={event => {
           event.preventDefault();
-          move(step + 1);
+          advance();
         }}>
-          {t('evaluation.experimentWizard.advance', { step: t(step === 1 ? traceSourceStep : 'evaluation.experimentWizard.' + experimentSteps[step]) })}
-        </Button> : <Button key="start-experiment" type="submit" size="sm" disabled={!chosenEvaluators.length || !executionReady}>
+          {t('evaluation.experimentWizard.advance', { step: t(step === 1 ? isBenchmark ? 'evaluation.experimentWizard.configureAnswer' : traceSourceStep : 'evaluation.experimentWizard.' + experimentSteps[step]) })}
+        </Button> : <Button key="start-experiment" type="submit" size="sm" disabled={!executionReady || (!isBenchmark && (!chosenEvaluators.length || evaluatorBlocked))}>
           {save.busy ? t('skillWorkbench.workbenchExperiments.creating') : t('skillWorkbench.workbenchExperiments.createAndStartExperiment')}
         </Button>}
       </div>
     </fieldset>
+    {start.busy && !created?.grayscaleTaskId && (!isBenchmark || refs.length > 0) &&
+      <p role="status" className="text-sm text-foreground-muted">{t('evaluation.verifier.preparing')}</p>}
     {created && <div className="flex flex-wrap items-center gap-2 text-sm">
       <Button type="button" size="sm" variant="ghost" disabled={start.busy} onClick={() => onCreated(created)}>
         {t('skillWorkbench.workbenchExperiments.viewTheCreatedExperiment')}
@@ -641,27 +742,37 @@ function WorkbenchExperimentSetup({ projectId, name, version, sessionId, catalog
       </Button>
       {!start.busy && <Button type="button" size="sm" variant="ghost" onClick={() => { onChanged(); close(); }}>{t('skillWorkbench.workbenchExperiments.backToExperiments')}</Button>}
     </div>}
+    {isBenchmark && benchmark.error && <p role="alert" className="text-sm text-error">{benchmark.error}</p>}
     {(problem || save.error || start.error || draftTrigger.error || saveTrigger.error) && <p role="alert" className="break-words text-sm text-error">
       {problem || save.error || start.error || draftTrigger.error || saveTrigger.error}
     </p>}
   </form>;
 }
 
-function WorkbenchExperimentRow({ projectId, asset, item, onOpen, onReuse, onRenamed, onRemoved }: {
+function WorkbenchExperimentRow({ projectId, asset, item, onOpen, onReuse, onRenamed, onChanged }: {
   projectId: string;
   asset: WorkbenchAsset;
   item: WorkbenchExperiment;
   onOpen(item: WorkbenchExperiment): void;
-  onReuse(draft: WorkbenchExperimentDraft): void;
+  onReuse(preset: WorkbenchPreset, seed: ExperimentSeed): void;
   onRenamed(): void;
-  onRemoved(): void;
+  onChanged(): void;
 }) {
   const { t, localeTag } = useI18n();
   const action = useEvaluationMutation();
-  const [operation, setOperation] = useState<'copy' | 'reuse' | 'delete'>();
-  const active = item.status === 'running' || item.status === 'queued';
-  const copyLabel = operation === 'copy' && action.busy ? 'skillWorkbench.workbenchExperiments.startingCopy'
-    : operation === 'copy' && action.error ? 'tracePage.retry' : 'skillWorkbench.workbenchExperiments.experimentWithTheSameSettings';
+  const isBenchmark = isNativeBenchmarkExperiment(item.id);
+  function edit() {
+    void action.run('reuse', async signal => {
+      if (isBenchmark) {
+        const plan = await api.reusableBenchmarkPlan(projectId, asset, item, signal);
+        if (!signal.aborted) onReuse(plan.agentSkill?.compare ? 'skill-ab' : 'use-case', { source: item.name, benchmark: plan });
+      } else {
+        const { reusableDraft } = await api.experiments(projectId, asset, signal, item.id);
+        if (!reusableDraft) throw createUiError('skillWorkbench.workbenchExperiments.configurationUnavailable');
+        if (!signal.aborted) onReuse(reusableDraft.preset, { source: item.name, draft: reusableDraft });
+      }
+    });
+  }
   return <tr className="cursor-pointer border-t border-border hover:bg-background-secondary"
     onClick={event => {
       if (!action.busy && event.target instanceof Element && !event.target.closest('button, a, input, [data-workbench-history-actions]')) onOpen(item);
@@ -681,36 +792,9 @@ function WorkbenchExperimentRow({ projectId, asset, item, onOpen, onReuse, onRen
     </span></td>
     <td className="px-4 py-3 text-foreground-muted"><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(localeTag, { hour12: false })}</time></td>
     <td data-workbench-history-actions className="px-4 py-3">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        {item.preset !== 'retest' && <>
-          <button type="button" disabled={action.busy} className="text-primary hover:underline disabled:opacity-50"
-            onClick={() => {
-              setOperation('copy');
-              void action.run('copy', async (signal, key) => {
-                const next = await management.copyExperiment(projectId, item.id, key, signal);
-                if (!signal.aborted) onOpen({ ...item, id: next.id, grayscaleTaskId: undefined });
-              });
-            }}>{t(copyLabel)}</button>
-          <button type="button" disabled={action.busy} className="text-primary hover:underline disabled:opacity-50"
-            onClick={() => {
-              setOperation('reuse');
-              void action.run('reuse', async signal => {
-                const next = await api.experiments(projectId, asset, signal, item.id);
-                if (!signal.aborted && next.reusableDraft) onReuse(next.reusableDraft);
-              });
-            }}>{t('skillWorkbench.workbenchExperiments.reuseAndEditSettings')}</button>
-        </>}
-        <button type="button" disabled={action.busy} className="text-error hover:underline disabled:opacity-50"
-          onClick={() => {
-            if (!window.confirm(t(active ? 'evaluation.experimentManagement.deleteThisExperimentRunningTasksWill' : 'evaluation.experimentList.confirmDelete'))) return;
-            setOperation('delete');
-            void action.run('delete', async signal => {
-              await management.deleteExperiment(projectId, item.id, signal);
-              if (!signal.aborted) onRemoved();
-            });
-          }}>{t(active ? 'evaluation.experimentList.stopAndDelete' : 'common.delete')}</button>
-      </div>
-      {action.error && <p role="alert" className="mt-2 max-w-sm whitespace-normal break-words text-xs text-error">{action.error}</p>}
+      <ExperimentListActions projectId={projectId} id={item.id} status={item.status} benchmark={isBenchmark}
+        operation={action} onChanged={onChanged} canReuse={item.preset !== 'retest'} onReuse={edit}
+        onCreated={id => onOpen({ ...item, id, grayscaleTaskId: undefined })} />
     </td>
   </tr>;
 }
@@ -720,7 +804,7 @@ export function WorkbenchExperiments({ projectId, name, version, sessionId, onCh
   onChanged?: () => void;
 }) {
   const { t } = useI18n();
-  const [setup, setSetup] = useState<{ preset: WorkbenchPreset; seed?: { source: string; draft: WorkbenchExperimentDraft } }>();
+  const [setup, setSetup] = useState<{ preset: WorkbenchPreset; seed?: ExperimentSeed }>();
   const [selected, setSelected] = useState<WorkbenchExperiment>();
   const [revision, setRevision] = useState(0);
   const [taskRefresh, setTaskRefresh] = useState(0);
@@ -735,10 +819,10 @@ export function WorkbenchExperiments({ projectId, name, version, sessionId, onCh
     setRevision(value => value + 1);
   }, [result]);
   useEffect(() => {
-    if (setup || selected || !catalog?.experiments.some(item => item.status === 'queued' || item.status === 'running')) return;
+    if (!result || setup || selected || !catalog?.experiments.some(item => item.status === 'queued' || item.status === 'running')) return;
     const timer = window.setTimeout(refresh, 2500);
     return () => window.clearTimeout(timer);
-  }, [catalog, refresh, selected, setup]);
+  }, [catalog, refresh, result, selected, setup]);
 
   function openResult(experiment: WorkbenchExperiment) {
     setTaskRefresh(0);
@@ -773,7 +857,8 @@ export function WorkbenchExperiments({ projectId, name, version, sessionId, onCh
       <h3 className="text-base font-semibold">{t('skillWorkbench.workbenchExperiments.skillExperiments')}</h3>
       <Button type="button" size="sm" variant="outline" onClick={refresh}>{t('skillWorkbench.workbenchExperiments.refreshExperimentsAndDatasets')}</Button>
     </div>
-    <InsightReadState state={result} loading={t('skillWorkbench.workbenchExperiments.loadingExperimentsAndDatasets')} />
+    {(!catalog || result?.error !== undefined) &&
+      <InsightReadState state={result} loading={t('skillWorkbench.workbenchExperiments.loadingExperimentsAndDatasets')} />}
     {catalog && <>
       <div data-workbench-presets className="grid gap-3 md:grid-cols-3">
         {experimentPresets.map(({ key, icon: Icon, description, action }) => <button key={key} type="button"
@@ -795,7 +880,7 @@ export function WorkbenchExperiments({ projectId, name, version, sessionId, onCh
           {t('skillWorkbench.workbenchExperiments.emptyHistory', { version })}
         </p>
           : <div className="overflow-auto">
-            <table className="min-w-[660px] table-auto text-left text-xs">
+            <table className="w-full min-w-[660px] table-auto text-left text-xs">
               <thead className="bg-background-secondary text-foreground-muted"><tr>
                 {['skillWorkbench.workbenchExperiments.experimentName', 'skillWorkbench.workbenchExperiments.template', 'skillWorkbench.workbenchExperiments.dataSource',
                   'tracePage.columnStatus', 'evaluation.experimentList.created', 'tracePage.columnActions'].map(key =>
@@ -807,8 +892,8 @@ export function WorkbenchExperiments({ projectId, name, version, sessionId, onCh
                   openResult(next);
                   if (next.id !== item.id) { refresh(); onChanged?.(); }
                 }}
-                onReuse={draft => setSetup({ preset: draft.preset, seed: { source: item.name, draft } })}
-                onRenamed={refresh} onRemoved={() => { refresh(); onChanged?.(); }} />)}</tbody>
+                onReuse={(preset, seed) => setSetup({ preset, seed })}
+                onRenamed={refresh} onChanged={() => { refresh(); onChanged?.(); }} />)}</tbody>
             </table>
           </div>}
       </section>

@@ -166,11 +166,18 @@ def app_config(base, arch, target, layers, revision):
     env = dict(pair.split("=", 1) for pair in cfg["Env"])
     text = Path("source/deploy/images/Dockerfile").read_text().replace("\\\n", " ")
     # Keep the application command and ports, but use the UBI runtime user and home.
-    for stage in (target, "offline-runtime"):
+    verifier = target == "verifier"
+    if verifier:
+        cfg.pop("Cmd", None)
+        cfg.pop("ExposedPorts", None)
+    stages = ("offline-runtime", "harbor-verifier") if verifier else (target, "offline-runtime")
+    for stage in stages:
         section = text.split(" AS " + stage + "\n", 1)[1].split("\nFROM ", 1)[0]
         for line in section.splitlines():
             if line.startswith("ENV "):
                 env.update(pair.split("=", 1) for pair in line[4:].split())
+            elif verifier and line.startswith("ENTRYPOINT "):
+                cfg["Entrypoint"] = json.loads(line[11:])
             elif line.startswith("CMD "):
                 cfg["Cmd"] = json.loads(line[4:])
             elif line.startswith("EXPOSE "):
@@ -179,13 +186,16 @@ def app_config(base, arch, target, layers, revision):
                 cfg["User"] = line[5:]
             elif line.startswith("WORKDIR "):
                 cfg["WorkingDir"] = line[8:]
-    require(cfg["User"] == "1000:0" and cfg["WorkingDir"] == "/app", "Unexpected runtime")
+    if verifier:
+        require(cfg.get("Entrypoint") == ["node"], "Unexpected verifier entry point")
+    require(cfg["User"] == ("1000:1000" if verifier else "1000:0") and cfg["WorkingDir"] == "/app",
+            "Unexpected runtime")
     cfg["Env"] = [k + "=" + v for k, v in env.items()]
     cfg["Labels"].update({"org.opencontainers.image.revision": revision,
                           "org.opencontainers.image.source": "https://gitcode.com/openeuler/agent-insight"})
     image = {
         "architecture": arch, "os": "linux", "config": cfg,
-        "created": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "created": "1970-01-01T00:00:00Z" if verifier else datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "rootfs": {"type": "layers", "diff_ids": ["sha256:" + h for h in layers]},
     }
     data = json.dumps(image, separators=(",", ":")).encode()
@@ -194,7 +204,19 @@ def app_config(base, arch, target, layers, revision):
     return digest
 
 
-def assemble(arch, databases, revision):
+def manifest_id(blobs):
+    # containerd imports the uncompressed Docker archive as a schema 2 manifest.
+    def descriptor(digest, kind):
+        return {"mediaType": "application/vnd.docker." + kind,
+                "digest": "sha256:" + digest, "size": (DEPS / digest).stat().st_size}
+
+    manifest = {"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                "config": descriptor(blobs[0], "container.image.v1+json"),
+                "layers": [descriptor(h, "image.rootfs.diff.tar") for h in blobs[1:]]}
+    return "sha256:" + hashlib.sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
+
+
+def assemble(arch, databases, revision, verifier=True):
     require(re.fullmatch("[0-9a-f]{40}", revision), "Invalid Git revision")
     base = read(Path("ubi.json"))
     meta = read(Path("deps.json"))
@@ -210,11 +232,24 @@ def assemble(arch, databases, revision):
         return digest
 
     images = {}
-    for target in ("api", "web"):
-        layers = (runtime + [layer("api")] if target == "api" else
-                  runtime[:5] + [layer("web"), layer("cache")])
-        tag = f"agent-insight-{target}:{revision[:12]}-{arch}"
-        images[tag] = app_config(base, arch, target, layers, revision)
+    # Web uses UBI/Node, the verifier also needs Python, and only the API needs Harbor.
+    targets = {
+        "api": runtime + [layer("api")],
+        "web": runtime[:5] + [layer("web"), layer("cache")],
+    }
+    if verifier:
+        targets["verifier"] = runtime[:6] + [layer("verifier")]
+    for target, layers in targets.items():
+        # Without grading the API omits the Docker CLI. Keep the two API tags distinct.
+        variant = "-no-verifier" if target == "api" and not verifier else ""
+        tag = f"agent-insight-{target}:{revision[:12]}{variant}-{arch}"
+        if target == "verifier":
+            releases = read(Path("source/extensions/evaluation/benchmarks/harbor/verifier-runtime.json"))
+            version = next(reversed(releases))
+            tag = f"agent-insight-verifier:{version}-ubi9-{arch}"
+            images[tag] = app_config(base, arch, target, layers, version)
+        else:
+            images[tag] = app_config(base, arch, target, layers, revision)
     for db in databases:
         images[DATABASES[db]] = meta["db"][db]
 
@@ -227,7 +262,7 @@ def assemble(arch, databases, revision):
             blobs = [digest] + [hex_id(h) for h in cfg["rootfs"]["diff_ids"]]
             paths = ["blobs/sha256/" + h for h in blobs]
             entries.append({"Config": paths[0], "RepoTags": [tag], "Layers": paths[1:]})
-            print("sha256:" + digest, tag, file=out)
+            print("sha256:" + digest, tag, manifest_id(blobs), file=out)
             for blob, path in zip(blobs, paths):
                 if blob not in seen:
                     require(sha(DEPS / blob) == blob, "Corrupt layer: " + blob)
@@ -244,6 +279,7 @@ if __name__ == "__main__":
     parser.add_argument("transactional", choices=["postgresql", "sqlite", "mariadb", "opengauss"])
     parser.add_argument("analytics", choices=["clickhouse", "external"])
     parser.add_argument("revision", nargs="?", default="")
+    parser.add_argument("--verifier", choices=["true", "false"], default="true")
     args = parser.parse_args()
     selected = []
     if args.transactional != "sqlite":
@@ -257,4 +293,4 @@ if __name__ == "__main__":
                 metadata["db"][db] = fetch_database(db, args.arch)
         Path("deps.json").write_text(json.dumps(metadata))
     else:
-        assemble(args.arch, selected, args.revision)
+        assemble(args.arch, selected, args.revision, args.verifier == "true")

@@ -5,6 +5,7 @@ import { ExperimentReportAnalytics } from './ExperimentReportAnalytics';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { ExperimentList } from './ExperimentList';
 import { BenchmarkResultView } from './BenchmarkResultView';
+import { HarborExperimentCaseDetail } from './HarborExperimentCaseDetail';
 import { HarborExperimentReport } from './HarborExperimentReport';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
@@ -142,6 +143,11 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
     setCaseId(next);
   }
 
+  function closeCase() {
+    setCaseId(undefined);
+    refreshReport();
+  }
+
   useEffect(() => {
     const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -204,6 +210,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const experiment = report?.experiment;
   const benchmarkPlan = experiment?.plan.mode === 'benchmark' ? experiment.plan : undefined;
   const devicePlan = experiment?.plan.mode === 'device_execute_then_score' ? experiment.plan : undefined;
+  const harbor = benchmarkPlan?.adapterKey === 'harbor' ? benchmarkPlan : undefined;
+  const onOpenCase = embedded ? openCase : undefined;
   const catalogTarget = benchmarkPlan ?? devicePlan?.deviceSelection;
   const agentCatalog = useExperimentAgentCatalog(projectId, !!catalogTarget && isEnterpriseExperimentTarget(catalogTarget));
   const title = experiment?.name ?? t('evaluation.experimentAnalytics.title');
@@ -233,8 +241,10 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
         {content}
       </div>
       {caseId && experiment && <div ref={caseRegion} tabIndex={-1}>
-        <ExperimentCaseDetail key={caseId} projectId={projectId} id={id} caseId={caseId}
-          embeddedExperiment={experiment} onBack={() => { setCaseId(undefined); refreshReport(); }} />
+        {harbor
+          ? <HarborExperimentCaseDetail key={caseId} projectId={projectId} id={id} caseId={caseId} onBack={closeCase} />
+          : <ExperimentCaseDetail key={caseId} projectId={projectId} id={id} caseId={caseId}
+            embeddedExperiment={experiment} onBack={closeCase} />}
       </div>}
     </section>;
   }
@@ -249,7 +259,6 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
   const partial = plan.mode !== 'benchmark' && !inWorkbench ? experiment.listSummary?.partial ?? (state === 'failed' && scored > 0)
     : state === 'completed' && (experiment.listSummary?.partial ?? (scored > 0 && unscored > 0));
   const device = plan.mode === 'device_execute_then_score' ? plan.deviceSelection : undefined;
-  const harbor = plan.mode === 'benchmark' && plan.adapterKey === 'harbor' ? plan : undefined;
   const comparison = plan.mode === 'score_only' && plan.comparison;
   const executionTarget = harbor ?? device;
   const agentVersion = plan.mode === 'device_execute_then_score' ? plan.agentVersion : undefined;
@@ -289,8 +298,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
       <p className="text-foreground-muted">{t('evaluation.experimentWorkspace.executionTarget', { executionTarget: plan.executionTarget })}</p>}
     {job && !harbor && <p className="break-words text-foreground-muted">{t('evaluation.experimentWorkspace.runId')} <span className="font-mono text-xs">{job.id}</span></p>}
   </>;
-  const summary = (datasetName?: string) => <div className="space-y-2 rounded-[10px] border border-border bg-card p-4 text-xs">
-    <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
+  const summary = (datasetName?: string) => <div className="space-y-2 rounded-[10px] border border-border bg-card px-4 py-2.5 text-xs">
+    <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 sm:flex-nowrap">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2">
         <span role="status" className={'ai-badge !px-2 !text-[11px] ' + (partial || report.cancellationPending ? 'ai-badge-y' : stateBadge[state])}>
           {report.cancellationPending ? t('evaluation.harborReport.stopping') : partial ? t('evaluation.experimentList.partial') : stateLabel(t)[state]}
@@ -338,8 +347,8 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
       {experiment.plan.mode === 'benchmark'
         ? <>
           {experiment.plan.adapterKey === 'harbor' ? <HarborExperimentReport key={experiment.id} projectId={projectId}
-            id={experiment.id} revision={refresh} results={results} evaluatorKey={experiment.plan.evaluatorKey}
-            initialCasePage={initialCasePage} summary={summary} onChanged={refreshReport} /> :
+            id={experiment.id} revision={refresh} results={results} resultsReady={state === 'completed'} evaluatorKey={experiment.plan.evaluatorKey}
+            initialCasePage={initialCasePage} summary={summary} onChanged={refreshReport} onOpenCase={onOpenCase} /> :
             <BenchmarkResultView key={experiment.id} projectId={projectId} experimentId={experiment.id} revision={refresh} summary={summary} />}
           {experiment.plan.adapterKey !== 'harbor' && experiment.plan.additionalEvaluators?.length && results.length > 0 ? <div className="my-3 space-y-2">
             <h3 className="text-sm font-medium">{t('evaluation.experimentWorkspace.additionalEvaluatorResults')}</h3>
@@ -349,7 +358,7 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
           </div> : undefined}
         </>
         : <ExperimentReportAnalytics projectId={projectId} report={report} revision={refresh} initialCasePage={initialCasePage}
-          onChanged={refreshReport} onOpenCase={embedded ? openCase : undefined}
+          onChanged={refreshReport} onOpenCase={onOpenCase}
           summary={embedded ? undefined : comparison && experiment.state !== 'draft' && !(job && active(job.state)) ? assetVersions() : summary()}
           workbench={embedded && {
             preset: embedded.preset, traceSource: embedded.traceSource, configuration: configuration(), skillComparison: embedded.skillComparison,

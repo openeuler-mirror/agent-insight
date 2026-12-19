@@ -272,7 +272,7 @@ OpenCode、JiuwenSwarm、Codex、Pi Agent、Qoder CLI、xiaoO、Hermes、QwenPaw
 
 平台通过已索引的 Span 恢复会话。重启后请继续原会话并保留采集器目录。仅存在于客户端且未上报的事件无法由平台恢复。不同原生任务、独立工作流和协作会话保留各自的 Trace。
 
-通过安装页更新 JiuwenSwarm 采集器并重启 AgentServer 后，同一主 Agent 会话的连续对话在一条 Trace 下按轮展示。主 Agent 下的 USER 节点显示实际提问，保留请求原名与下层模型、工具调用。诊断使用用户输入，忽略模型上下文中重复的历史提问。摘要显示首轮输入、最新输出和执行区间合计耗时，扣除轮间等待。两轮使用相同模型时仍可按该模型筛选。需要 Jiuwen SDK 提供导出扩展接口，旧版 SDK 按原生 Trace 展示。
+JiuwenSwarm 加载新版采集扩展后，同一主 Agent 会话的连续对话在一条 Trace 下按轮展示。主 Agent 下的 USER 节点显示实际提问，保留请求原名与下层模型、工具调用。诊断使用用户输入，忽略模型上下文中重复的历史提问。摘要显示首轮输入、最新输出和执行区间合计耗时，扣除轮间等待。两轮使用相同模型时仍可按该模型筛选。需要 Jiuwen SDK 提供导出扩展接口，旧版 SDK 按原生 Trace 展示。
 
 九问通过 `skill_tool` 加载技能时，Trace 根据参数 `skill_name` 识别技能，支持名称中的空格，并保留原始输入输出。团队模式下，执行列表按调用中上报的执行主体 ID 筛选 Skill。即使原始父节点指向 Leader，只要主体 ID 唯一对应 Member，调用就只归 Member。无法唯一匹配的主体不归给 Leader。未上报主体 ID 时，先检查能否通过 `gen_ai.agent.id` 唯一识别成员，再沿父节点查找最近的执行主体。诊断的「轨迹步骤」将加载操作显示在所属 Agent 下，不额外计为模型回复或普通工具。用文件工具读取 `SKILL.md` 仍是普通工具调用。其他框架同名的独立 Skill 保留原有执行记录。导入旧版 v2 Trace 文件时，列表和详情按同一规则识别九问 Skill，不用当前激活版本补写历史版本。
 
@@ -331,7 +331,7 @@ CodeAgent 在 Linux 和 macOS 上通过 shell 包装器启用原生 OTLP Logs。
 
 AcTrail 一键安装适用于 Linux 和 WSL，需要已部署的 `actraild` 和官方 `otel-http` 插件。手动配置时，将导出器的 `endpoint` 设为安装页显示的 Trace 地址，在 `[[headers]]` 中设置 `name = "Authorization"` 和 `value = "Bearer <个人上报 Key>"`。平台按 AcTrail 语义事件识别框架，保留原来的采集配置名，并提取模型、Token、工具调用和工具结果。
 
-JiuwenSwarm 安装命令在数据目录中注册观测扩展。若企业版已在 `application_plugins/agent-insight-observability` 安装同名扩展，重装会同步更新该副本。使用 `EXTENSION_DIRS` 搜索扩展的 AgentServer 重启后，由内置 exporter 发送 Trace。若宿主设置了显式扩展清单，在清单中启用 `agent-insight-observability`。
+JiuwenSwarm 安装命令在数据目录中注册观测扩展。若企业版已在 `application_plugins/agent-insight-observability` 安装同名扩展，重装会同步更新该副本。首次加载或升级旧插件后，支持导出扩展接口的 Worker 在新会话开始时读取 `capture.json`，重新安装更新地址和 Key 无需重启。若宿主设置了显式扩展清单，在清单中启用 `agent-insight-observability`。
 
 Pi Agent 在 Linux 和 macOS 使用本地扩展包，需要 Node.js 22.19 或以上、Pi CLI 0.82.1 或以上。重启 Pi 后，扩展按任务上报 Trace。MCTS（xGovernor）沿用 `agent-insight-mcts-run` 代理启动命令。安装页可填写 MCTS 仓库绝对路径。终端安装会先查现有配置和当前目录，再提示输入。
 
@@ -444,7 +444,7 @@ Goal Plus 专用观测页、安装选项和快照接口已下线。已有 Goal P
 
 预置评估器按版本在 `extensions/evaluation/evaluators/registry.json` 注册。对已有 Trace 或能产出 Trace 的设备评分时，轨迹评估器通过评测接口读取固定版本的证据。只返回文本的服务端执行目标使用结果评估器。模型评估器使用实验创建者配置的模型，未配置时使用部署提供的评测模型。逐轮规则、Skill 触发和故障检测根据实际证据评分，缺少所需证据时不计分。
 
-在「评估器」点击「创建并发布」会直接发布自定义 LLM 评估器 v1。普通实验进入「评估器与执行」或切回该标签页时会更新可选列表，并保留已选配置。实验保存所选版本和关联 Skill 的文件快照。评分模型可读取附件、请求运行 Skill 的 `scripts/` 下的 Python、Shell 或 JavaScript 脚本，并可输出逐评分点的得分和理由。脚本通过标准输入接收用例 JSON，运行在禁网的 Docker 容器内。Skill 目录只读，脚本环境不包含模型凭据。镜像部署需要启用[独立脚本执行服务](deploy.md#运行自定义评估器的-skill-脚本)。
+在「评估器」点击「创建并发布」会直接发布自定义 LLM 评估器 v1。普通实验进入「评估器与执行」或切回该标签页时会更新可选列表，并保留已选配置。实验保存所选版本和关联 Skill 的文件快照。评分模型可读取附件、请求运行 Skill 的 `scripts/` 下的 Python、Shell 或 JavaScript 脚本，并可输出逐评分点的得分和理由。脚本通过标准输入接收用例 JSON，运行在禁网的 Docker 容器内。Skill 目录只读，脚本环境不包含模型凭据。自定义评估器复用[评分沙箱内的 OpenCode](deploy.md#运行自定义评估器的-skill-脚本)，无需额外部署脚本执行服务。
 
 普通实验的模型评估器默认单次限时 300 秒，可重试的失败最多重试 2 次。可按评估器覆盖超时、重试次数和适用的文本匹配参数。这些设置随实验保存，并用于逐项重评和追加用例。评估器重试后仍失败时，报告记录该项失败原因，用例继续运行其他评估器。预置评估器、自定义评估器（含 Skill 工具交互）、结果重评和工作台静态质量评测直连 OpenAI 兼容模型时，默认采用模型提供方的输出上限，自定义模型和任务都指定上限时取较小值。Anthropic 请求未指定上限时使用 16384 Token，RAS 评估器沿用平台原有上限。模型因达到输出上限而停止时，报告将其与 JSON 校验失败区分。
 
@@ -484,10 +484,10 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 | `DEVICE_CLIENT_PROJECT_ID`、`DEVICE_CLIENT_ID`、`DEVICE_CLIENT_TOKEN` | 项目编号和该设备的编号、专用令牌。 |
 | `DEVICE_CLIENT_STATE_DIRECTORY` | 设备独占的持久目录，权限为 `0700`。设备重启后使用同一目录。客户端通过 macOS 的 `lockf` 或 Linux 的 `flock` 锁定目录。 |
 | `DEVICE_OPENCODE_BINARY` | 本机 OpenCode v2 的绝对路径。设备须安装与平台版本匹配的 OpenCode 采集器。 |
-| `DEVICE_OPENCODE_WORKING_DIRECTORY` | 用例工作目录的绝对路径。缺省使用评测进程的启动目录。 |
-| `DEVICE_OPENCODE_CONFIG`、`DEVICE_OPENCODE_MODEL`、`DEVICE_OPENCODE_AGENT` | 可选的配置文件绝对路径、`提供方/模型` 和 Agent 名称。实验选定的 Agent 和模型优先。旧版默认执行入口使用此处配置或本机默认设置。 |
+| `DEVICE_OPENCODE_WORKING_DIRECTORY` | 设备进程基础目录的绝对路径。Harbor 为每次作答创建独立工作目录。 |
+| `DEVICE_OPENCODE_CONFIG`、`DEVICE_OPENCODE_MODEL`、`DEVICE_OPENCODE_AGENT` | 可选的配置文件绝对路径、`提供方/模型` 和 Agent 名称。实验选定的 Agent 和模型优先。固定设备和通用 OpenCode 入口优先采用配置的 Agent，缺省使用 `build`。 |
 
-页面创建实验，选择「执行后评分」和「设备 OpenCode」，保存并启动。设备持久保存命令后确认收件，在本地工作目录创建 OpenCode 会话并使用本机配置和权限。设备通过同一任务回执提交采集到的 OTLP Trace，平台索引后评分。结果中的「查看 Trace」打开同一次执行中的主 Agent、子 Agent、模型或工具节点以及用例输出。设备会记录已经开始的命令。设备进程中断且没有保存结果时，回传中断状态，避免自动重复调用工具。平台取消实验时会停止平台侧评分，设备上的运行由本地超时或进程停止结束。没有评分时，可用报告里的错误码与定位编号查询日志。[设备 REST 契约](../../../../apps/server/rest-interfaces/device-execution.openapi.json)
+页面创建实验，选择「执行后评分」和「设备 OpenCode」，保存并启动。设备持久保存命令后确认收件，通过 [Harbor v5](harbor-benchmark.md#客户端本机作答) 在本机启动 OpenCode。设备通过同一任务回执提交源 Trial 和采集到的 OTLP Trace，服务端在安全沙箱内评分。结果中的「查看 Trace」打开同一次执行中的主 Agent、子 Agent、模型或工具节点以及用例输出。设备会记录已经开始的命令。设备进程中断且没有保存结果时，回传中断状态，避免自动重复调用工具。平台取消实验时会停止平台侧评分，并通知在线设备停止对应任务。没有评分时，可用报告里的错误码与定位编号查询日志。[设备 REST 契约](../../../../apps/server/rest-interfaces/device-execution.openapi.json)
 
 设置 `EXPERIMENT_TEST_OPENCODE_BINARY` 后，运行 `node --import tsx --test test/ST/evaluation/experiment-multi-instance.test.mjs`。测试使用两个平台实例、共用事务库和分析库，核对 A 实例入队、B 实例完整推送、断线补发、旧尝试确认拒绝及重复指令去重。注册设备的实际 OpenCode 用例通过验证代理执行，代理拒绝普通领取 GET，并重放已完成的 WebSocket 指令。测试核对同一次执行的父子 Span 和评分，模型响应由本地测试服务提供。
 

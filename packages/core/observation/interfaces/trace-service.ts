@@ -122,7 +122,8 @@ export interface OtlpTraceIntake {
 }
 
 export interface NormalizedTraceIntake {
-  acceptSpans(context: WorkspaceContext, spans: readonly ObservationSpan[], namespace?: string): Promise<TraceBatchReceipt>;
+  acceptSpans(context: WorkspaceContext, spans: readonly ObservationSpan[], namespace?: string,
+    metadata?: OtlpIntakeMetadata): Promise<TraceBatchReceipt>;
 }
 
 export interface ObservationService extends TraceTransferService, TraceEvidenceService, NativeTraceCollaborationService {

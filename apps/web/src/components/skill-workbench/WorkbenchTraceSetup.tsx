@@ -1,19 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { SpanPicker } from '@/components/evaluation/ExperimentForm';
+import { preferredOutput, TraceCaseBindings } from '@/components/evaluation/ExperimentForm';
 import { ExperimentTraceSelection } from '@/components/evaluation/ExperimentTraceSelection';
 import type { ExperimentEvidence } from '@/lib/api/evaluation';
 import { createObservationClient } from '@/lib/api/observation';
 import type { WorkbenchTraceInput } from '@/lib/api/workbench-evaluation';
 import { errorMessage } from '@/lib/errors/api-request';
 import type { ExperimentTraceAgent } from '@/lib/experiment-agent-choices';
-import { experimentSpanOutput } from '@/lib/experiment-reference-import';
+import { useI18n } from '@/i18n/provider';
 import type { ExperimentTraceFilters } from '@/lib/experiment-trace-source';
 
 const observation = createObservationClient();
 
-type DatasetCase = Parameters<typeof SpanPicker>[0]['item'];
+type DatasetCase = Parameters<typeof TraceCaseBindings>[0]['cases'][number];
 
 export function WorkbenchTraceSetup({ projectId, agent, cases, ab, watch, selectedEvidence, selectedTraces, onEvidence, onTraces }: {
   projectId: string;
@@ -26,6 +26,7 @@ export function WorkbenchTraceSetup({ projectId, agent, cases, ab, watch, select
   onEvidence: (caseId: string, evidence?: ExperimentEvidence) => void;
   onTraces: (update: (previous: WorkbenchTraceInput[]) => WorkbenchTraceInput[]) => void;
 }) {
+  const { t } = useI18n();
   const [filters, setFilters] = useState<ExperimentTraceFilters>();
   const [inputs, setInputs] = useState<ReadonlyMap<string, { input?: string; taskId?: string }>>(new Map());
   const [busy, setBusy] = useState(0);
@@ -50,11 +51,13 @@ export function WorkbenchTraceSetup({ projectId, agent, cases, ab, watch, select
     setError('');
     try {
       const detail = await observation.detail(projectId, traceId, signal);
-      if (signal.aborted || detail.indexing) return false;
+      if (signal.aborted) return false;
       const root = detail.spans.find(span => span.spanId === detail.rootSpanId);
-      const output = root && experimentSpanOutput(root) != null ? root : detail.spans.findLast(
-        span => span.attributes.role === 'assistant' && experimentSpanOutput(span) != null);
-      if (!ab && !output) return false;
+      const output = preferredOutput(detail);
+      if (detail.indexing || (!ab && !output)) {
+        setError(t('evaluation.experimentForm.traceOutputUnavailable'));
+        return false;
+      }
       onTraces(previous => previous.some(trace => trace.traceId === traceId) ? previous : [...previous, { traceId, revision: detail.revision }]);
       setInputs(previous => new Map(previous).set(traceId, { input: input || String(root?.attributes.input ?? ''), taskId }));
       if (!ab && output) onEvidence(traceId, { caseId: traceId, traceId, revision: detail.revision, spanId: output.spanId });
@@ -80,10 +83,8 @@ export function WorkbenchTraceSetup({ projectId, agent, cases, ab, watch, select
         for (const trace of selectedTraces) onEvidence(trace.traceId);
         onTraces(() => []);
       }}
-      renderBindings={cases && !ab ? choices => <ul className="space-y-2 px-3 pb-3">
-        {cases.map(item => <SpanPicker key={item.id} item={item} projectId={projectId} traces={choices}
-          initial={selectedEvidence.get(item.id)} onChange={value => onEvidence(item.id, value)} />)}
-      </ul> : undefined} />
+      renderBindings={cases && !ab ? choices => <TraceCaseBindings projectId={projectId} cases={cases}
+        traces={choices} mappings={selectedEvidence} onChange={onEvidence} /> : undefined} />
     {error && <p role="alert" className="text-xs text-error">{error}</p>}
   </>;
 }

@@ -21,6 +21,7 @@ import { Check, ChevronRight, Circle, CircleAlert, LoaderCircle, Minus, X } from
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
+import { evaluatorLabels } from './EvaluatorCatalog';
 import { WorkbenchExperimentProgress } from '@/components/skill-workbench/WorkbenchExperimentProgress';
 import { useI18n } from '@/i18n/provider';
 import { createEvaluationClient, type EvaluatorDescriptor, type ExperimentComparisonPair, type ExperimentReport, type ExperimentResult } from '@/lib/api/evaluation';
@@ -36,6 +37,7 @@ import { InsightReadState, useInsightRead } from './InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { OrdinaryCaseProgress } from './OrdinaryCaseProgress';
 import { ExecutionFailureNotice } from './ExperimentCaseDetail';
+import { caseExecutionFailure } from '@/lib/experiment-case-progress';
 import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText, truncate } from './ExperimentReportPresentation';
 
 const api = createEvaluationClient();
@@ -301,7 +303,7 @@ function CaseActions({ projectId, experimentId, row, casePage, retryable, onChan
   const retryPending = retrying || row.retry?.state === 'queued' || row.retry?.state === 'running';
   const nativeWorkbench = isNativeWorkbenchExperiment(experimentId);
   return <>
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
       <CaseDetailsLink id={experimentId} caseId={row.id} casePage={casePage} onOpenCase={onOpenCase}
         style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)' }} />
       {!nativeWorkbench && <button style={{ ...action, color: 'var(--error)' }} disabled={operation.busy} type="button" onClick={() => {
@@ -324,6 +326,29 @@ function CaseActions({ projectId, experimentId, row, casePage, retryable, onChan
     </div>
     {operation.error && <p role="alert" className="mt-1 break-words text-xs text-error">{operation.error}</p>}
   </>;
+}
+
+function WorkbenchTraceLinks({ row, results }: { row: ExperimentCaseRow; results: readonly ExperimentResult[] }) {
+  const { t } = useI18n();
+  const labels = evaluatorLabels(t);
+  const execution = row.traceId && '/trace/' + encodeURIComponent(row.traceId) +
+    (row.executionSpanId ? '?' + new URLSearchParams({ spanId: row.executionSpanId }) : '');
+  return <div className="mt-1 flex flex-col items-start gap-1 break-words text-xs">
+    {execution ? <Link href={execution} prefetch={false} className="text-primary hover:underline">
+      {t('evaluation.experimentWorkspace.viewExecutionTrace')}
+    </Link> : row.progress?.traceLinkPending ? <span>{t('evaluation.experimentWorkspace.traceLinkPending')}</span>
+      : row.actualOutput && row.progress?.phase === 'result' && <span>{t('evaluation.experimentWorkspace.traceLinkMissing')}</span>}
+    {results.map(result => {
+      const id = result.evaluationTraceId;
+      if (!id || !/^[a-f0-9]{32}$/.test(id)) return null;
+      const name = labels[result.evaluator.key]?.name ??
+        (typeof result.evidence?.evaluatorName === 'string' ? result.evidence.evaluatorName : result.evaluator.key);
+      return <Link key={result.evaluator.key + '@' + result.evaluator.version} href={'/trace/' + id} prefetch={false}
+        className="max-w-full text-primary hover:underline" title={name}>
+        {t('evaluation.experimentCaseDetail.viewEvaluationTrace')}{results.length > 1 && ' · ' + name}
+      </Link>;
+    })}
+  </div>;
 }
 
 function WorkbenchCaseProgress({ row, results, evaluatorCount, agentRuns, groupLabel }: {
@@ -365,7 +390,8 @@ function WorkbenchCaseProgress({ row, results, evaluatorCount, agentRuns, groupL
           <dt>{t('evaluation.experimentAnalytics.progressTrace')}</dt>
           <dd>{row.traceId ? <Link href={'/trace/' + encodeURIComponent(row.traceId) + (row.executionSpanId ? '?spanId=' + row.executionSpanId : '')} className="text-primary hover:underline">
             {t('evaluation.experimentWorkspace.viewTrace')}
-          </Link> : t('evaluation.experimentAnalytics.' + (agentRuns && active ? 'progressTracePending' : 'progressTraceMissing'))}</dd>
+          </Link> : row.progress?.traceLinkPending ? t('evaluation.experimentWorkspace.traceLinkPending')
+            : t('evaluation.experimentAnalytics.' + (agentRuns && active ? 'progressTracePending' : 'progressTraceMissing'))}</dd>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
           <dt>{t('evaluation.experimentAnalytics.progressEvaluation')}</dt>
@@ -373,7 +399,8 @@ function WorkbenchCaseProgress({ row, results, evaluatorCount, agentRuns, groupL
         </div>
       </dl>
       {failure && <p role="alert" className="mt-3 break-words text-xs text-error">{errorMessage(new ApiRequestError(500, failure))}</p>}
-      {!failure && state === 'failed' && <div className="mt-3"><ExecutionFailureNotice failure={row.failure} /></div>}
+      {!failure && state === 'failed' && <div className="mt-3"><ExecutionFailureNotice failure={caseExecutionFailure(row, results)}
+        label={row.progress?.phase === 'evaluation' || row.progress?.phase === 'result' ? t('evaluation.ordinaryCaseProgress.evaluationFailed') : undefined} /></div>}
     </dialog>
   </>;
 }
@@ -449,8 +476,7 @@ function SkillComparisonCases({ cases, results, evaluatorCount }: {
               <p className="font-medium">{label} · {version}</p>
               <WorkbenchCaseProgress row={row} results={caseResults} evaluatorCount={evaluatorCount} agentRuns groupLabel={label} />
               {row.actualOutput && <p className="whitespace-pre-wrap break-words">{row.actualOutput}</p>}
-              {row.traceId && <Link className="inline-block text-xs text-primary hover:underline"
-                href={'/trace/' + encodeURIComponent(row.traceId) + (row.executionSpanId ? '?spanId=' + row.executionSpanId : '')}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
+              <WorkbenchTraceLinks row={row} results={caseResults} />
               {caseResults.map(score => <p key={score.evaluator.key + '@' + score.evaluator.version} className="break-words text-xs">
                 {score.evaluator.key} · {score.status === 'scored' ? `${scoreText(effectiveExperimentScore(score), localeTag)} / 100` : score.reason}
               </p>)}
@@ -542,6 +568,8 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
         }
         if ((!nativeWorkbench && (job?.state === 'queued' || job?.state === 'running')) || next.cases.some(row => row.retry?.state === 'queued' || row.retry?.state === 'running')) {
           timer = setTimeout(() => void read(), 1000);
+        } else if (next.cases.some(row => row.progress?.traceLinkPending)) {
+          timer = setTimeout(() => void read(), 5000);
         }
       } catch (failure) {
         if (!request.signal.aborted) {
@@ -552,7 +580,7 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
     }
     void read();
     return () => { request.abort(); clearTimeout(timer); };
-  }, [projectId, experiment.id, cursor, cursors, limit, page, focus, embedded, comparison, nativeWorkbench, caseRefresh, revision, job?.completedCases, job?.state]);
+  }, [projectId, experiment.id, cursor, cursors, limit, page, focus, embedded, comparison, nativeWorkbench, caseRefresh, revision, job?.completedCases, job?.state, report.traceLinksPending]);
 
   useEffect(() => {
     if (!data?.watchMode || job?.state === 'queued' || job?.state === 'running') return;
@@ -570,6 +598,8 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
   const published = state === 'completed' || !nativeWorkbench && state === 'failed';
   const isTrajectory = (row: ExperimentResult) => isTrajectoryExperimentScore(row, descriptors);
   const cases = data?.cases ?? [];
+  const english = localeTag === 'en';
+  const actionsColumn = { ...pinned, width: english ? 240 : 192 };
   const pairs = experiment.plan.mode === 'score_only' ? experiment.plan.comparisonPairs ?? [] : [];
   const comparisonReport = comparison && <ComparisonReport projectId={projectId} id={experiment.id} modelA={comparison.modelA} modelB={comparison.modelB}
     casePage={casePage.toString()} descriptors={descriptors} published={published} pairs={pairs} results={published ? results : []} onOpenCase={onOpenCase} />;
@@ -642,11 +672,19 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
         {t('evaluation.experimentAnalytics.focusCaseUnavailable')}
       </p>}
       {cases.length > 0 && <div className="overflow-x-auto">
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1100 }}>
+        <table className="table-fixed wrap-anywhere tabular-nums" style={{ width: '100%', borderCollapse: 'collapse', minWidth: english ? 1340 : 1100 }}>
+          {/* Keep elapsed time, incoming Trace links and changing actions from resizing adjacent columns. */}
+          <colgroup>
+            <col span={2} />
+            <col style={{ width: english ? 244 : 190 }} />
+            <col style={{ width: '14%' }} />
+            <col span={3} style={{ width: english ? 116 : 72 }} />
+            <col style={{ width: actionsColumn.width }} />
+          </colgroup>
           <thead><tr>
-            {['input', 'expected', 'progress', 'output', 'overallScore', 'resultScore', 'trajectoryScore', 'actions'].map((key, index) =>
-              <th scope="col" key={key} style={index === 7 ? { ...head, ...pinned, zIndex: 2, textAlign: 'center' }
-                : index >= 4 ? { ...head, width: 72 } : head}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
+            {['input', 'expected', 'progress', 'output', 'overallScore', 'resultScore', 'trajectoryScore', 'actions'].map(key =>
+              <th scope="col" key={key} style={key === 'actions' ? { ...head, ...actionsColumn, zIndex: 2, textAlign: 'center' }
+                : { ...head, whiteSpace: 'normal' }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
           </tr></thead>
           <tbody>{cases.map(row => {
             const caseResults = data?.results.filter(item => item.caseId === row.id) ?? [];
@@ -654,7 +692,7 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
             return <tr key={row.id} ref={row.id === focus ? focusRow : undefined} style={{
               scrollMarginBlock: 80, background: row.id === focus && row.id === highlightedCaseId ? 'var(--background-secondary)' : undefined,
             }}>
-              <td style={{ ...cell, maxWidth: 280 }} title={row.input}>
+              <td style={cell} title={row.input}>
                 {(comparison || skillComparison) && row.comparisonSide && <span className="mr-1.5 font-semibold text-primary">
                   {skillComparison
                     ? t(row.comparisonSide === 'a' ? 'evaluation.grayscaleEvaluation.aControl' : 'evaluation.grayscaleEvaluation.bTreatment')
@@ -664,17 +702,18 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
                 </span>}
                 {truncate(row.input || row.id, 80)}
               </td>
-              <td style={{ ...cell, maxWidth: 220 }} title={row.expectedOutput}>{row.expectedOutput
+              <td style={cell} title={row.expectedOutput}>{row.expectedOutput
                 ? truncate(row.expectedOutput, 60) : <span className="text-[11px] text-foreground-muted">{t('evaluation.experimentParity.referenceMissing')}</span>}</td>
-              <td style={{ ...cell, maxWidth: 240 }}>{nativeWorkbench || experiment.plan.mode === 'benchmark' ? <WorkbenchCaseProgress row={row} results={caseResults}
+              <td style={cell}>{nativeWorkbench || experiment.plan.mode === 'benchmark' ? <WorkbenchCaseProgress row={row} results={caseResults}
                 evaluatorCount={experiment.plan.mode === 'benchmark' ? 1 : experiment.plan.evaluators.length}
                 agentRuns={experiment.plan.mode !== 'score_only'} /> : <OrdinaryCaseProgress row={row} results={caseResults}
                   descriptors={descriptors} evaluators={experiment.plan.evaluators} existing={experiment.plan.mode === 'score_only'}
                   device={experiment.plan.mode === 'device_execute_then_score' || (experiment.plan.mode === 'execute_then_score' && experiment.plan.executionTarget === 'device')}
                   refreshError={error} onRefresh={() => setCaseRefresh(value => value + 1)} />}</td>
-              <td style={{ ...cell, maxWidth: 280, color: 'var(--foreground-secondary)' }} title={row.actualOutput}>
+              <td style={{ ...cell, color: 'var(--foreground-secondary)' }} title={row.actualOutput}>
                 {row.actualOutput ? truncate(row.actualOutput, 80) : !row.traceId && '—'}
-                {row.traceId && (workbench || !row.actualOutput) &&
+                {nativeWorkbench && !workbenchTrigger ? <WorkbenchTraceLinks row={row} results={caseResults} /> :
+                  row.traceId && (workbench || !row.actualOutput) &&
                   <Link className={`text-primary hover:underline ${row.actualOutput ? 'mt-1 block' : ''}`}
                     href={'/trace/' + encodeURIComponent(row.traceId) + (row.executionSpanId ? '?spanId=' + row.executionSpanId : '')}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
               </td>
@@ -684,7 +723,7 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
               </td>
               <td style={cell}>{scoreText(average(caseResults.filter(item => !isTrajectory(item))), localeTag)}</td>
               <td style={cell}>{scoreText(average(caseResults.filter(isTrajectory)), localeTag)}</td>
-              <td style={{ ...cell, ...pinned }}>
+              <td style={{ ...cell, ...actionsColumn }}>
                 <CaseActions projectId={projectId} experimentId={experiment.id} row={row} casePage={casePage.toString()} onOpenCase={onOpenCase}
                   retryable={nativeWorkbench ? Boolean(row.comparisonSide && (row.state === 'completed' || row.state === 'failed') &&
                     job?.state !== 'running' && job?.state !== 'queued') : row.state === 'failed' || caseResults.some(item => item.status === 'unscored')}

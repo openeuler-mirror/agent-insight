@@ -11,7 +11,8 @@ const experiments = `
   SELECT experiment_id, created_at, false AS benchmark FROM evaluation_experiments WHERE ${owner} AND deleted_at IS NULL
   UNION ALL
   SELECT experiment_id, created_at, true AS benchmark FROM benchmark_native_experiments
-  WHERE ${owner} AND $4::boolean AND (record_json::jsonb->>'deletedAt') IS NULL`;
+  WHERE ${owner} AND $4::boolean AND (record_json::jsonb->>'deletedAt') IS NULL
+    AND (record_json::jsonb->'experiment'->'plan'->'agentSkill') IS NULL`;
 const values = ({ projectId, workspaceId, principalId, includeBenchmark }: ListSelector) => [projectId, workspaceId, principalId, includeBenchmark];
 const list = statement<'read', ListSelector & ExperimentListQuery, ListIndexRow>('read', 'evaluation.experiment-list-index', `
   SELECT experiment_id, benchmark, count(*) OVER() AS total FROM (${experiments}) AS candidates

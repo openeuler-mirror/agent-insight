@@ -73,7 +73,12 @@ Start with an empty database and support for 3072-byte InnoDB index keys. Grant 
 | --- | --- |
 | `PLATFORM_DATA_DIRECTORY`, `PLATFORM_ARTIFACT_DIRECTORY` | Source defaults to `./data` and its `artifacts/` subdirectory. Compose mounts `platform-data` at `/data` and stores artifacts under `/data/artifacts` |
 | `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` | Optional prebuilt client installer directory for source. Fixed at `/app/client-installers` in images |
-| `AGENT_INSIGHT_API_IMAGE`, `AGENT_INSIGHT_WEB_IMAGE` | Defaults to `agent-insight-api:local` and `agent-insight-web:local`. Use the matching tags printed by the build script |
+| `AGENT_INSIGHT_API_IMAGE`, `AGENT_INSIGHT_WEB_IMAGE` | Defaults to `agent-insight-api:local` and `agent-insight-web:local` |
+| `EVALUATION_HARBOR_VERIFIER_IMAGE` | An unset or blank value selects `95gyc/agent-insight-verifier` on Docker Hub. For a namespaced repository, the API adds the runtime version and API architecture as the tag. Explicit tags and digests are preserved. See [verifier setup](../../how-to/platform/deploy.md#prepare-the-verifier-image) |
+| `EVALUATION_HARBOR_VERIFIER_PULL_POLICY` | Default `missing` pulls the default or overridden registry image only if absent. Offline bundles enforce `never` for local images only |
+| `EVALUATION_HARBOR_PYTHON`, `EVALUATION_HARBOR_CLI` | Optional server Harbor interpreter and CLI paths for source deployments. Startup discovers or installs Harbor when unset. The API image includes both |
+| `EVALUATION_HARBOR_GRADING_CONCURRENCY` | Concurrent grading limit per API process, 1–64, default 4 |
+| `EVALUATION_HARBOR_TRACE_WAIT_MS` | Maximum wait for indexing when a device result requires trace evidence, 0–3600000 ms, default 120000. Additional Benchmark scoring has a separate 120-second limit |
 | `CLICKHOUSE_IMAGE` | Bundled image defaults to `clickhouse/clickhouse-server:26.8` |
 | `PLATFORM_LOG_DIRECTORY`, `LOG_LEVEL` | Source uses `./logs`. Containers log to stdout. Level defaults to `warn`. Options are `debug`, `info`, `warn` and `error` |
 | `LOG_MAX_FILE_BYTES`, `LOG_MAX_TOTAL_BYTES`, `LOG_RETENTION_DAYS` | File logging defaults to 8 MiB per file, 128 MiB total, 7 days of retention |

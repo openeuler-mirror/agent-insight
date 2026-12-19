@@ -240,10 +240,14 @@ test('custom trajectory rubric uses paired evidence, Skill files and declared sc
   const bundle = { projectId: context.projectId, id: 'frozen-skill', revision: '1', digest: 'sha256:' + 'a'.repeat(64), sizeBytes: 24 } as const;
   const withSkill = { ...evaluator, criteria: [{ label: 'Reviewed' }], skills: [{ name: 'checks', rubric: 'Read and validate', bundle }] };
   const actions: string[] = [];
-  const result = await judgeCustomTrajectory(context, withSkill, paired, async (_context, prompt) => {
+  const result = await judgeCustomTrajectory(context, withSkill, paired, async (ctx, prompt, _model, _system, tools) => {
     assert.match(prompt, /Compare Matched case against Sent/u);
-    if (!prompt.includes('Attachment marker')) return '{"skillAction":"read","skill":"checks","path":"reference.txt"}';
-    if (!prompt.includes('Script marker')) return '{"skillAction":"run","skill":"checks","path":"scripts/verify.py"}';
+    assert.ok(!prompt.includes(bundle.digest));
+    assert.deepEqual(tools?.map(tool => tool.name), ['read_skill', 'run_skill']);
+    const invoke = (i: number, skill: string, path: string) => tools![i].invoke(ctx, { skill, path }, { readOnly: false });
+    await assert.rejects(invoke(1, 'other', 'scripts/verify.py'));
+    assert.equal((await invoke(0, 'checks', 'reference.txt')).output, 'Attachment marker');
+    assert.equal((await invoke(1, 'checks', 'scripts/verify.py')).output, 'Script marker');
     return JSON.stringify({ score: 85, reason: 'Checked the record', points: [
       { label: 'Reviewed', score: 85, reason: 'Script confirmed the result' }, { label: 'Unconfigured', score: 100, reason: 'Ignored' },
     ] });
@@ -272,12 +276,14 @@ test('recorded trajectory judges gate paired tasks and withhold unrequested refe
   await assert.rejects(judgeCustomTrajectory(context, evaluator, pair, async () => '{"score":80}', undefined, 'recorded'),
     /必须返回有效的 verdict、summary 和 score/);
   let calls = 0;
-  const result = await judgeCustomTrajectory(context, evaluator, pair, async (_, prompt, _model, system) => {
+  const result = await judgeCustomTrajectory(context, evaluator, pair, async (ctx, prompt, _model, system, tools) => {
     assert.equal(system, 'Review Sent');
     assert.ok(prompt.includes('Task ' + pair.caseInput));
     assert.ok(!prompt.includes(expectedOutput));
     assert.ok(!prompt.includes(pair.referenceTrajectory));
-    return ++calls === 1 ? '{"skillAction":"read","skill":"review","path":"file"}' : '{"score":0.8,"verdict":"pass","summary":"Verified","points":[{"label":"Observed","score":0.8,"evidence":{"md":"Tool output"}}]}';
+    calls++;
+    assert.equal((await tools![0].invoke(ctx, { skill: 'review', path: 'file' }, { readOnly: false })).output, 'observation');
+    return '{"score":0.8,"verdict":"pass","summary":"Verified","points":[{"label":"Observed","score":0.8,"evidence":{"md":"Tool output"}}]}';
   }, async (_ctx, _bundle, _op, _path, input) => {
     assert.ok(!input.includes(expectedOutput));
     assert.ok(!input.includes('expectedOutput'));
@@ -285,7 +291,7 @@ test('recorded trajectory judges gate paired tasks and withhold unrequested refe
     return 'observation';
   }, 'recorded');
   assert.equal(result.score, 0.8);
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
   assert.deepEqual(result.output?.points, [{ label: 'Observed', score: 80, evidence: { md: 'Tool output' } }]);
   await judgeCustomTrajectory(context, { ...evaluator, userPrompt: '{{reference_output}}' }, pair, async (_, prompt) => {
     assert.ok(prompt.includes(expectedOutput));

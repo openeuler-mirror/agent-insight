@@ -45,6 +45,7 @@ export type InstalledService = {
   xiaooConfig?: string;
   jiuwenEnterpriseConfig?: string;
   jiuwenWsUrl?: string;
+  jiuwenTraceRouting?: boolean;
 };
 
 export function isInstalledIdentity(value: unknown): value is InstalledIdentity {
@@ -67,7 +68,8 @@ export function isInstalledService(value: unknown): value is InstalledService {
     optionalPath(service.opencodeBinary) && optionalPath(service.opencodeConfig) && optionalText(service.opencodeModel) &&
     optionalPath(service.benchmarkRuntime) &&
     optionalPath(service.insightHome) && optionalPath(service.xdgConfigHome) && optionalPath(service.xiaooConfig) &&
-    optionalPath(service.jiuwenEnterpriseConfig) && optionalText(service.jiuwenWsUrl);
+    optionalPath(service.jiuwenEnterpriseConfig) && optionalText(service.jiuwenWsUrl) &&
+    (service.jiuwenTraceRouting === undefined || typeof service.jiuwenTraceRouting === 'boolean');
 }
 
 export async function readPrivateJson(path: string): Promise<unknown> {

@@ -197,7 +197,7 @@ export function SkillDeleteDialog({ name, busy, failure, close, confirm }: {
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" size="sm" disabled={busy} autoFocus onClick={() => dialog.current?.close()}>{t('common.cancel')}</Button>
         <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={confirm}>
-          {t(busy ? 'optimization.skillOptimizationSessions.processing' : 'skills.skillLibraryActions.deleteSkill')}
+          {t(busy ? 'optimization.skillOptimizationSessions.processing' : 'skills.skillLibraryActions.confirmDeleteSkill')}
         </Button>
       </div>
     </section>

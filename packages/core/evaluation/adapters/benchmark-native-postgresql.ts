@@ -7,7 +7,7 @@ import { benchmarkError } from '../validation/benchmark-input';
 import type {
   BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords, NativeHarborPreparation, NativePreparationRecord,
 } from '../interfaces/internal/benchmark-native-records';
-import type { BenchmarkEnvironment, BenchmarkExperiment } from '../interfaces/benchmark-service';
+import type { BenchmarkEnvironment, BenchmarkExperiment, BenchmarkSkillRef } from '../interfaces/benchmark-service';
 import { settledBenchmarkStates } from '../application/benchmark';
 
 type Owned = { projectId: string; workspaceId: string; principalId: string };
@@ -29,11 +29,14 @@ const locate = `SELECT run_id,experiment_id,workspace_id,owner_id,client_id FROM
 
 const readExperiment = statement<'read', Select, TextRow>('read', 'benchmark.experiment-read', experimentRead, selected);
 const lockExperiment = statement<'lock', Select, TextRow>('lock', 'benchmark.experiment-lock', experimentRead, selected);
-const listExperiments = statement<'read', Owned & { ids?: readonly string[] }, TextRow>('read', 'benchmark.experiment-list',
+const listExperiments = statement<'read', Owned & { ids?: readonly string[]; skill?: BenchmarkSkillRef }, TextRow>('read', 'benchmark.experiment-list',
   `SELECT record_json FROM ${experimentTable} WHERE ${owner}
     AND (record_json::jsonb->>'deletedAt') IS NULL
-    AND ($4::varchar[] IS NULL OR experiment_id=ANY($4::varchar[])) ORDER BY created_at DESC,experiment_id LIMIT 200`,
-  c => [...values(c), c.ids ?? null]);
+    AND ($4::varchar[] IS NULL OR experiment_id=ANY($4::varchar[]))
+    AND ($5::text IS NULL OR (record_json::jsonb->'experiment'->'plan'->'agentSkill'->>'name'=$5
+      AND CAST(record_json::jsonb->'experiment'->'plan'->'agentSkill'->>'version' AS TEXT)=$6))
+    ORDER BY created_at DESC,experiment_id LIMIT 200`,
+  c => [...values(c), c.ids ?? null, c.skill?.name ?? null, c.skill?.version.toString() ?? null]);
 type BaselineRow = {
   experiment_id: string;
   experiment_json: string;
@@ -53,6 +56,7 @@ const baseline = statement<'read', Owned & { experiment: BenchmarkExperiment }, 
         AND COALESCE(record_json::jsonb->>'cancelled', 'false')<>'true'
         AND (record_json::jsonb->>'deletedAt') IS NULL
         AND (record_json::jsonb->'experiment'->'plan'->'reliability') IS NULL
+        AND (record_json::jsonb->'experiment'->'plan'->'agentSkill') IS NULL
         AND record_json::jsonb->'experiment'->'plan'->'dataset'=$5::jsonb
         AND record_json::jsonb->'experiment'->'plan'->>'adapterKey'=$6
         AND record_json::jsonb->'experiment'->'plan'->>'evaluatorKey'=$7
@@ -279,14 +283,14 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       return data<NativeBenchmarkExperiment>(prior);
     });
   const listExperimentsOperation = storage.snapshot('list-experiments',
-    async (session, context, ids?: readonly string[]) =>
-      (await session.query(listExperiments, { ...context, ids })).map(row => data<NativeBenchmarkExperiment>(row)));
+    async (session, context, ids?: readonly string[], skill?: BenchmarkSkillRef) =>
+      (await session.query(listExperiments, { ...context, ids, skill })).map(row => data<NativeBenchmarkExperiment>(row)));
   const listCasesOperation = storage.snapshot('list-cases',
     async (session, context, id: string) =>
       (await session.query(listCases, { ...context, id })).map(row => data<NativeBenchmarkCase>(row)));
   const baselineOperation = storage.snapshot('experiment-baseline',
     async (session, context, experiment: BenchmarkExperiment) => {
-      if (experiment.plan.reliability) return [];
+      if (experiment.plan.reliability || experiment.plan.agentSkill) return [];
       const rows = await session.query(baseline, { ...context, experiment });
       return rows.map(row => {
         const item = JSON.parse(row.experiment_json) as BenchmarkExperiment;

@@ -36,7 +36,7 @@ import type {
 import { createObservationClient } from '@/lib/api/observation';
 import { errorMessage } from '@/lib/errors/api-request';
 import type { TraceDetail } from '@/lib/api/observation';
-import { automaticTraceSource, formatExperimentTimestamp, type AutomaticExperimentMode } from '@/lib/experiment-automatic';
+import { automaticTraceSource, defaultExperimentName, type AutomaticExperimentMode } from '@/lib/experiment-automatic';
 import { evaluatorSelectionContext, refreshExperimentEvaluators, selectedEvaluatorIssue } from '@/lib/experiment-evaluator-selection';
 import { experimentSpanOutput as outputOf } from '@/lib/experiment-reference-import';
 import { useI18n } from '@/i18n/provider';
@@ -79,12 +79,28 @@ function automaticEvaluators(mode: AutomaticExperimentMode, evaluators: Evaluato
   return eligible.some(item => item.key === judges[0].key && item.version === judges[0].version) ? eligible : [...eligible, ...judges];
 }
 
-function preferredOutput(trace: TraceDetail, executionSpanId?: string) {
+export function preferredOutput(trace: TraceDetail, executionSpanId?: string) {
   const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
   if (root && outputOf(root) != null) return root;
   if (executionSpanId) return;
   return trace.spans.findLast(span => span.attributes.role === 'assistant' && outputOf(span) != null) ??
     trace.spans.findLast(span => span.attributes.role !== 'tool' && outputOf(span) != null);
+}
+
+export function TraceCaseBindings({ projectId, cases, traces, mappings, onChange }: {
+  projectId: string;
+  cases: readonly Pick<DatasetVersion['cases'][number], 'id' | 'input'>[];
+  traces: ExperimentTraceChoice[];
+  mappings: ReadonlyMap<string, ExperimentEvidence>;
+  onChange: (id: string, evidence?: ExperimentEvidence) => void;
+}) {
+  const { t } = useI18n();
+  return <div className="space-y-2">
+    <h3 className="text-sm font-medium">{t('evaluation.experimentForm.casesAndTraceOutputs')}</h3>
+    <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.linkToCasesScoringUsesThe')}</p>
+    <ul className="space-y-2">{cases.map(item => <SpanPicker key={item.id} projectId={projectId} item={item}
+      traces={traces} initial={mappings.get(item.id)} onChange={value => onChange(item.id, value)} />)}</ul>
+  </div>;
 }
 
 export function SpanPicker({ projectId, item, traces, onChange, initial }: {
@@ -187,8 +203,9 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const agentErrors = [deviceAgentError, observedAgentError].filter(Boolean);
   const agents = useMemo(() => deviceAgents || observedAgents
     ? mergeExperimentAgents(deviceAgents ?? [], observedAgents) : undefined, [deviceAgents, observedAgents]);
+  const initialServerTarget = plan?.mode === 'execute_then_score' ? plan.executionTarget : undefined;
   const initialAgent = initialWatch?.agentName ?? initialComparison?.agentName ?? initialSourceAgent?.agentName ?? initialDevice?.selection.agent ??
-    (plan?.mode === 'benchmark' ? plan.agent : source?.listSummary?.agentName) ?? '';
+    (plan?.mode === 'benchmark' ? plan.agent : source?.listSummary?.agentName) ?? initialServerTarget ?? '';
   const [agentName, setAgentName] = useState(initialAgent);
   const [agentHarness, setAgentHarness] = useState(initialWatch?.agentHarness ?? initialComparison?.agentHarness ?? initialSourceAgent?.agentHarness ??
     initialDevice?.selection.platform ?? (plan?.mode === 'benchmark' ? plan.platform : undefined));
@@ -196,7 +213,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const [visited, setVisited] = useState(1);
   const [name, setName] = useState<string>();
   const [openedAt] = useState(() => new Date());
-  const experimentNameText = name ?? source?.name ?? t('evaluation.experimentForm.defaultName', { time: formatExperimentTimestamp(openedAt) });
+  const experimentNameText = name ?? source?.name ?? defaultExperimentName(t, openedAt);
   const [assets, setAssets] = useState<{
     datasets: DatasetSummary[];
     nextDatasetCursor?: string;
@@ -243,7 +260,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const [refs, setRefs] = useState<EvaluatorRef[]>(plan?.mode === 'benchmark' ? plan.additionalEvaluators ?? [] : plan?.evaluators ?? []);
   const [uniform, setUniform] = useState<AttemptSettings | undefined>(plan && plan.mode !== 'benchmark' ? plan.evaluatorDefaults : undefined);
   const [evaluatorSettings, setEvaluatorSettings] = useState<readonly EvaluatorRunSettings[]>(plan && plan.mode !== 'benchmark' ? plan.evaluatorSettings ?? [] : []);
-  const [target, setTarget] = useState(plan?.mode === 'execute_then_score' ? plan.executionTarget : '');
+  const [target, setTarget] = useState(initialServerTarget ?? '');
   const ordinaryPlan = plan?.mode === 'device_execute_then_score' || plan?.mode === 'execute_then_score' ? plan : undefined;
   const limits = assets?.limits ?? ordinaryExecutionLimits;
   const [editedConcurrency, setConcurrency] = useState(ordinaryPlan ? ordinaryPlan.concurrency ?? 1 : undefined);
@@ -275,6 +292,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const [datasetError, setDatasetError] = useState('');
   const [loadingDatasets, setLoadingDatasets] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [checkingGrading, setCheckingGrading] = useState(false);
   const [savedId, setSavedId] = useState<string>();
   const creation = useRef<{ content: string; key: string; startKey: string }>(undefined);
   const pending = useRef<AbortController>(undefined);
@@ -327,12 +345,12 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     (plan?.mode === 'benchmark' && datasetId === plan.dataset.id ? plan.adapterKey : undefined);
   const harborAgentChoices = isBenchmark && (!benchmarkAdapter || benchmarkAdapter === 'harbor');
   const agentChoices = experimentAgentChoices(agents, isBenchmark, benchmarkExperiment.targets,
-    mode === 'execute_then_score' && allServerTargets.some(item => item.key === 'opencode'), harborAgentChoices, reliabilityMode);
+    { harbor: harborAgentChoices, reliabilityOnly: reliabilityMode });
   const legacyHarborAgent = harborAgentChoices && isOpenCodeRuntime(agentName, agentHarness);
   const showSavedAgent = Boolean(agentName && !legacyHarborAgent);
   const activeAgent = matchExperimentAgent(agentChoices, agentName, agentHarness);
   const selectedHarness = activeAgent?.harness ?? agentHarness;
-  const serverTargets = allServerTargets.filter(item => item.key === agentName || (plan?.mode === 'execute_then_score' && item.key === target && agentName === initialAgent));
+  const serverTargets = allServerTargets.filter(item => item.key === agentName || (item.key === initialServerTarget && agentName === initialAgent));
   const traceAgentName = activeAgent ? activeAgent.traceAgentName :
     [initialWatch, initialComparison, initialSourceAgent].find(agent => agent?.agentName === agentName)?.traceAgentName;
   const agentScope = { agentHarness: selectedHarness, traceAgentName };
@@ -667,6 +685,8 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   }
 
   const serverTargetSelected = serverTargets.some(item => item.key === target);
+  const reusingServerTarget = mode === 'execute_then_score' && !isBenchmark && agentName === initialAgent &&
+    target === initialServerTarget && serverTargetSelected;
   const selectedModel = advancedTarget?.selection.model;
   const needsConversationDevice = mode === 'execute_then_score' && !isBenchmark && dataset?.datasetKind !== 'reliability' &&
     dataset?.cases.some(row => selectedExecutionCaseIds.has(row.id) && Array.isArray(row.values.turns) && row.values.turns.length > 1);
@@ -675,7 +695,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     (dataset?.datasetKind === 'reliability' ? selectedDevice.supportsFaultInjection : selectedDevice.supportsGenericTrace) &&
     (!selectedModel || selectedDevice.models.some(item => item.id === selectedModel)));
   const designIssue = !experimentNameText.trim() ? 'evaluation.experimentForm.enterAnExperimentName'
-    : !agentName.trim() || (!activeAgent && agents && agentHarness === undefined) ? 'evaluation.experimentAutomatic.selectAgent'
+    : !agentName.trim() || (!activeAgent && agents && agentHarness === undefined && !reusingServerTarget) ? 'evaluation.experimentAutomatic.selectAgent'
       : datasetId && dataset?.id !== datasetId ? 'evaluation.experimentForm.selectADataset'
         : isBenchmark && dataset?.benchmark?.status !== 'ready' ? 'evaluation.benchmarkExperimentForm.theDatasetIsNotReady'
           : reliabilityMode && (!reliabilityCatalog || reliabilityClasses.length === 0) ? 'evaluation.reliability.selectClassRequired'
@@ -823,13 +843,14 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       const saved = await api.createExperiment(projectId, draft, creation.current.key, active.signal);
       if (active.signal.aborted) return;
       setSavedId(saved.id);
+      setCheckingGrading(draft.plan.mode !== 'benchmark' || Boolean(draft.plan.additionalEvaluators?.length));
       await api.startExperiment(projectId, saved.id, creation.current.startKey, active.signal);
       if (!active.signal.aborted) router.push(`/experiments/${encodeURIComponent(saved.id)}`);
     } catch (failure) {
       if (!active.signal.aborted) setError(errorMessage(failure));
     } finally {
       pending.current = undefined;
-      if (!active.signal.aborted) setSaving(false);
+      if (!active.signal.aborted) { setSaving(false); setCheckingGrading(false); }
     }
   }
 
@@ -1164,16 +1185,12 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
           projectId={projectId} agentName={agentName} agentHarness={selectedHarness} traceAgentName={traceAgentName} watch={mode === 'watch'} filters={traceFilters} onFiltersChange={setTraceFilters}
           selectedInputs={selectedTraceInputs} selectedIds={new Set(mappings.keys())} pending={traceSelections.current}
           pendingCount={selectingTraces} onToggle={selectTrace} onClear={clearTraceSelections}
-          renderBindings={dataset ? traces => <div className="space-y-2">
-            <h3 className="text-sm font-medium">{t('evaluation.experimentForm.casesAndTraceOutputs')}</h3>
-            <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.linkToCasesScoringUsesThe')}</p>
-            <ul className="space-y-2">{dataset.cases.map(item => <SpanPicker key={dataset.id + '@' + dataset.revision + ':' + item.id}
-              projectId={projectId} item={item} traces={traces} initial={mappings.get(item.id)} onChange={value => setMappings(previous => {
-                const next = new Map(previous);
-                if (value) next.set(item.id, value); else next.delete(item.id);
-                return next;
-              })} />)}</ul>
-          </div> : undefined} />}
+          renderBindings={dataset ? traces => <TraceCaseBindings key={datasetKey} projectId={projectId}
+            cases={dataset.cases} traces={traces} mappings={mappings} onChange={(id, value) => setMappings(previous => {
+              const next = new Map(previous);
+              if (value) next.set(id, value); else next.delete(id);
+              return next;
+            })} /> : undefined} />}
       </section>}
       {step === 3 && (manualTraceSelection
         ? <TraceExpectedAnswers projectId={projectId} name={experimentNameText} agentName={agentName} dataset={dataset}
@@ -1233,6 +1250,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       {step === 4 && isBenchmark && benchmarkExperiment.customError &&
         <p role="alert" className="text-sm text-error">{evaluationPublicText(benchmarkExperiment.customError)}</p>}
       {localizedError && <p role="alert" className="mt-3 break-words text-sm text-error">{localizedError}</p>}
+      {checkingGrading && <p role="status" className="mt-3 text-sm text-foreground-muted">{t('evaluation.verifier.preparing')}</p>}
       {savedId && localizedError && <Link className="text-sm text-primary hover:underline" href={`/experiments/${encodeURIComponent(savedId)}`}>{t('evaluation.experimentList.openDraft')}</Link>}
       <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
         {step > 1 && <Button type="button" size="sm" variant="ghost"

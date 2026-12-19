@@ -1,6 +1,8 @@
 """Regression coverage for the enterprise Trial relay and sandbox tools."""
 
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import shlex
@@ -183,6 +185,22 @@ class EnterpriseRelayTest(unittest.TestCase):
             client_token, rail_token = "c" * 32, "r" * 32
             relay = Relay(root, client_token, rail_token)
             request_id = "ca4b2b82-6823-4fd9-8d6c-ed07d3be3396"
+            project = "http://example.test:3002/v1/projects/default"
+            token = hmac.new(b"device-key", ("jiuwen-trace-v1\n" + project).encode(), hashlib.sha256).hexdigest()
+            route = hashlib.sha256(token.encode()).hexdigest()
+            target = root / f"trace-target-{route}.json"
+            target.write_text(json.dumps({"token": "device-key", "project": project, "endpoint": project + "/observation/otlp/v1/traces"}))
+            target.chmod(0o600)
+            valid = {"session": "web_test", "traceRoute": route,
+                     "traceProof": hmac.new(token.encode(), b"web_test", hashlib.sha256).hexdigest()}
+            self.assertEqual(relay.dispatch("trace", client_token, valid)[0], 403)
+            (root / "trace-routing-v1.ready").touch(mode=0o600)
+            for auth in (client_token, rail_token):
+                self.assertEqual(relay.dispatch("trace", auth, {
+                    "session": "web_test", "traceRoute": route, "traceProof": "0" * 64,
+                })[0], 403)
+            marker = root / "sessions" / ("trace-" + hashlib.sha256(b"web_test").hexdigest())
+            self.assertFalse(marker.exists())
             outgoing = []
             model_inputs = []
             probe = {}
@@ -202,6 +220,7 @@ class EnterpriseRelayTest(unittest.TestCase):
                 return reply
 
             async def run_first_model(instruction):
+                self.assertEqual(json.loads(marker.read_text())["route"], route)
                 status, result = await rail("preflight", {"reliabilityVersion": RELIABILITY_VERSION} if current_rail else {})
                 if status != 200:
                     messages.put_nowait(b'{"failed": true}\n')
@@ -284,7 +303,8 @@ class EnterpriseRelayTest(unittest.TestCase):
             adapter = SimpleNamespace(model_name="model", context_id="trial-1", logs_dir=root / "trial-1" / "agent",
                                       config={"agentId": "enterprise"}, request=request, options=options)
             environment = SimpleNamespace(exec=execute)
-            with patch("jiuwen_enterprise_agent.asyncio.create_subprocess_exec", return_value=Node()), \
+            with patch.dict(os.environ, INSIGHT_HARBOR_TRACE_TOKEN=token), \
+                    patch("jiuwen_enterprise_agent.asyncio.create_subprocess_exec", return_value=Node()), \
                     patch("jiuwen_enterprise_agent.sandbox_tool", side_effect=read_file):
                 if wrong_sandbox:
                     with self.assertRaisesRegex(RuntimeError, "binding verification failed"):

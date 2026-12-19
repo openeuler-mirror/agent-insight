@@ -1,5 +1,5 @@
 import { experimentAgentName, experimentHarness } from '../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
-import { isEnterpriseEvaluationAgent } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { isMountedHarborAgent } from '../../../../packages/core/evaluation/interfaces/harbor-benchmark';
 import type { Locale, Translate } from '../i18n/messages';
 import type { ReliabilityExclusionReason } from './api/benchmark';
 
@@ -138,9 +138,7 @@ export function reliabilitySlots(
 export function isReliabilitySupportedAgent(platform: string, agent: string): boolean {
   const harness = experimentHarness(platform);
   const name = experimentAgentName(harness, agent);
-  return (harness === 'opencode' && Boolean(name) && name !== 'opencode')
-    || (harness === 'xiaoo' && name === 'xiaoo')
-    || (harness === 'openjiuwen' && (name === 'jiuwenswarm' || isEnterpriseEvaluationAgent(name)));
+  return isMountedHarborAgent(harness, name);
 }
 
 /**

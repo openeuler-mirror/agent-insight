@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+export { evaluateWithSettings } from './evaluator-attempts';
+import { bindCustomGrader, prepareGrading, scoreCaseItems, type CaseItem } from './sandbox-scoring';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { isEnterpriseEvaluationAgent } from '../../foundation/device-protocol/evaluation-execution';
 import type { DatasetVersion } from '../interfaces/dataset-service';
-import type { Evaluator, EvaluatorInput, EvaluatorRef, EvaluatorRegistry, EvaluatorRunSettings, EvaluationEvidenceReader, EvaluationValue } from '../interfaces/evaluation-service';
+import type { Evaluator, EvaluatorRef, EvaluatorRegistry, EvaluationEvidenceReader, EvaluationValue } from '../interfaces/evaluation-service';
 import { legacyExecutionTimeoutSeconds, ordinaryExecutionLimits } from '../interfaces/experiment-service';
 import type {
   CaseResult, Experiment, ExperimentCase, ExperimentDeviceSelection, ExperimentDeviceTarget, ExperimentDraft, ExperimentExecutor,
@@ -13,7 +14,7 @@ import type {
 import { experimentAgentName, experimentHarness, type ExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import type { ClaimedExperiment } from '../interfaces/internal/experiment-records';
 import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExperimentId, maxExperimentCases, parseExperimentDraft } from '../validation/experiment-input';
-import { isEvaluatorExecutionFailure, sameExperimentEvaluator, trackOrdinaryCase } from './experiment-case-progress';
+import { isEvaluatorExecutionFailure, sameExperimentEvaluator, trackOrdinaryCase, runCasePool } from './experiment-case-progress';
 import { readExperimentCaseContext, readExperimentCaseInputs } from './experiment-case-context';
 import { findModelComparison } from './experiment-model-comparison';
 import { validateExperimentWatchEvaluators } from './experiment-watch';
@@ -44,7 +45,7 @@ export function getExperimentEvaluators(evaluators: EvaluatorRegistry, refs: rea
   snapshots?: FrozenExperimentPlan['customEvaluatorSnapshots'], custom?: CustomExperimentEvaluators) {
   return refs.map(ref => {
     const pinned = snapshots?.find(item => item.id === ref.key && item.version === ref.version);
-    const evaluator = pinned && custom ? pinnedCustomEvaluator(pinned, custom) : evaluators.get(ref);
+    const evaluator = pinned && custom ? bindCustomGrader(evaluators, pinnedCustomEvaluator(pinned, custom), pinned) : evaluators.get(ref);
     if (!evaluator || (!allowTrajectory && evaluator.required.includes('trajectory'))) {
       throw experimentError('EXPERIMENT_EVALUATOR_UNAVAILABLE', 'invalid-input', '指定的评估器版本未注册或不适用于此运行。');
     }
@@ -56,94 +57,41 @@ export function canScoreWithoutTraceOutput(scorers: readonly Evaluator[]) {
   return scorers.length > 0 && scorers.every(scorer => scorer.required.includes('trajectory') && !scorer.required.includes('output'));
 }
 
-function evaluatorFailure(error: unknown, timedOut: boolean, invalidJson: boolean) {
-  if (timedOut) return { code: 'EXPERIMENT_EVALUATOR_TIMEOUT', message: 'The evaluator exceeded its time limit.' };
-  if (error instanceof ApplicationError) return { code: error.definition.code, message: error.definition.safeMessage };
-  if (invalidJson) return { code: 'EXPERIMENT_JUDGE_OUTPUT_INVALID_JSON', message: 'The evaluator model returned invalid JSON or an unexpected structure.' };
-  return { code: 'EXPERIMENT_EVALUATOR_FAILED', message: 'The evaluator could not finish scoring.' };
-}
-
-export async function evaluateWithSettings(context: WorkspaceContext, evaluator: Evaluator, input: EvaluatorInput,
-  reader: EvaluationEvidenceReader, settings?: EvaluatorRunSettings, defaults?: ExperimentPlan['evaluatorDefaults']) {
-  const ordinary = input.source === 'ordinary_experiment';
-  const modelEvaluator = evaluator.usesModel || evaluator.source === 'custom';
-  const matching = settings?.matching;
-  const attemptSettings = {
-    ...(ordinary && modelEvaluator && { timeoutSeconds: 300, maxRetries: 2 }),
-    ...(modelEvaluator && defaults),
-    ...settings,
-  };
-  const useAttemptPolicy = !(ordinary && evaluator.usesModel === false) &&
-    (attemptSettings.timeoutSeconds !== undefined || attemptSettings.maxRetries !== undefined ||
-      Boolean(settings && !matching));
-  if (!ordinary && !useAttemptPolicy) {
-    return evaluator.evaluate(context, matching ? { ...input, matching } : input, reader);
-  }
-  const maxRetries = useAttemptPolicy ? attemptSettings.maxRetries ?? 0 : 0;
-  let repairPrompt: string | undefined;
-  for (let attempt = 0; ; attempt++) {
-    context.signal?.throwIfAborted();
-    const deadline = new AbortController();
-    const timer = useAttemptPolicy ? setTimeout(() => deadline.abort(), (attemptSettings.timeoutSeconds ?? 120) * 1_000) : undefined;
-    const scoringComplete = () => clearTimeout(timer);
-    const timeout = deadline.signal;
-    const signal = context.signal ? AbortSignal.any([context.signal, timeout]) : timeout;
-    let rejectAbort: (reason: unknown) => void;
-    const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
-    const onAbort = () => rejectAbort(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    try {
-      const result = await Promise.race([aborted,
-        useAttemptPolicy
-          ? evaluator.evaluate({ ...context, signal }, { ...input, scoringComplete, retry: { repairPrompt }, matching }, reader)
-          : evaluator.evaluate(context, matching ? { ...input, matching } : input, reader)]);
-      signal.throwIfAborted();
-      return useAttemptPolicy ? { ...result, evidence: { ...result.evidence, attempts: attempt + 1 } } : result;
-    } catch (error) {
-      context.signal?.throwIfAborted();
-      const parseError = error instanceof Error && error.name === 'JudgeOutputParseError';
-      if (parseError && 'repairPrompt' in error && typeof error.repairPrompt === 'string') repairPrompt = error.repairPrompt;
-      const retryable = timeout.aborted || parseError || (error instanceof ApplicationError && error.definition.retryable);
-      if (attempt >= maxRetries || !retryable) {
-        const failure = evaluatorFailure(error, timeout.aborted, ordinary && parseError);
-        return { caseId: input.caseId, evaluator: { key: evaluator.key, version: evaluator.version }, status: 'unscored' as const,
-          reason: ordinary ? failure.message : failure.code, ...(ordinary && { failureCode: failure.code }),
-          evidence: { attempts: attempt + 1, ...(evaluator.source === 'custom' && { evaluatorName: evaluator.name }) } };
-      }
-      await delay(250 * 2 ** attempt, undefined, { signal: context.signal });
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', onAbort);
-    }
-  }
-}
-
 export async function evaluateExperimentCase(context: WorkspaceContext, runId: string, item: ExperimentCase,
   scorers: readonly Evaluator[], runtime?: ExperimentExecutor, deviceSelection?: ExperimentDeviceSelection,
   readTrajectory?: ExperimentTrajectoryReader, evidenceOwner?: string, policy?: Pick<ExperimentPlan, 'evaluatorSettings' | 'evaluatorDefaults'>,
-  execution?: { concurrency?: number; agentTimeoutSeconds?: number }, update?: CaseProgressUpdate,
-  saved?: Pick<OrdinaryCaseExecution, 'actualOutput' | 'traceId' | 'partialResults'>): Promise<CaseResult[]> {
+  execution?: { concurrency?: number; agentTimeoutSeconds?: number; onAnswered?: () => void }, update?: CaseProgressUpdate,
+  saved?: Pick<OrdinaryCaseExecution, 'actualOutput' | 'traceId' | 'partialResults' | 'sourceTrial' | 'traceUnavailable'>): Promise<CaseResult[]> {
   context.signal?.throwIfAborted();
   const scoringContext = evidenceOwner ? { ...context, principalId: evidenceOwner } : context;
   let output: EvaluationValue | undefined = saved?.actualOutput ?? item.output;
   let traceId = saved?.traceId ?? item.traceId;
+  let sourceTrial = saved?.sourceTrial ?? item.sourceTrial;
+  let traceUnavailable = saved?.traceUnavailable;
   if (runtime && saved?.actualOutput === undefined) {
     const turns = item.conversation === undefined ? [] : conversationTurns(item.conversation, () => { throw invalidExperimentPlan(); });
     const conversation = turns.length > 1 ? { version: 1 as const, turns: turns.map(({ id, input }) => ({ id, input })) } : undefined;
     if (conversation && !deviceSelection) throw experimentError('MULTI_TURN_UNSUPPORTED', 'invalid-input', '所选执行目标未声明支持多轮会话。');
+    const needsTrace = scorers.some(entry => entry.required.includes('trajectory'));
     const executed = await runtime.executeCase(runtime.usesOwnerModel ? scoringContext : context, { runId, caseId: item.id, prompt: item.input, ...(conversation && { conversation }), timeoutMs: (execution?.agentTimeoutSeconds ?? legacyExecutionTimeoutSeconds) * 1000,
-      ...(update && { waitingForTrace: () => update({ phase: 'trace' }) }),
+      ...((deviceSelection || runtime.key === 'device') && { needsTrace }),
+      ...(execution?.onAnswered && { onAnswered: execution.onAnswered }),
+      ...(update && { waitingForTrace: () => { execution?.onAnswered?.(); return update({ phase: 'trace' }); } }),
       ...((execution?.concurrency ?? 1) > 1 && { parallelCases: true }), deviceSelection });
     output = executed.text;
     traceId = executed.traceId;
-    await update?.({ phase: 'evaluation', traceId, actualOutput: executed.text });
+    sourceTrial = executed.sourceTrial;
+    traceUnavailable = executed.traceUnavailable;
+    await update?.({ phase: 'evaluation', traceId, ...(sourceTrial && { sourceTrial, traceUnavailable }), actualOutput: executed.text });
   }
+  execution?.onAnswered?.();
   const results: CaseResult[] = [...(saved?.partialResults ?? [])];
   const pending = scorers.filter(evaluator => !results.some(result => sameExperimentEvaluator(result.evaluator, evaluator)));
   const needsTrajectory = pending.some(evaluator => evaluator.readsOptionalTrajectory || evaluator.required.includes('trajectory'));
-  const frozen = pending.length && traceId && readTrajectory && (item.artifact || needsTrajectory) ? await readTrajectory(
+  const frozen = !traceUnavailable && pending.length && traceId && readTrajectory && (item.artifact || needsTrajectory) ? await readTrajectory(
     scoringContext, traceId, runtime ? undefined : item.artifact, 'experiment-result:' + hash(JSON.stringify([runId, item.id, traceId])),
   ) : undefined;
+  const jobs: CaseItem[] = [];
   for (const evaluator of pending) {
     context.signal?.throwIfAborted();
     await update?.({ evaluator, state: 'running' });
@@ -157,16 +105,22 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
     const { caseContext, conversation, skillTrigger, faultInjectionType } = item;
     const configured = policy?.evaluatorSettings?.find(setting => setting.key === evaluator.key && setting.version === evaluator.version)
       ?? (evaluator.source === 'custom' ? { key: evaluator.key, version: evaluator.version } : undefined);
-    const evaluated = await evaluateWithSettings(scoringContext, evaluator, { caseId: item.id, ...(policy && { source: 'ordinary_experiment' as const }),
+    jobs.push({ evaluator, input: { caseId: item.id, ...(policy && { source: 'ordinary_experiment' as const }),
       taskInput: evaluator.source === 'custom' && item.artifact ? item.recordedInput : item.input,
       datasetInput: item.datasetInput,
       allowMissingReference: item.allowMissingReference, evaluationFocus: item.evaluationFocus,
       output, reference: item.reference, referenceDatasetId: item.referenceDatasetId, referencePoints: item.referencePoints, referenceTrajectory: item.referenceTrajectory, caseContext, conversation, skillTrigger, faultInjectionType, trajectory: frozen?.trajectory },
-    frozen?.reader ?? noTrajectory, configured, policy?.evaluatorDefaults);
-    const result = { ...evaluated, traceId };
+      settings: configured, defaults: policy?.evaluatorDefaults });
+  }
+  await scoreCaseItems(scoringContext, jobs, frozen?.reader ?? noTrajectory, sourceTrial, async (evaluated, index) => {
+    const { evaluator } = jobs[index];
+    const result = { ...evaluated, traceId, ...(sourceTrial && { sourceTrial }) };
     results.push(result);
     await update?.({ evaluator, state: isEvaluatorExecutionFailure(result) ? 'failed' : result.status, result });
-  }
+  });
+  results.sort((a, b) => scorers.findIndex(s => sameExperimentEvaluator(s, a.evaluator)) -
+    scorers.findIndex(s => sameExperimentEvaluator(s, b.evaluator)));
+  if (sourceTrial && results.length) results[0] = { ...results[0], sourceTrial };
   if (runtime && typeof output === 'string' && results.length) {
     // Store the execution output once per case in the same checkpoint as its scores.
     results[0] = { ...results[0], actualOutput: output };
@@ -358,7 +312,7 @@ export function createExperimentService({
     };
   }
 
-  async function run(context: WorkspaceContext, { jobId, plan, savedCaseIds, failedCaseIds, ownerId, caseProgress }: ClaimedExperiment, leaseToken: string) {
+  async function run(context: WorkspaceContext, { jobId, plan, savedCaseIds, failedCaseIds, ownerId, caseProgress }: ClaimedExperiment, leaseToken: string, controller: AbortController) {
     const watch = plan.mode === 'score_only' && plan.watch;
     if (watch && !scoreWatchCase) {
       throw experimentError('EXPERIMENT_WATCH_UNAVAILABLE', 'unavailable', '持续评估当前不可用。');
@@ -372,31 +326,30 @@ export function createExperimentService({
     const settled = new Set([...savedCaseIds, ...failedCaseIds]);
     const pending = plan.cases.filter(item => !settled.has(item.id));
     let hasFailedEvaluator = failedCaseIds.length > 0;
-    let firstFailure: PromiseRejectedResult | undefined;
-    for (let start = 0; start < pending.length; start += width) {
-      context.signal?.throwIfAborted();
-      const batch = pending.slice(start, start + width);
-      const completed = await Promise.allSettled(batch.map(async item => {
-        const saved = caseProgress && Object.hasOwn(caseProgress, item.id) ? caseProgress[item.id] : undefined;
-        const results = await trackOrdinaryCase(plan.evaluators, Boolean(provider),
-          progress => {
+    const caseOrder = new Map(plan.cases.map((item, index) => [item.id, index]));
+
+    async function processCase(item: ExperimentCase, onAnswered: () => void) {
+      const saved = caseProgress && Object.hasOwn(caseProgress, item.id) ? caseProgress[item.id] : undefined;
+      const results = await trackOrdinaryCase(plan.evaluators, Boolean(provider),
+        async progress => {
+          context.signal?.throwIfAborted();
+          if (await records.recordCaseProgress(context, jobId, leaseToken, item.id, progress) === false) {
+            controller.abort();
             context.signal?.throwIfAborted();
-            return records.recordCaseProgress(context, jobId, leaseToken, item.id, progress);
-          },
-          update => watch && scoreWatchCase
-            ? scoreWatchCase({ ...context, principalId: ownerId }, plan.evaluators, item,
-              (evaluator, state, result) => update({ evaluator, state, result }), saved?.partialResults)
-            : evaluateExperimentCase(context, jobId, item, scorers, provider, selection, evidence.readTrajectory, ownerId, plan, execution, update, saved),
-          saved);
-        context.signal?.throwIfAborted();
-        if (results.some(isEvaluatorExecutionFailure)) hasFailedEvaluator = true;
-        return records.checkpointCase(context, jobId, leaseToken, item.id, results);
-      }));
+          }
+        },
+        update => watch && scoreWatchCase
+          ? scoreWatchCase({ ...context, principalId: ownerId }, plan.evaluators, item,
+            (evaluator, state, result) => update({ evaluator, state, result }), saved?.partialResults)
+          : evaluateExperimentCase(context, jobId, item, scorers, provider, selection, evidence.readTrajectory, ownerId, plan,
+            execution && { ...execution, onAnswered }, update, saved),
+        saved);
       context.signal?.throwIfAborted();
-      if (completed.some(result => result.status === 'fulfilled' && !result.value)) return false;
-      firstFailure ??= completed.find(result => result.status === 'rejected');
+      if (results.some(isEvaluatorExecutionFailure)) hasFailedEvaluator = true;
+      if (!await records.checkpointCase(context, jobId, leaseToken, item.id, results, caseOrder)) controller.abort();
     }
-    if (firstFailure) throw firstFailure.reason;
+
+    await runCasePool(pending, width, context.signal, processCase);
     if (hasFailedEvaluator) throw experimentError('EXPERIMENT_CASE_FAILED', 'upstream-failure', '部分用例执行失败。');
     return true;
   }
@@ -426,6 +379,7 @@ export function createExperimentService({
     async start(context, id, key) {
       checkKey(key);
       if (!isOrdinaryExperimentId(id)) throw missing();
+      await prepareGrading(evaluators);
       return records.start(context, id, { runId: randomUUID(), key });
     },
     async copyAndStart(context, id, key) {
@@ -433,6 +387,7 @@ export function createExperimentService({
       if (key.length > 128) throw experimentError('EXPERIMENT_INVALID_KEY', 'invalid-input', '请提供有效的 Idempotency-Key。');
       if (!isOrdinaryExperimentId(id)) throw missing();
       const now = new Date();
+      await prepareGrading(evaluators);
       return records.copyAndStart(context, id, {
         copyId: randomUUID(), name: defaultExperimentName(now), createdAt: now.toISOString(),
         runId: randomUUID(), key, requestDigest: hash(JSON.stringify(['copy', id])),
@@ -475,7 +430,7 @@ export function createExperimentService({
       let outcome: { errorId?: string; errorCode?: string } = {};
       try {
         onClaimed?.();
-        if (!await run({ ...context, signal }, claimed, lease)) return true;
+        if (!await run({ ...context, signal }, claimed, lease, controller)) return true;
       } catch (error) {
         if (signal.aborted) return true;
         const { response } = reporter.capture(error, { requestId: context.requestId, module: 'evaluation', instanceId, jobId });

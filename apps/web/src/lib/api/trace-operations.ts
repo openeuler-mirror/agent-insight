@@ -1,4 +1,6 @@
+import { experimentAgentName, experimentHarness } from '../../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
 import { createUiError } from '../../i18n/client-message';
+import type { Translate } from '../../i18n/messages';
 import { parseTraceClauses } from './trace-clauses';
 import { requestJson, requestResponse } from './json-request';
 import type { TraceTag } from './version-management';
@@ -92,6 +94,15 @@ export interface TraceRun {
   latencyMs?: number;
   tokens?: number;
   tags?: ExecutionTag[];
+}
+
+export function traceAgentLabel(item: TraceRun, t: Translate): string {
+  const name = item.agentLabel || item.agentName || item.agents?.[0];
+  const harness = experimentHarness(item.framework) || experimentHarness(item.platform);
+  if (name && harness === 'xiaoo' && experimentAgentName(harness, name.trim()) === 'xiaoo') {
+    return t('tracePage.xiaooDefaultAgent');
+  }
+  return name || item.framework || item.platform || '—';
 }
 
 export function traceListSelectionId(item: TraceRun): string | undefined {

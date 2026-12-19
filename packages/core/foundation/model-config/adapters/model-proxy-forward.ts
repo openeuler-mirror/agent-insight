@@ -10,6 +10,11 @@ const maxResponseBytes = 4 * 1024 * 1024;
 const failure = () => modelConfigError('MODEL_PROXY_UPSTREAM_FAILED', 'upstream-failure', 'The configured provider returned an invalid response.');
 const invalid = () => modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'The model request exceeds its permitted bounds.');
 
+export function upstreamHttpError(status: number) {
+  return modelConfigError('MODEL_UPSTREAM_HTTP_ERROR', 'upstream-failure', 'The model service returned HTTP ' + status + '.',
+    status === 408 || status === 429 || status >= 500);
+}
+
 function payloadFor(config: ModelConnection, input: ModelForwardRequest, options: ModelForwardOptions = {}) {
   const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
   const budget = options.maxOutputTokens;
@@ -125,8 +130,17 @@ export async function forwardModelRequest(config: ModelConnection, path: ModelPr
   const started = performance.now();
   const { body, maxOutputTokens } = payloadFor(config, input, options);
   let response: Response;
-  try { response = await request(body); } catch { throw failure(); }
+  try { response = await request(body); }
+  catch {
+    if (options?.reportHttpErrors) throw modelConfigError('MODEL_PROXY_UPSTREAM_FAILED', 'upstream-failure',
+      'The configured provider could not be reached.', true);
+    throw failure();
+  }
   const mediaType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase();
+  if (!response.ok && options?.reportHttpErrors) {
+    await response.body?.cancel();
+    throw upstreamHttpError(response.status);
+  }
   if (!response.ok || !response.body || mediaType !== (input.stream ? 'text/event-stream' : 'application/json')) {
     await response.body?.cancel();
     throw failure();

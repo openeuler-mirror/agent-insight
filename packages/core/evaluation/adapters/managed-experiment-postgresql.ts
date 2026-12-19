@@ -1,3 +1,4 @@
+import { readTraceLinks, traceSchedule, type TraceSchedule } from './experiment-trace-links';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { randomUUID } from 'node:crypto';
@@ -15,7 +16,7 @@ type Owner = { projectId: string; workspaceId: string; ownerId: string };
 type Scoped = Owner & { id: string };
 type Operation = Scoped & { key: string; fingerprint: string };
 type Result = { added: number; reused: number; evaluating: boolean };
-type Row = { plan_revision: string; created_at: Date; state: ExperimentState; plan_json: string; results_json: string | null;
+type Row = TraceSchedule & { plan_revision: string; created_at: Date; state: ExperimentState; plan_json: string; results_json: string | null;
   case_progress_json: string | null; lease_until: Date | null; pending?: boolean };
 const owner = (context: WorkspaceContext): Owner => ({ projectId: context.projectId, workspaceId: context.workspaceId, ownerId: context.principalId });
 const args = (q: Owner) => [q.projectId, q.workspaceId, q.ownerId];
@@ -23,7 +24,7 @@ const idArgs = (q: Scoped) => [...args(q), q.id];
 const opArgs = (q: Operation) => [...args(q), q.key];
 const owned = 'project_id=$1 AND workspace_id=$2 AND owner_id=$3';
 const keyed = owned + ' AND experiment_id=$4';
-const base = 'SELECT plan_revision::varchar,created_at,state,plan_json,results_json,case_progress_json,lease_until FROM evaluation_experiments WHERE ' + keyed;
+const base = 'SELECT plan_revision::varchar,created_at,state,plan_json,results_json,case_progress_json,lease_until,trace_link_due_ms,trace_links_json FROM evaluation_experiments WHERE ' + keyed;
 const read = statement<'read', Scoped, Row>('read', 'evaluation.management-read', base + ' AND deleted_at IS NULL', idArgs);
 const lock = statement<'lock', Scoped, Row>('lock', 'evaluation.management-lock', base + ' AND deleted_at IS NULL', idArgs);
 const getOperation = statement<'read', Operation, { experiment_id: string; request_digest: string; response_json: string }>('read',
@@ -37,7 +38,7 @@ const activeRetry = statement<'read', Scoped, { retry_id: string }>('read', 'eva
 const stopRetries = statement<'write', Scoped, { lease_until: Date | null }>('write', 'evaluation.management-stop-retries',
   "DELETE FROM evaluation_experiment_retries WHERE " + keyed + " AND state IN ('queued','running') RETURNING lease_until", idArgs);
 const remove = statement<'write', Scoped, never>('write', 'evaluation.management-delete',
-  `UPDATE evaluation_experiments SET deleted_at=clock_timestamp(), lease_token=NULL, lease_until=NULL,
+  `UPDATE evaluation_experiments SET deleted_at=clock_timestamp(), lease_token=NULL, lease_until=NULL, trace_links_json=NULL, trace_link_due_ms=NULL,
     state=CASE WHEN state IN ('draft','queued','running') THEN 'cancelled' ELSE state END
     WHERE ${keyed} AND deleted_at IS NULL`, idArgs);
 const clearScores = statement<'write', Scoped & { resultIds: string[] }, never>('write', 'evaluation.management-clear-case-scores',
@@ -47,13 +48,13 @@ const clearComments = statement<'write', Scoped & { caseId: string; resultIds: s
   'DELETE FROM evaluation_experiment_comments WHERE ' + keyed +
   " AND (target_kind='case' AND target_id=$5 OR target_kind='result' AND target_id=ANY($6::varchar[]))",
   q => [...idArgs(q), q.caseId, q.resultIds]);
-const update = statement<'write', Scoped & { plan: FrozenExperimentPlan; results: readonly CaseResult[] | null; progressJson: string | null }, never>('write',
+const update = statement<'write', Scoped & TraceSchedule & { plan: FrozenExperimentPlan; results: readonly CaseResult[] | null; progressJson: string | null }, never>('write',
   'evaluation.management-update-plan', `UPDATE evaluation_experiments SET plan_json=$5, view_plan_json=$6,
-    total_cases=$7,completed_cases=$8,results_json=$9,case_progress_json=$10,plan_revision=plan_revision+1 WHERE ${keyed} AND deleted_at IS NULL`,
+    total_cases=$7,completed_cases=$8,results_json=$9,case_progress_json=$10,trace_links_json=$11,trace_link_due_ms=$12,plan_revision=plan_revision+1 WHERE ${keyed} AND deleted_at IS NULL`,
   q => {
     const { cases, runtimeVersion: _runtime, customEvaluatorSnapshots: _custom, ...view } = q.plan;
     return [...idArgs(q), JSON.stringify(q.plan), JSON.stringify(view), cases.length,
-      new Set(q.results?.map(row => row.caseId)).size, q.results ? JSON.stringify(q.results) : null, q.progressJson];
+      new Set(q.results?.map(row => row.caseId)).size, q.results ? JSON.stringify(q.results) : null, q.progressJson, q.trace_links_json, q.trace_link_due_ms];
   });
 const saveCancellation = statement<'write', Scoped & { cancellationId: string; expiresAt: string }, never>('write',
   'evaluation.management-save-cancellation',
@@ -115,7 +116,7 @@ export function createManagedExperimentRecords(runner: TransactionRunner<Workspa
         const plan = { ...snapshot.plan, cases: [...snapshot.plan.cases, ...additions.map(add => add.frozen)],
           evidence: [...snapshot.plan.evidence, ...additions.map(add => add.selection)] };
         const results = row.results_json ? [...snapshot.results, ...additions.flatMap(add => add.results)] : null;
-        await db.execute(update, { ...query, plan, results, progressJson: row.case_progress_json });
+        await db.execute(update, { ...query, plan, results, ...traceSchedule([]), progressJson: row.case_progress_json });
       }
       const result = { added: additions.length, reused, evaluating: false };
       await db.execute(putOperation, { ...query, result });
@@ -159,7 +160,8 @@ export function createManagedExperimentRecords(runner: TransactionRunner<Workspa
     const results = row.results_json ? snapshot.results.filter(item => item.caseId !== caseId) : null;
     const progress = row.case_progress_json ? JSON.parse(row.case_progress_json) as Record<string, unknown> : undefined;
     if (progress) delete progress[caseId];
-    await db.execute(update, { ...query, plan, results, progressJson: progress ? JSON.stringify(progress) : null });
+    const pending = readTraceLinks(row, Date.now()).filter(link => link.caseId !== caseId);
+    await db.execute(update, { ...query, plan, results, ...traceSchedule(pending), progressJson: progress ? JSON.stringify(progress) : null });
     await db.execute(clearScores, { ...query, resultIds: removed });
     await db.execute(clearComments, { ...query, caseId, resultIds: removed });
     return { deleted: true as const, experimentDeleted: false };

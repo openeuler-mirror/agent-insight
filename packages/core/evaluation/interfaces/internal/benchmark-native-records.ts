@@ -7,11 +7,12 @@ import type { PinnedTrajectoryEvaluator } from './trajectory-custom-evaluators';
 import type { SavedScore, StoredComment } from './experiment-feedback';
 import type {
   BenchmarkArtifact, BenchmarkCaseResult, BenchmarkEnvironment, BenchmarkExperiment, BenchmarkManifest,
-  BenchmarkNormalizedResult,
+  BenchmarkNormalizedResult, BenchmarkSkillRef,
 } from '../benchmark-service';
-import type { ReliabilityEvidence } from '../harbor-benchmark';
+import type { HarborSkillBinding, ReliabilityEvidence } from '../harbor-benchmark';
 
 export interface NativeBenchmarkExperiment {
+  pinnedAgentSkill?: HarborSkillBinding;
   experiment: BenchmarkExperiment;
   manifest: BenchmarkManifest;
   runId?: string;
@@ -64,6 +65,8 @@ export interface NativeBenchmarkCase {
   enterpriseTrace?: { sessionId: string; requestId: string };
   additionalEvaluation?: {
     state: 'pending' | 'completed' | 'cancelled';
+    startedAt?: number;
+    finishedAt?: number;
     traceDeadline: number;
     traceOnly?: boolean;
     results: CaseResult[];
@@ -109,7 +112,7 @@ export interface NativeBenchmarkRecords {
   create(context: WorkspaceContext, row: NativeBenchmarkExperiment, key: string, hash: string, cases: readonly NativeBenchmarkCase[]): Promise<NativeBenchmarkExperiment>;
   created?(context: WorkspaceContext, key: string, hash: string): Promise<NativeBenchmarkExperiment | undefined>;
   getExperiment(context: WorkspaceContext, id: string): Promise<NativeBenchmarkExperiment>;
-  list(context: WorkspaceContext, ids?: readonly string[]): Promise<NativeBenchmarkExperiment[]>;
+  list(context: WorkspaceContext, ids?: readonly string[], skill?: BenchmarkSkillRef): Promise<NativeBenchmarkExperiment[]>;
   baseline(context: WorkspaceContext, experiment: BenchmarkExperiment): Promise<ExperimentBaselinePoint[]>;
   listCases(context: WorkspaceContext, id: string): Promise<NativeBenchmarkCase[]>;
   changeExperiment<T>(context: WorkspaceContext, id: string, change: (row: NativeBenchmarkExperiment, cases: NativeBenchmarkCase[], at: number) =>

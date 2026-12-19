@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWorkbenchEvaluationApi } from '../../../../../apps/web/src/lib/api/workbench-evaluation';
+import { createWorkbenchEvaluationApi, workbenchBenchmarkSkill, workbenchSkillGroups } from '../../../../../apps/web/src/lib/api/workbench-evaluation';
 import { createSkillWorkbenchClient } from '../../../../../apps/web/src/lib/api/skill-workbench';
 import { evaluatorField, readWorkbenchEvaluatorConfiguration, readWorkbenchRuntimeOptions } from '../../../../../apps/web/src/lib/api/workbench-run-options';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
@@ -56,6 +56,42 @@ test('reads experiment options by Skill version, freezes selected inputs, and ge
     [base + '/experiments', 'POST', { ...input, sessionId: 'work-2', version: 2 }],
     [base + '/trigger-datasets', 'POST', { modelConfigId: 'model-1' }],
   ]);
+});
+
+test('editing a Skill Benchmark loads its original plan and rejects a different Skill, version or comparison mode', async () => {
+  const asset = { name: 'guide', version: 4 };
+  const versions = [4, 3, 2, 1, 0];
+  assert.deepEqual(workbenchSkillGroups(4, versions), { control: 4, skill: 3 });
+  assert.deepEqual(workbenchSkillGroups(4, [4]), { control: null, skill: 4 });
+  for (const groups of [{ control: 4, skill: 2 }, { control: null, skill: 0 },
+    { control: 4, skill: null }, { control: null, skill: 4 }]) {
+    const draft = { preset: 'skill-ab' as const, versionAEnabled: groups.control !== null,
+      versionBEnabled: groups.skill !== null, compareVersion: groups.skill ?? undefined };
+    assert.deepEqual(workbenchSkillGroups(4, versions, draft), groups);
+    const ref = workbenchBenchmarkSkill(asset.name, 4, groups);
+    assert.deepEqual(workbenchSkillGroups(4, versions, undefined, ref), groups);
+    if (groups.skill === 4) assert.deepEqual(ref, { ...asset, compare: true });
+    else assert.deepEqual(ref.groups, groups);
+  }
+  assert.deepEqual(workbenchBenchmarkSkill(asset.name, 4), { ...asset, compare: false });
+  const item = { id: 'benchmark-native-one', name: 'Comparison', preset: 'skill-ab' as const,
+    status: 'completed', caseCount: 1, createdAt: '2026-12-18T09:04:15Z' };
+  const plan = { mode: 'benchmark', agentSkill: { ...asset, compare: true }, caseIds: ['case-2'],
+    dataset: { id: 'swe', revision: 'v1', digest: 'digest' }, agent: 'build', platform: 'opencode',
+    clientId: 'device-1', model: 'model', concurrency: 2, timeoutSeconds: 240,
+    additionalEvaluators: [{ key: 'answer', version: '1' }] };
+  const client = createWorkbenchEvaluationApi(async (url, init) => {
+    assert.equal(url, '/v1/projects/p/evaluation/experiments/' + item.id + '/report');
+    assert.equal(init?.method ?? 'GET', 'GET');
+    return Response.json({ experiment: { id: item.id, plan } });
+  });
+  assert.deepEqual(await client.reusableBenchmarkPlan('p', asset, item), plan);
+  await assert.rejects(client.reusableBenchmarkPlan('p', { ...asset, name: 'other' }, item));
+  await assert.rejects(client.reusableBenchmarkPlan('p', { ...asset, version: 3 }, item));
+  const single = { ...item, preset: 'use-case' as const };
+  await assert.rejects(client.reusableBenchmarkPlan('p', asset, single));
+  plan.agentSkill.compare = false;
+  assert.deepEqual(await client.reusableBenchmarkPlan('p', asset, single), plan);
 });
 
 test('preserves a coded conflict and persists the workbench evaluation view by session', async () => {

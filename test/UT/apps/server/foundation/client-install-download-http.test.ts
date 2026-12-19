@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../
 
 const prefix = '/v1/platform';
 const token = 'local-download-test-credential';
-async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now, autoOrigin = false) {
+async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now, autoOrigin = false, release?: string) {
   const authorize: ProjectRequest = async (req, projectId, requestId) => {
     if (req.headers.authorization !== 'Bearer ' + token) {
       throw new ApplicationError({
@@ -42,7 +43,7 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
     const entry = key === 'opencode' ? '{setup(){}}' : 'function(){}';
     return { ...file, bytes: Buffer.from(file.bytes + 'export default Object.assign(' + entry + ',{insightCheck(){}});') };
   } };
-  const distribution = bootstrap ? {
+  const distribution = release ? createFilesystemInstallDownloads(release, 8) : bootstrap ? {
     ...fixtures,
     async getInstaller(...args: Parameters<typeof fixtures.getInstaller>) {
       if (args[1].variant !== 'ras-client') return fixtures.getInstaller(...args);
@@ -87,6 +88,29 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
   });
   return { origin, client };
 }
+
+test('streams only authenticated Linux Harbor bundles with the manifest checksum', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'harbor-release-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.alloc(1024, 42);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const file = 'linux-amd64.tar.gz';
+  writeFileSync(join(root, file), bytes);
+  writeFileSync(join(root, 'manifest.json'), JSON.stringify({
+    version: 1, installers: [], assets: [{ key: 'harbor-runtime', file, path: file, sha256 }],
+  }));
+  const { origin } = await setup(t, false, false, Date.now, false, root);
+  const url = origin + prefix + '/install-assets/harbor-runtime?file=';
+  const headers = { Authorization: 'Bearer ' + token };
+  assert.equal((await fetch(url + file)).status, 401);
+  assert.equal((await fetch(url + 'macos-arm64.tar.gz', { headers })).status, 404);
+  assert.equal((await fetch(url + 'linux-arm64.tar.gz', { headers })).status, 404);
+  const response = await fetch(url + file, { headers });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-length'), String(bytes.length));
+  assert.equal(response.headers.get('x-checksum-sha256'), sha256);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+});
 
 test('the short bootstrap is public and embeds only its configured platform origin', async t => {
   const { origin } = await setup(t, false, true);

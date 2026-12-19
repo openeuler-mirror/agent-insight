@@ -1,3 +1,5 @@
+import { pendingTraceLink, sameAnswer } from '../application/experiment-trace-links';
+import { readTraceLinks, traceSchedule, type TraceSchedule } from './experiment-trace-links';
 import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
@@ -20,7 +22,7 @@ interface Scope extends Project { ownerId: string }
 interface Experiment extends Scope { experimentId: string }
 interface Operation extends Scope { key: string }
 interface Lease extends Project { retryId: string; token: string }
-interface BaseRow { state: ExperimentState; plan_json: string; results_json: string | null }
+interface BaseRow extends TraceSchedule { state: ExperimentState; plan_json: string; results_json: string | null }
 interface RetryRow {
   created_at: string | Date;
   retry_id: string;
@@ -50,7 +52,7 @@ const ownership = scope + ' AND owner_id=$3';
 const byExperiment = ownership + ' AND experiment_id=$4';
 const liveLease = scope + " AND retry_id=$3 AND lease_token=$4 AND state='running' AND lease_until>clock_timestamp()";
 const active = "state IN ('queued','running')";
-const baseSql = 'SELECT state, plan_json, results_json FROM evaluation_experiments WHERE ' + byExperiment + ' AND deleted_at IS NULL';
+const baseSql = 'SELECT state, plan_json, results_json, trace_links_json, trace_link_due_ms FROM evaluation_experiments WHERE ' + byExperiment + ' AND deleted_at IS NULL';
 const readBase = statement<'read', Experiment, BaseRow>('read', 'evaluation.retry-read-experiment', baseSql, experimentArgs);
 const lockBase = statement<'lock', Experiment, BaseRow>('lock', 'evaluation.retry-lock-experiment', baseSql, experimentArgs);
 const replay = statement<'read', Operation, RetryRow>('read', 'evaluation.retry-operation',
@@ -115,11 +117,11 @@ const saveProgress = statement<'write', Lease & { json: string }, never>('write'
 const complete = statement<'write', Lease & { error?: ApiError; progress?: OrdinaryCaseExecution }, never>('write', 'evaluation.retry-finish',
   `UPDATE evaluation_experiment_retries SET state=$5,error_json=$6,case_progress_json=COALESCE($7,case_progress_json),lease_token=NULL,lease_until=NULL WHERE ${liveLease}`,
   q => [...leaseArgs(q), q.error ? 'failed' : 'completed', q.error ? JSON.stringify(q.error) : null, q.progress ? JSON.stringify(q.progress) : null]);
-const mergeResults = statement<'write', Experiment & { results: readonly CaseResult[]; completedCases: number; completed: boolean }, never>('write', 'evaluation.retry-merge-results',
-  `UPDATE evaluation_experiments SET results_json=$5,completed_cases=$6,state=CASE WHEN $7::boolean THEN 'completed' ELSE state END,
+const mergeResults = statement<'write', Experiment & TraceSchedule & { results: readonly CaseResult[]; completedCases: number; completed: boolean }, never>('write', 'evaluation.retry-merge-results',
+  `UPDATE evaluation_experiments SET results_json=$5,completed_cases=$6,trace_links_json=$8,trace_link_due_ms=$9,state=CASE WHEN $7::boolean THEN 'completed' ELSE state END,
    error_id=CASE WHEN $7 THEN NULL ELSE error_id END,error_code=CASE WHEN $7 THEN NULL ELSE error_code END
    WHERE ${byExperiment} AND state IN ('completed','failed')`,
-  q => [...experimentArgs(q), JSON.stringify(q.results), q.completedCases, q.completed]);
+  q => [...experimentArgs(q), JSON.stringify(q.results), q.completedCases, q.completed, q.trace_links_json, q.trace_link_due_ms]);
 const clearAdjustments = statement<'write', Experiment & { resultIds: readonly string[] }, never>('write', 'evaluation.retry-clear-adjustments',
   'DELETE FROM evaluation_experiment_score_adjustments WHERE ' + byExperiment + ' AND result_id=ANY($5::varchar[])',
   q => [...experimentArgs(q), q.resultIds]);
@@ -203,11 +205,30 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       if (!saved.affectedRows || 'error' in outcome) return;
       const experiment = unpack(base);
       const all = new Map(experiment.results.map(result => [resultKey(result), result]));
-      outcome.results.forEach(result => all.set(resultKey(result), result));
+      const now = Date.now();
+      let pending = readTraceLinks(base, now);
+      for (const result of outcome.results) all.set(resultKey(result), result);
+      if (!retry.previousResults) {
+        // A new answer supersedes any outstanding claim for the original Trial.
+        pending = pending.filter(link => link.caseId !== retry.caseId);
+        const link = pendingTraceLink(outcome.results, now);
+        if (link) pending.push(link);
+      } else {
+        // A score-only retry and the linker can each find the same Trace first.
+        const source = retry.previousResults.find(row => row.sourceTrial)?.sourceTrial;
+        const traceId = source && [...experiment.results, ...outcome.results].find(row =>
+          row.caseId === retry.caseId && sameAnswer(row.sourceTrial, source) && row.traceId)?.traceId;
+        if (traceId) {
+          for (const [key, row] of all) {
+            if (row.caseId === retry.caseId && !row.traceId) all.set(key, { ...row, traceId });
+          }
+          pending = pending.filter(link => link.caseId !== retry.caseId);
+        }
+      }
       const visibility = (await readRetryViews(db, query, [query.experimentId])).get(query.experimentId);
       const completedCases = countCompletedCases(experiment.plan.evaluators, all.values(), visibility,
         experiment.plan.cases.map(item => item.id));
-      const changed = await db.execute(mergeResults, { ...query, results: [...all.values()], completedCases,
+      const changed = await db.execute(mergeResults, { ...query, ...traceSchedule(pending), results: [...all.values()], completedCases,
         completed: completedCases === experiment.plan.cases.length });
       if (changed.affectedRows !== 1) throw new Error('Experiment state changed during retry completion');
       await db.execute(clearAdjustments, { ...query, resultIds: outcome.results.map(row => managedExperimentResultId(retry.experimentId, row)) });

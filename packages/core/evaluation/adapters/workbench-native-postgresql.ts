@@ -136,15 +136,21 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
     const key = { ...owner({ ...context, principalId: claim.ownerId }), id: claim.experiment.id, token: claim.token };
     return (await db.execute(renewClaim, key)).affectedRows > 0;
   });
-  const finishOperation = storage.transaction('finish',
+  const saveClaim = storage.transaction('finish',
     async (
       db, _context,
       key: Key & { token: string },
       update: (experiment: NativeWorkbenchExperiment) => NativeWorkbenchExperiment,
+      release: boolean,
     ) => {
       const [row] = await db.lockRows(lockClaim, key, 'exclusive');
-      if (!row) return;
-      await db.execute(finishClaim, { ...key, experiment: update(parsed<NativeWorkbenchExperiment>(row)) });
+      if (!row) return false;
+      const current = parsed<NativeWorkbenchExperiment>(row);
+      if (!release && (current.cancelled || current.deleted)) return false;
+      const experiment = update(current);
+      if (release) await db.execute(finishClaim, { ...key, experiment });
+      else await db.execute(saveExperiment, { ...key, experiment });
+      return true;
     });
   const updateSessionOperation = storage.transaction('update-session', async <R>(
     db: WriteSession, context: WorkspaceContext, id: string,
@@ -172,6 +178,7 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
     if (current.deleted) throw missing();
     const { result, experiment } = update(current);
     await db.execute(saveExperiment, { ...key, experiment });
+    if (!current.cancelled && experiment.cancelled && current.runtime?.deviceSelection) await notifyWork(db, 'device-execution');
     if (nextWorkbenchWork(experiment)) await notifyWork(db, 'workbench');
     if (op) await saveReceipt(db, op, result);
     return result;
@@ -196,9 +203,13 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
     changeExperiment: changeExperimentOperation,
     claim: claimOperation,
     renew: renewOperation,
+    checkpoint(context, claim, update) {
+      const key = { ...owner({ ...context, principalId: claim.ownerId }), id: claim.experiment.id, token: claim.token };
+      return saveClaim(context, key, update, false);
+    },
     async finish(context, claim, update) {
       const key = { ...owner({ ...context, principalId: claim.ownerId }), id: claim.experiment.id, token: claim.token };
-      await finishOperation(context, key, update);
+      await saveClaim(context, key, update, true);
     },
   };
 }
