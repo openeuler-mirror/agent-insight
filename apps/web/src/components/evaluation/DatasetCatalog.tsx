@@ -34,6 +34,8 @@ import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 const api = createEvaluationClient();
 const generationApi = createDatasetGenerationApi();
 const DATASETS_PER_PAGE = 12;
+const DATASET_TYPE_FILTERS: readonly ('all' | DatasetSummary['datasetKind'])[] =
+  ['all', 'ideal_output', 'trajectory', 'reliability', 'benchmark'];
 
 export function kindLabel(t: Translate, kind: DatasetSummary['datasetKind']): string {
   switch (kind) {
@@ -369,14 +371,8 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
             fontSize: 13,
           }}
         />
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {([
-            ['all', t('common.all')],
-            ['ideal_output', kindLabel(t, 'ideal_output')],
-            ['trajectory', kindLabel(t, 'trajectory')],
-            ['reliability', kindLabel(t, 'reliability')],
-            ['benchmark', kindLabel(t, 'benchmark')],
-          ] as const).map(([key, label]) => (
+        <div role="group" aria-label={t('evaluation.datasetParity.filterByType')} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {DATASET_TYPE_FILTERS.map(key => (
             <button
               key={key}
               aria-pressed={kindFilter === key}
@@ -391,7 +387,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
                 borderColor: kindFilter === key ? 'var(--primary)' : undefined,
               }}
             >
-              {label}
+              {key === 'all' ? t('common.all') : kindLabel(t, key)}
             </button>
           ))}
         </div>
@@ -522,6 +518,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
       ) : filteredDatasets.length === 0 ? (
         <div
           className="ai-card"
+          role="status"
           style={{
             padding: 48,
             textAlign: 'center',
@@ -529,7 +526,9 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
             border: '1px solid var(--border)',
           }}
         >
-          {t('evaluation.datasetParity.noMatches')}
+          {kindFilter !== 'all' && !searchQuery.trim()
+            ? t('evaluation.datasetParity.emptyType', { type: kindLabel(t, kindFilter) })
+            : t('evaluation.datasetParity.noMatches')}
         </div>
       ) : (
         <>
