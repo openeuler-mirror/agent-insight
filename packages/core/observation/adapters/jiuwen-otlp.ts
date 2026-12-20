@@ -43,17 +43,24 @@ function text(fields: SpanFields, key: string) {
 const httpSpanName = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) +(?:\/|https?:\/\/)/i;
 // FastAPI's request spans can lack HTTP attributes even when the enclosing request is instrumented.
 const fastApiSpanName = /^fastapi[.]/i;
+const fastApiBusinessKinds = ['tool', 'llm', 'skill', 'task', 'execute_tool', 'execute_skill', 'invoke_agent', 'execute_agent'];
+const messageRoles = ['user', 'human', 'assistant', 'system'];
+const messageFields = ['content', 'input', 'input.value', 'output', 'output.value', 'query'];
 const agentSpanName = /^(?:agent[.]|team[.]|tool[.]|llm[.]|chat\b|execute_tool\b)/i;
 const transportMarkers = ['openjiuwen.span.forced_close', 'openjiuwen.span.forced_close.reason'];
 
 function isJiuwenHttpTelemetry(span: ObservationSpan) {
   if (!isJiuwenSpan(span)) return false;
   if (span.attributes.kind === 'agent' || typeof span.attributes.executionId === 'string') return false;
+  // A business step may arrive in a different OTLP batch from its Agent.
+  const fastApi = fastApiSpanName.test(span.name);
+  if (fastApi && (fastApiBusinessKinds.includes(text(span.attributes, 'kind') ?? '') ||
+    (messageRoles.includes(text(span.attributes, 'role') ?? '') && messageFields.some(key => text(span.attributes, key))))) return false;
   const keys = Object.keys(span.attributes);
   const hasAgentEvidence = agentSpanName.test(span.name) || keys.some(key => key.startsWith('gen_ai.') ||
     key.startsWith('agentteam.') || (key.startsWith('openjiuwen.') && !transportMarkers.includes(key)) ||
     key === 'agent_insight.original_trace_id');
-  return !hasAgentEvidence && (httpSpanName.test(span.name) || fastApiSpanName.test(span.name) ||
+  return !hasAgentEvidence && (httpSpanName.test(span.name) || fastApi ||
     keys.some(key => key.startsWith('http.')) ||
     text(span.attributes, 'asgi.event.type')?.startsWith('http.') === true);
 }
@@ -102,7 +109,12 @@ export function jiuwenSkillLoaderSql(fields: string) {
 export function jiuwenHttpSpanSql(fields: string, name: string) {
   const pattern = (re: RegExp) => `match(${name}, '(?i)${re.source.replaceAll('\\', '\\\\')}')`;
   return `(JSONExtractString(${fields},'agent_insight.source')='otlp' AND ${jiuwenFrameworkSql(fields)}
-    AND (${pattern(httpSpanName)} OR ${pattern(fastApiSpanName)}
+    AND if(${pattern(fastApiSpanName)},
+      JSONExtractString(${fields},'kind') NOT IN ('${fastApiBusinessKinds.join("','")}')
+      AND NOT (JSONExtractString(${fields},'role') IN ('${messageRoles.join("','")}')
+        AND arrayExists(k -> JSONType(${fields},k)='String' AND match(JSONExtractString(${fields},k),'[^[:space:]\\\\p{Z}\\\\x{FEFF}]'),
+          ['${messageFields.join("','")}'])),
+      ${pattern(httpSpanName)}
       OR arrayExists(k -> startsWith(k,'http.'), JSONExtractKeys(${fields}))
       OR startsWith(JSONExtractString(${fields},'asgi.event.type'),'http.'))
     AND NOT ${pattern(agentSpanName)}

@@ -303,7 +303,7 @@ test('new and unmarked Benchmark OTLP reports keep OpenCode and xiaoO span seman
   assert.equal(unrecognized.attributes['gen_ai.operation.name'], undefined);
 });
 
-test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces', async () => {
+test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces', async t => {
   const rootId = 'a'.repeat(16);
   const userMessage = '[{"role":"user","parts":[{"type":"text","content":"Check the order"}]}]';
   const assistantMessage = '[{"role":"assistant","parts":[{"type":"text","content":"The order shipped"}]}]';
@@ -332,6 +332,19 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
     ...otlpTextAttributes({ kind: 'server', 'agent.name': 'order' }), { key: 'executionId', value: { doubleValue: 7 } },
   ] };
   assert.deepEqual(parseOtlp({ resourceSpans: [resource([server])] }), []);
+  const event = (fields: Record<string, string>) => ({ ...endpoint, attributes: otlpTextAttributes(fields) });
+  for (const plain of [event({ input: 'query', output: 'ok', content: 'projects' }), event({ role: 'user', content: ' \t' }),
+    event({ kind: 'server', role: 'admin', content: 'projects' }), event({ role: 'assistant' }),
+    event({ role: 'user', content: '\u3000' }), { ...endpoint, attributes: [
+      ...otlpTextAttributes({ role: 'user' }), { key: 'content', value: { doubleValue: 1 } },
+    ] }]) {
+    assert.deepEqual(parseOtlp({ resourceSpans: [resource([plain])] }), []);
+  }
+  for (const service of ['opencode', 'claude-code']) {
+    assert.equal(parseOtlp({ resourceSpans: [resource(browse, service)] }).length, 3);
+  }
+  const httpTool = { ...request, attributes: otlpTextAttributes({ kind: 'tool', 'http.method': 'POST' }) };
+  assert.deepEqual(parseOtlp({ resourceSpans: [resource([httpTool])] }), []);
   const sessions = { ...projects, name: 'GET /api/v1/projects/{project_id}/sessions' };
   const internal = { ...endpoint, name: 'FastAPI.test_internal' };
   assert.deepEqual(parseOtlp({ resourceSpans: [resource([sessions, internal])] }), []);
@@ -373,6 +386,47 @@ test('JiuwenSwarm OTLP keeps Agent evidence and discards standalone HTTP Traces'
   assert.deepEqual(complete.executions.map(row => row.taskId), ['web_1']);
   assert.deepEqual(complete.detail.spans.map(item => item.spanId).sort(), [turn.spanId, rootId, dependencies.spanId, endpoint.spanId].sort());
   assert.equal(complete.detail.rootSpanId, turn.spanId);
+
+  const parent = { ...projects, name: 'invoke_agent', attributes: otlpTextAttributes({ 'gen_ai.operation.name': 'invoke_agent' }) };
+  const batch = (...spans: unknown[]) => ({ resourceSpans: [resource(spans)] });
+  for (const kind of ['tool', 'llm']) {
+    await t.test(`keeps a FastAPI ${kind} across batch order and retries`, async () => {
+      const call = { ...endpoint, status: { code: 2 }, attributes: otlpTextAttributes({
+        kind, input: 'check', output: 'failed', ...(kind === 'llm' ? { model: 'fixture' } : { toolName: 'lookup_order' }),
+      }) };
+      const expected = await replayCollectorTrace(batch(parent, call));
+      assert.equal(expected.detail.spans.length, 2);
+      for (const order of [[parent, call], [call, parent]]) {
+        const split = createCollectorReplay();
+        for (const item of order) await split.ingest('traces', batch(item));
+        assert.deepEqual(new Set((await split.read())[0].detail.spans), new Set(expected.detail.spans));
+        await split.ingest('traces', batch(call));
+        const [{ detail, executions: [row] }] = await split.read();
+        assert.equal(detail.rootSpanId, parent.spanId);
+        assert.deepEqual(new Set(detail.spans), new Set(expected.detail.spans));
+        assert.deepEqual([row.toolCallCount, row.toolCallErrorCount, row.llmCalls, row.model],
+          kind === 'tool' ? [1, 1, 0, undefined] : [0, 0, 1, 'fixture']);
+      }
+    });
+  }
+  assert.equal(parseOtlp(batch({ ...httpTool, name: 'FastAPI.endpoint' })).length, 1);
+  for (const kind of ['task', 'execute_tool', 'execute_skill', 'invoke_agent', 'execute_agent']) {
+    assert.equal(parseOtlp(batch(event({ kind }))).length, 1, kind);
+  }
+  const skill = { ...event({ kind: 'skill', 'skill.name': 'xlsx', 'skill.version': '2' }), status: { code: 2 } };
+  const [failure] = parseOtlp(batch(skill));
+  assert.equal(failure.attributes['otel.status_code'], 'ERROR');
+  assert.deepEqual(collectDiagnosisSkills([failure]), [{ name: 'xlsx', version: 2, digest: undefined }]);
+  const messages = createCollectorReplay();
+  const worker = { ...parent, spanId: dependencies.spanId, parentSpanId: rootId, name: 'agent.worker' };
+  await messages.ingest('traces', batch(parent, worker));
+  for (const [role, content, spanId] of [['user', 'check order', endpoint.spanId], ['assistant', 'shipped', 'd'.repeat(16)]]) {
+    await messages.ingest('traces', batch({ ...event({ role, content }), spanId, parentSpanId: worker.spanId }));
+  }
+  const [{ executions }] = await messages.read();
+  assert.deepEqual([executions[1].input, executions[1].output], ['check order', 'shipped']);
+  assert.equal(parseOtlp(batch(event({ role: 'human', input: 'question' }))).length, 1);
+  assert.equal(parseOtlp(batch(event({ role: 'system', content: 'policy' }))).length, 1);
 
   const mixed = { resourceSpans: [resource([
       { ...span, spanId: rootId, parentSpanId: undefined, name: 'invoke_agent order-agent', attributes: otlpTextAttributes({

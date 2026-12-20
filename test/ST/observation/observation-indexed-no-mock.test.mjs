@@ -256,6 +256,27 @@ test('ClickHouse rejects ambiguous or pending Jiuwen Skill owners', { timeout: 6
   }
 });
 
+test('ClickHouse keeps business-only FastAPI batches when rebuilding Jiuwen summaries', () => {
+  const { jiuwenHttpSpanSql } = loadTs('../../../packages/core/observation/adapters/jiuwen-otlp.ts', import.meta.url);
+  // Historical rows must exercise the SQL filter even if today's OTLP parser would discard them.
+  const cases = [
+    ...['tool', 'llm', 'skill', 'task', 'execute_tool', 'execute_skill', 'invoke_agent', 'execute_agent'].map(kind => [{ kind }, true]),
+    [{ role: 'user', content: 'question' }, true], [{ role: 'assistant', output: 'answer' }, true],
+    [{ role: 'human', input: 'query' }, true], [{ role: 'system', content: 'policy' }, true],
+    [{ kind: 'tool', 'http.method': 'POST' }, true], [{ role: 'user', content: ' \t' }, false],
+    [{ kind: 'server', input: 'query', output: 'ok' }, false], [{ role: 'admin', content: 'projects' }, false],
+    [{ role: 'assistant' }, false], [{ role: 'user', content: '\u3000' }, false], [{ role: 'user', content: 1 }, false], [{}, false],
+  ];
+  const rows = cases.map(([fields]) => JSON.stringify({ attributes: JSON.stringify({
+    'agent_insight.source': 'otlp', 'service.name': 'jiuwenswarm', ...fields,
+  }) }));
+  const query = `SELECT NOT ${jiuwenHttpSpanSql('attributes', "'FastAPI.endpoint'")} FROM table FORMAT TSV`;
+  const output = execFileSync('docker', ['run', '--rm', '--network', 'none', '-i', '--entrypoint', 'clickhouse',
+    clickHouseImage, 'local', '--max_threads=1', '--structure', 'attributes String', '--input-format', 'JSONEachRow',
+    '--query', query], { input: rows.join('\n') + '\n', encoding: 'utf8', timeout: 55_000 });
+  assert.deepEqual(output.trim().split('\n').map(Number), cases.map(([, keep]) => Number(keep)));
+});
+
 test('real observation search, shared tags and measured fleet data work on PostgreSQL and ClickHouse', { timeout: 160_000 }, async t => {
   const project = 'default';
   const stack = 'observation-indexed-' + randomUUID().slice(0, 12);
@@ -1164,6 +1185,23 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.equal(detail.spans[0].attributes[marker.key], marker.value.stringValue);
   }
 
+  const splitId = randomUUID().replaceAll('-', '');
+  const splitTool = { ...span(childSpanId, 'fastapi.endpoint', rootSpanId, 500_000,
+    [attr('kind', 'tool'), attr('input', 'check'), attr('output', 'failed')]), traceId: splitId, status: { code: 2 } };
+  const splitModel = { ...span('cd'.repeat(8), 'fastapi.endpoint', rootSpanId, 600_000,
+    [attr('kind', 'llm'), attr('model', 'fixture')]), traceId: splitId };
+  for (const step of [{ ...mixedAgent, traceId: splitId }, splitTool, splitModel, splitTool]) {
+    const response = await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([step])), nativeOptions);
+    assert.equal(response.get('X-Agent-Insight-Trace-Id'), splitId);
+  }
+  const splitPath = '/observation-data?traceId=' + splitId;
+  for (let i = 0; i < 60; i++) {
+    if ((await read(second, splitPath)).items[0]?.spanCount === 3) break;
+    await delay(100);
+  }
+  const splitDetail = await read(second, '/traces/' + splitId);
+  assert.deepEqual(splitDetail.spans.filter(s => s.parentSpanId === rootSpanId).map(s => s.attributes.kind).sort(), ['llm', 'tool']);
+
   const difyTraceId = 'df'.repeat(16);
   const difySpans = [
     { ...span(rootSpanId, 'core.app.apps.workflow.app_runner.WorkflowAppRunner.run', undefined, 30_000_000, []), traceId: difyTraceId },
@@ -1443,6 +1481,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
   await promisify(execFile)('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
   assert.deepEqual((await read(second, legacyPath)).items, []);
+  const [rebuilt] = (await read(second, splitPath)).items;
+  assert.deepEqual([rebuilt.toolCallCount, rebuilt.toolCallErrorCount, rebuilt.llmCalls], [1, 1, 1]);
   const personalTrace = taskTraces.find(item => item.personal);
   const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: personalTrace.traceId, scope: 'subagent', fields: 'light' });
   assert.deepEqual((await read(second, storedSteps)).items.map(row => row.spanId), ['88'.repeat(8)]);
