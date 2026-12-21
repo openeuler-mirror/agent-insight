@@ -13,6 +13,7 @@ import { benchmarkConversationFramework, benchmarkModelSpanSql, needsBenchmarkTr
 import { harborModelPromptSql, latestSpanSql } from './clickhouse-browser-facts';
 
 import { traceSummaryRevision } from './trace-summary-versions';
+import { isLangfuseSpan, normalizeLangfuseSpan } from './langfuse-otlp';
 
 const traceId = /^[0-9a-f]{32}$/;
 const receiptId = /^[0-9a-f-]{36}$/;
@@ -21,7 +22,8 @@ const integerNs = /^\d{1,20}$/;
 const summaryRevision = /^[0-9a-f]{64}$/;
 
 function parseSpans(response: string): ObservationSpan[] {
-  return response.trim().split('\n').filter(Boolean).map(line => JSON.parse(JSON.parse(line).span) as ObservationSpan);
+  return response.trim().split('\n').filter(Boolean).map(line =>
+    normalizeLangfuseSpan(JSON.parse(JSON.parse(line).span) as ObservationSpan));
 }
 
 function parseStructure(response: string): JiuwenStructure {
@@ -269,7 +271,9 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
               QUALIFY name IN (${eventNames}) OR start_ns=min(start_ns) OVER () OR start_ns=max(start_ns) OVER ()
               FORMAT JSONEachRow`, {...scope, logFramework: String(logFramework)}));
           }
-          return { spans, anchors, sessionTurns, jiuwenStructure, logStructure, benchmarkUserPrompt, count: Number(summary?.count ?? spans.length), root: summary?.root,
+          const langfuseSummary = summary && benchmarkRoot && isLangfuseSpan(benchmarkRoot)
+            ? { input: summary.input_text, output: summary.output_text } : undefined;
+          return { spans, anchors, sessionTurns, jiuwenStructure, logStructure, benchmarkUserPrompt, langfuseSummary, count: Number(summary?.count ?? spans.length), root: summary?.root,
             tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
             latencyMs: summary?.latency_ms ?? (summary && logTimingPolicy(summary.framework, summary.source_kind) ? null : undefined),
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };

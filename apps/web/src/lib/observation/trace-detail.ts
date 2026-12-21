@@ -130,12 +130,13 @@ export function traceSpanPayload(span: ObservationSpan) {
   const fields = span.attributes;
   const embedded = fields.interaction;
   const interaction = embedded && typeof embedded === 'object' ? embedded as Record<string, unknown> : {};
+  const langfuseAgent = isLangfuseSpan(span) && traceSpanKind(span) === 'agent';
   const harborTaskInput = !span.parentSpanId && fields['service.name'] === 'harbor' && fields['atif.schema_version']
     ? spanText(fields['input.value']) : undefined;
   return {
-    input: fields.input ?? fields.query ?? fields['gen_ai.tool.call.arguments'] ?? interaction.input ??
+    input: (langfuseAgent ? fields.query : undefined) ?? fields.input ?? fields.query ?? fields['gen_ai.tool.call.arguments'] ?? interaction.input ??
       harborTaskInput ?? fields['gen_ai.input.messages'],
-    output: fields.output ?? fields.finalResult ?? fields['gen_ai.tool.call.result'] ?? interaction.output ?? fields['gen_ai.output.messages'],
+    output: (langfuseAgent ? fields.finalResult : undefined) ?? fields.output ?? fields.finalResult ?? fields['gen_ai.tool.call.result'] ?? interaction.output ?? fields['gen_ai.output.messages'],
     content: interaction.content ?? fields.content,
     calls: interaction.tool_calls ?? interaction.parts ?? fields.toolCalls,
     reasoning: interaction.reasoning ?? interaction.reasoning_content ?? fields.reasoning,
@@ -257,6 +258,49 @@ export function traceOwningAgent(data: ReturnType<typeof indexTraceSpans>, spanI
     if (data.byId.get(id)?.kind === 'agent') return id;
   }
   return data.rootId;
+}
+
+export function isLangfuseSpan(span: ObservationSpan) {
+  return typeof span.attributes['langfuse.observation.type'] === 'string' ||
+    span.attributes['langfuse.internal.is_app_root'] === true || span.attributes['langfuse.internal.is_app_root'] === 'true';
+}
+
+const langfuseWrappers = new Set(['langgraph', 'model', 'tools', 'agent', 'prompt', 'runnablesequence',
+  'call_model', 'should_continue', 'retrievalsession.as_tools']);
+
+function hasContent(value: unknown): boolean {
+  if (value == null) return false;
+  if (typeof value === 'string') return Boolean(value.trim());
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
+}
+
+export function projectLangfuseDisplayTree(index: ReturnType<typeof indexTraceSpans>, focusedSpanId?: string) {
+  const hidden = new Set(index.items.filter(({ span, kind }) => {
+    if (span.spanId === index.rootId || span.spanId === focusedSpanId || kind !== 'span' ||
+        !isLangfuseSpan(span) || !langfuseWrappers.has(span.name.trim().toLowerCase()) || traceSpanFailed(span)) return false;
+    const { input, output } = traceSpanPayload(span);
+    return Boolean(index.children.get(span.spanId)?.length) || !hasContent(input) && !hasContent(output);
+  }).map(({ span }) => span.spanId));
+  if (!hidden.size) return index;
+  const spans = index.items.flatMap(({ span }) => {
+    if (hidden.has(span.spanId)) return [];
+    let parent = span.parentSpanId;
+    const seen = new Set<string>();
+    while (parent && hidden.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      parent = index.byId.get(parent)?.span.parentSpanId;
+    }
+    return [parent === span.parentSpanId ? span : { ...span, parentSpanId: parent }];
+  });
+  return { ...indexTraceSpans(spans, index.rootId), first: index.first, duration: index.duration };
+}
+
+export function traceAgentStatistics(data: ReturnType<typeof indexTraceSpans>, spanId: string) {
+  const child = traceChildAgent(data, spanId);
+  const ownOnly = !!child && isLangfuseSpan(child);
+  const descendants = traceDescendants(data, spanId);
+  return { ownOnly, rows: ownOnly ? descendants.filter(row => traceOwningAgent(data, row.span.spanId) === spanId) : descendants };
 }
 
 export function defaultTraceBranches(index: ReturnType<typeof indexTraceSpans>) {

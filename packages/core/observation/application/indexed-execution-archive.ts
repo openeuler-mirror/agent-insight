@@ -52,11 +52,14 @@ export function createIndexedExecutionArchive(
     if (!key?.spanId) throw missing();
     const detail = await observation.getTraceSpanPage(context, key.traceId, { limit: 1, focus: key.spanId });
     const span = detail.spans.find(item => item.spanId === key.spanId);
-    if (!span || !isJiuwenSpan(span)) throw missing();
+    if (!span) throw missing();
+    const jiuwen = isJiuwenSpan(span);
+    const langfuse = span.attributes['langfuse.observation.type'] === 'agent' && span.attributes.kind === 'agent';
+    if (!jiuwen && !langfuse) throw missing();
     const child = indexedExecutions(detail).find(item => item.executionId === id);
     if (!child) throw missing();
     const a = span.attributes;
-    return { ...child, taskId: text(a.taskId, a.task_id, a['task.id']) };
+    return jiuwen ? { ...child, taskId: text(a.taskId, a.task_id, a['task.id']) } : child;
   }
 
   return {

@@ -67,6 +67,7 @@ export interface ObservationOperations {
   }, {
     spans: ObservationSpan[]; anchors: ObservationSpan[]; sessionTurns?: ObservationSpan[]; jiuwenStructure?: JiuwenStructure; logStructure?: ObservationSpan[];
     benchmarkUserPrompt?: string | null;
+    langfuseSummary?: { input: string | null; output: string | null };
     count: number; root?: string; tokens?: number; status?: TraceStatus; name?: string; timestamp?: string; latencyMs?: number | null;
   }>;
   'observation.related-log-traces': StorageOperation<'analytical-query', 'workspace', {

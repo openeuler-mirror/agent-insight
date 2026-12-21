@@ -154,6 +154,7 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     CREATE TABLE overlays (execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String),
       state Nullable(String), score Nullable(Float64)) ENGINE=Memory;
     CREATE TABLE ras_faults (task_id String) ENGINE=Memory;
+    CREATE TABLE langfuse_summary_attributes (trace_key String, span_key String, attributes_json String) ENGINE=Memory;
     INSERT INTO published VALUES ${[traceId, teamId, partialId, subagentId, pendingId, loneId, countsId].map(id => "('" + id + "', 'batch')").join(',')};
     INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
     ${executionFactsSql(true)}
@@ -230,6 +231,7 @@ test('ClickHouse rejects ambiguous or pending Jiuwen Skill owners', { timeout: 6
     CREATE TABLE overlays (execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String),
       state Nullable(String), score Nullable(Float64)) ENGINE=Memory;
     CREATE TABLE ras_faults (task_id String) ENGINE=Memory;
+    CREATE TABLE langfuse_summary_attributes (trace_key String, span_key String, attributes_json String) ENGINE=Memory;
     INSERT INTO published VALUES ${cases.map(({ traceId }) => "('" + traceId + "', 'batch')").join(',')};
     INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
     ${executionFactsSql(true)}

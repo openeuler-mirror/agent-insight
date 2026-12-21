@@ -5,6 +5,8 @@ import { observationError } from '../../../../packages/core/observation/validati
 import { createLangfuseTraceIntake, createOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/collector-integration-mock';
 import { createCollectorReplay } from '../../../support/observation-collector';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
+import { normalizeLangfuseSpan, projectLangfuseTrace } from '../../../../packages/core/observation/adapters/langfuse-otlp';
+import { createIndexedExecutionArchive } from '../../../../packages/core/observation/application/indexed-execution-archive';
 
 const context = { projectId: 'fixture-project', workspaceId: 'fixture-project', principalId: 'fixture', requestId: 'fixture-request' };
 
@@ -72,9 +74,14 @@ for (const integration of ['langchain', 'langgraph']) {
         }) },
         { ...timed, spanId: modelId, parentSpanId: rootId, name: 'Chat model', attributes: attributes({
           'langfuse.observation.type': 'generation', 'langfuse.observation.model.name': 'fixture-model',
+          'langfuse.observation.input': JSON.stringify({ messages: [{ type: 'human', content: 'check order' }] }),
+          'langfuse.observation.output': JSON.stringify({ type: 'ai', content: 'dispatch confirmed' }),
+          'langfuse.observation.usage_details': '{"input":10,"input_cache_read":5,"output":3,"total":18}',
+          'langfuse.observation.model.parameters': '{"temperature":0.2}',
         }) },
         { ...timed, spanId: toolId, parentSpanId: rootId, name: 'lookup_order', attributes: attributes({
           'langfuse.observation.type': 'tool', 'langfuse.observation.output': output,
+          'langfuse.observation.input': '{"order":"1"}', 'langfuse.observation.metadata.tool_call_id': 'call-1',
         }) },
       ] }],
     }] }));
@@ -82,10 +89,31 @@ for (const integration of ['langchain', 'langgraph']) {
     const [[root, model, tool]] = received;
     assert.equal(root.attributes['service.name'], integration);
     assert.equal(root.attributes['langfuse.observation.type'], 'chain');
+    assert.equal(root.attributes['gen_ai.operation.name'], 'invoke_agent');
     assert.equal(model.parentSpanId, root.spanId);
     assert.equal(model.attributes['langfuse.observation.model.name'], 'fixture-model');
+    assert.equal(model.attributes['gen_ai.operation.name'], 'chat');
+    assert.equal(model.attributes['gen_ai.request.model'], 'fixture-model');
+    assert.deepEqual(model.attributes['gen_ai.input.messages'], [{ type: 'human', role: 'user', content: 'check order' }]);
+    assert.deepEqual(model.attributes['gen_ai.output.messages'], { type: 'ai', role: 'assistant', content: 'dispatch confirmed' });
+    assert.equal(model.attributes['gen_ai.usage.input_tokens'], 15);
+    assert.equal(model.attributes['gen_ai.usage.output_tokens'], 3);
+    assert.equal(model.attributes['gen_ai.usage.total_tokens'], 18);
+    assert.equal(model.attributes['gen_ai.usage.cache_read.input_tokens'], 5);
+    assert.equal(model.attributes['gen_ai.request.temperature'], 0.2);
     assert.equal(tool.parentSpanId, root.spanId);
     assert.equal(tool.attributes['langfuse.observation.output'], output);
+    assert.equal(tool.attributes['gen_ai.operation.name'], 'execute_tool');
+    assert.equal(tool.attributes['gen_ai.tool.call.id'], 'call-1');
+    assert.deepEqual(tool.attributes['gen_ai.tool.call.arguments'], { order: '1' });
+    assert.deepEqual(tool.attributes['gen_ai.tool.call.result'], { status: 'shipped' });
+    for (const span of [root, model, tool]) {
+      const legacy = { ...span, attributes: Object.fromEntries(Object.entries(span.attributes).filter(([key]) => key.startsWith('langfuse.') || key === 'service.name')) };
+      const restored = normalizeLangfuseSpan(legacy);
+      assert.equal(restored.parentSpanId, span.parentSpanId);
+      assert.deepEqual(normalizeLangfuseSpan(restored), restored);
+      for (const [key, value] of Object.entries(restored.attributes)) assert.deepEqual(value, span.attributes[key]);
+    }
 
     const replay = createCollectorReplay();
     for (const [index, id] of [[0, traceId], [1, 'a'.repeat(32)], [0, traceId]] as const) {
@@ -110,6 +138,24 @@ for (const integration of ['langchain', 'langgraph']) {
     }
   });
 }
+
+test('Langfuse child Agent reliability evidence works even without a historical execution summary', async () => {
+  const replay = createCollectorReplay();
+  const traceId = 'a'.repeat(32), rootId = '1'.repeat(16), childId = '2'.repeat(16);
+  const timed = { traceId, startTimeUnixNano: '1794441600000000000', endTimeUnixNano: '1794441600150000000' };
+  await replay.ingest('traces', { resourceSpans: [{ scopeSpans: [{ spans: [
+    { ...timed, spanId: rootId, name: 'supervisor', attributes: [{ key: 'langfuse.observation.type', value: { stringValue: 'agent' } }] },
+    { ...timed, spanId: childId, parentSpanId: rootId, name: 'worker', attributes: [{ key: 'langfuse.observation.type', value: { stringValue: 'agent' } }] },
+  ] }] }] });
+  await replay.read();
+  const archive = createIndexedExecutionArchive({
+    async getTraceDetail() { throw new Error('Historical child lookup must use the focused page'); },
+    getTraceSpanPage(_context, id, query) { return replay.readSpanPage(id, query.limit, query.focus); },
+  }, { async listExecutions() { return { items: [] }; } });
+  const evidence = await archive.reliability(replay.context, `${traceId}:${childId}`);
+  assert.equal(evidence.executionId, `${traceId}:${childId}`);
+  assert.equal(evidence.anomalyCount, 0);
+});
 
 test('Langfuse keeps protocol errors and storage failures distinct', async () => {
   const failureCases = [
@@ -150,4 +196,23 @@ test('OpenCode workspace fixture syncs pinned bytes from the caller Skill catalo
   assert.deepEqual(await service.syncVersion(context, { skillId: 'search-fixture', version: '2' }),
     await service.syncVersion(context, { skillId: 'search-fixture', version: '2' }));
   await assert.rejects(service.syncVersion(context, { skillId: 'search-fixture', version: '../private' }));
+});
+
+test('Langfuse historical root projection extracts nested user history and final child generation without changing source spans', () => {
+  const request = JSON.stringify({ request: { history: [{ role: 'user', content: 'old' }, { role: 'assistant', content: 'past' },
+    { role: 'user', content: 'current' }] } });
+  const traceId = 'a'.repeat(32);
+  const root = normalizeLangfuseSpan({ traceId, spanId: '1'.repeat(16), name: 'chat', startTimeUnixNano: '1',
+    attributes: { 'langfuse.observation.type': 'chain', 'langfuse.observation.input': request, 'langfuse.observation.output': request } });
+  const generation = normalizeLangfuseSpan({ traceId, spanId: '2'.repeat(16), parentSpanId: root.spanId, name: 'model', startTimeUnixNano: '2',
+    attributes: { 'langfuse.observation.type': 'generation', 'langfuse.observation.output': '{"type":"ai","content":"final answer"}' } });
+  const chain = normalizeLangfuseSpan({ traceId, spanId: '3'.repeat(16), parentSpanId: root.spanId, name: 'chain', startTimeUnixNano: '3',
+    attributes: { 'langfuse.observation.type': 'chain' } });
+  const projected = projectLangfuseTrace([root, generation, chain]);
+  assert.equal(projected[0].attributes.query, 'current');
+  assert.equal(projected[0].attributes.finalResult, 'final answer');
+  assert.equal(projected[0].attributes['langfuse.observation.output'], request);
+  assert.equal(root.attributes.finalResult, undefined);
+  assert.equal(projected[2].attributes.kind, 'chain');
+  assert.equal(projectLangfuseTrace([root], { input: 'current', output: 'final answer' })[0].attributes.finalResult, 'final answer');
 });

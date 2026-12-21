@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans, traceDisplayDurationMs } from '../../../../../apps/web/src/lib/observation/trace-detail';
+import { indexTraceSpans, projectLangfuseDisplayTree, traceAgentStatistics, traceDisplayDurationMs, traceSpanPayload, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
 import { traceAgentProfile, traceAgentTimelineTree } from '../../../../../apps/web/src/lib/observation/trace-agent-detail';
 
 function span(spanId: string, parentSpanId: string | undefined, kind: string, index: number,
@@ -9,6 +9,27 @@ function span(spanId: string, parentSpanId: string | undefined, kind: string, in
   return { traceId: 'test', spanId, parentSpanId, name: spanId, startTimeUnixNano: String(index * 1000000),
     endTimeUnixNano: String((index + 1) * 1000000), attributes: { kind, ...attributes } };
 }
+
+test('Langfuse child Agent statistics match execution ownership while its full nested tree remains available', () => {
+  const agent = { 'langfuse.observation.type': 'agent' };
+  const index = indexTraceSpans([
+    span('root', undefined, 'agent', 1, agent), span('supervisor', 'root', 'agent', 2, agent),
+    span('supervisor-llm', 'supervisor', 'llm', 3, { 'gen_ai.usage.total_tokens': 870 }),
+    span('delegation', 'supervisor', 'tool', 4), span('worker', 'delegation', 'agent', 5, agent),
+    span('worker-llm', 'worker', 'llm', 6, { 'gen_ai.usage.total_tokens': 804 }),
+    span('worker-tool', 'worker', 'tool', 7),
+  ]);
+  const full = traceAgentStatistics(index, 'root');
+  const supervisor = traceAgentStatistics(index, 'supervisor');
+  const worker = traceAgentStatistics(index, 'worker');
+  assert.equal(full.ownOnly, false);
+  assert.equal(traceUsage(full.rows.map(row => row.span)).total, 1674);
+  assert.equal(supervisor.ownOnly, true);
+  assert.deepEqual(supervisor.rows.map(row => row.span.spanId), ['supervisor-llm', 'delegation']);
+  assert.equal(traceUsage(supervisor.rows.map(row => row.span)).total, 870);
+  assert.equal(traceUsage(worker.rows.map(row => row.span)).total, 804);
+  assert.deepEqual(traceAgentProfile(index, 'supervisor').children.map(row => row.span.spanId), ['worker']);
+});
 
 test('keeps Agent timeline events and nesting scoped to explicit span ownership', () => {
   const index = indexTraceSpans([
@@ -65,4 +86,30 @@ test('uses recorded context and Skill versions, excluding plain user text and ne
   assert.deepEqual(profile.events.map(row => row.span.spanId), ['llm', 'skill', 'repeat']);
   assert.deepEqual(profile.skills, [{ name: 'readme-check', version: '2.1.0' }]);
   assert.deepEqual(traceAgentProfile(index, 'child').prompts.map(entry => entry.text), ['Child instructions']);
+});
+
+test('Langfuse display collapses framework wrappers while keeping their original spans and meaningful or failed leaves', () => {
+  const chain = { 'langfuse.observation.type': 'chain' };
+  const index = indexTraceSpans([
+    span('root', undefined, 'agent', 1, chain),
+    span('LangGraph', 'root', 'chain', 2, chain),
+    span('model', 'LangGraph', 'chain', 3, chain),
+    span('llm', 'model', 'llm', 4),
+    span('RetrievalSession.as_tools', 'root', 'chain', 5, { ...chain, output: { tool: 'search' } }),
+    span('tools', 'root', 'chain', 6, { ...chain, 'otel.status_code': 'ERROR' }),
+  ]);
+  const projected = projectLangfuseDisplayTree(index);
+  assert.deepEqual(projected.items.map(row => row.span.spanId), ['root', 'llm', 'RetrievalSession.as_tools', 'tools']);
+  assert.equal(projected.byId.get('llm')?.span.parentSpanId, 'root');
+  assert.equal(index.byId.get('llm')?.span.parentSpanId, 'model');
+  assert.ok(projectLangfuseDisplayTree(index, 'model').byId.has('model'));
+});
+
+test('Langfuse Agent evidence displays canonical list input and result while retaining the raw payload', () => {
+  const child = span('worker', 'root', 'agent', 1, { 'langfuse.observation.type': 'agent',
+    input: { messages: [{ role: 'user', content: 'question' }] },
+    query: 'question', output: { messages: [{ role: 'assistant', content: 'result' }] }, finalResult: 'result' });
+  assert.equal(traceSpanPayload(child).input, 'question');
+  assert.equal(traceSpanPayload(child).output, 'result');
+  assert.deepEqual(child.attributes.input, { messages: [{ role: 'user', content: 'question' }] });
 });

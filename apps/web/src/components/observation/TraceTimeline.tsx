@@ -5,7 +5,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDow
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { defaultTraceBranches, indexTraceSpans, spanPayloadText, traceChildAgent, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
+import { defaultTraceBranches, indexTraceSpans, projectLangfuseDisplayTree, spanPayloadText, traceAgentStatistics, traceChildAgent, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
   traceSpanFailed, traceSpanIsUserMessage, traceSpanName, traceSpanPayload, traceTaskIteration, traceTimelinePercent, traceTimelineRange, traceUsage } from '@/lib/observation/trace-detail';
 import { traceSpawnedChild } from '@/lib/observation/trace-event-detail';
 import { traceAgentContextKind } from '@/lib/observation/trace-agent-detail';
@@ -106,7 +106,8 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
     projectTraceRecovery(archivedFull, recoveryScopes, marker => traceRasName(t, marker),
       { focusedSpanId: initialSpanId, archiveComplete: recoveryArchiveComplete }),
   [archivedFull, recoveryScopes, recoveryArchiveComplete, t, initialSpanId]);
-  const index = useMemo(() => {
+  const [showFrameworkNodes, setShowFrameworkNodes] = useState(false);
+  const sourceIndex = useMemo(() => {
     if (archivedFull === fullIndex) return archivedIndex;
     if (archivedIndex === archivedFull) return fullIndex;
     const root = fullIndex.byId.get(archivedIndex.rootId ?? '');
@@ -114,6 +115,10 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
     const spans = [root, ...traceDescendants(fullIndex, root.span.spanId)].map(row => row.span);
     return { ...indexTraceSpans(spans, root.span.spanId), first: archivedIndex.first, duration: archivedIndex.duration };
   }, [archivedIndex, archivedFull, fullIndex]);
+  const collapsedIndex = useMemo(() => projectLangfuseDisplayTree(sourceIndex, initialSpanId), [sourceIndex, initialSpanId]);
+  const index = showFrameworkNodes ? sourceIndex : collapsedIndex;
+  const displayFullIndex = useMemo(() => showFrameworkNodes ? fullIndex : projectLangfuseDisplayTree(fullIndex, initialSpanId),
+    [fullIndex, initialSpanId, showFrameworkNodes]);
   const [selectedId, setSelectedId] = useState(initialSpanId ?? index.rootId);
   const [agentTab, setAgentTab] = useState<TraceAgentTab>('overview');
   const [branchState, setBranchState] = useState<Record<string, boolean>>({});
@@ -163,7 +168,11 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
   const spanRows = useMemo(() => index.ordered.filter(row => row.id === index.rootId || row.id === initialSpanId ||
     index.children.get(row.id)?.length || !traceAgentContextKind(index.byId.get(row.id)!)), [index, initialSpanId]);
   const parentIds = useMemo(() => new Set(spanRows.map(row => row.parentId)), [spanRows]);
-  const counts = useMemo(() => countKinds(spanRows.map(row => index.byId.get(row.id)!)), [index, spanRows]);
+  const statistics = useMemo(() => initialSpanId ? traceAgentStatistics(fullIndex, initialSpanId) : undefined, [fullIndex, initialSpanId]);
+  const countedRows = useMemo(() => statistics?.ownOnly
+    ? spanRows.filter(row => traceOwningAgent(index, row.id) === index.rootId).map(row => index.byId.get(row.id)!)
+    : spanRows.map(row => index.byId.get(row.id)!), [index, spanRows, statistics?.ownOnly]);
+  const counts = useMemo(() => countKinds(countedRows), [countedRows]);
   const defaultBranches = useMemo(() => defaultTraceBranches(index), [index]);
   const expandable = useMemo(() => spanRows.filter(row => parentIds.has(row.id)), [spanRows, parentIds]);
   const summaries = useMemo(() => new Map(index.items.flatMap(row => {
@@ -173,7 +182,8 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
       t('traceTree.modelCallingTools', { tools: new Intl.ListFormat(localeTag).format(names) }));
     return summary ? [[row.span.spanId, summary] as const] : [];
   })), [index, t, localeTag]);
-  const totals = useMemo(() => traceUsage(index.items.map(row => row.span), index.byId.get(index.rootId ?? '')?.span), [index]);
+  const totals = useMemo(() => traceUsage((statistics?.ownOnly ? statistics.rows : index.items).map(row => row.span),
+    index.byId.get(index.rootId ?? '')?.span), [index, statistics]);
   const totalTokens = summaryTokens ?? totals.total;
   const activeTerm = query.trim().toLowerCase();
   const criteria = Boolean(kinds.length || minDuration || minTokens || slowOnly || errorsOnly);
@@ -311,6 +321,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
 
   return <div className="flex min-h-0 shrink-0 flex-col gap-2.5 lg:flex-1">
     <div className="flex shrink-0 flex-wrap items-center gap-3 rounded-md border border-border bg-background-secondary px-3.5 py-2 text-xs">
+      {statistics?.ownOnly && <span className="text-foreground-muted">{t('traceDetail.ownAgentStatistics')}</span>}
       <StatChip label={t('traceDetail.count.agent')} value={counts.agent} />
       <Sep />
       {statKinds.filter(value => (value !== 'chain' && value !== 'ras') || counts[value] > 0).map(value => <StatChip key={value}
@@ -359,6 +370,11 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
               <X className="size-3" />
             </button>}
           </div>
+          {collapsedIndex !== sourceIndex && <Button size="sm" variant={showFrameworkNodes ? 'default' : 'outline'}
+            className="h-7 shrink-0 px-2 text-xs" aria-pressed={showFrameworkNodes}
+            onClick={() => { preservePosition(); setShowFrameworkNodes(value => !value); }}>
+            {t('traceTree.showFrameworkNodes')}
+          </Button>}
           <Button size="sm" variant={slowOnly ? 'default' : 'outline'}
             className={cn('h-7 gap-1 px-2 text-xs', slowOnly && 'border-warning bg-warning text-warning-foreground hover:bg-warning/90')}
             aria-pressed={slowOnly} onClick={() => { preservePosition(); setSlowOnly(value => !value); }}>
@@ -476,7 +492,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
       </section>
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-card-border bg-card">
         {selected && (selected.kind === 'agent' || selected.span.spanId === index.rootId
-          ? <TraceAgentDetails key={selected.span.spanId} row={selected} index={index} fullIndex={fullIndex} projectId={projectId}
+          ? <TraceAgentDetails key={selected.span.spanId} row={selected} index={index} fullIndex={displayFullIndex} projectId={projectId}
               latencyMs={selected.span.spanId === index.rootId ? traceLatencyMs : undefined}
               onSelect={select} spanHref={spanHref} evidence={evidence} preferredTab={agentTab} onTabChange={setAgentTab} nodeMarkers={nodeMarkers} />
           : <TraceSpanDetails key={selected.span.spanId} span={selected.span} duration={formatDurationMs(durationMs(selected), localeTag)}

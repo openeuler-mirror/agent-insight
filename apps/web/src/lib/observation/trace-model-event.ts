@@ -1,5 +1,5 @@
 import type { ObservationSpan } from '../api/observation';
-import { spanNumber, spanPayloadText, spanText, traceSpanKind, traceSpanName, traceSpanPayload, traceSpanUsage } from './trace-detail';
+import { isLangfuseSpan, spanNumber, spanPayloadText, spanText, traceSpanKind, traceSpanName, traceSpanPayload, traceSpanUsage } from './trace-detail';
 import { modelInferenceCalls, type TraceInferenceCall } from './trace-inference';
 
 export interface TraceModelToolCall {
@@ -18,6 +18,7 @@ export interface TraceModelMessage {
   reasoningDurationMs?: number;
   toolsFirst?: boolean;
   toolCalls?: TraceModelToolCall[];
+  toolCallId?: string;
 }
 
 export interface TraceModelEvent {
@@ -101,7 +102,8 @@ function message(value: unknown, defaultRole?: string, position = 1): TraceModel
   const uniqueCalls = calls.filter((call, index) => !call.id || calls.findIndex(item => item.id === call.id) === index);
   const firstText = visibleParts.findIndex(text => text.trim());
   const firstTool = parts.findIndex(part => isCall(object(part)));
-  return { role, content: visible, position, ...(reasoning && { reasoning }), ...(uniqueCalls.length > 0 && { toolCalls: uniqueCalls }),
+  const toolCallId = spanText(raw.tool_call_id, raw.toolCallId);
+  return { role, content: visible, position, ...(toolCallId && { toolCallId }), ...(reasoning && { reasoning }), ...(uniqueCalls.length > 0 && { toolCalls: uniqueCalls }),
     ...(firstText >= 0 && firstTool >= 0 && { toolsFirst: firstTool < firstText }) };
 }
 
@@ -113,7 +115,8 @@ function requestMessages(span: ObservationSpan) {
   const raw = reported ?? fields.input ?? fields['input.value'] ?? interaction.input;
   const request = object(raw);
   const values = array(request.messages ?? raw);
-  const messages = (values.length > 0 ? values : request.role ? [request] : []).flatMap(value => message(value) ?? []);
+  const messages = (values.length > 0 ? values : request.role ? [request] : []).flatMap(value => message(value) ?? [])
+    .filter(item => !isLangfuseSpan(span) || item.content.trim() || item.toolCalls?.length || item.toolCallId || item.reasoning);
   const structured = messages.length > 0;
   const decoded = unpack(raw);
   if (!structured && !(Array.isArray(decoded) && decoded.length === 0) &&
@@ -191,6 +194,21 @@ function sameMessage(left: TraceModelMessage, right: TraceModelMessage) {
   return JSON.stringify(calls(left)) === JSON.stringify(calls(right));
 }
 
+function langfuseHistoryCount(current: TraceModelMessage[], previous: TraceModelMessage[], reply?: TraceModelMessage) {
+  const completed = [...previous];
+  if (reply && (reply.content.trim() || reply.toolCalls?.length)) completed.push(reply);
+  const comparable = (item: TraceModelMessage) => JSON.stringify([item.role, item.content.trim(), item.toolCallId ?? '',
+    item.toolCalls?.map(({ name, args }) => [name, unpack(args)]) ?? []]);
+  let prefix = 0;
+  while (prefix < completed.length && prefix < current.length && comparable(completed[prefix]) === comparable(current[prefix])) prefix++;
+  if (prefix) return prefix;
+  let start = current.length - 1;
+  while (start >= 0 && current[start].role === 'system') start--;
+  if (start < 0) return current.length;
+  if (current[start].role === 'tool') while (start > 0 && current[start - 1].role === 'tool') start--;
+  return start;
+}
+
 export function traceModelEvent(span: ObservationSpan, available: readonly ObservationSpan[] = [span]): TraceModelEvent {
   const spans = available.filter(item => item.traceId === span.traceId);
   const byId = new Map(spans.map(item => [item.spanId, item]));
@@ -219,7 +237,10 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
   const input = requestMessages(span);
   const old = prior ? requestMessages(prior) : undefined;
   let prefix = 0;
-  if (input.structured && old?.structured && prior) {
+  const langfuse = isLangfuseSpan(span);
+  if (langfuse) {
+    prefix = langfuseHistoryCount(input.messages, old?.messages ?? [], prior ? traceModelOutput(prior).data : undefined);
+  } else if (input.structured && old?.structured && prior) {
     const earlier = old.messages.filter(item => item.role !== 'system');
     const reply = traceModelOutput(prior).data;
     if (reply?.content && !reply.toolCalls?.length) earlier.push(reply);
@@ -229,7 +250,10 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
   const history: TraceModelMessage[] = [];
   const currentInput: TraceModelMessage[] = [];
   for (const item of input.messages) {
-    if (item.role === 'system') history.push(item);
+    if (langfuse) {
+      if (prefix > 0) { history.push(item); prefix--; }
+      else currentInput.push(item);
+    } else if (item.role === 'system') history.push(item);
     else if (prefix > 0) { history.push({ ...item, reasoning: undefined, reasoningTokens: undefined }); prefix--; }
     else currentInput.push(item);
   }

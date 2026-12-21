@@ -84,6 +84,24 @@ test('backfill checks obsolete executions only for Jiuwen subagents and possible
         return candidates.filter(id => id > args.after).slice(0, 64).map(trace_key => JSON.stringify({ trace_key })).join('\n');
       }
       const traces = (tables!.published.rows as { trace_id: string }[]).map(row => row.trace_id);
+      if (sql.startsWith('SELECT latest AS span')) {
+        if (!traces.includes(ids[0])) return '';
+        return JSON.stringify({ span: JSON.stringify({ traceId: ids[0], spanId: '1'.repeat(16), name: 'Model', attributes: {
+          'langfuse.observation.type': 'generation', 'langfuse.observation.model.name': 'fixture-model',
+          'langfuse.observation.input': '{"messages":[{"role":"user","content":"hello"}]}',
+          'langfuse.observation.usage_details': '{"input":10,"input_cache_read":5,"output":3,"total":18}',
+        } }) });
+      }
+      if (traces.includes(ids[0])) {
+        const normalized = tables!.langfuse_summary_attributes.rows as { trace_key: string; span_key: string; attributes_json: string }[];
+        assert.equal(normalized.length, 1);
+        const attributes = JSON.parse(normalized[0].attributes_json);
+        assert.equal(normalized[0].trace_key, ids[0]);
+        assert.equal(attributes['gen_ai.operation.name'], 'chat');
+        assert.equal(attributes['gen_ai.usage.input_tokens'], 15);
+        assert.equal(attributes['gen_ai.usage.total_tokens'], 18);
+        assert.equal(attributes.input, '{"messages":[{"role":"user","content":"hello"}]}');
+      }
       assert.ok(sql.includes(lookup + '(span_keys,'), version);
       assert.equal(sql.includes('SETTINGS enable_analyzer=0'), legacyAnalyzer, version);
       if (sql.startsWith('INSERT INTO observation_trace_summaries')) published.push(...traces);

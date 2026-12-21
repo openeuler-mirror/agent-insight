@@ -23,7 +23,7 @@ import { useI18n } from '@/i18n/provider';
 import { createExecutionEvidence, type ExecutionReliability } from '@/lib/api/execution-evidence';
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
-import { indexTraceSpans, spanNumber, spanText, traceChildAgent, traceDescendants, traceUsage } from '@/lib/observation/trace-detail';
+import { indexTraceSpans, spanNumber, spanText, traceAgentStatistics, traceChildAgent, traceDescendants, traceUsage } from '@/lib/observation/trace-detail';
 import { isTraceInferenceAvailable } from '@/lib/observation/trace-inference';
 import { formatDurationMs } from '@/lib/trace-duration';
 import type { TraceRecoveryScope } from '@/lib/observation/trace-reliability';
@@ -210,7 +210,10 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
   const scopedSpans = useMemo(() => childAgent ? [childAgent, ...traceDescendants(index, childAgent.spanId).map(row => row.span)]
     : timelineSpans, [childAgent, index, timelineSpans]);
   const paneIndex = useMemo(() => childAgent ? indexTraceSpans(scopedSpans, childAgent.spanId) : index, [childAgent, scopedSpans, index]);
-  const usage = useMemo(() => traceUsage(scopedSpans, childAgent ?? traceRoot), [scopedSpans, childAgent, traceRoot]);
+  const usage = useMemo(() => {
+    const stats = childAgent && traceAgentStatistics(index, childAgent.spanId);
+    return traceUsage(stats && stats.ownOnly ? stats.rows.map(row => row.span) : scopedSpans, childAgent ?? traceRoot);
+  }, [scopedSpans, index, childAgent, traceRoot]);
   const totalTokens = childAgent ? usage.total : detail?.summaryTokens ?? usage.total;
   const parentAgent = childAgent && ancestorAgent(index, childAgent.spanId);
   const childSpanId = childAgent?.spanId;

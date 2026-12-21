@@ -12,7 +12,7 @@ import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
 import { useTheme } from '@/lib/client/theme-context';
 import { traceAgentProfile, traceAgentTimelineTree, type ObservedSkill, type TraceAgentContext, type TraceAgentTimelineNode } from '@/lib/observation/trace-agent-detail';
-import { indexTraceSpans, spanNumber, spanText, traceDescendants, traceDurationMs as durationMs, traceSpanFailed, traceSpanName,
+import { indexTraceSpans, spanNumber, spanText, traceAgentStatistics, traceDescendants, traceDurationMs as durationMs, traceSpanFailed, traceSpanName,
   traceSpanPayload, traceTimelineRange, traceUsage, type TraceKind } from '@/lib/observation/trace-detail';
 import { traceEventDetail, traceSpawnedChild } from '@/lib/observation/trace-event-detail';
 import { traceModelEvent } from '@/lib/observation/trace-model-event';
@@ -57,8 +57,10 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
 }) {
   const { t, localeTag } = useI18n();
   const descendants = useMemo(() => traceDescendants(index, row.span.spanId), [index, row.span.spanId]);
-  const counts = countKinds(descendants);
-  const ownUsage = traceUsage(descendants.map(item => item.span), row.span);
+  const statistics = useMemo(() => traceAgentStatistics(fullIndex, row.span.spanId), [fullIndex, row.span.spanId]);
+  const measured = statistics.ownOnly ? statistics.rows : descendants;
+  const counts = countKinds(measured);
+  const ownUsage = traceUsage(measured.map(item => item.span), row.span);
   const payload = traceSpanPayload(row.span);
   const profile = useMemo(() => traceAgentProfile(fullIndex, row.span.spanId), [fullIndex, row.span.spanId]);
   const { children: childAgents, parent, depth, events, prompts, hooks, skills, childrenByEvent } = profile;
@@ -138,7 +140,7 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
           </div>
         </section>
         <section>
-          <TraceSectionTitle>{t('traceDetail.calls')}</TraceSectionTitle>
+          <TraceSectionTitle>{statistics.ownOnly ? t('traceDetail.ownAgentStatistics') : t('traceDetail.calls')}</TraceSectionTitle>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.5rem' }}>
             {(['task', 'tool', 'skill', 'model'] as const).map(kind => <div key={kind} style={{
               padding: '0.5rem 0.75rem', background: 'var(--background-secondary)', border: '1px solid var(--border)', borderRadius: 6, textAlign: 'center',
@@ -233,7 +235,7 @@ function AgentRelationCard({ row, index, href, label, durationBasisMs }: {
 }) {
   const { localeTag } = useI18n();
   const duration = durationMs(traceTimelineRange(index, row));
-  const tokens = traceUsage(traceDescendants(index, row.span.spanId).map(item => item.span), row.span).total;
+  const tokens = traceUsage(traceAgentStatistics(index, row.span.spanId).rows.map(item => item.span), row.span).total;
   const slow = (duration ?? 0) > slowMs;
   const share = duration !== undefined && durationBasisMs && durationBasisMs > 0 ? Math.min(100, duration / durationBasisMs * 100) : undefined;
   const name = traceSpanName(row.span);

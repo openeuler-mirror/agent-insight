@@ -17,6 +17,9 @@
 - Collectors supporting session aggregation can report multiple prompts under one trace. Retries and delegations can produce multiple model calls per prompt.
 - Parents cover children and siblings can overlap. Summing durations double counts work. Frameworks reporting active turns exclude the idle interval between user requests. A point event without a duration may display 0 ms.
 - An iteration can belong to the same Agent. Check execution identity, parent span and delegation evidence. Avoid adding child totals to an already aggregated parent.
+- Langfuse Agent, Generation and Tool observations appear as Agent, LLM and Tool nodes. Model details show reported messages, model parameters and token usage. Tool and Agent details show inputs and outputs. Previously ingested traces also support these fields, and ordinary Chain spans retain their call relationships.
+- Langfuse traces extract the current user question from nested conversation messages and display a User node. The final answer comes from the reported final output or model response. LLM details separate history and current input using consecutive calls within the same Agent. The call tree collapses framework wrappers such as LangGraph by default, retaining ordinary chains, failed nodes, and call relationships. Select Show framework nodes to inspect the original hierarchy.
+- For Langfuse, the main trace covers the whole execution. Each child Agent row and its detail statistics cover that Agent's own model and tool calls. Nested Agents remain visible in the call tree and can be opened individually.
 
 ## Compare versions
 
