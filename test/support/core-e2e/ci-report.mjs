@@ -8,6 +8,8 @@ export const titles = {
   '003': '003 Skill 与数据集', '004': '004 Trace 评测', '005': '005 故障检测恢复',
 };
 export const phases = Object.keys(titles);
+// The collector and trusted publisher pin the PR workflow's mode independently of the submitted proof.
+export const prGradingMode = 'process';
 export const labels = { PASS: '通过', FAIL: '失败', BLOCKED: '阻塞', NOT_RUN: '未执行', INCOMPLETE: '不完整', CANCELED: '已取消' };
 const countKeys = ['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo'];
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
@@ -49,7 +51,7 @@ function passed(row) {
 
 // The collector and the trusted commenter both rebuild a public projection.
 // Never interpolate PR-supplied Markdown, error messages or fixture details.
-export function project(id, raw) {
+export function project(id, raw, expectedMode) {
   assert.ok(Object.hasOwn(titles, id) && raw?.id === id && typeof raw.status === 'string' && Object.hasOwn(labels, raw.status));
   const row = { id, status: raw.status };
   if (nonnegative(raw.elapsedMs)) row.elapsedMs = raw.elapsedMs;
@@ -62,7 +64,7 @@ export function project(id, raw) {
     row.node = counts(raw.node);
     row.harbor = counts(raw.harbor);
   } else {
-    if (gradingCases.has(id)) row.grading = gradingEvidence(raw.grading);
+    if (gradingCases.has(id)) row.grading = gradingEvidence(raw.grading, expectedMode);
     row.stages = (raw.stages ?? []).map(({ name, status, elapsedMs }) => {
       assert.ok(requiredStages[id].includes(name) && ['PASS', 'FAIL', 'RUNNING', 'BLOCKED'].includes(status));
       return { name, status, elapsedMs: nonnegative(elapsedMs) ? elapsedMs : undefined };
@@ -75,7 +77,7 @@ export function project(id, raw) {
   return row;
 }
 
-export function aggregate(context, reports, results) {
+export function aggregate(context, reports, results, expectedMode = prGradingMode) {
   const rows = [];
   for (const id of phases) {
     let row;
@@ -84,7 +86,7 @@ export function aggregate(context, reports, results) {
       for (const key of ['revision', 'runId', 'attempt']) assert.equal(report[key], context[key]);
       assert.equal(report.phase, id);
       assert.equal(report.status, report.row.status);
-      row = project(id, report.row);
+      row = project(id, report.row, expectedMode);
       if (row.status === 'PASS' && requiredStages[id] && row.digest !== rows[0].digest) {
         row.status = 'INCOMPLETE';
         row.errorCategory = 'BUILD_MISMATCH';
@@ -108,7 +110,8 @@ function table(rows) {
     const elapsed = nonnegative(row.elapsedMs) ? (row.elapsedMs / 1000).toFixed(1) + ' 秒' : '—';
     const issue = row.stages?.find(stage => stage.status !== 'PASS')?.name;
     const notes = [row.buildId, row.errorCategory, issue,
-      row.grading?.mode === 'process' && 'Harbor 进程评分自检 100 分，Trial 已回读'].filter(Boolean).join(' · ');
+      row.grading?.mode === 'process' && 'Harbor 进程评分自检 100 分，Trial 已回读',
+      row.grading?.mode === 'docker' && 'Harbor Docker 评分自检 100 分，Trial 已回读'].filter(Boolean).join(' · ');
     return [titles[row.id], labels[row.status], elapsed, notes || '—'];
   });
 }

@@ -27,11 +27,13 @@ export const requiredStages = {
 };
 export const gradingCases = new Set(['003', '004', '005']);
 
-export function gradingEvidence(raw) {
-  if (raw?.mode === 'process' && raw.score === 100 && raw.trialVerified === true &&
-      typeof raw.bundleDigest === 'string' && /^sha256:[a-f0-9]{64}$/.test(raw.bundleDigest)) {
-    return { mode: 'process', bundleDigest: raw.bundleDigest, score: 100, trialVerified: true };
-  }
+export function gradingEvidence(raw, expectedMode) {
+  if (raw?.score !== 100 || raw.trialVerified !== true) return;
+  if (expectedMode !== undefined && raw.mode !== expectedMode) return;
+  if (raw.mode !== 'process' && raw.mode !== 'docker') return;
+  const key = raw.mode === 'docker' ? 'imageId' : 'bundleDigest';
+  if (typeof raw[key] !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(raw[key])) return;
+  return { mode: raw.mode, [key]: raw[key], score: 100, trialVerified: true };
 }
 
 export const gradingErrors = new Set([

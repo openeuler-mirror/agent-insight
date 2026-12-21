@@ -5,7 +5,7 @@ import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomGit } from './ci-atomgit.mjs';
-import { labels, markdown, phases, project } from './ci-report.mjs';
+import { labels, markdown, phases, prGradingMode, project } from './ci-report.mjs';
 
 const workflow = '.atomgit/workflows/pr-e2e.yml';
 const marker = '<!-- agent-insight-actions-result:v1 ';
@@ -83,7 +83,7 @@ async function trustedReport(api, run) {
     assert.ok(validSha(commit.parents[0].sha));
   }
   assert.deepEqual(report.rows.map(r => r.id), phases);
-  const rows = report.rows.map(r => project(r.id, r));
+  const rows = report.rows.map(r => project(r.id, r, prGradingMode));
   const passed = rows.every(row => row.status === 'PASS' && (row.id === 'ut' || row.digest === rows[0].digest));
   assert.equal(report.status, passed ? 'PASS' : 'FAIL');
   return { revision: report.revision, rows, passed };
