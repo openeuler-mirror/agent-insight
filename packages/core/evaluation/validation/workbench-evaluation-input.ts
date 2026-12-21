@@ -10,6 +10,13 @@ export function workbenchError(code: string, safeMessage: string, category: Erro
   return new ApplicationError({ code, category, safeMessage, retryable: false });
 }
 
+export function workbenchOperationKey(value: unknown) {
+  if (typeof value !== 'string' || !/^[!-~]{1,256}$/.test(value) || value.includes(',')) {
+    throw workbenchError('WORKBENCH_OPERATION_KEY_REQUIRED', 'Provide a valid Idempotency-Key header.');
+  }
+  return value;
+}
+
 export function invalidWorkbench() {
   return workbenchError('WORKBENCH_INVALID_INPUT', 'Invalid workbench request.');
 }

@@ -1032,25 +1032,49 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       });
     },
     async retryHarborResult(context: WorkspaceContext, id: string, resultId: string, key: string) {
-      const operation = benchmarkFingerprint([resultId, keyValue(key)]);
-      if (resultId.startsWith('harbor-result-') && config.additionalEvaluation) {
+      const operation = benchmarkFingerprint(keyValue(key));
+      const legacyOperation = benchmarkFingerprint([resultId, key]);
+      const invalid = () => benchmarkError('HARBOR_EVALUATION_RETRY_INVALID', 'conflict', 'The Harbor evaluation cannot be retried in its current state.');
+      function receipt(record: NativeBenchmarkExperiment, rows: readonly NativeBenchmarkCase[]) {
+        if (record.deletedAt) throw missing();
+        for (const row of rows) {
+          const saved = row.harborEvaluationRetries?.[operation];
+          if (saved && typeof saved !== 'string') {
+            if (saved.resultId !== resultId) {
+              throw benchmarkError('BENCHMARK_IDEMPOTENCY_CONFLICT', 'conflict', 'The operation key was already used with different input.');
+            }
+            return { id: saved.id, state: 'queued' as const };
+          }
+          const legacy = row.harborEvaluationRetries?.[legacyOperation];
+          if (typeof legacy === 'string') return { id: legacy, state: 'queued' as const };
+        }
+        if (!config.harbor || record.cancelled || record.experiment.plan.adapterKey !== 'harbor') throw invalid();
+      }
+      function supplementalTarget(record: NativeBenchmarkExperiment, rows: readonly NativeBenchmarkCase[]) {
+        const row = rows.find(row => !row.superseded && row.additionalEvaluation?.results.some(result =>
+          harborAdditionalResultId(row.result.execution.runId, result.evaluator) === resultId));
+        const work = row?.additionalEvaluation;
+        if (!row || !config.additionalEvaluation || !work || work.state !== 'completed' || !retryReady(row, rows)) throw invalid();
+        requireLegacyEvaluatorSnapshots(record, work.results.filter(result =>
+          harborAdditionalResultId(row.result.execution.runId, result.evaluator) === resultId).map(result => result.evaluator));
+        return { supplemental: row, work };
+      }
+      const additional = resultId.startsWith('harbor-result-');
+      if (additional && config.additionalEvaluation) {
+        const record = await readExperiment(context, id);
+        const rows = await records.listCases(context, id);
+        const saved = receipt(record, rows);
+        if (saved) return saved;
+        supplementalTarget(record, rows);
         await prepareGrading(config.additionalEvaluation.evaluators);
       }
-      const invalid = () => benchmarkError('HARBOR_EVALUATION_RETRY_INVALID', 'conflict', 'The Harbor evaluation cannot be retried in its current state.');
       return records.changeExperiment(context, id, (record, rows) => {
-        if (record.deletedAt) throw missing();
-        if (!config.harbor || record.cancelled || record.experiment.plan.adapterKey !== 'harbor') throw invalid();
-        const previous = rows.map(row => row.harborEvaluationRetries?.[operation]).find(Boolean);
-        if (previous) return { value: { id: previous, state: 'queued' as const } };
-        const supplemental = rows.find(row => !row.superseded && row.additionalEvaluation?.results.some(result =>
-          harborAdditionalResultId(row.result.execution.runId, result.evaluator) === resultId));
-        if (supplemental) {
-          const work = supplemental.additionalEvaluation;
-          if (!config.additionalEvaluation || !work || work.state !== 'completed' || !retryReady(supplemental, rows)) throw invalid();
-          requireLegacyEvaluatorSnapshots(record, work.results.filter(result =>
-            harborAdditionalResultId(supplemental.result.execution.runId, result.evaluator) === resultId).map(result => result.evaluator));
+        const previous = receipt(record, rows);
+        if (previous) return { value: previous };
+        if (additional) {
+          const { supplemental, work } = supplementalTarget(record, rows);
           const retryId = 'be-' + randomUUID();
-          (supplemental.harborEvaluationRetries ??= {})[operation] = retryId;
+          (supplemental.harborEvaluationRetries ??= {})[operation] = { resultId, id: retryId };
           work.results = work.results.filter(result => harborAdditionalResultId(supplemental.result.execution.runId, result.evaluator) !== resultId);
           restartHarborAdditionalEvaluation(supplemental, work, now());
           if (record.feedback) delete record.feedback.scores[resultId];
@@ -1060,7 +1084,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         if (!row?.harborAnchorId || !['evaluated', 'evaluation_failed'].includes(row.result.runStatus) || !retryReady(row, rows) ||
             !row.executionArtifacts.some(file => file.ref && file.descriptor.name === harborTrialArtifactName)) throw invalid();
         const evaluationId = 'be-' + randomUUID();
-        (row.harborEvaluationRetries ??= {})[operation] = evaluationId;
+        (row.harborEvaluationRetries ??= {})[operation] = { resultId, id: evaluationId };
         if (row.executionReceipt) row.executionReceipt.evaluationRunId ??= row.result.evaluation!.evaluationId;
         row.result.evaluation = { evaluationId, status: 'queued' };
         row.result.runStatus = 'submitted';

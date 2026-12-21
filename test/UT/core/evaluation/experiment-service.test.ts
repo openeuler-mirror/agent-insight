@@ -423,7 +423,7 @@ async function ordinaryDraft(t: TestContext, plan: FrozenExperimentPlan, scorers
   const reader = createExperimentManagementReader({ experiments, datasets, readPlan: async () => plan });
   await records.create(context, { id, key: 'create', name: 'ordinary', createdAt: new Date().toISOString(), plan, requestDigest: 'test' });
   return {
-    runner, context, file, schema, id, records, experiments,
+    runner, context, file, schema, id, records, experiments, retries, registry: common.evaluators,
     cancel: () => experiments.cancel(context, id),
     run: (signal?: AbortSignal) => experiments.workOnce({ ...context, signal }), report: () => experiments.report(context, id),
     summary: async () => (await experiments.list(context, [id]))[0].listSummary!,
@@ -444,6 +444,41 @@ async function ordinaryRun(t: TestContext, plan: FrozenExperimentPlan, scorers: 
 
 const launchPlan: FrozenExperimentPlan = { mode: 'score_only', dataset, evaluators, evidence: [selection],
   cases: [{ id: selection.caseId, input: 'Q', output: 'A', reference: 'A' }] };
+
+test('ordinary case and result retries replay SQLite receipts before grading preflight', async t => {
+  const run = await ordinaryRun(t, launchPlan, [{ ...evaluators[0], required: ['output'], async evaluate(_ctx, input) {
+    return { caseId: input.caseId, evaluator: evaluators[0], status: 'unscored', reason: 'unavailable' };
+  } }]);
+  await run.run();
+  const { retries, context, id, registry } = run;
+  const targets = [{ kind: 'case', id: selection.caseId },
+    { kind: 'result', id: managedExperimentResultId(id, { caseId: selection.caseId, evaluator: evaluators[0] }) }] as const;
+  for (const target of targets) {
+    const retry = () => retries.retry(context, id, target, target.kind);
+    let unavailable = true;
+    registry.sandbox = {
+      async prepare() {
+        if (unavailable) throw new Error('grading unavailable');
+        return 'ready';
+      },
+      async grade() { throw new Error('unexpected grading'); },
+    };
+    await assert.rejects(retry(), /grading unavailable/);
+    assert.equal(await run.workRetry(), false);
+    unavailable = false;
+    const [first, concurrent] = await Promise.all([retry(), retry()]);
+    assert.deepEqual(concurrent, first);
+    unavailable = true;
+    assert.deepEqual(await retry(), first);
+    await assert.rejects(retries.retry(context, id, { ...target, id: 'other' }, target.kind),
+      (error: unknown) => error instanceof ApplicationError && error.definition.code === 'EXPERIMENT_OPERATION_CONFLICT');
+    await assert.rejects(retries.retry({ ...context, principalId: 'other' }, id, target, target.kind),
+      (error: unknown) => error instanceof ApplicationError && error.definition.code === 'EXPERIMENT_NOT_FOUND');
+    registry.sandbox = undefined;
+    assert.equal(await run.workRetry(), true);
+    assert.equal(await run.workRetry(), false);
+  }
+});
 
 test('ordinary start and copy replay committed SQLite receipts during a grading outage', async t => {
   let available = true;

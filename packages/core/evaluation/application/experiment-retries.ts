@@ -49,6 +49,8 @@ export function createExperimentRetries({ records, evaluators, customEvaluators,
         throw experimentError('EXPERIMENT_RETRY_TARGET_INVALID', 'invalid-input', '重试目标编号无效。');
       }
       const operation = parseExperimentRetryKey(key);
+      const saved = await records.findReceipt(context, id, target, operation);
+      if (saved) return saved;
       await prepareGrading(evaluators);
       return records.enqueue(context, id, target, operation, base => {
         const selected = select(id, target, base);

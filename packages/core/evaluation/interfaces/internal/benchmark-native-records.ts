@@ -61,7 +61,8 @@ export interface NativeBenchmarkCase {
   harborJob?: HarborJob;
   superseded?: boolean;
   retryKey?: string;
-  harborEvaluationRetries?: Record<string, string>;
+  /** Legacy entries use a digest of [resultId, key] and store only the retry ID. */
+  harborEvaluationRetries?: Record<string, string | { resultId: string; id: string }>;
   enterpriseTrace?: { sessionId: string; requestId: string };
   additionalEvaluation?: {
     state: 'pending' | 'completed' | 'cancelled';

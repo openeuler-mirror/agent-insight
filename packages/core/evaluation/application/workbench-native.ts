@@ -22,9 +22,9 @@ import { applyWorkbenchLinks, finishWorkbenchBatch } from './workbench-native-re
 import { dueTraceLinks, pendingTraceLink, resolveTraceLinks } from './experiment-trace-links';
 import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 import { traceJobOutput } from './evaluation-jobs';
-import { workbenchCaseFieldLimit as fieldLimit, workbenchError } from '../validation/workbench-evaluation-input';
+import { workbenchCaseFieldLimit as fieldLimit, workbenchError, workbenchOperationKey } from '../validation/workbench-evaluation-input';
 import type {
-  NativeWorkbenchCase, NativeWorkbenchExperiment, WorkbenchCaseTemplate, WorkbenchRecords,
+  NativeWorkbenchCase, NativeWorkbenchExperiment, WorkbenchCaseTemplate, WorkbenchOperation, WorkbenchRecords,
 } from '../interfaces/internal/workbench-native-records';
 import type { ObservationReader, WorkbenchDeviceExecution } from '../interfaces/internal/workbench-native';
 
@@ -35,7 +35,7 @@ export const workbenchNativeIds = {
 
 const now = () => new Date().toISOString();
 const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
-const op = (scope: string, key: string, input: unknown) => ({ key: hash([scope, key]), digest: hash(input) });
+const op = (scope: string, key: string, input: unknown) => ({ key: hash([scope, workbenchOperationKey(key)]), digest: hash(input) });
 const caseLimit = 100;
 const triggerTarget = 'model-trigger';
 
@@ -549,6 +549,16 @@ export function createNativeWorkbench(options: {
     });
   }
 
+  async function changeWithGrading<R>(context: CallContext, id: string, operation: WorkbenchOperation,
+    update: (record: NativeWorkbenchExperiment) => { experiment: NativeWorkbenchExperiment; result: R }) {
+    const ctx = workspace(context);
+    await records.getExperiment(ctx, id);
+    const saved = await records.operation<R>(ctx, operation);
+    if (saved !== undefined) return saved;
+    await prepareGrading(evaluators);
+    return records.changeExperiment(ctx, id, operation, update);
+  }
+
   const implementation: Pick<WorkbenchService, BaseMethods> & WorkbenchComparisonService = {
     async listSessions(context) {
       return (await records.listSessions(workspace(context))).map(({ id, title, skillName, workVersion, source, stage, updatedAt, diagnosisId }) =>
@@ -677,8 +687,7 @@ export function createNativeWorkbench(options: {
       }))) };
     },
     async startExperiment(context, id, key) {
-      await prepareGrading(evaluators);
-      return records.changeExperiment(workspace(context), id, op(id + ':start', key, null), record => {
+      return changeWithGrading(context, id, op(id + ':start', key, null), record => {
         if (record.runId || record.cancelled) throw conflict('The experiment was already started.');
         const runId = record.runtime?.deviceSelection ? record.id : randomUUID();
         return { experiment: { ...record, runId, ...(record.watch && { watch: { ...record.watch, since: now() } }) }, result: { id: runId } };
@@ -751,8 +760,7 @@ export function createNativeWorkbench(options: {
       });
     },
     async retryResult(context, id, outputId, key) {
-      await prepareGrading(evaluators);
-      return records.changeExperiment(workspace(context), id, op(id + ':retry', key, outputId), record => {
+      return changeWithGrading(context, id, op(id + ':retry', key, outputId), record => {
         if (!record.runId || record.cancelled) throw conflict('The experiment cannot accept a score retry.');
         const selected = record.cases.find(item => item.results.some(row => resultId(item.id, row.evaluator) === outputId));
         if (!selected) throw missing();
@@ -761,12 +769,11 @@ export function createNativeWorkbench(options: {
         const target = selected.results.find(row => resultId(selected.id, row.evaluator) === outputId)!;
         return { experiment: { ...record, cases: record.cases.map(item => item === selected
           ? { ...item, retryEvaluator: target.evaluator, state: 'pending', results: item.results.filter(row => row !== target) } : item) },
-        result: { id: outputId, state: 'queued' } };
+        result: { id: outputId, state: 'queued' as const } };
       });
     },
     async retryComparisonCase(context, id, caseId, key) {
-      await prepareGrading(evaluators);
-      return records.changeExperiment(workspace(context), id, op(id + ':retry-case', key, caseId), record => {
+      return changeWithGrading(context, id, op(id + ':retry-case', key, caseId), record => {
         if (!record.runId || record.cancelled || record.cases.some(item => item.state === 'pending')) {
           throw conflict('Wait for the current comparison to finish before rerunning a group.');
         }
@@ -774,7 +781,7 @@ export function createNativeWorkbench(options: {
         if (!target) throw missing();
         return { experiment: { ...record, cases: record.cases.map(item => item.id === target.id
           ? { ...item, executionAttempt: randomUUID(), output: undefined, runtimeTraceId: undefined, sourceTrial: undefined, progress: undefined, traceLink: undefined, state: 'pending', results: [] } : item) },
-        result: { id: randomUUID(), state: 'queued' } };
+        result: { id: randomUUID(), state: 'queued' as const } };
       });
     },
     deleteExperiment(context, id) {

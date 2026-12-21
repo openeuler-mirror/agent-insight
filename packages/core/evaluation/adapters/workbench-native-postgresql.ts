@@ -172,10 +172,10 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
     const key = { ...owner(context), id };
     const [row] = await db.lockRows(lockExperiment, key, 'exclusive');
     const op = operation ? { ...key, ...operation } : undefined;
-    const saved = op && await replay<R>(db, op);
-    if (saved !== undefined) return saved;
     const current = parsed<NativeWorkbenchExperiment>(row);
     if (current.deleted) throw missing();
+    const saved = op && await replay<R>(db, op);
+    if (saved !== undefined) return saved;
     const { result, experiment } = update(current);
     await db.execute(saveExperiment, { ...key, experiment });
     if (!current.cancelled && experiment.cancelled && current.runtime?.deviceSelection) await notifyWork(db, 'device-execution');

@@ -37,7 +37,8 @@ interface RetryRow {
   error_json: string | null;
   case_progress_json: string | null;
 }
-type Enqueue = Experiment & Operation & ExperimentRetrySelection & { target: ExperimentRetryTarget; retryId: string; createdAt: Date };
+type RetryRequest = Experiment & Operation & { target: ExperimentRetryTarget };
+type Enqueue = RetryRequest & ExperimentRetrySelection & { retryId: string; createdAt: Date };
 
 const project = (context: WorkspaceContext) => ({ projectId: context.projectId, workspaceId: context.workspaceId });
 const owned = (context: WorkspaceContext) => ({ ...project(context), ownerId: context.principalId });
@@ -53,6 +54,8 @@ const byExperiment = ownership + ' AND experiment_id=$4';
 const liveLease = scope + " AND retry_id=$3 AND lease_token=$4 AND state='running' AND lease_until>clock_timestamp()";
 const active = "state IN ('queued','running')";
 const baseSql = 'SELECT state, plan_json, results_json, trace_links_json, trace_link_due_ms FROM evaluation_experiments WHERE ' + byExperiment + ' AND deleted_at IS NULL';
+const ownedExperiment = statement<'read', Experiment, { experiment_id: string }>('read', 'evaluation.retry-owned-experiment',
+  'SELECT experiment_id FROM evaluation_experiments WHERE ' + byExperiment + ' AND deleted_at IS NULL', experimentArgs);
 const readBase = statement<'read', Experiment, BaseRow>('read', 'evaluation.retry-read-experiment', baseSql, experimentArgs);
 const lockBase = statement<'lock', Experiment, BaseRow>('lock', 'evaluation.retry-lock-experiment', baseSql, experimentArgs);
 const replay = statement<'read', Operation, RetryRow>('read', 'evaluation.retry-operation',
@@ -139,7 +142,7 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
   const enqueueOperation = storage.transaction('enqueue',
     async (
       db, _context,
-      query: { experimentId: string; key: string; target: ExperimentRetryTarget; ownerId: string; projectId: string; workspaceId: string; },
+      query: RetryRequest,
       select: (base: ExperimentRetryBase) => ExperimentRetrySelection,
     ) => {
       const [base] = await db.lockRows(lockBase, query, 'exclusive');
@@ -158,11 +161,10 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       return { id: retryId, state: 'queued' as const };
     });
   const replayOperation = storage.snapshot('replay',
-    (
-      db, _context,
-      query: { experimentId: string; key: string; target: ExperimentRetryTarget; ownerId: string; projectId: string; workspaceId: string; },
-    ) =>
-      replayReceipt(db, query));
+    async (db, _context, query: RetryRequest) => {
+      if (!(await db.query(ownedExperiment, query)).length) throw missing();
+      return replayReceipt(db, query);
+    });
   const recentOperation = storage.snapshot('recent', async (db, context, experimentId: string) =>
     (await readRetryViews(db, owned(context), [experimentId])).get(experimentId)?.cases ?? new Map<string, ExperimentRetryState>());
   const progressOperation = storage.transaction('case-progress', async (db, _context, q: Lease & { json: string }) => {
@@ -234,7 +236,7 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       await db.execute(clearAdjustments, { ...query, resultIds: outcome.results.map(row => managedExperimentResultId(retry.experimentId, row)) });
     });
 
-  async function replayReceipt(db: ReadSession, query: Operation & Experiment & { target: ExperimentRetryTarget }) {
+  async function replayReceipt(db: ReadSession, query: RetryRequest) {
     const [prior] = await db.query(replay, query);
     if (!prior) return;
     if (prior.experiment_id !== query.experimentId || prior.target_kind !== query.target.kind || prior.target_id !== query.target.id) throw incompatible();
@@ -242,6 +244,9 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
   }
 
   return {
+    findReceipt(context, experimentId, target, key) {
+      return replayOperation(context, { ...owned(context), experimentId, target, key });
+    },
     async enqueue(context, experimentId, target, key, select) {
       const query = { ...owned(context), experimentId, key, target };
       try {

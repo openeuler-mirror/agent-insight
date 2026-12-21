@@ -55,6 +55,28 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   let judgeFailure = false;
   let judgeCalls = 0;
   let traceCalls = 0;
+  const evaluators = createBuiltinEvaluatorRegistry();
+  async function verifyReplay<R>(invoke: () => Promise<R>, differentTarget?: () => Promise<R>) {
+    let unavailable = true;
+    Object.assign(evaluators, { sandbox: { async prepare() {
+      if (unavailable) throw new Error('grading unavailable');
+      return 'ready';
+    } } });
+    try {
+      await assert.rejects(invoke(), /grading unavailable/);
+      assert.equal(await app.workOnce(context), false);
+      unavailable = false;
+      const [first, concurrent] = await Promise.all([invoke(), invoke()]);
+      assert.deepEqual(concurrent, first);
+      unavailable = true;
+      assert.deepEqual(await invoke(), first);
+      if (differentTarget) await assert.rejects(differentTarget(),
+        (error: unknown) => error instanceof ApplicationError && error.definition.code === 'WORKBENCH_IDEMPOTENCY_CONFLICT');
+      return first;
+    } finally {
+      Reflect.deleteProperty(evaluators, 'sandbox');
+    }
+  }
   const app = createNativeWorkbench({
     records: createWorkbenchRecords(runner),
     benchmark: {
@@ -78,7 +100,7 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
       async list() { return { items: [] }; },
       async get() { return { ...dataset, datasetKind: 'ideal_output', cases: [reference, { ...reference, id: 'unselected' }] }; },
     },
-    evaluators: createBuiltinEvaluatorRegistry(),
+    evaluators,
     customEvaluators: {
       list: async () => [{ ...custom, required: ['output'], source: 'custom' }],
       resolve: async () => ({ id: custom.key, name: 'Rubric', version: custom.version, systemPrompt: rubric, userPrompt: prompt }),
@@ -126,7 +148,7 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   assert.deepEqual(listed.experiments.slice(1).map(item => [item.preset, item.caseCount]), [['skill-ab', 2], ['use-case', 2]]);
   assert.deepEqual(listed.evaluators.find(item => item.key === custom.key)?.eligiblePresets, ['use-case', 'skill-ab']);
   rubric = 'later revision';
-  await app.service.startExperiment(context, created.experiment.id, 'start-comparison');
+  await verifyReplay(() => app.service.startExperiment(context, created.experiment.id, 'start-comparison'));
   for (let index = 0; index < 2; index++) assert.equal(await app.workOnce(context), true);
   assert.deepEqual(runs.map(({ prompt, version, files }) => [prompt, version, files['SKILL.md']]),
     [[reference.input, 2, 'Pinned version 2'], [reference.input, 3, 'Pinned version 3']]);
@@ -150,8 +172,8 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   for (const [index, answer] of ['invalid', '{"score":93}'].entries()) {
     judgement = answer;
     const key = 'rescore-' + index;
-    await app.service.retryResult(context, created.experiment.id, targetResult.id, key);
-    await app.service.retryResult(context, created.experiment.id, targetResult.id, key);
+    await verifyReplay(() => app.service.retryResult(context, created.experiment.id, targetResult.id, key),
+      () => app.service.retryResult(context, created.experiment.id, siblings[0].id, key));
     assert.deepEqual((await app.service.experimentCases(context, created.experiment.id)).results, siblings);
     const before = judgeCalls;
     assert.equal(await app.workOnce(context), true);
@@ -165,7 +187,8 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
     if (index) assert.notEqual(replacement.evaluationTraceId, targetResult.evaluationTraceId);
     assert.equal(runs.length, 2);
   }
-  assert.equal((await app.service.retryComparisonCase(context, created.experiment.id, cases.cases[1].id, 'rerun-b')).state, 'queued');
+  const rerun = (index: number) => app.service.retryComparisonCase(context, created.experiment.id, cases.cases[index].id, 'rerun-b');
+  assert.equal((await verifyReplay(() => rerun(1), () => rerun(0))).state, 'queued');
   assert.equal(await app.workOnce(context), true);
   assert.equal(runs.length, 3);
   assert.equal(runs[2].version, 3);

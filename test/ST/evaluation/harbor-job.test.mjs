@@ -1310,7 +1310,27 @@ else process.exitCode = 1;
   assert.equal((await createManagedExperimentRecords(database).listPending(context, { limit: 50 })).items
     .some(item => item.experimentId === cancelExperiment.id), false);
   traces.set('legacy-history-fixture', oldTraceId);
-  await benchmark.retryHarborResult(context, historicalId, legacyExtra.id, 'retry-frozen-historical-evaluator');
+  const legacyKey = 'legacy-retry';
+  const legacyDigest = 'sha256:' + createHash('sha256').update(JSON.stringify([legacyExtra.id, legacyKey])).digest('hex');
+  await records.changeExperiment(context, historicalId, (_record, rows) => {
+    rows[0].harborEvaluationRetries = { [legacyDigest]: 'be-legacy' };
+    return { value: undefined };
+  });
+  const retryHistorical = (target = legacyExtra.id) =>
+    benchmark.retryHarborResult(context, historicalId, target, 'retry-frozen-historical-evaluator');
+  const outage = { async prepare() { throw new Error('Grading unavailable'); } };
+  registry.sandbox = outage;
+  assert.deepEqual(await benchmark.retryHarborResult(context, historicalId, legacyExtra.id, legacyKey),
+    { id: 'be-legacy', state: 'queued' });
+  await assert.rejects(retryHistorical(), /Grading unavailable/);
+  assert.equal(await benchmark.workAdditional(context), false);
+  delete registry.sandbox;
+  const [firstRetry, concurrentRetry] = await Promise.all([retryHistorical(), retryHistorical()]);
+  assert.deepEqual(concurrentRetry, firstRetry);
+  registry.sandbox = outage;
+  assert.deepEqual(await retryHistorical(), firstRetry);
+  await assert.rejects(retryHistorical('harbor-result-other'), error => error.definition.code === 'BENCHMARK_IDEMPOTENCY_CONFLICT');
+  delete registry.sandbox;
   assert.equal(await benchmark.workAdditional(context), true);
   const replayedHistory = await benchmark.overview(context, historicalId);
   assert.equal(replayedHistory.results.find(result => result.evaluator.key === customRef.key).score, 61,
