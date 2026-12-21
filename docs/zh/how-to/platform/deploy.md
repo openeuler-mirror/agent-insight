@@ -61,6 +61,14 @@ HTTP 直连 IP 时 `PLATFORM_PUBLIC_URL` 留空。请限制明文 HTTP 的访问
 
 主机和端口取决于哪里发起连接。以名为 `postgresql` 的容器、端口映射 `127.0.0.1:15432:5432` 为例，同一 Docker 自定义网络内的 API 容器填写 `postgresql:5432`，在宿主机上运行的程序填写 `127.0.0.1:15432`。数据库部署在另一台服务器时，填写连接方可访问的数据库域名或 IP 及其监听端口。
 
+### 升级已运行过 Harbor 预发布版的数据库
+
+先停止所有旧版 API 和写入任务，备份事务库、ClickHouse 和归档目录，在副本上演练升级。只用一个部署进程执行迁移。源码部署运行 `npm run observation:migrate`，镜像部署使用随版本提供的迁移入口。
+
+正式迁移顺序是 `073-account-session-deadlines.sql`、`074-device-result-saved.sql`、`075-experiment-trace-links.sql`。已执行正式 073 的库会按顺序补齐后两项。预发布库如果在 072 后执行了旧版设备结果迁移，或同时执行了旧版 Trace 迁移，迁移程序会核对全部历史文件名和校验和。完全匹配时，程序补建账号会话字段并更新旧编号，保留已保存的结果和 Trace 关联，不重复执行这两项 SQL。
+
+迁移成功后，核对事务库 `agent_insight_schema_migrations` 中上述三条记录，启动新版 API 并确认 `/ready` 返回 200 后再恢复流量。若历史校验失败，保留备份并检查实际版本和校验和，禁止手工删除记录或跳过校验。回退旧版服务前先恢复升级前的备份。
+
 ## 镜像安装
 
 准备本机 Docker Engine、Compose v2 和配套的 API、Web 镜像。使用 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定镜像，默认分别为 `agent-insight-api:local` 和 `agent-insight-web:local`。需要服务端评分时，请同时[准备评分镜像](#准备评分镜像)。
@@ -212,6 +220,10 @@ bash scripts/start-source.sh
 默认在 `data/client-installers/<Git 提交号>/` 缓存完整安装包。切换提交后会重新构建。安装包源码有本地改动或部署包没有 Git 信息时，每次启动重新构建。构建 AutoGen 安装包需要 pip 能获取构建依赖。构建 Linux 客户端的 [Harbor 离线包](harbor-benchmark.md) 需要访问 GitHub 发布文件和 files.pythonhosted.org，或已缓存锁文件指定的依赖。离线部署可在构建机上生成同版本安装包，并将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。升级时一并更新这个自定义目录。离线源码部署还需准备 npm 和构建依赖。
 
 ## 登录和验证
+
+独立账号、组织登录和 IDaaS 的平台会话默认在连续 8 小时无操作或登录满 7 天时到期，以较早者为准。点击、键盘输入和滚动可续期，后台轮询和切换标签页不会续期。会话到期后自动进入登录页，重新登录可回到原链接。尚未提交的表单内容不会自动保存。
+
+源码和镜像部署均可在所选环境文件中设置 `PLATFORM_SESSION_IDLE_SECONDS`（默认 `28800`）和 `PLATFORM_SESSION_MAX_SECONDS`（默认 `604800`）。两者均为 1 至 31536000 之间的整数秒，空闲时限不能超过总时限。API 启动时读取，配置无效会阻止启动。所有实例使用相同配置。升级时执行常规数据库迁移，已有会话按原期限到期，新登录的会话支持续期。首次设密仍限 10 分钟，项目令牌不受这两个参数影响。
 
 1. 通过 `http://服务器IP:4311` 或配置的公开地址登录。首次默认账号为 `admin`，初始密码见所选文件的 `PLATFORM_LOCAL_ACCOUNT_PASSWORD`。
 2. 确认能打开链路追踪和客户端安装页。为远程设备复制安装命令前，请核对命令里的地址能从设备访问。

@@ -147,7 +147,7 @@ Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。
 普通实验的 `concurrency` 只限制同时作答的题数。比如并发为 1，第一题在设备上保存后，第二题可以立即开始。如果第二题的证据先到，报告先显示第二题的分数。两题都结束后，报告仍按题目原顺序展示。
 
 1. 服务端按剩余作答名额派题，普通实验设备命令带 `reportAnswerSaved: true`。客户端把完整回执原子写入本地队列并同步到磁盘，再通过 v5 的 `PROGRESS` 发送 `answer_saved`，同时恢复接单。每个客户端最多同时上传两份普通实验回执。
-2. 服务端按项目、设备、命令和投递次数校验通知。迁移 `073-device-result-saved.sql` 增加 `device_command_deliveries.result_saved`，已有命令默认为 0。已确认收件的命令收到通知后保持 `received`，回执附带 `resultSaved: true`。持有实验租约的进程据此释放一次作答名额。重复通知幂等。未收到通知时，终态回执也能释放名额。
+2. 服务端按项目、设备、命令和投递次数校验通知。迁移 `074-device-result-saved.sql` 增加 `device_command_deliveries.result_saved`，已有命令默认为 0。已确认收件的命令收到通知后保持 `received`，回执附带 `resultSaved: true`。持有实验租约的进程据此释放一次作答名额。重复通知幂等。未收到通知时，终态回执也能释放名额。
 3. 完整 `RESULT` 通过校验后，服务端才使用回答和证据。设备收到终态确认后清理本地回执。断线重启只补交已保存的回执。每题独立等待所需的 Trace，证据就绪后才进入服务端评分池。Skill 用例分析和 A/B 测试复用普通实验的作答并发池、进度记录和 Case 评分流程。工作台继续管理 Skill 快照、分组、租约与 Watch Mode。
 4. 同一实验的作答、证据等待和评分共用可续期的实验租约。进度和结果写入均校验租约，取消或失去租约后停止补题。接管时沿用原命令和已保存的回答、评估项，跳过已完成的题。所有题处理结束后才结算实验。
 
@@ -159,7 +159,7 @@ Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。
 
 [存储适配器](../../packages/core/evaluation/adapters/experiment-trace-links.ts) 在写回前核对领取标识和源 Trial 版本，只补齐同次作答的 Trace ID 和进度。重跑整题会替换旧任务，取消实验或移除用例会清除相应任务。关联成功和超时均不触发重评。缺证的评分项仍可在轨迹到达后手动重评。
 
-迁移 `074-experiment-trace-links.sql` 为 `evaluation_experiments` 增加 `trace_links_json` 和有索引的 `trace_link_due_ms`。升级前的 Jiuwen 实验首次扫描时仅为有源 Trial 且缺少关联的用例开启一次补查窗口。
+迁移 `075-experiment-trace-links.sql` 为 `evaluation_experiments` 增加 `trace_links_json` 和有索引的 `trace_link_due_ms`。升级前的 Jiuwen 实验首次扫描时仅为有源 Trial 且缺少关联的用例开启一次补查窗口。
 
 ### Skill 用例分析与 A/B 链路
 

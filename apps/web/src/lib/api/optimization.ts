@@ -108,7 +108,7 @@ export function createOptimizationClient(transport: typeof fetch = fetch) {
       if (typeof details?.code === 'string' && typeof details.error_id === 'string' &&
           typeof details.request_id === 'string' && typeof details.message === 'string' &&
           typeof details.retryable === 'boolean') {
-        throw new ApiRequestError(response.status, details as ApiError);
+        throw ApiRequestError.fromResponse(response.status, details as ApiError, init.signal);
       }
       throw createUiError("web.errors.optimization.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
     }

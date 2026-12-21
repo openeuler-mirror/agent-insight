@@ -64,7 +64,7 @@ test('device command lifecycle across two services and real ' + engine, { timeou
       '../../../../packages/core/foundation/storage/schema/transactional/opengauss/upgrades/004-device-commands.sql', import.meta.url), 'utf8');
     await database.query(ddl);
     await database.query(await readFile(new URL(
-      '../../../../packages/core/foundation/storage/schema/transactional/opengauss/upgrades/073-device-result-saved.sql', import.meta.url), 'utf8'));
+      '../../../../packages/core/foundation/storage/schema/transactional/opengauss/upgrades/074-device-result-saved.sql', import.meta.url), 'utf8'));
   } finally {
     await database.end();
   }

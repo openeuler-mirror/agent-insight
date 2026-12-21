@@ -942,6 +942,7 @@
   "login.invalidCredentials": "用户名或密码错误",
   "login.signIn": "Sign In",
   "login.redirecting": "正在跳转到组织登录页...",
+  "login.sessionExpired": "登录已过期，请重新登录。",
   "login.checkingLogin": "正在检查登录状态...",
   "login.identitySignIn": "统一身份登录",
   "login.identityLoginFailed": "统一身份登录失败，请重试",

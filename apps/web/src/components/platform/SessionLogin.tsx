@@ -19,6 +19,7 @@ export function SessionLogin() {
   const { t: translate } = useI18n();
   const router = useRouter();
   const { isDark, toggleTheme } = useTheme();
+  const [expired, setExpired] = useState(false);
   const [modeReady, setModeReady] = useState(false);
   const [mode, setMode] = useState<LoginMode>('project');
   const [selection, setSelection] = useState<'account' | 'project'>();
@@ -35,6 +36,7 @@ export function SessionLogin() {
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams(window.location.search);
+    setExpired(query.get('expired') === '1');
     const fixture = query.get('externalFixture');
     if (fixture && /^[A-Za-z0-9_-]{43}$/.test(fixture)) setFixtureState(fixture);
     const callbackError = idaasCallbackError(query);
@@ -213,6 +215,9 @@ export function SessionLogin() {
             </span>
           </div>
         </div>
+        {expired && !failure && <p role="status" className="mb-3 text-center text-sm text-foreground-secondary">
+          {translate('login.sessionExpired')}
+        </p>}
         {standalone ? passwordForm : <div className="login-form">
           <h2 className="text-sm font-semibold">{showProject ? translate('observation.session-login.connect-to-an-observability-project') : externalFixture ? translate('observation.session-login.fixture-heading') : accountLabel}</h2>
           {mode !== 'project' && <div className="mt-3 flex flex-wrap gap-2" aria-label={translate('observation.session-login.choose-a-sign-in-method')}>

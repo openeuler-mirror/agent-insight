@@ -39,6 +39,70 @@
         }
       }
     },
+    "/v1/auth/session": {
+      "get": {
+        "operationId": "readAccountSession",
+        "x-implementation-status": "implemented",
+        "summary": "查询账号会话剩余时间，不续期",
+        "responses": {
+          "200": {
+            "description": "服务端计算的会话剩余时间及空闲时限",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionLifetime"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "项目令牌模式不适用账号续期"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "renewAccountSession",
+        "x-implementation-status": "implemented",
+        "summary": "同源用户操作延长有效会话，受登录时确定的最长期限约束",
+        "responses": {
+          "200": {
+            "description": "服务端计算的会话剩余时间及空闲时限",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionLifetime"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "项目令牌模式不适用账号续期"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/v1/auth/apikey": {
       "post": {
         "operationId": "authenticateLocalAccount",
@@ -375,6 +439,24 @@
       }
     },
     "schemas": {
+      "SessionLifetime": {
+        "type": "object",
+        "required": [
+          "remainingMs",
+          "idleSeconds"
+        ],
+        "properties": {
+          "remainingMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "idleSeconds": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
       "LoginMode": {
         "type": "object",
         "additionalProperties": false,

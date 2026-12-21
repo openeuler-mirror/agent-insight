@@ -33,12 +33,16 @@ const implementations: Readonly<Record<string, { shared: string; maria: string }
     shared: '4975cecd51642f6ff04a57c464c66a46abcfb17caeb304f1cccb67601a491888',
     maria: '4425e5b94fc15a886debfb0a96c3ec3e5cb84033a2d5bf4019f259b0cba3d7da',
   },
+  '073-account-session-deadlines.sql': {
+    shared: '9398680eb9173a5765e70dfd46eb25061bc0adebb9e09707abde260d791a7d2a',
+    maria: 'b0221e2ecf2205ef56d13579ce5890f901270a13d7a9a063d4efe8a93cb9d236',
+  },
   '072-execution-tags.sql': {
     shared: '904fa9815296e1fa0d9d52aa2a4552779995f3a9815677d8fe5e57cd3c5439a8',
     maria: '999937adc4ade09d7a0655303f198283f6a23834921ccdd8e22da4537f0bc650',
   },
-  '073-device-result-saved.sql': { shared: 'e3e860186ee570f88ca5b45ba0ca919e279f7770fc24d30374d9a7ae06ae7368', maria: 'shared' },
-  '074-experiment-trace-links.sql': { shared: '08d3de614843203a6df2354903f54ef298c85d7993e97470a64f881a6eef6ab2', maria: 'ef8acef88af5ccd1ead8f433c51516649ec39994c261e2754f35034cd90935d9' },
+  '074-device-result-saved.sql': { shared: 'e3e860186ee570f88ca5b45ba0ca919e279f7770fc24d30374d9a7ae06ae7368', maria: 'shared' },
+  '075-experiment-trace-links.sql': { shared: '08d3de614843203a6df2354903f54ef298c85d7993e97470a64f881a6eef6ab2', maria: 'ef8acef88af5ccd1ead8f433c51516649ec39994c261e2754f35034cd90935d9' },
   [codingDemoMigration]: {
     shared: '25250c6cb7e3c88eed30d965ed59f004b1abb32c752fa00af6fcc3cb2d06054f',
     maria: 'e22247d0e95de735f4eeeb6f1259e20e224355f4ff49ddd3a4613b1963dc4041',

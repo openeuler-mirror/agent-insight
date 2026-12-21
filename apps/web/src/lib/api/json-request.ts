@@ -16,7 +16,7 @@ export async function requestResponse(
     const details: Partial<ApiError> | undefined = await response.json().catch(() => undefined);
     if (typeof details?.code === 'string' && typeof details.error_id === 'string' &&
         typeof details.request_id === 'string' && typeof details.message === 'string') {
-      throw new ApiRequestError(response.status, details as ApiError);
+      throw ApiRequestError.fromResponse(response.status, details as ApiError, signal);
     }
     throw createUiError("web.errors.jsonRequest.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
   }

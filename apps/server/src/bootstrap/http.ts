@@ -113,6 +113,7 @@ import { createObservationRelationshipsMock } from '../../../../packages/core/ob
 import { createReportedCollaborationRecords } from '../../../../packages/core/observation/adapters/reported-collaboration-records';
 import { createGoalPlusCollaborationProjection } from '../../../../packages/core/observation/adapters/goal-plus-records';
 import { createAccountsController } from '../controllers/accounts';
+import { defaultAccountSessionPolicy } from '../../../../packages/core/project-auth/interfaces/account-session-service';
 import { createAccessService } from '../../../../packages/core/project-auth/application/project-access';
 import { createInstallationAccountService } from '../../../../packages/core/project-auth/application/installation-account';
 import { accountMockSessionPrefix, createAccountSessionMock } from '../../../../packages/core/project-auth/adapters/credentials/account-session-mock';
@@ -316,14 +317,21 @@ if (accountOrigin && ((accountOrigin.protocol !== 'https:' && !(localAccountEnab
   throw new Error('Configure a valid account origin.');
 }
 const listenHost = process.env.API_HOST ?? '127.0.0.1';
+const sessionPolicy = {
+  idleSeconds: positiveInt('PLATFORM_SESSION_IDLE_SECONDS', defaultAccountSessionPolicy.idleSeconds, 1, 31_536_000),
+  maxSeconds: positiveInt('PLATFORM_SESSION_MAX_SECONDS', defaultAccountSessionPolicy.maxSeconds, 1, 31_536_000),
+};
+if (sessionPolicy.idleSeconds > sessionPolicy.maxSeconds) {
+  throw new Error('PLATFORM_SESSION_IDLE_SECONDS must not exceed PLATFORM_SESSION_MAX_SECONDS.');
+}
 const accountMock = accountEnabled ? createAccountSessionMock({
-  projectId, administrator: required('PLATFORM_ACCOUNT_MOCK_ADMIN'), password: required('PLATFORM_ACCOUNT_MOCK_ADMIN_PASSWORD'),
+  projectId, sessionPolicy, administrator: required('PLATFORM_ACCOUNT_MOCK_ADMIN'), password: required('PLATFORM_ACCOUNT_MOCK_ADMIN_PASSWORD'),
 }) : undefined;
 const localAccount = localAccountEnabled ? createPostgresAccountSessions(runner, {
-  projectId, administrator: required('PLATFORM_LOCAL_ACCOUNT_ADMIN'), password: required('PLATFORM_LOCAL_ACCOUNT_PASSWORD'),
+  projectId, sessionPolicy, administrator: required('PLATFORM_LOCAL_ACCOUNT_ADMIN'), password: required('PLATFORM_LOCAL_ACCOUNT_PASSWORD'),
 }) : undefined;
 const externalIdentity = externalLoginMode && createPostgresExternalIdentity(runner, {
-  projectId, origin: required('PLATFORM_EXTERNAL_LOGIN_ORIGIN'),
+  projectId, sessionPolicy, origin: required('PLATFORM_EXTERNAL_LOGIN_ORIGIN'),
   provider: externalLoginMode === 'organization' ? createOrganizationIdentity({
     loginUrl: required('PLATFORM_ORGANIZATION_LOGIN_URL'), userInfoUrl: required('PLATFORM_ORGANIZATION_USERINFO_URL'),
     cookieName: required('PLATFORM_ORGANIZATION_COOKIE'), returnParameter: process.env.PLATFORM_ORGANIZATION_RETURN_PARAMETER,

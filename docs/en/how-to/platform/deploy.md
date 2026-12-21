@@ -59,6 +59,14 @@ Leave `PLATFORM_PUBLIC_URL` blank for direct HTTP access by IP. Restrict access 
 
 For a legacy import with `tools/data-migration/direct_witty.py`, `--sample 1` writes real data. It checks names and renamed accounts against the full source directory and processes only the selected owners. Use `--verify-report /path/to/apply.jsonl` with the same snapshot to recheck the identities of created and reused accounts. Missing accounts and changed identities fail verification. Trace verification reads 100 spans per page and checks content, attributes, timing and parent links. For older reports the tool rebuilds missing span digests from the snapshot.
 
+### Upgrading a database that ran a Harbor preview
+
+Stop all old API instances and writers. Back up the transactional database, ClickHouse and artifact directory, then rehearse on a copy. Run migrations from a single deployment process. For source deployments run `npm run observation:migrate`. For container deployments use the migration entry point shipped with the release.
+
+The canonical order is `073-account-session-deadlines.sql`, `074-device-result-saved.sql`, then `075-experiment-trace-links.sql`. A database with the released 073 receives the remaining two migrations. A preview database may have applied the device result migration immediately after 072, optionally followed by the Trace migration. The migrator checks the full history of filenames and checksums. On an exact match it adds the missing session columns and renumbers the preview records without replaying their SQL or overwriting saved results and Trace links.
+
+Verify these three entries in `agent_insight_schema_migrations`, start the new API and check that `/ready` returns 200 before restoring traffic. If history validation fails, keep the backup and check versions and checksums. Do not delete history entries or bypass validation. Restore the pre-upgrade backup before rolling back to the old service.
+
 ## Image installation
 
 Install local Docker Engine and Compose v2. Set `AGENT_INSIGHT_API_IMAGE` and `AGENT_INSIGHT_WEB_IMAGE` to matching images. The defaults are `agent-insight-api:local` and `agent-insight-web:local`. For server grading, [prepare the verifier image](#prepare-the-verifier-image).
@@ -208,6 +216,10 @@ The script then installs platform and Web dependencies, builds client installers
 Complete installers are cached in `data/client-installers/<Git revision>/`. A new revision rebuilds them. Local installer source changes or missing Git metadata trigger a rebuild on each start. AutoGen builds require pip access to dependencies. Building the [Linux Harbor bundles](harbor-benchmark.md) requires GitHub releases and files.pythonhosted.org or a populated cache of the locked dependencies. For offline use, point `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` to prebuilt installers for this release, refresh them on upgrade and prepare npm and other build dependencies separately.
 
 ## Sign in and verify
+
+Local, organization and IDaaS sessions expire after 8 hours without user input or 7 days from sign-in, whichever comes first. Clicks, keystrokes and scrolling can extend the session. Polling and switching tabs do not. When the session expires, the workspace opens the sign-in page and returns to the original link after sign-in. Unsaved form entries are lost.
+
+For source and image deployments, set `PLATFORM_SESSION_IDLE_SECONDS` (default `28800`) and `PLATFORM_SESSION_MAX_SECONDS` (default `604800`) in the selected environment file. Both take whole seconds from 1 to 31536000. The idle limit cannot exceed the maximum. The API checks both values at startup and rejects invalid settings. Use the same values on all instances. Run the usual database migration on upgrade. Existing sessions retain their original expiry. New sessions support renewal. The 10-minute password setup window and project tokens are unaffected.
 
 1. Open `http://SERVER-IP:4311` or your configured public address. Use `admin` and the initial `PLATFORM_LOCAL_ACCOUNT_PASSWORD` from the selected file for the first login.
 2. Open Traces and Client Installation. Before copying a command for a remote device, check that the address is reachable from that device.
