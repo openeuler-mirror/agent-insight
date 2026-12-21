@@ -26,6 +26,9 @@ export interface ExperimentRecords {
   list(context: WorkspaceContext, ids?: readonly string[]): Promise<Experiment[]>;
   report(context: WorkspaceContext, id: string, includeBaseline?: boolean): Promise<ExperimentReport | undefined>;
   rename(context: WorkspaceContext, id: string, name: string): Promise<Experiment | undefined>;
+  inspectStart(context: WorkspaceContext, id: string, key: string): Promise<
+    { kind: 'replay'; receipt: { id: string } } | { kind: 'queue' | 'register-key' }>;
+  findCopy(context: WorkspaceContext, id: string, key: string, requestDigest: string): Promise<{ id: string; runId: string } | undefined>;
   start(context: WorkspaceContext, id: string, input: { runId: string; key: string }): Promise<{ id: string }>;
   copyAndStart(context: WorkspaceContext, id: string, input: { copyId: string; name: string; createdAt: string; runId: string; key: string; requestDigest: string }):
     Promise<{ id: string; runId: string }>;

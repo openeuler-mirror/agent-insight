@@ -238,9 +238,13 @@ const renameExperiment = statement<'write', OwnedExperiment & { name: string }, 
   'write', 'evaluation.rename-experiment', `UPDATE evaluation_experiments SET name=$5 WHERE ${owned} RETURNING ${viewColumns}`,
   input => [...experimentValues(input), input.name],
 );
-const lockExperiment = statement<'lock', OwnedExperiment, { state: Experiment['state']; job_id: string | null }>(
-  'lock', 'evaluation.lock-experiment', `SELECT state, job_id FROM evaluation_experiments WHERE ${owned}`,
-  experimentValues,
+type StartTarget = { state: Experiment['state']; job_id: string | null };
+const targetSql = `SELECT state, job_id FROM evaluation_experiments WHERE ${owned}`;
+const findTarget = statement<'read', OwnedExperiment, StartTarget>(
+  'read', 'evaluation.find-start-target', targetSql, experimentValues,
+);
+const lockExperiment = statement<'lock', OwnedExperiment, StartTarget>(
+  'lock', 'evaluation.lock-experiment', targetSql, experimentValues,
 );
 type CopyOperation = OwnedExperiment & {
   copyId: string; name: string; createdAt: string; runId: string; key: string; requestDigest: string;
@@ -433,6 +437,11 @@ async function readReport(session: ReadSession, selector: OwnedExperiment, inclu
   };
 }
 
+function requireTarget(row: StartTarget | undefined) {
+  if (!row) throw failure('EXPERIMENT_NOT_FOUND', 'not-found', '找不到该实验。');
+  return row;
+}
+
 async function readCopy(session: ReadSession, selector: OperationKey & { requestDigest: string }) {
   const [row] = await session.query(findCopied, selector);
   if (!row) return;
@@ -445,6 +454,14 @@ async function readCopy(session: ReadSession, selector: OperationKey & { request
 function startReceipt(row: StartRow, id: string) {
   if (row.experiment_id !== id) throw failure('EXPERIMENT_OPERATION_CONFLICT', 'conflict', '该操作编号已用于启动其他实验。');
   return { id: row.job_id };
+}
+
+async function inspectStart(session: ReadSession, selector: OwnedExperiment & OperationKey, target: StartTarget) {
+  const [previous] = await session.query(findStart, selector);
+  if (previous) return { kind: 'replay', receipt: startReceipt(previous, selector.id) } as const;
+  if (target.job_id) return { kind: 'register-key' } as const;
+  if (target.state !== 'draft') throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
+  return { kind: 'queue' } as const;
 }
 
 export function createExperimentRecords(runner: TransactionRunner<WorkspaceContext>, projectId: string): ExperimentRecords {
@@ -504,20 +521,23 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
     const { rows: [row] } = await session.execute(renameExperiment, { ...scope(context), id, name });
     return row && view(row);
   });
+  // Release the snapshot before grading preparation. Recheck under lock when dispatching.
+  const inspectStartOperation = storage.snapshot('inspect-start',
+    async (session, _context, selector: OwnedExperiment & OperationKey) => {
+      const [row] = await session.query(findTarget, selector);
+      return inspectStart(session, selector, requireTarget(row));
+    });
   const startOperation = storage.transaction('start',
     async (
       session, _context,
       selector: OwnedExperiment & OperationKey,
-      id: string,
       runId: string,
     ) => {
       const [row] = await session.lockRows(lockExperiment, selector, 'exclusive');
-      if (!row) throw failure('EXPERIMENT_NOT_FOUND', 'not-found', '找不到该实验。');
-      const [previous] = await session.query(findStart, selector);
-      if (previous) return startReceipt(previous, id);
+      const action = await inspectStart(session, selector, requireTarget(row));
+      if (action.kind === 'replay') return action.receipt;
       const jobId = row.job_id ?? runId;
       if (!row.job_id) {
-        if (row.state !== 'draft') throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
         const queued = await session.execute(queueExperiment, { ...selector, jobId });
         if (!queued.affectedRows) throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
         await activateExperimentWatch(session, selector);
@@ -525,17 +545,6 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       }
       await session.execute(insertStart, { ...selector, jobId });
       return { id: jobId };
-    });
-  const replayStartOperation = storage.snapshot('replay-start',
-    async (
-      session, _context,
-      selector: OwnedExperiment & OperationKey,
-      error: unknown,
-      id: string,
-    ) => {
-      const [previous] = await session.query(findStart, selector);
-      if (!previous) throw error;
-      return startReceipt(previous, id);
     });
   const copyAndStartOperation = storage.transaction('copy-and-start',
     async (
@@ -550,11 +559,11 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       return { id: copied.experiment_id, runId: copied.job_id };
     });
   const replayCopyOperation = storage.snapshot('replay-copy',
-    (
-      session, _context,
-      selector: CopyOperation,
-    ) =>
-      readCopy(session, selector));
+    async (session, _context, selector: OwnedExperiment & OperationKey & { requestDigest: string }) => {
+      const [row] = await session.query(findTarget, selector);
+      requireTarget(row);
+      return readCopy(session, selector);
+    });
   const cancelOperation = storage.transaction('cancel',
     async (session, _context, selector: OwnedExperiment) => {
       const cancelled = await session.execute(cancelExperiment, selector);
@@ -660,13 +669,21 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       return reportOperation(context, selector, includeBaseline);
     },
     rename: renameOperation,
+    async inspectStart(context, id, key) {
+      return inspectStartOperation(context, { ...scope(context), id, key });
+    },
+    async findCopy(context, id, key, requestDigest) {
+      return replayCopyOperation(context, { ...scope(context), id, key, requestDigest });
+    },
     async start(context, id, { runId, key }) {
       const selector = { ...scope(context), id, key };
       try {
-        return await startOperation(context, selector, id, runId);
+        return await startOperation(context, selector, runId);
       } catch (error) {
         if (!isUniqueViolation(error)) throw error;
-        return replayStartOperation(context, selector, error, id);
+        const action = await inspectStartOperation(context, selector);
+        if (action.kind !== 'replay') throw error;
+        return action.receipt;
       }
     },
     async copyAndStart(context, id, input) {

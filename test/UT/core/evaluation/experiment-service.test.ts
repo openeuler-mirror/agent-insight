@@ -25,6 +25,7 @@ import { createExperimentService, evaluateExperimentCase } from '../../../../pac
 import { parseExperimentDraft } from '../../../../packages/core/evaluation/validation/experiment-input';
 import { createManagedExperimentMutations } from '../../../../packages/core/evaluation/application/managed-experiment-mutations';
 import type { ExperimentServiceDependencies } from '../../../../packages/core/evaluation/interfaces/internal/experiments';
+import type { GradingSandbox } from '../../../../packages/core/evaluation/interfaces/internal/grading-sandbox';
 import type { ExperimentExecutor } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 import type { ManagedExperimentMutationDependencies } from '../../../../packages/core/evaluation/interfaces/internal/managed-experiment-mutations';
 import { executionProjection } from '../../../../packages/core/observation/application/indexed-observation';
@@ -397,7 +398,7 @@ test('completing the scoring stage releases its deadline during optional Skill a
   assert.equal(result[0].score, 80);
 });
 
-async function ordinaryRun(t: TestContext, plan: FrozenExperimentPlan, scorers: Evaluator[],
+async function ordinaryDraft(t: TestContext, plan: FrozenExperimentPlan, scorers: Evaluator[], sandbox?: GradingSandbox,
   runtimes: ExperimentExecutor[] = [], readTrajectory?: ExperimentTrajectoryReader, leaseMs = 60_000) {
   const dir = await mkdtemp(join(tmpdir(), 'ordinary-retry-'));
   const file = join(dir, 'platform.sqlite');
@@ -409,7 +410,7 @@ async function ordinaryRun(t: TestContext, plan: FrozenExperimentPlan, scorers: 
   const id = randomUUID();
   const records = createExperimentRecords(runner, context.projectId);
   const common = {
-    evaluators: { list: () => scorers, get: (ref: { key: string; version: string }) =>
+    evaluators: { sandbox, list: () => scorers, get: (ref: { key: string; version: string }) =>
       scorers.find(row => row.key === ref.key && row.version === ref.version) },
     runtimes, instanceId: 'test', leaseMs,
     reporter: { capture: () => ({ category: 'upstream-failure' as const,
@@ -421,9 +422,8 @@ async function ordinaryRun(t: TestContext, plan: FrozenExperimentPlan, scorers: 
   const retries = createExperimentRetries({ ...common, records: createExperimentRetryRecords(runner), readTrajectory });
   const reader = createExperimentManagementReader({ experiments, datasets, readPlan: async () => plan });
   await records.create(context, { id, key: 'create', name: 'ordinary', createdAt: new Date().toISOString(), plan, requestDigest: 'test' });
-  await records.start(context, id, { runId: randomUUID(), key: 'start' });
   return {
-    runner, context, file, schema, id,
+    runner, context, file, schema, id, records, experiments,
     cancel: () => experiments.cancel(context, id),
     run: (signal?: AbortSignal) => experiments.workOnce({ ...context, signal }), report: () => experiments.report(context, id),
     summary: async () => (await experiments.list(context, [id]))[0].listSummary!,
@@ -434,6 +434,95 @@ async function ordinaryRun(t: TestContext, plan: FrozenExperimentPlan, scorers: 
     workRetry: () => retries.workOnce(context),
   };
 }
+
+async function ordinaryRun(t: TestContext, plan: FrozenExperimentPlan, scorers: Evaluator[],
+  runtimes: ExperimentExecutor[] = [], readTrajectory?: ExperimentTrajectoryReader, leaseMs = 60_000) {
+  const draft = await ordinaryDraft(t, plan, scorers, undefined, runtimes, readTrajectory, leaseMs);
+  await draft.records.start(draft.context, draft.id, { runId: randomUUID(), key: 'start' });
+  return draft;
+}
+
+const launchPlan: FrozenExperimentPlan = { mode: 'score_only', dataset, evaluators, evidence: [selection],
+  cases: [{ id: selection.caseId, input: 'Q', output: 'A', reference: 'A' }] };
+
+test('ordinary start and copy replay committed SQLite receipts during a grading outage', async t => {
+  let available = true;
+  let checks = 0;
+  const { records, experiments, context, id } = await ordinaryDraft(t, launchPlan, [], {
+    async prepare() {
+      checks++;
+      if (!available) throw new Error('grading unavailable');
+      return 'ready';
+    },
+    async grade() { throw new Error('no worker expected'); },
+  });
+  const other = randomUUID();
+  await records.create(context, { id: other, key: 'other', name: 'other', createdAt: new Date().toISOString(),
+    plan: launchPlan, requestDigest: 'other' });
+  const start = () => experiments.start(context, id, 'start');
+  const copy = () => experiments.copyAndStart(context, id, 'copy');
+  const original = await start();
+  const copied = await copy();
+  assert.equal(checks, 2);
+  available = false;
+  assert.deepEqual(await start(), original);
+  assert.deepEqual(await copy(), copied);
+  assert.deepEqual(await experiments.start(context, id, 'alias'), original);
+  const conflict = (error: unknown) => error instanceof ApplicationError && error.definition.code === 'EXPERIMENT_OPERATION_CONFLICT';
+  await assert.rejects(experiments.start(context, other, 'start'), conflict);
+  await assert.rejects(experiments.start(context, other, 'alias'), conflict);
+  await assert.rejects(experiments.copyAndStart(context, other, 'copy'), conflict);
+  const stranger = { ...context, principalId: 'stranger' };
+  const missing = (error: unknown) => error instanceof ApplicationError && error.definition.code === 'EXPERIMENT_NOT_FOUND';
+  await assert.rejects(experiments.start(stranger, id, 'start'), missing);
+  await assert.rejects(experiments.copyAndStart(stranger, id, 'copy'), missing);
+  assert.equal(checks, 2);
+
+  const nextStart = () => experiments.start(context, other, 'new-start');
+  const nextCopy = () => experiments.copyAndStart(context, other, 'new-copy');
+  await assert.rejects(nextStart(), /grading unavailable/);
+  await assert.rejects(nextCopy(), /grading unavailable/);
+  assert.equal(checks, 4);
+  assert.equal((await records.report(context, other))?.experiment.state, 'draft');
+  assert.deepEqual(await records.inspectStart(context, other, 'new-start'), { kind: 'queue' });
+  assert.equal(await records.findCreate(context, 'new-copy'), undefined);
+  assert.equal((await records.list(context)).length, 3);
+  available = true;
+  assert.deepEqual(await start(), original);
+  assert.deepEqual(await copy(), copied);
+  assert.equal(checks, 4);
+  assert.deepEqual(await nextStart(), await nextStart());
+  assert.deepEqual(await nextCopy(), await nextCopy());
+  assert.equal(checks, 6);
+});
+
+test('ordinary concurrent dispatch releases SQLite while grading prepares and deduplicates writes',
+  { timeout: 8000 }, async t => {
+    const preparing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let waiting = 0;
+    const { records, experiments, context, id } = await ordinaryDraft(t, launchPlan, [], {
+      async prepare() {
+        if (++waiting === 4) preparing.resolve();
+        await release.promise;
+        return 'ready';
+      },
+      async grade() { throw new Error('no worker expected'); },
+    });
+    const start = () => experiments.start(context, id, 'start');
+    const copy = () => experiments.copyAndStart(context, id, 'copy');
+    const pending = Promise.all([start(), start(), copy(), copy()]);
+    try {
+      await preparing.promise;
+      assert.equal((await records.rename(context, id, 'renamed'))?.name, 'renamed');
+    } finally {
+      release.resolve();
+    }
+    const [first, replay, copied, copiedReplay] = await pending;
+    assert.deepEqual(first, replay);
+    assert.deepEqual(copied, copiedReplay);
+    assert.equal((await records.list(context)).length, 2);
+  });
 
 test('one answer slot keeps running through pending upload, Trace and grading, joining all scores before finish',
   { timeout: 8000 }, async t => {

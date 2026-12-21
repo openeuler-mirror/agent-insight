@@ -379,18 +379,23 @@ export function createExperimentService({
     async start(context, id, key) {
       checkKey(key);
       if (!isOrdinaryExperimentId(id)) throw missing();
-      await prepareGrading(evaluators);
+      const action = await records.inspectStart(context, id, key);
+      if (action.kind === 'replay') return action.receipt;
+      if (action.kind === 'queue') await prepareGrading(evaluators);
       return records.start(context, id, { runId: randomUUID(), key });
     },
     async copyAndStart(context, id, key) {
       checkKey(key);
       if (key.length > 128) throw experimentError('EXPERIMENT_INVALID_KEY', 'invalid-input', '请提供有效的 Idempotency-Key。');
       if (!isOrdinaryExperimentId(id)) throw missing();
-      const now = new Date();
+      const requestDigest = hash(JSON.stringify(['copy', id]));
+      const previous = await records.findCopy(context, id, key, requestDigest);
+      if (previous) return previous;
       await prepareGrading(evaluators);
+      const now = new Date();
       return records.copyAndStart(context, id, {
         copyId: randomUUID(), name: defaultExperimentName(now), createdAt: now.toISOString(),
-        runId: randomUUID(), key, requestDigest: hash(JSON.stringify(['copy', id])),
+        runId: randomUUID(), key, requestDigest,
       });
     },
     async report(context, id, options) {
