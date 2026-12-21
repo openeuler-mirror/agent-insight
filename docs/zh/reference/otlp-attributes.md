@@ -23,6 +23,7 @@
 ## 框架上报差异
 
 - 链路追踪和普通实验使用 JiuwenSwarm 主任务的用户正文。若 `openjiuwen.span.input` 带有「你收到一条消息：」或 `You receive a new message:` 前缀，平台从最外层 `type` 为 `user input` 的 JSON 中提取字符串 `content`。用户粘贴的完整消息示例会原样显示，原始 Span 保持不变。升级时，部署流程中的 `npm run observation:migrate` 会根据原始 Span 重建历史摘要，无需重新采集。
+- 九问根 Span 没有名称时，单 Agent 取主 Agent（`main_agent`）的 `gen_ai.agent.name`，Team 取顶层负责人（`team_leader`）的名称。仅当执行主体和名称都唯一时才补全，成员和子 Agent 不参与。根 Span 已有的名称和企业目录 ID 保持不变。
 - JiuwenSwarm 的 `llm.call` 支持 `gen_ai.usage.prompt_tokens` 和 `gen_ai.usage.completion_tokens`。团队负责人发送 `team.completed` 后，平台沿父链确认所属请求。父节点未到齐或内层团队单独完成时，外层任务保持原状态。根节点明确上报的运行、失败或中断状态优先。
 - Claude Code 的标题生成、提示建议和后台摘要请求保留在原始日志中，不计入用户对话的模型调用和 Token。标准时间缺失时，可用 `event.timestamp` 的 ISO 时间或 Unix 时间戳，纳秒值建议使用十进制字符串。
 - Codex 缺少模型请求起点时，采集器从本轮开始、上次模型结束和最近工具结束中取最晚时间估算模型区间。估算值可能包含客户端处理时间。

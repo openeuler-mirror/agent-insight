@@ -137,7 +137,7 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
           const visible = `FROM observation_spans WHERE project_id={project:String} AND trace_id={trace:String}
             AND receipt_id IN ({receipts:Array(String)}) AND NOT has({masked:Array(String)},toString(span_id))`;
           const resume = input.after ? 'WHERE (start_ns,span_key)>({start:UInt64},{after:String})' : '';
-          const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, tokens, trace_status AS status,
+          const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, agent_name, tokens, trace_status AS status,
             framework, source_kind, latency_ms, input_text, output_text FROM
             observation_trace_summaries FINAL WHERE project_id={project:String} AND trace_key={trace:String}
               AND summary_revision={revision:String} AND NOT is_subagent LIMIT 1 FORMAT JSONEachRow`;
@@ -150,7 +150,7 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
           ]);
           const spans = parseSpans(rows);
           const summary = meta.trim() ? JSON.parse(meta.trim()) as {
-            root: string; count: string | number; timestamp_ms: string | number; name: string; tokens: number | null; status: TraceStatus;
+            root: string; count: string | number; timestamp_ms: string | number; name: string; agent_name: string | null; tokens: number | null; status: TraceStatus;
             framework: string | null; source_kind: string | null; latency_ms: number | null; input_text: string | null; output_text: string | null;
           } : undefined;
           const seen = new Map(spans.slice(0, input.limit).map(span => [span.spanId, span]));
@@ -270,7 +270,7 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
               FORMAT JSONEachRow`, {...scope, logFramework: String(logFramework)}));
           }
           return { spans, anchors, sessionTurns, jiuwenStructure, logStructure, benchmarkUserPrompt, count: Number(summary?.count ?? spans.length), root: summary?.root,
-            tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
+            agentName: summary?.agent_name, tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
             latencyMs: summary?.latency_ms ?? (summary && logTimingPolicy(summary.framework, summary.source_kind) ? null : undefined),
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };
         },
