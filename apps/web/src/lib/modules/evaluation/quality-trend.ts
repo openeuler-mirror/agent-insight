@@ -1,4 +1,4 @@
-import type { QualityReport, QualityTrendBucket, TimeRange } from '../../api/evaluation-insights';
+import type { QualityReport, QualityTrendBucket, TimeRange } from '../../api/modules/evaluation/evaluation-insights';
 
 export type QualityTrendMetric = 'composite' | 'process' | 'cost';
 

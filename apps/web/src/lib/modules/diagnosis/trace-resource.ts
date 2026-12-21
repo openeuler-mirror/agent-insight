@@ -1,4 +1,4 @@
-import { requestResponse } from '../../api/json-request';
+import { requestResponse } from '../../api/shared/json-request';
 import { buildTracePortrait } from './trace-portrait';
 import { signalNames, type Artifacts } from './presentation';
 import type { TraceBundleV1 } from './portable-trace';

@@ -2,8 +2,8 @@
 
 import { AlertTriangle, Check, ChevronRight, Minus, X } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
-import type { StaticEvaluation } from '@/lib/api/specialized-evaluation';
-import type { WorkbenchStaticEvaluation } from '@/lib/api/workbench-evaluation';
+import type { StaticEvaluation } from '@/lib/api/modules/evaluation/specialized-evaluation';
+import type { WorkbenchStaticEvaluation } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { cn } from '@/lib/shared/utils';
 
 export const staticCriteria = [

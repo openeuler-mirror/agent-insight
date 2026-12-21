@@ -7,10 +7,10 @@ import { ArrowRight, CheckCircle2, ChevronDown, FileText, LockKeyhole, WandSpark
 import { Button } from '@/components/shared/ui/button';
 import { useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { useI18n } from '@/i18n/provider';
-import type { DiagnosisRun, DiagnosisSkillBaseline } from '@/lib/api/diagnosis';
-import { createOptimizationClient, type SkillVersionFiles } from '@/lib/api/optimization';
-import { createSkillCandidateClient } from '@/lib/api/skill-candidates';
-import { createSkillWorkbenchClient } from '@/lib/api/skill-workbench';
+import type { DiagnosisRun, DiagnosisSkillBaseline } from '@/lib/api/modules/diagnosis/diagnosis';
+import { createOptimizationClient, type SkillVersionFiles } from '@/lib/api/modules/optimization/optimization';
+import { createSkillCandidateClient } from '@/lib/api/modules/optimization/skill-candidates';
+import { createSkillWorkbenchClient } from '@/lib/api/modules/optimization/skill-workbench';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 
 const api = createOptimizationClient();

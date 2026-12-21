@@ -5,8 +5,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { InsightReadState, insightSelectClass, useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { useEvaluationMutation } from '@/components/modules/evaluation/useEvaluationMutation';
 import { Button } from '@/components/shared/ui/button';
-import { createDebugWorkbenchApi, type DebugDraft, type DebugHistoryDraft, type DebugJob, type DebugOutput } from '@/lib/api/debug-workbench';
-import { createOptimizationClient } from '@/lib/api/optimization';
+import { createDebugWorkbenchApi, type DebugDraft, type DebugHistoryDraft, type DebugJob, type DebugOutput } from '@/lib/api/modules/diagnosis/debug-workbench';
+import { createOptimizationClient } from '@/lib/api/modules/optimization/optimization';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 

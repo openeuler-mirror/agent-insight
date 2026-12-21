@@ -4,8 +4,8 @@ import { Activity, ArrowRight, FlaskConical, GitCompareArrows, ShieldCheck } fro
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useI18n } from '@/i18n/provider';
-import { createSpecializedEvaluationApi } from '@/lib/api/specialized-evaluation';
-import { createTrajectoryEvaluationApi } from '@/lib/api/trajectory-evaluation';
+import { createSpecializedEvaluationApi } from '@/lib/api/modules/evaluation/specialized-evaluation';
+import { createTrajectoryEvaluationApi } from '@/lib/api/modules/evaluation/trajectory-evaluation';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 
 const evaluation = createSpecializedEvaluationApi();

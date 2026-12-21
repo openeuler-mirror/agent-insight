@@ -4,8 +4,8 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { InsightReadState, insightSelectClass, useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { OptimizationSkill, SkillVersionStatistics, SkillVersionSummary } from '@/lib/api/optimization';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
+import type { OptimizationSkill, SkillVersionStatistics, SkillVersionSummary } from '@/lib/api/modules/optimization/optimization';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
 import { cn } from '@/lib/shared/utils';
 import {
   canActivateCatalogVersion, compareSkillVersions, formatSkillVersionDate, skillCatalogVersionLabel, skillVersionFileChange, toggleSkillVersionSelection,

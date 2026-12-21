@@ -6,7 +6,7 @@ import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock, FileText
 import { ExpandableText } from '@/components/shared/ui/ExpandableText';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
-import type { ExecutionDiagnosisReport, DebugProgressEvent } from '@/lib/api/execution-diagnosis';
+import type { ExecutionDiagnosisReport, DebugProgressEvent } from '@/lib/api/modules/diagnosis/execution-diagnosis';
 import { DiagnosisModuleStatus } from './DiagnosisModuleStatus';
 import { DiagnosisProgressFeed } from './DiagnosisProgressFeed';
 import { debugModuleNames, getModuleActivity, getNewModuleSequences, groupDebugReportEvidence } from './debug-report-evidence';

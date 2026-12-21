@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
-import { createCaseDiagnosisApi, type CaseDiagnosisPreview, type CaseDiagnosisRun, type CaseDiagnosisSelection } from '@/lib/api/case-diagnosis';
+import { createCaseDiagnosisApi, type CaseDiagnosisPreview, type CaseDiagnosisRun, type CaseDiagnosisSelection } from '@/lib/api/modules/diagnosis/case-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { diagnosisReportHref } from '@/lib/modules/diagnosis/diagnosis-navigation';
 import { useI18n } from '@/i18n/provider';

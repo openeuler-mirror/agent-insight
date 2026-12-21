@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '@/i18n/provider';
-import { createEvaluationClient, type DatasetDraft, type DatasetVersion } from '@/lib/api/evaluation';
+import { createEvaluationClient, type DatasetDraft, type DatasetVersion } from '@/lib/api/modules/evaluation/evaluation';
 import { requestUuid } from '@/lib/shared/client/request-uuid';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import { editableDataset } from '@/lib/modules/evaluation/dataset-presentation';

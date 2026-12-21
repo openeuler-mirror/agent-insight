@@ -9,8 +9,8 @@ import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { createUiError } from '@/i18n/client-message';
 import { useI18n } from '@/i18n/provider';
-import { createAccountSettingsClient } from '@/lib/api/account-settings';
-import { getSafeLoginReturnTo } from '@/lib/api/login';
+import { createAccountSettingsClient } from '@/lib/api/modules/project-auth/account-settings';
+import { getSafeLoginReturnTo } from '@/lib/api/modules/project-auth/login';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 
 const api = createAccountSettingsClient();

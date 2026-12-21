@@ -5,7 +5,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
-import type { EvaluatorDescriptor } from '@/lib/api/evaluation';
+import type { EvaluatorDescriptor } from '@/lib/api/modules/evaluation/evaluation';
 
 type PresetMetadata = {
   type: 'code' | 'llm';

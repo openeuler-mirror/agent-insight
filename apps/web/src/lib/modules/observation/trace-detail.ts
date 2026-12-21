@@ -1,4 +1,4 @@
-import type { ObservationSpan } from '../../api/observation';
+import type { ObservationSpan } from '../../api/modules/observation/observation';
 import { evaluationPublicText } from '../../shared/evaluation-public-text';
 
 export const traceKinds = ['agent', 'task', 'model', 'tool', 'skill', 'message', 'ras', 'span'] as const;

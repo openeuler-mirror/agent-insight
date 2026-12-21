@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
-import { createEvaluationRequests } from '@/lib/api/evaluation-requests';
-import type { EvaluationJobResult, EvaluationJobStatus } from '@/lib/api/evaluation-requests';
-import type { TraceCaseSource } from '@/lib/api/dataset-backflow';
+import { createEvaluationRequests } from '@/lib/api/modules/evaluation/evaluation-requests';
+import type { EvaluationJobResult, EvaluationJobStatus } from '@/lib/api/modules/evaluation/evaluation-requests';
+import type { TraceCaseSource } from '@/lib/api/modules/evaluation/dataset-backflow';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';

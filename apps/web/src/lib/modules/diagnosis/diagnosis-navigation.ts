@@ -1,4 +1,4 @@
-import { getSafeLoginReturnTo } from '../../api/login';
+import { getSafeLoginReturnTo } from '../../api/modules/project-auth/login';
 
 type Search = Pick<URLSearchParams, 'get'> | Readonly<Record<string, string | string[] | undefined>>;
 

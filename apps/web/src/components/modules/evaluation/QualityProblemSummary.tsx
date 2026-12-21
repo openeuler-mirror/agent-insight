@@ -21,8 +21,8 @@ import { AlertTriangle, ArrowUpRight, Stethoscope } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createExecutionDiagnosisApi } from '@/lib/api/execution-diagnosis';
-import type { QualityProblem, QualityReport } from '@/lib/api/evaluation-insights';
+import { createExecutionDiagnosisApi } from '@/lib/api/modules/diagnosis/execution-diagnosis';
+import type { QualityProblem, QualityReport } from '@/lib/api/modules/evaluation/evaluation-insights';
 import { useEvaluationMutation } from './useEvaluationMutation';
 
 const quality = 'evaluation.qualityInsights.';

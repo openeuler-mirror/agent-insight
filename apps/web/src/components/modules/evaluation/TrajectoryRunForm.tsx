@@ -3,11 +3,11 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
-import { createEvaluationClient, type DatasetSummary } from '@/lib/api/evaluation';
-import { createFaultHistoryClient } from '@/lib/api/fault-history';
+import { createCustomEvaluatorApi } from '@/lib/api/modules/evaluation/custom-evaluators';
+import { createEvaluationClient, type DatasetSummary } from '@/lib/api/modules/evaluation/evaluation';
+import { createFaultHistoryClient } from '@/lib/api/modules/observation/fault-history';
 import { caseAnalysisDefaults } from '@/lib/modules/evaluation/trajectory-analysis';
-import type { TrajectoryBackend, TrajectoryDatasetRef, TrajectoryDraft, TrajectoryInput, TrajectoryPair, TrajectoryRun } from '@/lib/api/trajectory-evaluation';
+import type { TrajectoryBackend, TrajectoryDatasetRef, TrajectoryDraft, TrajectoryInput, TrajectoryPair, TrajectoryRun } from '@/lib/api/modules/evaluation/trajectory-evaluation';
 import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';

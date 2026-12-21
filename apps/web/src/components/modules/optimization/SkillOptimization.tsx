@@ -19,12 +19,12 @@ import { SkillCandidateRecords } from './SkillCandidateRecords';
 import { SkillOptimizationSessions } from './SkillOptimizationSessions';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { createOptimizationWorkspaceReader } from '@/lib/modules/optimization/skill-optimization-workspace';
-import type { OptimizationPlan } from '@/lib/api/skill-optimization-session';
+import type { OptimizationPlan } from '@/lib/api/modules/optimization/skill-optimization-session';
 import { useCursorPages } from '@/lib/shared/client/use-cursor-pages';
 import {
   createCandidateRequestKey, createOptimizationClient, type OptimizationPoint, type OptimizationSkill,
   type SkillRevision, type SkillVersionFiles,
-} from '@/lib/api/optimization';
+} from '@/lib/api/modules/optimization/optimization';
 
 const api = createOptimizationClient();
 const workspaceReader = createOptimizationWorkspaceReader();

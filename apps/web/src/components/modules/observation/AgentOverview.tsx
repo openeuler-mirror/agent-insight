@@ -8,7 +8,7 @@ import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { overviewPlatform } from '../../../../../../packages/core/observation/interfaces/observation-browser-service';
 import { agentOverviewPath, createAgentOverviewApi, readAgentOverviewFilters, unfilteredAgentOverview,
-  type AgentOverviewFilters, type AgentOverviewTimeRange, type AgentSummary } from '@/lib/api/agent-overview';
+  type AgentOverviewFilters, type AgentOverviewTimeRange, type AgentSummary } from '@/lib/api/modules/observation/agent-overview';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { AgentEvaluationVersions } from './AgentEvaluationVersions';

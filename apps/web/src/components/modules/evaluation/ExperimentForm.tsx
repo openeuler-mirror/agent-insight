@@ -10,32 +10,32 @@ import { ExperimentAdvancedTarget } from './ExperimentAdvancedTarget';
 import { experimentTracePeriod, type ExperimentTraceFilters } from '@/lib/modules/evaluation/experiment-trace-source';
 import { ExperimentTraceSelection, type ExperimentTraceChoice } from './ExperimentTraceSelection';
 import { ExperimentExecutionCases } from './ExperimentExecutionCases';
-import { createEvaluationRequests, mergeExperimentAgents, type DeviceSelection, type ExperimentAgent } from '@/lib/api/evaluation-requests';
+import { createEvaluationRequests, mergeExperimentAgents, type DeviceSelection, type ExperimentAgent } from '@/lib/api/modules/evaluation/evaluation-requests';
 import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
 import { ExperimentEvaluatorPicker, ExperimentEvaluatorSettings, selectedRunOverrides, supportsAttempts, type AttemptSettings } from './ExperimentEvaluatorPicker';
 import { useBenchmarkExperiment } from './BenchmarkExperimentForm';
 import { evaluationPublicText } from '@/lib/shared/evaluation-public-text';
-import { ordinaryExecutionLimits, legacyExecutionTimeoutSeconds } from '@/lib/api/evaluation';
+import { ordinaryExecutionLimits, legacyExecutionTimeoutSeconds } from '@/lib/api/modules/evaluation/evaluation';
 import { experimentAgentChoices, experimentTraceFilters, isOpenCodeRuntime, matchExperimentAgent } from '@/lib/modules/evaluation/experiment-agent-choices';
 import { DatasetExpectedAnswers, TraceExpectedAnswers } from './ExperimentExpectedAnswers';
 import { useInsightRead } from '../../shared/feedback/InsightReadState';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createEvaluationClient } from '@/lib/api/evaluation';
-import { openEvaluatorCatalogueChannel } from '@/lib/api/custom-evaluators';
-import { createBenchmarkClient, type BenchmarkCatalogItem, type ReliabilityCatalog } from '@/lib/api/benchmark';
+import { createEvaluationClient } from '@/lib/api/modules/evaluation/evaluation';
+import { openEvaluatorCatalogueChannel } from '@/lib/api/modules/evaluation/custom-evaluators';
+import { createBenchmarkClient, type BenchmarkCatalogItem, type ReliabilityCatalog } from '@/lib/api/modules/evaluation/benchmark';
 import { ReliabilityClassPicker } from './ReliabilityClassPicker';
 import { reliabilityClassConditions, reliabilityClassLabel, reliabilityConditionLabel, reliabilitySlots } from '@/lib/modules/evaluation/harbor-reliability';
 import {
   createAgentEvaluationVersionApi, type AgentEvaluationVersion, type AgentEvaluationVersionRef,
-} from '@/lib/api/agent-evaluation-versions';
+} from '@/lib/api/modules/evaluation/agent-evaluation-versions';
 import type {
   DatasetSummary, DatasetVersion, EvaluatorDescriptor, EvaluatorRef, EvaluatorRunSettings,
   ExecutionLimits, ExecutionTarget, Experiment, ExperimentDraft, ExperimentEvidence, ExperimentPlan,
-} from '@/lib/api/evaluation';
-import { createObservationClient } from '@/lib/api/observation';
+} from '@/lib/api/modules/evaluation/evaluation';
+import { createObservationClient } from '@/lib/api/modules/observation/observation';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import type { TraceDetail } from '@/lib/api/observation';
+import type { TraceDetail } from '@/lib/api/modules/observation/observation';
 import { automaticTraceSource, formatExperimentTimestamp, type AutomaticExperimentMode } from '@/lib/modules/evaluation/experiment-automatic';
 import { evaluatorSelectionContext, refreshExperimentEvaluators, selectedEvaluatorIssue } from '@/lib/modules/evaluation/experiment-evaluator-selection';
 import { experimentSpanOutput as outputOf } from '@/lib/modules/evaluation/experiment-reference-import';

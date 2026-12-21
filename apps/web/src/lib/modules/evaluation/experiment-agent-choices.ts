@@ -1,5 +1,5 @@
-import type { BenchmarkTarget } from '../../api/benchmark';
-import type { DeviceSelection, ExperimentAgent } from '../../api/evaluation-requests';
+import type { BenchmarkTarget } from '../../api/modules/evaluation/benchmark';
+import type { DeviceSelection, ExperimentAgent } from '../../api/modules/evaluation/evaluation-requests';
 import { experimentAgentKey, experimentAgentName, experimentHarness,
   experimentTraceScope, type ExperimentTraceAgent } from '../../../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
 import { isEnterpriseEvaluationAgent } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';

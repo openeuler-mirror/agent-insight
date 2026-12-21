@@ -1,4 +1,4 @@
-import type { ObservationSpan } from '../../api/observation';
+import type { ObservationSpan } from '../../api/modules/observation/observation';
 import { spanText, traceSpanKind } from './trace-detail';
 
 const prefix = 'agent_insight.inference.';

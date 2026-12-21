@@ -6,9 +6,9 @@ import { useCallback, type ReactNode } from 'react';
 import { useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { OptimizationSkill } from '@/lib/api/optimization';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
-import { createSpecializedEvaluationApi } from '@/lib/api/specialized-evaluation';
+import type { OptimizationSkill } from '@/lib/api/modules/optimization/optimization';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
+import { createSpecializedEvaluationApi } from '@/lib/api/modules/evaluation/specialized-evaluation';
 import { skillCatalogVersionLabel } from '../../../../lib/modules/optimization/skill-catalog-versions';
 
 const library = createSkillLibraryClient();

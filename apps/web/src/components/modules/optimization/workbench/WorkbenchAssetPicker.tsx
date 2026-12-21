@@ -4,8 +4,8 @@ import { ChevronLeft, ChevronRight, FolderSearch, Loader2, Search, X } from 'luc
 import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { InsightReadState, useInsightRead } from '@/components/shared/feedback/InsightReadState';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
-import type { SkillLibraryFilters } from '@/lib/api/optimization';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
+import type { SkillLibraryFilters } from '@/lib/api/modules/optimization/optimization';
 import { useI18n } from '@/i18n/provider';
 
 const library = createSkillLibraryClient();

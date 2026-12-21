@@ -7,7 +7,7 @@ import { BookOpen, CircleCheck, ExternalLink, HeartPulse, Info, Loader2, Plus, R
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createModelConfigClient, type ModelSettings, type ModelSummary } from '@/lib/api/model-config';
+import { createModelConfigClient, type ModelSettings, type ModelSummary } from '@/lib/api/modules/foundation/model-config/model-config';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 
 import { ModelPricingManager } from './ModelPricingEditor';

@@ -22,8 +22,8 @@ import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { useI18n } from '@/i18n/provider';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import { createTraceOperations, type ExecutionTag } from '@/lib/api/trace-operations';
-import { createVersionManagementApi, type TagKind, type TraceTag, type TraceTagDraft } from '@/lib/api/version-management';
+import { createTraceOperations, type ExecutionTag } from '@/lib/api/modules/observation/trace-operations';
+import { createVersionManagementApi, type TagKind, type TraceTag, type TraceTagDraft } from '@/lib/api/modules/observation/version-management';
 import { clusterTraceTagsByPrefix, fitTraceTagCount } from '@/lib/modules/observation/trace-tag-clustering';
 import { cn } from '@/lib/shared/utils';
 

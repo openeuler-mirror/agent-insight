@@ -19,7 +19,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useI18n } from '@/i18n/provider';
-import { createModelConfigClient, type ModelPrice, type ModelPricing } from '@/lib/api/model-config';
+import { createModelConfigClient, type ModelPrice, type ModelPricing } from '@/lib/api/modules/foundation/model-config/model-config';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 
 const api = createModelConfigClient();

@@ -23,7 +23,7 @@ import { useCallback, useState } from 'react';
 import { StatusBadge } from '@/components/shared/feedback/StatusBadge';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createEvaluationInsightsApi, type QualityExecution, type TimeRange } from '@/lib/api/evaluation-insights';
+import { createEvaluationInsightsApi, type QualityExecution, type TimeRange } from '@/lib/api/modules/evaluation/evaluation-insights';
 import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 
 const pageSize = 20;

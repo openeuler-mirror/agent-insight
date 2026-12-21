@@ -1,4 +1,4 @@
-import type { DiagnosisOptimizationRun } from '../../api/skill-optimization-session';
+import type { DiagnosisOptimizationRun } from '../../api/modules/optimization/skill-optimization-session';
 
 export type DiagnosisOptimizationStepStatus = 'waiting' | 'running' | 'done' | 'failed' | 'stopped';
 

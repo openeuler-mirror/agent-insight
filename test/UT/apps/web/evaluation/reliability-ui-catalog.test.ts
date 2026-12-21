@@ -90,7 +90,7 @@ test('web UI components preserve timeoutSeconds upper bound 3600 and reliability
   const repoRoot = path.resolve(__dirname, '../../../../..');
   const readWeb = (rel: string) => fs.readFileSync(path.join(repoRoot, 'apps/web/src', rel), 'utf8');
 
-  const benchmarkApi = readWeb('lib/api/benchmark.ts');
+  const benchmarkApi = readWeb('lib/api/modules/evaluation/benchmark.ts');
   assert.match(benchmarkApi, /timeoutSeconds <= \(allowsTaskTimeout \? 86_400 : 3600\)/);
 
   const benchmarkForm = readWeb('components/modules/evaluation/BenchmarkExperimentForm.tsx');

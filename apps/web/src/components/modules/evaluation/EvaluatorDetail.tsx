@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/shared/layout/PageContainer';
-import { createEvaluationClient, type EvaluatorDescriptor } from '@/lib/api/evaluation';
+import { createEvaluationClient, type EvaluatorDescriptor } from '@/lib/api/modules/evaluation/evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { evaluatorLabels } from './EvaluatorCatalog';

@@ -1,10 +1,10 @@
 import { readCaseDiagnosisContext } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import { structuredDiagnosisRunView } from './plugin-view';
-import { createDiagnosisClient } from '../../api/diagnosis';
-import { createFaultHistoryClient } from '../../api/fault-history';
-import { requestResponse } from '../../api/json-request';
+import { createDiagnosisClient } from '../../api/modules/diagnosis/diagnosis';
+import { createFaultHistoryClient } from '../../api/modules/observation/fault-history';
+import { requestResponse } from '../../api/shared/json-request';
 import { errorMessage, ApiRequestError } from '../../shared/errors/api-request';
-import type { DiagnosisRun } from '../../api/diagnosis';
+import type { DiagnosisRun } from '../../api/modules/diagnosis/diagnosis';
 import { signalNames, type RunActivity, type Artifacts, type RunSummary } from './presentation';
 import type { TraceBundleV1 } from './portable-trace';
 import { buildTracePortrait } from './trace-portrait';

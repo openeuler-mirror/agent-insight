@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { PageHeader } from '@/components/shared/layout/PageContainer';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createAccountSettingsClient, type AccountSummary } from '@/lib/api/account-settings';
+import { createAccountSettingsClient, type AccountSummary } from '@/lib/api/modules/project-auth/account-settings';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 
 import { AccountProvisioning } from './AccountProvisioning';

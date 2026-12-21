@@ -14,8 +14,8 @@ import { InsightReadState, useInsightRead } from '@/components/shared/feedback/I
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import type { OptimizationSkill, SkillVersionFiles } from '@/lib/api/optimization';
-import { createSkillLibraryClient, type EnterpriseSyncResult, type SkillLog } from '@/lib/api/skill-library';
+import type { OptimizationSkill, SkillVersionFiles } from '@/lib/api/modules/optimization/optimization';
+import { createSkillLibraryClient, type EnterpriseSyncResult, type SkillLog } from '@/lib/api/modules/optimization/skill-library';
 import { useCursorPages } from '@/lib/shared/client/use-cursor-pages';
 import { copyTraceText } from '@/lib/shared/client/trace-copy';
 import { formatDurationMs } from '@/lib/shared/trace-duration';

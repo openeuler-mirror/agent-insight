@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createExecutionEvidence } from '../../../../../apps/web/src/lib/api/execution-evidence';
+import { createExecutionEvidence } from '../../../../../apps/web/src/lib/api/modules/observation/execution-evidence';
 
 test('loads session and reliability evidence in project scope', async () => {
   const calls: [string, string | undefined, string | undefined][] = [];

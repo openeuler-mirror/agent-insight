@@ -3,9 +3,9 @@
 import { isTrajectoryEvaluator } from '@/lib/modules/evaluation/experiment-score';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { createEvaluationClient, type EvaluatorDescriptor, type EvaluatorRef, type ExperimentResult } from '@/lib/api/evaluation';
-import { createExperimentManagementApi } from '@/lib/api/experiment-management';
-import type { BenchmarkCaseResult } from '@/lib/api/benchmark';
+import { createEvaluationClient, type EvaluatorDescriptor, type EvaluatorRef, type ExperimentResult } from '@/lib/api/modules/evaluation/evaluation';
+import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/experiment-management';
+import type { BenchmarkCaseResult } from '@/lib/api/modules/evaluation/benchmark';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
 import { harborCaseCanRerun, harborCaseEvidence, harborCaseFailed, harborCaseProgressLabel, harborMetrics, isHarborTrajectoryScore } from '@/lib/modules/evaluation/harbor-report';

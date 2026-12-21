@@ -6,7 +6,8 @@
 
 | 开发者要定义什么 | 必须放在哪里 | 评审时核对什么 |
 | --- | --- | --- |
-| Web 组件与辅助逻辑 | `apps/web/src/components/` 和 `apps/web/src/lib/` | 两层分别按 `shared/` 和 `modules/<业务域>/` 归档，REST 客户端使用 `lib/api/`。共享层不直接依赖业务模块，辅助逻辑不导入组件。见 [Web 文件归属](extend-web.md#文件归属)。 |
+| Web 组件与辅助逻辑 | `apps/web/src/components/` 和 `apps/web/src/lib/` | 两层分别按 `shared/` 和 `modules/<业务域>/` 归档。共享代码不依赖业务页面、业务组件或业务辅助逻辑，辅助逻辑不导入组件。见 [Web 文件归属](extend-web.md#文件归属)。 |
+| Web REST 客户端 | `apps/web/src/lib/api/shared/` 和 `apps/web/src/lib/api/modules/<契约归属>/` | 通用请求与流式响应处理不依赖模块客户端。客户端沿用 Server 契约的模块路径，包括 `project-auth/` 和 `foundation/<子模块>/`。公共布局可调用账号、安装和用量客户端。 |
 | 页面调用的 HTTP 方法、路径、请求和响应 | `apps/server/rest-interfaces/` 下所属领域的 OpenAPI | Web 通过 REST 访问业务。项目授权由服务再次检查，身份来自可信入口。 |
 | HTTP 请求处理 | `apps/server/src/controllers/` | 将请求转成服务输入，将结果或异常转成统一响应。URL、查询串等 HTTP 解析放在 `apps/server/src/http/`。Controller 调用 `interfaces/` 中的公开服务，按需复用 `validation/` 的业务入参校验和错误定义。 |
 | 其他模块调用的业务方法 | 能力提供方的 `packages/core/<模块>/interfaces/` 根层 | 调用方通过公开服务及其输入输出访问能力。 |

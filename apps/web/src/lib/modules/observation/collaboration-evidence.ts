@@ -1,4 +1,4 @@
-import type { ExecutionSession } from '../../api/execution-evidence';
+import type { ExecutionSession } from '../../api/modules/observation/execution-evidence';
 
 export type CollaborationEvidenceLocation =
   | { kind: 'execution'; rootSpanId?: string }

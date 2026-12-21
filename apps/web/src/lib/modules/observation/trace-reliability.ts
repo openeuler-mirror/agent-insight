@@ -1,5 +1,5 @@
-import type { ReliabilityMarker } from '../../api/execution-evidence';
-import type { ObservationSpan } from '../../api/observation';
+import type { ReliabilityMarker } from '../../api/modules/observation/execution-evidence';
+import type { ObservationSpan } from '../../api/modules/observation/observation';
 import { indexTraceSpans, spanText, traceDescendants, traceOwningAgent, traceSpanIsUserMessage, traceSpanKind, traceSpanPayload } from './trace-detail';
 import { traceModelOutput } from './trace-model-event';
 

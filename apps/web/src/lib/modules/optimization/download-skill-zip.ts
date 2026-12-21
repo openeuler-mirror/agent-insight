@@ -1,4 +1,4 @@
-import { createSkillLibraryClient } from '../../api/skill-library';
+import { createSkillLibraryClient } from '../../api/modules/optimization/skill-library';
 
 const library = createSkillLibraryClient();
 

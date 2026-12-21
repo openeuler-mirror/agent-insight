@@ -10,7 +10,8 @@
 ## 目录与迁移
 
 - 新页面、REST 入口、设备客户端分别归入 `apps/web/`、`apps/server/` 和 `apps/client/`。业务接口和实现归入 `packages/core/`，可替换实现按类型登记在 `extensions/`。
-- Web 在 `apps/web/src/` 下按职责组织。路由与页面组合归 `app/`，渲染和交互归 `components/`，非渲染逻辑归 `lib/`，REST 客户端归 `lib/api/`。组件与辅助逻辑分别在 `shared/` 放跨业务能力，在 `modules/<业务域>/` 放业务专用实现。业务域沿用 `observation`、`evaluation`、`diagnosis`、`optimization`、`platform`。共享层不依赖业务页面与模块实现，`lib/` 不导入组件。文件归属及迁移检查见 [Web 开发指南](docs/zh/how-to/platform/extend-web.md)。
+- Web 在 `apps/web/src/` 下按职责组织。路由与页面组合归 `app/`，渲染和交互归 `components/`，非渲染逻辑归 `lib/`。组件与辅助逻辑分别在 `shared/` 放跨业务能力，在 `modules/<业务域>/` 放业务专用实现。业务域沿用 `observation`、`evaluation`、`diagnosis`、`optimization`、`platform`。共享代码不依赖业务页面、业务组件或业务辅助逻辑，`lib/` 不导入组件。文件归属及迁移检查见 [Web 开发指南](docs/zh/how-to/platform/extend-web.md)。
+- Web 通用请求和流式响应处理归 `lib/api/shared/`，不依赖模块客户端。REST 客户端归 `lib/api/modules/<契约归属>/`，与 `apps/server/rest-interfaces/` 的模块路径一致，包括 `project-auth/` 和 `foundation/<子模块>/`。公共布局可调用所需的账号、安装和用量客户端。现有 `lib/api/coding-demo.ts` 保留原位。
 - Server 契约与控制器分别归 `apps/server/rest-interfaces/` 和 `apps/server/src/controllers/`，按 Core 所属模块或 `foundation/<子模块>/` 归档。`src/http/` 下的通用处理归 `shared/`，模块专用处理归 `modules/`，沿用 Core 的目录层级，包括 `modules/foundation/<子模块>/`。跨入口调度工具归 `src/runtime/`，启动装配归 `src/bootstrap/`。见 [Server 文件归属](docs/zh/how-to/platform/refactor-module-boundaries.md#server-文件归属)。
 - Core 业务模块的公开服务和扩展契约放在 `interfaces/` 根层，内部存储和协作契约放在 `interfaces/internal/`，显式声明操作、输入和结果。`application/` 实现业务流程，`adapters/` 实现存储和外部接入。业务流程使用对应契约，适配器工厂的返回类型仅供实现内部推导。
 - 需要在仓库结构中新增目录时（含子目录），在创建前说明拟用路径、职责以及现有目录为何不适用，经人工评审通过后再创建。目录方案可随需求设计一起评审。

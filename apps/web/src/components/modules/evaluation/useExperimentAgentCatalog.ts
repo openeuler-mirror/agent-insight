@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createEvaluationRequests, type ExperimentAgent } from '@/lib/api/evaluation-requests';
+import { createEvaluationRequests, type ExperimentAgent } from '@/lib/api/modules/evaluation/evaluation-requests';
 
 const api = createEvaluationRequests();
 

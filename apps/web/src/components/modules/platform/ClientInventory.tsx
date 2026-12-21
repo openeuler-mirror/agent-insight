@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { createPlatformClientsApi, type DeviceStatus } from '@/lib/api/platform-clients';
+import { createPlatformClientsApi, type DeviceStatus } from '@/lib/api/modules/foundation/device-management/platform-clients';
 
 import { ClientRasConfiguration } from './ClientRasConfiguration';
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSkillWorkflowApi } from '../../../../../apps/web/src/lib/api/skill-workflows';
+import { createSkillWorkflowApi } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-workflows';
 
 test('reads Skill execution history with the authenticated project scope', async () => {
   const api = createSkillWorkflowApi(async (input, init) => {

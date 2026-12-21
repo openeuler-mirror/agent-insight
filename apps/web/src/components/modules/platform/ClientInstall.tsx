@@ -13,7 +13,7 @@ import {
   installationFrameworkLabels, integrationInstallCommands, installerVariants, isPythonSetup, langChainTraceConfig,
   otlpExporterConfig, toggleInstallFramework,
   type InstallAsset, type InstallAssetKey, type InstallationAccess, type InstallerPlatform, type InstallerVariant,
-} from '@/lib/api/client-install';
+} from '@/lib/api/modules/foundation/device-management/client-install';
 
 const api = createClientInstallApi();
 const platformLabels = { linux: 'Linux / WSL', macos: 'macOS', windows: 'Windows PowerShell' };

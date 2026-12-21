@@ -12,9 +12,9 @@ import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import {
   createCustomEvaluatorApi, evaluatorVariables,
   type CustomEvaluator, type EvaluatorSkill, type EvaluatorVersionView,
-} from '@/lib/api/custom-evaluators';
-import type { OptimizationSkill } from '@/lib/api/optimization';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
+} from '@/lib/api/modules/evaluation/custom-evaluators';
+import type { OptimizationSkill } from '@/lib/api/modules/optimization/optimization';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
 import { compareCustomEvaluatorVersions } from '@/lib/modules/evaluation/custom-evaluator-version-comparison';
 import { requestUuid } from '@/lib/shared/client/request-uuid';
 import { useI18n } from '@/i18n/provider';

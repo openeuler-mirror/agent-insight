@@ -7,9 +7,9 @@ import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { createUiError } from '@/i18n/client-message';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import type { OptimizationSkill } from '@/lib/api/optimization';
-import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
+import type { OptimizationSkill } from '@/lib/api/modules/optimization/optimization';
+import type { ReliabilityMarker } from '@/lib/api/modules/observation/execution-evidence';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
 import { useTheme } from '@/lib/shared/client/theme-context';
 import { traceAgentProfile, traceAgentTimelineTree, type ObservedSkill, type TraceAgentContext, type TraceAgentTimelineNode } from '@/lib/modules/observation/trace-agent-detail';
 import { indexTraceSpans, spanNumber, spanText, traceDescendants, traceDurationMs as durationMs, traceSpanFailed, traceSpanName,

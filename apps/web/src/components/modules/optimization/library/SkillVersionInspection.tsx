@@ -9,8 +9,8 @@ import { InsightReadState, useInsightRead } from '@/components/shared/feedback/I
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import { SkillOptimizationFilePreview } from '@/components/modules/optimization/SkillOptimizationFilePreview';
 import '@/components/modules/optimization/skill-optimization-catalog.css';
-import { createSkillLibraryClient, type SkillFlow } from '@/lib/api/skill-library';
-import type { SkillFile } from '@/lib/api/optimization';
+import { createSkillLibraryClient, type SkillFlow } from '@/lib/api/modules/optimization/skill-library';
+import type { SkillFile } from '@/lib/api/modules/optimization/optimization';
 import { skillVersionFileTree, type SkillVersionFileNode } from '../../../../lib/modules/optimization/skill-version-file-tree';
 
 const api = createSkillLibraryClient();

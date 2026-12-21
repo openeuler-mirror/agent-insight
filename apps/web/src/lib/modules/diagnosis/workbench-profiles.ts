@@ -1,4 +1,4 @@
-import type { DiagnosisRun } from '../../api/diagnosis';
+import type { DiagnosisRun } from '../../api/modules/diagnosis/diagnosis';
 import { errorMessage, ApiRequestError } from '../../shared/errors/api-request';
 import { traceDiagnosisWorkbench, type WorkbenchText } from './trace-workbench';
 import { diagnosisDataProfile } from './plugin-view';

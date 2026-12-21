@@ -16,15 +16,15 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { PageContainer } from '@/components/shared/layout/PageContainer';
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { Button } from '@/components/shared/ui/button';
-import { createEvaluationClient } from '@/lib/api/evaluation';
-import type { Experiment, ExperimentReport, ExperimentResult } from '@/lib/api/evaluation';
+import { createEvaluationClient } from '@/lib/api/modules/evaluation/evaluation';
+import type { Experiment, ExperimentReport, ExperimentResult } from '@/lib/api/modules/evaluation/evaluation';
 import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/shared/errors/api-request';
 import { ExperimentForm } from './ExperimentForm';
 import { ExperimentComments } from './ExperimentManagement';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import type { ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
-import type { WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
+import type { WorkbenchExperiment } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { experimentScoreValues } from '@/lib/modules/evaluation/experiment-score';
 import { benchmarkAgentDisplayName, isEnterpriseExperimentTarget } from '@/lib/modules/evaluation/experiment-agent-choices';
 import { evaluationPublicText } from '@/lib/shared/evaluation-public-text';

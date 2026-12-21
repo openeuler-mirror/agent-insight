@@ -19,7 +19,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { StatusBadge, type StatusKind } from '@/components/shared/feedback/StatusBadge';
 import { useI18n } from '@/i18n/provider';
-import type { DebugResult } from '@/lib/api/execution-diagnosis';
+import type { DebugResult } from '@/lib/api/modules/diagnosis/execution-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { formatDurationMs } from '@/lib/shared/trace-duration';
 import { DiagnosisProgressFeed } from './DiagnosisProgressFeed';

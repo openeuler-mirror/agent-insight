@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/shared/ui/button';
-import { createLoginClient, formatLoginError, getSafeLoginReturnTo, idaasCallbackError, loginContinuationHref, type LoginMode } from '@/lib/api/login';
+import { createLoginClient, formatLoginError, getSafeLoginReturnTo, idaasCallbackError, loginContinuationHref, type LoginMode } from '@/lib/api/modules/project-auth/login';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { createUiError } from '@/i18n/client-message';
 import { LanguageSwitch, useI18n } from '@/i18n/provider';

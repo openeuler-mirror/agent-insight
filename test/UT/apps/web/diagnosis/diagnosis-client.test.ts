@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createDiagnosisClient } from '../../../../../apps/web/src/lib/api/diagnosis';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createDiagnosisClient } from '../../../../../apps/web/src/lib/api/modules/diagnosis/diagnosis';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('pins the selected Trace revision and submits only the approved evidence fields', async () => {
   const calls: { path: string; init?: RequestInit }[] = [];

@@ -7,18 +7,18 @@ import { AnalysisMatchPanel } from '@/components/modules/diagnosis/DiagnosisPane
 import { StatusBadge, type StatusKind } from '@/components/shared/feedback/StatusBadge';
 import { PageHeader } from '@/components/shared/layout/PageContainer';
 import { Button } from '@/components/shared/ui/button';
-import { createClientInstallApi } from '@/lib/api/client-install';
-import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
-import { createAnalysisMatchApi } from '@/lib/api/analysis-match';
-import { createEvaluationClient } from '@/lib/api/evaluation';
-import { createExperimentManagementApi } from '@/lib/api/experiment-management';
-import { createFaultHistoryClient } from '@/lib/api/fault-history';
+import { createClientInstallApi } from '@/lib/api/modules/foundation/device-management/client-install';
+import { createCustomEvaluatorApi } from '@/lib/api/modules/evaluation/custom-evaluators';
+import { createAnalysisMatchApi } from '@/lib/api/modules/diagnosis/analysis-match';
+import { createEvaluationClient } from '@/lib/api/modules/evaluation/evaluation';
+import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/experiment-management';
+import { createFaultHistoryClient } from '@/lib/api/modules/observation/fault-history';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import { caseAnalysisDefaults, indexedTrajectoryExecution, isPartialTrajectoryResult, readTrajectoryCaseConfig, trajectoryEvaluatorTraces, trajectoryFailure, type TrajectoryCaseConfig, type TrajectoryExecutionReference } from '@/lib/modules/evaluation/trajectory-analysis';
 import {
   createTrajectoryEvaluationApi, type TrajectoryBackend, type TrajectoryDraft,
   type TrajectoryInput, type TrajectoryResult, type TrajectoryRun,
-} from '@/lib/api/trajectory-evaluation';
+} from '@/lib/api/modules/evaluation/trajectory-evaluation';
 import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { TrajectoryBatchDialog } from './TrajectoryBatchDialog';
 import { TrajectoryBatchPicker } from './TrajectoryBatchPicker';

@@ -6,8 +6,8 @@ import { FolderUp, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import { verificationStatusLabel, type OptimizationSkill } from '@/lib/api/optimization';
-import { createSkillLibraryClient, type EnterpriseSyncResult, type EnterpriseSyncStatus, type SkillDirectoryFile } from '@/lib/api/skill-library';
+import { verificationStatusLabel, type OptimizationSkill } from '@/lib/api/modules/optimization/optimization';
+import { createSkillLibraryClient, type EnterpriseSyncResult, type EnterpriseSyncStatus, type SkillDirectoryFile } from '@/lib/api/modules/optimization/skill-library';
 import { downloadSkillZip } from '@/lib/modules/optimization/download-skill-zip';
 import { cn } from '@/lib/shared/utils';
 

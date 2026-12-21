@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { useI18n } from '@/i18n/provider';
-import type { SkillVersionStatistics } from '@/lib/api/optimization';
-import { createSpecializedEvaluationApi, type StaticEvaluation } from '@/lib/api/specialized-evaluation';
+import type { SkillVersionStatistics } from '@/lib/api/modules/optimization/optimization';
+import { createSpecializedEvaluationApi, type StaticEvaluation } from '@/lib/api/modules/evaluation/specialized-evaluation';
 import { cn } from '@/lib/shared/utils';
 
 const evaluationApi = createSpecializedEvaluationApi();

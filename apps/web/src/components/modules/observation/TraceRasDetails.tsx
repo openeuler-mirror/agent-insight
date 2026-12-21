@@ -4,7 +4,7 @@ import { AlertTriangle, Check, Clock, X } from 'lucide-react';
 import { cn } from '@/lib/shared/utils';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
-import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
+import type { ReliabilityMarker } from '@/lib/api/modules/observation/execution-evidence';
 
 const kinds = ['repeat_tool_call', 'tool_call_loop', 'llm_thinking_loop', 'llm_thinking_dead_loop', 'analysis_paralysis'];
 const severities = ['low', 'medium', 'high', 'critical'];

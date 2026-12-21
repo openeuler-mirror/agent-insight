@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiRequestError, errorMessage } from '../../../../../apps/web/src/lib/api/observation';
-import { createOptimizationClient } from '../../../../../apps/web/src/lib/api/optimization';
+import { ApiRequestError, errorMessage } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { createOptimizationClient } from '../../../../../apps/web/src/lib/api/modules/optimization/optimization';
 import { createOptimizationWorkspaceReader, optimizationNameFromSegment } from '../../../../../apps/web/src/lib/modules/optimization/skill-optimization-workspace';
-import type { OptimizationPlan } from '../../../../../apps/web/src/lib/api/skill-optimization-session';
+import type { OptimizationPlan } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-optimization-session';
 
 test('decodes one Skill route segment and rejects malformed, nested or unsafe encodings', () => {
   for (const name of ['新会话-0cd4e557', '排查 Disk 1.0', 'checking-security']) {

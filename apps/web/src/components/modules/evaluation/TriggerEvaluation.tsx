@@ -6,11 +6,11 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PageHeader } from '@/components/shared/layout/PageContainer';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createModelConfigClient } from '@/lib/api/model-config';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
-import { importTriggerJson } from '@/lib/api/trigger-set-import';
+import { createModelConfigClient } from '@/lib/api/modules/foundation/model-config/model-config';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
+import { importTriggerJson } from '@/lib/api/modules/evaluation/trigger-set-import';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { createSpecializedEvaluationApi, type TriggerRun, type TriggerSet } from '@/lib/api/specialized-evaluation';
+import { createSpecializedEvaluationApi, type TriggerRun, type TriggerSet } from '@/lib/api/modules/evaluation/specialized-evaluation';
 import { formatMetric, InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
 
 import { TriggerSetEditor } from './TriggerSetEditor';

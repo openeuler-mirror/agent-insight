@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState 
 import { ExternalLink } from 'lucide-react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { ObservationSpan } from '@/lib/api/observation';
+import type { ObservationSpan } from '@/lib/api/modules/observation/observation';
 import { inferenceAnalysisUrl, traceInferenceCalls, type TraceInferenceCall } from '@/lib/modules/observation/trace-inference';
 import { TraceCopy, tracePayloadDialogClass } from './TracePayload';
 

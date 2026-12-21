@@ -4,8 +4,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Globe, Settings2 } from 'lucide-react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { ModelSummary } from '@/lib/api/model-config';
-import type { GeneratorSettings } from '@/lib/api/skill-workflows';
+import type { ModelSummary } from '@/lib/api/modules/foundation/model-config/model-config';
+import type { GeneratorSettings } from '@/lib/api/modules/optimization/skill-workflows';
 
 const collapseWidth = 424;
 

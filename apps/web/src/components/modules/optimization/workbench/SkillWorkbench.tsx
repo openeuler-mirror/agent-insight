@@ -1,6 +1,6 @@
 'use client';
 
-import type { SkillCandidate } from '@/lib/api/skill-candidates';
+import type { SkillCandidate } from '@/lib/api/modules/optimization/skill-candidates';
 
 import { createUiError } from '@/i18n/client-message';
 import { useI18n } from '@/i18n/provider';
@@ -21,9 +21,9 @@ import { SkillOptimizationSessions, type OptimizationStartRequest } from '@/comp
 import { SkillCandidateRecords, type CandidateRequest, type WorkbenchDraftHistory } from '@/components/modules/optimization/SkillCandidateRecords';
 import { Button } from '@/components/shared/ui/button';
 import { diffSkillLines } from '../../../../lib/modules/optimization/skill-version-line-diff';
-import { createSkillWorkbenchClient, type WorkbenchTask, type WorkbenchSession, type WorkbenchSessionSummary, type WorkbenchView } from '@/lib/api/skill-workbench';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
-import { skillOptimizationFeedbackLimit, type OptimizationDraftVerification, type OptimizationIteration } from '@/lib/api/skill-optimization-session';
+import { createSkillWorkbenchClient, type WorkbenchTask, type WorkbenchSession, type WorkbenchSessionSummary, type WorkbenchView } from '@/lib/api/modules/optimization/skill-workbench';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
+import { skillOptimizationFeedbackLimit, type OptimizationDraftVerification, type OptimizationIteration } from '@/lib/api/modules/optimization/skill-optimization-session';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { WorkbenchStaticQuality } from './WorkbenchStaticQuality';
 import { WorkbenchExperiments } from './WorkbenchExperiments';

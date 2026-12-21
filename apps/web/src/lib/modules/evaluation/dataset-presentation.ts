@@ -1,5 +1,5 @@
-import type { DatasetDraft, DatasetVersion } from '../../api/evaluation';
-import type { FaultMode } from '../../api/benchmark';
+import type { DatasetDraft, DatasetVersion } from '../../api/modules/evaluation/evaluation';
+import type { FaultMode } from '../../api/modules/evaluation/benchmark';
 import { createUiError } from '../../../i18n/client-message';
 import { requestUuid } from '../../shared/client/request-uuid';
 

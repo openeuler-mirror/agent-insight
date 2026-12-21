@@ -10,7 +10,7 @@ import { Input } from '@/components/shared/ui/input';
 import {
   createDatasetGenerationApi, generationRequestId, generationWindow,
   type DatasetDeletion, type GenerationConfig, type GenerationProgress,
-} from '@/lib/api/dataset-generation';
+} from '@/lib/api/modules/evaluation/dataset-generation';
 import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/shared/errors/api-request';
 import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';

@@ -19,8 +19,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Pencil, PlayCircle, Sparkles, Trash2 } from 'lucide-react';
-import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion } from '@/lib/api/evaluation';
-import { createDatasetGenerationApi } from '@/lib/api/dataset-generation';
+import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion } from '@/lib/api/modules/evaluation/evaluation';
+import { createDatasetGenerationApi } from '@/lib/api/modules/evaluation/dataset-generation';
 import { requestUuid } from '@/lib/shared/client/request-uuid';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import { getUiErrorMessage } from '@/i18n/client-message';

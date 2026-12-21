@@ -9,7 +9,7 @@ import { cn } from '@/lib/shared/utils';
 import { PageContainer } from '@/components/shared/layout/PageContainer';
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { Button } from '@/components/shared/ui/button';
-import { createQuickstartGuideApi, type QuickstartGuideState } from '@/lib/api/quickstart-guide';
+import { createQuickstartGuideApi, type QuickstartGuideState } from '@/lib/api/modules/foundation/quickstart/quickstart-guide';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 
 const guide = createQuickstartGuideApi();

@@ -7,7 +7,7 @@ import { ObservationMetricChart, type ObservationChartSeries } from './Observati
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
-import { createAgentOverviewApi, type FleetMetrics, type FleetTrends as TrendResponse, type FleetWindow } from '@/lib/api/agent-overview';
+import { createAgentOverviewApi, type FleetMetrics, type FleetTrends as TrendResponse, type FleetWindow } from '@/lib/api/modules/observation/agent-overview';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';

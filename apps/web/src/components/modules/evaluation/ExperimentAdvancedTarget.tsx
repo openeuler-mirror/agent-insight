@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect } from 'react';
-import type { ExecutionLimits, ExecutionTarget } from '@/lib/api/evaluation';
-import type { DeviceSelection, ExperimentAgent, ExperimentAgentTarget } from '@/lib/api/evaluation-requests';
+import type { ExecutionLimits, ExecutionTarget } from '@/lib/api/modules/evaluation/evaluation';
+import type { DeviceSelection, ExperimentAgent, ExperimentAgentTarget } from '@/lib/api/modules/evaluation/evaluation-requests';
 import { experimentAgentKey } from '@/lib/modules/evaluation/experiment-agent-choices';
 import { useI18n } from '@/i18n/provider';
 import { ExperimentExecutionFields } from './ExperimentExecutionFields';

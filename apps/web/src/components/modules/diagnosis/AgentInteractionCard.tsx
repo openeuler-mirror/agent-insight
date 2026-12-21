@@ -5,7 +5,7 @@ import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import {
   createAgentRuntimeApi, type AgentInteraction, type AgentReply, type InteractionScope,
-} from '@/lib/api/agent-runtime';
+} from '@/lib/api/modules/foundation/agent-runtime/agent-runtime';
 import { useEvaluationMutation } from '@/components/modules/evaluation/useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
 

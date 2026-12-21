@@ -1,9 +1,9 @@
 import { createUiError } from '../../../i18n/client-message';
-import { createOptimizationClient, type OptimizationPoint, type OptimizationSkill, type SkillRevision } from '../../api/optimization';
-import { createSkillLibraryClient } from '../../api/skill-library';
-import { isRepairSession, type OptimizationPlan } from '../../api/skill-optimization-session';
-import { createSkillWorkbenchClient } from '../../api/skill-workbench';
-import { createWorkbenchEvaluationApi } from '../../api/workbench-evaluation';
+import { createOptimizationClient, type OptimizationPoint, type OptimizationSkill, type SkillRevision } from '../../api/modules/optimization/optimization';
+import { createSkillLibraryClient } from '../../api/modules/optimization/skill-library';
+import { isRepairSession, type OptimizationPlan } from '../../api/modules/optimization/skill-optimization-session';
+import { createSkillWorkbenchClient } from '../../api/modules/optimization/skill-workbench';
+import { createWorkbenchEvaluationApi } from '../../api/modules/evaluation/workbench-evaluation';
 
 export function optimizationNameFromSegment(segment: string) {
   try {

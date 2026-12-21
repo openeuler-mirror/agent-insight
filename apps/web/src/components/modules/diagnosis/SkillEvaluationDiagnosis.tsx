@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useEvaluationMutation } from '@/components/modules/evaluation/useEvaluationMutation';
 import { Button } from '@/components/shared/ui/button';
-import { createDebugWorkbenchApi, type SkillDiagnosis } from '@/lib/api/debug-workbench';
+import { createDebugWorkbenchApi, type SkillDiagnosis } from '@/lib/api/modules/diagnosis/debug-workbench';
 import { useI18n } from '@/i18n/provider';
 
 const api = createDebugWorkbenchApi();

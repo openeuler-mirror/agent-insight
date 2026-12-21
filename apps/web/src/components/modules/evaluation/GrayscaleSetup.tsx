@@ -3,10 +3,10 @@
 import { useCallback, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createEvaluationClient } from '@/lib/api/evaluation';
-import { createObservationClient } from '@/lib/api/observation';
-import { createOptimizationClient } from '@/lib/api/optimization';
-import { createSpecializedEvaluationApi, type GrayscaleSetup as Setup } from '@/lib/api/specialized-evaluation';
+import { createEvaluationClient } from '@/lib/api/modules/evaluation/evaluation';
+import { createObservationClient } from '@/lib/api/modules/observation/observation';
+import { createOptimizationClient } from '@/lib/api/modules/optimization/optimization';
+import { createSpecializedEvaluationApi, type GrayscaleSetup as Setup } from '@/lib/api/modules/evaluation/specialized-evaluation';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useI18n } from '@/i18n/provider';

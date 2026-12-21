@@ -32,7 +32,7 @@ import {
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
-import { createModelConfigClient, type ModelSettings } from '@/lib/api/model-config';
+import { createModelConfigClient, type ModelSettings } from '@/lib/api/modules/foundation/model-config/model-config';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 
 const api = createModelConfigClient();

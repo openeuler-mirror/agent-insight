@@ -1,5 +1,5 @@
 import { errorMessage, ApiRequestError } from '../../shared/errors/api-request';
-import type { DiagnosisRun } from '../../api/diagnosis';
+import type { DiagnosisRun } from '../../api/modules/diagnosis/diagnosis';
 import { structuredDiagnosisRunView } from './plugin-view';
 import { diagnosisSeverities, fixDimensionLabels, isEarlyExcluded, modeLabel, modePath, publishedFindings, type Artifacts, type DevelopmentPoint, type ModeNames } from './presentation';
 import type { BadgeTone, EvidenceQuote, FindingSection, ReportTimelineRow, WorkbenchFinding, WorkbenchReport, WorkbenchSnapshot, WorkbenchArtifactData } from './workbench-model';

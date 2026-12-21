@@ -11,7 +11,7 @@ import type {
   ReliabilityMetricSummary,
   ReliabilityMetricValue,
   ReliabilitySummary,
-} from '@/lib/api/benchmark';
+} from '@/lib/api/modules/evaluation/benchmark';
 import {
   RELIABILITY_CLASS_KEYS,
   RELIABILITY_CONSISTENCY_FORMULA,

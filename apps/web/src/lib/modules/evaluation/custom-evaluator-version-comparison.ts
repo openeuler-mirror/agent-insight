@@ -1,4 +1,4 @@
-import type { CustomEvaluator, EvaluatorSkill } from '../../api/custom-evaluators';
+import type { CustomEvaluator, EvaluatorSkill } from '../../api/modules/evaluation/custom-evaluators';
 
 function skillDefinition(skill: EvaluatorSkill) {
   switch (skill.kind) {

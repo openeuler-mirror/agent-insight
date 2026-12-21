@@ -7,8 +7,8 @@ import { Button } from '@/components/shared/ui/button';
 import { createUiError } from '@/i18n/client-message';
 import { useI18n } from '@/i18n/provider';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import type { OptimizationSkill } from '@/lib/api/optimization';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
+import type { OptimizationSkill } from '@/lib/api/modules/optimization/optimization';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
 import { cn } from '@/lib/shared/utils';
 import { SkillDeleteDialog } from './SkillLibraryActions';
 

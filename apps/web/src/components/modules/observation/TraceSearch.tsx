@@ -12,16 +12,16 @@ import { PageContainer, PageFooter } from '@/components/shared/layout/PageContai
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { TraceImportDialog } from './TraceImportDialog';
 import { TraceFilterBar, TraceFilterSidebar } from './TraceFilterBar';
-import { parseTraceClauses, type TraceClause } from '@/lib/api/trace-clauses';
-import { createClientInstallApi } from '@/lib/api/client-install';
-import type { BackflowResult } from '@/lib/api/dataset-backflow';
-import { createTrajectoryEvaluationApi } from '@/lib/api/trajectory-evaluation';
+import { parseTraceClauses, type TraceClause } from '@/lib/api/modules/observation/trace-clauses';
+import { createClientInstallApi } from '@/lib/api/modules/foundation/device-management/client-install';
+import type { BackflowResult } from '@/lib/api/modules/evaluation/dataset-backflow';
+import { createTrajectoryEvaluationApi } from '@/lib/api/modules/evaluation/trajectory-evaluation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/shared/ui/button';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { createTraceOperations, hasTracePageFilters, readTracePageFilters, resolveTracePageFilters, tracePageFilterParams, type TraceFilterOptions, type TracePageFilters, type TraceListStatistics, type TraceRun } from '@/lib/api/trace-operations';
-import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
+import { createTraceOperations, hasTracePageFilters, readTracePageFilters, resolveTracePageFilters, tracePageFilterParams, type TraceFilterOptions, type TracePageFilters, type TraceListStatistics, type TraceRun } from '@/lib/api/modules/observation/trace-operations';
+import { createVersionManagementApi, type TraceTag } from '@/lib/api/modules/observation/version-management';
 import { useI18n } from '@/i18n/provider';
 import { formatDurationMs } from '@/lib/shared/trace-duration';
 

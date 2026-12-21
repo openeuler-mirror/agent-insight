@@ -3,7 +3,7 @@
 import { Bot, Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useI18n } from '@/i18n/provider';
-import type { GeneratorSession } from '@/lib/api/skill-workflows';
+import type { GeneratorSession } from '@/lib/api/modules/optimization/skill-workflows';
 import { ApiRequestError } from '@/lib/shared/errors/api-request';
 
 export const copilotTranscriptClass = 'min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-3 overscroll-contain [scrollbar-gutter:stable]';

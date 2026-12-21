@@ -3,7 +3,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { tracePageSizes } from '@/lib/api/trace-operations';
+import { tracePageSizes } from '@/lib/api/modules/observation/trace-operations';
 import { tracePageItems } from '@/lib/modules/observation/trace-page-items';
 
 export function TraceListPagination({ page, size, total, itemCount, hasMore, onPage, onSize }: {

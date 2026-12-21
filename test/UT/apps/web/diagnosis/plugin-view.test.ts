@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { structuredDiagnosisRunView, diagnosisDataProfile } from '../../../../../apps/web/src/lib/modules/diagnosis/plugin-view';
-import type { DiagnosisRun } from '../../../../../apps/web/src/lib/api/diagnosis';
+import type { DiagnosisRun } from '../../../../../apps/web/src/lib/api/modules/diagnosis/diagnosis';
 test('report identity selects a data profile while all reports share one workbench',()=>{
  const report={type:'diagnosis-report',version:'2',renderer:'trace-diagnosis'};
  assert.equal(diagnosisDataProfile(report),'trace-diagnosis');

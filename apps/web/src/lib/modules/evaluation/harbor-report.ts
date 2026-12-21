@@ -1,6 +1,6 @@
 import { isTrajectoryExperimentScore } from './experiment-score';
-import type { BenchmarkCaseResult, BenchmarkCaseState } from '../../api/benchmark';
-import type { EvaluatorDescriptor, ExperimentResult } from '../../api/evaluation';
+import type { BenchmarkCaseResult, BenchmarkCaseState } from '../../api/modules/evaluation/benchmark';
+import type { EvaluatorDescriptor, ExperimentResult } from '../../api/modules/evaluation/evaluation';
 import { experimentScoreValues } from './experiment-score';
 
 const progressStage: Record<BenchmarkCaseState, number | null> = {

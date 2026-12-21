@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
-import { createEvaluationRequests } from '@/lib/api/evaluation-requests';
-import type { PendingExperimentCancellation } from '@/lib/api/evaluation-requests';
+import { createEvaluationRequests } from '@/lib/api/modules/evaluation/evaluation-requests';
+import type { PendingExperimentCancellation } from '@/lib/api/modules/evaluation/evaluation-requests';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 

@@ -17,8 +17,8 @@
 'use client';
 
 import { useI18n } from '@/i18n/provider';
-import type { ExperimentCaseRow } from '@/lib/api/experiment-management';
-import type { ExperimentReport } from '@/lib/api/evaluation';
+import type { ExperimentCaseRow } from '@/lib/api/modules/evaluation/experiment-management';
+import type { ExperimentReport } from '@/lib/api/modules/evaluation/evaluation';
 
 const progressTrack = 'block h-2 w-full appearance-none rounded-full bg-background-secondary [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-background-secondary [&::-webkit-progress-value]:rounded-full [&::-moz-progress-bar]:rounded-full';
 

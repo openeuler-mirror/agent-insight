@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
+import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 import { indexTraceSpans, traceDisplayDurationMs } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
 import { traceAgentProfile, traceAgentTimelineTree } from '../../../../../apps/web/src/lib/modules/observation/trace-agent-detail';
 

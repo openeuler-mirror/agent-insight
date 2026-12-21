@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createModelConfigClient, type ModelConnectionInput, type ModelProtocol, type ModelSettings, type ModelSummary } from '@/lib/api/model-config';
+import { createModelConfigClient, type ModelConnectionInput, type ModelProtocol, type ModelSettings, type ModelSummary } from '@/lib/api/modules/foundation/model-config/model-config';
 import { LLM_PROVIDERS, resolveCatalogProvider, type LlmProvider } from '@/lib/modules/platform/model-provider-catalog';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { ModelProviderLogo } from './ModelProviderLogo';

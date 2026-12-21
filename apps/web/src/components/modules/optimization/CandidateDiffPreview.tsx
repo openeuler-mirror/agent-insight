@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { diffSkillLines } from '@/lib/modules/optimization/skill-version-line-diff';
 import { useI18n } from '@/i18n/provider';
-import type { SkillCandidate } from '@/lib/api/skill-candidates';
+import type { SkillCandidate } from '@/lib/api/modules/optimization/skill-candidates';
 import { cn } from '@/lib/shared/utils';
 import { alignCandidateDiff, candidateDiffFileStatus, numberCandidateDiff, type NumberedDiffLine } from './candidate-line-diff';
 import { MonacoDiffEditor } from './MonacoDiffEditor';

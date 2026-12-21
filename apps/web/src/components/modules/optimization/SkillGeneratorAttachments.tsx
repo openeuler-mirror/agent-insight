@@ -6,7 +6,7 @@ import { Paperclip, Upload, X } from 'lucide-react';
 import { InsightReadState, useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createSkillWorkflowApi, type GeneratorAttachment } from '@/lib/api/skill-workflows';
+import { createSkillWorkflowApi, type GeneratorAttachment } from '@/lib/api/modules/optimization/skill-workflows';
 import type { ApiError } from '@/lib/shared/errors/api-request';
 
 const api = createSkillWorkflowApi();

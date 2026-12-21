@@ -6,8 +6,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { buildRasOverride, createClientRasConfigApi, rasDraft, type RasConfigSchema, type RasConfigView, type RasField, type RasValue } from '@/lib/api/client-ras-config';
-import type { PlatformClient } from '@/lib/api/platform-clients';
+import { buildRasOverride, createClientRasConfigApi, rasDraft, type RasConfigSchema, type RasConfigView, type RasField, type RasValue } from '@/lib/api/modules/foundation/device-management/client-ras-config';
+import type { PlatformClient } from '@/lib/api/modules/foundation/device-management/platform-clients';
 
 const api = createClientRasConfigApi();
 const progress = new Set(['sync_pending', 'sync_notified', 'pulling', 'written']);

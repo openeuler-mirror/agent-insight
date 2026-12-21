@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createEvaluationClient } from '../../../../../apps/web/src/lib/api/evaluation';
+import { createEvaluationClient } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation';
 
 test('requests a specific saved dataset version with project and session scope', async () => {
   const api = createEvaluationClient(async (path, init) => {

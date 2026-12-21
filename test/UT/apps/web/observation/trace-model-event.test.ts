@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
+import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 import { defaultTraceBranches, indexTraceSpans, traceSpanKind, traceSpanName } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
 import { traceModelEvent, traceModelSummary } from '../../../../../apps/web/src/lib/modules/observation/trace-model-event';
 import { traceInferenceCalls, resolveInferenceAnalysisOrigin, inferenceAnalysisUrl } from '../../../../../apps/web/src/lib/modules/observation/trace-inference';

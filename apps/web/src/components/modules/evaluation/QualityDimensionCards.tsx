@@ -18,7 +18,7 @@
 
 import { AlertTriangle, ArrowDown, Coins, GitBranch, Sparkles } from 'lucide-react';
 import { StatusBadge } from '@/components/shared/feedback/StatusBadge';
-import type { QualityReport } from '@/lib/api/evaluation-insights';
+import type { QualityReport } from '@/lib/api/modules/evaluation/evaluation-insights';
 import { useI18n } from '@/i18n/provider';
 import { formatMetric } from '../../shared/feedback/InsightReadState';
 

@@ -1,4 +1,4 @@
-import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef, ExperimentEvidence } from '../../api/evaluation';
+import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef, ExperimentEvidence } from '../../api/modules/evaluation/evaluation';
 import { hasEvaluationCatalog } from './experiment-reference-import';
 
 export type ExperimentEvaluatorMode = 'score_only' | 'execute_then_score' | 'watch' | 'comparison';

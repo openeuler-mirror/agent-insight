@@ -7,8 +7,8 @@ import { StatusBadge } from '@/components/shared/feedback/StatusBadge';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { safeUUID } from '@/lib/shared/client/safe-uuid';
-import { createExecutionDiagnosisApi } from '@/lib/api/execution-diagnosis';
-import type { SkillsResult } from '@/lib/api/execution-diagnosis';
+import { createExecutionDiagnosisApi } from '@/lib/api/modules/diagnosis/execution-diagnosis';
+import type { SkillsResult } from '@/lib/api/modules/diagnosis/execution-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { DiagnosisProgressFeed } from './DiagnosisProgressFeed';
 

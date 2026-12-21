@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import type { DiagnosisOptimizationRun, DiagnosisRunEvent } from '../../../../../apps/web/src/lib/api/skill-optimization-session';
+import type { DiagnosisOptimizationRun, DiagnosisRunEvent } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-optimization-session';
 import { diagnosisOptimizationSteps } from '../../../../../apps/web/src/lib/modules/optimization/diagnosis-optimization-progress';
 
 const files: DiagnosisRunEvent = { kind: 'files', sequence: 1, files: [{ path: 'SKILL.md', change: 'updated' }] };

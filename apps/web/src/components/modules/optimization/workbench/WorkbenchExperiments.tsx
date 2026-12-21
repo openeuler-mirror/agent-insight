@@ -16,19 +16,19 @@ import { InsightReadState, insightSelectClass, useInsightRead } from '@/componen
 import { useEvaluationMutation } from '@/components/modules/evaluation/useEvaluationMutation';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createEvaluationClient, type DatasetVersion, type EvaluatorRef, type ExperimentEvidence } from '@/lib/api/evaluation';
-import { createEvaluationRequests } from '@/lib/api/evaluation-requests';
-import { createObservationClient } from '@/lib/api/observation';
+import { createEvaluationClient, type DatasetVersion, type EvaluatorRef, type ExperimentEvidence } from '@/lib/api/modules/evaluation/evaluation';
+import { createEvaluationRequests } from '@/lib/api/modules/evaluation/evaluation-requests';
+import { createObservationClient } from '@/lib/api/modules/observation/observation';
 import { experimentAgentChoices, experimentAgentKey } from '@/lib/modules/evaluation/experiment-agent-choices';
 import { evaluatorSelectionContext } from '@/lib/modules/evaluation/experiment-evaluator-selection';
 import { experimentSpanOutput } from '@/lib/modules/evaluation/experiment-reference-import';
-import { createExperimentManagementApi } from '@/lib/api/experiment-management';
-import { createModelConfigClient } from '@/lib/api/model-config';
-import { createSpecializedEvaluationApi } from '@/lib/api/specialized-evaluation';
+import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/experiment-management';
+import { createModelConfigClient } from '@/lib/api/modules/foundation/model-config/model-config';
+import { createSpecializedEvaluationApi } from '@/lib/api/modules/evaluation/specialized-evaluation';
 import { createWorkbenchEvaluationApi, type CreatedWorkbenchExperiment, type WorkbenchAsset, type WorkbenchDataset,
-  type WorkbenchExperiment, type WorkbenchExperimentCatalog, type WorkbenchExperimentDraft, type WorkbenchPreset, type WorkbenchTraceInput } from '@/lib/api/workbench-evaluation';
+  type WorkbenchExperiment, type WorkbenchExperimentCatalog, type WorkbenchExperimentDraft, type WorkbenchPreset, type WorkbenchTraceInput } from '@/lib/api/modules/evaluation/workbench-evaluation';
 
-import { readWorkbenchEvaluatorConfiguration, readWorkbenchRuntimeOptions } from '@/lib/api/workbench-run-options';
+import { readWorkbenchEvaluatorConfiguration, readWorkbenchRuntimeOptions } from '@/lib/api/modules/evaluation/workbench-run-options';
 import { editableDataset } from '@/lib/modules/evaluation/dataset-presentation';
 import { requestUuid } from '@/lib/shared/client/request-uuid';
 import { errorMessage } from '@/lib/shared/errors/api-request';

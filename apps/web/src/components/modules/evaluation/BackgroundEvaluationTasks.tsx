@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { createAgentRuntimeApi, type BackgroundTasks } from '@/lib/api/agent-runtime';
+import { createAgentRuntimeApi, type BackgroundTasks } from '@/lib/api/modules/foundation/agent-runtime/agent-runtime';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 

@@ -19,7 +19,7 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createEvaluationClient } from '@/lib/api/evaluation';
+import { createEvaluationClient } from '@/lib/api/modules/evaluation/evaluation';
 import { trajectoryReferenceLimit, type TrajectoryCaseConfig, type TrajectoryReference } from '@/lib/modules/evaluation/trajectory-analysis';
 import { ConfigMultiSelect, type ConfigOption } from './ConfigMultiSelect';
 import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';

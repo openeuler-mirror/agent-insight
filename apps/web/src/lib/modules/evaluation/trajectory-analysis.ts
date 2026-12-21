@@ -1,6 +1,6 @@
 import type { Translate } from '../../../i18n/messages';
-import type { DatasetSummary } from '../../api/evaluation';
-import type { TrajectoryDatasetRef, TrajectoryResult, TrajectoryRun } from '../../api/trajectory-evaluation';
+import type { DatasetSummary } from '../../api/modules/evaluation/evaluation';
+import type { TrajectoryDatasetRef, TrajectoryResult, TrajectoryRun } from '../../api/modules/evaluation/trajectory-evaluation';
 
 export function trajectoryFailure(t: Translate, row: TrajectoryResult) {
   const details = row.diagnostic;

@@ -1,4 +1,4 @@
-import type { EvaluatorDescriptor, ExperimentResult } from '../../api/evaluation';
+import type { EvaluatorDescriptor, ExperimentResult } from '../../api/modules/evaluation/evaluation';
 
 export function isTrajectoryEvaluator(ref: ExperimentResult['evaluator'], descriptors: readonly EvaluatorDescriptor[]) {
   return ref.key !== 'skill-trigger-analyzer' && descriptors.some(item => item.key === ref.key &&

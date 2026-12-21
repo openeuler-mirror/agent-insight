@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import type { ReliabilityMarker } from '../../../../../apps/web/src/lib/api/execution-evidence';
+import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import type { ReliabilityMarker } from '../../../../../apps/web/src/lib/api/modules/observation/execution-evidence';
 import { indexTraceSpans } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
 import { markersBySpan, projectTraceRecovery } from '../../../../../apps/web/src/lib/modules/observation/trace-reliability';
 

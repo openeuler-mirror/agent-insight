@@ -4,7 +4,7 @@ import { ChevronDown, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, buttonVariants } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import type { TraceTag } from '@/lib/api/version-management';
+import type { TraceTag } from '@/lib/api/modules/observation/version-management';
 import { experimentTracePeriod, experimentTracePeriods, type ExperimentTraceFilters } from '@/lib/modules/evaluation/experiment-trace-source';
 import { cn } from '@/lib/shared/utils';
 import { useI18n } from '@/i18n/provider';

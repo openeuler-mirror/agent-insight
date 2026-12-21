@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { pageLoginRedirect } from './lib/api/session';
+import { pageLoginRedirect } from './lib/api/modules/project-auth/session';
 import { getDeploymentProjectId } from './lib/shared/server/deployment-project';
 
 export async function proxy(request: NextRequest) {

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { readEvaluationVersion } from '@/lib/api/evaluation-details';
+import { readEvaluationVersion } from '@/lib/api/modules/evaluation/evaluation-details';
 import { useI18n } from '@/i18n/provider';
 
 export function EvaluationRedirect({ projectId, id }: { projectId: string; id: string }) {

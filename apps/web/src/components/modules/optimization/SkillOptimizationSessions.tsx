@@ -6,14 +6,14 @@ import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
 import { ArrowRight, ArrowUp, AtSign, Check, ClipboardList, Ellipsis, FileDiff, History, MessagesSquare, SquarePen } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/shared/ui/dialog';
-import type { OptimizationPoint } from '@/lib/api/optimization';
+import type { OptimizationPoint } from '@/lib/api/modules/optimization/optimization';
 import { CheckCircle2, ChevronDown, Circle, FileSearch, Loader2, Send, Square, Upload, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { copilotTranscriptClass, CopilotMessage, CopilotPhaseLabel } from '@/components/modules/optimization/CopilotTranscript';
 import { saveSkillZip } from '@/lib/modules/optimization/download-skill-zip';
-import { createSkillCandidateClient, type SkillCandidate } from '@/lib/api/skill-candidates';
-import { createSkillWorkbenchClient } from '@/lib/api/skill-workbench';
-import { createSkillWorkflowApi } from '@/lib/api/skill-workflows';
+import { createSkillCandidateClient, type SkillCandidate } from '@/lib/api/modules/optimization/skill-candidates';
+import { createSkillWorkbenchClient } from '@/lib/api/modules/optimization/skill-workbench';
+import { createSkillWorkflowApi } from '@/lib/api/modules/optimization/skill-workflows';
 import { InsightReadState, insightSelectClass, useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
@@ -22,7 +22,7 @@ import { diagnosisOptimizationSteps } from '@/lib/modules/optimization/diagnosis
 import { DraftVerification } from './DraftVerification';
 import {
   createSkillOptimizationSessionApi, isRepairSession, skillOptimizationFeedbackLimit, type DiagnosisOptimizationRun, type OptimizationDraft, type OptimizationDraftVerification, type OptimizationIteration, type OptimizationPlan, type OptimizationSession, type OptimizationPlanItem, type PlanItemUpdate,
-} from '@/lib/api/skill-optimization-session';
+} from '@/lib/api/modules/optimization/skill-optimization-session';
 
 const api = createSkillOptimizationSessionApi();
 const candidates = createSkillCandidateClient();

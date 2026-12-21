@@ -3,7 +3,7 @@
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { cn } from '@/lib/shared/utils';
-import type { CollaborationEvent, CollaborationNode } from '@/lib/api/collaborations';
+import type { CollaborationEvent, CollaborationNode } from '@/lib/api/modules/observation/collaborations';
 import { useI18n } from '@/i18n/provider';
 
 type Selection = { kind: 'node' | 'event'; id: string };

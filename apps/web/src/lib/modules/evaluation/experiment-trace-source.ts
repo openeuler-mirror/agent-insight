@@ -1,4 +1,4 @@
-import type { TraceFilters } from '../../api/trace-operations';
+import type { TraceFilters } from '../../api/modules/observation/trace-operations';
 
 export const experimentTracePeriods = [
   ['30m', 30, 'minutes'], ['1h', 1, 'hours'], ['6h', 6, 'hours'],

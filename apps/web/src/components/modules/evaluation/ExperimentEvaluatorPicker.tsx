@@ -21,7 +21,7 @@ import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
-import type { EvaluatorDescriptor, EvaluatorRef, EvaluatorRunSettings } from '@/lib/api/evaluation';
+import type { EvaluatorDescriptor, EvaluatorRef, EvaluatorRunSettings } from '@/lib/api/modules/evaluation/evaluation';
 import {
   conflictsWithSelectedCompletion, evaluatorSelectionIssue,
   requiresExperimentToolCatalog, sameEvaluator, selectedEvaluatorIssue, type ExperimentEvaluatorContext, type ExperimentEvaluatorIssue,

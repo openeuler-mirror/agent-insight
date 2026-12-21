@@ -4,8 +4,8 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '@/i18n/provider';
-import { monitorAccountSession } from '@/lib/api/account-session';
-import { expiredLoginPath } from '@/lib/api/login';
+import { monitorAccountSession } from '@/lib/api/modules/project-auth/account-session';
+import { expiredLoginPath } from '@/lib/api/modules/project-auth/login';
 import { cn } from '@/lib/shared/utils';
 import { WorkspaceNavigation } from './WorkspaceNavigation';
 

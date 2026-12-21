@@ -4,8 +4,8 @@ import { useI18n } from '@/i18n/provider';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createBenchmarkClient } from '@/lib/api/benchmark';
-import type { SkillBenchmarkResult } from '@/lib/api/benchmark';
+import { createBenchmarkClient } from '@/lib/api/modules/evaluation/benchmark';
+import type { SkillBenchmarkResult } from '@/lib/api/modules/evaluation/benchmark';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 
 const api = createBenchmarkClient();

@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
-import { isDraftVerification, type OptimizationDraftVerification } from '@/lib/api/skill-optimization-session';
+import { isDraftVerification, type OptimizationDraftVerification } from '@/lib/api/modules/optimization/skill-optimization-session';
 
 export function DraftVerification({ verification }: { verification?: OptimizationDraftVerification }) {
   const { t } = useI18n();

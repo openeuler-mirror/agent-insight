@@ -8,8 +8,8 @@ import type { TraceModelEvent } from '@/lib/modules/observation/trace-model-even
 
 import { useState } from 'react';
 import { useI18n } from '@/i18n/provider';
-import type { ObservationSpan } from '@/lib/api/observation';
-import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
+import type { ObservationSpan } from '@/lib/api/modules/observation/observation';
+import type { ReliabilityMarker } from '@/lib/api/modules/observation/execution-evidence';
 import {
   spanText, traceSpanFailed, traceSpanIsUserMessage, traceSpanKind, traceSpanName, traceSpanUsage, traceTaskIteration,
 } from '@/lib/modules/observation/trace-detail';

@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { SpanPicker } from '@/components/modules/evaluation/ExperimentForm';
 import { ExperimentTraceSelection } from '@/components/modules/evaluation/ExperimentTraceSelection';
-import type { ExperimentEvidence } from '@/lib/api/evaluation';
-import { createObservationClient } from '@/lib/api/observation';
-import type { WorkbenchTraceInput } from '@/lib/api/workbench-evaluation';
+import type { ExperimentEvidence } from '@/lib/api/modules/evaluation/evaluation';
+import { createObservationClient } from '@/lib/api/modules/observation/observation';
+import type { WorkbenchTraceInput } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import type { ExperimentTraceAgent } from '@/lib/modules/evaluation/experiment-agent-choices';
 import { experimentSpanOutput } from '@/lib/modules/evaluation/experiment-reference-import';

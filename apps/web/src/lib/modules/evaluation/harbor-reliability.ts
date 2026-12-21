@@ -1,7 +1,7 @@
 import { experimentAgentName, experimentHarness } from '../../../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
 import { isEnterpriseEvaluationAgent } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { Locale, Translate } from '../../../i18n/messages';
-import type { ReliabilityExclusionReason } from '../../api/benchmark';
+import type { ReliabilityExclusionReason } from '../../api/modules/evaluation/benchmark';
 
 export type ReliabilitySlot = { condition: string; repeat: number };
 

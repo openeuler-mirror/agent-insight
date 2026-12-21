@@ -6,7 +6,7 @@ import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { MenuSelect } from '@/components/shared/ui/menu-select';
 import { useI18n } from '@/i18n/provider';
-import { createAgentEvaluationVersionApi, type AgentEvaluationVersion } from '@/lib/api/agent-evaluation-versions';
+import { createAgentEvaluationVersionApi, type AgentEvaluationVersion } from '@/lib/api/modules/evaluation/agent-evaluation-versions';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 
 const api = createAgentEvaluationVersionApi();

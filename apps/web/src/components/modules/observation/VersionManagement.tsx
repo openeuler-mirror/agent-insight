@@ -10,7 +10,7 @@ import { Input } from '@/components/shared/ui/input';
 import { PageHeader } from '@/components/shared/layout/PageContainer';
 import { VersionSelect } from './VersionSelect';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { createVersionManagementApi, type TagKind, type TraceTag, type TraceTagDraft } from '@/lib/api/version-management';
+import { createVersionManagementApi, type TagKind, type TraceTag, type TraceTagDraft } from '@/lib/api/modules/observation/version-management';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 

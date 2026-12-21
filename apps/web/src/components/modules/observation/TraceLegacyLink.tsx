@@ -8,7 +8,7 @@ import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { createTraceOperations, readTracePageFilters } from '@/lib/api/trace-operations';
+import { createTraceOperations, readTracePageFilters } from '@/lib/api/modules/observation/trace-operations';
 
 const api = createTraceOperations();
 

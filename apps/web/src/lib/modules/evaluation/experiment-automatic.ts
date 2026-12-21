@@ -1,5 +1,5 @@
 import type { ExperimentTraceAgent } from './experiment-agent-choices';
-import type { ExperimentComparisonPair, ExperimentReport, ExperimentResult } from '../../api/evaluation';
+import type { ExperimentComparisonPair, ExperimentReport, ExperimentResult } from '../../api/modules/evaluation/evaluation';
 import { averageExperimentScore, effectiveExperimentScore } from './experiment-score';
 
 export type AutomaticExperimentMode = 'watch' | 'comparison';

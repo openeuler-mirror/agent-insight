@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/modules/evaluation/benchmark-artifact-preview';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
-import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/modules/evaluation/benchmark';
+import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-requests';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/shared/evaluation-public-text';
 import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-agent-choices';

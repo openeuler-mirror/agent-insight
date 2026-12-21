@@ -4,10 +4,10 @@ import { useI18n } from '@/i18n/provider';
 import { useState } from 'react';
 import { insightSelectClass } from '@/components/shared/feedback/InsightReadState';
 import { Input } from '@/components/shared/ui/input';
-import type { BenchmarkAgentOptions, BenchmarkRuntimeDefinition } from '@/lib/api/benchmark';
-import type { WorkbenchEvaluator } from '@/lib/api/workbench-evaluation';
+import type { BenchmarkAgentOptions, BenchmarkRuntimeDefinition } from '@/lib/api/modules/evaluation/benchmark';
+import type { WorkbenchEvaluator } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { evaluatorField, evaluatorOptions, type EvaluatorAttemptOptions, type EvaluatorConfiguration,
-  type EvaluatorExecutionConfiguration } from '@/lib/api/workbench-run-options';
+  type EvaluatorExecutionConfiguration } from '@/lib/api/modules/evaluation/workbench-run-options';
 
 export function WorkbenchAgentOptions({ definitions, saved }: { definitions: BenchmarkRuntimeDefinition[]; saved?: BenchmarkAgentOptions }) {
   const { t } = useI18n();

@@ -7,8 +7,8 @@ import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { InsightReadState, useInsightRead } from '@/components/shared/feedback/InsightReadState';
-import { createSkillWorkflowApi, type SkillExecution, type SkillExecutionSelector } from '@/lib/api/skill-workflows';
-import { createTraceOperations } from '@/lib/api/trace-operations';
+import { createSkillWorkflowApi, type SkillExecution, type SkillExecutionSelector } from '@/lib/api/modules/optimization/skill-workflows';
+import { createTraceOperations } from '@/lib/api/modules/observation/trace-operations';
 import { formatDurationMs } from '@/lib/shared/trace-duration';
 import { SkillExecutionDrawer } from './SkillExecutionDrawer';
 

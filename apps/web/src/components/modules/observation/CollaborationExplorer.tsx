@@ -5,9 +5,9 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { PageContainer } from '@/components/shared/layout/PageContainer';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createCollaborationsClient, type CollaborationEvent, type CollaborationPage, type CollaborationSummary } from '@/lib/api/collaborations';
+import { createCollaborationsClient, type CollaborationEvent, type CollaborationPage, type CollaborationSummary } from '@/lib/api/modules/observation/collaborations';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { createExecutionEvidence } from '@/lib/api/execution-evidence';
+import { createExecutionEvidence } from '@/lib/api/modules/observation/execution-evidence';
 import { collaborationEvidenceBody, type CollaborationEvidenceLocation } from '@/lib/modules/observation/collaboration-evidence';
 import { CollaborationGraph } from './CollaborationGraph';
 import { useI18n } from '@/i18n/provider';

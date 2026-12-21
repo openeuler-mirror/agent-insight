@@ -1,4 +1,4 @@
-import type { ObservationSpan } from '../../api/observation';
+import type { ObservationSpan } from '../../api/modules/observation/observation';
 import { spanNumber, spanPayloadText, spanText, traceSpanKind, traceSpanName, traceSpanPayload, traceSpanUsage } from './trace-detail';
 import { modelInferenceCalls, type TraceInferenceCall } from './trace-inference';
 

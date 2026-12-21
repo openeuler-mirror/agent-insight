@@ -1,5 +1,5 @@
-import type { DatasetVersion, ExperimentEvidence } from '../../api/evaluation';
-import type { ObservationSpan, TraceDetail } from '../../api/observation';
+import type { DatasetVersion, ExperimentEvidence } from '../../api/modules/evaluation/evaluation';
+import type { ObservationSpan, TraceDetail } from '../../api/modules/observation/observation';
 import { readCatalogForm } from './tool-catalog-form';
 
 export interface ReferenceTarget {

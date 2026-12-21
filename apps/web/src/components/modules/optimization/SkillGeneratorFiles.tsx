@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import './skill-optimization-catalog.css';
 import { InsightReadState, useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { Button } from '@/components/shared/ui/button';
-import { createSkillWorkflowApi, type GeneratorSession, type WorkspaceFileContent } from '@/lib/api/skill-workflows';
+import { createSkillWorkflowApi, type GeneratorSession, type WorkspaceFileContent } from '@/lib/api/modules/optimization/skill-workflows';
 import { downloadBlob } from '@/lib/shared/client/download-blob';
 import type { SkillFileReference } from '@/lib/modules/optimization/skill-file-references';
 import { SkillFileIcon, SkillWorkspaceExplorer, SkillWorkspaceMarkdown } from './SkillWorkspaceFileParts';

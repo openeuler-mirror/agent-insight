@@ -5,13 +5,13 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import type { Experiment } from '@/lib/api/evaluation';
+import type { Experiment } from '@/lib/api/modules/evaluation/evaluation';
 import {
   createExperimentManagementApi, type CommentScope, type ExperimentComment,
   type ExperimentManagement as ManagementData,
-} from '@/lib/api/experiment-management';
+} from '@/lib/api/modules/evaluation/experiment-management';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import { isNativeWorkbenchExperiment } from '@/lib/api/workbench-evaluation';
+import { isNativeWorkbenchExperiment } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { canAppendExperimentCases } from '@/lib/modules/evaluation/experiment-append-cases';
 import { AddExperimentCasesDialog } from './AddExperimentCasesDialog';
 import { useEvaluationMutation } from './useEvaluationMutation';

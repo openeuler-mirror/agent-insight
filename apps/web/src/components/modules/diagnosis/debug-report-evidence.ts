@@ -1,4 +1,4 @@
-import type { ExecutionDiagnosisReport, DebugProgressEvent, DebugResult, DebugStatus, SkillsResult } from '../../../lib/api/execution-diagnosis';
+import type { ExecutionDiagnosisReport, DebugProgressEvent, DebugResult, DebugStatus, SkillsResult } from '../../../lib/api/modules/diagnosis/execution-diagnosis';
 
 export const debugModuleNames = {
   memory: 'Memory',

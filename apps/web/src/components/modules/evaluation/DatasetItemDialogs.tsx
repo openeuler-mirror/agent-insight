@@ -6,7 +6,7 @@ import { useI18n } from '@/i18n/provider';
 import { getUiErrorMessage } from '@/i18n/client-message';
 import { Input } from '@/components/shared/ui/input';
 import { datasetCaseTrajectory, evaluatorCatalogFieldKeyFromLabel, parseDatasetCases, parseGeneratedDatasetCases, meaningfulCaseValue, type DatasetCase, type DatasetField } from '@/lib/modules/evaluation/dataset-presentation';
-import type { FaultMode } from '@/lib/api/benchmark';
+import type { FaultMode } from '@/lib/api/modules/evaluation/benchmark';
 import { conversationFromForm, DatasetConversationFields, newConversationTurn, type ConversationTurn } from './DatasetConversationFields';
 import { DatasetToolCatalog } from './DatasetToolCatalog';
 import styles from './DatasetItems.module.css';

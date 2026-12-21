@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { FleetBreakdowns } from '@/lib/api/fleet-drilldown';
+import type { FleetBreakdowns } from '@/lib/api/modules/observation/fleet-drilldown';
 
 type Network = FleetBreakdowns['orchestration']['collab'];
 

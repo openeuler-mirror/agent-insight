@@ -16,7 +16,7 @@
 
 'use client';
 
-import type { QualityMetric } from '@/lib/api/evaluation-insights';
+import type { QualityMetric } from '@/lib/api/modules/evaluation/evaluation-insights';
 import { useI18n } from '@/i18n/provider';
 import { formatMetric } from '../../shared/feedback/InsightReadState';
 

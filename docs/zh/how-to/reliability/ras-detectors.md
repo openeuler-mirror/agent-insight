@@ -6,7 +6,7 @@
 
 ## 区分账号配置和设备覆盖
 
-[账号配置契约](../../../../apps/server/rest-interfaces/foundation/device-management/ras-capabilities.openapi.json)提供 `/v1/platform/agent-ras/catalog` 和 `/v1/platform/agent-ras/config`。排查「客户端配置」页面时，应对照[设备配置契约](../../../../apps/server/rest-interfaces/foundation/device-management/platform-clients.openapi.json)和[页面请求](../../../../apps/web/src/lib/api/client-ras-config.ts)。设备配置使用下面的路径，前缀均为 `/v1/platform/reliability`。
+[账号配置契约](../../../../apps/server/rest-interfaces/foundation/device-management/ras-capabilities.openapi.json)提供 `/v1/platform/agent-ras/catalog` 和 `/v1/platform/agent-ras/config`。排查「客户端配置」页面时，应对照[设备配置契约](../../../../apps/server/rest-interfaces/foundation/device-management/platform-clients.openapi.json)和[页面请求](../../../../apps/web/src/lib/api/modules/foundation/device-management/client-ras-config.ts)。设备配置使用下面的路径，前缀均为 `/v1/platform/reliability`。
 
 | 操作 | 方法和相对路径 | 核对内容 |
 | --- | --- | --- |

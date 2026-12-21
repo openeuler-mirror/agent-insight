@@ -20,7 +20,7 @@ import * as React from 'react';
 import { AlertTriangle, Check, Clock, ExternalLink, FileText, Info, Loader2, Plus, RotateCcw, X, XCircle } from 'lucide-react';
 import { cn } from '@/lib/shared/utils';
 import { Button } from '@/components/shared/ui/button';
-import { ApiRequestError, createObservationClient, errorMessage, type TraceImportResult } from '@/lib/api/observation';
+import { ApiRequestError, createObservationClient, errorMessage, type TraceImportResult } from '@/lib/api/modules/observation/observation';
 import { useI18n } from '@/i18n/provider';
 
 const api = createObservationClient();

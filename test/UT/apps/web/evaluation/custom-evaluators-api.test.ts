@@ -1,7 +1,7 @@
 import { deepEqual, equal, rejects } from 'node:assert/strict';
 import { test } from 'node:test';
-import { createCustomEvaluatorApi, type CustomEvaluator } from '../../../../../apps/web/src/lib/api/custom-evaluators';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createCustomEvaluatorApi, type CustomEvaluator } from '../../../../../apps/web/src/lib/api/modules/evaluation/custom-evaluators';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 import { compareCustomEvaluatorVersions } from '../../../../../apps/web/src/lib/modules/evaluation/custom-evaluator-version-comparison';
 
 const evaluator: CustomEvaluator = {

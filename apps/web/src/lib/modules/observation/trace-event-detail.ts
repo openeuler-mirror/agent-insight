@@ -1,4 +1,4 @@
-import type { ObservationSpan } from '../../api/observation';
+import type { ObservationSpan } from '../../api/modules/observation/observation';
 import { evaluationPublicText } from '../../shared/evaluation-public-text';
 import { indexTraceSpans, spanText, traceChildAgent, traceDescendants, traceDurationMs, traceSpanKind, traceSpanName, traceSpanPayload,
   traceTimelineRange, traceUsage } from './trace-detail';

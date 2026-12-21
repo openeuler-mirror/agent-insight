@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { UsageOverview } from './UsageOverview';
-import { createUsageClient, type UsageAccessResponse } from '@/lib/api/usage';
+import { createUsageClient, type UsageAccessResponse } from '@/lib/api/modules/foundation/usage/usage';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 

@@ -18,7 +18,7 @@
 
 import { ChevronDown } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
-import type { InsightOptions, QualityWindow } from '@/lib/api/evaluation-insights';
+import type { InsightOptions, QualityWindow } from '@/lib/api/modules/evaluation/evaluation-insights';
 
 const copy = 'evaluation.qualityInsights.config.';
 const windows = ['1d', '1w', '1m'] as const;

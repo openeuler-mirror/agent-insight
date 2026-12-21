@@ -8,7 +8,7 @@ import { Input } from '@/components/shared/ui/input';
 import {
   createEvaluationConfigApi, type ConfigKind, type EvaluationConfig, type EvaluationConfigDraft,
   type EvaluationConfigInput, type ExpectedSkill, type RoutingBackfill,
-} from '@/lib/api/evaluation-config';
+} from '@/lib/api/modules/evaluation/evaluation-config';
 import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';

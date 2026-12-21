@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useI18n } from '@/i18n/provider';
-import { createObservationClient } from '@/lib/api/observation';
-import type { SkillExecution } from '@/lib/api/skill-workflows';
+import { createObservationClient } from '@/lib/api/modules/observation/observation';
+import type { SkillExecution } from '@/lib/api/modules/optimization/skill-workflows';
 import { indexTraceSpans, spanText } from '@/lib/modules/observation/trace-detail';
 import { formatDurationMs } from '@/lib/shared/trace-duration';
 import { copyTraceText } from '@/lib/shared/client/trace-copy';

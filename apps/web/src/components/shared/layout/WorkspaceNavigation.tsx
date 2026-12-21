@@ -21,11 +21,11 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '@/i18n/provider';
-import { createClientInstallApi } from '@/lib/api/client-install';
-import { createLoginClient } from '@/lib/api/login';
-import { createUsageClient } from '@/lib/api/usage';
+import { createClientInstallApi } from '@/lib/api/modules/foundation/device-management/client-install';
+import { createLoginClient } from '@/lib/api/modules/project-auth/login';
+import { createUsageClient } from '@/lib/api/modules/foundation/usage/usage';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import { requestResponse } from '@/lib/api/json-request';
+import { requestResponse } from '@/lib/api/shared/json-request';
 import { useTheme } from '@/lib/shared/client/theme-context';
 import {
     getSidebarNavigation,

@@ -1,6 +1,6 @@
 'use client';
 import { ExperimentCaseDiagnosis } from '@/components/modules/evaluation/ExperimentCaseDiagnosis';
-import type { BenchmarkCaseResult } from '@/lib/api/benchmark';
+import type { BenchmarkCaseResult } from '@/lib/api/modules/evaluation/benchmark';
 const ignoreBusy = () => {};
 /** Benchmark owns its result and downloads; the shared panel only submits score IDs to diagnosis. */
 export function BenchmarkCaseDiagnosis({ projectId, experimentId, evaluatorKey, item }: {

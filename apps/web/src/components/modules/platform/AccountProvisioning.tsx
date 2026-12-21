@@ -5,7 +5,7 @@ import type { Translate } from '@/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createAccountSettingsClient, type AccountImportResult, type ActivationCredential } from '@/lib/api/account-settings';
+import { createAccountSettingsClient, type AccountImportResult, type ActivationCredential } from '@/lib/api/modules/project-auth/account-settings';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { copyTraceText } from '@/lib/shared/client/trace-copy';
 

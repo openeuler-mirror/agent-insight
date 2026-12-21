@@ -9,8 +9,8 @@ import { createTraceTagMock } from '../../../../../packages/core/observation/ada
 import { traceTagExecutionLookup } from '../../../../../packages/core/observation/application/trace-tags';
 import { observationError } from '../../../../../packages/core/observation/validation/observation-errors';
 import { createAccessService } from '../../../../../packages/core/project-auth/application/project-access';
-import { createTraceOperations } from '../../../../../apps/web/src/lib/api/trace-operations';
-import { createVersionManagementApi } from '../../../../../apps/web/src/lib/api/version-management';
+import { createTraceOperations } from '../../../../../apps/web/src/lib/api/modules/observation/trace-operations';
+import { createVersionManagementApi } from '../../../../../apps/web/src/lib/api/modules/observation/version-management';
 
 test('tag catalog, exact Trace lookup and execution bindings work through existing page clients', async () => {
   const traceId = 'da'.repeat(16);

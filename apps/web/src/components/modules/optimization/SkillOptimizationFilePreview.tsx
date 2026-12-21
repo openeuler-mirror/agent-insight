@@ -21,7 +21,7 @@ import { CodeRenderer } from '@/components/modules/observation/SmartViewer/rende
 import { useI18n } from '@/i18n/provider';
 import { useTheme } from '@/lib/shared/client/theme-context';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import type { SkillFile } from '@/lib/api/optimization';
+import type { SkillFile } from '@/lib/api/modules/optimization/optimization';
 import { SkillFileIcon, SkillWorkspaceExplorer, SkillWorkspaceMarkdown } from './SkillWorkspaceFileParts';
 
 function detectLanguage(path: string): string {

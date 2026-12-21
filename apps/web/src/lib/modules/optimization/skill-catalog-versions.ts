@@ -1,4 +1,4 @@
-import type { OptimizationSkill } from '@/lib/api/optimization';
+import type { OptimizationSkill } from '@/lib/api/modules/optimization/optimization';
 
 type VersionOption = { version: number; semanticVersion?: string | null };
 

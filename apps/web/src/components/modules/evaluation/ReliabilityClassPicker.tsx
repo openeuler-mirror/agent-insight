@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import { ChevronDown, CircleHelp } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
-import type { ReliabilityCatalog } from '@/lib/api/benchmark';
+import type { ReliabilityCatalog } from '@/lib/api/modules/evaluation/benchmark';
 import {
   RELIABILITY_SUBTYPE_EXAMPLES,
   reliabilityClassConditions,

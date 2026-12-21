@@ -6,8 +6,8 @@ import { InsightReadState, useInsightRead } from '@/components/shared/feedback/I
 import { CandidateDiffPreview } from '@/components/modules/optimization/CandidateDiffPreview';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createSkillLibraryClient } from '@/lib/api/skill-library';
-import type { OptimizationDraftVerification, OptimizationIteration } from '@/lib/api/skill-optimization-session';
+import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
+import type { OptimizationDraftVerification, OptimizationIteration } from '@/lib/api/modules/optimization/skill-optimization-session';
 
 const library = createSkillLibraryClient();
 

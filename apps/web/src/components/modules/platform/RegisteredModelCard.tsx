@@ -19,7 +19,7 @@
 import type { CSSProperties } from 'react';
 import { BadgeCheck, Check, CircleCheck, KeyRound, Loader2, Pencil, Trash2, XCircle } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
-import type { ModelSummary } from '@/lib/api/model-config';
+import type { ModelSummary } from '@/lib/api/modules/foundation/model-config/model-config';
 import { resolveCatalogProvider } from '@/lib/modules/platform/model-provider-catalog';
 import { ModelProviderLogo } from './ModelProviderLogo';
 

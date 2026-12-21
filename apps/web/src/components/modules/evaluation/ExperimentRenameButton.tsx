@@ -20,7 +20,7 @@ import { Pencil } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createExperimentManagementApi } from '@/lib/api/experiment-management';
+import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/experiment-management';
 import { isNativeBenchmarkExperiment } from '@/lib/modules/evaluation/harbor-report';
 import { useEvaluationMutation } from './useEvaluationMutation';
 

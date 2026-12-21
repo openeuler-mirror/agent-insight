@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createEvaluationClient, type DatasetSummary, type ExperimentEvidence } from '@/lib/api/evaluation';
+import { createEvaluationClient, type DatasetSummary, type ExperimentEvidence } from '@/lib/api/modules/evaluation/evaluation';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import { applyDatasetReferences, type ReferenceTarget } from '@/lib/modules/evaluation/experiment-reference-import';
 

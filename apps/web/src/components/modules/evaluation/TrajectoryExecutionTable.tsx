@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { ColumnResize } from '@/components/shared/ui/ColumnResize';
 import { useI18n } from '@/i18n/provider';
-import type { TrajectoryResult, TrajectoryRun } from '@/lib/api/trajectory-evaluation';
+import type { TrajectoryResult, TrajectoryRun } from '@/lib/api/modules/evaluation/trajectory-evaluation';
 import { summarizeTrajectoryExecution } from '@/lib/modules/evaluation/trajectory-analysis';
 
 const prefix = 'evaluation.trajectoryExecutionTable.';

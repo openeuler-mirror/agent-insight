@@ -11,8 +11,8 @@ import { createDeviceLifecycleController } from '../../../../../apps/server/src/
 import { createDeviceLifecycleMock } from '../../../../../packages/core/foundation/device-management/adapters/device-lifecycle-mock';
 import { createClientInstallDownloadController } from '../../../../../apps/server/src/controllers/foundation/device-management/client-install-download';
 import { json, type ProjectRequest } from '../../../../../apps/server/src/http/shared/project-request';
-import { createClientInstallApi, installAssets, installerVariants } from '../../../../../apps/web/src/lib/api/client-install';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createClientInstallApi, installAssets, installerVariants } from '../../../../../apps/web/src/lib/api/modules/foundation/device-management/client-install';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createClientInstallDownloadMock } from '../../../../../packages/core/foundation/device-management/adapters/client-install-download-mock';
 import { createPersonalInstallers } from '../../../../../packages/core/foundation/device-management/adapters/personal-installers';

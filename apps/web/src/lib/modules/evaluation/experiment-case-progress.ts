@@ -1,5 +1,5 @@
-import type { ExperimentCaseRow, OrdinaryCaseExecution } from '../../api/experiment-management';
-import type { ExperimentResult } from '../../api/evaluation';
+import type { ExperimentCaseRow, OrdinaryCaseExecution } from '../../api/modules/evaluation/experiment-management';
+import type { ExperimentResult } from '../../api/modules/evaluation/evaluation';
 import type { Translate } from '../../../i18n/messages';
 
 type Stage = 'schedule' | OrdinaryCaseExecution['phase'];

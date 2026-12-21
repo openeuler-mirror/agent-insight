@@ -8,8 +8,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatMetric, InsightReadState, useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { useEvaluationMutation } from '@/components/modules/evaluation/useEvaluationMutation';
 import { Button } from '@/components/shared/ui/button';
-import { createSkillWorkbenchClient } from '@/lib/api/skill-workbench';
-import { createWorkbenchEvaluationApi, type WorkbenchAsset, type WorkbenchStaticEvaluation } from '@/lib/api/workbench-evaluation';
+import { createSkillWorkbenchClient } from '@/lib/api/modules/optimization/skill-workbench';
+import { createWorkbenchEvaluationApi, type WorkbenchAsset, type WorkbenchStaticEvaluation } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { localizedServiceError } from '@/lib/shared/errors/api-request';
 import { cn } from '@/lib/shared/utils';
 

@@ -3,7 +3,7 @@
 import { useId, useMemo, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
-import type { TrajectoryResult } from '@/lib/api/trajectory-evaluation';
+import type { TrajectoryResult } from '@/lib/api/modules/evaluation/trajectory-evaluation';
 import { summarizeTrajectoryAnalysis } from '@/lib/modules/evaluation/trajectory-analysis';
 
 const prefix = 'evaluation.trajectoryAnalysisSummary.';

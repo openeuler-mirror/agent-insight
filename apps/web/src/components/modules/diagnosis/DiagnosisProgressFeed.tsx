@@ -20,7 +20,7 @@ import { useState, type ReactNode } from 'react';
 import { ExpandableText } from '@/components/shared/ui/ExpandableText';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { DebugProgressEvent, DebugProgressRef, DebugStatus } from '@/lib/api/execution-diagnosis';
+import type { DebugProgressEvent, DebugProgressRef, DebugStatus } from '@/lib/api/modules/diagnosis/execution-diagnosis';
 
 export const diagnosisStatusKeys = {
   pending: 'diagnosis.execution-diagnosis-panel.accepted',

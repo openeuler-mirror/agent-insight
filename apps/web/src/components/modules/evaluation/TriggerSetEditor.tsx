@@ -3,9 +3,9 @@
 import { useCallback, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { createEvaluationClient } from '@/lib/api/evaluation';
-import { createSpecializedEvaluationApi, type TriggerItemInput, type TriggerSet } from '@/lib/api/specialized-evaluation';
-import { datasetTriggerCases } from '@/lib/api/trigger-set-import';
+import { createEvaluationClient } from '@/lib/api/modules/evaluation/evaluation';
+import { createSpecializedEvaluationApi, type TriggerItemInput, type TriggerSet } from '@/lib/api/modules/evaluation/specialized-evaluation';
+import { datasetTriggerCases } from '@/lib/api/modules/evaluation/trigger-set-import';
 import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';

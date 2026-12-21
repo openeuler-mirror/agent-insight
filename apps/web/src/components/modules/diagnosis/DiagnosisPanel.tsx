@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { TraceSkillsVerification } from './SkillsVerification';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
-import { createAnalysisMatchApi, type AnalysisMatch, type AnalysisMode } from '@/lib/api/analysis-match';
+import { createAnalysisMatchApi, type AnalysisMatch, type AnalysisMode } from '@/lib/api/modules/diagnosis/analysis-match';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 type Scope = { projectId: string; executionId: string; traceId?: string; reportReturnTo?: string; locateSpan?: (spanId: string) => boolean };

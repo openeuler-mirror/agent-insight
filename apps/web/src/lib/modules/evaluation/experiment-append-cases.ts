@@ -1,5 +1,5 @@
-import type { DatasetVersion, Experiment, ExperimentEvidence } from '../../api/evaluation';
-import type { TraceDetail } from '../../api/observation';
+import type { DatasetVersion, Experiment, ExperimentEvidence } from '../../api/modules/evaluation/evaluation';
+import type { TraceDetail } from '../../api/modules/observation/observation';
 import { experimentSpanOutput } from './experiment-reference-import';
 
 type FrozenCase = Pick<DatasetVersion['cases'][number], 'id' | 'input' | 'expectedOutput'>;

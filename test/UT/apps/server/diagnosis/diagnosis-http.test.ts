@@ -7,9 +7,9 @@ import { createProjectAccess, json } from '../../../../../apps/server/src/http/s
 import { createDiagnosisMock } from '../../../../../packages/core/diagnosis/adapters/diagnosis-mock';
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createBootstrapAccess } from '../../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
-import { createDiagnosisClient } from '../../../../../apps/web/src/lib/api/diagnosis';
-import { readServerEvents } from '../../../../../apps/web/src/lib/api/event-stream';
-import { createFaultHistoryClient } from '../../../../../apps/web/src/lib/api/fault-history';
+import { createDiagnosisClient } from '../../../../../apps/web/src/lib/api/modules/diagnosis/diagnosis';
+import { readServerEvents } from '../../../../../apps/web/src/lib/api/shared/event-stream';
+import { createFaultHistoryClient } from '../../../../../apps/web/src/lib/api/modules/observation/fault-history';
 
 test('diagnosis Mock follows run lifecycle and persists idempotent conversation replies through REST and the shared SSE decoder', async () => {
   const projectId = 'diagnosis-mock-test';

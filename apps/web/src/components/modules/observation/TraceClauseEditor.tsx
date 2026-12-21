@@ -5,8 +5,8 @@ import { useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import { operatorsForTraceColumn, traceClauseFromDraft, traceColumns, type TraceClause } from '@/lib/api/trace-clauses';
-import { createTraceOperations, isTraceFacetColumn, type TraceFacetColumn, type TraceFilterOptions } from '@/lib/api/trace-operations';
+import { operatorsForTraceColumn, traceClauseFromDraft, traceColumns, type TraceClause } from '@/lib/api/modules/observation/trace-clauses';
+import { createTraceOperations, isTraceFacetColumn, type TraceFacetColumn, type TraceFilterOptions } from '@/lib/api/modules/observation/trace-operations';
 import { useI18n } from '@/i18n/provider';
 
 const selectStyle = 'h-8 w-full rounded-md border border-input bg-background px-2 text-xs';

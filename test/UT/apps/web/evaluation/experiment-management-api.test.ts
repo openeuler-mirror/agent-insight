@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { createExperimentManagementApi } from '../../../../../apps/web/src/lib/api/experiment-management';
+import { createExperimentManagementApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/experiment-management';
 import { appendCaseEvidence, frozenAppendCandidates } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-append-cases';
 
 test('batch append uses pinned identities and keeps an explicit blank reference override', () => {

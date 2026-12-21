@@ -6,7 +6,7 @@ import { EmptyState } from '@/components/shared/feedback/EmptyState';
 import { PageContainer } from '@/components/shared/layout/PageContainer';
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { Button } from '@/components/shared/ui/button';
-import { createEvaluationInsightsApi, type QualityReport, type QualityWindow } from '@/lib/api/evaluation-insights';
+import { createEvaluationInsightsApi, type QualityReport, type QualityWindow } from '@/lib/api/modules/evaluation/evaluation-insights';
 import { qualityBucketRange } from '@/lib/modules/evaluation/quality-trend';
 import { formatMetric, InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { QualityConfigBar } from './QualityConfigBar';

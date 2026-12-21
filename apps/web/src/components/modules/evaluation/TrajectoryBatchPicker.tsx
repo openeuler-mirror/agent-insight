@@ -21,8 +21,8 @@ import { Check, ChevronDown, ClipboardList } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { createExperimentManagementApi } from '@/lib/api/experiment-management';
-import type { TrajectoryRun } from '@/lib/api/trajectory-evaluation';
+import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/experiment-management';
+import type { TrajectoryRun } from '@/lib/api/modules/evaluation/trajectory-evaluation';
 import { useEvaluationMutation } from './useEvaluationMutation';
 
 const api = createExperimentManagementApi();

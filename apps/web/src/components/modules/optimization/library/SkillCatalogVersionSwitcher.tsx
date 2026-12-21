@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import type { OptimizationSkill, SkillVersionSummary } from '@/lib/api/optimization';
+import type { OptimizationSkill, SkillVersionSummary } from '@/lib/api/modules/optimization/optimization';
 import { cn } from '@/lib/shared/utils';
 import { skillUrl } from './SkillCatalogCard';
 import { canActivateCatalogVersion, formatSkillVersionDate, skillCatalogVersionLabel } from '../../../../lib/modules/optimization/skill-catalog-versions';

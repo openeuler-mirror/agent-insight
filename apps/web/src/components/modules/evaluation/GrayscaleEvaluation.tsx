@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/shared/layout/PageContainer';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { createSpecializedEvaluationApi, type GrayscaleCommand, type GrayscaleTask } from '@/lib/api/specialized-evaluation';
+import { createSpecializedEvaluationApi, type GrayscaleCommand, type GrayscaleTask } from '@/lib/api/modules/evaluation/specialized-evaluation';
 import { formatMetric, InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 
 import { useEvaluationMutation } from './useEvaluationMutation';

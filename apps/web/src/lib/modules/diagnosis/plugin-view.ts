@@ -1,5 +1,5 @@
-import type { DiagnosisRun } from '../../api/diagnosis';
-import type { TraceDiagnosisMetadata } from '../../api/diagnosis';
+import type { DiagnosisRun } from '../../api/modules/diagnosis/diagnosis';
+import type { TraceDiagnosisMetadata } from '../../api/modules/diagnosis/diagnosis';
 import type { DiagnosisSchemaRef } from '../../../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
 /** Local, trusted presentation registrations. A server descriptor cannot load executable code. */
 const reportDataProfiles: Readonly<Record<string,{version: string; profile: string}>> = {

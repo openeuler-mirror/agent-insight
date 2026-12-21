@@ -17,7 +17,7 @@
 'use client';
 
 import { useId, useState } from 'react';
-import type { QualityReport, QualityTrendBucket } from '@/lib/api/evaluation-insights';
+import type { QualityReport, QualityTrendBucket } from '@/lib/api/modules/evaluation/evaluation-insights';
 import { qualityTrendScore, qualityTrendSegments, type QualityTrendMetric } from '@/lib/modules/evaluation/quality-trend';
 import { useI18n } from '@/i18n/provider';
 import { formatMetric } from '../../shared/feedback/InsightReadState';

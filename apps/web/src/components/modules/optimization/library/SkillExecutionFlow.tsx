@@ -24,7 +24,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useI18n } from '@/i18n/provider';
-import type { SkillFlow } from '@/lib/api/skill-library';
+import type { SkillFlow } from '@/lib/api/modules/optimization/skill-library';
 
 type FlowStep = Extract<SkillFlow, { parsed: true }>['flow']['steps'][number];
 

@@ -20,7 +20,7 @@ import Link from 'next/link';
 import { ArrowDown, ArrowUpRight, Sparkles, Wrench } from 'lucide-react';
 import { StatusBadge, type StatusKind } from '@/components/shared/feedback/StatusBadge';
 import { useI18n } from '@/i18n/provider';
-import type { QualityReport } from '@/lib/api/evaluation-insights';
+import type { QualityReport } from '@/lib/api/modules/evaluation/evaluation-insights';
 import { formatMetric } from '../../shared/feedback/InsightReadState';
 
 const quality = 'evaluation.qualityInsights.';
