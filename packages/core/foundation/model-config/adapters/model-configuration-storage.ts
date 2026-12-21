@@ -10,6 +10,7 @@ import type {
   ModelGenerationService, ModelRequestForwarder, RuntimeModelSource, ModelPrice, ModelSettings, SearchProvider,
 } from '../model-configuration-service';
 import { modelPricingView } from '../model-pricing-view';
+import { assertModelTargetAllowed, type ModelHostResolver } from '../model-outbound-policy';
 import { createTavilySearch } from './tavily';
 import { createModelConnectionProbe } from './model-connection-probe';
 
@@ -40,12 +41,14 @@ function sameProvider(before: SavedModel | undefined, input: ModelConnection) {
 
 export function createStoredModelConfiguration(runner: TransactionRunner<CallContext>, options: {
   canWritePrices(context: CallContext): boolean;
+  canReachPrivateTargets?(context: CallContext): boolean;
   encryptionKey?: string;
   recordUsage?(context: CallContext, data: ModelUsage & {
     operation: string; taskId?: string; attempt: number; modelRevision: string;
   }): void;
   modelTransport?: typeof fetch;
   searchTransport?: typeof fetch;
+  resolveModelHost?: ModelHostResolver;
 }): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder & BoundModelForwarder & RuntimeModelSource {
   const state = createSettingDocument<Configuration>(runner, 'model-settings', 'principal',
     () => ({ models: [], active: null, searchProvider: 'none' }));
@@ -53,6 +56,14 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   const cipher = createCredentialCipher(options.encryptionKey, () => modelConfigError('MODEL_CREDENTIAL_STORAGE_UNAVAILABLE',
     'unavailable', 'Model credential storage is unavailable.'));
   const probe = createModelConnectionProbe(options.modelTransport);
+  async function authorizeTarget(context: CallContext, config: ModelConnection) {
+    const url = probe.target(config);
+    await assertModelTargetAllowed(url, {
+      allowPrivate: options.canReachPrivateTargets?.(context) ?? false,
+      resolveHost: options.resolveModelHost,
+    });
+    return url;
+  }
   const search = createTavilySearch(options.searchTransport);
   function countHeaders(context: CallContext, id: string, encrypted?: string) {
     try {
@@ -98,7 +109,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       if (!current.active) return undefined;
       const saved = requireModel(current, current.active);
       const { model, protocol, apiKey, headers } = revealModel(context, saved);
-      const endpoint = probe.target(saved);
+      const endpoint = await authorizeTarget(context, saved);
       const baseURL = endpoint.href.slice(0, -(protocol === 'anthropic' ? '/messages' : '/chat/completions').length);
       const output = modelOutputLimit(saved);
       return { revision: revision(saved), model, protocol, baseURL, apiKey, headers,
@@ -115,24 +126,32 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       if (!model || revision(model) !== binding.revision || options?.requireActive && current.active !== binding.configId) {
         throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
       }
-      return probe.complete(revealModel(context, model), prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
+      const revealed = revealModel(context, model);
+      await authorizeTarget(context, revealed);
+      return probe.complete(revealed, prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
     },
     async forwardBoundRequest(context, binding, path, input, options) {
       const model = requireModel(await state.read(context), binding.configId);
       if (revision(model) !== binding.revision) {
         throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
       }
-      return probe.forward(revealModel(context, model), path, input, context.signal, undefined,
+      const revealed = revealModel(context, model);
+      await authorizeTarget(context, revealed);
+      return probe.forward(revealed, path, input, context.signal, undefined,
         { ...options, onUsage: observe(context, model, options) });
     },
     async forwardRequest(context, configId, path, input, onComplete, forwardOptions) {
       const model = requireModel(await state.read(context), configId);
-      return probe.forward(revealModel(context, model), path, input, context.signal, onComplete,
+      const revealed = revealModel(context, model);
+      await authorizeTarget(context, revealed);
+      return probe.forward(revealed, path, input, context.signal, onComplete,
         { ...forwardOptions, onUsage: observe(context, model, forwardOptions) });
     },
     async completeText(context, configId, prompt, options) {
       const model = requireModel(await state.read(context), configId);
-      return probe.complete(revealModel(context, model), prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
+      const revealed = revealModel(context, model);
+      await authorizeTarget(context, revealed);
+      return probe.complete(revealed, prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
     },
     async search(context, query) {
       const config = await state.read(context);
@@ -142,9 +161,11 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
     },
     async readSettings(context, view) { return publicSettings(await state.read(context), view === 'registry' ? context : undefined); },
     async updateSettings(context, change) {
-      if (!options.canWritePrices(context)) {
-        throw modelConfigError('MODEL_CONFIGURATION_FORBIDDEN', 'forbidden',
-          'Project administrator permission is required to change model configuration.');
+      if (change.action === 'saveModel') {
+        const current = await state.read(context);
+        const before = change.configId === undefined ? undefined : requireModel(current, change.configId);
+        const baseUrl = change.config.baseUrl ?? (sameProvider(before, change.config) ? before?.baseUrl : undefined);
+        await authorizeTarget(context, { ...change.config, baseUrl });
       }
       return publicSettings(await state.update(context, current => {
         if (change.action === 'setSearch') {
@@ -175,18 +196,15 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       }));
     },
     async testConnection(context, { configId, config }) {
-      if (!options.canWritePrices(context)) {
-        throw modelConfigError('MODEL_CONFIGURATION_FORBIDDEN', 'forbidden',
-          'Project administrator permission is required to change model configuration.');
-      }
       const before = configId === undefined ? undefined : requireModel(await state.read(context), configId);
       const draft: ModelConnection | undefined = config ?? before;
       if (!draft) throw modelConfigError('MODEL_CONFIGURATION_TARGET_REQUIRED', 'invalid-input', 'Select a model to test.');
       const baseUrl = draft.baseUrl ?? (sameProvider(before, draft) ? before?.baseUrl : undefined);
-      probe.target({ ...draft, baseUrl });
+      const target = { ...draft, baseUrl };
+      await authorizeTarget(context, target);
       const retain = before && sameProvider(before, draft) && baseUrl === before.baseUrl;
       return probe.test({
-        ...draft, baseUrl,
+        ...target,
         apiKey: draft.apiKey === undefined && retain ? cipher.reveal<string>(context, before.id + '/api-key', before.key) : draft.apiKey,
         headers: draft.headers === undefined && retain ? cipher.reveal<Record<string, string>>(context, before.id + '/headers', before.headerValues) : draft.headers,
       }, context.signal);

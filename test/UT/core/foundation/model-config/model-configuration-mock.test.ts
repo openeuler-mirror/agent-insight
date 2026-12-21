@@ -92,12 +92,14 @@ test('pricing publishes the built-in catalogue and matches registered model pref
 });
 
 
-test('model configuration writes and connection tests require admin rights', async () => {
+test('personal model registration stays available to members while project pricing stays administrator-only', async () => {
   const service = createModelConfigurationMock(caller => caller.principalId === context.principalId);
-  const reader = { ...context, principalId: 'member' };
+  const member = { ...context, principalId: 'member' };
   const change = parseModelSettingsChange({ action: 'saveModel', config: { ...connection, name: 'Model' } });
-  await assert.rejects(service.updateSettings(reader, change), /permission/i);
-  await assert.rejects(service.testConnection(reader, { config: connection }), /permission/i);
+  const saved = await service.updateSettings(member, change);
+  assert.equal(saved.configs[0].name, 'Model');
+  assert.deepEqual((await service.readSettings(context)).configs, []);
+  assert.equal((await service.testConnection(member, { config: connection })).success, true);
+  await assert.rejects(service.replacePricing(member, parseModelPrices({ custom: {} })), /permission/i);
   assert.equal((await service.updateSettings(context, change)).configs[0].name, 'Model');
-  assert.equal((await service.testConnection(context, { config: connection })).success, true);
 });

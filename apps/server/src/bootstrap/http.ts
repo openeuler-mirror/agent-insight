@@ -375,6 +375,7 @@ const datasetGeneration = process.env.EVALUATION_DATASET_GENERATION_MOCK === '1'
 const datasets = datasetGeneration.datasets;
 const storedModelConfiguration = process.env.PLATFORM_MODEL_CONFIG_MOCK !== '1' ? createStoredModelConfiguration(runner, {
   canWritePrices: context => projectAdmin(context.principalId),
+  canReachPrivateTargets: context => projectAdmin(context.principalId),
   recordUsage(context, usage) {
     logger.log(usage.result === 'completed' ? 'info' : 'warn', 'Model invocation',
       { requestId: context.requestId, module: usage.operation, instanceId, jobId: usage.taskId }, usage);
