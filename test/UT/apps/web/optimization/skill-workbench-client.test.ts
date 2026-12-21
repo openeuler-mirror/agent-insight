@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
-import { createSkillWorkbenchClient } from '../../../../../apps/web/src/lib/api/skill-workbench';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { createSkillWorkbenchClient } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-workbench';
 
 test('uses the common project-scoped Workbench list and the selected session detail', async () => {
   const controller = new AbortController();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSkillLibraryClient } from '../../../../../apps/web/src/lib/api/skill-library';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createSkillLibraryClient } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-library';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('uses the project which owns the Skill and the name-selected log cursor', async () => {
   const controller = new AbortController();

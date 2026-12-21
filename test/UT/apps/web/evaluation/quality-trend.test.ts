@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { qualityBucketRange, qualityTrendSegments } from '../../../../../apps/web/src/lib/quality-trend';
+import { qualityBucketRange, qualityTrendSegments } from '../../../../../apps/web/src/lib/modules/evaluation/quality-trend';
 
 const start = '2026-12-01T00:00:00.000Z';
 const bucket = (n_traces: number, composite: number, cost?: number) => ({

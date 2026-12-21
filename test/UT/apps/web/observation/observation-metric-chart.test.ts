@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { metricChartData } from '../../../../../apps/web/src/lib/observation/metric-chart';
+import { metricChartData } from '../../../../../apps/web/src/lib/modules/observation/metric-chart';
 
 test('time-series charts preserve irregular spacing and break lines for missing readings', () => {
   const chart = metricChartData([

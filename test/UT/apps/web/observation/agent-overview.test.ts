@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentOverviewPath, createAgentOverviewApi, readAgentOverviewFilters, unfilteredAgentOverview } from '../../../../../apps/web/src/lib/api/agent-overview';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { agentOverviewPath, createAgentOverviewApi, readAgentOverviewFilters, unfilteredAgentOverview } from '../../../../../apps/web/src/lib/api/modules/observation/agent-overview';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('Agent overview uses project-scoped routes, cursor, filters and session credentials', async () => {
   const api = createAgentOverviewApi(async (input, init) => {

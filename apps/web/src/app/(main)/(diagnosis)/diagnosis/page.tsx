@@ -1,7 +1,7 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { DiagnosisWorkspace } from '@/components/diagnosis/DiagnosisWorkspace';
-import { diagnosisReportHref, diagnosisSearchValue } from '@/lib/diagnosis-navigation';
+import { DiagnosisWorkspace } from '@/components/modules/diagnosis/DiagnosisWorkspace';
+import { diagnosisReportHref, diagnosisSearchValue } from '@/lib/modules/diagnosis/diagnosis-navigation';
 import { redirect } from 'next/navigation';
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() { const { t } = await getServerI18n(); return { title: t('diagnosis.workspace.title') + ' · Agent Insight' }; }

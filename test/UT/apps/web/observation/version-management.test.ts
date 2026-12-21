@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readEvaluationVersion } from '../../../../../apps/web/src/lib/api/evaluation-details';
-import { createVersionManagementApi } from '../../../../../apps/web/src/lib/api/version-management';
+import { readEvaluationVersion } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-details';
+import { createVersionManagementApi } from '../../../../../apps/web/src/lib/api/modules/observation/version-management';
 
 test('lists tags in the project and edits by encoded id without spoofing a username', async () => {
   const calls: [string, RequestInit | undefined][] = [];
