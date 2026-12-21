@@ -10,6 +10,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { gradingCases, gradingErrors } from './ci-failure-summary.mjs';
 
 const run = promisify(execFile);
 const projectRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -275,6 +276,67 @@ async function prepareWeb(workspace, apiUrl, log, prebuilt) {
   return web;
 }
 
+async function prepareGrading(env) {
+  try {
+    const { stdout } = await run(process.execPath, ['--import', 'tsx', 'test/support/core-e2e/grading-preflight.mjs'],
+      { cwd: projectRoot, env, timeout: 210_000 });
+    assert.match(stdout.trim(), /^sha256:[a-f0-9]{64}$/);
+    return stdout.trim();
+  } catch (error) {
+    const code = error.stdout?.trim();
+    throw new Error(gradingErrors.has(code) ? code : 'VERIFIER_PREFLIGHT_FAILED');
+  }
+}
+
+// Use the bootstrap identity so the probe does not appear in the browser user's experiments.
+async function verifyGrading(apiUrl, token) {
+  let failure = 'VERIFIER_FIXTURE_FAILED';
+  async function request(path, status = 200, body, retry = true) {
+    const response = await fetch(apiUrl + '/v1/projects/default' + path, {
+      method: status === 200 ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(45_000),
+      headers: { Authorization: 'Bearer ' + token, ...(body && { 'Content-Type': 'application/json' }),
+        ...(status !== 200 && { 'Idempotency-Key': randomUUID() }) },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (response.status === 503 && data.code === 'TRACE_IMPORT_PENDING' && retry) return request(path, status, body, false);
+    if (response.status !== status) throw new Error(gradingErrors.has(data.code) ? data.code : failure);
+    return data;
+  }
+  try {
+    const imported = await request('/observation/traces/imports', 201, {
+      format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: 'grading-probe',
+      executions: [{ execution: { id: 'grading-probe', query: 'probe', timestamp: new Date().toISOString() },
+        session: { interactions: [{ role: 'assistant', name: 'Answer', content: 'ok' }] } }],
+    });
+    const trace = await request('/observation/traces/' + imported.rootExecutionId);
+    const { spanId } = trace.spans.find(span => span.name === 'Answer');
+    const { id, revision, digest } = await request('/evaluation/datasets', 201, {
+      name: 'CI probe', cases: [{ id: 'probe', input: 'probe', expectedOutput: 'ok' }],
+    });
+    const experiment = await request('/evaluation/experiments', 201, { name: 'CI probe', plan: {
+      mode: 'score_only', dataset: { id, revision, digest },
+      evaluators: [{ key: 'preset-text-exact-match', version: '1.0.0' }],
+      evidence: [{ caseId: 'probe', traceId: trace.traceId, revision: trace.revision, spanId }],
+    } });
+    failure = 'VERIFIER_TRIAL_FAILED';
+    const path = '/evaluation/experiments/' + experiment.id;
+    const job = await request(path + '/runs', 202);
+    const report = await poll(() => request(path + '/report'),
+      row => ['completed', 'failed', 'cancelled'].includes(row.job?.state), { timeoutMs: 45_000 });
+    assert.equal(report.job.state, 'completed');
+    failure = 'VERIFIER_RESULT_INVALID';
+    assert.equal(report.job.id, job.id);
+    assert.equal(report.results[0].score, 100);
+    const [saved] = (await request(path)).results;
+    assert.ok(saved.id && saved.evidence?.gradingTrialId);
+    assert.equal(saved.score, 100);
+    return saved.score;
+  } catch (error) {
+    throw new Error(gradingErrors.has(error.message) ? error.message : failure);
+  }
+}
+
 export async function createCoreSuite(t) {
   const artifactPath = resolve(process.env.CORE_E2E_ARTIFACTS ?? join(tmpdir(), 'agent-insight-core-e2e'));
   await mkdir(artifactPath, { recursive: true, mode: 0o700 });
@@ -383,9 +445,16 @@ export async function createCoreSuite(t) {
       const [migrationCode] = await once(migration.child, 'exit');
       await migration.close();
       assert.equal(migrationCode, 0, 'Migration failed. Log: ' + migration.log);
+      const apiEnv = { ...env, ...gradingEnv };
+      const imageId = gradingCases.has(id) && await prepareGrading(apiEnv);
       backend = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], projectRoot,
-        { ...env, ...gradingEnv }, join(logs, 'api.log'));
+        apiEnv, join(logs, 'api.log'));
       await healthy(apiUrl + '/ready', backend);
+      if (imageId) {
+        const score = await verifyGrading(apiUrl, token);
+        t.diagnostic(id + ' Verifier ' + imageId + ' persisted score ' + score);
+        await evidence('grading', { imageId, score });
+      }
       browserContext = await browser.newContext({ locale: 'zh-CN' });
       const page = await browserContext.newPage();
       page.setDefaultTimeout(15_000);

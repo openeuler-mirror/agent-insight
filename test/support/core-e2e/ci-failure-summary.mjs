@@ -25,6 +25,19 @@ export const requiredStages = {
     'interrupted-trace-ui', 'reliability-evaluation',
   ],
 };
+export const gradingCases = new Set(['003', '004', '005']);
+
+export function gradingEvidence(raw) {
+  if (raw?.score === 100 && typeof raw.imageId === 'string' && /^sha256:[a-f0-9]{64}$/.test(raw.imageId)) {
+    return { imageId: raw.imageId, score: 100 };
+  }
+}
+
+export const gradingErrors = new Set([
+  'VERIFIER_DOCKER_CLI_MISSING', 'VERIFIER_DOCKER_UNAVAILABLE', 'VERIFIER_PYTHON_UNAVAILABLE',
+  'VERIFIER_IMAGE_INVALID', 'VERIFIER_IMAGE_MISSING', 'VERIFIER_PULL_FAILED', 'VERIFIER_CHECK_FAILED',
+  'VERIFIER_PREFLIGHT_FAILED', 'VERIFIER_FIXTURE_FAILED', 'VERIFIER_TRIAL_FAILED', 'VERIFIER_RESULT_INVALID',
+]);
 const resultStatuses = new Set(['PASS', 'FAIL', 'BLOCKED']);
 const stageStatuses = new Set([...resultStatuses, 'RUNNING']);
 
@@ -41,6 +54,7 @@ function errorCategory(status, message, stages) {
   if (status === 'INCOMPLETE') return 'CASE_INCOMPLETE';
   if (status !== 'FAIL') return undefined;
   if (typeof message === 'string') {
+    if (gradingErrors.has(message)) return message;
     if (message.startsWith('Expected state did not arrive')) return 'EXPECTED_STATE_TIMEOUT';
     if (message.startsWith('Migration failed.')) return 'STORAGE_MIGRATION_FAILED';
     if (message.startsWith('Service did not start.')) return 'SERVICE_START_FAILED';
@@ -58,7 +72,8 @@ async function readCase(run, id) {
     name, status, elapsedMs: Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 ? elapsedMs : undefined,
   }));
   const status = result?.id === id && resultStatuses.has(result?.result) ? result.result : stages.length ? 'INCOMPLETE' : 'NOT_RUN';
-  return { id, status, stages, errorCategory: errorCategory(status, result?.error, stages) };
+  const grading = gradingCases.has(id) ? gradingEvidence(await readJson(join(path, 'grading.json'))) : undefined;
+  return { id, status, stages, grading, errorCategory: errorCategory(status, result?.error, stages) };
 }
 
 // The private evidence contains model requests, account data and Trace bodies.

@@ -40,7 +40,7 @@ jobs:
     if: ${{ atomgit.ref == 'refs/heads/master' }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 5
     steps:
       - name: Checkout trusted master

@@ -42,11 +42,15 @@ RUN --mount=type=cache,id=agent-insight-uv,target=/root/.cache/uv \
     UV_CONCURRENT_DOWNLOADS=4 UV_HTTP_TIMEOUT=120 \
     uv pip install --link-mode=copy --python /opt/harbor/bin/python 'harbor==0.27.0'
 
+FROM docker:29-cli AS skill-docker-cli
+
 FROM swr.cn-north-4.myhuaweicloud.com/agent-insight/agent-insight-e2e@sha256:125fbbffbd9a8267c8206bed530dea3b5bf94e6ec2d4b91a7070715a2a06812f AS pr-ci
+COPY --from=skill-docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=harbor-platform /opt/harbor-python /opt/harbor-python
 COPY --from=harbor-platform /opt/harbor /opt/harbor
 COPY --from=harbor-uv /uv /opt/harbor/bin/uv
-RUN --network=none /opt/harbor/bin/uv --offline pip check --python /opt/harbor/bin/python \
+RUN --network=none docker --version \
+    && /opt/harbor/bin/uv --offline pip check --python /opt/harbor/bin/python \
     && /opt/harbor/bin/python -B -c 'import sys, importlib.metadata as m; assert sys.version_info[:2] == (3, 12) and m.version("harbor") == "0.27.0"'
 
 # The offline packager exports only third-party layers from this target.
@@ -89,8 +93,6 @@ FROM debian:bookworm-slim AS runtime
 COPY --from=node-base /usr/local/bin/node /usr/local/bin/node
 RUN node --version && groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
 WORKDIR /app
-
-FROM docker:29-cli AS skill-docker-cli
 
 # Share the interpreter, keeping Harbor packages and Docker CLI in the API only.
 FROM runtime AS evaluation-runtime

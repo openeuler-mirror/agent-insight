@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 import { scan } from '../../support/core-e2e/ci-comment.mjs';
-import { requiredStages } from '../../support/core-e2e/ci-failure-summary.mjs';
+import { readCaseSummary, requiredStages } from '../../support/core-e2e/ci-failure-summary.mjs';
 import { aggregate, phases, project, pythonCounts, tapCounts } from '../../support/core-e2e/ci-report.mjs';
 import { verifyWeb } from '../../support/core-e2e/harness.mjs';
 
@@ -23,6 +23,7 @@ function reports() {
   for (const id of phases) {
     const data = id === 'build' ? { buildId: 'web', digest } : id === 'ut' ? { node, harbor, contracts: true } :
       { digest, stages: requiredStages[id].map(name => ({ name, status: 'PASS', elapsedMs: 3 })) };
+    if (['003', '004', '005'].includes(id)) data.grading = { imageId: 'sha256:' + digest, score: 100 };
     rows[id] = { ...context, phase: id, status: 'PASS', row: structuredClone({ ...data, id, status: 'PASS', elapsedMs: 47 }) };
   }
   return rows;
@@ -47,6 +48,10 @@ test('only a trusted master job can publish, while all seven PR jobs feed one ma
     assert.match(upload.if, /always\(\)/);
     assert.equal(upload.with.name, phase === 'collect' ? 'pr-e2e' : 'e2e-result-' + phase);
     assert.ok(upload.with.path.endsWith('/public'));
+    if (['003', '004', '005'].includes(phase)) {
+      assert.equal(runner.env.EVALUATION_HARBOR_PYTHON, '/opt/harbor/bin/python');
+      assert.equal(runner.env.EVALUATION_HARBOR_VERIFIER_PULL_POLICY, 'missing');
+    }
     if (key.startsWith('case_')) {
       assert.equal(job.steps.find(s => s.uses === 'download-artifact').with.name, 'e2e-build');
       const source = await readFile('test/ST/e2e/core-e2e-' + phase + '.mjs', 'utf8');
@@ -72,6 +77,7 @@ test('fail closed on missing, skipped, blocked, stale, interrupted or inconsiste
     r => delete r.ut, r => r.ut.attempt++, r => r.build.revision = 'd'.repeat(40),
     r => r.ut.status = 'FAIL', r => r.ut.row.node.fail++, r => delete r.ut.row.harbor, r => r.ut.row.contracts = false,
     r => r['001'].row.stages.pop(), r => r['002'].runId = 'stale', r => r['003'].row.digest = '2'.repeat(64),
+    r => delete r['003'].row.grading, r => r['004'].row.grading.imageId = 'invalid', r => r['005'].row.grading.score = 0,
     r => r['004'].row.status = 'BLOCKED', r => r['005'].row.stages[0].status = 'RUNNING',
   ]) {
     const rows = reports();
@@ -85,6 +91,24 @@ test('fail closed on missing, skipped, blocked, stale, interrupted or inconsiste
   raw.stages[0].details = 'private details';
   raw.error = 'private error';
   assert.doesNotMatch(JSON.stringify(project('002', raw)), /private/);
+});
+
+test('grading reports keep bounded diagnostics and omit private evidence', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ci-grading-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = join(dir, 'run-test'), path = join(run, '003');
+  await mkdir(path, { recursive: true });
+  await writeFile(join(run, 'run.json'), JSON.stringify({ ...context, modelMode: 'local-protocol-fixture' }));
+  await writeFile(join(path, 'grading.json'), JSON.stringify({ imageId: 'sha256:' + digest, score: 100, token: 'private' }));
+  for (const error of ['VERIFIER_DOCKER_CLI_MISSING', 'VERIFIER_DOCKER_UNAVAILABLE', 'VERIFIER_CHECK_FAILED',
+    'VERIFIER_PYTHON_UNAVAILABLE', 'VERIFIER_PULL_FAILED', 'VERIFIER_TRIAL_FAILED', 'VERIFIER_RESULT_INVALID',
+    'VERIFIER_DOCKER_UNAVAILABLE private']) {
+    await writeFile(join(path, 'result.json'), JSON.stringify({ id: '003', result: 'FAIL', error }));
+    const row = project('003', await readCaseSummary(dir, '003', context.revision));
+    assert.equal(row.errorCategory, error.includes('private') ? 'CASE_SETUP_FAILED' : error);
+    assert.deepEqual(row.grading, { imageId: 'sha256:' + digest, score: 100 });
+    assert.doesNotMatch(JSON.stringify(row), /private/);
+  }
 });
 
 test('a Web artifact must belong to this commit and attempt and retain its checksum', async t => {

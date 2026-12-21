@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { requiredStages } from './ci-failure-summary.mjs';
+import { gradingCases, gradingErrors, gradingEvidence, requiredStages } from './ci-failure-summary.mjs';
 
 export const titles = {
   build: '生产编译', ut: 'UT', '001': '001 准备与配置', '002': '002 上报与观测',
@@ -12,7 +12,7 @@ export const labels = { PASS: '通过', FAIL: '失败', BLOCKED: '阻塞', NOT_R
 const countKeys = ['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo'];
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const errors = new Set(['MISSING_PREREQUISITE', 'CASE_INCOMPLETE', 'EXPECTED_STATE_TIMEOUT', 'STORAGE_MIGRATION_FAILED',
+const errors = new Set([...gradingErrors, 'MISSING_PREREQUISITE', 'CASE_INCOMPLETE', 'EXPECTED_STATE_TIMEOUT', 'STORAGE_MIGRATION_FAILED',
   'SERVICE_START_FAILED', 'SCENARIO_CHECK_FAILED', 'CASE_SETUP_FAILED', 'SUITE_SETUP_FAILED', 'DEPENDENCIES',
   'WEB_BUILD', 'WEB_ARCHIVE', 'UNIT_TESTS', 'TEST_PROCESS', 'JOB_FAILURE', 'REPORT_INVALID', 'BUILD_MISMATCH']);
 
@@ -41,6 +41,7 @@ export function pythonCounts(text) {
 function passed(row) {
   if (row.id === 'build') return !!row.buildId && !!row.digest;
   if (row.id === 'ut') return row.contracts && [row.node, row.harbor].every(c => c?.pass > 0 && !c.fail && !c.cancelled);
+  if (gradingCases.has(row.id) && !row.grading) return false;
   const required = requiredStages[row.id];
   return !!row.digest && row.stages.length === required.length &&
     required.every((name, i) => row.stages[i].name === name && row.stages[i].status === 'PASS');
@@ -61,6 +62,7 @@ export function project(id, raw) {
     row.node = counts(raw.node);
     row.harbor = counts(raw.harbor);
   } else {
+    if (gradingCases.has(id)) row.grading = gradingEvidence(raw.grading);
     row.stages = (raw.stages ?? []).map(({ name, status, elapsedMs }) => {
       assert.ok(requiredStages[id].includes(name) && ['PASS', 'FAIL', 'RUNNING', 'BLOCKED'].includes(status));
       return { name, status, elapsedMs: nonnegative(elapsedMs) ? elapsedMs : undefined };
