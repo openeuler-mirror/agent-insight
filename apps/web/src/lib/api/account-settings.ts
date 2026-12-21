@@ -64,9 +64,9 @@ export function createAccountSettingsClient(transport: typeof fetch = fetch) {
         const message = details.code === 'CURRENT_PASSWORD_INVALID' ? clientMessage('web.errors.account-settings.incorrectPassword') :
           details.code === 'INVALID_PASSWORD' ? clientMessage('web.errors.account-settings.invalidNewPassword') :
           details.code.toLowerCase() === 'admin_confirmation_required' ? clientMessage('web.errors.account-settings.confirmAdmin') : clientMessage('web.errors.account-settings.actionFailed');
-        throw new ApiRequestError(response.status, {
+        throw ApiRequestError.fromResponse(response.status, {
           code: details.code, error_id: details.error_id, request_id: details.request_id, retryable: details.retryable, message,
-        });
+        }, signal);
       }
     }
     throw createUiError("web.errors.accountSettings.apiResponseError.5", "WEB_API_RESPONSE_ERROR", { status: response.status });

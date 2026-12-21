@@ -982,6 +982,8 @@ flowchart LR
 | 页面/平台 · 身份与权限 | `POST /v1/access/admin/accounts/batch` | `POST /api/admin/accounts/batch` | 批量建号与逐行结果待定义。 · [已有实现](../../../apps/server/rest-interfaces/account-settings.openapi.json) |
 | 页面/平台 · 身份与权限 | `DELETE /v1/access/admin/accounts/{username}` | `DELETE /api/admin/accounts/[username]` | 停用账号，保留历史业务归属。 · [已有实现](../../../apps/server/rest-interfaces/account-settings.openapi.json) |
 | 页面/平台 · 身份与权限 | `POST /v1/access/admin/accounts/{username}/reset-password` | `POST /api/admin/accounts/[username]/reset-password` | 管理员重置密码。 · [已有实现](../../../apps/server/rest-interfaces/account-settings.openapi.json) |
+| 页面/平台 · 身份与权限 | `GET /v1/auth/session` | 新增 | 读取剩余毫秒数和空闲秒数。到期时再次检查以识别其他标签页的续期。项目令牌返回 204。 · [契约](../../../apps/server/rest-interfaces/login.openapi.json) |
+| 页面/平台 · 身份与权限 | `POST /v1/auth/session` | 新增 | 同源交互触发 `AccountSessionLifetime.sessionRemainingMs(session, true)`。迁移 073 给本地及外部会话表添加可空的 `absolute_expires_at`。仅对有效账号会话更新 `expires_at`，取空闲截止时间与固定上限中较早的时间。旧会话无上限字段，保留原到期时间。 · [契约](../../../apps/server/rest-interfaces/login.openapi.json) |
 | 页面/平台 · 身份与权限 | `GET /v1/auth/password` | 旧页面基于当前会话区分首次设置与修改 | 根据当前会话返回密码操作模式。 · [已有实现](../../../apps/server/rest-interfaces/account-settings.openapi.json) |
 | 页面/平台 · 身份与权限 | `POST /v1/auth/password` | `POST /api/auth/password` | 首次设置或修改密码。 · [已有实现](../../../apps/server/rest-interfaces/account-settings.openapi.json) |
 | 页面/平台 · 身份与权限 | `GET /v1/access/admin/usage/access` | `GET /api/admin/usage/access` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/admin/usage/access/route.ts#L25) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/usage-admin.openapi.json) |

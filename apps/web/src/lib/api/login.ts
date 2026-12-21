@@ -27,6 +27,14 @@ export function getSafeLoginReturnTo(value?: string | null): string {
   }
 }
 
+export function expiredLoginPath(location: Pick<Location, 'pathname' | 'search' | 'hash'>) {
+  if (location.pathname === '/login') return;
+  const returnTo = getSafeLoginReturnTo(location.pathname === '/config/password'
+    ? new URLSearchParams(location.search).get('returnTo')
+    : location.pathname + location.search + location.hash);
+  return '/login?' + new URLSearchParams({ expired: '1', returnTo });
+}
+
 export function loginContinuationHref(mode: 'idaas' | 'organization', returnTo?: string | null): string {
   const destination = getSafeLoginReturnTo(returnTo);
   return mode === 'idaas'

@@ -4,6 +4,8 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '@/i18n/provider';
+import { monitorAccountSession } from '@/lib/api/account-session';
+import { expiredLoginPath } from '@/lib/api/login';
 import { cn } from '@/lib/utils';
 import { WorkspaceNavigation } from './WorkspaceNavigation';
 
@@ -22,9 +24,25 @@ export function WorkspaceTopBar({ title, actions, titleClassName, fallback = fal
   </header>;
 }
 
-export function WorkspaceShell({ children, projectId }: { children: ReactNode; projectId: string }) {
+export function WorkspaceShell({ children, projectId, session }: {
+  children: ReactNode; projectId: string; session: 'account' | 'project' | 'guest';
+}) {
   const pathname = usePathname();
   const { t } = useI18n();
+  const [leaving, setLeaving] = useState(false);
+  const passwordPage = pathname === '/config/password';
+  useEffect(() => {
+    // Anonymous previews and one-time password setup do not have an account cookie.
+    if (session === 'guest' && !passwordPage) return;
+    const monitor = monitorAccountSession(window, () => {
+      const login = expiredLoginPath(window.location);
+      if (!login) return;
+      setLeaving(true);
+      window.location.replace(login);
+    }, fetch, session === 'account');
+    return monitor.stop;
+  }, [session, passwordPage]);
+
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -60,6 +78,7 @@ export function WorkspaceShell({ children, projectId }: { children: ReactNode; p
       aria-expanded={mobileOpen} aria-controls="workspace-sidebar" onClick={() => setMobileOpen(open => !open)}><MobileIcon size={16} /></button>
   </>;
 
+  if (leaving) return null;
   return <SidebarToggle.Provider value={toggle}>
     <div className="workspace-shell">
       <div className="workspace-sidebar-slot" data-mobile-open={mobileOpen}>

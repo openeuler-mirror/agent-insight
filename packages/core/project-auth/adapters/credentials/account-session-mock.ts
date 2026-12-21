@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt as derive, scryptSync, timingSafeEqual } from 'node:crypto';
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import type { ErrorCategory } from '../../../foundation/common/errors/error-code';
+import { defaultAccountSessionPolicy } from '../../interfaces/account-session-service';
 import type { AccountLogin, AccountSessionService, AccountSummary } from '../../interfaces/account-session-service';
 import type { LocalAccountSettings } from '../../interfaces/internal/account-credentials';
 
@@ -19,6 +20,7 @@ interface Session {
   revision: number;
   setup: boolean;
   expires: number;
+  deadline: number;
 }
 
 function error(code: string, category: ErrorCategory, safeMessage: string) {
@@ -57,6 +59,7 @@ function fingerprint(session: string) {
 export const accountMockSessionPrefix = 'account-mock.';
 
 export function createAccountSessionMock(config: LocalAccountSettings) {
+  const sessionPolicy = config.sessionPolicy ?? defaultAccountSessionPolicy;
   const admin = usernameOf(config.administrator);
   if (!admin) throw new Error('Invalid Mock administrator username');
   checkPassword(admin, config.password);
@@ -78,9 +81,10 @@ export function createAccountSessionMock(config: LocalAccountSettings) {
     for (const [key, item] of sessions) if (item.expires <= now) sessions.delete(key);
     const session = accountMockSessionPrefix + randomBytes(32).toString('base64url');
     const setup = account.initial;
+    const maxAgeSeconds = setup ? 600 : sessionPolicy.maxSeconds;
     sessions.set(fingerprint(session), { username: account.summary.username, revision: account.revision,
-      setup, expires: now + (setup ? 10 * 60_000 : 8 * 60 * 60_000) });
-    return { state: setup ? 'password_setup' : 'authenticated', session };
+      setup, expires: now + (setup ? 600 : sessionPolicy.idleSeconds) * 1000, deadline: now + maxAgeSeconds * 1000 });
+    return { state: setup ? 'password_setup' : 'authenticated', session, maxAgeSeconds };
   }
 
   function authorized(session: string, allowSetup = false) {
@@ -119,6 +123,14 @@ export function createAccountSessionMock(config: LocalAccountSettings) {
   }
 
   return {
+    sessionPolicy,
+    sessionRemainingMs(session, renew) {
+      authorized(session);
+      const state = sessions.get(fingerprint(session))!;
+      const now = Date.now();
+      if (renew) state.expires = Math.min(state.deadline, now + sessionPolicy.idleSeconds * 1000);
+      return state.expires - now;
+    },
     authenticate(session, projectId) {
       const account = authorized(session);
       if (projectId !== config.projectId) throw error('PROJECT_FORBIDDEN', 'forbidden', 'Project access is forbidden.');

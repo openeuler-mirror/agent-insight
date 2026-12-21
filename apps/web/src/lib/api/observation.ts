@@ -52,7 +52,7 @@ export function createObservationClient(transport: typeof fetch = fetch) {
     if (!response.ok) {
       const body = await response.json().catch(() => undefined);
       if (body && typeof body.code === 'string' && typeof body.error_id === 'string' && typeof body.request_id === 'string' && typeof body.message === 'string') {
-        throw new ApiRequestError(response.status, body as ApiError);
+        throw ApiRequestError.fromResponse(response.status, body as ApiError, init.signal);
       }
       throw createUiError("web.errors.observation.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
     }

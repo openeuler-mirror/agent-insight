@@ -934,6 +934,7 @@
   "login.invalidCredentials": "Invalid username or password",
   "login.signIn": "Sign In",
   "login.redirecting": "Redirecting to organization login...",
+  "login.sessionExpired": "Your session has expired. Please sign in again.",
   "login.checkingLogin": "Checking login status...",
   "login.identitySignIn": "Unified identity sign-in",
   "login.identityLoginFailed": "Unified identity login failed. Please try again.",

@@ -151,7 +151,7 @@ export function createAgentOverviewApi(transport: typeof fetch = fetch) {
       const error = body as Partial<ApiError> | undefined;
       if (typeof error?.code === 'string' && typeof error.error_id === 'string' &&
           typeof error.request_id === 'string' && typeof error.message === 'string') {
-        throw new ApiRequestError(response.status, error as ApiError);
+        throw ApiRequestError.fromResponse(response.status, error as ApiError, init.signal);
       }
       throw createUiError('web.errors.agent-overview.httpFailure', 'WEB_API_RESPONSE_ERROR', { status: response.status });
     }

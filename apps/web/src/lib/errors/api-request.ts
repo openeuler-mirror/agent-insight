@@ -8,7 +8,16 @@ export interface ApiError {
   retryable: boolean;
 }
 
+export const sessionExpiredEvent = 'platform-session-expired';
+
 export class ApiRequestError extends Error {
+  static fromResponse(status: number, details: ApiError, signal?: AbortSignal | null) {
+    if (status === 401 && details.code === 'AUTH_REQUIRED' && !signal?.aborted && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(sessionExpiredEvent));
+    }
+    return new ApiRequestError(status, details);
+  }
+
   constructor(readonly status: number, readonly details: ApiError) {
     super(details.message);
     this.name = 'ApiRequestError';

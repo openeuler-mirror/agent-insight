@@ -52,7 +52,7 @@ export function createDiagnosisClient(transport: typeof fetch = fetch) {
     }
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
-      if (isApiError(body)) throw new ApiRequestError(response.status, body);
+      if (isApiError(body)) throw ApiRequestError.fromResponse(response.status, body, init.signal);
       const error = createUiError("web.errors.diagnosis.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
       throw Object.assign(error, { status: response.status });
     }

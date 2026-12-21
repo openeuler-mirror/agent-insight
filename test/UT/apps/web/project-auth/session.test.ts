@@ -106,3 +106,59 @@ test('clears account session and password setup cookies on same-origin HTTP sign
   assert.match(cookies[2], /Path=\/v1\/auth\/password;/);
 
 });
+
+test('only a live request rejected for missing platform authentication notifies the workspace', async t => {
+  const { requestResponse } = await import('../../../../../apps/web/src/lib/api/json-request');
+  const { createObservationClient } = await import('../../../../../apps/web/src/lib/api/observation');
+  const events = new EventTarget();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: events });
+  t.after(() => previous ? Object.defineProperty(globalThis, 'window', previous) : Reflect.deleteProperty(globalThis, 'window'));
+  let notifications = 0;
+  events.addEventListener('platform-session-expired', () => notifications++);
+  const failure = (status: number, code: string) => async () => Response.json({
+    code, message: 'fixture', request_id: 'req', error_id: 'err', retryable: false,
+  }, { status });
+  const path = '/v1/projects/default/access/identity';
+  for (const [status, code] of [[401, 'CURRENT_PASSWORD_INVALID'], [401, 'DEVICE_AUTH_REQUIRED'],
+    [403, 'PROJECT_FORBIDDEN'], [503, 'AUTH_REQUIRED']] as const) {
+    await assert.rejects(requestResponse(failure(status, code), path));
+  }
+  const unauthorized = failure(401, 'AUTH_REQUIRED');
+  await assert.rejects(requestResponse(unauthorized, path, AbortSignal.abort()));
+  assert.equal(notifications, 0);
+  await assert.rejects(requestResponse(unauthorized, path));
+  assert.equal(notifications, 1);
+  await assert.rejects(createObservationClient(unauthorized).list('default'));
+  assert.equal(notifications, 2);
+});
+
+test('session checks confirm expiry with the server and only trusted user actions extend the session', async t => {
+  const { monitorAccountSession } = await import('../../../../../apps/web/src/lib/api/account-session');
+  const events = new EventTarget();
+  const methods: string[] = [];
+  let expired = 0;
+  const statuses = [200, 200, 503, 200, 401];
+  const monitor = monitorAccountSession(events, () => expired++, async (path, init) => {
+    assert.equal(path, '/v1/auth/session');
+    methods.push(init?.method ?? 'GET');
+    const status = statuses.shift();
+    return Response.json(status === 401 ? { code: 'AUTH_REQUIRED' } : { remainingMs: 60_000, idleSeconds: 90 }, { status });
+  });
+  t.after(() => monitor.stop());
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  await settle();
+  events.dispatchEvent(new Event('pointerdown'));
+  assert.deepEqual(methods, ['GET']);
+  monitor.activity({ isTrusted: true });
+  monitor.activity({ isTrusted: true });
+  await settle();
+  assert.deepEqual(methods, ['GET', 'POST']);
+  await monitor.check();
+  await monitor.check();
+  assert.equal(expired, 0);
+  await monitor.check();
+  events.dispatchEvent(new Event('platform-session-expired'));
+  assert.equal(expired, 1);
+  assert.deepEqual(methods, ['GET', 'POST', 'GET', 'GET', 'GET']);
+});
