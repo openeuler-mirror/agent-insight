@@ -22,49 +22,6 @@ env:
   CORE_E2E_OPENCODE_BINARY: /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode
 
 jobs:
-  # Temporary PR 823 check. No checkout, secrets or host bind mounts.
-  hosted_check:
-    name: 验证 AtomGit 托管执行机的评分容器
-    runs-on: default
-    timeout-minutes: 6
-    env:
-      PROBE_IMAGE: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-verifier:v1.0.0-amd64
-    steps:
-      - name: 检查 Docker 客户端
-        shell: bash
-        run: docker --version
-      - name: 检查 Docker 引擎连接
-        shell: bash
-        run: timeout 15 docker version --format '{{.Server.Version}}'
-      - name: 拉取 SWR 评分镜像
-        shell: bash
-        run: timeout 180 docker pull "$PROBE_IMAGE"
-      - name: 验证禁网只读容器运行 Node 和 Python
-        shell: bash
-        run: |
-          set -eu
-          docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
-            --security-opt=no-new-privileges --user=1000:1000 --memory=512m --cpus=1 --pids-limit=96 \
-            --entrypoint=/bin/sh "$PROBE_IMAGE" -ec 'node --version && python3 -IB -c "import ctypes; ctypes.CDLL(\"libseccomp.so.2\")"'
-      - name: 验证评分程序注入所需的临时卷、只读复用和清理
-        shell: bash
-        run: |
-          set -eu
-          stage=$(docker create --pull=never --network=none --read-only --cap-drop=ALL \
-            --mount=type=volume,target=/app,volume-nocopy --entrypoint=/bin/false "$PROBE_IMAGE")
-          trap 'docker rm -fv "$stage" >/dev/null' EXIT
-          marker=$(mktemp)
-          trap 'rm -f "$marker"; docker rm -fv "$stage" >/dev/null' EXIT
-          printf 'verifier-probe\n' > "$marker"
-          chmod 0444 "$marker"
-          docker cp "$marker" "$stage:/app/marker"
-          docker run --rm -i --pull=never --network=none --read-only \
-            --cap-drop=ALL --security-opt=no-new-privileges --volumes-from="$stage":ro --user=1000:1000 \
-            --entrypoint=python3 "$PROBE_IMAGE" -IB -c 'import os, sys; assert os.statvfs("/app").f_flag & os.ST_RDONLY and sys.stdin.read() == open("/app/marker").read() == "verifier-probe\n"' < "$marker"
-          rm -f "$marker"
-          docker rm -fv "$stage" >/dev/null
-          trap - EXIT
-
   build:
     name: 生产编译
     runs-on: [self-hosted, openeuler, x86, cpu=8]

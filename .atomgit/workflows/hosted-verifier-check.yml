@@ -1,0 +1,29 @@
+name: Hosted Verifier Check
+on:
+  push:
+    branches: [codex/harbor-evaluation]
+  pull_request:
+    types: [update]
+    branches: [master]
+permissions:
+  repository: read
+  pr: read
+jobs:
+  hosted_check:
+    name: Hosted Ubuntu Docker
+    runs-on: [ubuntu-latest, x64, medium]
+    timeout-minutes: 5
+    steps:
+      - name: Docker CLI
+        run: docker --version
+      - name: Docker Engine
+        run: docker version > /dev/null
+      - name: SWR verifier image
+        run: docker pull swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-verifier:v1.0.0-amd64
+      - name: Offline verifier container
+        run: |
+          set -eu
+          docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user=1000:1000 --memory=512m --cpus=1 --pids-limit=96 \
+            --entrypoint=/bin/sh swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-verifier:v1.0.0-amd64 \
+            -ec 'node --version && python3 -IB -c "import ctypes; ctypes.CDLL(\"libseccomp.so.2\")"'

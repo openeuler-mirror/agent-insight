@@ -34,17 +34,7 @@ test('only a trusted master job can publish, while all seven PR jobs feed one ma
   const workflow = async file => parse(await readFile('.atomgit/workflows/' + file + '.yml', 'utf8'));
   const { jobs, permissions } = await workflow('pr-e2e');
   assert.deepEqual(permissions, { repository: 'read', pr: 'read' });
-  assert.deepEqual(Object.keys(jobs), ['hosted_check', ...jobIds]);
-  const hosted = jobs.hosted_check;
-  assert.equal(hosted['runs-on'], 'default');
-  assert.equal(hosted.container, undefined);
-  assert.equal(hosted.steps.length, 5);
-  for (const step of hosted.steps) {
-    assert.equal(step.uses, undefined);
-    assert.equal(step.shell, 'bash');
-    assert.doesNotMatch(step.run, /--privileged|docker\.sock|type=bind|checkout|secrets\./);
-    execFileSync('bash', ['-n'], { input: step.run });
-  }
+  assert.deepEqual(Object.keys(jobs), jobIds);
   assert.deepEqual(jobs.collect.needs, jobIds.slice(0, -1));
   assert.match(jobs.collect.if, /always\(\)/);
   const inputs = jobs.collect.steps.filter(s => s.uses === 'download-artifact');
