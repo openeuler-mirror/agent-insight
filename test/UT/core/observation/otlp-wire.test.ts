@@ -34,10 +34,11 @@ test('keeps an explicitly reported Jiuwen enterprise identity on the main execut
   const prompt = '查询订单状态\nInclude "details"';
   const prefix = 'You receive a new message:\n';
   const message = prefix + JSON.stringify({ source: 'web', type: 'user input', content: prompt });
+  const nested = prefix + JSON.stringify({ source: 'web', type: 'user input', content: message });
   const system = prefix + JSON.stringify({ type: 'system', content: 'do not extract' });
   const malformed = prefix + '{"type":"user input"';
   for (const [raw, expected, explicit] of [
-    [message, prompt], [message, 'explicit input', 'explicit input'],
+    [message, prompt], [nested, message], [nested, message, message], [message, 'explicit input', 'explicit input'],
     [system, system], [malformed, malformed], [prompt, prompt],
   ]) {
     const attributes = root.attributes.filter(a => a.key !== 'openjiuwen.span.input');

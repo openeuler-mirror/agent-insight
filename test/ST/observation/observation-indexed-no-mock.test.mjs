@@ -1249,8 +1249,10 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(openClaw.llmCalls, 1);
 
   const traceTask = 'Require a benchmark regression fixture\nInclude a "quoted" name.';
-  const jiuwenMessage = source => (source === 'web' ? 'You receive a new message:\n' : '你收到一条消息：\n') +
-    JSON.stringify({ source, type: 'user input', content: traceTask });
+  const jiuwenMessage = (source, content = traceTask) => (source === 'web' ? 'You receive a new message:\n' : '你收到一条消息：\n') +
+    JSON.stringify({ source, type: 'user input', content });
+  const pasted = jiuwenMessage('process_cli', 'Keep this example verbatim');
+  const nested = jiuwenMessage('web', pasted);
   const personalSubject = [
     attr('openjiuwen.execution.subject.id', 'main'), attr('openjiuwen.execution.subject.kind', 'main_agent'),
     attr('openjiuwen.execution.subject.session_id', 'process_cli_fixture'), attr('openjiuwen.execution.subject.display_name', 'main_agent'),
@@ -1314,6 +1316,15 @@ test('real observation search, shared tags and measured fleet data work on Postg
         attr('gen_ai.operation.name', 'execute_tool'), attr('input.value', 'A tool argument'),
       ]),
     ] },
+    ...[false, true].map(legacyTurn => ({ service: 'jiuwenswarm', rawInput: nested, expectedInput: pasted, spans: [
+      span(rootSpanId, 'agent pasted message', undefined, 20_000_000, [
+        attr('gen_ai.operation.name', 'invoke_agent'), attr('openjiuwen.execution.subject.kind', 'main_agent'),
+        attr('openjiuwen.span.input', nested),
+        // Legacy turns copied the entire wrapper into input before session aggregation.
+        ...(legacyTurn ? [attr('input', nested), attr('gen_ai.conversation.id', randomUUID()),
+          { key: 'agent_insight.session_turn', value: { boolValue: true } }] : []),
+      ]),
+    ] })),
     ...['process_cli', 'web'].map(source => ({ service: 'jiuwenswarm', personal: source === 'process_cli', spans: [
       span(rootSpanId, 'agent ' + source, undefined, 20_000_000, [
         attr('gen_ai.operation.name', 'invoke_agent'), attr('openjiuwen.span.input', jiuwenMessage(source)),
@@ -1406,12 +1417,9 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const storedInput = compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `SELECT hex(input_text) ${webSummary}`);
   assert.equal(Buffer.from(storedInput.trim(), 'hex').toString(), traceTask);
 
-  // Older Jiuwen summaries stored the complete English envelope as the task.
-  compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
-    SELECT * REPLACE(unhex('${Buffer.from(webTrace.rawInput).toString('hex')}') AS input_text) ${webSummary}`);
-  const webTask = '/observation-data?scope=main&fields=light&traceId=' + webTrace.traceId;
-  assert.equal((await read(second, webTask)).items[0].input, traceTask);
-  assert.equal((await read(second, webTask + '&view=experiment')).items[0].input, traceTask);
+  const experimentTask = '/observation-data?scope=main&fields=light&view=experiment&traceId=';
+  const nestedTraces = taskTraces.filter(item => item.rawInput === nested);
+  for (const item of nestedTraces) assert.equal((await read(second, experimentTask + item.traceId)).items[0].input, pasted);
 
   // Simulate a pre-upgrade HTTP-only trace with a published summary and an indexed receipt.
   const oldHttp = randomUUID().replaceAll('-', '');
@@ -1434,6 +1442,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.deepEqual((await read(second, taskSearch)).items, []);
   await promisify(execFile)('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
+  assert.equal((await read(second, experimentTask + webTrace.traceId)).items[0].input, traceTask);
+  for (const item of nestedTraces) assert.equal((await read(second, experimentTask + item.traceId)).items[0].input, pasted);
   assert.deepEqual((await read(second, legacyPath)).items, []);
   const personalTrace = taskTraces.find(item => item.personal);
   const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: personalTrace.traceId, scope: 'subagent', fields: 'light' });
