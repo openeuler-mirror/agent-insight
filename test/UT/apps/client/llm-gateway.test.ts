@@ -48,9 +48,15 @@ test('collector installs prepare a shared gateway and reinstallation preserves t
     await rm(directory, { recursive: true, force: true });
   });
 
-  const original = { providers: { test: { package: '@opencode/ai/providers/openai-compatible',
-    settings: { baseURL: 'http://127.0.0.1:' + address.port + '/v1', apiKey: 'fixture-only' },
-  } } };
+  const original = {
+    provider: {
+      ds: { npm: '@ai-sdk/deepseek', options: { baseURL: 'http://127.0.0.1:' + address.port + '/v1', apiKey: 'fixture-only' } },
+      unknown: { npm: '@ai-sdk/unknown', options: { baseURL: 'http://127.0.0.1:' + address.port + '/v1', apiKey: 'fixture-only' } },
+    },
+    providers: { test: { package: '@opencode/ai/providers/openai-compatible',
+      settings: { baseURL: 'http://127.0.0.1:' + address.port + '/v1', apiKey: 'fixture-only' },
+    } },
+  };
   const qoderOriginal = { providers: { test: { type: 'openai-compatible', baseUrl: original.providers.test.settings.baseURL } } };
   await mkdir(configDirectory);
   await mkdir(qoderDirectory);
@@ -93,10 +99,14 @@ test('collector installs prepare a shared gateway and reinstallation preserves t
   const enable = (...args: string[]) => useWindows
     ? run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', entry, ...args], { cwd: directory, env })
     : run('sh', [entry, ...args], { cwd: directory, env });
-  await enable('opencode');
+  const enabled = await enable('opencode');
+  assert.match(enabled.stderr, /unsupported_provider/);
+  assert.match(enabled.stderr, /provider\.unknown\.options\.baseURL/);
   const current = JSON.parse(await readFile(config, 'utf8'));
   const proxy = current.providers.test.settings.baseURL;
   assert.notEqual(proxy, original.providers.test.settings.baseURL);
+  assert.notEqual(current.provider.ds.options.baseURL, original.provider.ds.options.baseURL);
+  assert.equal(current.provider.unknown.options.baseURL, original.provider.unknown.options.baseURL);
   const runtime = await readFile(runtimeFile, 'utf8');
   for (const [i, status] of [503, 200].entries()) {
     const response = await fetch(proxy + '/chat/completions', { method: 'POST', headers: {

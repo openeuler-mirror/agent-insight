@@ -300,9 +300,18 @@ if (isMain) {
     else if (action) {
       const result = await action(options)
       process.stdout.write(JSON.stringify(result) + '\n')
-      if (['configure', 'install', 'sync'].includes(command)) for (const item of result.coverage || []) {
-        if (item.state === 'adapter_unavailable') continue
-        process.stderr.write(`${item.agent} CLI：持久配置中 ${item.managedEndpoints} 个模型地址已配置转发（不含运行时快照）；实际请求与 Trace 关联需单独验证。\n`)
+      if (['configure', 'install', 'sync'].includes(command)) {
+        for (const item of result.unsupported || []) {
+          const field = Array.isArray(item.field) ? item.field.join('.') : item.field
+          process.stderr.write(`${item.agent} CLI：跳过 ${item.file}${field ? ' ' + field : ''}：${item.reason}\n`)
+        }
+        for (const item of result.coverage || []) {
+          if (item.state === 'adapter_unavailable') continue
+          process.stderr.write(`${item.agent} CLI：持久配置中 ${item.managedEndpoints} 个模型地址已配置转发（不含运行时快照）；实际请求与 Trace 关联需单独验证。\n`)
+          if (!item.managedEndpoints) {
+            process.stderr.write(`${item.agent} CLI：未接管任何模型地址；请查看上面的跳过原因（包名未识别、缺少 baseURL、环境变量未解析或文件不存在）。\n`)
+          }
+        }
       }
       if (['configure', 'install', 'sync'].includes(command) && result.coverage?.some(item => item.agent === 'qoder')) {
         process.stderr.write('Qoder 原生 IDE / JetBrains：模型地址未接管；采集组件安装不代表统一调用 ID 关联已启用。\n')
