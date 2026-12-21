@@ -22,6 +22,23 @@ env:
   CORE_E2E_OPENCODE_BINARY: /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode
 
 jobs:
+  # Temporary PR 823 check. No checkout, dependencies or access to Docker.
+  volume_check:
+    name: 临时验证普通目录挂载
+    runs-on: [self-hosted, openeuler, x86, cpu=8]
+    timeout-minutes: 5
+    container:
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
+      volumes:
+        - /tmp/agent-insight-volume-${{ atomgit.run_id }}:/mnt/ai-volume-test
+    steps:
+      - name: 确认测试目录存在
+        shell: bash
+        run: test -d /mnt/ai-volume-test
+      - name: 确认测试目录是独立挂载点
+        shell: bash
+        run: awk '$5 == "/mnt/ai-volume-test" { found=1 } END { exit !found }' /proc/self/mountinfo
+
   build:
     name: 生产编译
     runs-on: [self-hosted, openeuler, x86, cpu=8]
