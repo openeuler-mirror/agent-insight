@@ -22,6 +22,7 @@
 
 ## 框架上报差异
 
+- 在链路追踪和实验选取页，JiuwenSwarm 主任务的 `openjiuwen.span.input` 带有「你收到一条消息：」或 `You receive a new message:` 前缀时，平台从 `type` 为 `user input` 的 JSON 中提取字符串 `content` 作为任务内容。正文可以使用任意语言，原始 Span 保留完整消息。
 - JiuwenSwarm 的 `llm.call` 支持 `gen_ai.usage.prompt_tokens` 和 `gen_ai.usage.completion_tokens`。团队负责人发送 `team.completed` 后，平台沿父链确认所属请求。父节点未到齐或内层团队单独完成时，外层任务保持原状态。根节点明确上报的运行、失败或中断状态优先。
 - Claude Code 的标题生成、提示建议和后台摘要请求保留在原始日志中，不计入用户对话的模型调用和 Token。标准时间缺失时，可用 `event.timestamp` 的 ISO 时间或 Unix 时间戳，纳秒值建议使用十进制字符串。
 - Codex 缺少模型请求起点时，采集器从本轮开始、上次模型结束和最近工具结束中取最晚时间估算模型区间。估算值可能包含客户端处理时间。

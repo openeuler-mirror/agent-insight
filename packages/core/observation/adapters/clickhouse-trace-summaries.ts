@@ -4,7 +4,7 @@ import type { AnalyticalQueryClient } from '../../foundation/storage';
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import { executionFactsSql } from './clickhouse-browser-facts';
+import { executionFactsSql, jiuwenTaskInputSql } from './clickhouse-browser-facts';
 import type { SummaryBasis, TraceSummaryMask, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
 import { groupedSummaryViews, readSummaryInputs, summaryVersions, traceSummaryProjectionPrefix } from './trace-summary-versions';
 
@@ -140,7 +140,9 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
 export function storedExecutionFacts(visibleRevisions?: string) {
   return `WITH facts AS (
   SELECT s.* REPLACE (
-    coalesce(overlay.query_text,identity.input_text,s.input_text) AS input_text,
+    coalesce(overlay.query_text,identity.input_text,
+      if(s.framework = 'jiuwen' AND NOT s.is_subagent, ${jiuwenTaskInputSql('s.input_text', 'summary')}, NULL),
+      s.input_text) AS input_text,
     coalesce(identity.agent_id,s.agent_name) AS agent_name,
     if(isNotNull(identity.agent_id),'openjiuwen',s.framework) AS framework,
     if(isNotNull(identity.agent_id),'openjiuwen',s.platform) AS platform,

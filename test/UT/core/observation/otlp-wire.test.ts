@@ -31,6 +31,23 @@ test('keeps an explicitly reported Jiuwen enterprise identity on the main execut
   assert.equal(spans[1].attributes['gen_ai.agent.id'], undefined);
   const [execution] = executionProjection.summarize({ traceId: root.traceId, rootSpanId: root.spanId, spans });
   assert.equal(execution.agentName, enterpriseId);
+  const prompt = '查询订单状态\nInclude "details"';
+  const prefix = 'You receive a new message:\n';
+  const message = prefix + JSON.stringify({ source: 'web', type: 'user input', content: prompt });
+  const system = prefix + JSON.stringify({ type: 'system', content: 'do not extract' });
+  const malformed = prefix + '{"type":"user input"';
+  for (const [raw, expected, explicit] of [
+    [message, prompt], [message, 'explicit input', 'explicit input'],
+    [system, system], [malformed, malformed], [prompt, prompt],
+  ]) {
+    const attributes = root.attributes.filter(a => a.key !== 'openjiuwen.span.input');
+    attributes.push(attr('openjiuwen.span.input', raw));
+    if (explicit) attributes.push(attr('input', explicit));
+    const [parsed] = parseOtlp({ resourceSpans: [{ resource: { attributes: [attr('service.name', 'jiuwenswarm')] },
+      scopeSpans: [{ spans: [{ ...root, attributes }] }] }] });
+    assert.equal(parsed.attributes.input, expected);
+    assert.equal(parsed.attributes['openjiuwen.span.input'], raw);
+  }
   const request = enterpriseId + '_aaaabbbb-cccc-4ddd-8eee-ffffffffffff';
   const main = { ...root, attributes: [...root.attributes.filter(a => a.key !== 'openjiuwen.trajectory.record.kind'),
     attr('openjiuwen.trajectory.record.kind', 'turn'), attr('openjiuwen.request.id', request),

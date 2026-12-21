@@ -22,6 +22,7 @@ Separate requests can share a Trace ID while retaining distinct Span IDs. A gate
 
 ## Framework-specific reporting
 
+- In the trace list and experiment picker, JiuwenSwarm main tasks with an `openjiuwen.span.input` prefix of `你收到一条消息：` or `You receive a new message:` display the string `content` from a JSON message of type `user input`. The text can be in any language. The original span retains the full message.
 - JiuwenSwarm `llm.call` accepts `gen_ai.usage.prompt_tokens` and `gen_ai.usage.completion_tokens`. A leader's `team.completed` message is matched to its request through the parent chain. Missing parents and nested team completions leave the enclosing request unchanged. An explicit root status takes precedence.
 - Claude Code title generation, prompt suggestions and background summaries remain in raw logs and do not count toward user model calls or tokens. When standard timing is missing, `event.timestamp` accepts ISO or Unix timestamps. Use decimal strings for nanoseconds.
 - When a Codex request start is missing, the collector estimates the interval from the latest of the turn start, the previous model completion and the most recent tool completion. This estimate may include client processing time.

@@ -1,5 +1,5 @@
 import { logTimingPolicies, logTraceSource } from '../application/log-trace-timing';
-import { jiuwenFrameworkSql, jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql } from './jiuwen-otlp';
+import { jiuwenFrameworkSql, jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql, jiuwenUserMessagePrefixes } from './jiuwen-otlp';
 
 const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
 const attributePresent = (key: string, span = 'attributes') =>
@@ -91,17 +91,24 @@ export function harborModelPromptSql(fields: string, xiaoo = false) {
 }
 const firstHarborPrompt = firstPrompt(harborModelSpans, harborModelPromptSql('s.6'));
 const firstXiaooPrompt = firstPrompt(modelSpans, selectString('gen_ai.prompt','input.value'));
-const jiuwenMessage = `trimBoth(${attribute('openjiuwen.span.input')})`;
-const jiuwenEnvelopePrefix = "'你收到一条消息：'";
-const jiuwenEnvelope = `if(startsWith(${jiuwenMessage}, ${jiuwenEnvelopePrefix}),
-  substring(${jiuwenMessage}, length(${jiuwenEnvelopePrefix}) + 1), ${jiuwenMessage})`;
+
+export function jiuwenTaskInputSql(raw: string, source: 'span' | 'summary') {
+  // A stored task may itself be user-authored JSON. Only native spans allow an unprefixed envelope.
+  const message = `trimBoth(${raw})`;
+  const prefixes = jiuwenUserMessagePrefixes.map(prefix =>
+    `startsWith(${message}, '${prefix}'), substring(${message}, length('${prefix}') + 1)`);
+  const envelope = `multiIf(${prefixes.join(', ')}, ${source === 'span' ? message : "''"})`;
+  return `if(${attribute('type', envelope)} = 'user input' AND JSONType(${envelope}, 'content') = 'String',
+    ${attributePresent('content', envelope)}, NULL)`;
+}
+
 const nativeTaskInput = `multiIf(
   ${attribute('service.name')} = 'harbor' AND ${attributePresent('atif.schema_version')} IS NOT NULL
     AND (framework = 'opencode' OR ${text('gen_ai.agent.name','agent.name','witty.agent.name')} = 'opencode'),
     coalesce(${attributePresent('input.value')}, ${firstHarborPrompt}, 'OTel Session'),
   framework = 'xiaoo', ${firstXiaooPrompt},
-  framework = 'jiuwen', coalesce(if(${attribute('type', jiuwenEnvelope)} = 'user input',
-    ${attributePresent('content', jiuwenEnvelope)}, NULL), ${attributePresent('openjiuwen.span.input')}),
+  framework = 'jiuwen', coalesce(${jiuwenTaskInputSql(attribute('openjiuwen.span.input'), 'span')},
+    ${attributePresent('openjiuwen.span.input')}),
   NULL)`;
 
 // Receipt order is not event order when an offline uploader replays live snapshots.

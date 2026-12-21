@@ -1249,7 +1249,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(openClaw.llmCalls, 1);
 
   const traceTask = 'Require a benchmark regression fixture\nInclude a "quoted" name.';
-  const jiuwenMessage = source => '你收到一条消息：\n' + JSON.stringify({ source, type: 'user input', content: traceTask });
+  const jiuwenMessage = source => (source === 'web' ? 'You receive a new message:\n' : '你收到一条消息：\n') +
+    JSON.stringify({ source, type: 'user input', content: traceTask });
   const personalSubject = [
     attr('openjiuwen.execution.subject.id', 'main'), attr('openjiuwen.execution.subject.kind', 'main_agent'),
     attr('openjiuwen.execution.subject.session_id', 'process_cli_fixture'), attr('openjiuwen.execution.subject.display_name', 'main_agent'),
@@ -1398,6 +1399,19 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const taskSearch = '/observation-data?' + new URLSearchParams({ query: 'benchmark regression fixture', scope: 'main', fields: 'light' });
   const expectedTaskTraces = taskTraces.filter(item => !item.expectedInput).map(item => item.traceId).sort();
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
+
+  const webTrace = taskTraces.find(item => item.rawInput === jiuwenMessage('web'));
+  const webSummary = `FROM observation_trace_summaries FINAL
+    WHERE project_id='default' AND trace_key='${webTrace.traceId}' AND NOT is_subagent`;
+  const storedInput = compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `SELECT hex(input_text) ${webSummary}`);
+  assert.equal(Buffer.from(storedInput.trim(), 'hex').toString(), traceTask);
+
+  // Older Jiuwen summaries stored the complete English envelope as the task.
+  compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
+    SELECT * REPLACE(unhex('${Buffer.from(webTrace.rawInput).toString('hex')}') AS input_text) ${webSummary}`);
+  const webTask = '/observation-data?scope=main&fields=light&traceId=' + webTrace.traceId;
+  assert.equal((await read(second, webTask)).items[0].input, traceTask);
+  assert.equal((await read(second, webTask + '&view=experiment')).items[0].input, traceTask);
 
   // Simulate a pre-upgrade HTTP-only trace with a published summary and an indexed receipt.
   const oldHttp = randomUUID().replaceAll('-', '');
