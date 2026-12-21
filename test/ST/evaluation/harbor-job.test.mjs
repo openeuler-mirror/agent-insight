@@ -2161,13 +2161,15 @@ test('verifier warmup and environment checks share downloads, retry failures and
   const { createVerifierRuntime, resolveVerifierImage } = await import('../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.ts');
   const manifest = new URL('../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.json', import.meta.url);
   const version = Object.keys(JSON.parse(await readFile(manifest, 'utf8'))).at(-1);
+  const { repository: defaultRepo } = JSON.parse(await readFile(new URL('./verifier-image.json', manifest), 'utf8'));
+  assert.match(defaultRepo, /^[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._-]+)+$/);
   const repo = 'registry.example.test:5000/team/grading';
   const digest = 'sha256:' + '1'.repeat(64);
   for (const value of [undefined, '', '  ']) {
-    assert.equal(resolveVerifierImage(value, 'x64'), `95gyc/agent-insight-verifier:${version}-amd64`);
-    assert.equal(resolveVerifierImage(value, 'arm64'), `95gyc/agent-insight-verifier:${version}-arm64`);
+    assert.equal(resolveVerifierImage(value, 'x64'), `${defaultRepo}:${version}-amd64`);
+    assert.equal(resolveVerifierImage(value, 'arm64'), `${defaultRepo}:${version}-arm64`);
   }
-  assert.equal(resolveVerifierImage(' 95gyc/agent-insight-verifier ', 'x64'), `95gyc/agent-insight-verifier:${version}-amd64`);
+  assert.equal(resolveVerifierImage(' team/agent-insight-verifier ', 'x64'), `team/agent-insight-verifier:${version}-amd64`);
   assert.equal(resolveVerifierImage(repo, 'arm64'), `${repo}:${version}-arm64`);
   for (const pin of ['local-verifier', 'agent-insight-verifier:v1.0.0-ubi9-amd64', digest,
     `${repo}:v2`, `${repo}:latest`, `${repo}@${digest}`, `${repo}:v2@${digest}`]) {
@@ -2180,7 +2182,7 @@ test('verifier warmup and environment checks share downloads, retry failures and
     await rm(dir, { recursive: true, force: true });
   });
   const image = resolveVerifierImage();
-  const expected = `95gyc/agent-insight-verifier:${version}-${process.arch === 'x64' ? 'amd64' : process.arch}`;
+  const expected = `${defaultRepo}:${version}-${process.arch === 'x64' ? 'amd64' : process.arch}`;
   const local = join(dir, 'local');
   const calls = async command => (await readFile(join(dir, 'calls'), 'utf8')).split('\n').filter(line => line.startsWith(command));
   await writeFile(join(dir, 'docker'), `#!/bin/sh
@@ -2205,6 +2207,7 @@ esac
   process.env.PATH = dir + ':' + path;
   const runtime = createVerifierRuntime(image, true);
   const code = code => error => error.definition?.code === code;
+  await assert.rejects(createVerifierRuntime('', true).warmup(), code('VERIFIER_IMAGE_INVALID'));
   await assert.rejects(createVerifierRuntime(image, false).prepare(), code('VERIFIER_IMAGE_MISSING'));
   assert.equal((await calls('pull')).length, 0);
   await assert.rejects(runtime.warmup(), code('VERIFIER_PULL_FAILED'));

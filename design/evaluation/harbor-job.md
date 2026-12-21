@@ -181,7 +181,7 @@ Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。
 
 [评分契约](../../packages/core/evaluation/interfaces/internal/grading-sandbox.ts) 的 `grade(context, items, reader, source?)` 接收同一道题的评估器版本、输入、重试设置和可选源归档。普通实验、工作台、历史轨迹和持续评估通过服务端注册表或显式注入的同一个适配器评分。重评只传入选定项。
 
-[镜像准备](../../extensions/evaluation/benchmarks/harbor/verifier-runtime.ts) 仅接受服务端配置的镜像。未配置或留空时默认使用 Docker Hub 仓库 `95gyc/agent-insight-verifier`。带命名空间的仓库名缺少标签和摘要时，API 根据运行环境版本清单末项和进程架构补全标签。显式标签、摘要和本地短名保持原样。API 启动后异步查找镜像，按拉取策略补齐缺失的仓库镜像，失败记入日志。普通实验、工作台和需要追加评分的 Benchmark 在下发前调用评分环境检查。首次使用和镜像 ID 变化时执行禁网自检。同进程并发请求共享进行中的检查，失败后释放等待状态，后续请求可以重试。任务最终按本地镜像 ID 运行，评分容器始终使用 `--pull=never`。
+[镜像准备](../../extensions/evaluation/benchmarks/harbor/verifier-runtime.ts) 仅接受服务端配置的镜像。API 启动时优先读取 `EVALUATION_HARBOR_VERIFIER_IMAGE`。未设置或留空时，读取随 API 发布的 [verifier-image.json](../../extensions/evaluation/benchmarks/harbor/verifier-image.json) 中的 `repository`。该文件只指定仓库，修改仓库不改变运行环境版本。默认配置缺失或无效且未提供覆盖值时，评分环境检查返回 `VERIFIER_IMAGE_INVALID`，平台仍可启动。带命名空间的仓库名缺少标签和摘要时，API 根据运行环境版本清单末项和进程架构补全标签。显式标签、摘要和本地短名保持原样。API 启动后异步查找镜像，按拉取策略补齐缺失的仓库镜像，失败记入日志。普通实验、工作台和需要追加评分的 Benchmark 在下发前调用评分环境检查。首次使用和镜像 ID 变化时执行禁网自检。同进程并发请求共享进行中的检查，失败后释放等待状态，后续请求可以重试。任务最终按本地镜像 ID 运行，评分容器始终使用 `--pull=never`。
 
 评分镜像只提供运行依赖。[API 侧的代码注入](../../extensions/evaluation/benchmarks/harbor/verifier-code.ts) 在获得并发名额后创建一个不启动的临时容器，用 `docker cp` 将随 API 发布的 `verifier.mjs` 和 `skill_guard.py` 写入其匿名卷，文件权限为 `0444`。评分容器通过 `--volumes-from=<临时容器>:ro` 在 `/app` 读取。这样 API 在容器内运行时也无需与宿主机共享源码路径。挂载来源由 API 生成，设备和评估器无法指定。Trial 结束、失败或取消后清理临时容器和卷。
 

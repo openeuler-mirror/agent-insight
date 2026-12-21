@@ -19,7 +19,7 @@
 
 ## 选择部署目录和环境文件
 
-第一个参数是部署目录，省略时使用当前目录。默认读取部署目录的 `.env`。文件不存在时，启动脚本根据 [.env.example](../../../../.env.example) 生成配置、管理员初始密码、引导令牌和加密密钥。已有文件请保留，勿用空白模板覆盖。
+第一个参数是部署目录，省略时使用当前目录。默认读取部署目录的 `.env`。文件不存在时，启动脚本根据 [.env.example](../../../../.env.example) 生成配置、管理员初始密码、引导令牌和加密密钥。已有文件请保留。修改 `.env.example` 不会更新已有的 `.env`。
 
 要提前填写镜像标签、端口或数据库连接，可先生成配置。按部署方式二选一。
 
@@ -81,19 +81,19 @@ bash scripts/start-image.sh
 
 | 部署方式 | 准备步骤 |
 | --- | --- |
-| 在线部署（默认） | `EVALUATION_HARBOR_VERIFIER_IMAGE` 未设置或留空时，API 使用 Docker Hub 的 `95gyc/agent-insight-verifier`，自动补全版本和架构 |
+| 在线部署（默认） | `EVALUATION_HARBOR_VERIFIER_IMAGE` 未设置或留空时，API 从随附的 [verifier-image.json](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json) 读取 `repository`，当前为华为云 SWR 的 `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-verifier` |
 | 本地构建或导入 | 将 `EVALUATION_HARBOR_VERIFIER_IMAGE` 设为本地完整标签，如 `agent-insight-verifier:v1.0.0-amd64`。可[只构建评分镜像](harbor-benchmark.md#普通实验的服务端评分)，或导入 `build-images.sh` 导出的整包 |
-| 其他 Docker Hub 仓库或私有仓库 | 确认仓库已发布所需版本和架构的镜像，在部署目录的 `.env` 填写带命名空间的仓库名 |
+| Docker Hub 或其他镜像仓库 | 确认仓库已发布所需版本和架构的镜像，在部署目录的 `.env` 填写带命名空间的仓库名 |
 | GitCode 单机离线包 | 打包时勾选「Harbor 评测沙箱」。安装脚本导入对应的 UBI9 镜像，强制使用 `never`，无需配置仓库 |
 
-默认配置等效于下例，无需手动填写。使用私有仓库时，可将仓库名改为 `registry.example.com:5000/team/agent-insight-verifier`。
+默认配置如下，无需手动填写。要覆盖默认仓库，请在部署目录的 `.env` 中将第一项设为仓库名，例如 `registry.example.com:5000/team/agent-insight-verifier`。启动命令中显式设置的环境变量优先于 `.env`。
 
 ```dotenv
-EVALUATION_HARBOR_VERIFIER_IMAGE=95gyc/agent-insight-verifier
+EVALUATION_HARBOR_VERIFIER_IMAGE=
 EVALUATION_HARBOR_VERIFIER_PULL_POLICY=missing
 ```
 
-只填仓库名时，API 启动时读取[评分运行环境版本清单](../../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.json)的最后一个版本，并按 API 进程架构补全标签。例如版本为 `v1.0.0` 时，x86-64 使用 `95gyc/agent-insight-verifier:v1.0.0-amd64`，ARM64 使用 `95gyc/agent-insight-verifier:v1.0.0-arm64`。升级或回滚 API 时可沿用同一份配置。
+使用默认仓库或只填仓库名时，API 启动时读取[评分运行环境版本清单](../../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.json)的最后一个版本，并按 API 进程架构补全标签。例如版本为 `v1.0.0` 时，x86-64 使用标签 `v1.0.0-amd64`，ARM64 使用标签 `v1.0.0-arm64`。升级或回滚 API 时可沿用同一份配置。
 
 如果仓库使用自定义标签，或需要固定镜像，请显式填写 `:标签` 或 `@sha256:摘要`。API 会原样使用，包括显式指定的 `:latest`。修改配置后重新运行启动脚本。
 

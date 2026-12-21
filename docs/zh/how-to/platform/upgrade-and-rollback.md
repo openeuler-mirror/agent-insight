@@ -30,7 +30,7 @@
 
 在新版仓库根目录执行与原部署方式对应的一条命令。示例沿用 `/opt/insight/.env`。若使用其他环境文件，在命令前加上原来的 `AGENT_INSIGHT_ENV_FILE`。
 
-`EVALUATION_HARBOR_VERIFIER_IMAGE` 未设置或留空时，API 默认使用 `95gyc/agent-insight-verifier`。原先使用本地短名的部署请显式填写本地完整标签。使用默认或自定义仓库时，升级或回滚前请确认仓库已提供目标 API 所需的[评分镜像](deploy.md#准备评分镜像)。旧配置若依赖 Docker 隐式使用 `:latest`，需显式写出 `:latest` 才能沿用。固定标签或摘要时请核对兼容性。
+`EVALUATION_HARBOR_VERIFIER_IMAGE` 未设置或留空时，使用目标 API 版本随附的[默认仓库](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json)，无需向旧版 `.env` 补写此项。已有自定义仓库会继续生效。原先使用本地短名的部署请显式填写本地完整标签。使用默认或自定义仓库时，升级或回滚前请确认仓库已提供目标 API 所需的[评分镜像](deploy.md#准备评分镜像)。旧配置若依赖 Docker 隐式使用 `:latest`，需显式写出 `:latest` 才能沿用。固定标签或摘要时请核对兼容性。
 
 - 源码部署会重新安装依赖、构建并启动服务。
 

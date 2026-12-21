@@ -30,7 +30,7 @@ The runtime reads only the new names. Update variables injected by deployment sy
 
 From the new release root, run the command for your deployment. The examples reuse `/opt/insight/.env`. If you selected a different file, set the original `AGENT_INSIGHT_ENV_FILE` before running the command.
 
-An unset or blank `EVALUATION_HARBOR_VERIFIER_IMAGE` now selects `95gyc/agent-insight-verifier`. To keep using a local short name, set the full local tag explicitly. For the default or a custom repository, check that the [verifier image](deploy.md#prepare-the-verifier-image) required by the target API is available before upgrading or rolling back. To keep using Docker’s implicit `:latest` from an older deployment, specify `:latest` explicitly. Check compatibility for any pinned tag or digest.
+An unset or blank `EVALUATION_HARBOR_VERIFIER_IMAGE` selects the [default repository](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json) bundled with the target API version. Existing deployments can omit this variable. Configured overrides remain in effect. To keep using a local short name, set the full local tag explicitly. For the default or a custom repository, check that the [verifier image](deploy.md#prepare-the-verifier-image) required by the target API is available before upgrading or rolling back. To keep using Docker’s implicit `:latest` from an older deployment, specify `:latest` explicitly. Check compatibility for any pinned tag or digest.
 
 - Source reinstalls dependencies, builds and starts the services.
 

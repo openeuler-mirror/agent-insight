@@ -74,7 +74,7 @@ API 与数据库迁移进程优先使用完整的 `MARIADB_URL`，保留原有�
 | `PLATFORM_DATA_DIRECTORY`、`PLATFORM_ARTIFACT_DIRECTORY` | 源码默认 `./data` 及其 `artifacts/` 子目录。镜像将 `platform-data` 挂到 `/data`，产物在 `/data/artifacts` |
 | `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` | 源码可指定预构建的完整客户端安装包目录。镜像固定为 `/app/client-installers` |
 | `AGENT_INSIGHT_API_IMAGE`、`AGENT_INSIGHT_WEB_IMAGE` | 默认 `agent-insight-api:local`、`agent-insight-web:local` |
-| `EVALUATION_HARBOR_VERIFIER_IMAGE` | 未设置或留空时使用 Docker Hub 的 `95gyc/agent-insight-verifier`。填写带命名空间的仓库名时，API 按运行环境版本和自身架构自动补全标签。显式标签或摘要保持原样。见[准备评分镜像](../../how-to/platform/deploy.md#准备评分镜像) |
+| `EVALUATION_HARBOR_VERIFIER_IMAGE` | 未设置或留空时，API 启动时读取 [verifier-image.json](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json) 中的 `repository`（华为云 SWR）。填写带命名空间的仓库名时，API 按运行环境版本和自身架构自动补全标签。显式标签或摘要保持原样。见[准备评分镜像](../../how-to/platform/deploy.md#准备评分镜像) |
 | `EVALUATION_HARBOR_VERIFIER_PULL_POLICY` | 默认 `missing`，仅在本地缺少默认或自定义仓库镜像时拉取。`never` 仅使用本地镜像，离线包强制使用此策略 |
 | `EVALUATION_HARBOR_PYTHON`、`EVALUATION_HARBOR_CLI` | 源码部署可指定服务端 Harbor 解释器和命令路径。留空时启动脚本自动查找或安装，API 镜像已内置 |
 | `EVALUATION_HARBOR_GRADING_CONCURRENCY` | 每个 API 进程的并行评分上限，默认 4，范围 1～64 |

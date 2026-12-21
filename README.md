@@ -87,7 +87,7 @@ bash scripts/start-image.sh
 
 Source startup checks the server Harbor grading API and dataset export command. It reuses a compatible installation or installs Harbor using uv or Python 3.12 with venv and pip. Startup stops if setup fails.
 
-Source startup skips verifier image builds. The API pulls missing images from `95gyc/agent-insight-verifier` by default, using the verifier version and API architecture. Set `EVALUATION_HARBOR_VERIFIER_IMAGE` to select another repository or a local image.
+Source startup skips verifier image builds. The API pulls missing images from the [default Huawei Cloud SWR repository](extensions/evaluation/benchmarks/harbor/verifier-image.json) using the verifier version and API architecture. To use another repository or a local image, set [`EVALUATION_HARBOR_VERIFIER_IMAGE`](docs/en/how-to/platform/deploy.md#prepare-the-verifier-image) in the deployment directory’s `.env`.
 
 ```bash
 bash scripts/start-source.sh

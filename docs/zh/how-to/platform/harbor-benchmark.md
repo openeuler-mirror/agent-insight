@@ -129,7 +129,7 @@ docker buildx build --platform "linux/$arch" --load -f deploy/images/Dockerfile 
 
 **权限边界。** API 能管理该 Docker 上的所有容器。在常规 Linux Docker 上，此权限相当于[宿主机 root 权限](https://docs.docker.com/engine/install/linux-postinstall/)。只使用可信 API 镜像。评分容器不挂载套接字，以 UID 1000 运行，根文件系统只读，禁用全部 Linux capabilities 和提权。
 
-- `EVALUATION_HARBOR_VERIFIER_IMAGE` 留空时使用 Docker Hub 的 `95gyc/agent-insight-verifier:<运行环境版本>-<架构>`。配置可信仓库名（如 `registry.example.com/team/agent-insight-verifier`）时，API 按运行环境版本和自身架构补全标签。显式标签或摘要保持原样。每道题使用独立、禁网的容器，限制为 1 CPU、512 MiB 内存和 96 个进程。评估器模型使用服务端配置的模型接口，长期凭据只在服务端保存。
+- `EVALUATION_HARBOR_VERIFIER_IMAGE` 未设置或留空时，API 使用[随附的 SWR 仓库配置](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json)。配置可信仓库名（如 `registry.example.com/team/agent-insight-verifier`）时，API 按运行环境版本和自身架构补全标签。显式标签或摘要保持原样。每道题使用独立、禁网的容器，限制为 1 CPU、512 MiB 内存和 96 个进程。评估器模型使用服务端配置的模型接口，长期凭据只在服务端保存。
 - `EVALUATION_HARBOR_GRADING_CONCURRENCY` 默认每个 API 进程 4 道题，取值 1～64。多实例部署按总容量分配。
 - `EVALUATION_HARBOR_TRACE_WAIT_MS` 默认 120000。v5 回执需要轨迹时才等待索引，超时后仅缺证项不评分。普通文本评分可直接使用已核验的回答。
 

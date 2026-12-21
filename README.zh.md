@@ -103,7 +103,7 @@ bash scripts/start-image.sh
 
 源码启动会检查服务端 Harbor 的评分接口和数据集导出命令。优先复用已有环境，缺失时通过 uv 或 Python 3.12 的 venv 和 pip 自动安装，安装失败会停止启动。
 
-源码启动不会构建评分镜像。API 默认按运行环境版本和自身架构从 `95gyc/agent-insight-verifier` 拉取本地缺失的镜像。可用 `EVALUATION_HARBOR_VERIFIER_IMAGE` 指定其他仓库或本地镜像。
+源码启动不会构建评分镜像。API 根据运行环境版本和自身架构，从[默认的华为云 SWR 仓库](extensions/evaluation/benchmarks/harbor/verifier-image.json) 拉取本地缺失的镜像。需要更换仓库或使用本地镜像时，在部署目录的 `.env` 中设置 [`EVALUATION_HARBOR_VERIFIER_IMAGE`](docs/zh/how-to/platform/deploy.md#准备评分镜像)。
 
 ```bash
 bash scripts/start-source.sh

@@ -373,9 +373,14 @@ test('source and image deployments provision independent encryption keys and reu
     await prepare(path, mode);
     const first = await readFile(path, 'utf8');
     keys.push(keyFrom(first));
+    assert.match(first, /^EVALUATION_HARBOR_VERIFIER_IMAGE=$/m);
+    assert.match(first, /^EVALUATION_HARBOR_VERIFIER_PULL_POLICY=missing$/m);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
+    const custom = first.replace('EVALUATION_HARBOR_VERIFIER_IMAGE=',
+      'EVALUATION_HARBOR_VERIFIER_IMAGE=registry.example.test/team/grading');
+    await writeFile(path, custom);
     await prepare(path, mode);
-    assert.equal(await readFile(path, 'utf8'), first);
+    assert.equal(await readFile(path, 'utf8'), custom);
   }
   assert.notEqual(keys[0], keys[1]);
 

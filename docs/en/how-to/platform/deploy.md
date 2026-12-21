@@ -19,7 +19,7 @@ A single host uses **SQLite** for transactions by default. **ClickHouse is requi
 
 ## Deployment directory and environment file
 
-The first argument selects the deployment directory, defaulting to the current directory. Both scripts read `.env` in that directory. If missing, the script uses [.env.example](../../../../.env.example) to generate settings, the initial admin password, a bootstrap token and an encryption key. Keep existing files intact.
+The first argument selects the deployment directory, defaulting to the current directory. Both scripts read `.env` in that directory. If missing, the script uses [.env.example](../../../../.env.example) to generate settings, the initial admin password, a bootstrap token and an encryption key. Keep existing files intact. Changes to `.env.example` do not update an existing `.env`.
 
 To set image tags, ports or databases before startup, generate the file first. Choose one command.
 
@@ -77,19 +77,19 @@ For both source and image deployments, prepare the image on the Docker daemon th
 
 | Deployment | What to prepare |
 | --- | --- |
-| Online (default) | When `EVALUATION_HARBOR_VERIFIER_IMAGE` is unset or blank, the API uses `95gyc/agent-insight-verifier` on Docker Hub and supplies the version and architecture |
+| Online (default) | When `EVALUATION_HARBOR_VERIFIER_IMAGE` is unset or blank, the API reads `repository` from its bundled [verifier-image.json](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json). It currently points to `swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-verifier` on Huawei Cloud SWR |
 | Local build or import | Set `EVALUATION_HARBOR_VERIFIER_IMAGE` to the full local tag, such as `agent-insight-verifier:v1.0.0-amd64`. [Build just the verifier](harbor-benchmark.md#server-grading-for-ordinary-experiments) or load the archive from `build-images.sh` |
-| Another Docker Hub repository or private registry | Confirm that the repository has the required version and architecture. Set the namespaced repository in the deployment directory’s `.env` |
+| Docker Hub or another registry | Confirm that the repository has the required version and architecture. Set the namespaced repository in the deployment directory’s `.env` |
 | Standalone GitCode offline bundle | Select the Harbor verifier when packaging. Installation imports the UBI9 image and enforces `never`. No registry configuration is needed |
 
-The following defaults apply without manual configuration. To use a private registry, replace the repository with a path such as `registry.example.com:5000/team/agent-insight-verifier`.
+The following defaults apply without manual configuration. To override the repository, set the first variable in the deployment directory’s `.env` to a path such as `registry.example.com:5000/team/agent-insight-verifier`. Environment variables set on the startup command take precedence over `.env`.
 
 ```dotenv
-EVALUATION_HARBOR_VERIFIER_IMAGE=95gyc/agent-insight-verifier
+EVALUATION_HARBOR_VERIFIER_IMAGE=
 EVALUATION_HARBOR_VERIFIER_PULL_POLICY=missing
 ```
 
-When given only a repository, the API builds the tag at startup from the last entry in its [verifier release manifest](../../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.json) and the API process architecture. For example, with version `v1.0.0`, x86-64 uses `95gyc/agent-insight-verifier:v1.0.0-amd64` and ARM64 uses `95gyc/agent-insight-verifier:v1.0.0-arm64`. Keep the same configuration across API upgrades and rollbacks.
+For the default repository or a custom repository without a tag or digest, the API builds the tag at startup from the last entry in its [verifier release manifest](../../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.json) and the API process architecture. For example, with version `v1.0.0`, the tag is `v1.0.0-amd64` on x86-64 and `v1.0.0-arm64` on ARM64. Keep the same configuration across API upgrades and rollbacks.
 
 To use a custom tag or pin a specific image, include `:tag` or `@sha256:digest`. The API preserves explicit references, including `:latest`. Rerun the startup script after changing the configuration.
 

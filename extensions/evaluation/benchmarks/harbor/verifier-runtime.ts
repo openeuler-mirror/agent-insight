@@ -8,8 +8,20 @@ const execute = promisify(execFile);
 const releases = JSON.parse(readFileSync(new URL('./verifier-runtime.json', import.meta.url), 'utf8'));
 const version = Object.keys(releases).at(-1);
 
+function defaultRepository(): string {
+  try {
+    const { repository } = JSON.parse(readFileSync(new URL('./verifier-image.json', import.meta.url), 'utf8'));
+    if (typeof repository === 'string' && /^[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._-]+)+$/.test(repository)) {
+      return repository;
+    }
+  } catch {
+    // Report a broken default through the grading readiness check, keeping the API available.
+  }
+  return '';
+}
+
 export function resolveVerifierImage(configured?: string, arch = process.arch) {
-  const image = configured?.trim() || '95gyc/agent-insight-verifier';
+  const image = configured?.trim() || defaultRepository();
   const tag = `${version}-${arch === 'x64' ? 'amd64' : arch}`;
   const slash = image.lastIndexOf('/');
   // Preserve local names and explicit pins. A registry port precedes the final slash.
