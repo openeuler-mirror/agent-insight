@@ -137,9 +137,11 @@ AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/front
 
 003–005 的作业镜像包含 Docker CLI。执行机需为每个作业提供独立的 Docker 引擎，通过作业内的 Unix 套接字或 `DOCKER_HOST` 连接。不要将共享宿主机的 Docker 套接字挂入 PR 容器。评分前使用 API 的 Python、镜像和拉取策略检查运行环境。默认按架构拉取缺失的评分镜像，离线执行机需预加载镜像。随后通过 API 运行一道完全匹配的固定题，回读 100 分和 Trial ID 后再进入浏览器场景。`report.json` 的 `grading` 仅记录镜像 ID 和分数。失败时查看 `errorCategory`，其中 `VERIFIER_DOCKER_CLI_MISSING` 表示缺少命令，`VERIFIER_DOCKER_UNAVAILABLE` 表示无法访问引擎。
 
+003–005 在评分预检前执行只读检查。下载对应的 `e2e-result-003`、`e2e-result-004` 或 `e2e-result-005` 制品，查看 `docker-environment.json`。检查记录 Docker CLI、默认套接字、是否设置 `DOCKER_HOST`、引擎连通性、`dockerd` 命令以及当前作业进程的权限状态，不输出连接地址或凭据。检查不启动引擎，不能单独证明支持 Docker-in-Docker，也不替代真实评分门禁。
+
 维护者从仓库根目录执行 `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`，其中 `CI_IMAGE` 使用 SWR 仓库中未占用的新标签。在挂载源码的容器中用 `--init --network none` 执行工作流的 Harbor 测试步骤，确保测试进程的 PID 大于 1，验证通过后推送并确认可匿名拉取，再同步更新 `.atomgit/workflows/pr-e2e.yml` 和 `pr-result-comment.yml` 的所有 `container.image`。保留旧标签供回退。
 
-CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。各场景的 `e2e-result-001` 至 `e2e-result-005` 制品只记录阶段状态、耗时、错误类别、本次构建标识和上述评分验证结果，不上传原始请求、Trace 或账号凭据。
+CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。各场景的 `e2e-result-001` 至 `e2e-result-005` 制品只记录阶段状态、耗时、错误类别、本次构建标识、上述评分验证结果和 Docker 环境检查结果，不上传原始请求、Trace 或账号凭据。
 
 新代码的引用在当前目录结构内闭合，历史实现可在 Git 历史中查阅。
 

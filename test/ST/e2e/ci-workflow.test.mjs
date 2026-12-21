@@ -10,6 +10,7 @@ import { scan } from '../../support/core-e2e/ci-comment.mjs';
 import { readCaseSummary, requiredStages } from '../../support/core-e2e/ci-failure-summary.mjs';
 import { aggregate, phases, project, pythonCounts, tapCounts } from '../../support/core-e2e/ci-report.mjs';
 import { verifyWeb } from '../../support/core-e2e/harness.mjs';
+import { linuxPermissions } from '../../support/core-e2e/docker-environment.mjs';
 
 const context = { revision: 'a'.repeat(40), attempt: 1, runId: 'b'.repeat(32) };
 const digest = '1'.repeat(64);
@@ -48,10 +49,13 @@ test('only a trusted master job can publish, while all seven PR jobs feed one ma
     assert.match(upload.if, /always\(\)/);
     assert.equal(upload.with.name, phase === 'collect' ? 'pr-e2e' : 'e2e-result-' + phase);
     assert.ok(upload.with.path.endsWith('/public'));
+    const probe = job.steps.find(step => step.id === 'docker_environment');
     if (['003', '004', '005'].includes(phase)) {
+      assert.equal(probe.run, 'node test/support/core-e2e/docker-environment.mjs "' + upload.with.path + '"');
+      assert.ok(job.steps.indexOf(probe) < job.steps.indexOf(runner));
       assert.equal(runner.env.EVALUATION_HARBOR_PYTHON, '/opt/harbor/bin/python');
       assert.equal(runner.env.EVALUATION_HARBOR_VERIFIER_PULL_POLICY, 'missing');
-    }
+    } else assert.equal(probe, undefined);
     if (key.startsWith('case_')) {
       assert.equal(job.steps.find(s => s.uses === 'download-artifact').with.name, 'e2e-build');
       const source = await readFile('test/ST/e2e/core-e2e-' + phase + '.mjs', 'utf8');
@@ -91,6 +95,27 @@ test('fail closed on missing, skipped, blocked, stale, interrupted or inconsiste
   raw.stages[0].details = 'private details';
   raw.error = 'private error';
   assert.doesNotMatch(JSON.stringify(project('002', raw)), /private/);
+});
+
+test('Docker diagnostics tolerate a missing CLI and publish only bounded fields', async t => {
+  assert.deepEqual(linuxPermissions('CapEff:\t0000000000201000\nSeccomp:\t2\n'),
+    { sysAdmin: true, netAdmin: true, seccomp: 'filter' });
+  assert.deepEqual(linuxPermissions('CapEff:\t00000000a80425fb\nSeccomp:\t0\n'),
+    { sysAdmin: false, netAdmin: false, seccomp: 'disabled' });
+  assert.deepEqual(linuxPermissions(''), { sysAdmin: null, netAdmin: null, seccomp: 'unknown' });
+  const dir = await mkdtemp(join(tmpdir(), 'ci-docker-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const output = execFileSync(process.execPath, ['test/support/core-e2e/docker-environment.mjs', dir], {
+    env: { PATH: dir, DOCKER_HOST: 'unix:///private-test-endpoint', ATOMGIT_TOKEN: 'private-test-token' },
+    encoding: 'utf8',
+  });
+  assert.equal(await readFile(join(dir, 'docker-environment.json'), 'utf8'), output);
+  assert.doesNotMatch(output, /private-test/);
+  const report = JSON.parse(output);
+  assert.equal(report.cli, false);
+  assert.equal(report.dockerHostSet, true);
+  assert.equal(report.serverReachable, false);
+  assert.equal(report.dockerdInstalled, false);
 });
 
 test('grading reports keep bounded diagnostics and omit private evidence', async t => {

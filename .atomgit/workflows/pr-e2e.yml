@@ -167,6 +167,10 @@ jobs:
         with:
           name: e2e-build
           path: ${{ runner.temp }}/core-ci/build
+      - name: 检查 Docker 运行环境
+        id: docker_environment
+        shell: bash
+        run: node test/support/core-e2e/docker-environment.mjs "${{ runner.temp }}/core-ci/public"
       - name: 003 Skill 与数据集
         id: phase
         shell: bash
@@ -202,6 +206,10 @@ jobs:
         with:
           name: e2e-build
           path: ${{ runner.temp }}/core-ci/build
+      - name: 检查 Docker 运行环境
+        id: docker_environment
+        shell: bash
+        run: node test/support/core-e2e/docker-environment.mjs "${{ runner.temp }}/core-ci/public"
       - name: 004 Trace 评测
         id: phase
         shell: bash
@@ -237,6 +245,10 @@ jobs:
         with:
           name: e2e-build
           path: ${{ runner.temp }}/core-ci/build
+      - name: 检查 Docker 运行环境
+        id: docker_environment
+        shell: bash
+        run: node test/support/core-e2e/docker-environment.mjs "${{ runner.temp }}/core-ci/public"
       - name: 005 故障检测恢复
         id: phase
         shell: bash
