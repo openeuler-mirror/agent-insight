@@ -28,7 +28,7 @@
 | 位置 | 放置规则 |
 | --- | --- |
 | `rest-interfaces/<归属>/`、`src/controllers/<归属>/` | 契约与控制器按相同规则归档。一个控制器可处理多份契约，按实际文件建目录。现有 `coding-demo.openapi.json` 和 `coding-demo.ts` 保持原路径。 |
-| `src/http/` | `shared/` 放通用凭据处理、请求体读取和 JSON 响应。`modules/<业务模块>/` 和 `foundation/<子模块>/` 放专用的路径、查询串和载荷解析。 |
+| `src/http/` | `shared/` 放通用凭据处理、请求体读取和 JSON 响应。模块专用的路径、查询串和载荷解析放在 `modules/<归属>/`，沿用契约与控制器的归属规则。例如设备查询参数解析归 `modules/foundation/device-management/`。 |
 | `src/runtime/`、`src/bootstrap/` | 前者放后台任务与设备连接共用的调度机制。后者负责依赖装配、显式注册处理器、监听和关闭。业务流程仍由 Core 实现。 |
 
 移动文件时检查静态与动态导入、OpenAPI 相对 `$ref` 及其片段、[设计总契约](../../../../design/platform/frontend-backend-separation/重构接口.openapi.json)中的协议引用、测试路径和文档链接。纯目录调整应保留启动路径、路由匹配顺序及对外契约。运行 [Server 边界单测](../../../../test/UT/apps/server/shared/controller-core-boundaries.test.ts) 并回归相关请求与设备通信。

@@ -17,12 +17,13 @@ test('Server contracts, controllers and HTTP helpers use the supported module di
     for (const file of filesUnder(resolve('apps/server', root), suffix)) {
       // Coding Demo keeps its existing entry points until its separate migration.
       if (!http && file === 'coding-demo' + suffix) continue;
-      const [group, owner] = dirname(file).split(sep);
+      const parts = dirname(file).split(sep);
       const message = `Unexpected Server file location: ${root}/${file}`;
+      if (http && parts[0] === 'shared') continue;
+      if (http) assert.equal(parts[0], 'modules', message);
+      const [group, owner] = http ? parts.slice(1) : parts;
       if (group === 'foundation') {
         assert.ok(foundation.has(owner), message);
-      } else if (http) {
-        assert.ok(group === 'shared' || (group === 'modules' && domains.has(owner)), message);
       } else {
         assert.ok(domains.has(group), message);
       }

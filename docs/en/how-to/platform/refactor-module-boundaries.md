@@ -40,7 +40,7 @@ Under `apps/server/`, group files by the Core capability that serves the operati
 | Location | Ownership |
 | --- | --- |
 | `rest-interfaces/<owner>/` and `src/controllers/<owner>/` | Apply the same ownership rules to both trees. A controller can handle several contracts. Create directories only as needed. Keep the existing `coding-demo.openapi.json` and `coding-demo.ts` entry points in place. |
-| `src/http/` | Put shared credential handling, body readers and JSON responses in `shared/`. Put specific path, query and payload decoders in `modules/<domain>/` or `foundation/<submodule>/`. |
+| `src/http/` | Put shared credential handling, body readers and JSON responses in `shared/`. Put module-specific path, query and payload decoders in `modules/<owner>/`, using the same ownership rules as contracts and controllers. For example, device query parsing belongs in `modules/foundation/device-management/`. |
 | `src/runtime/` and `src/bootstrap/` | Runtime holds scheduling utilities used by workers and device connections. Bootstrap wires dependencies, registers handlers in order, starts listeners and coordinates shutdown. Core owns business workflows. |
 
 When moving files, check static and dynamic imports, relative OpenAPI `$ref` paths and fragments, protocol references in the [design contract](../../../../design/platform/frontend-backend-separation/重构接口.openapi.json), test paths and documentation links. Preserve entry points, route precedence and public contracts. Run the [Server boundary tests](../../../../test/UT/apps/server/shared/controller-core-boundaries.test.ts) and exercise the affected requests and device connections.

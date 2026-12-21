@@ -3,7 +3,7 @@ import {
   deviceRevision, parseClientId, parseRasSave, parseRasSync, rasPlatform,
 } from '../../../../../../packages/core/foundation/device-management/device-management-input';
 import type { DeviceManagementService } from '../../../../../../packages/core/foundation/device-management/device-management-service';
-import { parseDeviceQuery } from '../../../http/foundation/device-management/device-query';
+import { parseDeviceQuery } from '../../../http/modules/foundation/device-management/device-query';
 import { json, readJsonBody, type ProjectRequest } from '../../../http/shared/project-request';
 
 export function createDeviceManagementController(

@@ -169,8 +169,9 @@ agent-insight/
 │   │       │   └── coding-demo.ts
 │   │       ├── http/
 │   │       │   ├── shared/project-request.ts
-│   │       │   ├── modules/{observation,evaluation}/
-│   │       │   └── foundation/device-management/device-query.ts
+│   │       │   └── modules/
+│   │       │       ├── {observation,evaluation}/
+│   │       │       └── foundation/device-management/device-query.ts
 │   │       ├── runtime/work-trigger.ts      # 后台任务与设备连接共用的调度工具
 │   │       └── bootstrap/{http,config,builtin-skills,migrate-observation}.ts
 │   └── client/                     # 独立部署在设备上

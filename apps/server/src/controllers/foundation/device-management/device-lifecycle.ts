@@ -4,7 +4,7 @@ import type { DeviceManagementService } from '../../../../../../packages/core/fo
 import type { AccountCaptureKeys, AccountScopedKeys } from '../../../../../../packages/core/project-auth/interfaces/account-session-service';
 import { isNativeEvaluationAgent } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { deviceManagementError, rasPlatform } from '../../../../../../packages/core/foundation/device-management/device-management-input';
-import { parseDeviceQuery } from '../../../http/foundation/device-management/device-query';
+import { parseDeviceQuery } from '../../../http/modules/foundation/device-management/device-query';
 import { json, readJsonBody, type ProjectRequest } from '../../../http/shared/project-request';
 
 function invalid(): never {

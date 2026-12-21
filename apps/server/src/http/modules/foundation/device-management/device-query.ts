@@ -1,5 +1,5 @@
-import { deviceManagementError, deviceRevision } from '../../../../../../packages/core/foundation/device-management/device-management-input';
-import type { PlatformClientQuery } from '../../../../../../packages/core/foundation/device-management/device-management-service';
+import { deviceManagementError, deviceRevision } from '../../../../../../../packages/core/foundation/device-management/device-management-input';
+import type { PlatformClientQuery } from '../../../../../../../packages/core/foundation/device-management/device-management-service';
 
 export function parseDeviceQuery(params: URLSearchParams): PlatformClientQuery {
   const page = deviceRevision(params.get('page') ?? '1');
