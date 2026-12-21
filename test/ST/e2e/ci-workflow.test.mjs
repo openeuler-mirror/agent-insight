@@ -34,17 +34,7 @@ test('only a trusted master job can publish, while all seven PR jobs feed one ma
   const workflow = async file => parse(await readFile('.atomgit/workflows/' + file + '.yml', 'utf8'));
   const { jobs, permissions } = await workflow('pr-e2e');
   assert.deepEqual(permissions, { repository: 'read', pr: 'read' });
-  assert.deepEqual(Object.keys(jobs), ['volume_check', ...jobIds]);
-  const probe = jobs.volume_check;
-  assert.deepEqual(probe['runs-on'], jobs.case_003['runs-on']);
-  assert.deepEqual(probe.container, { image: jobs.build.container.image,
-    volumes: ['/tmp/agent-insight-volume-pr823-ad71addad:/mnt/ai-volume-test'] });
-  assert.ok(probe.steps.every(step => !step.uses && step.shell === 'bash'));
-  assert.deepEqual(probe.steps.map(step => step.run), [
-    `awk '$5 == "/" { found=1 } END { exit !found }' /proc/self/mountinfo`,
-    'test -d /mnt/ai-volume-test',
-    `awk '$5 == "/mnt/ai-volume-test" { found=1 } END { exit !found }' /proc/self/mountinfo`,
-  ]);
+  assert.deepEqual(Object.keys(jobs), jobIds);
   assert.deepEqual(jobs.collect.needs, jobIds.slice(0, -1));
   assert.match(jobs.collect.if, /always\(\)/);
   const inputs = jobs.collect.steps.filter(s => s.uses === 'download-artifact');
