@@ -28,8 +28,9 @@ export const requiredStages = {
 export const gradingCases = new Set(['003', '004', '005']);
 
 export function gradingEvidence(raw) {
-  if (raw?.score === 100 && typeof raw.imageId === 'string' && /^sha256:[a-f0-9]{64}$/.test(raw.imageId)) {
-    return { imageId: raw.imageId, score: 100 };
+  if (raw?.mode === 'process' && raw.score === 100 && raw.trialVerified === true &&
+      typeof raw.bundleDigest === 'string' && /^sha256:[a-f0-9]{64}$/.test(raw.bundleDigest)) {
+    return { mode: 'process', bundleDigest: raw.bundleDigest, score: 100, trialVerified: true };
   }
 }
 
@@ -72,7 +73,14 @@ async function readCase(run, id) {
     name, status, elapsedMs: Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 ? elapsedMs : undefined,
   }));
   const status = result?.id === id && resultStatuses.has(result?.result) ? result.result : stages.length ? 'INCOMPLETE' : 'NOT_RUN';
-  const grading = gradingCases.has(id) ? gradingEvidence(await readJson(join(path, 'grading.json'))) : undefined;
+  let grading;
+  if (gradingCases.has(id)) {
+    const proof = await readJson(join(path, 'grading.json'));
+    // Verify the persisted Harbor UUID locally. Only its presence leaves the job.
+    if (typeof proof?.trialId === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(proof.trialId)) {
+      grading = gradingEvidence({ ...proof, trialVerified: true });
+    }
+  }
   return { id, status, stages, grading, errorCategory: errorCategory(status, result?.error, stages) };
 }
 

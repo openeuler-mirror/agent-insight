@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const limits = ['--pull=never', '--network=none', '--read-only', '--cap-drop=ALL',
   '--security-opt=no-new-privileges', '--user=1000:1000', '--memory=512m', '--cpus=1', '--pids-limit=96', '--log-driver=none'];
 
-async function verifierBundle() {
+export async function verifierBundle() {
   try {
     return await readFile(join(root, 'verifier.mjs'));
   } catch (error) {

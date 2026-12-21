@@ -106,16 +106,22 @@ function gateway(options: Options, context: WorkspaceContext, items: readonly Gr
   };
 }
 
+interface TrialLaunch {
+  image: string;
+  script: string;
+  args: string[];
+}
+
 async function run(options: Options, context: WorkspaceContext, items: readonly GradingItem[], reader: EvaluationEvidenceReader,
-  stage: string, source?: ArtifactRef) {
+  launch: TrialLaunch, source?: ArtifactRef) {
   const archive = source && await read(context, options.artifacts, source, 2 * 1024 ** 2);
   if (source && (!archive?.sourceTrial || items.some(item => item.input.output !== archive.answer))) throw new Error('Missing grading evidence');
-  const request = JSON.stringify({ image: options.image, items, source: archive });
+  const request = JSON.stringify({ image: launch.image, items, source: archive });
   if (Buffer.byteLength(request) > 64 * 1024 ** 2) throw new Error('Grading plan too large');
   const deadline = AbortSignal.timeout(1_860_000);
   const signal = context.signal ? AbortSignal.any([deadline, context.signal]) : deadline;
   signal.throwIfAborted();
-  const child = spawn(options.python, ['-I', '-B', fileURLToPath(new URL('./grading_trial.py', import.meta.url)), stage], {
+  const child = spawn(options.python, ['-I', '-B', launch.script, ...launch.args], {
     stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
     env: { PATH: process.env.PATH, HOME: process.env.HOME, DOCKER_HOST: process.env.DOCKER_HOST,
       DOCKER_CONTEXT: process.env.DOCKER_CONTEXT, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, LITELLM_LOCAL_MODEL_COST_MAP: 'True' },
@@ -189,15 +195,26 @@ async function run(options: Options, context: WorkspaceContext, items: readonly 
   }
 }
 
-export function createHarborGradingSandbox(options: Options): GradingSandbox & {
+interface TrialRuntime {
   warmup(): Promise<string>;
   prepare(): Promise<string>;
-} {
-  const runtime = createVerifierRuntime(options.image, options.allowPull === true);
+  withTrial<T>(id: string, signal: AbortSignal | undefined, execute: (launch: TrialLaunch) => Promise<T>): Promise<T>;
+}
+
+export function createHarborGradingSandbox(options: Options) {
+  return createTrialGradingSandbox(options, {
+    ...createVerifierRuntime(options.image, options.allowPull === true),
+    withTrial: (image, signal, execute) => withVerifierCode(image, signal, stage => execute({
+      image, script: fileURLToPath(new URL('./grading_trial.py', import.meta.url)), args: [stage],
+    })),
+  });
+}
+
+export function createTrialGradingSandbox(options: Options, runtime: TrialRuntime): GradingSandbox & Pick<TrialRuntime, 'prepare' | 'warmup'> {
   if (!Number.isInteger(options.concurrency) || options.concurrency < 1 || options.concurrency > 64) throw new Error('Invalid grading capacity');
   let free = options.concurrency;
   const queue = new Set<() => void>();
-  return { ...runtime, async grade(context, items, reader, source) {
+  return { prepare: runtime.prepare, warmup: runtime.warmup, async grade(context, items, reader, source) {
     context.signal?.throwIfAborted();
     if (!items.length || items.some(item => item.input.caseId !== items[0].input.caseId)) throw new Error('Invalid grading group');
     if (free) free--;
@@ -210,8 +227,8 @@ export function createHarborGradingSandbox(options: Options): GradingSandbox & {
     try {
       const scope = { ...context, workspaceId: 'workspaceId' in context && typeof context.workspaceId === 'string'
         ? context.workspaceId : context.projectId };
-      const image = await runtime.prepare();
-      return await withVerifierCode(image, context.signal, stage => run({ ...options, image }, scope, items, reader, stage, source));
+      const id = await runtime.prepare();
+      return await runtime.withTrial(id, context.signal, launch => run(options, scope, items, reader, launch, source));
     } finally {
       const next = queue.values().next().value;
       if (next) { queue.delete(next); next(); }

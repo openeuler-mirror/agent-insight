@@ -146,7 +146,7 @@ class CaseVerifier(BaseVerifier):
                                        if row["status"] == "scored"})
 
 
-async def grade(root, request):
+async def grade(root, request, environment_path="grading_trial:GradingEnvironment"):
     task = root / "task"
     (task / "environment").mkdir(parents=True)
     (task / "tests").mkdir()
@@ -179,7 +179,7 @@ async def grade(root, request):
     (task / "task.toml").write_text(config)
     trial = await Trial.create(TrialConfig(
         task={"path": task}, trial_name="grade", trials_dir=root, source_trial=origin,
-        agent={"name": "nop"}, environment={"import_path": "grading_trial:GradingEnvironment"},
+        agent={"name": "nop"}, environment={"import_path": environment_path},
         verifier={"import_path": "grading_trial:CaseVerifier"}))
     result = await trial.run()
     if result.exception_info or result.verifier_result is None:
@@ -188,10 +188,10 @@ async def grade(root, request):
     return dict(**scores, trialId=str(result.id), rewards=result.verifier_result.rewards)
 
 
-async def main():
+async def main(environment_path="grading_trial:GradingEnvironment"):
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     with tempfile.TemporaryDirectory(prefix="insight-grade-") as directory:
-        output = await grade(Path(directory), json.load(sys.stdin))
+        output = await grade(Path(directory), json.load(sys.stdin), environment_path)
         print(json.dumps(output, ensure_ascii=False), flush=True)
 
 

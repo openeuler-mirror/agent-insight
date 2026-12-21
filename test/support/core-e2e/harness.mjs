@@ -276,9 +276,10 @@ async function prepareWeb(workspace, apiUrl, log, prebuilt) {
   return web;
 }
 
-async function prepareGrading(env) {
+async function prepareGrading(env, bundlePath) {
   try {
-    const { stdout } = await run(process.execPath, ['--import', 'tsx', 'test/support/core-e2e/grading-preflight.mjs'],
+    const { stdout } = await run(process.execPath, ['--import', 'tsx', 'test/support/core-e2e/grading-preflight.mjs',
+      ...(bundlePath ? [bundlePath] : [])],
       { cwd: projectRoot, env, timeout: 210_000 });
     assert.match(stdout.trim(), /^sha256:[a-f0-9]{64}$/);
     return stdout.trim();
@@ -331,7 +332,7 @@ async function verifyGrading(apiUrl, token) {
     const [saved] = (await request(path)).results;
     assert.ok(saved.id && saved.evidence?.gradingTrialId);
     assert.equal(saved.score, 100);
-    return saved.score;
+    return { score: saved.score, trialId: saved.evidence.gradingTrialId };
   } catch (error) {
     throw new Error(gradingErrors.has(error.message) ? error.message : failure);
   }
@@ -446,14 +447,19 @@ export async function createCoreSuite(t) {
       await migration.close();
       assert.equal(migrationCode, 0, 'Migration failed. Log: ' + migration.log);
       const apiEnv = { ...env, ...gradingEnv };
-      const imageId = gradingCases.has(id) && await prepareGrading(apiEnv);
-      backend = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], projectRoot,
+      const bundlePath = gradingCases.has(id) && process.env.CORE_E2E_GRADING === 'process' && join(root, 'verifier.mjs');
+      const gradingId = gradingCases.has(id) && await prepareGrading(apiEnv, bundlePath);
+      const entry = bundlePath ? ['--experimental-test-module-mocks', 'test/support/core-e2e/process-api.mjs', bundlePath]
+        : ['apps/server/src/bootstrap/http.ts'];
+      backend = serverProcess(['--import', 'tsx', ...entry], projectRoot,
         apiEnv, join(logs, 'api.log'));
       await healthy(apiUrl + '/ready', backend);
-      if (imageId) {
-        const score = await verifyGrading(apiUrl, token);
-        t.diagnostic(id + ' Verifier ' + imageId + ' persisted score ' + score);
-        await evidence('grading', { imageId, score });
+      if (gradingId) {
+        const { score, trialId } = await verifyGrading(apiUrl, token);
+        t.diagnostic(id + (bundlePath ? ' process verifier ' : ' Docker verifier ') + gradingId + ' persisted score ' + score);
+        await evidence('grading', bundlePath
+          ? { mode: 'process', bundleDigest: gradingId, score, trialId }
+          : { mode: 'docker', imageId: gradingId, score, trialId });
       }
       browserContext = await browser.newContext({ locale: 'zh-CN' });
       const page = await browserContext.newPage();

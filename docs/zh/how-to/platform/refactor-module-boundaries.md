@@ -111,7 +111,7 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 
 将 `all` 改为逗号分隔的场景编号可单独复验。可通过 `CORE_E2E_CHROME_PATH` 和 `CORE_E2E_OPENCODE_BINARY` 指定工具路径，通过 `CORE_E2E_ARTIFACTS` 指定证据目录。执行时生产编译 Web，逐例启动独立 SQLite、ClickHouse 和 API。模型 HTTP 响应来自本地协议夹具，浏览器、OpenCode 工具和 Trace 上报实际执行。报告记录源码提交、工作区状态和各阶段结果。缺少产品能力或部署依赖的用例记录为 `BLOCKED`，整轮以非零状态退出。
 
-003、004、005 会启动真实的服务端评分沙箱。即使 ClickHouse 使用独立二进制，API 仍需能运行 Docker CLI、连接隔离的 Docker 引擎并加载匹配架构的评分镜像。可通过 `DOCKER_HOST` 指定测试引擎，通过 `EVALUATION_HARBOR_VERIFIER_IMAGE` 覆盖默认仓库。设置 `EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never` 时须提前加载镜像。PR 作业应使用独立的临时引擎，避免向 PR 代码开放共享宿主机的 Docker 套接字。
+本地直接运行 003、004、005 默认启动真实的服务端评分沙箱。即使 ClickHouse 使用独立二进制，API 仍需能运行 Docker CLI、连接隔离的 Docker 引擎并加载匹配架构的评分镜像。可通过 `DOCKER_HOST` 指定测试引擎，通过 `EVALUATION_HARBOR_VERIFIER_IMAGE` 覆盖默认仓库。设置 `EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never` 时须提前加载镜像。
 
 将 `EVALUATION_HARBOR_PYTHON` 导出为已安装 Harbor 的 Python 可执行文件路径。未指定时测试优先使用 `/opt/harbor/bin/python`，找不到时由 API 使用 `python3`。以下示例使用测试镜像内的 Python，其他环境请替换路径。
 
@@ -122,6 +122,13 @@ docker info >/dev/null
 CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
 ```
 
+要在本地复现 PR 门禁，使用 Node.js 24 和测试专用的进程评分入口。仍需上述 Harbor Python。若机器上没有 Docker，还需设置 `E2E_CLICKHOUSE_BINARY` 指向本机 ClickHouse 可执行文件。
+
+```sh
+CORE_E2E_GRADING=process CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
+```
+
+此入口只允许三个场景使用的固定版本内置评估器。Harbor Trial 启动 Node.js 子进程运行同一份评分程序，固定题通过 API 回读 100 分及 Trial ID 后写入私有的 `grading.json`。进程模式不覆盖镜像拉取、容器隔离或自定义 Skill 脚本。生产启动入口不读取此开关，Docker 故障也不会触发模式切换。
 
 AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。在 PR 的 Actions 页打开对应运行，可以分别查看 8 个 Job。
 
@@ -135,13 +142,19 @@ AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/front
 
 流水线通过版本标签引用 Linux AMD64 镜像。镜像预装 Node.js、Chromium、OpenCode 和 ClickHouse。门禁与平台 API 复用同一个 Harbor 构建阶段。门禁使用 `/opt/harbor/bin/python`（Python 3.12）、`/opt/harbor/bin/uv`（0.9.26）和 Harbor 0.27.0，无需在运行时下载 Python 依赖。Node.js 依赖仍按仓库锁文件安装。
 
-003–005 的作业镜像包含 Docker CLI。执行机需为每个作业提供独立的 Docker 引擎，通过作业内的 Unix 套接字或 `DOCKER_HOST` 连接。不要将共享宿主机的 Docker 套接字挂入 PR 容器。评分前使用 API 的 Python、镜像和拉取策略检查运行环境。默认按架构拉取缺失的评分镜像，离线执行机需预加载镜像。随后通过 API 运行一道完全匹配的固定题，回读 100 分和 Trial ID 后再进入浏览器场景。`report.json` 的 `grading` 仅记录镜像 ID 和分数。失败时查看 `errorCategory`，其中 `VERIFIER_DOCKER_CLI_MISSING` 表示缺少命令，`VERIFIER_DOCKER_UNAVAILABLE` 表示无法访问引擎。
+PR 门禁仅对 003–005 设置 `CORE_E2E_GRADING=process`。作业通过 API 创建固定题实验，核对报告与已保存的评分结果。门禁要求评分模式为进程、评分程序摘要为 SHA-256、得分为 100，并校验已保存的 Trial ID 格式。公开报告的 `grading` 包含 `mode`、`bundleDigest`、`score` 和 `trialVerified`，不公开原始 Trial ID。失败时查看 `errorCategory`。
 
-003–005 在评分预检前执行只读检查。下载对应的 `e2e-result-003`、`e2e-result-004` 或 `e2e-result-005` 制品，查看 `docker-environment.json`。检查记录 Docker CLI、默认套接字、是否设置 `DOCKER_HOST`、引擎连通性、`dockerd` 命令以及当前作业进程的权限状态，不输出连接地址或凭据。检查不启动引擎，不能单独证明支持 Docker-in-Docker，也不替代真实评分门禁。
+独立的 Docker 集成测试在可访问专用引擎的测试机运行。先拉取与本机架构匹配的评分镜像，将 `INSIGHT_TEST_HARBOR_VERIFIER_IMAGE` 设为该镜像的完整引用。以下命令验证冻结证据、Skill 脚本限制、取消与卷清理。不要向 PR 作业开放共享宿主机的 Docker 套接字。
+
+```sh
+export DEVICE_HARBOR_PYTHON="${EVALUATION_HARBOR_PYTHON:?}"
+: "${INSIGHT_TEST_HARBOR_VERIFIER_IMAGE:?}"
+node --import tsx --test --test-name-pattern='independent Harbor verifier' test/ST/evaluation/harbor-job.test.mjs
+```
 
 维护者从仓库根目录执行 `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`，其中 `CI_IMAGE` 使用 SWR 仓库中未占用的新标签。在挂载源码的容器中用 `--init --network none` 执行工作流的 Harbor 测试步骤，确保测试进程的 PID 大于 1，验证通过后推送并确认可匿名拉取，再同步更新 `.atomgit/workflows/pr-e2e.yml` 和 `pr-result-comment.yml` 的所有 `container.image`。保留旧标签供回退。
 
-CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。各场景的 `e2e-result-001` 至 `e2e-result-005` 制品只记录阶段状态、耗时、错误类别、本次构建标识、上述评分验证结果和 Docker 环境检查结果，不上传原始请求、Trace 或账号凭据。
+CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。各场景的 `e2e-result-001` 至 `e2e-result-005` 制品只记录阶段状态、耗时、错误类别、本次构建标识、上述评分验证结果，不上传原始请求、Trace 或账号凭据。
 
 新代码的引用在当前目录结构内闭合，历史实现可在 Git 历史中查阅。
 

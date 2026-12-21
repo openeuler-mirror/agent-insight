@@ -107,7 +107,8 @@ function table(rows) {
   return rows.map(row => {
     const elapsed = nonnegative(row.elapsedMs) ? (row.elapsedMs / 1000).toFixed(1) + ' 秒' : '—';
     const issue = row.stages?.find(stage => stage.status !== 'PASS')?.name;
-    const notes = [row.buildId, row.errorCategory, issue].filter(Boolean).join(' · ');
+    const notes = [row.buildId, row.errorCategory, issue,
+      row.grading?.mode === 'process' && 'Harbor 进程评分自检 100 分，Trial 已回读'].filter(Boolean).join(' · ');
     return [titles[row.id], labels[row.status], elapsed, notes || '—'];
   });
 }

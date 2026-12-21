@@ -10,10 +10,11 @@ import { scan } from '../../support/core-e2e/ci-comment.mjs';
 import { readCaseSummary, requiredStages } from '../../support/core-e2e/ci-failure-summary.mjs';
 import { aggregate, phases, project, pythonCounts, tapCounts } from '../../support/core-e2e/ci-report.mjs';
 import { verifyWeb } from '../../support/core-e2e/harness.mjs';
-import { linuxPermissions } from '../../support/core-e2e/docker-environment.mjs';
+import { checkProcessEvaluators } from '../../support/core-e2e/process-api.mjs';
 
 const context = { revision: 'a'.repeat(40), attempt: 1, runId: 'b'.repeat(32) };
 const digest = '1'.repeat(64);
+const grading = { mode: 'process', bundleDigest: 'sha256:' + digest, score: 100, trialVerified: true };
 const success = Object.fromEntries(phases.map(id => [id, 'success']));
 const jobIds = ['build', 'ut', 'case_001', 'case_002', 'case_003', 'case_004', 'case_005', 'collect'];
 const node = tapCounts('# tests 4\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 35.1\n');
@@ -24,7 +25,7 @@ function reports() {
   for (const id of phases) {
     const data = id === 'build' ? { buildId: 'web', digest } : id === 'ut' ? { node, harbor, contracts: true } :
       { digest, stages: requiredStages[id].map(name => ({ name, status: 'PASS', elapsedMs: 3 })) };
-    if (['003', '004', '005'].includes(id)) data.grading = { imageId: 'sha256:' + digest, score: 100 };
+    if (['003', '004', '005'].includes(id)) data.grading = { ...grading };
     rows[id] = { ...context, phase: id, status: 'PASS', row: structuredClone({ ...data, id, status: 'PASS', elapsedMs: 47 }) };
   }
   return rows;
@@ -49,13 +50,10 @@ test('only a trusted master job can publish, while all seven PR jobs feed one ma
     assert.match(upload.if, /always\(\)/);
     assert.equal(upload.with.name, phase === 'collect' ? 'pr-e2e' : 'e2e-result-' + phase);
     assert.ok(upload.with.path.endsWith('/public'));
-    const probe = job.steps.find(step => step.id === 'docker_environment');
     if (['003', '004', '005'].includes(phase)) {
-      assert.equal(probe.run, 'node test/support/core-e2e/docker-environment.mjs "' + upload.with.path + '"');
-      assert.ok(job.steps.indexOf(probe) < job.steps.indexOf(runner));
       assert.equal(runner.env.EVALUATION_HARBOR_PYTHON, '/opt/harbor/bin/python');
-      assert.equal(runner.env.EVALUATION_HARBOR_VERIFIER_PULL_POLICY, 'missing');
-    } else assert.equal(probe, undefined);
+      assert.equal(runner.env.CORE_E2E_GRADING, 'process');
+    } else assert.equal(runner.env?.CORE_E2E_GRADING, undefined);
     if (key.startsWith('case_')) {
       assert.equal(job.steps.find(s => s.uses === 'download-artifact').with.name, 'e2e-build');
       const source = await readFile('test/ST/e2e/core-e2e-' + phase + '.mjs', 'utf8');
@@ -81,7 +79,8 @@ test('fail closed on missing, skipped, blocked, stale, interrupted or inconsiste
     r => delete r.ut, r => r.ut.attempt++, r => r.build.revision = 'd'.repeat(40),
     r => r.ut.status = 'FAIL', r => r.ut.row.node.fail++, r => delete r.ut.row.harbor, r => r.ut.row.contracts = false,
     r => r['001'].row.stages.pop(), r => r['002'].runId = 'stale', r => r['003'].row.digest = '2'.repeat(64),
-    r => delete r['003'].row.grading, r => r['004'].row.grading.imageId = 'invalid', r => r['005'].row.grading.score = 0,
+    r => delete r['003'].row.grading, r => r['004'].row.grading.bundleDigest = 'invalid', r => r['005'].row.grading.score = 0,
+    r => delete r['005'].row.grading.trialVerified, r => r['004'].row.grading.mode = 'docker',
     r => r['004'].row.status = 'BLOCKED', r => r['005'].row.stages[0].status = 'RUNNING',
   ]) {
     const rows = reports();
@@ -97,25 +96,16 @@ test('fail closed on missing, skipped, blocked, stale, interrupted or inconsiste
   assert.doesNotMatch(JSON.stringify(project('002', raw)), /private/);
 });
 
-test('Docker diagnostics tolerate a missing CLI and publish only bounded fields', async t => {
-  assert.deepEqual(linuxPermissions('CapEff:\t0000000000201000\nSeccomp:\t2\n'),
-    { sysAdmin: true, netAdmin: true, seccomp: 'filter' });
-  assert.deepEqual(linuxPermissions('CapEff:\t00000000a80425fb\nSeccomp:\t0\n'),
-    { sysAdmin: false, netAdmin: false, seccomp: 'disabled' });
-  assert.deepEqual(linuxPermissions(''), { sysAdmin: null, netAdmin: null, seccomp: 'unknown' });
-  const dir = await mkdtemp(join(tmpdir(), 'ci-docker-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const output = execFileSync(process.execPath, ['test/support/core-e2e/docker-environment.mjs', dir], {
-    env: { PATH: dir, DOCKER_HOST: 'unix:///private-test-endpoint', ATOMGIT_TOKEN: 'private-test-token' },
-    encoding: 'utf8',
-  });
-  assert.equal(await readFile(join(dir, 'docker-environment.json'), 'utf8'), output);
-  assert.doesNotMatch(output, /private-test/);
-  const report = JSON.parse(output);
-  assert.equal(report.cli, false);
-  assert.equal(report.dockerHostSet, true);
-  assert.equal(report.serverReachable, false);
-  assert.equal(report.dockerdInstalled, false);
+test('process grading only accepts pinned presets and requires process evidence', () => {
+  const item = { ref: { key: 'preset-text-exact-match', version: '1.0.0' } };
+  checkProcessEvaluators([item]);
+  for (const other of [{ ...item, custom: {} }, { ref: { ...item.ref, version: '2.0.0' } },
+    { ref: { ...item.ref, key: 'unknown' } }]) {
+    assert.throws(() => checkProcessEvaluators([item, other]), /preset evaluators/);
+  }
+  const rows = reports();
+  rows['003'].row.grading = { imageId: 'sha256:' + digest, score: 100 };
+  assert.equal(aggregate(context, rows, success).status, 'FAIL');
 });
 
 test('grading reports keep bounded diagnostics and omit private evidence', async t => {
@@ -124,14 +114,20 @@ test('grading reports keep bounded diagnostics and omit private evidence', async
   const run = join(dir, 'run-test'), path = join(run, '003');
   await mkdir(path, { recursive: true });
   await writeFile(join(run, 'run.json'), JSON.stringify({ ...context, modelMode: 'local-protocol-fixture' }));
-  await writeFile(join(path, 'grading.json'), JSON.stringify({ imageId: 'sha256:' + digest, score: 100, token: 'private' }));
+  const trialId = '00000000-0000-4000-8000-000000000001';
+  const evidence = { mode: 'process', bundleDigest: grading.bundleDigest, score: 100, token: 'private' };
+  for (const invalid of [undefined, 'not-a-trial']) {
+    await writeFile(join(path, 'grading.json'), JSON.stringify({ ...evidence, trialId: invalid, trialVerified: true }));
+    assert.equal((await readCaseSummary(dir, '003', context.revision)).grading, undefined);
+  }
+  await writeFile(join(path, 'grading.json'), JSON.stringify({ ...evidence, trialId }));
   for (const error of ['VERIFIER_DOCKER_CLI_MISSING', 'VERIFIER_DOCKER_UNAVAILABLE', 'VERIFIER_CHECK_FAILED',
     'VERIFIER_PYTHON_UNAVAILABLE', 'VERIFIER_PULL_FAILED', 'VERIFIER_TRIAL_FAILED', 'VERIFIER_RESULT_INVALID',
     'VERIFIER_DOCKER_UNAVAILABLE private']) {
     await writeFile(join(path, 'result.json'), JSON.stringify({ id: '003', result: 'FAIL', error }));
     const row = project('003', await readCaseSummary(dir, '003', context.revision));
     assert.equal(row.errorCategory, error.includes('private') ? 'CASE_SETUP_FAILED' : error);
-    assert.deepEqual(row.grading, { imageId: 'sha256:' + digest, score: 100 });
+    assert.deepEqual(row.grading, grading);
     assert.doesNotMatch(JSON.stringify(row), /private/);
   }
 });

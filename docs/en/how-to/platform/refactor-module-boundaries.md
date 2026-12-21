@@ -68,7 +68,7 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 Replace `all` with comma-separated scenario IDs to run selected cases. Set `CORE_E2E_CHROME_PATH` or `CORE_E2E_OPENCODE_BINARY` to use a specific executable. The suite builds Web for production and runs each case with isolated SQLite, ClickHouse, and API instances. A local model protocol fixture supplies model responses while the browser, native tools, and Trace ingestion run normally. Set `CORE_E2E_ARTIFACTS` to keep the reports at a chosen path. A blocked case records which capability or dependency is missing and makes the suite exit nonzero.
 
 
-Cases 003, 004 and 005 run the server grading sandbox. Even with a standalone ClickHouse binary, the API needs the Docker CLI, access to an isolated Docker daemon and a verifier image for the target architecture. Set `DOCKER_HOST` to select the test daemon and `EVALUATION_HARBOR_VERIFIER_IMAGE` to override the default repository. Preload the image when using `EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never`. Give PR jobs a disposable daemon isolated from the shared host.
+Local runs of cases 003, 004 and 005 use the Docker grading sandbox by default. Even with a standalone ClickHouse binary, the API needs the Docker CLI, access to an isolated Docker daemon and a verifier image for the target architecture. Set `DOCKER_HOST` to select the test daemon and `EVALUATION_HARBOR_VERIFIER_IMAGE` to override the default repository. Preload the image when using `EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never`.
 
 Export `EVALUATION_HARBOR_PYTHON` with the path to a Python interpreter that has Harbor installed. If unset, the harness uses `/opt/harbor/bin/python` when present and falls back to the API default of `python3`. Replace the test image's Python path below for other environments.
 
@@ -78,6 +78,14 @@ export EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
 docker info >/dev/null
 CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
 ```
+
+To reproduce the PR gate locally, use Node.js 24 and the same Harbor Python interpreter. Set `E2E_CLICKHOUSE_BINARY` to a standalone ClickHouse executable on hosts without Docker.
+
+```sh
+CORE_E2E_GRADING=process CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
+```
+
+The test entry point permits only the pinned built-in evaluators used by these cases. Harbor runs the same verifier bundle in a Node.js subprocess. Production ignores this test setting and never switches to process mode on Docker errors.
 
 The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Open the run in Actions to see eight jobs.
 
@@ -91,13 +99,19 @@ Every five minutes the separate `PR Result Comment` workflow runs from trusted `
 
 The workflow references a versioned Linux AMD64 image tag. The image includes Node.js, Chromium, OpenCode, and ClickHouse. CI and the platform API share the Harbor build stage. CI uses Python 3.12 at `/opt/harbor/bin/python`, uv 0.9.26 at `/opt/harbor/bin/uv`, and Harbor 0.27.0 without downloading Python dependencies at runtime. Node.js dependencies still come from the repository lockfiles.
 
-The job image includes the Docker CLI. For 003–005 the runner must supply a separate Docker engine per job through a job-local Unix socket or `DOCKER_HOST`. Keep shared host sockets out of PR containers. The preflight uses the API’s Python interpreter, image and pull policy. Missing images are pulled for the current architecture by default. Offline runners must preload the image. Before the browser scenario starts, the API runs an exact-match case and reads back a score of 100 and a Trial ID. The `grading` field of `report.json` retains only the image ID and score. Check `errorCategory` for failures. `VERIFIER_DOCKER_CLI_MISSING` indicates a missing CLI and `VERIFIER_DOCKER_UNAVAILABLE` indicates an inaccessible engine.
+The PR workflow sets `CORE_E2E_GRADING=process` for 003–005 only. Each job runs an exact-match experiment through the API and checks the report and stored result. The gate requires process mode, a SHA-256 verifier bundle digest, a score of 100 and a valid stored Trial UUID. Public reports retain only `mode`, `bundleDigest`, `score` and `trialVerified` under `grading`. Check `errorCategory` for failures.
 
-Before grading, jobs 003–005 publish a read-only check in `docker-environment.json` in their respective `e2e-result-003`, `e2e-result-004` or `e2e-result-005` artifacts. It records CLI availability, default socket status, whether `DOCKER_HOST` is set, engine connectivity, `dockerd` availability and job process permissions. It omits endpoints and credentials. The check does not start an engine, establish Docker-in-Docker support or replace the grading gate.
+Run the independent Docker integration test on a machine with a dedicated engine. Pull the verifier image for that architecture and export its full reference as `INSIGHT_TEST_HARBOR_VERIFIER_IMAGE`. This test covers frozen evidence, Skill script restrictions, cancellation and volume cleanup. Keep shared host Docker sockets out of PR jobs.
+
+```sh
+export DEVICE_HARBOR_PYTHON="${EVALUATION_HARBOR_PYTHON:?}"
+: "${INSIGHT_TEST_HARBOR_VERIFIER_IMAGE:?}"
+node --import tsx --test --test-name-pattern='independent Harbor verifier' test/ST/evaluation/harbor-job.test.mjs
+```
 
 From the repository root, maintainers build a new, unused SWR tag with `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`. Mount the checkout and run the Harbor workflow step with `--init --network none` so the test process has a PID greater than 1. Push the image and verify anonymous pulls before updating every `container.image` in `.atomgit/workflows/pr-e2e.yml` and `pr-result-comment.yml`. Keep the previous tag for rollback.
 
-CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. The `e2e-result-001` through `e2e-result-005` artifacts include stage outcomes, durations, error categories, build identifiers, grading results and Docker environment checks. Raw requests, Trace payloads and credentials stay out of the reports.
+CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. The `e2e-result-001` through `e2e-result-005` artifacts include stage outcomes, durations, error categories, build identifiers and grading results. Raw requests, Trace payloads and credentials stay out of the reports.
 
 ## Run the priority Mock workflows
 

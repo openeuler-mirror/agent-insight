@@ -2158,7 +2158,8 @@ print("python-ok")`).toString('base64') },
 }
 
 test('independent Harbor verifier grades frozen evidence and constrains Skill scripts',
-  { timeout: 60000, skip: !process.env.INSIGHT_TEST_HARBOR_VERIFIER_IMAGE }, async () => {
+  // Includes a cold sandbox check, multiple Trials, cancellation and volume cleanup.
+  { timeout: 180000, skip: !process.env.INSIGHT_TEST_HARBOR_VERIFIER_IMAGE }, async () => {
     const { nativeHarborPython } = await import('../../../apps/client/src/capabilities/execution/harbor-runtime.ts');
     await checkVerifier(await nativeHarborPython(tmpdir(), AbortSignal.timeout(5000)));
 
