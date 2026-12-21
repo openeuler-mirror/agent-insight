@@ -1,8 +1,8 @@
 import type { SkillExperimentComparison } from '../../../../../packages/core/evaluation/interfaces/experiment-service';
-import type { ExperimentTraceAgent } from '../experiment-agent-choices';
+import type { ExperimentTraceAgent } from '../modules/evaluation/experiment-agent-choices';
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError } from '../errors/api-request';
-import type { ApiError } from '../errors/api-request';
+import { ApiRequestError } from '../shared/errors/api-request';
+import type { ApiError } from '../shared/errors/api-request';
 import type { DeviceSelection } from './evaluation-requests';
 import type { BenchmarkDataset, BenchmarkPlan } from './benchmark';
 import type { AgentEvaluationVersionRef } from './agent-evaluation-versions';

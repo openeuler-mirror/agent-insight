@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
-import { WorkspaceShell } from '@/components/shell/WorkspaceShell';
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { WorkspaceShell } from '@/components/shared/layout/WorkspaceShell';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 
 export default async function MainLayout({ children }: { children: React.ReactNode }) {
   const jar = await cookies();

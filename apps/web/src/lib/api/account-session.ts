@@ -1,4 +1,4 @@
-import { sessionExpiredEvent } from '../errors/api-request';
+import { sessionExpiredEvent } from '../shared/errors/api-request';
 
 const inputs = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
 

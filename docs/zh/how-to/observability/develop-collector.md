@@ -9,7 +9,7 @@
 1. 采集代码放在[对应运行时扩展](../../../../extensions/observation/agent-runtimes/jiuwen/)。先保存一份脱敏样本，标出会话、请求、主子 Agent、模型、工具和结束事件。优先保留源时间和委托关系。按 [OTLP 字段](../../reference/otlp-attributes.md)映射，复用现有上报入口。
 2. 若来源使用私有语义，在观测模块的适配器转换，例如 [Jiuwen 映射](../../../../packages/core/observation/adapters/jiuwen-otlp.ts)。同一 Agent 的迭代和委托给另一执行主体要分开。过滤纯健康检查时，同时验证混合批次中的正常 Trace 仍保留。
 3. 按[单框架构建脚本](../../../../deploy/collectors/build-jiuwen.mjs)准备脚本和资源，经 [registerCollector](../../../../deploy/collectors/register-collector.mjs)登记。在[整包构建入口](../../../../deploy/collectors/build-client-install.mjs)加入构建步骤。`unix` 默认覆盖 Linux 和 macOS，单平台例外显式声明。Windows 脚本单独交付。
-4. 核对[安装契约](../../../../apps/server/rest-interfaces/client-install.openapi.json)、[个人安装命令组装](../../../../packages/core/foundation/device-management/adapters/personal-installers.ts)和 [Web 客户端](../../../../apps/web/src/lib/api/client-install.ts)的框架名、系统和选项联动。`extensions/observation/agent-runtimes/registry.json` 当前为空，不能用它判断安装包是否已上线。
+4. 核对[安装契约](../../../../apps/server/rest-interfaces/foundation/device-management/client-install.openapi.json)、[个人安装命令组装](../../../../packages/core/foundation/device-management/adapters/personal-installers.ts)和 [Web 客户端](../../../../apps/web/src/lib/api/client-install.ts)的框架名、系统和选项联动。`extensions/observation/agent-runtimes/registry.json` 当前为空，不能用它判断安装包是否已上线。
 
 ## 检查发布产物
 

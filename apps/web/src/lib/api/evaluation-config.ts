@@ -1,6 +1,6 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
-import type { ApiError } from '../errors/api-request';
+import type { ApiError } from '../shared/errors/api-request';
 
 export type ConfigKind = 'routing' | 'outcome' | 'combined';
 export interface ExpectedSkill { skill: string; version: number | null }

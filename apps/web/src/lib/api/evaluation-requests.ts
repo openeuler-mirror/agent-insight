@@ -1,11 +1,11 @@
 import { experimentAgentName } from '../../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
-import { experimentAgentKey, experimentCandidateHarness, experimentHarness } from '../experiment-agent-choices';
+import { experimentAgentKey, experimentCandidateHarness, experimentHarness } from '../modules/evaluation/experiment-agent-choices';
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
 import { traceFilterParams } from './trace-operations';
 import type { TraceExecutionFilters } from './trace-operations';
 import type { TraceSummary } from './observation';
-import type { ApiError } from '../errors/api-request';
+import type { ApiError } from '../shared/errors/api-request';
 import type { AgentSummary } from './agent-overview';
 import type { TraceCaseSource } from './dataset-backflow';
 

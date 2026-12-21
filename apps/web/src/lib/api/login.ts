@@ -2,7 +2,7 @@ import { clientMessage, createUiError } from '../../i18n/client-message';
 import { readLoginMode } from './account-transport';
 import { requestResponse } from './json-request';
 import type { Translate } from '../../i18n/messages';
-import { ApiRequestError, errorMessage } from '../errors/api-request';
+import { ApiRequestError, errorMessage } from '../shared/errors/api-request';
 
 export type LoginMode = 'project' | 'standalone' | 'organization' | 'idaas_oauth';
 type LoginState = 'authenticated' | 'password_setup';

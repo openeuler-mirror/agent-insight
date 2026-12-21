@@ -1,5 +1,5 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { webLogger } from '@/lib/server/platform-logger';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { webLogger } from '@/lib/shared/server/platform-logger';
 import { clearSession, exchangeSession } from '@/lib/api/session';
 
 export async function POST(request: Request) {

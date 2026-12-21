@@ -1,5 +1,5 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { SkillOptimizationCatalog } from '@/components/optimization/SkillOptimization';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { SkillOptimizationCatalog } from '@/components/modules/optimization/SkillOptimization';
 
 export const dynamic = 'force-dynamic';
 

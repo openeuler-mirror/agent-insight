@@ -1,7 +1,7 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { TraceWorkspace } from '@/components/observation/TraceWorkspace';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { TraceWorkspace } from '@/components/modules/observation/TraceWorkspace';
 import { readTracePageFilters } from '@/lib/api/trace-operations';
-import { resolveInferenceAnalysisOrigin } from '@/lib/observation/trace-inference';
+import { resolveInferenceAnalysisOrigin } from '@/lib/modules/observation/trace-inference';
 
 export const dynamic = 'force-dynamic';
 

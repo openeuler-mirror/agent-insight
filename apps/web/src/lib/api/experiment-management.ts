@@ -1,7 +1,7 @@
 import { createUiError } from '../../i18n/client-message';
 import type { EvaluatorRef, ExperimentEvidence, ExperimentResult } from './evaluation';
 import type { PreparationReference } from './benchmark';
-import type { ApiError } from '../errors/api-request';
+import type { ApiError } from '../shared/errors/api-request';
 import { requestResponse } from './json-request';
 
 export interface ExperimentCaseFailure {

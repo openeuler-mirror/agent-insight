@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { defaultTraceBranches, indexTraceSpans, traceSpanKind, traceSpanName } from '../../../../../apps/web/src/lib/observation/trace-detail';
-import { traceModelEvent, traceModelSummary } from '../../../../../apps/web/src/lib/observation/trace-model-event';
-import { traceInferenceCalls, resolveInferenceAnalysisOrigin, inferenceAnalysisUrl } from '../../../../../apps/web/src/lib/observation/trace-inference';
+import { defaultTraceBranches, indexTraceSpans, traceSpanKind, traceSpanName } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
+import { traceModelEvent, traceModelSummary } from '../../../../../apps/web/src/lib/modules/observation/trace-model-event';
+import { traceInferenceCalls, resolveInferenceAnalysisOrigin, inferenceAnalysisUrl } from '../../../../../apps/web/src/lib/modules/observation/trace-inference';
 
 const traceId = 'a'.repeat(32);
 const agent = '1000000000000000';

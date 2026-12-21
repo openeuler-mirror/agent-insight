@@ -102,7 +102,7 @@ test('unreviewed pages make one bounded request each with 301 diagnoses and 1001
     return Response.json({ items: source.slice(offset, offset + limit), ...(offset + limit < source.length && { nextCursor: String(offset + limit) }) });
   };
   t.after(() => { globalThis.fetch = original; });
-  const { apiFetch } = await import('../../../../../apps/web/src/lib/diagnosis/presentation-client');
+  const { apiFetch } = await import('../../../../../apps/web/src/lib/modules/diagnosis/presentation-client');
   const read = async (page: number) => (await apiFetch('/v1/projects/p/observation/observation-data?' +
     new URLSearchParams({ diagnosis: 'unreviewed', page: String(page), pageSize: '10', agentName: 'agent', skill: 'reader' }), { signal: controller.signal })).json();
   const first = await read(1); assert.equal(calls.length, 1);

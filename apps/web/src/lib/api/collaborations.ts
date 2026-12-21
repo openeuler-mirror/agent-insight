@@ -1,5 +1,5 @@
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError, type ApiError } from '../errors/api-request';
+import { ApiRequestError, type ApiError } from '../shared/errors/api-request';
 
 export interface CollaborationSummary {
   collaborationId: string;

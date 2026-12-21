@@ -1,6 +1,6 @@
 import type { DiagnosisRunCapabilities } from '../../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError, type ApiError } from '../errors/api-request';
+import { ApiRequestError, type ApiError } from '../shared/errors/api-request';
 import type { DiagnosisContextSnapshot, DiagnosisSourceRef } from '../../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import type { ExecutionDiagnosisReport, DebugProgress } from './execution-diagnosis';
 import type { TraceDiagnosisMetadata } from '../../../../../packages/core/diagnosis/interfaces/trace-diagnosis-run-service';

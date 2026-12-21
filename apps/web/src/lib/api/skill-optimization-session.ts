@@ -1,7 +1,7 @@
 import { createUiError } from '../../i18n/client-message';
 import { readServerEvents } from './event-stream';
 import { requestResponse } from './json-request';
-import { ApiRequestError, type ApiError } from '../errors/api-request';
+import { ApiRequestError, type ApiError } from '../shared/errors/api-request';
 
 export const skillOptimizationFeedbackLimit = 8192;
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { createEvaluatorSkillRunner } from '../../../../../apps/server/src/controllers/evaluator-skill-runner';
+import { createEvaluatorSkillRunner } from '../../../../../apps/server/src/controllers/evaluation/evaluator-skill-runner';
 import { createEvaluatorSkillTool } from '../../../../../packages/core/evaluation/adapters/evaluator-skill-runtime';
 import { evaluatorSkillRunnerPath } from '../../../../../packages/core/evaluation/interfaces/evaluator-skill-runner';
 import { judgeCustomTrajectory } from '../../../../../packages/core/evaluation/application/trajectory-custom-evaluators';

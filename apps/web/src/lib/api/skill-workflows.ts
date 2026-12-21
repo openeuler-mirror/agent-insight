@@ -2,7 +2,7 @@ import { createUiError } from '../../i18n/client-message';
 import { decodeAgentInteraction, type AgentInteraction } from './agent-runtime';
 import { readServerEvents } from './event-stream';
 import { requestResponse } from './json-request';
-import { ApiRequestError, type ApiError } from '../errors/api-request';
+import { ApiRequestError, type ApiError } from '../shared/errors/api-request';
 
 export interface SkillExecution {
   traceId?: string;

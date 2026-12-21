@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
 import type { ReliabilityMarker } from '../../../../../apps/web/src/lib/api/execution-evidence';
-import { indexTraceSpans } from '../../../../../apps/web/src/lib/observation/trace-detail';
-import { markersBySpan, projectTraceRecovery } from '../../../../../apps/web/src/lib/observation/trace-reliability';
+import { indexTraceSpans } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
+import { markersBySpan, projectTraceRecovery } from '../../../../../apps/web/src/lib/modules/observation/trace-reliability';
 
 const start = '1796306400000000000';
 const traceId = 'aa'.repeat(16);

@@ -10,7 +10,7 @@ import {
   reliabilityClassLabel,
   reliabilityConditionLabel,
   reliabilitySubtypeDescription,
-} from '../../../../../apps/web/src/lib/harbor-reliability';
+} from '../../../../../apps/web/src/lib/modules/evaluation/harbor-reliability';
 
 interface CatalogPayload {
   classes: Array<{ key: string; label: string; defaults: string[] }>;
@@ -93,20 +93,20 @@ test('web UI components preserve timeoutSeconds upper bound 3600 and reliability
   const benchmarkApi = readWeb('lib/api/benchmark.ts');
   assert.match(benchmarkApi, /timeoutSeconds <= \(allowsTaskTimeout \? 86_400 : 3600\)/);
 
-  const benchmarkForm = readWeb('components/evaluation/BenchmarkExperimentForm.tsx');
-  const fields = readWeb('components/evaluation/ExperimentExecutionFields.tsx');
+  const benchmarkForm = readWeb('components/modules/evaluation/BenchmarkExperimentForm.tsx');
+  const fields = readWeb('components/modules/evaluation/ExperimentExecutionFields.tsx');
   assert.match(fields, /minTimeout = 30/);
   assert.match(fields, /min=\{minTimeout\} max=\{maxTimeout\}/);
   assert.match(benchmarkForm, /maxTimeout=\{usesTaskTimeout \? 86400 : 3600\}/);
   assert.match(benchmarkForm, /!reliability && benchmark\?\.supportsAdditionalEvaluators/);
   assert.match(benchmarkForm, /!reliability && additionalEvaluators\.length/);
 
-  const report = readWeb('components/evaluation/HarborExperimentReport.tsx');
+  const report = readWeb('components/modules/evaluation/HarborExperimentReport.tsx');
   assert.match(report, /<ReliabilityPanel summary=\{report\.reliability\} \/>/);
   assert.match(report, /item\.canDelete !== false/);
   assert.match(report, /<ReliabilityCaseResult item=\{item\} \/>/);
 
-  const panel = readWeb('components/evaluation/ReliabilityPanel.tsx');
+  const panel = readWeb('components/modules/evaluation/ReliabilityPanel.tsx');
   assert.match(report, /api\.report\(projectId, id, \{ page, pageSize, caseId, condition, class: perturbationClass \}/);
   assert.match(panel, /<ConditionTable summary=\{summary\} \/>/);
   assert.match(panel, /row\.comparableRuns\?\.baseline/);
@@ -115,14 +115,14 @@ test('web UI components preserve timeoutSeconds upper bound 3600 and reliability
   assert.match(panel, /'evaluation\.reliability\.hookCheckFailed'/);
   assert.match(panel, /\{check\.check\}/);
 
-  const picker = readWeb('components/evaluation/ReliabilityClassPicker.tsx');
+  const picker = readWeb('components/modules/evaluation/ReliabilityClassPicker.tsx');
   assert.match(picker, /beforePerturbation/);
   assert.match(picker, /afterPerturbation/);
 
-  const workspace = readWeb('components/evaluation/ExperimentWorkspace.tsx');
+  const workspace = readWeb('components/modules/evaluation/ExperimentWorkspace.tsx');
   assert.match(workspace, /!isReliabilityExperiment/);
 
-  const caseDetail = readWeb('components/evaluation/HarborExperimentCaseDetail.tsx');
+  const caseDetail = readWeb('components/modules/evaluation/HarborExperimentCaseDetail.tsx');
   assert.match(caseDetail, /<ReliabilityEvidenceCard reliability=\{item\.reliability\} \/>/);
   assert.match(caseDetail, /harborCaseEvidence\(item\)/);
   assert.match(caseDetail, /reliabilityArtifacts\.map\(/);

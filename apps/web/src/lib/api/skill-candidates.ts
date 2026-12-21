@@ -1,6 +1,6 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
-import type { ApiError } from '../errors/api-request';
+import type { ApiError } from '../shared/errors/api-request';
 import { isDraftVerification, type OptimizationDraftVerification } from './skill-optimization-session';
 
 export type SkillCandidateStatus = 'optimizing' | 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' |

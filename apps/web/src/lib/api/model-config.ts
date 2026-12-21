@@ -1,6 +1,6 @@
 import { clientMessage, createUiError } from '../../i18n/client-message';
 import { requestResponse } from './json-request';
-import { ApiRequestError } from '../errors/api-request';
+import { ApiRequestError } from '../shared/errors/api-request';
 
 export type ModelProtocol = 'openai-compatible' | 'anthropic';
 export interface ModelConnectionInput {

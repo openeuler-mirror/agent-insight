@@ -1,5 +1,5 @@
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError, type ApiError } from '../errors/api-request';
+import { ApiRequestError, type ApiError } from '../shared/errors/api-request';
 
 export type QualityWindow = '1d' | '1w' | '1m';
 type QualityStatus = '达标' | '关注' | '异常';

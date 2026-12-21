@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { pageLoginRedirect } from './lib/api/session';
-import { getDeploymentProjectId } from './lib/server/deployment-project';
+import { getDeploymentProjectId } from './lib/shared/server/deployment-project';
 
 export async function proxy(request: NextRequest) {
   const token = request.cookies.get('obs_session')?.value ?? request.cookies.get('ai_account_session')?.value;

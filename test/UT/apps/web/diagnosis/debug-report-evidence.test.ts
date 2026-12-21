@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { getModuleActivity, getNewModuleSequences, groupDebugReportEvidence, preserveTaskProgress } from '../../../../../apps/web/src/components/diagnosis/debug-report-evidence';
+import { getModuleActivity, getNewModuleSequences, groupDebugReportEvidence, preserveTaskProgress } from '../../../../../apps/web/src/components/modules/diagnosis/debug-report-evidence';
 import type { ExecutionDiagnosisReport, DebugProgressEvent, DebugResult } from '../../../../../apps/web/src/lib/api/execution-diagnosis';
 
 const systemIssue: ExecutionDiagnosisReport['issues'][number] = {

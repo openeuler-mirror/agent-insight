@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   evaluatorSelectionContext, evaluatorSelectionIssue, refreshExperimentEvaluators, selectedEvaluatorIssue,
-} from '../../../../../apps/web/src/lib/experiment-evaluator-selection';
+} from '../../../../../apps/web/src/lib/modules/evaluation/experiment-evaluator-selection';
 import type { EvaluatorDescriptor, ExperimentEvidence } from '../../../../../apps/web/src/lib/api/evaluation';
 
 const evaluator = (key: string, required: string[] = []): EvaluatorDescriptor => ({ key, version: '1.0.0', required });

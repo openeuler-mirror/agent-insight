@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTraceOperations, readTracePageFilters, resolveTracePageFilters, traceFilterParams, traceListSelectionId, tracePageFilterParams, traceProductSourceLabel } from '../../../../../apps/web/src/lib/api/trace-operations';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
-import { tracePageItems } from '../../../../../apps/web/src/lib/observation/trace-page-items';
+import { tracePageItems } from '../../../../../apps/web/src/lib/modules/observation/trace-page-items';
 
 test('applies server filters and binds the cursor to the same filtered request', async () => {
   const api = createTraceOperations(async input => {

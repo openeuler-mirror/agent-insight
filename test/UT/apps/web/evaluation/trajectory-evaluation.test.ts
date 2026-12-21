@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTrajectoryEvaluationApi, type TrajectoryResult } from '../../../../../apps/web/src/lib/api/trajectory-evaluation';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
-import { caseAnalysisDefaults, indexedTrajectoryExecution, readTrajectoryCaseConfig, summarizeTrajectoryAnalysis, summarizeTrajectoryExecution, trajectoryEvaluatorTraces } from '../../../../../apps/web/src/lib/trajectory-analysis';
+import { caseAnalysisDefaults, indexedTrajectoryExecution, readTrajectoryCaseConfig, summarizeTrajectoryAnalysis, summarizeTrajectoryExecution, trajectoryEvaluatorTraces } from '../../../../../apps/web/src/lib/modules/evaluation/trajectory-analysis';
 
 test('restores only complete pinned references and distinct evaluator IDs from the scoped preference', () => {
   const defaults = { references: [], evaluatorIds: [...caseAnalysisDefaults] };

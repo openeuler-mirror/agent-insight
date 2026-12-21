@@ -2,7 +2,7 @@ import { deepEqual, equal, rejects } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCustomEvaluatorApi, type CustomEvaluator } from '../../../../../apps/web/src/lib/api/custom-evaluators';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
-import { compareCustomEvaluatorVersions } from '../../../../../apps/web/src/lib/custom-evaluator-version-comparison';
+import { compareCustomEvaluatorVersions } from '../../../../../apps/web/src/lib/modules/evaluation/custom-evaluator-version-comparison';
 
 const evaluator: CustomEvaluator = {
   id: 'custom-test', name: 'case_judge', category: 'res', description: '', status: 'draft',

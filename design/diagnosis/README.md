@@ -9,10 +9,10 @@
 | 位置 | 职责 |
 | --- | --- |
 | `apps/web/src/app/(main)/(diagnosis)/diagnosis/` | 诊断页面路由与导航上下文。 |
-| `apps/web/src/components/diagnosis/` | 首页、轨迹选择、任务详情和共享报告交互。 |
+| `apps/web/src/components/modules/diagnosis/` | 首页、轨迹选择、任务详情和共享报告交互。 |
 | `apps/web/src/lib/api/diagnosis.ts` | 诊断任务 REST 客户端与响应类型。 |
-| `apps/web/src/lib/diagnosis/` | 轨迹阅读模型、报告格式适配与前端展示模型。 |
-| `apps/server/src/controllers/` | HTTP 解析、可信身份上下文及 E2 公开服务调用。 |
+| `apps/web/src/lib/modules/diagnosis/` | 轨迹阅读模型、报告格式适配与前端展示模型。 |
+| `apps/server/src/controllers/diagnosis/` | 匹配诊断请求，获取可信身份上下文，调用 E2 公开服务并映射响应。传输层解析复用 `apps/server/src/http/`。 |
 | `apps/server/src/bootstrap/diagnosis.ts` | 加载注册表，选择默认实现并装配共享依赖。 |
 | `packages/core/diagnosis/interfaces/` | 任务、插件、证据和报告的公开契约。 |
 | `packages/core/diagnosis/application/` | 证据固定、参数校验、幂等、任务生命周期、租约、取消和结果发布。 |
@@ -35,7 +35,7 @@ Foundation 提供模型调用、受限工具运行时、存储、日志和错误
 
 来源入口通过受校验的站内返回地址保留导航上下文。普通实验提交与诊断历史返回原 Case，Benchmark 返回原实验报告；返回地址只接受诊断、轨迹、具体实验报告和实验 Case 路由，不允许外站地址、接口地址或报告循环。
 
-精确 HTTP 契约见[诊断 OpenAPI](../../apps/server/rest-interfaces/diagnosis.openapi.json)；跨模块任务能力见[DiagnosisTaskService](../../packages/core/diagnosis/interfaces/diagnosis-service.ts)。
+精确 HTTP 契约见[诊断 OpenAPI](../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json)；跨模块任务能力见[DiagnosisTaskService](../../packages/core/diagnosis/interfaces/diagnosis-service.ts)。
 
 ## 关键决策
 

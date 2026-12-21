@@ -1,5 +1,5 @@
 import { requireRootlessSkillDocker, runEvaluatorSkillInDocker } from '../../../../packages/core/evaluation/adapters/evaluator-skill-sandbox';
-import { createEvaluatorSkillRunner } from '../controllers/evaluator-skill-runner';
+import { createEvaluatorSkillRunner } from '../controllers/evaluation/evaluator-skill-runner';
 import { required } from './config';
 
 async function main() {

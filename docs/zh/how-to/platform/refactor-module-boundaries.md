@@ -6,6 +6,7 @@
 
 | 开发者要定义什么 | 必须放在哪里 | 评审时核对什么 |
 | --- | --- | --- |
+| Web 组件与辅助逻辑 | `apps/web/src/components/` 和 `apps/web/src/lib/` | 两层分别按 `shared/` 和 `modules/<业务域>/` 归档，REST 客户端使用 `lib/api/`。共享层不直接依赖业务模块，辅助逻辑不导入组件。见 [Web 文件归属](extend-web.md#文件归属)。 |
 | 页面调用的 HTTP 方法、路径、请求和响应 | `apps/server/rest-interfaces/` 下所属领域的 OpenAPI | Web 通过 REST 访问业务。项目授权由服务再次检查，身份来自可信入口。 |
 | HTTP 请求处理 | `apps/server/src/controllers/` | 将请求转成服务输入，将结果或异常转成统一响应。URL、查询串等 HTTP 解析放在 `apps/server/src/http/`。Controller 调用 `interfaces/` 中的公开服务，按需复用 `validation/` 的业务入参校验和错误定义。 |
 | 其他模块调用的业务方法 | 能力提供方的 `packages/core/<模块>/interfaces/` 根层 | 调用方通过公开服务及其输入输出访问能力。 |
@@ -19,6 +20,18 @@
 公开实验计划的评估器快照由 `evaluation/interfaces/experiment-service.ts` 定义。Web 引用此契约时不应加载内部裁判或校验库。观测的分析查询使用 `foundation/storage` 导出的 `AnalyticalQueryClient` 契约，驱动由存储运行时装配。Coding Agent 示例的会话、设备执行与对比逻辑归 `coding-demo`。
 
 普通实验选择已有 Trace 时，表格分别标注链路标识与会话或任务标识。选择时核验详情中的有效输出。执行进度按阶段显示失败，设备返回已知错误码时显示对应处理提示，未知错误保留通用说明。仅规则检查通过时，Skill 工作台会提示未进行模型评估。
+
+## Server 文件归属
+
+以 `apps/server/` 为根目录。根据接口实际提供的能力选择所属 Core 模块，沿用 `observation`、`evaluation`、`diagnosis`、`optimization`、`project-auth` 或 `foundation/<子模块>`。例如批量评测的 URL 包含 `diagnosis/batch-tasks`，契约与控制器仍归提供服务的 `evaluation/`。设备命令、设备管理与通信协议分别归 `foundation/device-commands/`、`foundation/device-management/` 和 `foundation/device-protocol/`。
+
+| 位置 | 放置规则 |
+| --- | --- |
+| `rest-interfaces/<归属>/`、`src/controllers/<归属>/` | 契约与控制器按相同规则归档。一个控制器可处理多份契约，按实际文件建目录。现有 `coding-demo.openapi.json` 和 `coding-demo.ts` 保持原路径。 |
+| `src/http/` | `shared/` 放通用凭据处理、请求体读取和 JSON 响应。`modules/<业务模块>/` 和 `foundation/<子模块>/` 放专用的路径、查询串和载荷解析。 |
+| `src/runtime/`、`src/bootstrap/` | 前者放后台任务与设备连接共用的调度机制。后者负责依赖装配、显式注册处理器、监听和关闭。业务流程仍由 Core 实现。 |
+
+移动文件时检查静态与动态导入、OpenAPI 相对 `$ref` 及其片段、[设计总契约](../../../../design/platform/frontend-backend-separation/重构接口.openapi.json)中的协议引用、测试路径和文档链接。纯目录调整应保留启动路径、路由匹配顺序及对外契约。运行 [Server 边界单测](../../../../test/UT/apps/server/shared/controller-core-boundaries.test.ts) 并回归相关请求与设备通信。
 
 ## 平台内置 Agent 运行时
 
@@ -176,15 +189,15 @@ Trace 详情页每次请求最多 100 个分页 Span。进入子 Agent 深链接
 
 Agent 概览先展示父子 Agent，再展示调用统计和 Token 消耗。系统提示与 Hook 上下文在各自页签查看和复制。切换到工具等节点后再返回 Agent，会恢复原来选择的可用页签。
 
-已接通的 REST 路径、输入和错误响应见[观测 REST 契约](../../../../apps/server/rest-interfaces/observation.openapi.json)。
+已接通的 REST 路径、输入和错误响应见[观测 REST 契约](../../../../apps/server/rest-interfaces/observation/observation.openapi.json)。
 
 ### 验证迁入的页面和接口
 
 - Trace 详情可导出当前已索引的 Span。评测和诊断通过版本、幂等键和 `TraceEvidenceService.freeze()` 保存不可变证据。跨实例测试覆盖后续 Span 写入后重放原有引用、拒绝过期版本和拒绝复用冲突的幂等键。运行 `TEST_TRANSACTIONAL=postgresql node --test test/ST/observation/observation-multi-instance.test.mjs`。
-- 评测集的创建与替换需要 `Idempotency-Key`，替换还需要用 `If-Match` 指定版本。运行 `node --test test/ST/evaluation/dataset-multi-instance.test.mjs`，检查两个实例之间的重复创建、并发编辑、历史读取和项目隔离。评估器从扩展注册表加载，页面从评测 REST 读取实际清单。新评估器按 `key` 和 `version` 注册。 [评测 REST 契约](../../../../apps/server/rest-interfaces/evaluation.openapi.json)
+- 评测集的创建与替换需要 `Idempotency-Key`，替换还需要用 `If-Match` 指定版本。运行 `node --test test/ST/evaluation/dataset-multi-instance.test.mjs`，检查两个实例之间的重复创建、并发编辑、历史读取和项目隔离。评估器从扩展注册表加载，页面从评测 REST 读取实际清单。新评估器按 `key` 和 `version` 注册。 [评测 REST 契约](../../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json)
 - 导入 CSV 时，表头需同时包含输入和预期输出两列。无表头时依次填写输入和预期输出。给包含逗号、换行或双引号的字段加双引号，字段内用两个双引号表示一个双引号。普通和轨迹评测集可保留只填写预期输出的用例。
-- 打开 `/quality` 查看质量监控。按 Agent、时间范围和 Skill 筛选。「质量结论」显示综合分、样本量和优先处理的问题。带执行证据的问题可以直接打开对应诊断。在「统一问题汇总」查看错误节点分布、发生次数、影响度和关联 Trace 数。点击「诊断 Top 簇」可对最高影响且带执行证据的问题发起后台诊断。在「综合分析」点击过程、成本或错误卡片可跳到对应明细。在「成本与质量趋势」切换综合、过程和成本曲线，悬停或聚焦时段可以查看样本数、异常标记和已记录的 P95 时延。点击有样本的时段可查到对应执行。「过程分析」展示各指标的优先级和适用条件，无有效样本时显示 N/A。展开「执行记录评分」查看 Trace ID、任务、评分、工具、成本与安全信号。点击行或 Trace ID 可进入该次执行的诊断。在表头清除趋势时段后回到整个报告范围。原生报表使用当前账号归属的已索引 Trace 和同一账号的轨迹评测结果。运行 `node --test test/ST/evaluation/evaluation-dataset-generation-no-mock.test.mjs` 验证双实例读回。 [质量监控 REST 契约](../../../../apps/server/rest-interfaces/evaluation-insights.openapi.json)
-- Web 会话通过项目身份接口校验凭据。部署当前按配置启用项目凭据适配器。 [项目身份 REST 契约](../../../../apps/server/rest-interfaces/access.openapi.json)
+- 打开 `/quality` 查看质量监控。按 Agent、时间范围和 Skill 筛选。「质量结论」显示综合分、样本量和优先处理的问题。带执行证据的问题可以直接打开对应诊断。在「统一问题汇总」查看错误节点分布、发生次数、影响度和关联 Trace 数。点击「诊断 Top 簇」可对最高影响且带执行证据的问题发起后台诊断。在「综合分析」点击过程、成本或错误卡片可跳到对应明细。在「成本与质量趋势」切换综合、过程和成本曲线，悬停或聚焦时段可以查看样本数、异常标记和已记录的 P95 时延。点击有样本的时段可查到对应执行。「过程分析」展示各指标的优先级和适用条件，无有效样本时显示 N/A。展开「执行记录评分」查看 Trace ID、任务、评分、工具、成本与安全信号。点击行或 Trace ID 可进入该次执行的诊断。在表头清除趋势时段后回到整个报告范围。原生报表使用当前账号归属的已索引 Trace 和同一账号的轨迹评测结果。运行 `node --test test/ST/evaluation/evaluation-dataset-generation-no-mock.test.mjs` 验证双实例读回。 [质量监控 REST 契约](../../../../apps/server/rest-interfaces/evaluation/evaluation-insights.openapi.json)
+- Web 会话通过项目身份接口校验凭据。部署当前按配置启用项目凭据适配器。 [项目身份 REST 契约](../../../../apps/server/rest-interfaces/project-auth/access.openapi.json)
 - 设备命令按项目和设备保存。运行 `node --import tsx --test test/ST/foundation/device-commands/device-command-delivery.test.mjs` 验证并发入队、租约到期重投、收件确认与结果重放。要验证 openGauss Lite，设置 `TEST_TRANSACTIONAL=opengauss` 和 `TEST_OPENGAUSS_ARCHIVE`。测试通过独立数据库连接调用命令服务。
 
 ### openGauss Lite 6.0.5 设备下发运行时问题（!770 复审）
@@ -215,7 +228,7 @@ TEST_TRANSACTIONAL=opengauss TEST_OPENGAUSS_ARCHIVE=/path/to/opengauss-lite.tgz 
 
 可在同一个平台进程设置多个 Mock 开关。各模块的开关、演示入口和范围见[主方案的联调表](../../../../design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#第-2-步优先能力联调)。使用常规项目凭据进入页面，读取或写入模拟资源时仍校验调用身份。联调数据存在本进程，重启后清空。
 
-- Benchmark 默认自动生成结果。要从外部测试程序推送进度、终态和产物，同时设置 `EVALUATION_BENCHMARK_CALLBACK_DEVICE_SECRET` 和 `EVALUATION_BENCHMARK_CALLBACK_EVALUATION_SECRET`。两个密钥各至少 24 字符，且彼此及与平台项目令牌不同。回调凭据是 `base64url(resourceId).base64url(HMAC-SHA256(secret, JSON.stringify([projectId, kind, resourceId])))`。执行用 `execution` 和执行 ID，评估用 `evaluation` 和评估 ID。六个入口的请求字段及 multipart 表单见 [Benchmark REST 契约](../../../../apps/server/rest-interfaces/benchmark.openapi.json)。
+- Benchmark 默认自动生成结果。要从外部测试程序推送进度、终态和产物，同时设置 `EVALUATION_BENCHMARK_CALLBACK_DEVICE_SECRET` 和 `EVALUATION_BENCHMARK_CALLBACK_EVALUATION_SECRET`。两个密钥各至少 24 字符，且彼此及与平台项目令牌不同。回调凭据是 `base64url(resourceId).base64url(HMAC-SHA256(secret, JSON.stringify([projectId, kind, resourceId])))`。执行用 `execution` 和执行 ID，评估用 `evaluation` 和评估 ID。六个入口的请求字段及 multipart 表单见 [Benchmark REST 契约](../../../../apps/server/rest-interfaces/evaluation/benchmark.openapi.json)。
 - 工作台静态评测通过样例使用 `workbench-mock-session-example`。使用 `workbench-mock-session-static-repair` 启动失败样例，静态检查阻塞后可进入 AI 修复会话，查看模拟候选差异与复验结果。
 - 工作台 Watch Mode 从已有 Trace 启动。启动后自动追加一条模拟 Trace 并评分。可从实验报告查看结果并停止自动跟踪。
 - 实验式轨迹评测和 Agent 调试可同时开启 `OBSERVATION_EXECUTION_ARCHIVE_MOCK=1`。选择示例任务 `mock-trace-diagnosis-task`，或读取示例执行 `mock-trace-diagnosis-execution` 的会话与可靠性证据。
@@ -260,7 +273,7 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 通过 `PATCH /v1/projects/{projectId}/observation/data` 按执行编号或唯一任务编号保存任务文本、标签或反馈。标注只在当前调用者的浏览和查询结果中显示，Trace 详情及导出的原始证据保留采集内容。修改最终结果时，同时保存修订值并登记重评任务。使用返回记录中的 `rejudgeJobId` 查询评分或失败原因。重评使用该次修订值及匹配的结果评测配置。
 
-原生 OpenTelemetry SDK 或 Collector 使用 OTLP/HTTP。以 SDK 环境变量为例，将 `OTEL_EXPORTER_OTLP_PROTOCOL` 设为 `http/protobuf` 或 `http/json`，将 `OTEL_EXPORTER_OTLP_ENDPOINT` 设为 `https://平台地址/v1/projects/项目ID/observation/otlp`。SDK 会追加 `/v1/traces`、`/v1/logs` 或 `/v1/metrics`。各信号单独配置 endpoint 时填完整地址。使用 `OTEL_EXPORTER_OTLP_HEADERS` 设置 `Authorization=Bearer%20<项目采集凭据>`，平台按凭据和路径确定项目及上报者。[采集 REST 契约](../../../../apps/server/rest-interfaces/observation-ingestion.openapi.json)
+原生 OpenTelemetry SDK 或 Collector 使用 OTLP/HTTP。以 SDK 环境变量为例，将 `OTEL_EXPORTER_OTLP_PROTOCOL` 设为 `http/protobuf` 或 `http/json`，将 `OTEL_EXPORTER_OTLP_ENDPOINT` 设为 `https://平台地址/v1/projects/项目ID/observation/otlp`。SDK 会追加 `/v1/traces`、`/v1/logs` 或 `/v1/metrics`。各信号单独配置 endpoint 时填完整地址。使用 `OTEL_EXPORTER_OTLP_HEADERS` 设置 `Authorization=Bearer%20<项目采集凭据>`，平台按凭据和路径确定项目及上报者。[采集 REST 契约](../../../../apps/server/rest-interfaces/observation/observation-ingestion.openapi.json)
 
 三类信号均支持 gzip。成功返回 HTTP 200，Trace 会异步建立索引。Trace 保留上报的原始字节，Log 和 Metric 以 OTLP JSON 信封归档，保留资源和采集范围。查询上报错误日志时使用响应的 `X-Error-Id` 和 `X-Error-Code`。可用 `node --test test/ST/observation/observation-indexed-no-mock.test.mjs` 复验双实例。Langfuse 通过专用 HTTPS 地址和 `OBSERVATION_LANGFUSE_PUBLIC_KEY`、`OBSERVATION_LANGFUSE_SECRET_KEY` 上报。
 
@@ -454,7 +467,7 @@ Goal Plus 专用观测页、安装选项和快照接口已下线。已有 Goal P
 
 执行后评分默认使用 API 内置的 OpenCode v2，按任务所属账号读取激活的模型注册配置。每条平台用例在独立进程中执行，以用例输入作为提示，禁用工具。指定设备执行时使用设备本地的 Agent。固定运行时覆盖方式见 [配置参考](../../reference/platform/configuration.md)。
 
-`node --test test/ST/evaluation/experiment-multi-instance.test.mjs` 运行已有 Trace 评分的双实例验收。将 `EXPERIMENT_TEST_OPENCODE_BINARY` 指向实际 OpenCode v2 可执行文件，可在同一验收中运行执行后评分。测试为 CLI 启动本地确定性模型响应服务。现有实验的 REST 操作、输入、状态和结果见[评测 REST 契约](../../../../apps/server/rest-interfaces/evaluation.openapi.json)。
+`node --test test/ST/evaluation/experiment-multi-instance.test.mjs` 运行已有 Trace 评分的双实例验收。将 `EXPERIMENT_TEST_OPENCODE_BINARY` 指向实际 OpenCode v2 可执行文件，可在同一验收中运行执行后评分。测试为 CLI 启动本地确定性模型响应服务。现有实验的 REST 操作、输入、状态和结果见[评测 REST 契约](../../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json)。
 
 普通实验的用例列表支持每页 10、20、50 或 100 条。通过列表打开用例后，返回时恢复原页大小和已有翻页位置。质量监控可通过分区导航查看总评、维度、问题、趋势、过程和执行。展开趋势后选择时间点，可查看该时段的执行记录。
 
@@ -487,7 +500,7 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 | `DEVICE_OPENCODE_WORKING_DIRECTORY` | 用例工作目录的绝对路径。缺省使用评测进程的启动目录。 |
 | `DEVICE_OPENCODE_CONFIG`、`DEVICE_OPENCODE_MODEL`、`DEVICE_OPENCODE_AGENT` | 可选的配置文件绝对路径、`提供方/模型` 和 Agent 名称。实验选定的 Agent 和模型优先。旧版默认执行入口使用此处配置或本机默认设置。 |
 
-页面创建实验，选择「执行后评分」和「设备 OpenCode」，保存并启动。设备持久保存命令后确认收件，在本地工作目录创建 OpenCode 会话并使用本机配置和权限。设备通过同一任务回执提交采集到的 OTLP Trace，平台索引后评分。结果中的「查看 Trace」打开同一次执行中的主 Agent、子 Agent、模型或工具节点以及用例输出。设备会记录已经开始的命令。设备进程中断且没有保存结果时，回传中断状态，避免自动重复调用工具。平台取消实验时会停止平台侧评分，设备上的运行由本地超时或进程停止结束。没有评分时，可用报告里的错误码与定位编号查询日志。[设备 REST 契约](../../../../apps/server/rest-interfaces/device-execution.openapi.json)
+页面创建实验，选择「执行后评分」和「设备 OpenCode」，保存并启动。设备持久保存命令后确认收件，在本地工作目录创建 OpenCode 会话并使用本机配置和权限。设备通过同一任务回执提交采集到的 OTLP Trace，平台索引后评分。结果中的「查看 Trace」打开同一次执行中的主 Agent、子 Agent、模型或工具节点以及用例输出。设备会记录已经开始的命令。设备进程中断且没有保存结果时，回传中断状态，避免自动重复调用工具。平台取消实验时会停止平台侧评分，设备上的运行由本地超时或进程停止结束。没有评分时，可用报告里的错误码与定位编号查询日志。[设备 REST 契约](../../../../apps/server/rest-interfaces/foundation/device-protocol/device-execution.openapi.json)
 
 设置 `EXPERIMENT_TEST_OPENCODE_BINARY` 后，运行 `node --import tsx --test test/ST/evaluation/experiment-multi-instance.test.mjs`。测试使用两个平台实例、共用事务库和分析库，核对 A 实例入队、B 实例完整推送、断线补发、旧尝试确认拒绝及重复指令去重。注册设备的实际 OpenCode 用例通过验证代理执行，代理拒绝普通领取 GET，并重放已完成的 WebSocket 指令。测试核对同一次执行的父子 Span 和评分，模型响应由本地测试服务提供。
 
@@ -503,7 +516,7 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 设备登记并连接后，在新建实验中选择对应 Benchmark 数据集和在线设备。平台持久化用例，再通过 WebSocket 推送完整任务。设备在同一连接确认收件、报告进度和提交结果。产物文件通过 HTTP 上传，结果携带平台返回的产物引用。平台核对引用归属后，评分端校验字节和摘要，再运行评分程序。报告可查看状态、得分、失败原因及产物。设备一次处理一项用例。平台取消后拒绝迟到回传，运行中的外部程序由设备本地超时和运行器处理。
 
-登记设备使用 `POST /v1/projects/{projectId}/artifacts` 上传原始文件字节。凭据限定到单次 Benchmark 运行，上传响应丢失后可重传同一文件并取得原回执。外部评分器也可以通过同一入口上传评分证据，使用评分运行专用凭据。此前的 multipart 端点仍供已有调用方使用。 [产物上传 REST 契约](../../../../apps/server/rest-interfaces/artifact-upload.openapi.json)
+登记设备使用 `POST /v1/projects/{projectId}/artifacts` 上传原始文件字节。凭据限定到单次 Benchmark 运行，上传响应丢失后可重传同一文件并取得原回执。外部评分器也可以通过同一入口上传评分证据，使用评分运行专用凭据。此前的 multipart 端点仍供已有调用方使用。 [产物上传 REST 契约](../../../../apps/server/rest-interfaces/foundation/storage/artifact-upload.openapi.json)
 
 正式验收需为目标 Benchmark 装配它的官方数据、镜像、设备运行器、Agent 和模型、评分程序及回调网络。隔离系统测试使用两个平台实例、登记设备进程和评分进程，以真实文件计算 0 分与 100 分。运行 `node --import tsx --test test/ST/evaluation/benchmark-native.test.mjs`。可从报告预览静态 HTML 或下载原文件。从子用例发起诊断时，报告记录已选评分与相关产物，存在 Trace 时附上其固定版本。
 
@@ -764,7 +777,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 入口为 `/diagnosis`，任务详情地址为 `/diagnosis/runs/[runId]`。选择执行轨迹后，可以做全轨诊断，或填写以 0 开始的定点步序。链路追踪和实验通过各自入口提交到同一诊断任务服务。轨迹详情和诊断报告提供独立的 Skills 步骤核验；已完成报告在有固定 Skill 版本及归属发现时，可以生成 Skill 优化计划，经 Copilot 确认后生成候选。没有实验上下文时仍可生成计划，后续另行选择复测来源。
 
-REST 位于 `/v1/projects/{projectId}/diagnosis/`：`POST runs` 持久化受理，`GET runs?executionId=&limit=&cursor=` 按当前身份分页查询已登记分析器的统一协议任务，`GET runs/{id}` 查询状态和最近事件，`GET runs/{id}/artifacts/{key}` 读取任务绑定制品，`POST runs/{id}/stop` 持久请求停止。模式名称来自本次任务可选 catalog 制品，插件目录不单独暴露为 HTTP。精确请求、响应和错误见 [OpenAPI](../../../../apps/server/rest-interfaces/diagnosis.openapi.json)。重试提交沿用相同 `Idempotency-Key` 和正文。
+REST 位于 `/v1/projects/{projectId}/diagnosis/`：`POST runs` 持久化受理，`GET runs?executionId=&limit=&cursor=` 按当前身份分页查询已登记分析器的统一协议任务，`GET runs/{id}` 查询状态和最近事件，`GET runs/{id}/artifacts/{key}` 读取任务绑定制品，`POST runs/{id}/stop` 持久请求停止。模式名称来自本次任务可选 catalog 制品，插件目录不单独暴露为 HTTP。精确请求、响应和错误见 [OpenAPI](../../../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json)。重试提交沿用相同 `Idempotency-Key` 和正文。
 
 带 Trace 的 Case 诊断与普通轨迹诊断使用同一轨迹策略；没有可用 Trace、但包含可读文本产物的 Benchmark Case 使用产物策略。两者共用任务生命周期与报告工作台，预览和提交使用同一证据能力校验。
 

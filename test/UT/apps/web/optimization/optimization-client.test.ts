@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiRequestError, errorMessage } from '../../../../../apps/web/src/lib/api/observation';
 import { createOptimizationClient } from '../../../../../apps/web/src/lib/api/optimization';
-import { createOptimizationWorkspaceReader, optimizationNameFromSegment } from '../../../../../apps/web/src/lib/optimization/skill-optimization-workspace';
+import { createOptimizationWorkspaceReader, optimizationNameFromSegment } from '../../../../../apps/web/src/lib/modules/optimization/skill-optimization-workspace';
 import type { OptimizationPlan } from '../../../../../apps/web/src/lib/api/skill-optimization-session';
 
 test('decodes one Skill route segment and rejects malformed, nested or unsafe encodings', () => {
