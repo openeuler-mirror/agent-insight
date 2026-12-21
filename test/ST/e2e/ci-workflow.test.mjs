@@ -38,9 +38,10 @@ test('only a trusted master job can publish, while all seven PR jobs feed one ma
   const probe = jobs.volume_check;
   assert.deepEqual(probe['runs-on'], jobs.case_003['runs-on']);
   assert.deepEqual(probe.container, { image: jobs.build.container.image,
-    volumes: ['/tmp/agent-insight-volume-${{ atomgit.run_id }}:/mnt/ai-volume-test'] });
+    volumes: ['/tmp/agent-insight-volume-pr823-ad71addad:/mnt/ai-volume-test'] });
   assert.ok(probe.steps.every(step => !step.uses && step.shell === 'bash'));
   assert.deepEqual(probe.steps.map(step => step.run), [
+    `awk '$5 == "/" { found=1 } END { exit !found }' /proc/self/mountinfo`,
     'test -d /mnt/ai-volume-test',
     `awk '$5 == "/mnt/ai-volume-test" { found=1 } END { exit !found }' /proc/self/mountinfo`,
   ]);

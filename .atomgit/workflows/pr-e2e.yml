@@ -30,12 +30,16 @@ jobs:
     container:
       image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
       volumes:
-        - /tmp/agent-insight-volume-${{ atomgit.run_id }}:/mnt/ai-volume-test
+        - /tmp/agent-insight-volume-pr823-ad71addad:/mnt/ai-volume-test
     steps:
+      - name: 确认挂载检查工具可用
+        shell: bash
+        run: awk '$5 == "/" { found=1 } END { exit !found }' /proc/self/mountinfo
       - name: 确认测试目录存在
         shell: bash
         run: test -d /mnt/ai-volume-test
       - name: 确认测试目录是独立挂载点
+        if: ${{ always() }}
         shell: bash
         run: awk '$5 == "/mnt/ai-volume-test" { found=1 } END { exit !found }' /proc/self/mountinfo
 
