@@ -25,7 +25,7 @@ jobs:
   # Temporary PR 823 check. No checkout, secrets or host bind mounts.
   hosted_check:
     name: 验证 AtomGit 托管执行机的评分容器
-    runs-on: [ubuntu-latest, x64, large]
+    runs-on: default
     timeout-minutes: 6
     env:
       PROBE_IMAGE: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-verifier:v1.0.0-amd64

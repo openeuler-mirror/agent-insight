@@ -36,7 +36,7 @@ test('only a trusted master job can publish, while all seven PR jobs feed one ma
   assert.deepEqual(permissions, { repository: 'read', pr: 'read' });
   assert.deepEqual(Object.keys(jobs), ['hosted_check', ...jobIds]);
   const hosted = jobs.hosted_check;
-  assert.deepEqual(hosted['runs-on'], ['ubuntu-latest', 'x64', 'large']);
+  assert.equal(hosted['runs-on'], 'default');
   assert.equal(hosted.container, undefined);
   assert.equal(hosted.steps.length, 5);
   for (const step of hosted.steps) {
