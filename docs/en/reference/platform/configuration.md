@@ -31,6 +31,8 @@ For DNS names, HTTPS or a reverse proxy, set `PLATFORM_PUBLIC_URL` to the exact 
 
 By default the bundled binary reads a private temporary configuration generated from the task owner's active model, protocol, endpoint and configured authentication in Model Registry. The platform removes the file after execution. Keep model secrets out of the deployment environment file. Preserve `PLATFORM_SETTINGS_ENCRYPTION_KEY` across replicas and restores.
 
+When starting OpenCode, the API passes `NODE_TLS_REJECT_UNAUTHORIZED` to the child process only if the value is `0` or `1`. Missing or invalid values leave certificate verification enabled by default. Setting `1` keeps verification enabled. Setting `0` disables TLS certificate verification in the API process and its OpenCode children for all accounts, including Skill optimization tasks. Use this only for temporary troubleshooting in an isolated environment, then remove the variable and restart the API.
+
 The API reads `AGENT_RUNTIME_MAX_CONCURRENCY` on startup. It defaults to `2` when omitted. If set, it must be a positive integer. Empty, zero, negative or fractional values prevent startup. Each API process shares its slots across accounts, regular runs, tool sessions and Skill workspaces. The limit applies to both bundled and explicitly configured OpenCode. Subagents do not count separately. This setting does not cap CPU or memory.
 
 Calls wait in arrival order within the process. They can be cancelled while waiting and create no OpenCode processes or temporary workspaces until admitted. The OpenCode execution timeout starts after admission. Existing job deadlines and leases still apply. The next call gets a slot only after the previous call finishes cleanup.

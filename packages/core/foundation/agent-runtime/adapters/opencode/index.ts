@@ -359,6 +359,7 @@ async function executeCli(instance: OpenCodeInstance, context: CallContext, inpu
   const temporary = join(root, 'tmp');
   const configPath = join(configDirectory, 'opencode.json');
   await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
+  const tlsRejectUnauthorized = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   const environment: ExecutionEnvironment = {
     binary: options.binary, cwd, deadline, signal: context.signal,
     ...(bridge && {maximumOutputBytes:8 * 1024 * 1024}),
@@ -368,6 +369,8 @@ async function executeCli(instance: OpenCodeInstance, context: CallContext, inpu
       USERPROFILE: root,
       PWD: cwd,
       TMPDIR: temporary,
+      ...((tlsRejectUnauthorized === '0' || tlsRejectUnauthorized === '1') &&
+        { NODE_TLS_REJECT_UNAUTHORIZED: tlsRejectUnauthorized }),
       XDG_CONFIG_HOME: configDirectory,
       XDG_DATA_HOME: join(root, 'data'),
       XDG_STATE_HOME: join(root, 'state'),

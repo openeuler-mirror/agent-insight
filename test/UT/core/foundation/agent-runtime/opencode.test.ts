@@ -113,6 +113,35 @@ test('runs a standalone process with isolated config and preserves the assistant
   await assert.rejects(readdir(cwd), { code: 'ENOENT' });
 });
 
+test('Skill optimization passes only explicit TLS verification settings to isolated OpenCode processes', async t => {
+  const options = await fixture(t);
+  const binary = join(options.root, 'opencode');
+  await writeFile(binary, `#!${process.execPath}
+const assert = require('node:assert/strict');
+assert.equal(process.env.INSIGHT_RUNTIME_PLATFORM_SECRET, undefined);
+if (process.argv[2] === 'api') {
+  console.log(JSON.stringify([{ type: 'document', path: process.env.OPENCODE_CONFIG }]));
+} else {
+  assert.equal(process.argv.at(-1), 'Skill optimization');
+  console.log(JSON.stringify({ type: 'text', sessionID: 'session', part: {
+    messageID: 'msg', type: 'text', text: process.env.NODE_TLS_REJECT_UNAUTHORIZED ?? 'unset', time: { end: 1 },
+  } }));
+}
+`, { mode: 0o700 });
+  const runtime = configured({ ...options, binary });
+  const original = process.env;
+  process.env = { ...original, INSIGHT_RUNTIME_PLATFORM_SECRET: 'platform-credential' };
+  t.after(() => { process.env = original; });
+  for (const [value, expected] of [['0', '0'], ['1', '1'], [undefined, 'unset'], ['invalid', 'unset']] as const) {
+    if (value === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    else process.env.NODE_TLS_REJECT_UNAUTHORIZED = value;
+    const result = await runtime.runWorkspace(context, {
+      prompt: 'Optimize', files: { 'SKILL.md': 'original' }, writable: ['SKILL.md'], async onTool() {},
+    });
+    assert.equal(result.text, expected);
+  }
+});
+
 test('fails on malformed or unfinished runs without publishing partial text or provider details', async t => {
   const foreign = configured(await protocolBinary(t, 'foreign'));
   await assert.rejects(foreign.run(context, { agentKey: 'opencode', prompt: 'unused' }),
