@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { accessSync, constants, createReadStream, createWriteStream } from 'node:fs';
+import { accessSync, constants, createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,12 @@ const run = promisify(execFile);
 const projectRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const safeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(PATH|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|SYSTEMROOT)$/.test(key)));
+// Keep grading configuration on the API side, separate from the native agent's environment.
+const gradingEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  /^(DOCKER_HOST|EVALUATION_HARBOR_(PYTHON|VERIFIER_IMAGE|VERIFIER_PULL_POLICY))$/.test(key)));
+if (!gradingEnv.EVALUATION_HARBOR_PYTHON && existsSync('/opt/harbor/bin/python')) {
+  gradingEnv.EVALUATION_HARBOR_PYTHON = '/opt/harbor/bin/python';
+}
 const toolTimeout = 120_000;
 const fixtureModel = 'fixture-model';
 
@@ -377,7 +383,8 @@ export async function createCoreSuite(t) {
       const [migrationCode] = await once(migration.child, 'exit');
       await migration.close();
       assert.equal(migrationCode, 0, 'Migration failed. Log: ' + migration.log);
-      backend = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], projectRoot, env, join(logs, 'api.log'));
+      backend = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], projectRoot,
+        { ...env, ...gradingEnv }, join(logs, 'api.log'));
       await healthy(apiUrl + '/ready', backend);
       browserContext = await browser.newContext({ locale: 'zh-CN' });
       const page = await browserContext.newPage();

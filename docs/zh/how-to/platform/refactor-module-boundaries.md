@@ -111,6 +111,17 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 
 将 `all` 改为逗号分隔的场景编号可单独复验。可通过 `CORE_E2E_CHROME_PATH` 和 `CORE_E2E_OPENCODE_BINARY` 指定工具路径，通过 `CORE_E2E_ARTIFACTS` 指定证据目录。执行时生产编译 Web，逐例启动独立 SQLite、ClickHouse 和 API。模型 HTTP 响应来自本地协议夹具，浏览器、OpenCode 工具和 Trace 上报实际执行。报告记录源码提交、工作区状态和各阶段结果。缺少产品能力或部署依赖的用例记录为 `BLOCKED`，整轮以非零状态退出。
 
+003、004、005 会启动真实的服务端评分沙箱。即使 ClickHouse 使用独立二进制，API 仍需能运行 Docker CLI、连接隔离的 Docker 引擎并加载匹配架构的评分镜像。可通过 `DOCKER_HOST` 指定测试引擎，通过 `EVALUATION_HARBOR_VERIFIER_IMAGE` 覆盖默认仓库。设置 `EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never` 时须提前加载镜像。PR 作业应使用独立的临时引擎，避免向 PR 代码开放共享宿主机的 Docker 套接字。
+
+将 `EVALUATION_HARBOR_PYTHON` 导出为已安装 Harbor 的 Python 可执行文件路径。未指定时测试优先使用 `/opt/harbor/bin/python`，找不到时由 API 使用 `python3`。以下示例使用测试镜像内的 Python，其他环境请替换路径。
+
+```sh
+export EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
+"$EVALUATION_HARBOR_PYTHON" -I -B -c 'import harbor'
+docker info >/dev/null
+CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
+```
+
 
 AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。在 PR 的 Actions 页打开对应运行，可以分别查看 8 个 Job。
 

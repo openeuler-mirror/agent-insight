@@ -68,6 +68,17 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 Replace `all` with comma-separated scenario IDs to run selected cases. Set `CORE_E2E_CHROME_PATH` or `CORE_E2E_OPENCODE_BINARY` to use a specific executable. The suite builds Web for production and runs each case with isolated SQLite, ClickHouse, and API instances. A local model protocol fixture supplies model responses while the browser, native tools, and Trace ingestion run normally. Set `CORE_E2E_ARTIFACTS` to keep the reports at a chosen path. A blocked case records which capability or dependency is missing and makes the suite exit nonzero.
 
 
+Cases 003, 004 and 005 run the server grading sandbox. Even with a standalone ClickHouse binary, the API needs the Docker CLI, access to an isolated Docker daemon and a verifier image for the target architecture. Set `DOCKER_HOST` to select the test daemon and `EVALUATION_HARBOR_VERIFIER_IMAGE` to override the default repository. Preload the image when using `EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never`. Give PR jobs a disposable daemon isolated from the shared host.
+
+Export `EVALUATION_HARBOR_PYTHON` with the path to a Python interpreter that has Harbor installed. If unset, the harness uses `/opt/harbor/bin/python` when present and falls back to the API default of `python3`. Replace the test image's Python path below for other environments.
+
+```sh
+export EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
+"$EVALUATION_HARBOR_PYTHON" -I -B -c 'import harbor'
+docker info >/dev/null
+CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
+```
+
 The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Open the run in Actions to see eight jobs.
 
 1. **Production build** pins the test commit, builds Web once and uploads `e2e-build`. Next.js embeds the API route at build time, so each isolated scenario container starts its own backend on the same port.
