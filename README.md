@@ -32,6 +32,17 @@ As agents are deployed at scale, their reliability directly affects business con
 
 <p align="center"><img src="docs/images/reliability-loop.en.png" alt="Reliability Loop" /></p>
 
+## Install with your AI assistant
+
+Copy this prompt into a coding assistant that can run local commands, such as Claude Code, Codex, or OpenCode.
+
+```text
+Install Agent Insight locally and connect the agents I use. Run the commands yourself.
+1. Read Quick Start and Supported Platforms in https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.md. Check existing deployments, prerequisites and supported agents on this machine, including yourself. Reuse any existing service and preserve its configuration and data.
+2. For a new installation, check out master from the official repository into an empty directory. Follow docs/en/how-to/platform/deploy.md from that revision and choose one deployment method that meets the prerequisites. Pause when I need to sign in. Then follow docs/en/how-to/platform/client-install.md and run the commands from Client Installation in each agent's environment. Keep passwords, keys and commands containing credentials out of your reply.
+3. Verify dashboard access and check a small, non-sensitive task in the trace viewer. Tell me the dashboard URL, which integrations you verified and which steps remain. Use the same guides to troubleshoot failures.
+```
+
 ## Features
 
 - 🔭Observe · model requests, tool and Skill calls, subagent activity, and anomalies reported by supported frameworks.

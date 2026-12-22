@@ -27,14 +27,14 @@ import { migrateSqlite } from '../../../packages/core/foundation/storage/adapter
 import { createSqliteRunner } from '../../../packages/core/foundation/storage/adapters/transactional/sqlite/session.ts';
 import { readSchemaPlan } from '../../../packages/core/foundation/storage/schema/schema-plan.ts';
 import { httpStatusForError } from '../../../packages/core/foundation/common/errors/runtime.ts';
-import { createArtifactUploadController } from '../../../apps/server/src/controllers/artifact-upload.ts';
-import { createEvaluationController } from '../../../apps/server/src/controllers/evaluation.ts';
-import { createExperimentController } from '../../../apps/server/src/controllers/experiments.ts';
-import { createExperimentFeedbackController } from '../../../apps/server/src/controllers/experiment-feedback.ts';
-import { benchmarkArtifactAdmissions, createBenchmarkController } from '../../../apps/server/src/controllers/benchmark.ts';
-import { createBenchmarkDeviceHandler } from '../../../apps/server/src/controllers/benchmark-device.ts';
-import { createDeviceExecutionSocket } from '../../../apps/server/src/controllers/device-execution-socket.ts';
-import { createDeviceExecutionAuthorizer } from '../../../apps/server/src/controllers/device-execution.ts';
+import { createArtifactUploadController } from '../../../apps/server/src/controllers/foundation/storage/artifact-upload.ts';
+import { createEvaluationController } from '../../../apps/server/src/controllers/evaluation/evaluation.ts';
+import { createExperimentController } from '../../../apps/server/src/controllers/evaluation/experiments.ts';
+import { createExperimentFeedbackController } from '../../../apps/server/src/controllers/evaluation/experiment-feedback.ts';
+import { benchmarkArtifactAdmissions, createBenchmarkController } from '../../../apps/server/src/controllers/evaluation/benchmark.ts';
+import { createBenchmarkDeviceHandler } from '../../../apps/server/src/controllers/evaluation/benchmark-device.ts';
+import { createDeviceExecutionSocket } from '../../../apps/server/src/controllers/foundation/device-protocol/device-execution-socket.ts';
+import { createDeviceExecutionAuthorizer } from '../../../apps/server/src/controllers/foundation/device-protocol/device-execution.ts';
 import { createHarborJobRunner } from '../../../apps/client/src/capabilities/execution/harbor-job.ts';
 import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../../../apps/client/src/communication/evaluation-websocket.ts';
 import { benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../../../apps/client/src/bootstrap/benchmark-worker.ts';
@@ -1964,7 +1964,7 @@ test('native Harbor Trial uses OpenCode and its collector with isolated Skill ve
     const input = { runtime: { platform: 'opencode', agent: 'build' }, model: 'lab/scripted', prompt,
       runId: 'run-1', caseId: 'case-1', traceId: '1'.repeat(32), spanId: '2'.repeat(16), timeoutMs: 30000 };
     const { createEvaluationCommandHandler } = await import('../../../apps/client/src/handlers/evaluation-execution.ts');
-    const { parseDeviceEvaluationResult } = await import('../../../apps/server/src/controllers/device-execution.ts');
+    const { parseDeviceEvaluationResult } = await import('../../../apps/server/src/controllers/foundation/device-protocol/device-execution.ts');
     const result = parseDeviceEvaluationResult(await createEvaluationCommandHandler(runtime, { clientId: 'device' }, { skillSnapshot: true, multiTurn: true })
       .execute({ type: 'evaluation.execute', version: '5', correlationId: input.runId,
         input: { ...input, executionMode: 'harbor' }, messageId: 'm1', attempt: 1 }));

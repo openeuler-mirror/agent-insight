@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client/benchmark-artifact-preview';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
-import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
+import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/modules/evaluation/benchmark-artifact-preview';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/modules/evaluation/benchmark';
+import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-requests';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
-import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
-import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent, skillBenchmarkTargets } from '../../../../../apps/web/src/lib/experiment-agent-choices';
-import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds, reliabilityClassConditions, reliabilityConditionLabel, reliabilitySlots } from '../../../../../apps/web/src/lib/harbor-reliability';
-import { harborSkillGroup, harborCaseCanRerun, harborCaseEvidence, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
+import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/shared/evaluation-public-text';
+import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent, skillBenchmarkTargets } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-agent-choices';
+import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds, reliabilityClassConditions, reliabilityConditionLabel, reliabilitySlots } from '../../../../../apps/web/src/lib/modules/evaluation/harbor-reliability';
+import { harborSkillGroup, harborCaseCanRerun, harborCaseEvidence, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/modules/evaluation/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
 const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: 'platform', agent: 'agent',

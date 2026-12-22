@@ -98,9 +98,12 @@ flowchart TB
 
 | 开发时要判断什么       | 放置规则                                                                                                                                                                                           |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 页面跨模块          | 业务页面入口放在 `apps/web/src/app/(main)/`，按主要操作归入对应路由组。实验详情归评测，Skill 管理入口归优化，Trace 共用组件放 `apps/web/src/components/`。主导航由 `(main)/layout.tsx` 提供。括号路由组保留原 URL。                                        |
+| 页面跨模块          | 业务页面入口放在 `apps/web/src/app/(main)/`，按主要操作归入对应路由组。实验详情归评测，Skill 管理入口归优化，Trace 业务组件放 `apps/web/src/components/modules/observation/`。主导航由 `(main)/layout.tsx` 提供。括号路由组保留原 URL。                                        |
+| Web 组件与辅助逻辑 | `apps/web/src/components/` 负责渲染和交互，`apps/web/src/lib/` 负责非渲染逻辑。两层在 `shared/` 放公共能力，在 `modules/<业务域>/` 放业务实现，业务域名沿用路由组名。共享代码不依赖业务页面、业务组件或业务辅助逻辑，辅助逻辑不导入组件。见 [Web 文件归属](../../../docs/zh/how-to/platform/extend-web.md#文件归属)。 |
+| Web REST 客户端 | `lib/api/shared/` 处理通用请求和事件流。`lib/api/modules/` 下的模块路径与服务端契约一致。公共布局可调用所需的账号、安装和用量客户端。见 [REST 客户端归属](../../../docs/zh/how-to/platform/extend-web.md#rest-客户端归属)。 |
 | 界面语言           | 登录页和主导航共用语言切换。前端 i18n 从 `apps/web/src/i18n/` 下的中英文 JSON 读取文案，并在浏览器中保留选择。词典随前端构建发布。                                                                                                             |
-| Web 错误处理       | 公共请求错误类型、错误码文案及请求编号的展示放在 `apps/web/src/lib/errors/`。各业务客户端直接引用公共模块。                                                                                                                            |
+| Web 错误处理       | 公共请求错误类型、错误码文案及请求编号的展示放在 `apps/web/src/lib/shared/errors/`。各业务客户端直接引用公共模块。                                                                                                                            |
+| Server 接口与实现 | `rest-interfaces/` 和 `src/controllers/` 按 Core 模块或 `foundation/<子模块>/` 归档。`src/http/` 负责传输层解析，`src/runtime/` 提供跨入口调度，`src/bootstrap/` 负责装配和启动。见 [Server 文件归属](../../../docs/zh/how-to/platform/refactor-module-boundaries.md#server-文件归属)。 |
 | 客户端采集与执行       | 框架专用的原生数据读取、格式转换及采集器归 `extensions/observation/agent-runtimes/<框架>/`。本机导出命令在 `apps/client/cli/` 处理参数和上报。设备实验执行适配归 `apps/client/src/capabilities/execution/`。                                    |
 | UT 与 ST        | 单元测试放在 `test/UT/<模块>/`。系统测试按主要被测模块放在 `test/ST/<模块>/`，foundation 用例放在 `test/ST/foundation/<子模块>/`。跨模块核心 E2E 的入口和场景集中在 `test/ST/e2e/`。测试共用辅助代码和测试夹具归 `test/support/`。Benchmark 发布的 Case 随业务资产交付。 |
 | 新增文件和目录        | 新增文件先按模块和职责核对能否放入既有目录。需要在仓库结构中新增目录时，在创建前说明路径、职责和现有目录无法承载的原因，经人工评审通过后再创建。                                                                                                                       |
@@ -147,15 +150,35 @@ agent-insight/
 │   │   │       ├── (diagnosis)/    # fault/
 │   │   │       ├── (optimization)/ # skill-workbench/、skill-opt/[name]/[version]/
 │   │   │       └── (platform)/     # dashboard/、accessconfig/client/、modelconfig/
-│   │   ├── components/             # 页面共用控件
+│   │   ├── components/
+│   │   │   ├── shared/{layout,ui,feedback}/
+│   │   │   └── modules/{observation,evaluation,diagnosis,optimization,platform}/
 │   │   ├── i18n/                   # 中英文词典与加载入口
-│   │   └── lib/{api,errors}/       # 发 HTTP 请求、展示可定位的错误
+│   │   └── lib/
+│   │       ├── api/
+│   │       │   ├── shared/         # 通用请求和事件流
+│   │       │   ├── modules/
+│   │       │   │   ├── {observation,evaluation,diagnosis,optimization,project-auth}/
+│   │       │   │   └── foundation/<子模块>/
+│   │       │   └── coding-demo.ts
+│   │       ├── shared/             # 通用工具、client/、server/、errors/
+│   │       └── modules/{observation,evaluation,diagnosis,optimization,platform}/
 │   ├── server/
 │   │   ├── rest-interfaces/
-│   │   │   └── <能力>.openapi.json # 对外路径和请求响应契约
+│   │   │   ├── {observation,evaluation,diagnosis,optimization,project-auth}/
+│   │   │   ├── foundation/<子模块>/        # 例如 device-protocol/device-execution.openapi.json
+│   │   │   └── coding-demo.openapi.json
 │   │   └── src/
-│   │       ├── controllers/{observation-otlp,experiments,evaluation-requests,diagnosis,device-management,access}.ts
-│   │       ├── http/               # 认证、解码等 HTTP 公共处理
+│   │       ├── controllers/
+│   │       │   ├── {observation,evaluation,diagnosis,optimization,project-auth}/
+│   │       │   ├── foundation/<子模块>/    # 例如 device-management/device-lifecycle.ts
+│   │       │   └── coding-demo.ts
+│   │       ├── http/
+│   │       │   ├── shared/project-request.ts
+│   │       │   └── modules/
+│   │       │       ├── {observation,evaluation}/
+│   │       │       └── foundation/device-management/device-query.ts
+│   │       ├── runtime/work-trigger.ts      # 后台任务与设备连接共用的调度工具
 │   │       └── bootstrap/{http,config,builtin-skills,migrate-observation}.ts
 │   └── client/                     # 独立部署在设备上
 │       ├── cli/                    # 安装、设备运行和本机导出命令
@@ -786,7 +809,7 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 
 Agent 概览的「评测版本」由评测模块提供。首次读取显示初始版本。登记外部版本号（选填）和变更说明后，平台为该项目、登录身份和 Agent 追加一个版本。历史版本可以逐个读回。使用设备执行普通实验时，可固定所选 Agent 的版本标识、修订号和摘要。实验服务核对三个字段和所选 Agent，设备继续使用实际安装的 Agent。
 
-版本使用已有事务存储。各平台实例对同一 Agent 的登记按该 Agent 的记录加锁。相同幂等键和内容会返回原版本，复用幂等键登记不同内容会返回冲突。[Agent 评测版本 REST 契约](../../../apps/server/rest-interfaces/agent-evaluation-versions.openapi.json)
+版本使用已有事务存储。各平台实例对同一 Agent 的登记按该 Agent 的记录加锁。相同幂等键和内容会返回原版本，复用幂等键登记不同内容会返回冲突。[Agent 评测版本 REST 契约](../../../apps/server/rest-interfaces/evaluation/agent-evaluation-versions.openapi.json)
 
 ### 6.2 重试、收件确认与任务状态
 
@@ -926,7 +949,7 @@ Agent 调试从已索引 Trace 读取 Span 和 RAS 证据，保存报告与产�
 - 创建实验时核对评测集版本、摘要和评估器版本。使用已有 Trace 时，为用例选定 Trace 的版本和包含输出的 Span，并保存快照引用及输出。可以按 Trace 输入批量导入参考答案和缺少的 Tool/Skill 目录。已有标注及目录继续使用。本次导入的目录由评测后端读取指定的来源评测集版本，随用例保存并传给评估器。执行后评分使用平台登记的运行时和固定的用例输入。
 - 启动请求在事务库登记一次运行。平台实例领取带有效期的执行权，执行期间续期。失效实例无法写回。取消使当前租约失效，后台检测后中止执行。首轮在同一事务发布整份评分，实例退出时接管方从头执行该运行。
 - 页面通过实验列表、创建、启动、取消和报告接口访问。验收同时覆盖复用已有 Trace、用 OpenCode 执行后评分、重复启动、跨实例读回和跨项目拒绝。
-- 当前实验报告提供每个用例与评估器的得分或未评分原因。源码和 API 镜像均内置 OpenCode v2。平台运行时按任务所属账号读取模型注册配置，按次生成隔离配置，用后清理。同一 API 进程的 OpenCode 调用共享并发上限（`AGENT_RUNTIME_MAX_CONCURRENCY`，默认 2），普通执行、工具会话和工作区执行按调用顺序等待，取消时退出等待，清理后释放名额。设备下发和直接模型调用独立执行。普通平台文本用例禁用工具，诊断仅授权专用工具，设备执行沿用设备本机配置。 [实际 REST 契约](../../../apps/server/rest-interfaces/evaluation.openapi.json)
+- 当前实验报告提供每个用例与评估器的得分或未评分原因。源码和 API 镜像均内置 OpenCode v2。平台运行时按任务所属账号读取模型注册配置，按次生成隔离配置，用后清理。同一 API 进程的 OpenCode 调用共享并发上限（`AGENT_RUNTIME_MAX_CONCURRENCY`，默认 2），普通执行、工具会话和工作区执行按调用顺序等待，取消时退出等待，清理后释放名额。设备下发和直接模型调用独立执行。普通平台文本用例禁用工具，诊断仅授权专用工具，设备执行沿用设备本机配置。 [实际 REST 契约](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json)
 
 #### 设备执行与 Trace 归档
 
@@ -948,7 +971,7 @@ Benchmark 在同一连接使用 `PROGRESS` 回报进度，并通过 `RESULT` 引
 
 设备使用本地记录恢复已确认但未回传结果的命令。重放同一结果复用原归档回执。当前部署通过配置绑定一台设备，取消实验会停止等待并阻止其评分发布。设备本地记录丢失时，平台无法自动把已确认的命令重投给另一台设备。
 
-已实现接口见 [Trace REST](../../../apps/server/rest-interfaces/observation.openapi.json)、[评测集 REST](../../../apps/server/rest-interfaces/evaluation.openapi.json)和[项目身份 REST](../../../apps/server/rest-interfaces/access.openapi.json)。Trace 导出使用新版路径 `GET /v1/projects/{projectId}/observation/traces/{traceId}/export`，下载文件保存当前已索引的 Span。重新导入后生成新的 Trace ID。
+已实现接口见 [Trace REST](../../../apps/server/rest-interfaces/observation/observation.openapi.json)、[评测集 REST](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json)和[项目身份 REST](../../../apps/server/rest-interfaces/project-auth/access.openapi.json)。Trace 导出使用新版路径 `GET /v1/projects/{projectId}/observation/traces/{traceId}/export`，下载文件保存当前已索引的 Span。重新导入后生成新的 Trace ID。
 
 #### 设备产物上传
 
@@ -1000,4 +1023,4 @@ Claude Code、CodeAgent 和 DeepSeek Harness 在统一 Logs 入口归档事件�
 
 普通评测和 Benchmark 以 Harness 与实际 Agent ID 组成候选主键。设备仍按各自支持的执行模式上报模型和能力。设备实验计划持久化设备、Harness、Agent 和模型。普通设备命令在 v2 运行时选择中传递 Agent，Benchmark 作业通过已固定的设备选择传递相同身份。旧命令与既有 Case 仍可读取。
 
-已有 Trace 的筛选、自动追踪和模型对比支持 Agent 名与 Harness。xiaoO 默认 Agent 和 JiuwenSwarm 个人版沿用历史别名。企业 Agent 通过目录中明确且无冲突的 Trace 名称匹配历史。没有可确认 Harness 的历史记录单独保留。新查询参数和设备上报字段见 [评测 REST 契约](../../../apps/server/rest-interfaces/evaluation.openapi.json)、[观测执行索引契约](../../../apps/server/rest-interfaces/fault-history.openapi.json)及[设备生命周期契约](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json)。
+已有 Trace 的筛选、自动追踪和模型对比支持 Agent 名与 Harness。xiaoO 默认 Agent 和 JiuwenSwarm 个人版沿用历史别名。企业 Agent 通过目录中明确且无冲突的 Trace 名称匹配历史。没有可确认 Harness 的历史记录单独保留。新查询参数和设备上报字段见 [评测 REST 契约](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json)、[观测执行索引契约](../../../apps/server/rest-interfaces/observation/fault-history.openapi.json)及[设备生命周期契约](../../../apps/server/rest-interfaces/foundation/device-management/device-lifecycle.openapi.json)。

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { createExperimentManagementController } from '../../../../../apps/server/src/controllers/experiment-management';
+import { createExperimentManagementController } from '../../../../../apps/server/src/controllers/evaluation/experiment-management';
 
 test('ordinary experiment PATCH stops Watch for the authenticated owner', async () => {
   const experimentId = '389a091c-fac2-4b20-a943-bedfb15b0e4f';

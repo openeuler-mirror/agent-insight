@@ -1,8 +1,8 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
 import { notFound } from 'next/navigation';
-import { DiagnosisRunView } from '@/components/diagnosis/DiagnosisRunView';
-import { diagnosisSearchValue, safeDiagnosisReturnTo } from '@/lib/diagnosis-navigation';
+import { DiagnosisRunView } from '@/components/modules/diagnosis/DiagnosisRunView';
+import { diagnosisSearchValue, safeDiagnosisReturnTo } from '@/lib/modules/diagnosis/diagnosis-navigation';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

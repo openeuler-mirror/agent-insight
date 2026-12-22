@@ -1,4 +1,4 @@
-import { createBenchmarkEvaluatorBridge } from '../controllers/benchmark-evaluator';
+import { createBenchmarkEvaluatorBridge } from '../controllers/evaluation/benchmark-evaluator';
 import { randomUUID } from 'node:crypto';
 import { createBenchmarkEvaluatorCommand } from '../../../../packages/core/evaluation/adapters/benchmark-evaluator-command';
 import { ApplicationError, createErrorReporter } from '../../../../packages/core/foundation/common/errors/runtime';

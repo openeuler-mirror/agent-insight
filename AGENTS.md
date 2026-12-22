@@ -1,12 +1,19 @@
 # AGENTS.md
 
-本分支按[前后端重构方案](design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md)搭建新平台。提交和评审必须遵守[模块接口与依赖规则](docs/zh/how-to/platform/refactor-module-boundaries.md)。
+本分支按[前后端重构方案](design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md)搭建新平台。
+
+## 开发、重构和代码评审前必读
+
+- 开始开发、重构或代码评审前，必须先阅读并遵守[模块接口与依赖规则](docs/zh/how-to/platform/refactor-module-boundaries.md)。涉及 Web 时，还必须先阅读[Web 开发指南](docs/zh/how-to/platform/extend-web.md)。
+- 新增或移动文件前，必须依据上述规范核对文件职责、所属模块、目标目录和依赖方向，优先使用已有目录。代码评审时逐一核对新增和移动的文件。
 
 ## 目录与迁移
 
 - 新页面、REST 入口、设备客户端分别归入 `apps/web/`、`apps/server/` 和 `apps/client/`。业务接口和实现归入 `packages/core/`，可替换实现按类型登记在 `extensions/`。
+- Web 在 `apps/web/src/` 下按职责组织。路由与页面组合归 `app/`，渲染和交互归 `components/`，非渲染逻辑归 `lib/`。组件与辅助逻辑分别在 `shared/` 放跨业务能力，在 `modules/<业务域>/` 放业务专用实现。业务域沿用 `observation`、`evaluation`、`diagnosis`、`optimization`、`platform`。共享代码不依赖业务页面、业务组件或业务辅助逻辑，`lib/` 不导入组件。文件归属及迁移检查见 [Web 开发指南](docs/zh/how-to/platform/extend-web.md)。
+- Web 通用请求和流式响应处理归 `lib/api/shared/`，不依赖模块客户端。REST 客户端归 `lib/api/modules/<契约归属>/`，与 `apps/server/rest-interfaces/` 的模块路径一致，包括 `project-auth/` 和 `foundation/<子模块>/`。公共布局可调用所需的账号、安装和用量客户端。现有 `lib/api/coding-demo.ts` 保留原位。
+- Server 契约与控制器分别归 `apps/server/rest-interfaces/` 和 `apps/server/src/controllers/`，按 Core 所属模块或 `foundation/<子模块>/` 归档。`src/http/` 下的通用处理归 `shared/`，模块专用处理归 `modules/`，沿用 Core 的目录层级，包括 `modules/foundation/<子模块>/`。跨入口调度工具归 `src/runtime/`，启动装配归 `src/bootstrap/`。见 [Server 文件归属](docs/zh/how-to/platform/refactor-module-boundaries.md#server-文件归属)。
 - Core 业务模块的公开服务和扩展契约放在 `interfaces/` 根层，内部存储和协作契约放在 `interfaces/internal/`，显式声明操作、输入和结果。`application/` 实现业务流程，`adapters/` 实现存储和外部接入。业务流程使用对应契约，适配器工厂的返回类型仅供实现内部推导。
-- 新增文件前核对所属模块、职责和现有目录，优先放入已定义的目录。代码评审核对每个新增文件的归属。
 - 需要在仓库结构中新增目录时（含子目录），在创建前说明拟用路径、职责以及现有目录为何不适用，经人工评审通过后再创建。目录方案可随需求设计一起评审。
 - 新增或调整部署配置时，独立的环境变量登记到根目录的 `.env.example`，结构化 YAML 示例按用途放到 `deploy/config-examples/`。开发和评审遵守[新增部署配置的归属](docs/zh/how-to/platform/refactor-module-boundaries.md#新增部署配置的归属)。
 - Agent 框架专用的采集与格式转换归 `extensions/observation/agent-runtimes/<框架>/`，本机导出命令归 `apps/client/cli/`。设备任务的执行编排归 `apps/client/src/capabilities/execution/`。

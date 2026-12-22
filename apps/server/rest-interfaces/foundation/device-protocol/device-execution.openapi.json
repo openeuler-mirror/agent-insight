@@ -1,0 +1,242 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Agent Insight 设备执行 API", "version": "1.0.0" },
+  "security": [{ "DeviceBearer": [] }],
+  "paths": {
+    "/v1/projects/{projectId}/clients/{clientId}/commands": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Project" },
+        { "$ref": "#/components/parameters/Client" }
+      ],
+      "get": {
+        "operationId": "connectDeviceExecution",
+        "summary": "建立设备命令 WebSocket",
+        "description": "常驻客户端使用设备 Bearer 升级到 WebSocket。",
+        "x-websocket": {
+          "fromDevice": { "type": "READY", "capabilities": [
+            { "type": "evaluation.execute", "version": "5", "inventory": { "skillSnapshot": true, "parallelSkillCases": true, "multiTurn": true, "xiaooSkillSnapshot": true, "jiuwenSkillSnapshot": true } }
+          ] },
+          "acknowledgement": {
+            "type": "ACK", "requestId": "<requestId>", "commandType": "evaluation.execute", "version": "5",
+            "messageId": "<messageId>", "attempt": 1, "receivedDigest": "<payload.digest>"
+          },
+          "evaluationResult": {
+            "type": "RESULT", "requestId": "<requestId>", "commandType": "evaluation.execute", "version": "5",
+            "messageId": "<messageId>", "attempt": 1, "result": { "$ref": "#/components/schemas/ExecutionResult" }
+          },
+          "receipt": "平台以 RECEIPT 返回相同 requestId 和处理状态或错误。重复回执沿用原 messageId 和 attempt，过期投递的回执被拒绝。",
+          "deviceControl": "能力通过 REQUEST 的 device.capabilities 版本 1 上报。设备连接使用注册凭据鉴权，心跳通过 device.heartbeat 更新在线状态。",
+          "faultExecution": "fault.execute 版本 1 在同一连接收取任务、确认收件、处理 CANCEL 和回传结果。",
+          "fromServer": { "type": "COMMAND", "command": { "$ref": "#/components/schemas/Command" } },
+          "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。",
+          "nativeEvaluation": "固定设备和注册设备统一使用 evaluation.execute 版本 5。inventory 中的 skillSnapshot 和 multiTurn 分别声明 OpenCode 的 Skill 快照和多轮能力，xiaooSkillSnapshot 和 jiuwenSkillSnapshot 分别声明 xiaoO 和 Jiuwen 的 Skill 能力，parallelSkillCases 声明 Skill 用例并发能力，缺省为 false。每次成功作答必须回传 sourceTrial，以及 OpenCode 或 xiaoO 的 OTLP Trace 或 Jiuwen 的原生会话引用和回答。旧版命令只允许补交已持久化的回执。",
+          "harborBenchmark": {
+            "description": "benchmark.execute 继续使用 version '1'。PROGRESS 和 RESULT 沿用 requestId、commandType、version、messageId 和 attempt，messageId 对应 Harbor Job 命令。",
+            "preparation": {
+              "description": "支持环境预检的设备在 READY.inventory 声明 harborPreparation: true。使用同一命令类型接收预检，检查并准备所选 Agent、模型和 Harbor 环境；可靠性评测实验另带 reliability.catalogVersion 核对扰动目录版本与 Reliable* 适配器。成功回执需要回传所支持的协议和已核对的目录版本。普通实验继续接受不带 reliability 的成功回执。",
+              "input": { "kind": "harbor-prepare", "platform": "opencode", "agent": "opencode-host.build", "model": "provider/model", "reliability": { "catalogVersion": "sha256:..." } },
+              "result": { "kind": "harbor-prepare", "issue": "<可选的 DEVICE_HARBOR_ 错误码>" },
+              "reliabilitySuccess": {
+                "kind": "harbor-prepare",
+                "reliability": { "protocol": "harbor-reliability/v1", "catalogVersion": "sha256:..." }
+              }
+            },
+            "progress": {
+              "type": "PROGRESS",
+              "progress": { "kind": "harbor-job", "completedTrials": 0, "startedRunIds": [], "startedAtByRunId": {}, "scoringStartedAtByRunId": {} },
+              "description": "设备上报已确认的 Trial 数。可选的 startedRunIds 表示已启动的 Case Run，可分批上报。startedAtByRunId 以本批已启动的 Run ID 为键。scoringStartedAtByRunId 以本 Job 中已开始评分的 Run ID 为键。两者的值均为执行机记录的 Unix 毫秒时间。"
+            },
+            "caseResult": {
+              "type": "RESULT",
+              "result": { "kind": "harbor-case", "runId": "<Case Run ID>", "completion": { "$ref": "../../evaluation/benchmark.openapi.json#/components/schemas/ExecutionCompletion" } },
+              "description": "completion 引用该 Case Run 通过 HTTP 上传的产物。平台持久保存后返回 state 为 received 的 RECEIPT，命令继续执行。相同结果可重放，现有 HTTP 完成回调共用同一回执。Job 输入可携带 deferredTrace: true，表示 Trace 可独立排队，并通过现有 Case Run HTTP progress 回调关联。"
+            },
+            "jobResult": {
+              "type": "RESULT",
+              "result": { "kind": "harbor-job", "status": "succeeded" },
+              "description": "status 可为 succeeded、failed、cancelled 或 interrupted。前三种提交 Job 终态。客户端重启时使用 interrupted 交还未完成的 Trial，平台保留已确认结果并按恢复策略处理剩余题目。此前已 ACK 的 Job 如果仍待取消确认，重连 ACK 会收到 CANCEL，设备清理后回传 cancelled。"
+            }
+          }
+        },
+        "responses": {
+          "101": { "description": "WebSocket 握手完成，后续消息遵循 x-websocket 定义。" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "DeviceBearer": { "type": "http", "scheme": "bearer", "description": "绑定到指定项目和设备的凭据。" }
+    },
+    "parameters": {
+      "Project": { "name": "projectId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } },
+      "Client": { "name": "clientId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } }
+    },
+    "responses": {
+      "ApiError": {
+        "description": "标准错误响应",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+      }
+    },
+    "schemas": {
+      "Identifier": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+      "Attempt": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+      "Digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+      "Artifact": {
+        "type": "object",
+        "required": ["projectId", "id", "revision", "digest", "sizeBytes"],
+        "properties": {
+          "projectId": { "type": "string" },
+          "id": { "type": "string" },
+          "revision": { "type": "string" },
+          "digest": { "$ref": "#/components/schemas/Digest" },
+          "sizeBytes": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "ExecutionInput": {
+        "type": "object",
+        "required": ["executionMode", "runId", "caseId", "prompt", "timeoutMs", "traceId", "spanId"],
+        "properties": {
+          "executionMode": { "type": "string", "enum": ["harbor"] },
+          "parallelCases": { "type": "boolean", "enum": [true] },
+          "conversation": {
+            "type": "object", "description": "仅 OpenCode 可用，不能同时下发 skillExecution。首轮输入等于 prompt。",
+            "required": ["version", "turns"],
+            "properties": {
+              "version": { "type": "integer", "enum": [1] },
+              "turns": { "type": "array", "minItems": 2, "maxItems": 20, "items": {
+                "type": "object", "required": ["id", "input"],
+                "properties": { "id": { "type": "string" }, "input": { "type": "string" } }
+              } }
+            }
+          },
+          "skillExecution": {
+            "type": "object", "description": "仅支持声明相应能力的 OpenCode、xiaoO 和 Jiuwen。仅声明 parallelSkillCases 的设备可并发执行。禁止多轮。对照组的 skill 为 null。",
+            "required": ["skill"], "properties": { "skill": {
+              "type": "object", "nullable": true, "required": ["name", "version", "files"],
+              "properties": { "name": { "type": "string" }, "version": { "type": "integer" },
+                "files": { "type": "object", "additionalProperties": { "type": "string" } } }
+            } }
+          },
+          "runId": { "type": "string" },
+          "caseId": { "type": "string" },
+          "prompt": { "type": "string" },
+          "timeoutMs": { "type": "integer", "minimum": 1 },
+          "model": { "type": "string", "maxLength": 256 },
+          "runtime": {
+            "description": "固定设备和通用 OpenCode 入口可省略，由设备选择配置的 Agent，缺省为 build。",
+            "oneOf": [
+              { "type": "object", "required": ["platform", "agent"], "properties": { "platform": { "enum": ["opencode"] }, "agent": { "type": "string" } } },
+              { "type": "object", "required": ["platform", "agent"], "properties": { "platform": { "enum": ["xiaoo"] }, "agent": { "enum": ["xiaoo"] } } },
+              { "type": "object", "required": ["platform", "agent"], "properties": { "platform": { "enum": ["openjiuwen"] }, "agent": { "type": "string", "pattern": "^(jiuwenswarm|jiuwenswarm-enterprise|jiuwen-ee-[0-9a-f]{32})$" } } }
+            ]
+          },
+          "traceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "spanId": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+        }
+      },
+      "Command": {
+        "type": "object",
+        "required": ["messageId", "type", "version", "correlationId", "payload", "attempt", "input"],
+        "properties": {
+          "messageId": { "$ref": "#/components/schemas/Identifier" },
+          "type": { "type": "string", "enum": ["evaluation.execute"] },
+          "version": { "type": "string", "enum": ["5"] },
+          "correlationId": { "type": "string" },
+          "payload": { "$ref": "#/components/schemas/Artifact" },
+          "attempt": { "$ref": "#/components/schemas/Attempt" },
+          "input": { "$ref": "#/components/schemas/ExecutionInput" }
+        }
+      },
+      "SourceTrial": {
+        "type": "object", "description": "设备源 Trial 的可移植记录，最大 64 KiB。",
+        "required": ["result", "manifest", "answerSha256"],
+        "properties": {
+          "result": { "type": "object" },
+          "manifest": { "type": "array", "items": { "type": "object" } },
+          "answerSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      },
+      "ExecutionResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["messageId", "attempt", "outcome", "sourceTrial", "trace"],
+            "properties": {
+              "messageId": { "$ref": "#/components/schemas/Identifier" },
+              "attempt": { "$ref": "#/components/schemas/Attempt" },
+              "outcome": { "type": "string", "enum": ["processed"] },
+              "sourceTrial": { "$ref": "#/components/schemas/SourceTrial" },
+              "trace": {
+                "type": "object",
+                "required": ["resourceSpans"],
+                "properties": { "resourceSpans": { "type": "array", "minItems": 1, "items": { "type": "object" } } }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["messageId", "attempt", "outcome", "sourceTrial", "nativeTrace"],
+            "properties": {
+              "messageId": { "$ref": "#/components/schemas/Identifier" },
+              "attempt": { "$ref": "#/components/schemas/Attempt" },
+              "outcome": { "type": "string", "enum": ["processed"] },
+              "sourceTrial": { "$ref": "#/components/schemas/SourceTrial" },
+              "nativeTrace": {
+                "type": "object",
+                "description": "JiuwenSwarm 企业版必须提供 requestId。平台核对回答摘要与原生会话。",
+                "required": ["sessionId", "text"],
+                "properties": {
+                  "sessionId": { "$ref": "#/components/schemas/Identifier" },
+                  "requestId": { "$ref": "#/components/schemas/Identifier" },
+                  "skillEvidence": {
+                    "description": "Jiuwen 指定版本评测在验证本会话 read_file 的完整 SKILL.md 内容后上报。对照组为 null，普通实验省略。",
+                    "type": "object", "nullable": true,
+                    "required": ["name", "version", "contentSha256"],
+                    "properties": {
+                      "name": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$" },
+                      "version": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+                      "contentSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+                    }
+                  },
+                  "text": { "type": "string" }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["messageId", "attempt", "outcome", "error"],
+            "properties": {
+              "messageId": { "$ref": "#/components/schemas/Identifier" },
+              "attempt": { "$ref": "#/components/schemas/Attempt" },
+              "outcome": { "type": "string", "enum": ["failed"] },
+              "error": { "$ref": "#/components/schemas/ApiError" }
+            }
+          }
+        ]
+      },
+      "Delivery": {
+        "type": "object",
+        "required": ["messageId", "state"],
+        "properties": {
+          "messageId": { "$ref": "#/components/schemas/Identifier" },
+          "state": { "type": "string", "enum": ["queued", "received", "processed", "failed"] },
+          "error": { "$ref": "#/components/schemas/ApiError" }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "required": ["code", "error_id", "request_id", "message", "retryable"],
+        "properties": {
+          "code": { "type": "string" },
+          "error_id": { "type": "string" },
+          "request_id": { "type": "string" },
+          "message": { "type": "string" },
+          "retryable": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

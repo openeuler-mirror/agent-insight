@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as experiment from '../../../../../apps/web/src/lib/experiment-automatic';
+import * as experiment from '../../../../../apps/web/src/lib/modules/evaluation/experiment-automatic';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 
 test('default experiment name uses the localized form-opening timestamp', () => {
