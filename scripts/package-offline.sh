@@ -50,7 +50,7 @@ cd "$tmp"
 mkdir source
 git -C "$root" archive "$commit" | tar -xf - -C source
 # The daemonless build must be reviewed when the regular image build changes.
-echo 'bf883352678acf81eb92d2fc01d4742ebf1adce392dc5c4396dda092fc068be8  source/deploy/images/Dockerfile
+echo '166e13f4eb7a507813f679a220f0df36ff523e823444deffe3baf6314f5f55c0  source/deploy/images/Dockerfile
 04a83ce49d82c7ff381e40bbd2dae602dfcfa51a5799fae4a598cccdbb8c0115  source/.dockerignore' | sha256sum -c -
 tool=source/deploy/images/offline_images.py
 python3 "$tool" fetch "$arch" "$tx" "$ck"
