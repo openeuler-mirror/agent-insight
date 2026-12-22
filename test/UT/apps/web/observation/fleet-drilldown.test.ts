@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createFleetDrilldown } from '../../../../../apps/web/src/lib/api/fleet-drilldown';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createFleetDrilldown } from '../../../../../apps/web/src/lib/api/modules/observation/fleet-drilldown';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('uses the same fleet period and encoded filters in drilldown queries', async () => {
   const paths: string[] = [];

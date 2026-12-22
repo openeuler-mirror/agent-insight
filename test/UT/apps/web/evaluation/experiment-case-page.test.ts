@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { casePageParams, experimentCasePage } from '../../../../../apps/web/src/lib/experiment-case-page';
+import { casePageParams, experimentCasePage } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-case-page';
 
 test('experiment links retain a saved ten-case page and its return location', () => {
   const page = experimentCasePage({ casePageSize: '10', caseCursor: ['first', 'second'], focusCaseId: '售后单' });

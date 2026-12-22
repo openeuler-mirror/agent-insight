@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { createBenchmarkController } from '../../../../../apps/server/src/controllers/benchmark';
-import { createExperimentController } from '../../../../../apps/server/src/controllers/experiments';
-import { createProjectAccess, json } from '../../../../../apps/server/src/http/project-request';
+import { createBenchmarkController } from '../../../../../apps/server/src/controllers/evaluation/benchmark';
+import { createExperimentController } from '../../../../../apps/server/src/controllers/evaluation/experiments';
+import { createProjectAccess, json } from '../../../../../apps/server/src/http/shared/project-request';
 import { createNativeBenchmark } from '../../../../../packages/core/evaluation/application/benchmark-native';
 import { createExperimentCatalog } from '../../../../../packages/core/evaluation/application/experiment-catalog';
 import type {

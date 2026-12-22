@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { createObservationController } from '../../../../../apps/server/src/controllers/observation';
+import { createObservationController } from '../../../../../apps/server/src/controllers/observation/observation';
 import type { ObservationService } from '../../../../../packages/core/observation/interfaces/trace-service';
 
 test('the paged detail route forwards the bounded page without loading the full Trace', async t => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createUsageClient } from '../../../../../apps/web/src/lib/api/usage';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createUsageClient } from '../../../../../apps/web/src/lib/api/modules/foundation/usage/usage';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('usage reads access, summary and encoded feature through the same-origin project session', async () => {
   const urls: string[] = [];

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clearSession, exchangeSession, pageLoginRedirect } from '../../../../../apps/web/src/lib/api/session';
+import { clearSession, exchangeSession, pageLoginRedirect } from '../../../../../apps/web/src/lib/api/modules/project-auth/session';
 
 const request = (origin = 'http://localhost:4311') => new Request('http://localhost:4311/session', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ token: 'onboarding-token-private' }) });
 
@@ -108,8 +108,8 @@ test('clears account session and password setup cookies on same-origin HTTP sign
 });
 
 test('only a live request rejected for missing platform authentication notifies the workspace', async t => {
-  const { requestResponse } = await import('../../../../../apps/web/src/lib/api/json-request');
-  const { createObservationClient } = await import('../../../../../apps/web/src/lib/api/observation');
+  const { requestResponse } = await import('../../../../../apps/web/src/lib/api/shared/json-request');
+  const { createObservationClient } = await import('../../../../../apps/web/src/lib/api/modules/observation/observation');
   const events = new EventTarget();
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { configurable: true, value: events });
@@ -134,7 +134,7 @@ test('only a live request rejected for missing platform authentication notifies 
 });
 
 test('session checks confirm expiry with the server and only trusted user actions extend the session', async t => {
-  const { monitorAccountSession } = await import('../../../../../apps/web/src/lib/api/account-session');
+  const { monitorAccountSession } = await import('../../../../../apps/web/src/lib/api/modules/project-auth/account-session');
   const events = new EventTarget();
   const methods: string[] = [];
   let expired = 0;

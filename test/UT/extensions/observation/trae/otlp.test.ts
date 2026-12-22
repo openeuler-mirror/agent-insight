@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { traceEventDetail } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
-import { traceSpanKind } from '../../../../../apps/web/src/lib/observation/trace-detail';
+import { traceEventDetail } from '../../../../../apps/web/src/lib/modules/observation/trace-event-detail';
+import { traceSpanKind } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
 import { encodeTraeTrace } from '../../../../../extensions/observation/agent-runtimes/trae/src/uploader/otlp';
 import { SpoolReader, type SpoolEvent } from '../../../../../extensions/observation/agent-runtimes/trae/src/uploader/spool';
 import { traceRunStatus } from '../../../../../packages/core/observation/application/observation';

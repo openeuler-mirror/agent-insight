@@ -1,5 +1,5 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { DatasetWorkspace } from '@/components/evaluation/DatasetWorkspace';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { DatasetWorkspace } from '@/components/modules/evaluation/DatasetWorkspace';
 
 export const dynamic = 'force-dynamic';
 

@@ -1,5 +1,5 @@
 import { getServerI18n } from '@/i18n/server';
-import { CodingDemo } from '@/components/platform/CodingDemo';
+import { CodingDemo } from '@/components/modules/platform/CodingDemo';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

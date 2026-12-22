@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSpecializedEvaluationApi } from '../../../../../apps/web/src/lib/api/specialized-evaluation';
+import { createSpecializedEvaluationApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/specialized-evaluation';
 
 test('starts trigger evaluation for the selected skill and data set using an idempotency key', async () => {
   const api = createSpecializedEvaluationApi(async (input, init) => {

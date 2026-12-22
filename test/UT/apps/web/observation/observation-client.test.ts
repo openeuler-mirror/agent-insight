@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createObservationClient, ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createObservationClient, ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('scopes requests and preserves import bytes and session credentials', async () => {
   const calls: { path: string; init?: RequestInit }[] = [];

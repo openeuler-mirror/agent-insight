@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAgentRuntimeApi } from '../../../../../apps/web/src/lib/api/agent-runtime';
+import { createAgentRuntimeApi } from '../../../../../apps/web/src/lib/api/modules/foundation/agent-runtime/agent-runtime';
 
 test('sends Skill generator replies scoped to the session and project', async () => {
   const api = createAgentRuntimeApi(async (input, init) => {

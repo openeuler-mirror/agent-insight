@@ -4,6 +4,8 @@
 
 此清单仅用于前后端分离首版迁移的验收。后续产品迭代按各次需求及验收标准执行。
 
+Web 组件和辅助文件的相对链接已随目录迁移更新。已下线的诊断实现链接到移除前的提交 `c3f8b424a`，保留首版验收时的功能说明。
+
 逐项确认旧版页面在新版的入口、页面元素和交互结果。换用新版 REST 后，用户仍应能完成原来的操作，并看到相同含义的数据、状态和反馈。无法复原的差异要写明原因、影响和结论。
 
 **对照基线**
@@ -31,67 +33,67 @@
 
 | 编号 | 旧路由 | 新版路由及组件 | 页面元素 | 交互与结果 | REST | 初始状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| M01 | `/dashboard` | `/dashboard` [FleetTrends](../../../apps/web/src/components/observation/FleetTrends.tsx)、[FleetDrilldown](../../../apps/web/src/components/observation/FleetDrilldown.tsx) | 窗口按钮、走势/可靠性/性能/模型/工具/Agent/编排七页签、指标卡、图形、告警标记 | 切换窗口与页签，过滤 RAS，图形悬浮、选择与下钻，单 Agent 面板与 Trace 跳转，空窗和无权状态 | [O1]、[D2] | 待双版 |
-| M02 | `/agents` | `/agents` [AgentOverview](../../../apps/web/src/components/observation/AgentOverview.tsx)、[AgentEvaluationVersions](../../../apps/web/src/components/observation/AgentEvaluationVersions.tsx) | 筛选五项、默认值、条件标签、结果计数，卡片图标/标签/状态/版本及框架/所属主 Agent/指标/操作 | 按平台、时间、主子类型、归属和排序筛选，精准时间、清除，Trace 与诊断下钻，评测版本预览和登记，删 Agent 的授权与确认 | [O2]、[E6] | 已知差异 A01 |
-| M03 | `/trace` | `/trace` [TraceSearch](../../../apps/web/src/components/observation/TraceSearch.tsx)、[TraceFilterBar](../../../apps/web/src/components/observation/TraceFilterBar.tsx)、[TraceListTable](../../../apps/web/src/components/observation/TraceListTable.tsx)、[TraceLegacyLink](../../../apps/web/src/components/observation/TraceLegacyLink.tsx)。同页旧详情迁至 N01 | 统计卡、搜索及字段菜单、左侧过滤器、快捷筛选、列设置、每行三个操作、页底分页、导入和回流入口 | 搜索输入/输出/Trace ID，条件合并、清除及回跳恢复，排序、跨页选择、标签、导入、回流，分别验证详情/分析/评测目标和未评测分支 | [O1]、[O3]、[E1]、[E5]、[D1] | 已知差异 A02、A03，详情拆分待验 |
-| M04 | `/observe/collaborations` | `/observe/collaborations` [CollaborationExplorer](../../../apps/web/src/components/observation/CollaborationExplorer.tsx)、[CollaborationGraph](../../../apps/web/src/components/observation/CollaborationGraph.tsx) | Trace 页入口、会话/来源信息、关系图、空态和重关联入口 | 选择会话、展开实体关系、浏览证据、跳转协作详情。验证有或无历史 Goal Plus 派生关系时的状态 | [O4] | 待双版 |
-| M05 | `/observe/collaborations/[collaborationId]` | `/observe/collaborations/[collaborationId]` [CollaborationExplorer](../../../apps/web/src/components/observation/CollaborationExplorer.tsx) | 图节点、边、关系明细、证据和返回入口 | 按协作 ID 直达、定位关联 Trace 和执行、证据前后跳转、无权限或证据缺失、重关联结果读回 | [O4]、[O1] | 待双版 |
-| M06 | `/version-analysis` | `/version-analysis` [VersionAnalysis](../../../apps/web/src/components/evaluation/VersionAnalysis.tsx)、[VersionWorkspaceTabs](../../../apps/web/src/components/observation/VersionWorkspaceTabs.tsx) | 分析/管理入口、Trace 标签与实验资产来源页签、Agent 与标签选择器、对照卡片、差异图表、明细及导出 | 切换 A/B 标签、同名或空标签边界、查看关联 Trace、切换来源及导出实际数据。实验资产按单一变量分组、看评分覆盖率并回到原实验 | [O1]、[O3] | 待双版 |
-| M07 | `/version-management` | `/version-management` [VersionManagement](../../../apps/web/src/components/observation/VersionManagement.tsx) | 版本标签、业务标签、分组、表格、增删改弹窗和分析入口 | 创建/改名/着色/删除、重复名与已关联数据、分析跳转及权限，切回后刷新 | [O3] | 待双版 |
+| M01 | `/dashboard` | `/dashboard` [FleetTrends](../../../apps/web/src/components/modules/observation/FleetTrends.tsx)、[FleetDrilldown](../../../apps/web/src/components/modules/observation/FleetDrilldown.tsx) | 窗口按钮、走势/可靠性/性能/模型/工具/Agent/编排七页签、指标卡、图形、告警标记 | 切换窗口与页签，过滤 RAS，图形悬浮、选择与下钻，单 Agent 面板与 Trace 跳转，空窗和无权状态 | [O1]、[D2] | 待双版 |
+| M02 | `/agents` | `/agents` [AgentOverview](../../../apps/web/src/components/modules/observation/AgentOverview.tsx)、[AgentEvaluationVersions](../../../apps/web/src/components/modules/observation/AgentEvaluationVersions.tsx) | 筛选五项、默认值、条件标签、结果计数，卡片图标/标签/状态/版本及框架/所属主 Agent/指标/操作 | 按平台、时间、主子类型、归属和排序筛选，精准时间、清除，Trace 与诊断下钻，评测版本预览和登记，删 Agent 的授权与确认 | [O2]、[E6] | 已知差异 A01 |
+| M03 | `/trace` | `/trace` [TraceSearch](../../../apps/web/src/components/modules/observation/TraceSearch.tsx)、[TraceFilterBar](../../../apps/web/src/components/modules/observation/TraceFilterBar.tsx)、[TraceListTable](../../../apps/web/src/components/modules/observation/TraceListTable.tsx)、[TraceLegacyLink](../../../apps/web/src/components/modules/observation/TraceLegacyLink.tsx)。同页旧详情迁至 N01 | 统计卡、搜索及字段菜单、左侧过滤器、快捷筛选、列设置、每行三个操作、页底分页、导入和回流入口 | 搜索输入/输出/Trace ID，条件合并、清除及回跳恢复，排序、跨页选择、标签、导入、回流，分别验证详情/分析/评测目标和未评测分支 | [O1]、[O3]、[E1]、[E5]、[D1] | 已知差异 A02、A03，详情拆分待验 |
+| M04 | `/observe/collaborations` | `/observe/collaborations` [CollaborationExplorer](../../../apps/web/src/components/modules/observation/CollaborationExplorer.tsx)、[CollaborationGraph](../../../apps/web/src/components/modules/observation/CollaborationGraph.tsx) | Trace 页入口、会话/来源信息、关系图、空态和重关联入口 | 选择会话、展开实体关系、浏览证据、跳转协作详情。验证有或无历史 Goal Plus 派生关系时的状态 | [O4] | 待双版 |
+| M05 | `/observe/collaborations/[collaborationId]` | `/observe/collaborations/[collaborationId]` [CollaborationExplorer](../../../apps/web/src/components/modules/observation/CollaborationExplorer.tsx) | 图节点、边、关系明细、证据和返回入口 | 按协作 ID 直达、定位关联 Trace 和执行、证据前后跳转、无权限或证据缺失、重关联结果读回 | [O4]、[O1] | 待双版 |
+| M06 | `/version-analysis` | `/version-analysis` [VersionAnalysis](../../../apps/web/src/components/modules/evaluation/VersionAnalysis.tsx)、[VersionWorkspaceTabs](../../../apps/web/src/components/modules/observation/VersionWorkspaceTabs.tsx) | 分析/管理入口、Trace 标签与实验资产来源页签、Agent 与标签选择器、对照卡片、差异图表、明细及导出 | 切换 A/B 标签、同名或空标签边界、查看关联 Trace、切换来源及导出实际数据。实验资产按单一变量分组、看评分覆盖率并回到原实验 | [O1]、[O3] | 待双版 |
+| M07 | `/version-management` | `/version-management` [VersionManagement](../../../apps/web/src/components/modules/observation/VersionManagement.tsx) | 版本标签、业务标签、分组、表格、增删改弹窗和分析入口 | 创建/改名/着色/删除、重复名与已关联数据、分析跳转及权限，切回后刷新 | [O3] | 待双版 |
 
 ## 第二批 · 实验、评测集与评估器
 
 | 编号 | 旧路由 | 新版路由及组件 | 页面元素 | 交互与结果 | REST | 初始状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| M08 | `/experiments` | `/experiments` [ExperimentWorkspace](../../../apps/web/src/components/evaluation/ExperimentWorkspace.tsx)、[ExperimentList](../../../apps/web/src/components/evaluation/ExperimentList.tsx) | 普通和 Benchmark 列表、表头、状态、分数、停止待确认、页底分页、新建入口 | 搜索筛选、分页与返回，打开报告、同配置重跑，进行中取消和待确认，确认删除与错误提示 | [E1]、[E2] | 待双版。页底分页已有新版实测 |
-| M09 | `/experiments/new` | `/experiments/new` [ExperimentForm](../../../apps/web/src/components/evaluation/ExperimentForm.tsx)、[BenchmarkExperimentForm](../../../apps/web/src/components/evaluation/BenchmarkExperimentForm.tsx) | 四步导航、实验设计、Trace 来源、预期答案、评估器与执行。普通、监听、LLM 对比、Benchmark 逐支核对 | 回退和前进保留合法状态，已有 Trace 与 Span、生成用例、空初始监听、按模型自动配对、参考导入、评估器和设备选择，明确启动才落单 | [E1]、[E2]、[O1]、[E6] | 已知差异 A04。普通主链已有新版实测 |
-| M10 | `/experiments/[id]` | `/experiments/[id]` [ExperimentWorkspace](../../../apps/web/src/components/evaluation/ExperimentWorkspace.tsx)、[ExperimentManagement](../../../apps/web/src/components/evaluation/ExperimentManagement.tsx)、[BenchmarkResultView](../../../apps/web/src/components/evaluation/BenchmarkResultView.tsx) | 运行状态、摘要、基线曲线、进度、评分分解、A/B 分组与配对、用例表、评论、Benchmark 产物区 | 改名、同配置、追加、补扫、停止跟踪和取消、重试、跳用例或下载产物，页面刷新与中断恢复 | [E1]、[E2] | 待双版 |
-| M11 | `/experiments/[id]/cases/[caseId]` | 同路由 [ExperimentCaseDetail](../../../apps/web/src/components/evaluation/ExperimentCaseDetail.tsx)、[ExperimentCaseScoreCard](../../../apps/web/src/components/evaluation/ExperimentCaseScoreCard.tsx)、[ExperimentCaseDiagnosis](../../../apps/web/src/components/evaluation/ExperimentCaseDiagnosis.tsx) | 输入/实际/预期、逐轮数据、结果/轨迹评分卡、人工调整、评论、诊断历史、Trace/产物链接 | 单评估器重算、用例重跑、人工调分及撤销、评论、诊断预览与启动、返回原报告 | [E1]、[E2]、[D1] | 待双版 |
-| M12 | `/dataset` | `/dataset` [DatasetCatalog](../../../apps/web/src/components/evaluation/DatasetCatalog.tsx)，新建和生成见 N02、N03 | 理想输出/轨迹/可靠性/Benchmark 类型筛选、列表、搜索、分页、创建和生成入口 | 类型标签只更新列表，检查分页重置、进入详情、独立创建和生成，区分普通与 Benchmark 数据集 | [E1]、[E2]、[E3] | 待双版。新版类型筛选已修复误跳转 |
-| M13 | `/dataset/[id]` | 同路由 [DatasetItems](../../../apps/web/src/components/evaluation/DatasetItems.tsx)、[DatasetItemDialogs](../../../apps/web/src/components/evaluation/DatasetItemDialogs.tsx) | 详情、字段、版本/草稿、Case 表格及编辑弹窗、逐轮规则、目录、故障注入、Benchmark 信息 | 新增/编辑/批导入、草稿发布和放弃、版本检查、弹窗独立滚动，按版本发起实验，引用失效和重复导入 | [E1]、[E2]、[E3]、[D2] | 待双版。新版 Case 弹窗滚动已修复 |
-| M14 | `/metrics` | `/metrics` [EvaluatorLibrary](../../../apps/web/src/components/evaluation/EvaluatorLibrary.tsx)、[EvaluatorCatalog](../../../apps/web/src/components/evaluation/EvaluatorCatalog.tsx)。`?taskId` [SingleExecutionMetrics](../../../apps/web/src/components/evaluation/SingleExecutionMetrics.tsx) | 预置/自定义/Benchmark 卡片、分类、列表页底、新建入口。单执行评分、重评和 Trace 信息 | 筛选、搜索、翻页、开始新建、看预置详情，单执行按正确 taskId 读回，评分与重评后刷新。评测配置另见 N04 | [E1]、[E2]、[E4]、[E5] | 待双版。新版分页、新建与 36 个预置有前轮实测 |
-| M15 | `/metrics/evaluators/[id]` | 同路由 [EvaluatorDetail](../../../apps/web/src/components/evaluation/EvaluatorDetail.tsx)、[CustomEvaluatorWorkspace](../../../apps/web/src/components/evaluation/CustomEvaluatorWorkspace.tsx) | 预置说明、配置和字段，或自定义详情/版本/编辑弹窗、Skill 导入绑定 | 按 ID 和版本读回，创建、保存、发布和复制，权限、并发编辑冲突，撤销或删除 | [E1]、[E4] | 待双版 |
-| M16 | `/evaluation/[id]` | 同路由 [EvaluationRedirect](../../../apps/web/src/components/evaluation/EvaluationRedirect.tsx) → `/skill-eval?view=static` | 跳转中、错误及登录重连反馈，静态评测落点 | 旧评测 ID 的 Skill/版本定位，有效、不存在、无权。验具体静态评测目标，不能以跳转成功代替结果核验 | [E5]、[E7] | 拆分待验 |
-| M17 | `/quality` | `/quality` [QualityInsights](../../../apps/web/src/components/evaluation/QualityInsights.tsx) | Agent/时间/Skill 配置，原版总评、维度、问题、趋势、过程及执行六区 | 调整范围，同 Trace 数据核对分母和缺失处理，选时段进入执行表并下钻 Trace，查看低样本和空态 | [E5]、[O1] | 已知差异 A06。部署指南仍有直达操作，计入常规验收 |
+| M08 | `/experiments` | `/experiments` [ExperimentWorkspace](../../../apps/web/src/components/modules/evaluation/ExperimentWorkspace.tsx)、[ExperimentList](../../../apps/web/src/components/modules/evaluation/ExperimentList.tsx) | 普通和 Benchmark 列表、表头、状态、分数、停止待确认、页底分页、新建入口 | 搜索筛选、分页与返回，打开报告、同配置重跑，进行中取消和待确认，确认删除与错误提示 | [E1]、[E2] | 待双版。页底分页已有新版实测 |
+| M09 | `/experiments/new` | `/experiments/new` [ExperimentForm](../../../apps/web/src/components/modules/evaluation/ExperimentForm.tsx)、[BenchmarkExperimentForm](../../../apps/web/src/components/modules/evaluation/BenchmarkExperimentForm.tsx) | 四步导航、实验设计、Trace 来源、预期答案、评估器与执行。普通、监听、LLM 对比、Benchmark 逐支核对 | 回退和前进保留合法状态，已有 Trace 与 Span、生成用例、空初始监听、按模型自动配对、参考导入、评估器和设备选择，明确启动才落单 | [E1]、[E2]、[O1]、[E6] | 已知差异 A04。普通主链已有新版实测 |
+| M10 | `/experiments/[id]` | `/experiments/[id]` [ExperimentWorkspace](../../../apps/web/src/components/modules/evaluation/ExperimentWorkspace.tsx)、[ExperimentManagement](../../../apps/web/src/components/modules/evaluation/ExperimentManagement.tsx)、[BenchmarkResultView](../../../apps/web/src/components/modules/evaluation/BenchmarkResultView.tsx) | 运行状态、摘要、基线曲线、进度、评分分解、A/B 分组与配对、用例表、评论、Benchmark 产物区 | 改名、同配置、追加、补扫、停止跟踪和取消、重试、跳用例或下载产物，页面刷新与中断恢复 | [E1]、[E2] | 待双版 |
+| M11 | `/experiments/[id]/cases/[caseId]` | 同路由 [ExperimentCaseDetail](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDetail.tsx)、[ExperimentCaseScoreCard](../../../apps/web/src/components/modules/evaluation/ExperimentCaseScoreCard.tsx)、[ExperimentCaseDiagnosis](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDiagnosis.tsx) | 输入/实际/预期、逐轮数据、结果/轨迹评分卡、人工调整、评论、诊断历史、Trace/产物链接 | 单评估器重算、用例重跑、人工调分及撤销、评论、诊断预览与启动、返回原报告 | [E1]、[E2]、[D1] | 待双版 |
+| M12 | `/dataset` | `/dataset` [DatasetCatalog](../../../apps/web/src/components/modules/evaluation/DatasetCatalog.tsx)，新建和生成见 N02、N03 | 理想输出/轨迹/可靠性/Benchmark 类型筛选、列表、搜索、分页、创建和生成入口 | 类型标签只更新列表，检查分页重置、进入详情、独立创建和生成，区分普通与 Benchmark 数据集 | [E1]、[E2]、[E3] | 待双版。新版类型筛选已修复误跳转 |
+| M13 | `/dataset/[id]` | 同路由 [DatasetItems](../../../apps/web/src/components/modules/evaluation/DatasetItems.tsx)、[DatasetItemDialogs](../../../apps/web/src/components/modules/evaluation/DatasetItemDialogs.tsx) | 详情、字段、版本/草稿、Case 表格及编辑弹窗、逐轮规则、目录、故障注入、Benchmark 信息 | 新增/编辑/批导入、草稿发布和放弃、版本检查、弹窗独立滚动，按版本发起实验，引用失效和重复导入 | [E1]、[E2]、[E3]、[D2] | 待双版。新版 Case 弹窗滚动已修复 |
+| M14 | `/metrics` | `/metrics` [EvaluatorLibrary](../../../apps/web/src/components/modules/evaluation/EvaluatorLibrary.tsx)、[EvaluatorCatalog](../../../apps/web/src/components/modules/evaluation/EvaluatorCatalog.tsx)。`?taskId` [SingleExecutionMetrics](../../../apps/web/src/components/modules/evaluation/SingleExecutionMetrics.tsx) | 预置/自定义/Benchmark 卡片、分类、列表页底、新建入口。单执行评分、重评和 Trace 信息 | 筛选、搜索、翻页、开始新建、看预置详情，单执行按正确 taskId 读回，评分与重评后刷新。评测配置另见 N04 | [E1]、[E2]、[E4]、[E5] | 待双版。新版分页、新建与 36 个预置有前轮实测 |
+| M15 | `/metrics/evaluators/[id]` | 同路由 [EvaluatorDetail](../../../apps/web/src/components/modules/evaluation/EvaluatorDetail.tsx)、[CustomEvaluatorWorkspace](../../../apps/web/src/components/modules/evaluation/CustomEvaluatorWorkspace.tsx) | 预置说明、配置和字段，或自定义详情/版本/编辑弹窗、Skill 导入绑定 | 按 ID 和版本读回，创建、保存、发布和复制，权限、并发编辑冲突，撤销或删除 | [E1]、[E4] | 待双版 |
+| M16 | `/evaluation/[id]` | 同路由 [EvaluationRedirect](../../../apps/web/src/components/modules/evaluation/EvaluationRedirect.tsx) → `/skill-eval?view=static` | 跳转中、错误及登录重连反馈，静态评测落点 | 旧评测 ID 的 Skill/版本定位，有效、不存在、无权。验具体静态评测目标，不能以跳转成功代替结果核验 | [E5]、[E7] | 拆分待验 |
+| M17 | `/quality` | `/quality` [QualityInsights](../../../apps/web/src/components/modules/evaluation/QualityInsights.tsx) | Agent/时间/Skill 配置，原版总评、维度、问题、趋势、过程及执行六区 | 调整范围，同 Trace 数据核对分母和缺失处理，选时段进入执行表并下钻 Trace，查看低样本和空态 | [E5]、[O1] | 已知差异 A06。部署指南仍有直达操作，计入常规验收 |
 
 ## 第三批 · Skill 专项评测、管理与优化
 
 | 编号 | 旧路由 | 新版路由及组件 | 页面元素 | 交互与结果 | REST | 初始状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| M18 | `/skill-eval` | `/skill-eval` [SkillEvaluation](../../../apps/web/src/components/evaluation/SkillEvaluation.tsx)、[SkillEvaluationTabs](../../../apps/web/src/components/evaluation/SkillEvaluationTabs.tsx)。`view=trace` → N06，`view=gray` → M19 | Skill 与版本选择、总览、静态合规、用例分析、A/B 入口、结果卡和失败状态 | 沿 Skill/版本下钻，静态启动、停止、历史、查看报告及修复。验证旧 `view`、`taskId`、`caseRunId` 深链 | [E5]、[E7]、[E8]、[S1] | 拆分待验。旧 `view=batch` 明确已从该页面移除 |
-| M19 | `/skill-eval/grayscale` | 同路由 [GrayscaleEvaluation](../../../apps/web/src/components/evaluation/GrayscaleEvaluation.tsx) | 两侧版本或对照组、评测集、模型、运行历史、汇总、逐个 Case 对比 | 固定版本选择、创建/启动/停止/重试、不同步完成、独立重跑和 Trace/优化下钻 | [E7]、[E8] | 待双版 |
-| M20 | `/skill-eval/trigger/[skillName]` | 同路由 [TriggerEvaluation](../../../apps/web/src/components/evaluation/TriggerEvaluation.tsx) | Skill/版本、触发评测集、案例编辑与导入、AI 草稿、运行和结果 | 修改/导入、目标触发和未触发判定、取消或重试、无有效设备或缺能力时提示 | [E7]、[E8] | 待双版 |
-| M21 | `/skills` | `/skills` [SkillLibrary](../../../apps/web/src/components/skills/SkillLibrary.tsx)、[SkillWorkbench](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx) | Skill 选择区、搜索/筛选/统计、目录卡片、上传弹窗、Skill 工作区页签 | 搜索和列表切换，创建/上传/企业同步入口，选择 Skill/版本或转工作台。工作台入口和馆藏模式分别比对 | [S1]、[S2] | 待双版 |
-| M22 | `/skill-detail` | `/skill-detail` [SkillLibrary](../../../apps/web/src/components/skills/SkillLibrary.tsx)、[SkillVersionInspection](../../../apps/web/src/components/skills/SkillVersionInspection.tsx) | Skill 详情、版本切换、文件预览、旧版路由与执行诊断分区 | 校验 `name`、`version` 等直达参数，切版本，关联 Trace、执行历史、评测、优化、Benchmark 入口 | [S1]、[S3]、[E2] | 待双版。重点核对旧路由诊断区是否完整接入 |
-| M23 | `/skill-workbench` | `/skill-workbench` [SkillWorkbench](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx)，`/skills` 也可进入同类工作台 | 会话/人机对话区、文件区、详情/评测/实验/优化面板、绑定版本、发布与执行证据 | 创建和恢复会话、Agent 对话、附件和文件、绑定、评测/实验复用、草稿/发布、取消并回读日志或 Trace | [S2]、[S3]、[E8]、[D3] | 待双版 |
-| M24 | `/skill-generator` | `/skill-generator` [SkillGenerator](../../../apps/web/src/components/optimization/SkillGenerator.tsx)、[附件](../../../apps/web/src/components/optimization/SkillGeneratorAttachments.tsx)、[文件](../../../apps/web/src/components/optimization/SkillGeneratorFiles.tsx) | 会话列表与聊天、模型/场景与联网选项、附件和文件预览编辑、发布按钮 | 发送、追问和授权提示、停止流、恢复、附件处理、下载、发布为 Skill。真实运行与测试配置分别登记 | [S3]、[S4]、[P4]、[D3] | 待双版 |
-| M25 | `/skill-history` | `/skill-history` [SkillHistory](../../../apps/web/src/components/optimization/SkillHistory.tsx)、[SkillExecutionDrawer](../../../apps/web/src/components/optimization/SkillExecutionDrawer.tsx) | Skill/版本范围、历史执行列表、详情或回放抽屉 | 从旧 Skill 诊断链接带参数打开，校验筛选与跨页、打开指定执行、查看 Trace 并原位返回。源码存在旧深链，登记新版发链方 | [S1]、[S3]、[O1] | 待双版 |
-| M26 | `/skill-opt` | `/skill-opt` [SkillOptimization](../../../apps/web/src/components/optimization/SkillOptimization.tsx) | 优化目录、Skill/版本选择、状态和问题统计、优化入口 | 由目录、评测或诊断跳转到对应版本，查历史和空态，检查名称编码及返回 | [S1]、[S5] | 待双版 |
-| M27 | `/skill-opt/[name]/[version]` | 同路由 [SkillOptimization](../../../apps/web/src/components/optimization/SkillOptimization.tsx)、[SkillOptimizationSessions](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx)、[SkillCandidateRecords](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx) | 文件、优化项、对话/思路、计划/草稿、候选状态、版本差异和验证反馈 | 建立会话、流式回复与停止、采纳计划、候选复测/放弃/发布、外部验证/激活、跳回诊断和基线版本 | [S1]、[S3]、[S5]、[D1] | 待双版 |
-| M28 | `/config/skills` | `/config/skills` [SkillLibrary](../../../apps/web/src/components/skills/SkillLibrary.tsx)、[SkillLibraryActions](../../../apps/web/src/components/skills/SkillLibraryActions.tsx) | 管理列表、版本、上传、ZIP、企业同步和删除/激活确认 | 管理权限、过滤与批量上下文、上传/导入、历史版本、激活和删除的作用范围，失败可重试 | [S1] | 待双版 |
+| M18 | `/skill-eval` | `/skill-eval` [SkillEvaluation](../../../apps/web/src/components/modules/evaluation/SkillEvaluation.tsx)、[SkillEvaluationTabs](../../../apps/web/src/components/modules/evaluation/SkillEvaluationTabs.tsx)。`view=trace` → N06，`view=gray` → M19 | Skill 与版本选择、总览、静态合规、用例分析、A/B 入口、结果卡和失败状态 | 沿 Skill/版本下钻，静态启动、停止、历史、查看报告及修复。验证旧 `view`、`taskId`、`caseRunId` 深链 | [E5]、[E7]、[E8]、[S1] | 拆分待验。旧 `view=batch` 明确已从该页面移除 |
+| M19 | `/skill-eval/grayscale` | 同路由 [GrayscaleEvaluation](../../../apps/web/src/components/modules/evaluation/GrayscaleEvaluation.tsx) | 两侧版本或对照组、评测集、模型、运行历史、汇总、逐个 Case 对比 | 固定版本选择、创建/启动/停止/重试、不同步完成、独立重跑和 Trace/优化下钻 | [E7]、[E8] | 待双版 |
+| M20 | `/skill-eval/trigger/[skillName]` | 同路由 [TriggerEvaluation](../../../apps/web/src/components/modules/evaluation/TriggerEvaluation.tsx) | Skill/版本、触发评测集、案例编辑与导入、AI 草稿、运行和结果 | 修改/导入、目标触发和未触发判定、取消或重试、无有效设备或缺能力时提示 | [E7]、[E8] | 待双版 |
+| M21 | `/skills` | `/skills` [SkillLibrary](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx)、[SkillWorkbench](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx) | Skill 选择区、搜索/筛选/统计、目录卡片、上传弹窗、Skill 工作区页签 | 搜索和列表切换，创建/上传/企业同步入口，选择 Skill/版本或转工作台。工作台入口和馆藏模式分别比对 | [S1]、[S2] | 待双版 |
+| M22 | `/skill-detail` | `/skill-detail` [SkillLibrary](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx)、[SkillVersionInspection](../../../apps/web/src/components/modules/optimization/library/SkillVersionInspection.tsx) | Skill 详情、版本切换、文件预览、旧版路由与执行诊断分区 | 校验 `name`、`version` 等直达参数，切版本，关联 Trace、执行历史、评测、优化、Benchmark 入口 | [S1]、[S3]、[E2] | 待双版。重点核对旧路由诊断区是否完整接入 |
+| M23 | `/skill-workbench` | `/skill-workbench` [SkillWorkbench](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx)，`/skills` 也可进入同类工作台 | 会话/人机对话区、文件区、详情/评测/实验/优化面板、绑定版本、发布与执行证据 | 创建和恢复会话、Agent 对话、附件和文件、绑定、评测/实验复用、草稿/发布、取消并回读日志或 Trace | [S2]、[S3]、[E8]、[D3] | 待双版 |
+| M24 | `/skill-generator` | `/skill-generator` [SkillGenerator](../../../apps/web/src/components/modules/optimization/SkillGenerator.tsx)、[附件](../../../apps/web/src/components/modules/optimization/SkillGeneratorAttachments.tsx)、[文件](../../../apps/web/src/components/modules/optimization/SkillGeneratorFiles.tsx) | 会话列表与聊天、模型/场景与联网选项、附件和文件预览编辑、发布按钮 | 发送、追问和授权提示、停止流、恢复、附件处理、下载、发布为 Skill。真实运行与测试配置分别登记 | [S3]、[S4]、[P4]、[D3] | 待双版 |
+| M25 | `/skill-history` | `/skill-history` [SkillHistory](../../../apps/web/src/components/modules/optimization/SkillHistory.tsx)、[SkillExecutionDrawer](../../../apps/web/src/components/modules/optimization/SkillExecutionDrawer.tsx) | Skill/版本范围、历史执行列表、详情或回放抽屉 | 从旧 Skill 诊断链接带参数打开，校验筛选与跨页、打开指定执行、查看 Trace 并原位返回。源码存在旧深链，登记新版发链方 | [S1]、[S3]、[O1] | 待双版 |
+| M26 | `/skill-opt` | `/skill-opt` [SkillOptimization](../../../apps/web/src/components/modules/optimization/SkillOptimization.tsx) | 优化目录、Skill/版本选择、状态和问题统计、优化入口 | 由目录、评测或诊断跳转到对应版本，查历史和空态，检查名称编码及返回 | [S1]、[S5] | 待双版 |
+| M27 | `/skill-opt/[name]/[version]` | 同路由 [SkillOptimization](../../../apps/web/src/components/modules/optimization/SkillOptimization.tsx)、[SkillOptimizationSessions](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx)、[SkillCandidateRecords](../../../apps/web/src/components/modules/optimization/SkillCandidateRecords.tsx) | 文件、优化项、对话/思路、计划/草稿、候选状态、版本差异和验证反馈 | 建立会话、流式回复与停止、采纳计划、候选复测/放弃/发布、外部验证/激活、跳回诊断和基线版本 | [S1]、[S3]、[S5]、[D1] | 待双版 |
+| M28 | `/config/skills` | `/config/skills` [SkillLibrary](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx)、[SkillLibraryActions](../../../apps/web/src/components/modules/optimization/library/SkillLibraryActions.tsx) | 管理列表、版本、上传、ZIP、企业同步和删除/激活确认 | 管理权限、过滤与批量上下文、上传/导入、历史版本、激活和删除的作用范围，失败可重试 | [S1] | 待双版 |
 
 ## 第四批 · 诊断
 
 | 编号 | 旧路由 | 新版路由及组件 | 页面元素 | 交互与结果 | REST | 初始状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| M29 | `/fault` | `/fault` [FaultHistory](../../../apps/web/src/components/diagnosis/FaultHistory.tsx)、[FaultExecutionDetail](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx)。旧 `?runId=` → M30，新建/调试见 N07、N08 | 列表和过滤、可靠性和执行异常、执行详情、智能诊断对话、Trace/节点引用入口 | 解析 `executionId`、`taskId`、`agent` 与 `runId`，展开执行证据、引用节点追问、停止/重跑/读历史，回到原选中和筛选 | [D1]、[D2]、[D3]、[O1] | 拆分待验。链路「分析」进入执行目标已实测一次 |
-| M30 | `/diagnosis-runs/[runId]` | 同路由 [DiagnosisRunView](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx)、[DiagnosisOptimizationDraft](../../../apps/web/src/components/diagnosis/DiagnosisOptimizationDraft.tsx) | 运行摘要/进度、结论、证据、失败/停止及导向优化入口 | 直接打开报告、轮询和回读、取消/重试、关联 Trace/实验 Case、生成可追溯优化草稿、权限边界 | [D1]、[D3]、[S5] | 待双版 |
+| M29 | `/fault` | `/fault` [FaultHistory](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultHistory.tsx)、[FaultExecutionDetail](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx)。旧 `?runId=` → M30，新建/调试见 N07、N08 | 列表和过滤、可靠性和执行异常、执行详情、智能诊断对话、Trace/节点引用入口 | 解析 `executionId`、`taskId`、`agent` 与 `runId`，展开执行证据、引用节点追问、停止/重跑/读历史，回到原选中和筛选 | [D1]、[D2]、[D3]、[O1] | 拆分待验。链路「分析」进入执行目标已实测一次 |
+| M30 | `/diagnosis-runs/[runId]` | 同路由 [DiagnosisRunView](../../../apps/web/src/components/modules/diagnosis/DiagnosisRunView.tsx)、[DiagnosisOptimizationDraft](../../../apps/web/src/components/modules/diagnosis/DiagnosisOptimizationDraft.tsx) | 运行摘要/进度、结论、证据、失败/停止及导向优化入口 | 直接打开报告、轮询和回读、取消/重试、关联 Trace/实验 Case、生成可追溯优化草稿、权限边界 | [D1]、[D3]、[S5] | 待双版 |
 
 ## 第五批 · 全站入口、账号与配置
 
 | 编号 | 旧路由 | 新版路由及组件 | 页面元素 | 交互与结果 | REST | 初始状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | M31 | `/` | `/` [跳转](../../../apps/web/src/app/page.tsx) | 登录前后首屏、加载和守卫 | 打开首页到 `/trace`，会话未建立时进入登录，登录后有合法目标则回跳，检查刷新及无效会话 | [P1] | 兼容自查，属于正常入口 |
-| M32 | `/login` | `/login` [SessionLogin](../../../apps/web/src/components/platform/SessionLogin.tsx) | 账号和密码、登录模式状态、错误、首次设置密码入口，条件部署的组织/IDaaS 或项目接入流程 | 用户要求的本地 HTTP 账号密码，检查密码错误、账号停用、会话/登出、安全回跳、首次设置；组织和 IDaaS 单独验证 X01 | [P1]、[P2] | 部署模式分支分别验收 |
-| M33 | `/quickstart` | `/quickstart` [QuickstartGuide](../../../apps/web/src/components/platform/QuickstartGuide.tsx) | 引导列表、步骤状态、安装和 Trace 等快捷入口 | 继续/完成/跳过/暂缓/停用/重置，账号维度保存，刷新进度和链接正确性 | [P3] | 待双版 |
-| M34 | `/config/accounts` | 同路由 [AccountSettings](../../../apps/web/src/components/platform/AccountSettings.tsx)、[AccountProvisioning](../../../apps/web/src/components/platform/AccountProvisioning.tsx) | 独立账号管理页、列表、新建、批导入、重置和停用确认 | 管理员入口和普通用户拒绝，逐个或批量创建、重复数据、停用、密码重置、首次登录联动 | [P1]、[P2] | 待双版，独立账号管理员 |
-| M35 | `/config/password` | 同路由 [PasswordSettings](../../../apps/web/src/components/platform/PasswordSettings.tsx) | 个人菜单入口、旧/新密码、确认和校验提示 | 登录后修改与首次设置分支，错误旧密码、未达要求、提交结果、重新登录与回跳 | [P1]、[P2] | 独立账号双版记录见下文 |
+| M32 | `/login` | `/login` [SessionLogin](../../../apps/web/src/components/modules/platform/SessionLogin.tsx) | 账号和密码、登录模式状态、错误、首次设置密码入口，条件部署的组织/IDaaS 或项目接入流程 | 用户要求的本地 HTTP 账号密码，检查密码错误、账号停用、会话/登出、安全回跳、首次设置；组织和 IDaaS 单独验证 X01 | [P1]、[P2] | 部署模式分支分别验收 |
+| M33 | `/quickstart` | `/quickstart` [QuickstartGuide](../../../apps/web/src/components/modules/platform/QuickstartGuide.tsx) | 引导列表、步骤状态、安装和 Trace 等快捷入口 | 继续/完成/跳过/暂缓/停用/重置，账号维度保存，刷新进度和链接正确性 | [P3] | 待双版 |
+| M34 | `/config/accounts` | 同路由 [AccountSettings](../../../apps/web/src/components/modules/platform/AccountSettings.tsx)、[AccountProvisioning](../../../apps/web/src/components/modules/platform/AccountProvisioning.tsx) | 独立账号管理页、列表、新建、批导入、重置和停用确认 | 管理员入口和普通用户拒绝，逐个或批量创建、重复数据、停用、密码重置、首次登录联动 | [P1]、[P2] | 待双版，独立账号管理员 |
+| M35 | `/config/password` | 同路由 [PasswordSettings](../../../apps/web/src/components/modules/platform/PasswordSettings.tsx) | 个人菜单入口、旧/新密码、确认和校验提示 | 登录后修改与首次设置分支，错误旧密码、未达要求、提交结果、重新登录与回跳 | [P1]、[P2] | 独立账号双版记录见下文 |
 | M36 | `/modelconfig` | `/modelconfig` [跳转](../../../apps/web/src/app/(main)/(platform)/modelconfig/page.tsx) → `/modelconfig/registry` | 旧链接落点、模型配置页签 | 从评估器的模型配置入口和直达地址进入注册页，返回时回原界面 | [P4] | 兼容自查。仍有界面入口 |
-| M37 | `/modelconfig/registry` | 同路由 [ModelConfiguration](../../../apps/web/src/components/platform/ModelConfiguration.tsx)、[RegisteredModelEditor](../../../apps/web/src/components/platform/RegisteredModelEditor.tsx)、[ModelPricingEditor](../../../apps/web/src/components/platform/ModelPricingEditor.tsx) | 模型卡片、提供方、协议、连接测试、默认切换、单价与编辑弹窗 | 添加/测试/启用/保存/删除，空密钥、自定义请求头、失败信息与密钥遮挡，确认评测和运行时能使用所选模型 | [P4] | 待双版 |
-| M38 | `/modelconfig/web-search` | 同路由 [WebSearchSettings](../../../apps/web/src/components/platform/WebSearchSettings.tsx) | 联网搜索配置、提供方、密钥和开关 | 配置、启停、异常提示、刷新读回，受权限限制，验证在实际调用入口可用 | [P4] | 待双版 |
-| M39 | `/accessconfig/install` | 同路由 [ClientInstall](../../../apps/web/src/components/platform/ClientInstall.tsx)、[AccessConfigShell](../../../apps/web/src/components/platform/AccessConfigShell.tsx) | 框架选择、平台和安装方式、安装器与命令、一次性令牌、端点说明、客户端配置入口 | 选择框架和系统、复制命令或令牌、下载正确资产、过期/无资产状态、完成一次 OpenCode 上报并回到 Trace | [P5]、[O5] | 待双版。Goal Plus 安装变体退出范围 |
-| M40 | `/accessconfig/client` | 同路由 [ClientInventory](../../../apps/web/src/components/platform/ClientInventory.tsx)、[ClientRasConfiguration](../../../apps/web/src/components/platform/ClientRasConfiguration.tsx) | 设备列表、在线/离线/能力标签、筛选分页、RAS 配置与同步状态 | 登记、刷新、设备切换、配置保存/恢复默认/落地状态，在线、离线、旧客户端与无权场景 | [P5]、[D2] | 待双版 |
-| M41 | `/usage` | `/usage` [UsageAccessGate](../../../apps/web/src/components/usage/UsageAccessGate.tsx) | 开关开启后的管理员菜单、用量看板、时间与钻取项，关闭/拒绝页 | 分开验开关关闭、开启管理员、普通用户；验证指标口径、事件与 Trace 关系 | [P6] | 待双版。与已退出的 `/task-insight` 分开 |
+| M37 | `/modelconfig/registry` | 同路由 [ModelConfiguration](../../../apps/web/src/components/modules/platform/ModelConfiguration.tsx)、[RegisteredModelEditor](../../../apps/web/src/components/modules/platform/RegisteredModelEditor.tsx)、[ModelPricingEditor](../../../apps/web/src/components/modules/platform/ModelPricingEditor.tsx) | 模型卡片、提供方、协议、连接测试、默认切换、单价与编辑弹窗 | 添加/测试/启用/保存/删除，空密钥、自定义请求头、失败信息与密钥遮挡，确认评测和运行时能使用所选模型 | [P4] | 待双版 |
+| M38 | `/modelconfig/web-search` | 同路由 [WebSearchSettings](../../../apps/web/src/components/modules/platform/WebSearchSettings.tsx) | 联网搜索配置、提供方、密钥和开关 | 配置、启停、异常提示、刷新读回，受权限限制，验证在实际调用入口可用 | [P4] | 待双版 |
+| M39 | `/accessconfig/install` | 同路由 [ClientInstall](../../../apps/web/src/components/modules/platform/ClientInstall.tsx)、[AccessConfigShell](../../../apps/web/src/components/modules/platform/AccessConfigShell.tsx) | 框架选择、平台和安装方式、安装器与命令、一次性令牌、端点说明、客户端配置入口 | 选择框架和系统、复制命令或令牌、下载正确资产、过期/无资产状态、完成一次 OpenCode 上报并回到 Trace | [P5]、[O5] | 待双版。Goal Plus 安装变体退出范围 |
+| M40 | `/accessconfig/client` | 同路由 [ClientInventory](../../../apps/web/src/components/modules/platform/ClientInventory.tsx)、[ClientRasConfiguration](../../../apps/web/src/components/modules/platform/ClientRasConfiguration.tsx) | 设备列表、在线/离线/能力标签、筛选分页、RAS 配置与同步状态 | 登记、刷新、设备切换、配置保存/恢复默认/落地状态，在线、离线、旧客户端与无权场景 | [P5]、[D2] | 待双版 |
+| M41 | `/usage` | `/usage` [UsageAccessGate](../../../apps/web/src/components/modules/platform/UsageAccessGate.tsx) | 开关开启后的管理员菜单、用量看板、时间与钻取项，关闭/拒绝页 | 分开验开关关闭、开启管理员、普通用户；验证指标口径、事件与 Trace 关系 | [P6] | 待双版。与已退出的 `/task-insight` 分开 |
 
 ## 直达兼容和预告
 
@@ -126,16 +128,16 @@
 
 | 编号 | 新版路由及组件 | 原位置 | 需核对的入口与返回 | REST |
 | --- | --- | --- | --- | --- |
-| N01 | `/trace/[traceId]` [TraceWorkspace](../../../apps/web/src/components/observation/TraceWorkspace.tsx) | M03 同一路由的详情。旧查询参数 `taskId`、`executionId` | 到正确 Trace、根或子 Span；保留列表分页和条件，检查刷新、浏览器前后退、坏链接和无权 | [O1]、[O3]、[E5]、[D1] |
-| N02 | `/dataset/new` [DatasetCatalog](../../../apps/web/src/components/evaluation/DatasetCatalog.tsx)、[DatasetDefinitionDialog](../../../apps/web/src/components/evaluation/DatasetDefinitionDialog.tsx) | M12 列表中的创建表单 | 四类数据集要区分筛选与显式创建，校验空名称/字段，取消返回原列表，创建成功进入指定详情 | [E1]、[E2] |
-| N03 | `/dataset/generate` [DatasetGeneration](../../../apps/web/src/components/evaluation/DatasetGeneration.tsx) | M12 的生成评测集流程，M03 的选样仍有独立回流对话框 | Trace 来源、范围、资产与草稿，加载进度、取消、恢复，产出校验和重复保存 | [E3]、[O1] |
-| N04 | `/metrics/config` [EvaluationConfigWorkspace](../../../apps/web/src/components/evaluation/EvaluationConfigWorkspace.tsx) | 旧评测配置接口 `src/app/api/eval/config/`。固定基线无同名页面 | 配置读写、导入与解析、错误和重试。核对权限及回跳 | [E5]、[P4] |
-| N05 | `/skill-eval/batch` [BatchEvaluation](../../../apps/web/src/components/evaluation/BatchEvaluation.tsx) | M58 旧私有路由无页面。按新版独立功能验收 | 评测集执行、直接评分、自动评分、手动重评、批次详情、取消、部分成功 | [E8] |
-| N06 | `/skill-eval/trajectory` [TrajectoryEvaluation](../../../apps/web/src/components/evaluation/TrajectoryEvaluation.tsx) | M18 的 `view=trace` 用例分析及轨迹入口 | Skill/版本/任务落点。分别验证独立批次和实验批次的筛选、详情、追加、停止、自动观测和匹配 | [E5]、[E7]、[E8]、[O1] |
-| N07 | `/diagnosis-runs/new` [DiagnosisForm](../../../apps/web/src/components/diagnosis/DiagnosisForm.tsx) | M03、M29 等发起诊断的操作。新版提供可直达表单 | 选择 Trace 与证据、授权校验、创建报告、丢失上下文和取消返回 | [D1]、[O1] |
-| N08 | `/diagnosis-runs/debug` [DebugWorkbench](../../../apps/web/src/components/diagnosis/DebugWorkbench.tsx)、[AgentDebugPanel](../../../apps/web/src/components/diagnosis/AgentDebugPanel.tsx) | M29 中的执行和 Agent 调试能力 | 指定执行、历史和调试状态、会话原文与故障时间线、Skill 核验和流程匹配，重试和返回 | [D1]、[D2]、[D3] |
-| X01 | `/v1/auth/idaas-oauth/callback` [accounts Controller](../../../apps/server/src/controllers/accounts.ts) | OAuth 协议回调 `upstream/master:src/app/callback/route.ts` | 旧地址到新回调的部署兼容、IdP 登记地址、state 失败、登录后回到原界面。见 A05 | [P1] |
-| X02 | [WorkspaceShell](../../../apps/web/src/components/shell/WorkspaceShell.tsx)、[侧栏导航](../../../apps/web/src/components/shell/sidebar-navigation.ts)、[Skill 页签](../../../apps/web/src/components/skills/skill-workspace-navigation.ts) | `src/app/(main)/layout.tsx`、`src/components/shell/AppSidebar.tsx`、`sidebar-navigation.ts` 和旧工作区页签 | 侧栏顺序和高亮、默认展开和折叠、用户菜单、语言和主题、管理员入口。验证深链进入正确分组、窄窗口、键盘焦点和登录态 | [P1]、[P2]、[P6] |
+| N01 | `/trace/[traceId]` [TraceWorkspace](../../../apps/web/src/components/modules/observation/TraceWorkspace.tsx) | M03 同一路由的详情。旧查询参数 `taskId`、`executionId` | 到正确 Trace、根或子 Span；保留列表分页和条件，检查刷新、浏览器前后退、坏链接和无权 | [O1]、[O3]、[E5]、[D1] |
+| N02 | `/dataset/new` [DatasetCatalog](../../../apps/web/src/components/modules/evaluation/DatasetCatalog.tsx)、[DatasetDefinitionDialog](../../../apps/web/src/components/modules/evaluation/DatasetDefinitionDialog.tsx) | M12 列表中的创建表单 | 四类数据集要区分筛选与显式创建，校验空名称/字段，取消返回原列表，创建成功进入指定详情 | [E1]、[E2] |
+| N03 | `/dataset/generate` [DatasetGeneration](../../../apps/web/src/components/modules/evaluation/DatasetGeneration.tsx) | M12 的生成评测集流程，M03 的选样仍有独立回流对话框 | Trace 来源、范围、资产与草稿，加载进度、取消、恢复，产出校验和重复保存 | [E3]、[O1] |
+| N04 | `/metrics/config` [EvaluationConfigWorkspace](../../../apps/web/src/components/modules/evaluation/EvaluationConfigWorkspace.tsx) | 旧评测配置接口 `src/app/api/eval/config/`。固定基线无同名页面 | 配置读写、导入与解析、错误和重试。核对权限及回跳 | [E5]、[P4] |
+| N05 | `/skill-eval/batch` [BatchEvaluation](../../../apps/web/src/components/modules/evaluation/BatchEvaluation.tsx) | M58 旧私有路由无页面。按新版独立功能验收 | 评测集执行、直接评分、自动评分、手动重评、批次详情、取消、部分成功 | [E8] |
+| N06 | `/skill-eval/trajectory` [TrajectoryEvaluation](../../../apps/web/src/components/modules/evaluation/TrajectoryEvaluation.tsx) | M18 的 `view=trace` 用例分析及轨迹入口 | Skill/版本/任务落点。分别验证独立批次和实验批次的筛选、详情、追加、停止、自动观测和匹配 | [E5]、[E7]、[E8]、[O1] |
+| N07 | `/diagnosis-runs/new` [DiagnosisForm](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/DiagnosisForm.tsx) | M03、M29 等发起诊断的操作。新版提供可直达表单 | 选择 Trace 与证据、授权校验、创建报告、丢失上下文和取消返回 | [D1]、[O1] |
+| N08 | `/diagnosis-runs/debug` [DebugWorkbench](../../../apps/web/src/components/modules/diagnosis/DebugWorkbench.tsx)、[AgentDebugPanel](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugPanel.tsx) | M29 中的执行和 Agent 调试能力 | 指定执行、历史和调试状态、会话原文与故障时间线、Skill 核验和流程匹配，重试和返回 | [D1]、[D2]、[D3] |
+| X01 | `/v1/auth/idaas-oauth/callback` [accounts Controller](../../../apps/server/src/controllers/project-auth/accounts.ts) | OAuth 协议回调 `upstream/master:src/app/callback/route.ts` | 旧地址到新回调的部署兼容、IdP 登记地址、state 失败、登录后回到原界面。见 A05 | [P1] |
+| X02 | [WorkspaceShell](../../../apps/web/src/components/shared/layout/WorkspaceShell.tsx)、[侧栏导航](../../../apps/web/src/components/shared/layout/sidebar-navigation.ts)、[Skill 页签](../../../apps/web/src/components/shared/layout/skill-workspace-navigation.ts) | `src/app/(main)/layout.tsx`、`src/components/shell/AppSidebar.tsx`、`sidebar-navigation.ts` 和旧工作区页签 | 侧栏顺序和高亮、默认展开和折叠、用户菜单、语言和主题、管理员入口。验证深链进入正确分组、窄窗口、键盘焦点和登录态 | [P1]、[P2]、[P6] |
 
 ## 页面内的分项验收
 
@@ -188,7 +190,7 @@
 | 编号与影响项 | 可复核的现象 | 原因、处理与确认条件 |
 | --- | --- | --- |
 | A01 · M02.1/M02.2 | 新版卡片横向元素已调整。2026-12-01 在新版用 OpenCode 的 `build` 卡片验证了 24 小时筛选、秒级精准时间和条件清除。状态、框架/版本、父 Agent、旧筛选计数仍有差异。 | 新 `AgentSummary` 目前主要返回名称、归属、类型、平台、最近执行和计数。旧真实数据也有默认值，部分丰富指标来自旧页面样例。原版时间条件比较 Agent 的最近执行时间，新版读取时间段内执行后再聚合 Agent 和调用数。应先约定指标口径、父级和版本来源，再用「窗口内有执行而最近执行在窗口外」等样本复验。涉及查询或契约时先评审 Core/REST。 |
-| A02 · M03.3/M03.4 | 新版已验证「操作」表头和三项按钮右对齐。「详情」和「分析」指向同一 OpenCode Trace 的正确记录。轨迹实验已按执行编号校验并打开对应 Case。只有普通实验评分时仍回到原 Trace，例如已有 100 分的 Trace `18fb07469be12a8e896a0c481a15fb8f`。 | 当前 [TraceSearch](../../../apps/web/src/components/observation/TraceSearch.tsx) 只向轨迹实验查询评测结果，普通实验的结果在另一套记录中。用户应能下钻到本人可见且关联该 Trace 的最新评测。评测模块负责查找和选择结果，Web 用返回的实验与 Case 标识导航。验普通评测、轨迹评测、无结果、多结果、子执行及越权。接口方案待评审。 |
+| A02 · M03.3/M03.4 | 新版已验证「操作」表头和三项按钮右对齐。「详情」和「分析」指向同一 OpenCode Trace 的正确记录。轨迹实验已按执行编号校验并打开对应 Case。只有普通实验评分时仍回到原 Trace，例如已有 100 分的 Trace `18fb07469be12a8e896a0c481a15fb8f`。 | 当前 [TraceSearch](../../../apps/web/src/components/modules/observation/TraceSearch.tsx) 只向轨迹实验查询评测结果，普通实验的结果在另一套记录中。用户应能下钻到本人可见且关联该 Trace 的最新评测。评测模块负责查找和选择结果，Web 用返回的实验与 Case 标识导航。验普通评测、轨迹评测、无结果、多结果、子执行及越权。接口方案待评审。 |
 | A03 · M03.1/M03.2 | 新版浏览器已验证通用字段菜单、耗时区间、空结果和重置。产品来源下拉已移除 `otlp`。旧版侧栏与搜索框还提供候选值、计数及部分枚举多选。 | `otlp` 是上报协议，通用 Trace 数据仍可查询。现有选项接口主要返回框架、产品、Agent、上报用户列表，范围与旧分面统计不同。补齐已确认用户需要的分面前，保持现有真实筛选，并标记缺失交互，计数和权限由观测模块给出。 |
 | A04 · M09.4/M09.5 | 普通实验选择已有 Trace、生成只执行所选用例、零 Trace 监听已有新版实测。普通实验支持同时选择多个兼容评估器，保存 LLM 统一配置与逐项覆盖。代码匹配器保留匹配选项。 | 普通实验的现有契约和执行实现负责校验已注册版本与前置条件。先逐项对照原版设置的实际效果，再评审需要的字段与执行归属。用真实执行结果验证设置，避免孤立恢复界面控件。已确认暂不引入 `EvaluationScheduler`，不把恢复旧组件或调度接口列为通过条件。 |
 | A05 · X01 | 旧浏览器回调为 `/callback`，新版实现为 `/v1/auth/idaas-oauth/callback`。 | 接口路径改动需纳入部署验收。核对 IdP 注册地址、代理路由与现有部署中是否仍依赖旧路径；明确可保留的兼容方式。配置相同测试身份，确认进入同一授权页面。 |
@@ -500,19 +502,19 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | master 源码 | 新版源码 | 可见差异或复验项 |
 | --- | --- | --- | --- |
-| 诊断分析 · 列表 | `src/app/(main)/fault/page.tsx:388` | [FaultHistory.tsx:185](../../../apps/web/src/components/diagnosis/FaultHistory.tsx#L185) | 统计卡、筛选、列表和分页均有对应。新版还按异常标记、Trace 失败状态或故障类型判定异常，旧版按故障和工具错误判定。筛选与计数需对同一样本核对。 |
-| 诊断分析 · 执行详情、节点证据、对话与历史 | `src/app/(main)/fault/page.tsx:782,1008` | [FaultExecutionDetail.tsx:225](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx#L225) | 旧页显示执行会话标题并在对话前展示 Agent 调试卡。新版增加顶栏「发起诊断」「Agent 调试」，卡片需展开。旧历史条目展示标题、时间和消息数，新历史条目只展示时间。 |
-| 诊断分析 · 发起及报告 | `src/app/(main)/fault/page.tsx:209`、`src/components/observe/AgentDebugCard.tsx:458` 和 `src/components/diagnosis/DiagnosisRunPanel.tsx:69` | [AgentDebugPanel.tsx:198](../../../apps/web/src/components/diagnosis/AgentDebugPanel.tsx#L198)、[DiagnosisForm.tsx:78](../../../apps/web/src/components/diagnosis/DiagnosisForm.tsx#L78)、[DiagnosisRunView.tsx:153](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx#L153) | 保留从运行结果导入报告，另有选择 Trace 的新入口。旧报告在同一工作区可连左侧 Trace 树定位，旧任务摘要和模块卡在新版独立报告用通用发现列表及 Trace 链接呈现。旧版的重跑仅供实验 Case，独立 Trace 报告取消与重跑归后续能力。 |
-| Skill 工作台 · 会话、历史与分栏 | `src/components/skill-workbench/SkillWorkbenchShell.tsx:1216` | [SkillWorkbench.tsx:384](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx#L384)、[CopilotLayout.tsx:10](../../../apps/web/src/components/skill-workbench/CopilotLayout.tsx#L10) | 两版都有桌面分栏和历史入口。新版从较宽断点才展示可拖拽分栏，窄屏堆叠。选择会话、左右栏占比与窄屏仍需同尺寸对照。 |
-| Skill 工作台 · 人机对话 | `src/components/skill-workbench/GenerationConversation.tsx:213,396` 和 `OptimizationConversation.tsx` | [SkillGenerator.tsx:168](../../../apps/web/src/components/optimization/SkillGenerator.tsx#L168)、[SkillOptimizationSessions.tsx](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx) | 旧对话有思考、工具调用与结果的展开，并能重查后台任务恢复进行中的生成。新版普通生成和历史主要展示消息及状态，交互运行时另用卡片呈现。新版重开可恢复已保存历史，进行中的生成仍依赖原连接。 |
-| Skill 工作台 · 选资产、文件与详情 | `src/components/skill-workbench/SkillManagementPicker.tsx:66`、`SkillDetailWorkspace.tsx:127`、`SkillWorkbenchShell.tsx:1504` | [WorkbenchAssetPicker.tsx:47](../../../apps/web/src/components/skill-workbench/WorkbenchAssetPicker.tsx#L47)、[SkillWorkbench.tsx:305](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx#L305) | 旧版可在右栏独立选择正式版本后直接切评测或实验。新版先预览，未绑定时只能看文件，切页签恢复会话资产。旧详情的门禁、修复和发布已分到评测区或左栏。 |
-| Skill 工作台 · 静态评测、实验、优化与发布 | `src/components/skill-workbench/StaticEvaluationPanel.tsx:56`、`ExperimentPanel.tsx:133`、`OptimizationRecordDiff.tsx:102`、`SkillWorkbenchShell.tsx:1602` | [WorkbenchStaticQuality.tsx:20](../../../apps/web/src/components/skill-workbench/WorkbenchStaticQuality.tsx#L20)、[WorkbenchExperiments.tsx:232](../../../apps/web/src/components/skill-workbench/WorkbenchExperiments.tsx#L232)、[SkillCandidateRecords.tsx:26](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx#L26) | 静态入口有对应。旧实验是三张预设卡进入共享四步向导，新版直接填表。旧优化使用 Monaco 差异组件和发布模态，新版为可折叠的并排文本和浏览器确认。 |
-| Skill 管理中心 · 目录与筛选 | `src/app/(main)/config/skills/page.tsx` → `src/app/(main)/skills/page.tsx:53` → `src/components/skills/SkillCatalogV2.tsx:3278` | [config/skills/page.tsx:7](../../../apps/web/src/app/(main)/(optimization)/config/skills/page.tsx#L7)、[SkillLibrary.tsx:149](../../../apps/web/src/components/skills/SkillLibrary.tsx#L149) | 旧版有「全部／已激活／未激活」和四项统计，新版以分类、来源及总数呈现。激活状态、七天调用、待优化需按真实数据口径恢复。 |
-| Skill 管理中心 · 卡片、详情与版本 | `src/components/skills/SkillCatalogV2.tsx:603,1886,3040,3375` | [SkillCatalogCard.tsx:54](../../../apps/web/src/components/skills/SkillCatalogCard.tsx#L54)、[SkillLibrary.tsx:367](../../../apps/web/src/components/skills/SkillLibrary.tsx#L367) | 旧卡片显示激活与运行、流程进度、引用 Agent、七天调用及成功率。新版主要展示分类、版本和描述。旧版在原列表打开「概览／内容／版本／运行记录」右侧抽屉，版本页可做双版本差异。新版按名称跳详情页，以版本链接和连续章节显示。旧 UUID 链接另有历史映射依赖。 |
-| Skill 管理中心 · 新建、上传、激活与删除 | `src/app/(main)/skills/page.tsx:83`、`src/components/skills/SkillCatalogV2.tsx:2978,3399` | [SkillLibrary.tsx:118](../../../apps/web/src/components/skills/SkillLibrary.tsx#L118)、[SkillCatalogCard.tsx:89](../../../apps/web/src/components/skills/SkillCatalogCard.tsx#L89)、[SkillLibraryActions.tsx:185](../../../apps/web/src/components/skills/SkillLibraryActions.tsx#L185) | 两版都有三种新建方式，旧版上传完留列表，新版跳版本详情。旧整 Skill 删除为应用确认框，新版为浏览器确认框。版本删除两版仍用浏览器确认。 |
-| 模型注册 · 页面、列表、卡片与右栏 | `src/app/(main)/modelconfig/registry/page.tsx` → `src/components/config/ModelConfigManager.tsx:436,522,558,747` | [ModelConfiguration.tsx:159](../../../apps/web/src/components/platform/ModelConfiguration.tsx#L159)、[RegisteredModelCard.tsx:61](../../../apps/web/src/components/platform/RegisteredModelCard.tsx#L61) | 新版保留列表、默认和检查区。旧容量卡的 `n/32`、文档卡、模型卡的请求头数量和 Key 掩码在新版没有同样显示。新版 REST 当前仅返回凭据是否已配置，不应为恢复掩码而返回原 Key。 |
-| 模型注册 · 供应商与新增／编辑 | `src/components/config/ModelConfigManager.tsx:1080,1320,1362,1404` | [ModelProviderPicker.tsx:24](../../../apps/web/src/components/platform/ModelProviderPicker.tsx#L24)、[RegisteredModelEditor.tsx:101](../../../apps/web/src/components/platform/RegisteredModelEditor.tsx#L101) | 供应商选择器有对应。旧表单按行添加和移除请求头，协议与连接超时藏在「高级设置」，新建默认 60 秒。新版是 JSON 密码输入框、常显协议和超时，空配置显示 30 秒，密钥与头支持独立清除。 |
-| 模型注册 · 检测、默认／删除及单价 | `src/components/config/ModelConfigManager.tsx:582,835`、`ModelPricingManager.tsx:112` | [ModelConfiguration.tsx:223](../../../apps/web/src/components/platform/ModelConfiguration.tsx#L223)、[ModelConfiguration.tsx:263](../../../apps/web/src/components/platform/ModelConfiguration.tsx#L263)、[ModelPricingEditor.tsx:127](../../../apps/web/src/components/platform/ModelPricingEditor.tsx#L127) | 旧右栏同时显示健康徽标、检测详情和文档卡，新版显示简化反馈并增加逐项检测按钮。移除确认和单价表已接新接口，需分别检查默认切换、普通角色只读、失败反馈和持久化。 |
+| 诊断分析 · 列表 | `src/app/(main)/fault/page.tsx:388` | [FaultHistory.tsx:185](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultHistory.tsx#L185) | 统计卡、筛选、列表和分页均有对应。新版还按异常标记、Trace 失败状态或故障类型判定异常，旧版按故障和工具错误判定。筛选与计数需对同一样本核对。 |
+| 诊断分析 · 执行详情、节点证据、对话与历史 | `src/app/(main)/fault/page.tsx:782,1008` | [FaultExecutionDetail.tsx:225](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx#L225) | 旧页显示执行会话标题并在对话前展示 Agent 调试卡。新版增加顶栏「发起诊断」「Agent 调试」，卡片需展开。旧历史条目展示标题、时间和消息数，新历史条目只展示时间。 |
+| 诊断分析 · 发起及报告 | `src/app/(main)/fault/page.tsx:209`、`src/components/observe/AgentDebugCard.tsx:458` 和 `src/components/diagnosis/DiagnosisRunPanel.tsx:69` | [AgentDebugPanel.tsx:198](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugPanel.tsx#L198)、[DiagnosisForm.tsx:78](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/DiagnosisForm.tsx#L78)、[DiagnosisRunView.tsx:153](../../../apps/web/src/components/modules/diagnosis/DiagnosisRunView.tsx#L153) | 保留从运行结果导入报告，另有选择 Trace 的新入口。旧报告在同一工作区可连左侧 Trace 树定位，旧任务摘要和模块卡在新版独立报告用通用发现列表及 Trace 链接呈现。旧版的重跑仅供实验 Case，独立 Trace 报告取消与重跑归后续能力。 |
+| Skill 工作台 · 会话、历史与分栏 | `src/components/skill-workbench/SkillWorkbenchShell.tsx:1216` | [SkillWorkbench.tsx:384](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx#L384)、[CopilotLayout.tsx:10](../../../apps/web/src/components/modules/optimization/workbench/CopilotLayout.tsx#L10) | 两版都有桌面分栏和历史入口。新版从较宽断点才展示可拖拽分栏，窄屏堆叠。选择会话、左右栏占比与窄屏仍需同尺寸对照。 |
+| Skill 工作台 · 人机对话 | `src/components/skill-workbench/GenerationConversation.tsx:213,396` 和 `OptimizationConversation.tsx` | [SkillGenerator.tsx:168](../../../apps/web/src/components/modules/optimization/SkillGenerator.tsx#L168)、[SkillOptimizationSessions.tsx](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx) | 旧对话有思考、工具调用与结果的展开，并能重查后台任务恢复进行中的生成。新版普通生成和历史主要展示消息及状态，交互运行时另用卡片呈现。新版重开可恢复已保存历史，进行中的生成仍依赖原连接。 |
+| Skill 工作台 · 选资产、文件与详情 | `src/components/skill-workbench/SkillManagementPicker.tsx:66`、`SkillDetailWorkspace.tsx:127`、`SkillWorkbenchShell.tsx:1504` | [WorkbenchAssetPicker.tsx:47](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchAssetPicker.tsx#L47)、[SkillWorkbench.tsx:305](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx#L305) | 旧版可在右栏独立选择正式版本后直接切评测或实验。新版先预览，未绑定时只能看文件，切页签恢复会话资产。旧详情的门禁、修复和发布已分到评测区或左栏。 |
+| Skill 工作台 · 静态评测、实验、优化与发布 | `src/components/skill-workbench/StaticEvaluationPanel.tsx:56`、`ExperimentPanel.tsx:133`、`OptimizationRecordDiff.tsx:102`、`SkillWorkbenchShell.tsx:1602` | [WorkbenchStaticQuality.tsx:20](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchStaticQuality.tsx#L20)、[WorkbenchExperiments.tsx:232](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchExperiments.tsx#L232)、[SkillCandidateRecords.tsx:26](../../../apps/web/src/components/modules/optimization/SkillCandidateRecords.tsx#L26) | 静态入口有对应。旧实验是三张预设卡进入共享四步向导，新版直接填表。旧优化使用 Monaco 差异组件和发布模态，新版为可折叠的并排文本和浏览器确认。 |
+| Skill 管理中心 · 目录与筛选 | `src/app/(main)/config/skills/page.tsx` → `src/app/(main)/skills/page.tsx:53` → `src/components/skills/SkillCatalogV2.tsx:3278` | [config/skills/page.tsx:7](../../../apps/web/src/app/(main)/(optimization)/config/skills/page.tsx#L7)、[SkillLibrary.tsx:149](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx#L149) | 旧版有「全部／已激活／未激活」和四项统计，新版以分类、来源及总数呈现。激活状态、七天调用、待优化需按真实数据口径恢复。 |
+| Skill 管理中心 · 卡片、详情与版本 | `src/components/skills/SkillCatalogV2.tsx:603,1886,3040,3375` | [SkillCatalogCard.tsx:54](../../../apps/web/src/components/modules/optimization/library/SkillCatalogCard.tsx#L54)、[SkillLibrary.tsx:367](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx#L367) | 旧卡片显示激活与运行、流程进度、引用 Agent、七天调用及成功率。新版主要展示分类、版本和描述。旧版在原列表打开「概览／内容／版本／运行记录」右侧抽屉，版本页可做双版本差异。新版按名称跳详情页，以版本链接和连续章节显示。旧 UUID 链接另有历史映射依赖。 |
+| Skill 管理中心 · 新建、上传、激活与删除 | `src/app/(main)/skills/page.tsx:83`、`src/components/skills/SkillCatalogV2.tsx:2978,3399` | [SkillLibrary.tsx:118](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx#L118)、[SkillCatalogCard.tsx:89](../../../apps/web/src/components/modules/optimization/library/SkillCatalogCard.tsx#L89)、[SkillLibraryActions.tsx:185](../../../apps/web/src/components/modules/optimization/library/SkillLibraryActions.tsx#L185) | 两版都有三种新建方式，旧版上传完留列表，新版跳版本详情。旧整 Skill 删除为应用确认框，新版为浏览器确认框。版本删除两版仍用浏览器确认。 |
+| 模型注册 · 页面、列表、卡片与右栏 | `src/app/(main)/modelconfig/registry/page.tsx` → `src/components/config/ModelConfigManager.tsx:436,522,558,747` | [ModelConfiguration.tsx:159](../../../apps/web/src/components/modules/platform/ModelConfiguration.tsx#L159)、[RegisteredModelCard.tsx:61](../../../apps/web/src/components/modules/platform/RegisteredModelCard.tsx#L61) | 新版保留列表、默认和检查区。旧容量卡的 `n/32`、文档卡、模型卡的请求头数量和 Key 掩码在新版没有同样显示。新版 REST 当前仅返回凭据是否已配置，不应为恢复掩码而返回原 Key。 |
+| 模型注册 · 供应商与新增／编辑 | `src/components/config/ModelConfigManager.tsx:1080,1320,1362,1404` | [ModelProviderPicker.tsx:24](../../../apps/web/src/components/modules/platform/ModelProviderPicker.tsx#L24)、[RegisteredModelEditor.tsx:101](../../../apps/web/src/components/modules/platform/RegisteredModelEditor.tsx#L101) | 供应商选择器有对应。旧表单按行添加和移除请求头，协议与连接超时藏在「高级设置」，新建默认 60 秒。新版是 JSON 密码输入框、常显协议和超时，空配置显示 30 秒，密钥与头支持独立清除。 |
+| 模型注册 · 检测、默认／删除及单价 | `src/components/config/ModelConfigManager.tsx:582,835`、`ModelPricingManager.tsx:112` | [ModelConfiguration.tsx:223](../../../apps/web/src/components/modules/platform/ModelConfiguration.tsx#L223)、[ModelConfiguration.tsx:263](../../../apps/web/src/components/modules/platform/ModelConfiguration.tsx#L263)、[ModelPricingEditor.tsx:127](../../../apps/web/src/components/modules/platform/ModelPricingEditor.tsx#L127) | 旧右栏同时显示健康徽标、检测详情和文档卡，新版显示简化反馈并增加逐项检测按钮。移除确认和单价表已接新接口，需分别检查默认切换、普通角色只读、失败反馈和持久化。 |
 
 补做的隔离验证使用新版生产构建、新建账号和 PostgreSQL／ClickHouse。
 
@@ -539,10 +541,10 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 模块 | 本轮逐项定位 | 仍有差异或需要复验 |
 | --- | --- | --- |
-| 诊断分析 | 旧 `AgentDebugCard.tsx:397–435` 空闲卡对应新版 [AgentDebugPanel.tsx](../../../apps/web/src/components/diagnosis/AgentDebugPanel.tsx)。执行尚未启动诊断、提交、失败和已归档报告分别由实际任务状态驱动。 | 同源 Trace 下异常列表的计数和筛选口径、未打开会话的实际标题与消息数、旧归档报告的模块卡仍待核对。 |
+| 诊断分析 | 旧 `AgentDebugCard.tsx:397–435` 空闲卡对应新版 [AgentDebugPanel.tsx](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugPanel.tsx)。执行尚未启动诊断、提交、失败和已归档报告分别由实际任务状态驱动。 | 同源 Trace 下异常列表的计数和筛选口径、未打开会话的实际标题与消息数、旧归档报告的模块卡仍待核对。 |
 | Skill 工作台 | 旧 `OptimizationRecordDiff.tsx:48–107` 对应新版候选差异。文件清单、文件类型、增删行、内联和并排是独立检查项。 | 旧 Monaco 的编辑器级高亮和滚动交互尚未对齐。普通生成中的工具过程、刷新后恢复进行中的任务、直接按 Trace 创建无需评测集的实验仍待处理。 |
-| Skill 管理中心 | 旧 `SkillCatalogV2.tsx:762–881,1935–2134` 对应新版 [SkillLibrary.tsx](../../../apps/web/src/components/skills/SkillLibrary.tsx) 与 [SkillCatalogVersionComparison.tsx](../../../apps/web/src/components/skills/SkillCatalogVersionComparison.tsx)。顶部版本切换、版本时间线、逐行操作、对比选择和返回保留选择单独验收。 | 当前目录 REST 缺少旧版激活筛选和统计所用的批量指标。旧版本对比按 Execution 的评分、故障和执行时延计算日常用量、成功率和 P95，新接口按用户上报、已索引且带明确版本的 Trace 和代表 Span 计算，作者也未返回。历史 UUID 链接仍需映射。企业市场入口待接入实际环境复验。 |
-| 模型注册 | 旧 `ModelConfigManager.tsx:955–998,1170,1225` 对应共享 [ModelProviderLogo.tsx](../../../apps/web/src/components/platform/ModelProviderLogo.tsx)、注册卡及编辑表单。新版供应商目录与原版 37 项标识和提示一致。 | 旧密钥掩码和请求头数量在新版读取契约无对应字段。初次检测前显示实际未检测状态。实连第三方供应商及普通用户单价页面仍待验收。 |
+| Skill 管理中心 | 旧 `SkillCatalogV2.tsx:762–881,1935–2134` 对应新版 [SkillLibrary.tsx](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx) 与 [SkillCatalogVersionComparison.tsx](../../../apps/web/src/components/modules/optimization/library/SkillCatalogVersionComparison.tsx)。顶部版本切换、版本时间线、逐行操作、对比选择和返回保留选择单独验收。 | 当前目录 REST 缺少旧版激活筛选和统计所用的批量指标。旧版本对比按 Execution 的评分、故障和执行时延计算日常用量、成功率和 P95，新接口按用户上报、已索引且带明确版本的 Trace 和代表 Span 计算，作者也未返回。历史 UUID 链接仍需映射。企业市场入口待接入实际环境复验。 |
+| 模型注册 | 旧 `ModelConfigManager.tsx:955–998,1170,1225` 对应共享 [ModelProviderLogo.tsx](../../../apps/web/src/components/modules/platform/ModelProviderLogo.tsx)、注册卡及编辑表单。新版供应商目录与原版 37 项标识和提示一致。 | 旧密钥掩码和请求头数量在新版读取契约无对应字段。初次检测前显示实际未检测状态。实连第三方供应商及普通用户单价页面仍待验收。 |
 
 同一生产候选构建使用隔离 PostgreSQL、ClickHouse 和 Chrome 复验。诊断执行详情的中英文四维卡和真实启动归档通过。工作台用真实保存的三文件候选验证文件新增、删除、修改，行号、增删统计、并排占位和切换文件保留模式。Skill 管理中心用五个实际保存版本验证前后、快捷键、更多、勾选与返回保留、版本激活及删除。模型注册用实际 REST 写入并重读单价和模型配置，以本地模型响应夹具验证模型连接、评测使用默认模型及无效单价拦截。供应商彩色图标、单色回退、缩写回退及专用说明用同一受控图片响应在两版复验。
 
@@ -554,20 +556,20 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 - **模型注册的检测结果。** master `ModelConfigManager.tsx:706–716,1017–1022` 分别显示普通失败、超时和取消。新版在模型适配器保留实际超时原因，经现有错误响应传递给列表卡、健康检查和保存表单。拒绝访问或上游返回无效响应继续显示连接失败。
 
 - **Skill 管理中心的概览和内容。** 固定 master `SkillCatalogV2.tsx:1328–1430,2508–2616` 对应新版管理抽屉。浏览器使用隔离 REST 检查已选版本在同页切到内容、分析和优化固定当前版本、实际打开新标签并保留原抽屉、嵌套目录、原始 Markdown、UTF-8 字节数、超大文件提示和下载 ZIP 解包。
-- **Skill 工作台的静态评测。** 固定 master `StaticEvaluationPanel.tsx:93–189` 对应新版 [WorkbenchStaticQuality.tsx](../../../apps/web/src/components/skill-workbench/WorkbenchStaticQuality.tsx)。正式版本和 v0 草稿均在 Chrome 触发真实静态评测并读回，覆盖空态、请求等待、阻断、无问题、建议和证据，以本机模型夹具生成修复候选并刷新复核历史。该次验收只覆盖规则结果，六维评分见后续迁移记录。
+- **Skill 工作台的静态评测。** 固定 master `StaticEvaluationPanel.tsx:93–189` 对应新版 [WorkbenchStaticQuality.tsx](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchStaticQuality.tsx)。正式版本和 v0 草稿均在 Chrome 触发真实静态评测并读回，覆盖空态、请求等待、阻断、无问题、建议和证据，以本机模型夹具生成修复候选并刷新复核历史。该次验收只覆盖规则结果，六维评分见后续迁移记录。
 - **连接超时复验。** 实际连接 10 秒后超时，三处界面显示对应状态及错误码，另一快速模型仍成功。模拟上游 HTTP 401 显示普通连接失败。停止延迟后同一配置重查通过。后端单测另覆盖响应已发头部、读取正文时到达时限。
 
-- **诊断报告的维度证据。** 固定 master `AgentDebugCard.tsx:581–674` 对应新版 [AgentDebugPanel.tsx](../../../apps/web/src/components/diagnosis/AgentDebugPanel.tsx) 的可展开模块卡。双实例隔离环境归档含真实工具失败的 System 报告，由第二实例读回。同一节点的两份不同分析理由同时保留，Chrome 点击唯一的证据链接在当前页高亮真实 Trace 节点。没有独立分析结果的 Memory 维度有明确说明。
+- **诊断报告的维度证据。** 固定 master `AgentDebugCard.tsx:581–674` 对应新版 [AgentDebugPanel.tsx](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugPanel.tsx) 的可展开模块卡。双实例隔离环境归档含真实工具失败的 System 报告，由第二实例读回。同一节点的两份不同分析理由同时保留，Chrome 点击唯一的证据链接在当前页高亮真实 Trace 节点。没有独立分析结果的 Memory 维度有明确说明。
 - **统一复验。** 最终生产构建、接口类型检查及 37 个改动输入文件一致性检查通过。完整 UT 512 项通过，1 项 Qoder JetBrains 打包跳过，0 失败。
 
 ### 2026-12-03 · 观测详情与跨页筛选复查
 
 | 子界面 | 固定 master 与新版 | 本轮调整与剩余差异 |
 | --- | --- | --- |
-| N01 · Trace 调用树 | 旧 `AgentTraceView.tsx:1382–1564,1977–1980` → 新 [TraceTimeline.tsx](../../../apps/web/src/components/observation/TraceTimeline.tsx) | 类型快捷项和筛选恢复多选及祖先保留，显示明确采集的 Chain。宽树恢复 Token、开始时间、耗时的顺序，开始时间用实际记录。未采集的原始模型请求仍无法逐字复核。 |
-| M02 · Agent 概览 | 旧 `agents/page.tsx:982–1071,1393–1417` → 新 [AgentOverview.tsx](../../../apps/web/src/components/observation/AgentOverview.tsx) | 精确时间弹窗恢复遮罩和关闭按钮，确认才写入。REST 排他上界经过界面转换以包含所选时刻。诊断入口保留归属和平台，链路追踪另保留主／子范围。诊断历史当前筛选未区分主子。 |
-| M06 · 版本分析 | 旧 `version-analysis/page.tsx:343,407–435,488–517,619–660` → 新 [VersionAnalysis.tsx](../../../apps/web/src/components/evaluation/VersionAnalysis.tsx) | 默认 Token 和首个有 Trace 的版本，表格选择与图表打开详情独立。表格还原版本说明和真实颜色。题目作用于比较，所选版本的 Trace 详情和导出使用 Agent、框架和时段。旧实验资产来源仍需后端查询支持。 |
-| M01 · 看板 Agent 抽屉 | 旧 `dashboard/page.tsx:1360–1495` → 新 [FleetDrilldown.tsx](../../../apps/web/src/components/observation/FleetDrilldown.tsx) | 恢复独立指标卡、调用次数／P95 双轴、工具模型调用趋势、榜单和慢 Trace 详情列。仍按现有查询聚合同名 Agent。现有 REST 缺区分参与 Trace 与执行次数的数据，平均执行步数当前无样本。 |
+| N01 · Trace 调用树 | 旧 `AgentTraceView.tsx:1382–1564,1977–1980` → 新 [TraceTimeline.tsx](../../../apps/web/src/components/modules/observation/TraceTimeline.tsx) | 类型快捷项和筛选恢复多选及祖先保留，显示明确采集的 Chain。宽树恢复 Token、开始时间、耗时的顺序，开始时间用实际记录。未采集的原始模型请求仍无法逐字复核。 |
+| M02 · Agent 概览 | 旧 `agents/page.tsx:982–1071,1393–1417` → 新 [AgentOverview.tsx](../../../apps/web/src/components/modules/observation/AgentOverview.tsx) | 精确时间弹窗恢复遮罩和关闭按钮，确认才写入。REST 排他上界经过界面转换以包含所选时刻。诊断入口保留归属和平台，链路追踪另保留主／子范围。诊断历史当前筛选未区分主子。 |
+| M06 · 版本分析 | 旧 `version-analysis/page.tsx:343,407–435,488–517,619–660` → 新 [VersionAnalysis.tsx](../../../apps/web/src/components/modules/evaluation/VersionAnalysis.tsx) | 默认 Token 和首个有 Trace 的版本，表格选择与图表打开详情独立。表格还原版本说明和真实颜色。题目作用于比较，所选版本的 Trace 详情和导出使用 Agent、框架和时段。旧实验资产来源仍需后端查询支持。 |
+| M01 · 看板 Agent 抽屉 | 旧 `dashboard/page.tsx:1360–1495` → 新 [FleetDrilldown.tsx](../../../apps/web/src/components/modules/observation/FleetDrilldown.tsx) | 恢复独立指标卡、调用次数／P95 双轴、工具模型调用趋势、榜单和慢 Trace 详情列。仍按现有查询聚合同名 Agent。现有 REST 缺区分参与 Trace 与执行次数的数据，平均执行步数当前无样本。 |
 | M07 · 标签创建日期 | 旧标签卡展示已保存的创建日期，新 `009-observation-trace-tags.sql` 的标签目录没有对应字段。 | 恢复需要数据模型和历史数据策略。随机 ID 与绑定时间均不能证明创建日期。 |
 
 - **Agent 概览。** Chrome 使用 PostgreSQL／ClickHouse 隔离服务实际接收入库三条 OTLP Trace，读到系统 OpenCode 主、子 Agent、个人 OpenCode 和系统 Hermes 四张同名卡。验证遮罩和关闭取消、恢复焦点、反向范围、起止相等、任一端为空和双空，及结束时刻包含而晚 1 毫秒排除。链路追踪按主／子筛选读回真实记录，系统和个人诊断下钻按归属和平台排除另一类同名记录。
@@ -580,10 +582,10 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收结果 |
 | --- | --- | --- |
-| N01 · Trace 消息角色 | 旧 `agent-trace.ts:812–823`、`AgentTraceView.tsx:1387,3313–3317` → 新 [TraceTimeline.tsx](../../../apps/web/src/components/observation/TraceTimeline.tsx) | 隔离 Chrome 验证 User 只匹配已记录的用户角色或旧用户标记，其他消息有独立筛选并保留真实角色，普通 Span 和 LLM 仍为各自类型。键盘打开用户正文、多选与重置、时间列回归均通过。 |
-| M04–M05 · 协作图原文 | 旧 `CollaborationExplorer.tsx:77–98,151–156` → 新 [CollaborationExplorer.tsx](../../../apps/web/src/components/observation/CollaborationExplorer.tsx) | Chrome 复现未关联节点错误回退到根 Trace。修复后仅使用来源节点已关联的 Trace，查看会话原文按已记录子树，点击事件使用确切的消息或工具锚点。隔离夹具验证未关联、子会话、两类锚点和分页清除旧原文；现有 OpenCode 存档的真实 Trace 也验证了锚点记录读回。 |
-| M06 · 版本图表悬浮 | 旧 `version-analysis/page.tsx:588–613,700–718,857–928` → 新 [VersionAnalysis.tsx](../../../apps/web/src/components/evaluation/VersionAnalysis.tsx) | 两图恢复比较计数或详情状态、原始输入及四项实测指标，未完成有独立色。Chrome 验证单位、缺值显示、键盘和有效新页，无链接不误跳转。同一构建回归选择、筛选与 JSON 下载。旧资产来源、筛选候选计数、折线绘制和原生链接菜单仍有差异。 |
-| M01 · 仪表盘可靠性 | 旧 `dashboard/page.tsx:467–527,545–564,622–704` → 新 [FleetDrilldown.tsx](../../../apps/web/src/components/observation/FleetDrilldown.tsx) | 恢复六项卡片、级别占比、故障模式恢复结果和近期 Trace 入口。隔离数据库上报六条测试 Trace，四条标记为异常、一次恢复、一条异常没有级别。Chrome 验证聚合、故障级别分母、筛选、零异常状态和真实 Trace 跳转。近期按实际 Trace 执行时间排列，旧版 RAS 事件时间和一条运行同时多个模式未通过当前 REST 提供。 |
+| N01 · Trace 消息角色 | 旧 `agent-trace.ts:812–823`、`AgentTraceView.tsx:1387,3313–3317` → 新 [TraceTimeline.tsx](../../../apps/web/src/components/modules/observation/TraceTimeline.tsx) | 隔离 Chrome 验证 User 只匹配已记录的用户角色或旧用户标记，其他消息有独立筛选并保留真实角色，普通 Span 和 LLM 仍为各自类型。键盘打开用户正文、多选与重置、时间列回归均通过。 |
+| M04–M05 · 协作图原文 | 旧 `CollaborationExplorer.tsx:77–98,151–156` → 新 [CollaborationExplorer.tsx](../../../apps/web/src/components/modules/observation/CollaborationExplorer.tsx) | Chrome 复现未关联节点错误回退到根 Trace。修复后仅使用来源节点已关联的 Trace，查看会话原文按已记录子树，点击事件使用确切的消息或工具锚点。隔离夹具验证未关联、子会话、两类锚点和分页清除旧原文；现有 OpenCode 存档的真实 Trace 也验证了锚点记录读回。 |
+| M06 · 版本图表悬浮 | 旧 `version-analysis/page.tsx:588–613,700–718,857–928` → 新 [VersionAnalysis.tsx](../../../apps/web/src/components/modules/evaluation/VersionAnalysis.tsx) | 两图恢复比较计数或详情状态、原始输入及四项实测指标，未完成有独立色。Chrome 验证单位、缺值显示、键盘和有效新页，无链接不误跳转。同一构建回归选择、筛选与 JSON 下载。旧资产来源、筛选候选计数、折线绘制和原生链接菜单仍有差异。 |
+| M01 · 仪表盘可靠性 | 旧 `dashboard/page.tsx:467–527,545–564,622–704` → 新 [FleetDrilldown.tsx](../../../apps/web/src/components/modules/observation/FleetDrilldown.tsx) | 恢复六项卡片、级别占比、故障模式恢复结果和近期 Trace 入口。隔离数据库上报六条测试 Trace，四条标记为异常、一次恢复、一条异常没有级别。Chrome 验证聚合、故障级别分母、筛选、零异常状态和真实 Trace 跳转。近期按实际 Trace 执行时间排列，旧版 RAS 事件时间和一条运行同时多个模式未通过当前 REST 提供。 |
 
 生产构建通过。完整 UT 515 项通过，1 项 Qoder JetBrains 打包跳过，0 失败。共享图表默认使用方的双轴、图例及键盘操作通过回归。
 
@@ -591,12 +593,12 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 本轮结果及仍需核对 |
 | --- | --- | --- |
-| M29 · 诊断时间筛选 | 旧 `src/app/(main)/fault/page.tsx:442–477`、`src/components/ui/select.tsx` → 新 [FaultHistory.tsx](../../../apps/web/src/components/diagnosis/FaultHistory.tsx) | 固定 master 浏览器显示四项。新版此前额外显示 3 小时、30 天；普通入口恢复四项，已有带这些值的 URL 仍显示当前范围。展开样式仍是浏览器原生选择器，需要继续对照旧版页内浮层。异常筛选在新版额外使用 Trace 状态及已上报异常标记。同源失败统计与报告模块差异仍按上表保留。 |
-| M23 · 会话分栏和历史面板 | 旧 `SkillWorkbenchShell.tsx:1193–1289,1409–1441` 与 `workbench-layout.ts` → 新 [CopilotLayout.tsx](../../../apps/web/src/components/skill-workbench/CopilotLayout.tsx)、[SkillWorkbench.tsx](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx) | 双版浏览器复现旧版历史遮罩只覆盖会话栏，新版遮住整页，且 960、800 像素宽度会堆叠。本轮恢复左栏范围和左右分栏，默认 410 像素，以 320 像素为会话栏下限。历史面板恢复最近分组、数量和资产绑定状态。 |
-| M23–M24 · 生成与优化对话 | 旧 `SkillWorkbenchShell.tsx`、`GenerationConversation.tsx:213,396`、`ConversationProcessDisclosure.tsx`、`OptimizationConversation.tsx` → 新 [SkillWorkbench.tsx](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx)、[SkillGenerator.tsx](../../../apps/web/src/components/optimization/SkillGenerator.tsx)、[SkillOptimizationSessions.tsx](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx) | 既有浏览器证据覆盖保存的会话、文件、附件和发布。进行中的普通生成刷新后会中断，旧版任务恢复与工具过程仍待对齐。旧评测工作台允许直接按 Trace 发起无数据集的用例评测，新版原生入口要求数据集。 |
-| M28 · 版本抽屉运行记录 | 旧 `SkillCatalogV2.tsx:2651–2847` → 新 [SkillLibrary.tsx](../../../apps/web/src/components/skills/SkillLibrary.tsx) | 恢复默认当前版本及全部切换、状态和 Agent 筛选、统计和六列表格。Trace ID 可复制，仍可展开执行证据并打开 Trace。新版以调用者已索引 Trace 的已加载记录为统计范围，沿用 REST 游标。旧版以 Execution 记录为范围并限制 200 条。旧版页签角标、同源真实样本计数及企业市场双版验证待继续。 |
-| M28 · 企业同步与本地上传 | 旧 `skills/page.tsx:55–171`、`SkillRegistry.tsx:44–209` → 新 [SkillLibrary.tsx](../../../apps/web/src/components/skills/SkillLibrary.tsx)、[SkillLibraryActions.tsx](../../../apps/web/src/components/skills/SkillLibraryActions.tsx) | 旧版企业页按组织模式显示，批量同步后可展开失败项并返回目录。新版按服务启用状态显示，成功后留在面板展示本次结果并可刷新。新版上传已回目录；旧全宽上传按钮、文件夹说明与日志区仍需对齐。两版完整验证需要实际企业供应源。 |
-| M37 · 内置单价、补价和权限 | 旧 `ModelPricingManager.tsx:107–211` 与旧 `default-models.json` → 新 [ModelPricingEditor.tsx](../../../apps/web/src/components/platform/ModelPricingEditor.tsx)、[Foundation 单价读取](../../../packages/core/foundation/model-config/model-pricing-view.ts) | 双版浏览器复现同一折叠区旧版 18 项、新版 0 项。Foundation 已通过现有 REST 返回固定 master 的 18 项及对应缓存单价、上下文窗口。管理员写价、普通账号读价沿用原权限，单价按模型名前缀匹配，自定义优先。缺价列表仍来自当前账号注册模型，旧版来自已上报执行；观测成本计算和真实第三方供应商另有待验项。 |
+| M29 · 诊断时间筛选 | 旧 `src/app/(main)/fault/page.tsx:442–477`、`src/components/ui/select.tsx` → 新 [FaultHistory.tsx](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultHistory.tsx) | 固定 master 浏览器显示四项。新版此前额外显示 3 小时、30 天；普通入口恢复四项，已有带这些值的 URL 仍显示当前范围。展开样式仍是浏览器原生选择器，需要继续对照旧版页内浮层。异常筛选在新版额外使用 Trace 状态及已上报异常标记。同源失败统计与报告模块差异仍按上表保留。 |
+| M23 · 会话分栏和历史面板 | 旧 `SkillWorkbenchShell.tsx:1193–1289,1409–1441` 与 `workbench-layout.ts` → 新 [CopilotLayout.tsx](../../../apps/web/src/components/modules/optimization/workbench/CopilotLayout.tsx)、[SkillWorkbench.tsx](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx) | 双版浏览器复现旧版历史遮罩只覆盖会话栏，新版遮住整页，且 960、800 像素宽度会堆叠。本轮恢复左栏范围和左右分栏，默认 410 像素，以 320 像素为会话栏下限。历史面板恢复最近分组、数量和资产绑定状态。 |
+| M23–M24 · 生成与优化对话 | 旧 `SkillWorkbenchShell.tsx`、`GenerationConversation.tsx:213,396`、`ConversationProcessDisclosure.tsx`、`OptimizationConversation.tsx` → 新 [SkillWorkbench.tsx](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx)、[SkillGenerator.tsx](../../../apps/web/src/components/modules/optimization/SkillGenerator.tsx)、[SkillOptimizationSessions.tsx](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx) | 既有浏览器证据覆盖保存的会话、文件、附件和发布。进行中的普通生成刷新后会中断，旧版任务恢复与工具过程仍待对齐。旧评测工作台允许直接按 Trace 发起无数据集的用例评测，新版原生入口要求数据集。 |
+| M28 · 版本抽屉运行记录 | 旧 `SkillCatalogV2.tsx:2651–2847` → 新 [SkillLibrary.tsx](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx) | 恢复默认当前版本及全部切换、状态和 Agent 筛选、统计和六列表格。Trace ID 可复制，仍可展开执行证据并打开 Trace。新版以调用者已索引 Trace 的已加载记录为统计范围，沿用 REST 游标。旧版以 Execution 记录为范围并限制 200 条。旧版页签角标、同源真实样本计数及企业市场双版验证待继续。 |
+| M28 · 企业同步与本地上传 | 旧 `skills/page.tsx:55–171`、`SkillRegistry.tsx:44–209` → 新 [SkillLibrary.tsx](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx)、[SkillLibraryActions.tsx](../../../apps/web/src/components/modules/optimization/library/SkillLibraryActions.tsx) | 旧版企业页按组织模式显示，批量同步后可展开失败项并返回目录。新版按服务启用状态显示，成功后留在面板展示本次结果并可刷新。新版上传已回目录；旧全宽上传按钮、文件夹说明与日志区仍需对齐。两版完整验证需要实际企业供应源。 |
+| M37 · 内置单价、补价和权限 | 旧 `ModelPricingManager.tsx:107–211` 与旧 `default-models.json` → 新 [ModelPricingEditor.tsx](../../../apps/web/src/components/modules/platform/ModelPricingEditor.tsx)、[Foundation 单价读取](../../../packages/core/foundation/model-config/model-pricing-view.ts) | 双版浏览器复现同一折叠区旧版 18 项、新版 0 项。Foundation 已通过现有 REST 返回固定 master 的 18 项及对应缓存单价、上下文窗口。管理员写价、普通账号读价沿用原权限，单价按模型名前缀匹配，自定义优先。缺价列表仍来自当前账号注册模型，旧版来自已上报执行；观测成本计算和真实第三方供应商另有待验项。 |
 
 浏览器在 1440、1024、960 和 800 像素宽度验证工作台左右分栏、左栏历史遮罩、Escape 和选取历史会话。方向键设置的分栏宽度在刷新后读回。相同生产版本使用现有预览账号验证诊断四个时间选项、3 小时和 30 天直达，以及模型单价折叠、展开和 18 项只读参考。Skill 运行记录使用隔离 REST 样本验证成功、失败、未上报字段、游标、筛选、Trace 复制和不影响独立详情。实际预览账号下的四个 Skill 没有已关联运行，未用该库签收运行记录的数据口径。
 
@@ -604,10 +606,10 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 复验范围 |
 | --- | --- | --- |
-| M06 · 版本详情图表 | 旧 `version-analysis/page.tsx:909–927` → 新 [ObservationMetricChart.tsx](../../../apps/web/src/components/observation/ObservationMetricChart.tsx)、[VersionAnalysis.tsx](../../../apps/web/src/components/evaluation/VersionAnalysis.tsx) | 有可绘制指标和真实 Trace 的点使用原生链接。Chrome 检查鼠标、Enter、链接属性、空白区域及缺失指标的表格链接，并读取实际预览已归档的 Trace。 |
-| M10.1 · A/B 配对详情 | 旧 `ComparisonDetail.tsx:211–427` → 新 [ExperimentReportAnalytics.tsx](../../../apps/web/src/components/evaluation/ExperimentReportAnalytics.tsx) | 使用 5 条实际入库 OTLP 和本机模型协议夹具生成 4 项持久评分。Chrome 验证两侧独立加载、实际输出与评分、人工修正、未配对和不可比、连续关闭重开、焦点及返回分页。 |
-| M12.1、M13.1 · 评测集目录与逐轮编辑 | 旧 `DatasetItemsPage.tsx:1314–1379` → 新 [DatasetItemDialogs.tsx](../../../apps/web/src/components/evaluation/DatasetItemDialogs.tsx) | 29 条混合记录验证四类仅筛选、页码复位及创建入口。Chrome 使用现有 REST 形状测试独立滚动、逐轮开关、草稿重试幂等、发布新版本及历史只读。多轮弹窗最大宽度和遮罩仍有区别，历史 UUID 路径缺少映射。 |
-| M14.2 · 单次执行评分 | 旧 `MetricsPageClient` 的任务视图 → 新 [SingleExecutionMetrics.tsx](../../../apps/web/src/components/evaluation/SingleExecutionMetrics.tsx) | 已关联的重评推进时更新状态和结果。真实 OTLP、原生重评队列和本地模型协议夹具验证同页从运行到 0%，在执行回执和评分接口读回同一作业的零分。旧版权重和自由文本原因依赖接口可用字段。 |
+| M06 · 版本详情图表 | 旧 `version-analysis/page.tsx:909–927` → 新 [ObservationMetricChart.tsx](../../../apps/web/src/components/modules/observation/ObservationMetricChart.tsx)、[VersionAnalysis.tsx](../../../apps/web/src/components/modules/evaluation/VersionAnalysis.tsx) | 有可绘制指标和真实 Trace 的点使用原生链接。Chrome 检查鼠标、Enter、链接属性、空白区域及缺失指标的表格链接，并读取实际预览已归档的 Trace。 |
+| M10.1 · A/B 配对详情 | 旧 `ComparisonDetail.tsx:211–427` → 新 [ExperimentReportAnalytics.tsx](../../../apps/web/src/components/modules/evaluation/ExperimentReportAnalytics.tsx) | 使用 5 条实际入库 OTLP 和本机模型协议夹具生成 4 项持久评分。Chrome 验证两侧独立加载、实际输出与评分、人工修正、未配对和不可比、连续关闭重开、焦点及返回分页。 |
+| M12.1、M13.1 · 评测集目录与逐轮编辑 | 旧 `DatasetItemsPage.tsx:1314–1379` → 新 [DatasetItemDialogs.tsx](../../../apps/web/src/components/modules/evaluation/DatasetItemDialogs.tsx) | 29 条混合记录验证四类仅筛选、页码复位及创建入口。Chrome 使用现有 REST 形状测试独立滚动、逐轮开关、草稿重试幂等、发布新版本及历史只读。多轮弹窗最大宽度和遮罩仍有区别，历史 UUID 路径缺少映射。 |
+| M14.2 · 单次执行评分 | 旧 `MetricsPageClient` 的任务视图 → 新 [SingleExecutionMetrics.tsx](../../../apps/web/src/components/modules/evaluation/SingleExecutionMetrics.tsx) | 已关联的重评推进时更新状态和结果。真实 OTLP、原生重评队列和本地模型协议夹具验证同页从运行到 0%，在执行回执和评分接口读回同一作业的零分。旧版权重和自由文本原因依赖接口可用字段。 |
 
 完整 UT 516 项通过，1 项 Qoder JetBrains 打包跳过。REST/Core 契约类型检查、生产构建及 59 个当前改动输入的一致性检查通过。
 
@@ -615,10 +617,10 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收结果 |
 | --- | --- | --- |
-| M29 · 页内筛选浮层 | 旧 `src/components/ui/select.tsx` 与 `fault/page.tsx:406–478` → 新 [DiagnosisFilterMenu.tsx](../../../apps/web/src/components/diagnosis/DiagnosisFilterMenu.tsx) 与 [FaultHistory.tsx](../../../apps/web/src/components/diagnosis/FaultHistory.tsx) | 双版 Chrome 核对时间菜单位置、顺序、当前勾选、方向键、Home、End、Enter、Escape、Tab 及回焦。兼容 3 小时和 30 天直达。61 条隔离执行样本验证长 Agent 菜单焦点可见、重选当前值保留第 2 页，以及关闭菜单的点击不会打开底层执行。异常统计口径仍待同源核对。 |
-| M28 · 本地 Skill 上传 | 旧 `SkillRegistry.tsx:127–209` → 新 [SkillLibraryActions.tsx](../../../apps/web/src/components/skills/SkillLibraryActions.tsx) 与 [SkillLibrary.tsx](../../../apps/web/src/components/skills/SkillLibrary.tsx) | 恢复目录说明、全宽选目录按钮、选中即提交、文件数和反馈。生产 Chrome 以实际目录选择覆盖缺 `SKILL.md`、包含两层文件的 multipart、503 重试及成功回目录；工作台的目录选择和管理中心运行记录通过回归。说明按新版命名和版本规则显示。 |
-| M28 · 企业批量同步 | 旧 `SkillRegistry.tsx:44–120` 与 `skills/page.tsx:87–90` → 新 [SkillLibraryActions.tsx](../../../apps/web/src/components/skills/SkillLibraryActions.tsx) 与 [SkillLibrary.tsx](../../../apps/web/src/components/skills/SkillLibrary.tsx) | 生产 Chrome 使用受控 REST 验证进行中、请求失败可重试、含条目失败的成功响应和全部成功。成功响应沿旧交互返回目录，目录保留同次真实统计和折叠失败。旧版关闭弹窗后同时卸载了失败明细。生产企业供应源待验。 |
-| M23 · 历史会话打开已保存对话 | 旧 `SkillWorkbenchShell.tsx:1320–1364` → 新 [SkillWorkbench.tsx](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx) | 恢复从已保存的生成或优化 ID 自动打开左栏，二者都有时优先优化。隔离生产 Chrome 验证刷新、返回会话设置后手动切换、失效 ID、空会话、快速切换及旧响应延迟不串会话，右侧仍读取当前会话的资产。旧生成组件能查后台任务，现 `skill-optimization.ts:194–205` 在流断开时取消请求，因此刷新续跑仍待恢复。现生成的交互流缺旧版工具过程事件。 |
+| M29 · 页内筛选浮层 | 旧 `src/components/ui/select.tsx` 与 `fault/page.tsx:406–478` → 新 `DiagnosisFilterMenu.tsx`（首版验收记录） 与 [FaultHistory.tsx](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultHistory.tsx) | 双版 Chrome 核对时间菜单位置、顺序、当前勾选、方向键、Home、End、Enter、Escape、Tab 及回焦。兼容 3 小时和 30 天直达。61 条隔离执行样本验证长 Agent 菜单焦点可见、重选当前值保留第 2 页，以及关闭菜单的点击不会打开底层执行。异常统计口径仍待同源核对。 |
+| M28 · 本地 Skill 上传 | 旧 `SkillRegistry.tsx:127–209` → 新 [SkillLibraryActions.tsx](../../../apps/web/src/components/modules/optimization/library/SkillLibraryActions.tsx) 与 [SkillLibrary.tsx](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx) | 恢复目录说明、全宽选目录按钮、选中即提交、文件数和反馈。生产 Chrome 以实际目录选择覆盖缺 `SKILL.md`、包含两层文件的 multipart、503 重试及成功回目录；工作台的目录选择和管理中心运行记录通过回归。说明按新版命名和版本规则显示。 |
+| M28 · 企业批量同步 | 旧 `SkillRegistry.tsx:44–120` 与 `skills/page.tsx:87–90` → 新 [SkillLibraryActions.tsx](../../../apps/web/src/components/modules/optimization/library/SkillLibraryActions.tsx) 与 [SkillLibrary.tsx](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx) | 生产 Chrome 使用受控 REST 验证进行中、请求失败可重试、含条目失败的成功响应和全部成功。成功响应沿旧交互返回目录，目录保留同次真实统计和折叠失败。旧版关闭弹窗后同时卸载了失败明细。生产企业供应源待验。 |
+| M23 · 历史会话打开已保存对话 | 旧 `SkillWorkbenchShell.tsx:1320–1364` → 新 [SkillWorkbench.tsx](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx) | 恢复从已保存的生成或优化 ID 自动打开左栏，二者都有时优先优化。隔离生产 Chrome 验证刷新、返回会话设置后手动切换、失效 ID、空会话、快速切换及旧响应延迟不串会话，右侧仍读取当前会话的资产。旧生成组件能查后台任务，现 `skill-optimization.ts:194–205` 在流断开时取消请求，因此刷新续跑仍待恢复。现生成的交互流缺旧版工具过程事件。 |
 
 最终生产构建、60 个当前改动输入一致性检查及完整 UT 通过。UT 516 项通过，1 项 Qoder JetBrains 打包跳过。隔离 PostgreSQL、ClickHouse 和两个平台实例上，`skill-catalog-multi-instance.test.mjs` 使用实际 OpenCode v2.0.32、本机模型协议夹具及受控企业 HTTP 供应源，验证了企业归档跨实例读回、生成、候选发布和 Trace 诊断。首次运行在第三个平台实例健康等待超时，独立复跑通过。正式企业供应源及运行中刷新续跑没有据此签收。
 
@@ -626,9 +628,9 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收结果 |
 | --- | --- | --- |
-| M11.1 · 评分卡诊断选择 | 旧 `ExperimentCaseDetail.tsx:754–821,946–969,1160–1168` 与 `CaseDiagnosisInput.tsx:26–29,106–207` → 新 [ExperimentCaseDetail.tsx](../../../apps/web/src/components/evaluation/ExperimentCaseDetail.tsx)、[ExperimentCaseScoreCard.tsx](../../../apps/web/src/components/evaluation/ExperimentCaseScoreCard.tsx)、[ExperimentCaseDiagnosis.tsx](../../../apps/web/src/components/evaluation/ExperimentCaseDiagnosis.tsx) | 固定 master Chrome 使用隔离样本确认评分卡勾选、低于达成的两项默认勾选并自动准备。旧候选相同样本卡片无入口。新版恢复并通过多选、跨结果和轨迹卡、未评分排除、取消选中、迟到预览、证据冲突后重试、历史折叠、返回分页和确认发起。输入、预期和实际三栏恢复旧版宽度比例。新版保留可折叠诊断快照及服务端校验。 |
-| M14.1、M15 · 预置详情与新建 | 旧 `EvaluatorDetailModal.tsx:132–215`、`EvaluatorsCenter.tsx:986–1186` → 新 [PresetEvaluatorPresentation.tsx](../../../apps/web/src/components/evaluation/PresetEvaluatorPresentation.tsx)、[EvaluatorCatalog.tsx](../../../apps/web/src/components/evaluation/EvaluatorCatalog.tsx) | 双版 Chrome 复现新版缺少若干详情分区和同窗版本选择。恢复已知预置评估器的应用场景、前置条件、运行方式、输出和呈现位置。选中版本的必需输入从实际注册清单读取。Benchmark 与未知扩展按真实登记展示，缺少说明的版本保留缺项。Escape、遮罩、焦点和快速关开已复验。新建主区及取消可用，名称长度、变量提示和局部行距仍与旧版有差异。 |
-| M01.3 · 看板性能 | 旧 `dashboard/page.tsx:712–735,1243–1304` → 新 [FleetDrilldown.tsx](../../../apps/web/src/components/observation/FleetDrilldown.tsx) 与 [ObservationMetricChart.tsx](../../../apps/web/src/components/observation/ObservationMetricChart.tsx) | 两条真实 OTLP 经 PostgreSQL、ClickHouse 归档。Chrome 验证端到端 0.4 秒和 7.5 秒分列 P50、P95，模型均耗时显示 5.4 秒和缺值，点击慢榜进入真实 Trace。隔离样本另验分位同桶合标、无数据和键盘。新版输入 Token 分布统计 Trace 已记录输入总量，旧版为单次调用上下文峰值。当前延迟分桶和慢榜字段仍少于旧版。 |
+| M11.1 · 评分卡诊断选择 | 旧 `ExperimentCaseDetail.tsx:754–821,946–969,1160–1168` 与 `CaseDiagnosisInput.tsx:26–29,106–207` → 新 [ExperimentCaseDetail.tsx](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDetail.tsx)、[ExperimentCaseScoreCard.tsx](../../../apps/web/src/components/modules/evaluation/ExperimentCaseScoreCard.tsx)、[ExperimentCaseDiagnosis.tsx](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDiagnosis.tsx) | 固定 master Chrome 使用隔离样本确认评分卡勾选、低于达成的两项默认勾选并自动准备。旧候选相同样本卡片无入口。新版恢复并通过多选、跨结果和轨迹卡、未评分排除、取消选中、迟到预览、证据冲突后重试、历史折叠、返回分页和确认发起。输入、预期和实际三栏恢复旧版宽度比例。新版保留可折叠诊断快照及服务端校验。 |
+| M14.1、M15 · 预置详情与新建 | 旧 `EvaluatorDetailModal.tsx:132–215`、`EvaluatorsCenter.tsx:986–1186` → 新 [PresetEvaluatorPresentation.tsx](../../../apps/web/src/components/modules/evaluation/PresetEvaluatorPresentation.tsx)、[EvaluatorCatalog.tsx](../../../apps/web/src/components/modules/evaluation/EvaluatorCatalog.tsx) | 双版 Chrome 复现新版缺少若干详情分区和同窗版本选择。恢复已知预置评估器的应用场景、前置条件、运行方式、输出和呈现位置。选中版本的必需输入从实际注册清单读取。Benchmark 与未知扩展按真实登记展示，缺少说明的版本保留缺项。Escape、遮罩、焦点和快速关开已复验。新建主区及取消可用，名称长度、变量提示和局部行距仍与旧版有差异。 |
+| M01.3 · 看板性能 | 旧 `dashboard/page.tsx:712–735,1243–1304` → 新 [FleetDrilldown.tsx](../../../apps/web/src/components/modules/observation/FleetDrilldown.tsx) 与 [ObservationMetricChart.tsx](../../../apps/web/src/components/modules/observation/ObservationMetricChart.tsx) | 两条真实 OTLP 经 PostgreSQL、ClickHouse 归档。Chrome 验证端到端 0.4 秒和 7.5 秒分列 P50、P95，模型均耗时显示 5.4 秒和缺值，点击慢榜进入真实 Trace。隔离样本另验分位同桶合标、无数据和键盘。新版输入 Token 分布统计 Trace 已记录输入总量，旧版为单次调用上下文峰值。当前延迟分桶和慢榜字段仍少于旧版。 |
 
 同一实际用例在隔离双实例中从评分卡发起诊断，进入优化草案并用 OpenCode v2.0.32 复测。运行使用本机确定性模型响应协议夹具，原始输入及版本保留，浏览器读回基线 0 分、候选 100 分，Compose 资源已清理。完整 UT 516 项通过，1 项 Qoder JetBrains 打包跳过。最终生产构建和 65 个源码输入一致性检查通过。
 
@@ -636,10 +638,10 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收结果 |
 | --- | --- | --- |
-| M13.1 · 编辑弹窗与历史规则 | 旧 `DatasetItemsPage.tsx:1297–1383`、`ConversationEditor.tsx:63–71` → 新 [DatasetItemDialogs.tsx](../../../apps/web/src/components/evaluation/DatasetItemDialogs.tsx)、[DatasetConversationFields.tsx](../../../apps/web/src/components/evaluation/DatasetConversationFields.tsx) | 旧候选 Chrome 复现开启逐轮后仍为 560px。恢复普通 560px、多轮 840px、整张弹窗独立滚动。Chrome 验证 430px 视口、打开／关闭逐轮、首尾投影、失败重试、发布与历史只读。恢复历史规则的明确转换动作，旧「必须包含」转为预期输出，保留必需工具、禁用工具与 Skill。可靠性编辑另验故障模式标签、子模式及数值参数。 |
-| M13.1 · 目录字段 | 旧 `DatasetItemsPage.tsx:592–618,1247–1285` 与 `agent-dataset-model.ts:198–202` → 新 [DatasetItemDialogs.tsx](../../../apps/web/src/components/evaluation/DatasetItemDialogs.tsx)、[dataset-presentation.ts](../../../apps/web/src/lib/dataset-presentation.ts) | 恢复按旧名称识别 `available_tools` 和 `available_skills`，固定 JSON 类型。同义名称重复键会在请求前拦截。浏览器验证新增字段进入草稿，后续编辑用例可打开工具目录。隔离双实例真实 REST 验证两种字段和简化规则发布后读回，旧版本正则仍保留。 |
-| M01.5 · 看板工具 | 旧 `dashboard/page.tsx:926–1012` → 新 [FleetDrilldown.tsx](../../../apps/web/src/components/observation/FleetDrilldown.tsx) | 恢复三张趋势、按调用量排序的 TOP10、成功率高亮和耗时覆盖。隔离 PostgreSQL／ClickHouse 实际归档 5 次调用，3 次成功、2 次失败，桶成功率 60%。混合工具有时长 2／3，覆盖 67%；无时长的成功调用仍计入分母，耗时显示缺值。Chrome 实验还验证真实全失败为 0%，无调用为空，以及键盘与空窗。旧按 Trace 统计的工具摘要覆盖总数仍缺字段。 |
-| M07 · 编辑和删除标签 | 旧 `version-management/page.tsx:352–425` → 新 [VersionManagement.tsx](../../../apps/web/src/components/observation/VersionManagement.tsx) | 固定 master Chrome 核对编辑焦点、取消焦点和分析往返。候选用实际 REST 控制器和隔离绑定验证两类改名改色保留两条 Trace、同类重名 409、跨类可同名。删除提示展示影响和 Trace 保留，遮罩及危险按钮颜色经计算样式验证。Chrome 确认删除期间 Escape 和按钮关闭都受控，请求只提交一次。删除后两条 Trace 仍能读回，分析和管理可往返。目录缺创建日期的差异保留。 |
+| M13.1 · 编辑弹窗与历史规则 | 旧 `DatasetItemsPage.tsx:1297–1383`、`ConversationEditor.tsx:63–71` → 新 [DatasetItemDialogs.tsx](../../../apps/web/src/components/modules/evaluation/DatasetItemDialogs.tsx)、[DatasetConversationFields.tsx](../../../apps/web/src/components/modules/evaluation/DatasetConversationFields.tsx) | 旧候选 Chrome 复现开启逐轮后仍为 560px。恢复普通 560px、多轮 840px、整张弹窗独立滚动。Chrome 验证 430px 视口、打开／关闭逐轮、首尾投影、失败重试、发布与历史只读。恢复历史规则的明确转换动作，旧「必须包含」转为预期输出，保留必需工具、禁用工具与 Skill。可靠性编辑另验故障模式标签、子模式及数值参数。 |
+| M13.1 · 目录字段 | 旧 `DatasetItemsPage.tsx:592–618,1247–1285` 与 `agent-dataset-model.ts:198–202` → 新 [DatasetItemDialogs.tsx](../../../apps/web/src/components/modules/evaluation/DatasetItemDialogs.tsx)、[dataset-presentation.ts](../../../apps/web/src/lib/modules/evaluation/dataset-presentation.ts) | 恢复按旧名称识别 `available_tools` 和 `available_skills`，固定 JSON 类型。同义名称重复键会在请求前拦截。浏览器验证新增字段进入草稿，后续编辑用例可打开工具目录。隔离双实例真实 REST 验证两种字段和简化规则发布后读回，旧版本正则仍保留。 |
+| M01.5 · 看板工具 | 旧 `dashboard/page.tsx:926–1012` → 新 [FleetDrilldown.tsx](../../../apps/web/src/components/modules/observation/FleetDrilldown.tsx) | 恢复三张趋势、按调用量排序的 TOP10、成功率高亮和耗时覆盖。隔离 PostgreSQL／ClickHouse 实际归档 5 次调用，3 次成功、2 次失败，桶成功率 60%。混合工具有时长 2／3，覆盖 67%；无时长的成功调用仍计入分母，耗时显示缺值。Chrome 实验还验证真实全失败为 0%，无调用为空，以及键盘与空窗。旧按 Trace 统计的工具摘要覆盖总数仍缺字段。 |
+| M07 · 编辑和删除标签 | 旧 `version-management/page.tsx:352–425` → 新 [VersionManagement.tsx](../../../apps/web/src/components/modules/observation/VersionManagement.tsx) | 固定 master Chrome 核对编辑焦点、取消焦点和分析往返。候选用实际 REST 控制器和隔离绑定验证两类改名改色保留两条 Trace、同类重名 409、跨类可同名。删除提示展示影响和 Trace 保留，遮罩及危险按钮颜色经计算样式验证。Chrome 确认删除期间 Escape 和按钮关闭都受控，请求只提交一次。删除后两条 Trace 仍能读回，分析和管理可往返。目录缺创建日期的差异保留。 |
 
 最终生产构建和 68 个改动输入一致性检查通过。完整 UT 516 项通过，1 项 Qoder JetBrains 打包跳过。索引观测集成测试另外用实际 PostgreSQL 和 ClickHouse 复验了跨实例标签绑定、重名检查和删除标签后 Trace 保留。
 
@@ -649,19 +651,19 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 模块 | 已核对并完成浏览器复验的部分 | 仍需逐项处理 |
 | --- | --- | --- |
-| M29–M30 · 诊断分析 | 列表过滤、分页和异常统计，执行内 Agent 调试，节点引用与定位，历史抽屉，归档发现独立展开 | 旧 `fault/page.tsx:690` 首次打开历史就显示标题和消息数。新版 [FaultExecutionDetail](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx) 的历史列表接口返回 ID 和时间，读回会话后才可显示摘要和消息数。完整报告的其他模块、缺字段和可视化状态仍待同源验证。 |
+| M29–M30 · 诊断分析 | 列表过滤、分页和异常统计，执行内 Agent 调试，节点引用与定位，历史抽屉，归档发现独立展开 | 旧 `fault/page.tsx:690` 首次打开历史就显示标题和消息数。新版 [FaultExecutionDetail](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx) 的历史列表接口返回 ID 和时间，读回会话后才可显示摘要和消息数。完整报告的其他模块、缺字段和可视化状态仍待同源验证。 |
 | M23 · Skill 工作台 | 左右分栏和会话历史、选择 Skill 和版本、静态评测、三类实验预设、工作台内报告和用例结果、优化记录、候选发布及激活 | 生成中刷新续跑、工具过程、Monaco 交互、无数据集的 Trace 用例；同页用例的评论、人工改分和诊断还需相应服务及证据。 |
-| M28 · Skill 管理中心 | 目录工具栏和空态、上传、详情抽屉、文件下载、版本对比、激活和删除、运行记录总数 | 旧 `SkillCatalogV2.tsx:3243–3264` 的卡片指标和激活筛选缺同口径数据。新版 [SkillLibrary](../../../apps/web/src/components/skills/SkillLibrary.tsx) 的分类、来源和总数已用隔离样本验证。七天运行、质量、待优化统计和企业正式来源仍待核对。 |
+| M28 · Skill 管理中心 | 目录工具栏和空态、上传、详情抽屉、文件下载、版本对比、激活和删除、运行记录总数 | 旧 `SkillCatalogV2.tsx:3243–3264` 的卡片指标和激活筛选缺同口径数据。新版 [SkillLibrary](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx) 的分类、来源和总数已用隔离样本验证。七天运行、质量、待优化统计和企业正式来源仍待核对。 |
 | M36–M37 · 模型注册 | 供应商选择、显示名和搜索、表单、默认模型、健康检查、删除、桌面右栏和移动端、内置单价及自定义单价保存 | 模型卡中独立的请求头数量和密钥掩码缺同等读取契约。缺价模型来源不同，外部供应商实连仍待验证。 |
 
 ### 2026-12-03 · 模型搜索、Skill 目录与诊断列表
 
 | 子界面 | 固定 master 与新版 | 本轮验收及保留差异 |
 | --- | --- | --- |
-| M36 · 注册模型筛选 | 旧 `ModelConfigManager.tsx:404–418,485–524,1030–1062` → 新 [ModelConfiguration](../../../apps/web/src/components/platform/ModelConfiguration.tsx) | 两版 Chrome 使用同样三条模型配置。旧版按完整供应商显示名可找到记录，原候选返回空。生产候选恢复 `DeepSeek (Official)` 和 `Custom` 的显示与搜索，检验大小写、首尾空格、分类组合、配置名称／模型名／地址和清除筛选。模型卡仍缺请求头独立数量与凭据掩码所需的数据。 |
-| M28 · Skill 目录工具栏、空态与上传版本 | 旧 `SkillCatalogV2.tsx:566–575,3241–3264` → 新 [SkillLibrary](../../../apps/web/src/components/skills/SkillLibrary.tsx)、[SkillCatalogCard](../../../apps/web/src/components/skills/SkillCatalogCard.tsx) | 生产 Chrome 用隔离 REST 验证总数始终为未过滤的三条、名称与描述搜索、目录为空与无匹配、错误目录名零上传请求、正确同名目录可重试。390px 视口的卡片无横向溢出，版本深链和右侧抽屉还能打开。激活筛选、运行与质量卡片仍缺旧版数据口径。 |
-| M29 · 诊断列表统计、状态与任务表格 | 旧 `fault/page.tsx:329–369,528,2041–2095` → 新 [FaultHistory](../../../apps/web/src/components/diagnosis/FaultHistory.tsx) | 有类型的故障逐次计数，旧格式重复事件在排行保留；只有上报类型时归入对应类型。工具错误、执行失败和异常标记仍可筛选并在列表显示。隔离库真实归档五条 OTLP，浏览器验证四条异常可见、只有明确类型纳入排行，并打开同一 Trace 的执行。契约夹具另验次数、角色切换、桌面英文 `Anomaly`、495px 内部横滑和中文表头。新版 Trace 的失败字段覆盖旧版规则外的显式异常。该批之后的历史对话和归档模块见后续分项。 |
-| M23 · 工作台实验记录、结果和用例 | 旧 `ExperimentPanel.tsx:124–136,171–215`、`SkillExperimentResult.tsx:505–512,614–728` → 新 [WorkbenchExperiments](../../../apps/web/src/components/skill-workbench/WorkbenchExperiments.tsx)、[ExperimentWorkspace](../../../apps/web/src/components/evaluation/ExperimentWorkspace.tsx)、[ExperimentCaseDetail](../../../apps/web/src/components/evaluation/ExperimentCaseDetail.tsx) | 原候选打开历史进入独立实验页。生产 Chrome 验证从历史、四步提交或同配置执行进入右栏报告，按实际作业从 0／1 轮询到 1／1。用例使用冻结的输入、预期输出和实际结果，回报告恢复滚动位置、分页和焦点。原生工作台尚无评论、人工改分、用例诊断、删除单条用例等对应服务，页面展示可实际使用的评分、已有 Trace 和重评。旧分阶段进度和无需评测集的 Trace 用例实验仍有差异。 |
+| M36 · 注册模型筛选 | 旧 `ModelConfigManager.tsx:404–418,485–524,1030–1062` → 新 [ModelConfiguration](../../../apps/web/src/components/modules/platform/ModelConfiguration.tsx) | 两版 Chrome 使用同样三条模型配置。旧版按完整供应商显示名可找到记录，原候选返回空。生产候选恢复 `DeepSeek (Official)` 和 `Custom` 的显示与搜索，检验大小写、首尾空格、分类组合、配置名称／模型名／地址和清除筛选。模型卡仍缺请求头独立数量与凭据掩码所需的数据。 |
+| M28 · Skill 目录工具栏、空态与上传版本 | 旧 `SkillCatalogV2.tsx:566–575,3241–3264` → 新 [SkillLibrary](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx)、[SkillCatalogCard](../../../apps/web/src/components/modules/optimization/library/SkillCatalogCard.tsx) | 生产 Chrome 用隔离 REST 验证总数始终为未过滤的三条、名称与描述搜索、目录为空与无匹配、错误目录名零上传请求、正确同名目录可重试。390px 视口的卡片无横向溢出，版本深链和右侧抽屉还能打开。激活筛选、运行与质量卡片仍缺旧版数据口径。 |
+| M29 · 诊断列表统计、状态与任务表格 | 旧 `fault/page.tsx:329–369,528,2041–2095` → 新 [FaultHistory](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultHistory.tsx) | 有类型的故障逐次计数，旧格式重复事件在排行保留；只有上报类型时归入对应类型。工具错误、执行失败和异常标记仍可筛选并在列表显示。隔离库真实归档五条 OTLP，浏览器验证四条异常可见、只有明确类型纳入排行，并打开同一 Trace 的执行。契约夹具另验次数、角色切换、桌面英文 `Anomaly`、495px 内部横滑和中文表头。新版 Trace 的失败字段覆盖旧版规则外的显式异常。该批之后的历史对话和归档模块见后续分项。 |
+| M23 · 工作台实验记录、结果和用例 | 旧 `ExperimentPanel.tsx:124–136,171–215`、`SkillExperimentResult.tsx:505–512,614–728` → 新 [WorkbenchExperiments](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchExperiments.tsx)、[ExperimentWorkspace](../../../apps/web/src/components/modules/evaluation/ExperimentWorkspace.tsx)、[ExperimentCaseDetail](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDetail.tsx) | 原候选打开历史进入独立实验页。生产 Chrome 验证从历史、四步提交或同配置执行进入右栏报告，按实际作业从 0／1 轮询到 1／1。用例使用冻结的输入、预期输出和实际结果，回报告恢复滚动位置、分页和焦点。原生工作台尚无评论、人工改分、用例诊断、删除单条用例等对应服务，页面展示可实际使用的评分、已有 Trace 和重评。旧分阶段进度和无需评测集的 Trace 用例实验仍有差异。 |
 
 最终生产构建、REST/Core 类型检查、70 个改动源码输入一致性检查通过。完整 UT 516 项通过，1 项 Qoder JetBrains 打包测试跳过。隔离 PostgreSQL、ClickHouse 和 Chrome 实跑三种工作台实验。触发用例分别为 100 与 100 分，已有 Trace 用例按本实验修改后的预期答案得 0 分，已发布评测集仍保存原答案。A/B 以 OpenCode v2.0.32 访问本机模型响应夹具，两侧固定 Skill v1/v2 得 100 与 0 分。Chrome 在工作台右栏打开用例、回报告及历史记录，重开后读回两侧结果，再验证中英文与独立报告和用例直达。本次浏览器无未处理异常或失败的 REST 请求。
 
@@ -669,10 +671,10 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收和仍有差异的操作 |
 | --- | --- | --- |
-| M23 · 工作台实验进度、触发判定与 A/B | 旧 `SkillExperimentResult.tsx:526,614–744`、`SkillExperimentProgress.tsx` → 新 [WorkbenchExperimentProgress](../../../apps/web/src/components/skill-workbench/WorkbenchExperimentProgress.tsx)、[ExperimentReportAnalytics](../../../apps/web/src/components/evaluation/ExperimentReportAnalytics.tsx) | 恢复报告进度、冻结配置、触发准确率和误选／漏选。生产 Chrome 验证异步回包时先保留等待状态，3／6 个有效判定得到 33.3%、1 次误选与 1 次漏选。全部失败时显示真实错误，0.0% 和 100.0% 仅有有效判定才出现。已有 Trace 用例显示就绪数，A/B 即使以 Trace 为输入也显示各侧执行进度和真实 Trace 入口。现 REST 合并执行与评测状态，旧版单独的执行、等待入库、评测、失败阶段及轮次仍需相应字段。 |
-| M28 · Skill 版本对比内容 | 旧 `SkillCatalogV2.tsx:2230–2237,2298–2343` → 新 [SkillCatalogVersionComparison](../../../apps/web/src/components/skills/SkillCatalogVersionComparison.tsx) | 恢复按旧到新显示发布时间、变更说明、独立增删路径和默认 `SKILL.md`。生产 Chrome 验证相同文件清单仍可对比内容改变、空文件增删准确、390px 视口和返回保留选择。目录读取缺旧版同口径作者、质量与运行指标。 |
-| M29 · 诊断会话历史抽屉 | 旧 `fault/page.tsx:679–727,959–1046` → 新 [FaultExecutionDetail](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx) | 空会话不进入当前分组，已读取消息按实际首问摘要和条数显示。隔离 Chrome 验加载、失败重试、空态、当前和历史分组、Escape 回焦、外部点击及按需读回。会话列表仅提供 ID 和时间，未打开的会话使用真实创建时间。等现有诊断接口提供批量摘要后再恢复未打开时的标题、条数及旧版快照时间。 |
-| M36 · 模型注册表单 | 旧 `ModelConfigManager.tsx:374–385,1250–1295,1415–1477` → 新 [RegisteredModelEditor](../../../apps/web/src/components/platform/RegisteredModelEditor.tsx) | 同一隔离配置在旧版产生 `Authorization`、`X-Custom-Header-2`，旧候选从第二行起留空。生产 Chrome 验证预设名称和输入示例、后续行名称、删除后复用空出的名称、先前输入保留及密码输入隐藏。服务地址含查询参数的校验在连接和保存请求前完成。新版保存显式协议，旧 `沿用旧配置行为` 的独立值、掩码及请求头数量仍无同等读取契约。 |
+| M23 · 工作台实验进度、触发判定与 A/B | 旧 `SkillExperimentResult.tsx:526,614–744`、`SkillExperimentProgress.tsx` → 新 [WorkbenchExperimentProgress](../../../apps/web/src/components/modules/evaluation/WorkbenchExperimentProgress.tsx)、[ExperimentReportAnalytics](../../../apps/web/src/components/modules/evaluation/ExperimentReportAnalytics.tsx) | 恢复报告进度、冻结配置、触发准确率和误选／漏选。生产 Chrome 验证异步回包时先保留等待状态，3／6 个有效判定得到 33.3%、1 次误选与 1 次漏选。全部失败时显示真实错误，0.0% 和 100.0% 仅有有效判定才出现。已有 Trace 用例显示就绪数，A/B 即使以 Trace 为输入也显示各侧执行进度和真实 Trace 入口。现 REST 合并执行与评测状态，旧版单独的执行、等待入库、评测、失败阶段及轮次仍需相应字段。 |
+| M28 · Skill 版本对比内容 | 旧 `SkillCatalogV2.tsx:2230–2237,2298–2343` → 新 [SkillCatalogVersionComparison](../../../apps/web/src/components/modules/optimization/library/SkillCatalogVersionComparison.tsx) | 恢复按旧到新显示发布时间、变更说明、独立增删路径和默认 `SKILL.md`。生产 Chrome 验证相同文件清单仍可对比内容改变、空文件增删准确、390px 视口和返回保留选择。目录读取缺旧版同口径作者、质量与运行指标。 |
+| M29 · 诊断会话历史抽屉 | 旧 `fault/page.tsx:679–727,959–1046` → 新 [FaultExecutionDetail](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx) | 空会话不进入当前分组，已读取消息按实际首问摘要和条数显示。隔离 Chrome 验加载、失败重试、空态、当前和历史分组、Escape 回焦、外部点击及按需读回。会话列表仅提供 ID 和时间，未打开的会话使用真实创建时间。等现有诊断接口提供批量摘要后再恢复未打开时的标题、条数及旧版快照时间。 |
+| M36 · 模型注册表单 | 旧 `ModelConfigManager.tsx:374–385,1250–1295,1415–1477` → 新 [RegisteredModelEditor](../../../apps/web/src/components/modules/platform/RegisteredModelEditor.tsx) | 同一隔离配置在旧版产生 `Authorization`、`X-Custom-Header-2`，旧候选从第二行起留空。生产 Chrome 验证预设名称和输入示例、后续行名称、删除后复用空出的名称、先前输入保留及密码输入隐藏。服务地址含查询参数的校验在连接和保存请求前完成。新版保存显式协议，旧 `沿用旧配置行为` 的独立值、掩码及请求头数量仍无同等读取契约。 |
 
 隔离 PostgreSQL、ClickHouse 和 Chrome 实跑触发评测。模型夹具在两个用例均触发，实际归档为应触发时触发、应跳过时触发，界面显示 50.0% 准确率、1 次误选、0 次漏选。选用已有 Trace 的评测显示 1／1 就绪。OpenCode v2.0.32 使用本机模型响应夹具完成两侧用例，报告读回 100 分和 0 分。从右栏下钻用例和返回后可重开同一报告，独立详情能读回实际用例，两条路径无失败的 REST 请求。完整 UT 516 项通过，1 项 Qoder JetBrains 打包跳过。Web 构建、REST/Core 类型检查及 71 个改动源码输入的一致性检查通过。
 
@@ -682,10 +684,10 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收结果及保留差异 |
 | --- | --- | --- |
-| M29 · 节点引用和定位 | 旧 `fault/page.tsx:619–638,1079–1084,1122–1137,1459–1490` → 新 [FaultExecutionDetail](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx)、[DiagnosisConversationForm](../../../apps/web/src/components/diagnosis/DiagnosisConversationForm.tsx) | 原候选的树和弹窗引用增加了卡片但焦点丢失。生产 Chrome 复验鼠标引用、弹窗 Enter 引用、回到草稿、待发送卡片展开并定位子节点、重复去重、Esc 和历史抽屉回归。现有 REST 实际接到原文及三个授权 Span ID。旧菜单的独立节点时间字段与已发送消息卡片样式另待核对。 |
-| M25 · Skill 执行回放 | 旧 `observe/TraceDrawer.tsx:214,255–317` → 新 [SkillExecutionDrawer](../../../apps/web/src/components/optimization/SkillExecutionDrawer.tsx) | 原候选子 Agent 记录打开根 Trace 并带入根任务 ID。新版以当前行 `spanId/taskId` 定位。生产 Chrome 受控 REST 验子 Agent 与根记录、空字段、分页、Esc、两类深链、实际指标页读回、调测表单预填以及完整 Trace 选中同一子 Span。旧回放读取 interaction，新版读取 Trace Span。任务 ID 重用时，指标和调测沿用现有任务查找口径，执行直达仍可精确打开对应回放。 |
-| M33 · 快速开始阶段和进度 | 旧 `quickstart/page.tsx:199–320` → 新 [QuickstartGuide](../../../apps/web/src/components/platform/QuickstartGuide.tsx) | 双版 Chrome 逐点击五阶段，核对 10 个保留入口。旧推理基础设施入口已按设计下线。生产候选修复延迟读写或从暂缓恢复时临时浏览盖住已存步骤。验完成／跳过跨刷新、暂缓／停用／恢复、重置取消、双账号状态隔离、读写失败重试及 401 登录回跳。新版进度仍按账号持久化。 |
-| M38 · 联网搜索配置和状态 | 旧 `WebSearchConfig.tsx:89–126,293–390` → 新 [WebSearchSettings](../../../apps/web/src/components/platform/WebSearchSettings.tsx) | 固定 master 与生产候选对照侧栏三组、供应商选择和保存反馈。新版隔离 Chrome 复验保存提示、成功提示清除、刷新、留空保留凭据、禁用清除、读写 503 重试和 390px 布局。旧侧栏有掩码，REST 只返回配置状态。旧 `web_fetch` 和调用次数说明改为当前实现的 Tavily 检索结果作为生成资料，第三个文档入口使用 Tavily 官方最佳实践。 |
+| M29 · 节点引用和定位 | 旧 `fault/page.tsx:619–638,1079–1084,1122–1137,1459–1490` → 新 [FaultExecutionDetail](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx)、[DiagnosisConversationForm](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/DiagnosisConversationForm.tsx) | 原候选的树和弹窗引用增加了卡片但焦点丢失。生产 Chrome 复验鼠标引用、弹窗 Enter 引用、回到草稿、待发送卡片展开并定位子节点、重复去重、Esc 和历史抽屉回归。现有 REST 实际接到原文及三个授权 Span ID。旧菜单的独立节点时间字段与已发送消息卡片样式另待核对。 |
+| M25 · Skill 执行回放 | 旧 `observe/TraceDrawer.tsx:214,255–317` → 新 [SkillExecutionDrawer](../../../apps/web/src/components/modules/optimization/SkillExecutionDrawer.tsx) | 原候选子 Agent 记录打开根 Trace 并带入根任务 ID。新版以当前行 `spanId/taskId` 定位。生产 Chrome 受控 REST 验子 Agent 与根记录、空字段、分页、Esc、两类深链、实际指标页读回、调测表单预填以及完整 Trace 选中同一子 Span。旧回放读取 interaction，新版读取 Trace Span。任务 ID 重用时，指标和调测沿用现有任务查找口径，执行直达仍可精确打开对应回放。 |
+| M33 · 快速开始阶段和进度 | 旧 `quickstart/page.tsx:199–320` → 新 [QuickstartGuide](../../../apps/web/src/components/modules/platform/QuickstartGuide.tsx) | 双版 Chrome 逐点击五阶段，核对 10 个保留入口。旧推理基础设施入口已按设计下线。生产候选修复延迟读写或从暂缓恢复时临时浏览盖住已存步骤。验完成／跳过跨刷新、暂缓／停用／恢复、重置取消、双账号状态隔离、读写失败重试及 401 登录回跳。新版进度仍按账号持久化。 |
+| M38 · 联网搜索配置和状态 | 旧 `WebSearchConfig.tsx:89–126,293–390` → 新 [WebSearchSettings](../../../apps/web/src/components/modules/platform/WebSearchSettings.tsx) | 固定 master 与生产候选对照侧栏三组、供应商选择和保存反馈。新版隔离 Chrome 复验保存提示、成功提示清除、刷新、留空保留凭据、禁用清除、读写 503 重试和 390px 布局。旧侧栏有掩码，REST 只返回配置状态。旧 `web_fetch` 和调用次数说明改为当前实现的 Tavily 检索结果作为生成资料，第三个文档入口使用 Tavily 官方最佳实践。 |
 
 最终生产候选使用隔离 PostgreSQL、ClickHouse 和 Chrome，从联网搜索配置页保存凭据，刷新后显示就绪。真实 Skill 生成应用经本机 Tavily 和模型响应夹具收取检索资料并保存 `SKILL.md`。从页面禁用后，REST 读回凭据已清除，继续请求联网时返回对应错误，普通生成继续完成，检索夹具只收到启用状态下的一次请求。浏览器无失败请求或运行异常。最终构建、REST/Core 类型检查、76 个源码输入一致性检查通过。完整 UT 516 项通过，1 项 Qoder JetBrains 打包跳过。
 
@@ -695,20 +697,20 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 模块与新旧渲染入口 | 已有复验 | 当前差异 |
 | --- | --- | --- |
-| 诊断分析 · 旧 `fault/page.tsx`、`AgentDebugCard.tsx` → 新 [FaultHistory](../../../apps/web/src/components/diagnosis/FaultHistory.tsx)、[FaultExecutionDetail](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx)、[DiagnosisRunView](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx) | 列表、筛选、执行、Agent 调试、报告证据定位和历史会话已分项验证。本轮按旧 `fault/page.tsx:1175–1188,1459–1492` 恢复草稿和已发送节点引用共用样式。生产 Chrome 从发送到读回检查三个真实引用 ID，显示类型和名称，点击可在树中高亮子节点。测试使用受控 REST 响应。 | 当时未打开的历史会话首次只显示时间。后续修复和复验见各分项。 |
-| Skill 工作台 · 旧 `SkillWorkbenchShell.tsx` 与 `GenerationConversation.tsx` → 新 [SkillWorkbench](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx)、[WorkbenchExperiments](../../../apps/web/src/components/skill-workbench/WorkbenchExperiments.tsx) | 左右分栏、会话恢复、资产选择、四个面板、实验报告和用例回退、优化差异及发布确认已有分项记录。三种实验在隔离环境跑过，A/B 由真实 OpenCode 执行并使用本地模型响应夹具。 | 生成任务刷新续跑、普通对话的工具过程、无需数据集的 Trace 用例实验、部分实验进度和用例操作，以及 Monaco 编辑器交互还有差异。 |
-| Skill 管理中心 · 旧 `SkillCatalogV2.tsx` → 新 [SkillLibrary](../../../apps/web/src/components/skills/SkillLibrary.tsx)、[SkillCatalogCard](../../../apps/web/src/components/skills/SkillCatalogCard.tsx) | 上传面板、右侧抽屉四页签、版本切换和比较、内容及 ZIP、版本激活、删除与运行记录已有分项记录。 | 激活筛选、七天调用和待优化统计，目录卡片的引用 Agent 和成功率，旧 UUID 链接与企业市场真实源仍需对照。 |
-| 模型注册 · 旧 `ModelConfigManager.tsx`、`ModelPricingManager.tsx` → 新 [ModelConfiguration](../../../apps/web/src/components/platform/ModelConfiguration.tsx)、[RegisteredModelEditor](../../../apps/web/src/components/platform/RegisteredModelEditor.tsx)、[ModelPricingEditor](../../../apps/web/src/components/platform/ModelPricingEditor.tsx) | 供应商选择和搜索、新增编辑、默认模型、健康检查、删除、单价已有分项记录。 | REST 只返回是否配置过凭据。旧卡片的密钥掩码、自定义请求头数量和旧协议选项仍无同等字段。缺价模型来源和第三方供应商实连仍有验收项。 |
+| 诊断分析 · 旧 `fault/page.tsx`、`AgentDebugCard.tsx` → 新 [FaultHistory](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultHistory.tsx)、[FaultExecutionDetail](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx)、[DiagnosisRunView](../../../apps/web/src/components/modules/diagnosis/DiagnosisRunView.tsx) | 列表、筛选、执行、Agent 调试、报告证据定位和历史会话已分项验证。本轮按旧 `fault/page.tsx:1175–1188,1459–1492` 恢复草稿和已发送节点引用共用样式。生产 Chrome 从发送到读回检查三个真实引用 ID，显示类型和名称，点击可在树中高亮子节点。测试使用受控 REST 响应。 | 当时未打开的历史会话首次只显示时间。后续修复和复验见各分项。 |
+| Skill 工作台 · 旧 `SkillWorkbenchShell.tsx` 与 `GenerationConversation.tsx` → 新 [SkillWorkbench](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx)、[WorkbenchExperiments](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchExperiments.tsx) | 左右分栏、会话恢复、资产选择、四个面板、实验报告和用例回退、优化差异及发布确认已有分项记录。三种实验在隔离环境跑过，A/B 由真实 OpenCode 执行并使用本地模型响应夹具。 | 生成任务刷新续跑、普通对话的工具过程、无需数据集的 Trace 用例实验、部分实验进度和用例操作，以及 Monaco 编辑器交互还有差异。 |
+| Skill 管理中心 · 旧 `SkillCatalogV2.tsx` → 新 [SkillLibrary](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx)、[SkillCatalogCard](../../../apps/web/src/components/modules/optimization/library/SkillCatalogCard.tsx) | 上传面板、右侧抽屉四页签、版本切换和比较、内容及 ZIP、版本激活、删除与运行记录已有分项记录。 | 激活筛选、七天调用和待优化统计，目录卡片的引用 Agent 和成功率，旧 UUID 链接与企业市场真实源仍需对照。 |
+| 模型注册 · 旧 `ModelConfigManager.tsx`、`ModelPricingManager.tsx` → 新 [ModelConfiguration](../../../apps/web/src/components/modules/platform/ModelConfiguration.tsx)、[RegisteredModelEditor](../../../apps/web/src/components/modules/platform/RegisteredModelEditor.tsx)、[ModelPricingEditor](../../../apps/web/src/components/modules/platform/ModelPricingEditor.tsx) | 供应商选择和搜索、新增编辑、默认模型、健康检查、删除、单价已有分项记录。 | REST 只返回是否配置过凭据。旧卡片的密钥掩码、自定义请求头数量和旧协议选项仍无同等字段。缺价模型来源和第三方供应商实连仍有验收项。 |
 
 ### 2026-12-03 · 账号、客户端配置与 Skill 评测子界面
 
 | 子界面 | 固定 master 与新版 | 本轮验收范围 |
 | --- | --- | --- |
-| M34 · 账号创建和导入 | 旧 `config/accounts/page.tsx:293–315,392–432,490–562` → 新 [AccountProvisioning](../../../apps/web/src/components/platform/AccountProvisioning.tsx)、[AccountSettings](../../../apps/web/src/components/platform/AccountSettings.tsx) | 恢复行内回车创建、批量弹窗、逐项结果和关闭回焦。隔离 HTTPS Chrome 联真 REST 验证回车创建、按需显示激活密码、读取 CSV、导入时 Esc 保留窗口、成功创建两项并跳过已有账号。管理员写入按部署的 HTTPS 规则验证，本机 HTTP 登录单独复验。本轮另复现批量弹窗关闭后列表按钮仍禁用，改为关闭时同步清理状态。隔离 HTTPS Chrome 连真实接口连续验证导入、重置、停用和读回。用新建普通账号首次登录，完成设置密码并回到原链接，管理列表返回 403 且界面只显示管理员权限提示。 |
-| M40 · RAS 配置双栏 | 旧 `accessconfig/client/page.tsx:539–545,837–839,983–1009` → 新 [ClientInventory](../../../apps/web/src/components/platform/ClientInventory.tsx)、[ClientRasConfiguration](../../../apps/web/src/components/platform/ClientRasConfiguration.tsx) | Chrome 使用受控设备接口验证桌面独立滚动与保存按钮底部固定、窄屏堆叠、设备与平台隔离、保存轮询、还原确认和 23 条分页。实机 RAS 同步、旧设备的连接与守护进程数据仍待验证。 |
-| M40 · 框架切换、配置表单与同步状态 | 旧 `accessconfig/client/page.tsx:735–1009` → 新 [ClientRasConfiguration](../../../apps/web/src/components/platform/ClientRasConfiguration.tsx) | 恢复独立框架标签、带覆盖项与同步徽标的来源卡、字段左标签右控件和五步下发进度。双版 Chrome 使用相同 OpenCode、openJiuwen、xiaoO 配置复验两处切换、未同步、已生效和同步失败，以及不同平台字段独立。新版生产 Chrome 另验实际请求形状、待拉取 → 已发布 → 已生效、错误原因、桌面滚动区与固定操作栏、390px 窄屏及英文文案。保持现有 REST 的心跳取配置及写入和加载回执语义。 |
-| M20 · 触发评测 Skill 切换和阶段 | 旧 `trigger/[skillName]/page.tsx:733–777,1022–1125` → 新 [TriggerEvaluation](../../../apps/web/src/components/evaluation/TriggerEvaluation.tsx) | Chrome 使用受控 REST 检查跨页选择 Skill、切换后更新版本和 URL、配置执行结果展开状态、历史打开对应结果和保留草稿。旧配置弹窗和部分执行指标仍有差异。 |
-| M19 · 灰度任务历史和深链 | 新 [GrayscaleEvaluation](../../../apps/web/src/components/evaluation/GrayscaleEvaluation.tsx) | 对照旧历史边栏，Chrome 验证抽屉、取消保留草稿、选择旧任务、浏览器返回、Trace 返回、历史失败重试和分侧响应。源服务在单批结束后提交运行结果，暂无历史删除。 |
+| M34 · 账号创建和导入 | 旧 `config/accounts/page.tsx:293–315,392–432,490–562` → 新 [AccountProvisioning](../../../apps/web/src/components/modules/platform/AccountProvisioning.tsx)、[AccountSettings](../../../apps/web/src/components/modules/platform/AccountSettings.tsx) | 恢复行内回车创建、批量弹窗、逐项结果和关闭回焦。隔离 HTTPS Chrome 联真 REST 验证回车创建、按需显示激活密码、读取 CSV、导入时 Esc 保留窗口、成功创建两项并跳过已有账号。管理员写入按部署的 HTTPS 规则验证，本机 HTTP 登录单独复验。本轮另复现批量弹窗关闭后列表按钮仍禁用，改为关闭时同步清理状态。隔离 HTTPS Chrome 连真实接口连续验证导入、重置、停用和读回。用新建普通账号首次登录，完成设置密码并回到原链接，管理列表返回 403 且界面只显示管理员权限提示。 |
+| M40 · RAS 配置双栏 | 旧 `accessconfig/client/page.tsx:539–545,837–839,983–1009` → 新 [ClientInventory](../../../apps/web/src/components/modules/platform/ClientInventory.tsx)、[ClientRasConfiguration](../../../apps/web/src/components/modules/platform/ClientRasConfiguration.tsx) | Chrome 使用受控设备接口验证桌面独立滚动与保存按钮底部固定、窄屏堆叠、设备与平台隔离、保存轮询、还原确认和 23 条分页。实机 RAS 同步、旧设备的连接与守护进程数据仍待验证。 |
+| M40 · 框架切换、配置表单与同步状态 | 旧 `accessconfig/client/page.tsx:735–1009` → 新 [ClientRasConfiguration](../../../apps/web/src/components/modules/platform/ClientRasConfiguration.tsx) | 恢复独立框架标签、带覆盖项与同步徽标的来源卡、字段左标签右控件和五步下发进度。双版 Chrome 使用相同 OpenCode、openJiuwen、xiaoO 配置复验两处切换、未同步、已生效和同步失败，以及不同平台字段独立。新版生产 Chrome 另验实际请求形状、待拉取 → 已发布 → 已生效、错误原因、桌面滚动区与固定操作栏、390px 窄屏及英文文案。保持现有 REST 的心跳取配置及写入和加载回执语义。 |
+| M20 · 触发评测 Skill 切换和阶段 | 旧 `trigger/[skillName]/page.tsx:733–777,1022–1125` → 新 [TriggerEvaluation](../../../apps/web/src/components/modules/evaluation/TriggerEvaluation.tsx) | Chrome 使用受控 REST 检查跨页选择 Skill、切换后更新版本和 URL、配置执行结果展开状态、历史打开对应结果和保留草稿。旧配置弹窗和部分执行指标仍有差异。 |
+| M19 · 灰度任务历史和深链 | 新 [GrayscaleEvaluation](../../../apps/web/src/components/modules/evaluation/GrayscaleEvaluation.tsx) | 对照旧历史边栏，Chrome 验证抽屉、取消保留草稿、选择旧任务、浏览器返回、Trace 返回、历史失败重试和分侧响应。源服务在单批结束后提交运行结果，暂无历史删除。 |
 
 在独立 PostgreSQL 和 ClickHouse 上运行 [平台配置多实例系统测试](../../../test/ST/foundation/settings/platform-settings-multi-instance.test.mjs)。保存后另一实例从设备心跳返回同一快照，实际客户端同步命令写入 `opencode.json` 后服务返回 `written`，测试提交加载回执后返回 `ras_loaded`。同时验证重复回执不回退和过期修订拒绝写入。浏览器状态使用受控设备响应。设备 IP、托管进程和恢复状态仍需与可用的设备数据契约对齐。
 
@@ -716,80 +718,80 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M23 · 右栏 Skill 与版本切换 | 旧 `SkillWorkbenchShell.tsx:1093–1128,1449–1507` → 新 [SkillWorkbench](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx) | 双版 Chrome 复现旧版顶部双下拉和此前新版仅有资产弹窗。恢复旧版控件顺序。生产 Chrome 用受控 REST 验证目录跨游标分页、选择 Skill 默认打开激活版本、切换版本后回详情、失败保留原文件并可重试、草稿版本只读、窄屏控件可见。选择独立资产不修改左侧会话，返回按钮能恢复绑定版本。资产弹窗保留。 |
-| M29 · 引用菜单的节点起始时间 | 旧 `fault/page.tsx:1128–1139,1266–1273` → 新 [DiagnosisConversationForm](../../../apps/web/src/components/diagnosis/DiagnosisConversationForm.tsx)、[fault-trace](../../../apps/web/src/lib/api/fault-trace.ts) | 从现有 Span 计算节点相对执行开始的时间，与节点自身耗时独立。生产 Chrome 使用受控响应验证 `+0ms`、`+125ms`、`+1.3s` 和缺失时间的横线，同一用例覆盖草稿、引用、发送读回和树中定位。 |
+| M23 · 右栏 Skill 与版本切换 | 旧 `SkillWorkbenchShell.tsx:1093–1128,1449–1507` → 新 [SkillWorkbench](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx) | 双版 Chrome 复现旧版顶部双下拉和此前新版仅有资产弹窗。恢复旧版控件顺序。生产 Chrome 用受控 REST 验证目录跨游标分页、选择 Skill 默认打开激活版本、切换版本后回详情、失败保留原文件并可重试、草稿版本只读、窄屏控件可见。选择独立资产不修改左侧会话，返回按钮能恢复绑定版本。资产弹窗保留。 |
+| M29 · 引用菜单的节点起始时间 | 旧 `fault/page.tsx:1128–1139,1266–1273` → 新 [DiagnosisConversationForm](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/DiagnosisConversationForm.tsx)、[fault-trace](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/lib/api/fault-trace.ts) | 从现有 Span 计算节点相对执行开始的时间，与节点自身耗时独立。生产 Chrome 使用受控响应验证 `+0ms`、`+125ms`、`+1.3s` 和缺失时间的横线，同一用例覆盖草稿、引用、发送读回和树中定位。 |
 
 ### 2026-12-03 · Skill 运行总数、模型注册布局和单价保存
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M28 · 运行记录页签角标 | 旧 `SkillCatalogV2.tsx:2651–2687,3040–3045,3083–3105` → 新 [SkillLibrary](../../../apps/web/src/components/skills/SkillLibrary.tsx) | 恢复页签总数及版本切换按键提示。生产 Chrome 用受控 REST 验证当页加载 2 条时角标显示当前版本总数 3，切换全部版本后显示 4。筛选和加载更多不改角标，切换其他页签后保留最近结果。抽屉内统计按已加载数据计算。双实例实测已索引 Trace 在匹配版本的运行总数为 1，其他版本为 0。新版数据范围按当前账号权限计算。 |
-| M36 · 注册模型右栏和卡片宽度 | 旧 `ModelConfigManager.tsx:1527–1548` → 新 [ModelConfiguration](../../../apps/web/src/components/platform/ModelConfiguration.tsx)、[RegisteredModelCard](../../../apps/web/src/components/platform/RegisteredModelCard.tsx) | 用 Chrome 对照固定 master 的 1440、1180、1024 像素宽度。恢复 300 像素右栏及与列表顶对齐的布局。390 像素手机宽度按列表后右栏的顺序展示。查看、健康检查和文档接口沿用现有行为。 |
-| M37 · 自定义单价空白行 | 旧 `ModelPricingManager.tsx:78–104` → 新 [ModelPricingEditor](../../../apps/web/src/components/platform/ModelPricingEditor.tsx) | 恢复保存时略过完全空白新增行。隔离 Chrome 连真实 REST 和数据库验证已填单价保存后刷新读回，完全空白行不入库。填写数值但缺少模型名称时保留校验并避免写入。390 像素下将「操作」列的无障碍标签定位在表格内，Chrome 验证页面宽度为 390 像素，单价表仍可单独左右滚动。 |
+| M28 · 运行记录页签角标 | 旧 `SkillCatalogV2.tsx:2651–2687,3040–3045,3083–3105` → 新 [SkillLibrary](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx) | 恢复页签总数及版本切换按键提示。生产 Chrome 用受控 REST 验证当页加载 2 条时角标显示当前版本总数 3，切换全部版本后显示 4。筛选和加载更多不改角标，切换其他页签后保留最近结果。抽屉内统计按已加载数据计算。双实例实测已索引 Trace 在匹配版本的运行总数为 1，其他版本为 0。新版数据范围按当前账号权限计算。 |
+| M36 · 注册模型右栏和卡片宽度 | 旧 `ModelConfigManager.tsx:1527–1548` → 新 [ModelConfiguration](../../../apps/web/src/components/modules/platform/ModelConfiguration.tsx)、[RegisteredModelCard](../../../apps/web/src/components/modules/platform/RegisteredModelCard.tsx) | 用 Chrome 对照固定 master 的 1440、1180、1024 像素宽度。恢复 300 像素右栏及与列表顶对齐的布局。390 像素手机宽度按列表后右栏的顺序展示。查看、健康检查和文档接口沿用现有行为。 |
+| M37 · 自定义单价空白行 | 旧 `ModelPricingManager.tsx:78–104` → 新 [ModelPricingEditor](../../../apps/web/src/components/modules/platform/ModelPricingEditor.tsx) | 恢复保存时略过完全空白新增行。隔离 Chrome 连真实 REST 和数据库验证已填单价保存后刷新读回，完全空白行不入库。填写数值但缺少模型名称时保留校验并避免写入。390 像素下将「操作」列的无障碍标签定位在表格内，Chrome 验证页面宽度为 390 像素，单价表仍可单独左右滚动。 |
 
 ### 2026-12-03 · 工作台优化报告与诊断归档交互
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M23 · 工作台优化记录与单份报告 | 旧 `OptimizationRecordsPanel.tsx:218–268,304–334` → 新 [SkillCandidateRecords](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx)、[CandidateDiffPreview](../../../apps/web/src/components/optimization/CandidateDiffPreview.tsx) | 恢复历史列表选中态和单份报告，显示优化摘要、基线与候选版本。隔离生产 Chrome 连真实 REST 创建两条候选并切换，刷新记录保留选择。版本差异默认可见，验证了增删改、多文件切换、行号、内联与并排、中英文。窄面板按记录列表、报告的顺序排列。独立优化页保留折叠预览。新版仍使用现有行差异组件，旧 Monaco 高亮、静态质量判断细项、来源会话和下发主要字段待对应。 |
-| M23 · 候选发布后的验证和激活 | 旧 `SkillWorkbenchShell.tsx:1602–1611` 与 `OptimizationRecordsPanel.tsx` → 新 [SkillCandidateRecords](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx) | Chrome 测试候选取消、进行中 Escape、注入一次 503 后重试、发布 v3 仍由 v2 生效。随后在隔离数据库实际登记验证失败和通过，v3 保持待激活，取消激活不改变版本，确认后读回 v3 生效。此轮验证的是登记和激活操作。 |
-| M30 · 归档报告逐条展开 | 旧 `AgentDebugCard.tsx:691–784` → 新 [DiagnosisRunView](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx) | 已恢复发现数量、首条默认展开、其余逐条展开或收起。Chrome 用受控 REST 验证两个发现可独立展开，点击第二条证据高亮左侧同一子节点，空报告仍显示空态。其余旧模块和可视化字段须有对应报告数据后复验。 |
+| M23 · 工作台优化记录与单份报告 | 旧 `OptimizationRecordsPanel.tsx:218–268,304–334` → 新 [SkillCandidateRecords](../../../apps/web/src/components/modules/optimization/SkillCandidateRecords.tsx)、[CandidateDiffPreview](../../../apps/web/src/components/modules/optimization/CandidateDiffPreview.tsx) | 恢复历史列表选中态和单份报告，显示优化摘要、基线与候选版本。隔离生产 Chrome 连真实 REST 创建两条候选并切换，刷新记录保留选择。版本差异默认可见，验证了增删改、多文件切换、行号、内联与并排、中英文。窄面板按记录列表、报告的顺序排列。独立优化页保留折叠预览。新版仍使用现有行差异组件，旧 Monaco 高亮、静态质量判断细项、来源会话和下发主要字段待对应。 |
+| M23 · 候选发布后的验证和激活 | 旧 `SkillWorkbenchShell.tsx:1602–1611` 与 `OptimizationRecordsPanel.tsx` → 新 [SkillCandidateRecords](../../../apps/web/src/components/modules/optimization/SkillCandidateRecords.tsx) | Chrome 测试候选取消、进行中 Escape、注入一次 503 后重试、发布 v3 仍由 v2 生效。随后在隔离数据库实际登记验证失败和通过，v3 保持待激活，取消激活不改变版本，确认后读回 v3 生效。此轮验证的是登记和激活操作。 |
+| M30 · 归档报告逐条展开 | 旧 `AgentDebugCard.tsx:691–784` → 新 [DiagnosisRunView](../../../apps/web/src/components/modules/diagnosis/DiagnosisRunView.tsx) | 已恢复发现数量、首条默认展开、其余逐条展开或收起。Chrome 用受控 REST 验证两个发现可独立展开，点击第二条证据高亮左侧同一子节点，空报告仍显示空态。其余旧模块和可视化字段须有对应报告数据后复验。 |
 
 ### 2026-12-03 · 独立 Skill 生成的对话历史和可调布局
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M24 · 顶栏、历史及会话标题 | 旧 `skill-generator/page.tsx:662–749,1404–1480,1508–1527` → 新 [SkillGenerator](../../../apps/web/src/components/optimization/SkillGenerator.tsx) | 双版 Chrome 核对预览、新建对话和历史的位置。隔离 Chrome 连真实 REST 验证新建、就地改名、历史时间和选中态、切换、Escape 回焦、取消删除、删除历史项保留当前草稿，以及删除最后一条后显示空态。保留删除确认，避免误删会话及文件。 |
-| M24 · 文件预览与尺寸 | 旧 `skill-generator/page.tsx:404–510,1789–1869` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/optimization/SkillGeneratorFiles.tsx)、[SkillGeneratorResizeHandle](../../../apps/web/src/components/optimization/SkillGeneratorResizeHandle.tsx) | 隔离数据库中实际运行 OpenCode，使用本地确定性模型生成并读回 SKILL.md。Chrome 验证生成后打开预览、关闭再打开仍保留文件草稿、拒绝放弃修改时保留当前会话、鼠标和方向键调整三处尺寸后刷新读回，以及 390px 视口中的历史菜单未溢出。Monaco、多文件标签、清空当前对话并保留历史，以及刷新后接回正在生成的回复，仍需独立处理。 |
+| M24 · 顶栏、历史及会话标题 | 旧 `skill-generator/page.tsx:662–749,1404–1480,1508–1527` → 新 [SkillGenerator](../../../apps/web/src/components/modules/optimization/SkillGenerator.tsx) | 双版 Chrome 核对预览、新建对话和历史的位置。隔离 Chrome 连真实 REST 验证新建、就地改名、历史时间和选中态、切换、Escape 回焦、取消删除、删除历史项保留当前草稿，以及删除最后一条后显示空态。保留删除确认，避免误删会话及文件。 |
+| M24 · 文件预览与尺寸 | 旧 `skill-generator/page.tsx:404–510,1789–1869` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/modules/optimization/SkillGeneratorFiles.tsx)、[SkillGeneratorResizeHandle](../../../apps/web/src/components/modules/optimization/SkillGeneratorResizeHandle.tsx) | 隔离数据库中实际运行 OpenCode，使用本地确定性模型生成并读回 SKILL.md。Chrome 验证生成后打开预览、关闭再打开仍保留文件草稿、拒绝放弃修改时保留当前会话、鼠标和方向键调整三处尺寸后刷新读回，以及 390px 视口中的历史菜单未溢出。Monaco、多文件标签、清空当前对话并保留历史，以及刷新后接回正在生成的回复，仍需独立处理。 |
 
 ### 2026-12-03 · 独立 Skill 生成的文件树、标签和 Markdown
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M24 · 文件分组及标签 | 旧 `skill-generator/page.tsx:357–390,1789–1928` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/optimization/SkillGeneratorFiles.tsx)、[SkillWorkspaceFileParts](../../../apps/web/src/components/optimization/SkillWorkspaceFileParts.tsx) | 用相同的主文档、脚本和参考资料样本核对固定 master 及新版浏览器。确认分组顺序、组内数量、折叠、避免重复开标签、关闭后选相邻文件、最后一个标签关闭预览及重新打开默认主文档。新版另验方向键、390px 视口及切换标签保留各自的草稿。 |
-| M24 · Markdown 元信息和编辑 | 旧 `skill-generator/page.tsx:959–1026,1929–1973` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/optimization/SkillGeneratorFiles.tsx) | 按旧版呈现文档元信息卡。隔离 PostgreSQL 中实际执行 OpenCode 生成 SKILL.md，并加入脚本和参考资料样本。Chrome 跨标签编辑并从现有文件保存 REST 读回。受控响应覆盖并发冲突、保留未存草稿、明确重新读取和清除对应文件的冲突提示。现有入口通过「保存文件」提交。旧版自动保存、Monaco、预览文字选区直接引用和文件操作按钮布局仍待对齐。 |
+| M24 · 文件分组及标签 | 旧 `skill-generator/page.tsx:357–390,1789–1928` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/modules/optimization/SkillGeneratorFiles.tsx)、[SkillWorkspaceFileParts](../../../apps/web/src/components/modules/optimization/SkillWorkspaceFileParts.tsx) | 用相同的主文档、脚本和参考资料样本核对固定 master 及新版浏览器。确认分组顺序、组内数量、折叠、避免重复开标签、关闭后选相邻文件、最后一个标签关闭预览及重新打开默认主文档。新版另验方向键、390px 视口及切换标签保留各自的草稿。 |
+| M24 · Markdown 元信息和编辑 | 旧 `skill-generator/page.tsx:959–1026,1929–1973` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/modules/optimization/SkillGeneratorFiles.tsx) | 按旧版呈现文档元信息卡。隔离 PostgreSQL 中实际执行 OpenCode 生成 SKILL.md，并加入脚本和参考资料样本。Chrome 跨标签编辑并从现有文件保存 REST 读回。受控响应覆盖并发冲突、保留未存草稿、明确重新读取和清除对应文件的冲突提示。现有入口通过「保存文件」提交。旧版自动保存、Monaco、预览文字选区直接引用和文件操作按钮布局仍待对齐。 |
 
 ### 2026-12-03 · 独立 Skill 生成的对话输入区
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M24 · 模型、场景与联网 | 旧 `skill-generator/page.tsx:1555–1637` → 新 [SkillGeneratorControls](../../../apps/web/src/components/optimization/SkillGeneratorControls.tsx) | 双版 Chrome 核对宽栏横排及拖窄后的「更多配置」。候选用受控 REST 验证拖拽和 390px 视口，弹层完整显示、Escape 关闭，切换尺寸保留选项，已配置才可开启联网。发送请求携带所选模型、运维场景和联网状态。 |
-| M24 · 上传、发送及停止 | 旧 `skill-generator/page.tsx:1655–1787` → 新 [SkillGeneratorAttachments](../../../apps/web/src/components/optimization/SkillGeneratorAttachments.tsx)、[SkillGenerator](../../../apps/web/src/components/optimization/SkillGenerator.tsx) | 恢复输入框内的上传和发送／停止图标及上方的附件标签。受控 Chrome 验证上传、移除、超限反馈、Enter 发送、中文组字和 Shift+Enter 不触发请求、仅引用文件时可发送、停止后可继续编辑。隔离数据库实际跑 OpenCode，模型夹具读到上传的 UTF-8 正文，生成的 SKILL.md 可读回。嵌入工作台另外复验附件、终止真实模型流和刷新读回会话。当前接口附件限 UTF-8 文本、单个 256 KiB、最多 32 个；旧版富文本行内引用、清空当前对话及更宽的附件格式范围仍待对齐。 |
+| M24 · 模型、场景与联网 | 旧 `skill-generator/page.tsx:1555–1637` → 新 [SkillGeneratorControls](../../../apps/web/src/components/modules/optimization/SkillGeneratorControls.tsx) | 双版 Chrome 核对宽栏横排及拖窄后的「更多配置」。候选用受控 REST 验证拖拽和 390px 视口，弹层完整显示、Escape 关闭，切换尺寸保留选项，已配置才可开启联网。发送请求携带所选模型、运维场景和联网状态。 |
+| M24 · 上传、发送及停止 | 旧 `skill-generator/page.tsx:1655–1787` → 新 [SkillGeneratorAttachments](../../../apps/web/src/components/modules/optimization/SkillGeneratorAttachments.tsx)、[SkillGenerator](../../../apps/web/src/components/modules/optimization/SkillGenerator.tsx) | 恢复输入框内的上传和发送／停止图标及上方的附件标签。受控 Chrome 验证上传、移除、超限反馈、Enter 发送、中文组字和 Shift+Enter 不触发请求、仅引用文件时可发送、停止后可继续编辑。隔离数据库实际跑 OpenCode，模型夹具读到上传的 UTF-8 正文，生成的 SKILL.md 可读回。嵌入工作台另外复验附件、终止真实模型流和刷新读回会话。当前接口附件限 UTF-8 文本、单个 256 KiB、最多 32 个；旧版富文本行内引用、清空当前对话及更宽的附件格式范围仍待对齐。 |
 
 ### 2026-12-03 · 独立 Skill 生成的文件操作和预览引用
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M24 · 文件操作栏 | 旧 `skill-generator/page.tsx:1868–1928` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/optimization/SkillGeneratorFiles.tsx) | 沿用原版的文件路径、编辑／预览、下载、保存并发布和关闭顺序。双版 Chrome 核对按钮顺序。新版 Chrome 用受控响应验证两标签先保存再发布、旧文件版本冲突时保持未存草稿并停止发布、重新读取后重试成功，以及下载请求和关开保留当前标签。操作接现有文件与 Skill 库 REST。隔离数据库中实际运行 OpenCode 生成 SKILL.md，并加入脚本和参考资料样本。浏览器编辑两份文件后发布，REST 读回 v1 中的两份新内容，下载 ZIP 包含三份文件。编辑态保留保存、重读和下载单文件，以支持新版逐文件保存与版本冲突处理。 |
-| M24 · Markdown 预览引用 | 旧 `skill-generator/page.tsx:973–985,1050–1108,1978–2000,2040–2130` → 新 [SkillWorkspaceFileParts](../../../apps/web/src/components/optimization/SkillWorkspaceFileParts.tsx) | 沿用原版块行号和元信息偏移逻辑。同一份带元信息的 Markdown 在两版 Chrome 中选中文字后都定位到源文件第 7 行。验新版加入引用后回到输入框，只有引用时也能发送。直接打开默认会话、发送后刷新会话列表及空 sessionId 入口均保留已选会话，刷新期间保留打开的文件和编辑内容。行内富文本引用及 Monaco 仍待对齐。 |
+| M24 · 文件操作栏 | 旧 `skill-generator/page.tsx:1868–1928` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/modules/optimization/SkillGeneratorFiles.tsx) | 沿用原版的文件路径、编辑／预览、下载、保存并发布和关闭顺序。双版 Chrome 核对按钮顺序。新版 Chrome 用受控响应验证两标签先保存再发布、旧文件版本冲突时保持未存草稿并停止发布、重新读取后重试成功，以及下载请求和关开保留当前标签。操作接现有文件与 Skill 库 REST。隔离数据库中实际运行 OpenCode 生成 SKILL.md，并加入脚本和参考资料样本。浏览器编辑两份文件后发布，REST 读回 v1 中的两份新内容，下载 ZIP 包含三份文件。编辑态保留保存、重读和下载单文件，以支持新版逐文件保存与版本冲突处理。 |
+| M24 · Markdown 预览引用 | 旧 `skill-generator/page.tsx:973–985,1050–1108,1978–2000,2040–2130` → 新 [SkillWorkspaceFileParts](../../../apps/web/src/components/modules/optimization/SkillWorkspaceFileParts.tsx) | 沿用原版块行号和元信息偏移逻辑。同一份带元信息的 Markdown 在两版 Chrome 中选中文字后都定位到源文件第 7 行。验新版加入引用后回到输入框，只有引用时也能发送。直接打开默认会话、发送后刷新会话列表及空 sessionId 入口均保留已选会话，刷新期间保留打开的文件和编辑内容。行内富文本引用及 Monaco 仍待对齐。 |
 
 ### 2026-12-03 · 独立 Skill 生成的自动保存和标签关闭
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M24 · 文件自动保存 | 旧 `skill-generator/page.tsx:987–1026` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/optimization/SkillGeneratorFiles.tsx) | 沿用原版约 800 毫秒的停顿再保存。固定 master 的 Monaco 测试确认连续两笔编辑合成一次请求。新版通过现有逐文件 REST 写入，带已读版本。Chrome 受控响应覆盖慢请求时继续编辑、按新版本保存最新内容、多个打开标签、生成时暂缓及停止后恢复。 |
-| M24 · 关闭、发布和失败恢复 | 旧 `skill-generator/page.tsx:380–391,1310–1315` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/optimization/SkillGeneratorFiles.tsx) | 待保存文件在关闭标签前落库，发布前提交所有待保存文件。Chrome 受控响应验证保存和发布共用写入、关闭后重开可读回、版本冲突保留草稿且不会重复请求、重新读取后自动保存恢复，以及暂时失败时点「保存文件」重试。隔离数据库用 OpenCode 生成文档，再验证后台保存、关闭文件标签、发布版本和 ZIP 读回。旧版按整份文件集写入的调用适配为新版逐文件接口。 |
+| M24 · 文件自动保存 | 旧 `skill-generator/page.tsx:987–1026` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/modules/optimization/SkillGeneratorFiles.tsx) | 沿用原版约 800 毫秒的停顿再保存。固定 master 的 Monaco 测试确认连续两笔编辑合成一次请求。新版通过现有逐文件 REST 写入，带已读版本。Chrome 受控响应覆盖慢请求时继续编辑、按新版本保存最新内容、多个打开标签、生成时暂缓及停止后恢复。 |
+| M24 · 关闭、发布和失败恢复 | 旧 `skill-generator/page.tsx:380–391,1310–1315` → 新 [SkillGeneratorFiles](../../../apps/web/src/components/modules/optimization/SkillGeneratorFiles.tsx) | 待保存文件在关闭标签前落库，发布前提交所有待保存文件。Chrome 受控响应验证保存和发布共用写入、关闭后重开可读回、版本冲突保留草稿且不会重复请求、重新读取后自动保存恢复，以及暂时失败时点「保存文件」重试。隔离数据库用 OpenCode 生成文档，再验证后台保存、关闭文件标签、发布版本和 ZIP 读回。旧版按整份文件集写入的调用适配为新版逐文件接口。 |
 
 ### 2026-12-03 · 独立 Skill 生成的 Monaco 源码编辑
 
 | 子界面 | 固定 master 与新版 | 复用与适配 |
 | --- | --- | --- |
-| M24 · 源码编辑区 | 旧 `skill-generator/page.tsx:1948–1971` → 新 [SkillWorkspaceCodeEditor](../../../apps/web/src/components/optimization/SkillWorkspaceCodeEditor.tsx) | 复用原版 `@monaco-editor/react` 4.7.0 和运行版本 0.55.1，以及原版语言选择、字体、换行、右键菜单和无缩略图配置。文件内容和保存复用已有会话与逐文件接口。只挂载当前源码标签的编辑器，文本留在所属标签。Chrome 对照固定 master 的 Python、13px 字体和换行，验证新版四种语言、来回切换、自动保存期间继续编辑、390px 视口及同一时间一个 Monaco 实例。受控 Chrome 屏蔽 Monaco 资源后，文本输入区仍可编辑并自动保存。隔离数据库用 OpenCode 生成文件，实际验证浏览器中切换标签、自动保存、关闭标签前保存、发布版本与 ZIP 读回。按原版版本锁定编辑器依赖，并在隔离目录执行了 npm ci。 |
-| M24 · 源码选区加入对话 | 旧 `skill-generator/page.tsx:1337–1402` → 新 [SkillWorkspaceCodeEditor](../../../apps/web/src/components/optimization/SkillWorkspaceCodeEditor.tsx) | 复用原版 Monaco 选区和浮层定位，沿用右键「加入对话」与鼠标选区入口。两版 Chrome 核对右键入口。新版还验鼠标拖选后的浮层、引用后输入框焦点，以及请求中包含正确的源码第 2 行和原文。引用复用新版已有的路径、行号和文本引用逻辑。 |
+| M24 · 源码编辑区 | 旧 `skill-generator/page.tsx:1948–1971` → 新 [SkillWorkspaceCodeEditor](../../../apps/web/src/components/modules/optimization/SkillWorkspaceCodeEditor.tsx) | 复用原版 `@monaco-editor/react` 4.7.0 和运行版本 0.55.1，以及原版语言选择、字体、换行、右键菜单和无缩略图配置。文件内容和保存复用已有会话与逐文件接口。只挂载当前源码标签的编辑器，文本留在所属标签。Chrome 对照固定 master 的 Python、13px 字体和换行，验证新版四种语言、来回切换、自动保存期间继续编辑、390px 视口及同一时间一个 Monaco 实例。受控 Chrome 屏蔽 Monaco 资源后，文本输入区仍可编辑并自动保存。隔离数据库用 OpenCode 生成文件，实际验证浏览器中切换标签、自动保存、关闭标签前保存、发布版本与 ZIP 读回。按原版版本锁定编辑器依赖，并在隔离目录执行了 npm ci。 |
+| M24 · 源码选区加入对话 | 旧 `skill-generator/page.tsx:1337–1402` → 新 [SkillWorkspaceCodeEditor](../../../apps/web/src/components/modules/optimization/SkillWorkspaceCodeEditor.tsx) | 复用原版 Monaco 选区和浮层定位，沿用右键「加入对话」与鼠标选区入口。两版 Chrome 核对右键入口。新版还验鼠标拖选后的浮层、引用后输入框焦点，以及请求中包含正确的源码第 2 行和原文。引用复用新版已有的路径、行号和文本引用逻辑。 |
 
 ### 2026-12-03 · 独立 Skill 生成的行内引用和已发消息
 
 | 子界面 | 固定 master 与新版 | 验收范围 |
 | --- | --- | --- |
-| M24 · 输入框行内引用 | 旧 `skill-generator/page.tsx:1114–1248,1721–1774` → 新 [SkillGeneratorRichInput](../../../apps/web/src/components/optimization/SkillGeneratorRichInput.tsx) | 沿用旧版富文本输入、离开输入框前的光标位置、原子标签及顺序编号。固定 master 与候选版 Chrome 同样在两段文字之间插入文件引用。候选另外验证两次引用按正文位置编号、点击移除和 Backspace、纯文本粘贴、中文组字、Shift+Enter 换行、仅含引用可发送及失败后保留文本与标签。 |
-| M24 · 已发消息回显 | 旧 `skill-generator/page.tsx:3101–3187` → 新 [SkillGeneratorRichInput](../../../apps/web/src/components/optimization/SkillGeneratorRichInput.tsx)、[skill-file-references](../../../apps/web/src/lib/optimization/skill-file-references.ts) | 复用旧版正文占位符和标签回显。通过现有生成 REST 发送正文、文件路径、源码行和选中文本。中英文历史、只有引用的历史及非完整引用尾注用单测验证。隔离 PostgreSQL 与 OpenCode 测试验证模型收到引用正文，浏览器刷新后仍显示对应文件标签。 |
+| M24 · 输入框行内引用 | 旧 `skill-generator/page.tsx:1114–1248,1721–1774` → 新 [SkillGeneratorRichInput](../../../apps/web/src/components/modules/optimization/SkillGeneratorRichInput.tsx) | 沿用旧版富文本输入、离开输入框前的光标位置、原子标签及顺序编号。固定 master 与候选版 Chrome 同样在两段文字之间插入文件引用。候选另外验证两次引用按正文位置编号、点击移除和 Backspace、纯文本粘贴、中文组字、Shift+Enter 换行、仅含引用可发送及失败后保留文本与标签。 |
+| M24 · 已发消息回显 | 旧 `skill-generator/page.tsx:3101–3187` → 新 [SkillGeneratorRichInput](../../../apps/web/src/components/modules/optimization/SkillGeneratorRichInput.tsx)、[skill-file-references](../../../apps/web/src/lib/modules/optimization/skill-file-references.ts) | 复用旧版正文占位符和标签回显。通过现有生成 REST 发送正文、文件路径、源码行和选中文本。中英文历史、只有引用的历史及非完整引用尾注用单测验证。隔离 PostgreSQL 与 OpenCode 测试验证模型收到引用正文，浏览器刷新后仍显示对应文件标签。 |
 
 ### 2026-12-03 · 新建 Skill 的生成面板和模型默认卡
 
 | 子界面 | 固定 master 与新版 | 验收与差异 |
 | --- | --- | --- |
-| M28 · 新建 Skill 弹窗及 AI 生成 | 旧 `skills/page.tsx:132–217`、`SkillRegistry.tsx:211–235` → 新 [SkillLibrary](../../../apps/web/src/components/skills/SkillLibrary.tsx) | 双版 Chrome 核对 560px 弹窗、默认本地上传、关闭图标、生成说明、全宽「打开 Skill 生成器」及跳转。候选复验方向键单选、Escape 后焦点回入口、重开回到本地上传、390px 视口和英文。企业方式仍按现有服务开关展示，用受控开关响应验证第三种方式和切换。说明中保留生成后预览、保存并发布的实际写入流程。 |
-| M36 · 当前默认模型卡 | 旧 `ModelConfigManager.tsx:795–833,922–946` → 新 [ModelConfiguration](../../../apps/web/src/components/platform/ModelConfiguration.tsx) | 双版 Chrome 使用相同三条模型配置检查标签顺序、右对齐、逐行虚线、间距和 300px 侧栏。无地址时两版都省略该行，候选复验 390px 下收纳长地址。无默认值时新版显示服务返回的状态。旧版在有配置但缺默认 ID 时把第一条显示为默认。模型卡请求头数量、Key 掩码和实际外部供应商验证仍见状态表。 |
+| M28 · 新建 Skill 弹窗及 AI 生成 | 旧 `skills/page.tsx:132–217`、`SkillRegistry.tsx:211–235` → 新 [SkillLibrary](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx) | 双版 Chrome 核对 560px 弹窗、默认本地上传、关闭图标、生成说明、全宽「打开 Skill 生成器」及跳转。候选复验方向键单选、Escape 后焦点回入口、重开回到本地上传、390px 视口和英文。企业方式仍按现有服务开关展示，用受控开关响应验证第三种方式和切换。说明中保留生成后预览、保存并发布的实际写入流程。 |
+| M36 · 当前默认模型卡 | 旧 `ModelConfigManager.tsx:795–833,922–946` → 新 [ModelConfiguration](../../../apps/web/src/components/modules/platform/ModelConfiguration.tsx) | 双版 Chrome 使用相同三条模型配置检查标签顺序、右对齐、逐行虚线、间距和 300px 侧栏。无地址时两版都省略该行，候选复验 390px 下收纳长地址。无默认值时新版显示服务返回的状态。旧版在有配置但缺默认 ID 时把第一条显示为默认。模型卡请求头数量、Key 掩码和实际外部供应商验证仍见状态表。 |
 
 最终生产构建和类型检查通过。完整 UT 518 项通过，1 项 Qoder JetBrains 打包测试跳过。切换预览后复验两项界面、四个模块的登录入口及未登录回跳。
 
@@ -797,8 +799,8 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收与差异 |
 | --- | --- | --- |
-| M23 · 已发消息与空会话 | 旧 `GenerationConversation.tsx:469–488,548–565` → 新 [SkillGenerator](../../../apps/web/src/components/optimization/SkillGenerator.tsx) 的工作台模式 | 用相同两条消息和空会话进行双版 Chrome 对照。恢复旧版空会话提示、蓝色用户气泡和带「Skill Agent」标识的回复卡。新版流式请求期间显示嵌入式回复卡、进度和停止操作。旧版发送时立即把用户消息加入历史，新版请求完成后从服务端重读历史。 |
-| M23 · 生成输入区、附件与配置 | 旧 `GenerationConversation.tsx:490–541` → 新 [SkillGenerator](../../../apps/web/src/components/optimization/SkillGenerator.tsx)、[SkillGeneratorAttachments](../../../apps/web/src/components/optimization/SkillGeneratorAttachments.tsx) | 恢复附件在输入框上方、附件按钮／模型／场景／联网／发送在底部的顺序。双版 Chrome 核对同源附件和模型配置。新版使用受控 REST 验证模型、运维场景和联网设置写入、缺 Tavily 时禁用、失败保留草稿和配置、移除附件，以及 800px 和 390px 下发送可达。沿用已有生成、附件及停止接口。独立生成的行内引用浏览器回归通过。旧版搜索已配置时默认开启，新版沿用会话已保存的开关。 |
+| M23 · 已发消息与空会话 | 旧 `GenerationConversation.tsx:469–488,548–565` → 新 [SkillGenerator](../../../apps/web/src/components/modules/optimization/SkillGenerator.tsx) 的工作台模式 | 用相同两条消息和空会话进行双版 Chrome 对照。恢复旧版空会话提示、蓝色用户气泡和带「Skill Agent」标识的回复卡。新版流式请求期间显示嵌入式回复卡、进度和停止操作。旧版发送时立即把用户消息加入历史，新版请求完成后从服务端重读历史。 |
+| M23 · 生成输入区、附件与配置 | 旧 `GenerationConversation.tsx:490–541` → 新 [SkillGenerator](../../../apps/web/src/components/modules/optimization/SkillGenerator.tsx)、[SkillGeneratorAttachments](../../../apps/web/src/components/modules/optimization/SkillGeneratorAttachments.tsx) | 恢复附件在输入框上方、附件按钮／模型／场景／联网／发送在底部的顺序。双版 Chrome 核对同源附件和模型配置。新版使用受控 REST 验证模型、运维场景和联网设置写入、缺 Tavily 时禁用、失败保留草稿和配置、移除附件，以及 800px 和 390px 下发送可达。沿用已有生成、附件及停止接口。独立生成的行内引用浏览器回归通过。旧版搜索已配置时默认开启，新版沿用会话已保存的开关。 |
 
 新版文件需经「同步生成文件」进入工作台快照。当前同步接口会更新工作台绑定，恢复旧版的自动同步前需验证已有正式资产和独立预览的选择行为。刷新期间续跑和旧版过程卡待继续核对。现有生成会话只保存消息正文，运行时事件只包含追问、授权及相关状态。
 
@@ -812,7 +814,7 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 验收与差异 |
 | --- | --- | --- |
-| M29 · 发现卡与默认展开 | 旧 `AgentDebugCard.tsx:691–851,977–1077` → 新 [AgentDebugPanel](../../../apps/web/src/components/diagnosis/AgentDebugPanel.tsx) | 在同一个执行详情用相同报告验证「关键诊断发现」标题、计数、编号、首条默认打开、普通发现与专项发现独立展开。原候选直接铺开了所有正文。两版另核对仅根因、仅专项发现及空报告。新版刷新同份报告保留展开状态，生成另一份报告后按默认状态重置。 |
+| M29 · 发现卡与默认展开 | 旧 `AgentDebugCard.tsx:691–851,977–1077` → 新 [AgentDebugPanel](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugPanel.tsx) | 在同一个执行详情用相同报告验证「关键诊断发现」标题、计数、编号、首条默认打开、普通发现与专项发现独立展开。原候选直接铺开了所有正文。两版另核对仅根因、仅专项发现及空报告。新版刷新同份报告保留展开状态，生成另一份报告后按默认状态重置。 |
 | M29 · 证据、建议与 Trace 定位 | 同上 | 沿用旧版独立证据区和建议区。Chrome 展开证据及补充证据，确认跳到同一执行的工具 Span，并验证 390px 视口、跳过原因和部分分析仍有结果的状态。当前 REST 有发现摘要、证据、建议和明确的 Span 引用。旧版的 `issueRefs`、专项发现关系和早停诊断专项字段仍缺对应数据，报告保留现有模块证据入口。 |
 
 隔离 PostgreSQL、ClickHouse 实际归档双实例 Trace 证据。Chrome 读回规则发现、使用本地模型响应夹具生成的发现、专项检测发现，展开第二条并定位同一工具 Span。系统测试另实跑 OpenCode v2.0.32 基线与候选调试，复验跨实例任务与归档读回。
@@ -827,14 +829,14 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 | 子界面 | 固定 master 与新版 | 核对项 |
 | --- | --- | --- |
-| M32 · 独立账号登录 | 旧 `src/app/login/page.tsx:221–274` → 新 [平台登录组件](../../../apps/web/src/components/platform/SessionLogin.tsx) | 沿用原版表单的账号、密码、占位提示、首次激活说明及错误位置。独立账号模式只提供账号密码表单，项目令牌模式及外部入口按部署返回的模式渲染。沿用现有会话 Cookie、登录回跳和首次设置密码的 REST。语言和主题控制依照新版设计保留。 |
-| Web · 公共 REST 错误 | [公共错误模块](../../../apps/web/src/lib/errors/api-request.ts) | 原样迁移错误类型、请求编号、错误码翻译及通用格式化逻辑。107 个 Web 源文件改为直接导入公共模块，观测客户端兼容导出同一个类型。独立账号登录恢复原版错误密码和频率限制文案，同时保留新版错误编号与请求编号。 |
+| M32 · 独立账号登录 | 旧 `src/app/login/page.tsx:221–274` → 新 [平台登录组件](../../../apps/web/src/components/modules/platform/SessionLogin.tsx) | 沿用原版表单的账号、密码、占位提示、首次激活说明及错误位置。独立账号模式只提供账号密码表单，项目令牌模式及外部入口按部署返回的模式渲染。沿用现有会话 Cookie、登录回跳和首次设置密码的 REST。语言和主题控制依照新版设计保留。 |
+| Web · 公共 REST 错误 | [公共错误模块](../../../apps/web/src/lib/shared/errors/api-request.ts) | 原样迁移错误类型、请求编号、错误码翻译及通用格式化逻辑。107 个 Web 源文件改为直接导入公共模块，观测客户端兼容导出同一个类型。独立账号登录恢复原版错误密码和频率限制文案，同时保留新版错误编号与请求编号。 |
 
 双版 Chrome 核对独立账号表单的字段、占位符、提示、按钮和无项目令牌切换，候选另验 390px、校验边框及受控项目令牌和 IDaaS 入口。隔离 PostgreSQL／ClickHouse 实际启动 HTTP 回环账号服务，Chrome 验证空字段不发请求、错误密码提示和编号、成功回到原诊断调试 URL、激活密码首次改密、普通账号无管理权限，以及新密码重新登录。生产构建及类型检查通过，518 项单测通过，1 项打包测试跳过。116 组页面与 Web 请求入口状态在登录前后一致。
 
 ### 2026-12-03 · Skill 执行历史表
 
-对照固定 master 的 `src/app/(main)/skill-history/page.tsx:57–75,88–202`，新版 [SkillHistory](../../../apps/web/src/components/optimization/SkillHistory.tsx) 沿用旧表头、状态、任务 ID 优先、浏览器时间格式和空态，列表固定时间倒序，首批最多 200 条。页头复用观测 REST 的 Skill 统计，分页不重复调用统计。统计失败时可继续浏览已返回的列表，页头仅在取得总数后显示数字。
+对照固定 master 的 `src/app/(main)/skill-history/page.tsx:57–75,88–202`，新版 [SkillHistory](../../../apps/web/src/components/modules/optimization/SkillHistory.tsx) 沿用旧表头、状态、任务 ID 优先、浏览器时间格式和空态，列表固定时间倒序，首批最多 200 条。页头复用观测 REST 的 Skill 统计，分页不重复调用统计。统计失败时可继续浏览已返回的列表，页头仅在取得总数后显示数字。
 
 双版 Chrome 使用相同三条执行，新版初始构建误将当页两条显示为总数。修复后跨页读回同一总数，并验证相同任务 ID 的两条执行各自定位、无数据和无权限、统计错误、指定执行直达及中英文列名。在独立 PostgreSQL、ClickHouse 中，以 [Skill 多实例系统测试](../../../test/ST/optimization/skill-catalog-multi-instance.test.mjs) 的服务和导入流程验证四条真实入库 Trace，三条匹配 Skill 的记录在三个实例之间通过游标完整读回，汇总返回 3。系统测试同时使用真实 OpenCode v2.0.32 和本机模型响应夹具。
 
@@ -842,19 +844,19 @@ OpenCode 适配器通过 Core 可选字段返回已校验的 `sessionId`。调�
 
 ### 2026-12-03 · 独立账号修改和设置密码
 
-M35 对照固定 master 的 `config/password/page.tsx:48–139`。新版 [密码表单](../../../apps/web/src/components/platform/PasswordSettings.tsx) 恢复 384px 单列卡片、字段顺序、顶部和卡片前说明、「保存」及原错误位置。普通改密需当前密码，首次使用激活密码时只显示新密码和确认。两次新密码不一致时在本地给出提示。当前密码被拒绝时保留输入并提示修改，失效会话可从错误处重新登录。REST 报错保留错误和请求编号。
+M35 对照固定 master 的 `config/password/page.tsx:48–139`。新版 [密码表单](../../../apps/web/src/components/modules/platform/PasswordSettings.tsx) 恢复 384px 单列卡片、字段顺序、顶部和卡片前说明、「保存」及原错误位置。普通改密需当前密码，首次使用激活密码时只显示新密码和确认。两次新密码不一致时在本地给出提示。当前密码被拒绝时保留输入并提示修改，失效会话可从错误处重新登录。REST 报错保留错误和请求编号。
 
 固定 master 与新版生产构建通过 Chrome 的同源场景对照，另验英文及 390px。独立 PostgreSQL、ClickHouse 的 HTTP 回环生产 Chrome 实跑普通账号激活、首次设置与原链接回跳、错误当前密码保留输入及编号、长度校验不提交、与账号名相同被服务拒绝、普通改密后新旧密码分别成功和失败。Web 构建及 518 项单测通过，1 项打包用例跳过。
 
 ### 2026-12-03 · 归档用例诊断的输入来源
 
-M30 对照固定 master 的 `DiagnosisRunPanel.tsx:69–84`。新版 [DiagnosisRunView](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx) 恢复顶部来源用例链接、归档评分结果数量和默认折叠的「查看评测证据」。展开读取诊断启动时保存的用例输入、实际输出、参考答案和评分，附带的 Trace 及文件证据也在同一块。旧版执行轮次编号未进入现有用例诊断快照，页面以已归档的 Trace 版本标识输入。
+M30 对照固定 master 的 `DiagnosisRunPanel.tsx:69–84`。新版 [DiagnosisRunView](../../../apps/web/src/components/modules/diagnosis/DiagnosisRunView.tsx) 恢复顶部来源用例链接、归档评分结果数量和默认折叠的「查看评测证据」。展开读取诊断启动时保存的用例输入、实际输出、参考答案和评分，附带的 Trace 及文件证据也在同一块。旧版执行轮次编号未进入现有用例诊断快照，页面以已归档的 Trace 版本标识输入。
 
 用同源快照在双版 Chrome 核对来源链接与展开交互。新版另验零分及人工评分原样显示、390px、英文和仅 Trace 报告。PostgreSQL、ClickHouse 双实例的专项测试先保存诊断，再修改当前用例评分。43953 的生产 Chrome 连接隔离服务，打开原报告仍读到冻结评分。完整单测 518 项通过，1 项打包用例跳过。普通实验全套先遇到一条列表摘要旧断言，仍期待响应没有 `watchMode`；本次专项复验按现有响应字段核验。历史会话首屏摘要仍缺批量读取，见 M29。
 
 ### M28 · Skill 管理中心概览与预期执行流程
 
-按固定 master 的 `SkillCatalogV2.tsx:1245–1497` 恢复概览的生命周期、生成／分析／优化卡片和默认折叠的预期执行流程。新版 [SkillCatalogLifecycle](../../../apps/web/src/components/skills/SkillCatalogLifecycle.tsx) 读取所选版本的文件清单、已保存静态分析及七日调用记录，较新版本仍可跳至版本页。原来的内容、分析、优化入口移到对应卡片。抽屉与独立内容页继续复用 [SkillFlowPanel](../../../apps/web/src/components/skills/SkillVersionInspection.tsx)，保留重新解析和源文件。最终浏览器验收覆盖切换版本回读、无静态记录、解析成功和失败及跳转。
+按固定 master 的 `SkillCatalogV2.tsx:1245–1497` 恢复概览的生命周期、生成／分析／优化卡片和默认折叠的预期执行流程。新版 [SkillCatalogLifecycle](../../../apps/web/src/components/modules/optimization/library/SkillCatalogLifecycle.tsx) 读取所选版本的文件清单、已保存静态分析及七日调用记录，较新版本仍可跳至版本页。原来的内容、分析、优化入口移到对应卡片。抽屉与独立内容页继续复用 [SkillFlowPanel](../../../apps/web/src/components/modules/optimization/library/SkillVersionInspection.tsx)，保留重新解析和源文件。最终浏览器验收覆盖切换版本回读、无静态记录、解析成功和失败及跳转。
 
 旧工具栏的「已激活」取已上传、有近期调用或被 Agent 引用的并集。新目录只返回启用标记、版本和资产元数据。逐版本统计仅包含版本明确的运行，按 Skill 扫描索引 Trace，也无法直接累加去重 Agent；不适合逐卡请求或冒充目录汇总。激活筛选、目录七天调用、待优化计数，以及由静态、轨迹、触发和灰度形成的综合健康分仍待对齐口径。
 
@@ -871,30 +873,30 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 | 子界面 | 固定 master 与新版 | 本批验收与遗留 |
 | --- | --- | --- |
-| M29 · 首次打开诊断历史 | 旧 `fault/page.tsx:679–728,978–1049` → [FaultExecutionDetail](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx)、[REST 契约](../../../apps/server/rest-interfaces/fault-history.openapi.json) | 打开抽屉时用现有会话接口读取最新 20 个历史会话的首条提问、条数和更新时间。已知空会话不计入历史展示。更早的记录可按时间打开。真实 Core 用旧格式会话验证读取范围、长标题截断与越权拒绝。Chrome 使用受控 REST 验证打开前零次摘要请求、首次打开已显示标题和 2 条消息、点击后才读取完整历史。 |
-| M23 · 会话快捷操作 | 旧 `SkillWorkbenchShell.tsx:1181–1194,1337–1360,1667–1700` → [SkillWorkbench](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx) | 复用旧三按钮样式。评估和实验可从独立浏览的资产回到当前会话版本。Chrome 用预览 REST 验证页签保存及启动优化会话。现有独立优化要求发布的基础版本，进入会话后提交定向诉求。草稿可在静态评测里发起阻断项修复。快捷自动执行和纵向按钮样式见下一批验收。 |
+| M29 · 首次打开诊断历史 | 旧 `fault/page.tsx:679–728,978–1049` → [FaultExecutionDetail](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx)、[REST 契约](../../../apps/server/rest-interfaces/observation/fault-history.openapi.json) | 打开抽屉时用现有会话接口读取最新 20 个历史会话的首条提问、条数和更新时间。已知空会话不计入历史展示。更早的记录可按时间打开。真实 Core 用旧格式会话验证读取范围、长标题截断与越权拒绝。Chrome 使用受控 REST 验证打开前零次摘要请求、首次打开已显示标题和 2 条消息、点击后才读取完整历史。 |
+| M23 · 会话快捷操作 | 旧 `SkillWorkbenchShell.tsx:1181–1194,1337–1360,1667–1700` → [SkillWorkbench](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx) | 复用旧三按钮样式。评估和实验可从独立浏览的资产回到当前会话版本。Chrome 用预览 REST 验证页签保存及启动优化会话。现有独立优化要求发布的基础版本，进入会话后提交定向诉求。草稿可在静态评测里发起阻断项修复。快捷自动执行和纵向按钮样式见下一批验收。 |
 
 两处代码合并部署在 43953。生产构建、Core/REST 类型检查和 520 项单元测试通过，1 项 Qoder 打包测试跳过。已登记的生成任务刷新续跑及工具过程继续留在工作台待对齐清单。
 
 
 ### 2026-12-03 · Skill 工作台起始选项与快捷执行
 
-- M23 对照固定 master 的 `SkillWorkbenchShell.tsx:1362–1404,1630–1665`。新版 [SkillWorkbench](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx) 在空白会话恢复生成、目录上传和管理中心选版本三张竖排入口。管理中心弹窗复用现有 [WorkbenchAssetPicker](../../../apps/web/src/components/skill-workbench/WorkbenchAssetPicker.tsx) 和绑定 REST。会话已有工作版本且还未打开对话时，恢复评估、实验、优化纵向布局。
-- M23 对照旧 `OptimizationConversation.tsx:443–482,653–664`。新版 [SkillOptimizationSessions](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx) 从已发布版本直接提交当前生成或优化输入框的诉求。留空时走现有归并和计划执行接口，空计划给出补充诉求的提示。刷新已保存的会话不会重发上一条指令。当前计划 Core 仅归并静态评估问题，旧版的实验问题归并和草稿优化仍有差异。生成中刷新续跑及工具过程继续按既有条目处理。
+- M23 对照固定 master 的 `SkillWorkbenchShell.tsx:1362–1404,1630–1665`。新版 [SkillWorkbench](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx) 在空白会话恢复生成、目录上传和管理中心选版本三张竖排入口。管理中心弹窗复用现有 [WorkbenchAssetPicker](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchAssetPicker.tsx) 和绑定 REST。会话已有工作版本且还未打开对话时，恢复评估、实验、优化纵向布局。
+- M23 对照旧 `OptimizationConversation.tsx:443–482,653–664`。新版 [SkillOptimizationSessions](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx) 从已发布版本直接提交当前生成或优化输入框的诉求。留空时走现有归并和计划执行接口，空计划给出补充诉求的提示。刷新已保存的会话不会重发上一条指令。当前计划 Core 仅归并静态评估问题，旧版的实验问题归并和草稿优化仍有差异。生成中刷新续跑及工具过程继续按既有条目处理。
 - 43953 生产 Chrome 通过 `http://localhost:43953` 的账号表单登录，并返回原 Trace 页。受控 REST 验证三个起始入口、选定历史版本绑定、上传相对路径、空诉求计划执行、两种输入框的定向诉求、刷新和空计划。生产构建和类型检查通过，完整 UT 520 项通过，1 项 Qoder 打包测试跳过。
 - M29 使用已归档的真实 OpenCode Trace 在 43953 发起调试诊断并完成。预览可按执行 ID `bc211df31f7b9465d9c41ccb80a201cd` 打开。报告保存受理、运行、完成三条进度和 13 条有 Span 的步骤记录。样本包含三次工具调用及一次诊断模型调用。
 
 
 ### 2026-12-03 · 诊断任务概况和模块过程
 
-- M29 对照 master `src/components/observe/AgentDebugCard.tsx:480–676` 和 `DiagnosisProgressFeed.tsx`。新版 [DiagnosisTaskSummary](../../../apps/web/src/components/diagnosis/DiagnosisTaskSummary.tsx) 恢复任务状态、等待或诊断耗时、最近真实进展和最近成功获取状态。迁移旧时间线的时间戳、状态和折叠较早记录。模块卡按首条过程事件的顺序排列，保留检查范围、证据、Span 定位和缺少独立结果的说明。
+- M29 对照 master `src/components/observe/AgentDebugCard.tsx:480–676` 和 `DiagnosisProgressFeed.tsx`。新版 [DiagnosisTaskSummary](../../../apps/web/src/components/modules/diagnosis/DiagnosisTaskSummary.tsx) 恢复任务状态、等待或诊断耗时、最近真实进展和最近成功获取状态。迁移旧时间线的时间戳、状态和折叠较早记录。模块卡按首条过程事件的顺序排列，保留检查范围、证据、Span 定位和缺少独立结果的说明。
 - 同一次任务的后续响应如果缺少最新事件，保留此前已收到的记录。一次临时状态读取失败后继续查询，收到有效状态后恢复显示。本次验收在 43953 的生产构建完成。真实 OpenCode 样例核查三条任务事件、13 条步骤记录和对应 Span 定位。受控 REST 验证事件折叠、模块范围、短暂失败、较旧响应以及继续轮询。
 - 生产构建和 TypeScript 检查通过。完整 UT 519 项通过，1 项模型超时测试的子进程等待超时，独立重跑该文件 4 项通过，1 项 Qoder 打包用例跳过。新版 Agent Debug 仍只有后端实际记录的阶段事件。独立归档报告的模块结构见下一批验收。
 
 
 ### 2026-12-03 · Trace 调试诊断的独立归档报告
 
-- M30 对照 master `src/components/diagnosis/DiagnosisRunPanel.tsx:69–94`。迁移来源 Trace 入口和任务概况，执行详情与 [DiagnosisRunView](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx) 共用 [AgentDebugReportContent](../../../apps/web/src/components/diagnosis/AgentDebugReportContent.tsx) 的模块、发现、步骤和证据定位。REST 按既有归档引用读取当次结果。旧归档没有保存的进度事件不补写。产物不可读时仍显示已保存的发现摘要和引用。
+- M30 对照 master `src/components/diagnosis/DiagnosisRunPanel.tsx:69–94`。迁移来源 Trace 入口和任务概况，执行详情与 [DiagnosisRunView](../../../apps/web/src/components/modules/diagnosis/DiagnosisRunView.tsx) 共用 [AgentDebugReportContent](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugReportContent.tsx) 的模块、发现、步骤和证据定位。REST 按既有归档引用读取当次结果。旧归档没有保存的进度事件不补写。产物不可读时仍显示已保存的发现摘要和引用。
 - 43953 生产 Chrome 打开升级前已导入的真实 OpenCode 报告 `agent-debug-diagnosis-b4911101329f4cc705aceff9aaec89e7c17f`。通过原 `/fault?runId=` 入口和独立地址核对三类模块、13 条步骤、来源 Trace 与 Span 高亮。受控 REST 验证仅有摘要时的展示。
 - 双实例系统测试保存异常 Trace 报告，重新诊断源 Trace 后从另一实例读回原报告和进度，验证归档隔离与登录校验。生产构建、REST/Core 类型检查通过。完整 UT 520 项通过，1 项 Qoder 打包用例跳过。
 - Case 归档及直接从 Trace 快照新建的通用报告使用 `agent-insight.diagnosis-report` 产物，保存评分快照、证据和规则发现。旧 Case 报告中基于模型的模块分析、执行轮次和相关展示仍按对应入口追踪。
@@ -905,10 +907,10 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 | 子界面 | 原版与新版的核对结果 |
 | --- | --- |
-| M29 · Skills 步骤核验 | 参照 `AgentDebugCard.tsx:290–303,470–474,1240–1520` 恢复 [独立核验卡](../../../apps/web/src/components/diagnosis/SkillsVerification.tsx)。启动智能诊断时并行提交 Skills 核验，空闲时隐藏。恢复计数、默认收起的步骤、改进建议和进度。双版 Chrome 用同样的任务状态及内容验证提交和展开。真实 REST 双实例验证核验读回及步骤到 Span 的证据。当前原生核验只返回有证据的步骤比对，结果 DTO 中的独立总结和跨步骤建议仍缺原版内容。 |
+| M29 · Skills 步骤核验 | 参照 `AgentDebugCard.tsx:290–303,470–474,1240–1520` 恢复 [独立核验卡](../../../apps/web/src/components/modules/diagnosis/SkillsVerification.tsx)。启动智能诊断时并行提交 Skills 核验，空闲时隐藏。恢复计数、默认收起的步骤、改进建议和进度。双版 Chrome 用同样的任务状态及内容验证提交和展开。真实 REST 双实例验证核验读回及步骤到 Span 的证据。当前原生核验只返回有证据的步骤比对，结果 DTO 中的独立总结和跨步骤建议仍缺原版内容。 |
 | M29 · 诊断页额外入口 | 原版将会话数据用于顶部标题和左侧链路树。流程对齐在 Skill 用例分析，可靠性在 Trace 节点。新版移除诊断页的「流程对齐分析」「执行会话」「可靠性事件」卡片，保留左侧链路树和其他模块的相应入口。原版分析成果与新版轨迹评测接口的匹配及归因能力差异仍在 M18 与 N06 对应流程核对。 |
-| M30 → M24 · 从诊断进入优化 | 旧 `DiagnosisOptimizationCard.tsx:134–167` 将所选发现带入工作台的待审计划，`OptimizationConversation.tsx:511–603` 记录工具执行、文件和验证。新版 [DiagnosisOptimizationDraft](../../../apps/web/src/components/diagnosis/DiagnosisOptimizationDraft.tsx) 恢复确认和回跳，[SkillOptimizationSessions](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx) 读回 OpenCode 工具回执、文件差异和自验证。已有候选继续可查看。浏览器使用订单状态 Case 验证计划、运行、刷新、候选复测和诊断回跳。 |
-| M24 · Skill 工作台左栏 | 对照旧 `GenerationConversation` 和 `OptimizationConversation`，恢复 [单一消息滚动区](../../../apps/web/src/components/skill-workbench/CopilotTranscript.tsx)。输入框位于下方，优化会话先显示生成历史再显示优化记录。生产 Chrome 验证长历史、输入坐标、390px 宽度、发送与刷新读回、会话来回切换。消息测试使用受控 REST 响应。 |
+| M30 → M24 · 从诊断进入优化 | 旧 `DiagnosisOptimizationCard.tsx:134–167` 将所选发现带入工作台的待审计划，`OptimizationConversation.tsx:511–603` 记录工具执行、文件和验证。新版 [DiagnosisOptimizationDraft](../../../apps/web/src/components/modules/diagnosis/DiagnosisOptimizationDraft.tsx) 恢复确认和回跳，[SkillOptimizationSessions](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx) 读回 OpenCode 工具回执、文件差异和自验证。已有候选继续可查看。浏览器使用订单状态 Case 验证计划、运行、刷新、候选复测和诊断回跳。 |
+| M24 · Skill 工作台左栏 | 对照旧 `GenerationConversation` 和 `OptimizationConversation`，恢复 [单一消息滚动区](../../../apps/web/src/components/modules/optimization/CopilotTranscript.tsx)。输入框位于下方，优化会话先显示生成历史再显示优化记录。生产 Chrome 验证长历史、输入坐标、390px 宽度、发送与刷新读回、会话来回切换。消息测试使用受控 REST 响应。 |
 | M23 · 管理中心旧评测入口 | 移除目录抽屉生命周期「去分析」与独立详情「Skill 评测」两个旧链接。保留静态评估状态、执行历史和优化入口。生产 Chrome 核对两处移除，同时核对仍在使用的带版本评测直链，以及轨迹与灰度旧链接保留参数的跳转。 |
 
 本轮生产构建、REST/Core 类型检查、完整 UT 通过。UT 共 524 项，其中 523 项通过，1 项 Qoder 打包用例跳过。真实 PostgreSQL、ClickHouse 双实例验证 Agent Debug 归档、Skills 核验和 OpenCode 执行，对照浏览器也读回已有 OpenCode 归档的 13 条步骤及 Span 定位。
@@ -917,54 +919,54 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-03 · 工作台优化报告的 Monaco 对比
 
-- M23 对照 `3aedcc9ad` 的 `OptimizationRecordDiff.tsx:48–107` 与 `MonacoDiffEditor.tsx`，在 [候选报告](../../../apps/web/src/components/optimization/CandidateDiffPreview.tsx) 复用 [旧版对比器](../../../apps/web/src/components/optimization/MonacoDiffEditor.tsx) 的只读模式、语言、行号、换行及内联和并排设置。通过现有候选 REST 读取 before/after。大文件、资源加载期间及加载失败时保留逐行预览。
+- M23 对照 `3aedcc9ad` 的 `OptimizationRecordDiff.tsx:48–107` 与 `MonacoDiffEditor.tsx`，在 [候选报告](../../../apps/web/src/components/modules/optimization/CandidateDiffPreview.tsx) 复用 [旧版对比器](../../../apps/web/src/components/modules/optimization/MonacoDiffEditor.tsx) 的只读模式、语言、行号、换行及内联和并排设置。通过现有候选 REST 读取 before/after。大文件、资源加载期间及加载失败时保留逐行预览。
 - 双版 Chrome 以同源响应核对新增、删除、修改文件及同一模式内的切换。新版测试覆盖 390px 视口、切换记录、离开面板、超过 4000 行和阻断 Monaco 资源的逐行预览。隔离 PostgreSQL、ClickHouse 通过真实 REST 保存两份候选，Chrome 核对差异所在行、原始内容、历史选择、刷新和中英文，浏览器异常及 API 错误均为 0。切换文件前解除编辑器的模型引用，避免销毁时仍引用旧模型。
-- M29 将 [Skills 步骤核验](../../../apps/web/src/components/diagnosis/SkillsVerification.tsx) 的按钮、空态、状态、步骤计数和进度收进中英文词典。两种语言的 Chrome 复验包含自动并行提交、展开步骤、有值的进度计数。现有原生诊断及工作台优化接口的过程差异沿用上节记录。
+- M29 将 [Skills 步骤核验](../../../apps/web/src/components/modules/diagnosis/SkillsVerification.tsx) 的按钮、空态、状态、步骤计数和进度收进中英文词典。两种语言的 Chrome 复验包含自动并行提交、展开步骤、有值的进度计数。现有原生诊断及工作台优化接口的过程差异沿用上节记录。
 - 43953 前端更新到 `cm33ZaHoipASxg8NyaoKX`，继续连接原服务和数据。生产路由清单核对与上一构建一致，Web 构建和接口类型检查通过。525 项单测中 524 项通过，1 项 Qoder 打包用例跳过。
 
 另核对 M28 的旧目录「已激活／未激活」条件。旧 `SkillCatalogV2.tsx:3248–3250` 用七天调用次数、引用 Agent 数或本地上传判断。新版目录返回的当前版本号表示哪版内容生效，筛选仍需对应的调用与引用统计。
 
 ### 2026-12-03 · Skill 管理中心的预期执行链路图
 
-- M28 对照 `3aedcc9ad` 的 `SkillCatalogV2.tsx:884–1053,1205–1242,1450–1492`。在 [概览的流程区域](../../../apps/web/src/components/skills/SkillVersionInspection.tsx) 复用 [原版的 React Flow 与 Dagre 布局](../../../apps/web/src/components/skills/SkillExecutionFlow.tsx)，锁定原版解析后的依赖版本。恢复默认折叠、步骤编号、连线、拖动、缩放、适应窗口、长流程缩略图，以及解析和查看 `SKILL.md` 的操作。沿用现有版本级解析 REST，折叠时暂不加载图形组件。
+- M28 对照 `3aedcc9ad` 的 `SkillCatalogV2.tsx:884–1053,1205–1242,1450–1492`。在 [概览的流程区域](../../../apps/web/src/components/modules/optimization/library/SkillVersionInspection.tsx) 复用 [原版的 React Flow 与 Dagre 布局](../../../apps/web/src/components/modules/optimization/library/SkillExecutionFlow.tsx)，锁定原版解析后的依赖版本。恢复默认折叠、步骤编号、连线、拖动、缩放、适应窗口、长流程缩略图，以及解析和查看 `SKILL.md` 的操作。沿用现有版本级解析 REST，折叠时暂不加载图形组件。
 - 双版 Chrome 用同一份 8 步样本核对 7 条连线、拖动缩放和折叠。新版中英文、390px 视口、折叠时重新解析、切到未解析的 v1 并生成其 3 步流程均通过。修复概览的流程与基准组件共用 React key 的问题，切换版本后旧图不再残留。另用实际上传的 `SKILL.md` 在隔离 PostgreSQL 和 ClickHouse 触发解析，Chrome 显示 8 个节点，重开抽屉仍读到同一份结果。
 - 43953 更新到 `-MaX6hi9Q7CO-2xuF8Y6n`。生产路由清单、Web 构建和接口类型检查通过，524 项单测通过，1 项 Qoder 打包用例跳过。双实例 Skill Catalog 系统测试首次在服务启动健康检查超时，单独复跑通过并读回同一流程。
 - 解析能力仍有差异。旧 `flow-parser.ts:240–278` 调用模型抽取步骤，当前 Core 处理 `SKILL.md` 的有序步骤。纯文字流程和分支抽取仍需单独确认。管理中心激活筛选仍需旧版口径的调用及引用统计。工作台的草稿发布条件另有差异，旧生成草稿完成就可发布，新版 Core 要求生成草稿通过静态评估，上传草稿按现有确认流程发布。
 
 ### 2026-12-03 · 诊断过程、工作台消息和管理中心复核
 
-- M30 对照 `3aedcc9ad` 的 `DiagnosisRunPanel.tsx:33–52`。新版 [诊断报告](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx#L153) 恢复临时读取失败后每 5 秒重试，继续显示已收到的模块进度。任务进入终态时停止查询，普通客户端错误保留原失败提示和手动恢复入口。Chrome 用一次 503 复现修复前新版的停滞，修复后复核成功响应恢复显示、完成后停查及 401 后停止查询。
+- M30 对照 `3aedcc9ad` 的 `DiagnosisRunPanel.tsx:33–52`。新版 [诊断报告](../../../apps/web/src/components/modules/diagnosis/DiagnosisRunView.tsx#L153) 恢复临时读取失败后每 5 秒重试，继续显示已收到的模块进度。任务进入终态时停止查询，普通客户端错误保留原失败提示和手动恢复入口。Chrome 用一次 503 复现修复前新版的停滞，修复后复核成功响应恢复显示、完成后停查及 401 后停止查询。
 - M29 和 M23 重新用双版 Chrome 核查同一份 Skills 步骤核验响应和工作台消息样本。两版分别提交智能诊断及 Skills 核验，核验步骤默认收起并可展开。两版工作台中，历史消息位于输入框上方。新版重新检查 800 和 390 像素下输入及工具位置。真实 OpenCode 历史归档读回复现 3 个诊断模块、13 条步骤及 Span 定位。
 - M30 → M23 使用隔离 PostgreSQL 和 ClickHouse 及双实例 REST 再跑一次实验 Case、诊断、按执行版本核验发现、打开候选稿、OpenCode 复测，浏览器读回同一来源实验及基线 0 分、候选 100 分。运行的是实际 OpenCode，模型使用固定测试响应。按原版恢复仍需确认跨模块契约。诊断提供所选发现和源执行的 Skill 版本及摘要，优化 Core 校验后在已有工作台会话中保存计划和记录实际发生的文件修改、校验及复测事件，Web 复用旧版过程展示。验收时需要覆盖单次提交、刷新读回同一计划、失败和重试，以及执行版本失配或无权时停止启动。
 - M28 复核管理中心生命周期卡和独立详情的两处旧评测链接均已移除，执行历史和优化仍可进入。带具体版本的当前静态评测仍可读，旧轨迹及灰度直链仍按原参数到各自页面。43953 已更新到生产构建 `B5uLa-v0CH5afsKEUf_gj`。60 项构建路由清单与上一版一致，构建和类型检查通过。524 项单测通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-03 · Skill 管理中心版本抽屉
 
-- M28 对照 `3aedcc9ad` 的 `SkillCatalogV2.tsx:223–227,762–881,3049–3113`，恢复 [详情抽屉](../../../apps/web/src/components/skills/SkillLibrary.tsx) 的 920 像素宽度和分行标题、版本栏、页签。复用现有目录 REST，额外版本按原样显示发布日期。历史版本与当前激活版分别显示操作和状态。版本不存在时显示明确提示。
+- M28 对照 `3aedcc9ad` 的 `SkillCatalogV2.tsx:223–227,762–881,3049–3113`，恢复 [详情抽屉](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx) 的 920 像素宽度和分行标题、版本栏、页签。复用现有目录 REST，额外版本按原样显示发布日期。历史版本与当前激活版分别显示操作和状态。版本不存在时显示明确提示。
 - 双版 Chrome 用同一份 6 版本样本核对切换和更多菜单；新版覆盖英文、390 像素视口、激活失败重试、只读角色、待验证版本和删除后的过期入口。独立 PostgreSQL、ClickHouse 通过真实 REST 上传两个版本，浏览器激活历史版本，重开抽屉读回同一版本。原版的发布人、Skill 最近更新时间和激活筛选使用的引用与调用数据仍需对应的目录字段。
 
 ### 2026-12-03 · 诊断优化草案的输入卡
 
-- M30 对照 `3aedcc9ad` 的 `DiagnosisOptimizationCard.tsx:28–172`，在 [诊断优化草案](../../../apps/web/src/components/diagnosis/DiagnosisOptimizationDraft.tsx) 复用目标 Skill、锁定版本、发现多选浮层、执行文件快照、约束和提交栏的结构。单一目标直接展示，多目标等待显式选择。浮层使用工程现有的原生弹层方式，主流程沿用候选 REST。
+- M30 对照 `3aedcc9ad` 的 `DiagnosisOptimizationCard.tsx:28–172`，在 [诊断优化草案](../../../apps/web/src/components/modules/diagnosis/DiagnosisOptimizationDraft.tsx) 复用目标 Skill、锁定版本、发现多选浮层、执行文件快照、约束和提交栏的结构。单一目标直接展示，多目标等待显式选择。浮层使用工程现有的原生弹层方式，主流程沿用候选 REST。
 - 新版候选接口要求发现与同一 Skill、执行版本和内容摘要匹配。浮层保留全部诊断发现，将缺少绑定或属于其他基线的发现标为不可选。切换目标清除前一目标的选择和约束。基线摘要核验通过后显示就绪。目录读取失败可重试，摘要不匹配时保留差异提示并禁用提交。
 - 双版 Chrome 使用同组四条发现及两个执行版本。旧页可将具备资格的多条发现带入已选 Skill，新页的全选只包含当前版本明确关联的发现。新版中英文、390 像素视口、单目标和空态、原文件展开、错误重试以及重复提交复用幂等键均已核对。旧版工作台优化计划与过程记录仍在上一组回归条目跟踪。
 - 隔离 PostgreSQL 和 ClickHouse 双实例经真实 REST 在实验 Case 发起诊断，Chrome 从新浮层选择对应版本的发现，经候选链接复测，读回基线 0 分和候选 100 分。执行器为真实 OpenCode，模型使用固定测试响应。43953 更新到 `ExY6YxY-SKmELE5asXpZg` 并通过中文浏览器复验。生产构建及 REST/Core 类型检查通过，524 项单测通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-03 · Trace 的 Skill 版本链接
 
-- 对照 `3aedcc9ad` 的 `AgentTraceView.tsx:3924–3998`、`SkillLink.tsx:42–64` 与 `SkillCatalogV2.tsx:3179–3185,3230–3240,3375–3394`。旧版 Trace 已管理的 Skill 进入目录后打开所上报的版本。新版 [Trace Skills 卡片](../../../apps/web/src/components/observation/TraceAgentDetails.tsx#L428) 携带 Skill 名和版本进入 [管理中心的详情抽屉](../../../apps/web/src/components/skills/SkillLibrary.tsx#L87)，详情走按名 REST。结果无需出现在当前目录页即可打开。缺少对应数字版本时保留版本定位并显示「版本不存在」。未能解析为目录版本的上报版本明确说明会打开当前激活版。未注册的 Skill 沿用不可点击和说明提示。
+- 对照 `3aedcc9ad` 的 `AgentTraceView.tsx:3924–3998`、`SkillLink.tsx:42–64` 与 `SkillCatalogV2.tsx:3179–3185,3230–3240,3375–3394`。旧版 Trace 已管理的 Skill 进入目录后打开所上报的版本。新版 [Trace Skills 卡片](../../../apps/web/src/components/modules/observation/TraceAgentDetails.tsx#L428) 携带 Skill 名和版本进入 [管理中心的详情抽屉](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx#L87)，详情走按名 REST。结果无需出现在当前目录页即可打开。缺少对应数字版本时保留版本定位并显示「版本不存在」。未能解析为目录版本的上报版本明确说明会打开当前激活版。未注册的 Skill 沿用不可点击和说明提示。
 - 关闭抽屉时从当前 URL 清除打开参数，保留其他查询参数和锚点。站点浏览器后退可回原 Trace。只有旧 UUID 的收藏链接仍需对应迁移数据，当前显示无法定位并可按名称搜索。
 - 双版 Chrome 核对直接打开历史版及 Escape 后清除打开参数。新版中英文另验空目录结果仍可定位目标、找不到 Skill、未注册 Skill、从 Trace 链接打开 v1、v6 缺失、刷新和浏览器后退。隔离 PostgreSQL 和 ClickHouse 导入带 v1 的测试 Trace，实际通过 REST 读到 v1 的 `SKILL.md`，目录当前激活版为 v2。新构建 `gebmPg7jSkLfIoY6n_zF8` 已部署 43953 并通过中文复验。生产构建和类型检查通过，524 项单测通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-03 · Skill 静态合规报告
 
-- M18 对照 `3aedcc9ad` 的 `src/app/(main)/skill-eval/page.tsx:4400–4498`、`EvaluationContent.tsx:41–278` 和 `EvaluationFindings.tsx:111–267`。新版 [报告](../../../apps/web/src/components/evaluation/StaticComplianceReport.tsx) 复用原版的总分、维度覆盖、各严重度、薄弱维度和按标准展开问题的结构。评估时间、状态、耗时和评估器显示在页头。
-- [静态评测页](../../../apps/web/src/components/evaluation/SkillEvaluation.tsx) 继续用专项评测 REST 读取摘要和历史，用已有工作台静态详情读取问题、证据及建议。只有报告 ID 匹配才展示问题详情。详情读取失败或记录不同步时保留当前摘要并提供刷新。未扫描时仍展示六项标准，当前 Core 返回结构与安全两项百分制结果。总分按评估维度均分贡献并取整，少于三项时对应原版的雷达图空态。
+- M18 对照 `3aedcc9ad` 的 `src/app/(main)/skill-eval/page.tsx:4400–4498`、`EvaluationContent.tsx:41–278` 和 `EvaluationFindings.tsx:111–267`。新版 [报告](../../../apps/web/src/components/modules/evaluation/StaticComplianceReport.tsx) 复用原版的总分、维度覆盖、各严重度、薄弱维度和按标准展开问题的结构。评估时间、状态、耗时和评估器显示在页头。
+- [静态评测页](../../../apps/web/src/components/modules/evaluation/SkillEvaluation.tsx) 继续用专项评测 REST 读取摘要和历史，用已有工作台静态详情读取问题、证据及建议。只有报告 ID 匹配才展示问题详情。详情读取失败或记录不同步时保留当前摘要并提供刷新。未扫描时仍展示六项标准，当前 Core 返回结构与安全两项百分制结果。总分按评估维度均分贡献并取整，少于三项时对应原版的雷达图空态。
 - 双版 Chrome 用同一组结构、安全分数及一条结构问题读回 85 分，核对问题默认折叠、展开证据、原因和建议。新版中英文覆盖 390 像素、首次扫描、零问题、详情失败后刷新及报告 ID 不匹配，桌面维度卡高度与旧版一致。隔离 PostgreSQL 和 ClickHouse 的 Chrome 实际发起两次静态扫描，读回同一 Skill v1 的两条历史、88 分及 `SKILL.md:1` 证据，刷新后仍可展开最新问题。历史条目只提供摘要，独立报告证据对应最近一次评估。43953 更新到 `c028uFUA259q0EYgLsTn3` 并通过中文复验。生产构建和类型检查通过，524 项单测通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-03 · Skill 评测页头与版本切换
 
-- M18 对照 `3aedcc9ad` 的 `src/app/(main)/skill-eval/page.tsx:922–999,1508–1566`。新版 [Skill 评测](../../../apps/web/src/components/evaluation/SkillEvaluation.tsx#L161) 将 Skill、版本和当前版本标记放回页头。进入静态报告后，页头的 Skill 评测链接回到同一资产和版本的总览。选择另一 Skill 时回总览并选其当前激活版，只切版本时留在原视图。用目录 REST 的下一页及按名读取保留新版数据范围。
+- M18 对照 `3aedcc9ad` 的 `src/app/(main)/skill-eval/page.tsx:922–999,1508–1566`。新版 [Skill 评测](../../../apps/web/src/components/modules/evaluation/SkillEvaluation.tsx#L161) 将 Skill、版本和当前版本标记放回页头。进入静态报告后，页头的 Skill 评测链接回到同一资产和版本的总览。选择另一 Skill 时回总览并选其当前激活版，只切版本时留在原视图。用目录 REST 的下一页及按名读取保留新版数据范围。
 - 浏览器地址和当前选择使用同一组 Skill、版本和视图参数，避免两次回写彼此覆盖。双版测试中，旧版切换 Skill 时页面已回总览，URL 仍偶发保留 `view=static`。新版按一次 URL 更新提交完整选择。直接进入不存在的数字版本时，沿旧版回到当前激活版，并把实际读取的版本写回地址。
 
 - 双版 Chrome 对照相同 Skill 及版本。新版另验晚到响应、无效版本、目录首屏之外的 Skill、空目录、中英文和 390 像素布局。隔离 PostgreSQL 和 ClickHouse 从页面对同一 Skill 的 v1、v2 实际扫描，分别读回 88 分、100 分，切换和刷新保持准确。43953 更新为构建 `mlVc8uR14Ipu8etFL8Gl-` 并复验。Web 构建和 REST/Core 类型检查通过，524 项单测通过，1 项 Qoder 打包用例跳过。
@@ -977,18 +979,18 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-03 · 诊断执行链路树
 
-- M29 对照固定 master 的 `src/app/(main)/fault/page.tsx:1657–1849`。在[诊断执行详情](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx#L59)复用原版紧凑节点行、分支连线、状态点、编号、类型、故障提示、Token、耗时和引用按钮的顺序。沿用现有执行会话 REST。编号按完整 Span 树从上到下计算，搜索、折叠、证据定位及子 Span 提早上报时保持一致。原版部分节点来自旧上传的 interactions，新旧节点数可能不同。
+- M29 对照固定 master 的 `src/app/(main)/fault/page.tsx:1657–1849`。在[诊断执行详情](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx#L59)复用原版紧凑节点行、分支连线、状态点、编号、类型、故障提示、Token、耗时和引用按钮的顺序。沿用现有执行会话 REST。编号按完整 Span 树从上到下计算，搜索、折叠、证据定位及子 Span 提早上报时保持一致。原版部分节点来自旧上传的 interactions，新旧节点数可能不同。
 - 双版 Chrome 使用同一工具调用场景核对编号、Token 和耗时。新版中英文、390 像素、折叠和搜索、无匹配、节点详情和引用均通过。真实 OpenCode Trace 中子 Span 早于父 Span 时也按树顺序显示 13 个编号。已归档报告仍能定位对应 Span。43953 更新为 `qo7V2M6JERHXp2udJYelo` 并复验真实 Trace。60 项构建路由与前版一致。Web 构建、接口类型检查及 524 项单测通过，1 项 Qoder 打包测试跳过。
 
 ### 2026-12-03 · 诊断节点详情弹窗
 
-- M29 对照 `3aedcc9ad` 的 `src/app/(main)/fault/page.tsx:1515–1655`。新版[节点详情](../../../apps/web/src/components/diagnosis/FaultExecutionDetail.tsx#L116)使用已有执行会话 REST，恢复简写 Token 计数、未完成节点的真实开始时间偏移、状态、输入输出之前的节点元数据及 240 像素的内容区域。无上报时间时省略偏移。新版继续支持从弹窗键盘引用以及查看全部内容。原版的故障编号和定位依据来自带锚点的故障记录，当前执行会话响应提供 Span 上报的错误详情，缺少原版匹配依据。
+- M29 对照 `3aedcc9ad` 的 `src/app/(main)/fault/page.tsx:1515–1655`。新版[节点详情](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/FaultExecutionDetail.tsx#L116)使用已有执行会话 REST，恢复简写 Token 计数、未完成节点的真实开始时间偏移、状态、输入输出之前的节点元数据及 240 像素的内容区域。无上报时间时省略偏移。新版继续支持从弹窗键盘引用以及查看全部内容。原版的故障编号和定位依据来自带锚点的故障记录，当前执行会话响应提供 Span 上报的错误详情，缺少原版匹配依据。
 - 双版 Chrome 用同一工具和模型样本核对 Token 及元数据。新版同时覆盖中英文、390 像素、长输出滚动、生效的引用与回焦、遮罩、Escape，以及打开和关闭全文后仍能查看原节点。单节点弹窗的关闭事件只处理当前弹窗。用真实 OpenCode Trace 读回模型名和 Token，更新 43953 至 `3CQf2zb1lwHGvjr22bF3K` 并复验。生产构建和接口类型检查通过，524 项单测通过，1 项 Qoder 打包测试跳过。
 
 ### 2026-12-03 · Skill 工作台右栏文件快照
 
-- M23 对照固定 master 的 `SkillDetailWorkspace.tsx:54–179`、`SkillWorkbenchShell.tsx:1502–1541`。迁回[工作快照](../../../apps/web/src/components/skill-workbench/SkillDetailWorkspace.tsx)，恢复贴边布局、桌面 240 像素文件列表、文件与内容各自滚动、默认先显示 `SKILL.md` 和下载当前文件。切换右栏版本时，仍存在的相对文件路径继续展示该版本的实际内容。窄栏缩小文件列表宽度。正式资产详情和已有任务状态放入对应区域。
-- 在[工作台](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx)显示独立浏览资产及会话绑定版本。浏览和返回使用现有读取，不保存新的绑定。未绑定会话时隐藏返回按钮，已有绑定操作继续显式提交。
+- M23 对照固定 master 的 `SkillDetailWorkspace.tsx:54–179`、`SkillWorkbenchShell.tsx:1502–1541`。迁回[工作快照](../../../apps/web/src/components/modules/optimization/workbench/SkillDetailWorkspace.tsx)，恢复贴边布局、桌面 240 像素文件列表、文件与内容各自滚动、默认先显示 `SKILL.md` 和下载当前文件。切换右栏版本时，仍存在的相对文件路径继续展示该版本的实际内容。窄栏缩小文件列表宽度。正式资产详情和已有任务状态放入对应区域。
+- 在[工作台](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx)显示独立浏览资产及会话绑定版本。浏览和返回使用现有读取，不保存新的绑定。未绑定会话时隐藏返回按钮，已有绑定操作继续显式提交。
 - 双版 Chrome 使用同组长文件、嵌套脚本及两个资产版本，比较 240 像素列表、独立横纵滚动、文件名、下载内容、切版本和返回。新版另外核对中英文、无文件版本、未绑定会话和较窄右栏。43953 更新为 `BYaShwp80xcTaf1-iSxL2` 后，通过真实工作台 REST 对照已保存 v2 的三份文件，浏览器逐份读回一致。生产构建、接口类型检查和 524 项单测通过，1 项 Qoder 打包测试跳过。
 
 ### 2026-12-03 · Skill 管理中心版本历史与评测对比
@@ -1037,24 +1039,24 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 - M29–M30 用同一份响应在固定 master 与新版 Chrome 复验智能诊断与 Skills 步骤核验独立提交，以及步骤默认折叠、展开、总结和建议。新版生产预览读回 OpenCode 归档的 3 个模块、13 条步骤和 Span 定位。原版执行会话信息位于页头与左侧链路树，流程对齐位于 Skill 用例分析，可靠性事件从 Trace 节点进入。
 - 双实例 PostgreSQL、ClickHouse 在 Chrome 分别从 Trace 归档和实验 Case 提交，按实际执行版本选择发现并打开对应候选。Case 的复测使用本机 OpenCode v2.0.32 和固定模型响应，实际浏览器操作读回基线 0 分、候选 100 分。仍待跨模块评审的差异是从诊断生成可回读的工作台优化计划，以及运行中的工具调用、文件修改和验证事件。新版诊断过程按已记录的阶段展示。旧归档的进度以原始记录为准。
 - M23 对照相同会话的生成历史和输入框位置，两版历史都在输入框上方。新版补验 800 和 390 像素视口及发送失败重试。优化对话沿用同一消息滚动区，先展示生成历史再展示优化记录。
-- M24、M26 与 N08 清理三个通往旧评测总览的入口。独立生成页和优化页的 [Skill 导航](../../../apps/web/src/components/skills/SkillWorkspaceTabs.tsx) 移除旧评测页签，[调试工作台](../../../apps/web/src/components/diagnosis/DebugWorkbench.tsx) 的返回项指向执行诊断。中英文 Chrome 复验这三处及管理中心抽屉、独立详情，仍可打开对应版本的优化和有效专项评测。旧轨迹与灰度深链保留参数，Goal Plus 等已退出路由返回 404。
+- M24、M26 与 N08 清理三个通往旧评测总览的入口。独立生成页和优化页的 [Skill 导航](../../../apps/web/src/components/shared/layout/SkillWorkspaceTabs.tsx) 移除旧评测页签，[调试工作台](../../../apps/web/src/components/modules/diagnosis/DebugWorkbench.tsx) 的返回项指向执行诊断。中英文 Chrome 复验这三处及管理中心抽屉、独立详情，仍可打开对应版本的优化和有效专项评测。旧轨迹与灰度深链保留参数，Goal Plus 等已退出路由返回 404。
 
 ### 2026-12-03 · Trace 列宽和侧栏数值区间
 
-- M03.2–M03.3 对照固定 master 的 `trace/page.tsx:197–242,355–425,480–519,1419–1449` 及 `TraceFilterSidebar.tsx:184–268`。新版 [Trace 表格](../../../apps/web/src/components/observation/TraceListTable.tsx) 兼容旧总宽、列宽和标签列、恢复用户列默认尺寸，拖动和键盘调整同步保存总宽。侧栏修改数值区间时替换该字段原条件，保留其他字段条件，耗时和费用占位符标明单位。
+- M03.2–M03.3 对照固定 master 的 `trace/page.tsx:197–242,355–425,480–519,1419–1449` 及 `TraceFilterSidebar.tsx:184–268`。新版 [Trace 表格](../../../apps/web/src/components/modules/observation/TraceListTable.tsx) 兼容旧总宽、列宽和标签列、恢复用户列默认尺寸，拖动和键盘调整同步保存总宽。侧栏修改数值区间时替换该字段原条件，保留其他字段条件，耗时和费用占位符标明单位。
 - 两版 Chrome 读取同一份 2480 像素旧设置并验证拖动与区间替换。新版中英文另验键盘步长、刷新恢复与重置。43953 用现有 OpenCode Trace 验证带新范围的实际 REST 请求和列表返回，未写入业务数据。候选值计数仍见 A03。
 - 两组 Web 修正一起部署至 43953，生产构建为 `HMBYGroqD8pnCUwYmwkvC`，路由共 60 项。类型检查通过，526 项单测通过，1 项 Qoder 打包测试跳过。生产 Chrome 回归登录与登录回跳、诊断报告、旧入口和真实 Trace 列表。
 
 ### 2026-12-04 · Trace 执行链路内的搜索导航
 
-- N01.1 对照 `3aedcc9ad` 的 `AgentTraceView.tsx:1093–1133,1316–1344,2013–2022`。新版 [TraceTimeline](../../../apps/web/src/components/observation/TraceTimeline.tsx) 分别维护搜索命中与详情选择。输入关键词立即定位首个命中，Enter 和 Shift+Enter 以及上下按钮循环定位。Ctrl+F 聚焦并选中已有关键词。清空时保持已经可见的命中位置和原详情。
+- N01.1 对照 `3aedcc9ad` 的 `AgentTraceView.tsx:1093–1133,1316–1344,2013–2022`。新版 [TraceTimeline](../../../apps/web/src/components/modules/observation/TraceTimeline.tsx) 分别维护搜索命中与详情选择。输入关键词立即定位首个命中，Enter 和 Shift+Enter 以及上下按钮循环定位。Ctrl+F 聚焦并选中已有关键词。清空时保持已经可见的命中位置和原详情。
 - 两版 Chrome 使用同一条 OpenCode 执行搜索 `read`，键盘定位过程通过。master 命中模型与工具节点，新版另命中独立上报的系统消息 Span，计数分别为 2 和 3。原版滚动区的跟随最新与跳到底部，以及两版节点内容与统计的口径仍要核对。
 - 双语 Chrome 用 125 条 Span 的受控分页响应复验。打开详情只请求首批 100 条。搜索覆盖已加载 Span，继续加载后更新计数，失败时可按原游标重试。上下按钮可切换命中，点击行可打开详情。加载和切换命中期间保留已选详情。原版会为搜索加载所有交互，此差异沿用新版按需读取，已在搜索结果中说明范围。
 - 43953 更新至生产构建 `85L9nHRkUiAGG9U5f_bzN`，复验登录回跳、真实 Trace 搜索以及游标失败重试。60 项生产路由一致，Web 构建、接口类型检查通过，526 项单测通过，1 项 Qoder 打包用例跳过。业务页面均位于 `apps/web/src/app/(main)` 的对应模块组。
 
 ### 2026-12-04 · Trace 执行链路的滚动与跟随
 
-- N01.1 复用固定 master 的 `TraceSpanViewport.tsx:25–145` 和原版滚动控制器。在新版 [TraceSpanViewport](../../../apps/web/src/components/observation/TraceSpanViewport.tsx) 恢复底部操作、跟随、新内容提示和切换搜索或筛选时的滚动定位。选择节点、向上滚动或进入搜索时暂停跟随。再次滚至底部会恢复跟随并清除提示。
+- N01.1 复用固定 master 的 `TraceSpanViewport.tsx:25–145` 和原版滚动控制器。在新版 [TraceSpanViewport](../../../apps/web/src/components/modules/observation/TraceSpanViewport.tsx) 恢复底部操作、跟随、新内容提示和切换搜索或筛选时的滚动定位。选择节点、向上滚动或进入搜索时暂停跟随。再次滚至底部会恢复跟随并清除提示。
 - 固定 master 和新版 Chrome 对照同一条已保存 OpenCode Trace。进入时保持初始位置，点击「跳到底部」进入跟随，右侧详情保持原节点。隔离 PostgreSQL、ClickHouse 和双实例 REST 实际索引三批 OTLP，Span 数从 60 增至 64，再到 68。浏览器复验跟随追加、暂停后保留位置和节点、新内容提示及恢复跟随。
 - 新版按现有游标读取。中英文及 390 像素 Chrome 用 125 条 Span 验证只请求首批 100 条，手动加载第二页后滚动到底部，搜索回归包含分页错误重试。跳到底部作用于已加载的节点。原版可随已读取的全部交互移动，未加载的后续页仍需先加载。
 - 43953 更新至生产构建 `n5K3qlTKhEgSjmtVn9unv`，登录回跳、实际 Trace 和分页回归通过。60 项生产路由一致，接口类型及生产构建通过。546 项单测通过，其中 20 项为迁入的原版滚动控制器测试，另有 1 项 Qoder 打包用例跳过。
@@ -1068,25 +1070,25 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-04 · 诊断到 Skill 优化和入口复核
 
-- 固定 master 与 43953 按同一任务响应复验智能诊断、独立 Skills 步骤核验、默认折叠及展开。实际预览读回已归档 OpenCode 报告的 3 个模块、13 条步骤及 Span 定位。[SkillsVerification](../../../apps/web/src/components/diagnosis/SkillsVerification.tsx) 恢复 master 在已记录但无法找到账户可读的 Skill 版本时的跳过说明、管理中心入口和单独重试。Chrome 用现有 REST 错误契约复现并核对。master 的 `/fault` 使用标题与链路树展示执行会话。流程对齐在 Skill 用例分析，可靠性事件在 Trace 节点详情。新版诊断页也保留标题与链路树，流程对齐在 [TrajectoryEvaluation](../../../apps/web/src/components/evaluation/TrajectoryEvaluation.tsx)。新版 [Trace 详情](../../../apps/web/src/components/observation/TraceWorkspace.tsx) 的执行会话和可靠性按钮目前按整次执行展示。节点级可靠性响应仍缺可匹配到 Span 的锚点，待对齐。
-- 在隔离 PostgreSQL、ClickHouse 及两实例 REST 上，从 Trace 诊断选择实际执行的 Skill v1 发现，打开对应候选，另一实例读回核验总结、建议及证据。从实验用例实际创建诊断、核验执行时的 Skill v2、生成候选、在浏览器发起 OpenCode v2.0.32 复测并读回基线 0 分、候选 100 分。模型使用固定测试响应。master 从诊断报告创建工作台计划，执行后查看工具调用和自验证。新版 [诊断优化](../../../apps/web/src/components/diagnosis/DiagnosisOptimizationDraft.tsx) 直接生成并链接候选详情，原生 Trace 诊断的进度目前只有任务阶段。恢复计划和过程需确认诊断到优化的跨模块方案。
+- 固定 master 与 43953 按同一任务响应复验智能诊断、独立 Skills 步骤核验、默认折叠及展开。实际预览读回已归档 OpenCode 报告的 3 个模块、13 条步骤及 Span 定位。[SkillsVerification](../../../apps/web/src/components/modules/diagnosis/SkillsVerification.tsx) 恢复 master 在已记录但无法找到账户可读的 Skill 版本时的跳过说明、管理中心入口和单独重试。Chrome 用现有 REST 错误契约复现并核对。master 的 `/fault` 使用标题与链路树展示执行会话。流程对齐在 Skill 用例分析，可靠性事件在 Trace 节点详情。新版诊断页也保留标题与链路树，流程对齐在 [TrajectoryEvaluation](../../../apps/web/src/components/modules/evaluation/TrajectoryEvaluation.tsx)。新版 [Trace 详情](../../../apps/web/src/components/modules/observation/TraceWorkspace.tsx) 的执行会话和可靠性按钮目前按整次执行展示。节点级可靠性响应仍缺可匹配到 Span 的锚点，待对齐。
+- 在隔离 PostgreSQL、ClickHouse 及两实例 REST 上，从 Trace 诊断选择实际执行的 Skill v1 发现，打开对应候选，另一实例读回核验总结、建议及证据。从实验用例实际创建诊断、核验执行时的 Skill v2、生成候选、在浏览器发起 OpenCode v2.0.32 复测并读回基线 0 分、候选 100 分。模型使用固定测试响应。master 从诊断报告创建工作台计划，执行后查看工具调用和自验证。新版 [诊断优化](../../../apps/web/src/components/modules/diagnosis/DiagnosisOptimizationDraft.tsx) 直接生成并链接候选详情，原生 Trace 诊断的进度目前只有任务阶段。恢复计划和过程需确认诊断到优化的跨模块方案。
 - 两版 Chrome 用同组工作台生成历史核对消息在输入框之上、工具区在输入框之下。新版另验 800 与 390 像素视口和发送失败后草稿保留。优化对话在 1440、800、390 像素下按生成历史、优化历史、输入框排列，消息区域可独立滚动。管理中心抽屉和独立详情未显示旧评测总览，保留对应版本的优化和历史入口。带参数的轨迹和灰度直链仍有效。43953 按已登录账号复验十个退役地址均返回 404。
 
 ### 2026-12-04 · Trace 加入评测数据集的三步流程
 
-- M03.5、N01.3 对照 `3aedcc9ad` 的 `TraceBackflowDialog.tsx:429–716`。恢复选择数据集、字段映射、数据预览三个步骤，列表和详情共用 [TraceDatasetBackflow](../../../apps/web/src/components/evaluation/TraceDatasetBackflow.tsx)。沿用现有 REST 读取 Trace 草稿及版本。选中已有数据集后按版本读取字段。保存后关闭弹窗并在发起页面显示写入数、重复数和版本链接。旧版在数据集列表展示字段数，保存反馈在短暂提示中。
+- M03.5、N01.3 对照 `3aedcc9ad` 的 `TraceBackflowDialog.tsx:429–716`。恢复选择数据集、字段映射、数据预览三个步骤，列表和详情共用 [TraceDatasetBackflow](../../../apps/web/src/components/modules/evaluation/TraceDatasetBackflow.tsx)。沿用现有 REST 读取 Trace 草稿及版本。选中已有数据集后按版本读取字段。保存后关闭弹窗并在发起页面显示写入数、重复数和版本链接。旧版在数据集列表展示字段数，保存反馈在短暂提示中。
 - 按固定 master 的首个映射来源取值。Core 将预览中编辑过的输入、预期输出与轨迹写入对应标准用例字段。未映射时保留既有默认值。隔离 PostgreSQL、ClickHouse 及双实例验证经过编辑的预期输出、副本读回和重复用例去重。
 - 固定 master 与新版 Chrome 使用同源 OpenCode 执行及受控数据集接口核对三步、编辑和保存。新版中英文另外验证列表多选、打开后取消并立即重开、JSON 错误、重复提示及失败后沿用原请求重试。43953/43954 更新完成，Web 构建 `3Df_-BgAA7zy5UOL1kWek`，60 项生产路由一致，接口类型检查通过。全量单测 546 项通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-04 · Trace 批量导入弹窗
 
-- M03.5、N01.3 迁入固定 master 的 `src/components/trace/trace-batch-import-dialog.tsx:380–682`，保留[批量导入弹窗](../../../apps/web/src/components/observation/TraceImportDialog.tsx)的文件选择、拖放、三列表格、批次进度、结果筛选、单项原因与重试。停止或确认取消时保留当前请求，后续文件停止。成功结果在弹窗内逐项打开独立 Trace，列表保持筛选和选择。使用现有导入 REST 上传原始文件字节，旧执行包显示执行数和子 Agent 数，新 Span 包显示 Span 数。浏览器单文件上限为 50 MB，服务端默认 32 MiB。
+- M03.5、N01.3 迁入固定 master 的 `src/components/trace/trace-batch-import-dialog.tsx:380–682`，保留[批量导入弹窗](../../../apps/web/src/components/modules/observation/TraceImportDialog.tsx)的文件选择、拖放、三列表格、批次进度、结果筛选、单项原因与重试。停止或确认取消时保留当前请求，后续文件停止。成功结果在弹窗内逐项打开独立 Trace，列表保持筛选和选择。使用现有导入 REST 上传原始文件字节，旧执行包显示执行数和子 Agent 数，新 Span 包显示 Span 数。浏览器单文件上限为 50 MB，服务端默认 32 MiB。
 - 双版 Chrome 用受控响应对照混合结果、单项重试、停止、暂不取消及确认取消。新版英语和中文结果状态分别通过。用同一次实际 OpenCode 执行从 master 和重构版实际导出 v1、v2 文件，在浏览器导入隔离 PostgreSQL、ClickHouse。两实例读回两份结果，v2 的 Span 内容一致、重新分配的 Trace ID 可打开，重复导入同一文件返回原结果。
 - 43953 更新为 `-VOlyXYA2DlkaPUb3nKxY`。生产 Chrome 在 390 像素视口复验拖入长文件名、单文件完成仍留在结果、Escape 回焦和列表勾选保留。生产路由共 60 项，构建和接口类型检查通过。全量单测 546 项通过、1 项 Qoder 打包用例跳过。
 
 ### 2026-12-04 · Trace 系统标签和主 Trace 用户标签
 
-- M03.5、N01.3 对照固定 master 的 `trace/page.tsx:322–344,2280–2310,2400–2679`。复用 [TraceSystemTag](../../../apps/web/src/components/observation/TraceSystemTag.tsx) 的原版徽标、图标和框架显示名。列表按 Multi-Agent 或 SUB、Skills、框架顺序展示。SUB 保留已上报的子 Agent 名称或类型。Trace 详情复用框架标签。
+- M03.5、N01.3 对照固定 master 的 `trace/page.tsx:322–344,2280–2310,2400–2679`。复用 [TraceSystemTag](../../../apps/web/src/components/modules/observation/TraceSystemTag.tsx) 的原版徽标、图标和框架显示名。列表按 Multi-Agent 或 SUB、Skills、框架顺序展示。SUB 保留已上报的子 Agent 名称或类型。Trace 详情复用框架标签。
 - 两版 Chrome 用相同记录核对系统标签和用户标签的版本／业务分组、绑定和移除。新版 Chrome 用早于保存发出的列表响应复现勾选被复原，现拒收旧快照并重新读当前页。用一次绑定失败复现重复创建，现保留首次创建的 ID，并在重试时继续绑定。两种语言的重试均通过。
 - 隔离 PostgreSQL、ClickHouse 和两实例 REST 使用真实 OpenCode 父子 Trace。浏览器从列表绑定版本标签和新建业务标签，再从详情移除业务标签，返回时保留访问范围，按版本标签筛中主 Trace。双实例读回相同绑定。43953 更新为 `yJEebPEdQnd1vjeYx7CdO`，复验 390 像素下浮层、保存、Escape 及焦点返回。60 项生产路由一致，构建、类型检查和 546 项单测通过，1 项 Qoder 打包用例跳过。
 - 原版用独立执行记录保存子 Agent 标签。新版 `traceTagExecutionLookup` 及标签绑定表只接受 32 位根 Trace ID，实际 OpenCode 子执行读标签返回 `TRACE_TAG_EXECUTION_NOT_FOUND`。当前子详情标明标签适用范围并禁用误操作。恢复独立打标需先确认存储迁移。建议沿用已有执行标签接口，在绑定中保存 Trace 与可选 Span 标识，旧绑定保留根范围。验收覆盖子标签单独筛选、删除父或子时的绑定清理、目录计数、普通账号隔离，以及 PostgreSQL、openGauss 的旧库升级。
@@ -1118,8 +1120,8 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-04 · Trace 节点的可靠性事件与处置结果
 
-- N01.2、M29 对照 `3aedcc9ad` 的 `RasReliabilityDetails.tsx:105–243`、`trace-markers.ts:117–198` 和旧执行可靠性入口。现有[执行可靠性 REST](../../../apps/server/rest-interfaces/execution-evidence.openapi.json) 读回已归档异常、关联锚点、恢复操作和结果。Core 按 Trace 读取权限限制事件范围，按锚点及异常时间段关联处置。该接口沿用索引定位执行，不加载全部 Span。
-- [Trace 节点详情](../../../apps/web/src/components/observation/TraceSpanDetails.tsx) 复用原版的异常标题、数量、徽标、发生时间、摘要、请求动作和回执样式。调用树及 Agent 的「故障节点」支持定位，时间线的详情弹窗也展示处置结果。允许用已记录的 Span、调用、消息或片段标识唯一关联。缺少唯一证据的事件仍可从「执行证据 → 可靠性事件」查看。OpenCode 新上报保留已有消息和片段编号。旧版在树中单列 RAS 恢复节点，并对部分历史消息按时间对齐。新版本目前在已匹配节点直接显示，独立恢复节点、子 Agent 独立事件和 FI 关联仍待对齐。
+- N01.2、M29 对照 `3aedcc9ad` 的 `RasReliabilityDetails.tsx:105–243`、`trace-markers.ts:117–198` 和旧执行可靠性入口。现有[执行可靠性 REST](../../../apps/server/rest-interfaces/observation/execution-evidence.openapi.json) 读回已归档异常、关联锚点、恢复操作和结果。Core 按 Trace 读取权限限制事件范围，按锚点及异常时间段关联处置。该接口沿用索引定位执行，不加载全部 Span。
+- [Trace 节点详情](../../../apps/web/src/components/modules/observation/TraceSpanDetails.tsx) 复用原版的异常标题、数量、徽标、发生时间、摘要、请求动作和回执样式。调用树及 Agent 的「故障节点」支持定位，时间线的详情弹窗也展示处置结果。允许用已记录的 Span、调用、消息或片段标识唯一关联。缺少唯一证据的事件仍可从「执行证据 → 可靠性事件」查看。OpenCode 新上报保留已有消息和片段编号。旧版在树中单列 RAS 恢复节点，并对部分历史消息按时间对齐。新版本目前在已匹配节点直接显示，独立恢复节点、子 Agent 独立事件和 FI 关联仍待对齐。
 - 两版 Chrome 对同一异常摘要、恢复操作和成功结果核对了展示。新版生产候选另验中英文、快速定位、非相关节点和无锚点回退。隔离 PostgreSQL、ClickHouse 及双实例 REST 实测两个账号同任务编号的读回隔离、管理员读取。另用真实 OpenCode v2.0.32 和本机模型夹具上报 Trace，再向真实 REST 提交固定 RAS 事件和处置回执，浏览器按运行时消息及片段编号读回。
 - 43953 更新为 `WNMXuumMneAas5iNxXtXp`，43954 就绪，已复验登录回跳和新版节点 UI。预览的个人 macOS 安装命令在隔离目录装到新上传程序。60 条生产路由一致，接口类型检查和 551 项单测通过，1 项 Qoder 打包用例跳过。
 
@@ -1132,12 +1134,12 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 ### 2026-12-04 · 历史 Trace 的 RAS 恢复定位
 
 - N01.1、N01.2 对照固定 master 的 `recovery-tree.ts:65–165`。沿用按时间定位历史模型回复的交互，有完整归档时才在同一 Agent 内匹配事件发生前最近的正文。已有 Span、消息片段或调用锚点优先。缺少可唯一匹配的证据时，恢复行继续显示在对应执行层。有同文重复或明确编号的消息仍可独立查看，避免在历史数据中误折叠。
-- [执行证据 REST](../../../apps/server/rest-interfaces/execution-evidence.openapi.json) 返回原已归档的回执正文，没有送达编号时也能在恢复详情读到。双版 Chrome 用相同模型正文、事件时间和重复通知核对位置与通知折叠。新版两页样本在末页到达后完成定位，验证了纯工具调用、另一 Agent 的同文通知、旧通知直达、中英文及窄屏。另在 PostgreSQL、ClickHouse 和双实例 REST 中导入真实 OpenCode 父子归档，提交固定的历史回执，在另一实例读回及验证子执行隔离和原始导出。
+- [执行证据 REST](../../../apps/server/rest-interfaces/observation/execution-evidence.openapi.json) 返回原已归档的回执正文，没有送达编号时也能在恢复详情读到。双版 Chrome 用相同模型正文、事件时间和重复通知核对位置与通知折叠。新版两页样本在末页到达后完成定位，验证了纯工具调用、另一 Agent 的同文通知、旧通知直达、中英文及窄屏。另在 PostgreSQL、ClickHouse 和双实例 REST 中导入真实 OpenCode 父子归档，提交固定的历史回执，在另一实例读回及验证子执行隔离和原始导出。
 - 43953 更新为 `o5QfXq0viCYLgntQrYiyG`，43954 就绪。生产登录回跳、旧消息分页和当前恢复树复验通过。60 条生产路由一致，构建与类型检查通过。556 项单测通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-04 · 轨迹用例的分析结果汇总
 
-- N06.1 对照 `3aedcc9ad` 的 `skill-eval/page.tsx:3790–3811,4331–4393` 和 `evaluation-content.css:764–856`，在[轨迹评测](../../../apps/web/src/components/evaluation/TrajectoryAnalysisSummary.tsx)恢复可折叠的分析结果卡。沿用所选批次的结果 REST 和百分制舍入规则。总评分和通过率只计算结果分、轨迹分都已保存的完成用例，真实零分计入。每条两项平均达到 60 分计为通过。缺一项、失败或取消仍留在执行记录与总数中。超出当前读取范围时显示已加载条数。
+- N06.1 对照 `3aedcc9ad` 的 `skill-eval/page.tsx:3790–3811,4331–4393` 和 `evaluation-content.css:764–856`，在[轨迹评测](../../../apps/web/src/components/modules/evaluation/TrajectoryAnalysisSummary.tsx)恢复可折叠的分析结果卡。沿用所选批次的结果 REST 和百分制舍入规则。总评分和通过率只计算结果分、轨迹分都已保存的完成用例，真实零分计入。每条两项平均达到 60 分计为通过。缺一项、失败或取消仍留在执行记录与总数中。超出当前读取范围时显示已加载条数。
 - 双版 Chrome 使用同样的五条记录，两版均显示总分 62、结果均分 50、轨迹均分 74、通过率 50%、进度 2／5。新版复验中英文、收起、切批次、空批次、全零、读取上限及窄屏。隔离 PostgreSQL、ClickHouse 和双实例 REST 中导入真实 OpenCode 父子 Trace，按两种轨迹批次分别评分。使用本机固定模型响应，两种批次均在另一实例读回结果 0 分、轨迹 56.4 分，Chrome 汇总显示总分 28、通过率 0%、进度 1／1。
 - 43953 更新为 `2RqPKuYXMbPAgWBMXMwDJ`。生产登录回跳、分析汇总和 Trace 恢复节点复验通过。60 条生产路由一致，构建、类型检查和 557 项单测通过，1 项 Qoder 打包用例跳过。轨迹偏差归因及优化项回写沿用诊断流程差异条目。
 
@@ -1150,14 +1152,14 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-04 · 轨迹评测执行记录
 
-- N06.1 对照固定 master 的 `ExecutionRecordsTable.tsx` 和 `skill-eval/page.tsx:3187`，恢复[评测执行表](../../../apps/web/src/components/evaluation/TrajectoryExecutionTable.tsx)的八列、指定 Skill 批次的默认折叠、列宽记忆和行内用例证据。执行 Trace 链接使用归档的执行标识，子执行直接定位到对应 Span。查看评分使用实验 Case 标识。两种分数保留独立显示，有零分显示零，缺项显示横线。预期两种评分但只有一项时显示「部分评测」。
+- N06.1 对照固定 master 的 `ExecutionRecordsTable.tsx` 和 `skill-eval/page.tsx:3187`，恢复[评测执行表](../../../apps/web/src/components/modules/evaluation/TrajectoryExecutionTable.tsx)的八列、指定 Skill 批次的默认折叠、列宽记忆和行内用例证据。执行 Trace 链接使用归档的执行标识，子执行直接定位到对应 Span。查看评分使用实验 Case 标识。两种分数保留独立显示，有零分显示零，缺项显示横线。预期两种评分但只有一项时显示「部分评测」。
 - 两版 Chrome 用同组记录核对执行区折叠、列结构、链接、零分及部分评测。新版另验中英文、键盘调宽与刷新、390 像素、活跃批次刷新时保持展开，以及失败 Case 单条重评。隔离 PostgreSQL、ClickHouse 和双实例 REST 使用真实 OpenCode 父子归档及固定模型响应。Chrome 提交父子执行的评分，两条执行均读回结果 0 分、轨迹 56 分，并核对各自 Case 链接及子执行的流程对齐。
 - 现有归档保存过评估器会话编号时可以打开。原生评测结果没有分项评估器会话标识，列中保留空态。原生实验重评沿用失败或取消 Case 的现有入口。复核 master `skill-eval/page.tsx:4267–4276`，双分齐全的完成用例点击「重试」只提示已完成。旧版部分评测可尝试重评。原生接口先前只接受失败或取消状态，恢复结果见下方「部分评测与用例重试」。
 - 43953 更新为 `1Ccz18HOwH3legIudvZTA`，使用原 API 和数据。生产 Chrome 复验账号登录回跳、轨迹表、Trace 列宽记忆、诊断核验与归档、工作台输入框、旧评测入口。浏览器连接隔离的双实例后端再次从实验 Case 发起诊断，创建对应 Skill v2 候选，经 OpenCode v2.0.32 与固定模型响应复测得到基线 0 分、候选 100 分。60 条生产路由一致，生产构建和类型检查通过。
 
 ### 2026-12-04 · 轨迹评测进度与刷新恢复
 
-- N06.1 对照固定 master 的 `skill-eval/page.tsx:3371–3462,4198–4248`。恢复[执行区标题](../../../apps/web/src/components/evaluation/TrajectoryExecutionTable.tsx)的完成进度、平均分，以及运行中、部分评测、失败数。刷新遇到运行中或失败的批次会展开执行区，已归档的两项评分仍按同一口径显示。当前批次读取新状态期间保留已显示的行与打开的详情，手动折叠后轮询保留选择，切换批次时重新按新批次状态展开。沿用现有批次与评测结果 REST。
+- N06.1 对照固定 master 的 `skill-eval/page.tsx:3371–3462,4198–4248`。恢复[执行区标题](../../../apps/web/src/components/modules/evaluation/TrajectoryExecutionTable.tsx)的完成进度、平均分，以及运行中、部分评测、失败数。刷新遇到运行中或失败的批次会展开执行区，已归档的两项评分仍按同一口径显示。当前批次读取新状态期间保留已显示的行与打开的详情，手动折叠后轮询保留选择，切换批次时重新按新批次状态展开。沿用现有批次与评测结果 REST。
 - 双版 Chrome 用同一批次样本验证 1／4 完成、平均 45 分，以及运行中、部分评测、失败各 1 条。重构旧构建同样本复现标题只有总数、轮询卸载当前详情。候选复验中英文、失败批次刷新自动展开、延迟回包中保留打开行、折叠后继续更新，以及切换到已完成批次时只显示新批次。隔离 PostgreSQL、ClickHouse 和双实例 REST 中使用真实 OpenCode 父子归档和固定模型响应。浏览器刷新真实运行批次后看到当前进度，任务结束后执行区继续展开，另一实例读回结果 0 分、轨迹 56.4 分。
 - 43953 更新至 `gAPfIbsfzyfWpAj4iY1OF`。60 条生产路由一致，构建和类型检查通过。560 项单测通过，1 项 Qoder 打包用例跳过。
 
@@ -1165,18 +1167,18 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 - N06.1 对照固定 master 的 `skill-eval/page.tsx:1318–1372,4267–4293`。双维评测若只返回一项可校验的分数，保存该分数和诊断信息，执行区显示「部分评测」。两项都无有效结果时仍记录失败。重试使用原 Case、已有 Trace、参考用例及批次评估器。成功提交后待本次结果到终态再按原执行发起流程对齐。两项均完成的用例点击「重试」显示原版提示。
 - 双版 Chrome 核对部分评测使用当前批次、完成用例只提示、重评后再对齐。新版中英文通过；模拟迟到响应期间保留旧数据，不用旧结果提前启动对齐。隔离 PostgreSQL、ClickHouse 与双实例 REST 导入真实 OpenCode 父子归档，模型夹具先返回结果 0 分，再返回完整双维评分。浏览器从部分评测重试同一子执行 Case，读回结果 0 分、轨迹 56.4 分与新对齐结果。双实例系统测试另验同幂等键响应一致、不同键运行中拒绝、完成后拒绝再入队。
-- 沿用[用例重试 REST](../../../apps/server/rest-interfaces/experiment-management.openapi.json)与现有存储。43953 运行生产构建 `lpeXTk7Zj7XJeuNGJQrE6`，43954 使用原预览数据重启。生产登录、已归档诊断、执行进度及用例重试浏览器复验通过。60 条路由一致，类型检查和 561 项单测通过，1 项 Qoder 打包用例跳过。
+- 沿用[用例重试 REST](../../../apps/server/rest-interfaces/evaluation/experiment-management.openapi.json)与现有存储。43953 运行生产构建 `lpeXTk7Zj7XJeuNGJQrE6`，43954 使用原预览数据重启。生产登录、已归档诊断、执行进度及用例重试浏览器复验通过。60 条路由一致，类型检查和 561 项单测通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-04 · Skill 用例评测任务选择与新建
 
-- N06.1 对照固定 master 的 `EvalTaskPicker.tsx`、`NewEvaluationBatchDialog.tsx` 和 `skill-eval/page.tsx:841–898,1235–1295`。迁入[任务选择器](../../../apps/web/src/components/evaluation/TrajectoryBatchPicker.tsx)的「新建评测任务」、当前任务、历史选择和新标签打开详情。历史行显示总数、完成数、运行数和日期。按账号、Skill 和版本记忆所选任务，并把任务编号写回链接。显式链接优先，打开分享链接不会覆盖历史选择。换页保留选中，失效的本地选择回到可用任务，其他版本的直达链接显示不可用且不加载结果。
-- [新建任务弹窗](../../../apps/web/src/components/evaluation/TrajectoryBatchDialog.tsx)沿用名称、默认时间名称、描述和配置评估器。无评估器时显示提示并禁用提交。空批次通过现有 REST 创建，开始评测时将已选 Trace 追加到当前批次并使用其评估器。master 允许同一 Skill 的某些空任务跨版本复用。新版批次在创建时已绑定版本，关联和回填都按该版本执行，其他版本可另建任务。
+- N06.1 对照固定 master 的 `EvalTaskPicker.tsx`、`NewEvaluationBatchDialog.tsx` 和 `skill-eval/page.tsx:841–898,1235–1295`。迁入[任务选择器](../../../apps/web/src/components/modules/evaluation/TrajectoryBatchPicker.tsx)的「新建评测任务」、当前任务、历史选择和新标签打开详情。历史行显示总数、完成数、运行数和日期。按账号、Skill 和版本记忆所选任务，并把任务编号写回链接。显式链接优先，打开分享链接不会覆盖历史选择。换页保留选中，失效的本地选择回到可用任务，其他版本的直达链接显示不可用且不加载结果。
+- [新建任务弹窗](../../../apps/web/src/components/modules/evaluation/TrajectoryBatchDialog.tsx)沿用名称、默认时间名称、描述和配置评估器。无评估器时显示提示并禁用提交。空批次通过现有 REST 创建，开始评测时将已选 Trace 追加到当前批次并使用其评估器。master 允许同一 Skill 的某些空任务跨版本复用。新版批次在创建时已绑定版本，关联和回填都按该版本执行，其他版本可另建任务。
 - 两版 Chrome 核对切换、离开后回到同一任务、URL、详情入口和新建弹窗。新版额外验证中英文、账号及版本隔离、390 像素、空评估器和 Escape。真实双实例 PostgreSQL、ClickHouse 中创建超过 50 个空批次，浏览器切到后页选中旧任务，返回后正确读回。另从弹窗创建空批次，追加真实 OpenCode 归档并用固定模型响应评分，从另一实例读回结果 0 分、轨迹 56.4 分。删除本次临时测试任务后，源 Trace 仍可读。
 - 43953 更新为生产构建 `OubKAci2l96jgMiYJ1TvZ`，60 条路由保持一致。登录回跳、已有 Skill v2 直达以及任务切换、新建和删除已在预览复验。Web 构建、接口类型检查和 561 项单测通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-04 · Skill 用例评测配置
 
-- N06.1 对照 `3aedcc9ad` 的 `src/components/skills/ConfigMultiSelect.tsx` 和 `skill-eval/page.tsx:769–837,3628–3655`。迁入顶部[配置区](../../../apps/web/src/components/evaluation/TrajectoryCaseConfiguration.tsx)的数据集和评估器多选、选择摘要及数量。选择按账号、Skill 和版本记忆。引用保留所选数据集的版本与摘要。新任务使用配置中的评估器，已有任务追加 Trace 时使用任务创建时的评估器。数据集列表沿用现有 REST 分页，已选项在换页时继续显示。
+- N06.1 对照 `3aedcc9ad` 的 `src/components/skills/ConfigMultiSelect.tsx` 和 `skill-eval/page.tsx:769–837,3628–3655`。迁入顶部[配置区](../../../apps/web/src/components/modules/evaluation/TrajectoryCaseConfiguration.tsx)的数据集和评估器多选、选择摘要及数量。选择按账号、Skill 和版本记忆。引用保留所选数据集的版本与摘要。新任务使用配置中的评估器，已有任务追加 Trace 时使用任务创建时的评估器。数据集列表沿用现有 REST 分页，已选项在换页时继续显示。
 - 固定 master 与新版 Chrome 用同名参考集和自定义评估器验证选择及回访恢复。新版补验跨数据集分页、Escape 回焦、390 像素视口、账号和版本隔离，以及创建任务和追加评分的请求。已选评估器下线后显示不可用，仍可取消选择。
 - 隔离 PostgreSQL、ClickHouse 和双实例 REST 导入真实 OpenCode 父子归档。浏览器选择两份参考集，随后发布其中一份的新版本。追加已有 Trace 时实际匹配旧版本的用例。模型请求与另一实例读回的冻结用例均包含旧版预期输出和参考轨迹，固定模型评分为任务完成度 0 分、轨迹质量 67 分。
 - 43953 更新至 `pQAaj9ktFdxefMOpvKFSV`，使用同一 43954 服务和现有数据。复验登录回跳、实际 Skill v2 链接和配置交互。60 条路由一致，生产构建和接口类型检查通过。单测 562 项通过，1 项跳过。
@@ -1184,65 +1186,65 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-04 · 质量监控执行记录评分
 
-- M17 对照 `3aedcc9ad` 的 `ExecutionScoreTable.tsx:80–188` 和 `quality/page.tsx:101–117`，迁回[执行记录评分](../../../apps/web/src/components/evaluation/QualityExecutionTable.tsx)的七列、得分条、工具／成本／安全信号、每页 20 条和行内诊断链接。选趋势时段后自动展开且从第 1 页开始，清除后回完整时段。保持已打开分页，折叠后不重复请求，首次展开前沿用报告中的样本计数。按账号权限使用现有质量 REST。
+- M17 对照 `3aedcc9ad` 的 `ExecutionScoreTable.tsx:80–188` 和 `quality/page.tsx:101–117`，迁回[执行记录评分](../../../apps/web/src/components/modules/evaluation/QualityExecutionTable.tsx)的七列、得分条、工具／成本／安全信号、每页 20 条和行内诊断链接。选趋势时段后自动展开且从第 1 页开始，清除后回完整时段。保持已打开分页，折叠后不重复请求，首次展开前沿用报告中的样本计数。按账号权限使用现有质量 REST。
 - 执行明细新增可选 `securityHit`，复用质量 Core 对归档错误证据的判定规则。未评分显示 N/A 和未评分，缺失时延显示暂无数据。旧服务按启发式组合计算操作分，新服务保留已有 Trace 显式得分及原生质量得分的优先顺序，同一输入的分数计算另列核对。执行查询遵守 REST 的时间范围左闭右开，避免趋势相邻桶重复记录。
 - 双版 Chrome 使用同样的 21 条记录核对列顺序、零分、每页 20 条和点击行到诊断。新版中英文另验 390 像素、未评分、工具和时延阈值、切页后折叠、趋势时段及清除。真实 PostgreSQL、ClickHouse 与双实例 REST 验证归档错例及普通例、安全信号、范围边界和跨实例读回。43953 更新为生产构建 `BDqe6EWG144VFswSyT39e`，43954 验证就绪后沿用原数据。实际预览账号在浏览器打开归档记录的诊断。生产构建、接口类型检查及 562 项单测通过，1 项跳过。
 
 ### 2026-12-04 · 质量监控筛选与首屏结论
 
-- M17 对照固定 master 的 `QualityConfigBar.tsx`、`QualityHero.tsx` 和 `MethodologyCards.tsx`。恢复[筛选条](../../../apps/web/src/components/evaluation/QualityConfigBar.tsx)的 Agent 记录数、时间按钮和 Skill 选择，[首屏结论](../../../apps/web/src/components/evaluation/QualityHero.tsx)的综合分、两端非空趋势桶差值、P0／P1／P2、错误数和前三项待处理问题，以及[三个可下钻的维度卡](../../../apps/web/src/components/evaluation/QualityDimensionCards.tsx)。切换筛选保留已打开的明细区，重新读取当前条件的报告。低样本标记结论供参考，无覆盖维度显示 N/A。
+- M17 对照固定 master 的 `QualityConfigBar.tsx`、`QualityHero.tsx` 和 `MethodologyCards.tsx`。恢复[筛选条](../../../apps/web/src/components/modules/evaluation/QualityConfigBar.tsx)的 Agent 记录数、时间按钮和 Skill 选择，[首屏结论](../../../apps/web/src/components/modules/evaluation/QualityHero.tsx)的综合分、两端非空趋势桶差值、P0／P1／P2、错误数和前三项待处理问题，以及[三个可下钻的维度卡](../../../apps/web/src/components/modules/evaluation/QualityDimensionCards.tsx)。切换筛选保留已打开的明细区，重新读取当前条件的报告。低样本标记结论供参考，无覆盖维度显示 N/A。
 - 报告 REST 补充已计算的评分分级、错误事件数和问题对应的一条归档执行。分数、报告范围和问题排序沿用当前 Core。问题的工作台优化入口、完整关联 Trace、影响度及归因图仍差数据和交互，留在 M17 的问题明细验收。
 - 双版 Chrome 用同一份报表核对筛选、优先问题、非空桶差值、无覆盖和低／空样本；新版中英文另验 390 像素、请求失败后刷新恢复、关联诊断、折叠状态与趋势执行表回归。真实 PostgreSQL、ClickHouse 与双实例 REST 验证安全降级、评分分级、错误事件数及同一归档下钻目标。43953 更新到生产构建 `_Wktw8mgKyDAHejgJoKwD`，43954 沿用原预览数据。浏览器实测真实报表、过程卡和登录回跳。60 项生产路由一致，生产构建、接口类型检查和 562 项单测通过，1 项跳过。
 
 ### 2026-12-04 · 质量监控问题汇总与诊断下钻
 
-- M17 对照固定 master 的 `ProblemSummaryPanel.tsx` 与 `quality-monitoring/problem-summary.ts`。迁回[问题汇总](../../../apps/web/src/components/evaluation/QualityProblemSummary.tsx)的错误与评测计数、影响度条、累计频次百分比、归因、严重度、关联 Trace 数、错误节点分布与诊断按钮。主列表展示按影响度排序的前八项，关联数使用不同执行的总数。点击关联入口沿用原版行为，直接打开一条代表执行的诊断。
+- M17 对照固定 master 的 `ProblemSummaryPanel.tsx` 与 `quality-monitoring/problem-summary.ts`。迁回[问题汇总](../../../apps/web/src/components/modules/evaluation/QualityProblemSummary.tsx)的错误与评测计数、影响度条、累计频次百分比、归因、严重度、关联 Trace 数、错误节点分布与诊断按钮。主列表展示按影响度排序的前八项，关联数使用不同执行的总数。点击关联入口沿用原版行为，直接打开一条代表执行的诊断。
 - 质量 Core 按已归档 Span 的节点、错误码和对象聚类，累计值在截断问题列表前使用全部问题频次计算。同一 Trace 内多次错误分别计入频次，关联 Trace 去重。报表继续使用现有 REST 和账号范围。「诊断 Top 簇」走现有 Agent Debug REST，失败可复用幂等键重试。沿用已有证据判定。原版 Skill 拖累榜、影响问题关联到可优化 Skill、已保存诊断的根因分布及覆盖、低分维度问题还需对应能力，按 M17 保留。
 - 双版 Chrome 用同一问题集核对列表、关联次数、累计值、节点分布和发起诊断。新版中英文另验 390 像素及失败重试。隔离 PostgreSQL、ClickHouse 与双实例 REST 实际上报同码的两个工具，重复三次的错误跨两个 Trace 单独聚类，另一工具保持独立。真实从首项关联执行提交诊断，另一实例读回原执行的三个错误 Span。43953 更新为 `2NFSjONp6pNOraJU9UUiR`，43954 沿用预览数据。当前浏览器实测问题报表、首屏回归和登录回跳。60 条路由一致，生产构建和接口类型检查通过，562 项单测通过，1 项跳过。
 
 ### 2026-12-04 · 质量监控趋势与过程分析
 
-- M17 对照固定 master 的 `src/components/quality/QualityTrendChart.tsx` 与 `ProcessPanel.tsx`。恢复[趋势](../../../apps/web/src/components/evaluation/QualityTrendChart.tsx)的三组图例、85 分参考线、Trace 数量柱和时段悬浮信息。按 master 实际渲染，时延 P95 显示在悬浮详情内。恢复[过程分析](../../../apps/web/src/components/evaluation/QualityProcessPanel.tsx)的覆盖率、优先级、条件说明、缺值原因和评分条。
+- M17 对照固定 master 的 `src/components/quality/QualityTrendChart.tsx` 与 `ProcessPanel.tsx`。恢复[趋势](../../../apps/web/src/components/modules/evaluation/QualityTrendChart.tsx)的三组图例、85 分参考线、Trace 数量柱和时段悬浮信息。按 master 实际渲染，时延 P95 显示在悬浮详情内。恢复[过程分析](../../../apps/web/src/components/modules/evaluation/QualityProcessPanel.tsx)的覆盖率、优先级、条件说明、缺值原因和评分条。
 - 滚动时间窗保留首段时间覆盖，钻取按报表起止时间裁切。真实零值和缺失值采用各自表示。双版 Chrome 使用同一份报表核对图例和过程指标。新版中英文另验图例折叠后保留、异常和低样本提示、零值与缺失的展示、空桶和时段筛选及 390 像素布局。
 - 生产构建、REST/Core 类型检查和 563 项单测通过，1 项 Qoder 打包用例跳过。隔离系统测试运行期间 Docker Desktop 因本机磁盘耗尽退出，43954 返回存储未就绪。真实报表和部署后登录复验待存储恢复。
 
 ### 2026-12-04 · 诊断模块的相关执行记录
 
-- M29–M30 对照 `3aedcc9ad` 的 `AgentDebugCard.tsx:630–664`，在[诊断模块卡](../../../apps/web/src/components/diagnosis/AgentDebugReportContent.tsx)复用「相关执行记录」的折叠结构，引入已归档步骤的 Agent 输出、输入上下文、环境返回和节点定位。优先使用步骤与 Span 同时匹配。同一步出现多个候选且没有唯一关联时，仍可在报告的全量「步骤记录」中查看原文。
+- M29–M30 对照 `3aedcc9ad` 的 `AgentDebugCard.tsx:630–664`，在[诊断模块卡](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugReportContent.tsx)复用「相关执行记录」的折叠结构，引入已归档步骤的 Agent 输出、输入上下文、环境返回和节点定位。优先使用步骤与 Span 同时匹配。同一步出现多个候选且没有唯一关联时，仍可在报告的全量「步骤记录」中查看原文。
 - 双版 Chrome 用同一条工具记录核对默认折叠、输入输出和环境返回。新版另验中英文、390 像素及点击定位同一节点。实存 OpenCode 诊断归档回放确认 3 个模块的 13 条步骤均匹配原 Span。生产构建、接口类型检查和 564 项单测通过，1 项 Qoder 打包测试跳过。存储仍未就绪，43953 的真实数据复验待恢复。
 - 运行中逐模块过程继续跟踪 M29–M30。master 的诊断运行器从实际工具回执和模块产物收集进度。当前 Trace 诊断只调用一次模型并在响应后生成报告，缺少可独立观察的模块产物。诊断作业已有租约检查下的进度写入，现有服务返回的事件也已有 `module` 字段。待评审方案应明确以原版诊断运行器提供真实过程，或在诊断 Core 中拆出能独立检验的阶段。两种路径均以同一任务在切换实例、取消或失败后可读回已记录事件为验收条件。诊断到工作台优化计划的契约继续沿用上节记录。
 
 ### 2026-12-04 · 诊断模块过程状态
 
-- M29–M30 迁回固定 master 的 `DiagnosisModuleStatus.tsx` 状态图标及文本。新版[模块卡](../../../apps/web/src/components/diagnosis/AgentDebugReportContent.tsx)使用实际返回的事件和报告，分别展示检查中、已有阶段内容、证据已返回、阶段完成、中断、状态不可读以及已有结果。运行中超过 60 秒无新记录时，使用浏览器时间更新等待状态。此前收到的过程和证据仍可展开。
+- M29–M30 迁回固定 master 的 `DiagnosisModuleStatus.tsx` 状态图标及文本。新版[模块卡](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugReportContent.tsx)使用实际返回的事件和报告，分别展示检查中、已有阶段内容、证据已返回、阶段完成、中断、状态不可读以及已有结果。运行中超过 60 秒无新记录时，使用浏览器时间更新等待状态。此前收到的过程和证据仍可展开。
 - 双版 Chrome 用同一组带模块的响应核对检查、等待、仅到达证据、阶段完成、总任务中断及归档结果。新版另验中英文和暂时读失败时保留旧证据。生产构建、REST/Core 类型检查和 565 项单测通过，1 项 Qoder 打包用例跳过。重新核对页面文件，54 个业务页面位于 `apps/web/src/app/(main)` 的五个业务路由组内，登录与根入口独立。原生 Trace 诊断实时产生模块事件及 43953 的真实数据复验仍待完成。
 
 ### 2026-12-04 · 工作台优化计划的归并与执行
 
-- M23–M24 对照 `3aedcc9ad` 的 `OptimizationConversation.tsx:379–412,880–906`，[Skill 优化会话](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx)等现有计划完成归并，再按该计划执行。正在归并的计划直接等待其结果。对话中沿用原版归并卡，显示可执行项、冲突、待办及对应文件。旧版的源问题总数没有出现在当前计划响应里，卡片显示真实优化点总数。
+- M23–M24 对照 `3aedcc9ad` 的 `OptimizationConversation.tsx:379–412,880–906`，[Skill 优化会话](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx)等现有计划完成归并，再按该计划执行。正在归并的计划直接等待其结果。对话中沿用原版归并卡，显示可执行项、冲突、待办及对应文件。旧版的源问题总数没有出现在当前计划响应里，卡片显示真实优化点总数。
 - 新版中英文 Chrome 用受控 REST 复现计划处于归并中时提前报错，修正后验证只提交一次计划、一次对话及一次草稿保存。已有归并会复用，空计划和已失败计划不会发起优化对话。定向输入使用原有路径。另验 390 像素。生产构建、接口类型检查和 565 项单测通过，1 项 Qoder 打包用例跳过。诊断报告到优化计划的自动关联及真实优化过程仍在 M30 跟踪。
 
 ### 2026-12-04 · 停止当前优化请求
 
-- M23–M24 对照 `3aedcc9ad` 的 `OptimizationConversation.tsx:426–445,772–779`，[优化会话](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx)等待计划及模型期间显示「停止优化」，输入框支持继续编辑。停止后保留诉求，刷新会话后可重新提交。模型请求返回草稿并开始保存时，等待该写入完成。
-- [优化 REST](../../../apps/server/src/controllers/skill-optimization.ts)沿用原有请求和调用上下文，把连接断开的取消信号传到模型及存储。Core 丢弃取消后返回的模型正文，避免追加迟到回复。当前停止绑定到发起请求的连接。master 的持久化任务取消支持在重新连接会话时停止，仍待与执行过程一同对齐。
+- M23–M24 对照 `3aedcc9ad` 的 `OptimizationConversation.tsx:426–445,772–779`，[优化会话](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx)等待计划及模型期间显示「停止优化」，输入框支持继续编辑。停止后保留诉求，刷新会话后可重新提交。模型请求返回草稿并开始保存时，等待该写入完成。
+- [优化 REST](../../../apps/server/src/controllers/optimization/skill-optimization.ts)沿用原有请求和调用上下文，把连接断开的取消信号传到模型及存储。Core 丢弃取消后返回的模型正文，避免追加迟到回复。当前停止绑定到发起请求的连接。master 的持久化任务取消支持在重新连接会话时停止，仍待与执行过程一同对齐。
 - 真实 Chrome 从隔离 Next 构建发起请求，经 Next 转发到仓库的 REST 控制器，用受控模型行为复现等待。停止后上游实际收到取消，历史为空，输入保留。第二次提交成功，浏览器保存一份草稿。Core 回归验证模型忽略取消后迟到返回仍无历史写入。生产构建、接口类型检查和 567 项单测通过，1 项 Qoder 打包用例跳过。
 
 ### 2026-12-04 · 从工作台对话打开优化草稿报告
 
-- M23–M24 对照 `3aedcc9ad` 的 `OptimizationConversation.tsx:862`、`SkillWorkbenchShell.tsx:595–609` 和 `OptimizationRecordsPanel.tsx:218–248`。普通优化的[草稿历史](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx)恢复「查看优化报告」，右栏打开选中的[草稿报告](../../../apps/web/src/components/skill-workbench/WorkbenchDraftReport.tsx)。共享候选报告的 Monaco 文件对比组件。通过现有 Skill 版本 REST 读取基线，并和该会话的已保存草稿对照。关闭报告后焦点回到原按钮，窄屏打开时优先显示报告。
+- M23–M24 对照 `3aedcc9ad` 的 `OptimizationConversation.tsx:862`、`SkillWorkbenchShell.tsx:595–609` 和 `OptimizationRecordsPanel.tsx:218–248`。普通优化的[草稿历史](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx)恢复「查看优化报告」，右栏打开选中的[草稿报告](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchDraftReport.tsx)。共享候选报告的 Monaco 文件对比组件。通过现有 Skill 版本 REST 读取基线，并和该会话的已保存草稿对照。关闭报告后焦点回到原按钮，窄屏打开时优先显示报告。
 - 生产候选的中英文 Chrome 用同一组两份草稿验证准确落点、原基线、增删改、切换草稿不残留旧文件、390 像素可读和关闭回焦。隔离的 Skill 多实例系统测试验证通过真实 REST 保存和跨实例读取会话、将工作台草稿同步成候选并读取原基线。生产构建、REST/Core 类型检查和 567 项单测通过，1 项跳过。
 - 重启 Docker Desktop 并恢复原预览的 PostgreSQL、ClickHouse 容器及数据卷。43954 改用两容器重新分配的本地端口，43953 更新为 `FeNrsa0KAJrMRpbcqYQdm`。真实预览复验账户登录回跳、原有 OpenCode 诊断归档的 3 个模块和 13 条步骤、质量监控实际时段筛选和归档下钻。质量报表系统测试在隔离的 PostgreSQL、ClickHouse 和双 REST 实例通过。常用预览账号的已有工作台会话未发现普通优化草稿，草稿右栏使用同源受控样本验收。
 
 ### 2026-12-04 · 工作台候选的下载与外部验证
 
-- M23 对照 `3aedcc9ad` 的 `SkillWorkbenchShell.tsx:728–744` 和 `OptimizationConversation.tsx:864–877`。[候选报告](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx)恢复下载已发布版本的 ZIP，并在登记验证通过或失败前确认 Skill 及版本。下载复用 Skill 管理的版本归档接口。
+- M23 对照 `3aedcc9ad` 的 `SkillWorkbenchShell.tsx:728–744` 和 `OptimizationConversation.tsx:864–877`。[候选报告](../../../apps/web/src/components/modules/optimization/SkillCandidateRecords.tsx)恢复下载已发布版本的 ZIP，并在登记验证通过或失败前确认 Skill 及版本。下载复用 Skill 管理的版本归档接口。
 - Chrome 连接隔离 PostgreSQL、ClickHouse 及实际 REST，发布候选 v3 后下载 ZIP，解压核对 `SKILL.md` 与候选完全一致。取消登记后仍为待验证。确认失败和通过均可读回，验证通过后另行激活，取消激活时 v2 继续生效。生产构建、类型检查及 567 项单测通过，1 项跳过。43953 更新为 `RqileB-MSMBwfLJTt5rmV`，60 条路由一致，预览登录复验通过。
 - 当前普通候选和静态修复候选的 Core 发布检查都要求已有复测通过记录。master 可在前置质量通过后直接发布成待外部验证版本。发布前检查的差异还需按设计确认，工作台普通优化草稿的「采纳」仍走独立会话的现有激活语义。
 
 ### 2026-12-04 · 模型注册的 API Key 和请求头状态
 
-- M36–M37 对照 `3aedcc9ad` 的 `ModelConfigManager.tsx:746–763`，模型卡恢复 API Key 掩码和独立的自定义请求头数量。以[现有 registry REST](../../../apps/server/rest-interfaces/model-config.openapi.json)提供是否保存 API Key 和请求头条数。Key 使用不含原始字符的固定掩码。请求头数量来自账号已有密文，读取失败时省略数量。普通设置视图与现有配置写入和认证发送规则沿用原契约。
+- M36–M37 对照 `3aedcc9ad` 的 `ModelConfigManager.tsx:746–763`，模型卡恢复 API Key 掩码和独立的自定义请求头数量。以[现有 registry REST](../../../apps/server/rest-interfaces/foundation/model-config/model-config.openapi.json)提供是否保存 API Key 和请求头条数。Key 使用不含原始字符的固定掩码。请求头数量来自账号已有密文，读取失败时省略数量。普通设置视图与现有配置写入和认证发送规则沿用原契约。
 - 隔离 Chrome 与真实 PostgreSQL、ClickHouse 和 REST 验证无鉴权、Key 加请求头和仅请求头三种配置。刷新读回真实数量，模型注册响应没有 Key 和请求头名称或值。模型夹具验证原有 401 重试、默认模型实际用于评测、无鉴权请求不携带额外凭据。生产构建、接口类型检查及 568 项单测通过，1 项跳过。43953 更新为 `ESHf-Qe2Sj8usnOV_ObLO`，保留 60 条路由并复验账户登录。真实第三方模型连接及旧版独立协议选项继续按 M36–M37 跟踪。
 
 
@@ -1255,32 +1257,32 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-04 · 工作台会话标题与工作版本
 
-- M23 对照固定 master 的 `SkillWorkbenchShell.tsx:1059–1066,1292–1298`，在 [Skill Workbench](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx) 恢复左栏会话卡。已绑定时显示 Skill 名称和工作版本，未绑定时保留会话名称并显示「版本 —」，列表为空时显示原版的新建会话提示。中英文继续使用现有会话 REST。
+- M23 对照固定 master 的 `SkillWorkbenchShell.tsx:1059–1066,1292–1298`，在 [Skill Workbench](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx) 恢复左栏会话卡。已绑定时显示 Skill 名称和工作版本，未绑定时保留会话名称并显示「版本 —」，列表为空时显示原版的新建会话提示。中英文继续使用现有会话 REST。
 - Chrome 在修改前复现已发布 v3 会话显示会话名、阶段、来源和时间。固定 master 与生产候选覆盖已发布版本、v0 草稿和未绑定。生产候选另验空列表，并在 1440、800、390 像素复验生成和优化消息的排列与输入区。43953 更新为 `6PQ9CqCLtm8D0ghTLNa0U`，Chrome 从预览真实会话复验已绑定工作版本与未绑定会话。60 项生产路由一致，构建和接口类型检查通过。全量单测 568 项通过、1 项 Qoder 打包用例跳过。
 
 
 ### 2026-12-04 · 工作台资产选择与版本失败重试
 
-- M23 对照固定 master 的 `SkillManagementPicker.tsx:69–125,149–277` 和 `SkillWorkbenchShell.tsx:522–566,1442–1501`。恢复[资产弹窗](../../../apps/web/src/components/skill-workbench/WorkbenchAssetPicker.tsx)的即时分类和来源筛选，名称和描述继续提交搜索，变更筛选从第一页开始。确认版本时等待真实文件读取或绑定成功，失败保留弹窗、版本和筛选，并在弹窗内提示原因。右栏页签只在资产就绪后可操作，选中线贴回栏底。沿用现有 REST。
+- M23 对照固定 master 的 `SkillManagementPicker.tsx:69–125,149–277` 和 `SkillWorkbenchShell.tsx:522–566,1442–1501`。恢复[资产弹窗](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchAssetPicker.tsx)的即时分类和来源筛选，名称和描述继续提交搜索，变更筛选从第一页开始。确认版本时等待真实文件读取或绑定成功，失败保留弹窗、版本和筛选，并在弹窗内提示原因。右栏页签只在资产就绪后可操作，选中线贴回栏底。沿用现有 REST。
 - 双版 Chrome 复现分类、来源和失败后保留选择，原新版在两个断言上均失败。生产候选复验翻页、筛选回第一页、空结果、相同筛选重试、独立浏览和绑定失败后重试。打开独立资产并返回时，原会话版本及历史保持一致。另验 1440、800、390 像素的工作台消息和输入区。43953 更新为 `sEUWM2KVXJQ_P_YoMZuAX`。在真实预览选择另一个 Skill 的版本，读取对应的原始文件内容，返回后从 REST 确认原会话绑定。60 项生产路由一致，构建、接口类型检查和 568 项单测通过，1 项 Qoder 打包用例跳过。
 
 
 ### 2026-12-04 · 模型注册编辑的 Key 与请求头
 
-- M36 对照固定 master 的 `ModelConfigManager.tsx:1320–1380,1411–1466`，在[编辑表单](../../../apps/web/src/components/platform/RegisteredModelEditor.tsx)恢复 Key 区域掩码和保存说明。使用现有注册摘要显示已保存的请求头数量。两个清除操作分别对应当前连接已有的配置。切换供应商、地址或协议时使用新连接的输入。掩码只用于展示，实际值由现有 REST 在服务端处理。请求头名称及值不在注册摘要中，当前逐行输入提交时按组替换。
+- M36 对照固定 master 的 `ModelConfigManager.tsx:1320–1380,1411–1466`，在[编辑表单](../../../apps/web/src/components/modules/platform/RegisteredModelEditor.tsx)恢复 Key 区域掩码和保存说明。使用现有注册摘要显示已保存的请求头数量。两个清除操作分别对应当前连接已有的配置。切换供应商、地址或协议时使用新连接的输入。掩码只用于展示，实际值由现有 REST 在服务端处理。请求头名称及值不在注册摘要中，当前逐行输入提交时按组替换。
 - 固定 master 的 `model-connection.ts:31–39`、`model-client.ts:130–155` 确认未指定协议时使用 OpenAI Compatible。Chrome 核对了 master 的旧选项。重构版 REST 要求保存显式协议，表单沿用两个协议选项。隔离 PostgreSQL、ClickHouse 和真实 REST 连本机模型夹具，Chrome 验证保留旧 Key 和请求头、独立清除 Key、独立清除请求头、编辑后的状态读回，以及 OpenAI 和 Anthropic 请求的路径、鉴权头与切换后的空凭据。未接入第三方供应商做连通性验证。
 - 43953 更新至 `yP1d7Y6vSJ4flhhwR2wOC`。Chrome 读取当前预览的实际模型摘要并核对编辑表单，账户登录跳转正常。60 项生产路由一致，构建、接口类型检查和 568 项单测通过，1 项 Qoder 打包用例跳过。
 
 
 ### 2026-12-04 · Skill 管理中心分页与运行记录
 
-- M28 对照 `3aedcc9ad` 的 `SkillCatalogV2.tsx:2651–2847`，在[管理中心抽屉](../../../apps/web/src/components/skills/SkillLibrary.tsx)恢复当前与全部版本说明、分段按钮、四项统计和状态徽标。沿用 Skill 运行 REST 的 50 条游标分页，当前样本不足全部时显示已加载数量和总数。状态及 Agent 仍按已加载记录筛选。目录顶部的激活筛选仍需七日调用、引用 Agent 和本地上传的合并口径。
+- M28 对照 `3aedcc9ad` 的 `SkillCatalogV2.tsx:2651–2847`，在[管理中心抽屉](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx)恢复当前与全部版本说明、分段按钮、四项统计和状态徽标。沿用 Skill 运行 REST 的 50 条游标分页，当前样本不足全部时显示已加载数量和总数。状态及 Agent 仍按已加载记录筛选。目录顶部的激活筛选仍需七日调用、引用 Agent 和本地上传的合并口径。
 - 生产 Chrome 复现切换来源后使用旧分页游标。目录、运行记录与独立详情的分页结果现绑定到各自的请求。验新查询未返回、旧分页迟到、同批重复、已加载总数、筛选、复制 Trace ID、证据跳转及 390 像素表格内滚。固定 master 覆盖运行范围、版本切换和失败筛选。隔离 PostgreSQL、ClickHouse 及 REST 实际入库两个版本的 OTLP，浏览器分别读到成功及失败记录。43953 更新为 `m5Q-LuEApX_SdYL_WhRV6`，用已有真实 Skill 复验两种范围。生产构建及接口类型检查通过，60 项生产路由一致，568 项单测通过、1 项 Qoder 打包用例跳过。
 
 
 ### 2026-12-04 · 诊断对话发送、回复和历史读回
 
-- M29 对照 `3aedcc9ad` 的 `fault/page.tsx:730–767,1154–1199`，在[诊断对话](../../../apps/web/src/components/diagnosis/DiagnosisConversationForm.tsx)恢复提交后立即显示问题与可点击的 Trace 引用、等待首段时的思考状态，以及回复到达时的 Markdown 和 Trace 节点链接。已保存消息与在途消息复用气泡。后端确认后保留本轮显示，直到对应历史读回。失败时保留原输入和引用以便重试。
+- M29 对照 `3aedcc9ad` 的 `fault/page.tsx:730–767,1154–1199`，在[诊断对话](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/DiagnosisConversationForm.tsx)恢复提交后立即显示问题与可点击的 Trace 引用、等待首段时的思考状态，以及回复到达时的 Markdown 和 Trace 节点链接。已保存消息与在途消息复用气泡。后端确认后保留本轮显示，直到对应历史读回。失败时保留原输入和引用以便重试。
 - 受控 Chrome 用分别延迟的首段、结束事件及历史读回复现原候选的引用缺失并验证修复。浏览器核对输入清空、问题和回复各显示一次、节点定位、历史读回前仍可见和失败后恢复草稿。隔离 PostgreSQL、ClickHouse 和双实例 REST 用实际 OpenCode 与本机模型夹具验证会话消息、Span 引用、同键重放及跨实例读取。当前原生诊断对话会先得到模型结果再发送回复，真实模块进度和优化过程仍在 M29–M30 跟踪。
 - 43953 更新为 `JrpARg5HQBN3e3H8YvBSS`，Chrome 复验现有三模块、13 步的归档和历史链接。生产构建与接口类型检查通过，60 项生产路由一致，568 项单测通过、1 项 Qoder 打包用例跳过。
 
@@ -1292,12 +1294,12 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-04 · 工作台优化对话的发送和读回
 
-- M23–M24 对照 `3aedcc9ad` 的 `OptimizationConversation.tsx:454–466,610–630`。[工作台优化对话](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx)提交时将定向诉求移入消息区，并保留本轮回复直到服务端历史读回。停止或模型失败时可取回原诉求，输入框中新写的内容会保留。历史读取暂时失败时可以重试读取，不重复提交优化。
+- M23–M24 对照 `3aedcc9ad` 的 `OptimizationConversation.tsx:454–466,610–630`。[工作台优化对话](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx)提交时将定向诉求移入消息区，并保留本轮回复直到服务端历史读回。停止或模型失败时可取回原诉求，输入框中新写的内容会保留。历史读取暂时失败时可以重试读取，不重复提交优化。
 - 原 43953 构建用独立延迟的模型、保存和历史响应复现了本轮回复短暂消失。中英文 Chrome 验证回复连续可读、历史里已有相同回复时仍能正确归并、本轮历史读取 503 后重试、失败恢复和停止保留新草稿。隔离双 REST 实例复验实际 OpenCode、本机模型夹具和优化消息持久化。生产构建与类型检查通过，60 项路由一致，568 项单测通过、1 项打包用例跳过。43953 更新为 `QCytPrsxqMxFYRNuTSXJ_`。诊断到优化计划的交接与工具、自验证过程仍见 M29–M30。
 
 ### 2026-12-04 · 工作台实验模板与版本记录
 
-- M23 对照 `3aedcc9ad` 的 `ExperimentPanel.tsx:141–215` 与 `SameConfigExperimentAction.tsx`。[工作台实验](../../../apps/web/src/components/skill-workbench/WorkbenchExperiments.tsx)恢复触发分析、用例分析和 A/B 测试的卡片操作，以及实验记录的模板、用例数、版本范围和空态。复制、配置复用、删除继续使用已有 REST。同配置实验启动和错误在对应行显示，重试复用同一请求键。复用配置打开预填向导。
+- M23 对照 `3aedcc9ad` 的 `ExperimentPanel.tsx:141–215` 与 `SameConfigExperimentAction.tsx`。[工作台实验](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchExperiments.tsx)恢复触发分析、用例分析和 A/B 测试的卡片操作，以及实验记录的模板、用例数、版本范围和空态。复制、配置复用、删除继续使用已有 REST。同配置实验启动和错误在对应行显示，重试复用同一请求键。复用配置打开预填向导。
 - 上一构建用同一浏览器样本复现了缺少操作文案、版本范围及同配置失败定位。中英文生产候选复验同一行的进行中和 503 后重试、其他行可操作、报告仍在工作台右栏、编辑配置不发送启动请求，以及切换到没有实验的 v4。隔离 PostgreSQL、ClickHouse 和双实例用实际 OpenCode 与本机模型夹具验证了工作台用例、监听及 A/B。43953 更新为 `PRtoRcajXJtWoCcBCWHxO`，实读现有资产版本实验并回到原会话。60 项生产路由一致，生产构建、接口类型检查及 568 项单测通过，1 项打包用例跳过。
 
 ### 2026-12-04 · 诊断运行中的 Trace 检查证据
@@ -1307,62 +1309,62 @@ M23 对照 `GenerationConversation.tsx:435–460` 和 `SkillWorkbenchShell.tsx:1
 
 ### 2026-12-04 · 流程对齐的用例读回与失败反馈
 
-- N06.1 对照 `3aedcc9ad` 的 `skill-eval/page.tsx:1357–1389,4281–4305`，恢复自动对齐结束后的结果刷新和按执行记录的失败提示。[轨迹评测](../../../apps/web/src/components/evaluation/TrajectoryEvaluation.tsx)按执行编号提交现有对齐 REST，只刷新已打开且对应本次成功执行的详情，错误显示在失败行下方。同页切换批次期间，已开始的对齐继续运行。手动对齐成功后清除该行的失败提示。当前模型方法和 Skill 归因范围见 N06.1 待验项。
+- N06.1 对照 `3aedcc9ad` 的 `skill-eval/page.tsx:1357–1389,4281–4305`，恢复自动对齐结束后的结果刷新和按执行记录的失败提示。[轨迹评测](../../../apps/web/src/components/modules/evaluation/TrajectoryEvaluation.tsx)按执行编号提交现有对齐 REST，只刷新已打开且对应本次成功执行的详情，错误显示在失败行下方。同页切换批次期间，已开始的对齐继续运行。手动对齐成功后清除该行的失败提示。当前模型方法和 Skill 归因范围见 N06.1 待验项。
 - 旧构建用延迟响应复现已打开的父执行详情未更新、子执行错误在表格外。生产候选用中英文 Chrome 验证父级成功读回、子级失败、切回原批次不重复提交及手动恢复，未展开的详情不发起额外读取。隔离 PostgreSQL、ClickHouse 和双实例环境评分已录制的 OpenCode 父子 Trace，验证不同执行编号的对齐和持久读回。模型使用本机夹具。生产构建、接口类型检查及 568 项单测通过，1 项打包用例跳过。60 项路由一致。43953 更新为 `fx6CUbiJaU0mEbVlEjY3d`，浏览器复验登录和轨迹批次空态。
 
 
 ### 2026-12-04 · Trace 行操作的轨迹评测回链
 
-- M03.3 对照固定 master 的 `drill-trace-eval.ts` 及 `trace/page.tsx:2342`。[Trace 列表](../../../apps/web/src/components/observation/TraceSearch.tsx)查询本行对应的轨迹实验用例，验证执行和 Trace 的归属后打开用例。无法匹配时打开原主执行或子执行的 Trace。新轨迹评分保存解析后的执行编号。历史任务号仍可用于可确认的回链，追加同一旧用例仍去重。
+- M03.3 对照固定 master 的 `drill-trace-eval.ts` 及 `trace/page.tsx:2342`。[Trace 列表](../../../apps/web/src/components/modules/observation/TraceSearch.tsx)查询本行对应的轨迹实验用例，验证执行和 Trace 的归属后打开用例。无法匹配时打开原主执行或子执行的 Trace。新轨迹评分保存解析后的执行编号。历史任务号仍可用于可确认的回链，追加同一旧用例仍去重。
 - 旧构建在同一 Chrome 样本打开了其他 Trace 的用例。生产构建中英文均通过同执行结果、无关结果、共用任务号的子执行及历史主执行的浏览器检查。双实例 PostgreSQL、ClickHouse 用真实索引及归档验证精确查询、旧结果读回和追加去重。构建、接口类型检查及 568 项单测通过，1 项打包用例跳过，60 条生产路由一致。预览 43953 和 API 43954 已更新。A02 的普通实验用例回链仍需对应接口。
 - 同一预览复验两版 Skills 步骤核验、工作台历史消息位置及退役入口。隔离生产 Chrome 从 Trace 诊断打开已核验的 Skill v1 候选，在另一实例读取。模型挂起时两实例读到相同的已归档 Trace 步骤检查。真实 OpenCode A/B 使用本机模型夹具。旧版的实时诊断模块分析及优化工具过程仍见 M29–M30。
 
 
 ### 2026-12-04 · Skill 工作台历史会话切换
 
-- M23 对照固定 master 的 `SkillWorkbenchShell.tsx:1129–1146,1256–1290`。在[工作台历史会话](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx)读取目标成功后才切换 URL 和关闭面板。读取失败时保留原会话和历史列表，点击同一记录可重试。新选择或关闭历史取消待处理的读取。沿用已读取的会话渲染目标。
+- M23 对照固定 master 的 `SkillWorkbenchShell.tsx:1129–1146,1256–1290`。在[工作台历史会话](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx)读取目标成功后才切换 URL 和关闭面板。读取失败时保留原会话和历史列表，点击同一记录可重试。新选择或关闭历史取消待处理的读取。沿用已读取的会话渲染目标。
 - 双版 Chrome 使用同一个 503 样本复现并验证历史切换。候选中英文复验失败重试、快速选择、Escape、浏览器前进后退和成功切换只读一次。预览 43953 更新为 `agMqAIMRDXhAx-mDNPzqn`。Chrome 从历史面板切换两条现有会话并回到原会话，也验证了 `/skills` 入口。生产构建和接口类型检查通过，568 项单测通过，1 项打包用例跳过，60 项路由一致。
 
 
 ### 2026-12-04 · 优化报告的来源诊断与复测证据
 
-- M23、M30 对照固定 master 的 `OptimizationRecordsPanel.tsx:326–351`。[新版候选报告](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx)恢复来源诊断链接及已完成复测的基线和候选分数。[现有候选查询](../../../apps/server/rest-interfaces/skill-candidates.openapi.json)从同一工作区、当前用户的候选记录读回来源和复测结果。发布时保留异步复测结果，旧记录可从已关联的任务读取。切换基线版本时只读对应版本的候选。
+- M23、M30 对照固定 master 的 `OptimizationRecordsPanel.tsx:326–351`。[新版候选报告](../../../apps/web/src/components/modules/optimization/SkillCandidateRecords.tsx)恢复来源诊断链接及已完成复测的基线和候选分数。[现有候选查询](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json)从同一工作区、当前用户的候选记录读回来源和复测结果。发布时保留异步复测结果，旧记录可从已关联的任务读取。切换基线版本时只读对应版本的候选。
 - 双版同源 Chrome 样本验证诊断链接与 0 → 100 分，原新版缺少两项。生产候选中英文复验刷新、切换版本及返回。隔离 PostgreSQL、ClickHouse 和双 REST 实例验证同步复测、异步复测后发布、旧记录兼容及真实 OpenCode。Chrome 从真实 Trace 诊断生成固定 v1 候选，再回到同一诊断。43953 更新为 `W68F5-YHD6Osm03-cAW3U`，43954 更新并复验旧诊断归档。预览账号下没有已有候选，候选及复测验收使用隔离数据。生产构建、接口类型检查及 568 项单测通过，1 项打包用例跳过，60 项生产路由一致。
 
 
 ### 2026-12-04 · 实验用例的原答案与 Trace 输出
 
-- M11、M23 对照固定 master 的 `ExperimentCaseDetail.tsx:719–772` 与 `ExperimentReferenceOverride.tsx`。[用例详情](../../../apps/web/src/components/evaluation/ExperimentCaseDetail.tsx)在预期输出被覆盖时恢复默认折叠的原答案，链接固定的评测集修订和原用例。工作台的监听及追加记录通过现有用例接口读回原评测集用例编号。Trace 链接保留评分时选定的输出 Span。原版的导入答案来源需要独立的答案来源记录，当前只在已有目录来源时链接到对应的固定用例。
+- M11、M23 对照固定 master 的 `ExperimentCaseDetail.tsx:719–772` 与 `ExperimentReferenceOverride.tsx`。[用例详情](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDetail.tsx)在预期输出被覆盖时恢复默认折叠的原答案，链接固定的评测集修订和原用例。工作台的监听及追加记录通过现有用例接口读回原评测集用例编号。Trace 链接保留评分时选定的输出 Span。原版的导入答案来源需要独立的答案来源记录，当前只在已有目录来源时链接到对应的固定用例。
 - 双版同源 Chrome 验证原答案、实际采用的答案和对应版本链接。中英文候选覆盖普通用例、工作台用例及参考答案相同的用例。隔离 PostgreSQL、ClickHouse 和双实例验证普通覆盖、监听与追加、选中 Span 及固定评测集读回，工作台另用实际 OpenCode 验证 A/B 和生成。43953 更新为 `hSKI_enwJaVFAgcc52SDn`，43954 更新并复验旧诊断档案。Chrome 在预览打开已评分用例，保留报告分页并定位真实 Trace 的输出 Span。构建和接口类型检查通过，568 项单测通过，1 项打包用例跳过，60 条路由一致。
 
 
 ### 2026-12-04 · 实验得分的百分制显示
 
-- M10–M11、M23 对照固定 master 的 `detail-agg.ts`、`ExperimentCaseDetail.tsx:337,831–837`。[实验前端](../../../apps/web/src/lib/experiment-score.ts)按评估器实际量程将机器分换算为百分制。用例卡、类目均分、报告用例、模型和 Skill 对比、诊断选择及人工表单使用同一口径。0 分计入，未评分项排除，人工分优先。REST 保留原始分数和量程。
+- M10–M11、M23 对照固定 master 的 `detail-agg.ts`、`ExperimentCaseDetail.tsx:337,831–837`。[实验前端](../../../apps/web/src/lib/modules/evaluation/experiment-score.ts)按评估器实际量程将机器分换算为百分制。用例卡、类目均分、报告用例、模型和 Skill 对比、诊断选择及人工表单使用同一口径。0 分计入，未评分项排除，人工分优先。REST 保留原始分数和量程。
 - 同源 Chrome 样本中，原版用 72 和人工 80 得到 76，新版原构建把 0.72 和 80 混合得 40.4。修复后，中英文用例与报告都为 76，人工修正输入默认填 72。跨实例普通实验复验评论、人工改分、撤销、重评及诊断快照。43953 更新为 `oaH4QRBjVQxCxd7D2Z-Fy`，用实际保存的用例验证分数卡。构建、接口类型检查及 569 项单测通过，1 项打包用例跳过，60 项路由一致。
 - 工作台原生人工改分、Case 和评分评论仍待评审。当前反馈表的外键指向普通实验表，工作台原生实验有独立记录和标识。恢复前需明确已有反馈的迁移、各范围评论的归属，以及重评完成后撤销旧人工修正的事务边界。
 
 
 ### 2026-12-04 · 实验报告用例页码和定位
 
-- M10、M11、M23 对照固定 master 的 `use-experiment-case-pagination.ts` 和 `case-navigation.ts`。[用例查询](../../../apps/server/rest-interfaces/experiment-management.openapi.json)按原版规则返回指定页，或定位到包含所选用例的页。报告保存页码和每页条数，刷新及从详情返回保持分页。越过尾页时回到有效尾页，用例已删除时提示。既有游标链接继续可读。
+- M10、M11、M23 对照固定 master 的 `use-experiment-case-pagination.ts` 和 `case-navigation.ts`。[用例查询](../../../apps/server/rest-interfaces/evaluation/experiment-management.openapi.json)按原版规则返回指定页，或定位到包含所选用例的页。报告保存页码和每页条数，刷新及从详情返回保持分页。越过尾页时回到有效尾页，用例已删除时提示。既有游标链接继续可读。
 - 双版 Chrome 用同一批 22 条用例检查第 2 页。新版旧构建误读第一页。生产候选中英文复验翻页、刷新、用例直达和回跳、指定用例定位、缺失用例、尾页及游标链接。隔离 PostgreSQL、ClickHouse 和双实例验证普通实验 22 条用例、删除尾页、原生工作台监听用例分页和轨迹实验，工作台另用实际 OpenCode 复验 A/B 和生成。43953 更新到 `ChPxBnglohB2mwfPLXSt2`，并从现有真实报告复验尾页和用例返回。43954 更新并复验旧诊断归档。生产构建、接口类型检查及 570 项单测通过，1 项打包用例跳过，60 项路由一致。
 
 ### 2026-12-04 · 工作台静态评估和实验用例高亮
 
-- M23 对照固定 master 的 `StaticEvaluationPanel.tsx:73–155`。[工作台静态评估](../../../apps/web/src/components/skill-workbench/WorkbenchStaticQuality.tsx)恢复原版状态文案、单个评估按钮、阻断项修复提示和四项编号检查。读取失败时显示重试。异步运行等待下一次读取时保留当前结果和检查。该次验收只覆盖结构、安全百分制及证据折叠。
-- M10–M11 对照 `ExperimentDetail.tsx:448–459,724–726`。[实验报告](../../../apps/web/src/components/evaluation/ExperimentReportAnalytics.tsx)定位用例时只滚动一次并高亮 2.5 秒，自动刷新保留阅读位置。失效用例保留一条提示。双版 Chrome 复现新版反复滚动、永久高亮，并验证修复后的中英文、自动刷新和缺失用例。上一批的数字页码、旧游标和回跳同批复验。
+- M23 对照固定 master 的 `StaticEvaluationPanel.tsx:73–155`。[工作台静态评估](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchStaticQuality.tsx)恢复原版状态文案、单个评估按钮、阻断项修复提示和四项编号检查。读取失败时显示重试。异步运行等待下一次读取时保留当前结果和检查。该次验收只覆盖结构、安全百分制及证据折叠。
+- M10–M11 对照 `ExperimentDetail.tsx:448–459,724–726`。[实验报告](../../../apps/web/src/components/modules/evaluation/ExperimentReportAnalytics.tsx)定位用例时只滚动一次并高亮 2.5 秒，自动刷新保留阅读位置。失效用例保留一条提示。双版 Chrome 复现新版反复滚动、永久高亮，并验证修复后的中英文、自动刷新和缺失用例。上一批的数字页码、旧游标和回跳同批复验。
 - Chrome 在隔离 PostgreSQL、ClickHouse 环境实际扫描正式版本和上传草稿，覆盖未运行、等待、阻断、通过、证据及真实修复回读，修复模型使用本机夹具。双实例系统测试核对复测、发布和权限，修正了旧测试替换已失效项目名导致没有真正访问外部项目的问题。生产构建及类型检查通过，570 项单测通过，1 项打包用例跳过，60 条路由一致。43953 已更新为 `rUBS1C7iLpPNffXFxpzkD`，Chrome 用已有实验确认从用例返回后正确定位且高亮消失。
 
 ### 2026-12-04 · 诊断至优化报告的定位
 
-- M29–M30、M27 对照固定 master 的 `DiagnosisOptimizationCard.tsx:134–167` 和 `OptimizationRecordsPanel.tsx:218–243`。原版提交后打开对应工作台会话。现有[诊断草案入口](../../../apps/web/src/components/diagnosis/DiagnosisOptimizationDraft.tsx)生成指定执行版本的候选后，[优化页面](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx)等待真实记录读回，再滚动并聚焦链接指向的报告。链接无对应记录时给出提示，后续刷新保留阅读位置。提交与重试继续使用现有 REST。同一份发现和约束重试时复用提交编号，普通 HTTP 域名下可正常生成该编号。
+- M29–M30、M27 对照固定 master 的 `DiagnosisOptimizationCard.tsx:134–167` 和 `OptimizationRecordsPanel.tsx:218–243`。原版提交后打开对应工作台会话。现有[诊断草案入口](../../../apps/web/src/components/modules/diagnosis/DiagnosisOptimizationDraft.tsx)生成指定执行版本的候选后，[优化页面](../../../apps/web/src/components/modules/optimization/SkillCandidateRecords.tsx)等待真实记录读回，再滚动并聚焦链接指向的报告。链接无对应记录时给出提示，后续刷新保留阅读位置。提交与重试继续使用现有 REST。同一份发现和约束重试时复用提交编号，普通 HTTP 域名下可正常生成该编号。
 - Chrome 复现了异步载入后未定位，以及非安全上下文无法提交。生产候选中英文验证宽屏和 390 像素定位、链接更换、失效引用、读取重试及 HTTP 失败重试。隔离 PostgreSQL、ClickHouse 和双实例真实 REST 从 Trace 诊断生成固定 v1 候选，浏览器定位后回到同一来源。另用实际 OpenCode v2.0.32 验证两侧调试执行，模型使用本机夹具。43953 更新为 `PVvePUKC5cG3_bbpZblNh`，实测账号登录、旧报告入口、3 个归档模块、13 步及节点定位。生产构建、类型检查及 570 项单测通过，1 项打包用例跳过，60 条生产路由一致。
 - master 的计划审阅及实际工具、文件变动和自验证事件仍见 M29–M30。候选报告直达覆盖当前生成、浏览与回链流程。
 
 ### 2026-12-04 · 工作台优化计划的续读
 
-- M23、M27 对照 master 的 `OptimizationConversation.tsx:379–411,703–706`。[优化计划面板](../../../apps/web/src/components/optimization/SkillOptimizationSessions.tsx)在读取期间保留已显示的计划。归并中的计划遇到临时错误继续读回。首次读取失败可以重试，读取未确认时暂停归并、编辑和执行按钮。权限错误清除之前读到的计划并停查。
+- M23、M27 对照 master 的 `OptimizationConversation.tsx:379–411,703–706`。[优化计划面板](../../../apps/web/src/components/modules/optimization/SkillOptimizationSessions.tsx)在读取期间保留已显示的计划。归并中的计划遇到临时错误继续读回。首次读取失败可以重试，读取未确认时暂停归并、编辑和执行按钮。权限错误清除之前读到的计划并停查。
 - Chrome 用中英文受控响应复现了计划消失及一次失败后停止更新，复验慢响应、503 后继续、首次失败后手动读取、403 停查，以及正常归并只提交一次计划、对话和草稿保存。隔离 PostgreSQL、ClickHouse 和双实例验证实际计划保存、读回、修改及候选复测。复测使用 OpenCode v2.0.32 和本机模型夹具。43953 更新为 `wiSXggoavQGljSiqR0Y6E`，从现有工作台会话实际打开已保存的计划。60 项生产路由一致，生产构建和类型检查通过，570 项单测通过，1 项打包用例跳过。
 
 ### M29–M30 · 诊断到工作台计划及过程
@@ -1383,37 +1385,37 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 在 65271 从同一订单诊断报告创建计划并确认。真实 OpenCode 读写 `SKILL.md`，用本机固定响应模型重跑基线和候选。浏览器观察到第三步复测中和 0 → 100 分，验证右栏时间、发布确认弹窗、刷新后的唯一候选以及两条记录的内联和并排差异切换。隔离双实例用例验证没有来源实验时跳过、同轮自动归档、跨实例时间一致、重复确认和同步不重复建候选，以及停止后重试。
 ### 2026-12-04 · Skill 管理中心运行记录的首批范围
 
-- M28 对照固定 master 的 `SkillCatalogV2.tsx:2673–2718` 和 `api/skills/[id]/runs/route.ts`。[运行记录](../../../apps/web/src/components/skills/SkillLibrary.tsx)打开抽屉后一次读取所选版本最近 200 条调用，与原版首批范围一致。状态、Agent 和统计使用已读记录。运行证据在展开行时渲染，超过首批可按现有游标继续读取。[现有 REST](../../../apps/server/rest-interfaces/skill-library.openapi.json)默认返回 50 条，接受最多 200 条。目录的激活筛选和七日全量汇总仍见 M28。
+- M28 对照固定 master 的 `SkillCatalogV2.tsx:2673–2718` 和 `api/skills/[id]/runs/route.ts`。[运行记录](../../../apps/web/src/components/modules/optimization/library/SkillLibrary.tsx)打开抽屉后一次读取所选版本最近 200 条调用，与原版首批范围一致。状态、Agent 和统计使用已读记录。运行证据在展开行时渲染，超过首批可按现有游标继续读取。[现有 REST](../../../apps/server/rest-interfaces/optimization/skill-library.openapi.json)默认返回 50 条，接受最多 200 条。目录的激活筛选和七日全量汇总仍见 M28。
 - 双版 Chrome 用同一批 202 条样本复现新版首批漏掉第 55 条失败记录和关联 Agent。中英文候选验证状态、Agent、两个版本范围、分页、390 像素及证据展开。隔离 PostgreSQL、ClickHouse 实际索引 202 条 OTLP 调用，双实例读回默认页、200 条首批和游标，201 的请求上限明确报错。Chrome 从真实 REST 读取两版本全部调用、失败行及 Trace 回链。43954 更新并读回归档诊断。43953 更新为 `FoGPgLMv-Z4zsrOX1A56K`，从预览已有 Skill 复验两种范围。生产构建和类型检查通过，60 条生产路由一致，570 项单测通过，1 项打包用例跳过。
 
 ### A03 · Trace 过滤候选及执行次数
 
-- 对照固定 master 的 `TraceFilterSidebar.tsx:118–175` 与 `data-service.ts:1522–1558`，[左侧过滤器](../../../apps/web/src/components/observation/TraceFilterBar.tsx)恢复 Skill 和子 Agent 类型的计数、多选和即时筛选，沿用原版候选行和计数样式。[现有观测数据 REST](../../../apps/server/rest-interfaces/fault-history.openapi.json)按可见范围从 Trace 摘要聚合。Skill 按命中的执行计数，同次执行重复归档的 Skill 只计一次。子 Agent 类型只统计子执行，框架、Agent、模型和来源使用主执行。
+- 对照固定 master 的 `TraceFilterSidebar.tsx:118–175` 与 `data-service.ts:1522–1558`，[左侧过滤器](../../../apps/web/src/components/modules/observation/TraceFilterBar.tsx)恢复 Skill 和子 Agent 类型的计数、多选和即时筛选，沿用原版候选行和计数样式。[现有观测数据 REST](../../../apps/server/rest-interfaces/observation/fault-history.openapi.json)按可见范围从 Trace 摘要聚合。Skill 按命中的执行计数，同次执行重复归档的 Skill 只计一次。子 Agent 类型只统计子执行，框架、Agent、模型和来源使用主执行。
 - 受控 Chrome 复现候选行样式偏差，复验立即多选、含逗号的值、刷新恢复、子类型按需加载及失败重试，并在 390 像素验证英文模型候选。隔离 PostgreSQL、ClickHouse 用 OTLP 入库两个主执行和一个子执行，两个 REST 实例均返回同样的计数。覆盖同次执行重复 Skill、分页大小独立、搜索条件及主子范围。预览账号从现有 29 条索引执行复核摘要聚合，并读回既有诊断归档和 Skill 运行。全量单测 571 项通过、1 项打包用例跳过，Core/REST 类型检查和生产构建通过。完整观测系统测试首次尝试在 API 启动阶段超时，本批原生验证使用独立数据库的专项用例。 43953 更新至 `llm9-0dP1rTwpGZW3Kfjk`。60 条生产路由一致。Chrome 在新构建通过账户登录，使用真实模型候选计数并应用筛选。
 
 ### M29–M30 · 诊断发现的补充证据
 
-- 对照固定 master 的 `AgentDebugCard.tsx:1005–1044` 与 `AgentDebugSupplementalEvidence.tsx:21–97`，[诊断报告](../../../apps/web/src/components/diagnosis/AgentDebugReportContent.tsx)沿用原版证据区的分块和顺序。展开一次即可看到补充结论、诊断事实、故障机制、故障链、补充建议及证据节点。已记录 Span 的节点可以定位现有 Trace 树或从独立归档打开 Trace。缺少定位的节点保留报告中的标签。接口及存储沿用现有契约。
+- 对照固定 master 的 `AgentDebugCard.tsx:1005–1044` 与 `AgentDebugSupplementalEvidence.tsx:21–97`，[诊断报告](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugReportContent.tsx)沿用原版证据区的分块和顺序。展开一次即可看到补充结论、诊断事实、故障机制、故障链、补充建议及证据节点。已记录 Span 的节点可以定位现有 Trace 树或从独立归档打开 Trace。缺少定位的节点保留报告中的标签。接口及存储沿用现有契约。
 - 固定 master 与新版 Chrome 以同源样本覆盖中文、英文、默认折叠、编号、证据描述、未知节点和 390 像素视口。隔离库用真实 PostgreSQL、ClickHouse 和两套 REST 跑归档诊断并读回已保存的补充事实和 Span 标识。生产候选使用该原生报告核验渲染。全量单测 571 项通过、1 项打包用例跳过，Core/REST 类型检查、无持久构建缓存的生产构建通过，60 条生产路由一致。 43953 更新到 `9p9jqOXyXap3wg7exf9OA`，复验了账户登录、真实 Trace 筛选及已有归档。原版关联模块证据网格依赖每条发现的模块证据引用。当前报告未返回该关系，仍由报告的模块卡展示已归档证据。
 
 ### M28 · Skill 版本卡的七天调用
 
-- 对照固定 master 的 `SkillCatalogV2.tsx:2113–2123`，[版本卡](../../../apps/web/src/components/skills/SkillCatalogVersionComparison.tsx)恢复每个版本有调用时的七天次数。概览、版本列表和对比读取同一批已有的版本统计，切换页签和进入对比复用已读数据。版本集合变化后更新统计。统计暂时失败时，重新进入概览或版本页即可重试。版本作者仍缺同口径数据。
+- 对照固定 master 的 `SkillCatalogV2.tsx:2113–2123`，[版本卡](../../../apps/web/src/components/modules/optimization/library/SkillCatalogVersionComparison.tsx)恢复每个版本有调用时的七天次数。概览、版本列表和对比读取同一批已有的版本统计，切换页签和进入对比复用已读数据。版本集合变化后更新统计。统计暂时失败时，重新进入概览或版本页即可重试。版本作者仍缺同口径数据。
 - 双版 Chrome 用同源样本复现新版版本行缺少调用次数，复验有值、零值、同页切换、对比方向和临时失败重试。隔离 PostgreSQL、ClickHouse 入库三个带明确版本的 OTLP 执行，两套 REST 均按版本读回 1 次和 2 次。571 项单测通过，1 项打包用例跳过。Core/REST 类型检查、生产构建通过，60 条生产路由一致。43953 更新至 `a1qmvA6hqGkK2riM0Es2t`，Chrome 从现有 Skill 进入版本页并读回版本行。
 
 ### M23 · 工作快照变化后的质量门禁
 
-- 对照固定 master 的 `SkillWorkbenchShell.tsx:830–864,930–937` 和 `SkillDetailWorkspace.tsx:64–74,121–143`。[工作台](../../../apps/web/src/components/skill-workbench/SkillWorkbench.tsx)按实际草稿文件变化更新评估区。文件内容变化后重新读当前门禁并使上次读取失效。内容相同的会话刷新沿用结果，保留正在进行的静态评估。[右栏状态按钮](../../../apps/web/src/components/skill-workbench/WorkbenchStaticQuality.tsx)恢复状态颜色、图标、待加载、文件变更和高风险问题数。发布条件继续由现有 Core 按当前快照校验。
+- 对照固定 master 的 `SkillWorkbenchShell.tsx:830–864,930–937` 和 `SkillDetailWorkspace.tsx:64–74,121–143`。[工作台](../../../apps/web/src/components/modules/optimization/workbench/SkillWorkbench.tsx)按实际草稿文件变化更新评估区。文件内容变化后重新读当前门禁并使上次读取失效。内容相同的会话刷新沿用结果，保留正在进行的静态评估。[右栏状态按钮](../../../apps/web/src/components/modules/optimization/workbench/WorkbenchStaticQuality.tsx)恢复状态颜色、图标、待加载、文件变更和高风险问题数。发布条件继续由现有 Core 按当前快照校验。
 - Chrome 用同一个 v0 快照复现文件已更新但旧门禁仍允许发布。中英文候选覆盖文件顺序变化、内容变化、新结果延迟及旧结果到期，中文候选从评估页实际触发新快照复评，验证通过后才重新可发布。隔离 PostgreSQL、ClickHouse 和两套 REST 验证同一工作版本的文件替换、报告变为待评估及新内容通过，双实例读回一致。生产构建和类型检查通过，60 条生产路由一致，571 项单测通过、1 项打包用例跳过。43953 更新到 `mSiw6S_ua-yk9QKujJIVE`，Chrome 读回实际会话的 `SKILL.md`，与 REST 一致。
 
 ### M36–M37 · 模型注册的保存确认与取消
 
-- 对照固定 master 的 `ModelConfigManager.tsx:243–334,437–442`。[编辑表单](../../../apps/web/src/components/platform/RegisteredModelEditor.tsx)区分连接失败、明确拒绝和保存结果无法确认。保存响应丢失时保留输入并提示查看列表。「返回列表」读取成功后展示当前配置，读取失败仍可检查或取消返回。取消连接测试后可立即重试，旧请求无法替换新请求的结果。沿用现有模型设置 REST。
+- 对照固定 master 的 `ModelConfigManager.tsx:243–334,437–442`。[编辑表单](../../../apps/web/src/components/modules/platform/RegisteredModelEditor.tsx)区分连接失败、明确拒绝和保存结果无法确认。保存响应丢失时保留输入并提示查看列表。「返回列表」读取成功后展示当前配置，读取失败仍可检查或取消返回。取消连接测试后可立即重试，旧请求无法替换新请求的结果。沿用现有模型设置 REST。
 - 同源 Chrome 复现保存已提交后把丢失的响应当作普通网络错误。中英文生产候选验证读回失败后重试、明确拒绝后的正常重试入口、取消连接测试后立即重试和旧响应迟到。隔离 PostgreSQL、ClickHouse 及两实例使用本机模型夹具，主动丢弃已提交的保存响应，从另一实例核对只存在一条新模型。生产构建及接口类型检查通过，571 项单测通过、1 项打包用例跳过，60 条生产路由一致。43953 更新到 `xgTHFL3-H1Ln4OgI5pCTx`，Chrome 读回预览已有模型并打开编辑表单，凭据仍以配置状态展示。
 
 ### M29 · 重新诊断的提交及报告切换
 
-- 对照固定 master 的 `AgentDebugCard.tsx:290–309,450–454`。[执行诊断](../../../apps/web/src/components/diagnosis/AgentDebugPanel.tsx)在重新提交后切换到本次任务，暂时隐藏上次报告、进度和优化入口。收到新任务后显示该任务的进度，完成后才从本次发现进入优化。Skills 步骤核验沿用独立提交。
+- 对照固定 master 的 `AgentDebugCard.tsx:290–309,450–454`。[执行诊断](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugPanel.tsx)在重新提交后切换到本次任务，暂时隐藏上次报告、进度和优化入口。收到新任务后显示该任务的进度，完成后才从本次发现进入优化。Skills 步骤核验沿用独立提交。
 - 组件验证复现了旧报告在新请求等待时残留。隔离浏览器用受控响应验证提交、独立 Skills 核验、本次模块进度及最终报告。572 项单测通过，1 项打包用例跳过，Web 及 Core/REST 类型检查通过。43953 的 REST 暂不可用，本次浏览器验证使用当前源码，尚待生产预览复验。
 
 ## 执行安排
@@ -1450,56 +1452,56 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 
 | 标记 | 契约 |
 | --- | --- |
-| O1–O2 | [Trace 导入/详情/导出][O1]、[观测查询、任务统计和仪表盘](../../../apps/server/rest-interfaces/observation-records.openapi.json)、[Agent 和看板分项][O2]。M03 当前列表请求使用 `GET /v1/projects/{projectId}/observation/observation-data`，控制器同时接收 `/observation/data`。M02 使用 `GET /v1/projects/{projectId}/observation/agents`。 |
-| O3–O5 | [标签][O3]、[执行标签](../../../apps/server/rest-interfaces/execution-tags.openapi.json)、[协作][O4]、[遥测接收][O5]。版本分析用 [观测对比接口][E5]。 |
-| E1–E4 | [普通实验、数据集、评估器][E1]、[实验管理](../../../apps/server/rest-interfaces/experiment-management.openapi.json)、[Benchmark][E2]、[数据集生成][E3]、[自定义评估器][E4]。 |
-| E5–E6 | [质量与版本分析][E5]、[评测配置](../../../apps/server/rest-interfaces/evaluation-config.openapi.json)、[旧评测记录](../../../apps/server/rest-interfaces/evaluation-record.openapi.json)、[重评](../../../apps/server/rest-interfaces/evaluation-requests.openapi.json)、[Agent 评测版本][E6]。 |
-| E7–E8 | [专项评测][E7]、[轨迹与轨迹实验][E8]、[批评测](../../../apps/server/rest-interfaces/evaluation-batches.openapi.json)、[工作台评测](../../../apps/server/rest-interfaces/workbench-evaluation.openapi.json)。 |
-| D1–D3 | [诊断运行][D1]、[用例诊断](../../../apps/server/rest-interfaces/experiment-case-diagnosis.openapi.json)、[故障记录][D2]、[故障注入](../../../apps/server/rest-interfaces/fault-injection.openapi.json)、[会话对话][D3]、[Agent 调试](../../../apps/server/rest-interfaces/execution-agent-debug.openapi.json)。 |
-| S1–S5 | [Skill 库][S1]、[库写入](../../../apps/server/rest-interfaces/skill-library-writes.openapi.json)、[工作台][S2]、[Skill 工作流][S3]、[生成附件][S4]、[优化会话][S5]、[候选](../../../apps/server/rest-interfaces/skill-candidates.openapi.json)。 |
-| P1–P6 | [登录][P1]、[账号][P2]、[引导][P3]、[模型配置][P4]、[客户端安装][P5]、[设备](../../../apps/server/rest-interfaces/platform-clients.openapi.json)、[用量][P6]。 |
+| O1–O2 | [Trace 导入/详情/导出][O1]、[观测查询、任务统计和仪表盘](../../../apps/server/rest-interfaces/observation/observation-records.openapi.json)、[Agent 和看板分项][O2]。M03 当前列表请求使用 `GET /v1/projects/{projectId}/observation/observation-data`，控制器同时接收 `/observation/data`。M02 使用 `GET /v1/projects/{projectId}/observation/agents`。 |
+| O3–O5 | [标签][O3]、[执行标签](../../../apps/server/rest-interfaces/observation/execution-tags.openapi.json)、[协作][O4]、[遥测接收][O5]。版本分析用 [观测对比接口][E5]。 |
+| E1–E4 | [普通实验、数据集、评估器][E1]、[实验管理](../../../apps/server/rest-interfaces/evaluation/experiment-management.openapi.json)、[Benchmark][E2]、[数据集生成][E3]、[自定义评估器][E4]。 |
+| E5–E6 | [质量与版本分析][E5]、[评测配置](../../../apps/server/rest-interfaces/evaluation/evaluation-config.openapi.json)、[旧评测记录](../../../apps/server/rest-interfaces/evaluation/evaluation-record.openapi.json)、[重评](../../../apps/server/rest-interfaces/evaluation/evaluation-requests.openapi.json)、[Agent 评测版本][E6]。 |
+| E7–E8 | [专项评测][E7]、[轨迹与轨迹实验][E8]、[批评测](../../../apps/server/rest-interfaces/evaluation/evaluation-batches.openapi.json)、[工作台评测](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json)。 |
+| D1–D3 | [诊断运行][D1]、[用例诊断](../../../apps/server/rest-interfaces/diagnosis/experiment-case-diagnosis.openapi.json)、[故障记录][D2]、[故障注入](../../../apps/server/rest-interfaces/foundation/fault-injection/fault-injection.openapi.json)、[会话对话][D3]、[Trace 诊断](../../../apps/server/rest-interfaces/diagnosis/execution-trace-diagnosis.openapi.json)。 |
+| S1–S5 | [Skill 库][S1]、[库写入](../../../apps/server/rest-interfaces/optimization/skill-library-writes.openapi.json)、[工作台][S2]、[Skill 工作流][S3]、[生成附件][S4]、[优化会话][S5]、[候选](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json)。 |
+| P1–P6 | [登录][P1]、[账号][P2]、[引导][P3]、[模型配置][P4]、[客户端安装][P5]、[设备](../../../apps/server/rest-interfaces/foundation/device-management/platform-clients.openapi.json)、[用量][P6]。 |
 
-[O1]: ../../../apps/server/rest-interfaces/observation.openapi.json
-[O2]: ../../../apps/server/rest-interfaces/agent-overview.openapi.json
-[O3]: ../../../apps/server/rest-interfaces/trace-tags.openapi.json
-[O4]: ../../../apps/server/rest-interfaces/collaborations.openapi.json
-[O5]: ../../../apps/server/rest-interfaces/observation-ingestion.openapi.json
-[E1]: ../../../apps/server/rest-interfaces/evaluation.openapi.json
-[E2]: ../../../apps/server/rest-interfaces/benchmark.openapi.json
-[E3]: ../../../apps/server/rest-interfaces/dataset-generation.openapi.json
-[E4]: ../../../apps/server/rest-interfaces/custom-evaluators.openapi.json
-[E5]: ../../../apps/server/rest-interfaces/evaluation-insights.openapi.json
-[E6]: ../../../apps/server/rest-interfaces/agent-evaluation-versions.openapi.json
-[E7]: ../../../apps/server/rest-interfaces/specialized-evaluation.openapi.json
-[E8]: ../../../apps/server/rest-interfaces/trajectory-evaluation.openapi.json
-[D1]: ../../../apps/server/rest-interfaces/diagnosis.openapi.json
-[D2]: ../../../apps/server/rest-interfaces/fault-history.openapi.json
-[D3]: ../../../apps/server/rest-interfaces/diagnosis-conversation.openapi.json
-[S1]: ../../../apps/server/rest-interfaces/skill-library.openapi.json
-[S2]: ../../../apps/server/rest-interfaces/skill-workbench.openapi.json
-[S3]: ../../../apps/server/rest-interfaces/skill-workflows.openapi.json
-[S4]: ../../../apps/server/rest-interfaces/skill-generator-assets.openapi.json
-[S5]: ../../../apps/server/rest-interfaces/skill-optimization-session.openapi.json
-[P1]: ../../../apps/server/rest-interfaces/login.openapi.json
-[P2]: ../../../apps/server/rest-interfaces/account-settings.openapi.json
-[P3]: ../../../apps/server/rest-interfaces/quickstart-guide.openapi.json
-[P4]: ../../../apps/server/rest-interfaces/model-config.openapi.json
-[P5]: ../../../apps/server/rest-interfaces/client-install.openapi.json
-[P6]: ../../../apps/server/rest-interfaces/usage-admin.openapi.json
+[O1]: ../../../apps/server/rest-interfaces/observation/observation.openapi.json
+[O2]: ../../../apps/server/rest-interfaces/observation/agent-overview.openapi.json
+[O3]: ../../../apps/server/rest-interfaces/observation/trace-tags.openapi.json
+[O4]: ../../../apps/server/rest-interfaces/observation/collaborations.openapi.json
+[O5]: ../../../apps/server/rest-interfaces/observation/observation-ingestion.openapi.json
+[E1]: ../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json
+[E2]: ../../../apps/server/rest-interfaces/evaluation/benchmark.openapi.json
+[E3]: ../../../apps/server/rest-interfaces/evaluation/dataset-generation.openapi.json
+[E4]: ../../../apps/server/rest-interfaces/evaluation/custom-evaluators.openapi.json
+[E5]: ../../../apps/server/rest-interfaces/evaluation/evaluation-insights.openapi.json
+[E6]: ../../../apps/server/rest-interfaces/evaluation/agent-evaluation-versions.openapi.json
+[E7]: ../../../apps/server/rest-interfaces/evaluation/specialized-evaluation.openapi.json
+[E8]: ../../../apps/server/rest-interfaces/evaluation/trajectory-evaluation.openapi.json
+[D1]: ../../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json
+[D2]: ../../../apps/server/rest-interfaces/observation/fault-history.openapi.json
+[D3]: ../../../apps/server/rest-interfaces/diagnosis/diagnosis-conversation.openapi.json
+[S1]: ../../../apps/server/rest-interfaces/optimization/skill-library.openapi.json
+[S2]: ../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json
+[S3]: ../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json
+[S4]: ../../../apps/server/rest-interfaces/optimization/skill-generator-assets.openapi.json
+[S5]: ../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json
+[P1]: ../../../apps/server/rest-interfaces/project-auth/login.openapi.json
+[P2]: ../../../apps/server/rest-interfaces/project-auth/account-settings.openapi.json
+[P3]: ../../../apps/server/rest-interfaces/foundation/quickstart/quickstart-guide.openapi.json
+[P4]: ../../../apps/server/rest-interfaces/foundation/model-config/model-config.openapi.json
+[P5]: ../../../apps/server/rest-interfaces/foundation/device-management/client-install.openapi.json
+[P6]: ../../../apps/server/rest-interfaces/foundation/usage/usage-admin.openapi.json
 
 ### M26 · Skill 优化目录的搜索范围
 
-- 对照固定 master 的 `src/app/(main)/skill-opt/page.tsx:44–97,157–180`。[优化目录](../../../apps/web/src/components/optimization/SkillOptimization.tsx)沿用原版三栏和选择逻辑。通过现有优化目录 REST 搜索名称和描述，显示当前账号可见的匹配总数，按当前关键词分页。搜索过程中保留原 Skill、版本和文件预览。分页复用管理中心已有的游标读取。
+- 对照固定 master 的 `src/app/(main)/skill-opt/page.tsx:44–97,157–180`。[优化目录](../../../apps/web/src/components/modules/optimization/SkillOptimization.tsx)沿用原版三栏和选择逻辑。通过现有优化目录 REST 搜索名称和描述，显示当前账号可见的匹配总数，按当前关键词分页。搜索过程中保留原 Skill、版本和文件预览。分页复用管理中心已有的游标读取。
 - 隔离浏览器用同一份受控目录响应复现首批之外的结果漏搜，验证命中后续页中的 Skill、总数和历史版本预览保留。游标组件验证查询切换、迟到响应、分页失败后同游标重试和去重。572 项单测通过，1 项打包用例跳过，Web 及 Core/REST 类型检查通过。真实预览尚待复验。
 
 ### M23 · 工作台生成完成后的对话续读
 
-- 对照固定 master 的 `GenerationConversation.tsx:330–341,428–460`。[工作台生成对话](../../../apps/web/src/components/optimization/SkillGenerator.tsx)在生成完成时立即读取会话历史，右栏文件仍沿现有同步入口获取。临时读失败或响应尚缺本轮回复时保留已有对话和本轮诉求，提供单独的历史重试。确认新回复后由已保存的消息替换临时记录。使用消息 ID 区分重复诉求。已明确无权的历史不继续显示。
+- 对照固定 master 的 `GenerationConversation.tsx:330–341,428–460`。[工作台生成对话](../../../apps/web/src/components/modules/optimization/SkillGenerator.tsx)在生成完成时立即读取会话历史，右栏文件仍沿现有同步入口获取。临时读失败或响应尚缺本轮回复时保留已有对话和本轮诉求，提供单独的历史重试。确认新回复后由已保存的消息替换临时记录。使用消息 ID 区分重复诉求。已明确无权的历史不继续显示。
 - 中英文浏览器使用相同的会话和流响应验证。修复前保持文件同步请求时不读取历史。组件回归另复现读回 503 后对话消失。修复后覆盖同步仍进行却读取历史、503、旧快照、重复诉求、最终读回和整个流程只提交一次生成。Web 和 Core/REST 类型检查及 572 项单测通过，1 项打包用例跳过。真实预览尚待复验。
 
 ### N06.1 · 用例分析重试的状态与流程对齐
 
-- 对照固定 master 的 `skill-eval/page.tsx:4266–4295,1336–1389`。[轨迹评测执行区](../../../apps/web/src/components/evaluation/TrajectoryEvaluation.tsx)点击重试后立即将对应行及执行计数切为进行中，收起上次失败并暂停该行的重试和删除。提交被拒绝时恢复原记录及操作。继续使用现有评测 REST，将结果版本变化作为本次读回的依据。指定 Skill 的流程对齐等待本次评测进入终态。
+- 对照固定 master 的 `skill-eval/page.tsx:4266–4295,1336–1389`。[轨迹评测执行区](../../../apps/web/src/components/modules/evaluation/TrajectoryEvaluation.tsx)点击重试后立即将对应行及执行计数切为进行中，收起上次失败并暂停该行的重试和删除。提交被拒绝时恢复原记录及操作。继续使用现有评测 REST，将结果版本变化作为本次读回的依据。指定 Skill 的流程对齐等待本次评测进入终态。
 - 浏览器使用受控响应复现旧实现提交期间仍显示失败。新版验证慢提交、批次计数、旧快照、新评分和一次真实页面对齐请求，另用中文验证提交拒绝。572 项单测通过，1 项打包用例跳过，Web 和 Core/REST 类型检查通过。生产预览及真实模型评测尚待复验。
 - 预览依赖恢复后，复用原 PostgreSQL、ClickHouse 容器及原预览数据库。43954 验证账号登录、诊断归档摘要和 Skill 运行数据。43953 更新到生产构建 `1fZRlfe-jzpsguqgsqz99`，构建路由清单 60 项一致。通过新前端读回已有诊断、Skill 搜索、工作台会话及 `SKILL.md`，浏览器读取到 25 条符合筛选的预览 Trace，包含 OpenCode。用例重试本轮以受控响应验证。
 
@@ -1511,12 +1513,12 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 
 ### M27、M30 · 优化报告的复测状态
 
-- 对照固定 master 的 `SkillWorkbenchShell.tsx:622–637` 和 `OptimizationRecordsPanel.tsx:240–246`，恢复点击后的复测提示及结果更新。候选的同步复测按租约、异步复测按任务状态投影为现有 REST 的「复测中」。报告打开时自动读回活跃候选，临时失败后继续读取，完成、失去访问权限或收起报告即停止。发布版本元数据单独读取。沿用现有复测入口及持久化结构。[优化报告](../../../apps/web/src/components/optimization/SkillCandidateRecords.tsx)
+- 对照固定 master 的 `SkillWorkbenchShell.tsx:622–637` 和 `OptimizationRecordsPanel.tsx:240–246`，恢复点击后的复测提示及结果更新。候选的同步复测按租约、异步复测按任务状态投影为现有 REST 的「复测中」。报告打开时自动读回活跃候选，临时失败后继续读取，完成、失去访问权限或收起报告即停止。发布版本元数据单独读取。沿用现有复测入口及持久化结构。[优化报告](../../../apps/web/src/components/modules/optimization/SkillCandidateRecords.tsx)
 - 在双实例系统测试中暂缓同一诊断候选的实际 OpenCode 模型响应。修复前两实例均读到「待复测」，修复后均读到「复测中」，完成后读回基线 0 分、候选 100 分。中英文浏览器受控响应覆盖自动刷新、新分数、503 恢复、权限撤销和收起后停止读取。572 项单测通过，1 项打包用例跳过。Web 和 Core/REST 类型检查及生产构建通过。43953 更新至 `pE66eqK8fVHM5Kf2Gv25Z`，60 条路由一致，账号登录、已有诊断归档、Skill 和工作台数据均从预览读回。[跨实例系统测试](../../../test/ST/optimization/skill-catalog-multi-instance.test.mjs)
 
 ### M29–M30 · 诊断模块的新进展提示
 
-- 对照固定 master 的 `AgentDebugCard.tsx:552–630`、`agent-debug-presentation.ts:58–82` 与 `DiagnosisModuleStatus.tsx:36–60`。迁回新模块事件短暂高亮、可折叠卡及保留本次展开状态。模块按首条事件的到达顺序展示。同次诊断的短快照保留已有过程，只接受当前任务的事件。临时失败仍可查看已收到的过程，读取被拒绝后清除。不依赖新的 REST 事件或字段。[诊断模块与报告](../../../apps/web/src/components/diagnosis/AgentDebugReportContent.tsx)
+- 对照固定 master 的 `AgentDebugCard.tsx:552–630`、`agent-debug-presentation.ts:58–82` 与 `DiagnosisModuleStatus.tsx:36–60`。迁回新模块事件短暂高亮、可折叠卡及保留本次展开状态。模块按首条事件的到达顺序展示。同次诊断的短快照保留已有过程，只接受当前任务的事件。临时失败仍可查看已收到的过程，读取被拒绝后清除。不依赖新的 REST 事件或字段。[诊断模块与报告](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/AgentDebugReportContent.tsx)
 - 受控中文浏览器复现缺少高亮、错收另一任务的进展及权限失败后继续显示事件。中英文验证模块到达与短暂高亮、非当前快照、503 保留和 403 清除。575 项单测通过，1 项打包用例跳过，Web 和 Core/REST 类型检查通过。生产构建 `o0grBw8sRRFSazS_BDn_v` 已部署至 43953，60 项路由一致。账号登录及已有私有诊断归档用所属账号通过 HTTP 读回，浏览器使用另一账号访问同一归档返回不可见。实时外部运行器的模块产物与优化计划交接仍见 M29–M30。
 
 ### N06.1 · 流程语义对齐与归因证据
@@ -1542,20 +1544,20 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 
 ### N06.1 · 用例详情的失败提示与无 Trace 状态
 
-- 固定 master 的 `ExecutionRecordsTable.tsx:324–343` 从评测行打开实验 Case 详情，`ExperimentCaseDetail.tsx:739–751` 在输入和输出之前显示失败原因，版式来自 `BenchmarkFailureNotice.tsx:54–75`。[新版 Case 详情](../../../apps/web/src/components/evaluation/ExperimentCaseDetail.tsx)沿用提示位置、错误色和结构。轨迹评测从现有 Case REST 读已保存的原因、错误码和编号。普通实验复用报告中的作业故障编号，说明来源为实验。当用例当前从运行中变为失败时，继续读回该故障编号。未生成 Trace 的失败用例仍可读，须核实已纳入实验且与固定评测集条目一致。
+- 固定 master 的 `ExecutionRecordsTable.tsx:324–343` 从评测行打开实验 Case 详情，`ExperimentCaseDetail.tsx:739–751` 在输入和输出之前显示失败原因，版式来自 `BenchmarkFailureNotice.tsx:54–75`。[新版 Case 详情](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDetail.tsx)沿用提示位置、错误色和结构。轨迹评测从现有 Case REST 读已保存的原因、错误码和编号。普通实验复用报告中的作业故障编号，说明来源为实验。当用例当前从运行中变为失败时，继续读回该故障编号。未生成 Trace 的失败用例仍可读，须核实已纳入实验且与固定评测集条目一致。
 - [双实例系统测试](../../../test/ST/evaluation/experiment-multi-instance.test.mjs)先复现已保存原因在 Case REST 消失，修复后验证两实例读回相同诊断、重试成功后清除失败，并实际运行 OpenCode 的正常、失败、取消及恢复。19 项通过。用例读取单测先复现缺 Trace 时误判为未纳入实验，中英文浏览器用受控 REST 复验失败提示在证据之前、无 Trace、从运行变失败、已完成及未纳入实验。576 项单测通过，1 项打包用例跳过，Web/Core 类型检查和生产构建通过。43953 更新至 `20mF81bG5-2amkMl8K1IB`，60 项生产路由一致，原账号读回既有诊断、Skill 和已完成实验用例。失败样本来自隔离系统测试及浏览器夹具。
 - 复核流程对齐对应关系。固定 master 的 `skill-eval/page.tsx:1357–1389` 在后台完成对齐，`4331–4393` 展示汇总分，单条评测结果从行内进入实验 Case。新版的手动「流程对齐分析」区和 Mermaid 源码展示仍是界面差异。这里没有对应的 master 图形子界面。归因写入优化点、诊断后的计划审阅与优化工具回执继续按 N06.1、M29–M30 跟踪。
 
 ### M30 · 诊断报告的阶段时间和权限状态
 
-- 对照固定 master 的 `DiagnosisRunPanel.tsx:30–81`、`AgentDebugCard.tsx:480–551` 和 `safe-uuid.ts`，在 [Case 诊断报告](../../../apps/web/src/components/diagnosis/DiagnosisRunView.tsx)复用「诊断任务概况」。等待时间按已保存的任务入队时间计算，最近真实进展来自后台各阶段的状态更新时间，最近成功读取状态由浏览器单独记录。后台仅为实际执行的阶段记录时间。旧报告缺少时刻时仍可读原状态。
+- 对照固定 master 的 `DiagnosisRunPanel.tsx:30–81`、`AgentDebugCard.tsx:480–551` 和 `safe-uuid.ts`，在 [Case 诊断报告](../../../apps/web/src/components/modules/diagnosis/DiagnosisRunView.tsx)复用「诊断任务概况」。等待时间按已保存的任务入队时间计算，最近真实进展来自后台各阶段的状态更新时间，最近成功读取状态由浏览器单独记录。后台仅为实际执行的阶段记录时间。旧报告缺少时刻时仍可读原状态。
 - 轮询短暂失败时保留本轮已收到的阶段证据。报告读取返回 401、403 或 404 时清除页面中的报告和输入快照，另一任务的响应也不会覆盖当前报告。迁入 master 的 HTTP 兼容 UUID，用于重新诊断、诊断与独立 Skills 核验的提交。重试复用原提交编号。
 - 用例任务单测先复现阶段记录无时间。[双实例 Benchmark 系统测试](../../../test/ST/evaluation/benchmark-native.test.mjs)使用已注册设备和本地评分夹具，验证后台报告的入队时间、各阶段持久化时间及跨实例一致。中英文浏览器用受控响应复验等待时间、真实进展、最近读取、模拟普通 HTTP 缺少 `crypto.randomUUID` 时重试键复用、503 保留与 403 清除。577 项单测通过，1 项打包用例跳过，Web/Core 类型与生产构建通过。
 - 宿主磁盘耗尽引发 Docker 停机。恢复本地运行中的预览数据卷后，按已有部署记录核对 PostgreSQL 和 ClickHouse 的数据库及 Docker 实际端口，43954 通过既有归档及 Skill 运行读回。43953 更新至 `sqtouYYq-GyXjZcuav2tI`，60 项生产路由一致，账号登录和已有数据读回通过。实际模型维度的中间产物、诊断到计划交接和 OpenCode 优化回执继续按 M29–M30 跟踪。
 
 ### M29–M30 · 模块进展的证据回链与归档前的分析
 
-- 对照固定 master 的 `progress-observer.ts:48–92` 和 `DiagnosisProgressFeed.tsx:31–68`。[模块进展](../../../apps/web/src/components/diagnosis/DiagnosisProgressFeed.tsx)复用来源分类、近期条目与「查看较早内容」，通过现有 Trace 定位入口链接归档 Span。静态检查先写入实际受检步骤。模型响应校验通过后，引用对应 Span 的发现按模块加入同一批进展，并在归档前保存。任务续跑可用已保存的报告草案完成归档，无需重发模型请求。[诊断 Core](../../../packages/core/diagnosis/application/native-agent-debug.ts)
+- 对照固定 master 的 `progress-observer.ts:48–92` 和 `DiagnosisProgressFeed.tsx:31–68`。[模块进展](../../../apps/web/src/components/modules/diagnosis/DiagnosisProgressFeed.tsx)复用来源分类、近期条目与「查看较早内容」，通过现有 Trace 定位入口链接归档 Span。静态检查先写入实际受检步骤。模型响应校验通过后，引用对应 Span 的发现按模块加入同一批进展，并在归档前保存。任务续跑可用已保存的报告草案完成归档，无需重发模型请求。[诊断 Core](../../../packages/core/diagnosis/application/native-agent-debug.ts)
 - 单测先复现归档前查不到模型进展，验证归档启动前即可读取真正的模型发现及锚点、租约中断后从草案继续。双实例系统测试使用固定模型响应，从两套 REST 读相同静态证据引用，复验已校验的分析、失败及取消。同套件还实际运行 OpenCode 调试工作台。中文和英文受控浏览器分别验证 Trace 定位、原链接、多次更新及早期条目。578 项单测通过，1 项打包用例跳过，Core/REST 类型、Web 类型和生产构建通过。
 - 系统测试期间 Docker 因宿主磁盘耗尽再次停止。恢复现有 PostgreSQL、ClickHouse 容器及预览后端连接，原预览数据库保留。43953 更新至 `40tNC2zPaPF1lLGNTZZIq`，路由清单 60 项一致。部署后使用 `http://localhost:43953` 通过账号登录并读回原 Trace 和诊断归档。当前预览的已配置账号登录源为 `localhost`。逐工具回执和工作台计划交接仍见 M29–M30。
 

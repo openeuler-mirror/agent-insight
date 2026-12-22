@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildRunTraceNodes, createTraceTreeLookup, type TraceNodeItem } from '../../../../../apps/web/src/lib/diagnosis/trace-tree';
-import { buildTracePortrait, readTraceSource } from '../../../../../apps/web/src/lib/diagnosis/trace-portrait';
+import { buildRunTraceNodes, createTraceTreeLookup, type TraceNodeItem } from '../../../../../apps/web/src/lib/modules/diagnosis/trace-tree';
+import { buildTracePortrait, readTraceSource } from '../../../../../apps/web/src/lib/modules/diagnosis/trace-portrait';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 
 test('frozen child-agent evidence resolves by native span before a repeated local interaction index', () => {

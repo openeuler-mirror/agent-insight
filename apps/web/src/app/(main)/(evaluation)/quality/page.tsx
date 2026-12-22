@@ -1,6 +1,6 @@
-import { QualityInsights } from '@/components/evaluation/QualityInsights';
+import { QualityInsights } from '@/components/modules/evaluation/QualityInsights';
 import { getServerI18n } from '@/i18n/server';
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 
 export const dynamic = 'force-dynamic';
 

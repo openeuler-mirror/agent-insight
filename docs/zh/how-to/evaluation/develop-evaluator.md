@@ -44,7 +44,7 @@ JS
 ```
 
 4. [加载器](../../../../extensions/evaluation/evaluators/index.ts)逐项核对身份和输入顺序。同一身份不能重复。标记 `requiresJudge` 的条目在未注入 judge 时会被跳过。为模型指标准备无模型、有效响应和无效响应三种测试，证据中保留失败原因。
-5. 逐处核对[实验输入校验](../../../../packages/core/evaluation/validation/experiment-input.ts)、[评估器列表](../../../../apps/web/src/components/evaluation/EvaluatorCatalog.tsx)、[选择器](../../../../apps/web/src/components/evaluation/ExperimentEvaluatorPicker.tsx)与[证据呈现](../../../../apps/web/src/lib/preset-scoring-evidence.ts)。注册成功只说明服务能找到实现。用户还需要能选择它、理解输入要求并查看评分依据。
+5. 逐处核对[实验输入校验](../../../../packages/core/evaluation/validation/experiment-input.ts)、[评估器列表](../../../../apps/web/src/components/modules/evaluation/EvaluatorCatalog.tsx)、[选择器](../../../../apps/web/src/components/modules/evaluation/ExperimentEvaluatorPicker.tsx)与[证据呈现](../../../../apps/web/src/lib/modules/evaluation/preset-scoring-evidence.ts)。注册成功只说明服务能找到实现。用户还需要能选择它、理解输入要求并查看评分依据。
 
 ## 验收
 

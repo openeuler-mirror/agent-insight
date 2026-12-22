@@ -1,9 +1,9 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
 import Link from 'next/link';
-import { SkillLibraryDetail } from '@/components/skills/SkillLibrary';
-import { SkillLibraryShell } from '@/components/skills/SkillLibraryShell';
-import { PageHeader } from '@/components/shell/PageContainer';
+import { SkillLibraryDetail } from '@/components/modules/optimization/library/SkillLibrary';
+import { SkillLibraryShell } from '@/components/modules/optimization/library/SkillLibraryShell';
+import { PageHeader } from '@/components/shared/layout/PageContainer';
 
 export const dynamic = 'force-dynamic';
 

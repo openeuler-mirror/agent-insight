@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createClientErrorIngest } from '../../../../../apps/web/src/lib/server/client-errors';
+import { createClientErrorIngest } from '../../../../../apps/web/src/lib/shared/server/client-errors';
 import type { LogFields } from '../../../../../packages/core/foundation/common/logging/logger';
 
 test('Web diagnostics correlate the browser error without accepting cross-origin or unbounded data', async () => {
