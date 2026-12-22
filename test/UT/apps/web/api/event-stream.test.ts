@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readServerEvents } from '../../../../../apps/web/src/lib/api/event-stream';
+import { readServerEvents } from '../../../../../apps/web/src/lib/api/shared/event-stream';
 
 function events(...chunks: (string | Uint8Array)[]) {
   return new Response(new ReadableStream<Uint8Array>({ start(controller) {

@@ -19,7 +19,7 @@ Use the Web origin and personal capture credential from Client Installation. Sta
 - Preserve `traceId`, `spanId`, `parentSpanId` and timestamps. Reuse identifiers on retry. See [session aggregation](../../../packages/core/observation/application/session-turns.ts).
 - JiuwenSwarm Enterprise should report the stable device catalog ID in `gen_ai.agent.id` and a readable name in `gen_ai.agent.name`. For multiple Agents per process, attach identity to each execution’s main span.
 - Use `agent_insight.claude.context` for Claude Code context and `agent_insight.collaboration.session` and `agent_insight.collaboration.event` for MCTS relationships. Use the same owner and stable event IDs.
-- Review the [ingestion contract](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json), [conversion tests](../../../test/UT/core/observation/collector-integration-mock.test.ts) and [HTTP tests](../../../test/UT/apps/server/observation/observation-otlp-http.test.ts). Indexing follows acceptance.
+- Review the [ingestion contract](../../../apps/server/rest-interfaces/observation/observation-ingestion.openapi.json), [conversion tests](../../../test/UT/core/observation/collector-integration-mock.test.ts) and [HTTP tests](../../../test/UT/apps/server/observation/observation-otlp-http.test.ts). Indexing follows acceptance.
 
 ## Device and application contracts
 
@@ -27,11 +27,11 @@ After HTTP registration the device uses its credential to upgrade `/v1/projects/
 
 | Area | Specifications |
 | --- | --- |
-| Platform | [Sign-in](../../../apps/server/rest-interfaces/login.openapi.json) · [Models](../../../apps/server/rest-interfaces/model-config.openapi.json) · [Installation](../../../apps/server/rest-interfaces/client-install.openapi.json) |
-| Device | [Registration](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) · [WebSocket](../../../apps/server/rest-interfaces/device-execution.openapi.json) · [Uploads](../../../apps/server/rest-interfaces/artifact-upload.openapi.json) |
-| Observation | [Trace browsing and import](../../../apps/server/rest-interfaces/observation.openapi.json) · [Tags](../../../apps/server/rest-interfaces/trace-tags.openapi.json) |
-| Evaluation | [Evaluation](../../../apps/server/rest-interfaces/evaluation.openapi.json) · [Custom evaluators](../../../apps/server/rest-interfaces/custom-evaluators.openapi.json) · [Experiments](../../../apps/server/rest-interfaces/experiment-management.openapi.json) |
-| Diagnosis | [Trace](../../../apps/server/rest-interfaces/diagnosis.openapi.json) · [Case](../../../apps/server/rest-interfaces/experiment-case-diagnosis.openapi.json) |
-| Skills | [Workbench](../../../apps/server/rest-interfaces/skill-workbench.openapi.json) · [Candidates](../../../apps/server/rest-interfaces/skill-candidates.openapi.json) · [Static evaluation](../../../apps/server/rest-interfaces/workbench-evaluation.openapi.json) |
+| Platform | [Sign-in](../../../apps/server/rest-interfaces/project-auth/login.openapi.json) · [Models](../../../apps/server/rest-interfaces/foundation/model-config/model-config.openapi.json) · [Installation](../../../apps/server/rest-interfaces/foundation/device-management/client-install.openapi.json) |
+| Device | [Registration](../../../apps/server/rest-interfaces/foundation/device-management/device-lifecycle.openapi.json) · [WebSocket](../../../apps/server/rest-interfaces/foundation/device-protocol/device-execution.openapi.json) · [Uploads](../../../apps/server/rest-interfaces/foundation/storage/artifact-upload.openapi.json) |
+| Observation | [Trace browsing and import](../../../apps/server/rest-interfaces/observation/observation.openapi.json) · [Tags](../../../apps/server/rest-interfaces/observation/trace-tags.openapi.json) |
+| Evaluation | [Evaluation](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json) · [Custom evaluators](../../../apps/server/rest-interfaces/evaluation/custom-evaluators.openapi.json) · [Experiments](../../../apps/server/rest-interfaces/evaluation/experiment-management.openapi.json) |
+| Diagnosis | [Trace](../../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json) · [Case](../../../apps/server/rest-interfaces/diagnosis/experiment-case-diagnosis.openapi.json) |
+| Skills | [Workbench](../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json) · [Candidates](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) · [Static evaluation](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
 
 Check security, parameters and implementation status on each operation. Contract-only entries may not be available.

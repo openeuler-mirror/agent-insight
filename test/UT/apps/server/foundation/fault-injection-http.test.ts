@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { type TestContext } from 'node:test';
-import { createFaultInjectionController } from '../../../../../apps/server/src/controllers/fault-injection';
-import { json, type ProjectRequest } from '../../../../../apps/server/src/http/project-request';
+import { createFaultInjectionController } from '../../../../../apps/server/src/controllers/foundation/fault-injection/fault-injection';
+import { json, type ProjectRequest } from '../../../../../apps/server/src/http/shared/project-request';
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createFaultInjectionMock } from '../../../../../packages/core/foundation/fault-injection/adapters/lifecycle-mock';
 

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import {
   composeSkillGeneratorMessage, skillFileReference, skillFileReferenceLines, skillGeneratorMessageParts, skillGeneratorReferenceMarker,
-} from '../../../../../apps/web/src/lib/optimization/skill-file-references';
+} from '../../../../../apps/web/src/lib/modules/optimization/skill-file-references';
 
 const path = '/workspace/demo/SKILL.md';
 

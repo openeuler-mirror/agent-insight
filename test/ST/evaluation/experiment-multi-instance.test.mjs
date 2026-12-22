@@ -2125,7 +2125,7 @@ test('experiment execution and scores are reproducible across two platform insta
     client.stderr.on('data', chunk => { deviceLog = (deviceLog + chunk).slice(-2048); });
     const closed = new Promise(resolve => client.once('close', resolve));
     t.after(async () => { client.kill('SIGTERM'); await closed; });
-    const { editableDataset } = await import('../../../apps/web/src/lib/dataset-presentation.ts');
+    const { editableDataset } = await import('../../../apps/web/src/lib/modules/evaluation/dataset-presentation.ts');
     const jsonl = [{ type: 'dataset', schemaVersion: 1, name: 'Parcel memory' },
       { type: 'case', id: 'parcel', turns: parcelTurns.map(turn => ({ ...turn, expectedOutput: 'unpublished' })) }].map(row => JSON.stringify(row)).join('\n');
     const imported = await fetch(a + datasetPath, { method: 'POST', headers: { Authorization: 'Bearer ' + token,

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { type TestContext } from 'node:test';
-import { createDocumentParsingController } from '../../../../../apps/server/src/controllers/document-parsing';
-import { json, type ProjectRequest } from '../../../../../apps/server/src/http/project-request';
+import { createDocumentParsingController } from '../../../../../apps/server/src/controllers/foundation/common/document-parsing';
+import { json, type ProjectRequest } from '../../../../../apps/server/src/http/shared/project-request';
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createDocumentParser } from '../../../../../packages/core/foundation/common/document-parser';
 

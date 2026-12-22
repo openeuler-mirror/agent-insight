@@ -1,9 +1,9 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { CustomEvaluatorDetail } from '@/components/evaluation/CustomEvaluatorWorkspace';
-import { EvaluatorDetail } from '@/components/evaluation/EvaluatorDetail';
-import { PageContainer } from '@/components/shell/PageContainer';
-import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
+import { CustomEvaluatorDetail } from '@/components/modules/evaluation/CustomEvaluatorWorkspace';
+import { EvaluatorDetail } from '@/components/modules/evaluation/EvaluatorDetail';
+import { PageContainer } from '@/components/shared/layout/PageContainer';
+import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

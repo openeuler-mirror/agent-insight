@@ -22,7 +22,7 @@
 | `TracePortrait`、`CandidateAnalysis`、`DiagnosisFindingReport` | 结构化轨迹报告的内置视图。 |
 | `lib/diagnosis/workbench-model.ts` | 仅供 Web 使用的展示模型。 |
 | `DiagnosisWorkbenchProfile` | 所需制品、可选目录及数据归一化规则。 |
-| `lib/api/diagnosis.ts` | 项目诊断任务 REST 请求与响应。 |
+| `lib/api/modules/diagnosis/diagnosis.ts` | 项目诊断任务 REST 请求与响应。 |
 
 Core 返回领域协议与 JSON，不返回 React 组件、页面布局或样式。适配器只转换数据，不选择另一套整页组件；服务端描述不能要求浏览器下载或执行插件 JavaScript。
 

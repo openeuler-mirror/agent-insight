@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSkillWorkflowApi } from '../../../../../apps/web/src/lib/api/skill-workflows';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createSkillWorkflowApi } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-workflows';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('binds attachment upload and removal to the authenticated conversation', async () => {
   const auth = createSkillWorkflowApi(async (input, init) => {

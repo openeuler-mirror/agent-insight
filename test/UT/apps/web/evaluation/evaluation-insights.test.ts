@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createEvaluationInsightsApi } from '../../../../../apps/web/src/lib/api/evaluation-insights';
+import { createEvaluationInsightsApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-insights';
 
 test('quality monitoring uses the authenticated project for facets, reports and paginated executions', async () => {
   const urls: string[] = [];
