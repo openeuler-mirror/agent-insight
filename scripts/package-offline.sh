@@ -62,7 +62,7 @@ umask 022
 mkdir source
 git -C "$root" archive "$commit" | tar -xf - -C source
 # The daemonless build must be reviewed when the regular image build changes.
-echo 'def13db6408a3425360dd915e72c8290c11b07434dc97f8af3531ac4fb41215e  source/deploy/images/Dockerfile
+echo '77b0119272e7bf7e4bfae1d43672a6aad237515769c50cc0e829dfe0d59f1f81  source/deploy/images/Dockerfile
 04a83ce49d82c7ff381e40bbd2dae602dfcfa51a5799fae4a598cccdbb8c0115  source/.dockerignore' | sha256sum -c -
 tool=source/deploy/images/offline_images.py
 python3 "$tool" fetch "$arch" "$tx" "$ck"
