@@ -38,6 +38,19 @@
 
 ---
 
+## 交给你的 AI 助手安装
+
+把下面的提示词复制给能在本机执行命令的编程助手（如 Claude Code、Codex 或 OpenCode）。
+
+```text
+请在本机安装 Agent Insight 并接入我使用的 Agent，直接执行命令。
+1. 阅读 https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.zh.md 的「快速开始」和「支持平台」。检查已有部署、依赖和本机支持的 Agent（包括你自己），复用已有服务，保留原配置和数据。
+2. 如需新装，将官方仓库的 master 检出到空目录。按同一版本的 docs/zh/how-to/platform/deploy.md 选择一种满足条件的部署方式。需要我登录时暂停，登录后按 docs/zh/how-to/platform/client-install.md 在对应 Agent 的运行环境执行「客户端安装」页生成的命令。不要在回复中展示密码、密钥或含凭据的命令。
+3. 验证看板可访问，用无敏感信息的小任务检查「链路追踪」。告诉我访问地址、已验证的接入项和未完成的步骤，失败时按上述指南排查。
+```
+
+---
+
 ## ✨ 功能特性
 
 - 🔭 **观测** ：查看 Agent 的执行轨迹，追踪模型请求、工具与 Skill 调用、子 Agent 的执行过程，以及受支持框架上报的异常事件。

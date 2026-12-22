@@ -1,7 +1,7 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { createExperimentManagementApi } from '../../../../../apps/web/src/lib/api/experiment-management';
-import { appendCaseEvidence, frozenAppendCandidates } from '../../../../../apps/web/src/lib/experiment-append-cases';
+import { createExperimentManagementApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/experiment-management';
+import { appendCaseEvidence, frozenAppendCandidates } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-append-cases';
 
 test('batch append uses pinned identities and keeps an explicit blank reference override', () => {
   const cases = [{ id: 'pinned-one', input: 'Order 1', expectedOutput: 'Expected' }];
@@ -53,7 +53,7 @@ test('case and result comments are scoped by resource, with identity held in the
 });
 
 test('ordinary progress follows the case attempt and only marks stages supported by evidence', async () => {
-  const { evaluatorFailureMessage, ordinaryCaseTimeline } = await import('../../../../../apps/web/src/lib/experiment-case-progress');
+  const { evaluatorFailureMessage, ordinaryCaseTimeline } = await import('../../../../../apps/web/src/lib/modules/evaluation/experiment-case-progress');
   const base = { id: 'case', input: 'question', state: 'completed' as const, traceId: 'original' };
   const result = { caseId: base.id, evaluator: { key: 'exact', version: '1' }, status: 'scored' as const, score: 0, minimum: 0, maximum: 100 };
   deepEqual(ordinaryCaseTimeline(base, [result], true, false).steps.map(step => step.state),

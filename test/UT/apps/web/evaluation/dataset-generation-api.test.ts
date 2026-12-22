@@ -1,6 +1,6 @@
 import { deepEqual, equal, match } from 'node:assert/strict';
 import { test } from 'node:test';
-import { createDatasetGenerationApi, generationRequestId, generationWindow } from '../../../../../apps/web/src/lib/api/dataset-generation';
+import { createDatasetGenerationApi, generationRequestId, generationWindow } from '../../../../../apps/web/src/lib/api/modules/evaluation/dataset-generation';
 
 test('dataset generation keeps an exact supported UTC window and the legacy UUIDv7 request identity', () => {
   const now = Date.parse('2025-04-08T16:00:00.000Z');

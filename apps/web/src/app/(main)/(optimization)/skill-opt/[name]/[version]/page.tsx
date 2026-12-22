@@ -1,7 +1,7 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { notFound } from 'next/navigation';
-import { SkillOptimizationWorkspace } from '@/components/optimization/SkillOptimization';
-import { optimizationNameFromSegment } from '@/lib/optimization/skill-optimization-workspace';
+import { SkillOptimizationWorkspace } from '@/components/modules/optimization/SkillOptimization';
+import { optimizationNameFromSegment } from '@/lib/modules/optimization/skill-optimization-workspace';
 
 export const dynamic = 'force-dynamic';
 

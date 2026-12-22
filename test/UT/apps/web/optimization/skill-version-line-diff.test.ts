@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diffSkillLines } from '../../../../../apps/web/src/components/skills/skill-version-line-diff';
+import { diffSkillLines } from '../../../../../apps/web/src/lib/modules/optimization/skill-version-line-diff';
 
 test('aligns unchanged Skill lines and counts replacements, insertions and removals', () => {
   const diff = diffSkillLines('title\nA\nold\nA\nend\n', 'title\nA\nnew\nA\nend\nlast\n');

@@ -1,5 +1,5 @@
-import { createClientErrorIngest } from '@/lib/server/client-errors';
-import { webLogger } from '@/lib/server/platform-logger';
+import { createClientErrorIngest } from '@/lib/shared/server/client-errors';
+import { webLogger } from '@/lib/shared/server/platform-logger';
 
 let report: ReturnType<typeof createClientErrorIngest> | undefined;
 
