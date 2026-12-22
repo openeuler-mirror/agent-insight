@@ -15,7 +15,9 @@ ucode 等宿主可能内置 OpenCode 和 Node.js，终端中没有对应命令�
 ### 裁判配置与重装
 
 - 根据安装时的宿主环境识别 `opencode.json`、`opencode.jsonc`、`agent/` 和 `agents/`，以及 `OPENCODE_CONFIG` 和 `OPENCODE_CONFIG_CONTENT` 指定的配置。JSONC 注释和其他字段中的同名文本不算裁判定义。
-- 两个版本均检查 `~/.opencode`。v1 还读取全局目录中的 `config.json`，并将 `OPENCODE_CONFIG_DIR` 作为附加目录。v2 用该变量替换全局目录，默认忽略旧的 `config.json`。v1 使用 `agent`，v2 支持 `agents` 和 `agent`。
+- v1 检查 `~/.opencode` 和全局目录（包括 `config.json`），并将 `OPENCODE_CONFIG_DIR` 作为附加目录。v2 用该变量替换全局目录，默认忽略旧的 `config.json`。v1 使用 `agent`，v2 支持 `agents` 和 `agent`。只有对象形式的同名配置才作为内联裁判定义。
+- v2 可能按项目路径加载 `~/.opencode`。该目录中的定义仅触发检查提示，安装器仍为其他项目安装或保留全局裁判。显式用 `OPENCODE_CONFIG_DIR` 指向该目录或用 `OPENCODE_CONFIG` 指向其中的文件时，对应配置按全局来源处理。
+- 未指定主版本且自动探测失败时，即使发现同名配置，也保留已托管的裁判及 `judgeDigest`，提示用户检查宿主。再次安装时以明确指定或探测到的主版本判断替代定义。
 - 新增自定义裁判后重装，只有内容与旧清单 `judgeDigest` 一致的默认文件可以退出加载。文件删除和清单变更共用升级快照，探测失败时一并恢复。撤销自定义配置后重装，按所选主版本重新生成默认权限和摘要。缺少归属证据或用户改过的文件始终保留。
 - 安装器分别报告插件入口探测和裁判文件处理结果。它不会启动用户项目或执行模型请求。项目级配置、模型权限和最终合并结果需要在宿主中核对。
 

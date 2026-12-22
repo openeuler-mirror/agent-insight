@@ -133,38 +133,59 @@ function inlineJudge(source, major) {
   try {
     const settings = JSON.parse(json.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, token => token === ',' ? '' : token));
     const keys = major === '1' ? ['agent'] : ['agent', 'agents'];
-    return keys.some(key => Object.hasOwn(settings?.[key] ?? {}, 'ras-judge'));
+    return keys.some(key => {
+      const definition = settings?.[key]?.['ras-judge'];
+      if (definition === undefined) return false;
+      if (definition && typeof definition === 'object' && !Array.isArray(definition)) return true;
+      console.warn('Invalid ras-judge definition. Check the OpenCode configuration after restart.');
+      return false;
+    });
   } catch {
     console.warn('Could not parse OpenCode configuration. Check ras-judge in the host after restart.');
     return false;
   }
 }
 
-/** v1 adds OPENCODE_CONFIG_DIR to the global roots. v2 replaces the global root. */
-function hasCustomJudge(major) {
-  const roots = new Set([config, path.join(home, '.opencode')]);
-  const sources = new Set();
-  if (major === '1') {
-    roots.add(globalConfig);
-    sources.add(path.join(globalConfig, 'config.json'));
-  }
+function hasJudgeInSources(major, roots, sources = new Set()) {
   for (const root of roots) {
     for (const dir of ['agent', 'agents']) {
       const file = path.join(root, dir, 'ras-judge.md');
       if (file === judgeFile || !fs.existsSync(file)) continue;
+      if (!fs.statSync(file).isFile()) {
+        console.warn('Expected a regular ras-judge.md file. Check the OpenCode agent directory.');
+        continue;
+      }
       // A custom config root can be a symlink back to the global directory.
       if (!fs.existsSync(judgeFile) || fs.realpathSync(file) !== fs.realpathSync(judgeFile)) return true;
     }
     for (const name of ['opencode.json', 'opencode.jsonc']) sources.add(path.join(root, name));
   }
-  if (process.env.OPENCODE_CONFIG) sources.add(process.env.OPENCODE_CONFIG);
-  if (process.env.OPENCODE_CONFIG_CONTENT && inlineJudge(process.env.OPENCODE_CONFIG_CONTENT, major)) return true;
   for (const file of sources) {
     try {
       if (inlineJudge(fs.readFileSync(file, 'utf8'), major)) return true;
     } catch (error) {
       if (error.code !== 'ENOENT') console.warn('Could not read OpenCode configuration. Check ras-judge in the host after restart.');
     }
+  }
+  return false;
+}
+
+/** Only a global definition can replace a judge shared by all projects. */
+function hasCustomJudge(major) {
+  const project = path.join(home, '.opencode');
+  const roots = new Set([config]);
+  const sources = new Set();
+  if (major === '1') {
+    roots.add(globalConfig);
+    roots.add(project);
+    sources.add(path.join(globalConfig, 'config.json'));
+  }
+  if (process.env.OPENCODE_CONFIG) sources.add(process.env.OPENCODE_CONFIG);
+  if (process.env.OPENCODE_CONFIG_CONTENT && inlineJudge(process.env.OPENCODE_CONFIG_CONTENT, major)) return true;
+  if (hasJudgeInSources(major, roots, sources)) return true;
+  // v2 can load ~/.opencode for projects under HOME, but not for unrelated working directories.
+  if (!roots.has(project) && hasJudgeInSources(major, [project])) {
+    console.warn('Project-specific ras-judge in ~/.opencode. Check the loaded judge in each OpenCode project.');
   }
   return false;
 }
@@ -185,7 +206,7 @@ function selectVersion(requested, prior, installed, previousBinary) {
   const major = saved === '2' ? '2' : '1';
   console.warn('Could not detect OpenCode version. ' + (saved ? 'Keeping v' + major : 'Installing v1 by default') +
     '. Use --opencode-major 1 or --opencode-major 2 to select the host version.');
-  return { major, version: prior?.version ?? '' };
+  return { major, version: prior?.version ?? '', unconfirmed: true };
 }
 
 /** A successful probe commits the transaction by removing the only rollback snapshot. */
@@ -198,7 +219,7 @@ function upgrade(release, scope, previousBinary) {
   if (previous[0] && previous[3] && hash(previous[0]) !== prior?.digest) throw Error('Modified OpenCode plugin');
   if (previous[0] && !previous[3] && !legacyDigests.has(hash(previous[0]))) throw Error('Unmanaged OpenCode plugin');
   if (prior && previous[1] && hash(previous[1]) !== prior.uploader) throw Error('Modified uploader');
-  const { major, version } = selectVersion(release.opencodeMajor, prior, previous[0], previousBinary);
+  const { major, version, unconfirmed } = selectVersion(release.opencodeMajor, prior, previous[0], previousBinary);
   const collector = verified(release[major]);
   const uploader = verified(release.uploader);
   const settings = (previous[2]?.toString() || '').split(/\r?\n/).filter(line =>
@@ -207,10 +228,13 @@ function upgrade(release, scope, previousBinary) {
   const owned = previous[4] && prior?.judgeDigest === hash(previous[4]);
   const custom = hasCustomJudge(major);
   const manageJudge = !custom && (!previous[4] || owned);
-  // Only a matching digest permits retirement. An absent file can be regenerated on the next install.
-  const judge = manageJudge ? judgeDefinition(major) : owned ? undefined : previous[4];
+  // A saved version can select a compatible plugin but cannot confirm the host's active configuration.
+  const keepManaged = owned && custom && unconfirmed;
+  let judge = previous[4];
+  if (manageJudge) judge = judgeDefinition(major);
+  else if (owned && custom && !unconfirmed) judge = undefined;
   const manifest = { major, version, scope, digest: hash(collector), uploader: hash(uploader),
-    ...(manageJudge && { judgeDigest: hash(judge) }) };
+    ...((manageJudge || keepManaged) && { judgeDigest: hash(judge) }) };
   const data = [collector, uploader, Buffer.from(settings.join('\n').trimStart() + '\n'), Buffer.from(JSON.stringify(manifest)), judge];
   probe(collector, major, scope, false);
   const changed = data.map((bytes, i) => bytes === undefined ? previous[i] !== undefined : !previous[i]?.equals(bytes));
@@ -255,7 +279,8 @@ function upgrade(release, scope, previousBinary) {
     throw error;
   }
   console.log('Agent Insight collector installed. Restart OpenCode to start reporting.');
-  if (manageJudge) console.log('Installed the managed ras-judge definition for OpenCode v' + major + '.');
+  if (keepManaged) console.warn('Kept the managed ras-judge because the OpenCode version is unknown. Check the loaded judge after restart.');
+  else if (manageJudge) console.log('Installed the managed ras-judge definition for OpenCode v' + major + '.');
   else if (custom && judge) console.warn('Multiple ras-judge definitions found. Kept the unowned agents/ras-judge.md. Check its precedence in OpenCode.');
   else console.warn('Preserved custom ras-judge configuration. Verify the loaded judge in OpenCode after restart.');
   if (major === '2') console.log('Run "opencode service restart" after active tasks finish.');
