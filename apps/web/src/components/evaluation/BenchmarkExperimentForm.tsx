@@ -151,7 +151,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const commonTimeout = benchmark?.uniformAgentTimeoutSeconds;
   const timeoutSeconds = usesTaskTimeout
     ? harborTimeoutOverride(timeoutInput ?? '', commonTimeout)
-    : Number(timeoutInput ?? 900);
+    : perCaseTimeoutSeconds(timeoutInput);
   const mixedTimeouts = commonTimeout === undefined && benchmark?.mixedAgentTimeouts === true;
   const timeoutPlaceholder = mixedTimeouts ? t('evaluation.benchmarkExperimentForm.default') : commonTimeout?.toString();
   const timeoutLabel = t(usesTaskTimeout ? 'evaluation.benchmarkExperimentForm.agentTimeoutSeconds' : 'evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds');

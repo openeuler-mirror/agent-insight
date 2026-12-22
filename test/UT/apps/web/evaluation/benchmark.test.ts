@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client/benchmark-artifact-preview';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, perCaseTimeoutSeconds, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
 import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
@@ -38,6 +38,15 @@ test('preserves selected cases, canonical dataset identity, and execution settin
   });
   assert.throws(() => buildBenchmarkPlan(dataset, 'sample-benchmark', 'official-evaluator', { ...selection, caseIds: ['case-1', 'case-1'] }), /WEB_BENCHMARK_CASES/);
   assert.equal(sameBenchmarkPreparation(selection, { ...selection, timeoutSeconds: 700 }), false);
+});
+
+test('falls back to the default per-case timeout when the input is cleared', () => {
+  assert.equal(perCaseTimeoutSeconds(undefined), 900);
+  assert.equal(perCaseTimeoutSeconds(''), 900);
+  assert.equal(perCaseTimeoutSeconds('600'), 600);
+  assert.ok(Number.isNaN(perCaseTimeoutSeconds('abc')));
+  assert.equal(buildBenchmarkPlan(dataset, 'sample-benchmark', 'official-evaluator',
+    { ...selection, timeoutSeconds: perCaseTimeoutSeconds('') }).timeoutSeconds, 900);
 });
 
 test('shares Agent labels while enforcing dataset compatibility and deduplicating execution devices', () => {
