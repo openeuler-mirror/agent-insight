@@ -388,6 +388,18 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.notEqual(invalidMajor.code, 0);
   assert.match(invalidMajor.stderr, /Usage: bash -s --/);
 
+  const proxyStart = requests.length;
+  const proxy = await start(['--key', captureKey, '--agents', 'opencode', '--model-proxy', 'enable']);
+  assert.equal(proxy.code, 0, proxy.stderr);
+  assert.deepEqual(requests.slice(proxyStart).map(request => request.url),
+    ['/v1/platform/installers/standard?platform=' + platformName + '&frameworks=opencode&model-proxy=enable']);
+  const proxyWithoutOpenCode = requests.length;
+  await start(['--key', captureKey, '--agents', 'claude', '--model-proxy', 'enable']);
+  assert.doesNotMatch(requests[proxyWithoutOpenCode].url, /model-proxy/);
+  const invalidProxy = await start(['--key', captureKey, '--agents', 'opencode', '--model-proxy', '1']);
+  assert.notEqual(invalidProxy.code, 0);
+  assert.match(invalidProxy.stderr, /Usage: bash -s --/);
+
   const args = ['--token', enrollment, '--work-dir', root, '--opencode-model', 'fixture/test'];
   const xiaooConfig = join(root, 'xiaoo config.toml');
   const benchmarkRuntime = join(root, 'existing Harbor');

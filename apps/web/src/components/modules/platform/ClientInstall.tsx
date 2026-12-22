@@ -139,6 +139,7 @@ export function ClientInstall({ projectId }: { projectId: string }) {
   const [origin, setOrigin] = useState('');
   const [selected, setSelected] = useState(['opencode']);
   const [opencodeMajor, setOpencodeMajor] = useState<'' | OpenCodeMajor>('');
+  const [modelProxy, setModelProxy] = useState(false);
   const [difyEndpoint, setDifyEndpoint] = useState('');
   const [mctsRepository, setMctsRepository] = useState('');
   const [identity, setIdentity] = useState<{ access: InstallationAccess; username?: string } | { error: unknown }>();
@@ -173,6 +174,7 @@ export function ClientInstall({ projectId }: { projectId: string }) {
   const commands = integrationInstallCommands(origin, selected, apiKey, {
     difyEndpoint, mctsRepository, frameworks: access?.frameworks, deviceInstallKey,
     opencodeMajor: opencodeMajor || undefined,
+    modelProxy,
   });
   const isDify = selected.includes('dify');
   const isMcts = selected.includes('mcts-xgovernor');
@@ -220,7 +222,8 @@ export function ClientInstall({ projectId }: { projectId: string }) {
           hint={t('platform.clientInstall.pickFrameworkHint')} />
         <FrameworkPicker options={frameworks} selected={selected}
           onToggle={value => setSelected(previous => toggleInstallFramework(previous, value))}
-          opencodeMajor={opencodeMajor} onOpencodeMajorChange={setOpencodeMajor} />
+          opencodeMajor={opencodeMajor} onOpencodeMajorChange={setOpencodeMajor}
+          modelProxy={modelProxy} onModelProxyChange={setModelProxy} />
         {isDify && <article style={commandCard}>
           <label className="grid gap-1.5 text-[13px] font-medium">
             {t('platform.clientInstall.difyEndpointOptional')}
@@ -585,13 +588,15 @@ function AdvancedInstallOptions({ origin, projectId, apiKey, selected, difyEndpo
 }
 
 function FrameworkPicker({
-    options, selected, onToggle, opencodeMajor, onOpencodeMajorChange,
+    options, selected, onToggle, opencodeMajor, onOpencodeMajorChange, modelProxy, onModelProxyChange,
 }: {
     options: readonly { value: string; label: string }[];
     selected: string[];
     onToggle: (value: string) => void;
     opencodeMajor: '' | OpenCodeMajor;
     onOpencodeMajorChange: (value: '' | OpenCodeMajor) => void;
+    modelProxy: boolean;
+    onModelProxyChange: (value: boolean) => void;
 }) {
     const { t } = useI18n();
     return (
@@ -627,19 +632,30 @@ function FrameworkPicker({
             {!selected.some(isPythonSetup) && <div style={langfuseNote}>
                 {t(selected.length ? 'platform.clientInstall.selectedSkipsPrompt' : 'platform.clientInstall.emptyPromptsInTerminal')}
             </div>}
-            {(!selected.length || selected.includes('opencode')) && <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                <label style={{ fontSize: 12.5, color: 'var(--foreground-secondary)', fontWeight: 500 }}>
-                    {t('platform.clientInstall.opencodeMajor')}
-                    <select value={opencodeMajor} className={selectClass} aria-label={t('platform.clientInstall.opencodeMajor')}
-                        onChange={event => onOpencodeMajorChange(event.target.value as '' | OpenCodeMajor)}>
-                        <option value="">{t('platform.clientInstall.opencodeMajorAuto')}</option>
-                        <option value="1">1.x</option>
-                        <option value="2">2.x</option>
-                    </select>
-                </label>
-                <p style={{ ...langfuseNote, flex: '1 1 260px', minWidth: 200 }}>
-                    {t('platform.clientInstall.opencodeMajorHint')}
-                </p>
+            {(!selected.length || selected.includes('opencode')) && <div style={{ display: 'grid', gap: 8 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                    <label style={{ fontSize: 12.5, color: 'var(--foreground-secondary)', fontWeight: 500 }}>
+                        {t('platform.clientInstall.opencodeMajor')}
+                        <select value={opencodeMajor} className={selectClass} aria-label={t('platform.clientInstall.opencodeMajor')}
+                            onChange={event => onOpencodeMajorChange(event.target.value as '' | OpenCodeMajor)}>
+                            <option value="">{t('platform.clientInstall.opencodeMajorAuto')}</option>
+                            <option value="1">1.x</option>
+                            <option value="2">2.x</option>
+                        </select>
+                    </label>
+                    <p style={{ ...langfuseNote, flex: '1 1 260px', minWidth: 200 }}>
+                        {t('platform.clientInstall.opencodeMajorHint')}
+                    </p>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--foreground-secondary)', fontWeight: 500 }}>
+                        <input type="checkbox" checked={modelProxy} onChange={event => onModelProxyChange(event.target.checked)} />
+                        {t('platform.clientInstall.modelProxy')}
+                    </label>
+                    <p style={{ ...langfuseNote, flex: '1 1 260px', minWidth: 200 }}>
+                        {t('platform.clientInstall.modelProxyHint')}
+                    </p>
+                </div>
             </div>}
         </article>
     );

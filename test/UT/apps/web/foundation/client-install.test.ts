@@ -271,6 +271,19 @@ test('the OpenCode major version selection reaches both installation commands', 
   assert.doesNotMatch(integrationInstallCommands(origin, ['opencode'], key).windows!, /opencode-major/);
 });
 
+test('the model gateway switch reaches both installation commands', () => {
+  const origin = 'https://platform.example';
+  const key = 'sample-key';
+  const enabled = integrationInstallCommands(origin, ['opencode'], key, { modelProxy: true });
+  assert.match(enabled.windows!, /model-proxy=enable/);
+  assert.match(enabled.linux!, /--model-proxy 'enable'$/);
+  assert.match(integrationInstallCommands(origin, [], key, { modelProxy: true }).windows!, /model-proxy=enable/);
+  const withoutOpenCode = integrationInstallCommands(origin, ['claude'], key, { modelProxy: true });
+  assert.doesNotMatch(withoutOpenCode.windows!, /model-proxy/);
+  assert.doesNotMatch(withoutOpenCode.linux!, /model-proxy/);
+  assert.doesNotMatch(integrationInstallCommands(origin, ['opencode'], key).windows!, /model-proxy/);
+});
+
 test('the short command passes Dify and MCTS values as literal shell arguments', { skip: process.platform === 'win32' }, () => {
   const difyEndpoint = "https://dify.example/a'$(printf injected)/v1/traces";
   const mctsRepository = "/opt/team's MCTS; $(printf injected)";

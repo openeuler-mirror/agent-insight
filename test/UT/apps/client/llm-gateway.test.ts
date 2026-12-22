@@ -141,3 +141,58 @@ test('collector installs prepare a shared gateway and reinstallation preserves t
   assert.equal(journal.session_id, qoderSession);
   assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), original);
 });
+
+test('the installation enables the gateway for the OpenCode global configuration when requested', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'agent-insight-llm-gateway-enable-'));
+  const insight = join(directory, 'insight');
+  const configDirectory = join(directory, 'opencode config');
+  const config = join(configDirectory, 'opencode.json');
+  const runtimeFile = join(insight, 'inference-proxy', 'runtime.json');
+  t.after(async () => {
+    try {
+      const state = JSON.parse(await readFile(runtimeFile, 'utf8'));
+      await fetch(state.origin + '/_agent_insight/stop', {
+        method: 'POST', headers: { 'x-agent-insight-control': state.token }, signal: AbortSignal.timeout(2000),
+      });
+    } catch {}
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const original = { providers: { test: { package: '@opencode/ai/providers/openai-compatible',
+    settings: { baseURL: 'http://127.0.0.1:9/v1', apiKey: 'fixture-only' },
+  } } };
+  await mkdir(configDirectory);
+  await writeFile(config, JSON.stringify(original));
+  const staging = join(directory, 'release');
+  await mkdir(staging);
+  await run(process.execPath, ['deploy/collectors/build-llm-gateway.mjs', staging]);
+  const bundle = await readFile(join(staging, 'llm-gateway-bundle.json'));
+  const dist = {
+    async getAsset(_context, { key }) {
+      if (key === 'llm-gateway-bundle') return { bytes: bundle };
+      if (key === 'opencode-upgrade') return { bytes: Buffer.from('module.exports = () => {};\n') };
+      if (key === 'opencode' || key === 'opencode-v1' || key === 'opencode-uploader') return { bytes: Buffer.from('fixture-only') };
+      throw new ApplicationError({ code: 'INSTALL_ARTIFACT_NOT_AVAILABLE', category: 'not-found',
+        safeMessage: 'Fixture has no corresponding asset.', retryable: false });
+    },
+    async listFrameworks() { return ['opencode']; },
+    async getInstaller() { return { bytes: Buffer.from('') }; },
+  } as ClientInstallDownloadService;
+  const install = createPersonalInstallers(dist, 'http://127.0.0.1:43953');
+  const env = { ...process.env, AGENT_INSIGHT_HOME: insight, XDG_CONFIG_HOME: join(directory, 'xdg-config'),
+    OPENCODE_CONFIG_DIR: configDirectory, OPENCODE_CONFIG: '', OPENCODE_DISABLE_PROJECT_CONFIG: 'true', AGENT_INSIGHT_API_KEY: 'fixture-only' };
+  const script = join(directory, useWindows ? 'install.ps1' : 'install.sh');
+  const artifact = await install.installer(context, { platform, variant: 'standard', frameworks: ['opencode'], modelProxy: 'enable' },
+    'fixture-only');
+  await writeFile(script, artifact.bytes);
+  const result = useWindows
+    ? await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { cwd: directory, env })
+    : await run('bash', [script], { cwd: directory, env });
+  assert.match(result.stdout, /Model gateway enabled/);
+  assert.doesNotMatch(result.stdout, /Enable explicitly/);
+  const rewritten = JSON.parse(await readFile(config, 'utf8')).providers.test.settings.baseURL as string;
+  assert.match(rewritten, /^http:\/\/127\.0\.0\.1:\d+\/managed\/opencode\//);
+  assert.notEqual(rewritten, original.providers.test.settings.baseURL);
+  assert.equal(JSON.parse(await readFile(runtimeFile, 'utf8')).policy, 'explicit-v1');
+});
+

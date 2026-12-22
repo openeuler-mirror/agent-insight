@@ -33,17 +33,22 @@ export interface EnrollmentToken {
   expiresAt: string;
 }
 
-function installerPath(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[], opencodeMajor?: OpenCodeMajor) {
+function installerPath(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[],
+  opencodeMajor?: OpenCodeMajor, modelProxy?: boolean) {
   const parameters = new URLSearchParams({ platform });
   if ((variant === 'standard' || variant === 'auto') && frameworks.length) parameters.set('frameworks', frameworks.join(','));
   if (opencodeMajor && (variant === 'auto' && !frameworks.length || frameworks.includes('opencode'))) {
     parameters.set('opencode-major', opencodeMajor);
   }
+  if (modelProxy && (variant === 'auto' && !frameworks.length || frameworks.includes('opencode'))) {
+    parameters.set('model-proxy', 'enable');
+  }
   return `/v1/platform/installers/${variant}?${parameters}`;
 }
 
-function windowsInstallCommand(origin: string, variant: InstallerVariant, frameworks: readonly string[], apiKey: string, opencodeMajor?: OpenCodeMajor) {
-  const url = new URL(installerPath(variant, 'windows', frameworks, opencodeMajor), origin).href;
+function windowsInstallCommand(origin: string, variant: InstallerVariant, frameworks: readonly string[], apiKey: string,
+  opencodeMajor?: OpenCodeMajor, modelProxy?: boolean) {
+  const url = new URL(installerPath(variant, 'windows', frameworks, opencodeMajor, modelProxy), origin).href;
   return `$script = (Invoke-WebRequest -UseBasicParsing -Uri ${powershellQuote(url)} -Headers @{ Authorization = ${powershellQuote('Bearer ' + apiKey)} } -MaximumRedirection 0 -ErrorAction Stop).Content; if ($script -is [byte[]]) { $script = [Text.Encoding]::UTF8.GetString($script) }; & ([ScriptBlock]::Create($script))`;
 }
 
@@ -58,6 +63,7 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   frameworks?: InstallationAccess['frameworks'];
   deviceInstallKey?: string;
   opencodeMajor?: OpenCodeMajor;
+  modelProxy?: boolean;
 } = {}): {
   linux?: string;
   windows?: string;
@@ -104,11 +110,13 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   const variant = selected.length ? 'standard' : 'auto';
   const opencodeMajor = options.opencodeMajor && (variant === 'auto' || selected.includes('opencode'))
     ? options.opencodeMajor : undefined;
+  const modelProxy = Boolean(options.modelProxy) && (variant === 'auto' || selected.includes('opencode'));
   const args = [
     ...(variant === 'auto' ? ['--select'] : selected.length === 1 && selected[0] === 'opencode' ? [] : ['--agents', shellQuote(selected.join(','))]),
     ...(dify && endpoint ? ['--dify-endpoint', shellQuote(endpoint)] : []),
     ...(mcts ? ['--mcts-repo', shellQuote(repository)] : []),
     ...(opencodeMajor ? ['--opencode-major', shellQuote(opencodeMajor)] : []),
+    ...(modelProxy ? ['--model-proxy', shellQuote('enable')] : []),
   ];
   const credential = deviceInstallKey ? '--install-key ' + shellQuote(deviceInstallKey)
     : apiKey && '--key ' + shellQuote(apiKey);
@@ -116,7 +124,7 @@ export function integrationInstallCommands(origin: string, selected: readonly st
     ...base,
     linux: (linuxAvailable || macosAvailable) && credential
       ? `curl -fsS ${shellQuote(new URL('/install', origin).href)} | bash -s -- ${[credential, ...args].join(' ')}` : undefined,
-    windows: windowsAvailable && apiKey ? windowsInstallCommand(origin, variant, windowsSelection, apiKey, opencodeMajor) : undefined,
+    windows: windowsAvailable && apiKey ? windowsInstallCommand(origin, variant, windowsSelection, apiKey, opencodeMajor, modelProxy) : undefined,
   };
 }
 

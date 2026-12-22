@@ -163,6 +163,20 @@ test('a username installation carries the requested OpenCode major version into 
   assert.match(Buffer.from(artifact, 'base64').toString('utf8'), /"opencodeMajor":"1"/);
 });
 
+test('a username installation carries the model gateway switch and rejects other values', async t => {
+  const { origin } = await setup(t);
+  const enabled = await fetch(origin + prefix + '/installers/standard?platform=windows&frameworks=opencode&model-proxy=enable&username=sunqi');
+  assert.equal(enabled.status, 200);
+  const install = JSON.parse(/const install = (\{.*?\});/s.exec(await enabled.text())?.[1] ?? '{}') as { modelProxy?: string };
+  assert.equal(install.modelProxy, 'enable');
+  const ignored = await fetch(origin + prefix + '/installers/standard?platform=windows&frameworks=claude&model-proxy=enable&username=sunqi');
+  assert.equal(ignored.status, 200);
+  assert.equal(JSON.parse(/const install = (\{.*?\});/s.exec(await ignored.text())?.[1] ?? '{}').modelProxy, undefined);
+  const rejected = await fetch(origin + prefix + '/installers/standard?platform=windows&frameworks=opencode&model-proxy=true&username=sunqi');
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json()).code, 'INSTALLER_MODEL_PROXY_INVALID');
+});
+
 test('only a GET download accepts a username, the POST authorization still needs a session', async t => {
   const { origin, fixture } = await setup(t);
   const response = await fetch(origin + prefix + '/installers/standard?platform=linux&frameworks=opencode&username=zhangsan',

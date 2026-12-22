@@ -120,6 +120,18 @@
             "description": "安装命令显式指定 OpenCode 插件主版本，优先级高于脚本内的版本探测。仅对含 opencode 的 standard、auto 选择生效，其它安装器忽略。缺省时按 OPENCODE_BIN、DEVICE_OPENCODE_BINARY 或 opencode --version 探测，无法探测时沿用托管插件的主版本，首次安装默认 1.x。"
           },
           {
+            "name": "model-proxy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "enable"
+              ]
+            },
+            "description": "安装完成后启用本地模型网关。仅对含 opencode 的 standard、auto 选择生效，其它安装器忽略。启用时以 OpenCode 全局配置目录为工作目录执行 model-proxy，备份并改写模型地址后拉起网关；缺省只准备网关组件并打印启用命令。启用失败不影响采集器安装结果。"
+          },
+          {
             "name": "username",
             "in": "query",
             "required": false,
@@ -160,7 +172,7 @@
             }
           },
           "400": {
-            "description": "安装器、平台、框架组合、OpenCode 主版本或用户名无效。包含 INSTALLER_UNSUPPORTED、INSTALLER_FRAMEWORKS_INVALID、INSTALLER_OPENCODE_MAJOR_INVALID、INSTALL_ACCOUNT_VARIANT_UNSUPPORTED、ACCOUNT_USERNAME_INVALID。",
+            "description": "安装器、平台、框架组合、OpenCode 主版本、模型网关开关或用户名无效。包含 INSTALLER_UNSUPPORTED、INSTALLER_FRAMEWORKS_INVALID、INSTALLER_OPENCODE_MAJOR_INVALID、INSTALLER_MODEL_PROXY_INVALID、INSTALL_ACCOUNT_VARIANT_UNSUPPORTED、ACCOUNT_USERNAME_INVALID。",
             "content": {
               "application/json": {
                 "schema": {

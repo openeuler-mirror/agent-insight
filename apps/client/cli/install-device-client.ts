@@ -23,7 +23,7 @@ const installTokenPattern = /^device-install(?:-mock)?\.(?:collectors\.)?[A-Za-z
 const installKeyPattern = /^aii1_[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{43}$/;
 const supportedFrameworks = new Set<string>(installerFrameworks);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-const usage = 'Usage: bash -s -- (--install-key <install-key> | --token <enrollment-token> | --key <capture-key>) [--agents opencode,... | --select] [--dify-endpoint URL] [--mcts-repo DIR] [--work-dir DIR] [--opencode-model MODEL] [--opencode-major 1|2]';
+const usage = 'Usage: bash -s -- (--install-key <install-key> | --token <enrollment-token> | --key <capture-key>) [--agents opencode,... | --select] [--dify-endpoint URL] [--mcts-repo DIR] [--work-dir DIR] [--opencode-model MODEL] [--opencode-major 1|2] [--model-proxy enable]';
 
 class InstallError extends Error {}
 
@@ -33,13 +33,14 @@ function input(args: string[]) {
     ({ values } = parseArgs({ args, strict: true, options: {
       'install-key': { type: 'string' }, token: { type: 'string' }, key: { type: 'string' }, agents: { type: 'string' }, select: { type: 'boolean' },
       'dify-endpoint': { type: 'string' }, 'mcts-repo': { type: 'string' }, 'work-dir': { type: 'string' },
-      'opencode-model': { type: 'string' }, 'opencode-major': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      'opencode-model': { type: 'string' }, 'opencode-major': { type: 'string' }, 'model-proxy': { type: 'string' }, help: { type: 'boolean', short: 'h' },
     } }));
   } catch { throw new InstallError(usage); }
   if (values.help) return;
   const installKey = values['install-key'];
   if ((!installKey && !values.token && !values.key) || (installKey !== undefined && (!installKeyPattern.test(installKey) || values.token !== undefined)) ||
       (values['opencode-major'] !== undefined && !['1', '2'].includes(values['opencode-major'])) ||
+      (values['model-proxy'] !== undefined && values['model-proxy'] !== 'enable') ||
       (values.token !== undefined && !installTokenPattern.test(values.token)) ||
       (values.key !== undefined && !tokenPattern.test(values.key)) || (values.select && values.agents !== undefined)) {
     throw new InstallError(usage);
@@ -115,6 +116,7 @@ async function installCollectors(origin: string, platform: 'linux' | 'macos', ke
   const includesOpenCode = options.select || options.frameworks.includes('opencode');
   const major = options['opencode-major'];
   if (includesOpenCode && major) url.searchParams.set('opencode-major', major);
+  if (includesOpenCode && options['model-proxy']) url.searchParams.set('model-proxy', options['model-proxy']);
   const response = await download(url, { headers: bearer(key) }, 'Could not download the collectors. Check the capture key and selected frameworks');
   const payload = await bytes(response, 128 * 1024 ** 2);
   const temporary = await mkdtemp(join(tmpdir(), 'agent-insight-device-collectors-'));
