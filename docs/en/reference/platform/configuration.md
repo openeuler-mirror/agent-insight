@@ -75,7 +75,7 @@ Start with an empty database and support for 3072-byte InnoDB index keys. Grant 
 | `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` | Optional prebuilt client installer directory for source. Fixed at `/app/client-installers` in images |
 | `AGENT_INSIGHT_API_IMAGE`, `AGENT_INSIGHT_WEB_IMAGE` | Defaults to `agent-insight-api:local` and `agent-insight-web:local`. Use the matching tags printed by the build script |
 | `CLICKHOUSE_IMAGE` | Bundled image defaults to `clickhouse/clickhouse-server:26.8` |
-| `PLATFORM_LOG_DIRECTORY`, `LOG_LEVEL` | Source uses `./logs`. Containers log to stdout. Level defaults to `warn`. Options are `debug`, `info`, `warn` and `error` |
+| `PLATFORM_LOG_DIRECTORY`, `LOG_LEVEL` | Source uses `./logs`. Containers log to stdout. Level defaults to `warn`. Options are `debug`, `info`, `warn` and `error`. Log levels are case-insensitive and ignore surrounding whitespace. |
 | `LOG_MAX_FILE_BYTES`, `LOG_MAX_TOTAL_BYTES`, `LOG_RETENTION_DAYS` | File logging defaults to 8 MiB per file, 128 MiB total, 7 days of retention |
 
 ## Background work and request limits

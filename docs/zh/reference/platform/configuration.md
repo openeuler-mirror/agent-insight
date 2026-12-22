@@ -75,7 +75,7 @@ API 与数据库迁移进程优先使用完整的 `MARIADB_URL`，保留原有�
 | `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` | 源码可指定预构建的完整客户端安装包目录。镜像固定为 `/app/client-installers` |
 | `AGENT_INSIGHT_API_IMAGE`、`AGENT_INSIGHT_WEB_IMAGE` | 默认 `agent-insight-api:local`、`agent-insight-web:local`。使用构建脚本时填它打印的配套标签 |
 | `CLICKHOUSE_IMAGE` | 配套镜像默认 `clickhouse/clickhouse-server:26.8` |
-| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error` |
+| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error`。日志级别不区分大小写，忽略首尾空白。 |
 | `LOG_MAX_FILE_BYTES`、`LOG_MAX_TOTAL_BYTES`、`LOG_RETENTION_DAYS` | 文件日志默认单文件 8 MiB、合计 128 MiB、保留 7 天 |
 
 ## 后台任务和请求限制

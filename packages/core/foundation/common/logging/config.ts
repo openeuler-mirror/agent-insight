@@ -2,7 +2,7 @@ import type { LoggingPolicy } from './rotation';
 import type { LogLevel } from './logger';
 
 export function loggingConfig(): LoggingPolicy {
-  const minLevel = process.env.LOG_LEVEL ?? 'warn';
+  const minLevel = (process.env.LOG_LEVEL ?? 'warn').trim().toLowerCase();
   if (!['debug', 'info', 'warn', 'error'].includes(minLevel)) throw new Error('Invalid LOG_LEVEL');
   const directory = process.env.PLATFORM_LOG_DIRECTORY;
   if (!directory) return { minLevel: minLevel as LogLevel, destination: { kind: 'stdout' } };
