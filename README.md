@@ -28,17 +28,6 @@ As agents are deployed at scale, their reliability directly affects business con
 
 <p align="center"><img src="docs/images/reliability-loop.en.png" alt="Reliability Loop" /></p>
 
-## Install with your AI assistant
-
-Copy this prompt into a coding assistant that can run local commands, such as Claude Code, Codex, or OpenCode.
-
-```text
-Install Agent Insight locally and connect the agents I use. Run the commands yourself.
-1. Read Quick Start and Supported Platforms in https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.md. Check existing deployments, prerequisites and supported agents on this machine, including yourself. Reuse any existing service and preserve its configuration and data.
-2. For a new installation, check out master from the official repository into an empty directory. Follow docs/en/how-to/platform/deploy.md from that revision and choose one deployment method that meets the prerequisites. Pause when I need to sign in. Then follow docs/en/how-to/platform/client-install.md and run the commands from Client Installation in each agent's environment. Keep passwords, keys and commands containing credentials out of your reply.
-3. Verify dashboard access and check a small, non-sensitive task in the trace viewer. Tell me the dashboard URL, which integrations you verified and which steps remain. Use the same guides to troubleshoot failures.
-```
-
 ## Features
 
 - 🔭Observe · model requests, tool and Skill calls, subagent activity, and anomalies reported by supported frameworks.
@@ -76,7 +65,11 @@ Check [Client Installation](docs/en/how-to/platform/client-install.md) for packa
 
 ## Quick Start
 
-### 1. Install and start the server
+You can [deploy manually](#manual-deployment) or [install with your AI assistant](#install-with-your-ai-assistant). Both options cover server setup, Agent integration, and trace verification.
+
+### Manual deployment
+
+#### 1. Install and start the server
 
 From this branch’s repository root, choose one method. See [deployment](docs/en/how-to/platform/deploy.md) for prebuilt images and offline installation.
 
@@ -97,7 +90,7 @@ bash scripts/start-source.sh
 
 **Stopping the server.** Press Ctrl+C in the source startup terminal. For containers, use Compose `stop` with the same deployment directory and environment file. See [backup and restore](docs/en/how-to/platform/backup-and-restore.md). Preserve the volumes.
 
-### 2. Open the dashboard and connect an Agent
+#### 2. Open the dashboard and connect an Agent
 
 Open `http://SERVER-IP:4311` at an address the Agent can reach. On first launch the scripts prepare `.env` in the deployment directory. The default administrator is `admin`. Find the initial password in `PLATFORM_LOCAL_ACCOUNT_PASSWORD` and keep this file private.
 
@@ -107,12 +100,23 @@ Sign in as the user who should own the traces. Under **Configuration → Client 
 
 ![OpenCode installer](docs/images/install.en.png)
 
-### 3. Run a task and inspect its execution
+#### 3. Run a task and inspect its execution
 
 Restart the Agent with its configured model. Run `opencode run 'Calculate 37 * 3 - 8. Return only the integer.'` Open **Runtime Observability → Trace Analysis**, search by task text, and check for `103`. The [order walkthrough](docs/en/tutorial/order-workflow.md) adds a Skill to the same calculation.
 
 ![Find the order traces](docs/images/trace.en.png)
 ![Inspect the Skill and tool calls](docs/images/trace-detail.en.png)
+
+### Install with your AI assistant
+
+Copy this prompt into a coding assistant that can run local commands, such as Claude Code, Codex, or OpenCode.
+
+```text
+Install Agent Insight locally and connect the agents I use. Run the commands yourself.
+1. Read Quick Start and Supported Platforms in https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.md. Check existing deployments, prerequisites and supported agents on this machine, including yourself. Reuse any existing service and preserve its configuration and data.
+2. For a new installation, check out master from the official repository into an empty directory. Follow docs/en/how-to/platform/deploy.md from that revision and choose one deployment method that meets the prerequisites. Pause when I need to sign in. Then follow docs/en/how-to/platform/client-install.md and run the commands from Client Installation in each agent's environment. Keep passwords, keys and commands containing credentials out of your reply.
+3. Verify dashboard access and check a small, non-sensitive task in the trace viewer. Tell me the dashboard URL, which integrations you verified and which steps remain. Use the same guides to troubleshoot failures.
+```
 
 ## Guided Workflow: Generate, Evaluate, and Optimize
 
