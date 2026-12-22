@@ -130,9 +130,11 @@ export function presentJiuwenProcessRoot(span: ObservationSpan): ObservationSpan
   return { ...span, attributes: { ...fields, 'agent.name': label } };
 }
 
+export const jiuwenUserMessagePrefixes = ['你收到一条消息：', 'You receive a new message:'] as const;
+
 function userInput(raw: string | undefined) {
-  const prefix = '你收到一条消息：\n';
-  if (!raw?.startsWith(prefix)) return raw;
+  const prefix = jiuwenUserMessagePrefixes.find(value => raw?.startsWith(value));
+  if (!raw || !prefix) return raw;
   try {
     const message: unknown = JSON.parse(raw.slice(prefix.length));
     if (message && typeof message === 'object' && 'type' in message && message.type === 'user input' &&

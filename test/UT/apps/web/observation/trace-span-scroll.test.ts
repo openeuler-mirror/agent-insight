@@ -16,7 +16,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSpanScrollController, captureSpanScrollAnchor, spanScrollAnchorDelta } from '../../../../../apps/web/src/lib/observation/trace-span-scroll';
+import { createSpanScrollController, captureSpanScrollAnchor, spanScrollAnchorDelta } from '../../../../../apps/web/src/lib/modules/observation/trace-span-scroll';
 
 function fixture(scrollTop = 0, scrollHeight = 1000, clientHeight = 200) {
     const viewport = { scrollTop, scrollHeight, clientHeight };

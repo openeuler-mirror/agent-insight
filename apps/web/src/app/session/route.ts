@@ -1,6 +1,6 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { webLogger } from '@/lib/server/platform-logger';
-import { clearSession, exchangeSession } from '@/lib/api/session';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { webLogger } from '@/lib/shared/server/platform-logger';
+import { clearSession, exchangeSession } from '@/lib/api/modules/project-auth/session';
 
 export async function POST(request: Request) {
   return exchangeSession(request, {

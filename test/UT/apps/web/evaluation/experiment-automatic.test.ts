@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as experiment from '../../../../../apps/web/src/lib/experiment-automatic';
+import * as experiment from '../../../../../apps/web/src/lib/modules/evaluation/experiment-automatic';
 
 test('automatic Trace plans require a specific Agent and distinct models for comparison', () => {
   assert.deepEqual(experiment.automaticTraceSource('watch', ' '), { error: 'selectAgent' });

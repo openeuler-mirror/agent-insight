@@ -1,4 +1,4 @@
-import { PasswordSettings } from '@/components/platform/PasswordSettings';
+import { PasswordSettings } from '@/components/modules/platform/PasswordSettings';
 
 export const dynamic = 'force-dynamic';
 

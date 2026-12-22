@@ -1,6 +1,6 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { FleetTrends } from '@/components/observation/FleetTrends';
+import { FleetTrends } from '@/components/modules/observation/FleetTrends';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

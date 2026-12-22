@@ -8,9 +8,9 @@ import { join } from 'node:path';
 import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import WebSocket from 'ws';
-import { createConcurrentWorkTrigger } from '../../../../../apps/server/src/http/work-trigger';
-import { createDeviceExecutionAuthorizer } from '../../../../../apps/server/src/controllers/device-execution';
-import { createDeviceExecutionSocket } from '../../../../../apps/server/src/controllers/device-execution-socket';
+import { createConcurrentWorkTrigger } from '../../../../../apps/server/src/runtime/work-trigger';
+import { createDeviceExecutionAuthorizer } from '../../../../../apps/server/src/controllers/foundation/device-protocol/device-execution';
+import { createDeviceExecutionSocket } from '../../../../../apps/server/src/controllers/foundation/device-protocol/device-execution-socket';
 import { nativeDeviceEvaluationVersion, type DeviceEvaluationCommand } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 

@@ -1,5 +1,5 @@
 import { logTimingPolicies, logTraceSource } from '../application/log-trace-timing';
-import { jiuwenFrameworkSql, jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql } from './jiuwen-otlp';
+import { jiuwenFrameworkSql, jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql, jiuwenUserMessagePrefixes } from './jiuwen-otlp';
 
 const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
 const attributePresent = (key: string, span = 'attributes') =>
@@ -91,17 +91,28 @@ export function harborModelPromptSql(fields: string, xiaoo = false) {
 }
 const firstHarborPrompt = firstPrompt(harborModelSpans, harborModelPromptSql('s.6'));
 const firstXiaooPrompt = firstPrompt(modelSpans, selectString('gen_ai.prompt','input.value'));
-const jiuwenMessage = `trimBoth(${attribute('openjiuwen.span.input')})`;
-const jiuwenEnvelopePrefix = "'你收到一条消息：'";
-const jiuwenEnvelope = `if(startsWith(${jiuwenMessage}, ${jiuwenEnvelopePrefix}),
-  substring(${jiuwenMessage}, length(${jiuwenEnvelopePrefix}) + 1), ${jiuwenMessage})`;
+
+const jiuwenRaw = attribute('openjiuwen.span.input', 'first_fields');
+const jiuwenMessage = `trimBoth(${jiuwenRaw})`;
+const jiuwenPrefixes = jiuwenUserMessagePrefixes.map(prefix => ({
+  matches: `startsWith(${jiuwenMessage}, '${prefix}')`,
+  body: `substring(${jiuwenMessage}, length('${prefix}') + 1)`,
+}));
+const jiuwenEnvelope = `multiIf(${jiuwenPrefixes.flatMap(p => [p.matches, p.body]).join(', ')}, ${jiuwenMessage})`;
+// Older spans copied the native wrapper into input. A different input may itself be a pasted message.
+const copiedJiuwenInput = `framework = 'jiuwen' AND NOT is_subagent
+  AND (has_turns OR ${attributePresent('query')} IS NULL)
+  AND ${attribute('input', 'first_fields')} = ${jiuwenRaw}
+  AND (${jiuwenPrefixes.map(p => p.matches).join(' OR ')})`;
+
 const nativeTaskInput = `multiIf(
   ${attribute('service.name')} = 'harbor' AND ${attributePresent('atif.schema_version')} IS NOT NULL
     AND (framework = 'opencode' OR ${text('gen_ai.agent.name','agent.name','witty.agent.name')} = 'opencode'),
     coalesce(${attributePresent('input.value')}, ${firstHarborPrompt}, 'OTel Session'),
   framework = 'xiaoo', ${firstXiaooPrompt},
-  framework = 'jiuwen', coalesce(if(${attribute('type', jiuwenEnvelope)} = 'user input',
-    ${attributePresent('content', jiuwenEnvelope)}, NULL), ${attributePresent('openjiuwen.span.input')}),
+  framework = 'jiuwen', coalesce(if(${attribute('type', jiuwenEnvelope)} = 'user input'
+    AND JSONType(${jiuwenEnvelope}, 'content') = 'String', ${attributePresent('content', jiuwenEnvelope)}, NULL),
+    ${attributePresent('openjiuwen.span.input', 'first_fields')}),
   NULL)`;
 
 // Receipt order is not event order when an offline uploader replays live snapshots.
@@ -248,7 +259,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         arrayFold((a,s) -> tuple(greatest(a.1,ifNull(s.4,s.3)),
           a.2 + greatest(toInt128(0),toInt128(ifNull(s.4,s.3))-toInt128(greatest(a.1,s.3)))),
           session_turns,tuple(toUInt64(0),toInt128(0))) AS active_intervals,
-        if(has_turns,JSONExtractString(session_turns[1].6,'input'),NULL) AS session_input,
+        if(has_turns,session_turns[1].6,attributes) AS first_fields,
+        if(has_turns,JSONExtractString(first_fields,'input'),NULL) AS session_input,
         if(has_turns,JSONExtractString(session_turns[-1].6,'output'),NULL) AS session_output,
         if(has_turns,session_turns[-1].6,attributes) AS final_fields,
         ${attribute('agent_insight.framework', 'root_attributes')} AS log_timing_framework,
@@ -287,7 +299,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         current_span.5 AS span_name, is_subagent, length(measured_spans) AS span_count,
         framework, coalesce(${attributePresent('platform')},framework) AS platform,
         ${text(...names)} AS agent_name, ${text('subagentName')} AS subagent_name, ${text('subagentType')} AS subagent_type,
-        coalesce(overlay.query_text,session_input,${text('query','input')},if(NOT is_subagent,${nativeTaskInput},
+        coalesce(overlay.query_text,if(${copiedJiuwenInput},NULL,coalesce(session_input,${text('query','input')})),
+          if(NOT is_subagent,${nativeTaskInput},
           coalesce(${attributePresent('input.value')},${firstPrompt('agent_messages',`coalesce(if(${attribute('role','s.6')}='user',
             ${attributePresent('content','s.6')},NULL),${selectString('input','input.value')})`)})),current_span.5) AS input_text,
         coalesce(overlay.final_result,session_output,${text('finalResult','output')},

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createDatasetBackflowClient, traceCaseSourceKey } from '../../../../../apps/web/src/lib/api/dataset-backflow';
-import { createEvaluationRequests } from '../../../../../apps/web/src/lib/api/evaluation-requests';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createDatasetBackflowClient, traceCaseSourceKey } from '../../../../../apps/web/src/lib/api/modules/evaluation/dataset-backflow';
+import { createEvaluationRequests } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-requests';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 function transportFor(values: unknown[]) {
   const calls: { url: string; method?: string; body?: BodyInit | null; key: string | null }[] = [];

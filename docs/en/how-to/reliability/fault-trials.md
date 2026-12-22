@@ -7,7 +7,7 @@
 | Question | Source | What it establishes |
 | --- | --- | --- |
 | Which modes does evaluation recognize? | [Built-in catalog](../../../../packages/core/evaluation/adapters/fault-modes/builtin-catalog.json) | Names, platforms, submodes and descriptions |
-| Which resources are deployed? | `GET /v1/platform/fault-injection/faults` in the [fault API](../../../../apps/server/rest-interfaces/fault-injection.openapi.json) | Scenarios offered by this platform |
+| Which resources are deployed? | `GET /v1/platform/fault-injection/faults` in the [fault API](../../../../apps/server/rest-interfaces/foundation/fault-injection/fault-injection.openapi.json) | Scenarios offered by this platform |
 | Which device can run the task? | [Dispatch](../../../../packages/core/foundation/fault-injection/application/fault-lifecycle.ts) and runner | Availability, readiness, Agent, model and scenario match |
 | How do faults affect a dataset? | [Harbor reliability jobs](../platform/harbor-benchmark.md) | Tasks, fault combinations, baseline and trial results |
 

@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { SkillEvaluation } from '@/components/evaluation/SkillEvaluation';
+import { SkillEvaluation } from '@/components/modules/evaluation/SkillEvaluation';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
