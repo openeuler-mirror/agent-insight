@@ -2,6 +2,12 @@
 
 The independent Next.js frontend owns its dependencies. Quickstart links to project login, Trace, and datasets. Trace supports importing and exporting JSON and inspecting Span relationships, timestamps, and attributes. Datasets support listing, creating, and editing manual ideal-output and trajectory cases, with readback of past revisions. The evaluator page lists registered evaluators and their required inputs.
 
+## Source layout
+
+Routes and page composition live in `src/app/`. Keep rendering and interaction in `src/components/` and non-rendering logic in `src/lib/`. Both use `shared/` for cross-domain code and `modules/<domain>/` for domain-specific code.
+
+Keep common HTTP and event stream handling in `src/lib/api/shared/`. Place REST clients in `src/lib/api/modules/<owner>/` using the module path of the [Server contract](../server/rest-interfaces/). See the [Web placement rules](../../docs/en/how-to/platform/extend-web.md) and [中文开发指南](../../docs/zh/how-to/platform/extend-web.md).
+
 ## Run
 
 Start the observation REST server first, then:

@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { type TestContext } from 'node:test';
 import { parse } from 'yaml';
-import { createRasCapabilityController } from '../../../../../apps/server/src/controllers/ras-capabilities';
-import { json, type ProjectRequest } from '../../../../../apps/server/src/http/project-request';
+import { createRasCapabilityController } from '../../../../../apps/server/src/controllers/foundation/device-management/ras-capabilities';
+import { json, type ProjectRequest } from '../../../../../apps/server/src/http/shared/project-request';
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import type { RasCapabilityService, RasGlobalEnvelope } from '../../../../../packages/core/foundation/device-management/ras-capability-service';
 

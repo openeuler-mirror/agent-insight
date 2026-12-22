@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createQuickstartGuideApi, type QuickstartGuideState } from '../../../../../apps/web/src/lib/api/quickstart-guide';
-import { langChainTraceConfig } from '../../../../../apps/web/src/lib/api/client-install';
+import { createQuickstartGuideApi, type QuickstartGuideState } from '../../../../../apps/web/src/lib/api/modules/foundation/quickstart/quickstart-guide';
+import { langChainTraceConfig } from '../../../../../apps/web/src/lib/api/modules/foundation/device-management/client-install';
 
 test('guide state belongs to the session and writes only supplied progress fields', async () => {
   const initial: QuickstartGuideState = {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWorkbenchEvaluationApi } from '../../../../../apps/web/src/lib/api/workbench-evaluation';
-import { createSkillWorkbenchClient } from '../../../../../apps/web/src/lib/api/skill-workbench';
-import { evaluatorField, readWorkbenchEvaluatorConfiguration, readWorkbenchRuntimeOptions } from '../../../../../apps/web/src/lib/api/workbench-run-options';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createWorkbenchEvaluationApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/workbench-evaluation';
+import { createSkillWorkbenchClient } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-workbench';
+import { evaluatorField, readWorkbenchEvaluatorConfiguration, readWorkbenchRuntimeOptions } from '../../../../../apps/web/src/lib/api/modules/evaluation/workbench-run-options';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('reads and runs the selected draft snapshot, separating it from a formal asset', async () => {
   const inputs: { path: string; init?: RequestInit }[] = [];

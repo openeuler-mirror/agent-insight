@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { experimentTraceCandidates, experimentTracePageNumbers, experimentTracePeriod } from '../../../../../apps/web/src/lib/experiment-trace-source';
+import { experimentTraceCandidates, experimentTracePageNumbers, experimentTracePeriod } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-trace-source';
 
 test('bulk selection deduplicates traces, preserves other pages, and respects the native evidence limit', () => {
   const selected = new Set(Array.from({ length: 98 }, (_, index) => 'selected-' + index));

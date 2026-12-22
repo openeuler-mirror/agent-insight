@@ -14,8 +14,8 @@ import { createFilesystemArtifactStore } from '../../../packages/core/foundation
 import { createTraceDiagnosisRecords } from '../../../packages/core/diagnosis/adapters/trace-diagnosis-run-records.ts';
 import { createDiagnosisPluginRegistry } from '../../../extensions/diagnosis/analyzers/registry.ts';
 import { createDiagnosisPluginRuns } from '../../../packages/core/diagnosis/application/diagnosis-plugin-runs.ts';
-import { createDiagnosisRunController } from '../../../apps/server/src/controllers/diagnosis-runs.ts';
-import { json } from '../../../apps/server/src/http/project-request.ts';
+import { createDiagnosisRunController } from '../../../apps/server/src/controllers/diagnosis/diagnosis-runs.ts';
+import { json } from '../../../apps/server/src/http/shared/project-request.ts';
 import { createToolAgentRuntime } from '../../../packages/core/foundation/agent-runtime/adapters/tool-agent.ts';
 import { createDiagnosisPlugin as createPR711 } from '../../../extensions/diagnosis/analyzers/diagnosis/index.ts';
 import { executionProjection } from '../../../packages/core/observation/application/indexed-observation.ts';
@@ -359,7 +359,7 @@ test('uniform diagnosis REST hides retired history before pagination and preserv
 test('Trace and experiment REST share validation, one queue and cross-replica reports without merging different source inputs',{timeout:30000},async t=>{
  const {createDiagnosisServices}=await import('../../../packages/core/diagnosis/application/diagnosis-services.ts');
  const {createExperimentCaseDiagnosis}=await import('../../../packages/core/diagnosis/application/experiment-case-diagnosis.ts');
- const {createCaseDiagnosisController}=await import('../../../apps/server/src/controllers/diagnosis-case.ts');
+ const {createCaseDiagnosisController}=await import('../../../apps/server/src/controllers/diagnosis/diagnosis-case.ts');
  const {readCaseDiagnosisContext}=await import('../../../packages/core/diagnosis/interfaces/case-diagnosis-context.ts');
  const boundSkill={name:'reviewer',version:1,digest:'sha256:'+'b'.repeat(64)};
  const plugin={descriptor:desc('shared-source'),async analyze(_c,input,host){
@@ -479,7 +479,7 @@ test('artifact-only Benchmark diagnosis binds authorized content across replicas
  const {createBenchmarkCaseDiagnosisReader,createBenchmarkArtifactEvidence}=await import('../../../packages/core/diagnosis/adapters/benchmark-case-diagnosis.ts');
  const {createArtifactDiagnosisEvidence}=await import('../../../packages/core/diagnosis/adapters/artifact-diagnosis-evidence.ts');
  const {createArtifactDiagnosisPlugin}=await import('../../../extensions/diagnosis/analyzers/artifact-diagnosis/index.ts');
- const {createCaseDiagnosisController}=await import('../../../apps/server/src/controllers/diagnosis-case.ts');
+ const {createCaseDiagnosisController}=await import('../../../apps/server/src/controllers/diagnosis/diagnosis-case.ts');
  let body=Buffer.from('{"records":[1,2]}');
  const digest=createHash('sha256').update(body).digest('hex');
  let downloaded=0, invalidQuote=false;
@@ -561,7 +561,7 @@ test('artifact-only Benchmark diagnosis binds authorized content across replicas
 test('unreviewed pagination incrementally publishes scoped membership once for 301 jobs and 1001 traces', {timeout:30000}, async t=>{
  const {createDiagnosisServices}=await import('../../../packages/core/diagnosis/application/diagnosis-services.ts');
  const {defineStatement}=await import('../../../packages/core/foundation/storage/runtime/statements.ts');
- const {createDiagnosisExecutionController}=await import('../../../apps/server/src/controllers/diagnosis-executions.ts');
+ const {createDiagnosisExecutionController}=await import('../../../apps/server/src/controllers/diagnosis/diagnosis-executions.ts');
  const plugin={descriptor:desc('candidate-method'),async analyze(){throw new Error('Candidate queries must never execute diagnosis');}};
  const env=await setup(t,[plugin]);
  const id=index=>String(index+1).padStart(32,'0');

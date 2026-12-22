@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createCaseDiagnosisApi } from '../../../../../apps/web/src/lib/api/case-diagnosis';
+import { createCaseDiagnosisApi } from '../../../../../apps/web/src/lib/api/modules/diagnosis/case-diagnosis';
 
 const target = { experimentId: 'exp / case', caseId: 'case&2', inputHash: 'frozen-hash', results: [{ id: 'score-a' }, { id: 'score-b' }] };
 
