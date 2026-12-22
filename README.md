@@ -20,10 +20,6 @@
   <a href="README.md">English</a>
 </p>
 
-## Disclaimer
-
-This product serves solely as a workflow orchestration tool and does not embed any AI model capabilities. When users integrate AI models for specific business scenarios, they shall bear full responsibility for compliance obligations under the EU AI Act and other relevant regulatory frameworks.
-
 ## Overview
 
 As agents are deployed at scale, their reliability directly affects business continuity and user experience. When execution is hard to trace and teams lack quantitative reliability metrics and continuous monitoring, declines in quality can go unnoticed. When failures occur, developers need to identify the cause, fix the defect, and run regression tests to verify the fix.
@@ -198,3 +194,7 @@ Choose the CLA and contribution guide for the community receiving your PR: **sig
 Agent Insight is licensed under [Apache-2.0](LICENSE). The original MIT copyright and permission notice is retained in [LICENSE-MIT-Historical](LICENSE-MIT-Historical) for historical code.
 
 Independently licensed components retain their own terms. See [Third_Party_Open_Source_Software_Notice.txt](Third_Party_Open_Source_Software_Notice.txt) and the [license materials](licenses/INDEX.txt) for dependency versions, notices, license texts, and source references.
+
+## Disclaimer
+
+This product serves solely as a workflow orchestration tool and does not embed any AI model capabilities. When users integrate AI models for specific business scenarios, they shall bear full responsibility for compliance obligations under the EU AI Act and other relevant regulatory frameworks.
