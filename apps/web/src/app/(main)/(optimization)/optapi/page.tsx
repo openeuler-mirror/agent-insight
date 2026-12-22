@@ -1,5 +1,5 @@
 import { getServerI18n } from '@/i18n/server';
-import { FeaturePreviewPage } from '@/components/shell/FeaturePreviewPage';
+import { FeaturePreviewPage } from '@/components/shared/layout/FeaturePreviewPage';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

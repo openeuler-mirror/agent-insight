@@ -1,5 +1,5 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { SkillWorkbench } from '@/components/skill-workbench/SkillWorkbench';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { SkillWorkbench } from '@/components/modules/optimization/workbench/SkillWorkbench';
 
 export const dynamic = 'force-dynamic';
 

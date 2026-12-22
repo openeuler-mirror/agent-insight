@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { skillEvaluationHref, selectSkillForEvaluation } from '../../../../../apps/web/src/lib/skill-evaluation-navigation';
+import { skillEvaluationHref, selectSkillForEvaluation } from '../../../../../apps/web/src/lib/modules/evaluation/skill-evaluation-navigation';
 
 test('an explicit Skill scope never falls back to the wrong Skill on a different page', () => {
   const first = { name: 'first' };

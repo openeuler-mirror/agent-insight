@@ -17,7 +17,7 @@ import { bundledOpenCodeBinary, createOpenCodeProvider } from '../../../../packa
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Logger } from '../../../../packages/core/foundation/common/logging/logger';
 import { modelOutputLimit, parseModelForwardRequest } from '../../../../packages/core/foundation/model-config/model-configuration-input';
-import { json, readJsonBody } from '../http/project-request';
+import { json, readJsonBody } from '../http/shared/project-request';
 
 /** Run native OpenCode against a per-run loopback provider. Registry credentials stay in the model service. */
 export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logger: Logger, instanceId: string,

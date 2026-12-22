@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createEvaluationConfigApi } from '../../../../../apps/web/src/lib/api/evaluation-config';
+import { createEvaluationConfigApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-config';
 
 test('sends typed configuration and uploads an optional document without overriding the multipart boundary', async () => {
   const calls: { path: string; init?: RequestInit }[] = [];
