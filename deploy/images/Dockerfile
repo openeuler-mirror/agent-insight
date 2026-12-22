@@ -129,7 +129,6 @@ RUN --mount=type=cache,id=agent-insight-npm,target=/root/.npm \
 COPY apps/web ./apps/web
 COPY packages ./packages
 ENV AGENT_INSIGHT_WEB_STANDALONE=1
-ENV AGENT_INSIGHT_API_URL=http://127.0.0.1:4310
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN --mount=type=cache,id=agent-insight-next-${TARGETARCH},target=/app/apps/web/.next/cache,sharing=locked \
     npm --prefix apps/web run build

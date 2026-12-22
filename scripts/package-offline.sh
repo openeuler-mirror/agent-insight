@@ -72,7 +72,7 @@ mkdir frontend
 (
   cd frontend
   npm --prefix apps/web ci --replace-registry-host=always --no-audit --no-fund --fetch-retries=3
-  export AGENT_INSIGHT_WEB_STANDALONE=1 AGENT_INSIGHT_API_URL=http://127.0.0.1:4310 NEXT_TELEMETRY_DISABLED=1
+  export AGENT_INSIGHT_WEB_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1
   npm --prefix apps/web run build
   cd apps/web/.next/standalone/apps/web
   rm -rf node_modules/@img/sharp*linuxmusl-* node_modules/@img/sharp-wasm32
