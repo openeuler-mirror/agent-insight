@@ -4,6 +4,10 @@
 
 [自定义 Benchmark 与题集验证](../evaluation/develop-benchmark.md)
 
+使用[部署脚本](deploy.md)时，平台自动准备题集存储、任务签名密钥和服务端 Harbor Python。在线部署默认在后台导入 SWE-bench Verified，可直接跳到[自动导入评测集](#自动导入评测集)。单机离线包默认使用空清单，可通过 `EVALUATION_HARBOR_IMPORTS` 指向容器内的本地清单。
+
+## 手动导入本地题集（可选）
+
 从已获得的 Harbor Task 目录生成只读评测集清单。SWE-bench Verified 可以使用 Harbor 下载后的本地题集目录，并用 `--hub swe-bench/swe-bench-verified` 登记来源并校验题号。将示例日期替换为发布该数据集版本的时间。
 
 ```sh
@@ -12,15 +16,15 @@ python3 extensions/evaluation/benchmarks/harbor/job.py manifest /path/tasks /pat
   --created-at '2026-01-01T00:00:00Z' --hub swe-bench/swe-bench-verified > /path/benchmark.json
 ```
 
-平台设置 `EVALUATION_BENCHMARK_MANIFEST`、`EVALUATION_BENCHMARK_SIGNING_KEY` 和 `EVALUATION_HARBOR_STORE`，然后由单个部署进程执行仓库的数据库升级流程。跨主机的实例共用外置事务库、ClickHouse、`EVALUATION_HARBOR_STORE` 中的冻结题集和平台产物存储，使用相同的签名密钥和题集配置。设备重连使用原来的设备身份和本机持久目录。可通过 `EVALUATION_HARBOR_PYTHON` 指定平台的 Python。
+设置 `EVALUATION_BENCHMARK_MANIFEST` 指向生成的清单。将示例中的 `/path/harbor-store` 替换为平台题集目录，或设置 `EVALUATION_HARBOR_STORE` 指向对应的持久目录。容器内须能访问这两个路径。由单个部署进程执行仓库的数据库升级流程。跨主机的实例共用外置事务库、ClickHouse、`EVALUATION_HARBOR_STORE` 中的冻结题集和平台产物存储，使用相同的签名密钥和题集配置。设备重连使用原来的设备身份和本机持久目录。可通过 `EVALUATION_HARBOR_PYTHON` 指定平台的 Python。
 
 已有 Harbor Job 部署先更新执行设备的常驻客户端，再更新平台打包服务。平台的 `EVALUATION_HARBOR_TASK_MAX_EXTRACTED_MIB` 默认是 64，支持 1 至 256 的整数。该值限制单题包解包后的大小，包含派发元数据。单题另有 10,000 个归档条目上限。整 Job 压缩包最多 1 GiB，解包后最多 4 GiB。旧的 `dispatch-bundle`、`prepare-answer`、`answer-bundle` 和 `receive-bundle` 已退役，实验入口统一使用 Harbor Job。
 
 ## 自动导入评测集
 
-启用评测集存储和 Benchmark 签名配置后，平台默认导入 SWE-bench Verified。如需配置其他评测集，将仓库中的 [五个评测集示例](../../../../deploy/config-examples/benchmark-datasets.example.yaml) 复制为部署目录下的 `config/benchmark-datasets.yaml`。源码和镜像启动脚本都会读取这份清单，启动和升级时保留用户文件。镜像启动脚本将部署目录下的 `config` 只读挂载给 API，容器读取 `/config/benchmark-datasets.yaml`。
+如需为在线部署配置其他评测集，将仓库中的 [五个评测集示例](../../../../deploy/config-examples/benchmark-datasets.example.yaml) 复制为部署目录下的 `config/benchmark-datasets.yaml`。源码和镜像启动脚本都会读取这份清单，启动和升级时保留用户文件。镜像启动脚本将部署目录下的 `config` 只读挂载给 API，容器读取 `/config/benchmark-datasets.yaml`。
 
-平台优先读取 `EVALUATION_HARBOR_IMPORTS` 显式指定的清单，然后查找部署目录的默认清单。两处均未配置时使用内置清单。源码启动时，显式相对路径以部署目录为准。镜像启动时，显式路径应指向容器内可读的文件。清单无法读取或解析时，启动失败并报告路径和原因。自定义清单覆盖内置清单，示例已包含 SWE-bench Verified。手工 Benchmark 清单可并存，同一题集 ID 由手工清单优先使用。
+平台优先读取 `EVALUATION_HARBOR_IMPORTS` 显式指定的清单，然后查找部署目录的默认清单。在线部署两处均未配置时使用内置清单。要关闭自动下载，可在清单中写入 `[]`。源码启动时，显式相对路径以部署目录为准。镜像启动时，显式路径应指向容器内可读的文件。清单无法读取或解析时，启动失败并报告路径和原因。自定义清单覆盖内置清单，示例已包含 SWE-bench Verified。手工 Benchmark 清单可并存，同一题集 ID 由手工清单优先使用。
 
 配置的顶层是评测集条目列表，支持 JSON、`.yaml` 和 `.yml`。每个条目使用稳定的 `id`，指定 `hub` 或 `source`。`autoImport: true` 随服务启动导入，`false` 在用户第一次从实验向导选中时导入。可选的 `description` 最多 200 个字符，填写后在评测集卡片展示介绍，卡片显示前 120 个字符。修改介绍后重启 API 生效，已发布版本继续复用。单个条目格式有误时，服务报告其序号并继续处理其余条目。
 

@@ -69,6 +69,9 @@ test('SWE-bench Verified mirrors apply to old full snapshots when a Job selects 
   const [defaultImport] = createHarborImports(imports);
   assert.equal(defaultImport.id, 'swe-bench-verified');
   assert.equal(defaultImport.autoImport, true);
+  const offlineList = join(directory, 'offline-datasets.json');
+  await writeFile(offlineList, '[]\n');
+  assert.deepEqual(createHarborImports({ ...imports, configPath: offlineList }), []);
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: [defaultImport.id] }), []);
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: ['manual-dataset'] }).map(entry => entry.id), [defaultImport.id]);
   const sample = createHarborImports({ ...imports,

@@ -20,6 +20,8 @@ init 生成本机独立 .env。按下文设置端口和数据库后执行以下�
 脚本自动导入 images.tar.gz、初始化所选数据库和建表。容器 healthy 后浏览器访问 http://服务器IP:实际Web端口/login 。请保管好随机初始密码，登录后及时修改。HTTP 仅用于可信内网。首次新装也可跳过 init 直接 install（使用外部库时必须先 init 配置）。平台镜像之外的用户 Agent、内网模型等另行准备。
 
 二、数据库
+Harbor Python 已内置。init 或启动时自动补齐 .env 中缺失或为空的 EVALUATION_BENCHMARK_SIGNING_KEY，重启复用原值。题集默认存入持久卷的 /data/harbor。离线包默认不下载题集。如需导入，在 .env 中设置 EVALUATION_HARBOR_IMPORTS 指向容器可读的本地清单，清单条目使用本地 source。
+
 只会打包勾选的数据库镜像。事务数据库至多选择一种，未选时默认 SQLite，包含在 API 内，无需额外镜像。Web 和 API 始终打包。Harbor 评测沙箱单独勾选。
 分析库为 external 时必须在安装前配置容器可达的外部 ClickHouse。分析库为 clickhouse 时可直接使用内置库。也可以修改 .env 中现有的以下各行切换到外置库，脚本将跳过启动内置 ClickHouse。
     CLICKHOUSE_URL=http://192.168.1.21:8123

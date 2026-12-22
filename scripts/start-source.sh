@@ -25,8 +25,7 @@ path_at_deployment() {
 
 benchmark_datasets=$(read_env EVALUATION_HARBOR_IMPORTS)
 default_benchmark_datasets="$deployment/config/benchmark-datasets.yaml"
-if [[ -z "$benchmark_datasets" && ( -e "$default_benchmark_datasets" || -L "$default_benchmark_datasets" ) ]] &&
-   [[ -n "$(read_env EVALUATION_HARBOR_STORE)" && -n "$(read_env EVALUATION_BENCHMARK_SIGNING_KEY)" ]]; then
+if [[ -z "$benchmark_datasets" && ( -e "$default_benchmark_datasets" || -L "$default_benchmark_datasets" ) ]]; then
   benchmark_datasets="$default_benchmark_datasets"
 fi
 if [[ -n "$benchmark_datasets" ]]; then
@@ -36,6 +35,9 @@ fi
 data_setting=$(read_env PLATFORM_DATA_DIRECTORY)
 log_setting=$(read_env PLATFORM_LOG_DIRECTORY)
 data=$(path_at_deployment "${data_setting:-data}")
+harbor_store=$(read_env EVALUATION_HARBOR_STORE)
+EVALUATION_HARBOR_STORE=$(path_at_deployment "${harbor_store:-$data/harbor}")
+export EVALUATION_HARBOR_STORE
 logs=$(path_at_deployment "${log_setting:-logs}")
 sqlite=$(read_env SQLITE_PATH)
 artifacts=$(read_env PLATFORM_ARTIFACT_DIRECTORY)
@@ -49,7 +51,7 @@ api_port=${api_port:-4310}
 artifacts=$(path_at_deployment "${artifacts:-$data/artifacts}")
 web_host=$(read_env WEB_HOST)
 web_host=${web_host:-0.0.0.0}
-mkdir -p -- "$data" "$artifacts" "$logs"
+mkdir -p -- "$data" "$artifacts" "$logs" "$EVALUATION_HARBOR_STORE"
 
 printf 'Checking server Harbor for grading and Benchmark imports...\n'
 harbor_python=$(read_env EVALUATION_HARBOR_PYTHON)

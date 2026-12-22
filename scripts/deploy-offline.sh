@@ -80,10 +80,11 @@ prepare(){
     guard volume "$n"
     if exists volume "$n" && [[ ! -s .env ]]; then die "发现历史数据卷，请先恢复对应的 .env"; fi
   done
-  if [[ ! -e .env ]]; then
-    unset PLATFORM_SETTINGS_ENCRYPTION_KEY
-    bash prepare-deployment-env.sh .env image env.template
+  if [[ -e .env && -z $(value PLATFORM_SETTINGS_ENCRYPTION_KEY) ]]; then
+    die ".env 缺少 PLATFORM_SETTINGS_ENCRYPTION_KEY"
   fi
+  unset PLATFORM_SETTINGS_ENCRYPTION_KEY
+  bash prepare-deployment-env.sh .env image env.template
   chmod 600 .env
   for n in PLATFORM_LOCAL_ACCOUNT_PASSWORD PLATFORM_SETTINGS_ENCRYPTION_KEY PLATFORM_BOOTSTRAP_TOKEN CLICKHOUSE_DATABASE WEB_HOST WEB_PORT; do
     [[ -n $(value "$n") ]] || die ".env 缺少 $n"
@@ -216,6 +217,8 @@ start(){
   prepare
   load_config
   local apiargs=(-e API_PORT=4310 -e EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never) verifier_args
+  if [[ -z $(value EVALUATION_HARBOR_STORE) ]]; then apiargs+=(-e EVALUATION_HARBOR_STORE=/data/harbor); fi
+  if [[ -z $(value EVALUATION_HARBOR_IMPORTS) ]]; then apiargs+=(-e EVALUATION_HARBOR_IMPORTS=/app/offline-datasets.json); fi
   if [[ -n $verifier_image ]]; then
     source ./prepare-verifier-docker.sh
     prepare_verifier_docker "$api_image" "$verifier_image"

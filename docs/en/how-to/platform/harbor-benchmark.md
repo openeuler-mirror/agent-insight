@@ -6,7 +6,9 @@
 
 ## Prepare the platform
 
-The API needs Python 3.11 or newer. Its standard image ships with Python and Harbor. [Source startup](deploy.md#source-installation) checks or installs server Harbor for both grading and dataset imports. Prepare the dataset source and license separately. To customize automatic imports, copy the [example](../../../../deploy/config-examples/benchmark-datasets.example.yaml) to `config/benchmark-datasets.yaml` in the deployment directory. Keep this file with your environment configuration.
+The API needs Python 3.11 or newer. Its standard image ships with Python and Harbor. [Source startup](deploy.md#source-installation) checks or installs server Harbor for both grading and dataset imports. The deployment scripts configure the dataset store and generate a signing key if needed. Online deployments import SWE-bench Verified in the background by default. Standalone offline bundles use an empty list. Set `EVALUATION_HARBOR_IMPORTS` to a local list accessible inside the container to import offline datasets. Check the dataset license before use. To customize automatic imports, copy the [example](../../../../deploy/config-examples/benchmark-datasets.example.yaml) to `config/benchmark-datasets.yaml` in the deployment directory. Keep this file with your environment configuration.
+
+## Import a local dataset (optional)
 
 For a local task directory, generate a manifest with the correct dataset ID, revision and publication date. This example validates a local SWE-bench Verified dataset.
 
@@ -16,7 +18,7 @@ python3 extensions/evaluation/benchmarks/harbor/job.py manifest /path/tasks /pat
   --created-at '2026-01-01T00:00:00Z' --hub swe-bench/swe-bench-verified > /path/benchmark.json
 ```
 
-Configure `EVALUATION_BENCHMARK_MANIFEST`, `EVALUATION_BENCHMARK_SIGNING_KEY` and `EVALUATION_HARBOR_STORE`. For multiple hosts, share the frozen datasets, signing key, external database, ClickHouse and artifact storage. Run migrations from one deployment process.
+Point `EVALUATION_BENCHMARK_MANIFEST` at the generated manifest. Replace `/path/harbor-store` with the platform dataset directory or set `EVALUATION_HARBOR_STORE` to the corresponding persistent path. Both paths must be accessible to the API. For multiple hosts, share the frozen datasets, signing key, external database, ClickHouse and artifact storage. Run migrations from one deployment process.
 
 ## Prepare the execution device
 

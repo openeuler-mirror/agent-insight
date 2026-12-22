@@ -136,6 +136,9 @@ mkdir backend
 
 echo 'Assembling Linux images'
 mkdir -p root-api/app root-web/app/apps/web/.next root-api/app/client-installers
+# Offline deployments opt into local datasets explicitly instead of fetching from the Hub.
+printf '[]\n' > root-api/app/offline-datasets.json
+chmod 0444 root-api/app/offline-datasets.json
 (cd backend;tar cf - node_modules package.json LICENSE apps/server/src packages extensions/{diagnosis,evaluation,optimization,observation/agent-runtimes/opencode} example/coding-demo) |tar xf - -C root-api/app
 cp -a client-installers/. root-api/app/client-installers/
 cp -a frontend/apps/web/.next/standalone/. root-web/app/
@@ -184,6 +187,7 @@ echo "$arch" > "$pack/architecture"
 echo "$commit" > "$pack/source-commit"
 awk -v tx="$tx" -v ck="$ck" -v verifier="$verifier" '
   /^PLATFORM_(BOOTSTRAP_TOKEN|LOCAL_ACCOUNT|LOCAL_ACCOUNT_ADMIN|LOCAL_ACCOUNT_PASSWORD|SETTINGS_ENCRYPTION_KEY|PUBLIC_URL)=/ {print}
+  /^EVALUATION_(BENCHMARK_SIGNING_KEY|HARBOR_STORE)=/ {print}
   verifier=="true" && /^EVALUATION_HARBOR_(GRADING_CONCURRENCY|TRACE_WAIT_MS)=/ {print}
   /^(WEB_HOST|API_PUBLISH_HOST|API_PUBLISH_PORT|DB_PUBLISH_HOST|CLICKHOUSE_HTTP_PUBLISH_PORT|CLICKHOUSE_TCP_PUBLISH_PORT|POSTGRES_PUBLISH_PORT|TRANSACTIONAL_PUBLISH_PORT)=/ {print}
   END {

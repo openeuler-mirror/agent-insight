@@ -21,6 +21,8 @@ A single host uses **SQLite** for transactions by default. **ClickHouse is requi
 
 The first argument selects the deployment directory, defaulting to the current directory. Both scripts read `.env` in that directory. If missing, the script uses [.env.example](../../../../.env.example) to generate settings, the initial admin password, a bootstrap token and an encryption key. Keep existing files intact. Changes to `.env.example` do not update an existing `.env`.
 
+The startup scripts configure [Harbor Benchmark](harbor-benchmark.md) automatically. On installation or upgrade, they generate a separate signing key in the deployment `.env` if `EVALUATION_BENCHMARK_SIGNING_KEY` is missing or empty. Restarts reuse the key. Back up this file with the datasets. Configure replicas to share the same key and dataset store before starting them.
+
 To set image tags, ports or databases before startup, generate the file first. Choose one command.
 
 ```sh
@@ -250,6 +252,8 @@ Both methods serve `/install` and the same client packages. Custom installer dir
 Username-only installation defaults to off. Only on trusted private networks, set `PLATFORM_USERNAME_INSTALL_ENABLED=true` with `PLATFORM_LOCAL_ACCOUNT=1` and restart through the deployment script. Anyone who can reach this endpoint can obtain a personal collection key by username. See [Client installation (Chinese)](../../../zh/how-to/platform/client-install.md).
 
 ## Custom Benchmark datasets
+
+Source startup prepares Harbor Python and creates `harbor/` under `PLATFORM_DATA_DIRECTORY`. The API image includes Harbor and stores datasets in the persistent volume at `/data/harbor`. To override the path, set `EVALUATION_HARBOR_STORE` in `.env`. Online deployments import SWE-bench Verified in the background by default. Standalone offline bundles skip dataset downloads by default.
 
 Copy the [example manifest](../../../../deploy/config-examples/benchmark-datasets.example.yaml) to `config/benchmark-datasets.yaml` in the deployment directory. Both methods use the same format. See [Harbor import settings (Chinese)](../../../zh/how-to/platform/harbor-benchmark.md#自动导入评测集).
 

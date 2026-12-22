@@ -21,6 +21,8 @@
 
 第一个参数是部署目录，省略时使用当前目录。默认读取部署目录的 `.env`。文件不存在时，启动脚本根据 [.env.example](../../../../.env.example) 生成配置、管理员初始密码、引导令牌和加密密钥。已有文件请保留。修改 `.env.example` 不会更新已有的 `.env`。
 
+启动脚本会自动配置 [Harbor Benchmark](harbor-benchmark.md)。首次安装或升级时，若 `EVALUATION_BENCHMARK_SIGNING_KEY` 缺失或为空，脚本会生成独立的签名密钥并写入部署用的 `.env`。重启时复用原值。请将该文件与题集数据一同备份。多实例部署应在启动前共享同一密钥和题集存储。
+
 要提前填写镜像标签、端口或数据库连接，可先生成配置。按部署方式二选一。
 
 ```sh
@@ -301,6 +303,8 @@ API 通过内部 HTTP 请求发送已固定的 Skill 文件、入口路径和用
 用户名免登录安装默认关闭。仅在受控内网需要 ucode 等系统接入时，在平台的部署环境文件中设置 `PLATFORM_USERNAME_INSTALL_ENABLED=true`，保持 `PLATFORM_LOCAL_ACCOUNT=1` 并重新执行启动脚本。启用后，能访问该入口的调用方可凭用户名获取个人采集 Key。详见[客户端安装与接入](client-install.md#3-用户名直连安装ucode)。
 
 ## 自定义 Benchmark 评测集
+
+源码部署自动准备 Harbor Python 环境，并在 `PLATFORM_DATA_DIRECTORY` 下创建 `harbor/`。API 镜像内置 Harbor，默认将题集写入持久卷的 `/data/harbor`。如需调整，在 `.env` 中设置 `EVALUATION_HARBOR_STORE`。在线部署默认在后台导入 SWE-bench Verified。单机离线包默认不联网下载题集。
 
 把 [评测集清单示例](../../../../deploy/config-examples/benchmark-datasets.example.yaml) 复制到部署目录的 `config/benchmark-datasets.yaml`，与部署目录下的 `.env` 一起保留。源码和镜像部署使用同一份清单。配置字段和路径优先级见 [自动导入评测集](harbor-benchmark.md#自动导入评测集)。
 

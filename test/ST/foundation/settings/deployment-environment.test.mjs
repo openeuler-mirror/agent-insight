@@ -17,6 +17,9 @@ const runtimeVersion = Object.keys(JSON.parse(await readFile(join(script, '../..
 const keyName = 'PLATFORM_SETTINGS_ENCRYPTION_KEY';
 const env = { ...process.env };
 delete env[keyName];
+delete env.EVALUATION_BENCHMARK_SIGNING_KEY;
+delete env.EVALUATION_HARBOR_STORE;
+delete env.EVALUATION_HARBOR_IMPORTS;
 
 function prepare(path, mode, overrides = {}) {
   return exec('bash', [script, path, mode], { env: { ...env, ...overrides }, timeout: 10_000 });
@@ -85,6 +88,7 @@ test('offline packaging validates database and verifier selections and generates
   const packaging = join(script, '..', 'package-offline.sh');
   const workflow = await readFile(join(script, '../../.atomgit/workflows/package-offline.yml'), 'utf8');
   const build = await readFile(packaging, 'utf8');
+  assert.ok(build.includes("printf '[]\\n' > root-api/app/offline-datasets.json"));
   for (const path of ['deploy/images/Dockerfile', '.dockerignore']) {
     const contents = await readFile(join(script, '../..', path));
     const digest = createHash('sha256').update(contents).digest('hex');
@@ -199,6 +203,7 @@ test('offline packaging validates database and verifier selections and generates
     const init = () => exec('bash', [script, output, 'image', template], { env });
     const { stdout } = await init();
     const first = await readFile(output, 'utf8');
+    assert.ok(!stdout.includes(signingKeyFrom(first)));
     const values = Object.fromEntries(first.trim().split('\n').map(line => line.split(/=(.*)/)));
     const url = new URL(values[tx.toUpperCase() + '_URL']);
     assert.equal(url.hostname, tx);
@@ -227,7 +232,7 @@ test('Compose and offline grading use the deployment daemon and grant socket acc
   await writeFile(join(cwd, 'uname'), '#!/bin/sh\necho aarch64\n', { mode: 0o755 });
   await writeFile(join(cwd, 'images.list'), ['api', 'web', 'verifier']
     .map(name => `sha256:123 agent-insight-${name}:test sha256:456\n`).join(''));
-  for (const file of ['deploy-offline.sh', 'prepare-verifier-docker.sh']) {
+  for (const file of ['deploy-offline.sh', 'prepare-verifier-docker.sh', 'prepare-deployment-env.sh']) {
     await writeFile(join(cwd, file), await readFile(join(script, '..', file)));
   }
   await writeFile(join(cwd, 'docker'), `#!/bin/sh
@@ -259,7 +264,13 @@ esac
     env: { PATH: cwd + ':' + env.PATH, CALLS: calls, ...overrides } });
   const compose = [join(script, '..', 'start-image.sh'), cwd];
   const offline = ['deploy-offline.sh', 'start'];
+  await mkdir(join(cwd, 'config'));
+  await writeFile(join(cwd, 'config/benchmark-datasets.yaml'), '[]\n');
   assert.match((await run(compose)).stdout, /\/run\/deploy\/docker.sock 991/);
+  assert.match(await readFile(calls, 'utf8'), /benchmark-datasets\.yaml/);
+  signingKeyFrom(await readFile(join(cwd, '.env'), 'utf8'));
+  const platform = parse(await readFile(join(script, '../../deploy/compose/platform.yaml'), 'utf8'));
+  assert.equal(platform['x-platform-api'].environment.EVALUATION_HARBOR_STORE, '${EVALUATION_HARBOR_STORE:-/data/harbor}');
   const overlay = parse(await readFile(join(script, '../../deploy/compose/harbor-verifier.yaml'), 'utf8'));
   assert.deepEqual(Object.keys(overlay.services), ['api']);
   const { api } = overlay.services;
@@ -268,7 +279,11 @@ esac
   assert.equal(api.volumes[0].bind.create_host_path, false);
   assert.equal(api.volumes[0].read_only, true);
   assert.equal(api.environment.DOCKER_HOST, 'unix://' + api.volumes[0].target);
+  await writeFile(join(cwd, '.env'), settings);
   await run(offline);
+  const upgraded = await readFile(join(cwd, '.env'), 'utf8');
+  signingKeyFrom(upgraded);
+  assert.ok(upgraded.startsWith(settings));
   await run(['deploy-offline.sh', 'check']);
   const commands = await readFile(calls, 'utf8');
   assert.equal(commands.split('.checkVerifier(').length - 1, 1);
@@ -280,6 +295,8 @@ esac
   assert.match(mounted[0], /--name agent-insight-offline-api .*src=\/run\/deploy\/docker.sock,dst=\/run\/insight-verifier\/docker.sock,readonly .*--group-add 991/);
   assert.match(mounted[0], /EVALUATION_HARBOR_VERIFIER_IMAGE=agent-insight-verifier:test/);
   assert.match(mounted[0], /EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never/);
+  assert.match(mounted[0], /EVALUATION_HARBOR_STORE=\/data\/harbor /);
+  assert.match(mounted[0], /EVALUATION_HARBOR_IMPORTS=\/app\/offline-datasets\.json /);
   await assert.rejects(run(['deploy-offline.sh', 'check'], { FAIL: 'seccomp' }), /self-test failed/);
   await assert.rejects(run(['deploy-offline.sh', 'check'], { FAIL: 'missing' }), /不匹配/);
   for (const entry of [compose, offline]) {
@@ -298,15 +315,27 @@ esac
   await writeFile(join(cwd, 'images.list'), ['api', 'web']
     .map(name => `sha256:123 agent-insight-${name}:test sha256:456\n`).join(''));
   await writeFile(join(cwd, 'uname'), '#!/bin/sh\necho aarch64\n', { mode: 0o755 });
+  const custom = upgraded + 'EVALUATION_HARBOR_STORE=/data/custom\nEVALUATION_HARBOR_IMPORTS=/data/list.json\n';
+  await writeFile(join(cwd, '.env'), custom);
   await run(['deploy-offline.sh', 'check']);
   const { stdout } = await run(offline, { FAIL: 'denied' });
+  assert.equal(await readFile(join(cwd, '.env'), 'utf8'), custom);
   assert.match(stdout, /未包含 Harbor 评测沙箱/);
   const minimal = await readFile(calls, 'utf8');
   assert.match(minimal, /node:sqlite/);
   assert.match(minimal, /--name agent-insight-offline-api /);
   assert.match(minimal, /--name agent-insight-offline-web /);
+  assert.doesNotMatch(minimal, /-e EVALUATION_HARBOR_(STORE|IMPORTS)=/);
   assert.doesNotMatch(minimal, /docker\.sock|group-add|DOCKER_HOST|agent-insight-verifier|skill_guard|context inspect|info --format/);
 });
+
+function signingKeyFrom(contents) {
+  const lines = contents.match(/^EVALUATION_BENCHMARK_SIGNING_KEY=.*$/gm);
+  assert.equal(lines?.length, 1);
+  const key = lines[0].split('=')[1];
+  assert.match(key, /^[0-9a-f]{64}$/);
+  return key;
+}
 
 function keyFrom(contents) {
   const values = [...contents.matchAll(new RegExp('^' + keyName + '=([^\\n]+)$', 'gm'))];
@@ -325,7 +354,7 @@ test('source startup provisions server Harbor before npm and reuses the verified
   await mkdir(bin);
   const executable = (name, text) => writeFile(join(bin, name), '#!/bin/sh\nset -eu\n' + text, { mode: 0o700 });
   // Stop at the next deployment step without running npm ci in the developer's checkout.
-  await executable('npm', 'printf "%s\\n" "$EVALUATION_HARBOR_PYTHON" "$EVALUATION_HARBOR_CLI" > "$CHECK_PATHS"\nexit 73');
+  await executable('npm', 'printf "%s\\n" "$EVALUATION_HARBOR_PYTHON" "$EVALUATION_HARBOR_CLI" "$EVALUATION_HARBOR_STORE" > "$CHECK_PATHS"\nexit 73');
   await executable('harbor', 'exit 1');
   await executable('uv', `
 case "$1" in
@@ -349,7 +378,9 @@ esac`);
     { env: { ...vars, ...overrides }, timeout: 20_000 });
   await assert.rejects(start(), error => error.code === 73 && /Installing server Harbor/.test(error.stderr));
   const paths = await readFile(vars.CHECK_PATHS, 'utf8');
-  const [python, cli] = paths.trim().split('\n');
+  const [python, cli, store] = paths.trim().split('\n');
+  assert.equal(store, join(vars.PLATFORM_DATA_DIRECTORY, 'harbor'));
+  assert.ok((await stat(store)).isDirectory());
   assert.match(python, /platform data\/platform-runtime\/runtime-.*\/bin\/python$/);
   assert.equal(cli, join(python, '..', 'harbor'));
   await assert.rejects(start(), error => error.code === 73 && /Server Harbor ready/.test(error.stdout));
@@ -361,18 +392,26 @@ esac`);
     error => error.code !== 73 && /EVALUATION_HARBOR_PYTHON/.test(error.stderr));
   await assert.rejects(start({ EVALUATION_HARBOR_CLI: 'harbor' }),
     error => error.code !== 73 && /EVALUATION_HARBOR_CLI/.test(error.stderr));
+  const settings = await readFile(vars.AGENT_INSIGHT_ENV_FILE, 'utf8');
+  await writeFile(vars.AGENT_INSIGHT_ENV_FILE, settings.replace('EVALUATION_HARBOR_STORE=\n', 'EVALUATION_HARBOR_STORE=custom store\n'));
+  await assert.rejects(start(), error => error.code === 73);
+  assert.equal((await readFile(vars.CHECK_PATHS, 'utf8')).trim().split('\n')[2], join(directory, 'custom store'));
+  assert.ok((await stat(join(directory, 'custom store'))).isDirectory());
   assert.equal((await readFile(vars.CHECK_INSTALLS, 'utf8')).trim(), 'harbor==0.27.0');
 });
 
-test('source and image deployments provision independent encryption keys and reuse them on restart', async t => {
+test('source and image deployments provision independent encryption and signing keys and reuse them on restart', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'insight-deployment-env-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const keys = [];
   for (const mode of ['source', 'image']) {
     const path = join(directory, mode + '.env');
-    await prepare(path, mode);
+    const { stdout, stderr } = await prepare(path, mode);
     const first = await readFile(path, 'utf8');
-    keys.push(keyFrom(first));
+    const signing = signingKeyFrom(first);
+    keys.push(Buffer.from(keyFrom(first), 'base64').toString('hex'), signing);
+    assert.ok(!(stdout + stderr).includes(signing));
+    assert.match(first, /^EVALUATION_HARBOR_STORE=$/m);
     assert.match(first, /^EVALUATION_HARBOR_VERIFIER_IMAGE=$/m);
     assert.match(first, /^EVALUATION_HARBOR_VERIFIER_PULL_POLICY=missing$/m);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
@@ -382,7 +421,7 @@ test('source and image deployments provision independent encryption keys and reu
     await prepare(path, mode);
     assert.equal(await readFile(path, 'utf8'), custom);
   }
-  assert.notEqual(keys[0], keys[1]);
+  assert.equal(new Set(keys).size, 4);
 
   const template = join(directory, 'prefilled.env.example');
   const path = join(directory, 'shared-model-credential.env');
@@ -405,16 +444,20 @@ test('upgrades fill an omitted or empty key without rotating existing credential
   const filled = await readFile(source, 'utf8');
   assert.ok(filled.startsWith(updated));
   keyFrom(filled);
+  signingKeyFrom(filled);
   assert.equal((await stat(source)).mode & 0o777, 0o640);
   await prepare(link, 'image');
   assert.equal(await readFile(source, 'utf8'), filled);
 
   const blank = join(directory, 'blank.env');
-  await writeFile(blank, old + keyName + '="" # auto-generated on upgrade\n', { mode: 0o600 });
+  await writeFile(blank, old + keyName + '="" # auto-generated on upgrade\n' +
+    "EVALUATION_BENCHMARK_SIGNING_KEY='' # initialize\n", { mode: 0o600 });
   const upstreamKey = Buffer.alloc(32, 88).toString('base64');
   await prepare(blank, 'image', { [keyName]: upstreamKey });
   assert.equal(keyFrom(await readFile(blank, 'utf8')), upstreamKey);
-  const configured = old + keyName + '="' + upstreamKey + '" # keep this value\n';
+  signingKeyFrom(await readFile(blank, 'utf8'));
+  const configured = old + keyName + '="' + upstreamKey + '" # keep this value\n' +
+    'EVALUATION_BENCHMARK_SIGNING_KEY=' + 'a'.repeat(48) + '\nEVALUATION_HARBOR_STORE=/existing/harbor\n';
   await writeFile(blank, configured);
   await prepare(blank, 'source', { [keyName]: Buffer.alloc(32, 99).toString('base64') });
   assert.equal(await readFile(blank, 'utf8'), configured.replace(old, updated));

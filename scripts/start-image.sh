@@ -23,11 +23,9 @@ deployment_settings=$("${compose[@]}" config --environment | awk '
   /^CLICKHOUSE_PASSWORD=.+/ { password=1 }
   /^EVALUATION_HARBOR_IMPORTS=.+/ { explicit_datasets=1 }
   /^EVALUATION_SKILL_RUNNER_DOCKER_SOCKET=.+/ { skill_runner=1 }
-  /^EVALUATION_HARBOR_STORE=.+/ { store=1 }
-  /^EVALUATION_BENCHMARK_SIGNING_KEY=.+/ { signing_key=1 }
   END {
     print (external ? "external" : user && password ? "bundled" : "missing-credentials"),
-      (explicit_datasets ? "explicit" : store && signing_key ? "default" : "disabled"), skill_runner + 0,
+      (explicit_datasets ? "explicit" : "default"), skill_runner + 0,
       (api ? api : "agent-insight-api:local"), verifier
   }
 ')
