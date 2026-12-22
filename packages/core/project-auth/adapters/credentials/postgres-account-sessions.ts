@@ -5,6 +5,7 @@ import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import { registerTransactions } from '../../../foundation/storage/runtime/operation-host';
 import { defineStatement as stmt } from '../../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
+import { defaultAccountSessionPolicy } from '../../interfaces/account-session-service';
 import type { AccountLogin, AccountProvision, AccountSummary } from '../../interfaces/account-session-service';
 import type { LocalAccountSessions, LocalAccountSettings } from '../../interfaces/internal/account-credentials';
 import { createPostgresProjectMembership } from './postgres-project-membership';
@@ -59,10 +60,20 @@ const authenticateCredential = stmt<'read', SessionKey, AccountRow>('read', 'acc
     FROM platform_local_accounts a JOIN platform_local_sessions s
       ON (a.project_id,a.username,a.revision,a.needs_password_setup)=(s.project_id,s.username,s.revision,s.password_setup)
     WHERE s.project_id=$1 AND s.encoded_digest=$2 AND s.expires_at>statement_timestamp() AND NOT a.disabled`, sessionParams);
-const createSession = stmt<'write', SessionKey & SessionRow, never>('write', 'access.local-session.create',
-  `INSERT INTO platform_local_sessions(project_id,encoded_digest,username,revision,password_setup,expires_at)
-    VALUES ($1,$2,$3,$4,$5,CURRENT_TIMESTAMP+CASE WHEN $5::boolean THEN INTERVAL '10 minutes' ELSE INTERVAL '8 hours' END)`,
-  input => [...sessionParams(input), input.username, input.revision, input.password_setup]);
+const readLifetime = stmt<'read', SessionKey, { expires_at: Date; checked_at: Date }>('read', 'access.local-session.lifetime',
+  `SELECT s.expires_at,clock_timestamp() AS checked_at
+    FROM platform_local_sessions s JOIN platform_local_accounts a
+      ON (a.project_id,a.username,a.revision)=(s.project_id,s.username,s.revision)
+    WHERE s.project_id=$1 AND s.encoded_digest=$2 AND s.expires_at>clock_timestamp()
+      AND NOT s.password_setup AND NOT a.needs_password_setup AND NOT a.disabled`, sessionParams);
+const renewSession = stmt<'write', SessionKey & { idle: number }, never>('write', 'access.local-session.renew',
+  `UPDATE platform_local_sessions SET expires_at=LEAST(absolute_expires_at,clock_timestamp()+($3::integer*interval '1 second'))
+    WHERE project_id=$1 AND encoded_digest=$2 AND NOT password_setup
+      AND absolute_expires_at IS NOT NULL AND expires_at>clock_timestamp()`, input => [...sessionParams(input), input.idle]);
+const createSession = stmt<'write', SessionKey & SessionRow & { idle: number; max: number }, never>('write', 'access.local-session.create',
+  `INSERT INTO platform_local_sessions(project_id,encoded_digest,username,revision,password_setup,expires_at,absolute_expires_at)
+    VALUES ($1,$2,$3,$4,$5,clock_timestamp()+($6::integer*interval '1 second'),clock_timestamp()+($7::integer*interval '1 second'))`,
+  input => [...sessionParams(input), input.username, input.revision, input.password_setup, input.idle, input.max]);
 const revokeSessions = stmt<'write', AccountKey, never>('write', 'access.local-session.revoke',
   'DELETE FROM platform_local_sessions WHERE ' + accountWhere, accountParams);
 const expireSessions = stmt<'write', string, never>('write', 'access.local-session.expire',
@@ -145,6 +156,17 @@ export function createPostgresAccountSessions(runner: TransactionRunner<Workspac
     await db.execute(insert, { ...adminKey, ...password, admin: true });
     const [created] = await db.query(lookup, adminKey);
     if (!created?.is_admin) throw new Error('Local account administrator differs from persisted configuration.');
+  });
+  const sessionPolicy = settings.sessionPolicy ?? defaultAccountSessionPolicy;
+  async function lifetime(db: ReadSession, key: SessionKey) {
+    const [row] = await db.query(readLifetime, key);
+    if (!row) throw unauthorized();
+    return row.expires_at.getTime() - row.checked_at.getTime();
+  }
+  const runLifetime = operations.snapshot('session-lifetime', (db, _context, key: SessionKey) => lifetime(db, key));
+  const runRenew = operations.transaction('renew-session', async (db, _context, key: SessionKey) => {
+    await db.execute(renewSession, { ...key, idle: sessionPolicy.idleSeconds });
+    return lifetime(db, key);
   });
   const runAuthenticate = operations.snapshot('authenticate', (db, _context, session: string) => authorized(db, session));
   const runCaptureAccount = operations.snapshot('capture-account', async (db, _context, principalId: string) =>
@@ -285,9 +307,10 @@ export function createPostgresAccountSessions(runner: TransactionRunner<Workspac
   async function issue(db: WriteSession, account: AccountRow): Promise<AccountLogin> {
     const session = accountLocalSessionPrefix + randomBytes(32).toString('base64url');
     const passwordSetup = account.needs_password_setup;
+    const maxAgeSeconds = passwordSetup ? 600 : sessionPolicy.maxSeconds;
     await db.execute(createSession, { ...sessionKey(session), username: account.username,
-      revision: account.revision, password_setup: passwordSetup });
-    return { state: passwordSetup ? 'password_setup' : 'authenticated', session };
+      revision: account.revision, password_setup: passwordSetup, idle: passwordSetup ? 600 : sessionPolicy.idleSeconds, max: maxAgeSeconds });
+    return { state: passwordSetup ? 'password_setup' : 'authenticated', session, maxAgeSeconds };
   }
 
   async function prepare(username: string, initialPassword = randomBytes(18).toString('base64url')) {
@@ -302,6 +325,10 @@ export function createPostgresAccountSessions(runner: TransactionRunner<Workspac
   }
 
   return {
+    sessionPolicy,
+    sessionRemainingMs(session, renew) {
+      return (renew ? runRenew : runLifetime)(operationContext(), sessionKey(session));
+    },
     membership: createPostgresProjectMembership(runner, projectId, ensureAccount),
     captureAccount: principalId => runCaptureAccount(operationContext(), principalId),
     integration: {

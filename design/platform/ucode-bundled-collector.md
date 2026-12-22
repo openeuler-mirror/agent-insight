@@ -4,7 +4,7 @@ ucode 等宿主可能内置 OpenCode 和 Node.js，终端中没有对应命令�
 
 ## 安装契约
 
-- 在客户端安装页选定宿主使用的主版本。Linux、macOS 的设备安装器接受 `--opencode-major 1` 或 `--opencode-major 2`。Windows 和用户名直连使用同一[安装接口](../../apps/server/rest-interfaces/client-install.openapi.json)的 `opencode-major` 参数。无效值返回 HTTP 400 和 `INSTALLER_OPENCODE_MAJOR_INVALID`。终端交互选择后，仅在选中 OpenCode 时将版本传给第二次下载。
+- 在客户端安装页选定宿主使用的主版本。Linux、macOS 的设备安装器接受 `--opencode-major 1` 或 `--opencode-major 2`。Windows 和用户名直连使用同一[安装接口](../../apps/server/rest-interfaces/foundation/device-management/client-install.openapi.json)的 `opencode-major` 参数。无效值返回 HTTP 400 和 `INSTALLER_OPENCODE_MAJOR_INVALID`。终端交互选择后，仅在选中 OpenCode 时将版本传给第二次下载。
 - 已指定主版本时跳过探测。自动模式依次尝试 `OPENCODE_BIN`、`DEVICE_OPENCODE_BINARY`、PATH 中的各个 OpenCode 和当前平台私有 `service.json` 中保存的路径。设备注册和独立采集器脚本共用探测逻辑，注册失败后仍可独立安装采集器。逐个执行 `--version`，跳过不可执行、超时、异常退出或输出无法解析的候选。首次识别到版本即停止查找，主版本不受支持时拒绝安装。
 - 无法识别时保留上次托管安装的主版本。兼容仅记录探测输出的旧清单和已知旧插件摘要。首次安装选择 1.x 并提示如何指定 2.x。切换宿主版本后应重新执行安装，无法自动探测的宿主必须同步更新指定值。
 

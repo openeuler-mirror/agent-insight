@@ -5,8 +5,8 @@ import {
   autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets,
   integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks,
   toggleInstallFramework,
-} from '../../../../../apps/web/src/lib/api/client-install';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+} from '../../../../../apps/web/src/lib/api/modules/foundation/device-management/client-install';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 import { openCodeExportSettings } from '../../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 
 test('downloads the selected installer without credentials in its URL', async () => {

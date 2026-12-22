@@ -1,8 +1,8 @@
 import { deepEqual, equal, match, notEqual, throws } from 'node:assert/strict';
 import { test } from 'node:test';
-import { datasetCaseTrajectory, datasetDetailHref, parseGeneratedDatasetCases, parseDatasetCases, readConversationPreview } from '../../../../../apps/web/src/lib/dataset-presentation';
-import { readRequiredTools } from '../../../../../apps/web/src/lib/dataset-tool-expectations';
-import { readCatalogForm, serializeCatalogForm } from '../../../../../apps/web/src/lib/tool-catalog-form';
+import { datasetCaseTrajectory, datasetDetailHref, parseGeneratedDatasetCases, parseDatasetCases, readConversationPreview } from '../../../../../apps/web/src/lib/modules/evaluation/dataset-presentation';
+import { readRequiredTools } from '../../../../../apps/web/src/lib/modules/evaluation/dataset-tool-expectations';
+import { readCatalogForm, serializeCatalogForm } from '../../../../../apps/web/src/lib/modules/evaluation/tool-catalog-form';
 
 test('previews archived turns with stable fallback IDs and retains historical rules', () => {
   const expectation = { outputMatch: 'exact', requiredTools: [{ name: 'lookup', arguments: { id: 3 } }], blocking: false };

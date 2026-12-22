@@ -33,6 +33,10 @@ const implementations: Readonly<Record<string, { shared: string; maria: string }
     shared: '4975cecd51642f6ff04a57c464c66a46abcfb17caeb304f1cccb67601a491888',
     maria: '4425e5b94fc15a886debfb0a96c3ec3e5cb84033a2d5bf4019f259b0cba3d7da',
   },
+  '073-account-session-deadlines.sql': {
+    shared: '9398680eb9173a5765e70dfd46eb25061bc0adebb9e09707abde260d791a7d2a',
+    maria: 'b0221e2ecf2205ef56d13579ce5890f901270a13d7a9a063d4efe8a93cb9d236',
+  },
   '072-execution-tags.sql': {
     shared: '904fa9815296e1fa0d9d52aa2a4552779995f3a9815677d8fe5e57cd3c5439a8',
     maria: '999937adc4ade09d7a0655303f198283f6a23834921ccdd8e22da4537f0bc650',
