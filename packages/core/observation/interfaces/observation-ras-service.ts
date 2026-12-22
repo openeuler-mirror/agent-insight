@@ -37,6 +37,7 @@ export interface RasTaskSummary {
   readonly summaries: readonly string[];
   readonly latestTs: string | null;
   readonly actionTypes: readonly string[];
+  readonly anomalyCount: number;
   readonly hasFault: boolean;
   readonly recoveryStarted: boolean;
   readonly recoveryOutcome: 'none' | 'success' | 'failed' | 'unknown';

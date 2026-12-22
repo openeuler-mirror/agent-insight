@@ -34,6 +34,7 @@ export function summarizeRasEvents(events: readonly RasEventWithPayload[]): RasT
     summaries: [...new Set(anomalies.flatMap(({ row }) => row.summary ? [row.summary] : []))].slice(0, 3),
     latestTs: events[0]?.row.ts ?? null,
     actionTypes,
+    anomalyCount: anomalies.length,
     hasFault: anomalies.length > 0,
     recoveryStarted,
     recoveryOutcome: !recoveryStarted ? 'none' : failure ? 'failed' : success ? 'success' : 'unknown',
