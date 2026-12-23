@@ -8,7 +8,9 @@ import { indexedExecutionTrace } from './indexed-observation';
 const object = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value : undefined;
 function eventMarker(event: RasEvent) {
-  const payload = object(JSON.parse(event.payloadJson));
+  let decoded: unknown;
+  try { decoded = JSON.parse(event.payloadJson); } catch { decoded = undefined; }
+  const payload = object(decoded);
   const anchor = object(payload.trace_anchor);
   const delivery = object(payload.delivery_anchor);
   const actions = Array.isArray(payload.actions) ? payload.actions.flatMap(item => {
