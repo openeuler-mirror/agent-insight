@@ -346,6 +346,12 @@ export function harborTimeoutOverride(input: string, uniformSeconds?: number): n
   return seconds === uniformSeconds ? undefined : seconds;
 }
 
+// Empty input means the operator kept the default per-case timeout; `Number('')`
+// would collapse it to 0 and be rejected by buildBenchmarkPlan as an invalid limit.
+export function perCaseTimeoutSeconds(input: string | undefined, fallback = 900): number {
+  return input?.trim() ? Number(input) : fallback;
+}
+
 export function buildBenchmarkPlan(
   dataset: BenchmarkDatasetRevision,
   adapterKey: string,
