@@ -560,6 +560,20 @@ test('OpenCode preserves gateway attempts and leaves ambiguous calls at the Trac
   assert.deepEqual(attribute(two.find(span => !span.parentSpanId)!, 'unassigned_calls'), []);
 });
 
+test('OpenCode keeps the correlation fallback when session.step.started omits model information', async () => {
+  const records: any[] = [];
+  const adapter = createOpenCodeV2Adapter({}, (value: any) => records.push(value), async () => {});
+  const model = { providerID: 'provider', id: 'model' };
+  const headers: Record<string, string> = {};
+  await adapter.modelRequest({ sessionID: 'ses_model', agent: 'build', kind: 'primary', model, headers });
+  await adapter.request({ sessionID: 'ses_model', kind: 'primary', agent: 'build', model,
+    request: new Request('http://localhost/v1/chat/completions', { method: 'POST', headers }) });
+  await adapter.event({ type: 'session.step.started', created: start,
+    data: { sessionID: 'ses_model', assistantMessageID: 'msg_model', agent: 'build' } });
+  assert.equal(records.some(record => record.kind === 'llm.correlation.unbound'), true);
+  assert.equal(records.some(record => record.kind === 'llm.request'), false);
+});
+
 test('OpenCode loads the published gateway release through the stable locator', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'opencode-gateway-locator-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
