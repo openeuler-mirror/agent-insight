@@ -16,7 +16,17 @@
 
 ## Paths and framework setup
 
-OpenCode Trace collection supports 1.x and 2.x. The installer runs `opencode --version` in the current user's environment and installs one matching plugin. If it cannot detect the version, it warns and defaults to v2. After changing major versions or seeing a detection warning, check `opencode --version` in the runtime environment, reinstall the collector and restart OpenCode.
+**OpenCode major version**. Choose automatic detection, 1.x or 2.x on the installation page. For a host that bundles OpenCode, such as ucode, select its actual version. Restart the host and run a new task to verify collection.
+
+With no framework selected, the terminal prompts you to choose one. See the 2.x selection in [light mode](../../../images/install-opencode-auto-en-light.png) or [dark mode](../../../images/install-opencode-auto-en-dark.png).
+
+- On Linux or macOS, append `--opencode-major 1` or `--opencode-major 2` to the copied command. For Windows, username-based installation or direct downloads, append `&opencode-major=1` or `&opencode-major=2` to the installer URL. Terminal selection carries the choice forward only when OpenCode is selected.
+- An explicit version takes priority. Automatic detection checks `OPENCODE_BIN`, `DEVICE_OPENCODE_BINARY`, each `opencode` on PATH and the device executable saved for the same platform, in that order. It skips failed or unparseable version probes and stops on a recognized but unsupported major version. If all probes fail, the installer keeps the managed version or installs 1.x on a new machine. Reinstall when switching major versions.
+- After adding or removing a custom `ras-judge`, reinstall with the same configuration directory as the host and restart OpenCode. Use `opencode.json` or `opencode.jsonc` for v2, which ignores legacy `config.json` by default. The installer retires only an unchanged default judge it can verify. If it reports multiple definitions, check `agents/ras-judge.md` and the model, steps and permissions loaded by the host.
+- OpenCode 2.x may load `~/.opencode` only for some projects. The installer keeps the global judge unless you explicitly select that directory or a file in it as a global source. If automatic version detection fails, the installer also keeps the existing managed judge. Confirm the host version, select it on the installation page and reinstall.
+- If Node.js is missing from the host's PATH, set `AGENT_INSIGHT_NODE_BIN` to an absolute executable path such as `C:\ucode\runtime\node.exe` in the host environment or `~/.agent-insight/.env`. The host environment takes precedence. Renamed Node.js binaries and Bun are supported. The install command itself still requires Node.js. After restart, check `~/.agent-insight/logs/opencode_plugin.log`. The `uploaderRuntime.fallback` entry indicates automatic discovery was attempted. If you see `runtimeUnavailable=1`, check the path and permissions.
+
+### Files and other frameworks
 
 - `AGENT_INSIGHT_HOME` defaults to `~/.agent-insight`. It contains OpenCode uploader settings and the platform-specific `device-client/<origin hash>/` directory. Keep `identity.json` private. `service.json` contains absolute paths.
 - OpenCode loads `plugins/opencode-collector.js` under `OPENCODE_CONFIG_DIR` or the default `~/.config/opencode`. The default respects `XDG_CONFIG_HOME`. For OpenCode or Qoder, [enable request correlation](../observability/inference-gateway.md) separately.

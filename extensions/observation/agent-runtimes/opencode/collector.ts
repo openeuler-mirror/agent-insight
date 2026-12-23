@@ -323,6 +323,8 @@ function runtimeFromExecutable(executable: string, platform: NodeJS.Platform): U
 export function resolveUploaderRuntime(options: {
   platform?: NodeJS.Platform
   pathEnv?: string
+  explicitPath?: string
+  failedPath?: string
   execPath?: string
   commonPaths?: string[]
   exists?: (candidate: string) => boolean
@@ -331,16 +333,26 @@ export function resolveUploaderRuntime(options: {
   const pathApi = platform === "win32" ? path.win32 : path.posix
   const delimiter = platform === "win32" ? ";" : ":"
   const extensions = platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""]
-  const exists = options.exists ?? fs.existsSync
+  const explicit = (options.explicitPath ?? process.env.AGENT_INSIGHT_NODE_BIN ?? "").trim()
+  const executable = (file: string) => {
+    if (!pathApi.isAbsolute(file) || file === options.failedPath) return false
+    try {
+      if (options.exists) return options.exists(file)
+      if (!fs.statSync(file).isFile()) return false
+      if (platform === "win32") return /\.(exe|cmd|bat|com)$/i.test(file)
+      fs.accessSync(file, fs.constants.X_OK)
+      return true
+    } catch { return false }
+  }
+  if (executable(explicit)) return runtimeFromExecutable(explicit, platform) ?? { cmd: explicit, argsPrefix: [] }
+
   const pathEnv = options.pathEnv ?? process.env.PATH ?? ""
 
   const findInPath = (name: string): string | null => {
     for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
       for (const extension of extensions) {
         const candidate = pathApi.join(dir, name + extension)
-        try {
-          if (exists(candidate)) return candidate
-        } catch {}
+        if (executable(candidate)) return candidate
       }
     }
     return null
@@ -353,16 +365,13 @@ export function resolveUploaderRuntime(options: {
   if (bunPath) return { cmd: bunPath, argsPrefix: ["run"] }
 
   for (const candidate of options.commonPaths ?? COMMON_UPLOADER_RUNTIMES) {
-    try {
-      if (!exists(candidate)) continue
-    } catch {
-      continue
-    }
+    if (!executable(candidate)) continue
     const runtime = runtimeFromExecutable(candidate, platform)
     if (runtime) return runtime
   }
 
-  return runtimeFromExecutable(options.execPath ?? process.execPath ?? "", platform)
+  const host = options.execPath ?? process.execPath
+  return executable(host) ? runtimeFromExecutable(host, platform) : null
 }
 
 export function formatUploaderRuntimeForLog(runtime: UploaderRuntime | null): {
@@ -387,6 +396,39 @@ export function windowsUploaderLaunch(runtime: UploaderRuntime, entry: string, l
       AI_OPENCODE_UPLOAD_ENTRY: entry,
       AI_OPENCODE_UPLOAD_LOG: log,
     },
+  }
+}
+
+function startUploader(
+  selected: UploaderRuntime, uploaderPath: string, uploaderLogPath: string, uploaderEnv: NodeJS.ProcessEnv,
+  onError: (error: Error) => void, onSpawn: (pid?: number) => void,
+) {
+  if (process.platform === "win32") {
+    // Wait for the Windows console to launch the uploader before the short-lived Agent exits.
+    const systemRoot = process.env.SystemRoot
+    if (!systemRoot) throw new Error("Windows SystemRoot is unavailable")
+    const launch = windowsUploaderLaunch(selected, uploaderPath, uploaderLogPath)
+    const result = spawnSync(path.join(systemRoot, "System32", "cmd.exe"), launch.args, {
+      env: { ...uploaderEnv, ...launch.env }, stdio: "ignore", timeout: 4000,
+      windowsHide: true, windowsVerbatimArguments: true,
+    })
+    if (result.error) throw result.error
+    if (result.status !== 0) throw new Error(`Windows uploader launcher exited with status ${result.status}`)
+    onSpawn()
+    return
+  }
+  let logFd = -1
+  try {
+    try { logFd = fs.openSync(uploaderLogPath, "a") } catch {}
+    const stdio: import("child_process").StdioOptions = logFd >= 0 ? ["ignore", logFd, logFd] : "ignore"
+    const child = spawn(selected.cmd, [...selected.argsPrefix, uploaderPath], {
+      detached: true, stdio, windowsHide: true, env: uploaderEnv,
+    })
+    child.once("error", onError)
+    child.once("spawn", () => onSpawn(child.pid))
+    child.unref()
+  } finally {
+    if (logFd >= 0) { try { fs.closeSync(logFd) } catch {} }
   }
 }
 
@@ -627,7 +669,11 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
   const pluginLogPath = path.join(logDir, "opencode_plugin.log")
   const uploaderLogPath = path.join(logDir, "opencode_uploader.log")
 
-  const runtime = exportSettings ? resolveUploaderRuntime() : null
+  const explicitPath = env.AGENT_INSIGHT_NODE_BIN?.trim() ?? ""
+  let runtime = exportSettings ? resolveUploaderRuntime({ explicitPath }) : null
+  const logFallback = () => appendLogLine(pluginLogPath,
+    `uploaderRuntime.fallback AGENT_INSIGHT_NODE_BIN=${explicitPath} runtime=${runtime?.cmd ?? "(unavailable)"}`)
+  if (exportSettings && explicitPath && runtime?.cmd !== explicitPath) logFallback()
   const runtimeLog = formatUploaderRuntimeForLog(runtime)
 
   appendLogLine(
@@ -657,7 +703,7 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
       if (!runtime) {
         appendLogLine(
           pluginLogPath,
-          `kickUploader.skip reason=${reason} sessionID=${sessionID || "(none)"} runtimeUnavailable=1 hostExecPath=${process.execPath || "(empty)"}`,
+          `kickUploader.skip reason=${reason} sessionID=${sessionID || "(none)"} runtimeUnavailable=1 hostExecPath=${process.execPath || "(empty)"} set AGENT_INSIGHT_NODE_BIN to the absolute path of Node.js or Bun`,
         )
         return
       }
@@ -694,35 +740,25 @@ async function createOpenCodeCollector(context: any = {}, lifecycle?: { emit?: (
         AGENT_INSIGHT_OPENCODE_EXPORT_WATCH: "1",
         ...(env.AGENT_INSIGHT_OPENCODE_POLL_MS && { AGENT_INSIGHT_OPENCODE_POLL_MS: env.AGENT_INSIGHT_OPENCODE_POLL_MS }),
       }
-      if (process.platform === "win32") {
-        // Wait for the Windows console to launch the uploader before the short-lived Agent exits.
-        const systemRoot = process.env.SystemRoot
-        if (!systemRoot) throw new Error("Windows SystemRoot is unavailable")
-        const launch = windowsUploaderLaunch(runtime, uploaderPath, uploaderLogPath)
-        const result = spawnSync(path.join(systemRoot, "System32", "cmd.exe"), launch.args, {
-          env: { ...uploaderEnv, ...launch.env }, stdio: "ignore", timeout: 4000,
-          windowsHide: true, windowsVerbatimArguments: true,
-        })
-        if (result.error) throw result.error
-        if (result.status !== 0) throw new Error(`Windows uploader launcher exited with status ${result.status}`)
-        appendLogLine(pluginLogPath, `kickUploader.spawned reason=${reason} sessionID=${sessionID || "(none)"}`)
-        return
+      const launch = (selected: UploaderRuntime) => {
+        const onError = (error: unknown) => {
+          appendLogLine(pluginLogPath, `kickUploader.spawnError runtime=${selected.cmd} error=${String(error)}`)
+          // A valid executable can still have a missing interpreter. Retry this kick once,
+          // without going through the session cooldown or reselecting the failed command.
+          if (selected.cmd !== explicitPath) return
+          if (runtime === selected) {
+            runtime = resolveUploaderRuntime({ explicitPath: "", failedPath: explicitPath })
+            logFallback()
+          }
+          if (runtime) launch(runtime)
+        }
+        try {
+          startUploader(selected, uploaderPath, uploaderLogPath, uploaderEnv, onError, pid => {
+            appendLogLine(pluginLogPath, `kickUploader.spawned reason=${reason} sessionID=${sessionID || "(none)"} runtime=${selected.cmd}${pid ? " childPid=" + pid : ""}`)
+          })
+        } catch (error) { onError(error) }
       }
-      let logFd = -1
-      try {
-        try { logFd = fs.openSync(uploaderLogPath, "a") } catch {}
-        const stdio: import("child_process").StdioOptions = logFd >= 0 ? ["ignore", logFd, logFd] : "ignore"
-        const child = spawn(runtime.cmd, [...runtime.argsPrefix, uploaderPath], {
-          detached: true, stdio, windowsHide: true, env: uploaderEnv,
-        })
-        child.unref()
-        appendLogLine(
-          pluginLogPath,
-          `kickUploader.spawned reason=${reason} sessionID=${sessionID || "(none)"} childPid=${child.pid || "(unknown)"}`,
-        )
-      } finally {
-        if (logFd >= 0) { try { fs.closeSync(logFd) } catch {} }
-      }
+      launch(runtime)
     } catch (error) {
       appendLogLine(
         pluginLogPath,

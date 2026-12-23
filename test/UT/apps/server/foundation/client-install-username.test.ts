@@ -143,7 +143,24 @@ test('username installation rejects unsupported installers and malformed usernam
   const platforms = await fetch(origin + prefix + '/installers/standard?frameworks=opencode&username=zhangsan');
   assert.equal(platforms.status, 400);
   assert.equal((await platforms.json()).code, 'INSTALLER_UNSUPPORTED');
+  const major = await fetch(origin + prefix + '/installers/standard?platform=linux&frameworks=opencode&opencode-major=3&username=zhangsan');
+  assert.equal(major.status, 400);
+  assert.equal((await major.json()).code, 'INSTALLER_OPENCODE_MAJOR_INVALID');
   assert.equal(fixture.accounts.size, 0);
+});
+
+test('a username installation carries the requested OpenCode major version into the collector script', async t => {
+  const { origin } = await setup(t);
+  const response = await fetch(origin + prefix + '/installers/standard?platform=windows&frameworks=opencode&opencode-major=1&username=sunqi');
+  assert.equal(response.status, 200);
+  const script = await response.text();
+  const install = JSON.parse(/const install = (\{.*?\});/s.exec(script)?.[1] ?? '{}') as {
+    opencodeMajor?: string;
+    steps?: { framework: string; artifact?: string }[];
+  };
+  assert.equal(install.opencodeMajor, '1');
+  const artifact = install.steps?.find(item => item.framework === 'opencode')?.artifact ?? '';
+  assert.match(Buffer.from(artifact, 'base64').toString('utf8'), /"opencodeMajor":"1"/);
 });
 
 test('only a GET download accepts a username, the POST authorization still needs a session', async t => {

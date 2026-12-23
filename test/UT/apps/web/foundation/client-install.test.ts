@@ -258,6 +258,19 @@ test('supports both installers, terminal selection, quoted overrides and platfor
   assert.equal(macOnly.linux, initial.linux);
 });
 
+test('the OpenCode major version selection reaches both installation commands', () => {
+  const origin = 'https://platform.example';
+  const key = 'sample-key';
+  const windows = integrationInstallCommands(origin, ['opencode'], key, { opencodeMajor: '1' }).windows!;
+  assert.match(windows, /opencode-major=1/);
+  assert.match(integrationInstallCommands(origin, ['opencode'], key, { opencodeMajor: '1' }).linux!, /--opencode-major '1'$/);
+  assert.match(integrationInstallCommands(origin, [], key, { opencodeMajor: '2' }).windows!, /opencode-major=2/);
+  const withoutOpenCode = integrationInstallCommands(origin, ['claude'], key, { opencodeMajor: '1' });
+  assert.doesNotMatch(withoutOpenCode.windows!, /opencode-major/);
+  assert.doesNotMatch(withoutOpenCode.linux!, /opencode-major/);
+  assert.doesNotMatch(integrationInstallCommands(origin, ['opencode'], key).windows!, /opencode-major/);
+});
+
 test('the short command passes Dify and MCTS values as literal shell arguments', { skip: process.platform === 'win32' }, () => {
   const difyEndpoint = "https://dify.example/a'$(printf injected)/v1/traces";
   const mctsRepository = "/opt/team's MCTS; $(printf injected)";

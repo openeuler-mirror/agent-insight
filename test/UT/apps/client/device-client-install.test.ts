@@ -1,15 +1,18 @@
 import { strict as assert } from 'node:assert';
+import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { on, once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
+import { createPersonalInstallers } from '../../../../packages/core/foundation/device-management/adapters/personal-installers';
+import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { detectDevicePlatforms, resolveHarborJiuwenModel, resolveHarborOpenCodeModel, resolveMountedHarborOpenCode, resolveOpenCodeAgent } from '../../../../apps/client/src/capabilities/execution/device-platforms';
 import { createHarborPreparation } from '../../../../apps/client/src/capabilities/execution/harbor-preparation';
 import { detectHarborRuntime } from '../../../../apps/client/src/capabilities/execution/harbor-runtime';
@@ -260,6 +263,7 @@ test('one curl body installs collectors only with a key and preserves device ide
   let installTokenCount = 0;
   let tokenServiceAvailable = true;
   let workerScript = '// fixture worker';
+  let collectorScript: Buffer | undefined;
   const requests: Array<{ url: string; auth?: string; body: string }> = [];
   const platform = createServer(async (req, res) => {
     let body = '';
@@ -287,8 +291,9 @@ test('one curl body installs collectors only with a key and preserves device ide
         const [scope] = await readdir(base).catch(() => []);
         identityAvailable = !!scope && (await stat(join(base, scope, 'identity.json'))).mode % 0o1000 === 0o600;
       }
+      if (collectorScript) return res.writeHead(200).end(collectorScript);
       res.writeHead(200).end(
-        'printf "%s|%s" "${AGENT_INSIGHT_DIFY_ENDPOINT:-}" "${AGENT_INSIGHT_MCTS_REPO_DIR:-}" >> "$TEST_COLLECTOR_MARKER"\n' +
+        'printf "%s|%s|%s" "${AGENT_INSIGHT_DIFY_ENDPOINT:-}" "${AGENT_INSIGHT_MCTS_REPO_DIR:-}" "${DEVICE_OPENCODE_BINARY:-}" >> "$TEST_COLLECTOR_MARKER"\n' +
         'exit "${TEST_COLLECTOR_EXIT_STATUS:-0}"',
       );
     } else if (url === '/v1/platform/install-assets/device-client') {
@@ -345,9 +350,13 @@ if (['restart','bootstrap'].includes(action) || process.argv[3]==='restart') {
 process.exitCode=process.argv[2]==='print'?1:0;
 `;
   for (const tool of ['systemctl', 'launchctl']) await writeFile(join(shims, tool), serviceShim, { mode: 0o700 });
-  await writeFile(join(shims, 'opencode'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o700 });
-  const env = { HOME: home, AGENT_INSIGHT_HOME: insight, XDG_CONFIG_HOME: join(root, 'xdg'), PATH: shims + ':' + process.env.PATH,
-    TEST_COLLECTOR_MARKER: collectorMarker };
+  // Keep Node available even when the host installed it alongside OpenCode.
+  await symlink(process.execPath, join(shims, 'node'));
+  const opencodeShims = join(root, 'opencode-bin');
+  await mkdir(opencodeShims);
+  await writeFile(join(opencodeShims, 'opencode'), '#!/bin/sh\necho 2.0.32\n', { mode: 0o700 });
+  const env = { HOME: home, AGENT_INSIGHT_HOME: insight, XDG_CONFIG_HOME: join(root, 'xdg'),
+    PATH: shims + ':' + opencodeShims + ':' + process.env.PATH, TEST_COLLECTOR_MARKER: collectorMarker };
   const body = script.replace(marker, () => JSON.stringify(origin));
   const start = (args: string[], override: NodeJS.ProcessEnv = {}) => command('bash', ['-s', '--', ...args], {
     cwd: root, env: { ...env, ...override },
@@ -366,9 +375,18 @@ process.exitCode=process.argv[2]==='print'?1:0;
     '--dify-endpoint', 'http://local.invalid', '--mcts-repo', '/test/repo']);
   assert.equal(key.code, 0, key.stderr);
   assert.deepEqual(requests.map(request => request.url), ['/v1/platform/installers/standard?platform=' + platformName + '&frameworks=opencode%2Cdify%2Cpi-agent%2Cmcts-xgovernor']);
-  assert.equal(await readFile(collectorMarker, 'utf8'), 'http://local.invalid|/test/repo');
+  assert.equal(await readFile(collectorMarker, 'utf8'), 'http://local.invalid|/test/repo|');
   assert.equal(requests[0].auth, 'Bearer ' + captureKey);
   assert.equal(await readFile(join(insight, '.env'), 'utf8'), 'KEEP_EXISTING=1\n');
+
+  const majorStart = requests.length;
+  const major = await start(['--key', captureKey, '--agents', 'opencode', '--opencode-major', '1']);
+  assert.equal(major.code, 0, major.stderr);
+  assert.deepEqual(requests.slice(majorStart).map(request => request.url),
+    ['/v1/platform/installers/standard?platform=' + platformName + '&frameworks=opencode&opencode-major=1']);
+  const invalidMajor = await start(['--key', captureKey, '--agents', 'opencode', '--opencode-major', '3']);
+  assert.notEqual(invalidMajor.code, 0);
+  assert.match(invalidMajor.stderr, /Usage: bash -s --/);
 
   const args = ['--token', enrollment, '--work-dir', root, '--opencode-model', 'fixture/test'];
   const xiaooConfig = join(root, 'xiaoo config.toml');
@@ -395,7 +413,7 @@ process.exitCode=process.argv[2]==='print'?1:0;
   const service = join(stateRoot, scope, 'service.json');
   const settings = JSON.parse(await readFile(service, 'utf8'));
   assert.equal(settings.workingDirectory, await realpath(root));
-  assert.equal(settings.opencodeBinary, join(shims, 'opencode'));
+  assert.equal(settings.opencodeBinary, join(opencodeShims, 'opencode'));
   assert.equal(settings.opencodeModel, 'fixture/test');
   assert.equal(settings.insightHome, insight);
   assert.equal(settings.xdgConfigHome, env.XDG_CONFIG_HOME);
@@ -421,6 +439,11 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(restarted.benchmarkRuntime, benchmarkRuntime);
   assert.equal(restarted.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
   assert.equal(restarted.jiuwenWsUrl, jiuwenWsUrl);
+  // Only service.json knows the binary on the second installation.
+  const cleanPath = [shims, ...process.env.PATH!.split(delimiter).filter(dir => dir && !existsSync(join(dir, 'opencode')))].join(delimiter);
+  const withoutOpenCodeOnPath = await start(args, { PATH: cleanPath });
+  assert.equal(withoutOpenCodeOnPath.code, 0, withoutOpenCodeOnPath.stderr);
+  assert.equal(JSON.parse(await readFile(service, 'utf8')).opencodeBinary, join(opencodeShims, 'opencode'));
   const next = await start(['--token', freshEnrollment, '--select']);
   assert.equal(next.code, 0, next.stderr);
   const registrations = requests.filter(item => item.url.endsWith('/register'));
@@ -487,10 +510,27 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert(stableRegisters.every(request => JSON.parse(request.body).existingClientId === 'device-fixture'));
   assert(!((await readFile(identity, 'utf8')).includes(durableInstallKey)));
   tokenServiceAvailable = false;
-  const withoutEnrollment = await start(savedCommand);
-  assert.notEqual(withoutEnrollment.code, 0);
-  assert.match(withoutEnrollment.stdout, /Collectors configured/);
-  assert.equal(requests.at(-1)?.auth, 'Bearer ' + durableInstallKey);
+  // Run the published collector as well as the bootstrap. A previous manifest must not mask a missed probe.
+  const release = join(root, 'collectors');
+  const built = await command(process.execPath, ['deploy/collectors/build-opencode.mjs', release], {});
+  assert.equal(built.code, 0, built.stderr);
+  const distribution = createPersonalInstallers(createFilesystemInstallDownloads(release), origin);
+  collectorScript = (await distribution.installer({ projectId: 'default', principalId: 'test', requestId: 'test' },
+    { variant: 'standard', platform: platformName, frameworks: ['opencode'] }, captureKey)).bytes;
+  const broken = join(root, 'broken');
+  await mkdir(broken);
+  await writeFile(join(broken, 'opencode'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const invalid = { PATH: broken + delimiter + cleanPath, OPENCODE_BIN: join(root, 'gone'), DEVICE_OPENCODE_BINARY: join(root, 'missing') };
+  for (const installArgs of [savedCommand, ['--key', captureKey], ['--token', freshEnrollment]]) {
+    const result = await start(installArgs, invalid);
+    assert.equal(result.code, installArgs === savedCommand ? 1 : 0, result.stderr);
+    assert.match(result.stdout, /Collectors configured/);
+    if (installArgs === savedCommand) assert.equal(requests.at(-1)?.auth, 'Bearer ' + durableInstallKey);
+    assert.doesNotMatch(result.stderr, /Could not detect OpenCode/);
+    assert.equal(JSON.parse(await readFile(join(insight, 'opencode-release.json'), 'utf8')).major, '2');
+    assert.equal(JSON.parse(await readFile(service, 'utf8')).opencodeBinary, settings.opencodeBinary);
+  }
+  collectorScript = undefined;
 
   if (platformName === 'linux') {
     tokenServiceAvailable = true;

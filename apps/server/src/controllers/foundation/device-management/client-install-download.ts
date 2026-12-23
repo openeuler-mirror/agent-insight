@@ -53,6 +53,7 @@ export function createClientInstallDownloadController(
     }
     const selection = parseInstallerSelection(
       variant, singleDownloadParameter(parameters, 'platform'), singleDownloadParameter(parameters, 'frameworks'),
+      singleDownloadParameter(parameters, 'opencode-major'),
     );
     const account = await personal.installation.authorize(username);
     return personal.installers(origin).installer(
@@ -99,7 +100,7 @@ export function createClientInstallDownloadController(
       download(res, await service.getAsset(context, { key, file: installAssetFile(get('file')) }));
       return true;
     }
-    const selection = parseInstallerSelection(key, get('platform'), get('frameworks'));
+    const selection = parseInstallerSelection(key, get('platform'), get('frameworks'), get('opencode-major'));
     if (req.method === 'POST') {
       if (personal && (req.headers.origin !== origin || req.headers['sec-fetch-site'] === 'cross-site')) {
         throw deviceManagementError('INSTALL_REQUEST_ORIGIN_FORBIDDEN', 'forbidden', 'Use the client installation page to prepare the command.');
