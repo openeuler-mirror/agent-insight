@@ -1,4 +1,4 @@
-import { modelConfigError, modelOutputLimit, validOutputLimit } from '../model-configuration-input';
+import { modelConfigError, modelOutputLimit, modelRequestByteLimit, validOutputLimit } from '../model-configuration-input';
 import type {
   ModelConnection, ModelForwardOptions, ModelForwardRequest, ModelProtocolPath, ModelProxyReply, ModelProxySummary,
 } from '../model-configuration-service';
@@ -21,7 +21,12 @@ function payloadFor(config: ModelConnection, input: ModelForwardRequest, options
   const completionLimit = chosenLimit === undefined ? {} :
     max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
   const body = JSON.stringify({ ...rest, ...completionLimit, model: config.model });
-  if (Buffer.byteLength(body) > 256 * 1024) throw invalid();
+  const limit = modelRequestByteLimit(options.operation);
+  const bytes = Buffer.byteLength(body);
+  if (bytes > limit) {
+    throw modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input',
+      `The model forwarding step rejected a ${bytes}-byte request because it exceeds the ${limit}-byte limit. Reduce the request size and retry.`);
+  }
   return { body, maxOutputTokens: chosenLimit };
 }
 
