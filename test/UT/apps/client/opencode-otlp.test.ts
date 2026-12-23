@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { createOpenCodeV2Adapter, loadInferenceProxy, windowsUploaderLaunch } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
+import { createOpenCodeV2Adapter, loadInferenceProxy, resolveUploaderRuntime, windowsUploaderLaunch } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
 import { encodeOpenCodeRun, encodeOpenCodeSession } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 import { traceRunStatus } from '../../../../packages/core/observation/application/observation';
 import { openCodeExportSettings } from '../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 import { createOpenCodeExportQueue } from '../../../../extensions/observation/agent-runtimes/opencode/uploader';
 import { readOpenCodeRuns } from '../../../../extensions/observation/agent-runtimes/opencode/spool';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCollectorReplay, replayCollectorTrace } from '../../../support/observation-collector';
@@ -43,6 +44,80 @@ test('OpenCode launches the Windows uploader through a short-lived console witho
   assert.deepEqual(launch.env, { AI_OPENCODE_UPLOAD_RUNTIME: runtime, AI_OPENCODE_UPLOAD_ENTRY: uploader,
     AI_OPENCODE_UPLOAD_LOG: log });
 });
+
+test('OpenCode uses AGENT_INSIGHT_NODE_BIN ahead of PATH detection', () => {
+  const explicit = String.raw`C:\ucode\runtime\node.exe`;
+  const runtime = resolveUploaderRuntime({
+    platform: 'win32', explicitPath: explicit, pathEnv: String.raw`C:\Windows\System32`, commonPaths: [],
+    exists: candidate => candidate === explicit || candidate === String.raw`C:\Windows\System32\node.exe`,
+  });
+  assert.deepEqual(runtime, { cmd: explicit, argsPrefix: [] });
+});
+
+test('OpenCode accepts a renamed node executable from AGENT_INSIGHT_NODE_BIN', () => {
+  const explicit = String.raw`C:\ucode\runtime\nodejs.exe`;
+  const runtime = resolveUploaderRuntime({
+    platform: 'win32', explicitPath: explicit, pathEnv: '', commonPaths: [], execPath: String.raw`C:\host\node.exe`,
+    exists: () => true,
+  });
+  assert.deepEqual(runtime, { cmd: explicit, argsPrefix: [] });
+});
+
+test('OpenCode treats an explicitly configured bun as a bun runtime', () => {
+  const runtime = resolveUploaderRuntime({
+    platform: 'linux', explicitPath: '/opt/ucode/bin/bun', pathEnv: '', commonPaths: [], exists: () => true,
+  });
+  assert.deepEqual(runtime, { cmd: '/opt/ucode/bin/bun', argsPrefix: ['run'] });
+});
+
+test('OpenCode falls back to PATH when the AGENT_INSIGHT_NODE_BIN path is missing', () => {
+  const runtime = resolveUploaderRuntime({
+    platform: 'linux', explicitPath: '/missing/node', pathEnv: '/usr/local/bin', commonPaths: [],
+    exists: candidate => candidate === '/usr/local/bin/node',
+  });
+  assert.deepEqual(runtime, { cmd: '/usr/local/bin/node', argsPrefix: [] });
+});
+
+test('OpenCode rejects an AGENT_INSIGHT_NODE_BIN that is a directory or a non-executable file', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'opencode-node-bin-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const plain = join(directory, 'node.txt');
+  await writeFile(plain, 'not a runtime\n');
+  const pathDirectory = join(directory, 'path');
+  await mkdir(pathDirectory, { recursive: true });
+  const node = join(pathDirectory, process.platform === 'win32' ? 'node.exe' : 'node');
+  await writeFile(node, '', { mode: 0o700 });
+  for (const candidate of [directory, plain]) {
+    const runtime = resolveUploaderRuntime({ explicitPath: candidate, pathEnv: pathDirectory, commonPaths: [] });
+    assert.deepEqual(runtime, { cmd: node, argsPrefix: [] }, 'explicit path ' + candidate);
+  }
+});
+
+test('an executable wrapper with a missing interpreter falls back once and does not terminate the host',
+  { skip: process.platform === 'win32' }, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'opencode-runtime-'));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const broken = join(home, 'node');
+    await writeFile(broken, '#!/missing/agent-insight-test-interpreter\n', { mode: 0o700 });
+    await writeFile(join(home, '.env'), 'AGENT_INSIGHT_NODE_BIN=' + broken + '\n');
+    await writeFile(join(home, 'opencode-uploader.cjs'),
+      'require("node:fs").appendFileSync(process.env.HOME+"/ran", "ok")');
+    const result = spawnSync(process.execPath, ['--import', 'tsx', '-e', `
+      const plugin = require('./extensions/observation/agent-runtimes/opencode/collector').default;
+      plugin().then(async () => {
+        for (let i = 0; i < 100 && !require("fs").existsSync(process.env.HOME+"/ran"); i++)
+          await new Promise(r => setTimeout(r, 30));
+        process.exit(0);
+      });
+    `], { encoding: 'utf8', timeout: 10000, env: { PATH: home + ':' + process.env.PATH, HOME: home, AGENT_INSIGHT_HOME: home,
+      AGENT_INSIGHT_PLATFORM_URL: 'http://127.0.0.1:1', AGENT_INSIGHT_API_KEY: 'fixture' } });
+    assert.equal(result.status, 0, result.stderr);
+    const log = await readFile(join(home, 'logs/opencode_plugin.log'), 'utf8');
+    assert.match(log, /kickUploader.spawnError/);
+    assert.match(log, /uploaderRuntime.fallback/);
+    assert.doesNotMatch(log, /spawned.*childPid=\(unknown\)/);
+    assert.equal(await readFile(join(home, 'ran'), 'utf8'), 'ok');
+  });
 
 test('OpenCode records the exact explicitly versioned Skill returned by a successful native load', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'opencode-skill-evidence-'));

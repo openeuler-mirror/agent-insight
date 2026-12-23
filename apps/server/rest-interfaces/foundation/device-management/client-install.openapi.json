@@ -107,6 +107,19 @@
             "description": "standard 至少提交一个框架。auto 可在下载后由终端选择。专用安装器忽略此参数。Windows 禁用 Dify 和 MCTS 组合。"
           },
           {
+            "name": "opencode-major",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "2"
+              ]
+            },
+            "description": "安装命令显式指定 OpenCode 插件主版本，优先级高于脚本内的版本探测。仅对含 opencode 的 standard、auto 选择生效，其它安装器忽略。缺省时按 OPENCODE_BIN、DEVICE_OPENCODE_BINARY 或 opencode --version 探测，无法探测时沿用托管插件的主版本，首次安装默认 1.x。"
+          },
+          {
             "name": "username",
             "in": "query",
             "required": false,
@@ -147,7 +160,7 @@
             }
           },
           "400": {
-            "description": "安装器、平台、框架组合或用户名无效。包含 INSTALLER_UNSUPPORTED、INSTALLER_FRAMEWORKS_INVALID、INSTALL_ACCOUNT_VARIANT_UNSUPPORTED、ACCOUNT_USERNAME_INVALID。",
+            "description": "安装器、平台、框架组合、OpenCode 主版本或用户名无效。包含 INSTALLER_UNSUPPORTED、INSTALLER_FRAMEWORKS_INVALID、INSTALLER_OPENCODE_MAJOR_INVALID、INSTALL_ACCOUNT_VARIANT_UNSUPPORTED、ACCOUNT_USERNAME_INVALID。",
             "content": {
               "application/json": {
                 "schema": {
