@@ -11,7 +11,7 @@ import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import {
   autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets,
   installationFrameworkLabels, integrationInstallCommands, installerVariants, isPythonSetup, langChainTraceConfig,
-  otlpExporterConfig, toggleInstallFramework,
+  openCodeInstallOptions, otlpExporterConfig, toggleInstallFramework,
   type InstallAsset, type InstallAssetKey, type InstallationAccess, type InstallerPlatform, type InstallerVariant,
   type OpenCodeMajor,
 } from '@/lib/api/modules/foundation/device-management/client-install';
@@ -285,7 +285,8 @@ export function ClientInstall({ projectId }: { projectId: string }) {
             </p>
           </div>
           <AdvancedInstallOptions origin={origin} projectId={projectId} apiKey={apiKey} selected={selected} difyEndpoint={difyEndpoint} mctsRepository={mctsRepository}
-            onMctsRepositoryChange={setMctsRepository} availableFrameworks={access?.frameworks} />
+            onMctsRepositoryChange={setMctsRepository} availableFrameworks={access?.frameworks}
+            {...openCodeInstallOptions(selected, { opencodeMajor: opencodeMajor || undefined, modelProxy })} />
         </>}
       </div>
 
@@ -452,10 +453,12 @@ function InstallCode({ value }: { value: string }) {
   return <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-background-secondary p-3 text-xs text-foreground">{value}</pre>;
 }
 
-function AdvancedInstallOptions({ origin, projectId, apiKey, selected, difyEndpoint, mctsRepository, onMctsRepositoryChange, availableFrameworks }: {
+function AdvancedInstallOptions({ origin, projectId, apiKey, selected, difyEndpoint, mctsRepository, onMctsRepositoryChange, availableFrameworks,
+  opencodeMajor, modelProxy }: {
   origin: string; projectId: string; apiKey?: string; selected: string[]; difyEndpoint: string; mctsRepository: string;
   onMctsRepositoryChange: (value: string) => void;
   availableFrameworks?: InstallationAccess['frameworks'];
+  opencodeMajor?: OpenCodeMajor; modelProxy?: boolean;
 }) {
   const { t } = useI18n();
   const [platform, setPlatform] = useState<InstallerPlatform>('linux');
@@ -496,7 +499,8 @@ function AdvancedInstallOptions({ origin, projectId, apiKey, selected, difyEndpo
     setBusy(true);
     setError(undefined);
     try {
-      const artifact = target === 'script' ? await api.downloadVariant(variantName, os, selectedFrameworks, controller.signal, apiKey)
+      const artifact = target === 'script'
+        ? await api.downloadVariant(variantName, os, selectedFrameworks, controller.signal, apiKey, { opencodeMajor, modelProxy })
         : await api.downloadAsset(assetKey, asset.files ? file : undefined, controller.signal);
       if (!controller.signal.aborted) saveFile(artifact, target === 'script' ? filename : assetFilename);
     } catch (failure) {

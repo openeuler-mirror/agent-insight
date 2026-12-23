@@ -57,13 +57,17 @@ const windowsSetupNotices = {
   'mcts-xgovernor': 'platform.clientInstall.mctsWindowsSetup',
 } as const;
 
-export function integrationInstallCommands(origin: string, selected: readonly string[], apiKey?: string, options: {
+type OpenCodeInstallOptions = { opencodeMajor?: OpenCodeMajor; modelProxy?: boolean };
+
+export function openCodeInstallOptions(selected: readonly string[], { opencodeMajor, modelProxy }: OpenCodeInstallOptions): OpenCodeInstallOptions {
+  return !selected.length || selected.includes('opencode') ? { opencodeMajor, modelProxy } : {};
+}
+
+export function integrationInstallCommands(origin: string, selected: readonly string[], apiKey?: string, options: OpenCodeInstallOptions & {
   difyEndpoint?: string;
   mctsRepository?: string;
   frameworks?: InstallationAccess['frameworks'];
   deviceInstallKey?: string;
-  opencodeMajor?: OpenCodeMajor;
-  modelProxy?: boolean;
 } = {}): {
   linux?: string;
   windows?: string;
@@ -108,9 +112,7 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   if (!origin) return base;
 
   const variant = selected.length ? 'standard' : 'auto';
-  const opencodeMajor = options.opencodeMajor && (variant === 'auto' || selected.includes('opencode'))
-    ? options.opencodeMajor : undefined;
-  const modelProxy = Boolean(options.modelProxy) && (variant === 'auto' || selected.includes('opencode'));
+  const { opencodeMajor, modelProxy } = openCodeInstallOptions(selected, options);
   const args = [
     ...(variant === 'auto' ? ['--select'] : selected.length === 1 && selected[0] === 'opencode' ? [] : ['--agents', shellQuote(selected.join(','))]),
     ...(dify && endpoint ? ['--dify-endpoint', shellQuote(endpoint)] : []),
@@ -344,12 +346,14 @@ export function createClientInstallApi(transport: typeof fetch = fetch) {
     });
   }
 
-  function downloadVariant(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[], signal?: AbortSignal, apiKey?: string) {
+  function downloadVariant(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[], signal?: AbortSignal,
+    apiKey?: string, selection: OpenCodeInstallOptions = {}) {
     const supported: InstallerPlatform[] = installerVariants[variant].platforms;
     if (!supported.includes(platform) || (platform === 'windows' && frameworks.some(item => item === 'dify' || item === 'mcts-xgovernor'))) {
       throw createUiError("web.errors.clientInstall.installerPlatformUnsupported", "WEB_INSTALLER_PLATFORM_UNSUPPORTED");
     }
-    return blob(installerPath(variant, platform, frameworks), new Set([octets]), signal, variant === 'ras-client' ? undefined : apiKey);
+    return blob(installerPath(variant, platform, frameworks, selection.opencodeMajor, selection.modelProxy),
+      new Set([octets]), signal, variant === 'ras-client' ? undefined : apiKey);
   }
 
   async function readInstallationAccess(variant: InstallerVariant, platform: InstallerPlatform, selected: readonly string[], signal?: AbortSignal): Promise<InstallationAccess> {

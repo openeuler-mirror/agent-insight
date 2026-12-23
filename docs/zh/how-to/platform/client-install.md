@@ -22,7 +22,7 @@
 
 ## 3. 用户名直连安装（ucode）
 
-默认关闭。仅在受控内网、平台以独立账号模式部署时，在部署目录的 `.env` 中设置 `PLATFORM_USERNAME_INSTALL_ENABLED=true` 并重启 API。
+默认关闭。仅在受控内网、平台以独立账号模式部署时，在部署目录的 `.env` 中设置 `PLATFORM_USERNAME_INSTALL_ENABLED=true` 并重启 API。启用后，任何能访问该入口的调用方凭用户名即可获取该账号的采集 Key。
 
 Linux / macOS：
 
@@ -45,10 +45,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 
 两个参数都只对含 OpenCode 的选择生效，未选 OpenCode 时忽略。
 
-| 参数 | Linux / macOS | Windows、用户名直连、直接下载脚本 |
+| 参数 | Linux / macOS | Windows、用户名直连 |
 | --- | --- | --- |
 | OpenCode 主版本 | 命令末尾加 `--opencode-major 1` 或 `--opencode-major 2` | 安装器 URL 后追加 `&opencode-major=1` 或 `&opencode-major=2` |
 | 模型网关 | 命令末尾加 `--model-proxy enable` | 安装器 URL 后追加 `&model-proxy=enable` |
+
+在页面选定后，直接下载的安装脚本会按选择生成，无需手工追加 URL 参数。
 
 **OpenCode 主版本**。在客户端安装页选择自动识别、1.x 或 2.x。内置 OpenCode 的宿主（如 ucode）按宿主实际使用的主版本选择，重启宿主后发起新任务验证。
 

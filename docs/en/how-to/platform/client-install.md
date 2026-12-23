@@ -45,10 +45,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 
 Both parameters apply only when OpenCode is selected and are ignored otherwise.
 
-| Parameter | Linux / macOS | Windows, username-based and direct downloads |
+| Parameter | Linux / macOS | Windows and username-based |
 | --- | --- | --- |
 | OpenCode major version | Append `--opencode-major 1` or `--opencode-major 2` | Append `&opencode-major=1` or `&opencode-major=2` to the installer URL |
 | Model gateway | Append `--model-proxy enable` | Append `&model-proxy=enable` to the installer URL |
+
+Scripts downloaded from the page are generated with the options selected there, so no manual URL parameter is needed.
 
 **OpenCode major version**. Choose automatic detection, 1.x or 2.x on the installation page. For a host that bundles OpenCode, such as ucode, select the version the host uses, then restart the host and run a new task.
 
