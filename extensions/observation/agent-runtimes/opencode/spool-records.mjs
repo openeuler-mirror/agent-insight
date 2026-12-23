@@ -623,7 +623,7 @@ function buildMessagesForSession(state, sid) {
           source: attempt.upstream_request_id_source || 'model-response-header',
         }])).values()]
       if (upstreamIds.length) m.inference_upstream_request_ids = upstreamIds
-      if (!m.error_summary && !m.content && !m.toolCalls?.length) {
+      if (!m.error_summary && !m.content && !m.tool_calls?.length) {
         const errors = callIds.map(id => state.inferenceErrors?.get(JSON.stringify([sid, id]))).filter(Boolean)
         if (errors.length === 1) { m.status = 'error'; m.error_summary = errors[0] }
       }
