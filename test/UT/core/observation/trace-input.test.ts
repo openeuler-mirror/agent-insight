@@ -8,6 +8,7 @@ import { migrateSqlite } from '../../../../packages/core/foundation/storage/adap
 import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
 import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
 import { createObservationTransactions } from '../../../../packages/core/observation/adapters/transactions';
+import { projectJiuwenRoot } from '../../../../packages/core/observation/adapters/jiuwen-otlp';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { collectDiagnosisSkills } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import { parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
@@ -703,6 +704,79 @@ test('JiuwenSwarm personal and enterprise trajectory wrappers do not count as Ag
       assert.equal(verifier.toolCallCount, 1);
     }
   }
+});
+
+test('Jiuwen keeps the main Agent name when the unnamed native turn arrives last', async () => {
+  const subject = { 'openjiuwen.execution.subject.id': 'main', 'openjiuwen.execution.subject.kind': 'main_agent' };
+  const root = { ...span, name: 'Main Agent', spanId: span.parentSpanId, parentSpanId: undefined, attributes: [
+    ...otlpTextAttributes({ ...subject, 'service.name': 'jiuwenswarm', 'openjiuwen.trajectory.record.kind': 'turn',
+      'gen_ai.conversation.id': 'session', 'gen_ai.operation.name': 'invoke_agent' }),
+    { key: 'openjiuwen.trace.root', value: { boolValue: true } },
+  ] };
+  const invoke = { ...span, name: 'agent.internal.invoke', attributes: otlpTextAttributes({
+    ...subject, 'service.name': 'jiuwenswarm', 'openjiuwen.trajectory.record.kind': 'agent', 'gen_ai.agent.name': '需求助手',
+  }) };
+  for (const first of [invoke, root]) {
+    const replay = createCollectorReplay();
+    await replay.ingest('traces', packet([first]));
+    const [partial] = await replay.read();
+    if (first === invoke) assert.equal(partial.executions[0].agentName, '需求助手');
+    await replay.ingest('traces', packet([first === invoke ? root : invoke]));
+    const [{ detail, executions }] = await replay.read();
+    assert.equal(detail.rootSpanId, root.spanId);
+    assert.deepEqual(executions.map(row => row.agentName), ['需求助手']);
+    const fields = detail.spans.find(row => row.spanId === root.spanId)!.attributes;
+    assert.equal(fields['agent.name'], '需求助手');
+    assert.equal(fields['service.name'], 'jiuwenswarm');
+    assert.equal(fields['gen_ai.agent.name'], undefined);
+  }
+  const enterprise = 'jiuwen-ee-' + 'a'.repeat(32);
+  const session = { ...root, attributes: [...root.attributes,
+    ...otlpTextAttributes({ 'openjiuwen.execution.subject.display_name': 'Main Agent' }),
+    { key: 'agent_insight.session_turn', value: { boolValue: true } }] };
+  const { detail } = await replayCollectorTrace(packet([session, invoke]));
+  const anchor = detail.spans.find(item => item.spanId === detail.rootSpanId)!;
+  assert.equal(anchor.name, 'Main Agent');
+  assert.equal(anchor.attributes['agent.name'], '需求助手');
+  const [page] = parseOtlp(packet([root]));
+  assert.equal(projectJiuwenRoot([page], page.spanId, '需求助手')[0].attributes['agent.name'], '需求助手');
+  assert.equal(projectJiuwenRoot([page], page.spanId, 'jiuwenswarm')[0], page);
+  for (const [key, value] of [['gen_ai.agent.name', 'explicit'], ['gen_ai.agent.id', enterprise]]) {
+    const named = { ...root, attributes: [...root.attributes, ...otlpTextAttributes({ [key]: value })] };
+    const { executions } = await replayCollectorTrace(packet([named, invoke]));
+    assert.equal(executions[0].agentName, value);
+  }
+});
+
+test('Jiuwen resolves only one top-level Leader and never borrows a member or unrelated name', async () => {
+  const report = (id: string, role: string, subject: string, name: string, parent = '') => ({
+    ...span, spanId: id.repeat(16), attributes: otlpTextAttributes({
+      'openjiuwen.trajectory.record.kind': 'step', 'openjiuwen.execution.subject.kind': role,
+      'openjiuwen.execution.subject.id': subject, 'openjiuwen.execution.subject.parent_id': parent, 'gen_ai.agent.name': name,
+    }),
+  });
+  const root = { ...span, spanId: span.parentSpanId, name: 'team.demo', parentSpanId: undefined,
+    attributes: otlpTextAttributes({ 'openjiuwen.agent.mode': 'team' }) };
+  const leader = report('1', 'team_leader', 'lead', '发布助手');
+  const member = report('2', 'team_member', 'worker', 'reporter');
+  const replay = (reports: unknown[], service = 'jiuwenswarm') => replayCollectorTrace({ resourceSpans: [{
+    resource: { attributes: otlpTextAttributes({ 'service.name': service }) }, scopeSpans: [{ spans: [...reports, root] }],
+  }] });
+  const team = await replay([member, leader, { ...leader, spanId: '4'.repeat(16) }]);
+  assert.deepEqual(team.executions.map(row => row.agentName), ['发布助手', 'reporter']);
+  const pending = await replayCollectorTrace(packet([{ ...member, attributes: [
+    ...member.attributes, ...otlpTextAttributes({ 'service.name': 'jiuwenswarm' }),
+  ] }]));
+  assert.equal(pending.executions[0].agentName, 'jiuwenswarm');
+  assert.equal(pending.detail.spans[0].attributes['gen_ai.agent.name'], 'reporter');
+  const solo = await replay([leader, report('5', 'team_leader', 'nested', 'nested', 'lead')]);
+  assert.equal(solo.executions[0].agentName, '发布助手');
+  for (const reports of [[member], [report('4', 'subagent', 'sub', 'sub')],
+    [leader, member, report('4', 'team_leader', 'lead', 'conflict')],
+    [leader, report('4', 'team_leader', 'other', '发布助手')]]) {
+    assert.equal((await replay(reports)).executions[0].agentName, 'jiuwenswarm');
+  }
+  assert.equal((await replay([leader], 'other-service')).executions[0].agentName, 'other-service');
 });
 
 test('JiuwenSwarm team spans follow their declared subject across OTLP batches', async () => {
