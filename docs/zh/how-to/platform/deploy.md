@@ -82,6 +82,10 @@ bash scripts/build-images.sh all    # 依次构建以上两种架构
 
 Web 镜像交付 Next.js standalone 生产产物、静态资源和 Node.js 运行时。动态页面、登录跳转、`/install` 和 `/v1` 转发都依赖该运行时。API 镜像包含服务端代码、生产依赖、内置 Skill、Harbor 运行环境和预先生成的客户端安装包。构建缓存由 BuildKit 管理。
 
+Web 和 API 分开部署时，在 **Web 容器的运行环境**中设置 `AGENT_INSIGHT_API_URL`，例如 `http://api:4310`。Web 在请求时读取该地址，供 `/install`、`/v1` 及其子路径转发和会话校验使用。可包含路径前缀。协议须为 HTTP 或 HTTPS，含凭据、查询串或片段的地址会导致请求失败。更新地址后重启 Web 即可复用原镜像。`PLATFORM_PUBLIC_URL` 仍填写用户访问的公开地址。
+
+未设置或留空时默认使用 `http://127.0.0.1:4310`。配套 Compose 与离线部署共享 API 的网络，沿用默认值。源码启动脚本根据 `API_HOST` 和 `API_PORT` 自动生成此地址。
+
 默认按架构导出一个包含 API 和 Web 的 `.tar.gz` 压缩包，并生成 `MD5SUMS`。输出目录默认为 `dist/images-<版本>-<架构或 all>-<UTC 时间>/`，可用 `--output` 指定新目录。只在本机构建并加载时加 `--load-only`。构建机需要 gzip 和 md5sum 或 md5。安装机可直接用 `docker load -i` 导入压缩包，无需手动解压。
 
 ### 用 GitCode 手动生成单机离线包
