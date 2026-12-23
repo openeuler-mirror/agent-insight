@@ -70,6 +70,18 @@ const taskCounts = stmt<'read', ReadScope & { taskIds: readonly string[] },
       AND ($3 IS NULL OR principal_id=$3) AND ($4 OR ${mariaRas.tasks('$5')})
       GROUP BY ${mariaRas.text('task_id')}`,
   });
+const anomalyCounts = stmt<'read', ReadScope & { taskIds: readonly string[] }, { task_id: string; anomaly_count: number }>(
+  'read', 'observation.ras.anomaly-counts',
+  `SELECT task_id,COUNT(*)::integer AS anomaly_count FROM observation_ras_events WHERE ${where}
+    AND ($3::varchar IS NULL OR principal_id=$3) AND ($4 OR task_id=ANY($5::varchar[]))
+    AND event_json::jsonb->>'type'='anomaly'
+    GROUP BY task_id`,
+  input => [...parts(input),input.owner ?? null,!input.taskIds.length,[...input.taskIds]], {
+    sql: `SELECT ${mariaRas.text('task_id')} AS task_id,COUNT(*)::integer AS anomaly_count FROM observation_ras_events WHERE ${where}
+      AND ($3 IS NULL OR principal_id=$3) AND ($4 OR ${mariaRas.tasks('$5')})
+      AND JSON_VALUE(event_json,'$."type"')='anomaly'
+      GROUP BY ${mariaRas.text('task_id')}`,
+  });
 const recentTasks = stmt<'read', ReadScope & { limit: number }, { task_id: string }>('read', 'observation.ras.recent-tasks',
   `SELECT task_id FROM observation_ras_events WHERE ${where}
     AND ($3::varchar IS NULL OR principal_id=$3) GROUP BY task_id ORDER BY MAX(event_at) DESC,task_id LIMIT $4`,
@@ -135,6 +147,14 @@ export function createRasEventRecords(
     appendRasEvents(session, context, inputs, now));
   const runSummarizeTasks = operations.snapshot('summarize-tasks', async (session, context, taskIds: readonly string[]) =>
     summaries(taskIds, await summaryData(session, context, taskIds)));
+  const runCountAnomalies = operations.snapshot('count-anomalies', async (session, context, taskIds: readonly string[]) => {
+    const rows = await session.query(anomalyCounts, { ...context, owner: readPrincipal(context), taskIds });
+    const counts = new Map(rows.map(row => [row.task_id, Number(row.anomaly_count)]));
+    return Object.fromEntries(taskIds.map(taskId => {
+      const anomalyCount = counts.get(taskId) ?? 0;
+      return [taskId, { anomalyCount, hasFault: anomalyCount > 0 }];
+    }));
+  });
   const runListRecentTraces = operations.snapshot('list-recent-traces', async (session, context, limit: number) => {
     const candidates = (await session.query(recentTasks, { ...context, owner: readPrincipal(context), limit: Math.min(limit, 200) })).map(row => row.task_id);
     return candidates.length ? { candidates, summaries: summaries(candidates, await summaryData(session, context, candidates)) }
@@ -185,6 +205,9 @@ export function createRasEventRecords(
     },
     async summarizeTasks(context, taskIds) {
       return taskIds.length ? runSummarizeTasks(context, taskIds) : {};
+    },
+    async countAnomalies(context, taskIds) {
+      return taskIds.length ? runCountAnomalies(context, taskIds) : {};
     },
     async listRecentTraces(context, limit) {
       const { candidates, summaries: selected } = await runListRecentTraces(context, limit);

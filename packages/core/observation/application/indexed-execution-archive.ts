@@ -13,7 +13,7 @@ const missing = () => observationError('EXECUTION_ARCHIVE_NOT_FOUND', 'not-found
 
 export function createIndexedExecutionArchive(
   observation: Pick<ObservationService, 'getTraceDetail' | 'getTraceSpanPage'>, browser: Pick<ObservationBrowserService, 'listExecutions'>,
-  ras?: Pick<ObservationRasService, 'listEvents' | 'summarizeTasks'>,
+  ras?: Pick<ObservationRasService, 'listEvents' | 'countAnomalies'>,
 ): ExecutionArchiveService {
   async function get(context: WorkspaceContext, id: string) {
     const key = splitIndexedExecution(id);
@@ -90,10 +90,10 @@ export function createIndexedExecutionArchive(
       const events = ras && row.taskId ? (await ras.listEvents(workspace, { taskIds: [row.taskId], limit: 200 })).events : [];
       const evidence = events.map(row => ({ row, payload: JSON.parse(row.payloadJson) }));
       const summary = summarizeRasEvents(evidence);
-      const taskSummary = ras && row.taskId ? (await ras.summarizeTasks(workspace, [row.taskId]))[row.taskId] : undefined;
+      const faultSummary = ras && row.taskId ? (await ras.countAnomalies(workspace, [row.taskId]))[row.taskId] : undefined;
       const anomalies = events.filter(event => event.type === 'anomaly');
-      const anomalyCount = taskSummary?.anomalyCount ?? anomalies.length;
-      const faultDetected = taskSummary?.hasFault ?? anomalies.length > 0;
+      const anomalyCount = faultSummary?.anomalyCount ?? anomalies.length;
+      const faultDetected = faultSummary?.hasFault ?? anomalies.length > 0;
       const faults = anomalies.map(event => ({
         faultType: event.anomalyKind ?? '-', severity: event.severity ?? '-', firstOccurredAt: event.ts, summary: event.summary,
         timeline: [{ phase: 'detected', eventId: event.id, occurredAt: event.ts }],

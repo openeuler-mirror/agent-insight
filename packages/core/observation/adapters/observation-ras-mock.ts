@@ -72,6 +72,13 @@ export function createObservationRasMock({ now = Date.now }: { now?: () => numbe
       const all = selected(context, taskIds);
       return Object.fromEntries(taskIds.map(id => [id, summarize(all.filter(item => item.row.taskId === id))]));
     },
+    async countAnomalies(context, taskIds) {
+      const all = selected(context, taskIds);
+      return Object.fromEntries(taskIds.map(taskId => {
+        const anomalyCount = all.filter(item => item.row.taskId === taskId && item.row.type === 'anomaly').length;
+        return [taskId, { anomalyCount, hasFault: anomalyCount > 0 }];
+      }));
+    },
     async listRecentTraces(context, limit) {
       const rows = selected(context, [demoTask]);
       if (!rows.length || limit < 1) return [];
