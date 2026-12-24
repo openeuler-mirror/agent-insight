@@ -2585,7 +2585,7 @@
   "skills.skillLibrary.loadingExecutions": "Loading executions…",
   "skills.skillLibrary.noRelatedExecutions": "No related executions.",
   "skills.skillLibrary.viewTrace": "View Trace",
-  "skills.skillLibrary.usage": "Usage",
+  "skills.skillLibrary.versionUsage": "v{{version}} Usage",
   "skills.skillLibrary.loadingVersionUsage": "Loading version usage…",
   "skills.skillLibrary.thisVersionHasNoUsageStatistics": "This version has no usage statistics.",
   "skills.skillLibrary.callsInTheLast7Days": "Calls in the last 7 days ·",

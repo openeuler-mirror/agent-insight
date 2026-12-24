@@ -2585,7 +2585,7 @@
   "skills.skillLibrary.loadingExecutions": "正在读取运行记录…",
   "skills.skillLibrary.noRelatedExecutions": "没有相关运行记录。",
   "skills.skillLibrary.viewTrace": "查看 Trace",
-  "skills.skillLibrary.usage": "使用情况",
+  "skills.skillLibrary.versionUsage": "v{{version}} 使用情况",
   "skills.skillLibrary.loadingVersionUsage": "正在读取版本使用情况…",
   "skills.skillLibrary.thisVersionHasNoUsageStatistics": "该版本暂无使用统计。",
   "skills.skillLibrary.callsInTheLast7Days": "近 7 日调用 ·",
