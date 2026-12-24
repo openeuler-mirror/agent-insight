@@ -53,7 +53,7 @@ export function ExperimentTraceSelection({
   const [showChildren, setShowChildren] = useState(false);
   const children = allowSubagents && !watch && showChildren;
   const query = useMemo(() => ({
-    scope: children ? 'subagent' : 'main', ...(children && { view: 'experiment' as const }), ...experimentTraceFilters({ agentName, agentHarness, traceAgentName }), query: filters?.query, timeFrom: filters?.timeFrom,
+    scope: children ? 'subagent' : 'main', view: 'experiment' as const, ...experimentTraceFilters({ agentName, agentHarness, traceAgentName }), query: filters?.query, timeFrom: filters?.timeFrom,
     timeTo: filters?.timeTo, tagIds: filters?.tagIds,
   }), [agentName, agentHarness, traceAgentName, filters, children]);
   const scope = JSON.stringify([projectId, query]);

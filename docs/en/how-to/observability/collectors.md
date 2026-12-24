@@ -9,7 +9,7 @@ Follow [Client Installation](../platform/client-install.md) first. The standard 
 | Selection | What to verify |
 | --- | --- |
 | OpenCode | Install as the CLI user. Restart an existing service and send two prompts in one session. Find both inputs and related tools in one trace |
-| JiuwenSwarm personal and enterprise | Linux, macOS and Windows installers are available. Restart AgentServer. Use a [stable ID](../../reference/README.md) for enterprise catalog matching |
+| JiuwenSwarm personal and enterprise | Linux, macOS and Windows installers are available. Once the new extension is loaded, rerun the installer to change the endpoint and key for new sessions without restarting. Use a [stable ID](../../reference/README.md) for enterprise catalog matching |
 | Claude Code, CodeAgent, DeepSeek Harness | Check OTLP Logs for session events. Reopen the shell after CodeAgent wrapper installation on Linux/macOS. Check Claude context separately |
 | OpenClaw, Hermes | Verify plugins under the actual service user and restart the correct process |
 | xiaoO, Qwen Code, QwenPaw | Check hooks or plugins in the Agent environment on Linux/macOS. QwenPaw setup needs Python 3.11+. Run a new tool call |

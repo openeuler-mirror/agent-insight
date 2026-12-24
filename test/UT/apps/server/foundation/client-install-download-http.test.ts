@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -24,7 +25,7 @@ const upgradeBundle = execFileSync('node_modules/esbuild/bin/esbuild', ['apps/cl
   '--bundle', '--platform=node', '--target=node20', '--format=cjs']);
 const prefix = '/v1/platform';
 const token = 'local-download-test-credential';
-async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now, autoOrigin = false) {
+async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now, autoOrigin = false, release?: string) {
   const authorize: ProjectRequest = async (req, projectId, requestId) => {
     if (req.headers.authorization !== 'Bearer ' + token) {
       throw new ApplicationError({
@@ -42,7 +43,7 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
       bytes: upgradeBundle };
     return mock.getAsset(...args);
   } };
-  const distribution = bootstrap ? {
+  const distribution = release ? createFilesystemInstallDownloads(release, 8) : bootstrap ? {
     ...fixtures,
     async getInstaller(...args: Parameters<typeof fixtures.getInstaller>) {
       if (args[1].variant !== 'ras-client') return fixtures.getInstaller(...args);
@@ -62,21 +63,40 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
   } : undefined, platformOrigin);
   const lifecycle = createDeviceLifecycleController(createDeviceLifecycleMock(now), authorize, 'mock-project',
     64 * 1024, undefined, captureKeys, installKeys);
+  const requests: Promise<void>[] = [];
+  const streamErrors: unknown[] = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://local');
-    void controller(req, res, url, 'download-test').then(async handled => {
+    const request = controller(req, res, url, 'download-test').then(async handled => {
       handled ||= await lifecycle(req, res, url, 'download-test');
       if (!handled) json(res, 404, { code: 'ROUTE_NOT_FOUND' });
     }).catch(error => {
+      if (res.headersSent || res.destroyed) {
+        streamErrors.push(error);
+        res.destroy();
+        return;
+      }
       if (error instanceof ApplicationError) json(res, httpStatusForError(error.definition.category), {
         code: error.definition.code, message: error.definition.safeMessage,
         retryable: error.definition.retryable, error_id: 'fixture-error', request_id: 'download-test',
       });
       else json(res, 500, { code: 'TEST_ERROR', message: error.message });
     });
+    requests.push(request);
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { server.close(); server.closeAllConnections(); });
+  t.after(async () => {
+    const closed = once(server, 'close');
+    server.close();
+    // fetch can read Content-Length bytes before the server's pipeline finishes.
+    try {
+      await Promise.all(requests);
+    } finally {
+      server.closeAllConnections();
+      await closed;
+    }
+    if (streamErrors.length) throw new AggregateError(streamErrors, 'Download stream failed');
+  });
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const origin = 'http://127.0.0.1:' + address.port;
@@ -87,6 +107,29 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
   });
   return { origin, client };
 }
+
+test('streams only authenticated Linux Harbor bundles with the manifest checksum', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'harbor-release-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.alloc(1024, 42);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const file = 'linux-amd64.tar.gz';
+  writeFileSync(join(root, file), bytes);
+  writeFileSync(join(root, 'manifest.json'), JSON.stringify({
+    version: 1, installers: [], assets: [{ key: 'harbor-runtime', file, path: file, sha256 }],
+  }));
+  const { origin } = await setup(t, false, false, Date.now, false, root);
+  const url = origin + prefix + '/install-assets/harbor-runtime?file=';
+  const headers = { Authorization: 'Bearer ' + token };
+  assert.equal((await fetch(url + file)).status, 401);
+  assert.equal((await fetch(url + 'macos-arm64.tar.gz', { headers })).status, 404);
+  assert.equal((await fetch(url + 'linux-arm64.tar.gz', { headers })).status, 404);
+  const response = await fetch(url + file, { headers });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-length'), String(bytes.length));
+  assert.equal(response.headers.get('x-checksum-sha256'), sha256);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+});
 
 test('the short bootstrap is public and embeds only its configured platform origin', async t => {
   const { origin } = await setup(t, false, true);

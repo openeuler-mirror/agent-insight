@@ -137,7 +137,9 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
     const administrator = 'watch-other-owner';
     const password = randomUUID() + 'Pw1';
     const env = {
-      PATH: process.env.PATH, LANG: 'en_US.UTF-8',
+      PATH: process.env.PATH, LANG: 'en_US.UTF-8', HOME: process.env.HOME, DOCKER_HOST: process.env.DOCKER_HOST,
+      EVALUATION_HARBOR_PYTHON: process.env.EVALUATION_HARBOR_PYTHON,
+      EVALUATION_HARBOR_VERIFIER_IMAGE: process.env.EVALUATION_HARBOR_VERIFIER_IMAGE,
       ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') }
         : engine === 'mariadb' ? { MARIADB_URL: 'mariadb://obs_test:AcceptanceOnly9-@' + compose('port', engine, '3306') + '/observation?sslmode=disable' }
         : gauss ? { OPENGAUSS_URL: 'postgresql://obs_test:AcceptanceOnly9-@' + compose('port', engine, '5432') + '/observation' }

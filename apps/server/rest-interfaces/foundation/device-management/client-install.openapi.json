@@ -348,7 +348,7 @@
       "get": {
         "operationId": "downloadPlatformInstallAsset",
         "summary": "下载已注册的安装资产或采集器资源",
-        "description": "仅可下载构建目录中与资产目录白名单匹配的制品。资产内容和跳转地址不包含凭据。",
+        "description": "仅可下载构建目录中与资产目录白名单匹配的制品。资产内容和跳转地址不包含凭据。harbor-runtime 要求 file 为 linux-amd64.tar.gz 或 linux-arm64.tar.gz，使用登记后取得的采集 Key 认证，按发布清单流式下载。",
         "parameters": [
           {
             "name": "assetKey",
@@ -363,6 +363,7 @@
                 "codex.assets",
                 "deepseek-harness.assets",
                 "example-messages",
+                "harbor-runtime",
                 "hermes-plugin",
                 "jiuwen-extension",
                 "llamaindex-collector",
@@ -411,6 +412,13 @@
           "200": {
             "description": "文件内容。返回已注册资产的实际媒体类型，附件文件名由平台生成。",
             "headers": {
+              "X-Checksum-Sha256": {
+                "description": "harbor-runtime 离线包的 SHA-256，客户端在解压前校验。",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
               "Content-Disposition": {
                 "schema": {
                   "type": "string"

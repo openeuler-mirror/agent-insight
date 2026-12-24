@@ -8,15 +8,16 @@ import { createDeviceCommandWorker, openDeviceCommandSpool } from '../../../../a
 import { DeviceRequestError } from '../../../../apps/client/src/communication/device-request';
 import { validateDeviceSocketCommand } from '../../../../apps/client/src/communication/evaluation-websocket';
 import { createEvaluationCommandHandler, createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
-import type { DeviceEvaluationCommand, DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { evaluationCapabilities, type DeviceEvaluationCommand, type DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const input = {
-  runId: 'run-1', caseId: 'case-1', traceId: '1'.repeat(32), spanId: '2'.repeat(16),
+  executionMode: 'harbor' as const, runId: 'run-1', caseId: 'case-1', traceId: '1'.repeat(32), spanId: '2'.repeat(16),
   prompt: 'Return the answer with spaces preserved.', timeoutMs: 1000,
 };
+const sourceTrial = { result: {}, manifest: [], answerSha256: '1'.repeat(64) };
 const digest = 'sha256:' + createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const command: DeviceEvaluationCommand = {
-  type: 'evaluation.execute', version: '1', messageId: 'message-1', correlationId: input.runId,
+  type: 'evaluation.execute', version: '5', messageId: 'message-1', correlationId: input.runId,
   attempt: 1, payload: { projectId: 'project', id: 'payload-id', revision: 'revision', digest, sizeBytes: Buffer.byteLength(JSON.stringify(input)) },
   input,
 };
@@ -30,7 +31,7 @@ function createWorker(
   },
   execute: (command: DeviceEvaluationCommand) => Promise<DeviceEvaluationResult>,
 ) {
-  const handler = createEvaluationCommandHandler({ async execute() { assert.fail('unexpected execution'); } }, { clientId: 'device-test' });
+  const handler = createEvaluationCommandHandler({ async execute() { assert.fail('unexpected execution'); } }, { clientId: 'device-test' }, { multiTurn: false, skillSnapshot: false });
   return createDeviceCommandWorker(spool, {
     receive: callbacks.receive,
     cancelSignal: () => new AbortController().signal,
@@ -76,6 +77,21 @@ test('persists the command before acknowledgement and resumes upload without run
   const restored = await openDeviceCommandSpool(dir, 'fixture');
   assert.equal(await createWorker(restored, channel, workerResult).work(), true);
   assert.equal(executions, 1);
+  assert.deepEqual(await restored.pending(), []);
+  const legacy = { ...command, version: '3' };
+  const saved = { messageId: command.messageId, attempt: command.attempt, outcome: 'processed' as const, trace: {} };
+  await restored.save({ command: legacy, started: true, result: saved });
+  const recovered: DeviceEvaluationResult[] = [];
+  const drain = createWorker(restored, {
+    async receive() { assert.fail('must finish draining first'); },
+    async ack(delivery) { assert.equal(delivery.version, '5'); },
+    async upload(result) { recovered.push(result); },
+  }, async () => assert.fail('old commands must never launch an agent'));
+  await drain.work();
+  assert.deepEqual(recovered, [saved]);
+  await restored.save({ command: legacy, started: true });
+  await drain.work();
+  assert.equal(recovered[1].outcome, 'failed');
   assert.deepEqual(await restored.pending(), []);
   await assert.rejects(readFile(dir + '/fixture/message-1.json'), { code: 'ENOENT' });
 });
@@ -154,10 +170,40 @@ function nativeTrace(stages = 3) {
 test('rejects a changed command and correlates a native parent/child Trace without altering output', async () => {
   assert.throws(() => validateDeviceSocketCommand({ ...command, input: { ...input, prompt: 'mismatch' } }, 'project'), /DEVICE_COMMAND_DIGEST_MISMATCH/);
   assert.throws(() => validateDeviceSocketCommand(command, 'foreign-project'), /DEVICE_COMMAND_INVALID/);
+  const restricted = createEvaluationCommandHandler({ async execute() { assert.fail('unsupported input reached the agent'); } },
+    { clientId: 'device-test' }, { skillSnapshot: false, multiTurn: false });
+  const named = { ...input, runtime: { platform: 'opencode', agent: 'build' } };
+  for (const [platform, agent, flag] of [['opencode', 'build', 'skillSnapshot'], ['xiaoo', 'xiaoo', 'xiaooSkillSnapshot'], ['openjiuwen', 'jiuwenswarm', 'jiuwenSkillSnapshot']]) {
+    const device = { ...command, input: { ...input, runtime: { platform, agent }, skillExecution: { skill: null } } };
+    for (const supported of [false, true]) {
+      const handler = createEvaluationCommandHandler({ async execute() {
+        assert.equal(supported, true);
+        return { sourceTrial, text: 'answer', trace: nativeTrace() };
+      } }, { clientId: 'device-test' }, { skillSnapshot: true, multiTurn: false, [flag]: supported });
+      assert.equal(evaluationCapabilities(handler.capability.inventory).parallelSkillCases, true);
+      const result = await handler.execute(device) as DeviceEvaluationResult;
+      const parallel = await handler.execute({ ...device, input: { ...device.input, parallelCases: true } }) as DeviceEvaluationResult;
+      assert.equal(parallel.outcome, result.outcome);
+      assert.equal(result.outcome, supported ? 'processed' : 'failed');
+      if (result.outcome === 'failed') assert.equal(result.error.code, 'DEVICE_COMMAND_INVALID');
+    }
+  }
+  for (const rejected of [
+    ...['1', '2', '3', '4'].map(version => ({ ...command, version })),
+    { ...command, input: { ...named, executionMode: 'legacy' } },
+    { ...command, input: { ...named, skillExecution: { skill: null } } },
+    { ...command, input: { ...named, conversation: { version: 1, turns: [
+      { id: 'first', input: input.prompt }, { id: 'second', input: 'Continue' },
+    ] } } },
+  ]) {
+    const result = await restricted.execute(rejected) as DeviceEvaluationResult;
+    assert.equal(result.outcome, 'failed');
+    assert.equal(result.error.code, 'DEVICE_COMMAND_INVALID');
+  }
   const handler = createEvaluationHandler({
     async execute(args) {
       assert.equal(args.prompt, input.prompt);
-      return { text: ' fixture answer \n', trace: nativeTrace() };
+      return { sourceTrial, text: ' fixture answer \n', trace: nativeTrace() };
     },
   }, { clientId: 'device-test' });
   const result = await handler(command);
@@ -201,7 +247,7 @@ test('runs the model pinned in an advanced device command', async () => {
     async execute(args) {
       assert.equal(args.timeoutMs, 3_600_000);
       selectedModel = args.model;
-      return { text: 'done', trace: nativeTrace(1) };
+      return { sourceTrial, text: 'done', trace: nativeTrace(1) };
     },
   }, { clientId: 'device-test' });
   const result = await handle({ ...command, input: { ...input, timeoutMs: 3_600_000, model: 'local/selected' } });
@@ -264,7 +310,7 @@ test('reports a Trace whose Span count exceeds the inbox limit before uploading'
   for (let i = 1; i <= 1024; i++) {
     spans.push({ ...root, spanId: i.toString(16).padStart(16, '0'), parentSpanId: root.spanId });
   }
-  const handle = createEvaluationHandler({ async execute() { return { text: 'done', trace }; } }, { clientId: 'device-test' });
+  const handle = createEvaluationHandler({ async execute() { return { sourceTrial, text: 'done', trace }; } }, { clientId: 'device-test' });
   const result = await handle(command);
   assert.equal(result.outcome, 'failed');
   if (result.outcome === 'failed') assert.equal(result.error.code, 'DEVICE_EVALUATION_TRACE_TOO_LARGE');

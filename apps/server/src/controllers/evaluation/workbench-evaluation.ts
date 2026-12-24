@@ -2,7 +2,7 @@ import { experimentCaseQuery } from './experiment-management';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   invalidWorkbench, workbenchCaseIds, workbenchError, workbenchExperimentCommand, workbenchObject,
-  workbenchOptionalText, workbenchStaticCommand, workbenchText, workbenchVersion, workbenchView,
+  workbenchOperationKey, workbenchOptionalText, workbenchStaticCommand, workbenchText, workbenchVersion, workbenchView,
 } from '../../../../../packages/core/evaluation/validation/workbench-evaluation-input';
 import type { ExperimentFeedbackService } from '../../../../../packages/core/evaluation/interfaces/experiment-feedback-service';
 import type { GrayscaleTaskDraft } from '../../../../../packages/core/evaluation/interfaces/grayscale-task-service';
@@ -24,11 +24,7 @@ function pathText(value: string) {
 }
 
 function operationKey(req: IncomingMessage) {
-  const value = req.headers['idempotency-key'];
-  if (typeof value !== 'string' || !/^[!-~]{1,256}$/.test(value) || value.includes(',')) {
-    throw workbenchError('WORKBENCH_OPERATION_KEY_REQUIRED', 'Provide a valid Idempotency-Key header.');
-  }
-  return value;
+  return workbenchOperationKey(req.headers['idempotency-key']);
 }
 
 async function requestBody(req: IncomingMessage, maxBytes: number) {

@@ -23,4 +23,6 @@ Select an asset and version in **Skill → Skill experiments**. History is scope
 
 For recorded traces verify the input, Agent, loaded Skill and output. For a new trace select an online device, Agent, model and cases. Open the resulting trace to check the loaded Skill, version evidence and tool calls.
 
-For A/B select two versions and hold the cases, device, model and evaluators fixed. One case runs once per side. Compare progress and scores separately. Investigate any failed execution before interpreting the difference.
+For A/B, compare two different versions or use a group without a Skill as the control. Hold the cases, device, model and evaluators fixed. One case runs once per side. Compare progress and scores separately. Investigate any failed execution before interpreting the difference.
+
+For [Harbor Benchmark A/B tests](../platform/harbor-benchmark.md#run-a-benchmark-with-a-skill), open the current Skill’s experiment history. The device runs official scoring in the task environment. Additional evaluators require a [server verifier image](../platform/deploy.md#prepare-the-verifier-image). The paired mean difference (B − A) includes only pairs with both scores.

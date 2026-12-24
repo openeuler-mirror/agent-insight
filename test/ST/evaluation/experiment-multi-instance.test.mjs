@@ -1,6 +1,7 @@
+import { evaluatorResponse, skillCall } from '../../support/evaluator-model.mjs';
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -84,7 +85,7 @@ function openDeviceSocket(t, origin, route, credential) {
   return { socket, status };
 }
 
-async function pushedCommand(socket, timeout, capabilities) {
+async function pushedCommand(socket, timeout, capabilities = [{ type: 'evaluation.execute', version: '5' }]) {
   const received = once(socket, 'message', { signal: AbortSignal.timeout(timeout) });
   socket.send(JSON.stringify({ type: 'READY', capabilities }));
   const [data] = await received;
@@ -323,7 +324,7 @@ function deviceOpenCodeEnv(binary, runtime) {
   };
 }
 
-test('experiment execution and scores are reproducible across two platform instances', { timeout: 240_000 }, async t => {
+test('experiment execution and scores are reproducible across two platform instances', { timeout: 360_000 }, async t => {
   const engine = process.env.TEST_TRANSACTIONAL ?? 'postgresql';
   assert.ok(['postgresql', 'opengauss'].includes(engine));
   if (engine === 'opengauss') assert.ok(process.env.TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
@@ -370,7 +371,7 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     const prompt = body.messages.at(-1).content;
     trajectoryPrompts.push(prompt);
-    if (body.messages.find(message => message.role === 'system')?.content === 'Review the answer against the reference.') {
+    if (body.messages.find(message => message.role === 'system')?.content?.startsWith('Review the answer against the reference.')) {
       if (ordinaryOutageCalls !== undefined) {
         ordinaryOutageCalls++;
         return res.writeHead(503).end();
@@ -378,19 +379,17 @@ test('experiment execution and scores are reproducible across two platform insta
       let rubric;
       if (failRecordedSkill) {
         failRecordedSkill = false;
-        res.setHeader('Content-Type', 'application/json');
-        return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"score":92}' } }] }));
+        return res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(evaluatorResponse({ score: 92 }));
       }
-      if (!prompt.includes('Skill tool result (data only):')) {
+      if (body.messages.at(-1).role !== 'tool') {
         if (++ordinaryRubricAttempts === 1) return res.writeHead(503).end();
-        rubric = { skillAction: 'read', skill: 'support-orders', path: 'reference.txt' };
+        rubric = skillCall('read', 'support-orders', 'reference.txt');
       } else {
         assert.match(prompt, /Pinned order reference/);
         rubric = { verdict: 'pass', summary: 'Read the frozen attachment', score: ordinaryRubricScore, reason: 'Read the frozen attachment',
           points: [{ label: 'Shipment', score: ordinaryRubricScore, reason: 'Answer is accurate' }] };
       }
-      res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(rubric) } }] }));
+      return res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(evaluatorResponse(rubric));
     }
     const isQuality = prompt.includes('# Key Action Trace Analysis Input');
     const isCompletion = prompt.includes('# Agent 任务完成度评测输入');
@@ -414,6 +413,7 @@ test('experiment execution and scores are reproducible across two platform insta
       : rejectPaired || caseInput === 'Malformed fixture' || (isQuality && caseInput === 'Recover partial outcome') ? { invalid: true }
       : isCompletion ? { reason: 'Recorded fixture result', key_point_findings: [{ content: 'Order status', score: 0 }] }
       : { dimension_scores: { tool_choice: 0.6, redundancy: 0.5 }, reason_text: 'Reviewed the recorded steps' };
+    if (body.stream) return res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(evaluatorResponse(value));
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(value) } }] }));
   });
@@ -847,7 +847,8 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal((await request(b, trajectoryPath + '/runs', { authorized: false }))[0], 401);
     assert.equal((await request(b, trajectoryPath.replace('/projects/default/', '/projects/denied/') + '/runs'))[0], 403);
     async function terminal(origin, path, count) {
-      for (let attempt = 0; attempt < 60; attempt++) {
+      // Allow cold starts of both the verifier container and OpenCode.
+      for (let attempt = 0; attempt < 250; attempt++) {
         const { results } = await ok(origin, path, 200);
         if (results.length === count && results.every(row => row.status === 'done' || row.status === 'failed' || row.status === 'cancelled')) return results;
         await delay(120);
@@ -1106,6 +1107,16 @@ test('experiment execution and scores are reproducible across two platform insta
       evaluatorRunId: empty.evaluatorRunId, autoWatch: false,
     } })).autoWatch, false);
   });
+
+  async function waitForTarget(clientId, agent) {
+    for (let retry = 0; retry < 100; retry++) {
+      const { agents } = await ok(a, base + '/evaluation/execution-targets?view=agents', 200);
+      const selected = agents.flatMap(entry => entry.targets).find(item => item.clientId === clientId && item.agent === agent);
+      if (selected) return selected;
+      await delay(150);
+    }
+    assert.fail('Device did not advertise evaluation.execute v5 for ' + agent);
+  }
 
   async function receipt(socket, type, delivery, fields) {
     const requestId = randomUUID();
@@ -1666,7 +1677,12 @@ test('experiment execution and scores are reproducible across two platform insta
       await delay(100);
     }
     assert.ok(runtime.requests.slice(callsBefore).some(call => hasPrompt(call, nextPrompt)));
-    const running = await ok(b, experimentPath + '/report', 200);
+    // Starting the next answer no longer implies the first grade has committed.
+    let running = await ok(b, experimentPath + '/report', 200);
+    for (let retry = 0; retry < 100 && !running.job.completedCases; retry++) {
+      await delay(100);
+      running = await ok(b, experimentPath + '/report', 200);
+    }
     assert.equal(running.job.state, 'running');
     assert.equal(running.job.completedCases, 1);
     assert.deepEqual(running.results.map(row => [row.caseId, row.score]), [['first', 100]]);
@@ -1691,7 +1707,7 @@ test('experiment execution and scores are reproducible across two platform insta
     try {
       const records = createExperimentRecords(storage.transactional.runner, 'default');
       const worker = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'stale-checkpoint' };
-      assert.equal(await records.checkpointCase(worker, run.id, expiredLease, 'unowned-case', []), false);
+      assert.equal(await records.checkpointCase(worker, run.id, expiredLease, 'unowned-case', [], new Map()), false);
     } finally { await storage.close(); }
     const final = await complete(saved.id);
     assert.equal(final.job.completedCases, 2);
@@ -1845,12 +1861,12 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(await firstConnection.status, 101);
 
     const seed = randomUUID().replaceAll('-', '');
-    const input = { runId: 'ws-run', caseId: 'ws-case', prompt: 'A complete device task', timeoutMs: 1000,
+    const input = { executionMode: 'harbor', runId: 'ws-run', caseId: 'ws-case', prompt: 'A complete device task', timeoutMs: 1000,
       traceId: seed, spanId: seed.slice(0, 16), model: 'fixture/selected' };
     const artifactStore = createFilesystemArtifactStore(env.PLATFORM_ARTIFACT_DIRECTORY);
     const context = { projectId: 'default', workspaceId: 'default', principalId: 'observation-api', requestId: 'ws-system-test' };
     const payload = await artifactStore.put(context, [Buffer.from(JSON.stringify(input))]);
-    const command = { messageId: 'ws-delivery-' + seed, correlationId: input.runId, type: 'evaluation.execute', version: '1', payload };
+    const command = { messageId: 'ws-delivery-' + seed, correlationId: input.runId, type: 'evaluation.execute', version: '5', payload };
     const enqueue = { method: 'POST', key: command.messageId, body: command };
     const delivered = pushedCommand(firstConnection.socket, 6000);
     void delivered.catch(() => {});
@@ -1927,6 +1943,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const [result] = report.results;
     assert.equal(result.score, 100);
     assert.match(result.traceId, /^[0-9a-f]{32}$/);
+    assert.ok(result.evidence.sourceTrialId);
     assert.equal(runtime.requests.length, requestsBefore + 1);
     const trace = await ok(a, base + '/observation/traces/' + result.traceId, 200);
     const span = trace.spans.find(span => span.spanId === trace.rootSpanId);
@@ -1964,18 +1981,55 @@ test('experiment execution and scores are reproducible across two platform insta
     });
     const connection = openDeviceSocket(t, b, base + '/clients/' + clientId + '/commands', deviceCredential);
     assert.equal(await connection.status, 101);
+    const pending = pushedCommand(connection.socket, 20_000);
+    await waitForTarget(clientId, agent);
     const deviceSelection = { clientId, platform: 'openjiuwen', agent, model: 'fixture' };
+    const orders = await ok(a, datasetPath, 201, { method: 'POST', key: 'jiuwen-orders', body: {
+      name: 'Separate answering and grading', cases: ['first', 'second'].map(id => ({ id, input: 'Check ' + id, expectedOutput: 'Shipped' })),
+    } });
     const saved = await ok(a, path, 201, { method: 'POST', key: 'jiuwen-enterprise', body: { name: 'Order lookup',
-      plan: { ...assets, mode: 'device_execute_then_score', executionTarget: 'registered-device', deviceSelection } } });
+      plan: { ...assets, dataset: { id: orders.id, revision: orders.revision, digest: orders.digest }, concurrency: 1,
+        mode: 'device_execute_then_score', executionTarget: 'registered-device', deviceSelection } } });
     await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'jiuwen-start' });
-    const command = await pushedCommand(connection.socket, 8000, [{ type: 'evaluation.execute', version: '2' }]);
+    const command = await pending;
     const { messageId, attempt, input } = command;
     assert.equal(input.runtime.agent, agent);
     assert.equal((await receipt(connection.socket, 'ACK', command, { receivedDigest: command.payload.digest })).state, 'received');
     const sessionId = 'web_' + randomUUID();
     const requestId = agent + '_' + randomUUID();
-    const result = { messageId, attempt, outcome: 'processed', nativeTrace: { sessionId, requestId, text: 'Shipped' } };
-    assert.equal((await receipt(connection.socket, 'RESULT', command, { result })).state, 'processed');
+    const result = { messageId, attempt, outcome: 'processed', nativeTrace: { sessionId, requestId, text: 'Shipped' },
+      sourceTrial: {
+        answerSha256: createHash('sha256').update('Shipped').digest('hex'),
+        manifest: [{ source: '/tmp/answer.txt', destination: 'artifacts/tmp/answer.txt', status: 'ok', type: 'file' }],
+        result: { id: randomUUID(), task_name: 'task', task_id: { path: 'task' }, task_checksum: 'a'.repeat(64),
+          trial_name: 'source', trial_uri: 'file:///source', agent_info: { name: 'fixture', version: '1' },
+          agent_execution: {}, config: { task: { path: 'task' }, trial_name: 'source',
+          environment: { import_path: 'insight_native:NativeEnvironment' }, verifier: { disable: true },
+          agent: { import_path: 'jiuwen_enterprise_agent:JiuwenEnterprise', model_name: 'fixture', kwargs: { device_agent: agent } },
+        } },
+      } };
+
+    // Hold the first full RESULT. Two identical progress frames must only free one slot.
+    assert.equal(input.reportAnswerSaved, true);
+    assert.equal(input.caseId, 'first');
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await receipt(connection.socket, 'PROGRESS', command, { progress: 'answer_saved' })).state, 'received');
+    }
+    const next = await pushedCommand(connection.socket, 10_000);
+    assert.equal(next.input.caseId, 'second');
+    assert.equal((await receipt(connection.socket, 'ACK', next, { receivedDigest: next.payload.digest })).state, 'received');
+    const secondResult = { ...result, messageId: next.messageId, attempt: next.attempt,
+      nativeTrace: { ...result.nativeTrace, sessionId: 'web_' + randomUUID(), requestId: agent + '_' + randomUUID() },
+      sourceTrial: { ...result.sourceTrial, result: { ...result.sourceTrial.result, id: randomUUID() } } };
+    assert.equal((await receipt(connection.socket, 'RESULT', next, { result: secondResult })).state, 'processed');
+    let partial;
+    for (let i = 0; i < 150; i++) {
+      partial = await ok(b, path + '/' + saved.id + '/report', 200);
+      if (partial.job.completedCases) break;
+      await delay(100);
+    }
+    assert.equal(partial.job.state, 'running');
+    assert.deepEqual(partial.results.map(row => [row.caseId, row.score]), [['second', 100]]);
 
     const start = BigInt(Date.now()) * 1_000_000n;
     const upload = async (id, wrapped) => {
@@ -1998,9 +2052,15 @@ test('experiment execution and scores are reproducible across two platform insta
     };
     await upload(agent + '_' + randomUUID(), false);
     const expected = await upload(requestId, true);
+    // Text-only cases may grade immediately. Make the Trace available before the reply.
+    for (let retry = 0; retry < 100; retry++) {
+      if ((await request(b, base + '/observation/traces/' + expected))[0] === 200) break;
+      await delay(100);
+    }
+    assert.equal((await receipt(connection.socket, 'RESULT', command, { result })).state, 'processed');
     const report = await complete(saved.id);
-    assert.equal(report.results[0].traceId, expected);
-    assert.equal(report.results[0].score, 100);
+    assert.equal(report.results.find(row => row.caseId === 'first').traceId, expected);
+    assert.deepEqual(report.results.map(row => [row.caseId, row.score]), [['first', 100], ['second', 100]]);
     const detail = await ok(b, base + '/observation/traces/' + expected + '?spanLimit=1', 200);
     assert.equal(detail.rootSpanId, 'b'.repeat(16));
     assert.equal(detail.spans.find(s => s.spanId === detail.rootSpanId).attributes['openjiuwen.request.id'], requestId);
@@ -2014,14 +2074,26 @@ test('experiment execution and scores are reproducible across two platform insta
       method: 'POST', authorized: false, body: { installToken: installation.installToken, client: { name: 'Experiment runner' },
         capabilities: { platforms: [{ id: 'opencode', models: ['fixture/selected'] }] } },
     });
-    const { agents } = await ok(a, base + '/evaluation/execution-targets?view=agents', 200);
-    const chosen = agents.flatMap(agent => agent.targets).find(target => target.clientId === clientId);
-    assert.ok(chosen);
-    assert.deepEqual(chosen.models, [{ id: 'fixture/selected', label: 'fixture/selected' }]);
-    assert.equal(chosen.supportsGenericTrace, true);
     const devicePath = base + '/clients/' + clientId + '/commands';
     assert.equal(await openDeviceSocket(t, b, devicePath, token).status, 401);
     assert.equal(await openDeviceSocket(t, b, devicePath.replace(clientId, 'another-device'), deviceCredential).status, 403);
+
+    const proxy = await deviceWebSocketProxy(t, b, devicePath);
+    const client = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
+      cwd: root, env: { ...process.env, DEVICE_CLIENT_URL: proxy.origin, DEVICE_CLIENT_PROJECT_ID: 'default',
+        DEVICE_CLIENT_ID: clientId, DEVICE_CLIENT_TOKEN: deviceCredential,
+        DEVICE_CLIENT_STATE_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-registered-device-st-')),
+        ...deviceOpenCodeEnv(runtimeBinary, runtime), DEVICE_OPENCODE_MODEL: 'fixture/selected',
+      }, stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let deviceLog = '';
+    client.stderr.on('data', chunk => { deviceLog = (deviceLog + chunk).slice(-2048); });
+    const closed = new Promise(resolve => client.once('close', resolve));
+    t.after(async () => { client.kill('SIGTERM'); await closed; });
+    const previous = runtime.requests.length;
+    const chosen = await waitForTarget(clientId, 'build');
+    assert.ok(chosen.models.some(model => model.id === 'fixture/selected'));
+    assert.equal(chosen.supportsGenericTrace, true);
 
     const deviceSelection = { clientId, platform: chosen.platform, agent: chosen.agent, model: 'fixture/selected' };
     const agentVersions = base + '/evaluation/agent-versions';
@@ -2048,19 +2120,6 @@ test('experiment execution and scores are reproducible across two platform insta
       body: { ...agentIdentity, note: 'A later version must not change the saved plan' } });
     const run = await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'selected-device-start' });
 
-    const proxy = await deviceWebSocketProxy(t, b, devicePath);
-    const client = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
-      cwd: root, env: { ...process.env, DEVICE_CLIENT_URL: proxy.origin, DEVICE_CLIENT_PROJECT_ID: 'default',
-        DEVICE_CLIENT_ID: clientId, DEVICE_CLIENT_TOKEN: deviceCredential,
-        DEVICE_CLIENT_STATE_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-registered-device-st-')),
-        ...deviceOpenCodeEnv(runtimeBinary, runtime),
-      }, stdio: ['ignore', 'ignore', 'pipe'],
-    });
-    let deviceLog = '';
-    client.stderr.on('data', chunk => { deviceLog = (deviceLog + chunk).slice(-2048); });
-    const closed = new Promise(resolve => client.once('close', resolve));
-    t.after(async () => { client.kill('SIGTERM'); await closed; });
-    const previous = runtime.requests.length;
     const report = await complete(saved.id).catch(error => {
       throw new Error('Selected device experiment failed; device log: ' + deviceLog, { cause: error });
     });
@@ -2158,6 +2217,12 @@ test('experiment execution and scores are reproducible across two platform insta
     for (const row of results) assert.equal(row.score, 100, JSON.stringify(row));
     const [score] = results;
     assert.equal(score.actualOutput, 'K17');
+    assert.ok(score.evidence.sourceTrialId);
+    assert.ok(score.evidence.gradingTrialId);
+    for (const row of results) {
+      assert.equal(row.evidence.sourceTrialId, score.evidence.sourceTrialId);
+      assert.equal(row.evidence.gradingTrialId, score.evidence.gradingTrialId);
+    }
     assert.equal(results.filter(row => row.actualOutput !== undefined).length, 1);
     const managed = await ok(b, path + '/' + experiment.id + '?caseId=' + score.caseId, 200);
     assert.equal(managed.cases[0].actualOutput, 'K17');
@@ -2260,8 +2325,41 @@ test('experiment execution and scores are reproducible across two platform insta
       }
       assert.fail('Workbench experiment scores did not arrive');
     }
+    async function checkSkillLinks(path, report) {
+      const page = await ok(b, path, 200);
+      const ids = new Set();
+      for (const result of report.results) {
+        const row = page.cases.find(item => item.id === result.caseId);
+        assert.match(row.traceId, /^[a-f0-9]{32}$/);
+        assert.equal(result.traceId, row.traceId);
+        assert.match(result.evaluationTraceId, /^[a-f0-9]{32}$/);
+        assert.equal(page.results.find(item => item.caseId === row.id && item.evaluator.key === result.evaluator.key).evaluationTraceId,
+          result.evaluationTraceId);
+        ids.add(row.traceId);
+        ids.add(result.evaluationTraceId);
+        for (const id of [row.traceId, result.evaluationTraceId]) {
+          for (let attempt = 0; attempt < 60; attempt++) {
+            const [status, trace] = await request(b, base + '/observation/traces/' + id);
+            if (status === 200) {
+              if (id === result.evaluationTraceId) {
+                const root = trace.spans.find(span => !span.parentSpanId);
+                assert.equal(root.attributes['evaluation.case.id'], row.id);
+                assert.equal(root.attributes['evaluation.evaluator.id'], result.evaluator.key);
+              }
+              break;
+            }
+            assert.ok(status === 404 || (status === 409 && trace.code === 'TRACE_INDEXING'));
+            if (attempt === 59) assert.fail('Skill Trace was not indexed');
+            await delay(120);
+          }
+        }
+      }
+      assert.equal(ids.size, page.cases.length + report.results.length);
+    }
     const initial = await scored(1);
     assert.equal(initial.results[0].score, 100);
+    assert.equal(initial.results[0].traceId, firstTrace.traceId);
+    await checkSkillLinks(target, initial);
     assert.equal(initial.experiment.plan.dataset.digest, dataset.digest);
     assert.equal((await ok(a, sessionPath, 200)).session.tasks.find(task => task.resultId === accepted.experiment.id).status, 'completed');
     const differentVersion = await ingest(2, 'Shipped');
@@ -2343,6 +2441,11 @@ test('experiment execution and scores are reproducible across two platform insta
       }
       assert.equal(report.experiment.state, 'completed', JSON.stringify(report.results));
       assert.deepEqual(report.results.map(result => result.score), [100, 100]);
+      for (const row of report.results) {
+        assert.ok(row.evidence.sourceTrialId);
+        assert.ok(row.evidence.gradingTrialId);
+      }
+      await checkSkillLinks(comparisonPath, report);
       const comparisonCases = await ok(b, comparisonPath, 200);
       assert.deepEqual(comparisonCases.cases.map(row => [row.comparisonSide, row.comparisonVersion, row.actualOutput]),
         [['a', 1, 'Shipped'], ['b', 2, 'Shipped']]);
@@ -2360,6 +2463,7 @@ test('experiment execution and scores are reproducible across two platform insta
         const score = await ok(b, generatedPath + '/report', 200);
         if (score.experiment.state === 'completed') {
           assert.equal(score.results[0].score, 100);
+          await checkSkillLinks(generatedPath, score);
           assert.deepEqual(loadedVersions(), ['current', 'revised', 'current']);
           return;
         }

@@ -35,6 +35,7 @@ export interface TraceModelEvent {
   eventIndex?: number;
   agentName?: string;
   inputSource?: 'messages' | 'text' | 'trace';
+  evaluatorTimingOnly?: boolean;
   history: TraceModelMessage[];
   currentInput: TraceModelMessage[];
   output?: TraceModelMessage;
@@ -175,6 +176,8 @@ export function traceModelSummary(
   span: ObservationSpan, children: readonly ObservationSpan[], describeTools: (names: string[]) => string,
 ) {
   if (traceSpanKind(span) !== 'model') return;
+  const stage = spanText(span.attributes['evaluation.judge.stage']);
+  if (stage) return stage;
   const { data } = traceModelOutput(span);
   const text = spanText(data?.content, data?.reasoning);
   if (text) return text.trim().split(/\r?\n/, 1)[0].trim().slice(0, 60);
@@ -314,6 +317,9 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
     ordinal: previous.length + 1,
     eventIndex: spanNumber(fields.interactionIndex, interaction.interactionIndex),
     agentName: scope && traceSpanName(scope),
+    ...(scope?.attributes['agent.framework'] === 'evaluator' && !history.length && !currentInput.length &&
+      !data?.content && !data?.reasoning && !calls.length &&
+      { evaluatorTimingOnly: true }),
     inputSource: reconstructed ? 'trace' : input.structured ? 'messages' : currentInput.length > 0 ? 'text' : undefined,
     history,
     currentInput,

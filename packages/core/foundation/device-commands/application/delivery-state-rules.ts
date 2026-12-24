@@ -10,7 +10,7 @@ export type StoredDelivery = {
   readonly envelope: Envelope;
   readonly attempt: number;
 } & (
-  | { readonly state: 'queued' | 'received' }
+  | { readonly state: 'queued' | 'received'; readonly resultSaved?: true }
   | { readonly state: 'processed' | 'failed'; readonly result: HandlerResult }
 );
 
@@ -78,6 +78,12 @@ export function acknowledgeDelivery(current: StoredDelivery, ack: DeviceCommandA
   }
   if (current.attempt < 1) {
     throw commandError('DEVICE_COMMAND_NOT_DELIVERED', 'conflict', '命令尚未投递。');
+  }
+  if (ack.resultSaved) {
+    if (current.state === 'queued' || ack.attempt === undefined) {
+      throw commandError('DEVICE_COMMAND_NOT_RECEIVED', 'conflict', '命令尚未确认收件。');
+    }
+    return current.state === 'received' && !current.resultSaved ? { ...current, resultSaved: true } : current;
   }
   return current.state === 'queued' ? { ...current, state: 'received' } : current;
 }

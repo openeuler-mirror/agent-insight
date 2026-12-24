@@ -36,7 +36,7 @@ export async function evaluateCapturedPreset(context: WorkspaceContext, registry
 }
 
 export async function evaluateNativeTrajectory(context: WorkspaceContext, keys: readonly string[], input: EvaluatorInput,
-  spans: readonly ObservationSpan[], registry: EvaluatorRegistry, retainPartial: boolean): Promise<JudgeOutcome> {
+  spans: readonly ObservationSpan[], registry: EvaluatorRegistry, retainPartial: boolean, prepared?: readonly EvaluatorResult[]): Promise<JudgeOutcome> {
   const result: JudgeOutcome = {};
   const byEvaluator: Record<string, unknown> = {};
   let resultEvaluation: EvaluatorResult['rawAnalysis'];
@@ -44,7 +44,8 @@ export async function evaluateNativeTrajectory(context: WorkspaceContext, keys: 
   let completed = 0;
   for (const key of keys) {
     try {
-      const row = await evaluateCapturedPreset(context, registry, key, input, spans);
+      const row = prepared ? prepared.find(entry => entry.evaluator.key === key) : await evaluateCapturedPreset(context, registry, key, input, spans);
+      if (!row || row.status === 'unscored' && row.failureCode) throw new Error('Invalid verifier result');
       if (row.status !== 'scored') throw trajectoryError('TRAJECTORY_EVIDENCE_REQUIRED', 'invalid-content', row.reason);
       const evidence = row.evidence ?? {};
       byEvaluator[key] = evidence;

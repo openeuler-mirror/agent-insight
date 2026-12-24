@@ -1,3 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createDeviceCommands } from '../../../../../packages/core/foundation/device-commands/application/commands';
+import { createDeviceCommandRecords } from '../../../../../packages/core/foundation/device-commands/adapters/command-records';
+import { migrateSqlite } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
+import { createSqliteRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
+import { readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CallContext } from '../../../../../packages/core/foundation/common/context/call-context';
@@ -58,4 +66,42 @@ test('fences acknowledgment and result updates to the current delivery attempt',
   const processed = finishDelivery(received, { ...result, attempt: 2 });
   assert.equal(finishDelivery(processed, { ...result, attempt: 2 }), processed);
   assert.throws(() => finishDelivery(processed, { ...result, attempt: 1 }), stale);
+});
+
+test('saved progress cannot acknowledge a queued command or replace a terminal receipt', () => {
+  const queued = { envelope, attempt: 2, state: 'queued' } as const;
+  const progress = { ...ack, attempt: 2, resultSaved: true } as const;
+  assert.throws(() => acknowledgeDelivery(queued, progress));
+  const received = acknowledgeDelivery(queued, ack);
+  assert.throws(() => acknowledgeDelivery(received, { ...progress, attempt: 1 }));
+  const saved = acknowledgeDelivery(received, progress);
+  assert.deepEqual(saved, { ...received, resultSaved: true });
+  assert.equal(acknowledgeDelivery(saved, ack), saved);
+  assert.equal(acknowledgeDelivery(saved, progress), saved);
+  const processed = finishDelivery(saved, { messageId: ack.messageId, outcome: 'processed' });
+  assert.equal(acknowledgeDelivery(processed, progress), processed);
+});
+
+test('SQLite preserves saved progress across reconnects without exposing an unverified result', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'saved-command-'));
+  const file = join(dir, 'commands.sqlite');
+  const schema = readSchemaPlan(resolve(__dirname, '../../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
+  await migrateSqlite(file, schema);
+  const runner = createSqliteRunner(file, schema);
+  t.after(async () => { await runner.close(); await rm(dir, { recursive: true, force: true }); });
+  const service = () => createDeviceCommands(createDeviceCommandRecords(runner), async () => {}, 5000);
+  const sender = service();
+  const client = 'device-A';
+  const { messageId } = envelope;
+  await sender.enqueue(context, client, { ...envelope, type: 'evaluation.execute', version: '5' }, 'test');
+  const command = await sender.claimNext(context, client);
+  assert.equal(command?.attempt, 1);
+  await sender.acknowledge(context, client, messageId, { ...ack, attempt: 1 });
+  await sender.acknowledge(context, client, messageId, { ...ack, attempt: 1, resultSaved: true });
+  const resumed = service();
+  await resumed.acknowledge(context, client, messageId, { ...ack, attempt: 1 });
+  assert.deepEqual(await resumed.getReceipt(context, client, messageId), { messageId, state: 'received', resultSaved: true });
+  assert.equal(await resumed.claimNext(context, client), null);
+  await resumed.complete(context, client, messageId, { messageId, attempt: 1, outcome: 'processed', result: envelope.payload });
+  assert.deepEqual(await sender.getReceipt(context, client, messageId), { messageId, state: 'processed', result: envelope.payload });
 });

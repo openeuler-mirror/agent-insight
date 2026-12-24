@@ -2,13 +2,38 @@ import type { ApiError } from '../common/errors/safe-error';
 import type { Envelope } from './schemas/messages';
 
 export const deviceEvaluationKind = 'evaluation.execute';
-export const nativeDeviceEvaluationVersion = '2';
-export const skillDeviceEvaluationVersion = '3';
-export const conversationDeviceEvaluationVersion = '4';
+export const harborDeviceEvaluationVersion = '5';
+export interface EvaluationCapabilities {
+  readonly skillSnapshot: boolean;
+  readonly parallelSkillCases?: boolean;
+  readonly multiTurn: boolean;
+  readonly xiaooSkillSnapshot?: boolean;
+  readonly jiuwenSkillSnapshot?: boolean;
+}
+
+export function evaluationCapabilities(inventory: unknown): EvaluationCapabilities {
+  const flags = inventory as Partial<EvaluationCapabilities> | undefined;
+  return { skillSnapshot: flags?.skillSnapshot === true, multiTurn: flags?.multiTurn === true,
+    ...(flags?.parallelSkillCases === true && { parallelSkillCases: true }),
+    ...(flags?.xiaooSkillSnapshot === true && { xiaooSkillSnapshot: true }),
+    ...(flags?.jiuwenSkillSnapshot === true && { jiuwenSkillSnapshot: true }) };
+}
+
+export function supportsDeviceSkill(flags: EvaluationCapabilities, platform?: string) {
+  return platform === 'opencode' && flags.skillSnapshot ||
+    platform === 'xiaoo' && flags.xiaooSkillSnapshot === true ||
+    platform === 'openjiuwen' && flags.jiuwenSkillSnapshot === true;
+}
+
+export const harborPreparationTimeoutMs = 60_000;
 export const jiuwenNoExecutionNodeCode = 'DEVICE_JIUWEN_NO_NODE';
 export const deviceExecutionFailures = {
+  DEVICE_HARBOR_BOOTSTRAP_UNAVAILABLE: '设备上的 Harbor 不可用，请重新执行客户端安装命令。',
+  DEVICE_HARBOR_INSTALL_FAILED: '设备安装 Harbor 失败，请检查软件源、网络和目录写入权限。',
+  DEVICE_HARBOR_PREPARATION_UNAVAILABLE: '设备缺少 Harbor 执行脚本，请更新客户端。',
   DEVICE_MODEL_TLS_FAILED: '模型服务证书验证失败，请检查设备信任的证书和模型地址。',
   DEVICE_MODEL_CONNECTION_FAILED: '设备无法连接模型服务，请检查模型地址及设备网络。',
+  DEVICE_SKILL_NOT_VERIFIED: '未能验证本次评测的 Skill 加载记录，请检查所选版本、工具和采集配置。',
   DEVICE_JIUWEN_FAILED: 'JiuwenSwarm 未能完成作答，请检查客户端的模型和网关状态。',
   DEVICE_OPENCODE_AGENT_UNAVAILABLE: '无法读取所选 OpenCode Agent，请检查设备上的 Agent 配置及 OpenCode 服务状态。',
   DEVICE_OPENCODE_FAILED: 'OpenCode 未能完成会话，请检查设备上的运行配置及工具权限。',
@@ -56,8 +81,17 @@ export function isNativeEvaluationAgent(value: unknown): value is NativeEvaluati
     (platform === 'openjiuwen' && (agent === 'jiuwenswarm' || isEnterpriseEvaluationAgent(agent))));
 }
 
+// Trusted import paths used by the device launcher and receipt validator.
+export const harborHarness = {
+  opencode: 'opencode_v2:OpenCodeMounted',
+  xiaoo: 'xiaoo_agent:XiaoO',
+  jiuwen: 'jiuwen_agent:JiuwenSwarm',
+  enterprise: 'jiuwen_enterprise_agent:JiuwenEnterprise',
+} as const;
+
 export interface NativeEvaluationTrace {
   readonly sessionId: string;
+  readonly skillEvidence?: { name: string; version: number; contentSha256: string } | null;
   readonly requestId?: string;
   readonly text: string;
 }
@@ -92,12 +126,22 @@ export function isDeviceSkillExecution(value: unknown): value is DeviceSkillExec
   return names.size <= 1000 && Buffer.byteLength(JSON.stringify(skill.files)) <= maximumSkillSnapshotBytes;
 }
 
+/** Only answer evidence may cross the device boundary. No executable files or client paths. */
+export interface DeviceSourceTrial {
+  readonly result: Record<string, unknown>;
+  readonly manifest: readonly Record<string, unknown>[];
+  readonly answerSha256: string;
+}
+
 export interface DeviceEvaluationInput {
+  readonly executionMode: 'harbor';
   readonly runId: string;
   readonly caseId: string;
   readonly prompt: string;
   readonly timeoutMs: number;
   readonly parallelCases?: true;
+  /** Report local durability separately from the full RESULT upload. */
+  readonly reportAnswerSaved?: true;
   readonly conversation?: ExecutionConversation;
   readonly model?: string;
   readonly runtime?: NativeEvaluationAgent;
@@ -115,7 +159,7 @@ export type DeviceEvaluationResult = {
   readonly messageId: string;
   readonly attempt: number;
 } & (
-  | { readonly outcome: 'processed'; readonly trace: unknown }
-  | { readonly outcome: 'processed'; readonly nativeTrace: NativeEvaluationTrace }
+  | { readonly outcome: 'processed'; readonly sourceTrial?: DeviceSourceTrial; readonly trace: unknown }
+  | { readonly outcome: 'processed'; readonly sourceTrial?: DeviceSourceTrial; readonly nativeTrace: NativeEvaluationTrace }
   | { readonly outcome: 'failed'; readonly error: ApiError }
 );

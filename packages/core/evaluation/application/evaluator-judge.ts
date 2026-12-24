@@ -1,11 +1,20 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { BuiltinEvaluatorJudge } from '../interfaces/evaluator-judge';
+import { redactStaticCredentials } from './workbench-static-check';
+import type { BuiltinEvaluatorJudge, BuiltinJudgeCall } from '../interfaces/evaluator-judge';
 import type { EvaluatorJudgeDependencies } from '../interfaces/internal/evaluator-judge';
 
 const rasOutputLimit = 4096;
 
+function traceText(text: string, limit: number) {
+  if (typeof text !== 'string') return '';
+  const safe = redactStaticCredentials(text.slice(0, limit + 256))
+    .replace(/\bBearer\s+[\w.+/=-]+/gi, 'Bearer [REDACTED_CREDENTIAL]')
+    .replace(/(\b(?:api[_-]?key|password|access[_-]?token|secret[_-]?key|auth[_-]?token)\b["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED_CREDENTIAL]');
+  return safe.length > limit || text.length > limit + 256 ? safe.slice(0, limit) + '…' : safe;
+}
+
 export function createEvaluatorJudge({ resolveModel, runAgent, runWorkspace }: EvaluatorJudgeDependencies): BuiltinEvaluatorJudge {
-  return async (context, request) => {
+  return async (context, request, onCall) => {
     const timeout = request.timeoutMs && AbortSignal.timeout(request.timeoutMs);
     const signal = timeout && context.signal ? AbortSignal.any([context.signal, timeout]) : timeout || context.signal;
     const scoped = { ...context, signal };
@@ -22,10 +31,23 @@ export function createEvaluatorJudge({ resolveModel, runAgent, runWorkspace }: E
         ? explicitLimit : undefined;
       const preserveLimit = request.outputLimit === 'platform-default';
       const maxOutputTokens = preserveLimit ? Math.min(validLimit ?? rasOutputLimit, rasOutputLimit) : validLimit;
-      const reply = await model(scoped, { system: request.system, user, temperature, maxOutputTokens,
-        operation: 'experiment-judge', taskId: scoped.requestId,
-        seed: 42, topP: 1, preferNonReasoning: request.samplingProfile === 'canonical-trajectory',
-        includeStreamFlag: request.samplingProfile === 'trajectory-quality' });
+      let usage: BuiltinJudgeCall['usage'];
+      let reply: Awaited<ReturnType<typeof model>> | undefined;
+      try {
+        reply = await model(scoped, { system: request.system, user, temperature, maxOutputTokens,
+          operation: 'experiment-judge', taskId: scoped.requestId,
+          seed: 42, topP: 1, preferNonReasoning: request.samplingProfile === 'canonical-trajectory',
+          includeStreamFlag: request.samplingProfile === 'trajectory-quality',
+          onUsage: value => { usage = value; } });
+      } finally {
+        if (onCall) {
+          const title = request.sessionTitle;
+          const stage = typeof title === 'string' && /^[a-z0-9_-]{1,100}$/i.test(title) ? title.replace(/^exp-judge-/, '') : undefined;
+          // Keep the request text only. Never persist attached files, model credentials or upstream errors.
+          onCall({ stage, system: traceText(request.system, 4000), user: traceText(request.user, 8000),
+            output: reply?.text && traceText(reply.text, 8000), usage });
+        }
+      }
       if (!preserveLimit && (reply.finishReason === 'length' || reply.finishReason === 'max_tokens')) {
         throw new ApplicationError({ code: 'EXPERIMENT_JUDGE_OUTPUT_TRUNCATED', category: 'upstream-failure',
           safeMessage: 'The evaluator model reached its output limit before completing the response.', retryable: true });

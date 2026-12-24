@@ -10,7 +10,7 @@ import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/expe
 import { casePageParams, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
 import { averageExperimentScore } from '@/lib/modules/evaluation/experiment-score';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { harborCaseCanRerun, harborCaseFailed, harborCaseProgress, harborCaseScores, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/modules/evaluation/harbor-report';
+import { harborSkillGroup, harborCaseCanRerun, harborCaseFailed, harborCaseInProgress, harborCaseProgress, harborCaseScores, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/modules/evaluation/harbor-report';
 import { reliabilityClassLabel, reliabilityConditionLabel } from '@/lib/modules/evaluation/harbor-reliability';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/shared/evaluation-public-text';
@@ -61,13 +61,10 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const title = useId();
-  const failed = harborCaseFailed(item.runStatus);
-  const complete = item.runStatus === 'evaluated';
-  const { label, waiting, steps } = harborCaseProgress(item);
-  const active = !failed && !complete && !waiting && item.runStatus !== 'pending' && item.runStatus !== 'cancelled';
-  const Icon = failed ? CircleAlert : complete ? Check : active ? LoaderCircle : item.runStatus === 'cancelled' ? Minus : Circle;
+  const { label, steps, active, complete, failed, status: caseStatus } = harborCaseProgress(item);
+  const Icon = failed ? CircleAlert : complete ? Check : active ? LoaderCircle : caseStatus === 'cancelled' ? Minus : Circle;
   const status = complete ? t('evaluation.experimentWorkspace.completed') :
-    label ? t(label) : stateNames(t)[item.runStatus];
+    label ? t(label) : stateNames(t)[caseStatus];
   const task = item.externalCaseId ?? item.caseId;
   const timing = item.timing;
   const now = timing?.finishedAt ?? Date.now();
@@ -146,12 +143,14 @@ function ReliabilityCaseResult({ item }: { item: BenchmarkCaseResult }) {
   );
 }
 
-export function HarborExperimentReport({ projectId, id, revision, results, evaluatorKey, initialCasePage, summary, onChanged }: {
-  projectId: string; id: string; revision: number; results: ExperimentResult[]; evaluatorKey: string;
+export function HarborExperimentReport({ projectId, id, revision, results, resultsReady, evaluatorKey, initialCasePage, summary, onChanged, onOpenCase }: {
+  projectId: string; id: string; revision: number; results: ExperimentResult[]; resultsReady: boolean; evaluatorKey: string;
   initialCasePage?: ExperimentCasePage; summary: (datasetName?: string) => ReactNode; onChanged: () => void;
+  onOpenCase?: (caseId: string) => void;
 }) {
   const { t, localeTag } = useI18n();
   const router = useRouter();
+  const embedded = Boolean(onOpenCase);
   const [page, setPage] = useState(initialCasePage?.page ?? 1);
   const [limit, setLimit] = useState(initialCasePage?.limit ?? 10);
   const [focus, setFocus] = useState(initialCasePage?.focus);
@@ -178,9 +177,9 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
   useEffect(() => {
     if (lastPage !== undefined && page > lastPage) {
       setPage(lastPage);
-      replaceCasePageUrl({ page: lastPage, limit, focus, cursors: [] });
+      if (!embedded) replaceCasePageUrl({ page: lastPage, limit, focus, cursors: [] });
     }
-  }, [page, lastPage, limit, focus]);
+  }, [page, lastPage, limit, focus, embedded]);
   useEffect(() => {
     if (!focus || !focusVisible || focusShown.current === focus) return;
     focusShown.current = focus;
@@ -194,7 +193,7 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
     setLimit(size);
     setFocus(undefined);
     setHighlighted(undefined);
-    replaceCasePageUrl({ page: next, limit: size, cursors: [] });
+    if (!embedded) replaceCasePageUrl({ page: next, limit: size, cursors: [] });
   }
 
   function removeCase(caseId: string, active: boolean) {
@@ -211,16 +210,36 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
       }
     });
   }
+  function skillLabel(group: 'control' | 'skill') {
+    const snapshot = harborSkillGroup(report?.agentSkill, group);
+    const label = t(group === 'skill' ? 'evaluation.benchmarkSkill.skill' : 'evaluation.benchmarkSkill.control');
+    return [report?.agentSkill?.groups.length === 2 ? label : '', snapshot ? 'v' + snapshot.version :
+      t('skillWorkbench.workbenchExperiments.withoutSkill')].filter(Boolean).join(' · ');
+  }
   const casePage = casePageParams({ page, limit, cursors: [] }).toString();
   const isReliability = Boolean(report?.reliability);
-  const experimentScore = !isReliability && report?.status === 'completed'
+  const experimentScore = !isReliability && resultsReady && report?.status === 'completed'
     ? averageExperimentScore(results) ?? report.metrics.averageScore.value ?? undefined : undefined;
 
   return <div className="space-y-3.5">
     {summary(report?.benchmark.displayName)}
+    {report?.agentSkill && <section className={box + ' space-y-2 p-4 text-sm'}>
+      <h2 className="wrap-anywhere font-semibold" title={report.agentSkill.contentSha256}>
+        {t('evaluation.benchmarkSkill.label')} · {report.agentSkill.name}
+      </h2>
+      <div className="flex flex-wrap gap-x-6 gap-y-2">
+        {report.agentSkill.groups.map(row => <span key={row.group}>
+          {skillLabel(row.group)}
+          {' · '}{t('evaluation.benchmarkSkill.mean', { count: row.scored, score: row.mean?.toFixed(3) ?? '—' })}
+        </span>)}
+        {report.agentSkill.groups.length > 1 && <strong>{t('evaluation.benchmarkSkill.delta', {
+          count: report.agentSkill.pairs, score: report.agentSkill.delta?.toFixed(3) ?? '—',
+        })}</strong>}
+      </div>
+    </section>}
     {report?.reliability
       ? <ReliabilityPanel summary={report.reliability} />
-      : <ExperimentOverallScore total={report?.progress.total} score={experimentScore} />}
+      : !report?.agentSkill && <ExperimentOverallScore total={report?.progress.total} score={experimentScore} />}
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
@@ -261,12 +280,13 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
           </tr></thead>
           <tbody>{currentPage.cases.map(item => {
             const scores = harborCaseScores(item, results, evaluatorKey, descriptors);
-            const active = item.runStatus !== 'evaluated' && item.runStatus !== 'cancelled' && !harborCaseFailed(item.runStatus);
+            const active = harborCaseInProgress(item);
             const rel = item.reliability;
             return <tr key={item.caseId} ref={item.caseId === focus ? focusedRow : undefined} style={{
               scrollMarginBlock: 80, background: item.caseId === highlighted ? 'var(--background-secondary)' : undefined,
             }}>
-              <td style={cell} className="wrap-anywhere font-mono">{item.externalCaseId ?? item.caseId}</td>
+              <td style={cell} className="wrap-anywhere font-mono">{item.externalCaseId ?? item.caseId}
+                {item.skillGroup && <div className="text-xs">{skillLabel(item.skillGroup)}</div>}</td>
               {isReliability && (
                 <td style={cell} title={rel ? `${rel.condition}${rel.class ? ` · ${rel.class}` : ''}` : undefined}>
                   {rel ? <>
@@ -290,9 +310,9 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
               </>}
               <td style={{ ...cell, ...pinned }}>
                 <div className="flex items-center justify-center gap-1.5">
-                  <CaseDetailsLink id={id} caseId={item.caseId} casePage={casePage}
+                  <CaseDetailsLink id={id} caseId={item.caseId} casePage={casePage} onOpenCase={onOpenCase}
                     style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)' }} />
-                  {isNativeBenchmarkExperiment(id) && item.canDelete !== false && !isReliability && <button type="button" style={action} className="text-foreground-muted hover:text-foreground disabled:opacity-50"
+                  {isNativeBenchmarkExperiment(id) && item.canDelete !== false && !isReliability && report?.agentSkill?.groups.length !== 2 && <button type="button" style={action} className="text-foreground-muted hover:text-foreground disabled:opacity-50"
                     disabled={operation.busy} onClick={() => removeCase(item.caseId, active)}>
                     {t(active ? 'evaluation.experimentList.stopAndDelete' : 'common.delete')}
                   </button>}

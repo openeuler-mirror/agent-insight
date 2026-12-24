@@ -6,7 +6,7 @@
 
 ## 升级前
 
-1. 记录原源码版本或 API、Web 镜像标签和摘要，以及部署目录、环境文件、数据库和数据卷。镜像部署还要保留 Compose 项目名，避免切换到空卷。准备好可重新启动的旧版本。
+1. 记录原源码版本或 API、Web、评分镜像标签和摘要，以及部署目录、环境文件、数据库和数据卷。镜像部署还要保留 Compose 项目名，避免切换到空卷。准备好可重新启动的旧版本。
 2. 暂停新任务和上报，等在途写入结束。停止访问同一组数据库的所有旧 API，包括其他实例。SQLite 还需关闭访问该文件的其他进程。按[备份与恢复](backup-and-restore.md)保存升级前的完整副本。
 3. 检查新版本的[配置和权限要求](../../reference/platform/configuration.md)。使用自定义安装包目录时同步更新客户端产物。已有 Harbor Job 部署先更新执行设备的常驻客户端。
 
@@ -30,13 +30,15 @@
 
 在新版仓库根目录执行与原部署方式对应的一条命令。示例沿用 `/opt/insight/.env`。若使用其他环境文件，在命令前加上原来的 `AGENT_INSIGHT_ENV_FILE`。
 
+`EVALUATION_HARBOR_VERIFIER_IMAGE` 未设置或留空时，使用目标 API 版本随附的[默认仓库](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json)，无需向旧版 `.env` 补写此项。已有自定义仓库会继续生效。原先使用本地短名的部署请显式填写本地完整标签。使用默认或自定义仓库时，升级或回滚前请确认仓库已提供目标 API 所需的[评分镜像](deploy.md#准备评分镜像)。旧配置若依赖 Docker 隐式使用 `:latest`，需显式写出 `:latest` 才能沿用。固定标签或摘要时请核对兼容性。
+
 - 源码部署会重新安装依赖、构建并启动服务。
 
 ```sh
 bash scripts/start-source.sh /opt/insight
 ```
 
-- 镜像部署先拉取或导入同版本的 API 和 Web 镜像，再将两个新标签写入所选文件，保留数据卷。单独运行 `docker restart` 不会重新加载配置或升级变量。
+- 镜像部署先拉取或导入配套的 API 和 Web，将新标签写入所选文件并保留数据卷。只修改评分逻辑时可保留兼容的评分运行环境镜像。首次切换到纯运行环境镜像时须先升级 API 或一起升级。回滚到依赖镜像内评分文件的旧 API 时需恢复对应的旧评分镜像。单独运行 `docker restart` 不会重新加载配置或升级变量。
 
 ```sh
 bash scripts/start-image.sh /opt/insight

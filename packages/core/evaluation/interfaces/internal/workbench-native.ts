@@ -1,5 +1,6 @@
 import type { DeviceSkillExecution } from '../../../foundation/device-protocol/evaluation-execution';
 import type { ExperimentDeviceSelection, ExperimentExecutor } from '../experiment-service';
+import type { ResolveSourceTrace } from './experiment-trace-links';
 import type { WorkbenchExperimentCatalog } from '../workbench-evaluation-service';
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ObservationService, ObservationTraceDetail } from '../../../observation/interfaces/trace-service';
@@ -14,6 +15,7 @@ export type WorkbenchDeviceTarget = WorkbenchExperimentCatalog['executionTargets
 };
 
 export interface WorkbenchDeviceExecution {
+  resolveSourceTrace?: ResolveSourceTrace;
   targets(context: WorkspaceContext): Promise<readonly WorkbenchDeviceTarget[]>;
   execute(context: WorkspaceContext, input: Parameters<ExperimentExecutor['executeCase']>[1] & {
     readonly deviceSelection: ExperimentDeviceSelection;

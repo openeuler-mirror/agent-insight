@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -23,7 +23,7 @@ const fallbackMs = sqlite ? 500 : 15_000;
 const leaseMs = 2500;
 const deliveryLimitMs = 8_000;
 const ready = { type: 'READY', capabilities: [
-  { type: 'evaluation.execute', version: '1' },
+  { type: 'evaluation.execute', version: '5' },
   { type: 'fault.execute', version: '1', inventory: { platforms: { opencode: {
     ready: true, agents: [{ id: 'build', label: 'Build' }], models: [{ id: nativeModel, label: 'Fixture model' }],
   } } } },
@@ -162,6 +162,9 @@ test('both device command kinds share one WebSocket across replicas and reject s
     if (engine === 'postgresql') env.POSTGRESQL_URL = 'postgresql://omm@' + address + '/postgres';
   }
   Object.assign(env, {
+    EVALUATION_HARBOR_PYTHON: process.env.EVALUATION_HARBOR_PYTHON,
+    EVALUATION_HARBOR_VERIFIER_IMAGE: process.env.EVALUATION_HARBOR_VERIFIER_IMAGE,
+    HOME: process.env.HOME, DOCKER_HOST: process.env.DOCKER_HOST, DOCKER_CONTEXT: process.env.DOCKER_CONTEXT,
     CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(), PLATFORM_ARTIFACT_DIRECTORY: artifacts,
     PLATFORM_BOOTSTRAP_TOKEN: randomUUID(), API_HOST: '127.0.0.1', WORKER_FALLBACK_MS: String(fallbackMs),
     PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ADMIN: admin, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
@@ -273,7 +276,8 @@ test('both device command kinds share one WebSocket across replicas and reject s
   const evaluationPush = await waitCommand(initial, 'evaluation.execute');
   const evaluation = evaluationPush.frame.command;
   if (!sqlite) assert.ok(evaluationPush.at - replicaStartedAt < fallbackMs, 'Ordinary command should arrive before the first fallback scan');
-  assert.equal(evaluation.version, '1');
+  assert.equal(evaluation.version, '5');
+  assert.equal(evaluation.input.executionMode, 'harbor');
   assert.equal(evaluation.attempt, 1);
   assert.equal(evaluation.input.runId, run.id);
   assert.equal(evaluation.input.prompt, prompt);
@@ -282,6 +286,14 @@ test('both device command kinds share one WebSocket across replicas and reject s
   assert.equal(evaluationAck.state, 'received', JSON.stringify(evaluationAck));
   const evaluationResult = {
     result: { messageId: evaluation.messageId, attempt: evaluation.attempt, outcome: 'processed',
+      sourceTrial: { answerSha256: createHash('sha256').update(output).digest('hex'),
+        manifest: [{ source: '/tmp/answer.txt', destination: 'artifacts/tmp/answer.txt', status: 'ok', type: 'file' }],
+        result: { id: randomUUID(), task_name: 'task', task_id: { path: 'task' }, task_checksum: 'a'.repeat(64),
+          trial_name: 'source', trial_uri: 'file:///source', agent_info: { name: 'fixture', version: '1' },
+          agent_execution: {}, config: { task: { path: 'task' }, trial_name: 'source',
+          environment: { import_path: 'insight_native:NativeEnvironment' }, verifier: { disable: true },
+          agent: { import_path: 'opencode_v2:OpenCodeMounted', model_name: nativeModel, kwargs: { native_agent: 'build' } },
+        } } },
       trace: syntheticEvaluationTrace(evaluation.input, device.clientId, output) },
   };
   const evaluationReceipt = await receipt(initial, evaluation, 'RESULT', evaluationResult);

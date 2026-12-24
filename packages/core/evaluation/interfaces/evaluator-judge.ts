@@ -1,3 +1,4 @@
+import type { ModelUsage } from '../../foundation/model-config/model-configuration-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
 
 export interface BuiltinJudgeRequest {
@@ -13,4 +14,14 @@ export interface BuiltinJudgeRequest {
   readonly outputLimit?: 'platform-default';
 }
 
-export type BuiltinEvaluatorJudge = (context: CallContext, request: BuiltinJudgeRequest) => Promise<string>;
+export interface BuiltinJudgeCall {
+  readonly stage?: string;
+  readonly system: string;
+  readonly user: string;
+  readonly output?: string;
+  readonly usage?: ModelUsage;
+}
+
+/** The host supplies this observer locally. It is never part of the verifier request. */
+export type BuiltinEvaluatorJudge = (context: CallContext, request: BuiltinJudgeRequest,
+  onCall?: (call: BuiltinJudgeCall) => void) => Promise<string>;

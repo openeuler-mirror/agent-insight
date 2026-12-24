@@ -1,3 +1,4 @@
+import type { AgentRuntimeTool } from '../../../foundation/agent-runtime/interfaces/agent-runtime';
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { TrajectoryResult } from '../trajectory-evaluation-service';
 
@@ -14,7 +15,8 @@ export interface TrajectoryJudgementInput {
   omittedSteps: number;
 }
 
-export type TrajectoryJudge = (context: WorkspaceContext, prompt: string, model?: string, system?: string, onModel?: (model: string) => void) => Promise<string>;
+export type TrajectoryJudge = (context: WorkspaceContext, prompt: string, model?: string, system?: string,
+  tools?: readonly AgentRuntimeTool[]) => Promise<string>;
 
 export type JudgeScores = Pick<TrajectoryResult, 'trajectoryScore' | 'resultEvaluationScore' | 'dimensionScores' |
   'reasonText' | 'deviationSteps' | 'rootCauseStep' | 'rawAnalysis'>;

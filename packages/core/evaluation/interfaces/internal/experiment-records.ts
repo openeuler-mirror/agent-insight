@@ -26,6 +26,9 @@ export interface ExperimentRecords {
   list(context: WorkspaceContext, ids?: readonly string[]): Promise<Experiment[]>;
   report(context: WorkspaceContext, id: string, includeBaseline?: boolean): Promise<ExperimentReport | undefined>;
   rename(context: WorkspaceContext, id: string, name: string): Promise<Experiment | undefined>;
+  inspectStart(context: WorkspaceContext, id: string, key: string): Promise<
+    { kind: 'replay'; receipt: { id: string } } | { kind: 'queue' | 'register-key' }>;
+  findCopy(context: WorkspaceContext, id: string, key: string, requestDigest: string): Promise<{ id: string; runId: string } | undefined>;
   start(context: WorkspaceContext, id: string, input: { runId: string; key: string }): Promise<{ id: string }>;
   copyAndStart(context: WorkspaceContext, id: string, input: { copyId: string; name: string; createdAt: string; runId: string; key: string; requestDigest: string }):
     Promise<{ id: string; runId: string }>;
@@ -35,8 +38,9 @@ export interface ExperimentRecords {
     version: string;
   }[]): Promise<ClaimedExperiment | undefined>;
   renew(context: WorkspaceContext, jobId: string, leaseToken: string, leaseMs: number): Promise<boolean>;
-  recordCaseProgress(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, progress: OrdinaryCaseExecution): Promise<void>;
-  checkpointCase(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, results: readonly CaseResult[]): Promise<boolean>;
+  recordCaseProgress(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, progress: OrdinaryCaseExecution): Promise<boolean>;
+  checkpointCase(context: WorkspaceContext, jobId: string, leaseToken: string, caseId: string, results: readonly CaseResult[],
+    caseOrder: ReadonlyMap<string, number>): Promise<boolean>;
   finish(context: WorkspaceContext, jobId: string, leaseToken: string, result: {
     errorId?: string;
     errorCode?: string;

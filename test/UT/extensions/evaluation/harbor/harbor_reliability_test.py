@@ -145,23 +145,23 @@ class ReliabilitySummaryTest(unittest.TestCase):
             self.assertFalse(receipt.exists())
 
 
-class OpenCodeV2TrajectoryTest(unittest.TestCase):
+class OpenCodeMountedTrajectoryTest(unittest.TestCase):
     def test_final_reply_outside_a_step_becomes_the_last_agent_step(self):
         try:
-            from opencode_v2 import OpenCodeV2
+            from opencode_v2 import OpenCodeMounted
         except ModuleNotFoundError as error:
             self.skipTest(f"requires the Harbor Python runtime ({error.name})")
         events = [{"type": "step_start", "part": {}}, {"type": "tool_use", "part": {"type": "tool", "tool": "shell",
                    "callID": "c1", "state": {"status": "completed", "input": {"command": "ls"}, "output": "a"}}},
                   {"type": "step_finish", "part": {}}, {"type": "text", "part": {"type": "text", "text": "Done."}}]
         with tempfile.TemporaryDirectory() as directory:
-            trajectory = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
+            trajectory = OpenCodeMounted(native_agent="build", logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
         self.assertEqual([(step.message, [c.function_name for c in step.tool_calls or []]) for step in trajectory.steps],
                          [("", ["shell"]), ("Done.", [])])
 
     def test_a_final_step_left_open_by_an_exit_keeps_its_reply(self):
         try:
-            from opencode_v2 import OpenCodeV2
+            from opencode_v2 import OpenCodeMounted
         except ModuleNotFoundError as error:
             self.skipTest(f"requires the Harbor Python runtime ({error.name})")
         reply = "The answer is 60.\nRELIABILITY_CONFIDENCE: 0.85"
@@ -170,12 +170,12 @@ class OpenCodeV2TrajectoryTest(unittest.TestCase):
                   {"type": "step_finish", "part": {}}, {"type": "step_start", "part": {}},
                   {"type": "text", "part": {"type": "text", "text": reply}}]
         with tempfile.TemporaryDirectory() as directory:
-            trajectory = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
+            trajectory = OpenCodeMounted(native_agent="build", logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
         self.assertEqual(trajectory.steps[-1].message, reply)
 
     def test_the_reply_reprinted_after_an_error_is_kept_once(self):
         try:
-            from opencode_v2 import OpenCodeV2
+            from opencode_v2 import OpenCodeMounted
         except ModuleNotFoundError as error:
             self.skipTest(f"requires the Harbor Python runtime ({error.name})")
         tool = {"type": "tool_use", "part": {"type": "tool", "tool": "shell", "callID": "c1",
@@ -193,13 +193,13 @@ class OpenCodeV2TrajectoryTest(unittest.TestCase):
         expected = {"retried": ["Done."], "blocked": ["Done."], "dropped": [], "twice": ["Done.", "Done."]}
         for name, events in streams.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
-                trajectory = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
+                trajectory = OpenCodeMounted(native_agent="build", logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
                 self.assertEqual([step.message for step in trajectory.steps if not step.tool_calls], expected[name])
 
     def test_the_run_keeps_opencode_log_and_its_exit_code(self):
         try:
             from harbor.agents.installed.base import NonZeroAgentExitCodeError
-            from opencode_v2 import OpenCodeV2
+            from opencode_v2 import OpenCodeMounted
         except ModuleNotFoundError as error:
             self.skipTest(f"requires the Harbor Python runtime ({error.name})")
         with tempfile.TemporaryDirectory() as directory:
@@ -218,14 +218,15 @@ class OpenCodeV2TrajectoryTest(unittest.TestCase):
                     raise NonZeroAgentExitCodeError(f"Command failed (exit {done.returncode})")
                 return SimpleNamespace(stdout=done.stdout, return_code=done.returncode)
 
-            agent = OpenCodeV2(logs_dir=root / "host", model_name="lab/m")
+            agent = OpenCodeMounted(native_agent="build", logs_dir=root / "host", model_name="lab/m")
             agent.executable = str(fake)
             agent.exec_as_agent = exec_as_agent
             agent.environment_logs_dir = root / "logs"
             prefix = f"export XDG_DATA_HOME={root / 'data'}; "
             for code in ("0", "1"):
                 with self.subTest(exit=code):
-                    run = agent._run_cli(SimpleNamespace(), "task", "lab/m", {"FAKE_EXIT": code}, prefix=prefix)
+                    run = agent._run_cli(SimpleNamespace(task_env_config=SimpleNamespace(workdir="/work")),
+                                           "task", "lab/m", {"FAKE_EXIT": code}, agent="build", prefix=prefix)
                     if code == "0":
                         asyncio.run(run)
                     else:
@@ -238,7 +239,7 @@ class OpenCodeV2TrajectoryTest(unittest.TestCase):
     def test_a_failed_run_reports_the_error_opencode_wrote(self):
         try:
             from harbor.agents.installed.base import NetworkConnectionError
-            from opencode_v2 import OpenCodeV2
+            from opencode_v2 import OpenCodeMounted
         except ModuleNotFoundError as error:
             self.skipTest(f"requires the Harbor Python runtime ({error.name})")
         logged = '{"type":"step_start"}\n{"type":"error","error":{"type":"output-limit","message":"still truncated"}}\n'
@@ -253,10 +254,11 @@ class OpenCodeV2TrajectoryTest(unittest.TestCase):
                 raise NetworkConnectionError("Command failed (exit 1): ... [truncated] ...")
 
             with self.subTest(log=bool(log)), tempfile.TemporaryDirectory() as directory:
-                agent = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")
+                agent = OpenCodeMounted(native_agent="build", logs_dir=Path(directory), model_name="lab/m")
                 agent.exec_as_agent = exec_as_agent
                 with self.assertRaises(NetworkConnectionError) as raised:
-                    asyncio.run(agent._run_cli(SimpleNamespace(), "task", "lab/m", {}))
+                    asyncio.run(agent._run_cli(SimpleNamespace(task_env_config=SimpleNamespace(workdir="/work")),
+                                               "task", "lab/m", {}, agent="build", prefix=""))
                 self.assertTrue(str(raised.exception).startswith(expected), str(raised.exception))
                 self.assertIn("opencode.txt", commands[-1])
 
@@ -307,7 +309,7 @@ class ReliabilityCommandTest(unittest.TestCase):
 
     def test_reliability_needs_a_supported_mounted_agent(self):
         self.assertIsNone(self.answer("opencode-v2", {"condition": "normal"}, mounted=False,
-                                      error="需要挂载执行机上的 OpenCode"))
+                                      error="本机 OpenCode 需要先准备沙箱挂载配置"))
         self.assertIsNone(self.answer("opencode-host.build", {"condition": "normal"}, mounted=False,
                                       error="本机 OpenCode 需要先准备沙箱挂载配置"))
 
@@ -1009,6 +1011,22 @@ class DatasetJobReliabilityTest(unittest.TestCase):
             gateway_root.trace_id = b"unrelated"
             self.assertIsNone(jiuwen_sandbox.session_trace_id(batch, "trial"))
 
+            from reliability.jiuwen.gateway_run import wait_for_trace
+            ready = self.root / "trial-trace-ready"
+            receiver = SimpleNamespace(request_body=batch, pending_trace=("trial", ready))
+            jiuwen_sandbox.signal_trial_trace(receiver)
+            self.assertFalse(ready.exists())
+            with patch("time.sleep") as sleep:
+                wait_for_trace(ready, timeout=0)
+                sleep.assert_not_called()
+                gateway_root.trace_id = agent_run.trace_id
+                sleep.side_effect = lambda _: jiuwen_sandbox.signal_trial_trace(receiver)
+                wait_for_trace(ready)
+                self.assertTrue(ready.exists())
+                self.assertIsNone(receiver.pending_trace)
+                wait_for_trace(ready)
+                sleep.assert_called_once()
+
             with (patch.dict(os.environ, {"MODEL_NAME": "m", "API_KEY": "k", "API_BASE": "http://x",
                                           "MODEL_PROVIDER": "OpenAI", "ENDPOINT_PROFILE": "openai"}),
                   patch.object(jiuwen_sandbox, "Path", side_effect=lambda p=".", *a: profile if p == "/opt/insight-jiuwen-profile" else orig_path(p, *a)),
@@ -1107,7 +1125,7 @@ class HookFeedbackLimitTest(unittest.TestCase):
 
 
 @unittest.skipUnless(OPENCODE, "set INSIGHT_TEST_OPENCODE_V2 to an OpenCode v2 Linux binary")
-class OpenCodeV2BridgeTest(unittest.TestCase):
+class OpenCodeMountedBridgeTest(unittest.TestCase):
     def run_condition(self, condition, *, action=None):
         root = Path(tempfile.mkdtemp(prefix="ih-rel-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])

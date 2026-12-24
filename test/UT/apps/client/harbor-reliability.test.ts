@@ -40,7 +40,7 @@ test('parseHarborJob accepts reliability: true and parseBenchmarkDelivery keeps 
   }), /DEVICE_BENCHMARK_COMMAND_INVALID/);
 });
 
-test('createHarborJobRunner enforces mounted OpenCode when job.reliability is true', async t => {
+test('createHarborJobRunner requires a selected OpenCode Agent for ordinary and reliability Benchmark jobs', async t => {
   const root = await mkdtemp(join(tmpdir(), 'harbor-rel-job-runner-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const script = join(root, 'job.py');
@@ -51,21 +51,23 @@ test('createHarborJobRunner enforces mounted OpenCode when job.reliability is tr
     prepare: async () => ({ binary: '/usr/bin/env', python: 'python3' }),
   }, { url: 'http://127.0.0.1:1', projectId: 'default', clientId: 'dev-1', token: 'token-value-at-least-24-bytes-long' });
 
-  const outcome = await run({
-    kind: 'harbor-job',
-    jobId: 'job-1',
-    runIds: ['br-11111111-1111-4111-8111-111111111111'],
-    bundle: { digest: 'sha256:' + 'a'.repeat(64), sizeBytes: 10 },
-    timeoutSeconds: 60,
-    callbackToken: 'token-value-at-least-24-bytes-long',
-    reliability: true,
-    selection: { platform: 'opencode', agent: 'opencode', model: 'openai/gpt-5' },
-  }, join(root, 'workspace'), {
-    async progress() {},
-    async complete() {},
-  }, AbortSignal.timeout(5000));
-
-  assert.deepEqual(outcome, { kind: 'harbor-job', status: 'failed', issue: 'DEVICE_HARBOR_RELIABILITY_AGENT_UNSUPPORTED' });
+  for (const reliability of [true, undefined] as const) {
+    const outcome = await run({
+      kind: 'harbor-job',
+      jobId: 'job-1',
+      runIds: ['br-11111111-1111-4111-8111-111111111111'],
+      bundle: { digest: 'sha256:' + 'a'.repeat(64), sizeBytes: 10 },
+      timeoutSeconds: 60,
+      callbackToken: 'token-value-at-least-24-bytes-long',
+      reliability,
+      selection: { platform: 'opencode', agent: 'opencode', model: 'openai/gpt-5' },
+    }, join(root, 'workspace'), {
+      async progress() {},
+      async complete() {},
+    }, AbortSignal.timeout(5000));
+    assert.deepEqual(outcome, { kind: 'harbor-job', status: 'failed', issue: reliability
+      ? 'DEVICE_HARBOR_RELIABILITY_AGENT_UNSUPPORTED' : 'DEVICE_HARBOR_OPENCODE_AGENT_UNAVAILABLE' });
+  }
 });
 
 test('checkHarbor validates reliability version, mounted OpenCode, Reliable* schemas, jiuwenswarm precheck, and enterprise --reliability flag', async () => {

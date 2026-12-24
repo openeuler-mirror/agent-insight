@@ -76,7 +76,8 @@ export function matchesExecution(row: ObservedExecution, q: ObservedExecutionQue
     (!q.status || row.traceStatus === q.status || row.status === q.status) &&
     (!q.anomaly || row.anomaly === q.anomaly) && (!q.model || row.model === q.model) && (!q.skill || row.skills?.includes(q.skill) === true) &&
     (q.ok === undefined || (row.traceStatus === 'success') === q.ok) &&
-    (q.view !== 'experiment' || !row.isSubagent) && (!q.filters || q.filters.every(clause => matchesClause(row, clause)));
+    (q.view !== 'experiment' || (!row.isSubagent && framework !== 'evaluator' && platform !== 'evaluator')) &&
+    (!q.filters || q.filters.every(clause => matchesClause(row, clause)));
 }
 
 export function compareExecutions(left: ObservedExecution, right: ObservedExecution, q: ObservedExecutionQuery): number {

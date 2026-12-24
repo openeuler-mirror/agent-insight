@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createConnection, type Connection, type PoolConfig } from 'mariadb';
-import { assertSchemaHistory, type SchemaMigration } from '../../../schema/schema-plan';
+import { assertSchemaHistory, transactionalUpgrade, type SchemaMigration } from '../../../schema/schema-plan';
 import { claimProcedureMigration, codingDemoMigration, mariaMigrationPlan, verifyMariaBaseline } from './baseline';
 import { storageSchemaIncompatible } from '../../../runtime/transaction-failure';
 
@@ -197,8 +197,8 @@ async function applyMariaPlan(dsn: string, plan: readonly SchemaMigration[], ado
       throw new Error('Interrupted MariaDB migration: restore the verified backup');
     if (!applied.length && [...names].some(name => name !== history && name !== legacyGuard))
       throw new Error('MariaDB target contains tables without migration history');
-    async function upgrade(target: readonly SchemaMigration[], completed: number) {
-      const pending = target.slice(completed);
+    async function upgrade(target: readonly SchemaMigration[], pending: readonly SchemaMigration[],
+      renames: ReturnType<typeof transactionalUpgrade>['renames'] = []) {
       // A previously upgraded database may only need to retire its old migration guard.
       for (const migration of pending.length ? pending : legacy ? [undefined] : []) {
         const statements = migrationStatements(migration?.sql ?? '');
@@ -215,6 +215,13 @@ async function applyMariaPlan(dsn: string, plan: readonly SchemaMigration[], ado
         }
         for (const sql of statements) await con.query(sql);
         await con.beginTransaction();
+        // Publish the corrected history with the missing migration, behind the existing DDL fence.
+        if (migration === pending[0]) {
+          for (const { version, checksum, to } of renames) {
+            const result = await con.query('UPDATE ' + history + ' SET version=? WHERE version=? AND checksum=?', [to, version, checksum]);
+            if (result.affectedRows !== 1) throw new Error('MariaDB migration history changed during upgrade');
+          }
+        }
         if (migration) await con.query('INSERT INTO ' + history + '(version,checksum) VALUES (?,?)', [migration.version, migration.checksum]);
         await con.query('DELETE FROM ' + history + ' WHERE version=?', [pendingVersion]);
         await con.commit();
@@ -222,7 +229,7 @@ async function applyMariaPlan(dsn: string, plan: readonly SchemaMigration[], ado
     }
     if (bootstrap && baseline && (!applied.length || applied[0].version === bootstrap[0].version)) {
       assertSchemaHistory(applied, bootstrap);
-      await upgrade(bootstrap, applied.length);
+      await upgrade(bootstrap, bootstrap.slice(applied.length));
       await con.beginTransaction();
       await con.query('SELECT version FROM ' + history + ' WHERE version=? FOR UPDATE', [bootstrap[0].version]);
       await verifyMariaBaseline(con);
@@ -230,10 +237,10 @@ async function applyMariaPlan(dsn: string, plan: readonly SchemaMigration[], ado
       await con.query('DELETE FROM ' + history);
       await con.batch('INSERT INTO ' + history + '(version,checksum) VALUES (?,?)', baseline.map(step => [step.version, step.checksum]));
       await con.commit();
-      await upgrade(plan, baseline.length);
+      await upgrade(plan, plan.slice(baseline.length));
     } else {
-      assertSchemaHistory(applied, plan);
-      await upgrade(plan, applied.length);
+      const { pending, renames } = transactionalUpgrade(applied, plan);
+      await upgrade(plan, pending, renames);
     }
   } finally {
     await con.end();

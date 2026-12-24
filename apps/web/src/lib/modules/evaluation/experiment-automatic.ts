@@ -1,5 +1,6 @@
 import type { ExperimentTraceAgent } from './experiment-agent-choices';
 import type { ExperimentComparisonPair, ExperimentReport, ExperimentResult } from '../../api/modules/evaluation/evaluation';
+import type { Translate } from '../../../i18n/messages';
 import { averageExperimentScore, effectiveExperimentScore } from './experiment-score';
 
 export type AutomaticExperimentMode = 'watch' | 'comparison';
@@ -7,6 +8,10 @@ export type AutomaticExperimentMode = 'watch' | 'comparison';
 export function formatExperimentTimestamp(now: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+export function defaultExperimentName(t: Translate, openedAt: Date): string {
+  return t('evaluation.experimentParity.defaultName', { time: formatExperimentTimestamp(openedAt) });
 }
 
 export function automaticTraceSource(mode: AutomaticExperimentMode, agent: string, left = '', right = '', scope?: Omit<ExperimentTraceAgent, 'agentName'>) {

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import {
   installAssetFile, installerIdentifier, parseInstallerSelection,
 } from '../../../../../../packages/core/foundation/device-management/client-install-input';
@@ -97,7 +98,18 @@ export function createClientInstallDownloadController(
     }
     const get = (param: string) => singleDownloadParameter(url.searchParams, param);
     if (match[1] === 'install-assets') {
-      download(res, await service.getAsset(context, { key, file: installAssetFile(get('file')) }));
+      const file = installAssetFile(get('file'));
+      if (key === 'harbor-runtime' && service.openHarborRuntime) {
+        const asset = await service.openHarborRuntime(context, file);
+        res.writeHead(200, {
+          'Content-Type': 'application/gzip', 'Content-Length': asset.size, 'Cache-Control': 'no-store',
+          'Content-Disposition': 'attachment; filename="' + asset.filename + '"',
+          'X-Checksum-Sha256': asset.sha256, 'X-Content-Type-Options': 'nosniff',
+        });
+        await pipeline(asset.stream, res);
+        return true;
+      }
+      download(res, await service.getAsset(context, { key, file }));
       return true;
     }
     const selection = parseInstallerSelection(key, get('platform'), get('frameworks'), get('opencode-major'));

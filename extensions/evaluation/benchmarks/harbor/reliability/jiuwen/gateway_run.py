@@ -48,7 +48,7 @@ async def converse(instruction, session_id, request_id, mcp_servers):
         "session_id": session_id, "content": instruction, "query": instruction,
         "mode": MODE, "cwd": workspace, "project_dir": workspace, "trusted_dirs": [workspace],
         "supports_user_interaction": False, "agent_ref": {"mode": MODE, "id": "default"},
-        "plugin_names": [PLUGIN], "mcp_server_names": mcp_servers,
+        "plugin_names": [] if os.getenv("INSIGHT_BENCHMARK_SKILL") else [PLUGIN], "mcp_server_names": mcp_servers,
     }
     async with connect(f"ws://{HOST}:{PORT}/tui", max_size=16 * 1024 * 1024,
                        ping_interval=20, ping_timeout=120) as ws:
@@ -68,6 +68,10 @@ async def wait_for_turn(ws, session_id, request_id, finish_timeout=30):
     frames = aiter(ws)
     deadline = None
     answer = None
+    proof = None
+    if selection := os.getenv("INSIGHT_BENCHMARK_SKILL"):
+        from benchmark_skill import SessionReads
+        proof = SessionReads(json.loads(selection))
     while True:
         try:
             if deadline is None:
@@ -90,6 +94,8 @@ async def wait_for_turn(ws, session_id, request_id, finish_timeout=30):
                for value in (payload.get("request_id"), frame.get("request_id"))):
             continue
         event = payload.get("event_type") or frame.get("event")
+        if proof:
+            proof.observe(event, payload)
         if (event in ("chat.error", "runtime.error", "team.error")
                 or frame.get("event") in ("chat.error", "runtime.error")
                 or (event == "chat.final" and payload.get("error"))):
@@ -101,6 +107,8 @@ async def wait_for_turn(ws, session_id, request_id, finish_timeout=30):
         if (event == "chat.processing_status" and payload.get("request_id") == request_id
                 and payload.get("is_processing") is False and payload.get("is_complete") is True):
             if deadline is not None:
+                if proof:
+                    return {"status": "completed", "answer": answer, "loaded": proof.result()}
                 return {"status": "completed"}
             break
     if deadline is not None:
@@ -108,10 +116,18 @@ async def wait_for_turn(ws, session_id, request_id, finish_timeout=30):
     return {"status": "failed", "error": {"code": "NO_RESULT"}}
 
 
+def wait_for_trace(ready, timeout=6):
+    """Allow one OTLP export interval before tearing down the Trial Gateway."""
+    deadline = time.monotonic() + timeout
+    while not ready.is_file() and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
 def main():
     """Start and stop the sandbox Gateway and print one machine-readable result."""
     data = json.load(sys.stdin)
-    install_plugin(os.environ["JIUWENSWARM_DATA_DIR"])
+    if not os.getenv("INSIGHT_BENCHMARK_SKILL"):
+        install_plugin(os.environ["JIUWENSWARM_DATA_DIR"])
     runtime_bin = Path(sys.executable).parent
     env = {**os.environ, "PATH": os.pathsep.join((str(runtime_bin), os.environ.get("PATH", "")))}
     with Path(sys.argv[1]).open("w", encoding="utf-8") as log:
@@ -121,6 +137,8 @@ def main():
         try:
             if wait_for_gateway(service):
                 result = asyncio.run(converse(data["input"], data["session_id"], data["request_id"], data["mcp"]))
+                if result["status"] == "completed" and data.get("trace_ready"):
+                    wait_for_trace(Path(data["trace_ready"]))
             else:
                 result = {"status": "failed", "error": {"code": "GATEWAY_NOT_READY"}}
         except (OSError, RuntimeError, ValueError, TimeoutError) as error:

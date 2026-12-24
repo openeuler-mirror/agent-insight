@@ -492,14 +492,14 @@ export function createObservation(
         spanCount: spans.length, traceIds: [...new Set(spans.map(span => span.traceId))],
       };
     },
-    async acceptSpans(context, input, namespace) {
+    async acceptSpans(context, input, namespace, metadata) {
       let spans: ObservationSpan[];
       try {
         spans = parseNormalizedSpans(input);
       } catch (cause) {
         throw observationError('TRACE_INVALID_SPANS', 'invalid-input', 'Trace Span 数据格式错误。', false, cause);
       }
-      return persistBatch(context, serializeOtlpSpans(spans), 'otlp', spans, { namespace });
+      return persistBatch(context, serializeOtlpSpans(spans), 'otlp', spans, { namespace, ...metadata });
     },
     async importTrace(context, content) {
       const { spans, summary } = decode(content, 'bundle');

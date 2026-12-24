@@ -48,6 +48,8 @@ export type ExperimentRetryOutcome = { readonly progress?: OrdinaryCaseExecution
   ({ readonly results: readonly CaseResult[] } | { readonly error: ApiError });
 
 export interface ExperimentRetryRecords {
+  findReceipt(context: WorkspaceContext, experimentId: string, target: ExperimentRetryTarget, key: string):
+    Promise<{ readonly id: string; readonly state: 'queued' } | undefined>;
   enqueue(context: WorkspaceContext, experimentId: string, target: ExperimentRetryTarget, key: string,
     select: (base: ExperimentRetryBase) => ExperimentRetrySelection): Promise<{ readonly id: string; readonly state: 'queued' }>;
   recent: ExperimentRetryService['recent'];

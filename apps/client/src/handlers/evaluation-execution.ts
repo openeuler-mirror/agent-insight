@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
-  conversationDeviceEvaluationVersion, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
-  type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
+  harborDeviceEvaluationVersion, type EvaluationCapabilities, supportsDeviceSkill, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
+  type DeviceSourceTrial, type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import type { DeviceCommandHandler } from '../bootstrap/device-command-worker';
@@ -13,26 +13,28 @@ const maximumJsonOutputBytes = 512 * 1024;
 
 type EvaluationTrace = ReturnType<typeof encodeOpenCodeRun>;
 interface EvaluationRuntime {
-  execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<{ text: string; trace: EvaluationTrace } | { nativeTrace: NativeEvaluationTrace }>;
+  execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<({ text: string; trace: EvaluationTrace } | { nativeTrace: NativeEvaluationTrace }) & { sourceTrial: DeviceSourceTrial }>;
 }
 
-function validateEvaluationCommand(value: DeviceSocketCommand, version: string): DeviceEvaluationCommand {
+function validateEvaluationCommand(value: DeviceSocketCommand, capabilities: EvaluationCapabilities): DeviceEvaluationCommand {
   const command = value as DeviceEvaluationCommand;
   const input = command?.input;
-  const multi = version === conversationDeviceEvaluationVersion;
-  const skill = version === skillDeviceEvaluationVersion;
-  if (!input || command.type !== deviceEvaluationKind || command.version !== version ||
-      (version === nativeDeviceEvaluationVersion || skill || multi ? !isNativeEvaluationAgent(input.runtime) : input.runtime !== undefined) ||
-      (multi ? input.runtime?.platform !== 'opencode' || !isExecutionConversation(input.conversation)
-        || input.conversation.turns[0].input !== input.prompt : input.conversation !== undefined) ||
-      (skill ? input.runtime?.platform !== 'opencode' || !isDeviceSkillExecution(input.skillExecution) : input.skillExecution !== undefined) ||
+  const multi = input?.conversation !== undefined;
+  const skill = input?.skillExecution !== undefined;
+  if (!input || command.type !== deviceEvaluationKind || command.version !== harborDeviceEvaluationVersion ||
+      input.executionMode !== 'harbor' || (multi && skill) ||
+      (input.runtime !== undefined && !isNativeEvaluationAgent(input.runtime)) ||
+      (multi && (!capabilities.multiTurn || input.runtime?.platform !== 'opencode' ||
+        !isExecutionConversation(input.conversation) || input.conversation.turns[0].input !== input.prompt)) ||
+      (skill && (!supportsDeviceSkill(capabilities, input.runtime?.platform) || !isDeviceSkillExecution(input.skillExecution))) ||
       typeof input.runId !== 'string' || !idPattern.test(input.runId) || command.correlationId !== input.runId ||
       typeof input.caseId !== 'string' || !input.caseId || input.caseId.length > 128 ||
       typeof input.traceId !== 'string' || !/^[a-f0-9]{32}$/.test(input.traceId) || /^0+$/.test(input.traceId) ||
       typeof input.spanId !== 'string' || !/^[a-f0-9]{16}$/.test(input.spanId) || /^0+$/.test(input.spanId) ||
       typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.includes('\0') ||
       Buffer.byteLength(input.prompt) > 24 * 1024 || !Number.isSafeInteger(input.timeoutMs) ||
-      (input.parallelCases !== undefined && (skill || input.parallelCases !== true)) ||
+      (input.reportAnswerSaved !== undefined && input.reportAnswerSaved !== true) ||
+      (input.parallelCases !== undefined && input.parallelCases !== true) ||
       input.timeoutMs < 1 || input.timeoutMs > (skill ? 300_000 : 3_600_000) ||
       (input.model !== undefined && (typeof input.model !== 'string' || input.model.length > 256 ||
         !(input.runtime?.platform === 'openjiuwen' ? /^[^\x00-\x1f\x7f]+$/ : /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/).test(input.model)))) {
@@ -74,13 +76,15 @@ export function createEvaluationHandler(runtime: EvaluationRuntime, identity: { 
     const requestId = randomUUID();
     try {
       const execution = await runtime.execute(input, signal);
-      if ('nativeTrace' in execution) return { messageId, attempt, outcome: 'processed', nativeTrace: execution.nativeTrace };
+      if (!execution.sourceTrial) throw new Error('Missing source Trial');
+      const archive = { sourceTrial: execution.sourceTrial };
+      if ('nativeTrace' in execution) return { messageId, attempt, outcome: 'processed', nativeTrace: execution.nativeTrace, ...archive };
       const { text, trace } = execution;
       if (!text.trim() || Buffer.byteLength(JSON.stringify(text)) > maximumJsonOutputBytes) {
         throw new ApplicationError({ code: 'DEVICE_EVALUATION_OUTPUT_INVALID', category: 'invalid-content',
           safeMessage: '设备执行结果为空或超出大小限制。', retryable: false });
       }
-      const result = { messageId, attempt, outcome: 'processed' as const, trace: deviceTrace(trace, input, identity.clientId, text) };
+      const result = { messageId, attempt, outcome: 'processed' as const, ...archive, trace: deviceTrace(trace, input, identity.clientId, text) };
       if (Buffer.byteLength(JSON.stringify(result)) > maximumDeviceEvaluationResultBytes) throw traceTooLarge();
       return result;
     } catch (error) {
@@ -101,13 +105,13 @@ export function failedEvaluationCommand(command: Pick<DeviceEvaluationCommand, '
   } };
 }
 
-export function createEvaluationCommandHandler(runtime: EvaluationRuntime, identity: { clientId: string }, version = '1'): DeviceCommandHandler {
+export function createEvaluationCommandHandler(runtime: EvaluationRuntime, identity: { clientId: string }, capabilities: EvaluationCapabilities): DeviceCommandHandler {
   const execute = createEvaluationHandler(runtime, identity);
   return {
-    capability: { type: deviceEvaluationKind, version },
+    capability: { type: deviceEvaluationKind, version: harborDeviceEvaluationVersion, inventory: { ...capabilities, parallelSkillCases: true } },
     async execute(command, signal) {
       let validated: DeviceEvaluationCommand;
-      try { validated = validateEvaluationCommand(command, version); } catch {
+      try { validated = validateEvaluationCommand(command, capabilities); } catch {
         return failedEvaluationCommand(command, 'DEVICE_COMMAND_INVALID', '设备收到无效的评测任务。');
       }
       return execute(validated, signal);

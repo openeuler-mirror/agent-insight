@@ -1,12 +1,20 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchView } from '../interfaces/workbench-evaluation-service';
+import { ordinaryExecutionLimits } from '../interfaces/experiment-service';
 import type { EvaluationAsset, EvaluatorRef } from '../interfaces/evaluation-service';
 
 export const workbenchCaseFieldLimit = 16 * 1024;
 
 export function workbenchError(code: string, safeMessage: string, category: ErrorCategory = 'invalid-input') {
   return new ApplicationError({ code, category, safeMessage, retryable: false });
+}
+
+export function workbenchOperationKey(value: unknown) {
+  if (typeof value !== 'string' || !/^[!-~]{1,256}$/.test(value) || value.includes(',')) {
+    throw workbenchError('WORKBENCH_OPERATION_KEY_REQUIRED', 'Provide a valid Idempotency-Key header.');
+  }
+  return value;
 }
 
 export function invalidWorkbench() {
@@ -120,7 +128,7 @@ export function workbenchExperimentCommand(name: string, value: unknown): { asse
   const execution = {
     executionTarget: workbenchText(data.executionTarget), model: workbenchOptionalText(data.model),
     agentTimeoutSeconds: optionalInteger(data.agentTimeoutSeconds, 30, 3600),
-    executionConcurrency: optionalInteger(data.executionConcurrency, 1),
+    executionConcurrency: optionalInteger(data.executionConcurrency, 1, ordinaryExecutionLimits.maxConcurrency),
     agentOptions: data.agentOptions === undefined ? undefined : workbenchObject(data.agentOptions) as
       Extract<WorkbenchExperimentDraft, { traceSource: 'generate' }>['agentOptions'],
   };

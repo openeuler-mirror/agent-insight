@@ -26,13 +26,12 @@ CLAUDE_PACKAGES = {
     "arm64": ("arm64", "Q6Qh6qFmwuBG9rQFiDR6bY3XkFnwTN9AAPrnnDgBvr9sbg1Ql5wrf0lfoCDiV369EUHOzxI4i5OdHW9Vf2/oeA=="),
 }
 OPENCODE_V2_AGENT = "opencode-v2"
-OPENCODE_V2_IMPORT = "opencode_v2:OpenCodeV2"
 OPENCODE_MOUNTED_IMPORT = "opencode_v2:OpenCodeMounted"
-OPENCODE_V2_VERSION = "2.2.0"
-OPENCODE_V2_PACKAGES = {
-    "amd64": ("x64", "XTGFTiZTgugps6rgTXp4mPjOM8klsa5uHn/Shcms2o3k1bjSA3Sgl6O4yJ48y18WWxn9My5Pxt7JKcLID7LOHg=="),
-    "arm64": ("arm64", "NCCltb8h/8WL30X9o2KTm3UFX0lmfk48lG8tglXJN9moscxeB7w2qOmfHVa32iFngk0iVAKH4xRPlBc88Y0qlw=="),
-}
+# Known digests only. The client always supplies the selected OpenCode version.
+OPENCODE_INTEGRITY = {"2.2.0": {
+    "amd64": "XTGFTiZTgugps6rgTXp4mPjOM8klsa5uHn/Shcms2o3k1bjSA3Sgl6O4yJ48y18WWxn9My5Pxt7JKcLID7LOHg==",
+    "arm64": "NCCltb8h/8WL30X9o2KTm3UFX0lmfk48lG8tglXJN9moscxeB7w2qOmfHVa32iFngk0iVAKH4xRPlBc88Y0qlw==",
+}}
 XIAOO_AGENT = "xiaoo"
 XIAOO_VERSION = "0.3.0"
 XIAOO_PACKAGES = {
@@ -46,12 +45,11 @@ JIUWEN_RUNTIME = "/opt/insight-jiuwen-runtime"
 JIUWEN_RUNTIME_FILES = ("jiuwen-runtime.sh", "jiuwen-runtime.lock")
 JIUWEN_UV_IMAGE = "ghcr.io/astral-sh/uv:0.12.24@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a"
 JIUWEN_BUILD_IMAGE = "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb"
-CUSTOM_AGENTS = {OPENCODE_V2_AGENT: OPENCODE_V2_IMPORT, XIAOO_AGENT: "xiaoo_agent:XiaoO",
+CUSTOM_AGENTS = {XIAOO_AGENT: "xiaoo_agent:XiaoO",
                  JIUWEN_AGENT: "jiuwen_agent:JiuwenSwarm",
                  JIUWEN_ENTERPRISE_AGENT: "jiuwen_enterprise_agent:JiuwenEnterprise"}
 HARNESSES = {
     "claude-code": (CLAUDE_VERSION, "@anthropic-ai", "claude-code-linux", "claude", "package/claude", CLAUDE_PACKAGES),
-    OPENCODE_V2_AGENT: (OPENCODE_V2_VERSION, "@opencode", "cli-linux", "opencode", "package/bin/opencode", OPENCODE_V2_PACKAGES),
 }
 
 
@@ -149,8 +147,14 @@ def download_xiaoo(binary, archive, architecture):
 def cached_binary(cache, agent, architecture, version=None):
     import fcntl
 
-    default_version, executable = (XIAOO_VERSION, "xiaoo") if agent == XIAOO_AGENT else (HARNESSES[agent][0], HARNESSES[agent][3])
-    version = version or default_version
+    if agent == OPENCODE_V2_AGENT:
+        if not version:
+            raise ValueError("OpenCode 需要客户端选定的版本")
+        executable = "opencode"
+    elif agent == XIAOO_AGENT:
+        version, executable = XIAOO_VERSION, "xiaoo"
+    else:
+        version, _, _, executable, _, _ = HARNESSES[agent]
     directory = cache / agent / version / "linux" / architecture
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     binary = directory / executable
@@ -164,12 +168,17 @@ def cached_binary(cache, agent, architecture, version=None):
             if agent == XIAOO_AGENT:
                 download_xiaoo(partial, archive, architecture)
             else:
-                _, scope, package_prefix, _, member, packages = HARNESSES[agent]
-                package_arch, expected = packages[architecture]
+                if agent == OPENCODE_V2_AGENT:
+                    scope, package_prefix, member = "@opencode", "cli-linux", "package/bin/opencode"
+                    package_arch = {"amd64": "x64", "arm64": "arm64"}[architecture]
+                    expected = OPENCODE_INTEGRITY.get(version, {}).get(architecture)
+                else:
+                    _, scope, package_prefix, _, member, packages = HARNESSES[agent]
+                    package_arch, expected = packages[architecture]
                 package = f"{package_prefix}-{package_arch}"
                 registry = f"https://registry.npmjs.org/{scope}/{package}"
                 url = f"{registry}/-/{package}-{version}.tgz"
-                if version != default_version:
+                if expected is None:
                     with urlopen(f"{registry}/{version}", timeout=15) as response:
                         metadata = json.load(response)
                     integrity = metadata["dist"]["integrity"]
@@ -186,27 +195,86 @@ def cached_binary(cache, agent, architecture, version=None):
     return binary
 
 
+def jiuwen_uv_sources(architecture):
+    local = shutil.which("uv")
+    if local and matching_linux_executable(Path(local), architecture):
+        yield Path(local)
+
+    # Only use registry-backed digests from the official repository. Never run
+    # a mutable local tag, or implicitly pull another architecture while probing.
+    repository = JIUWEN_UV_IMAGE.split(":")[0]
+    images = docker_output("image", "ls", "--digests", "--format", "{{.Repository}} {{.Digest}}", repository)
+    for row in dict.fromkeys(images.splitlines()):
+        fields = row.split()
+        if len(fields) != 2 or fields[0] != repository or not re.fullmatch(r"sha256:[0-9a-f]{64}", fields[1]):
+            continue
+        image = f"{repository}@{fields[1]}"
+        if docker_output("image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image) == f"linux/{architecture}":
+            yield image
+    yield JIUWEN_UV_IMAGE
+
+
+def copy_jiuwen_uv(source, platform_args, uv):
+    if isinstance(source, Path):
+        shutil.copyfile(source, uv)
+        return
+    container = "insight-jiuwen-uv-" + uuid.uuid4().hex
+    pull = "missing" if source == JIUWEN_UV_IMAGE else "never"
+    try:
+        subprocess.run(["docker", "create", "--pull=" + pull, *platform_args, "--name", container,
+                        source, "--version"], check=True, stdout=subprocess.DEVNULL, timeout=240)
+        subprocess.run(["docker", "cp", f"{container}:/uv", str(uv)], check=True, timeout=120)
+    finally:
+        docker_output("rm", "-f", container, timeout=30)
+
+
+def prepare_jiuwen_uv(inputs, architecture):
+    platform_args = ["--platform", f"linux/{architecture}"]
+    uv = inputs / "uv"
+    for source in jiuwen_uv_sources(architecture):
+        try:
+            copy_jiuwen_uv(source, platform_args, uv)
+        except (OSError, subprocess.SubprocessError):
+            if source == JIUWEN_UV_IMAGE:
+                raise
+            uv.unlink(missing_ok=True)
+            continue
+        uv.chmod(0o755)
+        # Check libc and CLI support in the actual build image, without downloading Python.
+        # Only a failed uv probe (42) should cause fallback, not Docker/registry errors.
+        probe = subprocess.run([
+            "docker", "run", "--rm", "--network=none", *platform_args, "--volume", f"{inputs}:/build:ro",
+            JIUWEN_BUILD_IMAGE, "sh", "-ec",
+            "/build/uv python install --help >/dev/null && "
+            "/build/uv venv --managed-python --help >/dev/null && "
+            "/build/uv pip compile --generate-hashes --help >/dev/null && "
+            "/build/uv pip sync --require-hashes --help >/dev/null || exit 42",
+        ], timeout=240)
+        if probe.returncode == 0:
+            return
+        if probe.returncode != 42 or source == JIUWEN_UV_IMAGE:
+            probe.check_returncode()
+        uv.unlink()
+
+
 def build_jiuwen_runtime(directory, architecture, definitions, version, python_version):
     """Prepare a portable venv using the device's Docker Engine, including on hosts without uv or Buildx."""
     inputs = directory / "inputs"
     inputs.mkdir(mode=0o700)
     for definition in definitions:
         shutil.copyfile(definition, inputs / definition.name)
+    prepare_jiuwen_uv(inputs, architecture)
     platform_args = ["--platform", f"linux/{architecture}"]
     container = "insight-jiuwen-" + uuid.uuid4().hex
     archive = directory / "runtime.tar"
     try:
-        subprocess.run(["docker", "create", *platform_args, "--name", container, JIUWEN_UV_IMAGE, "--version"],
-                       check=True, stdout=subprocess.DEVNULL, timeout=240)
-        subprocess.run(["docker", "cp", f"{container}:/uv", str(inputs / "uv")], check=True, timeout=120)
-        (inputs / "uv").chmod(0o755)
         with archive.open("wb") as stream:
             subprocess.run(["docker", "run", "--rm", "--name", container + "-build", *platform_args,
                             "--volume", f"{inputs}:/build:ro", JIUWEN_BUILD_IMAGE,
                             "sh", "/build/jiuwen-runtime.sh", version, python_version, JIUWEN_VERSION],
                            check=True, stdout=stream, timeout=1800)
     finally:
-        subprocess.run(["docker", "rm", "-f", container, container + "-build"],
+        subprocess.run(["docker", "rm", "-f", container + "-build"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     with tarfile.open(archive) as package:
         package.extractall(directory, filter=runtime_tar_member)
@@ -467,7 +535,8 @@ def jiuwen_image_python_mounts(work, installation, target, image, dependencies):
     python = f"python{installation.minor}"
     executable = docker_output("run", "--rm", "--network=none", "--platform", target,
                                "--entrypoint", python, image, "-IS", "-c", "import sys; print(sys.executable)")
-    if executable not in (f"/usr/bin/{python}", f"/usr/local/bin/{python}"):
+    # SWE-bench images can provide a matching Miniconda interpreter alongside an older system Python.
+    if executable not in (f"/usr/bin/{python}", f"/usr/local/bin/{python}", f"/opt/miniconda3/bin/{python}"):
         return []
 
     original = Path(JIUWEN_RUNTIME) / "client"
@@ -484,7 +553,7 @@ def jiuwen_image_python_mounts(work, installation, target, image, dependencies):
     return mounts if jiuwen_mounts_work(mounts, installation, target, image) else []
 
 
-def mounted_jiuwen_arguments(cache, task, profile, image_platform, *, installation=None, shared_profile=False):
+def mounted_jiuwen_arguments(cache, task, profile, image_platform, *, installation=None, shared_profile=False, isolate_skills=False):
     installation = installation or jiuwen_installation()
     version, prefix, minor = installation.version, installation.prefix, installation.minor
     target = image_platform if image_platform is not None else docker_platform(task, prepare_image=True)
@@ -527,13 +596,13 @@ print(json.dumps(dependencies))"""
         runtime = cached_jiuwen_runtime(cache.resolve(), architecture, version, minor)
         mounts.append(read_only_mount(runtime, JIUWEN_RUNTIME))
     if not shared_profile or not profile.is_dir():
-        stage_jiuwen_profile(profile, installation)
+        stage_jiuwen_profile(profile, installation, isolate_skills=isolate_skills)
     mounts.append(read_only_mount(profile.resolve(), "/opt/insight-jiuwen-profile"))
     return ["--mounts", json.dumps(mounts), "--ak", f"version={version}", "--ak", f"runtime_venv={venv}",
             "--ak", f"runtime_source={source}"]
 
 
-def stage_jiuwen_profile(profile, installation):
+def stage_jiuwen_profile(profile, installation, *, isolate_skills=False):
     container = installation.container
     root = Path(os.environ.get("JIUWENSWARM_DATA_DIR") or installation.data_dir or "~/.jiuwenswarm").expanduser().resolve()
     if container:
@@ -549,6 +618,8 @@ def stage_jiuwen_profile(profile, installation):
         raise ValueError("找不到个人版客户端配置目录 " + str(root))
     for relative in ("agent/workspace/skills", "agent/workspace/plugins", "agent/workspace/mcp",
                      "agent/workspace/AGENT.md", "extensions"):
+        if isolate_skills and relative == "agent/workspace/skills":
+            continue
         src, dest = root / relative, profile / relative
         if not src.exists():
             continue

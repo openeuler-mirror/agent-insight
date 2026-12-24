@@ -26,7 +26,7 @@ jobs:
     name: 生产编译
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 30
     outputs:
       tested_sha: ${{ steps.phase.outputs.tested_sha }}
@@ -63,7 +63,7 @@ jobs:
     if: ${{ always() && jobs.build.result == 'success' }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 40
     steps:
       - name: Checkout pinned source
@@ -90,7 +90,7 @@ jobs:
     if: ${{ always() && jobs.build.result == 'success' }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 20
     steps:
       - name: Checkout pinned source
@@ -122,7 +122,7 @@ jobs:
     if: ${{ always() && jobs.build.result == 'success' }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 20
     steps:
       - name: Checkout pinned source
@@ -154,7 +154,7 @@ jobs:
     if: ${{ always() && jobs.build.result == 'success' }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 20
     steps:
       - name: Checkout pinned source
@@ -170,6 +170,9 @@ jobs:
       - name: 003 Skill 与数据集
         id: phase
         shell: bash
+        env:
+          EVALUATION_HARBOR_PYTHON: /opt/harbor/bin/python
+          CORE_E2E_GRADING: process
         run: node test/support/core-e2e/ci-job.mjs 003 "${{ runner.temp }}/core-ci"
       - name: Upload sanitized report
         if: ${{ always() }}
@@ -186,7 +189,7 @@ jobs:
     if: ${{ always() && jobs.build.result == 'success' }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 20
     steps:
       - name: Checkout pinned source
@@ -202,6 +205,9 @@ jobs:
       - name: 004 Trace 评测
         id: phase
         shell: bash
+        env:
+          EVALUATION_HARBOR_PYTHON: /opt/harbor/bin/python
+          CORE_E2E_GRADING: process
         run: node test/support/core-e2e/ci-job.mjs 004 "${{ runner.temp }}/core-ci"
       - name: Upload sanitized report
         if: ${{ always() }}
@@ -218,7 +224,7 @@ jobs:
     if: ${{ always() && jobs.build.result == 'success' }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 20
     steps:
       - name: Checkout pinned source
@@ -234,6 +240,9 @@ jobs:
       - name: 005 故障检测恢复
         id: phase
         shell: bash
+        env:
+          EVALUATION_HARBOR_PYTHON: /opt/harbor/bin/python
+          CORE_E2E_GRADING: process
         run: node test/support/core-e2e/ci-job.mjs 005 "${{ runner.temp }}/core-ci"
       - name: Upload sanitized report
         if: ${{ always() }}
@@ -250,7 +259,7 @@ jobs:
     if: ${{ always() }}
     runs-on: [self-hosted, openeuler, x86, cpu=8]
     container:
-      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261214-harbor0.27.0
+      image: swr.cn-east-3.myhuaweicloud.com/agent-insight-2/agent-insight-e2e:node24-pw1.62.1-amd64-20261221-harbor0.27.0-docker29
     timeout-minutes: 15
     steps:
       - name: Checkout pinned source

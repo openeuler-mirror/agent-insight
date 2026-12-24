@@ -1,8 +1,8 @@
 'use client';
 
-import { experimentAgentKey, experimentHarness } from '@/lib/modules/evaluation/experiment-agent-choices';
+import { experimentAgentKey, experimentHarness, skillBenchmarkTargets } from '@/lib/modules/evaluation/experiment-agent-choices';
 import { requestUuid } from '@/lib/shared/client/request-uuid';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, perCaseTimeoutSeconds } from '@/lib/api/modules/evaluation/benchmark';
@@ -45,13 +45,14 @@ function RuntimeParameter({ definition, value, onChange }: {
   </label>;
 }
 
-export function useBenchmarkExperiment({ projectId, dataset, evaluators, initialPlan, agent, agentHarness, caseIds, step, reliability, onReady }: {
+export function useBenchmarkExperiment({ projectId, dataset, evaluators, initialPlan, agent, agentHarness, agentSkill, caseIds, step, reliability, onReady }: {
   projectId: string;
   dataset?: DatasetVersion;
   evaluators: EvaluatorDescriptor[];
   initialPlan?: BenchmarkPlan;
   agent: string;
   agentHarness?: string;
+  agentSkill?: BenchmarkSelection['agentSkill'];
   caseIds: ReadonlySet<string>;
   step: number;
   reliability?: ReliabilitySelection;
@@ -62,7 +63,10 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const [targetResponse, setTargetResponse] = useState<{ scope: string; items?: BenchmarkTarget[]; error?: string }>();
   const targetScope = dataset && JSON.stringify([projectId, dataset.id, dataset.revision, dataset.digest]);
   const currentResponse = targetResponse?.scope === targetScope ? targetResponse : undefined;
-  const targets = currentResponse?.items;
+  const requiresSkill = Boolean(agentSkill);
+  const requiresGroups = Boolean(agentSkill?.groups);
+  const targets = useMemo(() => requiresSkill && currentResponse?.items
+    ? skillBenchmarkTargets(currentResponse.items, requiresGroups) : currentResponse?.items, [currentResponse, requiresSkill, requiresGroups]);
   const targetError = currentResponse?.error;
   const [pinnedTarget, setPinnedTarget] = useState<{ clientId: string; platform: string; name?: string }>();
   const targetIndex = targets?.findIndex(item => item.clientId === pinnedTarget?.clientId && item.platform === pinnedTarget.platform) ?? -1;
@@ -294,6 +298,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
       caseIds: dataset.cases.filter(item => caseIds.has(item.id)).map(item => item.id),
       clientId: target.clientId, platform: target.platform, agent, model, ...(timeoutSeconds !== undefined && { timeoutSeconds }), concurrency, agentOptions,
       executionProfileDigest: target.executionProfile?.definitionDigest,
+      ...(agentSkill && { agentSkill }),
       ...(reliability && { reliability }),
     };
   }

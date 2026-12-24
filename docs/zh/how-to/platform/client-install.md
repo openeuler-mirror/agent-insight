@@ -15,8 +15,12 @@
 1. 以数据所属账号登录，打开 **配置 → 客户端安装**（`/accessconfig/install`）。普通 Agent 可以多选。LangChain / LangGraph、LlamaIndex、AutoGen 单独选择，再点一次收起。
 2. 选择对应系统，复制页面的完整命令。Linux / macOS 普通 Agent 的一键命令默认安装采集器和常驻客户端。安装 Key 与个人上报 Key 用途不同，不要手工替换参数。命令含凭据，请勿公开。
 3. 逐项检查安装输出。采集、常驻服务和 RAS 队列分别报告。Linux 优先使用用户 systemd，探测不到时使用独立后台进程。macOS 使用 LaunchAgent。安装器等待 WebSocket 上线确认。
-4. 重启正在运行的 Agent，在新会话中做一次任务。回到 **链路追踪** 核对输入和输出。要下发任务，再到 **客户端配置** 检查设备和框架能力。常驻客户端启动失败时，已成功安装的采集器仍可上报。
+4. 按下方框架说明确认是否需要重启 Agent，然后在新会话中做一次任务。回到 **链路追踪** 核对输入和输出。要下发任务，再到 **客户端配置** 检查设备和框架能力。常驻客户端启动失败时，已成功安装的采集器仍可上报。
 5. 升级时使用同一平台、账号、运行用户和数据目录重装，检查设备 ID 是否保持一致。更改环境变量不会搬迁已安装的文件。
+
+**常驻客户端安装时会检查 Harbor。** 使用网页的一键命令登记设备时，安装器先检查本机 Harbor 和 `harbor-atif2otel`。未安装 Harbor 时，通过 `uv tool install harbor --with harbor-atif2otel` 安装，多个平台可共用。终端显示检查、复用或安装、验证等进度，等待期间每 10 秒显示已用时间。只有 Linux 在线安装失败或缺少安装工具时，才从当前平台下载对应架构的离线包。macOS 仅支持复用或在线安装。单独安装采集器（`--key`）会跳过这一步。
+
+看到 `Harbor ready.` 表示环境可用。如果安装器提示 Harbor 安装失败，采集器和常驻服务仍可运行。请按 [Harbor 安装说明](harbor-benchmark.md) 排查后重新执行一键命令。实验运行时只检查环境。
 
 ![选择框架，安装命令已遮挡](../../../images/install.png)
 
@@ -86,10 +90,28 @@ exec node "$(dirname "$1")/device-client.cjs" "$1"
 
 多平台要明确选择对应的配置路径。不同 Pod 副本不能并发共享同一设备身份。企业网关用于执行任务的配置需单独维护。重建后分别验证一条真实 Trace 和设备在线状态。
 
+### 多个平台共用九问企业版 Worker
+
+共享环境可以保留原平台的默认采集配置，只让另一个平台发起的实验按会话单独上报。普通实验、Skill 实验、Benchmark 和可靠性实验都支持。以下步骤仅用于企业版。
+
+1. 先确认原平台的新会话可正常上报。暂停新实验，等现有任务结束，再按 [企业版工具桥安装说明](harbor-benchmark.md) 升级共享工具桥。普通数据集也需要这套中继的客户端配置，但不会启用沙箱工具转发。
+2. 在可以访问 Worker 共享卷的执行设备上设置以下变量，使用**新增平台**的常驻客户端安装命令，并选中九问采集器。使用同一次登记的采集 Key。若 Worker 能直接访问平台地址，可省略最后一行。私网入口只填协议和主机端口，需事先确认该入口指向新增平台。
+
+```sh
+export JIUWENSWARM_DATA_DIR=/data/jiuwen
+export AGENT_INSIGHT_JIUWEN_TRACE_ROUTING=1
+export AGENT_INSIGHT_JIUWEN_WORKER_ORIGIN=https://worker-ingest.example.com
+```
+
+3. 安装器保留两份插件的 `capture.json` 和原发现配置，在共享卷 `insight-harbor-rail/` 单独写入权限为 0600 的目标文件。重装时沿用该设备的路由开关。密钥轮换后用相同的私网入口重新登记。不要用新增平台的默认安装模式覆盖共享采集器。
+4. 首次升级时让所有 AgentServer Worker 加载 0.3.0 及以上采集插件，确认 SDK 支持导出扩展接口。共享卷的 `trace-routing-v1.ready` 只证明有兼容的采集器加载过，混合版本部署需逐个确认。若回滚插件，先停用新增平台的实验设备。
+5. 在原平台发起一次日常会话，在新增平台各发起一次普通实验和 Skill A/B 实验。按会话和请求编号检查各自平台的 Trace，验证 A、B 两组都可以独立评分。路由异常时先检查中继版本、共享目录、文件权限和登记凭据。历史 Trace 不会自动迁移。
+
 ## 5. 验证与排查
 
-- **JiuwenSwarm** 重启 AgentServer，检查加载的扩展目录。企业版若已有 `application_plugins/agent-insight-observability`，安装器同时更新已有副本。
-  - 企业版可以保留现有的 HTTP 自动采集设置（`OPENJIUWEN_OTEL_GLOBAL_INSTRUMENT_ENABLE`）。升级平台后，在 AgentServer 实际使用的数据目录重新安装采集器并重启 AgentServer。用新会话连续提问两次，确认列表只出现一条会话，详情中能看到两轮输入和模型调用。独立 HTTP 请求不会单列为 Agent 会话，执行过程内仍可能看到 HTTP 子节点。
+- **JiuwenSwarm 个人版和企业版** 首次安装或从旧版升级到采集插件 0.3.0 时，已运行的 AgentServer 和 Worker 需要重启一次以加载新版扩展。后续更新平台、项目或个人 Key 时，在同一数据目录重新执行安装页的 `curl` 命令即可，无需重启。新会话读取更新后的 `capture.json`，原会话和排队中的 Trace 仍用原地址和 Key。若原 Key 已撤销，请新建会话。文件缺失或损坏时，新会话暂停上报。重新安装后请用新会话验证。
+  - 企业版应在 Worker 所在环境或其实际挂载的数据卷执行安装命令。若已有 `application_plugins/agent-insight-observability`，安装器同时更新该副本。只更新宿主机客户端不会改变独立容器内的配置。热更新需要 Jiuwen SDK 支持导出扩展接口，且 Worker 已加载此插件。单独配置的 `agent_observability` 导出器仍按自身配置工作。
+  - 企业版可以保留现有的 HTTP 自动采集设置（`OPENJIUWEN_OTEL_GLOBAL_INSTRUMENT_ENABLE`）。用新会话连续提问两次，确认列表只出现一条会话，详情中能看到两轮输入和模型调用。独立 HTTP 请求不会单列为 Agent 会话，执行过程内仍可能看到 HTTP 子节点。
   - 平台升级时会重建历史摘要。已分成不同 Trace ID 的旧会话不会自动合并。若实验等待 Trace 超时，先核对采集器与实验的所属账号，再核对回执与主 Agent 已完成轮次的会话 ID 和请求 ID。仅看到同名 Agent 或接口调用不能确认关联成功。
 - **Trae** 启用全局 Hooks 并在设置中允许本地自动运行。用新会话核对多轮消息和工具节点。
 - **OpenClaw** 核对 Gateway 所用的配置和插件，重启同一个 Gateway。

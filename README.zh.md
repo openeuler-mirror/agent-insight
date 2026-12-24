@@ -100,18 +100,23 @@ Agent Insight 采用前后端分离架构。Web 前端提供控制台，并将�
 
 #### 方式一：镜像部署
 
-准备 Docker、Compose v2 和 Buildx。以下示例在 x86-64 主机构建并启动同版本的 API 和 Web。ARM64 主机请将三处 `amd64` 换成 `arm64`。未配置外部 ClickHouse 时，启动脚本会启用配套容器。
+准备 Docker、Compose v2、Buildx 和 Python 3。以下示例在 x86-64 主机构建配套的 API、Web 和评分镜像。API 通过部署用的 Docker 套接字按需启动评分容器，拥有该 Docker 的管理权限。ARM64 主机请将所有 `amd64` 换成 `arm64`。未配置外部 ClickHouse 时，启动脚本会启用配套容器。
 
 ```bash
 bash scripts/build-images.sh amd64 --version demo --load-only
 AGENT_INSIGHT_API_IMAGE=agent-insight-api:demo-amd64 \
 AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:demo-amd64 \
+EVALUATION_HARBOR_VERIFIER_IMAGE="agent-insight-verifier:$(python3 -IB deploy/images/verifier_version.py)-amd64" \
 bash scripts/start-image.sh
 ```
 
 #### 方式二：源码部署
 
 准备 Node.js ≥ 22.13、npm、Bash、Python ≥ 3.11、pip 和可访问的 ClickHouse。默认连接 `http://127.0.0.1:8123`。源码脚本不会安装 ClickHouse。
+
+源码启动会检查服务端 Harbor 的评分接口和数据集导出命令。优先复用已有环境，缺失时通过 uv 或 Python 3.12 的 venv 和 pip 自动安装，安装失败会停止启动。
+
+源码启动不会构建评分镜像。API 根据运行环境版本和自身架构，从[默认的华为云 SWR 仓库](extensions/evaluation/benchmarks/harbor/verifier-image.json) 拉取本地缺失的镜像。需要更换仓库或使用本地镜像时，在部署目录的 `.env` 中设置 [`EVALUATION_HARBOR_VERIFIER_IMAGE`](docs/zh/how-to/platform/deploy.md#准备评分镜像)。
 
 ```bash
 bash scripts/start-source.sh
@@ -126,6 +131,10 @@ bash scripts/start-source.sh
 **停止服务**
 
 源码部署在运行脚本的终端按 Ctrl+C。镜像部署沿用启动时的目录和环境文件，按[停止容器示例](docs/zh/how-to/platform/backup-and-restore.md#执行备份)执行 Compose 的 `stop`。保留数据库和文件卷。
+
+> **执行实验前，请确认哪些机器需要 Docker。**
+> - **服务端**运行普通实验、给已有 Trace 评分、为 Skill 实验评分或执行 Benchmark 追加评估器时，需要安装并启动 Docker，确保 API 能访问 Docker 并已[准备评分镜像](docs/zh/how-to/platform/deploy.md#准备评分镜像)。源码部署同样适用。
+> - **执行设备**运行 [Harbor Benchmark](docs/zh/how-to/platform/harbor-benchmark.md) 时也需要 Docker。仅采集 Trace 或执行普通实验的本机作答时，设备无需安装 Docker。
 
 ### 2. Agent 平台接入
 

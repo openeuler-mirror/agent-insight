@@ -48,6 +48,7 @@ class TraceReceiver(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/x-protobuf")
         self.end_headers()
+        signal_trial_trace(self.server)
 
     def log_message(self, *_):
         pass
@@ -68,6 +69,19 @@ def session_trace_id(message, session):
                     agent_ids.add(span.trace_id)
     matches = agent_ids & root_ids
     return next(iter(matches)) if len(matches) == 1 else None
+
+
+def signal_trial_trace(server):
+    pending = getattr(server, "pending_trace", None)
+    if pending:
+        session, ready = pending
+        if session_trace_id(server.request_body, session):
+            try:
+                ready.touch()
+            except OSError:
+                # The bounded Gateway wait can expire without invalidating the trace.
+                return
+            server.pending_trace = None
 
 
 def save_trace(message, session, path):
@@ -118,6 +132,7 @@ def pin_stdio_command(server, runtime_bin):
 
 def run(instruction, trace_path, reliability_bridge=None):
     """Use the regular Process CLI or the per-Trial Gateway for the native Rail."""
+    skill_trial = bool(os.environ.get("INSIGHT_BENCHMARK_SKILL"))
     workspace = str(Path.cwd())
     runtime_bin = Path(sys.executable).parent
     with TemporaryDirectory(prefix="jiuwen-harbor-") as data_dir, HTTPServer(("127.0.0.1", 0), TraceReceiver) as server:
@@ -155,7 +170,7 @@ def run(instruction, trace_path, reliability_bridge=None):
             if settings.is_file():
                 config.update(json.loads(settings.read_text()))
             config.setdefault("extensions", {})["extension_dirs"] = env["EXTENSION_DIRS"]
-            if reliability_bridge:
+            if reliability_bridge or skill_trial:
                 # Gateway workers read native single-agent settings from the Trial workspace.
                 observation = config.setdefault("observability", {})
                 observation.setdefault("agent", {})["enabled"] = True
@@ -176,7 +191,7 @@ def run(instruction, trace_path, reliability_bridge=None):
             for mcp_server in servers:
                 pin_stdio_command(mcp_server, runtime_bin)
             path.write_text(yaml.safe_dump(config, allow_unicode=True))
-            if reliability_bridge:
+            if reliability_bridge or skill_trial:
                 # The Gateway gives its own YAML trace overrides precedence over OTEL environment variables.
                 gateway_path = Path(data_dir) / "infra/config/config.yaml"
                 gateway_path.parent.mkdir(parents=True, exist_ok=True)
@@ -214,9 +229,15 @@ def run(instruction, trace_path, reliability_bridge=None):
                 "mcp": sorted(selected_mcp),
                 "workspace": {"cwd": workspace, "project_dir": workspace, "trusted_dirs": [workspace]},
             }
-            if reliability_bridge:
+            if reliability_bridge or skill_trial:
                 request["session_id"] = "harbor-" + uuid4().hex[:12]
-                command = [sys.executable, str(reliability_bridge / "gateway_run.py"),
+                if skill_trial:
+                    # The Gateway can finish the chat before OTLP exports the root span.
+                    ready = Path(data_dir) / "trial-trace-ready"
+                    server.pending_trace = (request["session_id"], ready)
+                    request["trace_ready"] = str(ready)
+                bridge = Path(__file__).parent if skill_trial else reliability_bridge
+                command = [sys.executable, str(bridge / "gateway_run.py"),
                            str(trace_path.with_name("jiuwen-gateway.log"))]
             else:
                 command = [str(runtime_bin / "jiuwenswarm-process"), "--run-json", "-"]
@@ -248,6 +269,10 @@ def run(instruction, trace_path, reliability_bridge=None):
             )
         except OSError as exc:
             print(f"JiuwenSwarm Trace collector log could not be saved: {exc}", file=sys.stderr)
+        if skill_trial and not result.returncode:
+            if terminal.get("request_id") != request_id or terminal.get("session_id") != request["session_id"]:
+                raise RuntimeError("Unexpected Benchmark Skill session")
+            trace_path.with_name("jiuwen-skill.json").write_text(json.dumps({"loaded": terminal["loaded"]}))
         if (reliability_bridge and not result.returncode and terminal.get("status") == "completed"
                 and terminal.get("request_id") == request_id and terminal.get("session_id") == request["session_id"]):
             receipt = {"sessionId": terminal["session_id"], "outcome": "succeeded"}

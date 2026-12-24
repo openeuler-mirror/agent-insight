@@ -27,6 +27,8 @@ export interface DeviceSocketHandler {
   readonly type: string;
   readonly version: string;
   readonly harborLane?: boolean;
+  /** Only persist the handler-approved public subset of a device inventory. */
+  publicInventory?(inventory: unknown): unknown;
   register?(context: SocketContext, clientId: string, inventory?: unknown): Promise<void>;
   unregister?(context: SocketContext, clientId: string): Promise<void>;
   refresh?(context: WorkspaceContext, candidates: readonly Candidate[]): Promise<void>;
@@ -34,6 +36,7 @@ export interface DeviceSocketHandler {
   claim(context: SocketContext, clientId: string, inventory?: unknown, lane?: DeviceCommandLane): Promise<DeviceSocketCommand | null>;
   acknowledge(context: SocketContext, clientId: string, frame: AckFrame): Promise<DeviceSocketState>;
   renew?(context: SocketContext, clientId: string, active: Omit<DeviceSocketCancel, 'type'>): Promise<void>;
+  readonly independentResults?: boolean;
   independentProgress?(progress: unknown): boolean;
   progress?(context: SocketContext, clientId: string, frame: ProgressFrame): Promise<{ state: DeviceSocketState; data?: unknown }>;
   complete(context: SocketContext, clientId: string, frame: ResultFrame): Promise<DeviceSocketState | { state: 'received' }>;
@@ -57,12 +60,13 @@ export interface DeviceSocketPublisher {
 interface DeviceExecutionSocketOptions {
   readonly projectId: string;
   readonly authorize: ReturnType<typeof createDeviceExecutionAuthorizer>;
-  readonly defaultCapability: DeviceSocketCapability;
+  readonly defaultCapability?: DeviceSocketCapability;
+  readonly acceptsCapability?: (context: SocketContext, capability: DeviceSocketCapability) => boolean;
   readonly handlers: readonly DeviceSocketHandler[];
   readonly operations?: readonly DeviceSocketOperation[];
   readonly publishers?: readonly DeviceSocketPublisher[];
   readonly onCapabilities?: (context: SocketContext, clientId: string,
-    capabilities: readonly { readonly type: string; readonly version: string }[]) => Promise<void>;
+    capabilities: readonly DeviceSocketCapability[]) => Promise<void>;
   readonly onError?: (failure: unknown, requestId: string) => void;
   readonly scanIntervalMs?: number;
   readonly heartbeatIntervalMs?: number;
@@ -148,8 +152,8 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     } else onError?.(error, requestId);
   }
 
-  function capabilityMap(raw: unknown) {
-    const entries = raw === undefined ? [options.defaultCapability] : raw;
+  function capabilityMap(context: SocketContext, raw: unknown) {
+    const entries = raw === undefined && options.defaultCapability ? [options.defaultCapability] : raw;
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 16) {
       throw wireError('INVALID_DEVICE_CAPABILITIES', 'invalid-input');
     }
@@ -157,16 +161,19 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     for (const entry of entries) {
       if (!record(entry) || !validId(entry.type) || !validId(entry.version)) throw wireError('INVALID_DEVICE_CAPABILITIES', 'invalid-input');
       const handler = handlers.get(key(entry.type, entry.version));
-      if (handler) available.set(handler, entry.inventory);
+      if (handler && options.acceptsCapability?.(context, handler) !== false) available.set(handler, entry.inventory);
     }
     if (!available.size) throw wireError('DEVICE_CAPABILITIES_UNSUPPORTED', 'invalid-input');
     return available;
   }
 
   async function register(device: ConnectedDevice, capabilities: ReadonlyMap<DeviceSocketHandler, unknown>) {
-    const advertised = [...capabilities.keys()].map(handler => ({ type: handler.type, version: handler.version }))
-      .sort((left, right) => (left.type + '@' + left.version).localeCompare(right.type + '@' + right.version));
-    const previous = [...device.capabilities.keys()].map(handler => handler.type + '@' + handler.version).sort();
+    const report = (entries: ReadonlyMap<DeviceSocketHandler, unknown>) =>
+      [...entries].map(([handler, inventory]) => ({ type: handler.type, version: handler.version,
+        ...(handler.publicInventory && { inventory: handler.publicInventory(inventory) }) }))
+        .sort((left, right) => (left.type + '@' + left.version).localeCompare(right.type + '@' + right.version));
+    const advertised = report(capabilities);
+    const previous = report(device.capabilities);
     const relevant = [...capabilities].filter(([handler, inventory]) => handler.register &&
       (!device.capabilities.has(handler) || JSON.stringify(device.capabilities.get(handler)) !== JSON.stringify(inventory)));
     const removed = [...device.capabilities.keys()].filter(handler => handler.unregister && !capabilities.has(handler));
@@ -177,8 +184,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
       for (const [handler, inventory] of relevant) await handler.register?.(context, device.clientId, inventory);
     }
     device.capabilities = capabilities;
-    if (options.onCapabilities && JSON.stringify(previous) !==
-      JSON.stringify(advertised.map(handler => handler.type + '@' + handler.version))) {
+    if (options.onCapabilities && JSON.stringify(previous) !== JSON.stringify(advertised)) {
       await options.onCapabilities(device.context, device.clientId, advertised);
     }
   }
@@ -194,7 +200,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
       if (payload.lane !== undefined && payload.lane !== 'standard' && payload.lane !== 'harbor') {
         throw wireError('INVALID_DEVICE_MESSAGE', 'invalid-input');
       }
-      await register(device, capabilityMap(payload.capabilities));
+      await register(device, capabilityMap(device.context, payload.capabilities));
       if (payload.lane !== undefined) device.ready.add(payload.lane);
       forwarding.wake();
       return true;
@@ -235,7 +241,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
   async function receive(device: ConnectedDevice, frame: Record<string, unknown>) {
     if (frame.type === 'READY') {
       try {
-        await register(device, capabilityMap(frame.capabilities));
+        await register(device, capabilityMap(device.context, frame.capabilities));
         device.ready.add(undefined);
         forwarding.wake();
       } catch (error) {
@@ -283,6 +289,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     const device: ConnectedDevice = { clientId, authorization, socket, context, capabilities: new Map(),
       subscriptions: new Map(), active: new Map(), ready: new Set(), awaitingPong: false };
     let requests = Promise.resolve();
+    const uploads = new Map<string, Promise<void>>();
     let pending = 0;
     let pendingBytes = 0;
     devices.set(clientId, device);
@@ -315,18 +322,26 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
       let message: Record<string, unknown>;
       try { message = readFrame(frame); }
       catch { socket.close(1008, 'Invalid device frame'); return; }
-      const independent = message.type === 'PROGRESS' && validId(message.commandType) && validId(message.version) &&
-        handlers.get(key(message.commandType, message.version))?.independentProgress?.(message.progress);
+      const handler = validId(message.commandType) && validId(message.version)
+        ? handlers.get(key(message.commandType, message.version)) : undefined;
+      const independent = message.type === 'PROGRESS' && handler?.independentProgress?.(message.progress);
+      // Keep ACK/replay ordered for the same command without blocking READY for the next case.
+      const id = handler?.independentResults && validId(message.messageId) ? message.messageId : undefined;
+      const previous = id && uploads.get(id);
       pending++;
       pendingBytes += bytes;
       const response = requests.then(async () => {
+        if (previous) await previous;
         if (connected(device)) await receive(device, message);
       }).catch(error => handleFailure(device, error, randomUUID())).finally(() => {
         pending--;
         pendingBytes -= bytes;
       });
       // Progress starts after preceding ordered frames such as ACK. Its receipt must not gate a later RESULT.
-      if (!independent) requests = response;
+      if (id && message.type === 'RESULT') {
+        uploads.set(id, response);
+        void response.then(() => { if (uploads.get(id) === response) uploads.delete(id); });
+      } else if (!independent) requests = response;
     });
   }
 

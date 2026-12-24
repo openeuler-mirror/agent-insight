@@ -12,6 +12,7 @@ import type { NativeBenchmarkCase, NativeBenchmarkRecords } from './benchmark-na
 export interface NativeBenchmarkConfig {
   records: NativeBenchmarkRecords;
   artifacts: ArtifactStore;
+  readAgentSkill?(context: WorkspaceContext, name: string, version: number): Promise<Readonly<Record<string, string>> | undefined>;
   manifest?: BenchmarkManifest;
   importedManifests?: (context: WorkspaceContext, datasetId?: string) => Promise<readonly BenchmarkManifest[]>;
   importedDatasetDescription?: (datasetId: string) => string | undefined;

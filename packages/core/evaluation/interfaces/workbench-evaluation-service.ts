@@ -6,7 +6,7 @@ import type { CallContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type { DatasetVersion, DatasetValue } from './dataset-service';
 import type { EvaluationAsset, EvaluatorRef, EvaluatorResult } from './evaluation-service';
-import type { CaseTraceSelection, ExperimentReport, ExperimentState } from './experiment-service';
+import type { ScoreExperimentCase, ExperimentReport, ExperimentState, OrdinaryCaseExecution } from './experiment-service';
 
 export interface WorkbenchAsset {
   readonly name: string;
@@ -109,6 +109,7 @@ export interface WorkbenchSession extends WorkbenchSessionSummary {
 export interface WorkbenchDataset extends EvaluationAsset {
   readonly name: string;
   readonly caseCount: number;
+  readonly datasetKind?: 'ideal_output' | 'benchmark';
   readonly eligiblePresets: readonly WorkbenchPreset[];
 }
 
@@ -132,7 +133,7 @@ interface ExecutionOptions {
 
 export type WorkbenchExperimentDraft = WorkbenchOptions & (
   | ({ readonly preset: WorkbenchPreset; readonly traceSource: 'generate'; readonly dataset: EvaluationAsset; readonly caseIds: readonly string[] } & ExecutionOptions)
-  | { readonly preset: 'use-case'; readonly traceSource: 'existing'; readonly evidence: readonly CaseTraceSelection[]; readonly watchMode?: boolean; readonly dataset?: EvaluationAsset; readonly caseIds?: readonly string[] }
+  | { readonly preset: 'use-case'; readonly traceSource: 'existing'; readonly evidence: readonly ScoreExperimentCase[]; readonly watchMode?: boolean; readonly dataset?: EvaluationAsset; readonly caseIds?: readonly string[] }
   | ({ readonly preset: 'skill-ab'; readonly traceSource: 'existing'; readonly traces: readonly { traceId: string; revision: string }[] } & ExecutionOptions)
 );
 
@@ -195,6 +196,8 @@ export interface WorkbenchExperimentCases extends ExperimentCasePageInfo {
     actualOutput?: string;
     traceId?: string;
     state: WorkbenchCaseStatus;
+    progress?: OrdinaryCaseExecution;
+    executionSpanId?: string;
     comparisonSide?: 'a' | 'b';
     comparisonVersion?: number;
     comparisonCaseId?: string;

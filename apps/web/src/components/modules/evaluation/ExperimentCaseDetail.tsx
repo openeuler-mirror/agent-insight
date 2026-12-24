@@ -26,7 +26,7 @@ import { createExperimentManagementApi, type ExperimentCaseFailure, type Experim
 import { isNativeWorkbenchExperiment } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/shared/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
-import { evaluatorFailureMessage } from '@/lib/modules/evaluation/experiment-case-progress';
+import { caseExecutionFailure, evaluatorFailureMessage } from '@/lib/modules/evaluation/experiment-case-progress';
 import { effectiveExperimentScore, experimentScoreValues, isTrajectoryEvaluator, isTrajectoryExperimentScore } from '@/lib/modules/evaluation/experiment-score';
 import { evaluatorLabels } from './EvaluatorCatalog';
 import { ExperimentComments } from './ExperimentManagement';
@@ -235,12 +235,12 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
           if (!request.signal.aborted) setDetail(previous => previous && { ...previous, job });
         }, showFailure);
       }
-      if (row?.state === 'queued' || row?.state === 'running') {
+      if (row?.state === 'queued' || row?.state === 'running' || row?.progress?.traceLinkPending) {
         timer = setTimeout(() => {
           void management.listCases(projectId, id, { caseId, limit: 1 }, request.signal).then(
             cases => saveCases(cases), showFailure,
           );
-        }, 1500);
+        }, row?.progress?.traceLinkPending ? 5000 : 1500);
       }
     }
 
@@ -284,8 +284,9 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
   const refreshCase = () => { setError(undefined); setRefresh(count => count + 1); };
   const running = detail?.row?.state === 'queued' || detail?.row?.state === 'running';
   const retryError = detail?.row?.retry?.error;
-  const jobFailure = !detail?.row?.failure && detail?.job?.state === 'failed';
-  const caseFailure = detail?.row?.failure ??
+  const recordedCaseFailure = caseExecutionFailure(detail?.row, detail?.results ?? []);
+  const jobFailure = !recordedCaseFailure && detail?.job?.state === 'failed';
+  const caseFailure = recordedCaseFailure ??
     (jobFailure && detail?.job?.errorCode ? { code: detail.job.errorCode, errorId: detail.job.errorId } : undefined);
   const isTrajectory = (result: CaseScore) => isTrajectoryExperimentScore(result, detail?.descriptors);
   const pendingEvaluators: PendingScore[] = !nativeWorkbench && detail?.row && plan && plan.mode !== 'benchmark'
@@ -305,7 +306,7 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
   return (
     <>
       <div className="mb-3.5 flex flex-wrap items-center gap-3">
-        {onBack ? <button type="button" style={action} onClick={onBack}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</button>
+        {onBack ? <button type="button" style={action} onClick={onBack}>‹ {t('evaluation.experimentCaseDetail.backToSkillExperiment')}</button>
           : <Link href={experimentPath} style={action}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</Link>}
         {title && <span className="max-w-[520px] truncate text-[13px] font-semibold" title={title}>
           {title.length > 60 ? title.slice(0, 60) + '…' : title}
@@ -336,12 +337,20 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
               });
             }}>{t('evaluation.experimentManagement.removeCase')}</button>}
         </>}
+        {detail?.row?.progress?.traceLinkPending && <span className="text-xs text-foreground-muted">
+          {t('evaluation.experimentWorkspace.traceLinkPending')}
+        </span>}
+        {nativeWorkbench && !traceIds.length && detail?.row?.actualOutput && detail.row.progress?.phase === 'result' &&
+          !detail.row.progress.traceLinkPending && <span className="text-xs text-foreground-muted">
+            {t('evaluation.experimentWorkspace.traceLinkMissing')}
+          </span>}
         {traceIds.map(traceId => {
-          const span = selectedTrace?.traceId === traceId && selectedTrace.spanId
-            ? '?' + new URLSearchParams({ spanId: selectedTrace.executionSpanId ?? selectedTrace.spanId }) : '';
+          const spanId = selectedTrace?.traceId === traceId ? selectedTrace.executionSpanId ?? selectedTrace.spanId
+            : detail?.row?.traceId === traceId ? detail.row.executionSpanId : undefined;
+          const span = spanId ? '?' + new URLSearchParams({ spanId }) : '';
           return <Link key={traceId} href={'/trace/' + encodeURIComponent(traceId) + span}
             style={{ fontSize: 12, color: 'var(--primary)', textDecoration: 'none' }}>
-            {t('evaluation.experimentWorkspace.viewTrace')} →
+            {t(nativeWorkbench ? 'evaluation.experimentWorkspace.viewExecutionTrace' : 'evaluation.experimentWorkspace.viewTrace')} →
           </Link>;
         })}
         {(onBack || error !== undefined) && <Button variant="outline" size="sm" onClick={refreshCase}>{t('evaluation.experimentCaseDetail.refresh')}</Button>}
@@ -365,7 +374,9 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
           {detail.row && <span>{t('evaluation.experimentManagement.runStatus')} · {t('evaluation.experimentWorkspace.' +
             (detail.row.state === 'cancelled' ? 'canceled' : detail.row.state))}</span>}
         </div>}
-        {detail.row?.state === 'failed' && !retryError && <ExecutionFailureNotice failure={caseFailure} jobFailure={jobFailure} />}
+        {detail.row?.state === 'failed' && !retryError && <ExecutionFailureNotice failure={caseFailure} jobFailure={jobFailure}
+          label={detail.row.progress?.phase === 'evaluation' || detail.row.progress?.phase === 'result'
+            ? t('evaluation.ordinaryCaseProgress.evaluationFailed') : undefined} />}
         {referenceDataset && override && <ExperimentReferenceOverride dataset={referenceDataset} original={override}
           catalogSource={selectedTrace?.contextSource} />}
         <CaseEvidence input={input ?? ''} expected={expected} output={output} />

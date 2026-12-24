@@ -167,10 +167,12 @@ def copy_commands(source, target, config_root, skipped):
             shutil.copy2(origin, destination)
 
 
-def stage_opencode_profile(local, directory, instruction=""):
+def stage_opencode_profile(local, directory, instruction="", *, isolate_skills=False):
     profile = local["profile"]
     directory.mkdir(mode=0o755)
     settings = profile["settings"]
+    if isolate_skills:
+        settings.pop("skills", None)
     config_dir = directory / "config-home/opencode"
     config_dir.mkdir(parents=True)
     assets = {}
@@ -199,6 +201,8 @@ def stage_opencode_profile(local, directory, instruction=""):
 
     for config_root in config_roots:
         for name in PROFILE_DIRS:
+            if isolate_skills and name in ("skill", "skills"):
+                continue
             source = config_root / name
             if not source.is_dir():
                 continue

@@ -7,7 +7,7 @@ import manifest from './registry.json';
 import type { ReadEvaluatorFaultEvents } from './trajectory-judges';
 import type { ReadEvaluatedSkill } from './skill-evidence';
 
-interface BuiltinEvaluatorDependencies {
+export interface BuiltinEvaluatorDependencies {
   readonly judge?: BuiltinEvaluatorJudge;
   readonly taskCompletionFallback?: BuiltinEvaluatorJudge;
   readonly readSkill?: ReadEvaluatedSkill;
@@ -25,7 +25,8 @@ interface EvaluatorModule {
 
 const load = createRequire(import.meta.url);
 
-export function createBuiltinEvaluatorRegistry(options: BuiltinEvaluatorDependencies = {}) {
+export function createBuiltinEvaluatorRegistry(options: BuiltinEvaluatorDependencies = {},
+  resolve: (entry: string) => EvaluatorModule = entry => load('./' + entry + '/index')) {
   const { judge } = options;
   const groups = new Map<string, readonly Evaluator[]>();
   return createEvaluatorRegistry(manifest.flatMap(({ entry, key, version, required, requiresJudge }) => {
@@ -33,7 +34,7 @@ export function createBuiltinEvaluatorRegistry(options: BuiltinEvaluatorDependen
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry)) throw new Error('Invalid evaluator directory in registry');
     let evaluators = groups.get(entry);
     if (!evaluators) {
-      const extension = load('./' + entry + '/index') as EvaluatorModule;
+      const extension = resolve(entry);
       const individual = entry === 'task-completion' && judge
         ? extension.createTaskCompletionEvaluator?.(judge, options.readSkill, options.referencePointCache, options.taskCompletionFallback) : extension.default;
       evaluators = individual ? [individual] : [];

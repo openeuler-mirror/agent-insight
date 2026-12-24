@@ -1,3 +1,7 @@
+import asyncio
+import hashlib
+import hmac
+import importlib.util
 import json
 import os
 import pathlib
@@ -6,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace as Obj
+from unittest.mock import Mock, patch
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 BEARER = "fixture_jw_reporting_key"
@@ -164,6 +170,198 @@ print(json.dumps(observed))
             self.assertEqual(observed["service_name"], "jiuwenswarm")
             self.assertEqual(observed["exporter"], "otlp_http")
             self.assertEqual(observed["headers"], "Authorization=Bearer%20" + BEARER)
+
+    def test_reinstall_switches_new_sessions_in_both_running_collectors(self):
+        with tempfile.TemporaryDirectory(prefix="jiuwen-hot-reload-") as directory:
+            root = pathlib.Path(directory)
+            output = root / "distribution"
+            subprocess.run(["node", str(REPO / "deploy/collectors/build-jiuwen.mjs"), str(output)], check=True)
+            personal, enterprise = [root / parent / "agent-insight-observability"
+                                    for parent in ("extensions", "application_plugins")]
+            enterprise.mkdir(parents=True)
+            (enterprise / "extension.py").write_text("# previous installation")
+
+            def install(url, key, **options):
+                subprocess.run(["bash", str(output / "jiuwenswarm-setup.sh")], check=True, capture_output=True, env={
+                    **os.environ, "JIUWENSWARM_DATA_DIR": directory, "AGENT_INSIGHT_OTLP_TRACES_URL": url,
+                    "AGENT_INSIGHT_PLATFORM_URL": url.split("/v1/")[0], "AGENT_INSIGHT_CAPTURE_TOKEN": key, **options,
+                })
+
+            install(TRACE_URL, BEARER)
+            for plugin in (personal, enterprise):
+                with self.subTest(plugin=plugin.parent.name):
+                    install(TRACE_URL, BEARER)
+                    self._check_live_collector(plugin, install, shared=plugin == enterprise)
+
+    def _check_live_collector(self, plugin, install, shared):
+        sent, closed, options = [], [], {}
+
+        class Client:
+            def __init__(self, endpoint, headers):
+                self.target = endpoint, headers["Authorization"]
+
+            def export(self, spans):
+                sent.append((self.target, [span.context.span_id for span in spans]))
+                return "ok"
+
+            def shutdown(self):
+                closed.append(self.target)
+
+        class Batch:
+            def __init__(self, exporter):
+                self.exporter = exporter
+                self.pending = []
+
+            def on_end(self, span):
+                self.pending.append(span)
+
+            def force_flush(self, timeout):
+                result = self.exporter.export(self.pending)
+                self.pending.clear()
+                return result == "ok"
+
+            def shutdown(self):
+                self.exporter.shutdown()
+
+        def attach(config, *, span_exporter_override, additional_span_processors):
+            self.assertFalse(options)
+            options.update(queue=span_exporter_override, tracker=additional_span_processors[0])
+
+        def initialize(config, *, span_exporter_override, additional_span_processors):
+            self.assertFalse(shared)
+            attach(config, span_exporter_override=span_exporter_override,
+                   additional_span_processors=additional_span_processors)
+
+        def context(trace_id, span_id, *args):
+            return Obj(trace_id=trace_id, span_id=span_id, trace_flags=1, trace_state=None)
+
+        def start(idx, session=None, parent=None):
+            # Different sessions can be wrapped by the same native HTTP trace.
+            attrs = {"openjiuwen.trace.root": True, "gen_ai.conversation.id": session,
+                     "openjiuwen.trajectory.record.kind": "turn", "openjiuwen.execution.subject.kind": "main_agent"}
+            span = Obj(context=context(100, idx), attributes=attrs, name="run", parent=parent, kind=1,
+                       start_time=0, end_time=1, events=(), links=(), status=0, resource=None, instrumentation_scope=None)
+            options["tracker"].on_start(span)
+            return span
+
+        provider = Obj(ObservabilityConfig=lambda **kwargs: kwargs, is_initialized=lambda: shared,
+                       init_observability=initialize, shutdown_observability=Mock())
+        modules = {
+            "openjiuwen.agent_teams.observability": provider,
+            "openjiuwen.extensions.observability.setup": Obj(init_observability=attach),
+            "openjiuwen.harness.observability": None,
+            "opentelemetry.sdk.trace": Obj(SpanProcessor=object, ReadableSpan=Obj),
+            "opentelemetry.trace": Obj(SpanContext=context),
+            "opentelemetry.sdk.trace.export": Obj(BatchSpanProcessor=Batch, SpanExporter=object,
+                                                 SpanExportResult=Obj(SUCCESS="ok", FAILURE="error")),
+            "opentelemetry.exporter.otlp.proto.http.trace_exporter": Obj(OTLPSpanExporter=Client),
+        }
+        path = plugin / "extension.py"
+        original = path.stat()
+        spec = importlib.util.spec_from_file_location("installed_jiuwen", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        other = TRACE_URL.replace(":4311", ":4312")
+        if shared:
+            (plugin.parent.parent / "insight-harbor-rail").mkdir()
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, OTEL_ENABLED="true"):
+            extension, = asyncio.run(module.register_extensions(None))
+            extension.wire()
+            sibling = "extensions" if shared else "application_plugins"
+            copy_path = plugin.parent.parent / sibling / plugin.name / "extension.py"
+            copy_spec = importlib.util.spec_from_file_location("second_jiuwen_copy", copy_path)
+            copy_module = importlib.util.module_from_spec(copy_spec)
+            copy_spec.loader.exec_module(copy_module)
+            duplicate, = asyncio.run(copy_module.register_extensions(None))
+            self.assertIsNone(duplicate._queue)
+            self.assertEqual(len(provider._agent_insight_collectors), 1)
+            first, last = (extension, duplicate) if shared else (duplicate, extension)
+            asyncio.run(first.shutdown())
+            asyncio.run(first.shutdown())
+            self.assertFalse(options["queue"].closed)
+            queue = options["queue"]
+            queue.export([start(1, "old")])
+            pending = start(2, "old")
+            install(other, "second")
+            self.assertTrue(os.path.samestat(original, path.stat()))
+            queue.export([start(3, "new"), start(4, parent=pending.context), pending])
+            install(other, "third")
+            queue.export([start(5, "latest"), start(6, "new")])
+            (plugin / "capture.json").write_text("{")
+            queue.export([start(7, "invalid")])
+            install(other, "third")
+            queue.export([start(8, "recovered")])
+            self.assertTrue(options["tracker"].force_flush())
+            self.assertEqual(sent, [
+                ((TRACE_URL, "Bearer " + BEARER), [1, 4, 2]),
+                ((other, "Bearer second"), [3, 6]),
+                ((other, "Bearer third"), [5, 8]),
+            ])
+            if shared:
+                # Real installer and relay, overlapping sessions in the same SDK batch.
+                home = plugin.parent.parent
+                state = home / "insight-harbor-rail"
+                bridge = REPO / "extensions/evaluation/benchmarks/harbor/enterprise_rail/bridge.py"
+                spec = importlib.util.spec_from_file_location("installed_relay", bridge)
+                relay_module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(relay_module)
+                relay = relay_module.Relay(state, "c" * 32, "r" * 32)
+                default = TRACE_URL.replace(":4311", ":14311")
+                install(default, "existing")
+                configs = [home / folder / plugin.name / "capture.json" for folder in ("extensions", "application_plugins")]
+                configs.append(home / "config" / ".env")
+                before = [file.read_bytes() for file in configs]
+                source = TRACE_URL.replace(":4311", ":3002")
+                worker = "http://worker.example:3002"
+                routed = worker + source.split(":3002")[1]
+                install(source, "device-key", AGENT_INSIGHT_JIUWEN_TRACE_ROUTING="1",
+                        AGENT_INSIGHT_JIUWEN_WORKER_ORIGIN=worker)
+                install(source, "device-key", AGENT_INSIGHT_JIUWEN_TRACE_ROUTING="1")
+                self.assertEqual([file.read_bytes() for file in configs], before)
+                key = hmac.new(b"device-key", b"jiuwen-trace-v1\nhttp://127.0.0.1:3002/v1/projects/default",
+                               hashlib.sha256).hexdigest().encode()
+                route = hashlib.sha256(key).hexdigest()
+
+                def register(sid, trial=False):
+                    data = {"session": sid, "traceRoute": route,
+                            "traceProof": hmac.new(key, sid.encode(), hashlib.sha256).hexdigest()}
+                    if trial:
+                        data.update(trial="trial", cwd="/app", probe="/tmp/insight-harbor-" + "0" * 32)
+                    return relay.dispatch("bind" if trial else "trace", "c" * 32, data)
+
+                self.assertEqual(register("ordinary"), (200, {"traceRoute": route}))
+                self.assertFalse(relay_module.session_marker(state, "ordinary").exists())
+                self.assertEqual(register("ordinary", True)[0], 409)
+                status, reply = register("benchmark", True)
+                self.assertEqual(status, 200)
+                self.assertEqual(reply["traceRoute"], route)
+                relay.dispatch("close", "c" * 32, {"session": "benchmark", "lease": reply["lease"]})
+                for sid in ("missing", "broken", "other"):
+                    self.assertEqual(register(sid)[0], 200)
+                normal, experimental = start(10, "unbound"), start(11, "ordinary")
+                queue.export([normal, experimental, start(12, "benchmark"), start(13, parent=normal.context)])
+
+                def marker(sid):
+                    return state / "sessions" / ("trace-" + hashlib.sha256(sid.encode()).hexdigest())
+
+                marker("broken").write_text("{")
+                marker("other").write_bytes(marker("ordinary").read_bytes())
+                queue.export([start(14, "broken"), start(15, "other")])
+                target = state / f"trace-target-{route}.json"
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+                target.rename(state / "unavailable")
+                queue.export([start(16, "missing"), start(17, "ordinary"), start(18, "daily"),
+                              start(19, parent=experimental.context)])
+                self.assertTrue(options["tracker"].force_flush())
+                self.assertEqual(sent[3:], [
+                    ((default, "Bearer existing"), [10, 13, 18]),
+                    ((routed, "Bearer device-key"), [11, 12, 17, 19]),
+                ])
+            asyncio.run(last.shutdown())
+            self.assertFalse(provider._agent_insight_collectors)
+            self.assertTrue(queue.closed)
+            self.assertEqual(provider.shutdown_observability.call_count, int(not shared))
+            self.assertEqual(closed, [target for target, _ in sent])
 
     def test_conflicting_existing_extension_keeps_private_capture_and_discovery_unchanged(self):
         with tempfile.TemporaryDirectory(prefix="jiuwen-install-conflict-") as directory:

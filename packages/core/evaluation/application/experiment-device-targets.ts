@@ -2,7 +2,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
 import type { ExperimentDeviceTarget, ExperimentService } from '../interfaces/experiment-service';
 import { experimentAgentKey } from '../interfaces/experiment-agent-identity';
-import { conversationDeviceEvaluationVersion, deviceEvaluationKind, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, skillDeviceEvaluationVersion } from '../../foundation/device-protocol/evaluation-execution';
+import { harborDeviceEvaluationVersion, evaluationCapabilities, supportsDeviceSkill, deviceEvaluationKind, isEnterpriseEvaluationAgent, isNativeEvaluationAgent } from '../../foundation/device-protocol/evaluation-execution';
 
 export function createExperimentDeviceTargets(
   devices: Pick<DeviceLifecycleService, 'listRegistered'>,
@@ -28,7 +28,9 @@ export function createExperimentDeviceTargets(
       candidates.set(key, candidate);
     }
     for (const device of registered) {
-      const online = device.status === 'online';
+      const command = device.commands?.find(item => item.type === deviceEvaluationKind && item.version === harborDeviceEvaluationVersion);
+      const online = device.status === 'online' && !!command;
+      const capabilities = evaluationCapabilities(command?.inventory);
       for (const platform of device.platforms) {
         const base = { targetKey: 'registered-device', clientId: device.id, hostname: device.hostname,
           platform: platform.id, supportsFaultInjection: false };
@@ -37,15 +39,17 @@ export function createExperimentDeviceTargets(
           add('opencode', 'OpenCode', { ...base, agent: 'opencode', supportsGenericTrace: true,
             models: models((platform.models ?? []).filter(model => /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/.test(model))) }, online);
         }
-        const supportsSkillSnapshot = platform.id === 'opencode' && device.commands?.some(command =>
-          command.type === deviceEvaluationKind && command.version === skillDeviceEvaluationVersion);
-        const supportsMultiTurn = platform.id === 'opencode' && device.commands?.some(command =>
-          command.type === deviceEvaluationKind && command.version === conversationDeviceEvaluationVersion);
-        const agents = platform.evaluationAgents ?? (supportsSkillSnapshot || supportsMultiTurn ? [{ id: 'build', label: 'build', models: [] }] : []);
+        const supportsSkillSnapshot = online && supportsDeviceSkill(capabilities, platform.id);
+        const supportsMultiTurn = platform.id === 'opencode' && capabilities.multiTurn;
+        const agents = platform.evaluationAgents ?? (platform.id === 'opencode' && (supportsSkillSnapshot || supportsMultiTurn) ? [{ id: 'build', label: 'build', models: [] }] : []);
         for (const agent of agents) {
           if (!isNativeEvaluationAgent({ platform: platform.id, agent: agent.id })) continue;
           if (!online && (platform.id !== 'openjiuwen' || !isEnterpriseEvaluationAgent(agent.id))) continue;
-          add(agent.id, agent.label, { ...base, agent: agent.id, supportsGenericTrace: true, ...(supportsSkillSnapshot && { supportsSkillSnapshot }), ...(supportsMultiTurn && { supportsMultiTurn }),
+          // Clients installed before the display name change still send the CLI label.
+          const label = platform.id === 'xiaoo' && agent.id === 'xiaoo' ? agent.id : agent.label;
+          add(agent.id, label, { ...base, agent: agent.id, supportsGenericTrace: true, ...(supportsSkillSnapshot && { supportsSkillSnapshot }),
+            ...(supportsSkillSnapshot && capabilities.parallelSkillCases && { supportsParallelSkillCases: true }),
+            ...(supportsMultiTurn && { supportsMultiTurn }),
             models: models(platform.id === 'opencode' ? platform.models ?? [] : agent.models) }, online, 'traceAgentName' in agent ? agent.traceAgentName : undefined);
         }
       }

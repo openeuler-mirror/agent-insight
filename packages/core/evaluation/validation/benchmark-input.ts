@@ -84,9 +84,28 @@ function selection(input: Record<string, unknown>, preparation: boolean): Benchm
   const caseIds = input.caseIds.map(id => benchmarkString(id, 'caseIds'));
   if (new Set(caseIds).size !== caseIds.length) throw invalid('caseIds');
   const reliabilitySelection = reliability(input.reliability);
+  let agentSkill: BenchmarkSelection['agentSkill'];
+  if (input.agentSkill !== undefined) {
+    const ref = benchmarkObject(input.agentSkill, 'agentSkill');
+    if (reliabilitySelection || (preparation ? input.mode !== 'generate' : input.adapterKey !== 'harbor') ||
+        Object.keys(ref).some(key => !['name', 'version', 'compare', 'groups'].includes(key))) throw invalid('agentSkill');
+    agentSkill = { name: matches(ref.name, 'agentSkill.name', /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/),
+      version: benchmarkInteger(ref.version, 'agentSkill.version', 0, 2147483647),
+      compare: ref.compare !== undefined && benchmarkBoolean(ref.compare, 'agentSkill.compare') };
+    if (ref.groups !== undefined) {
+      const groups = benchmarkObject(ref.groups, 'agentSkill.groups');
+      const readVersion = (key: 'control' | 'skill') => groups[key] === null ? null :
+        benchmarkInteger(groups[key], 'agentSkill.groups.' + key, 0, 2147483647);
+      const control = readVersion('control');
+      const skill = readVersion('skill');
+      if (!agentSkill.compare || Object.keys(groups).length !== 2 || control === skill ||
+          (control !== null && control !== agentSkill.version)) throw invalid('agentSkill.groups');
+      agentSkill.groups = { control, skill };
+    }
+  }
   const allowsTaskTimeout = !reliabilitySelection && (preparation ? input.mode === 'generate' : input.adapterKey === 'harbor');
   return {
-    caseIds,
+    caseIds, ...(agentSkill && { agentSkill }),
     clientId: benchmarkString(input.clientId, 'clientId'),
     platform: matches(input.platform, 'platform', /^[a-z][a-z0-9-]{0,63}$/),
     agent: benchmarkString(input.agent, 'agent'),
