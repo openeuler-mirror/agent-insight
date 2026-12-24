@@ -2,7 +2,7 @@ import type { WorkspaceContext } from '../../../foundation/common/context/call-c
 import type { ErrorReporter } from '../../../foundation/common/errors/app-error';
 import type { ObservationService } from '../../../observation/interfaces/trace-service';
 import type { DatasetService } from '../dataset-service';
-import type { EvaluationConfigurationService } from '../evaluation-configuration-service';
+import type { EvaluationConfigurationRepository } from './evaluation-configuration';
 import type { EvaluationTaskRecords } from './evaluation-task-records';
 import type { EvaluatorRegistry } from '../evaluation-service';
 import type { ExperimentExecutor } from '../experiment-service';
@@ -37,7 +37,7 @@ export interface GrayscaleTaskDependencies {
   records: GrayscaleTaskRepository;
   tasks: EvaluationTaskRecords;
   datasets: Pick<DatasetService, 'get'>;
-  configs: Pick<EvaluationConfigurationService, 'list'>;
+  configs: EvaluationConfigurationRepository;
   readTrace: ObservationService['getTraceDetail'];
   readSkillFiles(context: WorkspaceContext, name: string, version: number): Promise<SkillFiles>;
   evaluators: EvaluatorRegistry;

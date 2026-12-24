@@ -842,13 +842,20 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.equal(response.status, 404, await response.text());
   }
 
-  const outcomeResponse = await fetch(first.origin + projectBase + '/evaluation/config', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
-      'Idempotency-Key': 'correction-outcome-config' },
-    body: JSON.stringify({ configs: [{ datasetType: 'outcome', query: 'Annotated release evidence',
-      standardAnswer: 'The expected output.' }] }),
-  });
-  assert.equal(outcomeResponse.status, 200, await outcomeResponse.clone().text());
+  const { createPostgresWireRunner } = loadTs('../../../packages/core/foundation/storage/adapters/transactional/postgresql/session.ts', import.meta.url);
+  const { createEvaluationConfigurationPostgresql } = loadTs('../../../packages/core/evaluation/adapters/evaluation-configuration-postgresql.ts', import.meta.url);
+  const runner = createPostgresWireRunner(env.POSTGRESQL_URL);
+  try {
+    const benchmarks = createEvaluationConfigurationPostgresql(runner);
+    const owner = { projectId: project, workspaceId: project, principalId: 'observation-api', requestId: randomUUID() };
+    const generated = await benchmarks.appendGeneratedBenchmark(owner, { id: 'release-review', name: 'release-review', version: 1 }, {
+      routing: [], outcome: { query: 'Annotated release evidence', standardAnswer: 'The expected output.', keyActions: [], rootCauses: [] },
+    });
+    assert.equal(generated.created.outcome.length, 1);
+    assert.deepEqual(await benchmarks.list({ ...owner, principalId: 'another-owner' }), []);
+  } finally {
+    await runner.close();
+  }
   const graded = await annotate(first, { finalResult: 'Corrected output to be graded' });
   assert.equal(graded[0], 200, JSON.stringify(graded[1]));
   const gradedId = graded[1].record.rejudgeJobId;

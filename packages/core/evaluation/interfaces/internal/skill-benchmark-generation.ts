@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { SkillBenchmarkSamples } from '../benchmark-service';
-import type { WeightedEvaluationPoint } from '../evaluation-configuration-service';
+import type { WeightedEvaluationPoint } from './evaluation-configuration';
 
 export interface BenchmarkConfigurationDraft {
   readonly routing: readonly { query: string; routingIntent: string; routingAnchors: readonly string[] }[];

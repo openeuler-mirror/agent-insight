@@ -719,7 +719,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 部署独立账号时启用 `PLATFORM_LOCAL_ACCOUNT=1`。通过 HTTP 直接访问服务器 IP 和 Web 端口时，`PLATFORM_PUBLIC_URL` 默认留空。使用域名、HTTPS 或反向代理时，将它设置为浏览器实际访问的源，协议、主机和端口需一致。每个实例使用相同的 `PLATFORM_LOCAL_ACCOUNT_ADMIN` 和共享数据库，通过 `PLATFORM_LOCAL_ACCOUNT_PASSWORD` 提供首次初始化密码。管理员可在账号管理列表上输入账号并按回车创建，也可打开「批量导入」，粘贴名单或读取 CSV。创建结果中的临时激活密码按需显示。单个新建或批量导入成功后，点击对应账号的「复制」，可将账号名和临时激活密码一并复制。选择需要重置密码或停用的账号后，在弹窗中确认。外部身份登录的部署配置见本页末尾。
 
-从 Trace 生成评测集时，来源选项只统计成功结束且全部批次已完成索引的 Trace。生成用例还要求源 Trace 包含完整输入输出。生成失败时，选择「清理并返回配置」可清理未发布的评测集并带回本次填写的条件。手工导入的 Skill 分数可在后续框架上报的运行中读到。质量报告显示实际记录的运行指标和已保存的轨迹评分，缺少评分的执行保留为空。评测配置重新解析和路由补齐使用已配置模型，处理失败通过状态或逐条结果返回定位编号。 上传配置文档支持 UTF-8 文本和带文字层的 PDF。
+从 Trace 生成评测集时，来源选项只统计成功结束且全部批次已完成索引的 Trace。生成用例还要求源 Trace 包含完整输入输出。生成失败时，选择「清理并返回配置」可清理未发布的评测集并带回本次填写的条件。手工导入的 Skill 分数可在后续框架上报的运行中读到。质量报告显示实际记录的运行指标和已保存的轨迹评分，缺少评分的执行保留为空。独立评测配置页及其管理接口已下线。Trace 重评和灰度任务仍可读取当前账号的历史配置及 Skill 生成的基准样本。设置 `EVALUATION_CONFIGURATION_MOCK=1` 时，这两类任务读取空的配置列表。
 
 通过 REST 或 Core 固定已有 Trace 时，仅依赖轨迹的评估器可对没有最终答案的执行评分。可靠性预置评估器可读取 OpenCode 中止会话的推理步骤及关联的 RAS 事件。结果类评估器仍需要所选 Span 有输出。
 
@@ -788,7 +788,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 | IDaaS 登录 | 将 `PLATFORM_EXTERNAL_LOGIN_MODE` 设为 `idaas_oauth`，配置平台 HTTPS 源。在身份提供方登记 `/v1/auth/idaas-oauth/callback` 的完整 HTTPS URL。依次配置 `PLATFORM_OIDC_ISSUER`、`PLATFORM_OIDC_AUTHORIZE_URL`、`PLATFORM_OIDC_TOKEN_URL`、`PLATFORM_OIDC_JWKS_URL`、`PLATFORM_OIDC_CLIENT_ID` 和 `PLATFORM_OIDC_CLIENT_SECRET`。提供方需支持授权码、PKCE S256、表单客户端凭据及 RS256 ID Token。用 `PLATFORM_OIDC_SCOPE` 增加 Scope，用 `PLATFORM_OIDC_ALLOWED_GROUPS` 配置逗号分隔的准入组。旧版地区准入应在租户签发令牌前执行，或映射到经确认的组策略。 |
 | Agent 交互 | 将隔离的 OpenCode V1 HTTP 服务地址填到 `PLATFORM_INTERACTIVE_OPENCODE_ORIGIN`，使用专用的 `PLATFORM_INTERACTIVE_OPENCODE_PASSWORD`。用户名默认是 `opencode`，可用 `PLATFORM_INTERACTIVE_OPENCODE_USERNAME` 设置。在 Skill 生成会话中按提示回复提问或读取授权。超时会结束本次交互并提供日志定位编号。交互入口使用 V1 协议，内置 CLI 文本执行入口独立配置。 |
 
-每个部署选择独立账号、组织登录或 IDaaS 中的一种账号模式。隔离系统测试通过本地 HTTPS 协议服务验证身份交换和交互，本地账号测试验证跨实例登录和评测配置。分别运行 `node --import tsx --test test/ST/project-auth/platform-external-identity.test.mjs` 和 `node --import tsx --test test/ST/project-auth/platform-local-accounts.test.mjs`。正式验收使用目标租户、目标 OpenCode 服务和登记设备。
+每个部署选择独立账号、组织登录或 IDaaS 中的一种账号模式。隔离系统测试通过本地 HTTPS 协议服务验证身份交换和交互，本地账号测试验证跨实例登录和 Skill 解析。分别运行 `node --import tsx --test test/ST/project-auth/platform-external-identity.test.mjs` 和 `node --import tsx --test test/ST/project-auth/platform-local-accounts.test.mjs`。正式验收使用目标租户、目标 OpenCode 服务和登记设备。
 
 ### 查找 Skill 优化目标
 

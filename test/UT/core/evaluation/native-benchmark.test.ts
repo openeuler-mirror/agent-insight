@@ -1,7 +1,40 @@
 import { strict as assert } from 'node:assert';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { createEvaluationConfigurationPostgresql } from '../../../../packages/core/evaluation/adapters/evaluation-configuration-postgresql';
 import { createNativeBenchmark, parseBenchmarkManifest } from '../../../../packages/core/evaluation/application/benchmark-native';
 import type { NativeBenchmarkConfig } from '../../../../packages/core/evaluation/interfaces/internal/benchmark-native';
+import { migrateSqlite } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
+import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
+import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
+
+test('Skill benchmark samples remain readable by their owner and repeated generation skips duplicates', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'skill-benchmark-'));
+  const filename = join(dir, 'benchmark.sqlite');
+  const plan = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
+  await migrateSqlite(filename, plan);
+  const runner = createSqliteRunner(filename, plan);
+  t.after(async () => {
+    await runner.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const records = createEvaluationConfigurationPostgresql(runner);
+  const owner = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'sample' };
+  const skill = { id: 'orders', name: 'orders', version: 1 };
+  const samples = {
+    routing: [{ query: 'Find order', routingIntent: 'lookup', routingAnchors: ['order'] }],
+    outcome: { query: 'Order status', standardAnswer: 'Shipped', keyActions: [], rootCauses: [] },
+  };
+  const { created } = await records.appendGeneratedBenchmark(owner, skill, samples);
+  const repeat = await records.appendGeneratedBenchmark(owner, skill, samples);
+  assert.deepEqual(repeat.skipped, { routingDuplicates: ['Find order'], outcomeAlreadyExists: true });
+  assert.deepEqual((await records.list(owner)).map(row => [row.id, row.standardAnswer]), [
+    [created.routing[0].id, ''], [created.outcome[0].id, 'Shipped'],
+  ]);
+  assert.deepEqual(await records.list({ ...owner, principalId: 'another-owner' }), []);
+});
 
 const manifest = {
   id: 'benchmark-orders', name: 'Order receipts', revision: '1', createdAt: '2026-11-29T00:00:00.000Z',

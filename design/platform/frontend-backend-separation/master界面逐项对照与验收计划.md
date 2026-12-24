@@ -14,7 +14,7 @@ Web 组件和辅助文件的相对链接已随目录迁移更新。已下线的�
 
 **覆盖范围**
 
-旧版共 58 个 `page.tsx`，其中 1 个位于 Next.js 私有目录，实际可路由 57 个。48 个旧路由仍有同名页面，其中 7 个仅按直达兼容或预告页核对。另有 9 个旧路由已明确下线。新版共有 56 个 `page.tsx`，其中 8 个为新版独立路由，分别回填到原页面的功能项或标明为新版独立入口。`/callback` 是协议回调，另行核对。侧栏、顶栏、个人菜单、页签、弹窗、抽屉和权限状态另有验收项。
+旧版共 58 个 `page.tsx`，其中 1 个位于 Next.js 私有目录，实际可路由 57 个。48 个旧路由仍有同名页面，其中 7 个仅按直达兼容或预告页核对。另有 9 个旧路由已明确下线。新版共有 55 个 `page.tsx`，其中 7 个为新版独立路由，分别回填到原页面的功能项或标明为新版独立入口。`/callback` 是协议回调，另行核对。侧栏、顶栏、个人菜单、页签、弹窗、抽屉和权限状态另有验收项。
 
 ## 状态和记录口径
 
@@ -51,7 +51,7 @@ Web 组件和辅助文件的相对链接已随目录迁移更新。已下线的�
 | M11 | `/experiments/[id]/cases/[caseId]` | 同路由 [ExperimentCaseDetail](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDetail.tsx)、[ExperimentCaseScoreCard](../../../apps/web/src/components/modules/evaluation/ExperimentCaseScoreCard.tsx)、[ExperimentCaseDiagnosis](../../../apps/web/src/components/modules/evaluation/ExperimentCaseDiagnosis.tsx) | 输入/实际/预期、逐轮数据、结果/轨迹评分卡、人工调整、评论、诊断历史、Trace/产物链接 | 单评估器重算、用例重跑、人工调分及撤销、评论、诊断预览与启动、返回原报告 | [E1]、[E2]、[D1] | 待双版 |
 | M12 | `/dataset` | `/dataset` [DatasetCatalog](../../../apps/web/src/components/modules/evaluation/DatasetCatalog.tsx)，新建和生成见 N02、N03 | 理想输出/轨迹/可靠性/Benchmark 类型筛选、列表、搜索、分页、创建和生成入口 | 类型标签只更新列表，检查分页重置、进入详情、独立创建和生成，区分普通与 Benchmark 数据集 | [E1]、[E2]、[E3] | 待双版。新版类型筛选已修复误跳转 |
 | M13 | `/dataset/[id]` | 同路由 [DatasetItems](../../../apps/web/src/components/modules/evaluation/DatasetItems.tsx)、[DatasetItemDialogs](../../../apps/web/src/components/modules/evaluation/DatasetItemDialogs.tsx) | 详情、字段、版本/草稿、Case 表格及编辑弹窗、逐轮规则、目录、故障注入、Benchmark 信息 | 新增/编辑/批导入、草稿发布和放弃、版本检查、弹窗独立滚动，按版本发起实验，引用失效和重复导入 | [E1]、[E2]、[E3]、[D2] | 待双版。新版 Case 弹窗滚动已修复 |
-| M14 | `/metrics` | `/metrics` [EvaluatorLibrary](../../../apps/web/src/components/modules/evaluation/EvaluatorLibrary.tsx)、[EvaluatorCatalog](../../../apps/web/src/components/modules/evaluation/EvaluatorCatalog.tsx)。`?taskId` [SingleExecutionMetrics](../../../apps/web/src/components/modules/evaluation/SingleExecutionMetrics.tsx) | 预置/自定义/Benchmark 卡片、分类、列表页底、新建入口。单执行评分、重评和 Trace 信息 | 筛选、搜索、翻页、开始新建、看预置详情，单执行按正确 taskId 读回，评分与重评后刷新。评测配置另见 N04 | [E1]、[E2]、[E4]、[E5] | 待双版。新版分页、新建与 36 个预置有前轮实测 |
+| M14 | `/metrics` | `/metrics` [EvaluatorLibrary](../../../apps/web/src/components/modules/evaluation/EvaluatorLibrary.tsx)、[EvaluatorCatalog](../../../apps/web/src/components/modules/evaluation/EvaluatorCatalog.tsx)。`?taskId` [SingleExecutionMetrics](../../../apps/web/src/components/modules/evaluation/SingleExecutionMetrics.tsx) | 预置/自定义/Benchmark 卡片、分类、列表页底、新建入口。单执行评分、重评和 Trace 信息 | 筛选、搜索、翻页、开始新建、看预置详情，单执行按正确 taskId 读回，评分与重评后刷新。自建与预置页均不显示标题上方的分组标签和评测配置入口。 | [E1]、[E2]、[E4]、[E5] | 待双版。新版分页、新建与 36 个预置有前轮实测 |
 | M15 | `/metrics/evaluators/[id]` | 同路由 [EvaluatorDetail](../../../apps/web/src/components/modules/evaluation/EvaluatorDetail.tsx)、[CustomEvaluatorWorkspace](../../../apps/web/src/components/modules/evaluation/CustomEvaluatorWorkspace.tsx) | 预置说明、配置和字段，或自定义详情/版本/编辑弹窗、Skill 导入绑定 | 按 ID 和版本读回，创建、保存、发布和复制，权限、并发编辑冲突，撤销或删除 | [E1]、[E4] | 待双版 |
 | M16 | `/evaluation/[id]` | 同路由 [EvaluationRedirect](../../../apps/web/src/components/modules/evaluation/EvaluationRedirect.tsx) → `/skill-eval?view=static` | 跳转中、错误及登录重连反馈，静态评测落点 | 旧评测 ID 的 Skill/版本定位，有效、不存在、无权。验具体静态评测目标，不能以跳转成功代替结果核验 | [E5]、[E7] | 拆分待验 |
 | M17 | `/quality` | `/quality` [QualityInsights](../../../apps/web/src/components/modules/evaluation/QualityInsights.tsx) | Agent/时间/Skill 配置，原版总评、维度、问题、趋势、过程及执行六区 | 调整范围，同 Trace 数据核对分母和缺失处理，选时段进入执行表并下钻 Trace，查看低样本和空态 | [E5]、[O1] | 已知差异 A06。部署指南仍有直达操作，计入常规验收 |
@@ -131,7 +131,6 @@ Web 组件和辅助文件的相对链接已随目录迁移更新。已下线的�
 | N01 | `/trace/[traceId]` [TraceWorkspace](../../../apps/web/src/components/modules/observation/TraceWorkspace.tsx) | M03 同一路由的详情。旧查询参数 `taskId`、`executionId` | 到正确 Trace、根或子 Span；保留列表分页和条件，检查刷新、浏览器前后退、坏链接和无权 | [O1]、[O3]、[E5]、[D1] |
 | N02 | `/dataset/new` [DatasetCatalog](../../../apps/web/src/components/modules/evaluation/DatasetCatalog.tsx)、[DatasetDefinitionDialog](../../../apps/web/src/components/modules/evaluation/DatasetDefinitionDialog.tsx) | M12 列表中的创建表单 | 四类数据集要区分筛选与显式创建，校验空名称/字段，取消返回原列表，创建成功进入指定详情 | [E1]、[E2] |
 | N03 | `/dataset/generate` [DatasetGeneration](../../../apps/web/src/components/modules/evaluation/DatasetGeneration.tsx) | M12 的生成评测集流程，M03 的选样仍有独立回流对话框 | Trace 来源、范围、资产与草稿，加载进度、取消、恢复，产出校验和重复保存 | [E3]、[O1] |
-| N04 | `/metrics/config` [EvaluationConfigWorkspace](../../../apps/web/src/components/modules/evaluation/EvaluationConfigWorkspace.tsx) | 旧评测配置接口 `src/app/api/eval/config/`。固定基线无同名页面 | 配置读写、导入与解析、错误和重试。核对权限及回跳 | [E5]、[P4] |
 | N05 | `/skill-eval/batch` [BatchEvaluation](../../../apps/web/src/components/modules/evaluation/BatchEvaluation.tsx) | M58 旧私有路由无页面。按新版独立功能验收 | 评测集执行、直接评分、自动评分、手动重评、批次详情、取消、部分成功 | [E8] |
 | N06 | `/skill-eval/trajectory` [TrajectoryEvaluation](../../../apps/web/src/components/modules/evaluation/TrajectoryEvaluation.tsx) | M18 的 `view=trace` 用例分析及轨迹入口 | Skill/版本/任务落点。分别验证独立批次和实验批次的筛选、详情、追加、停止、自动观测和匹配 | [E5]、[E7]、[E8]、[O1] |
 | N07 | `/diagnosis-runs/new` [DiagnosisForm](https://gitcode.com/openeuler/agent-insight/blob/c3f8b424a45cc808e67284647147f72ab3e1ca66/apps/web/src/components/diagnosis/DiagnosisForm.tsx) | M03、M29 等发起诊断的操作。新版提供可直达表单 | 选择 Trace 与证据、授权校验、创建报告、丢失上下文和取消返回 | [D1]、[O1] |
@@ -258,7 +257,7 @@ Web 组件和辅助文件的相对链接已随目录迁移更新。已下线的�
 | M14–M15 · 评估器 | 单执行评分页恢复按原 taskId 的调测入口与既有 Trace 重评链接，浏览器使用同源样本已确认两个入口。预置库、版本详情及自定义评估器与 Skill 绑定已查源。 | 真实 taskId 重评后读回和失败。编辑历史版本、并发发布冲突、真实 Skill 或代码执行。 |
 | M16 · 旧评估跳转 | 登录重连保留原评测 ID。旧版和新版都定位到同 Skill 版本的静态评测。 | 在同一评测证据下验证有效、无记录和无权旧 ID 的最终选中结果。 |
 | M17 · 质量监控 | 复用现有报告数据恢复六区锚点，趋势、过程、执行区折叠，趋势图可选时段并回看对应执行。定向验证真实零值和空桶区别。浏览器使用 build 的 5 条真实 Trace 展开趋势，点 12 月 1 日后显示 5 个 Trace 链接。 | 同源非空、低样本、缺费用、异常输入分别比较曲线和分母。 |
-| N02–N04 · 数据集创建、生成和评测配置 | 逐组件核对独立入口。手工创建返回列表或目标详情，生成具有保存和恢复入口，评测配置保留上传、解析、重试和回填。 | 真实样本的取消、重开、幂等保存、管理员与普通账号分开验证。 |
+| N02–N03 · 数据集创建和生成 | 逐组件核对独立入口。手工创建返回列表或目标详情，生成具有保存和恢复入口。 | 真实样本的取消、重开、幂等保存、管理员与普通账号分开验证。 |
 
 ### Skill、诊断、全站配置与兼容入口
 
@@ -317,7 +316,7 @@ Web 组件和辅助文件的相对链接已随目录迁移更新。已下线的�
 | --- | --- | --- |
 | M39 · 客户端安装 | 独立账号的 OpenCode 默认选中。校验账号后直接展示 Linux/macOS/WSL 与 Windows PowerShell 命令，右栏个人上报 Key 默认遮挡，可查看及复制。真实 OpenCode 已通过个人 Key 上报并完成一次实验评分。 | 多框架和自动选择安装、各系统产物与注册链路、旧版 LangChain/LangGraph 和 LlamaIndex 区块顺序、右栏连接与按框架上报状态。当前预览中，自动安装和 OpenCode + Claude 联合安装下载均返回 `INSTALL_ARTIFACT_NOT_AVAILABLE`。Windows 本次核对展示，仍需在对应系统执行。 |
 | M01–M07、N01 · 观测与版本 | 保留 12 月 1 日同源 OpenCode、精准时间、标签与看板下钻的证据。个人 Key 采集的 Trace 已显示账号。 | Agent 卡的真实状态、版本、父 Agent 与计数，仪表盘时延与聚合口径，Trace 枚举候选计数及 Skill/子 Agent 类型，已评测用例回链，协作图真实边与重关联，版本分析的实验资产来源，详情多层子 Agent 与原始模型输入逐字核对。 |
-| M08–M17、N02–N04 · 实验、数据集、评估器 | 四步向导、已有 Trace/选定用例、普通 A/B 配对、零样本监听和已记录分页结果继续有效。 | 实验列表实际监听状态，旧报告的任意数字页定位，自定义执行参数和多轮策略，Benchmark 真机与镜像，数据集四类在混合分页下的编辑/批导入/版本，以及评估器重评读回、并发版本、真实 Skill 或代码执行。 |
+| M08–M17、N02–N03 · 实验、数据集、评估器 | 四步向导、已有 Trace/选定用例、普通 A/B 配对、零样本监听和已记录分页结果继续有效。 | 实验列表实际监听状态，旧报告的任意数字页定位，自定义执行参数和多轮策略，Benchmark 真机与镜像，数据集四类在混合分页下的编辑/批导入/版本，以及评估器重评读回、并发版本、真实 Skill 或代码执行。 |
 | M18–M28、N05–N06 · Skill 与专项评测 | 保留同源 Skill 深链接的浏览器证据。 | 静态评测关闭/历史、旧 Skill UUID 深链、详情诊断字段、生成对话清空并保留历史，以及工作台附件/流式停止/会话恢复、灰度/触发/轨迹和真实运行时。 |
 | M29–M30、N07–N08 · 诊断 | Case 诊断重跑和 Trace 回链沿用已有复验。 | 报告恢复与优化跳转，真实正常和异常样本的调试与权限。 |
 | M31–M38、M40–M41、X01–X02 · 登录与配置 | 独立账号 HTTP 登录、匿名 Trace 跳登录、登录后返回原 Trace 和 Span 已浏览器验证。 | 其余受保护页面的匿名回跳、真实组织/IDaaS 与旧回调、账号首次设置和停用、模型及搜索真实调用、设备在线/离线及 RAS 同步、用量开关与权限，以及导航窄窗口/键盘操作。 |
@@ -374,7 +373,7 @@ M04–M05 使用实际安装后的 MCTS 本地代理和模拟上游。协作 `mc
 
 ## 2026-12-02 · 从现存前端文件反查
 
-以新版 **56 个 `page.tsx`** 为分母。从每个入口顺着组件、状态与 REST 客户端追到旧代码。48 个与固定 `master` 同路径，8 个是拆分或新增路径。下表的旧代码基线为 `3aedcc9ad`。拆分位置沿用原页面功能，确无旧页面的入口按新版功能验收。
+以新版 **55 个 `page.tsx`** 为分母。从每个入口顺着组件、状态与 REST 客户端追到旧代码。48 个与固定 `master` 同路径，7 个是拆分或新增路径。下表的旧代码基线为 `3aedcc9ad`。拆分位置沿用原页面功能，确无旧页面的入口按新版功能验收。
 
 浏览器直达检查覆盖 56 个新版入口和 48 个同路径旧版入口。旧诊断详情按原行为跳转到故障页。动态路由包含已有样本和坏 ID 样本，覆盖各自的直达或错误路径。界面内容和完整交互仍以逐项双版结果为准。全站 `layout.tsx`、导航、主题和个人菜单通过 X02 核对，协议回调通过 X01 核对。
 
@@ -409,7 +408,6 @@ M04–M05 使用实际安装后的 MCTS 本地代理和模拟上游。协作 `mc
 | M32 | [/login](../../../apps/web/src/app/login/page.tsx) | `src/app/login/page.tsx` | `login/page.tsx` → `SessionLogin`。对照账号密码、组织/IDaaS、错误、首次设置和安全回跳；新版模式由 REST 返回且会话凭据使用 Cookie，旧版依赖客户端 AuthContext。外部登录和已停用账号需真实部署验。 |
 | M45 | [/memory](../../../apps/web/src/app/(main)/(platform)/memory/page.tsx) | `src/app/(main)/memory/page.tsx` | 旧客户端 `router.replace('/')` → 新版 `redirect('/')`。两边最终回首页及 `/trace`，重定向从浏览器移到服务端。 |
 | M14 | [/metrics](../../../apps/web/src/app/(main)/(evaluation)/metrics/page.tsx) | `src/app/(main)/metrics/page.tsx` | `MetricsPageClient` / `EvaluatorsCenter` / 旧 `SingleExecutionMetrics` → `EvaluatorLibrary` / 预置、自建及 `SingleExecutionMetrics`。`taskId` 继续选择单执行评分页，常规页保留两侧页签与筛选状态。新页从存档读取量化指标和评分回执，旧自由文本判定的全部字段未能逐项确认。评估器注册、评估结果、历史执行 REST。 |
-| N04 | [/metrics/config](../../../apps/web/src/app/(main)/(evaluation)/metrics/config/page.tsx) | 旧评测配置位于 `src/app/api/eval/config/`，固定基线无同名页面 | 固定基线有 `src/app/api/eval/config/*` 旧接口，未发现同名实体页 → `EvaluationConfigWorkspace`。新版独立入口包括上传、配置状态、失败重解析、路由回填。记录为新增界面，按功能契约核对，不能按不存在的旧页面验像素。`evaluation/config` 和配置状态 REST。 |
 | M15 | [/metrics/evaluators/[id]](../../../apps/web/src/app/(main)/(evaluation)/metrics/evaluators/[id]/page.tsx) | `src/app/(main)/metrics/evaluators/[id]/page.tsx` | 同名入口 `AssetVersionPicker` 与代码/LLM 编辑区 → `EvaluatorDetail` / `CustomEvaluatorDetail`。恢复旧版独立顶栏和 401 登录回跳语义，保留对应预置/自定义和选定版本。旧版自建版本与配置编辑有对应新 REST。预置版本独立详情当前以注册描述/元信息为主，历史版本或内置配置可编辑性仍是具体差异。预置注册列表与自建 `user-evaluators/{id}/versions`。 |
 | M36 | [/modelconfig](../../../apps/web/src/app/(main)/(platform)/modelconfig/page.tsx) | `src/app/(main)/modelconfig/page.tsx` | 两边 `modelconfig/page.tsx`。同样服务端转 `/modelconfig/registry`；真正的配置和保存见 M37、M38。 |
 | M37 | [/modelconfig/registry](../../../apps/web/src/app/(main)/(platform)/modelconfig/registry/page.tsx) | `src/app/(main)/modelconfig/registry/page.tsx` | `ModelConfigManager`、`ModelPricingManager` → `ModelRegistry`、`RegisteredModelEditor`、`ModelPricingEditor`。已对照模型卡、提供方选项、默认地址/数量、单项/全量连接检测和单价。旧版 32 项上限没有对应契约，显示实际数量；外部模型连接、定价和权限需实际验。 |
@@ -447,7 +445,7 @@ M04–M05 使用实际安装后的 MCTS 本地代理和模拟上游。协作 `mc
 | 分项 | 实际结果 | 剩余差异及条件 |
 | --- | --- | --- |
 | M01–M07、N01 · 观测与版本 | 新版实际读取 29 条 Trace，切换每页 20/50，第二页读取 9 条，进详情后返回第 2 页并保留范围，分析跳到原执行。数值区间筛选、无数据与重置、父子 Trace 打开已实测。精确时间弹窗用 Escape 退出后保持筛选，仪表盘可选七个分区，实测绑定版本标签并从版本分析找到本轮 OpenCode Trace。旧版用同源 Trace 验证工具和返回。新版 Agent 概览、看板、版本管理和协作图的 401 回跳已修，最终构建用模拟 REST 401 校验六种入口，含按协作 ID 和按 Trace ID 的图。 | 普通实验评分的 Trace 回链、动态筛选候选及计数、Agent 实际状态及版本来源、版本分析的「实验资产」缺少现有查询支持。仪表盘统计和 Trace 采集字段仍需同源逐值核对。 |
-| M08–M17、N02–N04 · 实验、数据集与评估器 | 双版普通实验走到第四步，新版用真实 OpenCode 父子 Trace 创建评分实验 `1e6b9cb7-86a3-493e-bb17-347f76a76829`，读回 100 分。两版四类数据集筛选均留在列表，新建菜单已恢复旧中文文案。新版 Case 弹窗用实际滚轮验证只滚弹窗，已有可滚动背景在容器触底后仍保持原位。实验、预置、自建评估器分页实际位于窗口底部，自建分页用隔离数据。修复报告在删除末页唯一 Case 时滞留空页，以 21 条隔离用例复现失败并通过修复后回前一页的检查。 | 列表缺实时监听状态，普通评估器缺部分执行参数与动态分值策略。旧报告数字页、旧评测集版本 UUID 缺映射。保留旧报告入口后，尚未覆盖真实 Benchmark 设备环境及历史数据集版本、导入和生成的双版样本。 |
+| M08–M17、N02–N03 · 实验、数据集与评估器 | 双版普通实验走到第四步，新版用真实 OpenCode 父子 Trace 创建评分实验 `1e6b9cb7-86a3-493e-bb17-347f76a76829`，读回 100 分。两版四类数据集筛选均留在列表，新建菜单已恢复旧中文文案。新版 Case 弹窗用实际滚轮验证只滚弹窗，已有可滚动背景在容器触底后仍保持原位。实验、预置、自建评估器分页实际位于窗口底部，自建分页用隔离数据。修复报告在删除末页唯一 Case 时滞留空页，以 21 条隔离用例复现失败并通过修复后回前一页的检查。 | 列表缺实时监听状态，普通评估器缺部分执行参数与动态分值策略。旧报告数字页、旧评测集版本 UUID 缺映射。保留旧报告入口后，尚未覆盖真实 Benchmark 设备环境及历史数据集版本、导入和生成的双版样本。 |
 | M18–M28、N05–N06 · Skill | 双版各完成 8 组浏览器操作。相同资产在优化目录选同版本、打开嵌套文件，筛选和空结果均保留当前目标。验证触发版本与历史、目录搜索与取消、工作台创建并绑定、重开历史会话和错误深链。 | 旧 Skill UUID 在旧版打开抽屉，新版仅进目录，缺旧 ID 映射。旧静态空态展示六项分析标准，新版主要展示提示。新版工作台绑定前需先预览。真实静态评测输出、优化发布和关联执行历史仍需对应运行样本。 |
 | M29–M41、N07–N08、X02 · 诊断与平台 | 修复故障历史、执行详情和会话历史的登录回跳。实际归档异常 Trace、创建诊断报告、返回原执行并重登恢复报告。真实隔离账号验证本机 HTTP 登录、初次设置密码、本人改密、普通用户权限，以及本机 HTTPS 上的管理操作。模型表单、Web Search 保存和停用、用量明细实际操作。双版均检查 390px 下 13 页的导航、语言和主题。 | 旧版同宽侧栏仍占 220px，新版默认收起。账号重置和停用的旧版弹窗与新版页内区块不同。外部身份提供方、真实第三方模型与搜索、真实设备 Debug 和 RAS 同步未在本机统一验收。 |
 
@@ -1436,7 +1434,7 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 | 检查 | 命令或入口 | 签收证据 |
 | --- | --- | --- |
 | 原版路由盘点 | `git ls-tree -r --name-only 3aedcc9ad23453e53fb43d6d1b96f902528199c6 src/app` | 每个 `page.tsx` 恰好一条 M 记录，私有目录单列，回调单列。用旧侧栏、页签、相邻页面及文档核对入口。 |
-| 新版路由与路径 | `rg --files apps/web/src/app`，筛出 `page.tsx` | M 表有效映射和 N 表合计覆盖当前新版全部 56 个页面文件。能点到相关组件和新契约。 |
+| 新版路由与路径 | `rg --files apps/web/src/app`，筛出 `page.tsx` | M 表有效映射和 N 表合计覆盖当前新版全部 55 个页面文件。能点到相关组件和新契约。 |
 | 代码和契约 | `npm test`、`npm run check:types`、`npm --prefix apps/web run build` | 测试/类型/生产构建结果。记录真实失败或环境限制。 |
 | 观测集成 | `node --import tsx --test test/ST/observation/observation-multi-instance.test.mjs test/ST/observation/observation-indexed-no-mock.test.mjs` | 真写入及读回、主子 Trace、跨实例、筛选/权限。浏览器仍需核对用户看到的页面。 |
 | 实验和评测集 | `node --import tsx --test test/ST/evaluation/experiment-multi-instance.test.mjs test/ST/evaluation/ordinary-experiment-watch.test.mjs test/ST/evaluation/dataset-multi-instance.test.mjs` | 真实 Trace 评分、监听和数据集版本。给实验测试配置 `EXPERIMENT_TEST_OPENCODE_BINARY` 并检查被跳过项，再记录真实 OpenCode 执行。Benchmark 用单独的 [benchmark-native](../../../test/ST/evaluation/benchmark-native.test.mjs)，实际部署额外核对设备和镜像。 |
@@ -1455,7 +1453,7 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 | O1–O2 | [Trace 导入/详情/导出][O1]、[观测查询、任务统计和仪表盘](../../../apps/server/rest-interfaces/observation/observation-records.openapi.json)、[Agent 和看板分项][O2]。M03 当前列表请求使用 `GET /v1/projects/{projectId}/observation/observation-data`，控制器同时接收 `/observation/data`。M02 使用 `GET /v1/projects/{projectId}/observation/agents`。 |
 | O3–O5 | [标签][O3]、[执行标签](../../../apps/server/rest-interfaces/observation/execution-tags.openapi.json)、[协作][O4]、[遥测接收][O5]。版本分析用 [观测对比接口][E5]。 |
 | E1–E4 | [普通实验、数据集、评估器][E1]、[实验管理](../../../apps/server/rest-interfaces/evaluation/experiment-management.openapi.json)、[Benchmark][E2]、[数据集生成][E3]、[自定义评估器][E4]。 |
-| E5–E6 | [质量与版本分析][E5]、[评测配置](../../../apps/server/rest-interfaces/evaluation/evaluation-config.openapi.json)、[旧评测记录](../../../apps/server/rest-interfaces/evaluation/evaluation-record.openapi.json)、[重评](../../../apps/server/rest-interfaces/evaluation/evaluation-requests.openapi.json)、[Agent 评测版本][E6]。 |
+| E5–E6 | [质量与版本分析][E5]、[旧评测记录](../../../apps/server/rest-interfaces/evaluation/evaluation-record.openapi.json)、[重评](../../../apps/server/rest-interfaces/evaluation/evaluation-requests.openapi.json)、[Agent 评测版本][E6]。 |
 | E7–E8 | [专项评测][E7]、[轨迹与轨迹实验][E8]、[批评测](../../../apps/server/rest-interfaces/evaluation/evaluation-batches.openapi.json)、[工作台评测](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json)。 |
 | D1–D3 | [诊断运行][D1]、[用例诊断](../../../apps/server/rest-interfaces/diagnosis/experiment-case-diagnosis.openapi.json)、[故障记录][D2]、[故障注入](../../../apps/server/rest-interfaces/foundation/fault-injection/fault-injection.openapi.json)、[会话对话][D3]、[Trace 诊断](../../../apps/server/rest-interfaces/diagnosis/execution-trace-diagnosis.openapi.json)。 |
 | S1–S5 | [Skill 库][S1]、[库写入](../../../apps/server/rest-interfaces/optimization/skill-library-writes.openapi.json)、[工作台][S2]、[Skill 工作流][S3]、[生成附件][S4]、[优化会话][S5]、[候选](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json)。 |

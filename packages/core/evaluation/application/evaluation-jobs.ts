@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationSpan } from '../../observation/interfaces/trace-service';
-import type { EvaluationConfiguration } from '../interfaces/evaluation-configuration-service';
+import type { EvaluationConfiguration } from '../interfaces/internal/evaluation-configuration';
 import type {
   EvaluationJobResult, EvaluationJobSpec, EvaluationJobStatus, EvaluationRequestService, SchedulerEvaluator,
 } from '../interfaces/evaluation-requests-service';
@@ -69,7 +69,7 @@ export function createEvaluationJobs({ records, datasets, configs, evaluators, r
       const output = correction?.output ?? traceJobOutput(trace.spans, trace.rootSpanId);
       if (output === undefined || !correction && (typeof rawQuery !== 'string' || !normal(rawQuery))) throw noEvidence();
       const query = typeof rawQuery === 'string' ? rawQuery : '';
-      const { items } = await configs.list(context);
+      const items = await configs.list(context);
       const matches = items.filter(row => row.datasetType !== 'routing' && row.query?.trim() && row.standardAnswer.trim()
         && normal(row.query).length > 0 && normal(query).endsWith(normal(row.query))).sort((a, b) =>
         normal(b.query!).length - normal(a.query!).length || Number(b.datasetType === 'outcome') - Number(a.datasetType === 'outcome'));
