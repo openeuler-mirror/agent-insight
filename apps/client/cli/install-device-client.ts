@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, lstat, mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { installerFrameworks } from '../../../packages/core/foundation/device-management/client-install-input';
@@ -13,6 +12,7 @@ import {
   deviceInstallOrigin, isInstalledIdentity, isInstalledService, readPrivateJson, safeText, tokenPattern, writeAtomicFile,
   type InstalledIdentity, type InstalledService,
 } from '../src/install/device-client-files';
+import { findOpenCode, previousService } from '../src/install/opencode-version';
 import { DeviceServiceManagerError, startManagedDeviceService } from '../src/install/managed-device-service';
 
 declare const __AGENT_INSIGHT_DEVICE_VERSION__: string;
@@ -24,7 +24,7 @@ const installTokenPattern = /^device-install(?:-mock)?\.(?:collectors\.)?[A-Za-z
 const installKeyPattern = /^aii1_[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{43}$/;
 const supportedFrameworks = new Set<string>(installerFrameworks);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-const usage = 'Usage: bash -s -- (--install-key <install-key> | --token <enrollment-token> | --key <capture-key>) [--agents opencode,... | --select] [--dify-endpoint URL] [--mcts-repo DIR] [--work-dir DIR] [--opencode-model MODEL]';
+const usage = 'Usage: bash -s -- (--install-key <install-key> | --token <enrollment-token> | --key <capture-key>) [--agents opencode,... | --select] [--dify-endpoint URL] [--mcts-repo DIR] [--work-dir DIR] [--opencode-model MODEL] [--opencode-major 1|2]';
 
 class InstallError extends Error {}
 
@@ -34,12 +34,13 @@ function input(args: string[]) {
     ({ values } = parseArgs({ args, strict: true, options: {
       'install-key': { type: 'string' }, token: { type: 'string' }, key: { type: 'string' }, agents: { type: 'string' }, select: { type: 'boolean' },
       'dify-endpoint': { type: 'string' }, 'mcts-repo': { type: 'string' }, 'work-dir': { type: 'string' },
-      'opencode-model': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      'opencode-model': { type: 'string' }, 'opencode-major': { type: 'string' }, help: { type: 'boolean', short: 'h' },
     } }));
   } catch { throw new InstallError(usage); }
   if (values.help) return;
   const installKey = values['install-key'];
   if ((!installKey && !values.token && !values.key) || (installKey !== undefined && (!installKeyPattern.test(installKey) || values.token !== undefined)) ||
+      (values['opencode-major'] !== undefined && !['1', '2'].includes(values['opencode-major'])) ||
       (values.token !== undefined && !installTokenPattern.test(values.token)) ||
       (values.key !== undefined && !tokenPattern.test(values.key)) || (values.select && values.agents !== undefined)) {
     throw new InstallError(usage);
@@ -105,9 +106,16 @@ async function requestInstallToken(origin: string, platform: 'linux' | 'macos', 
   return result.installToken;
 }
 
+function deviceDirectory(scope: string) {
+  return resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'), 'device-client', scope);
+}
+
 async function installCollectors(origin: string, platform: 'linux' | 'macos', key: string, options: NonNullable<ReturnType<typeof input>>) {
   const url = new URL('/v1/platform/installers/' + (options.select ? 'auto' : 'standard'), origin);
   url.search = new URLSearchParams({ platform, ...(!options.select && { frameworks: options.frameworks.join(',') }) }).toString();
+  const includesOpenCode = options.select || options.frameworks.includes('opencode');
+  const major = options['opencode-major'];
+  if (includesOpenCode && major) url.searchParams.set('opencode-major', major);
   const response = await download(url, { headers: bearer(key) }, 'Could not download the collectors. Check the capture key and selected frameworks');
   const payload = await bytes(response, 128 * 1024 ** 2);
   const temporary = await mkdtemp(join(tmpdir(), 'agent-insight-device-collectors-'));
@@ -162,25 +170,6 @@ async function enroll(origin: string, token: string, prior?: InstalledIdentity):
   return identity;
 }
 
-async function findOpenCode(path: string, previous?: string) {
-  const choices = [process.env.DEVICE_OPENCODE_BINARY,
-    ...path.split(delimiter).filter(isAbsolute).map(directory => join(directory, 'opencode')),
-    previous];
-  for (const file of choices) {
-    if (!file || !isAbsolute(file) || !safeText(file)) continue;
-    try {
-      if (!(await stat(file)).isFile()) continue;
-      await access(file, constants.X_OK);
-      return file;
-    } catch { continue; }
-  }
-}
-
-async function previousService(path: string) {
-  const value = await readPrivateJson(path).catch(() => undefined);
-  return isInstalledService(value) ? value : undefined;
-}
-
 async function waitForDevice(settings: InstalledService, clientId: string) {
   const maximumWait = 120_000;
   const readyTimeout = Number(process.env.AGENT_INSIGHT_DEVICE_READY_TIMEOUT_MS);
@@ -231,7 +220,7 @@ async function main() {
 async function installEnrolledDevice(origin: string, platform: 'linux' | 'macos',
   options: NonNullable<ReturnType<typeof input>>, configureCollectors: (key: string) => Promise<void>) {
   const scope = sha256(origin).slice(0, 24);
-  const directory = resolve(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'), 'device-client', scope);
+  const directory = deviceDirectory(scope);
   await ensureStateDirectory(directory);
   const lockPath = join(directory, 'install.lock');
   await (await open(lockPath, 'a', 0o600)).close();
@@ -245,7 +234,7 @@ async function installEnrolledDevice(origin: string, platform: 'linux' | 'macos'
     const identity = await enroll(origin, token, prior);
     if (identity !== prior) await writeAtomicFile(identityPath, JSON.stringify(identity) + '\n');
     // Reinstalling a routed device must never turn it into the shared default collector.
-    const priorService = await previousService(join(directory, 'service.json'));
+    const priorService = await previousService(directory);
     if (process.env.AGENT_INSIGHT_JIUWEN_TRACE_ROUTING === undefined && priorService?.jiuwenTraceRouting) {
       process.env.AGENT_INSIGHT_JIUWEN_TRACE_ROUTING = '1';
     }
@@ -260,13 +249,14 @@ async function installService(origin: string, platform: 'linux' | 'macos', scope
   identity: InstalledIdentity, options: NonNullable<ReturnType<typeof input>>) {
   const worker = join(directory, 'device-client.cjs');
   const configuration = join(directory, 'service.json');
-  const prior = await previousService(configuration);
+  const prior = await previousService(directory);
   const workingPath = resolve(options['work-dir'] ?? process.env.DEVICE_OPENCODE_WORKING_DIRECTORY ?? prior?.workingDirectory ?? homedir());
   const workingDirectory = await realpath(workingPath).catch(() => workingPath);
   const workStat = await stat(workingDirectory).catch(() => undefined);
   if (!workStat?.isDirectory()) throw new InstallError('The OpenCode working directory does not exist: ' + workingPath);
   const path = process.env.PATH ?? '/usr/bin:/bin';
-  const opencodeBinary = await findOpenCode(path, prior?.opencodeBinary);
+  const autoDetect = !options['opencode-major'] && (options.select || options.frameworks.includes('opencode'));
+  const opencodeBinary = findOpenCode(prior?.opencodeBinary, autoDetect)?.binary;
   const opencodeConfig = process.env.DEVICE_OPENCODE_CONFIG || prior?.opencodeConfig;
   const benchmarkRuntime = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME || prior?.benchmarkRuntime;
   const xiaooConfig = process.env.XIAOO_CONFIG || prior?.xiaooConfig;

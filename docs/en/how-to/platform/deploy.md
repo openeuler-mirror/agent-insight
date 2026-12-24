@@ -121,6 +121,10 @@ The script loads all three images locally, verifies their architecture and print
 
 Web includes the Next.js standalone output, static assets and the Node.js runtime for dynamic pages, redirects and proxying `/install` and `/v1`. API includes server code, production dependencies, built-in Skills, the Harbor runtime and prebuilt client installers. BuildKit manages the build cache.
 
+When deploying Web separately, set `AGENT_INSIGHT_API_URL` in the **Web container's runtime environment**, for example `http://api:4310`. Web reads it on each request to proxy `/install`, `/v1` and `/v1/*` and to check sessions. Use an HTTP(S) base URL with an optional path prefix. Credentials, query strings or fragments cause requests to fail. Restart Web with the new address to reuse the same image. Keep `PLATFORM_PUBLIC_URL` set to the public address users visit.
+
+An unset or blank value defaults to `http://127.0.0.1:4310`. The bundled Compose and offline deployments share the API network and use this default. The source launcher derives the address from `API_HOST` and `API_PORT`.
+
 By default each architecture gets one `.tar.gz` archive containing API, Web and the verifier. The script writes `MD5SUMS` in `dist/images-<version>-<architecture or all>-<UTC timestamp>/`. Set `--output` to select a new directory or use `--load-only` to skip export. The build host needs gzip and either md5sum or md5. Pass the compressed file directly to `docker load -i`.
 
 ### Publish the verifier image

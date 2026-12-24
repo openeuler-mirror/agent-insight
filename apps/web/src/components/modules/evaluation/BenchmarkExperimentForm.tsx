@@ -5,7 +5,7 @@ import { requestUuid } from '@/lib/shared/client/request-uuid';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride } from '@/lib/api/modules/evaluation/benchmark';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, harborTimeoutOverride, perCaseTimeoutSeconds } from '@/lib/api/modules/evaluation/benchmark';
 import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask, ReliabilitySelection } from '@/lib/api/modules/evaluation/benchmark';
 import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds } from '@/lib/modules/evaluation/harbor-reliability';
 import { createCustomEvaluatorApi } from '@/lib/api/modules/evaluation/custom-evaluators';
@@ -155,7 +155,7 @@ export function useBenchmarkExperiment({ projectId, dataset, evaluators, initial
   const commonTimeout = benchmark?.uniformAgentTimeoutSeconds;
   const timeoutSeconds = usesTaskTimeout
     ? harborTimeoutOverride(timeoutInput ?? '', commonTimeout)
-    : Number(timeoutInput ?? 900);
+    : perCaseTimeoutSeconds(timeoutInput);
   const mixedTimeouts = commonTimeout === undefined && benchmark?.mixedAgentTimeouts === true;
   const timeoutPlaceholder = mixedTimeouts ? t('evaluation.benchmarkExperimentForm.default') : commonTimeout?.toString();
   const timeoutLabel = t(usesTaskTimeout ? 'evaluation.benchmarkExperimentForm.agentTimeoutSeconds' : 'evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds');

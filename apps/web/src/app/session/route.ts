@@ -1,3 +1,4 @@
+import { getApiUrl } from '@/lib/shared/server/api-url';
 import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { webLogger } from '@/lib/shared/server/platform-logger';
 import { clearSession, exchangeSession } from '@/lib/api/modules/project-auth/session';
@@ -5,7 +6,7 @@ import { clearSession, exchangeSession } from '@/lib/api/modules/project-auth/se
 export async function POST(request: Request) {
   return exchangeSession(request, {
     logger: webLogger(),
-    apiUrl: process.env.AGENT_INSIGHT_API_URL ?? 'http://127.0.0.1:4310',
+    apiUrl: getApiUrl().href,
     projectId: getDeploymentProjectId(),
   });
 }

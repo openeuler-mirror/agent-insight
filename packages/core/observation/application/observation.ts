@@ -284,7 +284,7 @@ export function createObservation(
     const window = result.spans.slice(0, page.limit);
     const stored = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
     const benchmarkRows = normalizeLegacyBenchmarkSpans(stored);
-    const rows = projectSession(projectJiuwenRoot(benchmarkRows.map(normalizeJiuwenTrajectorySpan), result.root), result.sessionTurns);
+    const rows = projectSession(projectJiuwenRoot(benchmarkRows.map(normalizeJiuwenTrajectorySpan), result.root, result.agentName), result.sessionTurns);
     const rawSummary = { ...summarize(traceId, rows, revision, !page.cursor && result.count <= window.length),
       ...(result.latencyMs !== undefined && { latencyMs: result.latencyMs }),
       ...(result.status && { status: result.status }), ...(result.root && { rootSpanId: result.root }),

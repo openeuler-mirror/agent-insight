@@ -102,6 +102,14 @@ export async function scenario001(ctx) {
   await stage('client-install', async () => {
     await page.goto(origin + '/accessconfig/install');
     await page.getByText('OpenCode', { exact: true }).first().waitFor();
+    const major = page.getByRole('combobox', { name: 'OpenCode 主版本' });
+    assert.equal(await major.inputValue(), '');
+    await major.selectOption('1');
+    await page.locator('code').filter({ hasText: "--opencode-major '1'" }).first().waitFor();
+    await major.selectOption('2');
+    await page.locator('code').filter({ hasText: 'opencode-major=2' }).first().waitFor();
+    await major.selectOption('');
+    assert.equal(await page.locator('code').filter({ hasText: 'opencode-major' }).count(), 0);
     await ctx.installOpenCode();
     const platform = process.platform === 'darwin' ? 'macos' : 'linux';
     const install = await request('/v1/platform/reliability/install-tokens', { method: 'POST', status: 201, body: { platform } });

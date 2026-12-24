@@ -14,8 +14,7 @@ import type { TraceBrowserFindQuery, TraceBrowserIndex } from '../interfaces/int
 import type { ResolveTraceReadPrincipal } from '../interfaces/internal/storage-operations';
 import { observationError, observationQueryInvalid } from '../validation/observation-errors';
 import { splitIndexedExecution } from '../application/indexed-observation';
-import { summarizeRasEvents } from '../application/ras-events';
-import type { RasEventWithPayload } from '../interfaces/internal/ras-events';
+import { createRasFaultSummary } from '../application/ras-events';
 import type { RasEvent } from '../interfaces/observation-ras-service';
 import { storedExecutionFacts, storedExecutionFactsSql } from './clickhouse-trace-summaries';
 import { summaryVersions } from './trace-summary-versions';
@@ -65,15 +64,22 @@ const faults = statement<'read', { projectId: string; workspaceId: string; owner
     sql: `SELECT DISTINCT ${mariaRas.text('task_id')} AS task_id FROM observation_ras_events WHERE (project_id,workspace_id)=($1,$2)
       AND ($3 IS NULL OR principal_id=$3) AND event_json::json->>'type'='anomaly'`,
   });
-const faultEvents = statement<'read', { projectId: string; workspaceId: string; owner?: string; taskIds: readonly string[] },
-  { event_json: string }>('read', 'observation.browser.fault-events',
+const faultBatchSize = 512;
+const faultRelevant = `(event_json::json->>'type' IN ('anomaly','actions','action_result')
+    OR COALESCE(event_json::json->>'actionTypes','')<>'')`;
+const faultEvents = statement<'read', { projectId: string; workspaceId: string; owner?: string; taskIds: readonly string[];
+  after?: Pick<RasEvent, 'taskId' | 'deliveryId'> }, { event_json: string }>('read', 'observation.browser.fault-events',
   `SELECT event_json FROM observation_ras_events WHERE (project_id,workspace_id)=($1,$2)
     AND ($3::varchar IS NULL OR principal_id=$3) AND task_id=ANY($4::varchar[])
-    ORDER BY event_at DESC,task_id,delivery_id LIMIT 20001`, query => [query.projectId, query.workspaceId, query.owner ?? null, query.taskIds], {
-      sql: `SELECT event_json FROM observation_ras_events WHERE (project_id,workspace_id)=($1,$2)
-        AND ($3 IS NULL OR principal_id=$3) AND ${mariaRas.tasks('$4')}
-        ORDER BY event_at DESC,${mariaRas.text('task_id')},${mariaRas.text('delivery_id')} LIMIT 20001`,
-    });
+    AND (task_id,delivery_id)>($5,$6) AND ${faultRelevant}
+    ORDER BY task_id,delivery_id LIMIT ${faultBatchSize}`,
+  query => [query.projectId, query.workspaceId, query.owner ?? null, query.taskIds,
+    query.after?.taskId ?? '', query.after?.deliveryId ?? ''], {
+    sql: `SELECT event_json FROM observation_ras_events WHERE (project_id,workspace_id)=($1,$2)
+      AND ($3 IS NULL OR principal_id=$3) AND ${mariaRas.tasks('$4')}
+      AND (task_id,delivery_id)>(${mariaRas.encode('$5')},${mariaRas.encode('$6')}) AND ${faultRelevant}
+      ORDER BY task_id,delivery_id LIMIT ${faultBatchSize}`,
+  });
 const table = (structure: string, rows: readonly object[]): AnalyticalExternalTable => ({ structure, rows });
 
 const clauseColumns: Record<string, readonly [string,'text' | 'number' | 'array' | 'boolean' | 'date']> = {
@@ -326,7 +332,24 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       ]);
     });
   const runOverlays = operations.snapshot('current-overlays', readOverlays);
-  const runAddFaultDetails = operations.snapshot('add-fault-details', (db, context, taskIds: string[]) => db.query(faultEvents, { ...context, owner: readPrincipal(context), taskIds }));
+  const runAddFaultDetails = operations.snapshot('add-fault-details', async (db, context, taskIds: string[]) => {
+    const summaries = new Map<string, ReturnType<typeof createRasFaultSummary>>();
+    const scope = { ...context, owner: readPrincipal(context), taskIds };
+    let after: RasEvent | undefined;
+    // Page by the stable primary key in a single snapshot. Even a very old failed recovery matters.
+    for (;;) {
+      context.signal?.throwIfAborted();
+      const batch = await db.query(faultEvents, { ...scope, after });
+      for (const record of batch) {
+        const row = JSON.parse(record.event_json) as RasEvent;
+        const summary = summaries.get(row.taskId) ?? createRasFaultSummary();
+        summary.add({ row, payload: row.type === 'action_result' ? JSON.parse(row.payloadJson) : null });
+        summaries.set(row.taskId, summary);
+        after = row;
+      }
+      if (batch.length < faultBatchSize) return summaries;
+    }
+  });
 
   async function executionIdentityTable(context: WorkspaceContext, query: ScopeQuery, candidates?: readonly string[]) {
     const traceId = query.traceId ?? (query.executionId && splitIndexedExecution(query.executionId)?.traceId);
@@ -357,19 +380,11 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
   async function addFaultDetails(context: WorkspaceContext, rows: ObservedExecution[]) {
     const taskIds = [...new Set(rows.flatMap(row => row.taskId ? [row.taskId] : []))];
     if (!taskIds.length) return rows;
-    const result = await runAddFaultDetails(context, taskIds);
-    if (result.length > 20_000) throw observationError('OBSERVATION_RAS_SCAN_LIMIT', 'unavailable', 'Reduce the number of requested reliability tasks.');
-    const byTask = new Map<string, RasEventWithPayload[]>();
-    for (const record of result) {
-      const row = JSON.parse(record.event_json) as RasEvent;
-      const group = byTask.get(row.taskId) ?? [];
-      group.push({ row, payload: JSON.parse(row.payloadJson) });
-      byTask.set(row.taskId, group);
-    }
+    const summaries = await runAddFaultDetails(context, taskIds);
     return rows.map(row => {
-      const reported = summarizeRasEvents(row.taskId ? byTask.get(row.taskId) ?? [] : []);
-      if (!reported.hasFault) return row;
-      return { ...row, anomaly: 'abnormal' as const, faultType: reported.kinds[0], faultSeverity: reported.maxSeverity ?? undefined,
+      const reported = row.taskId ? summaries.get(row.taskId)?.result() : undefined;
+      if (!reported?.hasFault) return row;
+      return { ...row, anomaly: 'abnormal' as const, faultType: reported.latestKind, faultSeverity: reported.maxSeverity ?? undefined,
         faultRecovered: reported.recoveryOutcome === 'success' ? true : reported.recoveryOutcome === 'failed' ? false : undefined };
     });
   }

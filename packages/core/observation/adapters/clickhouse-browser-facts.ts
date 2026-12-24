@@ -1,5 +1,5 @@
 import { logTimingPolicies, logTraceSource } from '../application/log-trace-timing';
-import { jiuwenFrameworkSql, jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql, jiuwenUserMessagePrefixes } from './jiuwen-otlp';
+import { jiuwenFrameworkSql, jiuwenHttpSpanSql, jiuwenNativeMainTurnSql, jiuwenPrimaryNameSql, jiuwenPrimaryReportsSql, jiuwenProcessAgentStepSql, jiuwenSkillLoaderSql, jiuwenUserMessagePrefixes } from './jiuwen-otlp';
 
 const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
 const attributePresent = (key: string, span = 'attributes') =>
@@ -18,7 +18,7 @@ const isModel = (span: string) => `(${attribute('kind', span)} = 'llm' OR ${attr
 const isTool = (span: string) => `(${attribute('kind', span)} = 'tool' OR
   (${attribute('gen_ai.operation.name', span)} = 'execute_tool' AND NOT ${jiuwenSkillLoaderSql(span)}))`;
 const subjectId = (fields: string) => `trimBoth(${attribute('openjiuwen.execution.subject.id', fields)})`;
-const names = ['subagentName', 'agentName', 'agent.name', 'gen_ai.agent.name', 'service.name'];
+const names = ['subagentName', 'agentName', 'agent.name', 'gen_ai.agent.name'];
 const children = 'measured_spans';
 const modelSpans = 'language_spans';
 const toolSpans = 'tool_spans';
@@ -173,6 +173,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
       SELECT trace_key, trace_spans, trace_start, root_key,
         arrayFilter(s -> s.1 = root_key OR s.7,trace_spans) AS execution_spans,
         arrayFirst(s -> s.1 = root_key,trace_spans) AS root_span,
+        ${jiuwenPrimaryReportsSql()} AS jiuwen_reports,
+        arrayFilter(n -> notEmpty(n),arrayMap(r -> r.3,jiuwen_reports)) AS jiuwen_names,
         arrayMap(s -> s.1,trace_spans) AS span_keys,
         arrayFilter(s -> startsWith(s.5,'team.') AND isNotNull(s.4) AND JSONExtractBool(s.6,'agent_insight.jiuwen_team_completed'),trace_spans) AS team_candidates,
         if(empty(team_candidates),[],${parentIndices(`multiIf(startsWith(s.5,'team.') OR JSONExtractBool(s.6,'openjiuwen.trace.root'),'',
@@ -298,7 +300,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
       SELECT trace_key, execution_key, if(is_subagent,current_span.1,NULL) AS span_key, timestamp_ms, task_key,
         current_span.5 AS span_name, is_subagent, length(measured_spans) AS span_count,
         framework, coalesce(${attributePresent('platform')},framework) AS platform,
-        ${text(...names)} AS agent_name, ${text('subagentName')} AS subagent_name, ${text('subagentType')} AS subagent_type,
+        ${jiuwenPrimaryNameSql(text(...names),attributePresent('service.name'))} AS agent_name,
+        ${text('subagentName')} AS subagent_name, ${text('subagentType')} AS subagent_type,
         coalesce(overlay.query_text,if(${copiedJiuwenInput},NULL,coalesce(session_input,${text('query','input')})),
           if(NOT is_subagent,${nativeTaskInput},
           coalesce(${attributePresent('input.value')},${firstPrompt('agent_messages',`coalesce(if(${attribute('role','s.6')}='user',
@@ -338,7 +341,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
           arrayConcat(JSONExtract(attributes,'skills','Array(String)'),[${attribute('skill.name')}],
             arrayMap(load -> load.1,skill_loads))))) AS skills,
         arrayDistinct(arrayFilter(s -> NOT empty(s),
-          if(is_subagent, [ifNull(${text(...names)},'')],arrayMap(s -> ifNull(${selectString(...names)},''),execution_spans)))) AS agents,
+          if(is_subagent, [ifNull(agent_name,'')],
+            arrayMap(s -> ifNull(if(s.1=root_key,agent_name,${selectString(...names,'service.name')}),''),execution_spans)))) AS agents,
         arrayMap(s -> tuple(assumeNotNull(${selectString(...model)}),${spanDuration('s')},
           coalesce(${value('gen_ai.usage.input_tokens')},${value('inputTokens')}),
           coalesce(${value('gen_ai.usage.output_tokens')},${value('outputTokens')}),
