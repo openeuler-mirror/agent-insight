@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Database, RefreshCw, Upload } from 'lucide-react';
 import { TraceRejudgePanel } from '@/components/modules/evaluation/TraceRejudgePanel';
 import { TraceBackflowNotice, TraceDatasetBackflow } from '@/components/modules/evaluation/TraceDatasetBackflow';
-import { ExecutionEvidence } from './ExecutionEvidence';
 import { TraceListTagCell } from './TraceListTagCell';
 import { TraceFrameworkTag } from './TraceSystemTag';
 import { TraceInferenceButton, TraceInferenceOrigin } from './TraceInferenceAnalysis';
@@ -36,7 +35,6 @@ type DetailAction = 'dataset' | 'evaluation';
 
 function useTraceReliability(projectId: string, executionId?: string, revision?: string, refreshedAt?: number) {
   const [results, setResults] = useState<Record<string, ExecutionReliability>>({});
-  const [failed, setFailed] = useState<{ executionId: string; error: unknown }>();
   useEffect(() => {
     if (!executionId || !revision) return;
     const active = new AbortController();
@@ -44,11 +42,9 @@ function useTraceReliability(projectId: string, executionId?: string, revision?:
       value => {
         if (active.signal.aborted || value.executionId !== executionId) return;
         setResults(previous => ({ ...previous, [executionId]: value }));
-        setFailed(previous => previous?.executionId === executionId ? undefined : previous);
       },
-      error => {
+      () => {
         if (active.signal.aborted) return;
-        setFailed({ executionId, error });
         setResults(previous => {
           if (!previous[executionId]) return previous;
           const updated = { ...previous };
@@ -59,7 +55,7 @@ function useTraceReliability(projectId: string, executionId?: string, revision?:
     );
     return () => active.abort();
   }, [projectId, executionId, revision, refreshedAt]);
-  return { results, error: failed?.executionId === executionId ? failed?.error : undefined };
+  return results;
 }
 
 export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, returnHref, workflowTaskId, inferenceOrigin }: {
@@ -220,20 +216,17 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
   const executionId = childSpanId ? initialTraceId + ':' + childSpanId : initialTraceId;
   const focusedExecutionId = focusedAgentId && focusedAgentId !== paneIndex.rootId && paneIndex.byId.get(focusedAgentId)?.kind === 'agent'
     ? initialTraceId + ':' + focusedAgentId : undefined;
-  const primaryEvidence = useTraceReliability(projectId, executionId, revision, lastRefreshed);
-  const childEvidence = useTraceReliability(projectId, focusedExecutionId, revision, lastRefreshed);
-  const reliability = primaryEvidence.results[executionId];
-  const reliabilityError = focusedExecutionId ? childEvidence.error : primaryEvidence.error;
-  const evidenceExecutionId = focusedExecutionId ?? executionId;
+  const reliability = useTraceReliability(projectId, executionId, revision, lastRefreshed)[executionId];
+  const childReliability = useTraceReliability(projectId, focusedExecutionId, revision, lastRefreshed);
   const recoveryScopes = useMemo(() => {
     const scopes: TraceRecoveryScope[] = [];
     if (paneIndex.rootId && reliability?.markers?.length) scopes.push({ spanId: paneIndex.rootId, markers: reliability.markers });
-    for (const [id, result] of Object.entries(childEvidence.results)) {
+    for (const [id, result] of Object.entries(childReliability)) {
       const spanId = id.slice(initialTraceId.length + 1);
       if (id !== executionId && paneIndex.byId.has(spanId) && result.markers?.length) scopes.push({ spanId, markers: result.markers });
     }
     return scopes;
-  }, [childEvidence.results, initialTraceId, executionId, paneIndex, reliability]);
+  }, [childReliability, initialTraceId, executionId, paneIndex, reliability]);
   useEffect(() => {
     if (!revision) return;
     const active = bindingRead.current = new AbortController();
@@ -370,19 +363,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
           summaryTokens={childAgent ? undefined : detail.summaryTokens}
           recoveryScopes={recoveryScopes} recoveryArchiveComplete={!detail.nextSpanCursor && !detail.indexing} onAgentFocus={setFocusedAgentId}
           spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
-          spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}
-          evidence={<div className="space-y-3">
-            {reliabilityError !== undefined && <p role="alert" className="break-words text-xs text-error">{errorMessage(reliabilityError)}</p>}
-            <ExecutionEvidence key={evidenceExecutionId} projectId={projectId} traceId={detail.traceId} executionId={evidenceExecutionId} />
-            <div className="flex flex-wrap gap-1.5">
-              <Button variant="outline" size="sm" id="trace-rejudge" onClick={() => setAction('evaluation')}>
-                {translate('evaluation.traceRejudgePanel.reEvaluateResult')}
-              </Button>
-              <Button variant="outline" size="sm" asChild>
-                <Link href={'/diagnosis?' + new URLSearchParams({ executionId })}>{translate('observation.trace-workspace.start-diagnosis')}</Link>
-              </Button>
-            </div>
-          </div>} />
+          spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)} />
         </SmartViewerConfigProvider> : <p role={detailLoading ? 'status' : undefined} className="rounded-md border border-border bg-card p-5 text-sm text-foreground-muted">
           {translate(detailLoading || !detailError && !detail ? 'observation.trace-workspace.loading-details' : 'tracePage.noTrace')}
         </p>}

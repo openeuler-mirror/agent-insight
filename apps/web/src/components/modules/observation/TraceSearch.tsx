@@ -15,7 +15,6 @@ import { TraceFilterBar, TraceFilterSidebar } from './TraceFilterBar';
 import { parseTraceClauses, type TraceClause } from '@/lib/api/modules/observation/trace-clauses';
 import { createClientInstallApi } from '@/lib/api/modules/foundation/device-management/client-install';
 import type { BackflowResult } from '@/lib/api/modules/evaluation/dataset-backflow';
-import { createTrajectoryEvaluationApi } from '@/lib/api/modules/evaluation/trajectory-evaluation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/shared/ui/button';
@@ -28,7 +27,7 @@ import { formatDurationMs } from '@/lib/shared/trace-duration';
 const api = createTraceOperations();
 const catalog = createVersionManagementApi();
 const identity = createClientInstallApi();
-const trajectories = createTrajectoryEvaluationApi();
+
 export function TraceSearch({ projectId }: { projectId: string }) {
   const { t: translate, localeTag } = useI18n();
   const router = useRouter();
@@ -40,8 +39,6 @@ export function TraceSearch({ projectId }: { projectId: string }) {
   const [choicesError, setChoicesError] = useState<unknown>();
 
   const [items, setItems] = useState<TraceRun[]>([]);
-  const evaluationRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => evaluationRequest.current?.abort(), [projectId, queryString]);
   const tagRevision = useRef(0);
   const refreshTaggedPage = useRef<(() => void) | undefined>(undefined);
   const { page, size, ...filterOptions } = filters;
@@ -220,40 +217,15 @@ export function TraceSearch({ projectId }: { projectId: string }) {
   const returnFilters = new URLSearchParams(Object.entries(filters)).toString();
 
   function traceHref(item: TraceRun) {
-    if (!item.traceId) return analysisHref(item);
+    if (!item.traceId) return diagnosisHref(item);
     const detailQuery = new URLSearchParams();
     if (item.isSubagent && item.spanId) detailQuery.set('spanId', item.spanId);
     if (returnFilters) detailQuery.set('returnFilters', returnFilters);
     return `/trace/${encodeURIComponent(item.traceId)}${detailQuery.size ? '?' + detailQuery : ''}`;
   }
 
-  function analysisHref(item: TraceRun) {
+  function diagnosisHref(item: TraceRun) {
     return `/diagnosis?${new URLSearchParams({ executionId: item.executionId })}`;
-  }
-
-  async function openEvaluation(item: TraceRun) {
-    evaluationRequest.current?.abort();
-    const controller = evaluationRequest.current = new AbortController();
-    const { signal } = controller;
-    let destination = traceHref(item);
-    try {
-      const [exact] = await trajectories.results(projectId, 'experiment', { executionId: item.executionId, limit: 1 }, signal);
-      let result = (exact?.executionId ?? exact?.taskId) === item.executionId ? exact : undefined;
-      if (!result && item.taskId && item.taskId !== item.executionId && !signal.aborted) {
-        const [legacy] = await trajectories.results(projectId, 'experiment', { taskId: item.taskId, limit: 1 }, signal);
-        if (legacy?.taskId === item.taskId && (legacy.executionId === item.executionId || (!legacy.executionId && !item.isSubagent))) {
-          result = legacy;
-        }
-      }
-      if (result?.evaluatorRunId && result.caseId && (!result.traceId || !item.traceId || result.traceId === item.traceId)) {
-        destination = `/experiments/${encodeURIComponent(result.evaluatorRunId)}/cases/${encodeURIComponent(result.caseId)}`;
-      }
-    } catch {
-      // A failed result lookup can still open the Trace itself.
-    } finally {
-      if (evaluationRequest.current === controller) evaluationRequest.current = null;
-    }
-    if (!signal.aborted) router.push(destination);
   }
 
   function togglePage(ids: string[]) {
@@ -323,7 +295,7 @@ export function TraceSearch({ projectId }: { projectId: string }) {
                   {translate('tracePage.resetFilters')}
                 </Button> : undefined} />}
               sort={filters.sort ?? 'timestamp'} direction={filters.dir ?? 'desc'} hrefFor={traceHref}
-              onOpen={href => router.push(href)} onAnalyze={analysisHref} onEvaluate={item => void openEvaluation(item)}
+              onOpen={href => router.push(href)} diagnosisHref={diagnosisHref}
               onSort={sort => changeFilters({ sort: sort === 'timestamp' ? undefined : sort,
                 dir: (filters.sort ?? 'timestamp') === sort
                   ? (filters.dir ?? 'desc') === 'desc' ? 'asc' : undefined : sort === 'agent' || sort === 'status' ? 'asc' : undefined })}

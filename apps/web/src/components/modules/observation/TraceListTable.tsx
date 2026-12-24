@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Check, Columns3, Copy, Database, Layers, RotateCcw, Users, Wrench } from 'lucide-react';
+import { Check, Columns3, Copy, Database, Layers, RotateCcw, Users } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { ColumnResize } from '@/components/shared/ui/ColumnResize';
@@ -28,7 +28,7 @@ const columns = {
   systemTags: { label: 'SystemTags', width: 220, min: 140, hidden: true },
   tokens: { label: 'Tokens', width: 110, min: 70, sort: 'tokens' },
   time: { label: 'Time', width: 176, min: 160, sort: 'timestamp' },
-  actions: { label: 'Actions', width: 220, min: 160 },
+  actions: { label: 'Actions', width: 56, min: 52 },
 } as const;
 
 type Column = keyof typeof columns;
@@ -69,14 +69,16 @@ function useTraceColumns() {
   const [tableWidth, setTableWidth] = useState<number>();
   useEffect(() => {
     const visible = storedSetting(visibilityKey);
-    const sizes = storedSetting(widthKey);
+    // Discard the old three-button width without resetting the other columns.
+    const { actions: legacyActions, diagnose, ...sizes } = storedSetting(widthKey);
     setVisibility(Object.fromEntries(tableOrder.flatMap(key => typeof visible[key] === 'boolean' ? [[key, visible[key]]] : [])));
     setWidths(Object.fromEntries(tableOrder.flatMap(key => {
-      const value = sizes[key] ?? (key === 'systemTags' ? sizes.tags : undefined);
+      const value = key === 'actions' ? diagnose : sizes[key] ?? (key === 'systemTags' ? sizes.tags : undefined);
       return typeof value === 'number' && Number.isFinite(value) ? [[key, clampWidth(key, value)]] : [];
     })));
     if (typeof sizes.tableWidth === 'number' && Number.isFinite(sizes.tableWidth)) {
-      setTableWidth(Math.max(0, Math.round(sizes.tableWidth)));
+      const removed = typeof legacyActions === 'number' ? Math.max(0, legacyActions - columns.actions.width) : 0;
+      setTableWidth(Math.max(0, Math.round(sizes.tableWidth - removed)));
     }
   }, []);
   return {
@@ -91,7 +93,8 @@ function useTraceColumns() {
       const measuredWidth = nextTableWidth === undefined ? tableWidth : Math.max(0, Math.round(nextTableWidth));
       setWidths(next);
       setTableWidth(measuredWidth);
-      saveSetting(widthKey, { ...next, ...(measuredWidth !== undefined && { tableWidth: measuredWidth }) });
+      const { actions, ...otherWidths } = next;
+      saveSetting(widthKey, { ...otherWidths, diagnose: actions, ...(measuredWidth !== undefined && { tableWidth: measuredWidth }) });
     },
     reset() {
       setVisibility({});
@@ -115,8 +118,8 @@ function SelectionCheckbox({ checked, partial = false, label, onChange }: {
 const interactive = (target: EventTarget | null) => target instanceof Element &&
   Boolean(target.closest('a, button, input, select, textarea, summary, label, [role="button"]'));
 
-export function TraceListTable({ projectId, items, loading, total, selection, showTraceUser, listError, empty, sort, direction, hrefFor, onOpen, onAnalyze,
-  onEvaluate, onSort, onToggle, onTogglePage, onClear, onBackflow, availableTags, onTagsChanged, onTagCreated }: {
+export function TraceListTable({ projectId, items, loading, total, selection, showTraceUser, listError, empty, sort, direction, hrefFor, onOpen, diagnosisHref,
+  onSort, onToggle, onTogglePage, onClear, onBackflow, availableTags, onTagsChanged, onTagCreated }: {
   projectId: string;
   items: readonly TraceRun[];
   loading: boolean;
@@ -129,8 +132,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
   direction: string;
   hrefFor(item: TraceRun): string;
   onOpen(href: string): void;
-  onAnalyze(item: TraceRun): string;
-  onEvaluate(item: TraceRun): void;
+  diagnosisHref(item: TraceRun): string;
   onSort(key: Sort): void;
   onToggle(id: string): void;
   onTogglePage(ids: string[]): void;
@@ -184,7 +186,8 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
   const pageSelected = pageIds.filter(id => selection.includes(id)).length;
   const allSelected = pageSelected > 0 && pageSelected === pageIds.length;
   const label = (key: Column) => t('tracePage.column' + columns[key].label);
-  const width = (key: Column) => preferences.widths[key] ?? columns[key].width;
+  const minWidth = (key: Column) => key === 'actions' && localeTag === 'en' ? 84 : columns[key].min;
+  const width = (key: Column) => Math.max(minWidth(key), preferences.widths[key] ?? columns[key].width);
   const tableMinWidth = 44 + displayed.reduce((sum, key) => sum + width(key), 0);
   const statusLabels: Record<string, string> = {
     running: t('tracePage.statusRunning'), success: t('tracePage.statusSuccess'), failed: t('tracePage.statusFailed'),
@@ -192,7 +195,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
     unscored: t('observation.trace-search.unscored'), evaluating: t('observation.trace-search.evaluating'), passed: t('observation.trace-search.passed'),
   };
 
-  function cell(column: Column, item: TraceRun, detail: string) {
+  function cell(column: Column, item: TraceRun) {
     switch (column) {
       case 'traceId': {
         const id = item.traceId ?? item.executionId;
@@ -251,11 +254,9 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
       case 'time': return <time dateTime={item.timestamp} className="whitespace-nowrap font-mono text-xs">
         {new Date(item.timestamp).toLocaleString(localeTag)}
       </time>;
-      case 'actions': return <div className="inline-flex gap-1 whitespace-nowrap">
-        <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs"><Link href={detail}>{t('tracePage.rowDetail')}</Link></Button>
-        <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs"><Link href={onAnalyze(item)}>{t('tracePage.rowAnalysis')}</Link></Button>
-        <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onEvaluate(item)}><Wrench size={13} />{t('tracePage.rowEval')}</Button>
-      </div>;
+      case 'actions': return <Button asChild variant="ghost" size="sm" className="-ml-2 h-7 px-2 text-xs">
+        <Link href={diagnosisHref(item)} aria-label={t('tracePage.diagnoseTrace', { id: item.executionId })}>{t('tracePage.rowDiagnose')}</Link>
+      </Button>;
     }
   }
 
@@ -326,7 +327,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
               const active = sortKey === sort;
               return <th key={key} scope="col" aria-sort={sortKey ? active ? direction === 'asc' ? 'ascending' : 'descending' : 'none' : undefined}
                 className={cn('relative whitespace-nowrap border-b border-border px-3 py-2 text-xs font-medium',
-                  active ? 'text-primary' : 'text-foreground-muted', key === 'actions' && 'text-right!')}>
+                  active ? 'text-primary' : 'text-foreground-muted')}>
                 {sortKey ? <button type="button" className="inline-flex select-none items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => onSort(sortKey)}>
                   {label(key)}
@@ -336,7 +337,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
                     <path d="m3 10 3 3 3-3" className={active && direction === 'desc' ? 'text-primary' : 'text-foreground-muted opacity-40'} />
                   </svg>
                 </button> : label(key)}
-                <ColumnResize label={t('tracePage.resizeColumn', { name: label(key) })} width={width(key)} min={spec.min}
+                <ColumnResize label={t('tracePage.resizeColumn', { name: label(key) })} width={width(key)} min={minWidth(key)}
                   max={key === 'task' ? 1600 : 640} onResize={(value, tableWidth) => preferences.resize(key, value, tableWidth)} />
               </th>;
             })}
@@ -357,8 +358,8 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
               selected && 'bg-primary-subtle')}>
             <td className="px-3 py-2 text-sm text-foreground">{selectionId && <SelectionCheckbox checked={selected}
               label={t('tracePage.selectOneTrace', { id: selectionId })} onChange={() => onToggle(selectionId)} />}</td>
-            {displayed.map(key => <td key={key} className={cn('overflow-hidden px-3 py-2 text-sm text-foreground', key === 'actions' && 'text-right!')}>
-              {cell(key, item, detail)}
+            {displayed.map(key => <td key={key} className="overflow-hidden px-3 py-2 text-sm text-foreground">
+              {cell(key, item)}
             </td>)}
           </tr>;
         })}</tbody>

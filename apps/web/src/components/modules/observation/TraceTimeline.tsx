@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { AlertTriangle, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Search, SlidersHorizontal, X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { defaultTraceBranches, indexTraceSpans, projectLangfuseDisplayTree, spanPayloadText, traceAgentStatistics, traceChildAgent, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
@@ -83,7 +83,7 @@ function matchesSearch(row: SpanRow, term: string) {
     payload.calls, payload.reasoning, payload.prompt].some(item => spanPayloadText(item).toLowerCase().includes(term));
 }
 
-export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, projectId, initialSpanId, spanHref, evidence, traceLatencyMs, summaryTokens,
+export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, projectId, initialSpanId, spanHref, traceLatencyMs, summaryTokens,
   revision, loadSpanPage, spanPageLoading, spanPageError, recoveryScopes = noRecoveryScopes, recoveryArchiveComplete = false, onAgentFocus }: {
   index: SpanIndex;
   fullIndex: SpanIndex;
@@ -92,7 +92,6 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
   traceLatencyMs?: number | null;
   summaryTokens?: number;
   spanHref(id: string): string;
-  evidence?: ReactNode;
   revision?: string;
   loadSpanPage?: () => void;
   spanPageLoading?: boolean;
@@ -494,7 +493,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
         {selected && (selected.kind === 'agent' || selected.span.spanId === index.rootId
           ? <TraceAgentDetails key={selected.span.spanId} row={selected} index={index} fullIndex={displayFullIndex} projectId={projectId}
               latencyMs={selected.span.spanId === index.rootId ? traceLatencyMs : undefined}
-              onSelect={select} spanHref={spanHref} evidence={evidence} preferredTab={agentTab} onTabChange={setAgentTab} nodeMarkers={nodeMarkers} />
+              onSelect={select} spanHref={spanHref} preferredTab={agentTab} onTabChange={setAgentTab} nodeMarkers={nodeMarkers} />
           : <TraceSpanDetails key={selected.span.spanId} span={selected.span} duration={formatDurationMs(durationMs(selected), localeTag)}
               source={selectedAgent(index, selected.span.spanId)?.span} modelEvent={modelEvent} spawnedChild={spawnedChild} spanHref={spanHref}
               select={spawnedChild && index.byId.has(spawnedChild.span.spanId) ? select : undefined}
