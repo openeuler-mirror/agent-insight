@@ -7618,6 +7618,8 @@
   "diagnosis.workbench.514c33af5c": "Loading...",
   "diagnosis.workbench.a8766fd548": "Task",
   "diagnosis.workbench.78220457f0": "Summary",
+  "diagnosis.traceList.taskTooltip": "Task\n{{task}}",
+  "diagnosis.traceList.summaryTooltip": "Summary\n{{faults}}",
   "diagnosis.workbench.bd68dd0a17": "(no query)",
   "diagnosis.workbench.7aaa7f318b": "Showing {{value0}}–{{value1}} of {{value2}}",
   "diagnosis.workbench.2189643c96": "per page",

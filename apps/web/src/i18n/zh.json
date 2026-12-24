@@ -7618,6 +7618,8 @@
   "diagnosis.workbench.514c33af5c": "加载中...",
   "diagnosis.workbench.a8766fd548": "任务内容",
   "diagnosis.workbench.78220457f0": "故障摘要",
+  "diagnosis.traceList.taskTooltip": "任务内容\n{{task}}",
+  "diagnosis.traceList.summaryTooltip": "故障摘要\n{{faults}}",
   "diagnosis.workbench.bd68dd0a17": "(无问题)",
   "diagnosis.workbench.7aaa7f318b": "显示 {{value0}} 到 {{value1}}，共 {{value2}} 条",
   "diagnosis.workbench.2189643c96": "条/页",
